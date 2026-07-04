@@ -13,6 +13,9 @@ package changeset
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
 
 	gosqlite "gosqlite.org"
 	liteorm "liteorm.org"
@@ -42,8 +45,14 @@ const (
 // Capture records every change fn makes to the listed tables and returns the
 // serialized changeset. Pass no tables to record every table that has a primary
 // key. fn's mutations must run against the session Capture provides (a pinned
-// connection); changes made through any other handle are not recorded.
+// connection); changes made through any other handle are not recorded. Use plain
+// SQL and repo writes on that session — the lob and changeset subpackage helpers
+// do not operate on the pinned capture handle (this holds for local and remote
+// sessions alike).
 func Capture(ctx context.Context, sess liteorm.Session, tables []string, fn func(ctx context.Context, s liteorm.Session) error) ([]byte, error) {
+	if db, ok := sqlite.RawDB(sess); ok { // remote quicSQL session
+		return captureRemote(ctx, db, tables, fn, logOptions(sess)...)
+	}
 	bound, gc, release, err := sqlite.Pin(ctx, sess)
 	if err != nil {
 		return nil, err
@@ -87,8 +96,17 @@ func WithTableFilter(f func(table string) bool) ApplyOption {
 	return gosqlite.WithTableFilter(f)
 }
 
-// Apply applies a changeset to sess's database on a dedicated connection.
+// Apply applies a changeset to sess's database on a dedicated connection. On a
+// remote (quicSQL) session it applies server-side; conflict handlers and table
+// filters are not supported remotely (they would run client-side against a
+// server connection), so passing opts to a remote Apply is an error.
 func Apply(ctx context.Context, sess liteorm.Session, cs []byte, opts ...ApplyOption) error {
+	if db, ok := sqlite.RawDB(sess); ok {
+		if len(opts) > 0 {
+			return errors.New("liteorm/changeset: remote Apply does not support conflict handlers or table filters")
+		}
+		return withRemote(ctx, db, func(rc changesetConn) error { return rc.ApplyChangeset(ctx, cs) })
+	}
 	_, gc, release, err := sqlite.Pin(ctx, sess)
 	if err != nil {
 		return err
@@ -100,6 +118,15 @@ func Apply(ctx context.Context, sess liteorm.Session, cs []byte, opts ...ApplyOp
 // Invert reverses a changeset: applying the result undoes the original (an undo
 // log). The session connection is only needed to reach the extension.
 func Invert(ctx context.Context, sess liteorm.Session, cs []byte) ([]byte, error) {
+	if db, ok := sqlite.RawDB(sess); ok {
+		var out []byte
+		err := withRemote(ctx, db, func(rc changesetConn) error {
+			b, e := rc.InvertChangeset(ctx, cs)
+			out = b
+			return e
+		})
+		return out, err
+	}
 	_, gc, release, err := sqlite.Pin(ctx, sess)
 	if err != nil {
 		return nil, err
@@ -111,10 +138,102 @@ func Invert(ctx context.Context, sess liteorm.Session, cs []byte) ([]byte, error
 // Concat concatenates two changesets into one, as if the second were recorded
 // immediately after the first.
 func Concat(ctx context.Context, sess liteorm.Session, a, b []byte) ([]byte, error) {
+	if db, ok := sqlite.RawDB(sess); ok {
+		var out []byte
+		err := withRemote(ctx, db, func(rc changesetConn) error {
+			r, e := rc.ConcatChangesets(ctx, a, b)
+			out = r
+			return e
+		})
+		return out, err
+	}
 	_, gc, release, err := sqlite.Pin(ctx, sess)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = release() }()
 	return gc.ConcatChangesets(a, b)
+}
+
+// --- remote (quicSQL) path ---
+//
+// A remote session has no local *gosqlite.Conn, so changeset operations run on
+// the server. The quicSQL driver conn (reached via sql.Conn.Raw) implements these
+// structural interfaces; this package never imports the driver.
+
+type changesetConn interface {
+	ApplyChangeset(ctx context.Context, cs []byte) error
+	InvertChangeset(ctx context.Context, cs []byte) ([]byte, error)
+	ConcatChangesets(ctx context.Context, a, b []byte) ([]byte, error)
+}
+
+type captureConn interface {
+	StartCapture(ctx context.Context, tables []string) error
+	CaptureChangeset(ctx context.Context) ([]byte, error)
+	EndCapture(ctx context.Context) error
+}
+
+var errRemoteUnsupported = errors.New("liteorm/changeset: the underlying driver does not support changesets over the wire")
+
+// withRemote runs fn against the changeset-capable driver conn of a fresh pooled
+// connection.
+func withRemote(ctx context.Context, db *sql.DB, fn func(changesetConn) error) error {
+	return sqlite.WithRemoteConn(ctx, db, errRemoteUnsupported, fn)
+}
+
+// logOptions carries the session's logger configuration onto the WrapConn-bound
+// capture handle, so statements fn runs during a remote capture log the same way
+// the source DB does (matching how Pin propagates it on the local path).
+func logOptions(sess liteorm.Session) []liteorm.Option {
+	lc, ok := sess.(interface {
+		Logger() *slog.Logger
+		LogArgs() bool
+	})
+	if !ok {
+		return nil
+	}
+	return []liteorm.Option{liteorm.WithLogger(lc.Logger()), liteorm.WithSQLArgs(lc.LogArgs())}
+}
+
+// captureRemote pins one connection, starts a server-side SESSION capture on it,
+// runs fn against a liteorm handle bound to that same connection (so fn's writes
+// ride the pinned stream the SESSION records), then fetches the changeset.
+func captureRemote(ctx context.Context, db *sql.DB, tables []string, fn func(ctx context.Context, s liteorm.Session) error, opts ...liteorm.Option) (cs []byte, err error) {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = conn.Close() }()
+
+	if err := conn.Raw(func(dc any) error {
+		rc, ok := dc.(captureConn)
+		if !ok {
+			return errRemoteUnsupported
+		}
+		return rc.StartCapture(ctx, tables)
+	}); err != nil {
+		return nil, err
+	}
+	// End the server-side SESSION even if fn panics, so a capture never leaks onto
+	// the pooled connection. Surface EndCapture's own error only if the capture
+	// otherwise succeeded.
+	defer func() {
+		endErr := conn.Raw(func(dc any) error { return dc.(captureConn).EndCapture(ctx) })
+		if err == nil {
+			err = endErr
+		}
+	}()
+
+	if ferr := fn(ctx, sqlite.WrapConn(conn, opts...)); ferr != nil {
+		return nil, ferr
+	}
+	err = conn.Raw(func(dc any) error {
+		b, e := dc.(captureConn).CaptureChangeset(ctx) // captureConn asserted in StartCapture above
+		cs = b
+		return e
+	})
+	if err != nil {
+		return nil, err
+	}
+	return cs, nil
 }
