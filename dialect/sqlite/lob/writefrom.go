@@ -16,6 +16,13 @@ import (
 // trailing bytes — Truncate to the written length if you need an exact replace. A
 // WithCompression / WithVersioning option configures the object on first creation.
 func WriteFrom[T any](ctx context.Context, sess liteorm.Session, row *T, field string, r io.Reader, opts ...Option) (int64, error) {
+	if db, ok := sqlite.RawDB(sess); ok { // remote quicSQL session
+		b, err := bind[T](field)
+		if err != nil {
+			return 0, err
+		}
+		return writeFromRemote[T](ctx, sess, db, row, b, r)
+	}
 	g, ok := sqlite.Conn(sess)
 	if !ok {
 		return 0, ErrUnsupportedBackend

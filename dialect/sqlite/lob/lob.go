@@ -38,6 +38,14 @@ func init() { orm.RegisterLOBProvisioner(provision) }
 // provision creates (idempotently) the object store backing one LOB column. It is
 // the AutoMigrate hook registered with orm; applications do not call it.
 func provision(ctx context.Context, sess liteorm.Session, store string, opts orm.LOBProvisionOptions) error {
+	if db, ok := sqlite.RawDB(sess); ok {
+		// Remote: provision the server-side store WITH the field's options (chunk
+		// size, compression, dedup), so objects created in it honor them — the
+		// server opens the store per those options and caches it.
+		return withBlob(ctx, db, func(bc blobConn) error {
+			return bc.BlobProvision(ctx, store, opts.ChunkSize, compressName(opts.Compression), opts.Dedup)
+		})
+	}
 	g, ok := sqlite.Conn(sess)
 	if !ok {
 		return ErrUnsupportedBackend
@@ -219,10 +227,6 @@ func Read[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 
 // Size reports the logical byte length of the row's content (0 if never written).
 func Size[T any](ctx context.Context, sess liteorm.Session, row *T, field string) (int64, error) {
-	g, ok := sqlite.Conn(sess)
-	if !ok {
-		return 0, ErrUnsupportedBackend
-	}
 	b, err := bind[T](field)
 	if err != nil {
 		return 0, err
@@ -230,6 +234,13 @@ func Size[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	id := reflect.ValueOf(row).Elem().FieldByIndex(b.lf.Index).Int()
 	if id == 0 {
 		return 0, nil
+	}
+	if db, ok := sqlite.RawDB(sess); ok { // remote
+		return sizeRemote(ctx, db, b.store, id)
+	}
+	g, ok := sqlite.Conn(sess)
+	if !ok {
+		return 0, ErrUnsupportedBackend
 	}
 	st, err := storeForField(g, b)
 	if err != nil {
@@ -269,13 +280,16 @@ func Truncate[T any](ctx context.Context, sess liteorm.Session, row *T, field st
 // a no-op for a field that was never written. Call it when hard-deleting a row
 // (e.g. from a BeforeDelete hook) so the content does not outlive its owner.
 func Drop[T any](ctx context.Context, sess liteorm.Session, row *T, field string) error {
-	g, ok := sqlite.Conn(sess)
-	if !ok {
-		return ErrUnsupportedBackend
-	}
 	b, err := bind[T](field)
 	if err != nil {
 		return err
+	}
+	if db, ok := sqlite.RawDB(sess); ok { // remote
+		return dropRemote[T](ctx, sess, db, row, b)
+	}
+	g, ok := sqlite.Conn(sess)
+	if !ok {
+		return ErrUnsupportedBackend
 	}
 	rv := reflect.ValueOf(row).Elem()
 	fv := rv.FieldByIndex(b.lf.Index)
