@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	gosqlite "gosqlite.org"
 	"gosqlite.org/vfs/crypto"
@@ -18,14 +19,53 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// Open opens a SQLite database at path via gosqlite.org with the production
-// pragma preset (WAL + busy_timeout=5s + foreign_keys=on) and returns a
-// liteorm.DB on the SQLite dialect.
-func Open(path string, opts ...liteorm.Option) (*liteorm.DB, error) {
+// Open opens a SQLite database and returns a liteorm.DB on the SQLite dialect.
+// The dsn selects local or remote by shape:
+//
+//   - A local path or file: URI ("app.db", ":memory:", "file:app.db?…") opens an
+//     in-process database via gosqlite.org with the production pragma preset
+//     (WAL + busy_timeout=5s + foreign_keys=on).
+//
+//   - A URL-scheme DSN whose scheme is not "file" — e.g.
+//     "quicsql://host:7777/app?transport=h2&token=…" — opens a REMOTE quicSQL
+//     server instead. This uses gosqlite's registered remote-scheme dispatch, so
+//     the caller must blank-import the driver once to register the scheme:
+//
+//     import _ "quicsql.net/client/sqldriver"
+//
+// Both handles expose the same ORM and query-builder surface; for the remote
+// feature scope (search, changeset, whole-object large objects) and the mTLS /
+// keyring path, see WrapDB.
+func Open(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
+	if isRemoteDSN(dsn) {
+		// gosqlite's RegisterRemoteScheme hook lets the built-in "sqlite" driver
+		// dispatch a quicsql:// DSN to the network driver; WrapDB then adapts the
+		// resulting *sql.DB, which the SQLite subpackages detect as remote.
+		db, err := sql.Open("sqlite", dsn)
+		if err != nil {
+			return nil, err
+		}
+		return WrapDB(db, opts...), nil
+	}
 	return OpenConfig(gosqlite.Config{
-		Path:    path,
+		Path:    dsn,
 		Pragmas: gosqlite.RecommendedPragmas(),
 	}, opts...)
+}
+
+// isRemoteDSN reports whether dsn targets a remote backend: a URL-shaped DSN
+// ("scheme://…") whose scheme is not the local "file". A bare path and ":memory:"
+// have no "://" and open in-process; a file: URI is local too.
+func isRemoteDSN(dsn string) bool {
+	i := strings.Index(dsn, "://")
+	// The "://" must be the scheme separator: nothing before it may contain a
+	// colon. Otherwise a local file: URI carrying "://" in a path/query value
+	// (e.g. "file:app.db?x=a://b") would be misread as a "file:app.db?x=a" scheme
+	// and wrongly dispatched to the network driver.
+	if i <= 0 || strings.IndexByte(dsn[:i], ':') != -1 {
+		return false
+	}
+	return !strings.EqualFold(dsn[:i], "file")
 }
 
 // OpenConfig opens SQLite from a full gosqlite.Config, for callers that need a

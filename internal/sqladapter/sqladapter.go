@@ -23,6 +23,18 @@ func Open(db *sql.DB, d dialect.Dialect, norm NormalizeFunc, opts ...liteorm.Opt
 	return liteorm.New(&conn{db: db, d: d, norm: norm}, d, opts...)
 }
 
+// RawDB returns the underlying *sql.DB of a sqladapter-backed session (e.g. a
+// remote quicSQL handle from dialect/sqlite.WrapDB), so a backend can reach a
+// driver-specific capability via sql.Conn.Raw. It returns false for any other
+// Querier (e.g. the native gosqlite-backed local conn).
+func RawDB(q liteorm.Querier) (*sql.DB, bool) {
+	c, ok := q.(*conn)
+	if !ok {
+		return nil, false
+	}
+	return c.db, true
+}
+
 // TxBeginner is implemented by both *sql.DB and a pinned *sql.Conn.
 type TxBeginner interface {
 	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
