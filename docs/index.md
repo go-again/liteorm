@@ -2,58 +2,63 @@
 
 LiteORM is a Go data-access library with **two front-ends over one CGo-free core**: an explicit, generics-first **`query`** builder and a declarative, convention-driven **`orm`**. Both run against the same backends, the same transaction, and the same normalized errors — so you use `orm` for CRUD and drop to `query` for a hot path on the same connection without changing libraries.
 
-New here? Start with **[Getting started](getting-started.md)**, then pick the front-end that fits the task. Coding with an AI assistant? Set it up first with **[AI agents & skills](guides/ai-agents.md)** so it writes correct LiteORM from the start. Coming from gorm? Map what you know in **[Coming from gorm](guides/from-gorm.md)**.
+New here? Start with **[Getting started](getting-started.md)**, and if you're unsure which front-end to reach for, read **[Query or ORM?](guides/query-or-orm.md)** — the one decision that shapes everything else. Coming from gorm? Map what you know in **[Coming from gorm](guides/from-gorm.md)**. Coding with an AI assistant? Set it up with **[AI agents & skills](guides/ai-agents.md)** so it writes correct LiteORM from the start.
 
-## Guides
+## Getting started
 
-**Start here**
-
-- [Cheat sheet](reference/cheatsheet.md) — the whole API surface on one screen, each row linking to its guide.
-- [Recipes](guides/recipes.md) — copy-paste solutions for the common tasks (pagination, bulk insert, upsert, streaming, retries…).
+- [Getting started](getting-started.md) — install, connect, and your first query and model.
+- [Connecting to a database](guides/connecting.md) — opening each backend, DSN shapes, `:memory:`, and config.
+- [Query or ORM?](guides/query-or-orm.md) — what each front-end is and which to use for which job.
 - [Coming from gorm](guides/from-gorm.md) — the verb-for-verb map and what's intentionally different.
+- [Recipes](guides/recipes.md) — copy-paste solutions for common tasks; [Cheat sheet](reference/cheatsheet.md) — the whole API on one screen.
 
-**Querying & models**
+## Querying — the `query` builder
 
-- [Query builder](guides/query.md) — `query.Select[T]`, typed predicates, joins, unions, subqueries, streaming, the Repo, and the raw escape hatch.
-- [ORM models](guides/orm.md) — declarative structs, tags, `AutoMigrate`, the Repo, conventions.
-- [Associations](guides/associations.md) — has-many / has-one / belongs-to / many-to-many with N+1-safe eager loading.
-- [Hooks](guides/hooks.md) — typed, context-first lifecycle hooks, including the `AfterFind` read hook and `BeforeSave`/`AfterSave`.
-- [Field codecs](guides/field-codecs.md) — transform a field on read/write (JSON/gob columns, encryption, compression) without changing its Go type, uniformly on both front-ends.
-- [Soft delete](guides/soft-delete.md) — tri-state scopes and the unique-index behavior.
-- [Transactions](guides/transactions.md) — the `Transaction`/`TransactionRetry` closure helpers, savepoints, and `query`↔`orm` interop on one transaction.
+- [The query builder](guides/query.md) — the typed, generics-first builder in one page, with links into each task.
+- [Reading data](guides/query-reading.md) · [Joins & subqueries](guides/query-joins.md) · [Advanced SQL](guides/query-advanced.md) (CTEs, window functions, set operations, locking) · [Writing data](guides/query-writing.md) · [Streaming & aggregates](guides/query-streaming.md) · [Raw SQL](guides/query-raw.md).
 
-**Operations**
+## Modeling — the `orm` front-end
 
-- [Migrations](guides/migrations.md) — additive `AutoMigrate`, reviewable diffs, and the migration runner.
-- [Errors](guides/errors.md) — normalized sentinels that work the same across every backend.
-- [Statement logging & debugging](guides/logging.md) — watch every executed SQL statement, traced to the Go line that issued it, via slog or a colored handler.
-- [Observability](guides/observability.md) — wrap every statement with an observer for tracing, metrics, or audit; the built-in logging rides the same seam.
-- [Code generation](guides/codegen.md) — typed columns, models from a live database, SQL→typed-Go, the sqlc plugin, and the gorm porter.
+- [The orm front-end](guides/orm.md) — declarative models, migrate, CRUD, and where to go deeper.
+- [Declaring models](guides/declaring-models.md) · [CRUD with the Repo](guides/crud.md) · [Associations](guides/associations.md) (N+1-safe eager loading) · [Hooks](guides/hooks.md) · [Scopes](guides/scopes.md) · [Soft delete](guides/soft-delete.md) · [Conventions](guides/conventions.md).
 
-**Backend-specific**
+## Working with data
 
-- [SQLite search](guides/sqlite-search.md) — vector, full-text, and hybrid (reciprocal-rank-fusion) search.
-- [Large objects](guides/large-objects.md) — store files, uploads, and growing binary content as streamed `io.ReaderAt`/`io.WriterAt`, never loaded whole.
-- [At-rest encryption](guides/encryption.md) — open an encrypted SQLite database; the on-disk file is ciphertext, readable only with the key.
-- [Compressed & encrypted databases (vault)](guides/vault.md) — store a whole SQLite database compressed and/or encrypted at rest in a live, per-transaction-durable container.
-- [SQLite changesets](guides/sqlite-changeset.md) — capture, apply, invert, and concat changesets for audit and replication.
-- [Postgres](guides/postgres.md) — LISTEN/NOTIFY and the typed JSONB / array operators.
+- [Transactions](guides/transactions.md) — closure helpers, retry, savepoints, and `query`↔`orm` interop on one transaction.
+- [Errors](guides/errors.md) — normalized sentinels that are the same on every backend.
+- [Field codecs](guides/field-codecs.md) — transform a field on read/write without changing its Go type.
+- [Context & session](guides/context-session.md) — the `Session` both `*DB` and a transaction satisfy, and context on every call.
+- [Statement logging](guides/logging.md) · [Observability](guides/observability.md) — trace, meter, or audit every statement.
 
-**Tooling**
+## Schema & migrations
 
-- [Studio](guides/studio.md) — the embedded database studio: a browser admin GUI mounted as an `http.Handler`.
-- [AI agents & skills](guides/ai-agents.md) — set up your AI coding assistant with the shipped Agent Skills so it writes correct LiteORM the first time.
+- [Migrations](guides/migrations.md) — additive `AutoMigrate`, reviewable diffs, and the runner.
+- [Indexes & constraints](guides/indexes-constraints.md) · [Composite keys](guides/composite-keys.md) · [Code generation](guides/codegen.md) (typed columns, models from a live DB, SQL→Go, the sqlc plugin, the gorm porter).
+
+## SQLite superpowers
+
+- [Which SQLite feature?](guides/sqlite-features.md) — a decision map for the pieces below.
+- [Search](guides/sqlite-search.md) (vector / FTS5 / hybrid) · [Large objects](guides/large-objects.md) · [At-rest encryption](guides/encryption.md) · [Vault](guides/vault.md) (compressed & encrypted databases) · [Changesets](guides/sqlite-changeset.md).
+
+## Backends & dialects
+
+- [Postgres](guides/postgres.md) — LISTEN/NOTIFY and typed JSONB / array operators.
+- [Backends](reference/backends.md) — opening each backend and the capability matrix; [Dialects](reference/dialects.md) — placeholders, quoting, feature flags, quirks.
+
+## Tooling
+
+- [Studio](guides/studio.md) — the embedded browser admin GUI with built-in AI, mounted as an `http.Handler`.
+- [AI agents & skills](guides/ai-agents.md) — set up your assistant with the shipped Agent Skills.
+
+## Going to production
+
+- [Performance](guides/performance.md) · [Security](guides/security.md) · [Testing](guides/testing.md) · [Concurrency & locking](guides/concurrency.md) · [Deploying migrations](guides/deploying-migrations.md).
 
 ## Reference
 
-- [Cheat sheet](reference/cheatsheet.md) — every Repo method, query terminal, error sentinel, and migrate verb at a glance.
-- [Backends](reference/backends.md) — opening each backend, DSN shapes, and the per-dialect capability matrix.
-- [Dialects](reference/dialects.md) — placeholder styles, identifier quoting, feature flags, and dialect quirks.
-- [Supported Go](reference/supported-go.md) — the supported-release policy.
-
-## API reference
-
-The complete, always-current API is on [pkg.go.dev/liteorm.org](https://pkg.go.dev/liteorm.org) — and per package: [query](https://pkg.go.dev/liteorm.org/query), [orm](https://pkg.go.dev/liteorm.org/orm), [migrate](https://pkg.go.dev/liteorm.org/migrate), [gen](https://pkg.go.dev/liteorm.org/gen), [dialect/sqlite](https://pkg.go.dev/liteorm.org/dialect/sqlite).
+- [Configuration](reference/configuration.md) — the `Open`-time and DB-level options.
+- [Supported Go](reference/supported-go.md) · [Changelog](reference/changelog.md) · [Cheat sheet](reference/cheatsheet.md).
+- The complete, always-current API is on [pkg.go.dev/liteorm.org](https://pkg.go.dev/liteorm.org) — and per package: [query](https://pkg.go.dev/liteorm.org/query), [orm](https://pkg.go.dev/liteorm.org/orm), [migrate](https://pkg.go.dev/liteorm.org/migrate), [gen](https://pkg.go.dev/liteorm.org/gen), [dialect/sqlite](https://pkg.go.dev/liteorm.org/dialect/sqlite).
 
 ## For AI agents
 

@@ -80,4 +80,5 @@ type Post struct {
 
 - [ORM models](orm.md) and [the query builder](query.md) — the two front-ends a codec spans.
 - [At-rest encryption](encryption.md) encrypts the *whole* database file; a codec encrypts *one column* (and they compose).
+- [Large objects](large-objects.md) — for binary content too big to hold in memory, stream it as a LOB instead of codec-compressing a `[]byte` column. [Which SQLite feature?](sqlite-features.md) untangles the choice.
 - API reference: [pkg.go.dev/liteorm.org/codec](https://pkg.go.dev/liteorm.org/codec).

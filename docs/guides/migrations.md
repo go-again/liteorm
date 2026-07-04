@@ -6,7 +6,7 @@ This guide covers both halves: the `orm` schema sync and diff helpers, and the s
 
 ## Additive sync with AutoMigrate
 
-`orm.AutoMigrate[T]` brings the table for model `T` into being and keeps it in sync, additively only. A table that does not exist is created (with its unique indexes and any many-to-many junction tables); an existing table gains a column for any model field the database is missing. It never drops a column, never alters a type — those are reviewable migrations, covered below.
+`orm.AutoMigrate[T]` brings the table for a single model `T` into being and keeps it in sync, additively only. Most apps have several models, so the call you'll usually reach for is **`orm.AutoMigrateAll(ctx, sess, A{}, B{}, …)`**, which migrates a whole set in one go, in the dependency order you list them. Either way, a table that does not exist is created (with its unique indexes and any many-to-many junction tables), and an existing table gains a column for any model field the database is missing; neither ever drops a column or alters a type — those are reviewable migrations, covered below.
 
 ```go
 import "liteorm.org/orm"
@@ -19,12 +19,13 @@ type User struct {
 
 func (User) TableName() string { return "users" }
 
-if err := orm.AutoMigrate[User](ctx, sess); err != nil {
+// Migrate every model your app defines, in dependency order — the usual call:
+if err := orm.AutoMigrateAll(ctx, sess, User{}, Post{}, Comment{}); err != nil {
 	return err
 }
 
-// Or migrate a whole set in one call, in dependency order:
-if err := orm.AutoMigrateAll(ctx, sess, User{}, Post{}, Comment{}); err != nil {
+// Or a single model, when that's all you need:
+if err := orm.AutoMigrate[User](ctx, sess); err != nil {
 	return err
 }
 ```

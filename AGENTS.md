@@ -30,7 +30,7 @@ capability.go     LastInsertIder / BulkInserter / Returner (demand-driven)
 errors.go         normalized error sentinels
 dialect/          Dialect contract + Feature bitset + Field + Introspector
 internal/sqlgen/  the SQL generator: Select/Insert/Update/Delete + 4 dialect renderers
-internal/scan/    Scan[T] plan cache + iter.Seq2 streaming + shared tag resolver
+internal/scan/    per-T scan-plan cache (All[T] / Iter[T] / Into[T]) + iter.Seq2 streaming + shared tag resolver
 internal/sqladapter/  shared database/sql → core adapter (sqlite/mysql/mssql)
 query/            Select[T], predicates, subqueries, JSON/array ops, Repo[T], Raw[T]
 orm/              schema, AutoMigrate, Repo, relations, Load, hooks, soft-delete, introspect
@@ -48,7 +48,7 @@ gen/              codegen: typed columns, models, SQL→Go, the gorm porter
 - The embedded database studio (admin GUI, a stdlib `http.Handler`) is a **separate module and repository**, [`liteorm.org/studio`](https://pkg.go.dev/liteorm.org/studio) — it is not part of this repo. It depends only on the driver-free core (you pass it an opened `*liteorm.DB`).
 - `examples/*` — runnable, smoke-tested programs, each its own module.
 
-Dot-prefixed top-level dirs (`.sqlite/`) are local-only working state, gitignored; nothing in the module references them.
+Dot-prefixed top-level dirs (`.plans/` for planning notes, plus local dependency-source mirrors) are local-only working state, gitignored; nothing in the module references them.
 
 ## Fragile invariants you must not break
 
@@ -62,7 +62,7 @@ Dot-prefixed top-level dirs (`.sqlite/`) are local-only working state, gitignore
 
 ## Conventions
 
-- **Comments describe the contract for a consumer — never internal provenance.** No references to internal plans, phases, research, or design lineage; no "ported from X" / competitor-framing. A comment says *what the code does and the invariant it holds*. Keep planning context in the gitignored `.sqlite/` only.
+- **Comments describe the contract for a consumer — never internal provenance.** No references to internal plans, phases, research, or design lineage; no "ported from X" / competitor-framing. A comment says *what the code does and the invariant it holds*. Keep planning context in the gitignored `.plans/` only.
 - **Committed tooling is generic.** The `justfile` and any committed script must not assume a personal environment.
 - **`interface{}` is `any`.** Always.
 - **Markdown:** never hard-wrap prose (one long line per paragraph); no version numbers in prose; no "recent additions" / changelog holding sections — content goes in its feature-section home.

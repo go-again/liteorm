@@ -29,14 +29,21 @@ Either way, point your assistant at **[`skills/using-liteorm`](../../skills/usin
 | [`using-liteorm`](../../skills/using-liteorm/SKILL.md) | Starting out: choosing `query` vs `orm`, opening a backend, first CRUD, the shared Session/transaction model. |
 | [`query-builder`](../../skills/query-builder/SKILL.md) | Writing explicit, typed queries: predicates, joins, unions, subqueries, `EXISTS`, `Iter` streaming, `Pluck`, aggregates, `Raw`, the `query.Repo`. |
 | [`orm-models`](../../skills/orm-models/SKILL.md) | Defining declarative models: structs + tags, `AutoMigrate`, the `orm.Repo`, associations (Load/Attach), hooks, soft delete. |
-| [`migrations`](../../skills/migrations/SKILL.md) | Evolving a schema: additive `AutoMigrate`, reviewable `GenerateMigration`, the migrate runner, `WritePair`. |
-| [`codegen`](../../skills/codegen/SKILL.md) | Generating typed columns/models/queries: `liteorm gen`, the sqlc plugin, the gorm porter. |
-| [`sqlite-search`](../../skills/sqlite-search/SKILL.md) | Adding SQLite vector, full-text (FTS5), or hybrid (RRF) search. |
+| [`migrations`](../../skills/migrations/SKILL.md) | Evolving a schema: additive `AutoMigrate`, reviewable `GenerateMigration`/`Diff`, the migrate runner (`Load`/`New`/`Up`/`Down`), `WritePair`. |
+| [`codegen`](../../skills/codegen/SKILL.md) | Generating typed code: columns from a Go type, models from a live DB, typed Go from annotated SQL, the sqlc plugin, the gorm porter. |
+| [`porting-from-gorm`](../../skills/porting-from-gorm/SKILL.md) | Migrating a gorm codebase: running on gorm tags as-is, rewriting to native `orm` tags, and adjusting for what differs. |
+| [`sqlite-search`](../../skills/sqlite-search/SKILL.md) | Adding SQLite vector (sqlite-vec), full-text (FTS5), or hybrid (RRF) search. |
+| [`field-codecs`](../../skills/field-codecs/SKILL.md) | Transforming a field on the way to/from the DB — JSON/gob, encrypt or compress at rest — without changing its Go type (`codec:` tag). |
+| [`large-objects`](../../skills/large-objects/SKILL.md) | Storing large/growing binary content in SQLite as streamed `io.ReaderAt`/`io.WriterAt` instead of whole `[]byte` (`orm.LOB`). |
+| [`encryption`](../../skills/encryption/SKILL.md) | Opening a SQLite database with transparent page-level at-rest encryption — key handling, reopening, constraints. |
+| [`vault`](../../skills/vault/SKILL.md) | Storing a whole SQLite database compressed and/or encrypted at rest in a gosqlite vault container. |
+| [`changesets`](../../skills/changesets/SKILL.md) | Capturing / applying / inverting / concatenating SQLite changesets (the SESSION extension) for audit logs, one-way replication, or undo. |
+| [`quicsql`](../../skills/quicsql/SKILL.md) | Connecting to a remote quicSQL server via the SQLite dialect — the `quicsql://` DSN or `sqlite.WrapDB`, mTLS/keyring, and which features work over the wire. |
 | [`postgres-advanced`](../../skills/postgres-advanced/SKILL.md) | Using Postgres LISTEN/NOTIFY or the typed JSONB / array operators. |
-| [`porting-from-gorm`](../../skills/porting-from-gorm/SKILL.md) | Migrating a gorm codebase: native gorm-tag reading and rewriting to native `orm` tags, and what differs. |
 | [`logging`](../../skills/logging/SKILL.md) | Tracing executed SQL while developing, via slog or the colored handler. |
+| [`observability`](../../skills/observability/SKILL.md) | Instrumenting with metrics / tracing / audit around every statement — the Observer seam (`WithObserver` / `QueryEvent`), distinct from slog logging. |
 | [`studio`](../../skills/studio/SKILL.md) | Mounting the embedded database studio, registering models, locking it down. |
-| [`pitfalls`](../../skills/pitfalls/SKILL.md) | Avoiding the gotchas that trip people up. |
+| [`pitfalls`](../../skills/pitfalls/SKILL.md) | Avoiding the gotchas around loading, soft delete, types, and dialect-gated operators — proactively or when code misbehaves. |
 
 Skills ship alongside the code and are updated with it, so they stay in lockstep with the API — a skill won't recommend a method that no longer exists or miss one that was just added.
 

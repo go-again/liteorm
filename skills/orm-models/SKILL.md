@@ -142,7 +142,7 @@ func (p *Post) BeforeCreate(ctx context.Context, ev *orm.Event[Post]) error {
 var _ orm.BeforeCreateHook[Post] = (*Post)(nil) // optional compile-time assert
 ```
 
-Available: `BeforeCreate` / `AfterCreate`, `BeforeUpdate` / `AfterUpdate`, `BeforeDelete` / `AfterDelete` — each `(ctx, *orm.Event[T]) error`.
+Available: `BeforeCreate` / `AfterCreate`, `BeforeUpdate` / `AfterUpdate`, `BeforeDelete` / `AfterDelete`, the write-common `BeforeSave` / `AfterSave` (both create and update), and `AfterFind` (fires after a read hydrates a row) — each `(ctx, *orm.Event[T]) error`.
 
 ## Soft delete
 

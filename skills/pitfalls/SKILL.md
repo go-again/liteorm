@@ -10,7 +10,7 @@ The gotchas that trip people up, with the fix.
 ## Associations
 
 - **No lazy loading.** Accessing `post.Comments` without first calling `orm.Load` gives a zero/empty value, not the rows. Load explicitly: `orm.Load[Post, Comment](ctx, sess, posts, "Comments")`. It is N+1-safe — exactly one query per call regardless of parent count.
-- **Nested eager load is not a dotted path.** Chain `orm.Load` one level at a time (load posts' authors, then those authors' relation).
+- **Nested eager load uses a dotted path.** `orm.LoadPath[Post](ctx, sess, posts, "Author.Company")` (or `Preloader.With("A.B")`) walks it in one call — one batched query per segment, still N+1-safe. A single `orm.Load` loads just one relation level.
 - **`orm.Attach` for m2m links** — inserting into a join table is a separate call; `Load` reads, `Attach` writes.
 
 ## Soft delete
