@@ -3,12 +3,12 @@ module liteorm.org/conformance
 go 1.25.7
 
 require (
-	liteorm.org v0.13.0
-	liteorm.org/dialect/mssql v0.13.0
-	liteorm.org/dialect/mysql v0.13.0
-	liteorm.org/dialect/postgres v0.13.0
-	liteorm.org/dialect/sqlite v0.13.0
-	liteorm.org/gen v0.13.0
+	liteorm.org v0.14.0
+	liteorm.org/dialect/mssql v0.14.0
+	liteorm.org/dialect/mysql v0.14.0
+	liteorm.org/dialect/postgres v0.14.0
+	liteorm.org/dialect/sqlite v0.14.0
+	liteorm.org/gen v0.14.0
 )
 
 require (
@@ -31,13 +31,13 @@ require (
 	golang.org/x/sync v0.21.0 // indirect
 	golang.org/x/sys v0.46.0 // indirect
 	golang.org/x/text v0.38.0 // indirect
-	gosqlite.org v0.12.0 // indirect
+	gosqlite.org v0.13.0 // indirect
 	gosqlite.org/vfs/crypto v0.12.0 // indirect
 	lukechampine.com/adiantum v1.1.1 // indirect
-	modernc.org/libc v1.72.3 // indirect
+	modernc.org/libc v1.73.4 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
-	modernc.org/sqlite v1.52.0 // indirect
+	modernc.org/sqlite v1.53.0 // indirect
 )
 
 replace liteorm.org => ..
