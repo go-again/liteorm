@@ -2,7 +2,6 @@ package search
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -11,6 +10,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/dialect/sqlite"
+	"liteorm.org/internal/scan"
 	"liteorm.org/orm"
 )
 
@@ -47,6 +47,13 @@ func (s *Searcher[T]) Vector(ctx context.Context, query []float32, k int) ([]Hit
 	if err != nil {
 		return nil, err
 	}
+	if isRemote(s.sess) { // no local *gosqlite.DB: run the KNN as SQL on the server
+		items, err := vectorScoredSQL(ctx, s.sess, spec, query, k)
+		if err != nil {
+			return nil, err
+		}
+		return loadHits[T](ctx, s.sess, items)
+	}
 	if !spec.RowidKeyed() {
 		return knnKeyed[T](ctx, s.sess, spec, query, k) // non-integer (e.g. string) key
 	}
@@ -67,6 +74,13 @@ func (s *Searcher[T]) FullText(ctx context.Context, q Query, k int) ([]Hit[T], e
 	spec, err := targetSpec[T](dialect.SearchFullText, "full-text", s.field)
 	if err != nil {
 		return nil, err
+	}
+	if isRemote(s.sess) { // no local *gosqlite.DB: run the MATCH as SQL on the server
+		items, err := ftsScoredSQL(ctx, s.sess, spec, q, k)
+		if err != nil {
+			return nil, err
+		}
+		return loadHits[T](ctx, s.sess, items)
 	}
 	f, err := OpenFullText(s.sess, spec.Name, spec.Columns...)
 	if err != nil {
@@ -90,6 +104,9 @@ func (s *Searcher[T]) Hybrid(ctx context.Context, query []float32, q Query, k in
 	fspec, err := targetSpec[T](dialect.SearchFullText, "full-text", s.field)
 	if err != nil {
 		return nil, err
+	}
+	if isRemote(s.sess) { // no local *gosqlite.DB: run both searches as SQL, fuse in Go
+		return hybridSQL[T](ctx, s.sess, vspec, fspec, query, q, k, fuse...)
 	}
 	v, err := OpenVector(s.sess, vspec.Name, vspec.Dim, metricToken(vspec.Metric))
 	if err != nil {
@@ -191,21 +208,36 @@ func scoredKeys(s []Scored) []scoredKey {
 	return out
 }
 
-// loadHits loads each scored key's model through the orm Repo (so soft-deleted
-// rows are excluded and scopes apply), preserving rank order. Missing rows are
-// skipped. Keys are int64 or string, so Repo.Get addresses either PK shape.
+// loadHits hydrates each scored key's model through the orm Repo (so soft-deleted
+// rows are excluded and scopes apply), preserving rank order; missing rows are
+// skipped. It fetches every hit in ONE query via GetByKeys rather than one Get per
+// key — over a remote quicSQL session the per-key form is k network round-trips.
+// Keys are int64 or string.
 func loadHits[T any](ctx context.Context, sess liteorm.Session, items []scoredKey) ([]Hit[T], error) {
-	repo := orm.NewRepo[T](sess)
+	if len(items) == 0 {
+		return nil, nil
+	}
+	keys := make([]any, len(items))
+	for i, it := range items {
+		keys[i] = it.key
+	}
+	rows, err := orm.NewRepo[T](sess).GetByKeys(ctx, keys...)
+	if err != nil {
+		return nil, err
+	}
+	// Index rows by primary key so scores re-attach in rank order. fmt.Sprint keys
+	// by value, independent of the PK's Go integer width.
+	byKey := make(map[string]*T, len(rows))
+	for i := range rows {
+		if pk, ok := scan.PrimaryKeyValue(&rows[i]); ok {
+			byKey[fmt.Sprint(pk)] = &rows[i]
+		}
+	}
 	out := make([]Hit[T], 0, len(items))
 	for _, it := range items {
-		row, err := repo.Get(ctx, it.key)
-		if errors.Is(err, liteorm.ErrNoRows) {
-			continue
+		if row, ok := byKey[fmt.Sprint(it.key)]; ok {
+			out = append(out, Hit[T]{Model: *row, Score: it.score})
 		}
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, Hit[T]{Model: row, Score: it.score})
 	}
 	return out, nil
 }

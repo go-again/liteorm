@@ -479,6 +479,20 @@ func SetPrimaryKey[T any](v *T, id int64) {
 	}
 }
 
+// PrimaryKeyValue returns v's primary-key field value (int64, string, …) as an any
+// — the read counterpart of SetPrimaryKey. It reports false for a type with no
+// primary key.
+func PrimaryKeyValue[T any](v *T) (any, bool) {
+	p := planFor[T]()
+	rv := reflect.ValueOf(v).Elem()
+	for _, f := range p.fields {
+		if f.pk {
+			return fieldByIndexAlloc(rv, f.index).Interface(), true
+		}
+	}
+	return nil, false
+}
+
 func fieldByIndexAlloc(v reflect.Value, index []int) reflect.Value {
 	for i, x := range index {
 		if i > 0 && v.Kind() == reflect.Pointer {
