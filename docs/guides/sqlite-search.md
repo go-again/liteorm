@@ -143,5 +143,6 @@ rows, _ := query.Select[Doc](db).Where(frag, args...).All(ctx)
 
 - `examples/search` — the declarative path and the low-level building blocks, end to end.
 - [SQLite changeset](sqlite-changeset.md) — the other SQLite-only extension.
+- [Remote SQLite (quicSQL)](quicsql.md) — search runs server-side over a remote database (which must have `vec0` registered).
 - [Backends reference](../reference/backends.md) — the SQLite backend, how to open it, and at-rest encryption.
 - Full API: [`liteorm.org/dialect/sqlite/search`](https://pkg.go.dev/liteorm.org/dialect/sqlite/search) and [`liteorm.org/dialect/sqlite`](https://pkg.go.dev/liteorm.org/dialect/sqlite).

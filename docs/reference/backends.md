@@ -18,6 +18,8 @@ db, err := sqlite.OpenConfig(cfg)                    // full gosqlite.Config: cu
 
 The DSN is a filesystem path (or `:memory:`). SQLite is the only backend with the advanced search and changeset extensions — see [SQLite search](../guides/sqlite-search.md) and [SQLite changesets](../guides/sqlite-changeset.md).
 
+**Remote (quicSQL).** The same SQLite dialect can target a remote server — [quicSQL](https://quicsql.net) — through a `quicsql://` DSN or `sqlite.WrapDB`, with the identical capability set below. Search, changesets, and whole-object large objects all run server-side; only *streaming* (partial `io.ReaderAt`/`io.WriterAt`) blob I/O is local-only. See [Remote SQLite with quicSQL](../guides/quicsql.md).
+
 **At-rest encryption.** `sqlite.OpenEncrypted` opens an encrypted database using the default Adiantum cipher with a 32-byte key; the on-disk file is ciphertext and reopens only with the same key. Encryption refuses `:memory:` and is mutually exclusive with a custom VFS; the recommended pragma preset still applies.
 
 ```go

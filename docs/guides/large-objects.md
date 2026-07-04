@@ -110,3 +110,4 @@ A few properties follow from the engine borrowing a pooled connection per operat
 
 - The runnable `examples/largeobjects` shows store, range-read, checksum-by-streaming, and delete end to end.
 - For *small* binary values that fit in memory, a plain `[]byte` field is simpler — reach for a large object only when the content is big or grows.
+- Over [quicSQL](quicsql.md) (remote SQLite), whole-object operations (`WriteFrom`/`ReadAll`/`Size`/`Drop`) work; the *streaming* handle API is local-only — over the wire, objects move whole.

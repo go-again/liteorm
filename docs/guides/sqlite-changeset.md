@@ -74,5 +74,6 @@ combined, err := changeset.Concat(ctx, db, csA, csB)
 ## See also
 
 - [SQLite search](sqlite-search.md) — the other SQLite-only extension.
+- [Remote SQLite (quicSQL)](quicsql.md) — capture/apply/invert/concat run server-side over a remote database.
 - [Backends reference](../reference/backends.md) — the SQLite backend.
 - Full API: [`liteorm.org/dialect/sqlite/changeset`](https://pkg.go.dev/liteorm.org/dialect/sqlite/changeset).

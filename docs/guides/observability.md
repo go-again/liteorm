@@ -19,9 +19,9 @@ db, _ := sqlite.Open("app.db", liteorm.WithObserver(metrics, tracing))
 
 The `QueryEvent` carries `Op` (`liteorm.MsgQuery` for a query, `liteorm.MsgExec` for a statement), `SQL`, `Args`, `Start`, `Duration`, `Rows` (rows affected for an Exec; `-1` for a query), and `Err`.
 
-## Metrics
+## A Prometheus-style metrics recipe
 
-`AfterQuery` is a natural metrics hook — count statements and observe latency, labelled by operation:
+`AfterQuery` is a natural metrics hook: it fires once per statement with the operation, the elapsed time, and the error already filled in. Define two vectors — a counter for throughput/errors and a histogram for latency — and label both by `Op` so you can slice queries from execs:
 
 ```go
 type metrics struct {
@@ -29,6 +29,26 @@ type metrics struct {
 	latency *prometheus.HistogramVec
 }
 
+func newMetrics(reg prometheus.Registerer) metrics {
+	m := metrics{
+		count: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "liteorm_statements_total",
+			Help: "Statements executed, by operation and status.",
+		}, []string{"op", "status"}),
+		latency: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "liteorm_statement_duration_seconds",
+			Help:    "Statement execution latency.",
+			Buckets: prometheus.DefBuckets,
+		}, []string{"op"}),
+	}
+	reg.MustRegister(m.count, m.latency)
+	return m
+}
+```
+
+`BeforeQuery` has nothing to do here — return the context unchanged. Do all the work in `AfterQuery`:
+
+```go
 func (m metrics) BeforeQuery(ctx context.Context, _ *liteorm.QueryEvent) context.Context {
 	return ctx
 }
@@ -43,29 +63,46 @@ func (m metrics) AfterQuery(_ context.Context, ev *liteorm.QueryEvent) {
 }
 ```
 
-## Tracing
+`ev.Op` is one of two low-cardinality constants — `liteorm.MsgQuery` (a `SELECT`, or a `RETURNING` write read back) or `liteorm.MsgExec` (an `INSERT`/`UPDATE`/`DELETE`/DDL) — so it is safe as a label; **never** label by `ev.SQL` or `ev.Args`, which are unbounded. Register it at open time:
 
-For tracing, open a span in `BeforeQuery`, stash it on the returned context, and close it in `AfterQuery` — the context LiteORM threads between the two is what carries the span:
+```go
+db, _ := sqlite.Open("app.db", liteorm.WithObserver(newMetrics(prometheus.DefaultRegisterer)))
+```
+
+If you also want rows-affected as a metric, `ev.Rows` holds the count for an exec (and `-1` for a query — skip it then).
+
+## An OpenTelemetry-style tracing recipe
+
+Tracing is what the threaded context is *for*. Open a span in `BeforeQuery`, return the span-bearing context, and end that span in `AfterQuery` — LiteORM hands you back the exact context you returned, so the span is trivially recoverable with `trace.SpanFromContext`:
 
 ```go
 type tracing struct{ tracer trace.Tracer }
 
 func (t tracing) BeforeQuery(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
-	ctx, span := t.tracer.Start(ctx, ev.Op)
-	span.SetAttributes(attribute.String("db.statement", ev.SQL))
-	return ctx
+	ctx, span := t.tracer.Start(ctx, "db."+ev.Op,
+		trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(
+			semconv.DBSystemKey.String("sql"),
+			semconv.DBStatementKey.String(ev.SQL),
+		),
+	)
+	return ctx // the returned ctx carries the span forward to AfterQuery
 }
 
 func (t tracing) AfterQuery(ctx context.Context, ev *liteorm.QueryEvent) {
 	span := trace.SpanFromContext(ctx)
+	if ev.Rows >= 0 {
+		span.SetAttributes(attribute.Int64("db.rows_affected", ev.Rows))
+	}
 	if ev.Err != nil {
 		span.RecordError(ev.Err)
+		span.SetStatus(codes.Error, ev.Err.Error())
 	}
 	span.End()
 }
 ```
 
-Because the span lives on the context and that context is threaded into the statement's own execution, child spans started by the driver (or by your `AfterQuery` of an outer observer) nest correctly.
+Because the span lives on the context and that context is threaded into the statement's own execution, the DB span nests under whatever request span is already on the incoming `ctx`, and any child spans started by the driver — or by the `AfterQuery` of an outer observer — nest correctly under it. Mind the redaction note below before attaching `ev.SQL`/`ev.Args` to a span in production — `ev.Args` is never redacted for observers — and see [security](security.md) for the broader audit picture.
 
 ## Notes
 
@@ -77,4 +114,6 @@ Because the span lives on the context and that context is threaded into the stat
 ## See also
 
 - [Logging](logging.md) — the built-in `slog` statement log that rides this same seam.
+- [Security](security.md) — auditing via observers/changesets and redacting secrets before they reach a sink.
+- [Performance](performance.md) — the zero-overhead fast path and pool-stats sampling.
 - API reference: [pkg.go.dev/liteorm.org](https://pkg.go.dev/liteorm.org) (`Observer`, `QueryEvent`, `WithObserver`).

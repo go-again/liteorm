@@ -20,8 +20,11 @@ Each `SKILL.md` begins with YAML frontmatter (`name` + a one-sentence `descripti
 | [large-objects](large-objects/SKILL.md) | Storing large/growing binary content (files, uploads, blobs) in SQLite as streamed `io.ReaderAt`/`io.WriterAt` via an `orm.LOB` field. |
 | [encryption](encryption/SKILL.md) | Opening a SQLite database with at-rest (transparent page-level) encryption: keys, reopening, constraints. |
 | [vault](vault/SKILL.md) | Storing a whole SQLite database compressed and/or encrypted at rest in a gosqlite vfs/vault container (live, per-transaction durable): the `vault` subpackage. |
+| [changesets](changesets/SKILL.md) | Capturing / applying / inverting / concatenating SQLite changesets (the SESSION extension) for audit logs, one-way replication, or undo. |
+| [quicsql](quicsql/SKILL.md) | Connecting to a remote quicSQL server (`quicsql.net`) via the SQLite dialect — the `quicsql://` DSN or `sqlite.WrapDB`, mTLS/keyring auth, and remote feature scope. |
 | [postgres-advanced](postgres-advanced/SKILL.md) | Postgres LISTEN/NOTIFY, and JSONB / array typed operators. |
 | [porting-from-gorm](porting-from-gorm/SKILL.md) | Migrating a gorm codebase: native gorm-tag reading and rewriting to native `orm` tags; what differs. |
 | [logging](logging/SKILL.md) | Seeing/tracing executed SQL while developing: debug logging via slog or the colored handler, traced to your code. |
+| [observability](observability/SKILL.md) | Instrumenting with metrics / tracing / audit around every statement — the Observer seam (`WithObserver` / `QueryEvent`), distinct from slog logging. |
 | [studio](studio/SKILL.md) | Adding the embedded database studio (admin GUI): mounting the `http.Handler`, registering models, locking it down. |
 | [pitfalls](pitfalls/SKILL.md) | Avoiding the gotchas that trip people up. |
