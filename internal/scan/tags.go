@@ -21,7 +21,8 @@ type ColumnInfo struct {
 // db > orm > gorm. A field whose tags give no column name gets the default name
 // for its Go name under the process-wide naming strategy — except a field that
 // itself carries a gorm tag, which always gets GORM's name, as GORM would have
-// created it. The rule is per field: an untagged field stays on the active
+// created it, even when an orm or db tag with an empty name sits beside it
+// (`orm:",notnull" gorm:"not null"`). The rule is per field: an untagged field stays on the active
 // strategy even when other fields of its model carry gorm tags. Shared by the
 // scanner and the orm schema builder so both front-ends agree on column
 // identity — a gorm-annotated model works in `query` and `orm` alike.
@@ -39,7 +40,8 @@ func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
 			return ColumnInfo{Skip: true}, nil
 		}
 		opts := optionMap(rest)
-		ci := finalize(sf, n, name, has(opts, OptPK), has(opts, OptAutoIncrement), has(opts, OptNoAuto))
+		nn, name := gormFallback(sf, n, name)
+		ci := finalize(sf, nn, name, has(opts, OptPK), has(opts, OptAutoIncrement), has(opts, OptNoAuto))
 		ci.Codec = opts[OptCodec]
 		return ci, nil
 	}
@@ -53,26 +55,50 @@ func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
 		if err != nil {
 			return ColumnInfo{}, err
 		}
-		ci := finalize(sf, n, name, has(opts, OptPK), has(opts, OptAutoIncrement), has(opts, OptNoAuto))
+		nn, name := gormFallback(sf, n, name)
+		ci := finalize(sf, nn, name, has(opts, OptPK), has(opts, OptAutoIncrement), has(opts, OptNoAuto))
 		ci.Codec = opts[OptCodec]
 		return ci, nil
 	}
 	if tag, ok := sf.Tag.Lookup("gorm"); ok {
-		g := ParseGormTag(tag)
+		g := gormOptions(tag)
 		if _, skip := g["-"]; skip {
 			return ColumnInfo{Skip: true}, nil
 		}
-		_, pk := g["primarykey"]
-		_, auto := g["autoincrement"]
-		ci := finalize(sf, GormNaming, g["column"], pk, auto, false)
-		if s := g["serializer"]; s != "" {
-			ci.Codec = s
-		} else {
-			ci.Codec = g["codec"]
-		}
+		ci := finalize(sf, GormNaming, g[OptColumn], has(g, OptPK), has(g, OptAutoIncrement), false)
+		ci.Codec = g[OptCodec]
 		return ci, nil
 	}
 	return finalize(sf, n, "", false, false, false), nil
+}
+
+// gormFallback completes a column name an orm or db tag left empty: a field
+// that also carries a gorm tag gets the gorm tag's column, else GORM's name for
+// the field, because GORM created that column. Otherwise name and n are
+// returned unchanged.
+func gormFallback(sf reflect.StructField, n Naming, name string) (Naming, string) {
+	if name != "" {
+		return n, name
+	}
+	tag, ok := sf.Tag.Lookup("gorm")
+	if !ok {
+		return n, name
+	}
+	return GormNaming, gormOptions(tag)[OptColumn]
+}
+
+// gormOptions parses a gorm tag into options keyed by canonical option key (see
+// OptionKey), so every accepted spelling — primaryKey, primary_key, serializer —
+// reads the same. A later duplicate overrides an earlier one, as in GORM.
+func gormOptions(tag string) map[string]string {
+	out := map[string]string{}
+	for part := range strings.SplitSeq(tag, ";") {
+		k, v, _ := strings.Cut(part, ":")
+		if k = strings.TrimSpace(k); k != "" {
+			out[OptionKey(k)] = strings.TrimSpace(v)
+		}
+	}
+	return out
 }
 
 // ormColumnName returns the explicit column name an orm tag gives (empty for

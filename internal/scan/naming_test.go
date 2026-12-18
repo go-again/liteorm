@@ -264,3 +264,59 @@ func (noRows) Scan(...any) error          { return nil }
 func (noRows) Columns() ([]string, error) { return nil, nil }
 func (noRows) Close() error               { return nil }
 func (noRows) Err() error                 { return nil }
+
+// TestGormTaggedFieldWithUnnamedOrmTag: an orm or db tag that names no column
+// doesn't take a gorm-tagged field off GORM's name; the gorm tag's own column:
+// fills the gap too.
+func TestGormTaggedFieldWithUnnamedOrmTag(t *testing.T) {
+	type m struct {
+		APIKey   string `orm:",notnull" gorm:"not null"`
+		TLSMode  string `db:",pk" gorm:"not null"`
+		HTTPPort int    `orm:",notnull" gorm:"column:listen_port"`
+		IPAddr   string `orm:"addr" gorm:"not null"` // the orm name wins
+		UIName   string `orm:",notnull"`             // no gorm tag: active strategy
+	}
+	want := map[string]string{
+		"APIKey": "api_key", "TLSMode": "tls_mode", "HTTPPort": "listen_port",
+		"IPAddr": "addr", "UIName": "uiname",
+	}
+	rt := reflect.TypeFor[m]()
+	for i := range rt.NumField() {
+		sf := rt.Field(i)
+		ci, err := ResolveColumn(sf)
+		if err != nil || ci.Name != want[sf.Name] {
+			t.Errorf("%s resolves to %q, %v; want %q", sf.Name, ci.Name, err, want[sf.Name])
+		}
+	}
+}
+
+// TestGormTagOptionSpellings: gorm tag options resolve through the option
+// registry, so every spelling GORM accepts takes effect.
+func TestGormTagOptionSpellings(t *testing.T) {
+	type m struct {
+		Code   int    `gorm:"primary_key"`
+		Seq    int    `gorm:"AUTOINCREMENT"`
+		Prefs  []byte `gorm:"serializer:json"`
+		Legacy string `gorm:"COLUMN:old_name"`
+	}
+	rt := reflect.TypeFor[m]()
+	ci := func(i int) ColumnInfo {
+		c, err := ResolveColumn(rt.Field(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if c := ci(0); !c.PK {
+		t.Errorf(`gorm:"primary_key" is not a primary key: %+v`, c)
+	}
+	if c := ci(1); !c.Auto {
+		t.Errorf(`gorm:"AUTOINCREMENT" is not auto-increment: %+v`, c)
+	}
+	if c := ci(2); c.Codec != "json" {
+		t.Errorf(`gorm:"serializer:json" codec = %q, want json`, c.Codec)
+	}
+	if c := ci(3); c.Name != "old_name" {
+		t.Errorf(`gorm:"COLUMN:old_name" column = %q, want old_name`, c.Name)
+	}
+}
