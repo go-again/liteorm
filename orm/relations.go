@@ -264,52 +264,43 @@ func inferM2M(owner, target reflect.Type, sf reflect.StructField, idx []int, s *
 	}, nil
 }
 
-// ormRelOpts splits a relation field's `orm:"..."` tag into key:value options.
-// Unlike a column field, EVERY comma token is a directive (there is no leading
-// column name), so all tokens are processed.
-func ormRelOpts(sf reflect.StructField) (map[string]string, bool) {
-	tag, ok := sf.Tag.Lookup("orm")
-	if !ok {
-		return nil, false
-	}
+// relationOptions reads a relation field's options, keyed by canonical option
+// name (scan.OptionKey): from its `orm:"..."` tag when it has one — where EVERY
+// comma token is an option, there being no leading column name — else from its
+// gorm tag. The first occurrence of a key wins.
+func relationOptions(sf reflect.StructField) map[string]string {
 	out := map[string]string{}
-	for o := range strings.SplitSeq(tag, ",") {
-		k, v, _ := strings.Cut(strings.TrimSpace(o), ":")
-		out[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+	add := func(k, v string) {
+		k = scan.OptionKey(k)
+		if _, dup := out[k]; !dup {
+			out[k] = strings.TrimSpace(v)
+		}
 	}
-	return out, true
+	if tag, ok := sf.Tag.Lookup("orm"); ok {
+		for o := range strings.SplitSeq(tag, ",") {
+			k, v, _ := strings.Cut(o, ":")
+			add(k, v)
+		}
+		return out
+	}
+	if tag, ok := sf.Tag.Lookup("gorm"); ok {
+		for part := range strings.SplitSeq(tag, ";") {
+			if k, v, _ := strings.Cut(part, ":"); strings.TrimSpace(k) != "" {
+				add(k, v)
+			}
+		}
+	}
+	return out
 }
 
 func m2mTable(sf reflect.StructField) (string, bool) {
-	if o, ok := ormRelOpts(sf); ok {
-		if v, ok := o["m2m"]; ok {
-			return v, true
-		}
-		if v, ok := o["many2many"]; ok {
-			return v, true
-		}
-		return "", false
-	}
-	if tag, ok := sf.Tag.Lookup("gorm"); ok {
-		if v, ok := scan.ParseGormTag(tag)["many2many"]; ok {
-			return v, true
-		}
-	}
-	return "", false
+	v, ok := relationOptions(sf)[scan.OptM2M]
+	return v, ok
 }
 
 func joinKeys(sf reflect.StructField) (ownerFK, targetFK string) {
-	if o, ok := ormRelOpts(sf); ok {
-		ownerFK = firstNonEmpty(o["joinfk"], o["joinforeignkey"])
-		targetFK = firstNonEmpty(o["joinref"], o["joinreferences"])
-		return ownerFK, targetFK
-	}
-	if tag, ok := sf.Tag.Lookup("gorm"); ok {
-		g := scan.ParseGormTag(tag)
-		ownerFK = g["joinforeignkey"]
-		targetFK = g["joinreferences"]
-	}
-	return ownerFK, targetFK
+	o := relationOptions(sf)
+	return o[scan.OptJoinFK], o[scan.OptJoinRef]
 }
 
 // polymorphicSpec reads a polymorphic relation tag from a field's orm or gorm
@@ -318,55 +309,27 @@ func joinKeys(sf reflect.StructField) (ownerFK, targetFK string) {
 // override those column names and polymorphicValue overrides the constant written
 // to the type column. It returns ok=false when no polymorphic tag is present.
 func polymorphicSpec(sf reflect.StructField) (name, idCol, typeCol, value string, ok bool) {
-	var m map[string]string
-	if o, has := ormRelOpts(sf); has {
-		m = o
-	} else if tag, has := sf.Tag.Lookup("gorm"); has {
-		m = scan.ParseGormTag(tag)
-	}
-	name = firstNonEmpty(m["polymorphic"], m["poly"])
+	m := relationOptions(sf)
+	name = m[scan.OptPolymorphic]
 	if name == "" {
 		return "", "", "", "", false
 	}
-	return name, m["polymorphicid"], m["polymorphictype"], m["polymorphicvalue"], true
+	return name, m[scan.OptPolymorphicID], m[scan.OptPolymorphicType], m[scan.OptPolymorphicValue], true
 }
 
 // relWantsConstraint reports whether a relation field opts into a FOREIGN KEY
 // constraint via a `constraint:` tag (gorm spelling read too). The value is not
 // interpreted — its presence is the opt-in.
 func relWantsConstraint(sf reflect.StructField) bool {
-	if o, ok := ormRelOpts(sf); ok {
-		_, has := o["constraint"]
-		return has
-	}
-	if tag, ok := sf.Tag.Lookup("gorm"); ok {
-		_, has := scan.ParseGormTag(tag)["constraint"]
-		return has
-	}
-	return false
+	_, has := relationOptions(sf)[scan.OptConstraint]
+	return has
 }
 
 // relTagOverride reads fk/references overrides from a relation field's tags. The
 // values may be column names or Go field names (resolved later via resolveCol).
 func relTagOverride(sf reflect.StructField) (fk, references string) {
-	if o, ok := ormRelOpts(sf); ok {
-		fk = firstNonEmpty(o["fk"], o["foreignkey"])
-		references = firstNonEmpty(o["references"], o["ref"])
-		return fk, references
-	}
-	if tag, ok := sf.Tag.Lookup("gorm"); ok {
-		g := scan.ParseGormTag(tag)
-		fk = g["foreignkey"]
-		references = g["references"]
-	}
-	return fk, references
-}
-
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
+	o := relationOptions(sf)
+	return o[scan.OptFK], o[scan.OptReferences]
 }
 
 // keyCandidates returns the column names an inferred relation key may have,

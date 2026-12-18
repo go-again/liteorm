@@ -341,35 +341,35 @@ func readFieldMeta(sf reflect.StructField) fieldMeta {
 	m := fieldMeta{readable: true, writable: true}
 	for k, v := range tagOptions(sf) {
 		switch scan.OptionKey(k) {
-		case "notnull":
+		case scan.OptNotNull:
 			m.notNull = true
-		case "unique", "uniqueindex":
+		case scan.OptUnique, scan.OptUniqueIndex:
 			m.unique = true
-		case "index":
+		case scan.OptIndex:
 			m.index, m.indexName = true, v
-		case "soft_delete":
+		case scan.OptSoftDelete:
 			m.softDelete = true
-		case "default":
+		case scan.OptDefault:
 			m.hasDef, m.def = true, v
-		case "type":
+		case scan.OptType:
 			m.typeOverride = v
-		case "size":
+		case scan.OptSize:
 			m.size = atoi(v)
-		case "autocreatetime":
+		case scan.OptAutoCreateTime:
 			m.autoCreate = true
-		case "autoupdatetime":
+		case scan.OptAutoUpdateTime:
 			m.autoUpdate = true
-		case "check":
+		case scan.OptCheck:
 			m.check = v
-		case "readonly":
+		case scan.OptReadOnly:
 			m.writable = false
-		case "writeonly":
+		case scan.OptWriteOnly:
 			m.readable = false
-		case "->": // gorm read permission
+		case scan.OptReadPerm:
 			if v == "false" {
 				m.readable = false
 			}
-		case "<-": // gorm write permission
+		case scan.OptWritePerm:
 			if v == "false" {
 				m.writable = false
 			}

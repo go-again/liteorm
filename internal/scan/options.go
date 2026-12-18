@@ -2,10 +2,10 @@ package scan
 
 import "strings"
 
-// The tag option keys the orm and query front-ends understand on a column
-// field, in canonical spelling. OptionKey maps every accepted spelling (orm and
-// gorm forms, any case) onto one of these, so each parser switches on a single
-// registry instead of its own list of aliases.
+// The tag option keys the orm and query front-ends understand, in canonical
+// spelling: column options, then relation options. OptionKey maps every
+// accepted spelling (orm and gorm forms, any case) onto one of these, so each
+// parser switches on a single registry instead of its own list of aliases.
 const (
 	OptColumn         = "column"
 	OptPK             = "pk"
@@ -27,6 +27,19 @@ const (
 	OptWriteOnly      = "writeonly"
 	OptEmbedded       = "embedded"
 	OptEmbeddedPrefix = "embeddedprefix"
+	OptReadPerm       = "->" // gorm read permission (->:false = write-only)
+	OptWritePerm      = "<-" // gorm write permission (<-:false = read-only)
+
+	OptFK               = "fk"
+	OptReferences       = "references"
+	OptM2M              = "m2m"
+	OptJoinFK           = "joinfk"
+	OptJoinRef          = "joinref"
+	OptPolymorphic      = "polymorphic"
+	OptPolymorphicID    = "polymorphicid"
+	OptPolymorphicType  = "polymorphictype"
+	OptPolymorphicValue = "polymorphicvalue"
+	OptConstraint       = "constraint"
 )
 
 // optionAliases maps alternate spellings onto canonical option keys.
@@ -39,6 +52,13 @@ var optionAliases = map[string]string{
 	"serializer":  OptCodec,
 	"embed":       OptEmbedded,
 	"prefix":      OptEmbeddedPrefix,
+
+	"foreignkey":     OptFK,
+	"ref":            OptReferences,
+	"many2many":      OptM2M,
+	"joinforeignkey": OptJoinFK,
+	"joinreferences": OptJoinRef,
+	"poly":           OptPolymorphic,
 }
 
 // flagOptions are the canonical keys that are meaningful on their own, with no

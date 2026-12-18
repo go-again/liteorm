@@ -1,6 +1,7 @@
 package orm_test
 
 import (
+	"database/sql"
 	"strings"
 	"testing"
 
@@ -235,5 +236,44 @@ func TestRelationKeyCandidatesUnderNativeNaming(t *testing.T) {
 	}
 	if _, err := orm.SchemaOf[NoKey](); err == nil || !strings.Contains(err.Error(), `"sku_id" or "sk_uid"`) {
 		t.Errorf("NoKey error = %v, want both candidates named", err)
+	}
+}
+
+type regOwner struct {
+	ID    int64
+	Items []regItem `orm:"ForeignKey:OwnerRef"` // alias, any case
+	Tags  []regItem `gorm:"foreignKey:OwnerRef"`
+}
+
+type regItem struct {
+	ID        int64
+	OwnerRef  int64
+	DeletedAt sql.NullTime `gorm:"softDelete"`
+	Note      string       `gorm:"NOT NULL"`
+}
+
+// TestOptionRegistryAliases: column and relation options resolve through one
+// registry, so every accepted spelling (orm or gorm, any case) is honoured.
+func TestOptionRegistryAliases(t *testing.T) {
+	o, err := orm.SchemaOf[regOwner]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Items", "Tags"} {
+		if rel := o.Relations[name]; rel == nil || rel.TargetKey != "owner_ref" {
+			t.Errorf("%s = %+v, want has-many on owner_ref", name, rel)
+		}
+	}
+	it, err := orm.SchemaOf[regItem]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it.SoftDelete == nil || it.SoftDelete.Column != "deleted_at" {
+		t.Errorf("gorm softDelete not recognised: %+v", it.SoftDelete)
+	}
+	for _, f := range it.Fields {
+		if f.GoName == "Note" && !f.NotNull {
+			t.Error("gorm NOT NULL not recognised")
+		}
 	}
 }
