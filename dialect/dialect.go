@@ -62,10 +62,15 @@ const (
 	FeatMatch
 	// FeatFunctionalIndex: an index key part may be an expression (SQLite,
 	// Postgres, MySQL 8.0.13+). MariaDB and older MySQL lack it; SQL Server
-	// indexes computed columns instead. AutoMigrate checks it on MySQL, which has
-	// no partial indexes, before building a soft-delete unique index as a
-	// functional one.
+	// indexes computed columns instead. On a dialect without FeatPartialIndex,
+	// AutoMigrate uses it to build a soft-delete unique index as a functional
+	// one.
 	FeatFunctionalIndex
+	// FeatPartialIndex: CREATE INDEX … WHERE <predicate> (SQLite, Postgres, SQL
+	// Server; not MySQL or MariaDB). AutoMigrate builds a soft-delete unique
+	// index, and any index with a where: predicate, as a partial index only on a
+	// dialect with this flag.
+	FeatPartialIndex
 )
 
 // Has reports whether f includes all of the given feature bits.
@@ -179,8 +184,14 @@ type QueryPlanExplainer interface {
 //
 // Indexes backing the primary key are excluded; indexes backing UNIQUE
 // constraints are included.
+//
+// ForeignKeyColumnsQuery returns SQL yielding one row per referencing column of
+// the table's foreign keys, a single `col` TEXT column, resolving the table the
+// same way as IndexDefinitionsQuery. Schema diffing uses it to leave alone a
+// non-unique index a foreign key may need.
 type IndexDefinitionIntrospector interface {
 	IndexDefinitionsQuery(table string) string
+	ForeignKeyColumnsQuery(table string) string
 }
 
 // SearchKind distinguishes the sidecar kinds a [SearchProvisioner] builds.

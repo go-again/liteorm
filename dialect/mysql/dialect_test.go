@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"errors"
 	"testing"
 
 	"liteorm.org/dialect"
@@ -30,5 +31,22 @@ func TestDialectFor(t *testing.T) {
 	}
 	if dialectFor(true, "8.0.36") != sqlgen.MySQL {
 		t.Error("a modern MySQL server should get the default MySQL dialect")
+	}
+}
+
+// A failed capability probe falls back to the variant without functional
+// indexes instead of failing Open.
+func TestProbeDialectFallsBack(t *testing.T) {
+	refused := errors.New("SELECT command denied")
+	d, err := probeDialect(func(...any) error { return refused })
+	if !errors.Is(err, refused) || d != sqlgen.MySQLWithoutFunctionalIndexes {
+		t.Errorf("probeDialect after a failed probe = %v, %v; want the variant without functional indexes and the error", d, err)
+	}
+	d, err = probeDialect(func(dest ...any) error {
+		*dest[0].(*int), *dest[1].(*string) = 1, "8.0.36"
+		return nil
+	})
+	if err != nil || d != sqlgen.MySQL {
+		t.Errorf("probeDialect on MySQL 8.0.36 = %v, %v; want sqlgen.MySQL", d, err)
 	}
 }

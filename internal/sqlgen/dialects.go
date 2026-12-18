@@ -53,7 +53,8 @@ func (sqliteDialect) Name() string { return "sqlite" }
 func (sqliteDialect) Features() dialect.Feature {
 	return dialect.FeatReturning | dialect.FeatInsertOnConflict | dialect.FeatCTE |
 		dialect.FeatJSON | dialect.FeatLastInsertID | dialect.FeatIntersectExcept |
-		dialect.FeatUpdateFrom | dialect.FeatMatch | dialect.FeatFunctionalIndex
+		dialect.FeatUpdateFrom | dialect.FeatMatch | dialect.FeatFunctionalIndex |
+		dialect.FeatPartialIndex
 }
 func (sqliteDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (sqliteDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '"', '"', ident) }
@@ -81,6 +82,9 @@ JOIN pragma_index_info(il.name) ii
 LEFT JOIN sqlite_master m ON m.type = 'index' AND m.name = il.name
 WHERE il.origin <> 'pk'
 ORDER BY il.name, ii.seqno`
+}
+func (sqliteDialect) ForeignKeyColumnsQuery(table string) string {
+	return `SELECT "from" AS col FROM pragma_foreign_key_list(` + sqlLit(table) + `)`
 }
 func (sqliteDialect) TablesQuery() string {
 	return "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
@@ -336,7 +340,8 @@ func (postgresDialect) Features() dialect.Feature {
 	return dialect.FeatReturning | dialect.FeatInsertOnConflict | dialect.FeatCTE |
 		dialect.FeatJSON | dialect.FeatJSONB | dialect.FeatArray | dialect.FeatIdentity |
 		dialect.FeatRowLocking | dialect.FeatDistinctOn | dialect.FeatIntersectExcept |
-		dialect.FeatLateral | dialect.FeatUpdateFrom | dialect.FeatFunctionalIndex
+		dialect.FeatLateral | dialect.FeatUpdateFrom | dialect.FeatFunctionalIndex |
+		dialect.FeatPartialIndex
 }
 func (postgresDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, '$')
@@ -406,6 +411,12 @@ LEFT JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
 WHERE ix.indrelid = to_regclass(quote_ident(` + sqlLit(table) + `))
 	AND NOT ix.indisprimary AND k.n <= ix.indnkeyatts
 ORDER BY i.relname, k.n`
+}
+func (postgresDialect) ForeignKeyColumnsQuery(table string) string {
+	return `SELECT a.attname::text AS col
+FROM pg_constraint c
+JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+WHERE c.contype = 'f' AND c.conrelid = to_regclass(quote_ident(` + sqlLit(table) + `))`
 }
 func (postgresDialect) TablesQuery() string {
 	return "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"
@@ -512,6 +523,10 @@ FROM information_schema.statistics
 WHERE table_schema = DATABASE() AND table_name = ` + sqlLit(table) + ` AND index_name <> 'PRIMARY'
 ORDER BY index_name, seq_in_index`
 }
+func (mysqlDialect) ForeignKeyColumnsQuery(table string) string {
+	return `SELECT column_name AS col FROM information_schema.key_column_usage
+WHERE table_schema = DATABASE() AND table_name = ` + sqlLit(table) + ` AND referenced_table_name IS NOT NULL`
+}
 func (mysqlDialect) TablesQuery() string {
 	return "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name"
 }
@@ -546,7 +561,7 @@ func (mssqlDialect) Name() string { return "mssql" }
 func (mssqlDialect) Features() dialect.Feature {
 	return dialect.FeatOutput | dialect.FeatMerge | dialect.FeatOffsetFetch |
 		dialect.FeatIdentity | dialect.FeatIntersectExcept | dialect.FeatCTE |
-		dialect.FeatUpdateFrom
+		dialect.FeatUpdateFrom | dialect.FeatPartialIndex
 }
 func (mssqlDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, "@p"...)
@@ -610,6 +625,12 @@ JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.inde
 JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
 WHERE i.object_id = OBJECT_ID(` + sqlLit(table) + `) AND i.is_primary_key = 0 AND i.name IS NOT NULL
 ORDER BY i.name, ic.key_ordinal`
+}
+func (mssqlDialect) ForeignKeyColumnsQuery(table string) string {
+	return `SELECT c.name AS col
+FROM sys.foreign_key_columns fkc
+JOIN sys.columns c ON c.object_id = fkc.parent_object_id AND c.column_id = fkc.parent_column_id
+WHERE fkc.parent_object_id = OBJECT_ID(` + sqlLit(table) + `)`
 }
 func (mssqlDialect) TablesQuery() string {
 	return "SELECT name FROM sys.tables ORDER BY name"

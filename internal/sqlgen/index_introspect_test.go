@@ -33,6 +33,18 @@ func TestPostgresIndexDefinitionsResolveTable(t *testing.T) {
 	}
 }
 
+// The sqlgen.Postgres foreign-key-column query resolves the table exactly as
+// the index-definition query does.
+func TestPostgresForeignKeyColumnsResolveTable(t *testing.T) {
+	q := sqlgen.Postgres.(dialect.IndexDefinitionIntrospector).ForeignKeyColumnsQuery("Item's")
+	if !strings.Contains(q, `c.conrelid = to_regclass(quote_ident('Item''s'))`) {
+		t.Errorf("query does not resolve the table with to_regclass:\n%s", q)
+	}
+	if strings.Contains(q, "current_schema()") {
+		t.Errorf("query filters on current_schema():\n%s", q)
+	}
+}
+
 // sqlgen.MySQL reads STATISTICS.EXPRESSION only on a server that has it.
 func TestMySQLIndexDefinitionsQueryVariants(t *testing.T) {
 	modern := sqlgen.MySQL.(dialect.IndexDefinitionIntrospector).IndexDefinitionsQuery("t")

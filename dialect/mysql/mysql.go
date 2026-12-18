@@ -37,13 +37,25 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 		_ = db.Close()
 		return nil, err
 	}
+	d, probeErr := probeDialect(db.QueryRowContext(ctx, serverProbeQuery).Scan)
+	out := sqladapter.Open(db, d, normalizeError, opts...)
+	if probeErr != nil {
+		out.Logger().DebugContext(ctx, "mysql: server capability probe failed; assuming no functional indexes", "err", probeErr)
+	}
+	return out, nil
+}
+
+// probeDialect picks the dialect variant from the result of serverProbeQuery,
+// read through scan. A failed probe never fails Open: it returns the variant
+// without functional indexes (the conservative choice, valid on every server)
+// along with the error.
+func probeDialect(scan func(dest ...any) error) (dialect.Dialect, error) {
 	var hasExpression int
 	var version string
-	if err := db.QueryRowContext(ctx, serverProbeQuery).Scan(&hasExpression, &version); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("mysql: probing server capabilities: %w", err)
+	if err := scan(&hasExpression, &version); err != nil {
+		return sqlgen.MySQLWithoutFunctionalIndexes, err
 	}
-	return sqladapter.Open(db, dialectFor(hasExpression > 0, version), normalizeError, opts...), nil
+	return dialectFor(hasExpression > 0, version), nil
 }
 
 // serverProbeQuery yields whether information_schema.STATISTICS has the
