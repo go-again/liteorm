@@ -133,6 +133,9 @@ func (r *Repo[T]) Find(ctx context.Context, preds ...Predicate) ([]T, error) {
 // or OUTPUT (MSSQL) read back via a query, else LastInsertId (MySQL/SQLite). It is
 // exported so the orm front-end can reuse the same capture logic.
 func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, v *T) error {
+	if err := scan.ModelError[T](); err != nil {
+		return err
+	}
 	d := sess.Dialect()
 	feat := d.Features()
 	pk, hasPK := scan.AutoPrimaryKey[T]()
@@ -179,6 +182,9 @@ func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sql
 // insert per row). It is exported so the orm front-end can reuse the capture
 // logic for batched creates.
 func InsertManyCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, vs []*T) error {
+	if err := scan.ModelError[T](); err != nil {
+		return err
+	}
 	d := sess.Dialect()
 	feat := d.Features()
 	pk, hasPK := scan.AutoPrimaryKey[T]()

@@ -5,6 +5,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -59,7 +60,10 @@ func (b *SelectBuilder[T]) From(name string) *SelectBuilder[T] {
 // the row shape the subquery produces; its columns are qualified by alias. Derived
 // tables are universally supported, so this is not feature-gated.
 func FromSubquery[T any](sess liteorm.Session, alias string, sub inlineSelect) *SelectBuilder[T] {
-	b := &SelectBuilder[T]{sess: sess}
+	b := &SelectBuilder[T]{sess: sess, buildErr: scan.ModelError[T]()}
+	if b.buildErr != nil {
+		return b
+	}
 	sel, err := sub.resolved()
 	if err != nil {
 		b.buildErr = err
