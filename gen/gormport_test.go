@@ -21,6 +21,12 @@ func TestPortGormContent(t *testing.T) {
 		{"Roles", "many2many:user_roles", false, "roles,m2m:user_roles"},
 		{"Company", "foreignKey:CompanyID;references:ID", false, "company,fk:CompanyID,references:ID"},
 		{"Slug", "uniqueIndex;index:idx_slug", false, "slug,unique,index:idx_slug"},
+		{"FileType", "index:idx_cv_file", false, "file_type,index:idx_cv_file"},
+		{"P1", "index:idx_prio,priority:2", false, "p1,index:idx_prio:2"},
+		{"A", "uniqueIndex:idx_a_b", false, "a,uniqueindex:idx_a_b"},
+		{"B", "uniqueIndex:idx_a_b,priority:1,sort:asc", false, "b,uniqueindex:idx_a_b:1"},
+		{"Code", "index:,unique", false, "code,unique"},
+		{"Owner", "index:idx_a;index:idx_b,class:UNIQUE", false, "owner,index:idx_a,uniqueindex:idx_b"},
 		{"Ignore", "-", false, "-"},
 		{"DeletedAt", "", true, "deleted_at,soft_delete"},
 		// a field whose gorm tag reduces to just the default column → no tag.
@@ -31,6 +37,16 @@ func TestPortGormContent(t *testing.T) {
 		if got != c.want {
 			t.Errorf("portGormContent(%q, %q, %v) = %q, want %q", c.field, c.gorm, c.soft, got, c.want)
 		}
+	}
+}
+
+func TestPortGormIndexDropsUnsupportedOptions(t *testing.T) {
+	got, notes := portGormContent("Name", "index:idx_n,where:deleted_at IS NULL,length:10", false)
+	if got != "name,index:idx_n" {
+		t.Errorf("ported = %q", got)
+	}
+	if len(notes) != 2 || !strings.Contains(notes[0], "where:deleted_at IS NULL") {
+		t.Errorf("notes = %v, want one per dropped index option", notes)
 	}
 }
 

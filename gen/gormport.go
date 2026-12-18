@@ -148,8 +148,14 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 			add("pk")
 		case "autoincrement":
 			add("autoincrement")
-		case "unique", "uniqueindex":
+		case "unique":
 			add("unique")
+		case "uniqueindex", "index":
+			o, dropped := portGormIndex(strings.ToLower(strings.TrimSpace(k)) == "uniqueindex", v)
+			add(o)
+			for _, d := range dropped {
+				notes = append(notes, fmt.Sprintf("dropped unsupported gorm index option %q (declare that index in a migration)", d))
+			}
 		case "not null", "notnull":
 			add("notnull")
 		case "default":
@@ -178,12 +184,6 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 			add("joinfk:" + v)
 		case "joinreferences":
 			add("joinref:" + v)
-		case "index":
-			if v != "" {
-				add("index:" + v)
-			} else {
-				add("index")
-			}
 		case "->":
 			if v == "false" {
 				add("readonly")
@@ -210,6 +210,53 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 		column = scan.Snake(fieldName)
 	}
 	return strings.Join(append([]string{column}, opts...), ","), notes
+}
+
+// portGormIndex translates one gorm index entry ("[<name>][,<option>...]") into
+// the orm-tag form: unique / index for an unnamed index, else
+// index:<name>[:<priority>] or uniqueindex:<name>[:<priority>]. The unique and
+// class:UNIQUE options make it a unique index; options the orm tag cannot carry
+// (where, expression, length, …) are returned as dropped.
+func portGormIndex(unique bool, v string) (opt string, dropped []string) {
+	parts := strings.Split(v, ",")
+	name, priority := strings.TrimSpace(parts[0]), ""
+	for _, p := range parts[1:] {
+		k, pv, _ := strings.Cut(strings.TrimSpace(p), ":")
+		pv = strings.TrimSpace(pv)
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "":
+		case "priority":
+			priority = pv
+		case "unique":
+			unique = true
+		case "class":
+			if strings.EqualFold(pv, "unique") {
+				unique = true
+			} else {
+				dropped = append(dropped, strings.TrimSpace(p))
+			}
+		case "sort":
+			if !strings.EqualFold(pv, "asc") {
+				dropped = append(dropped, strings.TrimSpace(p))
+			}
+		default:
+			dropped = append(dropped, strings.TrimSpace(p))
+		}
+	}
+	switch {
+	case name == "" && unique:
+		return "unique", dropped
+	case name == "":
+		return "index", dropped
+	}
+	opt = "index:" + name
+	if unique {
+		opt = "uniqueindex:" + name
+	}
+	if priority != "" {
+		opt += ":" + priority
+	}
+	return opt, dropped
 }
 
 // rewriteTag rebuilds the raw struct-tag literal (with backticks), replacing the
