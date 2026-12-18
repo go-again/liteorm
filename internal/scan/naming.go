@@ -170,7 +170,7 @@ func gormSnake(name string) string {
 			b.WriteByte(c)
 			continue
 		}
-		if !upper(i-1) || !(upper(i+1) || digit(i+1)) {
+		if !upper(i-1) || (!upper(i+1) && !digit(i+1)) {
 			if i > 0 && s[i-1] != '_' && s[i+1] != '_' {
 				b.WriteByte('_')
 			}
