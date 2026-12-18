@@ -47,7 +47,7 @@ _ = orm.AutoMigrate[Post](ctx, sess)   // also creates the post_tags junction ta
 _ = orm.AutoMigrateAll(ctx, sess, Author{}, Post{}, Comment{})
 ```
 
-Creates a missing table (with its indexes + m2m junctions); syncs an existing one by `ADD COLUMN` and by creating model indexes the table has no equivalent of. It never drops or alters types — those are a reviewable migration (see the migrations skill). Unique indexes on soft-delete models are partial (`WHERE deleted_at IS NULL`; functional on MySQL 8.0.13+; plain — value stays taken — on MariaDB/older MySQL) so a soft-deleted row frees its unique key, and the soft-delete column gets a plain index. Existing indexes are matched by definition, not name — an equivalent one under any name is adopted; a superseded one (e.g. full vs partial unique) is reported by `orm.Diff`, never replaced automatically.
+Creates a missing table (with its indexes + m2m junctions); syncs an existing one by `ADD COLUMN` and by creating model indexes the table has no equivalent of. It never drops or alters types — those are a reviewable migration (see the migrations skill). Unique indexes on soft-delete models are partial (`WHERE deleted_at IS NULL`; functional on MySQL 8.0.13+; plain on MariaDB/older MySQL, where a soft-deleted row's value can't be reused) so a soft-deleted row frees its unique key, and the soft-delete column gets a plain index. Existing indexes are matched by definition, not name — an equivalent one under any name is adopted; a superseded one (e.g. full vs partial unique) is reported by `orm.Diff`, never replaced automatically.
 
 ## Repo
 

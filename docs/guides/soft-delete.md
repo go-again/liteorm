@@ -90,9 +90,9 @@ This behavior comes from how `AutoMigrate` emits the index, so models you migrat
 
 A table whose unique index predates soft delete — created before the model gained its `soft_delete` column, or by another tool — keeps that **full** unique index: `AutoMigrate` doesn't add a second unique index on the same columns or drop the old one. On such a table a soft-deleted value is not reusable. `orm.Diff` reports the full index in `ChangedIndexes`, and `orm.GenerateMigration` emits the `DROP INDEX` + `CREATE UNIQUE INDEX ... WHERE deleted_at IS NULL` that converges it; see [indexes & constraints](indexes-constraints.md#existing-indexes-are-matched-by-definition).
 
-### MariaDB and MySQL before 8.0.13 keep the value taken
+### MariaDB and MySQL before 8.0.13: a soft-deleted value can't be reused
 
-MariaDB and older MySQL servers have neither partial nor functional indexes, so a unique index can't be limited to live rows. There, a soft-delete model's unique column gets a plain unique index over all rows: a soft-deleted row keeps its value, and re-creating it fails with `ErrUniqueViolation` until you `ForceDelete` the old row (or change its value as part of the delete). `mysql.Open` detects the server, so the model needs no change between MySQL and MariaDB. See [indexes & constraints](indexes-constraints.md#mariadb-and-mysql-before-8013) for the trade-off.
+MariaDB and MySQL servers older than 8.0.13 have neither partial nor functional indexes, so a unique index can't be limited to live rows. There, a soft-delete model's unique column gets a plain unique index over all rows, and **a soft-deleted row's value can't be reused**: creating a new row with it fails with `ErrUniqueViolation` until you hard-delete the old row with `ForceDelete` (or change its value as part of the soft delete). `mysql.Open` detects the server, so the model needs no change between MySQL and MariaDB. See [indexes & constraints](indexes-constraints.md#mariadb-and-mysql-before-8013) for details.
 
 ## The soft-delete column is indexed
 
