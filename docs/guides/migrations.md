@@ -74,24 +74,30 @@ func (Snippet) PreviousTableNames() []string { return []string{"alb_snippets"} }
 err := orm.AutoMigrate[Snippet](ctx, db, orm.WithPreviousTableNames("alb_snippets"))
 ```
 
-The method and the option merge — every name from either is a candidate. What happens depends on what exists:
+The method and the option merge — every name from either is a candidate (a repeat, or the current name, is skipped; on SQLite and SQL Server names compare ignoring case). Only base tables in the connected schema count: a view, or a same-named table in another Postgres or SQL Server schema, is never adopted. What happens depends on what exists:
 
 | Previous table | Current table | `AutoMigrate` |
 | --- | --- | --- |
 | absent | any | nothing to adopt; the usual create or sync |
 | present | absent | renames previous → current |
 | present | present, empty | drops the empty current table, then renames previous → current |
-| present | present, with rows | error naming both tables; nothing is touched, tables are never merged |
+| present (with rows or empty) | present, with rows | error saying which tables hold rows; nothing is touched, tables are never merged |
 | several present | — | error naming them; nothing is touched |
+
+When the current table has rows and the previous one is empty, the error says so: drop the empty previous table, or remove it from the previous names, and the next run proceeds.
 
 The rename keeps everything the database ties to the table: its rows and ids, its autoincrement sequence (the next insert continues where the old table left off), its indexes, and the foreign keys other tables hold against it — SQLite, Postgres, MySQL (InnoDB) and SQL Server all re-point those as part of the rename. Indexes keep the names they had. Once the old table has been renamed it no longer exists, so later runs are a no-op and the declaration can stay in place.
 
-`AutoMigrateAll` plans every adoption in the set first and performs all the renames before it creates any table, so a foreign key from one renamed table to another still resolves. If any adoption in the set is invalid — including two models claiming the same previous table — nothing is renamed. `AutoMigrateAll` takes no options, so there only the `PreviousTableNames` method declares previous names; use `AutoMigrate[T]` with `WithPreviousTableNames` when you can't touch the model.
+`AutoMigrateAll` plans every adoption in the set first and applies them as one unit before it creates any table, so a foreign key from one renamed table to another still resolves. Empty current tables are dropped before any rename, referencing tables first, so foreign keys between them (left by a build that ran once before the previous names were declared) never block a drop. If any adoption in the set is invalid — including two models claiming the same previous table — the error comes before anything changes. `AutoMigrateAll` takes no options, so there only the `PreviousTableNames` method declares previous names; use `AutoMigrate[T]` with `WithPreviousTableNames` when you can't touch the model.
+
+**Atomicity and concurrency.** On SQLite, Postgres and SQL Server, whose DDL is transactional, the drops and renames run in one transaction (a savepoint when you pass a transaction). It first locks the tables involved, then checks the state again under the lock, so several processes starting at once serialise: the first adopts, the others find nothing left to do — none acts on a plan made before the lock and drops a table another just adopted. A failure part way rolls every drop and rename back. MySQL commits each DDL statement implicitly, so none of that holds there: run `AutoMigrate` from one process at a time, expect a failure part way to leave the statements before it applied (re-running finishes the job), and note that the rename commits any transaction you had open on the session.
+
+**SQLite foreign keys.** SQLite re-points foreign keys in other tables during the rename unless the connection has `PRAGMA legacy_alter_table=ON`; with that legacy setting (and `foreign_keys=OFF`) the references keep the old table name and break. LiteORM's SQLite backend leaves the legacy setting off.
 
 Adoption refuses, before touching anything, when the rename would lose track of data keyed by the table name:
 
 - a model with an `orm.LOB` field — its content store is named after the table (`<table>_<column>`), so renaming the table alone would orphan the content;
-- a model with search sidecars — the FTS5/vec0 tables and their triggers are bound to the table name; drop them (`orm.DropSearchIndexes` on the old model), adopt, and let `AutoMigrate` provision them again;
+- search sidecar tables that exist under the previous table's name, or under an empty current table's name — the FTS5/vec0 tables and their triggers are bound to the table name. Drop them with their triggers, adopt, and let `AutoMigrate` provision them again. A model that declares search indexes but has no sidecars yet adopts normally. Either way a newly provisioned sidecar starts empty: it indexes rows written from then on, so re-index the adopted rows (for FTS5, its `'rebuild'` command);
 - a polymorphic relation whose type value defaults to the owner's table name, while child rows still carry the old name — pin it with `polymorphicValue:<old name>` on the relation tag and the adoption goes ahead.
 
 Move those tables with a reviewable migration instead.

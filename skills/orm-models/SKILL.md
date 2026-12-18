@@ -47,7 +47,7 @@ _ = orm.AutoMigrateAll(ctx, sess, Author{}, Post{}, Comment{})
 
 Creates a missing table (with unique indexes + m2m junctions); syncs an existing one by `ADD COLUMN` only. It never drops or alters types — those are a reviewable migration (see the migrations skill). Unique indexes on soft-delete models are partial (`WHERE deleted_at IS NULL`) so a soft-deleted row frees its unique key.
 
-Renamed a model's table? Declare the old name — `func (Snippet) PreviousTableNames() []string { return []string{"alb_snippets"} }`, or `orm.AutoMigrate[Snippet](ctx, sess, orm.WithPreviousTableNames("alb_snippets"))` — and `AutoMigrate` renames the old table (data, ids, sequence, inbound FKs kept) instead of creating an empty one. Both tables holding rows, or several old tables present, is an error with nothing touched. Refused for models with LOB fields or search sidecars. Details in the migrations skill.
+Renamed a model's table? Declare the old name — `func (Snippet) PreviousTableNames() []string { return []string{"alb_snippets"} }`, or `orm.AutoMigrate[Snippet](ctx, sess, orm.WithPreviousTableNames("alb_snippets"))` — and `AutoMigrate` renames the old table (data, ids, sequence, inbound FKs kept) instead of creating an empty one. A current table with rows, or several old tables present, is an error raised before anything changes. Refused for models with LOB fields or with existing search sidecar tables. Details in the migrations skill.
 
 ## Repo
 
