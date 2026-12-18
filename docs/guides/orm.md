@@ -42,7 +42,7 @@ if err := orm.AutoMigrateAll(ctx, db, Author{}, Post{}, Comment{}); err != nil {
 }
 ```
 
-For reviewable or destructive schema changes see [migrations](migrations.md); for the index and constraint tags see [indexes & constraints](indexes-constraints.md).
+When a model's table name changes, declare the old name with a `PreviousTableNames()` method (or `orm.WithPreviousTableNames`) and `AutoMigrate` renames the old table instead of creating an empty one — see [Renaming a model's table](migrations.md#renaming-a-models-table). For reviewable or destructive schema changes see [migrations](migrations.md); for the index and constraint tags see [indexes & constraints](indexes-constraints.md).
 
 ## First CRUD
 

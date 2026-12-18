@@ -40,6 +40,7 @@ Keyed `Update`/`Delete`/`Restore` return `liteorm.ErrNoRows` when no row matches
 ```go
 orm.AutoMigrate[T](ctx, sess, orm.WithForeignKeys())   // one model (opt-in FK constraints)
 orm.AutoMigrateAll(ctx, sess, A{}, B{}, C{})           // a whole set, in dependency order
+orm.AutoMigrate[T](ctx, sess, orm.WithPreviousTableNames("old_name")) // adopt a renamed table (or a PreviousTableNames() method)
 ```
 
 Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed}`; `orm.GenerateMigration[T]` → up/down SQL (executes nothing). Introspect: `orm.IntrospectColumns` / `IntrospectIndexes` / `IntrospectTables`. Runner — `migrate.New(sess)` → `Up`/`UpTo`/`Down`/`DownTo`/`Status`/`Version`/`Force`; `migrate.Load(fs.FS)`; `migrate.WritePair(dir, ver, name, up, down)`. See [Migrations](../guides/migrations.md).

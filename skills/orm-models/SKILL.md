@@ -47,6 +47,8 @@ _ = orm.AutoMigrateAll(ctx, sess, Author{}, Post{}, Comment{})
 
 Creates a missing table (with unique indexes + m2m junctions); syncs an existing one by `ADD COLUMN` only. It never drops or alters types — those are a reviewable migration (see the migrations skill). Unique indexes on soft-delete models are partial (`WHERE deleted_at IS NULL`) so a soft-deleted row frees its unique key.
 
+Renamed a model's table? Declare the old name — `func (Snippet) PreviousTableNames() []string { return []string{"alb_snippets"} }`, or `orm.AutoMigrate[Snippet](ctx, sess, orm.WithPreviousTableNames("alb_snippets"))` — and `AutoMigrate` renames the old table (data, ids, sequence, inbound FKs kept) instead of creating an empty one. Both tables holding rows, or several old tables present, is an error with nothing touched. Refused for models with LOB fields or search sidecars. Details in the migrations skill.
+
 ## Repo
 
 ```go
@@ -159,6 +161,7 @@ Then `Delete` soft-deletes, reads exclude deleted rows by default, and `IncludeD
 - No lazy loading: accessing `post.Comments` without first calling `orm.Load` gives an empty/zero value, not the rows.
 - A soft-delete column MUST be `sql.NullTime` with the `soft_delete` tag — a plain `time.Time` or a different type won't work.
 - Default reads hide soft-deleted rows; use `IncludeDeleted()`/`OnlyDeleted()` when you need them.
+- Changing `TableName()` without declaring `PreviousTableNames()` leaves the data in the old table and creates an empty new one.
 - Nested eager loading uses a dotted path (`orm.LoadPath` / `Preloader.With("A.B")`), one batched query per segment — not lazy traversal. A single `orm.Load` still loads one relation level.
 
 ## Deeper

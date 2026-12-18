@@ -12,6 +12,7 @@ liteorm separates the two cases. Additive changes auto-apply; destructive ones b
 | Change | Tool |
 | --- | --- |
 | Add a table / column / index | `orm.AutoMigrate[T]` — applies immediately, never drops or alters types |
+| Rename a model's table, keeping its data | declare the old name: `PreviousTableNames()` method or `orm.WithPreviousTableNames(...)` — `AutoMigrate` renames the old table |
 | Drop / retype / anything destructive | `orm.GenerateMigration[T]` — returns reviewable up/down SQL, executes nothing |
 
 ## AutoMigrate (additive)
@@ -25,6 +26,15 @@ _ = orm.AutoMigrateAll(ctx, sess, User{}, Order{}, Item{})   // one-liner for a 
 Creates a missing table (plus its unique indexes and m2m junctions) or `ADD COLUMN`s for fields the model gained. Also syncs **indexes** additively: an `index`/`unique` tag added to an existing model's field is created on the next migrate (a removed tag is reviewable, never an auto `DROP INDEX`). Iterates the model, never the DB, so it can never drop.
 
 **Foreign keys are opt-in** (off by default — relations ship as plain columns): `orm.WithForeignKeys()` emits a `FOREIGN KEY` for every belongs-to on a *newly created* table, or `orm:"constraint:fk"` opts in one relation. Migrate the referenced table first; adding a constraint to an existing table is reviewable-only.
+
+**Renamed table (adoption).** When a model's table name changes, `AutoMigrate` would create an empty table under the new name. Declare the old name and it renames the old table instead (rows, ids, autoincrement sequence, indexes and inbound FKs carry over, on all four backends):
+
+```go
+func (Snippet) PreviousTableNames() []string { return []string{"alb_snippets"} }
+_ = orm.AutoMigrate[Snippet](ctx, sess, orm.WithPreviousTableNames("alb_snippets")) // or per call; merges with the method
+```
+
+Previous absent → nothing. Previous present, current absent → rename. Current present but empty → drop it, then rename. Current has rows → error naming both, nothing touched (never merges). Several previous present → error, nothing touched. `AutoMigrateAll` (method only — it takes no options) renames every adopted table before creating any, so FKs between adopted tables resolve; any invalid adoption in the set aborts all of them. Refused (nothing touched) for models with `orm.LOB` fields or search sidecars (stores are named after the table), and for a polymorphic relation whose default type value would strand child rows (pin `polymorphicValue:<old name>`). Once renamed, later runs are a no-op.
 
 ## Diff / GenerateMigration (reviewable)
 
@@ -90,6 +100,7 @@ Version is zero-padded to six digits; the name is slugified. An empty `up` is an
 ## Pitfalls
 
 - AutoMigrate never alters or drops — a type change or column removal needs `GenerateMigration` + the runner.
+- Changing `TableName()` (or the naming convention) without declaring the old name creates an empty table next to the data. Declare `PreviousTableNames()` / `WithPreviousTableNames`.
 - A dirty ledger blocks all `Up`/`Down`: fix the DB by hand, then `Force` to the correct version.
 - A migration with no down section is irreversible; `Down` errors instead of skipping it.
 

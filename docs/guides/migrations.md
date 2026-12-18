@@ -1,6 +1,6 @@
 # Migrations
 
-LiteORM has a deliberately two-track schema story. Additive changes — a new table, a new column, the indexes a model needs — are safe to apply automatically and do so via `AutoMigrate`. Destructive or ambiguous changes — dropping a column, retyping one, renaming — are never applied silently; they are emitted as reviewable SQL that you read, edit, and run through a migration runner on your own schedule. The two halves connect: a diff against your live database produces an up/down SQL pair that drops straight into the runner.
+LiteORM has a deliberately two-track schema story. Additive changes — a new table, a new column, the indexes a model needs — are safe to apply automatically and do so via `AutoMigrate`. Destructive or ambiguous changes — dropping a column, retyping one, renaming a column — are never applied silently (a table rename you declare on the model is adopted, see [Renaming a model's table](#renaming-a-models-table)); they are emitted as reviewable SQL that you read, edit, and run through a migration runner on your own schedule. The two halves connect: a diff against your live database produces an up/down SQL pair that drops straight into the runner.
 
 This guide covers both halves: the `orm` schema sync and diff helpers, and the standalone `liteorm.org/migrate` runner.
 
@@ -56,6 +56,45 @@ type Order struct {
 ```
 
 Constraints are emitted only into a *newly created* table, so migrate the referenced table first. Adding a constraint to a table that already exists is never automatic — it can fail on existing rows — so do that through a reviewable migration.
+
+### Renaming a model's table
+
+Changing a model's table name — editing `TableName()`, or switching naming conventions — would otherwise leave the data behind: `AutoMigrate` sees no table under the new name and creates an empty one. Declare the names the table had before, and `AutoMigrate` adopts the old table instead, by renaming it to the current name before it creates or syncs anything:
+
+```go
+type Snippet struct {
+	ID   int64
+	Body string
+}
+
+func (Snippet) TableName() string            { return "snippets" }
+func (Snippet) PreviousTableNames() []string { return []string{"alb_snippets"} }
+
+// or per call, without touching the model:
+err := orm.AutoMigrate[Snippet](ctx, db, orm.WithPreviousTableNames("alb_snippets"))
+```
+
+The method and the option merge — every name from either is a candidate. What happens depends on what exists:
+
+| Previous table | Current table | `AutoMigrate` |
+| --- | --- | --- |
+| absent | any | nothing to adopt; the usual create or sync |
+| present | absent | renames previous → current |
+| present | present, empty | drops the empty current table, then renames previous → current |
+| present | present, with rows | error naming both tables; nothing is touched, tables are never merged |
+| several present | — | error naming them; nothing is touched |
+
+The rename keeps everything the database ties to the table: its rows and ids, its autoincrement sequence (the next insert continues where the old table left off), its indexes, and the foreign keys other tables hold against it — SQLite, Postgres, MySQL (InnoDB) and SQL Server all re-point those as part of the rename. Indexes keep the names they had. Once the old table has been renamed it no longer exists, so later runs are a no-op and the declaration can stay in place.
+
+`AutoMigrateAll` plans every adoption in the set first and performs all the renames before it creates any table, so a foreign key from one renamed table to another still resolves. If any adoption in the set is invalid — including two models claiming the same previous table — nothing is renamed. `AutoMigrateAll` takes no options, so there only the `PreviousTableNames` method declares previous names; use `AutoMigrate[T]` with `WithPreviousTableNames` when you can't touch the model.
+
+Adoption refuses, before touching anything, when the rename would lose track of data keyed by the table name:
+
+- a model with an `orm.LOB` field — its content store is named after the table (`<table>_<column>`), so renaming the table alone would orphan the content;
+- a model with search sidecars — the FTS5/vec0 tables and their triggers are bound to the table name; drop them (`orm.DropSearchIndexes` on the old model), adopt, and let `AutoMigrate` provision them again;
+- a polymorphic relation whose type value defaults to the owner's table name, while child rows still carry the old name — pin it with `polymorphicValue:<old name>` on the relation tag and the adoption goes ahead.
+
+Move those tables with a reviewable migration instead.
 
 ## Inspecting and diffing the live schema
 
