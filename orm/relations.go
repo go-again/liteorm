@@ -111,7 +111,7 @@ func inferRelation(owner reflect.Type, sf reflect.StructField, idx []int, s *Sch
 		if targetKey == "" {
 			cands = keyCandidates(owner.Name(), "ID")
 		}
-		targetKey, err := pickKey(columnSet(target), cands)
+		targetKey, err := pickKey(columnSet(target), cands, "foreign key")
 		if err != nil {
 			return nil, fmt.Errorf("orm: %s.%s (has-many %s): %w on %s — set `orm:\"fk:<col>\"`", owner.Name(), sf.Name, target.Name(), err, target.Name())
 		}
@@ -140,7 +140,7 @@ func inferSingular(owner, target reflect.Type, sf reflect.StructField, idx []int
 	if ownerFK == "" {
 		ownerCands = keyCandidates(target.Name(), "ID")
 	}
-	ownerFK, err := pickKey(columnSet(owner), ownerCands)
+	ownerFK, err := pickKey(columnSet(owner), ownerCands, "foreign key")
 	if err != nil {
 		return nil, fmt.Errorf("orm: %s.%s (belongs-to %s): %w on %s — set `orm:\"fk:<col>\"`", owner.Name(), sf.Name, target.Name(), err, owner.Name())
 	}
@@ -169,7 +169,7 @@ func inferSingular(owner, target reflect.Type, sf reflect.StructField, idx []int
 	if targetFK == "" {
 		targetCands = keyCandidates(owner.Name(), "ID")
 	}
-	targetFK, err = pickKey(columnSet(target), targetCands)
+	targetFK, err = pickKey(columnSet(target), targetCands, "foreign key")
 	if err != nil {
 		return nil, fmt.Errorf("orm: %s.%s (has-one %s): %w on %s — set `orm:\"fk:<col>\"`", owner.Name(), sf.Name, target.Name(), err, target.Name())
 	}
@@ -200,16 +200,24 @@ func inferPolymorphic(owner, target reflect.Type, sf reflect.StructField, idx []
 		typeCands = []string{resolveCol(target, typeCol)}
 	}
 	cols := columnSet(target)
-	idCol, err := pickKey(cols, idCands)
-	if err == nil {
-		typeCol, err = pickKey(cols, typeCands)
-	}
+	idCol, err := pickKey(cols, idCands, "polymorphic id column")
 	if err != nil {
-		return nil, fmt.Errorf("orm: %s.%s (polymorphic %s): %w on %s — set polymorphicId/polymorphicType", owner.Name(), sf.Name, target.Name(), err, target.Name())
+		return nil, fmt.Errorf("orm: %s.%s (polymorphic %s): %w on %s — set polymorphicId", owner.Name(), sf.Name, target.Name(), err, target.Name())
 	}
-	if idCol == "" || typeCol == "" {
-		return nil, fmt.Errorf("orm: %s.%s (polymorphic %s): %s must have both %s and %s columns — add them or set polymorphicId/polymorphicType",
-			owner.Name(), sf.Name, target.Name(), target.Name(), describeKeys(idCands), describeKeys(typeCands))
+	typeCol, err = pickKey(cols, typeCands, "polymorphic type column")
+	if err != nil {
+		return nil, fmt.Errorf("orm: %s.%s (polymorphic %s): %w on %s — set polymorphicType", owner.Name(), sf.Name, target.Name(), err, target.Name())
+	}
+	var missing []string
+	if idCol == "" {
+		missing = append(missing, "an id column "+describeKeys(idCands))
+	}
+	if typeCol == "" {
+		missing = append(missing, "a type column "+describeKeys(typeCands))
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("orm: %s.%s (polymorphic %s): %s needs %s — add it or set polymorphicId/polymorphicType",
+			owner.Name(), sf.Name, target.Name(), target.Name(), strings.Join(missing, " and "))
 	}
 	ownerKey := s.PK.Column
 	if refOverride != "" {
@@ -262,28 +270,43 @@ func inferM2M(owner, target reflect.Type, sf reflect.StructField, idx []int, s *
 // relationOptions reads a relation field's options, keyed by canonical option
 // name (scan.OptionKey): from its `orm:"..."` tag when it has one — where EVERY
 // comma token is an option, there being no leading column name — else from its
-// gorm tag. The first occurrence of a key wins.
+// gorm tag. A key's presence counts even with an empty value (`orm:"m2m"`), but
+// a non-empty value always beats an empty one. Among non-empty values, a later
+// occurrence wins, except that in an orm tag the canonical spelling beats an
+// alias wherever it appears (fk over foreignkey, m2m over many2many).
 func relationOptions(sf reflect.StructField) map[string]string {
-	out := map[string]string{}
-	add := func(k, v string) {
-		k = scan.OptionKey(k)
-		if _, dup := out[k]; !dup {
-			out[k] = strings.TrimSpace(v)
+	type opt struct {
+		v     string
+		canon bool
+	}
+	opts := map[string]opt{}
+	add := func(raw, v string, aliasLoses bool) {
+		k := scan.OptionKey(raw)
+		o := opt{strings.TrimSpace(v), !aliasLoses || strings.ToLower(strings.TrimSpace(raw)) == k}
+		cur, ok := opts[k]
+		switch {
+		case !ok, cur.v == "":
+		case o.v == "", cur.canon && !o.canon:
+			return
 		}
+		opts[k] = o
 	}
 	if tag, ok := sf.Tag.Lookup("orm"); ok {
 		for o := range strings.SplitSeq(tag, ",") {
-			k, v, _ := strings.Cut(o, ":")
-			add(k, v)
-		}
-		return out
-	}
-	if tag, ok := sf.Tag.Lookup("gorm"); ok {
-		for part := range strings.SplitSeq(tag, ";") {
-			if k, v, _ := strings.Cut(part, ":"); strings.TrimSpace(k) != "" {
-				add(k, v)
+			if k, v, _ := strings.Cut(o, ":"); strings.TrimSpace(k) != "" {
+				add(k, v, true)
 			}
 		}
+	} else if tag, ok := sf.Tag.Lookup("gorm"); ok {
+		for part := range strings.SplitSeq(tag, ";") {
+			if k, v, _ := strings.Cut(part, ":"); strings.TrimSpace(k) != "" {
+				add(k, v, false)
+			}
+		}
+	}
+	out := make(map[string]string, len(opts))
+	for k, o := range opts {
+		out[k] = o.v
 	}
 	return out
 }
@@ -351,8 +374,9 @@ func keyCandidatesFor(n scan.Naming, name, suffix string) []string {
 }
 
 // pickKey returns the candidate present in cols, "" when none is, or an error
-// naming both when more than one is (the key is ambiguous).
-func pickKey(cols map[string]bool, cands []string) (string, error) {
+// naming both when more than one is (the key is ambiguous). what names the key
+// in that error ("foreign key", "polymorphic type column").
+func pickKey(cols map[string]bool, cands []string, what string) (string, error) {
 	var found []string
 	for _, c := range cands {
 		if c != "" && cols[c] {
@@ -365,7 +389,7 @@ func pickKey(cols map[string]bool, cands []string) (string, error) {
 	case 1:
 		return found[0], nil
 	}
-	return "", fmt.Errorf("ambiguous foreign key: both %q and %q exist", found[0], found[1])
+	return "", fmt.Errorf("ambiguous %s: both %q and %q exist", what, found[0], found[1])
 }
 
 // describeKeys renders candidate key names for an error: "a" or `"a" or "b"`.

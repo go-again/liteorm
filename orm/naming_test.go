@@ -277,3 +277,63 @@ func TestOptionRegistryAliases(t *testing.T) {
 		}
 	}
 }
+
+type precOwner struct {
+	ID        int64
+	CanonLast []regItem `orm:"foreignkey:Wrong,fk:OwnerRef"` // fk beats its alias wherever it is
+	CanonFrst []regItem `orm:"fk:OwnerRef,foreignkey:Wrong"`
+	EmptyFrst []regItem `orm:"fk:,fk:OwnerRef"`                       // an empty value never wins
+	GormLast  []regItem `gorm:"foreignKey:Wrong;foreignKey:OwnerRef"` // later gorm duplicate wins
+	GormEmpty []regItem `gorm:"foreignKey:OwnerRef;foreignKey:"`
+}
+
+// TestRelationOptionPrecedence: fk beats foreignkey in an orm tag, an empty
+// value never overrides a set one, and a later gorm duplicate wins.
+func TestRelationOptionPrecedence(t *testing.T) {
+	s, err := orm.SchemaOf[precOwner]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"CanonLast", "CanonFrst", "EmptyFrst", "GormLast", "GormEmpty"} {
+		if rel := s.Relations[name]; rel == nil || rel.TargetKey != "owner_ref" {
+			t.Errorf("%s = %+v, want has-many on owner_ref", name, rel)
+		}
+	}
+}
+
+type polyAmbOwner struct {
+	ID    int64
+	Items []polyAmbItem `orm:"polymorphic:APIUser"`
+}
+
+type polyAmbItem struct {
+	ID          int64
+	APIUserID   int64  `orm:"api_user_id"`
+	APIUserType string `orm:"apiuser_type"`
+	Kind        string `orm:"api_user_type"` // GORM's name for the type column too
+}
+
+type polyMissOwner struct {
+	ID    int64
+	Items []polyMissItem `orm:"polymorphic:APIUser"`
+}
+
+type polyMissItem struct {
+	ID        int64
+	APIUserID int64 `orm:"api_user_id"` // no type column
+}
+
+// TestPolymorphicKeyErrors: a polymorphic type-column ambiguity is reported as
+// such, and a missing column names only what is missing.
+func TestPolymorphicKeyErrors(t *testing.T) {
+	_, err := orm.SchemaOf[polyAmbOwner]()
+	if err == nil || !strings.Contains(err.Error(), `ambiguous polymorphic type column: both "apiuser_type" and "api_user_type" exist`) ||
+		strings.Contains(err.Error(), "foreign key") {
+		t.Errorf("ambiguous type column error = %v", err)
+	}
+	_, err = orm.SchemaOf[polyMissOwner]()
+	if err == nil || !strings.Contains(err.Error(), `needs a type column "apiuser_type" or "api_user_type"`) ||
+		strings.Contains(err.Error(), "both") || strings.Contains(err.Error(), "id column") {
+		t.Errorf("missing type column error = %v", err)
+	}
+}
