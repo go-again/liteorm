@@ -595,3 +595,89 @@ func TestMigrateCallerOwnedTxRefusesNoTxStep(t *testing.T) {
 		t.Fatalf("Down in caller tx = %v; want an error naming the no-transaction step", err)
 	}
 }
+
+// TestMigrateNoTxStepRunsOnOneConnection: a no-transaction table rebuild on a
+// plain pooled handle runs every statement on one connection, so turning
+// foreign keys off reaches the DROP TABLE and the child rows survive while
+// other goroutines keep the pool busy.
+func TestMigrateNoTxStepRunsOnOneConnection(t *testing.T) {
+	ctx := context.Background()
+	migs, err := migrate.Load(fstest.MapFS{"000001_rebuild_parent.up.sql": {Data: []byte("-- liteorm:no-transaction\n" + childRebuild)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for it := range 40 {
+		db, err := sqlite.Open(filepath.Join(t.TempDir(), fmt.Sprintf("pool%d.db", it)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		cascadeFixture(t, db)
+
+		stop := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					if rows, err := db.QueryContext(ctx, "SELECT 1"); err == nil {
+						for rows.Next() {
+						}
+						_ = rows.Close()
+					}
+				}
+			})
+		}
+		n, err := migrate.New(db).Up(ctx, migs)
+		close(stop)
+		wg.Wait()
+		if err != nil || n != 1 {
+			t.Fatalf("iteration %d: Up = %d, %v; want 1", it, n, err)
+		}
+		if c := childRows(t, db); c != 2 {
+			t.Fatalf("iteration %d: child rows = %d after the rebuild, want 2", it, c)
+		}
+		_ = db.Close()
+	}
+}
+
+// unpinnable hides every optional capability of a backend except transactions,
+// standing in for a backend that cannot pin a connection.
+type unpinnable struct {
+	liteorm.Querier
+	liteorm.Beginner
+}
+
+// TestMigrateNoTxStepNeedsOneConnection: on a backend that cannot pin a
+// connection, a no-transaction step with a connection-scoped statement is
+// refused rather than run across pooled connections; other no-transaction
+// steps still run.
+func TestMigrateNoTxStepNeedsOneConnection(t *testing.T) {
+	ctx := context.Background()
+	base := openSQLite(t)
+	q := base.Querier()
+	db := liteorm.New(unpinnable{Querier: q, Beginner: q.(liteorm.Beginner)}, base.Dialect())
+	cascadeFixture(t, db)
+
+	migs, err := migrate.Load(fstest.MapFS{"000001_rebuild_parent.up.sql": {Data: []byte("-- liteorm:no-transaction\n" + childRebuild)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := migrate.New(db)
+	if _, err := m.Up(ctx, migs); err == nil || !strings.Contains(err.Error(), "000001_rebuild_parent.up.sql") || !strings.Contains(err.Error(), "single connection") {
+		t.Fatalf("Up = %v, want a refusal naming the file and the single-connection requirement", err)
+	}
+	if c := childRows(t, db); c != 2 {
+		t.Fatalf("child rows = %d, want 2", c)
+	}
+	wantVersion(t, m, 0, false)
+
+	plain := []migrate.Migration{{Version: 1, Name: "idx", Up: "CREATE INDEX child_parent ON child (parent_id)", UpNoTx: true}}
+	if n, err := m.Up(ctx, plain); err != nil || n != 1 {
+		t.Fatalf("Up of a pool-safe no-transaction step = %d, %v; want 1", n, err)
+	}
+}

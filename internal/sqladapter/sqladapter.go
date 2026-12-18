@@ -102,6 +102,53 @@ func (c *conn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx,
 
 func (c *conn) Close() error { return c.db.Close() }
 
+// RunOnConn takes one connection from the pool, runs fn on it, and returns it
+// to the pool, satisfying liteorm.ConnPinner.
+func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) error {
+	sc, err := c.db.Conn(ctx)
+	if err != nil {
+		return c.norm(err)
+	}
+	defer func() { _ = sc.Close() }()
+	return fn(&pinnedConn{sc: sc, d: c.d, norm: c.norm})
+}
+
+// pinnedConn adapts one *sql.Conn taken from the pool to the core contracts.
+type pinnedConn struct {
+	sc   *sql.Conn
+	d    dialect.Dialect
+	norm NormalizeFunc
+}
+
+func (p *pinnedConn) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+	rows, err := p.sc.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, p.norm(err)
+	}
+	return &rowsAdapter{rows: rows, norm: p.norm}, nil
+}
+
+func (p *pinnedConn) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+	res, err := p.sc.ExecContext(ctx, query, args...)
+	if err != nil {
+		return nil, p.norm(err)
+	}
+	return resultAdapter{res: res}, nil
+}
+
+func (p *pinnedConn) Begin(ctx context.Context) (liteorm.Tx, error) {
+	return p.BeginTx(ctx, liteorm.TxOptions{})
+}
+
+func (p *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+	return BeginTx(ctx, p.sc, p.d, p.norm, opts)
+}
+
+// RunOnConn runs fn on the pinned connection itself.
+func (p *pinnedConn) RunOnConn(_ context.Context, fn func(q liteorm.Querier) error) error {
+	return fn(p)
+}
+
 // Stats reports the database/sql connection-pool statistics, satisfying
 // liteorm.StatsProvider (so every sql-backed dialect — MySQL, SQL Server — exposes
 // pool health to schema browsers and admin tooling).
@@ -273,6 +320,10 @@ func releaseSavepointSQL(d dialect.Dialect, name string) string {
 var (
 	_ liteorm.Querier        = (*conn)(nil)
 	_ liteorm.Beginner       = (*conn)(nil)
+	_ liteorm.ConnPinner     = (*conn)(nil)
+	_ liteorm.Querier        = (*pinnedConn)(nil)
+	_ liteorm.Beginner       = (*pinnedConn)(nil)
+	_ liteorm.ConnPinner     = (*pinnedConn)(nil)
 	_ liteorm.Tx             = (*txAdapter)(nil)
 	_ liteorm.Tx             = (*savepoint)(nil)
 	_ liteorm.Rows           = (*rowsAdapter)(nil)

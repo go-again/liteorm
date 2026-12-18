@@ -369,6 +369,18 @@ func (m *Migrator) checkStep(mig Migration, up bool) error {
 		return fmt.Errorf("migrate: %s is marked no-transaction, which a Migrator inside a caller-owned transaction cannot honour; run it with a Migrator on the *liteorm.DB", stepLabel(mig, up))
 	}
 	if _, ownTx := m.stepDB(noTx); !ownTx && !callerTx {
+		// The step runs directly. On a pooled handle that cannot pin one
+		// connection, a connection-scoped statement could land on a different
+		// connection from the statements it is meant to affect: refuse it.
+		db, isDB := m.sess.(*liteorm.DB)
+		if isDB && canPin(db) {
+			return nil
+		}
+		for _, stmt := range splitStatements(body) {
+			if connScoped(stmt) {
+				return fmt.Errorf("migrate: %s: %q is connection-scoped, and a no-transaction step must run all its statements on a single connection, which this backend cannot pin (it does not implement liteorm.ConnPinner); run the Migrator on a session bound to one connection", stepLabel(mig, up), firstLine(stmt))
+			}
+		}
 		return nil
 	}
 	for _, stmt := range splitStatements(body) {
@@ -379,9 +391,15 @@ func (m *Migrator) checkStep(mig Migration, up bool) error {
 		if callerTx {
 			return fmt.Errorf("migrate: %s: %s, so it cannot run inside the caller-owned transaction; run it with a Migrator on the *liteorm.DB and mark it with the \"-- liteorm:no-transaction\" directive (Migration.%s)", stepLabel(mig, up), reason, flag)
 		}
-		return fmt.Errorf("migrate: %s: %s; mark the step with the \"-- liteorm:no-transaction\" directive (Migration.%s) to run it outside a transaction", stepLabel(mig, up), reason, flag)
+		return fmt.Errorf("migrate: %s: %s; mark the step with the \"-- liteorm:no-transaction\" directive (Migration.%s) to run it outside a transaction, on a single connection", stepLabel(mig, up), reason, flag)
 	}
 	return nil
+}
+
+// firstLine returns stmt up to its first line break, for error messages.
+func firstLine(stmt string) string {
+	line, _, _ := strings.Cut(stmt, "\n")
+	return strings.TrimSpace(line)
 }
 
 // stepLabel names a step for an error: its source file when it came from Load,
@@ -408,11 +426,45 @@ var beginWords = map[string]bool{
 }
 
 // txUnsafe reports why stmt cannot work inside a transaction the runner owns,
-// or "" when it can: PRAGMA foreign_keys is a silent no-op inside a
+// or "" when it can: setting PRAGMA foreign_keys is a silent no-op inside a
 // transaction (so a table rebuild that relies on it cascades deletes or fails
 // foreign-key checks), and transaction control would end or nest the step's
 // transaction. Savepoints (SAVEPOINT, RELEASE, ROLLBACK TO) nest and are allowed.
 func txUnsafe(stmt string) string {
+	if foreignKeysPragmaSet(stmt) {
+		return "setting PRAGMA foreign_keys has no effect inside a transaction"
+	}
+	if kw := txControl(stmt); kw != "" {
+		return "the step issues its own " + kw
+	}
+	return ""
+}
+
+// foreignKeysPragmaSet reports whether stmt sets PRAGMA [schema.]foreign_keys
+// (the "= value" or "(value)" form, whitespace allowed anywhere); reading it
+// with a bare PRAGMA foreign_keys is harmless.
+func foreignKeysPragmaSet(stmt string) bool {
+	f := strings.Fields(strings.ToLower(stmt))
+	if len(f) < 2 || f[0] != "pragma" {
+		return false
+	}
+	rest := strings.Join(f[1:], "")
+	i := strings.IndexAny(rest, "=(")
+	if i < 0 {
+		return false
+	}
+	name := rest[:i]
+	if j := strings.LastIndexByte(name, '.'); j >= 0 {
+		name = name[j+1:]
+	}
+	return strings.Trim(name, "\"`[]'") == "foreign_keys"
+}
+
+// txControl returns the transaction-control keyword stmt starts with (BEGIN,
+// START TRANSACTION, COMMIT, ABORT, END, ROLLBACK), or "" when it starts none.
+// BEGIN counts only when it opens a transaction, not a T-SQL BEGIN … END block or
+// BEGIN TRY; ROLLBACK TO a savepoint does not count.
+func txControl(stmt string) string {
 	f := strings.Fields(strings.ToLower(stmt))
 	if len(f) == 0 {
 		return ""
@@ -424,37 +476,42 @@ func txUnsafe(stmt string) string {
 		return ""
 	}
 	switch f[0] {
-	case "pragma":
-		name := next(1)
-		if i := strings.IndexAny(name, "=("); i >= 0 {
-			name = name[:i]
-		}
-		if i := strings.LastIndexByte(name, '.'); i >= 0 {
-			name = name[i+1:]
-		}
-		if strings.Trim(name, "\"`[]'") == "foreign_keys" {
-			return "PRAGMA foreign_keys has no effect inside a transaction"
-		}
 	case "begin":
 		if len(f) == 1 || beginWords[f[1]] {
-			return "the step issues its own BEGIN"
+			return "BEGIN"
 		}
 	case "start":
 		if next(1) == "transaction" {
-			return "the step issues its own START TRANSACTION"
+			return "START TRANSACTION"
 		}
 	case "commit", "abort":
-		return "the step issues its own " + strings.ToUpper(f[0])
+		return strings.ToUpper(f[0])
 	case "end":
 		if len(f) == 1 || f[1] == "transaction" || f[1] == "work" {
-			return "the step issues its own END"
+			return "END"
 		}
 	case "rollback":
 		if next(1) != "to" && next(2) != "to" {
-			return "the step issues its own ROLLBACK"
+			return "ROLLBACK"
 		}
 	}
 	return ""
+}
+
+// connScoped reports whether stmt sets or depends on per-connection state, so
+// running it on one pooled connection and the step's next statement on another
+// would change what that statement does: PRAGMA, ATTACH/DETACH, SET, USE, and
+// transaction control.
+func connScoped(stmt string) bool {
+	f := strings.Fields(strings.ToLower(stmt))
+	if len(f) == 0 {
+		return false
+	}
+	switch f[0] {
+	case "pragma", "attach", "detach", "set", "use":
+		return true
+	}
+	return txControl(stmt) != ""
 }
 
 // errSkipStep aborts a step transaction whose ledger another runner moved.
@@ -463,16 +520,34 @@ var errSkipStep = errors.New("migrate: step already handled by another runner")
 // runDirect runs a step without a transaction of its own, under the dirty-flag
 // protocol: mark the ledger dirty, run the statements, record the new version
 // clean. A failure leaves the ledger dirty at the higher of the two versions.
+//
+// Every statement of the step runs on one connection, so connection-scoped
+// state such as a SQLite PRAGMA foreign_keys=OFF before a table rebuild
+// reaches the statements after it: on a *liteorm.DB the step is pinned to one
+// connection of the pool (checkStep has already refused a connection-scoped
+// step on a backend that cannot pin), and any other session is used as is.
 func (m *Migrator) runDirect(ctx context.Context, from, to uint64, body string) error {
-	if err := m.setVersion(ctx, m.sess, max(from, to), true); err != nil {
-		return err
-	}
-	for _, stmt := range splitStatements(body) {
-		if _, err := m.sess.ExecContext(ctx, stmt); err != nil {
-			return err // leaves the ledger dirty
+	run := func(sess liteorm.Session) error {
+		if err := m.setVersion(ctx, sess, max(from, to), true); err != nil {
+			return err
 		}
+		for _, stmt := range splitStatements(body) {
+			if _, err := sess.ExecContext(ctx, stmt); err != nil {
+				return err // leaves the ledger dirty
+			}
+		}
+		return m.setVersion(ctx, sess, to, false)
 	}
-	return m.setVersion(ctx, m.sess, to, false)
+	if db, ok := m.sess.(*liteorm.DB); ok && canPin(db) {
+		return db.RunPinned(ctx, func(pinned *liteorm.DB) error { return run(pinned) })
+	}
+	return run(m.sess)
+}
+
+// canPin reports whether db's backend can run work on one connection.
+func canPin(db *liteorm.DB) bool {
+	_, ok := db.Querier().(liteorm.ConnPinner)
+	return ok
 }
 
 // markDirty sets the dirty flag on a clean ledger row and reports whether it

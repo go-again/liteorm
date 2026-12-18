@@ -236,6 +236,23 @@ func (p *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteo
 	return sqladapter.BeginTx(ctx, p.sc, sqlgen.SQLite, normalizeError, opts)
 }
 
+// RunOnConn runs fn on the pinned connection itself: it is already one
+// connection, satisfying liteorm.ConnPinner.
+func (p *pinnedConn) RunOnConn(_ context.Context, fn func(q liteorm.Querier) error) error {
+	return fn(p)
+}
+
+// RunOnConn takes one connection from the pool, runs fn on it, and returns it
+// to the pool, satisfying liteorm.ConnPinner.
+func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) error {
+	sc, err := c.gdb.Conn(ctx)
+	if err != nil {
+		return normalizeError(err)
+	}
+	defer func() { _ = sc.Close() }()
+	return fn(&pinnedConn{sc: sc})
+}
+
 func (c *conn) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
 	rows, err := c.gdb.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -321,6 +338,8 @@ func normalizeError(err error) error {
 var (
 	_ liteorm.Querier       = (*conn)(nil)
 	_ liteorm.Beginner      = (*conn)(nil)
+	_ liteorm.ConnPinner    = (*conn)(nil)
+	_ liteorm.ConnPinner    = (*pinnedConn)(nil)
 	_ liteorm.StatsProvider = (*conn)(nil)
 	_ liteorm.Querier       = (*pinnedConn)(nil)
 	_ liteorm.Beginner      = (*pinnedConn)(nil)
