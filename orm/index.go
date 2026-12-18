@@ -338,12 +338,12 @@ type indexSpec struct {
 }
 
 // liveRowsScoped reports whether d can scope a unique index to rows that are not
-// soft-deleted: with a partial index (every built-in dialect but MySQL) or, on
-// MySQL, a functional index. A MySQL server without functional indexes (MariaDB,
-// MySQL before 8.0.13) cannot, so a soft-delete model's unique index there is a
-// plain unique index over all rows.
+// soft-deleted: with a partial index (dialect.FeatPartialIndex) or a functional
+// one (dialect.FeatFunctionalIndex). A server with neither (MariaDB, MySQL
+// before 8.0.13) cannot, so a soft-delete model's unique index there is a plain
+// unique index over all rows.
 func liveRowsScoped(d dialect.Dialect) bool {
-	return d.Name() != "mysql" || d.Features().Has(dialect.FeatFunctionalIndex)
+	return d.Features().Has(dialect.FeatPartialIndex) || d.Features().Has(dialect.FeatFunctionalIndex)
 }
 
 // modelIndexSpecs renders the model's indexes for d.
@@ -368,11 +368,11 @@ func modelIndexSpecs(s *Schema, d dialect.Dialect) []indexSpec {
 // scope, which MySQL renders as a functional index.
 var nullScope = regexp.MustCompile(`^([a-z0-9_$]+) is null$`)
 
-// createIndexSQL renders the CREATE statement for spec. MySQL has no partial
-// indexes: where it has functional indexes, a "<column> IS NULL" scope becomes a
-// functional index that yields NULL (and so drops out of uniqueness) for rows
-// outside the scope; any other predicate, or any predicate on a server without
-// functional indexes, is an error there.
+// createIndexSQL renders the CREATE statement for spec. On a dialect without
+// partial indexes (dialect.FeatPartialIndex) but with functional ones, a
+// "<column> IS NULL" scope becomes a functional index that yields NULL (and so
+// drops out of uniqueness) for rows outside the scope; any other predicate, or
+// any predicate on a dialect with neither, is an error.
 func createIndexSQL(d dialect.Dialect, spec indexSpec) (string, error) {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
 	var b strings.Builder
@@ -381,13 +381,13 @@ func createIndexSQL(d dialect.Dialect, spec indexSpec) (string, error) {
 		b.WriteString("UNIQUE ")
 	}
 	b.WriteString("INDEX " + q(spec.Name) + " ON " + q(spec.Table) + " (")
-	if spec.Where != "" && d.Name() == "mysql" {
+	if spec.Where != "" && !d.Features().Has(dialect.FeatPartialIndex) {
 		if !d.Features().Has(dialect.FeatFunctionalIndex) {
-			return "", fmt.Errorf("orm: index %q on %q has predicate %q, but this MySQL server has neither partial nor functional indexes", spec.Name, spec.Table, spec.Where)
+			return "", fmt.Errorf("orm: index %q on %q has predicate %q, but this %s server has neither partial nor functional indexes", spec.Name, spec.Table, spec.Where, d.Name())
 		}
 		m := nullScope.FindStringSubmatch(canonicalSQL(spec.Where))
 		if m == nil {
-			return "", fmt.Errorf("orm: index %q on %q has predicate %q, but MySQL has no partial indexes", spec.Name, spec.Table, spec.Where)
+			return "", fmt.Errorf("orm: index %q on %q has predicate %q, but %s has no partial indexes", spec.Name, spec.Table, spec.Where, d.Name())
 		}
 		for i, c := range spec.Columns {
 			if i > 0 {

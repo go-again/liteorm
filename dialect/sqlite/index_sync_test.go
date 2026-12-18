@@ -3,6 +3,7 @@ package sqlite_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -657,5 +658,192 @@ func TestIndexSyncExpressionIndexMatchedByName(t *testing.T) {
 	}
 	if ch, err := orm.Diff[lowerUnique](ctx, db); err != nil || !ch.Empty() {
 		t.Errorf("drift = %+v, %v", ch, err)
+	}
+}
+
+// A leftover single-column index under the name the model gives a composite
+// index, with a plain index on the first column declared too. Field and tag
+// order vary across the variants.
+type cvLeftoverA struct {
+	ID       int64
+	FileType string `gorm:"not null;index;index:idx_cv_file"`
+	FileName string `gorm:"not null;index:idx_cv_file"`
+}
+
+func (cvLeftoverA) TableName() string { return "cv_leftover" }
+
+type cvLeftoverB struct {
+	ID       int64
+	FileName string `gorm:"not null;index:idx_cv_file,priority:20"`
+	FileType string `gorm:"not null;index:idx_cv_file;index"`
+}
+
+func (cvLeftoverB) TableName() string { return "cv_leftover" }
+
+// Two unique indexes on one column, only the named one live.
+type emailUniqueA struct {
+	ID    int64
+	Email string `gorm:"unique;uniqueIndex:idx_email2"`
+}
+
+func (emailUniqueA) TableName() string { return "email_unique" }
+
+type emailUniqueB struct {
+	ID    int64
+	Email string `gorm:"uniqueIndex:idx_email2;unique"`
+}
+
+func (emailUniqueB) TableName() string { return "email_unique" }
+
+// A live index named after one model index with another's definition.
+type nameSwapA struct {
+	ID int64
+	X  string `gorm:"index:idx_a"`
+	Y  string `gorm:"index:idx_b"`
+}
+
+func (nameSwapA) TableName() string { return "name_swap" }
+
+type nameSwapB struct {
+	ID int64
+	Y  string `gorm:"index:idx_b"`
+	X  string `gorm:"index:idx_a"`
+}
+
+func (nameSwapB) TableName() string { return "name_swap" }
+
+// checkClaims sets up a table with setup, then checks that AutoMigrate runs
+// cleanly (twice) and that Diff reports exactly the wanted added and changed
+// model indexes.
+func checkClaims[T any](t *testing.T, setup []string, wantAdded, wantChanged []string) {
+	t.Helper()
+	ctx := context.Background()
+	db := openIndexDB(t)
+	execAll(t, db, setup...)
+	ch, err := orm.Diff[T](ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var added []string
+	for _, ix := range ch.AddedIndexes {
+		added = append(added, ix.Name)
+	}
+	slices.Sort(added)
+	if !slices.Equal(added, wantAdded) || !slices.Equal(changedModelNames(ch), wantChanged) {
+		t.Errorf("added %v, changed %v; want added %v, changed %v", added, changedModelNames(ch), wantAdded, wantChanged)
+	}
+	if err := orm.AutoMigrate[T](ctx, db); err != nil {
+		t.Fatalf("AutoMigrate: %v", err)
+	}
+	if err := orm.AutoMigrate[T](ctx, db); err != nil {
+		t.Fatalf("second AutoMigrate: %v", err)
+	}
+	up, _, err := orm.GenerateMigration[T](ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range wantAdded {
+		if strings.Contains(up, "INDEX \""+name+"\"") {
+			t.Errorf("after AutoMigrate the migration still creates %s:\n%s", name, up)
+		}
+	}
+}
+
+// A model index never takes a live index named after another model index, and
+// nothing is created under a name a live index holds — whatever the field and
+// tag order.
+func TestIndexSyncNeverCreatesOverLiveName(t *testing.T) {
+	leftover := []string{
+		`CREATE TABLE cv_leftover (id INTEGER PRIMARY KEY AUTOINCREMENT, file_type TEXT NOT NULL, file_name TEXT NOT NULL)`,
+		`CREATE INDEX idx_cv_file ON cv_leftover (file_type)`,
+	}
+	t.Run("leftover/A", func(t *testing.T) {
+		checkClaims[cvLeftoverA](t, leftover, []string{"ix_cv_leftover_file_type"}, []string{"idx_cv_file"})
+	})
+	t.Run("leftover/B", func(t *testing.T) {
+		checkClaims[cvLeftoverB](t, leftover, []string{"ix_cv_leftover_file_type"}, []string{"idx_cv_file"})
+	})
+	email := []string{
+		`CREATE TABLE email_unique (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT)`,
+		`CREATE UNIQUE INDEX idx_email2 ON email_unique (email)`,
+	}
+	t.Run("email/A", func(t *testing.T) {
+		checkClaims[emailUniqueA](t, email, []string{"ux_email_unique_email"}, nil)
+	})
+	t.Run("email/B", func(t *testing.T) {
+		checkClaims[emailUniqueB](t, email, []string{"ux_email_unique_email"}, nil)
+	})
+	swap := []string{
+		`CREATE TABLE name_swap (id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT, y TEXT)`,
+		`CREATE INDEX idx_b ON name_swap (x)`,
+	}
+	t.Run("swap/A", func(t *testing.T) {
+		checkClaims[nameSwapA](t, swap, []string{"idx_a"}, []string{"idx_b"})
+	})
+	t.Run("swap/B", func(t *testing.T) {
+		checkClaims[nameSwapB](t, swap, []string{"idx_a"}, []string{"idx_b"})
+	})
+}
+
+// noForeignKeysSession fails every foreign-key query, so a test can tell
+// whether a step reads foreign keys.
+type noForeignKeysSession struct{ liteorm.Session }
+
+func (s noForeignKeysSession) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+	if strings.Contains(query, "foreign_key_list") {
+		return nil, errors.New("foreign-key query refused")
+	}
+	return s.Session.QueryContext(ctx, query, args...)
+}
+
+// AutoMigrate never reads foreign keys, even next to a live index no model
+// index claims: only Diff and GenerateMigration decide which unclaimed indexes
+// to report, and only they need the foreign-key columns.
+func TestAutoMigrateReadsNoForeignKeys(t *testing.T) {
+	ctx := context.Background()
+	db := openIndexDB(t)
+	execAll(t, db, `CREATE TABLE item (id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT)`,
+		`CREATE INDEX idx_item_x ON item (x)`, `CREATE INDEX idx_item_leftover ON item (x, id)`)
+	sess := noForeignKeysSession{db}
+	for range 2 {
+		if err := orm.AutoMigrate[itemIndexed](ctx, sess); err != nil {
+			t.Fatalf("AutoMigrate: %v", err)
+		}
+	}
+	if _, err := orm.Diff[itemIndexed](ctx, sess); err == nil {
+		t.Error("Diff should read the foreign keys to classify idx_item_leftover")
+	}
+	ch, err := orm.Diff[itemIndexed](ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.RemovedIndexes) != 1 || ch.RemovedIndexes[0].Name != "idx_item_leftover" {
+		t.Errorf("removed = %+v, want idx_item_leftover", ch.RemovedIndexes)
+	}
+}
+
+type pairOnly struct {
+	ID int64
+	A  string `gorm:"uniqueIndex:idx_po_ab"`
+	B  string `gorm:"uniqueIndex:idx_po_ab"`
+}
+
+func (pairOnly) TableName() string { return "po_items" }
+
+// The down script's note for an unmatched index no statement can restore (a
+// SQLite UNIQUE table constraint) reads as a note, not as a statement.
+func TestGenerateMigrationRestoreNoteForConstraint(t *testing.T) {
+	ctx := context.Background()
+	db := openIndexDB(t)
+	execAll(t, db, `CREATE TABLE po_items (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT, b TEXT, CONSTRAINT uni_po_a UNIQUE (a))`)
+	_, down, err := orm.GenerateMigration[pairOnly](ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "-- if dropped: restore the UNIQUE table constraint behind sqlite_autoindex_po_items_1 by rebuilding po_items"; !strings.Contains(down, want) {
+		t.Errorf("down script lacks %q:\n%s", want, down)
+	}
+	if strings.Contains(down, "restore with: restore") {
+		t.Errorf("down script reads as a statement:\n%s", down)
 	}
 }

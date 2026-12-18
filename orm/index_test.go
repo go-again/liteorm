@@ -330,6 +330,48 @@ func TestIndexWithoutFunctionalIndexes(t *testing.T) {
 	}
 }
 
+// featureDialect is a dialect advertising a chosen feature set.
+type featureDialect struct {
+	dialect.Dialect
+	feat dialect.Feature
+}
+
+func (d featureDialect) Features() dialect.Feature { return d.feat }
+
+// How a soft-delete unique index is scoped follows the dialect's partial- and
+// functional-index flags, not its name.
+func TestIndexScopeFollowsFeatureFlags(t *testing.T) {
+	s, _ := SchemaOf[ixSoftDelete]()
+	base := sqlgen.SQLite.Features() &^ (dialect.FeatPartialIndex | dialect.FeatFunctionalIndex)
+	cases := []struct {
+		feat dialect.Feature
+		want string
+	}{
+		{dialect.FeatPartialIndex, `CREATE UNIQUE INDEX "ux_ix_soft_email" ON "ix_soft" ("email") WHERE "deleted_at" IS NULL`},
+		{dialect.FeatFunctionalIndex, `CREATE UNIQUE INDEX "ux_ix_soft_email" ON "ix_soft" ((CASE WHEN "deleted_at" IS NULL THEN "email" ELSE NULL END))`},
+		{0, `CREATE UNIQUE INDEX "ux_ix_soft_email" ON "ix_soft" ("email")`},
+	}
+	for _, c := range cases {
+		stmts, err := indexSQL(s, featureDialect{sqlgen.SQLite, base | c.feat})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stmts[0] != c.want {
+			t.Errorf("features %b: got %s, want %s", c.feat, stmts[0], c.want)
+		}
+	}
+	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MSSQL} {
+		if !d.Features().Has(dialect.FeatPartialIndex) {
+			t.Errorf("%s should advertise FeatPartialIndex", d.Name())
+		}
+	}
+	for _, d := range []dialect.Dialect{sqlgen.MySQL, sqlgen.MySQLWithoutFunctionalIndexes} {
+		if d.Features().Has(dialect.FeatPartialIndex) {
+			t.Errorf("%s must not advertise FeatPartialIndex", d.Name())
+		}
+	}
+}
+
 func TestIndexUniqueAndIndexOnOneField(t *testing.T) {
 	ixs := indexesOf(t, reflect.TypeFor[ixUniqueAndIndex]())
 	if len(ixs) != 1 || ixs[0].Name != "ux_ix_unique_and_index_name" {

@@ -413,7 +413,9 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 	for _, c := range plan.changed {
 		ch.ChangedIndexes = append(ch.ChangedIndexes, IndexChange{Live: c.info, Model: c.model})
 	}
-	ch.RemovedIndexes = plan.removed
+	if ch.RemovedIndexes, err = unmatchedIndexes(ctx, sess, s.Table, plan.unclaimed); err != nil {
+		return Changes{}, indexPlan{}, err
+	}
 	return ch, plan, nil
 }
 
@@ -464,14 +466,20 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 		ups = append(ups, create+";")
 		downs = append(downs, dropIndexSQL(d, c.spec))
 	}
-	for _, l := range plan.removed {
+	for _, l := range ch.RemovedIndexes {
 		spec := liveIndexSpec(s.Table, l)
 		drop := dropIndexSQL(d, spec)
 		if !strings.HasPrefix(drop, "--") {
 			drop = "-- destructive (review before applying): " + drop
 		}
 		ups = append(ups, drop)
-		downs = append(downs, "-- if dropped, restore with: "+strings.TrimPrefix(recreateIndexSQL(d, spec), "-- "))
+		restore := recreateIndexSQL(d, spec)
+		if note, ok := strings.CutPrefix(restore, "-- "); ok { // no statement restores it
+			restore = "-- if dropped: " + note
+		} else {
+			restore = "-- if dropped, restore with: " + restore
+		}
+		downs = append(downs, restore)
 	}
 	slices.Reverse(downs)
 	return strings.Join(ups, "\n"), strings.Join(downs, "\n"), nil
