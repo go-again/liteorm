@@ -96,7 +96,7 @@ Output keeps gorm's names, because the ported model (no gorm tags left) is named
 - relation fields gain `fk:<gorm key>` when liteorm would infer another key: `ALBSnippet ALBSnippet` → `orm:"fk:alb_snippet_id"`;
 - models gain `func (T) TableName() string` returning gorm's plural table (`ALBSnippet` → `"alb_snippets"`), unless the file already has one.
 
-A model is a top-level struct with a gorm tag, a `gorm.Model` embed, a `gorm.DeletedAt` or `ID` field, or one referenced by another model in the file. Untagged fields of types declared elsewhere are reported in notes (with the gorm column) rather than tagged.
+A model is a top-level struct with a gorm tag, a `gorm.Model` embed, a `gorm.DeletedAt` or `ID` field, or one referenced by a relation field of another model in the file. A struct only embedded anonymously is a mixin, not a model: its fields get gorm column names but it gets no `TableName()` (it would be promoted into every embedder). A `serializer:` target struct is not a model and is left alone. Untagged fields of types declared elsewhere are reported in notes (with the gorm column) rather than tagged.
 
 After porting, run `goimports -w` (gorm.io/gorm is now unused; database/sql is required). The orm package reads gorm tags natively, so porting is about cleanliness, not making it work.
 

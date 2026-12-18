@@ -133,7 +133,7 @@ The output keeps gorm's names. A ported model has no gorm tags left, so LiteORM 
 - a relation field gains `fk:` when gorm's key differs from the one LiteORM would infer: `ALBSnippet ALBSnippet` → `orm:"fk:alb_snippet_id"`;
 - a model gains a `TableName()` returning gorm's table, unless the file already declares one: `func (ALBSnippet) TableName() string { return "alb_snippets" }`.
 
-A struct counts as a model when it carries a gorm tag, embeds `gorm.Model`, has a `gorm.DeletedAt` or `ID` field, or is the type of a field of another model in the file. An untagged field whose type is declared in another file or package can't be classified as a column or a relation, so it is reported in the notes with the gorm column name to use, rather than tagged.
+A struct counts as a model when it carries a gorm tag, embeds `gorm.Model`, has a `gorm.DeletedAt` or `ID` field, or is the type of a relation field of another model in the file. A struct that is only ever embedded anonymously (a shared base such as `Audit`) is not a model: its untagged fields still gain gorm's column names, but it gets no `TableName()`, so the method isn't promoted into every model that embeds it. A struct stored in a single column through a `serializer:` tag is not a model either and is left untouched. An untagged field whose type is declared in another file or package can't be classified as a column or a relation, so it is reported in the notes with the gorm column name to use, rather than tagged.
 
 ```go
 out, notes, err := gen.PortSource(src)
