@@ -213,8 +213,9 @@ func indexPriority(field, v string) (int, error) {
 // resolveIndexes groups the fields' index declarations into the model's index
 // set. Fields sharing an explicit name form one composite index ordered by
 // priority, ties in field order. A name used as both unique and non-unique, two
-// different predicates on one name, or a field listed twice in one index is an
-// error — reported before any DDL runs.
+// different predicates on one name, or a field listed in one index twice with
+// different priorities is an error — reported before any DDL runs; an identical
+// repeated declaration is the same index.
 func resolveIndexes(s *Schema) error {
 	type member struct {
 		col      string
@@ -259,10 +260,11 @@ func resolveIndexes(s *Schema) error {
 				}
 				g.Where = d.where
 			}
-			for _, m := range g.members {
-				if strings.EqualFold(m.col, f.Column) {
-					return fmt.Errorf("orm: model %s: field %s is listed twice in index %q", s.Table, f.GoName, name)
+			if j := slices.IndexFunc(g.members, func(m member) bool { return strings.EqualFold(m.col, f.Column) }); j >= 0 {
+				if g.members[j].priority != d.priority {
+					return fmt.Errorf("orm: model %s: field %s is listed twice in index %q with different priorities", s.Table, f.GoName, name)
 				}
+				continue // a repeated identical declaration (e.g. gorm unique;uniqueIndex)
 			}
 			g.members = append(g.members, member{col: f.Column, priority: d.priority, order: order})
 			order++

@@ -89,10 +89,18 @@ func (ixUnsupportedSort) TableName() string { return "ix_unsupported_sort" }
 
 type ixDupColumn struct {
 	ID int64
-	A  string `gorm:"index:idx_d;index:idx_d"`
+	A  string `gorm:"index:idx_d,priority:1;index:idx_d,priority:2"`
 }
 
 func (ixDupColumn) TableName() string { return "ix_dup" }
+
+type ixRepeated struct {
+	ID int64
+	A  string `gorm:"unique;uniqueIndex"`
+	B  string `gorm:"index:idx_b;index:idx_b"`
+}
+
+func (ixRepeated) TableName() string { return "ix_repeated" }
 
 type ixSoftDelete struct {
 	ID        int64
@@ -232,6 +240,13 @@ func TestIndexResolutionErrors(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want %q", c.typ.Name(), err, c.want)
 		}
+	}
+}
+
+func TestIndexRepeatedIdenticalDeclaration(t *testing.T) {
+	ixs := indexesOf(t, reflect.TypeFor[ixRepeated]())
+	if len(ixs) != 2 || ixs[0].Name != "ux_ix_repeated_a" || !reflect.DeepEqual(ixs[1].Columns, []string{"b"}) {
+		t.Errorf("indexes = %+v, want ux_ix_repeated_a (a) and idx_b (b)", ixs)
 	}
 }
 

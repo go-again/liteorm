@@ -10,6 +10,7 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	sqlite "liteorm.org/dialect/sqlite"
 	"liteorm.org/orm"
 )
@@ -444,5 +445,43 @@ func TestIntrospectIndexDefinitionsSQLite(t *testing.T) {
 	}
 	if len(got) != 8 {
 		t.Errorf("indexes = %+v, want 8 (no primary key)", got)
+	}
+}
+
+// namesOnlyDialect exposes only column and index-name introspection, like a
+// third-party dialect without index-definition introspection.
+type namesOnlyDialect struct{ dialect.Dialect }
+
+func (n namesOnlyDialect) ColumnsQuery(t string) string {
+	return n.Dialect.(dialect.Introspector).ColumnsQuery(t)
+}
+
+func (n namesOnlyDialect) IndexesQuery(t string) string {
+	return n.Dialect.(dialect.IndexIntrospector).IndexesQuery(t)
+}
+
+type namesOnlySession struct{ liteorm.Session }
+
+func (s namesOnlySession) Dialect() dialect.Dialect { return namesOnlyDialect{s.Session.Dialect()} }
+
+func TestIndexSyncFallsBackToNames(t *testing.T) {
+	ctx := context.Background()
+	db := openIndexDB(t)
+	execAll(t, db, `CREATE TABLE item (id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT)`, `CREATE INDEX idx_item_x ON item(x)`)
+	sess := namesOnlySession{db}
+	for range 2 {
+		if err := orm.AutoMigrate[itemIndexed](ctx, sess); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := indexSQLs(t, db, "item"); len(got) != 2 || got["ix_item_x"] == "" {
+		t.Errorf("name matching should create ix_item_x once next to idx_item_x: %v", got)
+	}
+	ch, err := orm.Diff[itemIndexed](ctx, sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.AddedIndexes) != 0 || len(ch.ChangedIndexes) != 0 {
+		t.Errorf("drift = %+v", ch)
 	}
 }

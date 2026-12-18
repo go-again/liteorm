@@ -107,7 +107,7 @@ A gorm tag may list several index entries on one field (`gorm:"index:idx_a;index
 Anything that can't be honoured is an error when the model's schema is resolved, before `AutoMigrate` runs any DDL — so a model never migrates halfway:
 
 - one name used for a unique index on one field and a non-unique one on another;
-- two different `where:` predicates on one index name, or a field listed twice in one index;
+- two different `where:` predicates on one index name, or one field listed in an index twice with different priorities (an identical repeat, such as gorm's `unique;uniqueIndex`, is the same index);
 - a gorm index sub-option LiteORM doesn't support (`expression:`, `length:`, `type:`, `class:FULLTEXT`, `sort:desc`, …) — it is never folded into the index name;
 - a value on `unique` other than `true`/`false` (name a unique index with `uniqueindex:<name>` instead).
 
