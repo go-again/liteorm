@@ -41,7 +41,7 @@ type colListKey struct {
 // The column caches are stamped with the naming generation, so switching the
 // naming strategy never serves stale column names.
 var (
-	colListCache scan.GenCache[colListKey, []sqlgen.Column]  // read-only; callers reassign, never mutate elements
+	colListCache scan.GenCache[colListKey, []sqlgen.Column]   // read-only; callers reassign, never mutate elements
 	colSetCache  scan.GenCache[reflect.Type, map[string]bool] // read-only
 )
 
