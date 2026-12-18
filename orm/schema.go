@@ -175,7 +175,9 @@ func schemaOf(t reflect.Type) (*Schema, error) {
 
 func buildSchema(t reflect.Type) (*Schema, error) {
 	s := &Schema{Type: t, Table: tableName(t), Relations: map[string]*Relation{}}
-	walkColumns(t, nil, "", s)
+	if err := walkColumns(t, scan.NamingOf(t), nil, "", s); err != nil {
+		return nil, err
+	}
 	if err := validateCodecs(s); err != nil {
 		return nil, err
 	}
@@ -203,7 +205,10 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 	return s, nil
 }
 
-func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) {
+// walkColumns adds t's scalar columns to s, naming them with n (the naming of
+// the model t belongs to, so embedded structs follow their outer model). It
+// stops at the first misshaped column tag.
+func walkColumns(t reflect.Type, n scan.Naming, prefix []int, colPrefix string, s *Schema) error {
 	for i := range t.NumField() {
 		sf := t.Field(i)
 		if !sf.IsExported() {
@@ -216,18 +221,24 @@ func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) {
 			for et.Kind() == reflect.Pointer {
 				et = et.Elem()
 			}
-			walkColumns(et, idx, colPrefix+ep, s)
+			if err := walkColumns(et, n, idx, colPrefix+ep, s); err != nil {
+				return err
+			}
 			continue
 		}
 		if scan.IsRelationField(ft) {
 			continue
 		}
-		ci := scan.ResolveColumn(sf)
+		ci, err := scan.ResolveColumn(sf, n)
+		if err != nil {
+			return fmt.Errorf("orm: model %s: %w", s.Type.Name(), err)
+		}
 		if ci.Skip {
 			continue
 		}
 		addColumn(sf, idx, colPrefix, ci, s)
 	}
+	return nil
 }
 
 func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.ColumnInfo, s *Schema) {
@@ -330,14 +341,14 @@ func tagOptions(sf reflect.StructField) map[string]string {
 func readFieldMeta(sf reflect.StructField) fieldMeta {
 	m := fieldMeta{readable: true, writable: true}
 	for k, v := range tagOptions(sf) {
-		switch k {
-		case "notnull", "not null":
+		switch scan.OptionKey(k) {
+		case "notnull":
 			m.notNull = true
 		case "unique", "uniqueindex":
 			m.unique = true
 		case "index":
 			m.index, m.indexName = true, v
-		case "soft_delete", "softdelete":
+		case "soft_delete":
 			m.softDelete = true
 		case "default":
 			m.hasDef, m.def = true, v

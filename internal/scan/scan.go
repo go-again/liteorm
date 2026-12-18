@@ -39,6 +39,7 @@ type plan struct {
 	typ    reflect.Type
 	fields []field
 	byDB   map[string]int // db column name -> index into fields
+	err    error          // the first misshaped column tag, reported by every read and write
 }
 
 var cache sync.Map // reflect.Type -> *plan
@@ -61,6 +62,7 @@ func planForType(t reflect.Type) *plan {
 
 func buildPlan(t reflect.Type) *plan {
 	p := &plan{typ: t, byDB: map[string]int{}}
+	n := NamingOf(t)
 	var walk func(rt reflect.Type, prefix []int, colPrefix string)
 	walk = func(rt reflect.Type, prefix []int, colPrefix string) {
 		for i := range rt.NumField() {
@@ -83,7 +85,13 @@ func buildPlan(t reflect.Type) *plan {
 			if IsRelationField(ft) {
 				continue
 			}
-			ci := ResolveColumn(sf)
+			ci, err := ResolveColumn(sf, n)
+			if err != nil {
+				if p.err == nil {
+					p.err = fmt.Errorf("liteorm: model %s: %w", t.Name(), err)
+				}
+				continue
+			}
 			if ci.Skip {
 				continue
 			}
@@ -95,6 +103,11 @@ func buildPlan(t reflect.Type) *plan {
 	walk(t, nil, "")
 	return p
 }
+
+// ModelError returns the error that makes T unusable as a model — a misshaped
+// column tag — or nil. Every scan and encode over T returns it; the query
+// front-end checks it before building SQL so nothing executes.
+func ModelError[T any]() error { return planFor[T]().err }
 
 // codecFor resolves a codec name to its registered Codec. A named-but-
 // unregistered codec resolves to an errCodec, so the failure is loud at the
@@ -122,6 +135,9 @@ func (e errCodec) err() error {
 func All[T any](rows Rows) ([]T, error) {
 	defer func() { _ = rows.Close() }()
 	p := planFor[T]()
+	if p.err != nil {
+		return nil, p.err
+	}
 	cols, err := rows.Columns()
 	if err != nil {
 		return nil, err
@@ -146,6 +162,9 @@ func Iter[T any](rows Rows) iter.Seq2[T, error] {
 		defer func() { _ = rows.Close() }()
 		p := planFor[T]()
 		cols, err := rows.Columns()
+		if err == nil {
+			err = p.err
+		}
 		if err != nil {
 			var z T
 			yield(z, err)
@@ -192,6 +211,9 @@ func Scalars[V any](rows Rows) ([]V, error) {
 // Used to read an INSERT ... RETURNING row back into the model.
 func Into[T any](rows Rows, v *T) error {
 	p := planFor[T]()
+	if p.err != nil {
+		return p.err
+	}
 	cols, err := rows.Columns()
 	if err != nil {
 		return err
@@ -293,6 +315,9 @@ func AllReflect(rows Rows, elem reflect.Type) (reflect.Value, error) {
 	defer func() { _ = rows.Close() }()
 	p := planForType(elem)
 	out := reflect.MakeSlice(reflect.SliceOf(elem), 0, 0)
+	if p.err != nil {
+		return out, p.err
+	}
 	cols, err := rows.Columns()
 	if err != nil {
 		return out, err
@@ -317,6 +342,9 @@ func AllKeyedReflect(rows Rows, keyCol string, elem reflect.Type) (keys []any, i
 	defer func() { _ = rows.Close() }()
 	p := planForType(elem)
 	items = reflect.MakeSlice(reflect.SliceOf(elem), 0, 0)
+	if p.err != nil {
+		return nil, items, p.err
+	}
 	cols, err := rows.Columns()
 	if err != nil {
 		return nil, items, err
@@ -389,6 +417,9 @@ func Values[T any](v *T, cols []string) []any {
 // A codec error — including a named-but-unregistered codec — is returned.
 func EncodeValues[T any](v *T, cols []string) ([]any, error) {
 	p := planFor[T]()
+	if p.err != nil {
+		return nil, p.err
+	}
 	rv := reflect.ValueOf(v).Elem()
 	out := make([]any, len(cols))
 	for i, c := range cols {
@@ -506,10 +537,6 @@ func fieldByIndexAlloc(v reflect.Value, index []int) reflect.Value {
 	return v
 }
 
-func hasOpt(opts []string, want string) bool {
-	return slices.Contains(opts, want)
-}
-
 func isIntKind(k reflect.Kind) bool {
 	switch k {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
@@ -519,11 +546,9 @@ func isIntKind(k reflect.Kind) bool {
 	return false
 }
 
-// Snake exposes snake_case conversion for default table-name derivation.
-func Snake(s string) string { return toSnake(s) }
-
-// toSnake converts a Go field name to snake_case, treating runs of capitals as
-// one word so "UserID" -> "user_id" and "CreatedAt" -> "created_at".
+// toSnake converts a Go field name to liteorm's native snake_case, treating a
+// run of capitals as one word: "UserID" -> "user_id", "CreatedAt" ->
+// "created_at", "TLSMode" -> "tlsmode". GormNaming splits such runs instead.
 func toSnake(s string) string {
 	var b strings.Builder
 	rs := []rune(s)

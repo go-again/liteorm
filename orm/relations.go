@@ -16,7 +16,9 @@ var colSetCache sync.Map // reflect.Type -> map[string]bool
 // recurses back into relation building.
 func columnsOnly(t reflect.Type) *Schema {
 	tmp := &Schema{Type: t, Relations: map[string]*Relation{}}
-	walkColumns(t, nil, "", tmp)
+	// A misshaped tag surfaces when t's own schema resolves; here it only
+	// truncates the column list.
+	_ = walkColumns(t, scan.NamingOf(t), nil, "", tmp)
 	if len(tmp.PKs) == 1 { // mirror buildSchema's single-PK convenience for PK lookups
 		tmp.PK = tmp.PKs[0]
 	}
@@ -110,7 +112,7 @@ func inferRelation(owner reflect.Type, sf reflect.StructField, idx []int, s *Sch
 		}
 		targetKey := resolveCol(target, fkOverride)
 		if targetKey == "" {
-			targetKey = scan.Snake(owner.Name()) + "_id"
+			targetKey = keyColumn(target, owner.Name(), "_id")
 		}
 		if !columnSet(target)[targetKey] {
 			return nil, fmt.Errorf("orm: %s.%s (has-many %s): inferred foreign key %q not found on %s — add the column or set `orm:\"fk:<col>\"`",
@@ -134,7 +136,7 @@ func inferSingular(owner, target reflect.Type, sf reflect.StructField, idx []int
 	// belongs-to: the FK lives on the owner, referencing the target's PK.
 	ownerFK := resolveCol(owner, fkOverride)
 	if ownerFK == "" {
-		ownerFK = scan.Snake(target.Name()) + "_id"
+		ownerFK = keyColumn(owner, target.Name(), "_id")
 	}
 	if columnSet(owner)[ownerFK] {
 		targetKey := resolveCol(target, refOverride)
@@ -158,7 +160,7 @@ func inferSingular(owner, target reflect.Type, sf reflect.StructField, idx []int
 	}
 	targetFK := resolveCol(target, fkOverride)
 	if targetFK == "" {
-		targetFK = scan.Snake(owner.Name()) + "_id"
+		targetFK = keyColumn(target, owner.Name(), "_id")
 	}
 	if !columnSet(target)[targetFK] {
 		return nil, fmt.Errorf("orm: %s.%s (%s): no foreign key found — for belongs-to add %q on %s, for has-one add %q on %s, or set `orm:\"fk:<col>\"`",
@@ -180,12 +182,12 @@ func inferPolymorphic(owner, target reflect.Type, sf reflect.StructField, idx []
 		return nil, fmt.Errorf("orm: %s.%s (polymorphic) needs a single primary key on %s", owner.Name(), sf.Name, owner.Name())
 	}
 	if idCol == "" {
-		idCol = scan.Snake(name) + "_id"
+		idCol = keyColumn(target, name, "_id")
 	} else {
 		idCol = resolveCol(target, idCol)
 	}
 	if typeCol == "" {
-		typeCol = scan.Snake(name) + "_type"
+		typeCol = keyColumn(target, name, "_type")
 	} else {
 		typeCol = resolveCol(target, typeCol)
 	}
@@ -222,11 +224,12 @@ func inferM2M(owner, target reflect.Type, sf reflect.StructField, idx []int, s *
 		return nil, fmt.Errorf("orm: %s.%s (many-to-many %s) which has no primary key", owner.Name(), sf.Name, target.Name())
 	}
 	ownerFK, targetFK := joinKeys(sf)
+	// The join table has no model of its own; it follows the owner's naming.
 	if ownerFK == "" {
-		ownerFK = scan.Snake(owner.Name()) + "_id"
+		ownerFK = keyColumn(owner, owner.Name(), "_id")
 	}
 	if targetFK == "" {
-		targetFK = scan.Snake(target.Name()) + "_id"
+		targetFK = keyColumn(owner, target.Name(), "_id")
 	}
 	return &Relation{
 		GoName: sf.Name, Kind: RelManyToMany, Target: target, Index: idx, IsSlice: true,
@@ -338,4 +341,12 @@ func firstNonEmpty(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// keyColumn infers a key column on the model holder: the snake_case of name plus
+// suffix, under the naming that names holder's own columns (scan.NamingOf), so
+// an inferred key matches the column its field resolves to — "ALBSnippetID" is
+// "alb_snippet_id" on a GORM-tagged model and "albsnippet_id" on a native one.
+func keyColumn(holder reflect.Type, name, suffix string) string {
+	return scan.NamingOf(holder).Column(name) + suffix
 }

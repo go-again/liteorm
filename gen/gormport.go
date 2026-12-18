@@ -26,6 +26,12 @@ import (
 // the dependency. Two things the porter rewrites or flags specially: the
 // gorm.DeletedAt field type (rewritten to sql.NullTime + a soft_delete tag) and
 // the gorm.Model embed (reported with the suggested explicit fields).
+//
+// A ported model has no gorm tags left, so liteorm names it with its default
+// (native) naming. To keep the names GORM gave the database, the porter writes
+// them out wherever they differ from that default: an explicit orm column name
+// (TLSMode -> orm:"tls_mode", also on fields that had no tag) and a TableName
+// method (ALBSnippet -> "alb_snippets").
 
 // Note is one porter observation tied to a source position.
 type Note struct {
@@ -40,7 +46,19 @@ type edit struct {
 
 // PortSource rewrites every gorm struct tag in src into a liteorm orm tag and
 // returns the modified source plus a report. Only tag literals (and gorm.DeletedAt
-// field types) are edited; all other formatting is preserved byte-for-byte.
+// field types) are edited, and TableName methods are added; all other
+// formatting is preserved byte-for-byte.
+//
+// Names are kept GORM-exact. A field's orm tag always names its column, as
+// GORM's default naming strategy derives it (TLSMode -> "tls_mode"), and an
+// untagged column field of a model gains orm:"<column>" when GORM's name differs
+// from liteorm's default (APIKey -> orm:"api_key"). A model gains a TableName
+// method when GORM's plural table name differs from liteorm's default, unless
+// the file already declares one. A top-level struct counts as a model when it
+// carries a gorm tag, embeds gorm.Model, has a gorm.DeletedAt or ID field, or is
+// the type of a field of another model in the file. An untagged field whose type
+// the porter cannot classify (a type declared in another file or package) is
+// reported, not tagged.
 func PortSource(src []byte) ([]byte, []Note, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "", src, parser.ParseComments)
@@ -56,12 +74,14 @@ func PortSource(src []byte) ([]byte, []Note, error) {
 		return fmt.Sprintf("%d:%d", pp.Line, pp.Column)
 	}
 	off := func(p token.Pos) int { return fset.Position(p).Offset }
+	decls := collectTypes(f)
 
 	ast.Inspect(f, func(n ast.Node) bool {
 		st, ok := n.(*ast.StructType)
 		if !ok || st.Fields == nil {
 			return true
 		}
+		model, isModel := decls.models[st]
 		for _, field := range st.Fields.List {
 			if len(field.Names) == 0 { // embedded
 				if sel, ok := field.Type.(*ast.SelectorExpr); ok && isGorm(sel, "Model") {
@@ -91,10 +111,24 @@ func PortSource(src []byte) ([]byte, []Note, error) {
 				}
 			}
 			if !hasGorm && !softDelete {
+				if isModel {
+					e, ns := nameUntagged(model, st, field, decls)
+					if e != "" {
+						edits = append(edits, edit{off(field.Type.End()), off(field.End()), " " + rewriteTag(field.Tag, e)})
+					}
+					for _, m := range ns {
+						notes = append(notes, Note{pos(field.Pos()), m})
+					}
+				}
 				continue
 			}
 
 			ormContent, ns := portGormContent(fieldName, gormContent, softDelete)
+			if isModel && ormContent != "-" && !explicitRelationKeys(gormContent) {
+				if fk := relationFK(model, st, field, decls); fk != "" {
+					ormContent += ",fk:" + fk
+				}
+			}
 			for _, m := range ns {
 				notes = append(notes, Note{pos(field.Pos()), m})
 			}
@@ -108,6 +142,11 @@ func PortSource(src []byte) ([]byte, []Note, error) {
 		}
 		return true
 	})
+
+	for _, m := range decls.tableNameMethods() {
+		edits = append(edits, edit{off(m.after), off(m.after), m.text})
+		notes = append(notes, Note{pos(m.after), m.note})
+	}
 
 	if rewroteType {
 		notes = append(notes, Note{"imports",
@@ -128,7 +167,8 @@ func PortSource(src []byte) ([]byte, []Note, error) {
 }
 
 // portGormContent translates one gorm tag's content into orm tag content,
-// supplying the snake_case column name from fieldName when gorm gives none.
+// supplying GORM's column name for fieldName when the tag gives none. A tag that
+// reduces to nothing is dropped when liteorm's default name equals GORM's.
 func portGormContent(fieldName, gormContent string, softDelete bool) (string, []string) {
 	var column string
 	var opts []string
@@ -203,11 +243,11 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 	if softDelete {
 		add("soft_delete")
 	}
-	if column == "" && len(opts) == 0 {
-		return "", notes // tag reduces to the default-derived column; drop it
-	}
 	if column == "" {
-		column = scan.Snake(fieldName)
+		column = scan.GormNaming.Column(fieldName)
+		if len(opts) == 0 && column == scan.NativeNaming.Column(fieldName) {
+			return "", notes // tag reduces to the default-derived column; drop it
+		}
 	}
 	return strings.Join(append([]string{column}, opts...), ","), notes
 }
@@ -292,4 +332,316 @@ func parseStructTagPairs(tag string) []tagPair {
 func isGorm(sel *ast.SelectorExpr, name string) bool {
 	pkg, ok := sel.X.(*ast.Ident)
 	return ok && pkg.Name == "gorm" && sel.Sel.Name == name
+}
+
+// typeDecls indexes the file's top-level struct declarations for model
+// detection and TableName emission.
+type typeDecls struct {
+	structs   map[string]*ast.TypeSpec // top-level struct types, by name
+	others    map[string]bool          // top-level non-struct types (scalar candidates)
+	declEnd   map[string]token.Pos     // end of the declaration holding each struct
+	models    map[*ast.StructType]string
+	hasMethod map[string]bool // types with a TableName method in this file
+}
+
+func collectTypes(f *ast.File) *typeDecls {
+	d := &typeDecls{
+		structs: map[string]*ast.TypeSpec{}, others: map[string]bool{},
+		declEnd: map[string]token.Pos{}, models: map[*ast.StructType]string{},
+		hasMethod: map[string]bool{},
+	}
+	for _, decl := range f.Decls {
+		switch decl := decl.(type) {
+		case *ast.GenDecl:
+			if decl.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range decl.Specs {
+				ts := spec.(*ast.TypeSpec)
+				if _, ok := ts.Type.(*ast.StructType); ok {
+					d.structs[ts.Name.Name] = ts
+					d.declEnd[ts.Name.Name] = decl.End()
+				} else {
+					d.others[ts.Name.Name] = true
+				}
+			}
+		case *ast.FuncDecl:
+			if decl.Name.Name == "TableName" && decl.Recv != nil && len(decl.Recv.List) == 1 {
+				if name := baseIdent(decl.Recv.List[0].Type); name != "" {
+					d.hasMethod[name] = true
+				}
+			}
+		}
+	}
+	// Seed with structs that look like GORM models, then add every struct a
+	// model references through a field, until nothing changes.
+	for name, ts := range d.structs {
+		if looksLikeGormModel(ts.Type.(*ast.StructType)) {
+			d.models[ts.Type.(*ast.StructType)] = name
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for st := range d.models {
+			for _, field := range st.Fields.List {
+				ref, ok := d.structs[baseIdent(field.Type)]
+				if !ok {
+					continue
+				}
+				rst := ref.Type.(*ast.StructType)
+				if _, seen := d.models[rst]; !seen {
+					d.models[rst] = ref.Name.Name
+					changed = true
+				}
+			}
+		}
+	}
+	return d
+}
+
+type tableNameMethod struct {
+	after      token.Pos
+	text, note string
+}
+
+// tableNameMethods returns a TableName method for every model whose GORM table
+// name differs from liteorm's default, grouped per declaration, in source order.
+func (d *typeDecls) tableNameMethods() []tableNameMethod {
+	byEnd := map[token.Pos]*tableNameMethod{}
+	var out []*tableNameMethod
+	for _, name := range sortedModelNames(d) {
+		ts := d.structs[name]
+		if d.hasMethod[name] || ts.TypeParams != nil {
+			continue
+		}
+		gormTable := scan.GormNaming.Table(name)
+		if gormTable == scan.NativeNaming.Column(name) {
+			continue
+		}
+		end := d.declEnd[name]
+		m := byEnd[end]
+		if m == nil {
+			m = &tableNameMethod{after: end}
+			byEnd[end] = m
+			out = append(out, m)
+		}
+		m.text += fmt.Sprintf("\n\n// TableName returns the table GORM created for %s.\nfunc (%s) TableName() string { return %q }", name, name, gormTable)
+		if m.note != "" {
+			m.note += "; "
+		}
+		m.note += fmt.Sprintf("added %s.TableName() returning GORM's table name %q", name, gormTable)
+	}
+	res := make([]tableNameMethod, len(out))
+	for i, m := range out {
+		res[i] = *m
+	}
+	return res
+}
+
+func sortedModelNames(d *typeDecls) []string {
+	names := make([]string, 0, len(d.models))
+	for _, name := range d.models {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool { return d.structs[names[i]].Pos() < d.structs[names[j]].Pos() })
+	return names
+}
+
+// looksLikeGormModel reports whether a struct carries a gorm tag, embeds
+// gorm.Model, or has a gorm.DeletedAt or ID field.
+func looksLikeGormModel(st *ast.StructType) bool {
+	for _, field := range st.Fields.List {
+		if sel, ok := field.Type.(*ast.SelectorExpr); ok && (isGorm(sel, "Model") || isGorm(sel, "DeletedAt")) {
+			return true
+		}
+		if field.Tag != nil {
+			if raw, err := strconv.Unquote(field.Tag.Value); err == nil {
+				if _, ok := reflect.StructTag(raw).Lookup("gorm"); ok {
+					return true
+				}
+			}
+		}
+		for _, n := range field.Names {
+			if n.Name == "ID" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// nameUntagged returns the orm tag content for an untagged field of model
+// (empty when none is needed), plus any notes: GORM's column name when it
+// differs from liteorm's default, or for a relation field the foreign key GORM
+// uses when liteorm would infer another. A field that already has an orm or db
+// tag keeps it.
+func nameUntagged(model string, st *ast.StructType, field *ast.Field, d *typeDecls) (string, []string) {
+	if len(field.Names) == 0 {
+		return "", nil
+	}
+	if field.Tag != nil {
+		if raw, err := strconv.Unquote(field.Tag.Value); err == nil {
+			tag := reflect.StructTag(raw)
+			if _, ok := tag.Lookup("orm"); ok {
+				return "", nil
+			}
+			if _, ok := tag.Lookup("db"); ok {
+				return "", nil
+			}
+		}
+	}
+	if fk := relationFK(model, st, field, d); fk != "" {
+		return "fk:" + fk, nil
+	}
+	var differs []string
+	for _, n := range field.Names {
+		if n.IsExported() && scan.GormNaming.Column(n.Name) != scan.NativeNaming.Column(n.Name) {
+			differs = append(differs, n.Name)
+		}
+	}
+	if len(differs) == 0 {
+		return "", nil
+	}
+	switch columnKind(field.Type, d) {
+	case notColumn:
+		return "", nil
+	case unknownKind:
+		var notes []string
+		for _, name := range differs {
+			col := scan.GormNaming.Column(name)
+			notes = append(notes, fmt.Sprintf("field %s: if it is a column, GORM named it %q; add orm:%q to keep that name", name, col, col))
+		}
+		return "", notes
+	}
+	if len(field.Names) > 1 {
+		return "", []string{fmt.Sprintf("fields %s share a declaration but need different GORM column names; split them and add orm:\"<column>\" to each", strings.Join(differs, ", "))}
+	}
+	return scan.GormNaming.Column(field.Names[0].Name), nil
+}
+
+// relationFK returns the foreign-key column GORM uses for a relation field of
+// model whose target is a struct declared in the file, when it differs from the
+// key liteorm infers for the ported (natively named) model; else "". GORM keys a
+// belongs-to on the owner's <Field>ID field and a has-one or has-many on the
+// target's <Owner>ID field.
+func relationFK(model string, st *ast.StructType, field *ast.Field, d *typeDecls) string {
+	if len(field.Names) != 1 {
+		return ""
+	}
+	target := baseIdent(field.Type)
+	if d.structs[target] == nil || columnKind(field.Type, d) == scalarColumn {
+		return ""
+	}
+	if _, slice := field.Type.(*ast.ArrayType); !slice {
+		// belongs-to when the owner declares <Field>ID, as GORM decides it
+		if hasField(st, field.Names[0].Name+"ID") {
+			gormFK := scan.GormNaming.Column(field.Names[0].Name + "ID")
+			if gormFK != scan.NativeNaming.Column(target)+"_id" {
+				return gormFK
+			}
+			return ""
+		}
+	}
+	gormFK := scan.GormNaming.Column(model + "ID")
+	if gormFK != scan.NativeNaming.Column(model)+"_id" {
+		return gormFK
+	}
+	return ""
+}
+
+// explicitRelationKeys reports whether a gorm tag already decides a relation's
+// keys (foreignKey, many2many, polymorphic), so no inferred key is added.
+func explicitRelationKeys(gormContent string) bool {
+	g := scan.ParseGormTag(gormContent)
+	for _, k := range []string{"foreignkey", "many2many", "polymorphic"} {
+		if _, ok := g[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func hasField(st *ast.StructType, name string) bool {
+	for _, f := range st.Fields.List {
+		for _, n := range f.Names {
+			if n.Name == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type fieldKind int
+
+const (
+	scalarColumn fieldKind = iota
+	notColumn
+	unknownKind
+)
+
+// knownScalars are imported types the porter knows map to a single column.
+var knownScalars = map[string]bool{
+	"time.Time": true, "gorm.DeletedAt": true, "json.RawMessage": true,
+	"sql.NullString": true, "sql.NullInt64": true, "sql.NullInt32": true,
+	"sql.NullInt16": true, "sql.NullByte": true, "sql.NullFloat64": true,
+	"sql.NullBool": true, "sql.NullTime": true,
+}
+
+// columnKind classifies a field type syntactically: a scalar column, not a
+// column (a relation, map, func, …), or unknown (declared elsewhere).
+func columnKind(t ast.Expr, d *typeDecls) fieldKind {
+	switch t := t.(type) {
+	case *ast.StarExpr:
+		return columnKind(t.X, d)
+	case *ast.Ident:
+		switch {
+		case isBasicType(t.Name), d.others[t.Name]:
+			return scalarColumn
+		case d.structs[t.Name] != nil:
+			return notColumn
+		}
+		return unknownKind
+	case *ast.ArrayType:
+		if el, ok := t.Elt.(*ast.Ident); ok && t.Len == nil && (el.Name == "byte" || el.Name == "uint8") {
+			return scalarColumn
+		}
+		return notColumn
+	case *ast.SelectorExpr:
+		if pkg, ok := t.X.(*ast.Ident); ok && knownScalars[pkg.Name+"."+t.Sel.Name] {
+			return scalarColumn
+		}
+		return unknownKind
+	}
+	return notColumn
+}
+
+func isBasicType(name string) bool {
+	switch name {
+	case "string", "bool", "byte", "rune", "int", "int8", "int16", "int32", "int64",
+		"uint", "uint8", "uint16", "uint32", "uint64", "float32", "float64":
+		return true
+	}
+	return false
+}
+
+// baseIdent returns the name of the local type a field or receiver type refers
+// to through pointers, slices and type arguments ("" for anything else).
+func baseIdent(t ast.Expr) string {
+	for {
+		switch x := t.(type) {
+		case *ast.StarExpr:
+			t = x.X
+		case *ast.ArrayType:
+			t = x.Elt
+		case *ast.IndexExpr:
+			t = x.X
+		case *ast.IndexListExpr:
+			t = x.X
+		case *ast.Ident:
+			return x.Name
+		default:
+			return ""
+		}
+	}
 }

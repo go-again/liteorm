@@ -74,8 +74,9 @@ type SelectBuilder[T any] struct {
 func Select[T any](sess liteorm.Session) *SelectBuilder[T] {
 	tbl := tableName[T]()
 	return &SelectBuilder[T]{
-		sess: sess,
-		sel:  sqlgen.Select{Table: tbl, Columns: columnsOf[T](tbl)},
+		sess:     sess,
+		sel:      sqlgen.Select{Table: tbl, Columns: columnsOf[T](tbl)},
+		buildErr: scan.ModelError[T](),
 	}
 }
 
