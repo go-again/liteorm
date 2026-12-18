@@ -257,3 +257,15 @@ type Dialect interface {
 	// DefaultSchema is the implicit schema name ("public"/"main"/"dbo"/"").
 	DefaultSchema() string
 }
+
+// TableLocker is an optional capability for serialising writers of one table
+// inside a transaction. LockTableSQL returns a statement that, run in a
+// transaction, holds a lock on table until the transaction ends that blocks
+// every other writer, including an insert into an empty table, which row locks
+// cannot guard. The migration runner uses it to seed an empty ledger exactly
+// once under concurrent runners. SQLite needs no such statement (its first
+// write in a transaction already takes the database's write lock), so only
+// row-locking dialects implement it.
+type TableLocker interface {
+	LockTableSQL(table string) string
+}

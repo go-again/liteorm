@@ -23,7 +23,8 @@
 // that sets PRAGMA foreign_keys (a silent no-op inside a transaction, so a
 // SQLite table rebuild relying on it would cascade deletes into child tables),
 // or one that issues its own BEGIN, START TRANSACTION, COMMIT, END or ROLLBACK.
-// Savepoints are allowed.
+// Savepoints are allowed, and so is a trigger, procedure or function whose
+// BEGIN … END body is one statement (see the statement rules below).
 //
 // A step marked no-transaction ([Migration.UpNoTx] / [Migration.DownNoTx], or the
 // -- liteorm:no-transaction file directive; see [Load]) runs its statements
@@ -33,11 +34,22 @@
 // implicitly on DDL), keeps the dirty-flag protocol: the ledger is marked dirty
 // before the statements run and cleared after, so a failure leaves it dirty and
 // later runs refuse with [DirtyError] until the schema is repaired and [Migrator.Force]
-// is called. Its statements run one by one on the session, which for a pooled
-// *liteorm.DB may hand each statement a different connection; a step that
-// depends on connection state, such as a SQLite table rebuild between PRAGMA
-// foreign_keys=OFF and =ON, must run on a single connection: build the
-// Migrator on the handle sqlite.Pin returns.
+// is called. All its statements run on one connection, so connection-scoped
+// state such as a SQLite PRAGMA foreign_keys=OFF before a table rebuild reaches
+// the statements after it: on a *liteorm.DB the runner pins one connection of
+// the pool for the step ([liteorm.ConnPinner], implemented by every bundled
+// backend). On a backend that cannot pin, a step with a connection-scoped
+// statement (PRAGMA, ATTACH, DETACH, SET, USE, transaction control) is refused
+// rather than run across pooled connections.
+//
+// # Statements
+//
+// A step body is split into statements on top-level ';', ignoring semicolons in
+// strings, quoted identifiers, comments and dollar-quoted bodies. The BEGIN … END
+// body of a CREATE TRIGGER, CREATE PROCEDURE or CREATE FUNCTION statement stays
+// one statement, and the lines between goose's -- +goose StatementBegin and
+// -- +goose StatementEnd (or sql-migrate's -- +migrate StatementBegin and
+// StatementEnd) are passed through as one statement.
 //
 // # Caller-owned transaction
 //
@@ -622,6 +634,17 @@ func (m *Migrator) ensureLedger(ctx context.Context) error {
 // (0, clean) row if the table is empty, through sess.
 func (m *Migrator) createLedger(ctx context.Context, sess liteorm.Session, create bool) error {
 	d := sess.Dialect()
+	if _, inTx := sess.(*liteorm.BoundTx); !create && inTx {
+		// The table exists but has no row. Row locks can't guard an insert into
+		// an empty table, so where the dialect needs it take a table lock first:
+		// concurrent runners then queue here and the seed below sees the row a
+		// predecessor committed.
+		if l, ok := d.(dialect.TableLocker); ok {
+			if _, err := sess.ExecContext(ctx, l.LockTableSQL(m.table)); err != nil {
+				return err
+			}
+		}
+	}
 	if create {
 		versionType := d.ColumnType(&dialect.Field{GoType: "int64"})
 		boolType := d.ColumnType(&dialect.Field{GoType: "bool"})

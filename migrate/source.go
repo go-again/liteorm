@@ -31,19 +31,23 @@ var (
 // before the first statement of its file; comment lines and /* … */ block
 // comments may precede it. In a split file it marks that direction only; in a
 // single file it marks both directions when it precedes the first section
-// marker (SQL in a goose preamble before the marker is not run and does not
-// count as a statement), or one direction when it sits at the top of that
-// section. The established opt-outs of the other formats are honoured too:
-// goose's -- +goose NO TRANSACTION marks both directions of its file, and
-// sql-migrate's -- +migrate Up notransaction / -- +migrate Down notransaction
-// mark one direction. Annotations are read the way goose reads them: "--+goose"
-// and "-- +goose" alike, any whitespace between words, any case. The result
-// lands in [Migration.UpNoTx] / [Migration.DownNoTx].
+// marker, or one direction when it sits at the top of that section. The
+// established opt-outs of the other formats are honoured too: goose's
+// -- +goose NO TRANSACTION marks both directions of its file, and sql-migrate's
+// -- +migrate Up notransaction / -- +migrate Down notransaction mark one
+// direction. Annotations are read more leniently than goose reads them:
+// "--+goose" and "-- +goose" alike, any whitespace between words, any case. The
+// result lands in [Migration.UpNoTx] / [Migration.DownNoTx].
 //
 // Directives are strict, so a typo can't silently drop the opt-out: any
 // "-- liteorm:" comment line other than the known directive is an error (text
 // may follow the directive only after whitespace and "--", as a comment), and
-// so is a directive placed after a statement.
+// so is a directive placed after a statement. That includes the code
+// generator's -- liteorm:arg and -- liteorm:result directives, which have no
+// meaning in a migration. A "-- liteorm:" line inside a string or a
+// dollar-quoted body is data, not a directive. SQL before the first section
+// marker of an annotated file would never run, so, as in goose, it is an
+// error.
 //
 // Returned migrations are sorted by version.
 func Load(fsys fs.FS) ([]Migration, error) {
@@ -125,6 +129,10 @@ const noTxDirective = "liteorm:no-transaction"
 // it can no longer be a header line.
 var errLateNoTx = errors.New("-- " + noTxDirective + " must precede the first statement")
 
+// errPreambleSQL reports SQL before the first section marker of an annotated
+// file, which would never run.
+var errPreambleSQL = errors.New("SQL before the first -- +goose Up / -- +migrate Up marker would never run; move it into a section or remove it")
+
 // parseDirective inspects the body of a line comment (the text after "--") for
 // a liteorm directive. It reports whether the line is the no-transaction
 // directive, and errors on any other "liteorm:" line: an unknown or misspelt
@@ -146,41 +154,65 @@ func parseDirective(body string) (bool, error) {
 }
 
 // lineScanner classifies the lines of a migration file in order, carrying
-// block-comment state from one line to the next.
-type lineScanner struct{ inBlock bool }
+// block-comment, quoted-text and dollar-quote state from one line to the next.
+type lineScanner struct {
+	inBlock bool   // inside /* … */
+	quote   byte   // inside '…', "…" or `…` (the quote byte), or 0
+	dollar  string // inside a $tag$ … $tag$ body (the tag), or ""
+}
 
 // scan classifies one line. When the line is a line comment (its first content
-// is "--", outside any block comment) it returns the comment body (the text
-// after "--") and isComment. Otherwise sql reports whether the line carries
-// anything outside comments; quoted text is skipped so comment markers inside a
-// literal don't open a comment.
+// outside any comment, string or dollar-quoted body is "--", possibly after a
+// block comment) it returns the comment body (the text after "--") and
+// isComment. Otherwise sql reports whether the line carries anything outside
+// comments. Text inside strings and dollar-quoted bodies is never read as a
+// comment, so a "-- liteorm:" line inside one is not a directive.
 func (s *lineScanner) scan(line string) (body string, isComment, sql bool) {
-	if t := strings.TrimSpace(line); !s.inBlock && strings.HasPrefix(t, "--") {
-		return t[2:], true, false
-	}
 	for i := 0; i < len(line); {
-		if s.inBlock {
+		switch {
+		case s.inBlock:
 			j := strings.Index(line[i:], "*/")
 			if j < 0 {
 				return "", false, sql
 			}
 			i, s.inBlock = i+j+2, false
 			continue
+		case s.quote != 0:
+			j := strings.IndexByte(line[i:], s.quote)
+			if j < 0 {
+				return "", false, true
+			}
+			i, s.quote = i+j+1, 0
+			continue
+		case s.dollar != "":
+			j := strings.Index(line[i:], s.dollar)
+			if j < 0 {
+				return "", false, true
+			}
+			i, s.dollar = i+j+len(s.dollar), ""
+			continue
 		}
 		switch c := line[i]; {
 		case c == ' ' || c == '\t' || c == '\r':
 			i++
 		case strings.HasPrefix(line[i:], "--"):
+			if !sql {
+				return line[i+2:], true, false
+			}
 			return "", false, sql
 		case strings.HasPrefix(line[i:], "/*"):
 			i, s.inBlock = i+2, true
 		case c == '\'' || c == '"' || c == '`':
+			sql, s.quote = true, c
+			i++
+		case c == '$':
 			sql = true
-			j := strings.IndexByte(line[i+1:], c)
-			if j < 0 {
-				return "", false, sql
+			if tag, ok := dollarTag([]rune(line[i:]), 0); ok {
+				s.dollar = tag
+				i += len(tag)
+			} else {
+				i++
 			}
-			i += j + 2
 		default:
 			sql = true
 			i++
@@ -259,8 +291,8 @@ type annotated struct {
 // splitAnnotated extracts up/down sections from a goose- or sql-migrate-annotated
 // file along with each direction's no-transaction flag. A file with no section
 // markers is treated as up-only. A liteorm directive before the first marker
-// covers both directions (SQL in that preamble is not run, so it does not count
-// as a statement); one at the top of a section covers that direction.
+// covers both directions; one at the top of a section covers that direction.
+// SQL before the first marker is an error (errPreambleSQL).
 func splitAnnotated(content string) (annotated, error) {
 	var out annotated
 	var sc lineScanner
@@ -313,6 +345,11 @@ func splitAnnotated(content string) (annotated, error) {
 		case "down":
 			downs = append(downs, ln)
 		}
+	}
+	if seen && sawSQL[""] {
+		// goose and sql-migrate don't run SQL placed before the first marker;
+		// rather than drop it silently, report it.
+		return annotated{}, errPreambleSQL
 	}
 	if !seen { // plain file: up-only, and every line is a real statement
 		if preambleLate {

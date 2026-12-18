@@ -112,3 +112,22 @@ func TestSplitStatementsBlocks(t *testing.T) {
 		})
 	}
 }
+
+func TestForeignKeysPragmaSet(t *testing.T) {
+	for stmt, want := range map[string]bool{
+		"PRAGMA foreign_keys=OFF":            true,
+		"pragma FOREIGN_KEYS = 1":            true,
+		"PRAGMA main.foreign_keys = 0":       true,
+		"PRAGMA main . foreign_keys = 0":     true,
+		`PRAGMA "foreign_keys"(off)`:         true,
+		"PRAGMA foreign_keys":                false, // a read
+		"PRAGMA main . foreign_keys":         false,
+		"PRAGMA defer_foreign_keys = ON":     false,
+		"PRAGMA foreign_key_check":           false,
+		"SELECT 'PRAGMA foreign_keys = OFF'": false,
+	} {
+		if got := foreignKeysPragmaSet(stmt); got != want {
+			t.Errorf("foreignKeysPragmaSet(%q) = %v, want %v", stmt, got, want)
+		}
+	}
+}

@@ -9,7 +9,8 @@ import (
 // Capability interfaces are demand-driven: a backend implements one only when it
 // can, and the front-ends type-assert for it and fall back otherwise. SQLite and
 // MySQL implement LastInsertIder; the Postgres backend implements BulkInserter
-// (native COPY) and adds LISTEN/NOTIFY. RETURNING/OUTPUT is reached directly via
+// (native COPY) and adds LISTEN/NOTIFY; every bundled backend implements
+// ConnPinner. RETURNING/OUTPUT is reached directly via
 // QueryContext, gated by the dialect's Feature bits, so it needs no interface.
 
 // LastInsertIder is implemented by backends whose driver returns a usable

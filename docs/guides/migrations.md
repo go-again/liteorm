@@ -169,15 +169,15 @@ Some statements must not run inside a transaction: Postgres `CREATE INDEX CONCUR
 CREATE INDEX CONCURRENTLY idx_users_email ON users (email);
 ```
 
-Comment lines and `/* … */` block comments may come before it. In a split `.up.sql` / `.down.sql` file the directive covers that direction only. In a single annotated file it covers both directions when it comes before the first `-- +goose Up` / `-- +migrate Up` marker (SQL in a goose preamble before the marker is not run, so it doesn't count), or one direction when it sits at the top of that section.
+Comment lines and `/* … */` block comments may come before it. In a split `.up.sql` / `.down.sql` file the directive covers that direction only. In a single annotated file it covers both directions when it comes before the first `-- +goose Up` / `-- +migrate Up` marker, or one direction when it sits at the top of that section. SQL placed before the first marker would never run, so, as in goose, `Load` reports it as an error.
 
-Directives are strict, so a typo can't silently drop the opt-out. `Load` fails on a directive placed after a statement, and on any `-- liteorm:` line that isn't exactly `-- liteorm:no-transaction` (matched case-insensitively). Text may follow the directive only as a comment, after whitespace and `--`:
+Directives are strict, so a typo can't silently drop the opt-out. `Load` fails on a directive placed after a statement, and on any `-- liteorm:` line that isn't exactly `-- liteorm:no-transaction` (matched case-insensitively). That includes the code generator's `-- liteorm:arg` and `-- liteorm:result` directives, which have no meaning in a migration file. A `-- liteorm:` line inside a string or a dollar-quoted body is data, not a directive. Text may follow the directive only as a comment, after whitespace and `--`:
 
 ```sql
 -- liteorm:no-transaction -- builds the index without locking writes
 ```
 
-`Load` also honours the opt-outs of the formats it reads, so existing files keep working. It reads goose and sql-migrate annotations the way goose does: `--+goose` and `-- +goose` alike, any whitespace between words, any case.
+`Load` also honours the opt-outs of the formats it reads, so existing files keep working. It reads goose and sql-migrate annotations more leniently than goose does: `--+goose` and `-- +goose` alike, any whitespace between words, any case.
 
 | Format | Opt-out | Covers |
 | --- | --- | --- |
@@ -193,9 +193,9 @@ migrate.Migration{Version: 7, Name: "email_idx", Up: "CREATE INDEX CONCURRENTLY 
 
 A no-transaction step runs its statements directly under the dirty-flag protocol described below.
 
-A migration file that issues its own transaction control (`BEGIN`, `START TRANSACTION`, `COMMIT`, `END`, `ROLLBACK`), or sets `PRAGMA foreign_keys`, needs the no-transaction directive now that steps are wrapped in a transaction. The runner refuses such a step without it, before running any step, with an error naming the file and the directive. This matters most for the standard SQLite table rebuild: inside a transaction `PRAGMA foreign_keys=OFF` is silently ignored, so dropping the old table would delete every child row through `ON DELETE CASCADE`. Savepoints (`SAVEPOINT`, `RELEASE`, `ROLLBACK TO`) nest inside the step's transaction and are allowed.
+A migration file that issues its own transaction control (`BEGIN`, `START TRANSACTION`, `COMMIT`, `END`, `ROLLBACK`), or sets `PRAGMA foreign_keys`, needs the no-transaction directive now that steps are wrapped in a transaction. The runner refuses such a step without it, before running any step, with an error naming the file and the directive. This matters most for the standard SQLite table rebuild: inside a transaction `PRAGMA foreign_keys=OFF` is silently ignored, so dropping the old table would delete every child row through `ON DELETE CASCADE`. Reading the pragma (a bare `PRAGMA foreign_keys`) is harmless and allowed, and so are savepoints (`SAVEPOINT`, `RELEASE`, `ROLLBACK TO`), which nest inside the step's transaction.
 
-A no-transaction step runs its statements one by one on the session, and a pooled `*liteorm.DB` may hand each statement a different connection. SQLite pragmas such as `foreign_keys` are per connection, so a rebuild must run on a single connection: build the `Migrator` on a pinned handle from `sqlite.Pin`.
+A no-transaction step runs all its statements on one connection. SQLite pragmas such as `foreign_keys` are per connection, so this is what lets the `OFF` reach the `DROP TABLE` after it: on a `*liteorm.DB` the runner pins one connection of the pool for the step, through the `liteorm.ConnPinner` capability that every bundled backend implements. A custom backend without it can't guarantee that, so the runner refuses a no-transaction step containing a connection-scoped statement (`PRAGMA`, `ATTACH`, `DETACH`, `SET`, `USE`, transaction control) instead of running it across pooled connections. A table rebuild therefore needs nothing more than the directive:
 
 ```sql
 -- liteorm:no-transaction
@@ -207,13 +207,22 @@ ALTER TABLE parent_new RENAME TO parent;
 PRAGMA foreign_keys=ON;
 ```
 
-```go
-pinned, _, release, err := sqlite.Pin(ctx, db)
-if err != nil {
-	return err
-}
-defer release()
-_, err = migrate.New(pinned).Up(ctx, migs)
+### How a step is split into statements
+
+The runner executes a step one statement at a time, splitting the body on top-level `;`. Semicolons inside strings, quoted identifiers, comments and Postgres dollar-quoted bodies don't split. Neither do those inside the `BEGIN … END` body of a `CREATE TRIGGER`, `CREATE PROCEDURE` or `CREATE FUNCTION` statement, so a SQLite trigger applies as written, inside the step's transaction:
+
+```sql
+CREATE TRIGGER users_audit AFTER UPDATE ON users BEGIN
+  INSERT INTO audit (user_id, at) VALUES (NEW.id, CURRENT_TIMESTAMP);
+END;
+```
+
+For a statement the splitter doesn't recognise as one, mark it the goose way; the lines between the markers run as one statement (sql-migrate's `-- +migrate StatementBegin` / `StatementEnd` work the same):
+
+```sql
+-- +goose StatementBegin
+...
+-- +goose StatementEnd
 ```
 
 ### Running inside your own transaction

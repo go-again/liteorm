@@ -363,6 +363,13 @@ JOIN information_schema.key_column_usage kcu ON kcu.constraint_name = tc.constra
 JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
 WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = current_schema()`
 }
+
+// LockTableSQL takes a SHARE ROW EXCLUSIVE lock: it conflicts with itself and
+// with row writes, so concurrent lockers and writers queue until commit.
+func (d postgresDialect) LockTableSQL(table string) string {
+	return "LOCK TABLE " + string(d.QuoteIdent(nil, table)) + " IN SHARE ROW EXCLUSIVE MODE"
+}
+
 func (postgresDialect) IndexesQuery(table string) string {
 	return "SELECT indexname AS name FROM pg_indexes WHERE tablename = " + sqlLit(table)
 }
@@ -533,6 +540,13 @@ JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fk
 JOIN sys.tables rt ON rt.object_id = fkc.referenced_object_id
 JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id`
 }
+
+// LockTableSQL reads the table under an exclusive table lock held to the end
+// of the transaction (TABLOCKX, HOLDLOCK).
+func (d mssqlDialect) LockTableSQL(table string) string {
+	return "SELECT COUNT(*) FROM " + string(d.QuoteIdent(nil, table)) + " WITH (TABLOCKX, HOLDLOCK)"
+}
+
 func (mssqlDialect) IndexesQuery(table string) string {
 	return "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(" + sqlLit(table) + ") AND name IS NOT NULL"
 }

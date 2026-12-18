@@ -94,8 +94,8 @@ func TestLoadDirectivePlacement(t *testing.T) {
 	fsys := fstest.MapFS{
 		// a block-comment header before the directive is still a header
 		"001_block.up.sql": {Data: []byte("/*\n * Rebuild the users table.\n */\n-- liteorm:no-transaction\nVACUUM;")},
-		// goose preamble before the first marker is not a statement
-		"002_preamble.sql": {Data: []byte("SELECT 'preamble';\n-- liteorm:no-transaction\n-- +goose Up\nVACUUM;\n-- +goose Down\nVACUUM;")},
+		// a comment preamble before the first marker may precede the directive
+		"002_preamble.sql": {Data: []byte("-- Adds the users table.\n-- liteorm:no-transaction\n-- +goose Up\nVACUUM;\n-- +goose Down\nVACUUM;")},
 		// a commented-out directive inside a block comment is not a directive
 		"003_commented.up.sql": {Data: []byte("/* -- liteorm:no-transaction */\nVACUUM;\n/*\n-- liteorm:no-transaction\n*/")},
 		// a string literal with comment markers doesn't open a comment
@@ -146,5 +146,41 @@ func TestLoadAnnotationSpelling(t *testing.T) {
 		if migs[i].UpNoTx != noTx[i].up || migs[i].DownNoTx != noTx[i].down {
 			t.Errorf("v%d: UpNoTx=%v DownNoTx=%v, want %v %v", migs[i].Version, migs[i].UpNoTx, migs[i].DownNoTx, noTx[i].up, noTx[i].down)
 		}
+	}
+}
+
+func TestLoadDirectiveScanning(t *testing.T) {
+	fsys := fstest.MapFS{
+		// a directive after a block comment on the same line is recognised
+		"001_inline.up.sql": {Data: []byte("/* rebuild */ -- liteorm:no-transaction\nVACUUM;")},
+		// a liteorm-looking line inside a multi-line string is data, not a directive
+		"002_string.up.sql": {Data: []byte("INSERT INTO notes (body) VALUES ('first line\n-- liteorm:anything\nlast line');")},
+		// … and inside a dollar-quoted body
+		"003_dollar.up.sql": {Data: []byte("CREATE FUNCTION f() RETURNS int AS $body$\n-- liteorm:anything\nSELECT 1;\n$body$ LANGUAGE sql;")},
+	}
+	migs, err := Load(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !migs[0].UpNoTx || migs[1].UpNoTx || migs[2].UpNoTx {
+		t.Errorf("UpNoTx = %v %v %v, want true false false", migs[0].UpNoTx, migs[1].UpNoTx, migs[2].UpNoTx)
+	}
+	// A directive after a statement that closes a multi-line string is late.
+	if _, err := Load(fstest.MapFS{"001_late.up.sql": {Data: []byte("SELECT 'a\nb';\n-- liteorm:no-transaction")}}); !errors.Is(err, errLateNoTx) {
+		t.Fatalf("Load = %v, want the late-directive error", err)
+	}
+}
+
+func TestLoadRejectsPreambleSQL(t *testing.T) {
+	for name, body := range map[string]string{
+		"001_goose.sql":   "SELECT 'preamble';\n-- +goose Up\nCREATE TABLE a (x int);\n-- +goose Down\nDROP TABLE a;",
+		"002_migrate.sql": "CREATE TABLE lost (x int);\n-- +migrate Up\nCREATE TABLE b (y int);",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(fstest.MapFS{name: {Data: []byte(body)}})
+			if !errors.Is(err, errPreambleSQL) || !strings.Contains(err.Error(), name) {
+				t.Fatalf("Load = %v, want the preamble error naming %s", err, name)
+			}
+		})
 	}
 }
