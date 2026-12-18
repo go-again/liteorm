@@ -60,6 +60,11 @@ const (
 	// spellfix1, sqlite-vec). SQLite only — Postgres/MySQL full-text use different
 	// operators and are not covered by this bit.
 	FeatMatch
+	// FeatTransactionalDDL: schema changes (CREATE/ALTER/DROP) take part in the
+	// surrounding transaction and roll back with it (SQLite, Postgres, MSSQL).
+	// MySQL commits implicitly on DDL, so it is left off. The migration runner
+	// wraps each step in a transaction only when this bit is set.
+	FeatTransactionalDDL
 )
 
 // Has reports whether f includes all of the given feature bits.

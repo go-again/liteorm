@@ -99,7 +99,7 @@ To feed this output to the runner, write it as a migration pair (see [the bridge
 
 ## The migration runner
 
-`liteorm.org/migrate` is a thin, driver-free runner. It applies ordered SQL migrations against any `liteorm.Session`, tracking state in a single-row `(version, dirty)` ledger table created dialect-aware so it works across every backend. It does not generate DDL — it runs the SQL you (or `GenerateMigration`) wrote.
+`liteorm.org/migrate` is a thin, driver-free runner. It applies ordered SQL migrations against any `liteorm.Session`, tracking state in a single-row `(version, dirty)` ledger table created dialect-aware so it works across every backend. It does not generate DDL — it runs the SQL you (or `GenerateMigration`) wrote. On SQLite, Postgres, and SQL Server each step runs in its own transaction, so a failing step leaves nothing half-applied (see [transactional steps](#transactional-steps)).
 
 A migration is a versioned step. `Down` may be empty, marking the step irreversible.
 
@@ -117,8 +117,10 @@ migs := []migrate.Migration{
 `migrate.Load` reads migrations from the root of any `fs.FS` (for example an `embed.FS` subtree) and auto-detects three on-disk formats, so adopters keep their existing history:
 
 - golang-migrate split files — `NNN_name.up.sql` and `NNN_name.down.sql`
-- goose- or sql-migrate-annotated single files — `-- +goose Up` / `-- +goose Down`
+- goose- or sql-migrate-annotated single files — `-- +goose Up` / `-- +goose Down` (or `-- +migrate Up` / `-- +migrate Down`)
 - plain numbered single files — `NNN_name.sql` (up-only)
+
+A file can also opt its step out of the per-step transaction; see [steps that can't run in a transaction](#steps-that-cant-run-in-a-transaction) for the directive and the goose and sql-migrate equivalents `Load` honours.
 
 ```go
 import "embed"
@@ -148,9 +150,59 @@ statuses, err := m.Status(ctx, migs) // []Status{Version, Name, Applied}
 
 `Up` and `UpTo` skip already-applied versions and run pending ones in version order. `Down` requires a non-empty `Down` script — an irreversible step is reported as such rather than silently skipped.
 
+### Transactional steps
+
+On a backend whose DDL is transactional — SQLite, Postgres, and SQL Server — and a `Migrator` built on a `*liteorm.DB`, every step runs in its own transaction: the step's statements and its ledger update commit together. If any statement fails, the whole step rolls back. None of its statements stay applied, the ledger stays clean at the previous version, and `Up` returns the error with the steps before it still committed. Fix the migration and run `Up` again; there is nothing to repair by hand.
+
+The same transaction makes concurrent runners safe. When several processes boot against one database and all call `Up`, each step's transaction takes the ledger's write lock before it reads the version, so the runners queue on it and a runner that finds the step already applied by another simply skips it. Every version is applied exactly once and no runner sees another's step half-done. Creating the ledger on a fresh database is race-free too.
+
+MySQL commits implicitly on DDL, so it cannot roll a step back. On MySQL each step keeps the [dirty-flag protocol](#the-dirty-flag-and-recovery) instead.
+
+### Steps that can't run in a transaction
+
+Some statements must not run inside a transaction: Postgres `CREATE INDEX CONCURRENTLY` refuses to, and SQLite's `PRAGMA foreign_keys` is silently ignored inside one. Mark such a step with a header line among the leading comment lines of its file, before the first statement:
+
+```sql
+-- liteorm:no-transaction
+CREATE INDEX CONCURRENTLY idx_users_email ON users (email);
+```
+
+In a split `.up.sql` / `.down.sql` file the directive covers that direction only. In a single annotated file it covers both directions when it comes before the first `-- +goose Up` / `-- +migrate Up` marker, or one direction when it sits at the top of that section. A directive placed after a statement makes `Load` fail rather than being silently ignored. `Load` also honours the opt-outs of the formats it reads, so existing files keep working:
+
+| Format | Opt-out | Covers |
+| --- | --- | --- |
+| liteorm | `-- liteorm:no-transaction` | the file, or the section it heads |
+| goose | `-- +goose NO TRANSACTION` | both directions of the file |
+| sql-migrate | `-- +migrate Up notransaction` / `-- +migrate Down notransaction` | that direction |
+
+Migrations built in Go set the same flags directly:
+
+```go
+migrate.Migration{Version: 7, Name: "email_idx", Up: "CREATE INDEX CONCURRENTLY ...", UpNoTx: true, Down: "DROP INDEX ...", DownNoTx: true}
+```
+
+A no-transaction step runs its statements directly under the dirty-flag protocol described below.
+
+A migration file that issues its own `BEGIN` / `COMMIT`, or relies on `PRAGMA foreign_keys` taking effect, needs the no-transaction directive now that steps are wrapped in a transaction.
+
+### Running inside your own transaction
+
+A `Migrator` built on a `*liteorm.BoundTx` is supported: it runs every step inline in that transaction and never commits or rolls back itself. You own the outcome. Commit to apply the run, or roll back (for example when `Up` returned an error) to leave the schema and the ledger exactly as they were, including a ledger table the run created. This is how to apply migrations atomically together with other work, such as seeding data:
+
+```go
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	if _, err := migrate.New(tx).Up(ctx, migs); err != nil {
+		return err // rolls back every step of this run
+	}
+	return seed(ctx, tx)
+})
+```
+
+Only meaningful on a transactional-DDL backend; MySQL commits each DDL statement regardless. Serialising concurrent runners is your transaction's concern in this mode.
+
 ### The dirty flag and recovery
 
-If a migration fails part-way, the ledger is left **dirty** at that version and the next `Up`/`Down` refuses with a `*migrate.DirtyError`. Resolve the database by hand, then declare the true state:
+A step that runs outside a transaction — a no-transaction step, or any step on MySQL — follows the dirty-flag protocol: the ledger is marked dirty at that version before the statements run and cleared after they all succeed. If such a step fails part-way, the ledger is left **dirty** at that version and the next `Up`/`Down` refuses with a `*migrate.DirtyError`. Resolve the database by hand, then declare the true state:
 
 ```go
 var de *migrate.DirtyError
