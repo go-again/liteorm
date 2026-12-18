@@ -314,6 +314,18 @@ func (b *SelectBuilder[T]) buildSQL() (string, []any, error) {
 	return sel.Build(b.sess.Dialect())
 }
 
+// ExplainPlan returns the query's execution plan (EXPLAIN QUERY PLAN) without
+// running the query itself. It builds the same SQL All would run and explains it,
+// so it works everywhere the query does — local or over a remote backend. Only
+// dialects that support query plans (SQLite) return one; others error.
+func (b *SelectBuilder[T]) ExplainPlan(ctx context.Context) (*liteorm.Plan, error) {
+	q, args, err := b.buildSQL()
+	if err != nil {
+		return nil, err
+	}
+	return liteorm.ExplainPlan(ctx, b.sess, q, args...)
+}
+
 // All runs the query and returns all rows as typed T.
 func (b *SelectBuilder[T]) All(ctx context.Context) ([]T, error) {
 	q, args, err := b.buildSQL()

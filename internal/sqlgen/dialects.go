@@ -66,6 +66,7 @@ func (sqliteDialect) TablesQuery() string {
 func (sqliteDialect) ColumnsFullQuery(table string) string {
 	return `SELECT name, type, "notnull", dflt_value, pk FROM pragma_table_info(` + sqlLit(table) + `)`
 }
+func (sqliteDialect) QueryPlanSQL(stmt string) string { return "EXPLAIN QUERY PLAN " + stmt }
 
 // AllColumnsFullQuery and ForeignKeysQuery JOIN the table-valued pragma functions
 // against sqlite_master so the whole schema's columns / foreign keys come back in

@@ -145,6 +145,17 @@ type ForeignKeyIntrospector interface {
 	ForeignKeysQuery() string
 }
 
+// QueryPlanExplainer is an optional capability that turns a statement into its
+// query-plan form: executing the wrapped SQL yields the plan instead of the
+// statement's own results. It powers [liteorm.ExplainPlan], the query builder's
+// ExplainPlan, and admin tooling such as liteorm.org/studio. QueryPlanSQL returns
+// SQL yielding the SQLite EXPLAIN QUERY PLAN shape — id, parent, notused, detail —
+// so a single driver-neutral scan reads it (and it works unchanged over a remote
+// backend, being ordinary SQL).
+type QueryPlanExplainer interface {
+	QueryPlanSQL(stmt string) string
+}
+
 // SearchKind distinguishes the sidecar kinds a [SearchProvisioner] builds.
 type SearchKind int
 

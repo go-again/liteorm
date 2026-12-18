@@ -4,3 +4,6 @@
 !.golangci.yml
 /pl*.md
 /req*.md
+
+# Local GOWORK overlay for building against an unreleased gosqlite (machine paths).
+go.work.dev
