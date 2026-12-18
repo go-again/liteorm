@@ -260,3 +260,106 @@ func TestPortSourceSkipsMixinsAndSerializedStructs(t *testing.T) {
 		}
 	}
 }
+
+const gormEmbedMatrixSource = `package models
+
+type Base struct {
+	ID        uint ` + "`gorm:\"primaryKey\"`" + `
+	CreatedAt time.Time
+}
+
+type APIUser struct {
+	Base
+	APIKey string
+}
+
+type Address struct {
+	ID      uint
+	IPRange string
+}
+
+type Order struct {
+	ID        uint
+	Home      Address ` + "`gorm:\"embedded;embeddedPrefix:home_\"`" + `
+	AddressID uint
+	Address   Address
+}
+
+type APIToken struct {
+	ID        uint
+	AccountID uint
+}
+
+type Account struct {
+	APIToken
+	Tokens []APIToken
+}
+
+type Stamps struct {
+	UpdatedAt time.Time
+	IPAddr    string
+}
+
+type Visit struct {
+	Stamps
+	ID uint
+}
+`
+
+// TestPortSourceEmbedMatrix: only an anonymous embed promotes methods, so only
+// it can keep a struct from getting a TableName; a named `embedded` field does
+// not. A struct that embeds a model-like struct anonymously is a model itself.
+func TestPortSourceEmbedMatrix(t *testing.T) {
+	out, notes, err := PortSource([]byte(gormEmbedMatrixSource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Join(strings.Fields(string(out)), " ")
+	for _, w := range []string{
+		// APIUser is a model through its embedded Base.
+		"func (APIUser) TableName() string { return \"api_users\" }",
+		"APIKey string `orm:\"api_key\"`",
+		// Address is flattened into Order by a named field and is also the
+		// belongs-to target Order.Address: it is a table and gets one.
+		"func (Address) TableName() string { return \"addresses\" }",
+		"IPRange string `orm:\"ip_range\"`",
+		"func (Order) TableName() string { return \"orders\" }",
+		"func (Account) TableName() string { return \"accounts\" }",
+		// A pure mixin's columns keep GORM's names; its embedder is a model.
+		"IPAddr string `orm:\"ip_addr\"`",
+		"func (Visit) TableName() string { return \"visits\" }",
+	} {
+		if !strings.Contains(s, w) {
+			t.Errorf("ported source missing %q\n--- got ---\n%s", w, out)
+		}
+	}
+	for _, unwanted := range []string{
+		"func (Base) TableName()",
+		"func (APIToken) TableName()",
+		"func (Stamps) TableName()",
+	} {
+		if strings.Contains(s, unwanted) {
+			t.Errorf("ported source contains %q (it would be promoted into the embedding struct)\n--- got ---\n%s", unwanted, out)
+		}
+	}
+
+	noteFor := func(name string) string {
+		for _, n := range notes {
+			if strings.HasPrefix(n.Message, name+" ") {
+				return n.Message
+			}
+		}
+		return ""
+	}
+	if m := noteFor("APIToken"); !strings.Contains(m, "relation target") || !strings.Contains(m, `"api_tokens"`) || !strings.Contains(m, "Account") {
+		t.Errorf("APIToken note = %q; want it reported as an embedded table named api_tokens", m)
+	}
+	if m := noteFor("Base"); !strings.Contains(m, "APIUser") || !strings.Contains(m, `"bases"`) {
+		t.Errorf("Base note = %q; want it reported as embedded in APIUser", m)
+	}
+	for _, name := range []string{"Stamps", "Address"} {
+		if m := noteFor(name); m != "" {
+			t.Errorf("unexpected note for %s: %q", name, m)
+		}
+	}
+}

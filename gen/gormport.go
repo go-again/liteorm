@@ -6,7 +6,9 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"maps"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,14 +57,18 @@ type edit struct {
 // from liteorm's default (APIKey -> orm:"api_key"). A model gains a TableName
 // method when GORM's plural table name differs from liteorm's default, unless
 // the file already declares one. A top-level struct counts as a model when it
-// carries a gorm tag, embeds gorm.Model, has a gorm.DeletedAt or ID field, or is
-// the type of a relation field of another model in the file. A struct flattened
-// into another (an anonymous embed or an `embedded` field) is never a model —
-// a TableName on it would be promoted to the outer model — but its untagged
-// fields still get GORM's column names; a struct stored through a serializer or
-// codec is never a model and its fields are left alone. An untagged field whose type
-// the porter cannot classify (a type declared in another file or package) is
-// reported, not tagged.
+// carries a gorm tag, embeds gorm.Model, has a gorm.DeletedAt or ID field, embeds
+// anonymously a struct that does (type APIUser struct{ Base; … }), or is the type
+// of a relation field of another model in the file. Only an anonymous embed
+// promotes methods, so only a struct embedded anonymously gets no TableName — it
+// would rename every struct embedding it; the porter reports one that also looks
+// like a model or is a relation target. A struct flattened through a named
+// `embedded` field can still be a model. Every flattened struct's untagged fields
+// get GORM's column names. A struct used only through a serializer or codec is
+// not a model: it gets no TableName and its untagged fields keep their names,
+// though its gorm tags are rewritten like any other. An untagged field whose
+// type the porter cannot classify (a type declared in another file or package)
+// is reported, not tagged.
 func PortSource(src []byte) ([]byte, []Note, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "", src, parser.ParseComments)
@@ -151,6 +157,9 @@ func PortSource(src []byte) ([]byte, []Note, error) {
 	for _, m := range decls.tableNameMethods() {
 		edits = append(edits, edit{off(m.after), off(m.after), m.text})
 		notes = append(notes, Note{pos(m.after), m.note})
+	}
+	for _, n := range decls.blockedNotes() {
+		notes = append(notes, Note{pos(n.at), n.msg})
 	}
 
 	if rewroteType {
@@ -346,7 +355,9 @@ type typeDecls struct {
 	others    map[string]bool          // top-level non-struct types (scalar candidates)
 	declEnd   map[string]token.Pos     // end of the declaration holding each struct
 	models    map[*ast.StructType]string
-	mixins    map[*ast.StructType]string // structs flattened into a model (anonymous or `embedded`)
+	mixins    map[*ast.StructType]string // structs flattened into another (anonymous or `embedded`)
+	embedders map[string][]string        // struct -> the structs that embed it anonymously
+	blocked   []string                   // models or model-like structs embedded anonymously: no TableName
 	hasMethod map[string]bool            // types with a TableName method in this file
 }
 
@@ -354,7 +365,8 @@ func collectTypes(f *ast.File) *typeDecls {
 	d := &typeDecls{
 		structs: map[string]*ast.TypeSpec{}, others: map[string]bool{},
 		declEnd: map[string]token.Pos{}, models: map[*ast.StructType]string{},
-		mixins: map[*ast.StructType]string{}, hasMethod: map[string]bool{},
+		mixins: map[*ast.StructType]string{}, embedders: map[string][]string{},
+		hasMethod: map[string]bool{},
 	}
 	for _, decl := range f.Decls {
 		switch decl := decl.(type) {
@@ -380,12 +392,13 @@ func collectTypes(f *ast.File) *typeDecls {
 		}
 	}
 	// A struct flattened into another (an anonymous embed or an `embedded`
-	// field) is a mixin: its fields are columns of the outer model, but it is no
-	// model itself — a TableName on it would be promoted to the outer model. A
-	// struct stored through a serializer or codec is a value, not a model.
-	notModel := map[string]bool{}
-	for _, ts := range d.structs {
-		for _, field := range ts.Type.(*ast.StructType).Fields.List {
+	// field) is a mixin: its fields are columns of the outer struct. Only an
+	// anonymous embed promotes methods, so only a struct embedded anonymously
+	// can't carry a TableName — it would rename every struct embedding it. A
+	// struct stored only through a serializer or codec is a value, not a model.
+	serialized := map[string]bool{}
+	for _, outer := range sortedStructNames(d) {
+		for _, field := range d.structs[outer].Type.(*ast.StructType).Fields.List {
 			name := baseIdent(field.Type)
 			ref, ok := d.structs[name]
 			if !ok {
@@ -394,16 +407,45 @@ func collectTypes(f *ast.File) *typeDecls {
 			switch fieldUse(field) {
 			case useEmbedded:
 				d.mixins[ref.Type.(*ast.StructType)] = name
-				notModel[name] = true
+				if len(field.Names) == 0 && !slices.Contains(d.embedders[name], outer) {
+					d.embedders[name] = append(d.embedders[name], outer)
+				}
 			case useSerialized:
-				notModel[name] = true
+				serialized[name] = true
 			}
 		}
 	}
-	// Seed with structs that look like GORM models, then add every struct a
-	// model references through a relation field, until nothing changes.
+	// Seed with structs that look like GORM models — directly or through a struct
+	// they embed anonymously (type APIUser struct{ Base; … } with Base holding
+	// the ID) — leaving out structs that are themselves embedded anonymously or
+	// only serialized. Then add every struct a model references through a
+	// relation field, until nothing changes; a relation target is a table even
+	// when it is also embedded somewhere.
+	traits := map[string]bool{}
+	var hasTraits func(name string, seen map[string]bool) bool
+	hasTraits = func(name string, seen map[string]bool) bool {
+		if v, ok := traits[name]; ok {
+			return v
+		}
+		if seen[name] {
+			return false
+		}
+		seen[name] = true
+		st := d.structs[name].Type.(*ast.StructType)
+		v := looksLikeGormModel(st)
+		for _, field := range st.Fields.List {
+			if v {
+				break
+			}
+			if emb := baseIdent(field.Type); len(field.Names) == 0 && d.structs[emb] != nil {
+				v = hasTraits(emb, seen)
+			}
+		}
+		traits[name] = v
+		return v
+	}
 	for name, ts := range d.structs {
-		if !notModel[name] && looksLikeGormModel(ts.Type.(*ast.StructType)) {
+		if len(d.embedders[name]) == 0 && !serialized[name] && hasTraits(name, map[string]bool{}) {
 			d.models[ts.Type.(*ast.StructType)] = name
 		}
 	}
@@ -413,7 +455,7 @@ func collectTypes(f *ast.File) *typeDecls {
 			for _, field := range st.Fields.List {
 				name := baseIdent(field.Type)
 				ref, ok := d.structs[name]
-				if !ok || notModel[name] || fieldUse(field) != useRelation {
+				if !ok || fieldUse(field) != useRelation {
 					continue
 				}
 				rst := ref.Type.(*ast.StructType)
@@ -422,6 +464,16 @@ func collectTypes(f *ast.File) *typeDecls {
 					changed = true
 				}
 			}
+		}
+	}
+	// A struct embedded anonymously that is also a table (a relation target) or
+	// looks like one gets no TableName; tableNameMethods reports it instead.
+	for _, name := range sortedStructNames(d) {
+		if len(d.embedders[name]) == 0 {
+			continue
+		}
+		if _, isModel := d.models[d.structs[name].Type.(*ast.StructType)]; isModel || hasTraits(name, map[string]bool{}) {
+			d.blocked = append(d.blocked, name)
 		}
 	}
 	return d
@@ -476,6 +528,11 @@ func fieldUse(field *ast.Field) fieldUseKind {
 	return useRelation
 }
 
+type posNote struct {
+	at  token.Pos
+	msg string
+}
+
 type tableNameMethod struct {
 	after      token.Pos
 	text, note string
@@ -483,12 +540,14 @@ type tableNameMethod struct {
 
 // tableNameMethods returns a TableName method for every model whose GORM table
 // name differs from liteorm's default, grouped per declaration, in source order.
+// A model embedded anonymously gets none (the method would be promoted into the
+// structs embedding it); it is reported by blockedNotes instead.
 func (d *typeDecls) tableNameMethods() []tableNameMethod {
 	byEnd := map[token.Pos]*tableNameMethod{}
 	var out []*tableNameMethod
 	for _, name := range sortedModelNames(d) {
 		ts := d.structs[name]
-		if d.hasMethod[name] || ts.TypeParams != nil {
+		if d.hasMethod[name] || ts.TypeParams != nil || len(d.embedders[name]) > 0 {
 			continue
 		}
 		gormTable := scan.GormNaming.Table(name)
@@ -513,6 +572,33 @@ func (d *typeDecls) tableNameMethods() []tableNameMethod {
 		res[i] = *m
 	}
 	return res
+}
+
+// blockedNotes reports each struct that is embedded anonymously and is also a
+// table (a relation target) or looks like a model, whose GORM table name differs
+// from liteorm's default: it gets no TableName, since the structs embedding it
+// would inherit the method.
+func (d *typeDecls) blockedNotes() []posNote {
+	var notes []posNote
+	for _, name := range d.blocked {
+		gormTable := scan.GormNaming.Table(name)
+		if d.hasMethod[name] || d.structs[name].TypeParams != nil || gormTable == scan.NativeNaming.Column(name) {
+			continue
+		}
+		in := strings.Join(d.embedders[name], ", ")
+		msg := fmt.Sprintf("%s is embedded anonymously in %s, so no TableName() was added for it (%s would inherit the method); if %s is also used as a table on its own, GORM named it %q", name, in, in, name, gormTable)
+		if _, isModel := d.models[d.structs[name].Type.(*ast.StructType)]; isModel {
+			msg = fmt.Sprintf("%s is a table (a relation target) and is also embedded anonymously in %s, so no TableName() was added for it (%s would inherit the method); GORM named its table %q: use orm.UseNamingStrategy(orm.GormNaming), or add %s.TableName() by hand once every struct embedding it declares its own", name, in, in, gormTable, name)
+		}
+		notes = append(notes, posNote{d.structs[name].Pos(), msg})
+	}
+	return notes
+}
+
+func sortedStructNames(d *typeDecls) []string {
+	names := slices.Collect(maps.Keys(d.structs))
+	sort.Slice(names, func(i, j int) bool { return d.structs[names[i]].Pos() < d.structs[names[j]].Pos() })
+	return names
 }
 
 func sortedModelNames(d *typeDecls) []string {
