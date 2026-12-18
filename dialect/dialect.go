@@ -249,3 +249,13 @@ type Dialect interface {
 	// DefaultSchema is the implicit schema name ("public"/"main"/"dbo"/"").
 	DefaultSchema() string
 }
+
+// TableRenamer is an optional capability for renaming a table in place.
+// RenameTableSQL returns the single statement that renames table from to to in
+// the connected schema, keeping its rows, primary-key/identity sequence, indexes
+// and the foreign keys other tables hold against it (SQLite, Postgres, MySQL/InnoDB
+// and SQL Server all re-point those references as part of the rename). It powers
+// auto-migrate's adoption of a table under its previous name.
+type TableRenamer interface {
+	RenameTableSQL(from, to string) string
+}

@@ -558,3 +558,33 @@ func mssqlType(f *dialect.Field) string {
 		return "NVARCHAR(255)"
 	}
 }
+
+// --- Table rename (dialect.TableRenamer) ----------------------------------
+
+// RenameTableSQL renders ALTER TABLE … RENAME TO; SQLite rewrites references to
+// the table in other tables' foreign keys, triggers and views, and moves its
+// sqlite_sequence row with it.
+func (d sqliteDialect) RenameTableSQL(from, to string) string {
+	return "ALTER TABLE " + string(d.QuoteIdent(nil, from)) + " RENAME TO " + string(d.QuoteIdent(nil, to))
+}
+
+// RenameTableSQL renders ALTER TABLE … RENAME TO; foreign keys and owned
+// sequences are bound by object id, so they follow the rename.
+func (d postgresDialect) RenameTableSQL(from, to string) string {
+	return "ALTER TABLE " + string(d.QuoteIdent(nil, from)) + " RENAME TO " + string(d.QuoteIdent(nil, to))
+}
+
+// RenameTableSQL renders ALTER TABLE … RENAME TO; InnoDB re-points foreign keys
+// in other tables that reference the renamed table and keeps its AUTO_INCREMENT
+// counter.
+func (d mysqlDialect) RenameTableSQL(from, to string) string {
+	return "ALTER TABLE " + string(d.QuoteIdent(nil, from)) + " RENAME TO " + string(d.QuoteIdent(nil, to))
+}
+
+// RenameTableSQL renders sp_rename. Its first argument is an object name (so it
+// is bracket-quoted inside the literal); its second is the bare new name, which
+// sp_rename takes verbatim — quoting it would make the brackets part of the name.
+// Foreign keys and the IDENTITY seed are bound by object id and follow the rename.
+func (d mssqlDialect) RenameTableSQL(from, to string) string {
+	return "EXEC sp_rename N" + sqlLit(string(d.QuoteIdent(nil, from))) + ", N" + sqlLit(to)
+}

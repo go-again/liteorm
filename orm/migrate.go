@@ -28,6 +28,9 @@ type migrateConfig struct {
 	// Options can't return errors, so they record it here and AutoMigrate surfaces
 	// it before doing any work.
 	optErr error
+	// previousTables are WithPreviousTableNames entries, merged with the model's
+	// PreviousTableNames method when AutoMigrate plans an adoption.
+	previousTables []string
 }
 
 // WithForeignKeys makes AutoMigrate emit a FOREIGN KEY constraint for every
@@ -105,6 +108,12 @@ func (c *migrateConfig) recordOptErr(err error) {
 // soft-delete fix: a partial unique index (... WHERE deleted_at IS NULL) on
 // SQLite/Postgres/MSSQL, or a functional unique index on MySQL (which lacks
 // partial indexes) — so a soft-deleted row stops occupying the unique key.
+//
+// Before any of that, a model that declares previous table names (its
+// PreviousTableNames method, or WithPreviousTableNames) adopts the one that still
+// exists by renaming it to the current table, so a renamed model keeps its data;
+// an ambiguous state (both tables holding rows, or several previous tables) is an
+// error with nothing touched. See WithPreviousTableNames.
 func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...MigrateOption) error {
 	s, err := SchemaOf[T]()
 	if err != nil {
@@ -113,6 +122,9 @@ func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...Migra
 	cfg := buildMigrateConfig(opts)
 	if cfg.optErr != nil {
 		return cfg.optErr
+	}
+	if err := adoptPreviousTable(ctx, sess, s, cfg); err != nil {
+		return err
 	}
 	return migrateSchema(ctx, sess, s, cfg)
 }
@@ -128,12 +140,26 @@ func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...Migra
 // not applied here (Go has no variadic type parameters to mix them cleanly); when
 // you need WithForeignKeys or a WithLOB* override, call the generic AutoMigrate[T]
 // per model.
+//
+// Every model is resolved, and every previous-table adoption (see
+// WithPreviousTableNames) is planned and applied, before any table is created or
+// synced — so a foreign key from one adopted table to another still resolves, and
+// an invalid adoption anywhere in the set leaves every table untouched. Only a
+// model's PreviousTableNames method declares previous names here;
+// WithPreviousTableNames needs the generic AutoMigrate[T].
 func AutoMigrateAll(ctx context.Context, sess liteorm.Session, models ...any) error {
+	schemas := make([]*Schema, 0, len(models))
 	for _, m := range models {
 		s, err := SchemaOfType(reflect.TypeOf(m))
 		if err != nil {
 			return err
 		}
+		schemas = append(schemas, s)
+	}
+	if err := adoptPreviousTables(ctx, sess, schemas); err != nil {
+		return err
+	}
+	for _, s := range schemas {
 		if err := migrateSchema(ctx, sess, s, migrateConfig{}); err != nil {
 			return err
 		}
