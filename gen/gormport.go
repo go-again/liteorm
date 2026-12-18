@@ -56,7 +56,11 @@ type edit struct {
 // method when GORM's plural table name differs from liteorm's default, unless
 // the file already declares one. A top-level struct counts as a model when it
 // carries a gorm tag, embeds gorm.Model, has a gorm.DeletedAt or ID field, or is
-// the type of a field of another model in the file. An untagged field whose type
+// the type of a relation field of another model in the file. A struct flattened
+// into another (an anonymous embed or an `embedded` field) is never a model —
+// a TableName on it would be promoted to the outer model — but its untagged
+// fields still get GORM's column names; a struct stored through a serializer or
+// codec is never a model and its fields are left alone. An untagged field whose type
 // the porter cannot classify (a type declared in another file or package) is
 // reported, not tagged.
 func PortSource(src []byte) ([]byte, []Note, error) {
@@ -82,6 +86,7 @@ func PortSource(src []byte) ([]byte, []Note, error) {
 			return true
 		}
 		model, isModel := decls.models[st]
+		_, isMixin := decls.mixins[st]
 		for _, field := range st.Fields.List {
 			if len(field.Names) == 0 { // embedded
 				if sel, ok := field.Type.(*ast.SelectorExpr); ok && isGorm(sel, "Model") {
@@ -111,7 +116,7 @@ func PortSource(src []byte) ([]byte, []Note, error) {
 				}
 			}
 			if !hasGorm && !softDelete {
-				if isModel {
+				if isModel || isMixin {
 					e, ns := nameUntagged(model, st, field, decls)
 					if e != "" {
 						edits = append(edits, edit{off(field.Type.End()), off(field.End()), " " + rewriteTag(field.Tag, e)})
@@ -341,14 +346,15 @@ type typeDecls struct {
 	others    map[string]bool          // top-level non-struct types (scalar candidates)
 	declEnd   map[string]token.Pos     // end of the declaration holding each struct
 	models    map[*ast.StructType]string
-	hasMethod map[string]bool // types with a TableName method in this file
+	mixins    map[*ast.StructType]string // structs flattened into a model (anonymous or `embedded`)
+	hasMethod map[string]bool            // types with a TableName method in this file
 }
 
 func collectTypes(f *ast.File) *typeDecls {
 	d := &typeDecls{
 		structs: map[string]*ast.TypeSpec{}, others: map[string]bool{},
 		declEnd: map[string]token.Pos{}, models: map[*ast.StructType]string{},
-		hasMethod: map[string]bool{},
+		mixins: map[*ast.StructType]string{}, hasMethod: map[string]bool{},
 	}
 	for _, decl := range f.Decls {
 		switch decl := decl.(type) {
@@ -373,10 +379,31 @@ func collectTypes(f *ast.File) *typeDecls {
 			}
 		}
 	}
+	// A struct flattened into another (an anonymous embed or an `embedded`
+	// field) is a mixin: its fields are columns of the outer model, but it is no
+	// model itself — a TableName on it would be promoted to the outer model. A
+	// struct stored through a serializer or codec is a value, not a model.
+	notModel := map[string]bool{}
+	for _, ts := range d.structs {
+		for _, field := range ts.Type.(*ast.StructType).Fields.List {
+			name := baseIdent(field.Type)
+			ref, ok := d.structs[name]
+			if !ok {
+				continue
+			}
+			switch fieldUse(field) {
+			case useEmbedded:
+				d.mixins[ref.Type.(*ast.StructType)] = name
+				notModel[name] = true
+			case useSerialized:
+				notModel[name] = true
+			}
+		}
+	}
 	// Seed with structs that look like GORM models, then add every struct a
-	// model references through a field, until nothing changes.
+	// model references through a relation field, until nothing changes.
 	for name, ts := range d.structs {
-		if looksLikeGormModel(ts.Type.(*ast.StructType)) {
+		if !notModel[name] && looksLikeGormModel(ts.Type.(*ast.StructType)) {
 			d.models[ts.Type.(*ast.StructType)] = name
 		}
 	}
@@ -384,19 +411,69 @@ func collectTypes(f *ast.File) *typeDecls {
 		changed = false
 		for st := range d.models {
 			for _, field := range st.Fields.List {
-				ref, ok := d.structs[baseIdent(field.Type)]
-				if !ok {
+				name := baseIdent(field.Type)
+				ref, ok := d.structs[name]
+				if !ok || notModel[name] || fieldUse(field) != useRelation {
 					continue
 				}
 				rst := ref.Type.(*ast.StructType)
 				if _, seen := d.models[rst]; !seen {
-					d.models[rst] = ref.Name.Name
+					d.models[rst] = name
 					changed = true
 				}
 			}
 		}
 	}
 	return d
+}
+
+type fieldUseKind int
+
+const (
+	useRelation   fieldUseKind = iota // a column or an association
+	useEmbedded                       // flattened into the enclosing struct
+	useSerialized                     // stored as one encoded column
+)
+
+// fieldUse classifies how a struct-typed field holds its type: flattened (an
+// anonymous embed, or an `embedded` tag), serialized (a gorm serializer or an
+// orm/gorm codec), or otherwise as an association.
+func fieldUse(field *ast.Field) fieldUseKind {
+	if len(field.Names) == 0 {
+		return useEmbedded
+	}
+	if field.Tag == nil {
+		return useRelation
+	}
+	raw, err := strconv.Unquote(field.Tag.Value)
+	if err != nil {
+		return useRelation
+	}
+	tag := reflect.StructTag(raw)
+	if g, ok := tag.Lookup("gorm"); ok {
+		m := scan.ParseGormTag(g)
+		if _, ok := m["embedded"]; ok {
+			return useEmbedded
+		}
+		if _, ok := m["serializer"]; ok {
+			return useSerialized
+		}
+		if _, ok := m["codec"]; ok {
+			return useSerialized
+		}
+	}
+	if o, ok := tag.Lookup("orm"); ok {
+		for opt := range strings.SplitSeq(o, ",") {
+			k, _, _ := strings.Cut(opt, ":")
+			switch scan.OptionKey(k) {
+			case scan.OptEmbedded:
+				return useEmbedded
+			case scan.OptCodec:
+				return useSerialized
+			}
+		}
+	}
+	return useRelation
 }
 
 type tableNameMethod struct {
@@ -470,8 +547,9 @@ func looksLikeGormModel(st *ast.StructType) bool {
 	return false
 }
 
-// nameUntagged returns the orm tag content for an untagged field of model
-// (empty when none is needed), plus any notes: GORM's column name when it
+// nameUntagged returns the orm tag content for an untagged field of model, or of
+// a mixin flattened into one when model is "" (empty when none is needed), plus
+// any notes: GORM's column name when it
 // differs from liteorm's default, or for a relation field the foreign key GORM
 // uses when liteorm would infer another. A field that already has an orm or db
 // tag keeps it.
@@ -490,8 +568,10 @@ func nameUntagged(model string, st *ast.StructType, field *ast.Field, d *typeDec
 			}
 		}
 	}
-	if fk := relationFK(model, st, field, d); fk != "" {
-		return "fk:" + fk, nil
+	if model != "" { // a mixin has no relations of its own to key
+		if fk := relationFK(model, st, field, d); fk != "" {
+			return "fk:" + fk, nil
+		}
 	}
 	var differs []string
 	for _, n := range field.Names {

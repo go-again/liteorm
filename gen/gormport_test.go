@@ -211,3 +211,52 @@ func TestPortGormContentAcronyms(t *testing.T) {
 		}
 	}
 }
+
+const gormMixinSource = `package models
+
+type Audit struct {
+	CreatedBy string ` + "`gorm:\"not null\"`" + `
+	ID        uint
+	IPAddr    string
+}
+
+type Preferences struct {
+	ID       uint
+	UITheme  string
+}
+
+type Settings struct {
+	Audit
+	Key   string ` + "`gorm:\"uniqueIndex\"`" + `
+	Prefs Preferences ` + "`gorm:\"serializer:json\"`" + `
+}
+`
+
+// TestPortSourceSkipsMixinsAndSerializedStructs: an embedded mixin must not get
+// a TableName (it would be promoted to the outer model and rename its table),
+// and a struct stored through a serializer is a value, not a model.
+func TestPortSourceSkipsMixinsAndSerializedStructs(t *testing.T) {
+	out, _, err := PortSource([]byte(gormMixinSource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Join(strings.Fields(string(out)), " ")
+	for _, unwanted := range []string{
+		"func (Audit) TableName()",
+		"func (Preferences) TableName()",
+		"UITheme string `", // a serialized struct's fields are not columns
+	} {
+		if strings.Contains(s, unwanted) {
+			t.Errorf("ported source contains %q\n--- got ---\n%s", unwanted, out)
+		}
+	}
+	// The mixin's columns still keep GORM's names; Settings is the model.
+	for _, w := range []string{
+		"IPAddr string `orm:\"ip_addr\"`",
+		"Key string `orm:\"key,unique\"`",
+	} {
+		if !strings.Contains(s, w) {
+			t.Errorf("ported source missing %q\n--- got ---\n%s", w, out)
+		}
+	}
+}
