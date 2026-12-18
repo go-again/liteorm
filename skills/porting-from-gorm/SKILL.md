@@ -24,7 +24,7 @@ _ = orm.NewRepo[User](db).Create(ctx, &u)
 
 A ported model and the original behave identically; gorm tags are translated by the same resolver.
 
-**Names.** The gorm rule is per field: a field that carries a `gorm:` tag (without `column:`) is named exactly as gorm names it (``TLSMode string `gorm:"not null"` `` → `tls_mode`) under either naming strategy. Every untagged field, including those in embedded structs, uses the active strategy, which is liteorm's native naming by default (`APIKey` → `apikey`, where gorm has `api_key`). So untagged fields of an unported gorm model need `GormNaming` or an explicit name (`orm:"api_key"`):
+**Names.** The gorm rule is per field: a field that carries a `gorm:` tag (without `column:`) is named exactly as gorm names it (``TLSMode string `gorm:"not null"` `` → `tls_mode`) under either naming strategy, also next to an `orm`/`db` tag that names no column. Every untagged field, including those in embedded structs, uses the active strategy, which is liteorm's native naming by default (`APIKey` → `apikey`, where gorm has `api_key`). So untagged fields of an unported gorm model need `GormNaming` or an explicit name (`orm:"api_key"`):
 
 ```go
 orm.UseNamingStrategy(orm.GormNaming) // once at startup, before any model is used
