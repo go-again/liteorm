@@ -153,7 +153,8 @@ func rewriteTokens(t []sqlTok) []sqlTok {
 func rewriteAnyArray(t []sqlTok) []sqlTok {
 	for i := 0; i+5 < len(t); i++ {
 		op, q := t[i].s, t[i+1].s
-		if t[i].lit || !(op == "=" && q == "any" || op == "<>" && q == "all") || t[i+2].s != "(" || t[i+3].s != "array" || t[i+4].s != "[" {
+		anyArray := op == "=" && q == "any" || op == "<>" && q == "all"
+		if t[i].lit || !anyArray || t[i+2].s != "(" || t[i+3].s != "array" || t[i+4].s != "[" {
 			continue
 		}
 		end := slices.IndexFunc(t[i+5:], func(x sqlTok) bool { return !x.lit && x.s == "]" })
