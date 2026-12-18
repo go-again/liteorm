@@ -60,6 +60,11 @@ const (
 	// spellfix1, sqlite-vec). SQLite only — Postgres/MySQL full-text use different
 	// operators and are not covered by this bit.
 	FeatMatch
+	// FeatTransactionalDDL: schema changes (CREATE/ALTER/DROP) take part in the
+	// surrounding transaction and roll back with it (SQLite, Postgres, MSSQL).
+	// MySQL commits implicitly on DDL, so it is left off. The migration runner
+	// wraps each step in a transaction only when this bit is set.
+	FeatTransactionalDDL
 )
 
 // Has reports whether f includes all of the given feature bits.
@@ -258,4 +263,15 @@ type Dialect interface {
 // auto-migrate's adoption of a table under its previous name.
 type TableRenamer interface {
 	RenameTableSQL(from, to string) string
+}
+
+// TableLocker is an optional capability for serialising schema changes on a
+// table. LockTableSQL returns a statement that, run inside a transaction, takes
+// an exclusive write lock covering table and holds it until the transaction ends,
+// so a second transaction issuing the same statement waits for the first to
+// commit. On SQLite the lock is the database write lock. A dialect whose DDL
+// commits implicitly (MySQL) does not implement it. It powers auto-migrate's
+// adoption of a table under its previous name.
+type TableLocker interface {
+	LockTableSQL(table string) string
 }

@@ -47,7 +47,7 @@ func (sqliteDialect) Name() string { return "sqlite" }
 func (sqliteDialect) Features() dialect.Feature {
 	return dialect.FeatReturning | dialect.FeatInsertOnConflict | dialect.FeatCTE |
 		dialect.FeatJSON | dialect.FeatLastInsertID | dialect.FeatIntersectExcept |
-		dialect.FeatUpdateFrom | dialect.FeatMatch
+		dialect.FeatUpdateFrom | dialect.FeatMatch | dialect.FeatTransactionalDDL
 }
 func (sqliteDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (sqliteDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '"', '"', ident) }
@@ -314,7 +314,7 @@ func (postgresDialect) Features() dialect.Feature {
 	return dialect.FeatReturning | dialect.FeatInsertOnConflict | dialect.FeatCTE |
 		dialect.FeatJSON | dialect.FeatJSONB | dialect.FeatArray | dialect.FeatIdentity |
 		dialect.FeatRowLocking | dialect.FeatDistinctOn | dialect.FeatIntersectExcept |
-		dialect.FeatLateral | dialect.FeatUpdateFrom
+		dialect.FeatLateral | dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL
 }
 func (postgresDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, '$')
@@ -480,7 +480,7 @@ func (mssqlDialect) Name() string { return "mssql" }
 func (mssqlDialect) Features() dialect.Feature {
 	return dialect.FeatOutput | dialect.FeatMerge | dialect.FeatOffsetFetch |
 		dialect.FeatIdentity | dialect.FeatIntersectExcept | dialect.FeatCTE |
-		dialect.FeatUpdateFrom
+		dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL
 }
 func (mssqlDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, "@p"...)
@@ -534,7 +534,7 @@ func (mssqlDialect) IndexesQuery(table string) string {
 	return "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(" + sqlLit(table) + ") AND name IS NOT NULL"
 }
 func (mssqlDialect) TablesQuery() string {
-	return "SELECT name FROM sys.tables ORDER BY name"
+	return "SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID() ORDER BY name"
 }
 
 func mssqlType(f *dialect.Field) string {
@@ -587,4 +587,26 @@ func (d mysqlDialect) RenameTableSQL(from, to string) string {
 // Foreign keys and the IDENTITY seed are bound by object id and follow the rename.
 func (d mssqlDialect) RenameTableSQL(from, to string) string {
 	return "EXEC sp_rename N" + sqlLit(string(d.QuoteIdent(nil, from))) + ", N" + sqlLit(to)
+}
+
+// --- Table lock (dialect.TableLocker) -------------------------------------
+
+// LockTableSQL is a write that matches no rows: it takes the database write lock
+// at once (a deferred transaction otherwise starts as a reader and fails with
+// SQLITE_BUSY when it later tries to write while another writer holds the lock).
+func (d sqliteDialect) LockTableSQL(table string) string {
+	return "DELETE FROM " + string(d.QuoteIdent(nil, table)) + " WHERE 0"
+}
+
+// LockTableSQL takes an ACCESS EXCLUSIVE lock, which conflicts with every other
+// lock on the table, readers included.
+func (d postgresDialect) LockTableSQL(table string) string {
+	return "LOCK TABLE " + string(d.QuoteIdent(nil, table)) + " IN ACCESS EXCLUSIVE MODE"
+}
+
+// LockTableSQL reads one row under an exclusive table lock held to the end of the
+// transaction (TOP (1) rather than TOP (0), which is answered without touching
+// the table and so would take no lock).
+func (d mssqlDialect) LockTableSQL(table string) string {
+	return "SELECT TOP (1) 1 FROM " + string(d.QuoteIdent(nil, table)) + " WITH (TABLOCKX, HOLDLOCK)"
 }
