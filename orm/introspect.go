@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"strings"
 
 	liteorm "liteorm.org"
@@ -292,10 +293,8 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 	}
 	d := sess.Dialect()
 	var ups, downs []string
-	live := map[string]bool{} // the table's columns: the model's minus Added, plus Removed
-	for _, f := range s.Fields {
-		live[strings.ToLower(f.Column)] = true
-	}
+	claimed := modelColumns(s)
+	live := maps.Clone(claimed) // the table's columns: the model's minus Added, plus Removed
 	for _, f := range ch.Added {
 		delete(live, strings.ToLower(f.Column))
 	}
@@ -303,7 +302,7 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 		live[strings.ToLower(c.Name)] = true
 	}
 	for _, f := range ch.Added {
-		if v, ok := namingVariant(f, live); ok {
+		if v, ok := namingVariant(f, live, claimed); ok {
 			ups = append(ups, "-- naming collision (not added): "+namingCollisionError(s.Table, f, v).Error())
 			continue
 		}

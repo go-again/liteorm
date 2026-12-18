@@ -18,18 +18,21 @@ type ColumnInfo struct {
 }
 
 // ResolveColumn derives a field's column identity from its tags, in precedence
-// db > orm > gorm. A field whose tags give no column name gets n's default name
-// for its Go name — except a gorm-tagged field, which always gets GORM's name, as
-// GORM would have created it. Shared by the scanner and the orm schema builder so
-// both front-ends agree on column identity — a gorm-annotated model works in
-// `query` and `orm` alike. Callers pass NamingOf(model) for n.
+// db > orm > gorm. A field whose tags give no column name gets the default name
+// for its Go name under the process-wide naming strategy — except a field that
+// itself carries a gorm tag, which always gets GORM's name, as GORM would have
+// created it. The rule is per field: an untagged field stays on the active
+// strategy even when other fields of its model carry gorm tags. Shared by the
+// scanner and the orm schema builder so both front-ends agree on column
+// identity — a gorm-annotated model works in `query` and `orm` alike.
 //
 // The first token of an orm tag is the column name. ResolveColumn rejects one
 // that is an option instead — a bare flag such as `orm:"pk,autoincrement"`, or a
 // key:value such as `orm:"type:text"` — since that would silently name the
 // column "pk" or "type:text". A column genuinely named like a flag is written
 // `orm:"column:pk"`.
-func ResolveColumn(sf reflect.StructField, n Naming) (ColumnInfo, error) {
+func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
+	n := ActiveNaming()
 	if tag, ok := sf.Tag.Lookup("db"); ok {
 		name, rest := ParseList(tag)
 		if name == "-" {

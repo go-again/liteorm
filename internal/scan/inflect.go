@@ -16,7 +16,10 @@ var irregularPlurals sync.Map // snake-case singular word -> plural
 
 // SetPluralTableNames toggles the pluralized default-table-name convention. This
 // is the internal switch; the user-facing entry point is orm.UsePluralTableNames.
-func SetPluralTableNames(on bool) { pluralTables.Store(on) }
+func SetPluralTableNames(on bool) {
+	pluralTables.Store(on)
+	generation.Add(1)
+}
 
 // RegisterPlural registers an irregular plural for a single snake-case word, e.g.
 // RegisterPlural("person", "people") — for names the rule-based pluralizer gets

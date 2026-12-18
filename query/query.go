@@ -34,18 +34,27 @@ func tableName[T any]() string {
 
 // colListKey caches a table-qualified column list per (type, table) — table
 // varies because a CTE/subquery aliases the same model under a different name.
+// gen is the naming generation the list was derived under (scan.Generation), so
+// switching the naming strategy never serves stale column names.
 type colListKey struct {
 	t     reflect.Type
 	table string
+	gen   uint64
+}
+
+// colSetKey caches a model's column set per naming generation.
+type colSetKey struct {
+	t   reflect.Type
+	gen uint64
 }
 
 var (
 	colListCache sync.Map // colListKey -> []sqlgen.Column (read-only; callers reassign, never mutate elements)
-	colSetCache  sync.Map // reflect.Type -> map[string]bool (read-only)
+	colSetCache  sync.Map // colSetKey -> map[string]bool (read-only)
 )
 
 func columnsOf[T any](table string) []sqlgen.Column {
-	key := colListKey{t: reflect.TypeFor[T](), table: table}
+	key := colListKey{t: reflect.TypeFor[T](), table: table, gen: scan.Generation()}
 	if v, ok := colListCache.Load(key); ok {
 		return v.([]sqlgen.Column)
 	}
@@ -193,8 +202,8 @@ func (b *SelectBuilder[T]) Offset(n int) *SelectBuilder[T] {
 // columnSet returns the model's columns for predicate validation, cached per type
 // (the returned map is read-only — callers only test membership).
 func columnSet[T any]() map[string]bool {
-	t := reflect.TypeFor[T]()
-	if v, ok := colSetCache.Load(t); ok {
+	key := colSetKey{t: reflect.TypeFor[T](), gen: scan.Generation()}
+	if v, ok := colSetCache.Load(key); ok {
 		return v.(map[string]bool)
 	}
 	cols := scan.Columns[T](false)
@@ -202,7 +211,7 @@ func columnSet[T any]() map[string]bool {
 	for _, c := range cols {
 		m[c] = true
 	}
-	actual, _ := colSetCache.LoadOrStore(t, m)
+	actual, _ := colSetCache.LoadOrStore(key, m)
 	return actual.(map[string]bool)
 }
 

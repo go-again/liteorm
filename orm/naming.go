@@ -23,15 +23,19 @@ const (
 )
 
 // UseNamingStrategy sets the process-wide naming strategy for both the orm and
-// query front-ends. Call it once at startup, before any model is used: it
-// resets the orm schema cache and the scan plans, but a front-end that already
-// used a model may have captured its names.
+// query front-ends. Call it once at startup, before any model is used; it
+// invalidates every cache of derived names (orm schemas, scan plans, the query
+// builder's column lists), so models resolve afresh under the new strategy.
 //
-// Independently of the strategy, a GORM-tagged model — one with at least one
-// `gorm:"…"` field tag, its own or an embedded struct's — always names its
-// columns, and infers its relation keys, with GORM's rules, because GORM created
-// its table. Its table name still follows the strategy (or its TableName
-// method).
+// Independently of the strategy, a field that itself carries a `gorm:"…"` tag
+// without column: always gets GORM's column name, because GORM created that
+// column. The rule is per field: untagged fields of the same model, or of a
+// struct it embeds, follow the strategy, so an unported GORM model with
+// untagged acronym fields needs GormNaming or explicit column names. Inferred
+// relation keys accept either the native or the GORM name under NativeNaming,
+// whichever column the model has, and only GORM's under GormNaming (GPU ->
+// "gp_uid", as GORM names a GPUID field). Table names follow the strategy (or a
+// TableName method), never gorm tags.
 //
 // AutoMigrate refuses to add a column whose name is the other strategy's name
 // for a column the table already has (tlsmode next to tls_mode), whichever

@@ -185,66 +185,84 @@ var gormFixtureDDL = []string{
 	"CREATE INDEX `idx_ha_proxy_http_s_rules_api_key` ON `ha_proxy_http_s_rules`(`api_key`)",
 }
 
+// loadGormFixture creates the GORM fixture schema, with its tables renamed to
+// snippets and rules, and the rows GORM would have written.
+func loadGormFixture(t *testing.T, db *liteorm.DB, snippets, rules string) {
+	t.Helper()
+	for _, s := range gormFixtureDDL {
+		s = strings.ReplaceAll(s, "`alb_snippets`", "`"+snippets+"`")
+		s = strings.ReplaceAll(s, "`ha_proxy_http_s_rules`", "`"+rules+"`")
+		mustExec(t, db, s)
+	}
+	// GORM writes every column, zero values included.
+	mustExec(t, db, "INSERT INTO `"+snippets+"` (`created_at`,`updated_at`,`name`,`email`,`tls_mode`,`host`,`file_type`,`file_name`,`a`,`b`,`p1`,`p2`) VALUES ('2026-01-02 03:04:05','2026-01-02 03:04:05','edge','e@x.io','strict','','','','','','','')")
+	mustExec(t, db, "INSERT INTO `"+rules+"` (`alb_snippet_id`, `api_key`) VALUES (1, 'k1'), (1, 'k2')")
+}
+
 // TestGormRelationsOnAcronymTypes loads a belongs-to and a has-many between
-// acronym-prefixed GORM models. Their keys resolve to GORM's alb_snippet_id under
-// both strategies because the models are GORM-tagged. Under NativeNaming the
-// tables keep native names (a ported model sets TableName instead), so the
-// native run renames them and keeps every column as GORM wrote it.
+// acronym-prefixed GORM models, unchanged, under GormNaming: tables, columns and
+// keys all resolve to the names GORM created.
 func TestGormRelationsOnAcronymTypes(t *testing.T) {
-	for _, tc := range []struct {
-		name            string
-		strategy        orm.NamingStrategy
-		snippets, rules string
-	}{
-		{"GormNaming", orm.GormNaming, "alb_snippets", "ha_proxy_http_s_rules"},
-		{"NativeNaming", orm.NativeNaming, "albsnippet", "haproxy_httpsrule"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
-			db := openTemp(t)
-			useNaming(t, tc.strategy)
-			for _, s := range gormFixtureDDL {
-				s = strings.ReplaceAll(s, "`alb_snippets`", "`"+tc.snippets+"`")
-				s = strings.ReplaceAll(s, "`ha_proxy_http_s_rules`", "`"+tc.rules+"`")
-				mustExec(t, db, s)
-			}
-			// GORM writes every column, zero values included.
-			mustExec(t, db, "INSERT INTO `"+tc.snippets+"` (`created_at`,`updated_at`,`name`,`email`,`tls_mode`,`host`,`file_type`,`file_name`,`a`,`b`,`p1`,`p2`) VALUES ('2026-01-02 03:04:05','2026-01-02 03:04:05','edge','e@x.io','strict','','','','','','','')")
-			mustExec(t, db, "INSERT INTO `"+tc.rules+"` (`alb_snippet_id`, `api_key`) VALUES (1, 'k1'), (1, 'k2')")
+	ctx := context.Background()
+	db := openTemp(t)
+	useNaming(t, orm.GormNaming)
+	loadGormFixture(t, db, "alb_snippets", "ha_proxy_http_s_rules")
 
-			rs, err := orm.SchemaOf[HAProxyHTTPSRule]()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if rs.Table != tc.rules {
-				t.Fatalf("table = %q, want %q", rs.Table, tc.rules)
-			}
-			if rel := rs.Relations["ALBSnippet"]; rel == nil || rel.Kind != orm.RelBelongsTo || rel.OwnerKey != "alb_snippet_id" {
-				t.Fatalf("ALBSnippet relation = %+v, want belongs-to on alb_snippet_id", rel)
-			}
+	rs, err := orm.SchemaOf[HAProxyHTTPSRule]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rs.Table != "ha_proxy_http_s_rules" {
+		t.Fatalf("table = %q", rs.Table)
+	}
+	if rel := rs.Relations["ALBSnippet"]; rel == nil || rel.Kind != orm.RelBelongsTo || rel.OwnerKey != "alb_snippet_id" {
+		t.Fatalf("ALBSnippet relation = %+v, want belongs-to on alb_snippet_id", rel)
+	}
 
-			rules, err := orm.NewRepo[HAProxyHTTPSRule](db).Find(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := orm.Load[HAProxyHTTPSRule, ALBSnippet](ctx, db, rules, "ALBSnippet"); err != nil {
-				t.Fatalf("Load belongs-to: %v", err)
-			}
-			if len(rules) != 2 || rules[0].APIKey != "k1" || rules[0].ALBSnippet.TLSMode != "strict" {
-				t.Fatalf("rules = %+v, want two rules with their snippet loaded", rules)
-			}
+	rules, err := orm.NewRepo[HAProxyHTTPSRule](db).Find(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := orm.Load[HAProxyHTTPSRule, ALBSnippet](ctx, db, rules, "ALBSnippet"); err != nil {
+		t.Fatalf("Load belongs-to: %v", err)
+	}
+	if len(rules) != 2 || rules[0].APIKey != "k1" || rules[0].ALBSnippet.TLSMode != "strict" {
+		t.Fatalf("rules = %+v, want two rules with their snippet loaded", rules)
+	}
 
-			snippets, err := orm.NewRepo[ALBSnippet](db).Find(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := orm.Load[ALBSnippet, HAProxyHTTPSRule](ctx, db, snippets, "Rules"); err != nil {
-				t.Fatalf("Load has-many: %v", err)
-			}
-			if len(snippets) != 1 || len(snippets[0].Rules) != 2 {
-				t.Fatalf("snippets = %+v, want one snippet with two rules", snippets)
-			}
-		})
+	snippets, err := orm.NewRepo[ALBSnippet](db).Find(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := orm.Load[ALBSnippet, HAProxyHTTPSRule](ctx, db, snippets, "Rules"); err != nil {
+		t.Fatalf("Load has-many: %v", err)
+	}
+	if len(snippets) != 1 || len(snippets[0].Rules) != 2 {
+		t.Fatalf("snippets = %+v, want one snippet with two rules", snippets)
+	}
+}
+
+// TestUnportedGormModelUnderNativeNaming: under the default strategy only fields
+// that carry a gorm tag get GORM's names. HAProxyHTTPSRule's untagged
+// ALBSnippetID resolves to albsnippet_id, so migrating it against GORM's table
+// (alb_snippet_id) is refused instead of adding an empty duplicate column.
+func TestUnportedGormModelUnderNativeNaming(t *testing.T) {
+	ctx := context.Background()
+	db := openTemp(t)
+	loadGormFixture(t, db, "albsnippet", "haproxy_httpsrule")
+	before := columnNames(t, db, "haproxy_httpsrule")
+
+	err := orm.AutoMigrate[HAProxyHTTPSRule](ctx, db)
+	if err == nil || !strings.Contains(err.Error(), `field ALBSnippetID resolves to column "albsnippet_id", but the table has "alb_snippet_id"`) {
+		t.Fatalf("AutoMigrate error = %v, want a naming collision for ALBSnippetID", err)
+	}
+	if after := columnNames(t, db, "haproxy_httpsrule"); !slices.Equal(after, before) {
+		t.Fatalf("columns changed from %v to %v", before, after)
+	}
+	// The gorm-tagged fields of the same models already read GORM's columns.
+	snippets, err := orm.NewRepo[ALBSnippet](db).Find(ctx)
+	if err != nil || len(snippets) != 1 || snippets[0].TLSMode != "strict" {
+		t.Fatalf("snippets = %+v, %v", snippets, err)
 	}
 }
 
@@ -306,5 +324,67 @@ func TestTagShapeValidationRunsNoDDL(t *testing.T) {
 	got, err := repo.Get(ctx, v.ID)
 	if err != nil || got.Type != "a" || got.Index != 3 {
 		t.Fatalf("Get = %+v, %v", got, err)
+	}
+}
+
+// ClaimedVariant maps TLSMode natively (tlsmode) and keeps the old column under
+// its own field: tls_mode is claimed by Legacy, so adding tlsmode is not a
+// naming collision.
+type ClaimedVariant struct {
+	ID      uint
+	TLSMode string
+	Legacy  string `orm:"tls_mode"`
+}
+
+func (ClaimedVariant) TableName() string { return "listener" }
+
+func TestNamingVariantClaimedByAnotherFieldIsNoCollision(t *testing.T) {
+	ctx := context.Background()
+	db := openTemp(t)
+	mustExec(t, db, listenerDDL)
+
+	up, _, err := orm.GenerateMigration[ClaimedVariant](ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(up, "naming collision") || !strings.Contains(up, `ADD COLUMN "tlsmode"`) {
+		t.Errorf("GenerateMigration up =\n%s\nwant a plain ADD COLUMN tlsmode", up)
+	}
+	if err := orm.AutoMigrate[ClaimedVariant](ctx, db); err != nil {
+		t.Fatalf("AutoMigrate: %v", err)
+	}
+	if got := columnNames(t, db, "listener"); !slices.Equal(got, []string{"id", "tls_mode", "lb_policy", "tlsmode"}) {
+		t.Fatalf("columns = %v, want tlsmode added", got)
+	}
+}
+
+// SwitchListener is untagged: tlsmode natively, tls_mode under GormNaming.
+type SwitchListener struct {
+	ID      uint
+	TLSMode string
+}
+
+func (SwitchListener) TableName() string { return "listener" }
+
+// TestQueryFollowsNamingSwitch: the query front-end's column caches must not
+// keep serving the names derived before a strategy switch.
+func TestQueryFollowsNamingSwitch(t *testing.T) {
+	ctx := context.Background()
+	db := openTemp(t)
+	mustExec(t, db, listenerDDL)
+	mustExec(t, db, "INSERT INTO `listener` (`tls_mode`, `lb_policy`) VALUES ('auto', 'rr')")
+
+	// Natively the model reads tlsmode, which this table lacks.
+	if _, err := query.Select[SwitchListener](db).All(ctx); err == nil {
+		t.Fatal("native read of tlsmode should fail against tls_mode")
+	}
+	if _, err := query.Select[SwitchListener](db).Filter(query.Col[string]("tls_mode").Eq("auto")).All(ctx); err == nil {
+		t.Fatal("tls_mode is not a native column of the model")
+	}
+
+	useNaming(t, orm.GormNaming)
+	got, err := query.Select[SwitchListener](db).Filter(query.Col[string]("tls_mode").Eq("auto")).All(ctx)
+	if err != nil || len(got) != 1 || got[0].TLSMode != "auto" {
+		t.Fatalf("after switching to GormNaming: %+v, %v", got, err)
 	}
 }

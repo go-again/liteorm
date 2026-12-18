@@ -170,8 +170,9 @@ func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg mig
 		}
 		// Refuse the whole table before any ADD COLUMN if one would duplicate a
 		// column under its other naming.
+		claimed := modelColumns(s)
 		for _, f := range s.Fields {
-			if live, ok := namingVariant(f, have); ok {
+			if live, ok := namingVariant(f, have, claimed); ok {
 				return namingCollisionError(s.Table, f, live)
 			}
 		}
@@ -631,8 +632,10 @@ func fkColumnType(pk *Field, d dialect.Dialect) string {
 // naming strategy, when f's own column is missing from the table (have, keyed by
 // lower-cased name). The variants come from the Go field name — native "tlsmode"
 // and GORM "tls_mode" for TLSMode — keeping any embedded-struct column prefix; a
-// column named explicitly in a tag, neither variant, has none.
-func namingVariant(f *Field, have map[string]bool) (string, bool) {
+// column named explicitly in a tag, neither variant, has none. A live column
+// another field of the model maps to (claimed, lower-cased) is that field's, not
+// a variant of f.
+func namingVariant(f *Field, have, claimed map[string]bool) (string, bool) {
 	col := strings.ToLower(f.Column)
 	if have[col] {
 		return "", false
@@ -643,11 +646,20 @@ func namingVariant(f *Field, have map[string]bool) (string, bool) {
 		return "", false
 	}
 	for _, pair := range [2][2]string{{native, gorm}, {gorm, native}} {
-		if prefix, ok := strings.CutSuffix(col, pair[0]); ok && have[prefix+pair[1]] {
+		if prefix, ok := strings.CutSuffix(col, pair[0]); ok && have[prefix+pair[1]] && !claimed[prefix+pair[1]] {
 			return prefix + pair[1], true
 		}
 	}
 	return "", false
+}
+
+// modelColumns is the set of s's column names, lower-cased.
+func modelColumns(s *Schema) map[string]bool {
+	m := make(map[string]bool, len(s.Fields))
+	for _, f := range s.Fields {
+		m[strings.ToLower(f.Column)] = true
+	}
+	return m
 }
 
 func namingCollisionError(table string, f *Field, live string) error {

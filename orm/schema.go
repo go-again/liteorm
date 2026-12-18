@@ -175,7 +175,7 @@ func schemaOf(t reflect.Type) (*Schema, error) {
 
 func buildSchema(t reflect.Type) (*Schema, error) {
 	s := &Schema{Type: t, Table: tableName(t), Relations: map[string]*Relation{}}
-	if err := walkColumns(t, scan.NamingOf(t), nil, "", s); err != nil {
+	if err := walkColumns(t, nil, "", s); err != nil {
 		return nil, err
 	}
 	if err := validateCodecs(s); err != nil {
@@ -205,10 +205,9 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 	return s, nil
 }
 
-// walkColumns adds t's scalar columns to s, naming them with n (the naming of
-// the model t belongs to, so embedded structs follow their outer model). It
-// stops at the first misshaped column tag.
-func walkColumns(t reflect.Type, n scan.Naming, prefix []int, colPrefix string, s *Schema) error {
+// walkColumns adds t's scalar columns to s, stopping at the first misshaped
+// column tag.
+func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) error {
 	for i := range t.NumField() {
 		sf := t.Field(i)
 		if !sf.IsExported() {
@@ -221,7 +220,7 @@ func walkColumns(t reflect.Type, n scan.Naming, prefix []int, colPrefix string, 
 			for et.Kind() == reflect.Pointer {
 				et = et.Elem()
 			}
-			if err := walkColumns(et, n, idx, colPrefix+ep, s); err != nil {
+			if err := walkColumns(et, idx, colPrefix+ep, s); err != nil {
 				return err
 			}
 			continue
@@ -229,7 +228,7 @@ func walkColumns(t reflect.Type, n scan.Naming, prefix []int, colPrefix string, 
 		if scan.IsRelationField(ft) {
 			continue
 		}
-		ci, err := scan.ResolveColumn(sf, n)
+		ci, err := scan.ResolveColumn(sf)
 		if err != nil {
 			return fmt.Errorf("orm: model %s: %w", s.Type.Name(), err)
 		}

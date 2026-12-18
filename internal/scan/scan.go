@@ -62,7 +62,6 @@ func planForType(t reflect.Type) *plan {
 
 func buildPlan(t reflect.Type) *plan {
 	p := &plan{typ: t, byDB: map[string]int{}}
-	n := NamingOf(t)
 	var walk func(rt reflect.Type, prefix []int, colPrefix string)
 	walk = func(rt reflect.Type, prefix []int, colPrefix string) {
 		for i := range rt.NumField() {
@@ -85,7 +84,7 @@ func buildPlan(t reflect.Type) *plan {
 			if IsRelationField(ft) {
 				continue
 			}
-			ci, err := ResolveColumn(sf, n)
+			ci, err := ResolveColumn(sf)
 			if err != nil {
 				if p.err == nil {
 					p.err = fmt.Errorf("liteorm: model %s: %w", t.Name(), err)

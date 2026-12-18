@@ -1,9 +1,7 @@
 package scan
 
 import (
-	"reflect"
 	"strings"
-	"sync"
 	"sync/atomic"
 )
 
@@ -27,27 +25,26 @@ const (
 // activeNaming is the process-wide strategy; toggled via orm.UseNamingStrategy.
 var activeNaming atomic.Uint32
 
-// SetNaming sets the process-wide naming strategy and drops the cached scan
-// plans so the next use re-derives column names. The user-facing entry point is
-// orm.UseNamingStrategy.
+// generation counts naming changes. Caches outside this package that derive
+// names from scan plans key on it, so a strategy switch invalidates them too.
+var generation atomic.Uint64
+
+// SetNaming sets the process-wide naming strategy, drops the cached scan plans
+// so the next use re-derives column names, and advances Generation. The
+// user-facing entry point is orm.UseNamingStrategy.
 func SetNaming(n Naming) {
 	activeNaming.Store(uint32(n))
 	cache.Clear()
+	generation.Add(1)
 }
+
+// Generation identifies the current naming configuration. It changes whenever
+// SetNaming or SetPluralTableNames is called; a cache of derived column or table
+// names keyed on it never serves names from an earlier configuration.
+func Generation() uint64 { return generation.Load() }
 
 // ActiveNaming returns the process-wide naming strategy.
 func ActiveNaming() Naming { return Naming(activeNaming.Load()) }
-
-// NamingOf returns the strategy that names the columns of struct type t: GORM
-// rules when the process-wide strategy is GormNaming or when t is a GORM-tagged
-// model (see IsGormTagged), else native rules. A model written for GORM thus
-// keeps GORM's column names under either strategy.
-func NamingOf(t reflect.Type) Naming {
-	if ActiveNaming() == GormNaming || IsGormTagged(t) {
-		return GormNaming
-	}
-	return NativeNaming
-}
 
 // Column returns the default column name for a Go field name.
 func (n Naming) Column(goName string) string {
@@ -69,49 +66,6 @@ func (n Naming) Table(typeName string) string {
 		return pluralizeTable(name)
 	}
 	return name
-}
-
-var gormTagged sync.Map // reflect.Type -> bool
-
-// IsGormTagged reports whether struct type t is a GORM model: at least one of
-// its fields, or of the fields of a struct it embeds, carries a `gorm` tag.
-func IsGormTagged(t reflect.Type) bool {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t.Kind() != reflect.Struct {
-		return false
-	}
-	if v, ok := gormTagged.Load(t); ok {
-		return v.(bool)
-	}
-	tagged := hasGormTag(t, map[reflect.Type]bool{})
-	gormTagged.Store(t, tagged)
-	return tagged
-}
-
-func hasGormTag(t reflect.Type, seen map[reflect.Type]bool) bool {
-	if seen[t] {
-		return false
-	}
-	seen[t] = true
-	for i := range t.NumField() {
-		sf := t.Field(i)
-		if _, ok := sf.Tag.Lookup("gorm"); ok {
-			return true
-		}
-		if !sf.Anonymous {
-			continue
-		}
-		et := sf.Type
-		for et.Kind() == reflect.Pointer {
-			et = et.Elem()
-		}
-		if et.Kind() == reflect.Struct && hasGormTag(et, seen) {
-			return true
-		}
-	}
-	return false
 }
 
 // gormInitialisms are the initialisms GORM's default naming strategy rewrites to

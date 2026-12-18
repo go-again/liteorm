@@ -3,6 +3,7 @@ package orm
 import (
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -18,7 +19,7 @@ func columnsOnly(t reflect.Type) *Schema {
 	tmp := &Schema{Type: t, Relations: map[string]*Relation{}}
 	// A misshaped tag surfaces when t's own schema resolves; here it only
 	// truncates the column list.
-	_ = walkColumns(t, scan.NamingOf(t), nil, "", tmp)
+	_ = walkColumns(t, nil, "", tmp)
 	if len(tmp.PKs) == 1 { // mirror buildSchema's single-PK convenience for PK lookups
 		tmp.PK = tmp.PKs[0]
 	}
@@ -111,12 +112,17 @@ func inferRelation(owner reflect.Type, sf reflect.StructField, idx []int, s *Sch
 			ownerKey = resolveCol(owner, refOverride)
 		}
 		targetKey := resolveCol(target, fkOverride)
+		cands := []string{targetKey}
 		if targetKey == "" {
-			targetKey = keyColumn(target, owner.Name(), "_id")
+			cands = keyCandidates(owner.Name(), "ID")
 		}
-		if !columnSet(target)[targetKey] {
-			return nil, fmt.Errorf("orm: %s.%s (has-many %s): inferred foreign key %q not found on %s — add the column or set `orm:\"fk:<col>\"`",
-				owner.Name(), sf.Name, target.Name(), targetKey, target.Name())
+		targetKey, err := pickKey(columnSet(target), cands)
+		if err != nil {
+			return nil, fmt.Errorf("orm: %s.%s (has-many %s): %w on %s — set `orm:\"fk:<col>\"`", owner.Name(), sf.Name, target.Name(), err, target.Name())
+		}
+		if targetKey == "" {
+			return nil, fmt.Errorf("orm: %s.%s (has-many %s): inferred foreign key %s not found on %s — add the column or set `orm:\"fk:<col>\"`",
+				owner.Name(), sf.Name, target.Name(), describeKeys(cands), target.Name())
 		}
 		return &Relation{GoName: sf.Name, Kind: RelHasMany, Target: target, OwnerKey: ownerKey, TargetKey: targetKey, Index: idx, IsSlice: true}, nil
 	}
@@ -135,10 +141,15 @@ func inferRelation(owner reflect.Type, sf reflect.StructField, idx []int, s *Sch
 func inferSingular(owner, target reflect.Type, sf reflect.StructField, idx []int, s *Schema, fkOverride, refOverride string) (*Relation, error) {
 	// belongs-to: the FK lives on the owner, referencing the target's PK.
 	ownerFK := resolveCol(owner, fkOverride)
+	ownerCands := []string{ownerFK}
 	if ownerFK == "" {
-		ownerFK = keyColumn(owner, target.Name(), "_id")
+		ownerCands = keyCandidates(target.Name(), "ID")
 	}
-	if columnSet(owner)[ownerFK] {
+	ownerFK, err := pickKey(columnSet(owner), ownerCands)
+	if err != nil {
+		return nil, fmt.Errorf("orm: %s.%s (belongs-to %s): %w on %s — set `orm:\"fk:<col>\"`", owner.Name(), sf.Name, target.Name(), err, owner.Name())
+	}
+	if ownerFK != "" {
 		targetKey := resolveCol(target, refOverride)
 		if targetKey == "" {
 			pk, ok := pkColumn(target)
@@ -159,12 +170,17 @@ func inferSingular(owner, target reflect.Type, sf reflect.StructField, idx []int
 		ownerKey = resolveCol(owner, refOverride)
 	}
 	targetFK := resolveCol(target, fkOverride)
+	targetCands := []string{targetFK}
 	if targetFK == "" {
-		targetFK = keyColumn(target, owner.Name(), "_id")
+		targetCands = keyCandidates(owner.Name(), "ID")
 	}
-	if !columnSet(target)[targetFK] {
-		return nil, fmt.Errorf("orm: %s.%s (%s): no foreign key found — for belongs-to add %q on %s, for has-one add %q on %s, or set `orm:\"fk:<col>\"`",
-			owner.Name(), sf.Name, target.Name(), ownerFK, owner.Name(), targetFK, target.Name())
+	targetFK, err = pickKey(columnSet(target), targetCands)
+	if err != nil {
+		return nil, fmt.Errorf("orm: %s.%s (has-one %s): %w on %s — set `orm:\"fk:<col>\"`", owner.Name(), sf.Name, target.Name(), err, target.Name())
+	}
+	if targetFK == "" {
+		return nil, fmt.Errorf("orm: %s.%s (%s): no foreign key found — for belongs-to add %s on %s, for has-one add %s on %s, or set `orm:\"fk:<col>\"`",
+			owner.Name(), sf.Name, target.Name(), describeKeys(ownerCands), owner.Name(), describeKeys(targetCands), target.Name())
 	}
 	return &Relation{GoName: sf.Name, Kind: RelHasOne, Target: target, OwnerKey: ownerKey, TargetKey: targetFK, Index: idx, IsSlice: false}, nil
 }
@@ -181,20 +197,24 @@ func inferPolymorphic(owner, target reflect.Type, sf reflect.StructField, idx []
 	if s.PK == nil {
 		return nil, fmt.Errorf("orm: %s.%s (polymorphic) needs a single primary key on %s", owner.Name(), sf.Name, owner.Name())
 	}
-	if idCol == "" {
-		idCol = keyColumn(target, name, "_id")
-	} else {
-		idCol = resolveCol(target, idCol)
+	idCands, typeCands := keyCandidates(name, "ID"), keyCandidates(name, "Type")
+	if idCol != "" {
+		idCands = []string{resolveCol(target, idCol)}
 	}
-	if typeCol == "" {
-		typeCol = keyColumn(target, name, "_type")
-	} else {
-		typeCol = resolveCol(target, typeCol)
+	if typeCol != "" {
+		typeCands = []string{resolveCol(target, typeCol)}
 	}
 	cols := columnSet(target)
-	if !cols[idCol] || !cols[typeCol] {
-		return nil, fmt.Errorf("orm: %s.%s (polymorphic %s): %s must have both %q and %q columns — add them or set polymorphicId/polymorphicType",
-			owner.Name(), sf.Name, target.Name(), target.Name(), idCol, typeCol)
+	idCol, err := pickKey(cols, idCands)
+	if err == nil {
+		typeCol, err = pickKey(cols, typeCands)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("orm: %s.%s (polymorphic %s): %w on %s — set polymorphicId/polymorphicType", owner.Name(), sf.Name, target.Name(), err, target.Name())
+	}
+	if idCol == "" || typeCol == "" {
+		return nil, fmt.Errorf("orm: %s.%s (polymorphic %s): %s must have both %s and %s columns — add them or set polymorphicId/polymorphicType",
+			owner.Name(), sf.Name, target.Name(), target.Name(), describeKeys(idCands), describeKeys(typeCands))
 	}
 	ownerKey := s.PK.Column
 	if refOverride != "" {
@@ -224,12 +244,18 @@ func inferM2M(owner, target reflect.Type, sf reflect.StructField, idx []int, s *
 		return nil, fmt.Errorf("orm: %s.%s (many-to-many %s) which has no primary key", owner.Name(), sf.Name, target.Name())
 	}
 	ownerFK, targetFK := joinKeys(sf)
-	// The join table has no model of its own; it follows the owner's naming.
+	// The join table has no model whose columns could be checked, so its key
+	// names follow the relation field: GORM's when the field carries a gorm tag
+	// or GormNaming is active, else native.
+	n := scan.ActiveNaming()
+	if _, ok := sf.Tag.Lookup("gorm"); ok {
+		n = scan.GormNaming
+	}
 	if ownerFK == "" {
-		ownerFK = keyColumn(owner, owner.Name(), "_id")
+		ownerFK = keyCandidatesFor(n, owner.Name(), "ID")[0]
 	}
 	if targetFK == "" {
-		targetFK = keyColumn(owner, target.Name(), "_id")
+		targetFK = keyCandidatesFor(n, target.Name(), "ID")[0]
 	}
 	return &Relation{
 		GoName: sf.Name, Kind: RelManyToMany, Target: target, Index: idx, IsSlice: true,
@@ -343,10 +369,52 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-// keyColumn infers a key column on the model holder: the snake_case of name plus
-// suffix, under the naming that names holder's own columns (scan.NamingOf), so
-// an inferred key matches the column its field resolves to — "ALBSnippetID" is
-// "alb_snippet_id" on a GORM-tagged model and "albsnippet_id" on a native one.
-func keyColumn(holder reflect.Type, name, suffix string) string {
-	return scan.NamingOf(holder).Column(name) + suffix
+// keyCandidates returns the column names an inferred relation key may have,
+// for a key named after the Go name name with suffix "ID" (a foreign key or
+// polymorphic id) or "Type" (a polymorphic type). Under GormNaming it is only
+// GORM's name, GormNaming.Column(name+suffix): GPU -> "gp_uid", as GORM names a
+// GPUID field. Under NativeNaming it is the native name ("gpu_id") followed by
+// GORM's when that differs, because a field carrying a gorm tag resolves to
+// GORM's name under either strategy.
+func keyCandidates(name, suffix string) []string {
+	return keyCandidatesFor(scan.ActiveNaming(), name, suffix)
+}
+
+func keyCandidatesFor(n scan.Naming, name, suffix string) []string {
+	gorm := scan.GormNaming.Column(name + suffix)
+	if n == scan.GormNaming {
+		return []string{gorm}
+	}
+	native := scan.NativeNaming.Column(name) + "_" + strings.ToLower(suffix)
+	if native == gorm {
+		return []string{native}
+	}
+	return []string{native, gorm}
+}
+
+// pickKey returns the candidate present in cols, "" when none is, or an error
+// naming both when more than one is (the key is ambiguous).
+func pickKey(cols map[string]bool, cands []string) (string, error) {
+	var found []string
+	for _, c := range cands {
+		if c != "" && cols[c] {
+			found = append(found, c)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", nil
+	case 1:
+		return found[0], nil
+	}
+	return "", fmt.Errorf("ambiguous foreign key: both %q and %q exist", found[0], found[1])
+}
+
+// describeKeys renders candidate key names for an error: "a" or `"a" or "b"`.
+func describeKeys(cands []string) string {
+	q := make([]string, len(cands))
+	for i, c := range cands {
+		q[i] = strconv.Quote(c)
+	}
+	return strings.Join(q, " or ")
 }

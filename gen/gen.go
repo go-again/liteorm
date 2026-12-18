@@ -47,11 +47,11 @@ type Model struct {
 func FromType[T any]() Model {
 	t := reflect.TypeFor[T]()
 	m := Model{GoName: t.Name(), Table: scan.TableNameOf(t)}
-	walkFields(t, scan.NamingOf(t), "", &m)
+	walkFields(t, "", &m)
 	return m
 }
 
-func walkFields(t reflect.Type, n scan.Naming, colPrefix string, m *Model) {
+func walkFields(t reflect.Type, colPrefix string, m *Model) {
 	for i := range t.NumField() {
 		sf := t.Field(i)
 		if !sf.IsExported() {
@@ -62,7 +62,7 @@ func walkFields(t reflect.Type, n scan.Naming, colPrefix string, m *Model) {
 			for et.Kind() == reflect.Pointer {
 				et = et.Elem()
 			}
-			walkFields(et, n, colPrefix+ep, m)
+			walkFields(et, colPrefix+ep, m)
 			continue
 		}
 		if scan.IsRelationField(sf.Type) {
@@ -70,7 +70,7 @@ func walkFields(t reflect.Type, n scan.Naming, colPrefix string, m *Model) {
 		}
 		// FromType has no error path; a misshaped tag is reported when the model
 		// is used through orm or query.
-		ci, err := scan.ResolveColumn(sf, n)
+		ci, err := scan.ResolveColumn(sf)
 		if err != nil || ci.Skip {
 			continue
 		}

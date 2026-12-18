@@ -1,6 +1,7 @@
 package orm_test
 
 import (
+	"strings"
 	"testing"
 
 	"liteorm.org/orm"
@@ -136,5 +137,103 @@ func TestSchemaRejectsMisshapedTag(t *testing.T) {
 	want := `orm: model misshapedTag: field ID: the first orm tag token is the column name; did you mean orm:"id,pk"? (for a column named "pk", write orm:"column:pk")`
 	if err == nil || err.Error() != want {
 		t.Errorf("SchemaOf error =\n %v\nwant\n %s", err, want)
+	}
+}
+
+// GPU and SKU are initialism-ending type names: GORM names their key fields
+// GPUID and SKUID "gp_uid" and "sk_uid" (the trailing UID is an initialism),
+// not "gpu_id" / "sku_id".
+type GPU struct {
+	ID   int64
+	Jobs []GPUJob
+}
+
+type GPUJob struct {
+	ID    int64
+	GPUID int64
+	GPU   GPU
+}
+
+func TestRelationKeysUseGormFieldNames(t *testing.T) {
+	orm.UseNamingStrategy(orm.GormNaming)
+	t.Cleanup(func() { orm.UseNamingStrategy(orm.NativeNaming) })
+	job, err := orm.SchemaOf[GPUJob]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel := job.Relations["GPU"]; rel == nil || rel.Kind != orm.RelBelongsTo || rel.OwnerKey != "gp_uid" {
+		t.Errorf("GPUJob.GPU = %+v, want belongs-to on gp_uid", rel)
+	}
+	gpu, err := orm.SchemaOf[GPU]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel := gpu.Relations["Jobs"]; rel == nil || rel.Kind != orm.RelHasMany || rel.TargetKey != "gp_uid" {
+		t.Errorf("GPU.Jobs = %+v, want has-many on gp_uid", rel)
+	}
+}
+
+// Under the default strategy a key field that carries a gorm tag has GORM's
+// name; inference accepts it as well as the native name.
+type SKU struct {
+	ID    int64
+	Items []SKUItem
+}
+
+type SKUItem struct {
+	ID    int64
+	SKUID int64 `gorm:"not null"` // sk_uid
+	SKU   SKU
+}
+
+type Rack struct {
+	ID int64
+}
+
+type RackSlot struct {
+	ID     int64
+	RackID int64 // rack_id: native and GORM agree
+	Rack   Rack
+}
+
+type TwoKeys struct {
+	ID       int64
+	SKUID    int64 `gorm:"not null"` // sk_uid
+	LegacyID int64 `orm:"sku_id"`
+	SKU      SKU
+}
+
+type NoKey struct {
+	ID  int64
+	SKU SKU
+}
+
+func TestRelationKeyCandidatesUnderNativeNaming(t *testing.T) {
+	item, err := orm.SchemaOf[SKUItem]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel := item.Relations["SKU"]; rel == nil || rel.Kind != orm.RelBelongsTo || rel.OwnerKey != "sk_uid" {
+		t.Errorf("SKUItem.SKU = %+v, want belongs-to on GORM's sk_uid", rel)
+	}
+	sku, err := orm.SchemaOf[SKU]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel := sku.Relations["Items"]; rel == nil || rel.Kind != orm.RelHasMany || rel.TargetKey != "sk_uid" {
+		t.Errorf("SKU.Items = %+v, want has-many on sk_uid", rel)
+	}
+	slot, err := orm.SchemaOf[RackSlot]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel := slot.Relations["Rack"]; rel == nil || rel.OwnerKey != "rack_id" {
+		t.Errorf("RackSlot.Rack = %+v, want rack_id", rel)
+	}
+	if _, err := orm.SchemaOf[TwoKeys](); err == nil || !strings.Contains(err.Error(), `both "sku_id" and "sk_uid" exist`) {
+		t.Errorf("TwoKeys error = %v, want an ambiguity naming both keys", err)
+	}
+	if _, err := orm.SchemaOf[NoKey](); err == nil || !strings.Contains(err.Error(), `"sku_id" or "sk_uid"`) {
+		t.Errorf("NoKey error = %v, want both candidates named", err)
 	}
 }

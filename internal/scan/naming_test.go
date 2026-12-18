@@ -128,16 +128,19 @@ type nativeModel struct {
 type gormTaggedModel struct {
 	ID           int64
 	TLSMode      string `gorm:"not null"`
-	ALBSnippetID int64  // untagged, but the model is GORM-tagged
+	ALBSnippetID int64  // untagged: stays native although TLSMode is gorm-tagged
 }
 
-type GormBase struct {
+type SharedBase struct {
 	ID        uint `gorm:"primarykey"`
 	DeletedAt *int64
+	HTTPSPort int `gorm:"not null"`
 }
 
-type embedsGormBase struct {
-	GormBase
+// mixedModel embeds a struct with gorm-tagged fields; its own untagged field
+// still uses the active strategy.
+type mixedModel struct {
+	SharedBase
 	APIKey string
 }
 
@@ -146,30 +149,46 @@ type taggedOrmGorm struct {
 	LBMode  string `db:"lbmode"`
 }
 
-func TestModelNamingFollowsGormTags(t *testing.T) {
-	if NamingOf(reflect.TypeFor[nativeModel]()) != NativeNaming {
-		t.Error("untagged model should use native naming")
-	}
-	if !IsGormTagged(reflect.TypeFor[embedsGormBase]()) {
-		t.Error("a model embedding a gorm-tagged struct is GORM-tagged")
-	}
+// TestGormRuleIsPerField pins that only a field which itself carries a gorm tag
+// gets GORM's name under the default strategy; other fields of the same model,
+// and untagged fields of an embedded struct, stay native.
+func TestGormRuleIsPerField(t *testing.T) {
 	if got := Columns[nativeModel](false); !reflect.DeepEqual(got, []string{"id", "tlsmode"}) {
 		t.Errorf("native columns = %v", got)
 	}
-	if got := Columns[gormTaggedModel](false); !reflect.DeepEqual(got, []string{"id", "tls_mode", "alb_snippet_id"}) {
-		t.Errorf("gorm-tagged columns = %v", got)
+	if got := Columns[gormTaggedModel](false); !reflect.DeepEqual(got, []string{"id", "tls_mode", "albsnippet_id"}) {
+		t.Errorf("gorm-tagged field columns = %v, want only TLSMode on GORM's name", got)
 	}
-	if got := Columns[embedsGormBase](false); !reflect.DeepEqual(got, []string{"id", "deleted_at", "api_key"}) {
-		t.Errorf("embedded gorm base columns = %v", got)
+	if got := Columns[mixedModel](false); !reflect.DeepEqual(got, []string{"id", "deleted_at", "http_s_port", "apikey"}) {
+		t.Errorf("mixed model columns = %v, want APIKey native (apikey)", got)
 	}
 	if got := Columns[taggedOrmGorm](false); !reflect.DeepEqual(got, []string{"tlsmode", "lbmode"}) {
 		t.Errorf("explicit names = %v", got)
+	}
+
+	SetNaming(GormNaming)
+	defer SetNaming(NativeNaming)
+	if got := Columns[mixedModel](false); !reflect.DeepEqual(got, []string{"id", "deleted_at", "http_s_port", "api_key"}) {
+		t.Errorf("mixed model columns under GormNaming = %v, want api_key", got)
+	}
+}
+
+func TestGenerationAdvancesOnNamingChange(t *testing.T) {
+	g := Generation()
+	SetNaming(NativeNaming)
+	if Generation() == g {
+		t.Error("SetNaming did not advance the generation")
+	}
+	g = Generation()
+	SetPluralTableNames(false)
+	if Generation() == g {
+		t.Error("SetPluralTableNames did not advance the generation")
 	}
 }
 
 func TestResolveColumnGormFieldIgnoresNaming(t *testing.T) {
 	sf, _ := reflect.TypeFor[gormTaggedModel]().FieldByName("TLSMode")
-	ci, err := ResolveColumn(sf, NativeNaming)
+	ci, err := ResolveColumn(sf)
 	if err != nil || ci.Name != "tls_mode" {
 		t.Errorf("gorm-tagged field under NativeNaming = %q, %v; want tls_mode", ci.Name, err)
 	}
@@ -233,7 +252,7 @@ func TestTagShapeColumnTwice(t *testing.T) {
 		A string `orm:"a,column:b"`
 	}
 	sf, _ := reflect.TypeFor[twice]().FieldByName("A")
-	if _, err := ResolveColumn(sf, NativeNaming); err == nil {
+	if _, err := ResolveColumn(sf); err == nil {
 		t.Error("a positional name plus column: should be rejected")
 	}
 }
