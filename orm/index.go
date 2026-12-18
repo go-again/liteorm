@@ -70,7 +70,9 @@ func fieldIndexDecls(sf reflect.StructField) ([]indexDecl, error) {
 //	uniqueindex[:<name>[:<priority>]]
 //
 // The orm tag is comma-separated, so a key position is attached to the index
-// name with a colon (index:idx_cv_file:2) rather than given as its own option.
+// name with a colon (index:idx_cv_file:2) rather than given as its own option; a
+// standalone index sub-option (priority:, where:, …) is an error, since it
+// can't say which index it belongs to.
 func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 	_, opts := scan.ParseList(tag)
 	var out []indexDecl
@@ -101,6 +103,8 @@ func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 				d.priority = p
 			}
 			out = append(out, d)
+		case "priority", "where", "class", "sort", "length", "expression", "composite", "option", "collate":
+			return nil, fmt.Errorf("orm: field %s: %q is an index sub-option, which the comma-separated orm tag can't attach to an index — give a key position as index:<name>:<priority> (or uniqueindex:<name>:<priority>), and use the gorm tag for other index options", field, strings.TrimSpace(o))
 		}
 	}
 	return out, nil
@@ -255,7 +259,7 @@ func resolveIndexes(s *Schema) error {
 				return fmt.Errorf("orm: model %s: index %q is declared unique on one field and non-unique on another (%s, %s)", s.Table, name, g.declared, f.GoName)
 			}
 			if d.where != "" {
-				if g.Where != "" && normalizeSQL(g.Where) != normalizeSQL(d.where) {
+				if g.Where != "" && !samePredicate(g.Where, d.where) {
 					return fmt.Errorf("orm: model %s: index %q has conflicting where predicates %q and %q", s.Table, name, g.Where, d.where)
 				}
 				g.Where = d.where
@@ -333,12 +337,21 @@ type indexSpec struct {
 	Opaque     bool // live only: has an expression key part that cannot be rebuilt
 }
 
+// liveRowsScoped reports whether d can scope a unique index to rows that are not
+// soft-deleted: with a partial index (every built-in dialect but MySQL) or, on
+// MySQL, a functional index. A MySQL server without functional indexes (MariaDB,
+// MySQL before 8.0.13) cannot, so a soft-delete model's unique index there is a
+// plain unique index over all rows.
+func liveRowsScoped(d dialect.Dialect) bool {
+	return d.Name() != "mysql" || d.Features().Has(dialect.FeatFunctionalIndex)
+}
+
 // modelIndexSpecs renders the model's indexes for d.
 func modelIndexSpecs(s *Schema, d dialect.Dialect) []indexSpec {
 	out := make([]indexSpec, 0, len(s.Indexes))
 	for _, ix := range s.Indexes {
 		where := ix.Where
-		if ix.LiveRowsOnly {
+		if ix.LiveRowsOnly && liveRowsScoped(d) {
 			scope := string(d.QuoteIdent(nil, s.SoftDelete.Column)) + " IS NULL"
 			if where != "" {
 				where = "(" + where + ") AND " + scope
@@ -351,14 +364,15 @@ func modelIndexSpecs(s *Schema, d dialect.Dialect) []indexSpec {
 	return out
 }
 
-// nullScope matches a normalised "<column> IS NULL" predicate — the soft-delete
+// nullScope matches a canonical "<column> IS NULL" predicate — the soft-delete
 // scope, which MySQL renders as a functional index.
 var nullScope = regexp.MustCompile(`^([a-z0-9_$]+) is null$`)
 
 // createIndexSQL renders the CREATE statement for spec. MySQL has no partial
-// indexes: a "<column> IS NULL" scope becomes a functional index that yields
-// NULL (and so drops out of uniqueness) for rows outside the scope; any other
-// predicate is an error there.
+// indexes: where it has functional indexes, a "<column> IS NULL" scope becomes a
+// functional index that yields NULL (and so drops out of uniqueness) for rows
+// outside the scope; any other predicate, or any predicate on a server without
+// functional indexes, is an error there.
 func createIndexSQL(d dialect.Dialect, spec indexSpec) (string, error) {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
 	var b strings.Builder
@@ -368,7 +382,10 @@ func createIndexSQL(d dialect.Dialect, spec indexSpec) (string, error) {
 	}
 	b.WriteString("INDEX " + q(spec.Name) + " ON " + q(spec.Table) + " (")
 	if spec.Where != "" && d.Name() == "mysql" {
-		m := nullScope.FindStringSubmatch(normalizeSQL(spec.Where))
+		if !d.Features().Has(dialect.FeatFunctionalIndex) {
+			return "", fmt.Errorf("orm: index %q on %q has predicate %q, but this MySQL server has neither partial nor functional indexes", spec.Name, spec.Table, spec.Where)
+		}
+		m := nullScope.FindStringSubmatch(canonicalSQL(spec.Where))
 		if m == nil {
 			return "", fmt.Errorf("orm: index %q on %q has predicate %q, but MySQL has no partial indexes", spec.Name, spec.Table, spec.Where)
 		}
@@ -446,80 +463,9 @@ func sameColumns(a, b []string) bool {
 	return slices.EqualFunc(a, b, strings.EqualFold)
 }
 
-// samePredicate reports whether two predicates are equivalent once normalised:
-// case outside string literals, identifier quoting, whitespace, parentheses and
-// Postgres type casts are ignored.
+// samePredicate reports whether two predicates are equivalent: equal once both
+// are in canonicalSQL form. An empty predicate (a full index) equals only another
+// empty one.
 func samePredicate(a, b string) bool {
-	return predicateKey(a) == predicateKey(b)
-}
-
-func predicateKey(s string) string {
-	return strings.NewReplacer("(", "", ")", "", " ", "").Replace(normalizeSQL(s))
-}
-
-var pgCast = regexp.MustCompile(`::(character varying|double precision|timestamp with(out)? time zone|[a-z_][a-z0-9_]*)(\[\])?`)
-
-// normalizeSQL lowercases s outside string literals, removes identifier quotes
-// ("x", `x`, [x]), collapses whitespace, drops spaces next to parentheses,
-// strips Postgres casts and peels redundant outer parentheses.
-func normalizeSQL(s string) string {
-	var b strings.Builder
-	space := false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch c {
-		case '\'':
-			j := i + 1
-			for j < len(s) {
-				if s[j] == '\'' {
-					if j+1 < len(s) && s[j+1] == '\'' {
-						j += 2
-						continue
-					}
-					break
-				}
-				j++
-			}
-			if space && b.Len() > 0 {
-				b.WriteByte(' ')
-			}
-			space = false
-			b.WriteString(s[i:min(j+1, len(s))])
-			i = j
-		case '"', '`', '[', ']':
-		case ' ', '\t', '\n', '\r':
-			space = true
-		default:
-			if space && b.Len() > 0 && c != ')' && !strings.HasSuffix(b.String(), "(") {
-				b.WriteByte(' ')
-			}
-			space = false
-			if c >= 'A' && c <= 'Z' {
-				c += 'a' - 'A'
-			}
-			b.WriteByte(c)
-		}
-	}
-	out := pgCast.ReplaceAllString(b.String(), "")
-	for len(out) >= 2 && out[0] == '(' && out[len(out)-1] == ')' && wrapsWhole(out) {
-		out = strings.TrimSpace(out[1 : len(out)-1])
-	}
-	return out
-}
-
-// wrapsWhole reports whether the opening parenthesis at s[0] closes at the end.
-func wrapsWhole(s string) bool {
-	depth := 0
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return i == len(s)-1
-			}
-		}
-	}
-	return false
+	return canonicalSQL(a) == canonicalSQL(b)
 }

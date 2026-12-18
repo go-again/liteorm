@@ -256,6 +256,13 @@ func TestIndexOrmTagErrors(t *testing.T) {
 			t.Errorf("ormIndexDecls(%q) = nil error", tag)
 		}
 	}
+	// A standalone index sub-option can't say which index it belongs to.
+	for _, tag := range []string{"a,index:idx,priority:2", "a,index:idx,where:a <> ''", "a,uniqueindex:ux,sort:asc", "a,index,length:10"} {
+		_, err := ormIndexDecls("A", tag)
+		if err == nil || !strings.Contains(err.Error(), "index:<name>:<priority>") {
+			t.Errorf("ormIndexDecls(%q) = %v, want an error pointing at index:<name>:<priority>", tag, err)
+		}
+	}
 	if d, err := ormIndexDecls("A", "a,unique:false"); err != nil || len(d) != 0 {
 		t.Errorf("unique:false = %+v, %v; want no index", d, err)
 	}
@@ -303,6 +310,26 @@ func TestIndexSoftDelete(t *testing.T) {
 	}
 }
 
+// A MySQL server without functional indexes (MariaDB, MySQL before 8.0.13) gets
+// a plain unique index for a soft-delete model, and rejects a partial index.
+func TestIndexWithoutFunctionalIndexes(t *testing.T) {
+	s, _ := SchemaOf[ixSoftDelete]()
+	stmts, err := indexSQL(s, sqlgen.MySQLWithoutFunctionalIndexes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "CREATE UNIQUE INDEX `ux_ix_soft_email` ON `ix_soft` (`email`)"; stmts[0] != want {
+		t.Errorf("soft-delete unique = %s, want %s", stmts[0], want)
+	}
+	if specs := modelIndexSpecs(s, sqlgen.MySQLWithoutFunctionalIndexes); specs[0].Where != "" {
+		t.Errorf("model spec carries predicate %q; matching would report a full unique index as drift", specs[0].Where)
+	}
+	sub, _ := SchemaOf[ixGormSubOptions]()
+	if _, err := indexSQL(sub, sqlgen.MySQLWithoutFunctionalIndexes); err == nil {
+		t.Error("a where: predicate must be an error without partial or functional indexes")
+	}
+}
+
 func TestIndexUniqueAndIndexOnOneField(t *testing.T) {
 	ixs := indexesOf(t, reflect.TypeFor[ixUniqueAndIndex]())
 	if len(ixs) != 1 || ixs[0].Name != "ux_ix_unique_and_index_name" {
@@ -314,26 +341,53 @@ func TestIndexUniqueAndIndexOnOneField(t *testing.T) {
 	}
 }
 
-func TestNormalizeSQL(t *testing.T) {
+func TestCanonicalSQL(t *testing.T) {
 	cases := map[string]string{
-		`"deleted_at" IS NULL`:                                         "deleted_at is null",
-		`(deleted_at IS NULL)`:                                         "deleted_at is null",
-		`([deleted_at] IS NULL)`:                                       "deleted_at is null",
-		"`Deleted_At`  IS\n NULL":                                      "deleted_at is null",
-		`((status)::text = 'Active'::text)`:                            "(status) = 'Active'",
-		`(a = 'It''s') AND (b IS NOT NULL)`:                            "(a = 'It''s') and (b is not null)",
+		`"deleted_at" IS NULL`:                         "deleted_at is null",
+		`(deleted_at IS NULL)`:                         "deleted_at is null",
+		`([deleted_at] IS NULL)`:                       "deleted_at is null",
+		"`Deleted_At`  IS\n NULL":                      "deleted_at is null",
+		`((status)::text = 'Active'::text)`:            "status = 'Active'",
+		`(a = 'It''s') AND (b IS NOT NULL)`:            "a = 'It''s' and b is not null",
+		`((x)::character varying(20) <> 'a')`:          "x <> 'a'",
+		`x != 'a'`:                                     "x <> 'a'",
+		`([x]>(0))`:                                    "x > 0",
+		`[name] = N'Bob'`:                              "name = 'Bob'",
+		`((name)::text ~~ 'a%'::text)`:                 "name like 'a%'",
+		`(status = ANY (ARRAY['a'::text, 'b'::text]))`: "status in ('a', 'b')",
+		`status IN ('a', 'b')`:                         "status in ('a', 'b')",
+		`x BETWEEN 1 AND 5 AND y = 2`:                  "x between 1 and 5 and y = 2",
+		`(a OR b) AND c`:                               "(a or b) and c",
+		`lower("Name") = 'x'`:                          "lower(name) = 'x'",
 		"(case when (`deleted_at` is null) then `name` else NULL end)": "case when (deleted_at is null) then name else null end",
 	}
 	for in, want := range cases {
-		if got := normalizeSQL(in); got != want {
-			t.Errorf("normalizeSQL(%q) = %q, want %q", in, got, want)
+		if got := canonicalSQL(in); got != want {
+			t.Errorf("canonicalSQL(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if !samePredicate(`("x" > 0) AND "deleted_at" IS NULL`, `((x > 0) AND (deleted_at IS NULL))`) {
-		t.Error("samePredicate should ignore parenthesisation")
+	same := [][2]string{
+		{`("x" > 0) AND "deleted_at" IS NULL`, `((x > 0) AND (deleted_at IS NULL))`},
+		{`status <> 'gone'`, `((status)::text <> 'gone'::text)`},
+		{`status != 'gone'`, `([status]<>'gone')`},
+		{`status = 'active'`, `((status)::text = 'active'::text)`},
 	}
-	if samePredicate(`"deleted_at" IS NULL`, ``) {
-		t.Error("a partial and a full index must differ")
+	for _, p := range same {
+		if !samePredicate(p[0], p[1]) {
+			t.Errorf("samePredicate(%q, %q) = false (%q vs %q)", p[0], p[1], canonicalSQL(p[0]), canonicalSQL(p[1]))
+		}
+	}
+	different := [][2]string{
+		{`"deleted_at" IS NULL`, ``},
+		{`name = 'a b'`, `name = 'ab'`},        // spaces inside a literal are significant
+		{`name = 'A'`, `name = 'a'`},           // so is literal case
+		{`(a OR b) AND c`, `a OR (b AND c)`},   // precedence-changing parentheses
+		{`(a + b) * c > 0`, `a + (b * c) > 0`}, // arithmetic grouping
+	}
+	for _, p := range different {
+		if samePredicate(p[0], p[1]) {
+			t.Errorf("samePredicate(%q, %q) = true, want false (both %q)", p[0], p[1], canonicalSQL(p[0]))
+		}
 	}
 }
 

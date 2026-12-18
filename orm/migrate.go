@@ -396,20 +396,40 @@ type plannedIndex struct {
 }
 
 // indexPlan is the outcome of comparing the model's indexes with the live
-// table's: the ones to create, and the live ones the model supersedes.
+// table's: the model indexes to create, the live ones the model supersedes, and
+// the live ones that match no model index.
 type indexPlan struct {
 	create  []plannedIndex
 	changed []plannedIndex
+	removed []IndexInfo
 }
 
-// planIndexes compares the model's indexes with the live table. With
-// [dialect.IndexDefinitionIntrospector], a model index is satisfied by any live
-// index with the same ordered columns, uniqueness and an equivalent predicate,
-// whatever its name. A live index with the same columns and uniqueness but a
-// different predicate, or with the same name but a different definition, is
-// superseded: it is reported, and nothing is created (creating would duplicate
-// it, or fail on the name). Dialects with only [dialect.IndexIntrospector] match
-// by name; dialects with neither plan nothing.
+// planIndexes compares the model's indexes with the live table's by claiming:
+// each live index is claimed by at most one model index, in three passes.
+//
+//  1. Exact match. A model index is satisfied by an unclaimed live index with
+//     the same ordered columns, uniqueness and an equivalent predicate (see
+//     canonicalSQL), whatever its name; a same-named one is preferred. A live
+//     index claimed here is never a supersede candidate, so an index the model
+//     still declares is never reported for dropping.
+//  2. Expression indexes. A live index with a key part that is not a plain
+//     column can't be compared by definition: it is claimed by the unmatched
+//     model index with its name, and is never reported as drift.
+//  3. Supersede. Each model index still unmatched claims one unclaimed live
+//     index as the one it replaces: preferably one with its name, else one with
+//     its ordered columns and uniqueness but a different predicate. The pair is
+//     reported (ChangedIndexes) and nothing is created — creating would fail on
+//     the name or duplicate the live index.
+//
+// A model index left without a claim is created. A live index left unclaimed
+// matches no model index: it is reported (RemovedIndexes) for review, never
+// dropped — except an expression index, and a non-unique index leading with a
+// foreign-key column, which a foreign key may need (MySQL creates one for every
+// foreign key).
+//
+// Dialects with only [dialect.IndexIntrospector] match by name and report no
+// changed or removed indexes (a name says nothing about the definition, nor
+// whether the index backs the primary key); dialects with neither plan nothing.
 func planIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect.Dialect) (indexPlan, error) {
 	var plan indexPlan
 	specs := modelIndexSpecs(s, d)
@@ -432,29 +452,101 @@ func planIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect
 	if err != nil {
 		return plan, err
 	}
-	for i, spec := range specs {
-		p := plannedIndex{model: s.Indexes[i], spec: spec}
-		shape := func(l IndexInfo) bool { return l.Unique == spec.Unique && sameColumns(l.Columns, spec.Columns) }
-		if slices.ContainsFunc(live, func(l IndexInfo) bool { return shape(l) && samePredicate(l.Where, spec.Where) }) {
+	claimed := make([]bool, len(live))
+	matched := make([]bool, len(specs))
+	// claim claims and returns the first unclaimed live index accepted by the
+	// earliest preference that accepts any, or -1.
+	claim := func(prefs ...func(IndexInfo) bool) int {
+		for _, ok := range prefs {
+			for j, l := range live {
+				if !claimed[j] && ok(l) {
+					claimed[j] = true
+					return j
+				}
+			}
+		}
+		return -1
+	}
+	sameName := func(spec indexSpec) func(IndexInfo) bool {
+		return func(l IndexInfo) bool { return strings.EqualFold(l.Name, spec.Name) }
+	}
+	sameShape := func(spec indexSpec) func(IndexInfo) bool {
+		return func(l IndexInfo) bool {
+			return !l.Expression && l.Unique == spec.Unique && sameColumns(l.Columns, spec.Columns)
+		}
+	}
+	exact := func(spec indexSpec) func(IndexInfo) bool {
+		return func(l IndexInfo) bool { return sameShape(spec)(l) && samePredicate(l.Where, spec.Where) }
+	}
+	both := func(a, b func(IndexInfo) bool) func(IndexInfo) bool {
+		return func(l IndexInfo) bool { return a(l) && b(l) }
+	}
+	for i, spec := range specs { // pass 1: exact
+		matched[i] = claim(both(exact(spec), sameName(spec)), exact(spec)) >= 0
+	}
+	for i, spec := range specs { // pass 2: expression indexes, by name
+		if !matched[i] {
+			matched[i] = claim(both(sameName(spec), func(l IndexInfo) bool { return l.Expression })) >= 0
+		}
+	}
+	for i, spec := range specs { // pass 3: supersede, else create
+		if matched[i] {
 			continue
 		}
-		j := slices.IndexFunc(live, shape)
-		if j < 0 {
-			j = slices.IndexFunc(live, func(l IndexInfo) bool { return strings.EqualFold(l.Name, spec.Name) })
-		}
+		p := plannedIndex{model: s.Indexes[i], spec: spec}
+		j := claim(both(sameName(spec), func(l IndexInfo) bool { return !l.Expression }), sameShape(spec))
 		if j < 0 {
 			plan.create = append(plan.create, p)
 			continue
 		}
-		l := live[j]
-		p.info = l
-		p.live = indexSpec{
-			Name: l.Name, Table: s.Table, Columns: l.Columns, Unique: l.Unique, Where: l.Where, Constraint: l.Constraint,
-			Opaque: slices.ContainsFunc(l.Columns, func(c string) bool { return strings.HasPrefix(c, "(") }),
-		}
+		p.info, p.live = live[j], liveIndexSpec(s.Table, live[j])
 		plan.changed = append(plan.changed, p)
 	}
+	var fkCols map[string]bool
+	for j, l := range live {
+		if claimed[j] || l.Expression {
+			continue
+		}
+		if !l.Unique {
+			if fkCols == nil {
+				if fkCols, err = foreignKeyColumns(ctx, sess, s.Table); err != nil {
+					return plan, err
+				}
+			}
+			if fkCols[strings.ToLower(l.Columns[0])] {
+				continue
+			}
+		}
+		plan.removed = append(plan.removed, l)
+	}
 	return plan, nil
+}
+
+// liveIndexSpec renders a live index for DROP / re-CREATE statements.
+func liveIndexSpec(table string, l IndexInfo) indexSpec {
+	return indexSpec{
+		Name: l.Name, Table: table, Columns: l.Columns, Unique: l.Unique, Where: l.Where,
+		Constraint: l.Constraint, Opaque: l.Expression,
+	}
+}
+
+// foreignKeyColumns returns the lowercased referencing columns of table's
+// foreign keys, or an empty set when the dialect can't list foreign keys.
+func foreignKeyColumns(ctx context.Context, sess liteorm.Session, table string) (map[string]bool, error) {
+	all, err := IntrospectForeignKeys(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for tbl, fks := range all {
+		if !strings.EqualFold(tbl, table) {
+			continue
+		}
+		for _, fk := range fks {
+			out[strings.ToLower(fk.FromColumn)] = true
+		}
+	}
+	return out, nil
 }
 
 // foreignKey is a FOREIGN KEY (Column) REFERENCES RefTable(RefColumn) constraint

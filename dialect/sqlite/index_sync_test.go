@@ -3,6 +3,7 @@ package sqlite_test
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -132,7 +133,7 @@ func migrateTwice[T any](t *testing.T, db *liteorm.DB, table string) (before, af
 	if err := orm.AutoMigrate[T](ctx, db); err != nil {
 		t.Fatalf("second AutoMigrate: %v", err)
 	}
-	if again := indexSQLs(t, db, table); len(again) != len(after) {
+	if again := indexSQLs(t, db, table); !maps.Equal(again, after) {
 		t.Fatalf("re-running AutoMigrate changed the indexes: %v -> %v", after, again)
 	}
 	return before, after
@@ -483,5 +484,178 @@ func TestIndexSyncFallsBackToNames(t *testing.T) {
 	}
 	if len(ch.AddedIndexes) != 0 || len(ch.ChangedIndexes) != 0 {
 		t.Errorf("drift = %+v", ch)
+	}
+}
+
+type statusIndexed struct {
+	ID     int64
+	Status string `orm:"status,index"`
+}
+
+func (statusIndexed) TableName() string { return "status_items" }
+
+type statusWithActive struct {
+	ID     int64
+	Status string `gorm:"index;index:idx_st_active,where:status = 'active'"`
+}
+
+func (statusWithActive) TableName() string { return "status_items" }
+
+// A live index the model still declares is never a supersede candidate for
+// another model index on the same column, so a new partial index next to it is
+// created and nothing is reported for dropping.
+func TestIndexSyncExactMatchIsNotSuperseded(t *testing.T) {
+	ctx := context.Background()
+	db := openIndexDB(t)
+	if err := orm.AutoMigrate[statusIndexed](ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	_, after := migrateTwice[statusWithActive](t, db, "status_items")
+	if after["ix_status_items_status"] == "" || after["idx_st_active"] != `CREATE INDEX "idx_st_active" ON "status_items" ("status") WHERE status = 'active'` {
+		t.Fatalf("indexes = %v, want ix_status_items_status kept and idx_st_active created", after)
+	}
+	ch, err := orm.Diff[statusWithActive](ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.AddedIndexes) != 0 || len(ch.ChangedIndexes) != 0 {
+		t.Errorf("drift = added %+v, changed %+v", ch.AddedIndexes, ch.ChangedIndexes)
+	}
+	up, _, err := orm.GenerateMigration[statusWithActive](ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(up, "DROP") {
+		t.Errorf("up SQL drops an index the model declares:\n%s", up)
+	}
+}
+
+type emailTwice struct {
+	ID        int64
+	Email     string       `gorm:"unique;uniqueIndex:idx_email2"`
+	DeletedAt sql.NullTime `gorm:"softDelete"`
+}
+
+func (emailTwice) TableName() string { return "email_items" }
+
+// Two model indexes with the same shape claim one live index at most once: the
+// first supersedes the full unique constraint, the second is created.
+func TestIndexSyncLiveIndexClaimedOnce(t *testing.T) {
+	ctx := context.Background()
+	db := openIndexDB(t)
+	execAll(t, db, "CREATE TABLE `email_items` (`id` integer PRIMARY KEY AUTOINCREMENT,`email` text,`deleted_at` datetime,CONSTRAINT `uni_email_items_email` UNIQUE (`email`))")
+	_, after := migrateTwice[emailTwice](t, db, "email_items")
+	if after["idx_email2"] == "" {
+		t.Errorf("idx_email2 was not created: %v", after)
+	}
+	ch, err := orm.Diff[emailTwice](ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.ChangedIndexes) != 1 {
+		t.Fatalf("changed = %+v, want the constraint superseded once", ch.ChangedIndexes)
+	}
+	up, _, err := orm.GenerateMigration[emailTwice](ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(up, "sqlite_autoindex_email_items_1"); n != 1 {
+		t.Errorf("the constraint index is dropped %d times, want once:\n%s", n, up)
+	}
+}
+
+type spacedPredicate struct {
+	ID     int64
+	Status string `gorm:"index:idx_sp_new,where:status <> 'ab'"`
+}
+
+func (spacedPredicate) TableName() string { return "sp_items" }
+
+// Spaces inside a string literal are part of the predicate: a live index that
+// differs only there is superseded, not an exact match.
+func TestIndexSyncPredicateLiteralSpaces(t *testing.T) {
+	ctx := context.Background()
+	db := openIndexDB(t)
+	execAll(t, db, `CREATE TABLE sp_items (id INTEGER PRIMARY KEY AUTOINCREMENT, status TEXT)`,
+		`CREATE INDEX idx_sp_old ON sp_items (status) WHERE status <> 'a b'`)
+	migrateTwice[spacedPredicate](t, db, "sp_items")
+	ch, err := orm.Diff[spacedPredicate](ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.ChangedIndexes) != 1 || ch.ChangedIndexes[0].Live.Name != "idx_sp_old" {
+		t.Errorf("changed = %+v, want idx_sp_old superseded (its literal differs)", ch.ChangedIndexes)
+	}
+}
+
+type pairUnique struct {
+	ID      int64
+	A       string `gorm:"uniqueIndex:idx_pair_ab"`
+	B       string `gorm:"uniqueIndex:idx_pair_ab"`
+	OwnerID int64  `gorm:"column:owner_id"`
+}
+
+func (pairUnique) TableName() string { return "oldab" }
+
+// Live indexes no model index matches are reported, and offered only as
+// commented drops: an upgraded database whose per-column unique indexes are
+// stricter than the model's composite one is visible in the diff.
+func TestIndexSyncReportsUnmatchedLiveIndexes(t *testing.T) {
+	ctx := context.Background()
+	db := openIndexDB(t)
+	execAll(t, db,
+		`CREATE TABLE oldab (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT, b TEXT, owner_id INTEGER REFERENCES owners(id))`,
+		`CREATE UNIQUE INDEX ux_oldab_a ON oldab (a)`,
+		`CREATE UNIQUE INDEX ux_oldab_b ON oldab (b)`,
+		`CREATE INDEX idx_oldab_owner ON oldab (owner_id)`, // backs a foreign key: not reported
+		`CREATE INDEX idx_oldab_lower ON oldab (lower(a))`) // expression index: not reported
+	_, after := migrateTwice[pairUnique](t, db, "oldab")
+	if after["idx_pair_ab"] == "" {
+		t.Fatalf("idx_pair_ab not created: %v", after)
+	}
+	ch, err := orm.Diff[pairUnique](ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, r := range ch.RemovedIndexes {
+		names = append(names, r.Name)
+	}
+	if !slices.Equal(names, []string{"ux_oldab_a", "ux_oldab_b"}) || ch.Empty() {
+		t.Fatalf("removed = %v (empty %v), want ux_oldab_a and ux_oldab_b", names, ch.Empty())
+	}
+	up, down, err := orm.GenerateMigration[pairUnique](ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "-- destructive (review before applying): DROP INDEX \"ux_oldab_a\";\n-- destructive (review before applying): DROP INDEX \"ux_oldab_b\";"
+	if up != want {
+		t.Errorf("up =\n%s\nwant\n%s", up, want)
+	}
+	if !strings.Contains(down, `-- if dropped, restore with: CREATE UNIQUE INDEX "ux_oldab_a" ON "oldab" ("a");`) {
+		t.Errorf("down =\n%s", down)
+	}
+}
+
+type lowerUnique struct {
+	ID   int64
+	Name string `orm:"name,uniqueindex:ux_lower_name"`
+}
+
+func (lowerUnique) TableName() string { return "lower_items" }
+
+// An expression index can't be compared by definition: it is matched by name
+// and never reported as drift.
+func TestIndexSyncExpressionIndexMatchedByName(t *testing.T) {
+	ctx := context.Background()
+	db := openIndexDB(t)
+	execAll(t, db, `CREATE TABLE lower_items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)`,
+		`CREATE UNIQUE INDEX ux_lower_name ON lower_items (lower(name))`)
+	before, after := migrateTwice[lowerUnique](t, db, "lower_items")
+	if !maps.Equal(before, after) {
+		t.Errorf("AutoMigrate changed indexes: %v -> %v", before, after)
+	}
+	if ch, err := orm.Diff[lowerUnique](ctx, db); err != nil || !ch.Empty() {
+		t.Errorf("drift = %+v, %v", ch, err)
 	}
 }

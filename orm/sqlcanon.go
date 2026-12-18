@@ -1,0 +1,319 @@
+package orm
+
+import (
+	"slices"
+	"strings"
+)
+
+// canonicalSQL renders a boolean SQL expression (an index predicate or key
+// expression) in a canonical form, so the text a model renders and the text a
+// catalog reports for the same expression compare equal. It:
+//
+//   - lowercases keywords and identifiers and removes identifier quoting
+//     ("x", `x`, [x]); string literals are kept verbatim, spaces and case included;
+//   - drops Postgres casts (x::text, 'a'::character varying) and SQL Server's
+//     N'…' literal prefix, and spells != as <>, ~~ as LIKE and
+//     = ANY (ARRAY[…]) as IN (…);
+//   - removes only parentheses that cannot change the meaning: ones wrapping the
+//     whole expression, an operand of AND/OR (an OR operand of AND keeps them),
+//     or a single token.
+//
+// It is not a full SQL parser: expressions it can't see through keep their
+// structure, so two spellings it doesn't recognise as equal compare unequal
+// (reported as a difference, never silently merged).
+func canonicalSQL(s string) string {
+	return canonExpr(rewriteTokens(tokenizeSQL(s)))
+}
+
+// sqlTok is one SQL token: a string literal (lit, kept verbatim) or a
+// lowercased word, number or operator.
+type sqlTok struct {
+	s   string
+	lit bool
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || c == '$' || c == '.' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+func tokenizeSQL(s string) []sqlTok {
+	var out []sqlTok
+	quoted := func(i int, closeCh byte) (string, int) {
+		var b strings.Builder
+		j := i + 1
+		for ; j < len(s); j++ {
+			if s[j] == closeCh {
+				if j+1 < len(s) && s[j+1] == closeCh {
+					b.WriteByte(closeCh)
+					j++
+					continue
+				}
+				break
+			}
+			b.WriteByte(s[j])
+		}
+		return b.String(), j
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		case c == '\'':
+			_, j := quoted(i, '\'')
+			out = append(out, sqlTok{s: s[i:min(j+1, len(s))], lit: true})
+			i = j
+		case c == '"' || c == '`':
+			v, j := quoted(i, c)
+			out = append(out, sqlTok{s: strings.ToLower(v)})
+			i = j
+		case c == '[' && (len(out) == 0 || out[len(out)-1].s != "array") && !strings.HasPrefix(s[i:], "[]"):
+			v, j := quoted(i, ']')
+			out = append(out, sqlTok{s: strings.ToLower(v)})
+			i = j
+		case isWordByte(c):
+			j := i
+			for j < len(s) && isWordByte(s[j]) {
+				j++
+			}
+			w := strings.ToLower(s[i:j])
+			if w == "n" && j < len(s) && s[j] == '\'' {
+				i = j - 1 // SQL Server N'…' literal: the prefix doesn't change the value
+				continue
+			}
+			out = append(out, sqlTok{s: w})
+			i = j - 1
+		default:
+			op := string(c)
+			for _, m := range []string{"!~~*", "!~~", "~~*", "::", "<>", "!=", "<=", ">=", "||", "~~", "[]"} {
+				if strings.HasPrefix(s[i:], m) {
+					op = m
+					break
+				}
+			}
+			out = append(out, sqlTok{s: op})
+			i += len(op) - 1
+		}
+	}
+	return out
+}
+
+// castTypeTail lists the words that may continue a multi-word type name after
+// its first word in a Postgres cast.
+var castTypeTail = map[string][]string{
+	"character": {"varying"},
+	"double":    {"precision"},
+	"timestamp": {"with", "without", "time", "zone"},
+	"time":      {"with", "without", "time", "zone"},
+	"bit":       {"varying"},
+}
+
+// rewriteTokens drops casts and maps operator spellings to one form.
+func rewriteTokens(t []sqlTok) []sqlTok {
+	var out []sqlTok
+	for i := 0; i < len(t); i++ {
+		tk := t[i]
+		if tk.lit {
+			out = append(out, tk)
+			continue
+		}
+		switch tk.s {
+		case "::":
+			if i+1 >= len(t) {
+				continue
+			}
+			i++
+			for i+1 < len(t) && slices.Contains(castTypeTail[t[i].s], t[i+1].s) {
+				i++
+			}
+			if i+3 < len(t) && t[i+1].s == "(" && t[i+3].s == ")" { // varchar(255)
+				i += 3
+			}
+			if i+1 < len(t) && t[i+1].s == "[]" {
+				i++
+			}
+		case "!=":
+			out = append(out, sqlTok{s: "<>"})
+		case "~~":
+			out = append(out, sqlTok{s: "like"})
+		case "!~~":
+			out = append(out, sqlTok{s: "not"}, sqlTok{s: "like"})
+		case "~~*":
+			out = append(out, sqlTok{s: "ilike"})
+		case "!~~*":
+			out = append(out, sqlTok{s: "not"}, sqlTok{s: "ilike"})
+		default:
+			out = append(out, tk)
+		}
+	}
+	return rewriteAnyArray(out)
+}
+
+// rewriteAnyArray spells x = ANY (ARRAY[a, b]) as x IN (a, b) and
+// x <> ALL (ARRAY[a, b]) as x NOT IN (a, b) — Postgres's rendering of IN lists.
+func rewriteAnyArray(t []sqlTok) []sqlTok {
+	for i := 0; i+5 < len(t); i++ {
+		op, q := t[i].s, t[i+1].s
+		if t[i].lit || !(op == "=" && q == "any" || op == "<>" && q == "all") || t[i+2].s != "(" || t[i+3].s != "array" || t[i+4].s != "[" {
+			continue
+		}
+		end := slices.IndexFunc(t[i+5:], func(x sqlTok) bool { return !x.lit && x.s == "]" })
+		if end < 0 || i+5+end+1 >= len(t) || t[i+5+end+1].s != ")" {
+			continue
+		}
+		items := t[i+5 : i+5+end]
+		repl := []sqlTok{{s: "in"}, {s: "("}}
+		if op == "<>" {
+			repl = []sqlTok{{s: "not"}, {s: "in"}, {s: "("}}
+		}
+		repl = append(append(repl, items...), sqlTok{s: ")"})
+		t = slices.Concat(t[:i], repl, t[i+5+end+2:])
+	}
+	return t
+}
+
+// closing returns the index of the parenthesis closing the one at t[i], or -1.
+func closing(t []sqlTok, i int) int {
+	depth := 0
+	for j := i; j < len(t); j++ {
+		if t[j].lit {
+			continue
+		}
+		switch t[j].s {
+		case "(":
+			depth++
+		case ")":
+			depth--
+			if depth == 0 {
+				return j
+			}
+		}
+	}
+	return -1
+}
+
+// stripWrap removes parentheses wrapping the whole token list.
+func stripWrap(t []sqlTok) []sqlTok {
+	for len(t) >= 2 && !t[0].lit && t[0].s == "(" && closing(t, 0) == len(t)-1 {
+		t = t[1 : len(t)-1]
+	}
+	return t
+}
+
+// splitTop splits t at top-level occurrences of the keyword kw. An AND that
+// belongs to BETWEEN … AND … is not a split point.
+func splitTop(t []sqlTok, kw string) [][]sqlTok {
+	var out [][]sqlTok
+	depth, between, start := 0, 0, 0
+	for i, tk := range t {
+		if tk.lit {
+			continue
+		}
+		switch tk.s {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		case "between":
+			if depth == 0 {
+				between++
+			}
+		case kw:
+			if depth != 0 {
+				continue
+			}
+			if kw == "and" && between > 0 {
+				between--
+				continue
+			}
+			out = append(out, t[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, t[start:])
+}
+
+func canonExpr(t []sqlTok) string {
+	t = stripWrap(t)
+	if ors := splitTop(t, "or"); len(ors) > 1 {
+		parts := make([]string, len(ors))
+		for i, p := range ors {
+			parts[i] = canonExpr(p)
+		}
+		return strings.Join(parts, " or ")
+	}
+	if ands := splitTop(t, "and"); len(ands) > 1 {
+		parts := make([]string, len(ands))
+		for i, p := range ands {
+			parts[i] = canonExpr(p)
+			if len(splitTop(stripWrap(p), "or")) > 1 {
+				parts[i] = "(" + parts[i] + ")"
+			}
+		}
+		return strings.Join(parts, " and ")
+	}
+	return canonAtom(t)
+}
+
+// canonAtom renders an expression with no top-level AND/OR. A parenthesised
+// group that is not a function's argument list is canonicalised recursively and
+// keeps its parentheses unless it is a single token.
+func canonAtom(t []sqlTok) string {
+	var b strings.Builder
+	write := func(s string) {
+		if b.Len() > 0 && s != ")" && s != "," && !strings.HasSuffix(b.String(), "(") {
+			b.WriteByte(' ')
+		}
+		b.WriteString(s)
+	}
+	for i := 0; i < len(t); i++ {
+		tk := t[i]
+		if tk.lit || tk.s != "(" {
+			write(tk.s)
+			continue
+		}
+		end := closing(t, i)
+		if end < 0 {
+			write(tk.s)
+			continue
+		}
+		inner := t[i+1 : end]
+		call := i > 0 && !t[i-1].lit && isWordByte(t[i-1].s[0]) && !slices.Contains([]string{"not", "and", "or", "when", "then", "else", "is", "in"}, t[i-1].s)
+		switch {
+		case call:
+			args := splitTopComma(inner)
+			parts := make([]string, len(args))
+			for k, a := range args {
+				parts[k] = canonExpr(a)
+			}
+			b.WriteString("(" + strings.Join(parts, ", ") + ")") // no space: a call's argument list
+		case len(stripWrap(inner)) == 1:
+			write(canonExpr(inner))
+		default:
+			write("(" + canonExpr(inner) + ")")
+		}
+		i = end
+	}
+	return b.String()
+}
+
+func splitTopComma(t []sqlTok) [][]sqlTok {
+	var out [][]sqlTok
+	depth, start := 0, 0
+	for i, tk := range t {
+		if tk.lit {
+			continue
+		}
+		switch tk.s {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		case ",":
+			if depth == 0 {
+				out = append(out, t[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(out, t[start:])
+}

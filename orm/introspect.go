@@ -226,6 +226,10 @@ type IndexInfo struct {
 	// Constraint reports an index backing a UNIQUE table constraint (dropped
 	// through the constraint, not DROP INDEX).
 	Constraint bool
+	// Expression reports a key part that is not a plain column (after the MySQL
+	// decoding above). Such an index can't be compared by definition: AutoMigrate
+	// matches it by name only and never reports it as changed or removed.
+	Expression bool
 }
 
 // IntrospectIndexDefinitions describes every non-primary-key index on table via
@@ -278,11 +282,12 @@ func IntrospectIndexDefinitions(ctx context.Context, sess liteorm.Session, table
 				out[i].Columns, out[i].Where = cols, scope+" IS NULL"
 			}
 		}
+		out[i].Expression = slices.ContainsFunc(out[i].Columns, func(c string) bool { return strings.HasPrefix(c, "(") })
 	}
 	return out, nil
 }
 
-// liveRowsKey matches a normalised CASE WHEN <scope> IS NULL THEN <col> ELSE
+// liveRowsKey matches a canonical CASE WHEN <scope> IS NULL THEN <col> ELSE
 // NULL END key part — a column constrained only while <scope> is NULL.
 var liveRowsKey = regexp.MustCompile(`^case when \(?([a-z0-9_$]+) is null\)? then \(?([a-z0-9_$]+)\)? else null end$`)
 
@@ -290,7 +295,7 @@ var liveRowsKey = regexp.MustCompile(`^case when \(?([a-z0-9_$]+) is null\)? the
 // live-rows CASE shape over one shared scope column.
 func liveRowsKeys(exprs []string) (cols []string, scope string, ok bool) {
 	for _, e := range exprs {
-		m := liveRowsKey.FindStringSubmatch(normalizeSQL(e))
+		m := liveRowsKey.FindStringSubmatch(canonicalSQL(e))
 		if m == nil || (scope != "" && scope != m[1]) {
 			return nil, "", false
 		}
@@ -340,12 +345,16 @@ type Changes struct {
 	AddedIndexes []Index
 	// ChangedIndexes are live indexes the model supersedes (reviewable only).
 	ChangedIndexes []IndexChange
+	// RemovedIndexes are live indexes no model index matches (destructive to
+	// drop, so only ever emitted commented out). An expression index, and a
+	// non-unique index leading with a foreign-key column, are not listed.
+	RemovedIndexes []IndexInfo
 }
 
 // Empty reports whether the model and the live table already agree.
 func (c Changes) Empty() bool {
 	return len(c.Added) == 0 && len(c.Removed) == 0 && len(c.Changed) == 0 &&
-		len(c.AddedIndexes) == 0 && len(c.ChangedIndexes) == 0
+		len(c.AddedIndexes) == 0 && len(c.ChangedIndexes) == 0 && len(c.RemovedIndexes) == 0
 }
 
 // Diff compares the model T against the live table's columns and indexes.
@@ -404,6 +413,7 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 	for _, c := range plan.changed {
 		ch.ChangedIndexes = append(ch.ChangedIndexes, IndexChange{Live: c.info, Model: c.model})
 	}
+	ch.RemovedIndexes = plan.removed
 	return ch, plan, nil
 }
 
@@ -412,7 +422,8 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 // via AutoMigrate; destructive ones are emitted here for review). Added columns
 // become ADD/DROP; removed columns become a commented destructive DROP. Added
 // indexes become CREATE/DROP INDEX; a superseded live index becomes DROP of the
-// live index plus CREATE of the model's, and the down SQL restores it. Down
+// live index plus CREATE of the model's, and the down SQL restores it; a live
+// index the model doesn't declare becomes a commented destructive DROP. Down
 // statements are in reverse order of the up statements they undo.
 func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, down string, err error) {
 	s, err := SchemaOf[T]()
@@ -452,6 +463,15 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 		}
 		ups = append(ups, create+";")
 		downs = append(downs, dropIndexSQL(d, c.spec))
+	}
+	for _, l := range plan.removed {
+		spec := liveIndexSpec(s.Table, l)
+		drop := dropIndexSQL(d, spec)
+		if !strings.HasPrefix(drop, "--") {
+			drop = "-- destructive (review before applying): " + drop
+		}
+		ups = append(ups, drop)
+		downs = append(downs, "-- if dropped, restore with: "+strings.TrimPrefix(recreateIndexSQL(d, spec), "-- "))
 	}
 	slices.Reverse(downs)
 	return strings.Join(ups, "\n"), strings.Join(downs, "\n"), nil
