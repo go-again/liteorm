@@ -32,7 +32,7 @@ Relation kinds, inferred from shape + where the FK is: **slice** → has-many (o
 
 The tag is `column_name,opt,opt`. Common opts: `pk`, `autoincrement`, `unique`, `notnull`, `default:VALUE`, `type:DDL`, `size:N`, `check:EXPR`, `index`, `index:name[:priority]`, `uniqueindex[:name[:priority]]`, `autocreatetime`, `autoupdatetime`, `soft_delete`, `m2m:join_table`, `fk:col`, `references:col`, `embedded`, `embeddedprefix:p`, `-` (skip). A bare `int64 ID` with no tag is the auto-increment PK by convention.
 
-**Composite indexes**: fields sharing `index:name` (or `uniqueindex:name`) form one index, columns ordered by priority (`index:name:1`, default 10) then field order. In gorm tags: `index:name,priority:1`, `uniqueIndex:name`, several `index:` entries per field. A name used as both unique and non-unique, a field twice in one index with different priorities, or an unsupported gorm index option (`expression:`, `length:`, `sort:desc`, …) fails schema resolution — before any DDL. `Schema.Indexes` lists the resolved set.
+**Composite indexes**: fields sharing `index:name` (or `uniqueindex:name`) form one index, columns ordered by priority (`index:name:1`, default 10) then field order. In gorm tags: `index:name,priority:1`, `uniqueIndex:name`, several `index:` entries per field. In the orm tag a standalone `priority:`/`where:` option is an error (use `index:name:priority`; `where:` needs the gorm tag). A name used as both unique and non-unique, a field twice in one index with different priorities, or an unsupported gorm index option (`expression:`, `length:`, `sort:desc`, …) fails schema resolution — before any DDL. `Schema.Indexes` lists the resolved set.
 
 **Composite primary key**: tag more than one field `pk` and the key spans all of them in declaration order (table-level `PRIMARY KEY (a, b)`, never auto-increment — you assign the parts). `Get`/`Update`/`Delete` then address a row by its whole key; `Get(ctx, a, b)` takes one value per column and a wrong count is a hard error. `Schema.PK` is the single-PK convenience (nil for composite); `Schema.PKs` is always the full ordered list.
 
@@ -47,7 +47,7 @@ _ = orm.AutoMigrate[Post](ctx, sess)   // also creates the post_tags junction ta
 _ = orm.AutoMigrateAll(ctx, sess, Author{}, Post{}, Comment{})
 ```
 
-Creates a missing table (with unique indexes + m2m junctions); syncs an existing one by `ADD COLUMN` only. It never drops or alters types — those are a reviewable migration (see the migrations skill). Unique indexes on soft-delete models are partial (`WHERE deleted_at IS NULL`) so a soft-deleted row frees its unique key, and the soft-delete column gets a plain index. Existing indexes are matched by definition, not name — an equivalent one under any name is adopted; a superseded one (e.g. full vs partial unique) is reported by `orm.Diff`, never replaced automatically.
+Creates a missing table (with its indexes + m2m junctions); syncs an existing one by `ADD COLUMN` and by creating model indexes the table has no equivalent of. It never drops or alters types — those are a reviewable migration (see the migrations skill). Unique indexes on soft-delete models are partial (`WHERE deleted_at IS NULL`; functional on MySQL 8.0.13+; plain — value stays taken — on MariaDB/older MySQL) so a soft-deleted row frees its unique key, and the soft-delete column gets a plain index. Existing indexes are matched by definition, not name — an equivalent one under any name is adopted; a superseded one (e.g. full vs partial unique) is reported by `orm.Diff`, never replaced automatically.
 
 ## Repo
 

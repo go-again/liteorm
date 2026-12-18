@@ -82,6 +82,8 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `LATERAL` join | — | yes | — | — |
 | `UPDATE … FROM` | yes | yes | — | yes |
 | `LISTEN`/`NOTIFY` | — | yes | — | — |
+| Partial index (`WHERE`) | yes | yes | — | yes |
+| Functional index key parts | yes | yes | 8.0.13+ (not MariaDB) | — |
 
 A few notes on reading this table:
 
@@ -89,6 +91,7 @@ A few notes on reading this table:
 - **Output** — `RETURNING` (SQLite, Postgres) and `OUTPUT` (MSSQL) let an insert or update return rows; MySQL has neither and uses `LastInsertId` for generated keys.
 - **JSON vs JSONB** — a native JSON column (`FeatJSON`) is broader than the JSONB containment operators (`FeatJSONB`): SQLite and MySQL have JSON types but not the `@>` / `<@` operators, which are Postgres-only.
 - **Row locking** — `FOR UPDATE`/`FOR SHARE` (with optional `SKIP LOCKED`/`NOWAIT`) on Postgres and MySQL 8+; SQLite has no row locks and MSSQL uses table hints instead, so neither advertises it.
+- **Functional indexes** (`FeatFunctionalIndex`) — `mysql.Open` detects whether the server has them; MariaDB and MySQL before 8.0.13 don't, and AutoMigrate then gives a soft-delete model's unique column a plain unique index (a soft-deleted value stays taken). See [soft delete](../guides/soft-delete.md#mariadb-and-mysql-before-8013-keep-the-value-taken).
 - **INTERSECT / EXCEPT** — SQLite, Postgres, and MSSQL; left off MySQL (supported only since 8.0.31). **LATERAL** and **`DISTINCT ON`** are Postgres-only; **`UPDATE … FROM`** is everywhere except MySQL (which uses `UPDATE … JOIN`).
 - **LISTEN/NOTIFY** — Postgres-only; see [Postgres features](../guides/postgres.md).
 

@@ -17,7 +17,7 @@ The gotchas that trip people up, with the fix.
 
 - **Default reads exclude deleted rows.** Use `repo.IncludeDeleted()` or `repo.OnlyDeleted()` when you need them, and `ForceDelete` for a hard delete.
 - **The column must be `sql.NullTime` with the `soft_delete` tag** — `DeletedAt sql.NullTime \`orm:"deleted_at,soft_delete"\``. A plain `time.Time`, a `*time.Time`, or a missing tag won't trigger soft-delete behavior.
-- **Unique indexes on soft-delete models are partial** (`WHERE deleted_at IS NULL`), so a soft-deleted row frees its unique key for reuse. That's intended.
+- **Unique indexes on soft-delete models are partial** (`WHERE deleted_at IS NULL`), so a soft-deleted row frees its unique key for reuse. That's intended. Exception: MariaDB and MySQL before 8.0.13 have no partial or functional indexes, so there the unique index covers all rows and a soft-deleted value stays taken.
 
 ## Types on SQLite
 

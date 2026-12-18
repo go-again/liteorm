@@ -34,7 +34,7 @@ The full tag grammar, embeds, and the `TableName()` rules are in [Declaring mode
 
 ## Migrating the schema
 
-`orm.AutoMigrate[T]` brings the table for `T` into being and keeps it in sync, additively — it creates a missing table with its unique indexes and any junction tables, and adds a column for anything the model gained, but never drops columns or alters types. `AutoMigrateAll` migrates a whole set in one call (list a referenced table before the table that points at it):
+`orm.AutoMigrate[T]` brings the table for `T` into being and keeps it in sync, additively — it creates a missing table with its indexes and any junction tables, and adds a column or index for anything the model gained, but never drops columns or alters types. `AutoMigrateAll` migrates a whole set in one call (list a referenced table before the table that points at it):
 
 ```go
 if err := orm.AutoMigrateAll(ctx, db, Author{}, Post{}, Comment{}); err != nil {

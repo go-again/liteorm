@@ -54,9 +54,15 @@ A violation surfaces as a normalized `liteorm.ErrUniqueViolation` regardless of 
 When the model has a [soft-delete](soft-delete.md) column, a soft-deleted row would normally keep occupying its unique value, so you could never reuse a slug or email that belonged to a deleted record. `AutoMigrate` avoids this by building the unique index as a *partial* index scoped to live rows:
 
 - SQLite, Postgres, and SQL Server get a filtered index: `... ("slug") WHERE "deleted_at" IS NULL`.
-- MySQL, which has no partial index, gets an equivalent functional index that returns `NULL` (and so drops out of the uniqueness check) for soft-deleted rows.
+- MySQL 8.0.13 and later, which has no partial index, gets an equivalent functional index that returns `NULL` (and so drops out of the uniqueness check) for soft-deleted rows.
 
-The effect is identical everywhere: once a row is soft-deleted its unique value is released, and a new live row can take it. You get this automatically for any soft-delete model you migrate, and it applies to composite unique indexes too. See [soft delete](soft-delete.md) for the full behavior.
+The effect is identical on these backends: once a row is soft-deleted its unique value is released, and a new live row can take it. You get this automatically for any soft-delete model you migrate, and it applies to composite unique indexes too. See [soft delete](soft-delete.md) for the full behavior.
+
+### MariaDB and MySQL before 8.0.13
+
+MariaDB and MySQL servers older than 8.0.13 have neither partial nor functional indexes, so there is no way to build a unique index over live rows only. On those servers a soft-delete model's `unique` (or `uniqueindex`) column gets a **plain unique index over all rows**: a soft-deleted row keeps its value, and creating a new row with it fails with `ErrUniqueViolation` — the same behaviour as a model without soft delete, and as gorm. To reuse a value, `ForceDelete` the old row, or clear or rewrite the unique column when you soft-delete it (for example, append the row's id). A `where:` index predicate is an error on these servers. LiteORM detects the server when you `mysql.Open` it, so the same model migrates with a live-rows index on MySQL 8.0.13+ and a plain one on MariaDB; a database moved from one to the other is reported by `orm.Diff` as having a superseded unique index.
+
+The alternative — a generated column holding the value only for live rows, with a unique index on it — would emulate the partial index, but it adds a column the model doesn't declare to every such table, which every column diff and `SELECT *` would then see; LiteORM doesn't do that.
 
 ### The soft-delete column is indexed
 
@@ -104,12 +110,15 @@ type Snippet struct {
 
 A gorm tag may list several index entries on one field (`gorm:"index:idx_a;index:idx_b"`), putting the field in each index. Besides `priority`, the gorm index sub-options `unique` (`index:,unique` is an unnamed unique index), `class:UNIQUE`, `sort:asc` and `where:<predicate>` (a partial index, not available on MySQL) are honoured.
 
+In the native `orm` tag, an index sub-option given as its own comma-separated option (`index:idx,priority:2`, `index:idx,where:…`) is an error, since it can't say which index it belongs to: write the priority as `index:<name>:<priority>`, and use the gorm tag for a `where:` predicate.
+
 Anything that can't be honoured is an error when the model's schema is resolved, before `AutoMigrate` runs any DDL — so a model never migrates halfway:
 
 - one name used for a unique index on one field and a non-unique one on another;
 - two different `where:` predicates on one index name, or one field listed in an index twice with different priorities (an identical repeat, such as gorm's `unique;uniqueIndex`, is the same index);
 - a gorm index sub-option LiteORM doesn't support (`expression:`, `length:`, `type:`, `class:FULLTEXT`, `sort:desc`, …) — it is never folded into the index name;
-- a value on `unique` other than `true`/`false` (name a unique index with `uniqueindex:<name>` instead).
+- a value on `unique` other than `true`/`false` (name a unique index with `uniqueindex:<name>` instead);
+- a `where:` predicate on MariaDB or MySQL before 8.0.13 (no partial indexes), reported by `AutoMigrate` before any DDL.
 
 ## Composite primary keys
 
@@ -157,11 +166,11 @@ On SQLite, foreign-key enforcement also requires the `foreign_keys` pragma to be
 
 ## How AutoMigrate emits all of this
 
-`AutoMigrate` is introspection-gated and additive. On a table that does not exist it emits the full `CREATE TABLE` — inline column constraints (`NOT NULL`, `DEFAULT`, `CHECK`), the table-level composite primary key, and any opted-in foreign keys — then runs each `CREATE [UNIQUE] INDEX`. On a table that already exists it only `ADD COLUMN`s fields the database is missing and creates any declared index the live table lacks; it never drops a column, retypes one, or drops an index. So adding an `index` or `unique` tag to a model that already has a table is realized on the next `AutoMigrate`, but removing one — like any destructive change — is a reviewable migration, never a silent `DROP INDEX`.
+`AutoMigrate` is introspection-gated and additive. On a table that does not exist it emits the full `CREATE TABLE` — inline column constraints (`NOT NULL`, `DEFAULT`, `CHECK`), the table-level composite primary key, and any opted-in foreign keys — then runs each `CREATE [UNIQUE] INDEX`. On a table that already exists it only `ADD COLUMN`s fields the database is missing and creates any declared index the live table lacks; it never drops a column, retypes one, or drops an index. So adding an `index` or `unique` tag to a model that already has a table is realized on the next `AutoMigrate`, but removing one — like any destructive change — is a reviewable migration, never a silent `DROP INDEX`: the live index no longer matches any model index, and `orm.Diff` reports it (see below).
 
 ### Existing indexes are matched by definition
 
-Whether the live table "lacks" an index is decided by what the index is, not what it is called. A model index is satisfied by any live index on the table with the same columns in the same order, the same uniqueness, and an equivalent predicate (compared ignoring case, identifier quoting, whitespace, and parentheses) — whatever its name. A database created by another tool, with indexes named `idx_<table>_<column>`, therefore gets no duplicate `ix_`/`ux_` index next to each one. An index backing a `UNIQUE` table constraint counts too, so a unique column declared as a constraint is not indexed a second time; only the primary key's index is left out of matching.
+Whether the live table "lacks" an index is decided by what the index is, not what it is called. A model index is satisfied by any live index on the table with the same columns in the same order, the same uniqueness, and an equivalent predicate — whatever its name. Predicates are compared in a canonical form that ignores keyword and identifier case, identifier quoting, whitespace between tokens, parentheses that can't change the meaning, and the way a catalog re-renders an expression (Postgres casts such as `::text`, `!=` vs `<>`, `= ANY (ARRAY[…])` vs `IN (…)`); string literals are compared exactly. A database created by another tool, with indexes named `idx_<table>_<column>`, therefore gets no duplicate `ix_`/`ux_` index next to each one. An index backing a `UNIQUE` table constraint counts too, so a unique column declared as a constraint is not indexed a second time; only the primary key's index is left out of matching.
 
 Two near-misses are reported instead of acted on, because creating the model's index would either duplicate the live one or fail on its name:
 
@@ -170,7 +179,13 @@ Two near-misses are reported instead of acted on, because creating the model's i
 
 `AutoMigrate` leaves both in place and succeeds. `orm.Diff` lists them in `ChangedIndexes`, and `orm.GenerateMigration` emits the reviewable `DROP INDEX` + `CREATE INDEX` that converges the table (with a down script that restores the old index) — see [migrations](migrations.md). A different column order is a different index, so it is created.
 
-This matching uses the backend's index-definition introspection, which all four built-in backends provide. A third-party dialect without it falls back to matching by name.
+Each live index is claimed by at most one model index, and exact matches are claimed first: a live index the model still declares is never reported as superseded by another model index, and when two model indexes could replace the same live index, only one does — the other is created.
+
+A live index that no model index claims is reported in `orm.Diff`'s `RemovedIndexes`, and `orm.GenerateMigration` emits its `DROP INDEX` **commented out**, for review. That is how an index you removed from the model shows up, and how a database whose indexes are stricter than the model's becomes visible — for example per-column unique indexes on `a` and `b` where the model now declares one composite unique index on `(a, b)`. Two kinds of unclaimed index are not reported: a non-unique index whose first column is a foreign-key column (a foreign key may need it; MySQL creates one for every foreign key), and an expression index.
+
+An expression index — one with a key part that is not a plain column, such as `lower(name)` — can't be compared by definition. It satisfies the model index with its name and is otherwise ignored: it is never reported as changed or removed.
+
+This matching uses the backend's index-definition introspection, which all four built-in backends provide. A third-party dialect without it falls back to matching by name, and reports no changed or removed indexes.
 
 See [migrations](migrations.md) for the diff and reviewable-migration half of the story.
 

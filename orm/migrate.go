@@ -112,8 +112,10 @@ func (c *migrateConfig) recordOptErr(err error) {
 //
 // Unique indexes get the soft-delete fix: a partial unique index (... WHERE
 // deleted_at IS NULL) on SQLite/Postgres/MSSQL, or a functional unique index on
-// MySQL (which lacks partial indexes) — so a soft-deleted row stops occupying
-// the unique key. A soft-delete model also gets a plain index on its
+// MySQL 8.0.13+ (which lacks partial indexes) — so a soft-deleted row stops
+// occupying the unique key. A MySQL server without functional indexes (MariaDB,
+// older MySQL; the dialect lacks dialect.FeatFunctionalIndex) gets a plain
+// unique index, and a soft-deleted value stays taken there. A soft-delete model also gets a plain index on its
 // soft-delete column. A model whose index tags can't be honoured fails schema
 // resolution, so AutoMigrate returns the error before running any DDL.
 func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...MigrateOption) error {

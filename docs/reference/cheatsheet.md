@@ -42,7 +42,7 @@ orm.AutoMigrate[T](ctx, sess, orm.WithForeignKeys())   // one model (opt-in FK c
 orm.AutoMigrateAll(ctx, sess, A{}, B{}, C{})           // a whole set, in dependency order
 ```
 
-Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedIndexes, ChangedIndexes}`; `orm.GenerateMigration[T]` → up/down SQL (executes nothing). Introspect: `orm.IntrospectColumns` / `IntrospectIndexes` / `IntrospectIndexDefinitions` / `IntrospectTables`. Runner — `migrate.New(sess)` → `Up`/`UpTo`/`Down`/`DownTo`/`Status`/`Version`/`Force`; `migrate.Load(fs.FS)`; `migrate.WritePair(dir, ver, name, up, down)`. See [Migrations](../guides/migrations.md).
+Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedIndexes, ChangedIndexes, RemovedIndexes}`; `orm.GenerateMigration[T]` → up/down SQL (executes nothing). Introspect: `orm.IntrospectColumns` / `IntrospectIndexes` / `IntrospectIndexDefinitions` / `IntrospectTables`. Runner — `migrate.New(sess)` → `Up`/`UpTo`/`Down`/`DownTo`/`Status`/`Version`/`Force`; `migrate.Load(fs.FS)`; `migrate.WritePair(dir, ver, name, up, down)`. See [Migrations](../guides/migrations.md).
 
 ## `query` — the explicit builder
 

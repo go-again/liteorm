@@ -76,7 +76,7 @@ posts.Restore(ctx, &p) // un-delete: deleted_at back to NULL, row live again
 
 ## Unique columns are freed on soft delete
 
-A soft-deleted row would normally keep occupying any `unique` column — so you couldn't reuse, say, a slug or an email belonging to a deleted record. LiteORM avoids this: `AutoMigrate` builds the unique constraint as a *partial* unique index scoped to live rows (`... WHERE deleted_at IS NULL` on SQLite, Postgres, and MSSQL; a functional unique index on MySQL, which lacks partial indexes). The effect is the same everywhere — once a row is soft-deleted, its unique value is released and a new live row can take it.
+A soft-deleted row would normally keep occupying any `unique` column — so you couldn't reuse, say, a slug or an email belonging to a deleted record. LiteORM avoids this: `AutoMigrate` builds the unique constraint as a *partial* unique index scoped to live rows (`... WHERE deleted_at IS NULL` on SQLite, Postgres, and MSSQL; a functional unique index on MySQL 8.0.13 and later, which lacks partial indexes). The effect is the same on all of them — once a row is soft-deleted, its unique value is released and a new live row can take it.
 
 ```go
 posts.Delete(ctx, &p) // p had slug "iterators-are-nice"
@@ -89,6 +89,10 @@ err := posts.Create(ctx, &reuse)
 This behavior comes from how `AutoMigrate` emits the index, so models you migrate with it get the fix automatically. See [migrations](migrations.md) for more on how schema is created and kept in sync.
 
 A table whose unique index predates soft delete — created before the model gained its `soft_delete` column, or by another tool — keeps that **full** unique index: `AutoMigrate` doesn't add a second unique index on the same columns or drop the old one. On such a table a soft-deleted value is not reusable. `orm.Diff` reports the full index in `ChangedIndexes`, and `orm.GenerateMigration` emits the `DROP INDEX` + `CREATE UNIQUE INDEX ... WHERE deleted_at IS NULL` that converges it; see [indexes & constraints](indexes-constraints.md#existing-indexes-are-matched-by-definition).
+
+### MariaDB and MySQL before 8.0.13 keep the value taken
+
+MariaDB and older MySQL servers have neither partial nor functional indexes, so a unique index can't be limited to live rows. There, a soft-delete model's unique column gets a plain unique index over all rows: a soft-deleted row keeps its value, and re-creating it fails with `ErrUniqueViolation` until you `ForceDelete` the old row (or change its value as part of the delete). `mysql.Open` detects the server, so the model needs no change between MySQL and MariaDB. See [indexes & constraints](indexes-constraints.md#mariadb-and-mysql-before-8013) for the trade-off.
 
 ## The soft-delete column is indexed
 
