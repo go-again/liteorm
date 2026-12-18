@@ -24,6 +24,8 @@ _ = orm.AutoMigrateAll(ctx, sess, User{}, Order{}, Item{})   // one-liner for a 
 
 Creates a missing table (plus its unique indexes and m2m junctions) or `ADD COLUMN`s for fields the model gained. Also syncs **indexes** additively: an `index`/`unique` tag added to an existing model's field is created on the next migrate (a removed tag is reviewable, never an auto `DROP INDEX`). Iterates the model, never the DB, so it can never drop.
 
+**Naming collisions abort before DDL**: if a field would be added as `tlsmode` while the table has `tls_mode` (or the reverse — native vs gorm naming of `TLSMode`), AutoMigrate errors naming the field and both columns and changes nothing on that table; GenerateMigration emits a `-- naming collision (not added)` comment. Fix with an explicit column name or `orm.UseNamingStrategy(orm.GormNaming)`.
+
 **Foreign keys are opt-in** (off by default — relations ship as plain columns): `orm.WithForeignKeys()` emits a `FOREIGN KEY` for every belongs-to on a *newly created* table, or `orm:"constraint:fk"` opts in one relation. Migrate the referenced table first; adding a constraint to an existing table is reviewable-only.
 
 ## Diff / GenerateMigration (reviewable)

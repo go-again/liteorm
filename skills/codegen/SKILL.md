@@ -89,6 +89,15 @@ out, notes, err := gen.PortSource(src /* []byte of Go source */)
 // out = rewritten source; notes = []gen.Note{Pos, Message} (dropped keys, import hints)
 ```
 
+Output keeps gorm's names, because the ported model (no gorm tags left) is named with liteorm's default naming:
+
+- rewritten tags start with gorm's column: `TLSMode` + `gorm:"not null"` → `orm:"tls_mode,notnull"`;
+- untagged column fields of a model gain `orm:"<gorm column>"` when it differs from the default: `APIKey` → `orm:"api_key"`;
+- relation fields gain `fk:<gorm key>` when liteorm would infer another key: `ALBSnippet ALBSnippet` → `orm:"fk:alb_snippet_id"`;
+- models gain `func (T) TableName() string` returning gorm's plural table (`ALBSnippet` → `"alb_snippets"`), unless the file already has one.
+
+A model is a top-level struct with a gorm tag, a `gorm.Model` embed, a `gorm.DeletedAt` or `ID` field, or one referenced by another model in the file. Untagged fields of types declared elsewhere are reported in notes (with the gorm column) rather than tagged.
+
 After porting, run `goimports -w` (gorm.io/gorm is now unused; database/sql is required). The orm package reads gorm tags natively, so porting is about cleanliness, not making it work.
 
 ## Pitfalls

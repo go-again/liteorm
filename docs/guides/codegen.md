@@ -124,7 +124,16 @@ This complements the annotation-based generator: the plugin is zero-annotation b
 
 ## The gorm porter
 
-`gen.PortSource` is a source-to-source rewriter, not a runtime emulator. It parses Go source, rewrites every `gorm:"..."` struct tag into LiteORM's native `orm:"..."` tag, and rewrites the `gorm.DeletedAt` field type to `sql.NullTime` (tagged `soft_delete`) — so a gorm codebase can drop the `gorm.io/gorm` dependency and keep idiomatic, LiteORM-native models. Only tag literals and the `DeletedAt` type are touched; all other formatting is preserved.
+`gen.PortSource` is a source-to-source rewriter, not a runtime emulator. It parses Go source, rewrites every `gorm:"..."` struct tag into LiteORM's native `orm:"..."` tag, and rewrites the `gorm.DeletedAt` field type to `sql.NullTime` (tagged `soft_delete`) — so a gorm codebase can drop the `gorm.io/gorm` dependency and keep idiomatic, LiteORM-native models. Only tag literals and the `DeletedAt` type are touched, and `TableName()` methods are added; all other formatting is preserved.
+
+The output keeps gorm's names. A ported model has no gorm tags left, so LiteORM names it with its default naming, which differs from gorm's for runs of capitals (`TLSMode` is `tlsmode` natively, `tls_mode` in gorm) and for table names (singular natively, gorm's plurals in gorm). The porter writes gorm's name out wherever the two differ:
+
+- every rewritten tag starts with gorm's column name: ``TLSMode string `gorm:"not null"` `` → `orm:"tls_mode,notnull"`;
+- an untagged column field of a model gains one: `APIKey string` → `orm:"api_key"` (fields named the same either way stay untagged);
+- a relation field gains `fk:` when gorm's key differs from the one LiteORM would infer: `ALBSnippet ALBSnippet` → `orm:"fk:alb_snippet_id"`;
+- a model gains a `TableName()` returning gorm's table, unless the file already declares one: `func (ALBSnippet) TableName() string { return "alb_snippets" }`.
+
+A struct counts as a model when it carries a gorm tag, embeds `gorm.Model`, has a `gorm.DeletedAt` or `ID` field, or is the type of a field of another model in the file. An untagged field whose type is declared in another file or package can't be classified as a column or a relation, so it is reported in the notes with the gorm column name to use, rather than tagged.
 
 ```go
 out, notes, err := gen.PortSource(src)
@@ -137,7 +146,7 @@ for _, n := range notes {
 }
 ```
 
-The returned notes flag things you should handle by hand — an embedded `gorm.Model` (reported with the suggested explicit fields), dropped unsupported tag keys, and a reminder to run `goimports` since `gorm.io/gorm` is likely now unused and `database/sql` is now required. LiteORM's `orm` package reads gorm tags directly anyway, so a ported model behaves identically to the original; the port is about cleanliness and dropping the dependency. See `examples/gormport` for a model ported and run live.
+The returned notes flag things you should handle by hand — an embedded `gorm.Model` (reported with the suggested explicit fields), dropped unsupported tag keys, unclassified fields, each added `TableName()`, and a reminder to run `goimports` since `gorm.io/gorm` is likely now unused and `database/sql` is now required. LiteORM's `orm` package reads gorm tags directly anyway, so a ported model behaves identically to the original; the port is about cleanliness and dropping the dependency. See `examples/gormport` for a model ported and run live.
 
 ## See also
 

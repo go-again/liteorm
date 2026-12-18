@@ -31,8 +31,9 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 
 ## What's different (and why)
 
-- **Pluralization is opt-in, not the default.** Out of the box `User` maps to table `user`, not `users`. To keep gorm's plural names everywhere, call `orm.UsePluralTableNames(true)` once at startup (`User` → `users`) and register irregulars with `orm.RegisterPlural("person", "people")`; otherwise pin a single table with `func (User) TableName() string { return "users" }`. (Your `gorm:"..."` field tags need no change either way.)
-- **`gorm:"..."` tags are read as-is.** A ported model behaves identically; you don't have to convert tags to `orm:"..."`. The one type change: a `gorm.DeletedAt` field becomes a `sql.NullTime` tagged `soft_delete` — the porter below does this for you.
+- **Table names are singular by default.** Out of the box `User` maps to table `user`, not `users`. To open a database gorm created, either switch to gorm's names with `orm.UseNamingStrategy(orm.GormNaming)` or pin each table with `func (User) TableName() string { return "users" }` — see [names: opening a gorm database](#names-opening-a-gorm-database).
+- **`gorm:"..."` tags are read as-is.** A ported model behaves identically, column names included; you don't have to convert tags to `orm:"..."`. The one type change: a `gorm.DeletedAt` field becomes a `sql.NullTime` tagged `soft_delete` — the porter below does this for you.
+- **In an `orm:"..."` tag the first token is the column name.** gorm's `gorm:"primaryKey;autoIncrement"` is all options; the `orm` equivalent is `orm:"id,pk,autoincrement"` (or `orm:",pk,autoincrement"` to keep the default name). A tag that starts with an option, such as `orm:"pk,autoincrement"` or `orm:"type:text"`, is rejected with a did-you-mean error before any SQL runs. For a column genuinely named like an option, write `orm:"column:index"` — see [the tag grammar](declaring-models.md#the-tag-grammar).
 - **Eager loading is explicit and N+1-safe.** There's no lazy loading; you call `orm.Load`/`LoadPath` for exactly the relations you want, and each is one batched query (the test suite asserts the query count). Touching an unloaded relation field gives the zero value, never a hidden query.
 - **Keyed `Update`/`Delete` return `ErrNoRows` on no match.** Updating a missing or out-of-scope (soft-deleted) row is `liteorm.ErrNoRows`, not a silent success — so a no-op is something you can detect. (gorm reports `RowsAffected` instead.) Reach a soft-deleted row on purpose with `IncludeDeleted()`.
 - **No cascade saves.** A write persists one model; you save associations explicitly (create the rows, then wire them with `orm.Assoc`). This keeps writes predictable and bulk-load-friendly.
@@ -52,6 +53,23 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 
 See [Transactions](transactions.md).
 
+## Names: opening a gorm database
+
+gorm and LiteORM's native naming agree on most names (`UserID` → `user_id`, `CreatedAt` → `created_at`) but split runs of capitals differently: gorm writes `TLSMode` as `tls_mode`, `APIKey` as `api_key` and `HAProxyHTTPSRule` as `ha_proxy_http_s_rule`, where native naming writes `tlsmode`, `apikey` and `haproxy_httpsrule`. Three rules keep an existing gorm database readable:
+
+- **A gorm-tagged model keeps gorm's column names.** If any field of a model, or of a struct it embeds, carries a `gorm:"..."` tag, every column without an explicit name, and every inferred relation key, is named exactly as gorm names it (`TLSMode` → `tls_mode`, a belongs-to `ALBSnippet` → `alb_snippet_id`). This holds under either naming strategy, so a model you carry over unchanged reads the columns gorm created.
+- **`orm.UseNamingStrategy(orm.GormNaming)` reproduces gorm's default naming everywhere**, for untagged models too, including gorm's plural table names (`ALBSnippet` → `alb_snippets`, `Person` → `people`, `Status` → `statuses`). Call it once at startup, before any model is used. Without it, table names stay native, so give each model a `TableName()`. `orm.UsePluralTableNames(true)` is not a substitute: it pluralizes the native snake_case (`albsnippets`), which isn't gorm's name.
+- **`AutoMigrate` refuses to add a duplicate under the other naming.** If a model resolves a field to `tlsmode` while the table has `tls_mode`, or the reverse, it returns an error naming the field and both columns, and runs no DDL on that table. A strategy that doesn't match the database fails loudly instead of adding an empty column that hides your data. Fix it by naming the column (`orm:"tls_mode"`) or switching strategy.
+
+```go
+orm.UseNamingStrategy(orm.GormNaming) // once, before any model is used
+
+type ALBSnippet struct { // table alb_snippets
+	ID      uint
+	TLSMode string // column tls_mode
+}
+```
+
 ## The automated path
 
 You don't have to rewrite tags by hand. The codegen porter rewrites `gorm:"..."` struct tags into native `orm:"..."` tags and fixes the `gorm.DeletedAt` field, so a gorm codebase can drop the `gorm.io/gorm` dependency and read as idiomatic LiteORM:
@@ -62,7 +80,9 @@ import "liteorm.org/gen"
 out, notes, err := gen.PortSource(src) // src is Go source bytes; out is the rewritten file
 ```
 
-`notes` flags anything to handle by hand (an embedded `gorm.Model`, dropped unsupported keys). Because the `orm` package reads gorm tags natively, the port is about cleanliness and shedding the dependency — not correctness. See the runnable [`examples/gormport`](../../examples/gormport/) and the [codegen guide](codegen.md).
+A ported model has no gorm tags left, so it is named with LiteORM's default naming. The porter therefore writes gorm's names out wherever they differ from that default: every rewritten tag starts with gorm's column name (`TLSMode` with `gorm:"not null"` → `orm:"tls_mode,notnull"`), an untagged field gains one when needed (`APIKey` → `orm:"api_key"`), a relation gains `fk:` when gorm's key differs from the one LiteORM would infer, and a model gains a `TableName()` returning gorm's table (`ALBSnippet` → `"alb_snippets"`) unless the file already declares one. The ported code works the same under either naming strategy.
+
+`notes` flags anything to handle by hand (an embedded `gorm.Model`, dropped unsupported keys, a field whose type is declared elsewhere and may be a column needing gorm's name, each added `TableName()`). Because the `orm` package reads gorm tags natively, the port is about cleanliness and shedding the dependency — not correctness. See the runnable [`examples/gormport`](../../examples/gormport/) and the [codegen guide](codegen.md).
 
 ## See also
 
