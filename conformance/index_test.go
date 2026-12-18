@@ -113,6 +113,32 @@ type ixcCodeLive struct {
 
 func (ixcCodeLive) TableName() string { return "ixc_items" }
 
+// ixcCatalogForms declares partial indexes whose predicates a catalog stores in
+// another spelling: a negative constant, IN lists (one element and several).
+type ixcCatalogForms struct {
+	ID        int64
+	A         string `gorm:"index:ixc_neg,where:id > -1"`
+	B         string `gorm:"index:ixc_in,where:code IN ('a'\\, 'b');index:ixc_in1,where:code IN ('a')"`
+	Code      string
+	X         string
+	DeletedAt sql.NullTime
+}
+
+func (ixcCatalogForms) TableName() string { return "ixc_items" }
+
+// ixcCatalogRanges declares partial indexes with NOT IN and BETWEEN predicates,
+// which SQL Server's filtered indexes don't accept.
+type ixcCatalogRanges struct {
+	ID        int64
+	A         string `gorm:"index:ixc_between,where:id BETWEEN 1 AND 5"`
+	B         string `gorm:"index:ixc_not_between,where:id NOT BETWEEN 1 AND 5"`
+	Code      string `gorm:"index:ixc_not_in,where:code NOT IN ('a'\\, 'b')"`
+	X         string
+	DeletedAt sql.NullTime
+}
+
+func (ixcCatalogRanges) TableName() string { return "ixc_items" }
+
 // ixcSoftTwice declares two unique indexes on one column of a soft-delete model.
 type ixcSoftTwice struct {
 	ID        int64
@@ -197,8 +223,8 @@ func indexScenarios(t *testing.T, db *liteorm.DB) {
 	// scoped: unique indexes on soft-delete models cover live rows only. MySQL
 	// servers without functional indexes (MariaDB, MySQL < 8.0.13) build a plain
 	// unique index instead.
-	scoped := d.Name() != "mysql" || d.Features().Has(dialect.FeatFunctionalIndex)
-	partial := d.Name() != "mysql" // a where: predicate needs a partial index
+	partial := d.Features().Has(dialect.FeatPartialIndex) // a where: predicate needs a partial index
+	scoped := partial || d.Features().Has(dialect.FeatFunctionalIndex)
 	q := func(s string) string { return string(db.Dialect().QuoteIdent(nil, s)) }
 	exec := func(t *testing.T, stmts ...string) {
 		t.Helper()
@@ -441,6 +467,28 @@ func indexScenarios(t *testing.T, db *liteorm.DB) {
 		}
 		if !ch.Empty() {
 			t.Errorf("the catalog's rendering of the predicate is reported as drift: %+v", ch)
+		}
+	})
+
+	t.Run("PredicateCatalogForms", func(t *testing.T) {
+		if !partial {
+			t.Skip("no partial indexes")
+		}
+		check := func(t *testing.T, m migrator, diff func(context.Context, liteorm.Session) (orm.Changes, error)) {
+			t.Helper()
+			fresh(t)
+			migrateNoop(t, m, "ixc_items")
+			ch, err := diff(ctx, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ch.Empty() {
+				t.Errorf("the catalog's rendering of a predicate is reported as drift: %+v", ch)
+			}
+		}
+		check(t, orm.AutoMigrate[ixcCatalogForms], orm.Diff[ixcCatalogForms])
+		if d.Name() != "mssql" {
+			check(t, orm.AutoMigrate[ixcCatalogRanges], orm.Diff[ixcCatalogRanges])
 		}
 	})
 
