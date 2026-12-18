@@ -52,7 +52,7 @@ log.Printf("applied %d migration(s)", n)
 
 ### Several instances booting at once
 
-An application that migrates at startup often has several replicas starting together. On SQLite, Postgres, and SQL Server that is safe: each step runs in a transaction whose first statement takes the ledger's write lock, so the runners queue on it, every version is applied exactly once, and a runner that finds a step already applied skips it. The ledger table itself is created race-free on a fresh database. On MySQL the runner offers no such guarantee; run migrations from a single deploy step there. Steps marked no-transaction (below) are not serialised either.
+An application that migrates at startup often has several replicas starting together. On SQLite, Postgres, and SQL Server that is safe: each step runs in a transaction whose first statement takes the ledger's write lock, so the runners queue on it, every version is applied exactly once, and a runner that finds a step already applied skips it. The ledger table itself is created race-free on a fresh database. A runner that waits behind another's long step past the lock timeout (SQLite's `busy_timeout`) retries the step rather than failing the boot; tune the attempts with `migrate.WithRetryPolicy` if a step holds the lock for minutes. On MySQL the runner offers no such guarantee; run migrations from a single deploy step there. Steps marked no-transaction (below) are not serialised either.
 
 ### Applying a run atomically
 
@@ -65,11 +65,13 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 })
 ```
 
+A run that includes a no-transaction step can't be applied this way: `Up` and `Down` refuse it before running anything. Apply those steps with a `Migrator` on the `*liteorm.DB`.
+
 ## Failed steps, the dirty flag, and recovery
 
 On SQLite, Postgres, and SQL Server a step runs in its own transaction, so a failing statement rolls the whole step back: nothing of it stays applied, the ledger stays clean at the previous version, and the next deploy simply retries it once the migration is fixed. There is nothing to recover by hand.
 
-Some statements can't run in a transaction — Postgres `CREATE INDEX CONCURRENTLY`, which is the usual way to build an index online on a large table, and SQLite `PRAGMA foreign_keys`, which is ignored inside one. Mark such a step with `-- liteorm:no-transaction` at the top of its file (goose's `-- +goose NO TRANSACTION` and sql-migrate's `-- +migrate Up notransaction` are honoured too; see [migrations](migrations.md#steps-that-cant-run-in-a-transaction)). Keep each such step to the one statement that needs it, so there is little to leave half-done. A migration file that issues its own `BEGIN` / `COMMIT`, or relies on `PRAGMA foreign_keys` taking effect, needs the same directive.
+Some statements can't run in a transaction — Postgres `CREATE INDEX CONCURRENTLY`, which is the usual way to build an index online on a large table, and SQLite `PRAGMA foreign_keys`, which is ignored inside one. Mark such a step with `-- liteorm:no-transaction` at the top of its file (goose's `-- +goose NO TRANSACTION` and sql-migrate's `-- +migrate Up notransaction` are honoured too; see [migrations](migrations.md#steps-that-cant-run-in-a-transaction)). Keep each such step to the one statement that needs it, so there is little to leave half-done. A migration file that issues its own `BEGIN` / `COMMIT`, or sets `PRAGMA foreign_keys`, needs the same directive; without it the runner refuses the step before running anything, naming the file and the directive. For a SQLite table rebuild, also run the `Migrator` on a single connection pinned with `sqlite.Pin`, because the pragma is per connection.
 
 A no-transaction step, and every step on MySQL (which commits DDL implicitly), follows the dirty-flag protocol instead. Before it runs the step the runner marks the ledger dirty at that version; after the step's statements all succeed it clears the flag. If the step fails part-way — a statement errors, the process is killed mid-run — the ledger is left **dirty**, and the next `Up`, `UpTo`, or `Down` refuses with a `*migrate.DirtyError` rather than layering more changes onto an unknown state.
 

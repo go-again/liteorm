@@ -65,6 +65,9 @@ const (
 	// MySQL commits implicitly on DDL, so it is left off. The migration runner
 	// wraps each step in a transaction only when this bit is set.
 	FeatTransactionalDDL
+	// FeatCreateTableIfNotExists: CREATE TABLE IF NOT EXISTS (SQLite, Postgres,
+	// MySQL). SQL Server has no such form, so it is left off.
+	FeatCreateTableIfNotExists
 )
 
 // Has reports whether f includes all of the given feature bits.

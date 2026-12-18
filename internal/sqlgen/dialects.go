@@ -47,7 +47,8 @@ func (sqliteDialect) Name() string { return "sqlite" }
 func (sqliteDialect) Features() dialect.Feature {
 	return dialect.FeatReturning | dialect.FeatInsertOnConflict | dialect.FeatCTE |
 		dialect.FeatJSON | dialect.FeatLastInsertID | dialect.FeatIntersectExcept |
-		dialect.FeatUpdateFrom | dialect.FeatMatch | dialect.FeatTransactionalDDL
+		dialect.FeatUpdateFrom | dialect.FeatMatch | dialect.FeatTransactionalDDL |
+		dialect.FeatCreateTableIfNotExists
 }
 func (sqliteDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (sqliteDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '"', '"', ident) }
@@ -314,7 +315,8 @@ func (postgresDialect) Features() dialect.Feature {
 	return dialect.FeatReturning | dialect.FeatInsertOnConflict | dialect.FeatCTE |
 		dialect.FeatJSON | dialect.FeatJSONB | dialect.FeatArray | dialect.FeatIdentity |
 		dialect.FeatRowLocking | dialect.FeatDistinctOn | dialect.FeatIntersectExcept |
-		dialect.FeatLateral | dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL
+		dialect.FeatLateral | dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL |
+		dialect.FeatCreateTableIfNotExists
 }
 func (postgresDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, '$')
@@ -397,7 +399,8 @@ type mysqlDialect struct{}
 func (mysqlDialect) Name() string { return "mysql" }
 func (mysqlDialect) Features() dialect.Feature {
 	return dialect.FeatOnDuplicateKey | dialect.FeatCTE | dialect.FeatJSON |
-		dialect.FeatIdentity | dialect.FeatLastInsertID | dialect.FeatRowLocking
+		dialect.FeatIdentity | dialect.FeatLastInsertID | dialect.FeatRowLocking |
+		dialect.FeatCreateTableIfNotExists
 }
 func (mysqlDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (mysqlDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '`', '`', ident) }

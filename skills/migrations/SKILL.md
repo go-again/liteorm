@@ -45,7 +45,7 @@ You review the SQL, then either run it yourself or feed it into the runner via `
 
 State lives in a single-row `(version, dirty)` ledger table (default `schema_migrations`), created dialect-aware.
 
-On SQLite, Postgres, and SQL Server with `migrate.New(db)` on a `*liteorm.DB`, each step runs in its own transaction: statements and ledger update commit together, and a failure rolls the whole step back, leaving the ledger clean at the previous version. Concurrent runners (several replicas booting together) serialise on the ledger, so each version is applied exactly once. On MySQL, and for steps marked no-transaction, a failed step leaves the ledger dirty and the next run refuses until you `Force`.
+On SQLite, Postgres, and SQL Server with `migrate.New(db)` on a `*liteorm.DB`, each step runs in its own transaction: statements and ledger update commit together, and a failure rolls the whole step back, leaving the ledger clean at the previous version. Concurrent runners (several replicas booting together) serialise on the ledger, so each version is applied exactly once; a runner that outwaits the lock timeout retries (tune with `migrate.WithRetryPolicy`). On MySQL, and for steps marked no-transaction, a failed step leaves the ledger dirty and the next run refuses until you `Force`.
 
 ```go
 import (
@@ -86,11 +86,13 @@ Postgres `CREATE INDEX CONCURRENTLY` and SQLite `PRAGMA foreign_keys` (a silent 
 CREATE INDEX CONCURRENTLY idx_users_email ON users (email);
 ```
 
-In a split `.up.sql`/`.down.sql` file it covers that direction; in a single annotated file it covers both directions above the first section marker, or one direction at the top of that section. `Load` errors on a directive placed after a statement. Existing opt-outs are honoured: goose `-- +goose NO TRANSACTION` (whole file) and sql-migrate `-- +migrate Up notransaction` / `-- +migrate Down notransaction` (one direction). In Go, set `Migration.UpNoTx` / `Migration.DownNoTx`.
+In a split `.up.sql`/`.down.sql` file it covers that direction; in a single annotated file it covers both directions above the first section marker, or one direction at the top of that section. Comment lines and `/* … */` blocks may precede it. Directives are strict: `Load` errors on a directive after a statement and on any other `-- liteorm:` line (e.g. `-- liteorm:notransaction`); trailing text is allowed only as `-- liteorm:no-transaction -- comment`.
+
+Without the directive, the runner refuses (before running anything, naming the file and the directive) a step that sets `PRAGMA foreign_keys` or issues its own `BEGIN`/`START TRANSACTION`/`COMMIT`/`END`/`ROLLBACK`. Savepoints are fine. A SQLite table rebuild (`PRAGMA foreign_keys=OFF` … `=ON`) needs the directive and a single connection, since the pragma is per connection: `pinned, _, release, _ := sqlite.Pin(ctx, db); defer release(); migrate.New(pinned).Up(ctx, migs)`. Existing opt-outs are honoured: goose `-- +goose NO TRANSACTION` (whole file) and sql-migrate `-- +migrate Up notransaction` / `-- +migrate Down notransaction` (one direction). In Go, set `Migration.UpNoTx` / `Migration.DownNoTx`.
 
 ### Running inside your own transaction (supported)
 
-`migrate.New(tx)` on a `*liteorm.BoundTx` runs every step inline; the caller commits or rolls back. A rollback leaves no trace, ledger included.
+`migrate.New(tx)` on a `*liteorm.BoundTx` runs every step inline; the caller commits or rolls back. A rollback leaves no trace, ledger included. A run that includes a no-transaction step is refused in this mode.
 
 ```go
 err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
@@ -115,7 +117,7 @@ Version is zero-padded to six digits; the name is slugified. An empty `up` is an
 
 - AutoMigrate never alters or drops — a type change or column removal needs `GenerateMigration` + the runner.
 - A dirty ledger blocks all `Up`/`Down`: fix the DB by hand, then `Force` to the correct version. With transactional steps it only arises from a no-transaction step or on MySQL.
-- A migration file that issues its own `BEGIN`/`COMMIT`, or relies on `PRAGMA foreign_keys` taking effect, needs `-- liteorm:no-transaction`.
+- A migration file that issues its own `BEGIN`/`COMMIT`, or sets `PRAGMA foreign_keys`, needs `-- liteorm:no-transaction`; the runner refuses it otherwise.
 - A migration with no down section is irreversible; `Down` errors instead of skipping it.
 
 ## Deeper

@@ -154,7 +154,9 @@ statuses, err := m.Status(ctx, migs) // []Status{Version, Name, Applied}
 
 On a backend whose DDL is transactional — SQLite, Postgres, and SQL Server — and a `Migrator` built on a `*liteorm.DB`, every step runs in its own transaction: the step's statements and its ledger update commit together. If any statement fails, the whole step rolls back. None of its statements stay applied, the ledger stays clean at the previous version, and `Up` returns the error with the steps before it still committed. Fix the migration and run `Up` again; there is nothing to repair by hand.
 
-The same transaction makes concurrent runners safe. When several processes boot against one database and all call `Up`, each step's transaction takes the ledger's write lock before it reads the version, so the runners queue on it and a runner that finds the step already applied by another simply skips it. Every version is applied exactly once and no runner sees another's step half-done. Creating the ledger on a fresh database is race-free too.
+The same transaction makes concurrent runners safe. When several processes boot against one database and all call `Up`, each step's transaction takes the ledger's write lock before it reads the version, so the runners queue on it and a runner that finds the step already applied by another simply skips it. Every version is applied exactly once and no runner sees another's step half-done. Creating the ledger on a fresh database is race-free too, and a ledger table left without its row (a crash between creating and seeding it) is seeded on the next run.
+
+A runner queued behind another runner's long step can outwait the database's lock timeout (SQLite's `busy_timeout`, five seconds by default). It then retries the step, which is safe because each attempt re-reads the ledger and skips a step that was applied meanwhile. The default allows 50 attempts with a backoff growing to 250ms; for steps that hold the lock for minutes, raise it with `migrate.WithRetryPolicy(liteorm.RetryPolicy{...})`.
 
 MySQL commits implicitly on DDL, so it cannot roll a step back. On MySQL each step keeps the [dirty-flag protocol](#the-dirty-flag-and-recovery) instead.
 
@@ -167,7 +169,15 @@ Some statements must not run inside a transaction: Postgres `CREATE INDEX CONCUR
 CREATE INDEX CONCURRENTLY idx_users_email ON users (email);
 ```
 
-In a split `.up.sql` / `.down.sql` file the directive covers that direction only. In a single annotated file it covers both directions when it comes before the first `-- +goose Up` / `-- +migrate Up` marker, or one direction when it sits at the top of that section. A directive placed after a statement makes `Load` fail rather than being silently ignored. `Load` also honours the opt-outs of the formats it reads, so existing files keep working:
+Comment lines and `/* … */` block comments may come before it. In a split `.up.sql` / `.down.sql` file the directive covers that direction only. In a single annotated file it covers both directions when it comes before the first `-- +goose Up` / `-- +migrate Up` marker (SQL in a goose preamble before the marker is not run, so it doesn't count), or one direction when it sits at the top of that section.
+
+Directives are strict, so a typo can't silently drop the opt-out. `Load` fails on a directive placed after a statement, and on any `-- liteorm:` line that isn't exactly `-- liteorm:no-transaction` (matched case-insensitively). Text may follow the directive only as a comment, after whitespace and `--`:
+
+```sql
+-- liteorm:no-transaction -- builds the index without locking writes
+```
+
+`Load` also honours the opt-outs of the formats it reads, so existing files keep working. It reads goose and sql-migrate annotations the way goose does: `--+goose` and `-- +goose` alike, any whitespace between words, any case.
 
 | Format | Opt-out | Covers |
 | --- | --- | --- |
@@ -183,7 +193,28 @@ migrate.Migration{Version: 7, Name: "email_idx", Up: "CREATE INDEX CONCURRENTLY 
 
 A no-transaction step runs its statements directly under the dirty-flag protocol described below.
 
-A migration file that issues its own `BEGIN` / `COMMIT`, or relies on `PRAGMA foreign_keys` taking effect, needs the no-transaction directive now that steps are wrapped in a transaction.
+A migration file that issues its own transaction control (`BEGIN`, `START TRANSACTION`, `COMMIT`, `END`, `ROLLBACK`), or sets `PRAGMA foreign_keys`, needs the no-transaction directive now that steps are wrapped in a transaction. The runner refuses such a step without it, before running any step, with an error naming the file and the directive. This matters most for the standard SQLite table rebuild: inside a transaction `PRAGMA foreign_keys=OFF` is silently ignored, so dropping the old table would delete every child row through `ON DELETE CASCADE`. Savepoints (`SAVEPOINT`, `RELEASE`, `ROLLBACK TO`) nest inside the step's transaction and are allowed.
+
+A no-transaction step runs its statements one by one on the session, and a pooled `*liteorm.DB` may hand each statement a different connection. SQLite pragmas such as `foreign_keys` are per connection, so a rebuild must run on a single connection: build the `Migrator` on a pinned handle from `sqlite.Pin`.
+
+```sql
+-- liteorm:no-transaction
+PRAGMA foreign_keys=OFF;
+CREATE TABLE parent_new (id INTEGER PRIMARY KEY, name TEXT NOT NULL, note TEXT);
+INSERT INTO parent_new (id, name) SELECT id, name FROM parent;
+DROP TABLE parent;
+ALTER TABLE parent_new RENAME TO parent;
+PRAGMA foreign_keys=ON;
+```
+
+```go
+pinned, _, release, err := sqlite.Pin(ctx, db)
+if err != nil {
+	return err
+}
+defer release()
+_, err = migrate.New(pinned).Up(ctx, migs)
+```
 
 ### Running inside your own transaction
 
@@ -198,7 +229,7 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 })
 ```
 
-Only meaningful on a transactional-DDL backend; MySQL commits each DDL statement regardless. Serialising concurrent runners is your transaction's concern in this mode.
+Only meaningful on a transactional-DDL backend; MySQL commits each DDL statement regardless. Serialising concurrent runners is your transaction's concern in this mode. A no-transaction step can't be honoured inside your transaction, so `Up` and `Down` return an error before running anything when the run includes one; apply such steps with a `Migrator` on the `*liteorm.DB`.
 
 ### The dirty flag and recovery
 

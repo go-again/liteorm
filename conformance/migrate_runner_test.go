@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -309,9 +310,14 @@ func TestMigrateConcurrentRunners(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer db.Close()
 			dbs[i] = db
 		}
+		closeAll := func() {
+			for _, db := range dbs {
+				_ = db.Close()
+			}
+		}
+		t.Cleanup(closeAll) // on an early failure; each iteration closes its own pools below
 		var wg sync.WaitGroup
 		start := make(chan struct{}) // release every runner at once so they overlap
 		counts := make([]int, runners)
@@ -319,7 +325,10 @@ func TestMigrateConcurrentRunners(t *testing.T) {
 		for i, db := range dbs {
 			wg.Go(func() {
 				<-start
-				counts[i], errs[i] = migrate.New(db).Up(context.Background(), slices.Clone(migs))
+				// One attempt only: the default retries would mask an ordering
+				// regression, which surfaces as an immediate busy error.
+				m := migrate.New(db, migrate.WithRetryPolicy(liteorm.RetryPolicy{Max: 1}))
+				counts[i], errs[i] = m.Up(context.Background(), slices.Clone(migs))
 			})
 		}
 		close(start)
@@ -346,5 +355,243 @@ func TestMigrateConcurrentRunners(t *testing.T) {
 			t.Fatalf("iteration %d: applied log has %d rows (%d distinct), want %d", it, out[0].N, out[0].Distinct, versions)
 		}
 		wantVersion(t, migrate.New(dbs[0]), versions, false)
+		closeAll()
+	}
+}
+
+// childRebuild is the standard SQLite table rebuild of a parent table referenced
+// by an ON DELETE CASCADE foreign key. It relies on PRAGMA foreign_keys=OFF,
+// which only takes effect outside a transaction.
+const childRebuild = `PRAGMA foreign_keys=OFF;
+CREATE TABLE parent_new (id INTEGER PRIMARY KEY, name TEXT NOT NULL, note TEXT);
+INSERT INTO parent_new (id, name) SELECT id, name FROM parent;
+DROP TABLE parent;
+ALTER TABLE parent_new RENAME TO parent;
+PRAGMA foreign_key_check;
+PRAGMA foreign_keys=ON;
+`
+
+func cascadeFixture(t *testing.T, db *liteorm.DB) {
+	t.Helper()
+	mustExec(t, db,
+		"CREATE TABLE parent (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+		"CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL REFERENCES parent(id) ON DELETE CASCADE)",
+		"INSERT INTO parent (id, name) VALUES (1, 'p')",
+		"INSERT INTO child (id, parent_id) VALUES (1, 1), (2, 1)",
+	)
+}
+
+func childRows(t *testing.T, db *liteorm.DB) int64 {
+	t.Helper()
+	type cnt struct {
+		N int64 `db:"n"`
+	}
+	out, err := query.Raw[cnt](context.Background(), db, "SELECT count(*) AS n FROM child")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out[0].N
+}
+
+// TestMigrateRefusesForeignKeysPragmaInTransaction: a table rebuild that turns
+// foreign keys off cannot work inside the step's transaction (the pragma is a
+// no-op there, so dropping the parent cascades into the child). The runner
+// refuses the step, naming the file and the directive, and changes nothing; the
+// same file with the directive, run on one pinned connection, keeps the rows.
+func TestMigrateRefusesForeignKeysPragmaInTransaction(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	cascadeFixture(t, db)
+
+	migs, err := migrate.Load(fstest.MapFS{"000001_rebuild_parent.up.sql": {Data: []byte(childRebuild)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := migrate.New(db)
+	_, err = m.Up(ctx, migs)
+	if n := childRows(t, db); n != 2 {
+		t.Fatalf("child rows = %d after the refused step, want 2 (Up err: %v)", n, err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "000001_rebuild_parent.up.sql") || !strings.Contains(err.Error(), "-- liteorm:no-transaction") {
+		t.Fatalf("Up = %v, want a refusal naming the file and the directive", err)
+	}
+	wantVersion(t, m, 0, false)
+
+	// With the directive, on a single pinned connection, the rebuild keeps the rows.
+	migs, err = migrate.Load(fstest.MapFS{"000001_rebuild_parent.up.sql": {Data: []byte("-- liteorm:no-transaction\n" + childRebuild)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, _, release, err := sqlite.Pin(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = release() }()
+	if n, err := migrate.New(pinned).Up(ctx, migs); err != nil || n != 1 {
+		t.Fatalf("Up with the directive = %d, %v; want 1", n, err)
+	}
+	if n := childRows(t, db); n != 2 {
+		t.Fatalf("child rows = %d after the rebuild, want 2", n)
+	}
+}
+
+// TestMigrateRefusesTransactionControl: a step that issues its own transaction
+// control is refused before anything runs, for files and for Go-built steps.
+func TestMigrateRefusesTransactionControl(t *testing.T) {
+	ctx := context.Background()
+	for name, body := range map[string]string{
+		"begin":    "BEGIN; CREATE TABLE x (a INTEGER); COMMIT;",
+		"begin-tx": "BEGIN IMMEDIATE TRANSACTION; CREATE TABLE x (a INTEGER); END TRANSACTION;",
+		"commit":   "CREATE TABLE x (a INTEGER); COMMIT;",
+		"rollback": "CREATE TABLE x (a INTEGER); ROLLBACK;",
+		"pragma":   "PRAGMA main.foreign_keys = 0; CREATE TABLE x (a INTEGER);",
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := openSQLite(t)
+			file := "000003_" + strings.ReplaceAll(name, "-", "_") + ".sql"
+			migs, err := migrate.Load(fstest.MapFS{file: {Data: []byte(body)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := migrate.New(db)
+			if _, err := m.Up(ctx, migs); err == nil || !strings.Contains(err.Error(), file) || !strings.Contains(err.Error(), "-- liteorm:no-transaction") {
+				t.Fatalf("Up = %v, want a refusal naming %s and the directive", err, file)
+			}
+			if sqliteObject(t, db, "x") {
+				t.Error("a refused step must not run")
+			}
+			wantVersion(t, m, 0, false)
+		})
+	}
+	// A Go-built step is named by version and name and points at its flag.
+	db := openSQLite(t)
+	_, err := migrate.New(db).Up(ctx, []migrate.Migration{{Version: 4, Name: "rebuild", Up: childRebuild}})
+	if err == nil || !strings.Contains(err.Error(), `4 "rebuild"`) || !strings.Contains(err.Error(), "UpNoTx") {
+		t.Fatalf("Up = %v, want a refusal naming the migration and UpNoTx", err)
+	}
+	// Savepoints nest inside the step's transaction and are allowed.
+	if n, err := migrate.New(db).Up(ctx, []migrate.Migration{{Version: 1, Name: "sp",
+		Up: "SAVEPOINT s; CREATE TABLE y (a INTEGER); ROLLBACK TO s; RELEASE s; CREATE TABLE z (a INTEGER)"}}); err != nil || n != 1 {
+		t.Fatalf("savepoint step = %d, %v; want 1", n, err)
+	}
+	if sqliteObject(t, db, "y") || !sqliteObject(t, db, "z") {
+		t.Error("savepoint step applied the wrong statements")
+	}
+}
+
+// TestMigrateWaitsOutSlowStep: a runner that waits on another runner's slow
+// step for longer than SQLite's busy timeout retries the step instead of
+// failing; each version is still applied exactly once.
+func TestMigrateWaitsOutSlowStep(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "slow.db")
+	// Each runner gets its own pool, pinned to one connection with a short busy
+	// timeout so the wait outlasts it.
+	runner := func() *liteorm.DB {
+		db, err := sqlite.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		pinned, _, release, err := sqlite.Pin(ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = release() })
+		mustExec(t, pinned, "PRAGMA busy_timeout = 20")
+		return pinned
+	}
+	dbs := []*liteorm.DB{runner(), runner()}
+	slow := "CREATE TABLE slow_%d AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 400000) SELECT x FROM c;\n"
+	migs := []migrate.Migration{
+		{Version: 1, Name: "log", Up: "CREATE TABLE applied (v INTEGER NOT NULL)"},
+		{Version: 2, Name: "slow2", Up: "INSERT INTO applied (v) VALUES (2);\n" + fmt.Sprintf(slow, 2)},
+		{Version: 3, Name: "slow3", Up: "INSERT INTO applied (v) VALUES (3);\n" + fmt.Sprintf(slow, 3)},
+	}
+	// Create the ledger first so both runners contend on the slow steps.
+	if _, err := migrate.New(dbs[0]).UpTo(ctx, migs, 1); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	counts := make([]int, len(dbs))
+	errs := make([]error, len(dbs))
+	for i, db := range dbs {
+		wg.Go(func() {
+			<-start
+			counts[i], errs[i] = migrate.New(db).Up(ctx, slices.Clone(migs))
+		})
+	}
+	close(start)
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("runner %d: %v", i, err)
+		}
+	}
+	if counts[0]+counts[1] != 2 {
+		t.Fatalf("runners applied %d steps, want 2", counts[0]+counts[1])
+	}
+	type row struct {
+		N int64 `db:"n"`
+	}
+	out, err := query.Raw[row](ctx, dbs[0], "SELECT count(*) AS n FROM applied")
+	if err != nil || out[0].N != 2 {
+		t.Fatalf("applied log = %+v, %v; want 2 rows", out, err)
+	}
+}
+
+// TestMigrateSeedsEmptyLedger: a ledger table left without its row (a crash
+// between creating and seeding it) is seeded on the next run.
+func TestMigrateSeedsEmptyLedger(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	mustExec(t, db, "CREATE TABLE schema_migrations (version INTEGER NOT NULL, dirty BOOLEAN NOT NULL)")
+	m := migrate.New(db)
+	if n, err := m.Up(ctx, []migrate.Migration{{Version: 1, Name: "a", Up: "CREATE TABLE a (x INTEGER)"}}); err != nil || n != 1 {
+		t.Fatalf("Up = %d, %v; want 1", n, err)
+	}
+	wantVersion(t, m, 1, false)
+	type row struct {
+		N int64 `db:"n"`
+	}
+	if out, err := query.Raw[row](ctx, db, "SELECT count(*) AS n FROM schema_migrations"); err != nil || out[0].N != 1 {
+		t.Fatalf("ledger rows = %+v, %v; want 1", out, err)
+	}
+	// Force on an empty ledger records the version too.
+	db2 := openSQLite(t)
+	mustExec(t, db2, "CREATE TABLE schema_migrations (version INTEGER NOT NULL, dirty BOOLEAN NOT NULL)")
+	m2 := migrate.New(db2)
+	if err := m2.Force(ctx, 7); err != nil {
+		t.Fatal(err)
+	}
+	wantVersion(t, m2, 7, false)
+}
+
+// TestMigrateCallerOwnedTxRefusesNoTxStep: a no-transaction step cannot be
+// honoured inside a caller's transaction, so the run is refused before any step.
+func TestMigrateCallerOwnedTxRefusesNoTxStep(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	migs := []migrate.Migration{
+		{Version: 1, Name: "a", Up: "CREATE TABLE a (x INTEGER)"},
+		{Version: 2, Name: "idx", Up: "CREATE INDEX ia ON a (x)", UpNoTx: true},
+	}
+	n, err := migrate.New(tx).Up(ctx, migs)
+	if err == nil || n != 0 || !strings.Contains(err.Error(), `2 "idx"`) {
+		t.Fatalf("Up in caller tx = %d, %v; want 0 and an error naming the no-transaction step", n, err)
+	}
+	// Down refuses the same way.
+	if _, err := migrate.New(tx).UpTo(ctx, migs, 1); err != nil {
+		t.Fatal(err)
+	}
+	migs[0].DownNoTx, migs[0].Down = true, "DROP TABLE a"
+	if err := migrate.New(tx).Down(ctx, migs); err == nil || !strings.Contains(err.Error(), `1 "a"`) {
+		t.Fatalf("Down in caller tx = %v; want an error naming the no-transaction step", err)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 var (
@@ -27,15 +28,22 @@ var (
 //
 //	-- liteorm:no-transaction
 //
-// among the leading comment lines of its file, before the first statement. In a
-// split file it marks that direction only; in a single file it marks both
-// directions when it precedes the first section marker, or one direction when
-// it sits at the top of that section. The established opt-outs of the other
-// formats are honoured too: goose's -- +goose NO TRANSACTION marks both
-// directions of its file, and sql-migrate's -- +migrate Up notransaction /
-// -- +migrate Down notransaction mark one direction. The result lands in
-// [Migration.UpNoTx] / [Migration.DownNoTx]. A liteorm directive placed after a
-// statement is an error rather than being silently ignored.
+// before the first statement of its file; comment lines and /* … */ block
+// comments may precede it. In a split file it marks that direction only; in a
+// single file it marks both directions when it precedes the first section
+// marker (SQL in a goose preamble before the marker is not run and does not
+// count as a statement), or one direction when it sits at the top of that
+// section. The established opt-outs of the other formats are honoured too:
+// goose's -- +goose NO TRANSACTION marks both directions of its file, and
+// sql-migrate's -- +migrate Up notransaction / -- +migrate Down notransaction
+// mark one direction. Annotations are read the way goose reads them: "--+goose"
+// and "-- +goose" alike, any whitespace between words, any case. The result
+// lands in [Migration.UpNoTx] / [Migration.DownNoTx].
+//
+// Directives are strict, so a typo can't silently drop the opt-out: any
+// "-- liteorm:" comment line other than the known directive is an error (text
+// may follow the directive only after whitespace and "--", as a comment), and
+// so is a directive placed after a statement.
 //
 // Returned migrations are sorted by version.
 func Load(fsys fs.FS) ([]Migration, error) {
@@ -63,14 +71,14 @@ func Load(fsys fs.FS) ([]Migration, error) {
 		}
 		switch dir {
 		case "up", "down":
-			noTx, err := headerNoTx(string(content))
+			noTx, err := splitFileNoTx(string(content))
 			if err != nil {
 				return nil, fmt.Errorf("migrate: %s: %w", e.Name(), err)
 			}
 			if dir == "up" {
-				mig.Up, mig.UpNoTx = string(content), noTx
+				mig.Up, mig.UpNoTx, mig.upFile = string(content), noTx, e.Name()
 			} else {
-				mig.Down, mig.DownNoTx = string(content), noTx
+				mig.Down, mig.DownNoTx, mig.downFile = string(content), noTx, e.Name()
 			}
 		default: // single file
 			sec, err := splitAnnotated(string(content))
@@ -79,6 +87,7 @@ func Load(fsys fs.FS) ([]Migration, error) {
 			}
 			mig.Up, mig.Down = sec.up, sec.down
 			mig.UpNoTx, mig.DownNoTx = sec.upNoTx, sec.downNoTx
+			mig.upFile, mig.downFile = e.Name(), e.Name()
 		}
 	}
 	out := make([]Migration, 0, len(byV))
@@ -109,38 +118,133 @@ func parseName(file string) (version uint64, name, dir string, ok bool) {
 	return 0, "", "", false
 }
 
+// noTxDirective is the liteorm directive that opts a step out of its transaction.
+const noTxDirective = "liteorm:no-transaction"
+
 // errLateNoTx reports a no-transaction directive that follows a statement, where
 // it can no longer be a header line.
-var errLateNoTx = errors.New("-- liteorm:no-transaction must precede the first statement")
+var errLateNoTx = errors.New("-- " + noTxDirective + " must precede the first statement")
 
-// isNoTxDirective reports whether the trimmed, lowercased line t is the
-// liteorm no-transaction directive.
-func isNoTxDirective(t string) bool {
-	body, ok := strings.CutPrefix(t, "--")
-	return ok && strings.TrimSpace(body) == "liteorm:no-transaction"
+// parseDirective inspects the body of a line comment (the text after "--") for
+// a liteorm directive. It reports whether the line is the no-transaction
+// directive, and errors on any other "liteorm:" line: an unknown or misspelt
+// directive, or trailing text not introduced by whitespace and "--". Matching
+// is case-insensitive, like the goose and sql-migrate annotations.
+func parseDirective(body string) (bool, error) {
+	body = strings.TrimSpace(body)
+	if !strings.HasPrefix(strings.ToLower(body), "liteorm:") {
+		return false, nil
+	}
+	name, rest := body, ""
+	if i := strings.IndexFunc(body, unicode.IsSpace); i >= 0 {
+		name, rest = body[:i], strings.TrimSpace(body[i:])
+	}
+	if !strings.EqualFold(name, noTxDirective) || (rest != "" && !strings.HasPrefix(rest, "--")) {
+		return false, fmt.Errorf("unknown directive %q (the known directive is -- %s)", "-- "+body, noTxDirective)
+	}
+	return true, nil
 }
 
-// isSQLLine reports whether the trimmed line t carries SQL (is neither blank nor
-// a line comment), ending the header region of a file or section.
-func isSQLLine(t string) bool { return t != "" && !strings.HasPrefix(t, "--") }
+// lineScanner classifies the lines of a migration file in order, carrying
+// block-comment state from one line to the next.
+type lineScanner struct{ inBlock bool }
 
-// headerNoTx reports whether a split-format file opts out of the per-step
-// transaction via the liteorm directive among its leading comment lines.
-func headerNoTx(content string) (bool, error) {
+// scan classifies one line. When the line is a line comment (its first content
+// is "--", outside any block comment) it returns the comment body (the text
+// after "--") and isComment. Otherwise sql reports whether the line carries
+// anything outside comments; quoted text is skipped so comment markers inside a
+// literal don't open a comment.
+func (s *lineScanner) scan(line string) (body string, isComment, sql bool) {
+	if t := strings.TrimSpace(line); !s.inBlock && strings.HasPrefix(t, "--") {
+		return t[2:], true, false
+	}
+	for i := 0; i < len(line); {
+		if s.inBlock {
+			j := strings.Index(line[i:], "*/")
+			if j < 0 {
+				return "", false, sql
+			}
+			i, s.inBlock = i+j+2, false
+			continue
+		}
+		switch c := line[i]; {
+		case c == ' ' || c == '\t' || c == '\r':
+			i++
+		case strings.HasPrefix(line[i:], "--"):
+			return "", false, sql
+		case strings.HasPrefix(line[i:], "/*"):
+			i, s.inBlock = i+2, true
+		case c == '\'' || c == '"' || c == '`':
+			sql = true
+			j := strings.IndexByte(line[i+1:], c)
+			if j < 0 {
+				return "", false, sql
+			}
+			i += j + 2
+		default:
+			sql = true
+			i++
+		}
+	}
+	return "", false, sql
+}
+
+// splitFileNoTx reports whether a split-format file opts out of the per-step
+// transaction via the liteorm directive before its first statement.
+func splitFileNoTx(content string) (bool, error) {
+	var sc lineScanner
 	noTx, sawSQL := false, false
 	for ln := range strings.SplitSeq(content, "\n") {
-		t := strings.ToLower(strings.TrimSpace(ln))
-		switch {
-		case isNoTxDirective(t):
+		body, isComment, sql := sc.scan(ln)
+		if !isComment {
+			sawSQL = sawSQL || sql
+			continue
+		}
+		directive, err := parseDirective(body)
+		if err != nil {
+			return false, err
+		}
+		if directive {
 			if sawSQL {
 				return false, errLateNoTx
 			}
 			noTx = true
-		case isSQLLine(t):
-			sawSQL = true
 		}
 	}
 	return noTx, nil
+}
+
+// annotation is a goose or sql-migrate marker line.
+type annotation int
+
+const (
+	annNone      annotation = iota
+	annUp                   // -- +goose Up / -- +migrate Up
+	annDown                 // -- +goose Down / -- +migrate Down
+	annNoTxFile             // -- +goose NO TRANSACTION
+	annStatement            // -- +goose StatementBegin/End, -- +migrate StatementBegin/End
+)
+
+// parseAnnotation reads a goose or sql-migrate marker from a line-comment body,
+// normalised the way those tools read them: "--+goose" and "-- +goose" alike,
+// any run of whitespace between words, any case. noTx reports sql-migrate's
+// per-direction "notransaction" option.
+func parseAnnotation(body string) (a annotation, noTx bool) {
+	f := strings.Fields(strings.ToLower(body))
+	if len(f) < 2 || (f[0] != "+goose" && f[0] != "+migrate") {
+		return annNone, false
+	}
+	switch {
+	case f[1] == "up":
+		return annUp, f[0] == "+migrate" && slices.Contains(f[2:], "notransaction")
+	case f[1] == "down":
+		return annDown, f[0] == "+migrate" && slices.Contains(f[2:], "notransaction")
+	case f[0] == "+goose" && f[1] == "no" && len(f) > 2 && f[2] == "transaction":
+		return annNoTxFile, false
+	case f[1] == "statementbegin" || f[1] == "statementend":
+		return annStatement, false // statement-boundary hint; our splitter handles statements
+	}
+	return annNone, false
 }
 
 // annotated is a single-file migration split into its directions.
@@ -150,48 +254,53 @@ type annotated struct {
 }
 
 // splitAnnotated extracts up/down sections from a goose- or sql-migrate-annotated
-// file (-- +goose Up / -- +goose Down, also -- +migrate) along with each
-// direction's no-transaction flag. A file with no markers is treated as up-only.
+// file along with each direction's no-transaction flag. A file with no section
+// markers is treated as up-only. A liteorm directive before the first marker
+// covers both directions (SQL in that preamble is not run, so it does not count
+// as a statement); one at the top of a section covers that direction.
 func splitAnnotated(content string) (annotated, error) {
 	var out annotated
+	var sc lineScanner
 	var ups, downs []string
 	section := ""
-	seen := false
-	fileNoTx := false
+	seen, fileNoTx, preambleLate := false, false, false
 	sawSQL := map[string]bool{}
 	for ln := range strings.SplitSeq(content, "\n") {
-		t := strings.ToLower(strings.TrimSpace(ln))
-		switch {
-		case strings.HasPrefix(t, "-- +goose up"), strings.HasPrefix(t, "-- +migrate up"):
-			section, seen = "up", true
-			if strings.HasPrefix(t, "-- +migrate") && hasField(t, "notransaction") {
-				out.upNoTx = true
+		body, isComment, sql := sc.scan(ln)
+		if isComment {
+			switch ann, noTx := parseAnnotation(body); ann {
+			case annUp:
+				section, seen = "up", true
+				out.upNoTx = out.upNoTx || noTx
+				continue
+			case annDown:
+				section, seen = "down", true
+				out.downNoTx = out.downNoTx || noTx
+				continue
+			case annNoTxFile:
+				fileNoTx = true // goose applies it to the whole file
+				continue
+			case annStatement:
+				continue
 			}
-			continue
-		case strings.HasPrefix(t, "-- +goose down"), strings.HasPrefix(t, "-- +migrate down"):
-			section, seen = "down", true
-			if strings.HasPrefix(t, "-- +migrate") && hasField(t, "notransaction") {
-				out.downNoTx = true
+			directive, err := parseDirective(body)
+			if err != nil {
+				return annotated{}, err
 			}
-			continue
-		case strings.HasPrefix(t, "-- +goose no transaction"):
-			fileNoTx = true // goose applies it to the whole file
-			continue
-		case strings.HasPrefix(t, "-- +goose statement"):
-			continue // statement-boundary hint; our splitter handles statements
-		case isNoTxDirective(t):
-			if sawSQL[section] {
-				return annotated{}, errLateNoTx
+			if directive {
+				switch {
+				case section == "":
+					preambleLate = preambleLate || sawSQL[""]
+					fileNoTx = true
+				case sawSQL[section]:
+					return annotated{}, errLateNoTx
+				case section == "up":
+					out.upNoTx = true
+				default:
+					out.downNoTx = true
+				}
 			}
-			switch section {
-			case "":
-				fileNoTx = true
-			case "up":
-				out.upNoTx = true
-			case "down":
-				out.downNoTx = true
-			}
-		case isSQLLine(t):
+		} else if sql {
 			sawSQL[section] = true
 		}
 		switch section {
@@ -201,7 +310,10 @@ func splitAnnotated(content string) (annotated, error) {
 			downs = append(downs, ln)
 		}
 	}
-	if !seen { // plain file: up-only
+	if !seen { // plain file: up-only, and every line is a real statement
+		if preambleLate {
+			return annotated{}, errLateNoTx
+		}
 		return annotated{up: content, upNoTx: fileNoTx}, nil
 	}
 	if fileNoTx {
@@ -209,9 +321,4 @@ func splitAnnotated(content string) (annotated, error) {
 	}
 	out.up, out.down = strings.Join(ups, "\n"), strings.Join(downs, "\n")
 	return out, nil
-}
-
-// hasField reports whether the whitespace-separated line t contains word.
-func hasField(t, word string) bool {
-	return slices.Contains(strings.Fields(t), word)
 }

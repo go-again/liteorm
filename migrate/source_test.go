@@ -67,3 +67,84 @@ func TestLoadLateNoTransactionDirective(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadRejectsUnknownLiteormDirective(t *testing.T) {
+	for name, body := range map[string]string{
+		"001_typo.up.sql":     "-- liteorm:notransaction\nVACUUM;",
+		"002_unknown.up.sql":  "-- liteorm:transactional\nVACUUM;",
+		"003_trailing.up.sql": "-- liteorm:no-transaction please\nVACUUM;",
+		"004_single.sql":      "-- +goose Up\n-- liteorm:no_transaction\nVACUUM;",
+		"005_after_sql.sql":   "VACUUM;\n-- liteorm:bogus",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(fstest.MapFS{name: {Data: []byte(body)}})
+			if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "-- liteorm:no-transaction") {
+				t.Fatalf("Load = %v, want an unknown-directive error naming %s and the known directive", err, name)
+			}
+		})
+	}
+	// Trailing text is allowed after whitespace and a line comment.
+	migs, err := Load(fstest.MapFS{"001_ok.up.sql": {Data: []byte("-- liteorm:no-transaction -- builds the index online\nVACUUM;")}})
+	if err != nil || !migs[0].UpNoTx {
+		t.Fatalf("Load = %+v, %v; want UpNoTx with a trailing comment", migs, err)
+	}
+}
+
+func TestLoadDirectivePlacement(t *testing.T) {
+	fsys := fstest.MapFS{
+		// a block-comment header before the directive is still a header
+		"001_block.up.sql": {Data: []byte("/*\n * Rebuild the users table.\n */\n-- liteorm:no-transaction\nVACUUM;")},
+		// goose preamble before the first marker is not a statement
+		"002_preamble.sql": {Data: []byte("SELECT 'preamble';\n-- liteorm:no-transaction\n-- +goose Up\nVACUUM;\n-- +goose Down\nVACUUM;")},
+		// a commented-out directive inside a block comment is not a directive
+		"003_commented.up.sql": {Data: []byte("/* -- liteorm:no-transaction */\nVACUUM;\n/*\n-- liteorm:no-transaction\n*/")},
+		// a string literal with comment markers doesn't open a comment
+		"004_literal.up.sql": {Data: []byte("-- liteorm:no-transaction\nINSERT INTO t VALUES ('/* not a comment');\nSELECT 1;")},
+	}
+	migs, err := Load(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct{ up, down bool }{{true, false}, {true, true}, {false, false}, {true, false}}
+	for i, w := range want {
+		if migs[i].UpNoTx != w.up || migs[i].DownNoTx != w.down {
+			t.Errorf("v%d: UpNoTx=%v DownNoTx=%v, want %v %v", migs[i].Version, migs[i].UpNoTx, migs[i].DownNoTx, w.up, w.down)
+		}
+	}
+	// In a plain (marker-less) file, SQL before the directive is a real statement.
+	if _, err := Load(fstest.MapFS{"001_plain.sql": {Data: []byte("/* hdr */ VACUUM;\n-- liteorm:no-transaction")}}); !errors.Is(err, errLateNoTx) {
+		t.Fatalf("Load = %v, want the late-directive error", err)
+	}
+	// A statement after a string literal holding "/*" is still seen as a statement.
+	if _, err := Load(fstest.MapFS{"001_lit.up.sql": {Data: []byte("SELECT '/*';\n-- liteorm:no-transaction")}}); !errors.Is(err, errLateNoTx) {
+		t.Fatalf("Load = %v, want the late-directive error", err)
+	}
+}
+
+func TestLoadAnnotationSpelling(t *testing.T) {
+	fsys := fstest.MapFS{
+		"001_tight.sql":   {Data: []byte("--+goose Up\nCREATE TABLE a (x int);\n--+goose Down\nDROP TABLE a;")},
+		"002_spaced.sql":  {Data: []byte("--   +goose   NO   TRANSACTION\n-- +GOOSE   up\nCREATE TABLE b (y int);\n-- +goose    DOWN\nDROP TABLE b;")},
+		"003_migrate.sql": {Data: []byte("-- +migrate Up\nCREATE TABLE c (z int);\n-- +migrate   Down   NOTRANSACTION\nDROP TABLE c;")},
+		// a word that merely starts with "up" is not the up marker
+		"004_upgrade.sql": {Data: []byte("-- +goose Up\nCREATE TABLE d (w int);\n-- +goose upgrade notes\n-- +goose Down\nDROP TABLE d;")},
+	}
+	migs, err := Load(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ups := []string{"CREATE TABLE a (x int);", "CREATE TABLE b (y int);", "CREATE TABLE c (z int);", "CREATE TABLE d (w int);\n-- +goose upgrade notes"}
+	downs := []string{"DROP TABLE a;", "DROP TABLE b;", "DROP TABLE c;", "DROP TABLE d;"}
+	noTx := []struct{ up, down bool }{{false, false}, {true, true}, {false, true}, {false, false}}
+	for i := range migs {
+		if got := strings.TrimSpace(migs[i].Up); got != ups[i] {
+			t.Errorf("v%d up = %q, want %q", migs[i].Version, got, ups[i])
+		}
+		if got := strings.TrimSpace(migs[i].Down); got != downs[i] {
+			t.Errorf("v%d down = %q, want %q", migs[i].Version, got, downs[i])
+		}
+		if migs[i].UpNoTx != noTx[i].up || migs[i].DownNoTx != noTx[i].down {
+			t.Errorf("v%d: UpNoTx=%v DownNoTx=%v, want %v %v", migs[i].Version, migs[i].UpNoTx, migs[i].DownNoTx, noTx[i].up, noTx[i].down)
+		}
+	}
+}

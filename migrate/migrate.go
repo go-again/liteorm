@@ -14,7 +14,16 @@
 // step's statements applied. The same transaction serialises concurrent runners
 // (several processes booting against one database): each takes the ledger's
 // write lock first, re-reads the version, and skips a step another runner has
-// already applied, so every version is applied exactly once.
+// already applied, so every version is applied exactly once. A runner that
+// waits longer than the database's lock timeout (SQLite's busy_timeout) retries
+// the step (see [WithRetryPolicy]).
+//
+// A step that would run inside a transaction but cannot work there is refused
+// before any step runs, with an error naming its file and the directive: one
+// that sets PRAGMA foreign_keys (a silent no-op inside a transaction, so a
+// SQLite table rebuild relying on it would cascade deletes into child tables),
+// or one that issues its own BEGIN, START TRANSACTION, COMMIT, END or ROLLBACK.
+// Savepoints are allowed.
 //
 // A step marked no-transaction ([Migration.UpNoTx] / [Migration.DownNoTx], or the
 // -- liteorm:no-transaction file directive; see [Load]) runs its statements
@@ -24,7 +33,11 @@
 // implicitly on DDL), keeps the dirty-flag protocol: the ledger is marked dirty
 // before the statements run and cleared after, so a failure leaves it dirty and
 // later runs refuse with [DirtyError] until the schema is repaired and [Migrator.Force]
-// is called.
+// is called. Its statements run one by one on the session, which for a pooled
+// *liteorm.DB may hand each statement a different connection; a step that
+// depends on connection state, such as a SQLite table rebuild between PRAGMA
+// foreign_keys=OFF and =ON, must run on a single connection: build the
+// Migrator on the handle sqlite.Pin returns.
 //
 // # Caller-owned transaction
 //
@@ -33,7 +46,8 @@
 // outcome. Committing applies the run; rolling back (for example after Up
 // returned an error) leaves the schema and the ledger as they were, including a
 // ledger created by that run. Serialising concurrent runners is then the
-// caller's concern.
+// caller's concern. A no-transaction step cannot be honoured inside the
+// caller's transaction, so Up and Down refuse a run that includes one.
 package migrate
 
 import (
@@ -42,6 +56,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -61,6 +77,8 @@ type Migration struct {
 	Down     string
 	UpNoTx   bool
 	DownNoTx bool
+
+	upFile, downFile string // source files, set by Load; used in error messages
 }
 
 // Status is a migration plus whether it has been applied.
@@ -82,6 +100,7 @@ func (e *DirtyError) Error() string {
 type Migrator struct {
 	sess  liteorm.Session
 	table string
+	retry liteorm.RetryPolicy
 }
 
 // Option configures a Migrator.
@@ -90,9 +109,26 @@ type Option func(*Migrator)
 // WithTable overrides the ledger table name (default "schema_migrations").
 func WithTable(name string) Option { return func(m *Migrator) { m.table = name } }
 
+// WithRetryPolicy sets how a step transaction is retried when it fails with a
+// retryable error ([liteorm.IsRetryable]): typically a runner that waited on
+// another runner's long step for longer than the database's lock timeout
+// (SQLite's busy_timeout). Retrying is safe because each attempt re-reads the
+// ledger and skips a step another runner applied. The default allows 50
+// attempts with a backoff growing to 250ms; raise Max for steps that hold the
+// lock for minutes.
+func WithRetryPolicy(p liteorm.RetryPolicy) Option { return func(m *Migrator) { m.retry = p } }
+
+// defaultRetry is the step-transaction retry policy unless WithRetryPolicy is set.
+var defaultRetry = liteorm.RetryPolicy{
+	Max: 50,
+	Backoff: func(attempt int) time.Duration {
+		return min(time.Duration(attempt)*10*time.Millisecond, 250*time.Millisecond)
+	},
+}
+
 // New constructs a Migrator bound to sess.
 func New(sess liteorm.Session, opts ...Option) *Migrator {
-	m := &Migrator{sess: sess, table: "schema_migrations"}
+	m := &Migrator{sess: sess, table: "schema_migrations", retry: defaultRetry}
 	for _, o := range opts {
 		o(m)
 	}
@@ -153,6 +189,14 @@ func (m *Migrator) UpTo(ctx context.Context, migs []Migration, target uint64) (i
 	if dirty {
 		return 0, &DirtyError{Version: cur}
 	}
+	// Refuse a step that can't run as asked before any step runs.
+	for _, mig := range migs {
+		if mig.Version > cur && mig.Version <= target {
+			if err := m.checkStep(mig, true); err != nil {
+				return 0, err
+			}
+		}
+	}
 	applied := 0
 	for _, mig := range migs {
 		if mig.Version <= cur || mig.Version > target {
@@ -193,6 +237,9 @@ func (m *Migrator) Down(ctx context.Context, migs []Migration) error {
 		mig := migs[idx]
 		if mig.Down == "" {
 			return fmt.Errorf("migrate: migration %d (%s) is irreversible (no down)", mig.Version, mig.Name)
+		}
+		if err := m.checkStep(mig, false); err != nil {
+			return err
 		}
 		prev := uint64(0)
 		if idx > 0 {
@@ -252,11 +299,13 @@ func (m *Migrator) Force(ctx context.Context, version uint64) error {
 // false, err nil) when, inside the step's transaction, the ledger no longer
 // reads from because another runner moved it.
 func (m *Migrator) runStep(ctx context.Context, from, to uint64, body string, noTx bool) (seen uint64, ran bool, err error) {
-	db, ok := m.sess.(*liteorm.DB)
-	if noTx || !ok || !m.sess.Dialect().Features().Has(dialect.FeatTransactionalDDL) {
+	db, ok := m.stepDB(noTx)
+	if !ok {
 		return from, true, m.runDirect(ctx, from, to, body)
 	}
-	err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	// Retrying the whole step is safe: each attempt re-reads the ledger below
+	// and skips a step another runner applied meanwhile.
+	err = liteorm.TransactionRetry(ctx, db, m.retry, func(tx *liteorm.BoundTx) error {
 		// ORDERING INVARIANT: the first statement of the step transaction is the
 		// ledger write, and the version is read only after it. The write takes the
 		// database's (SQLite) or the ledger row's (Postgres, SQL Server) write lock
@@ -293,6 +342,119 @@ func (m *Migrator) runStep(ctx context.Context, from, to uint64, body string, no
 		return seen, false, nil
 	}
 	return seen, err == nil, err
+}
+
+// stepDB returns the database to open a step transaction on, and false when the
+// step runs without one of its own: it opted out, the dialect's DDL is not
+// transactional, or the session is not a *liteorm.DB (a caller-owned
+// transaction runs it inline).
+func (m *Migrator) stepDB(noTx bool) (*liteorm.DB, bool) {
+	db, ok := m.sess.(*liteorm.DB)
+	if noTx || !ok || !m.sess.Dialect().Features().Has(dialect.FeatTransactionalDDL) {
+		return nil, false
+	}
+	return db, true
+}
+
+// checkStep refuses a step that cannot run the way it would be run: a
+// no-transaction step inside a caller-owned transaction, or a step whose
+// statements cannot work inside the transaction it would run in (see txUnsafe).
+func (m *Migrator) checkStep(mig Migration, up bool) error {
+	body, noTx, flag := mig.Down, mig.DownNoTx, "DownNoTx"
+	if up {
+		body, noTx, flag = mig.Up, mig.UpNoTx, "UpNoTx"
+	}
+	_, callerTx := m.sess.(*liteorm.BoundTx)
+	if callerTx && noTx {
+		return fmt.Errorf("migrate: %s is marked no-transaction, which a Migrator inside a caller-owned transaction cannot honour; run it with a Migrator on the *liteorm.DB", stepLabel(mig, up))
+	}
+	if _, ownTx := m.stepDB(noTx); !ownTx && !callerTx {
+		return nil
+	}
+	for _, stmt := range splitStatements(body) {
+		reason := txUnsafe(stmt)
+		if reason == "" {
+			continue
+		}
+		if callerTx {
+			return fmt.Errorf("migrate: %s: %s, so it cannot run inside the caller-owned transaction; run it with a Migrator on the *liteorm.DB and mark it with the \"-- liteorm:no-transaction\" directive (Migration.%s)", stepLabel(mig, up), reason, flag)
+		}
+		return fmt.Errorf("migrate: %s: %s; mark the step with the \"-- liteorm:no-transaction\" directive (Migration.%s) to run it outside a transaction", stepLabel(mig, up), reason, flag)
+	}
+	return nil
+}
+
+// stepLabel names a step for an error: its source file when it came from Load,
+// otherwise its version and name.
+func stepLabel(mig Migration, up bool) string {
+	dir, file := "down", mig.downFile
+	if up {
+		dir, file = "up", mig.upFile
+	}
+	switch {
+	case strings.HasSuffix(file, ".up.sql"), strings.HasSuffix(file, ".down.sql"):
+		return file
+	case file != "":
+		return file + " (" + dir + ")"
+	}
+	return fmt.Sprintf("migration %d %q (%s)", mig.Version, mig.Name, dir)
+}
+
+// beginWords are the words that, following BEGIN, make it a transaction start
+// rather than a T-SQL BEGIN … END block or BEGIN TRY.
+var beginWords = map[string]bool{
+	"transaction": true, "tran": true, "work": true, "deferred": true, "immediate": true,
+	"exclusive": true, "isolation": true, "read": true, "not": true, "deferrable": true, "distributed": true,
+}
+
+// txUnsafe reports why stmt cannot work inside a transaction the runner owns,
+// or "" when it can: PRAGMA foreign_keys is a silent no-op inside a
+// transaction (so a table rebuild that relies on it cascades deletes or fails
+// foreign-key checks), and transaction control would end or nest the step's
+// transaction. Savepoints (SAVEPOINT, RELEASE, ROLLBACK TO) nest and are allowed.
+func txUnsafe(stmt string) string {
+	f := strings.Fields(strings.ToLower(stmt))
+	if len(f) == 0 {
+		return ""
+	}
+	next := func(i int) string {
+		if i < len(f) {
+			return f[i]
+		}
+		return ""
+	}
+	switch f[0] {
+	case "pragma":
+		name := next(1)
+		if i := strings.IndexAny(name, "=("); i >= 0 {
+			name = name[:i]
+		}
+		if i := strings.LastIndexByte(name, '.'); i >= 0 {
+			name = name[i+1:]
+		}
+		if strings.Trim(name, "\"`[]'") == "foreign_keys" {
+			return "PRAGMA foreign_keys has no effect inside a transaction"
+		}
+	case "begin":
+		if len(f) == 1 || beginWords[f[1]] {
+			return "the step issues its own BEGIN"
+		}
+	case "start":
+		if next(1) == "transaction" {
+			return "the step issues its own START TRANSACTION"
+		}
+	case "commit", "abort":
+		return "the step issues its own " + strings.ToUpper(f[0])
+	case "end":
+		if len(f) == 1 || f[1] == "transaction" || f[1] == "work" {
+			return "the step issues its own END"
+		}
+	case "rollback":
+		if next(1) != "to" && next(2) != "to" {
+			return "the step issues its own ROLLBACK"
+		}
+	}
+	return ""
 }
 
 // errSkipStep aborts a step transaction whose ledger another runner moved.
@@ -348,22 +510,28 @@ func (m *Migrator) setVersion(ctx context.Context, sess liteorm.Session, version
 	return err
 }
 
-// ensureLedger creates and seeds the ledger table if it does not exist. It is
-// safe against concurrent runners on a fresh database: creation is idempotent
-// (CREATE TABLE IF NOT EXISTS, or a tolerated "already exists" where the dialect
-// lacks that form), the row is seeded only into an empty table, and on a
-// transactional-DDL dialect creation and seeding commit together so no runner
-// ever observes an empty ledger.
+// ensureLedger creates the ledger table if it does not exist and seeds its row
+// if it has none (including a table left empty by a crash between creating and
+// seeding it). It is safe against concurrent runners on a fresh database:
+// creation is idempotent (CREATE TABLE IF NOT EXISTS, or a tolerated "already
+// exists" where the dialect lacks that form), the row is seeded only into an
+// empty table, and on a transactional-DDL dialect creation and seeding commit
+// together so no runner ever observes an empty ledger.
 func (m *Migrator) ensureLedger(ctx context.Context) error {
 	exists, err := m.ledgerExists(ctx)
-	if err != nil || exists {
+	if err != nil {
 		return err
+	}
+	if exists {
+		if _, _, found, err := m.readLedger(ctx, m.sess); err != nil || found {
+			return err
+		}
 	}
 	db, ok := m.sess.(*liteorm.DB)
 	if ok && m.sess.Dialect().Features().Has(dialect.FeatTransactionalDDL) {
-		err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { return m.createLedger(ctx, tx) })
+		err = liteorm.TransactionRetry(ctx, db, m.retry, func(tx *liteorm.BoundTx) error { return m.createLedger(ctx, tx, !exists) })
 	} else {
-		err = m.createLedger(ctx, m.sess)
+		err = m.createLedger(ctx, m.sess, !exists)
 	}
 	if err == nil {
 		return nil
@@ -375,19 +543,21 @@ func (m *Migrator) ensureLedger(ctx context.Context) error {
 	return err
 }
 
-// createLedger runs the ledger DDL and seeds its single (0, clean) row when the
-// table is empty, through sess.
-func (m *Migrator) createLedger(ctx context.Context, sess liteorm.Session) error {
+// createLedger runs the ledger DDL when create is set, then seeds the single
+// (0, clean) row if the table is empty, through sess.
+func (m *Migrator) createLedger(ctx context.Context, sess liteorm.Session, create bool) error {
 	d := sess.Dialect()
-	versionType := d.ColumnType(&dialect.Field{GoType: "int64"})
-	boolType := d.ColumnType(&dialect.Field{GoType: "bool"})
-	create := "CREATE TABLE "
-	if d.Name() != "mssql" { // T-SQL has no CREATE TABLE IF NOT EXISTS
-		create += "IF NOT EXISTS "
-	}
-	create += m.qi(m.table) + " (version " + versionType + " NOT NULL, dirty " + boolType + " NOT NULL)"
-	if _, err := sess.ExecContext(ctx, create); err != nil {
-		return err
+	if create {
+		versionType := d.ColumnType(&dialect.Field{GoType: "int64"})
+		boolType := d.ColumnType(&dialect.Field{GoType: "bool"})
+		ddl := "CREATE TABLE "
+		if d.Features().Has(dialect.FeatCreateTableIfNotExists) {
+			ddl += "IF NOT EXISTS "
+		}
+		ddl += m.qi(m.table) + " (version " + versionType + " NOT NULL, dirty " + boolType + " NOT NULL)"
+		if _, err := sess.ExecContext(ctx, ddl); err != nil {
+			return err
+		}
 	}
 	// INSERT … SELECT from a one-row derived table guarded by NOT EXISTS: portable
 	// across the four dialects (MySQL rejects a FROM-less SELECT with WHERE).

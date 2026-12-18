@@ -286,6 +286,15 @@ func migrateStepRollback(t *testing.T, b Backend) {
 		t.Fatal("the failed step's first statement was not rolled back")
 	}
 
+	// A step that issues its own transaction control is refused before it runs.
+	ctl := []migrate.Migration{migs[0], {Version: 2, Name: "ctl", Up: "CREATE TABLE cf_mig_partial (id BIGINT NOT NULL); COMMIT"}}
+	if _, err := m.Up(ctx, ctl); err == nil || !strings.Contains(err.Error(), "-- liteorm:no-transaction") {
+		t.Fatalf("Up with a COMMIT step = %v; want a refusal naming the directive", err)
+	}
+	if exists("cf_mig_partial") {
+		t.Fatal("a refused step ran")
+	}
+
 	// The down path rolls back the same way.
 	down := []migrate.Migration{{
 		Version: 1, Name: "base",
