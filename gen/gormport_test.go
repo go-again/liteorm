@@ -1,10 +1,15 @@
 package gen
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+
+	"liteorm.org/orm"
 )
 
 func TestPortGormContent(t *testing.T) {
@@ -143,5 +148,69 @@ func TestPortSourceKeepsGormTagForInexpressibleIndex(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("notes = %+v, want one explaining the kept gorm tag", notes)
+	}
+}
+
+// A gorm index option the orm package doesn't honour (length, type, sort:desc,
+// class other than UNIQUE, expression) is dropped with a note, so the ported
+// model still resolves; only a field whose sole unportable option is where:
+// keeps its gorm tag.
+func TestPortSourceDropsOptionsOrmRejects(t *testing.T) {
+	src := []byte("package m\n\ntype Account struct {\n" +
+		"\tID    int64\n" +
+		"\tName  string `gorm:\"index:idx_name,length:10\"`\n" +
+		"\tCode  string `gorm:\"uniqueIndex:idx_code,sort:desc\"`\n" +
+		"\tKind  string `gorm:\"index:idx_kind,type:btree\"`\n" +
+		"\tText  string `gorm:\"index:idx_text,class:FULLTEXT\"`\n" +
+		"\tLow   string `gorm:\"index:idx_low,expression:lower(low)\"`\n" +
+		"\tMixed string `gorm:\"uniqueIndex:idx_mixed,where:mixed <> '',length:5\"`\n" +
+		"\tLive  string `gorm:\"uniqueIndex:idx_live,where:live <> ''\"`\n" +
+		"}\n")
+	out, notes, err := PortSource(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), "m.go", out, 0)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	var fields []reflect.StructField
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			st := spec.(*ast.TypeSpec).Type.(*ast.StructType)
+			for _, fl := range st.Fields.List {
+				sf := reflect.StructField{Name: fl.Names[0].Name, Type: reflect.TypeFor[string]()}
+				if sf.Name == "ID" {
+					sf.Type = reflect.TypeFor[int64]()
+				}
+				if fl.Tag != nil {
+					raw, _ := strconv.Unquote(fl.Tag.Value)
+					sf.Tag = reflect.StructTag(raw)
+				}
+				fields = append(fields, sf)
+			}
+		}
+	}
+	for _, sf := range fields {
+		_, gorm := sf.Tag.Lookup("gorm")
+		if want := sf.Name == "Live"; gorm != want {
+			t.Errorf("field %s: gorm tag kept = %v, want %v (tag %q)", sf.Name, gorm, want, sf.Tag)
+		}
+	}
+	if _, err := orm.SchemaOfType(reflect.StructOf(fields)); err != nil {
+		t.Errorf("the ported model does not resolve: %v\n%s", err, out)
+	}
+	dropped := 0
+	for _, n := range notes {
+		if strings.Contains(n.Message, "dropped unsupported gorm index option") {
+			dropped++
+		}
+	}
+	if dropped != 7 { // length, sort:desc, type, class, expression, and Mixed's where + length
+		t.Errorf("notes = %+v, want a dropped-option note for each unportable option", notes)
 	}
 }

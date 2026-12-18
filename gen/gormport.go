@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -93,12 +94,14 @@ func PortSource(src []byte) ([]byte, []Note, error) {
 			if !hasGorm && !softDelete {
 				continue
 			}
-			// An index option the orm tag can't carry (a where: predicate, an
-			// expression, …) would be lost in the port — a uniqueIndex with where:
-			// would become a stricter full unique index. Keep the gorm tag, which
-			// the orm package reads natively, instead.
-			if opt := gormOnlyIndexOption(gormContent); opt != "" && !softDelete {
-				notes = append(notes, Note{pos(field.Pos()), fmt.Sprintf("kept the gorm tag on %s: index option %q has no orm-tag form", fieldName, opt)})
+			// A where: index predicate has no orm-tag form, and dropping it would
+			// change the index — a partial uniqueIndex would become a stricter
+			// full one. When where: is the only option that doesn't port, keep
+			// the gorm tag, which the orm package reads natively. Other dropped
+			// options (length, type, sort:desc, …) the orm package rejects in a
+			// gorm tag too, so those are dropped with a note as usual.
+			if keepGormTag(gormContent) && !softDelete {
+				notes = append(notes, Note{pos(field.Pos()), fmt.Sprintf("kept the gorm tag on %s: its where: index predicate has no orm-tag form", fieldName)})
 				continue
 			}
 
@@ -220,19 +223,23 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 	return strings.Join(append([]string{column}, opts...), ","), notes
 }
 
-// gormOnlyIndexOption returns the first index option in a gorm tag that the orm
-// tag can't carry, or "" when every index entry ports.
-func gormOnlyIndexOption(gormContent string) string {
+// keepGormTag reports whether a gorm tag's index entries drop options when
+// ported and every dropped option is a where: predicate — which the orm package
+// honours in a gorm tag but the orm tag can't carry.
+func keepGormTag(gormContent string) bool {
+	var dropped []string
 	for part := range strings.SplitSeq(gormContent, ";") {
 		k, v, _ := strings.Cut(strings.TrimSpace(part), ":")
 		switch strings.ToLower(strings.TrimSpace(k)) {
 		case "index", "uniqueindex":
-			if _, dropped := portGormIndex(false, strings.TrimSpace(v)); len(dropped) > 0 {
-				return dropped[0]
-			}
+			_, d := portGormIndex(false, strings.TrimSpace(v))
+			dropped = append(dropped, d...)
 		}
 	}
-	return ""
+	return len(dropped) > 0 && !slices.ContainsFunc(dropped, func(opt string) bool {
+		k, _, _ := strings.Cut(opt, ":")
+		return !strings.EqualFold(strings.TrimSpace(k), "where")
+	})
 }
 
 // portGormIndex translates one gorm index entry ("[<name>][,<option>...]") into
