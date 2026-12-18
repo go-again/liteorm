@@ -75,3 +75,40 @@ func trim(s string) string {
 	}
 	return s
 }
+
+func TestSplitStatementsBlocks(t *testing.T) {
+	trigger := "CREATE TRIGGER t_ai AFTER INSERT ON t BEGIN\n" +
+		"  INSERT INTO audit (a, kind) VALUES (NEW.a, CASE WHEN NEW.a > 0 THEN 'pos' ELSE 'neg' END);\n" +
+		"  INSERT INTO audit (a, kind) VALUES (NEW.a, 'end;');\n" +
+		"END"
+	cases := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{"trigger body kept whole", "CREATE TABLE t (a int);\n" + trigger + ";\nINSERT INTO t VALUES (1);",
+			[]string{"CREATE TABLE t (a int)", trigger, "INSERT INTO t VALUES (1)"}},
+		{"temp trigger, lower case", "create temp trigger x after delete on t begin delete from u; end; select 1;",
+			[]string{"create temp trigger x after delete on t begin delete from u; end", "select 1"}},
+		{"mysql procedure with END IF and nested block",
+			"CREATE PROCEDURE p() BEGIN IF 1 THEN BEGIN SELECT 1; END; END IF; WHILE 0 DO SELECT 2; END WHILE; END; SELECT 3;",
+			[]string{"CREATE PROCEDURE p() BEGIN IF 1 THEN BEGIN SELECT 1; END; END IF; WHILE 0 DO SELECT 2; END WHILE; END", "SELECT 3"}},
+		{"case expression outside a block", "SELECT CASE WHEN 1 THEN 2 END; SELECT 3;",
+			[]string{"SELECT CASE WHEN 1 THEN 2 END", "SELECT 3"}},
+		{"transaction control still splits", "BEGIN; CREATE TABLE x (a int); END;",
+			[]string{"BEGIN", "CREATE TABLE x (a int)", "END"}},
+		{"identifier named like a keyword", "CREATE TABLE trigger_log (begin_at int, end_at int); SELECT 1;",
+			[]string{"CREATE TABLE trigger_log (begin_at int, end_at int)", "SELECT 1"}},
+		{"goose statement block", "-- +goose StatementBegin\nSELECT 1; SELECT 2;\n-- +goose StatementEnd\nSELECT 3;",
+			[]string{"SELECT 1; SELECT 2", "SELECT 3"}},
+		{"sql-migrate statement block, loose spelling", "SELECT 0;\n--+migrate   statementbegin\nSELECT 1; SELECT 2;\n-- +migrate StatementEnd\n",
+			[]string{"SELECT 0", "SELECT 1; SELECT 2"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := splitStatements(c.in); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("\n got: %q\nwant: %q", got, c.want)
+			}
+		})
+	}
+}

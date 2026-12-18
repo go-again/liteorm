@@ -681,3 +681,48 @@ func TestMigrateNoTxStepNeedsOneConnection(t *testing.T) {
 		t.Fatalf("Up of a pool-safe no-transaction step = %d, %v; want 1", n, err)
 	}
 }
+
+// TestMigrateTriggerSteps: a trigger's BEGIN … END body is one statement, so a
+// step creating one applies inside the step's transaction with no refusal,
+// whether it comes from a split file, a goose file marking the statement with
+// StatementBegin/StatementEnd, or Go.
+func TestMigrateTriggerSteps(t *testing.T) {
+	const tables = "CREATE TABLE t (a INTEGER);\nCREATE TABLE audit (a INTEGER, kind TEXT);\n"
+	const trigger = `CREATE TRIGGER t_ai AFTER INSERT ON t BEGIN
+  INSERT INTO audit (a, kind) VALUES (NEW.a, CASE WHEN NEW.a > 0 THEN 'pos' ELSE 'neg' END);
+  INSERT INTO audit (a, kind) VALUES (NEW.a, 'second');
+END;
+`
+	load := func(name, body string) []migrate.Migration {
+		migs, err := migrate.Load(fstest.MapFS{name: {Data: []byte(body)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return migs
+	}
+	cases := map[string][]migrate.Migration{
+		"split": load("000001_trigger.up.sql", tables+trigger),
+		"goose": load("000001_trigger.sql", "-- +goose Up\n"+tables+"-- +goose StatementBegin\n"+trigger+"-- +goose StatementEnd\n"+
+			"-- +goose Down\nDROP TRIGGER t_ai;\n"),
+		"go": {{Version: 1, Name: "trigger", Up: tables + trigger}},
+	}
+	for name, migs := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			db := openSQLite(t)
+			m := migrate.New(db)
+			if n, err := m.Up(ctx, migs); err != nil || n != 1 {
+				t.Fatalf("Up = %d, %v; want 1", n, err)
+			}
+			wantVersion(t, m, 1, false)
+			mustExec(t, db, "INSERT INTO t (a) VALUES (1)")
+			type row struct {
+				N int64 `db:"n"`
+			}
+			out, err := query.Raw[row](ctx, db, "SELECT count(*) AS n FROM audit")
+			if err != nil || out[0].N != 2 {
+				t.Fatalf("audit rows = %+v, %v; want 2 (the whole trigger body)", out, err)
+			}
+		})
+	}
+}

@@ -218,11 +218,12 @@ func splitFileNoTx(content string) (bool, error) {
 type annotation int
 
 const (
-	annNone      annotation = iota
-	annUp                   // -- +goose Up / -- +migrate Up
-	annDown                 // -- +goose Down / -- +migrate Down
-	annNoTxFile             // -- +goose NO TRANSACTION
-	annStatement            // -- +goose StatementBegin/End, -- +migrate StatementBegin/End
+	annNone           annotation = iota
+	annUp                        // -- +goose Up / -- +migrate Up
+	annDown                      // -- +goose Down / -- +migrate Down
+	annNoTxFile                  // -- +goose NO TRANSACTION
+	annStatementBegin            // -- +goose StatementBegin, -- +migrate StatementBegin
+	annStatementEnd              // -- +goose StatementEnd, -- +migrate StatementEnd
 )
 
 // parseAnnotation reads a goose or sql-migrate marker from a line-comment body,
@@ -241,8 +242,10 @@ func parseAnnotation(body string) (a annotation, noTx bool) {
 		return annDown, f[0] == "+migrate" && slices.Contains(f[2:], "notransaction")
 	case f[0] == "+goose" && f[1] == "no" && len(f) > 2 && f[2] == "transaction":
 		return annNoTxFile, false
-	case f[1] == "statementbegin" || f[1] == "statementend":
-		return annStatement, false // statement-boundary hint; our splitter handles statements
+	case f[1] == "statementbegin":
+		return annStatementBegin, false
+	case f[1] == "statementend":
+		return annStatementEnd, false
 	}
 	return annNone, false
 }
@@ -280,8 +283,9 @@ func splitAnnotated(content string) (annotated, error) {
 			case annNoTxFile:
 				fileNoTx = true // goose applies it to the whole file
 				continue
-			case annStatement:
-				continue
+			case annStatementBegin, annStatementEnd:
+				// Kept in the section: the statement splitter treats the lines
+				// between them as one statement.
 			}
 			directive, err := parseDirective(body)
 			if err != nil {

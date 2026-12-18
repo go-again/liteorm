@@ -8,25 +8,70 @@ import "strings"
 // single-quoted strings, quoted identifiers ("..." / `...` / [...]), line
 // (`--`) and block (`/* */`) comments, and Postgres dollar-quoted bodies
 // ($tag$...$tag$), so function/trigger definitions survive intact.
+//
+// It also keeps a BEGIN … END body together: inside a CREATE TRIGGER,
+// CREATE PROCEDURE or CREATE FUNCTION statement, ';' does not split while a
+// BEGIN (or CASE) is open; END closes it, except END IF / END LOOP / END WHILE /
+// END REPEAT, which close constructs that never opened a level. Lines between
+// goose's -- +goose StatementBegin and -- +goose StatementEnd (or sql-migrate's
+// -- +migrate StatementBegin / StatementEnd) are passed through verbatim as one
+// statement, without their trailing ';'.
 func splitStatements(sql string) []string {
 	var stmts []string
 	var b strings.Builder
 	r := []rune(sql)
 	n := len(r)
 
+	// Per-statement block tracking for CREATE TRIGGER/PROCEDURE/FUNCTION bodies.
+	words := 0         // words seen in the current statement
+	creating := false  // the statement starts with CREATE
+	blockBody := false // … and creates a trigger, procedure or function
+	depth := 0         // open BEGIN/CASE levels inside such a body
+
 	flush := func() {
 		if s := strings.TrimSpace(b.String()); s != "" {
 			stmts = append(stmts, s)
 		}
 		b.Reset()
+		words, creating, blockBody, depth = 0, false, false, 0
 	}
 
 	for i := 0; i < n; {
 		c := r[i]
 		switch {
 		case c == '-' && i+1 < n && r[i+1] == '-':
-			for i < n && r[i] != '\n' {
-				i++
+			end := i
+			for end < n && r[end] != '\n' {
+				end++
+			}
+			comment := string(r[i+2 : end])
+			i = end
+			if ann, _ := parseAnnotation(comment); ann == annStatementBegin {
+				flush()
+				i = verbatimStatement(r, i, &stmts)
+			}
+		case isWordRune(c) && (i == 0 || !isWordRune(r[i-1])):
+			j := i
+			for j < n && isWordRune(r[j]) {
+				j++
+			}
+			w := strings.ToLower(string(r[i:j]))
+			b.WriteString(string(r[i:j]))
+			i = j
+			words++
+			switch {
+			case words == 1:
+				creating = w == "create"
+			case creating && !blockBody && words <= 6 && (w == "trigger" || w == "procedure" || w == "function"):
+				blockBody = true
+			case blockBody && (w == "begin" || w == "case"):
+				depth++
+			case blockBody && w == "end" && depth > 0:
+				switch nextWord(r, i) {
+				case "if", "loop", "while", "repeat":
+				default:
+					depth--
+				}
 			}
 		case c == '/' && i+1 < n && r[i+1] == '*':
 			i += 2
@@ -83,6 +128,9 @@ func splitStatements(sql string) []string {
 				b.WriteRune(c)
 				i++
 			}
+		case c == ';' && depth > 0:
+			b.WriteRune(c)
+			i++
 		case c == ';':
 			i++
 			flush()
@@ -122,4 +170,49 @@ func hasRunePrefix(r []rune, prefix string) bool {
 
 func isWordRune(c rune) bool {
 	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+// nextWord returns the lowercased word that follows position i in r after any
+// whitespace, or "" if none does.
+func nextWord(r []rune, i int) string {
+	for i < len(r) && (r[i] == ' ' || r[i] == '\t' || r[i] == '\n' || r[i] == '\r') {
+		i++
+	}
+	j := i
+	for j < len(r) && isWordRune(r[j]) {
+		j++
+	}
+	return strings.ToLower(string(r[i:j]))
+}
+
+// verbatimStatement collects the lines after a StatementBegin marker (r[i] is
+// the marker line's end) up to the matching StatementEnd marker as one
+// statement, appends it to stmts without its trailing ';', and returns the
+// position after the end marker (or the end of r if it is missing).
+func verbatimStatement(r []rune, i int, stmts *[]string) int {
+	var vb strings.Builder
+	for i < len(r) {
+		if r[i] == '\n' {
+			i++
+		}
+		end := i
+		for end < len(r) && r[end] != '\n' {
+			end++
+		}
+		line := string(r[i:end])
+		i = end
+		if t := strings.TrimSpace(line); strings.HasPrefix(t, "--") {
+			if ann, _ := parseAnnotation(t[2:]); ann == annStatementEnd {
+				break
+			}
+		}
+		vb.WriteString(line)
+		vb.WriteByte('\n')
+	}
+	s := strings.TrimSpace(vb.String())
+	s = strings.TrimSpace(strings.TrimSuffix(s, ";"))
+	if s != "" {
+		*stmts = append(*stmts, s)
+	}
+	return i
 }
