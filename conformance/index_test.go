@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/dialect/mssql"
 	"liteorm.org/dialect/mysql"
 	"liteorm.org/dialect/postgres"
@@ -75,6 +77,54 @@ type ixcPair struct {
 
 func (ixcPair) TableName() string { return "ixc_items" }
 
+// ixcSoftPair is a composite unique index on a soft-delete model (on MySQL, a
+// multi-part functional index).
+type ixcSoftPair struct {
+	ID        int64
+	A         string `orm:"a,uniqueindex:ixc_sab"`
+	B         string `orm:"b,uniqueindex:ixc_sab"`
+	Code      string
+	X         string
+	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+}
+
+func (ixcSoftPair) TableName() string { return "ixc_items" }
+
+type ixcCodeIndexed struct {
+	ID        int64
+	A         string
+	B         string
+	Code      string `orm:"code,index"`
+	X         string
+	DeletedAt sql.NullTime
+}
+
+func (ixcCodeIndexed) TableName() string { return "ixc_items" }
+
+// ixcCodeLive adds a partial index next to the plain one on the same column.
+type ixcCodeLive struct {
+	ID        int64
+	A         string
+	B         string
+	Code      string `gorm:"index;index:ixc_code_live,where:code <> 'gone'"`
+	X         string
+	DeletedAt sql.NullTime
+}
+
+func (ixcCodeLive) TableName() string { return "ixc_items" }
+
+// ixcSoftTwice declares two unique indexes on one column of a soft-delete model.
+type ixcSoftTwice struct {
+	ID        int64
+	A         string
+	B         string
+	Code      string `gorm:"unique;uniqueIndex:ixc_code2"`
+	X         string
+	DeletedAt sql.NullTime `gorm:"softDelete"`
+}
+
+func (ixcSoftTwice) TableName() string { return "ixc_items" }
+
 func TestIndexesSQLite(t *testing.T) {
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "ix.db"))
 	if err != nil {
@@ -110,6 +160,24 @@ func TestIndexesMySQL(t *testing.T) {
 	indexScenarios(t, db)
 }
 
+// TestIndexesMariaDB runs the index suite against MariaDB (no functional
+// indexes, no STATISTICS.EXPRESSION) when LITEORM_MARIADB_DSN is set.
+func TestIndexesMariaDB(t *testing.T) {
+	dsn := os.Getenv("LITEORM_MARIADB_DSN")
+	if dsn == "" {
+		t.Skip("set LITEORM_MARIADB_DSN to run the MariaDB index suite")
+	}
+	db, err := mysql.Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if db.Dialect().Features().Has(dialect.FeatFunctionalIndex) {
+		t.Fatal("LITEORM_MARIADB_DSN points at a server with functional indexes")
+	}
+	indexScenarios(t, db)
+}
+
 func TestIndexesMSSQL(t *testing.T) {
 	dsn := os.Getenv("LITEORM_MSSQL_DSN")
 	if dsn == "" {
@@ -125,6 +193,12 @@ func TestIndexesMSSQL(t *testing.T) {
 
 func indexScenarios(t *testing.T, db *liteorm.DB) {
 	ctx := context.Background()
+	d := db.Dialect()
+	// scoped: unique indexes on soft-delete models cover live rows only. MySQL
+	// servers without functional indexes (MariaDB, MySQL < 8.0.13) build a plain
+	// unique index instead.
+	scoped := d.Name() != "mysql" || d.Features().Has(dialect.FeatFunctionalIndex)
+	partial := d.Name() != "mysql" // a where: predicate needs a partial index
 	q := func(s string) string { return string(db.Dialect().QuoteIdent(nil, s)) }
 	exec := func(t *testing.T, stmts ...string) {
 		t.Helper()
@@ -168,7 +242,7 @@ func indexScenarios(t *testing.T, db *liteorm.DB) {
 		if err := m(ctx, db); err != nil {
 			t.Fatalf("second AutoMigrate: %v", err)
 		}
-		if again := defs(t, table); len(again) != len(after) {
+		if again := defs(t, table); !reflect.DeepEqual(again, after) {
 			t.Fatalf("re-running AutoMigrate changed indexes: %+v -> %+v", after, again)
 		}
 		return after
@@ -245,6 +319,25 @@ func indexScenarios(t *testing.T, db *liteorm.DB) {
 		if find(ixs, "ux_ixc_items_code") != nil {
 			t.Errorf("AutoMigrate added a second unique index on code: %+v", ixs)
 		}
+		repo := orm.NewRepo[ixcSoft](db)
+		if !scoped {
+			// The full unique index is the model's index here: nothing to converge,
+			// and a soft-deleted value stays taken.
+			if ch, _ := orm.Diff[ixcSoft](ctx, db); !ch.Empty() {
+				t.Errorf("drift = %+v", ch)
+			}
+			a := ixcSoft{Code: "c1"}
+			if err := repo.Create(ctx, &a); err != nil {
+				t.Fatal(err)
+			}
+			if err := repo.Delete(ctx, &a); err != nil {
+				t.Fatal(err)
+			}
+			if err := repo.Create(ctx, &ixcSoft{Code: "c1"}); !liteorm.IsUniqueViolation(err) {
+				t.Errorf("without live-rows unique indexes a soft-deleted value stays taken: err = %v", err)
+			}
+			return
+		}
 		ch, err := orm.Diff[ixcSoft](ctx, db)
 		if err != nil {
 			t.Fatal(err)
@@ -261,7 +354,6 @@ func indexScenarios(t *testing.T, db *liteorm.DB) {
 			t.Errorf("after applying the migration: %+v", ch)
 		}
 		// The converged unique index still releases soft-deleted values.
-		repo := orm.NewRepo[ixcSoft](db)
 		a := ixcSoft{Code: "c1"}
 		if err := repo.Create(ctx, &a); err != nil {
 			t.Fatal(err)
@@ -295,6 +387,106 @@ func indexScenarios(t *testing.T, db *liteorm.DB) {
 		applyUp(t, up)
 		if p := find(defs(t, "ixc_items"), "ixc_pair"); p == nil || !slices.Equal(p.Columns, []string{"a", "b"}) {
 			t.Errorf("after applying the migration: ixc_pair = %+v", p)
+		}
+	})
+
+	t.Run("CompositeSoftDeleteUnique", func(t *testing.T) {
+		fresh(t)
+		ixs := migrateNoop(t, orm.AutoMigrate[ixcSoftPair], "ixc_items")
+		sab := find(ixs, "ixc_sab")
+		if sab == nil || !sab.Unique || !slices.Equal(sab.Columns, []string{"a", "b"}) || (sab.Where != "") != scoped {
+			t.Fatalf("ixc_sab = %+v, want unique (a, b), scoped to live rows: %v", sab, scoped)
+		}
+		if ch, _ := orm.Diff[ixcSoftPair](ctx, db); !ch.Empty() {
+			t.Errorf("a freshly migrated composite soft-delete unique reports drift: %+v", ch)
+		}
+		repo := orm.NewRepo[ixcSoftPair](db)
+		first := ixcSoftPair{A: "x", B: "y"}
+		if err := repo.Create(ctx, &first); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.Create(ctx, &ixcSoftPair{A: "x", B: "y"}); !liteorm.IsUniqueViolation(err) {
+			t.Errorf("live duplicate pair: err = %v, want a unique violation", err)
+		}
+		if err := repo.Delete(ctx, &first); err != nil {
+			t.Fatal(err)
+		}
+		err := repo.Create(ctx, &ixcSoftPair{A: "x", B: "y"})
+		if scoped && err != nil {
+			t.Errorf("re-using a soft-deleted pair: %v", err)
+		}
+		if !scoped && !liteorm.IsUniqueViolation(err) {
+			t.Errorf("without live-rows unique indexes a soft-deleted pair stays taken: err = %v", err)
+		}
+	})
+
+	t.Run("PartialIndexNextToPlainOne", func(t *testing.T) {
+		fresh(t)
+		if err := orm.AutoMigrate[ixcCodeIndexed](ctx, db); err != nil {
+			t.Fatal(err)
+		}
+		if !partial {
+			if err := orm.AutoMigrate[ixcCodeLive](ctx, db); err == nil {
+				t.Error("a where: index must be an error on MySQL")
+			}
+			return
+		}
+		ixs := migrateNoop(t, orm.AutoMigrate[ixcCodeLive], "ixc_items")
+		if find(ixs, "ix_ixc_items_code") == nil || find(ixs, "ixc_code_live") == nil || find(ixs, "ixc_code_live").Where == "" {
+			t.Fatalf("indexes = %+v, want the plain index kept and the partial one created", ixs)
+		}
+		ch, err := orm.Diff[ixcCodeLive](ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ch.Empty() {
+			t.Errorf("the catalog's rendering of the predicate is reported as drift: %+v", ch)
+		}
+	})
+
+	t.Run("SupersedeClaimsLiveIndexOnce", func(t *testing.T) {
+		if d.Name() == "sqlite" {
+			t.Skip("SQLite cannot add a table constraint to an existing table (covered by the backend's own tests)")
+		}
+		fresh(t, "ALTER TABLE "+q("ixc_items")+" ADD CONSTRAINT "+q("uni_ixc_items_code")+" UNIQUE ("+q("code")+")")
+		ixs := migrateNoop(t, orm.AutoMigrate[ixcSoftTwice], "ixc_items")
+		if find(ixs, "ixc_code2") == nil {
+			t.Errorf("ixc_code2 was not created: %+v", ixs)
+		}
+		up, _, err := orm.GenerateMigration[ixcSoftTwice](ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(up, "uni_ixc_items_code"); n > 1 {
+			t.Errorf("the constraint is dropped %d times:\n%s", n, up)
+		}
+	})
+
+	t.Run("UnmatchedLiveIndexReported", func(t *testing.T) {
+		fresh(t,
+			"CREATE UNIQUE INDEX "+q("ux_old_a")+" ON "+q("ixc_items")+" ("+q("a")+")",
+			"CREATE UNIQUE INDEX "+q("ux_old_b")+" ON "+q("ixc_items")+" ("+q("b")+")")
+		migrateNoop(t, orm.AutoMigrate[ixcPair], "ixc_items")
+		ch, err := orm.Diff[ixcPair](ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, r := range ch.RemovedIndexes {
+			names = append(names, strings.ToLower(r.Name))
+		}
+		slices.Sort(names)
+		if !slices.Equal(names, []string{"ux_old_a", "ux_old_b"}) || ch.Empty() {
+			t.Errorf("removed = %v, want ux_old_a and ux_old_b", names)
+		}
+		up, _, err := orm.GenerateMigration[ixcPair](ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for line := range strings.SplitSeq(up, "\n") {
+			if strings.Contains(line, "ux_old_") && !strings.HasPrefix(line, "--") {
+				t.Errorf("an unmatched index is dropped uncommented: %s", line)
+			}
 		}
 	})
 }
