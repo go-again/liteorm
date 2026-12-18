@@ -32,7 +32,9 @@ if err := orm.AutoMigrate[User](ctx, sess); err != nil {
 
 Because `AutoMigrate` iterates the *model* and never the live database, "never drop" is structural: there is no code path that removes a column you stopped mentioning. Unique indexes are created soft-delete-aware — a partial unique index (`... WHERE deleted_at IS NULL`) on SQLite, Postgres, and MSSQL, or a functional unique index on MySQL — so a soft-deleted row stops occupying the unique key.
 
-Index sync is also additive: an `index` or `unique` tag you add to a model that already has a table is realized on the next `AutoMigrate` (the live table's indexes are listed and any the model declares but the database lacks are created). Removing an index is *not* automatic — a dropped tag surfaces as a reviewable migration, never a silent `DROP INDEX`.
+Index sync is also additive: an `index` or `unique` tag you add to a model that already has a table is realized on the next `AutoMigrate`. Live indexes are matched by definition — same ordered columns, uniqueness and predicate — not by name, so an equivalent index created under another name (by hand, or by another tool) is adopted rather than duplicated. A live index the model supersedes (same columns and uniqueness with a different predicate, or the model index's name with a different definition) is left alone and reported by `Diff`, below; nothing is created that would collide with it. Removing an index is *not* automatic either — a dropped tag surfaces as a reviewable migration, never a silent `DROP INDEX`. See [indexes & constraints](indexes-constraints.md#existing-indexes-are-matched-by-definition).
+
+A [soft-delete](soft-delete.md) model also gets a plain index on its soft-delete column. The first `AutoMigrate` after upgrading builds it on every soft-delete table that lacks an equivalent index, so on large tables create it ahead of time in a migration if the startup index build matters.
 
 `AutoMigrate` is a good fit for development and for additive production rollouts. When a change is destructive, reach for the diff helpers.
 
@@ -75,16 +77,26 @@ ch, err := orm.Diff[User](ctx, sess)
 if ch.Empty() {
 	// model and table already agree
 }
-// ch.Added   — fields in the model, missing in the DB (additive)
-// ch.Removed — columns in the DB, missing from the model (destructive to drop)
-// ch.Changed — columns whose type the model changed (reviewable: From/To)
+// ch.Added          — fields in the model, missing in the DB (additive)
+// ch.Removed        — columns in the DB, missing from the model (destructive to drop)
+// ch.Changed        — columns whose type the model changed (reviewable: From/To)
+// ch.AddedIndexes   — model indexes with no equivalent live index (additive)
+// ch.ChangedIndexes — live indexes the model supersedes (reviewable: Live/Model)
 ```
 
-`Added` is what `AutoMigrate` would apply; `Removed` and `Changed` are what it will never touch. Type-change detection canonicalizes both the model's type and the live catalog type before comparing, so cross-dialect spelling differences (`BIGSERIAL` vs `bigint`, `VARCHAR(255)` vs `varchar`, `TINYINT(1)` vs `tinyint`) don't register as spurious changes. It is deliberately conservative: when a type can't be canonicalized confidently it reports *no* change, because a missed change is a harmless reviewable no-op while a false one churns migrations.
+`Added` and `AddedIndexes` are what `AutoMigrate` would apply; `Removed`, `Changed` and `ChangedIndexes` are what it will never touch. `orm.IntrospectIndexDefinitions` returns the live side of the index comparison — each index's name, ordered columns, uniqueness, predicate, and whether it backs a `UNIQUE` constraint. Type-change detection canonicalizes both the model's type and the live catalog type before comparing, so cross-dialect spelling differences (`BIGSERIAL` vs `bigint`, `VARCHAR(255)` vs `varchar`, `TINYINT(1)` vs `tinyint`) don't register as spurious changes. It is deliberately conservative: when a type can't be canonicalized confidently it reports *no* change, because a missed change is a harmless reviewable no-op while a false one churns migrations.
 
 ## Generating a reviewable migration
 
 `orm.GenerateMigration[T]` computes the diff and returns up/down SQL as strings. It does **not** execute anything — that is the whole point. Added columns become `ADD COLUMN` / `DROP COLUMN`; removed columns become a *commented* destructive `DROP`, and a type change becomes a *commented* dialect-specific `ALTER ... TYPE` (a manual-rebuild note on SQLite, which can't retype a column in place). So the up script is safe to run as-is and you opt in to the destructive parts by uncommenting after review.
+
+Index changes follow the columns. An added index becomes `CREATE INDEX` (down: `DROP INDEX`). A superseded index becomes `DROP INDEX` of the live index followed by `CREATE INDEX` of the model's, and the down script drops the model's index and recreates the live one. An index backing a `UNIQUE` table constraint is dropped and restored through `ALTER TABLE ... DROP/ADD CONSTRAINT` on Postgres and SQL Server; SQLite can't remove such a constraint in place, so that step is a commented rebuild note. The down script lists its statements in reverse order of the up script.
+
+```sql
+-- up: a leftover single-column index replaced by the model's composite one
+DROP INDEX "idx_cv_file";
+CREATE INDEX "idx_cv_file" ON "config_version" ("file_type", "file_name");
+```
 
 ```go
 up, down, err := orm.GenerateMigration[User](ctx, sess)

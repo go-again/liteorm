@@ -85,10 +85,10 @@ type Introspector interface {
 
 // IndexIntrospector is an optional capability (checked separately from
 // Introspector) for listing an existing table's index names. IndexesQuery returns
-// SQL yielding one row per index with a single `name` column. It powers
-// auto-migrate's additive index sync: an index a model gained is created, but a
-// missing index name is simply created — dropping one is left to a reviewable
-// migration.
+// SQL yielding one row per index with a single `name` column. Auto-migrate's
+// additive index sync uses it to match indexes by name when the dialect lacks
+// [IndexDefinitionIntrospector]: a model index whose name is missing is created;
+// dropping one is left to a reviewable migration.
 type IndexIntrospector interface {
 	IndexesQuery(table string) string
 }

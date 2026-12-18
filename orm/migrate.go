@@ -97,14 +97,25 @@ func (c *migrateConfig) recordOptErr(err error) {
 }
 
 // AutoMigrate brings the table for T into being and in sync, additively. It is
-// introspection-gated: a non-existent table is CREATEd (with its unique indexes
-// and any m2m junction tables); an existing one is synced by ADD COLUMN for
-// anything the model gained — it never drops or alters types (those are a
+// introspection-gated: a non-existent table is CREATEd (with its indexes and any
+// m2m junction tables); an existing one is synced by ADD COLUMN for anything the
+// model gained and by creating each model index (see [Schema.Indexes]) the live
+// table has no equivalent of — it never drops or alters types (those are a
 // reviewable migration via GenerateMigration). Iterating the model (never the
-// live DB) is what makes "never drop" structural. Unique indexes get the
-// soft-delete fix: a partial unique index (... WHERE deleted_at IS NULL) on
-// SQLite/Postgres/MSSQL, or a functional unique index on MySQL (which lacks
-// partial indexes) — so a soft-deleted row stops occupying the unique key.
+// live DB) is what makes "never drop" structural.
+//
+// Live indexes are matched by definition — the same ordered columns, uniqueness
+// and predicate, under any name. A live index with the model index's columns
+// and uniqueness but another predicate, or with its name but another
+// definition, is left in place and nothing is created over it; Diff reports it
+// and GenerateMigration emits the SQL that replaces it.
+//
+// Unique indexes get the soft-delete fix: a partial unique index (... WHERE
+// deleted_at IS NULL) on SQLite/Postgres/MSSQL, or a functional unique index on
+// MySQL (which lacks partial indexes) — so a soft-deleted row stops occupying
+// the unique key. A soft-delete model also gets a plain index on its
+// soft-delete column. A model whose index tags can't be honoured fails schema
+// resolution, so AutoMigrate returns the error before running any DDL.
 func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...MigrateOption) error {
 	s, err := SchemaOf[T]()
 	if err != nil {
