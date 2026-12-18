@@ -465,8 +465,8 @@ func normalizeSQL(s string) string {
 	space := false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		switch {
-		case c == '\'':
+		switch c {
+		case '\'':
 			j := i + 1
 			for j < len(s) {
 				if s[j] == '\'' {
@@ -484,8 +484,8 @@ func normalizeSQL(s string) string {
 			space = false
 			b.WriteString(s[i:min(j+1, len(s))])
 			i = j
-		case c == '"' || c == '`' || c == '[' || c == ']':
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		case '"', '`', '[', ']':
+		case ' ', '\t', '\n', '\r':
 			space = true
 		default:
 			if space && b.Len() > 0 && c != ')' && !strings.HasSuffix(b.String(), "(") {
