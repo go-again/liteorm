@@ -1,0 +1,52 @@
+package sqlgen_test
+
+import (
+	"strings"
+	"testing"
+
+	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
+)
+
+// Every built-in dialect describes indexes by definition, so AutoMigrate
+// matches live indexes by definition on all of them.
+func TestDialectsDescribeIndexDefinitions(t *testing.T) {
+	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MySQL, sqlgen.MySQLWithoutFunctionalIndexes, sqlgen.MSSQL} {
+		if _, ok := d.(dialect.IndexDefinitionIntrospector); !ok {
+			t.Errorf("%s (%T) does not implement dialect.IndexDefinitionIntrospector", d.Name(), d)
+		}
+		if _, ok := d.(dialect.IndexIntrospector); !ok {
+			t.Errorf("%s (%T) does not implement dialect.IndexIntrospector", d.Name(), d)
+		}
+	}
+}
+
+// The sqlgen.Postgres query resolves the table through the search_path, the way an
+// unqualified table name in DDL does, not only in current_schema().
+func TestPostgresIndexDefinitionsResolveTable(t *testing.T) {
+	q := sqlgen.Postgres.(dialect.IndexDefinitionIntrospector).IndexDefinitionsQuery("Item's")
+	if !strings.Contains(q, `ix.indrelid = to_regclass(quote_ident('Item''s'))`) {
+		t.Errorf("query does not resolve the table with to_regclass:\n%s", q)
+	}
+	if strings.Contains(q, "current_schema()") {
+		t.Errorf("query still filters on current_schema():\n%s", q)
+	}
+}
+
+// sqlgen.MySQL reads STATISTICS.EXPRESSION only on a server that has it.
+func TestMySQLIndexDefinitionsQueryVariants(t *testing.T) {
+	modern := sqlgen.MySQL.(dialect.IndexDefinitionIntrospector).IndexDefinitionsQuery("t")
+	if !strings.Contains(modern, "expression AS expr") {
+		t.Errorf("sqlgen.MySQL query should read EXPRESSION:\n%s", modern)
+	}
+	legacy := sqlgen.MySQLWithoutFunctionalIndexes.(dialect.IndexDefinitionIntrospector).IndexDefinitionsQuery("t")
+	if strings.Contains(strings.ToLower(legacy), "expression") || !strings.Contains(legacy, "NULL AS expr") {
+		t.Errorf("query for a server without functional indexes must not reference EXPRESSION:\n%s", legacy)
+	}
+	if !sqlgen.MySQL.Features().Has(dialect.FeatFunctionalIndex) || sqlgen.MySQLWithoutFunctionalIndexes.Features().Has(dialect.FeatFunctionalIndex) {
+		t.Error("FeatFunctionalIndex must be set on sqlgen.MySQL and unset on the variant without functional indexes")
+	}
+	if sqlgen.MySQLWithoutFunctionalIndexes.Name() != "mysql" {
+		t.Error("the variant must still be the mysql dialect")
+	}
+}

@@ -60,6 +60,12 @@ const (
 	// spellfix1, sqlite-vec). SQLite only — Postgres/MySQL full-text use different
 	// operators and are not covered by this bit.
 	FeatMatch
+	// FeatFunctionalIndex: an index key part may be an expression (SQLite,
+	// Postgres, MySQL 8.0.13+). MariaDB and older MySQL lack it; SQL Server
+	// indexes computed columns instead. AutoMigrate checks it on MySQL, which has
+	// no partial indexes, before building a soft-delete unique index as a
+	// functional one.
+	FeatFunctionalIndex
 )
 
 // Has reports whether f includes all of the given feature bits.

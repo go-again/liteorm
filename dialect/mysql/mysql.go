@@ -11,16 +11,23 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	driver "github.com/go-sql-driver/mysql"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/internal/sqladapter"
 	"liteorm.org/internal/sqlgen"
 )
 
 // Open opens a MySQL database for the given DSN and returns a liteorm.DB on the
-// MySQL dialect.
+// MySQL dialect. It works with MariaDB and MySQL servers of any version: Open
+// asks the server once whether it has functional indexes (MySQL 8.0.13+), and on
+// a server without them the dialect does not advertise
+// dialect.FeatFunctionalIndex — so AutoMigrate builds a soft-delete model's
+// unique index as a plain unique index, and index introspection doesn't read
+// the missing information_schema.STATISTICS.EXPRESSION column.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
@@ -30,7 +37,29 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 		_ = db.Close()
 		return nil, err
 	}
-	return sqladapter.Open(db, sqlgen.MySQL, normalizeError, opts...), nil
+	var hasExpression int
+	var version string
+	if err := db.QueryRowContext(ctx, serverProbeQuery).Scan(&hasExpression, &version); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("mysql: probing server capabilities: %w", err)
+	}
+	return sqladapter.Open(db, dialectFor(hasExpression > 0, version), normalizeError, opts...), nil
+}
+
+// serverProbeQuery yields whether information_schema.STATISTICS has the
+// EXPRESSION column (added in MySQL 8.0.13 with functional key parts) and the
+// server version string.
+const serverProbeQuery = `SELECT (SELECT COUNT(*) FROM information_schema.columns
+	WHERE table_schema = 'information_schema' AND table_name = 'STATISTICS' AND column_name = 'EXPRESSION'), VERSION()`
+
+// dialectFor picks the MySQL dialect variant for a server: the full one when it
+// reports STATISTICS.EXPRESSION and is not MariaDB (which has no functional
+// indexes), else the variant without functional indexes.
+func dialectFor(hasExpression bool, version string) dialect.Dialect {
+	if hasExpression && !strings.Contains(strings.ToLower(version), "mariadb") {
+		return sqlgen.MySQL
+	}
+	return sqlgen.MySQLWithoutFunctionalIndexes
 }
 
 func normalizeError(err error) error {

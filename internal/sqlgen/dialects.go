@@ -22,6 +22,12 @@ var (
 	Postgres dialect.Dialect = postgresDialect{}
 	MySQL    dialect.Dialect = mysqlDialect{}
 	MSSQL    dialect.Dialect = mssqlDialect{}
+	// MySQLWithoutFunctionalIndexes is the MySQL dialect for a server without
+	// functional key parts or information_schema.STATISTICS.EXPRESSION — MariaDB
+	// and MySQL before 8.0.13. It renders the same SQL as MySQL but does not
+	// advertise dialect.FeatFunctionalIndex, and its index-definition query
+	// doesn't read the EXPRESSION column.
+	MySQLWithoutFunctionalIndexes dialect.Dialect = mysqlDialect{noFunctionalIndexes: true}
 )
 
 // quoteWith quotes ident using the given quote bytes, doubling an embedded
@@ -47,7 +53,7 @@ func (sqliteDialect) Name() string { return "sqlite" }
 func (sqliteDialect) Features() dialect.Feature {
 	return dialect.FeatReturning | dialect.FeatInsertOnConflict | dialect.FeatCTE |
 		dialect.FeatJSON | dialect.FeatLastInsertID | dialect.FeatIntersectExcept |
-		dialect.FeatUpdateFrom | dialect.FeatMatch
+		dialect.FeatUpdateFrom | dialect.FeatMatch | dialect.FeatFunctionalIndex
 }
 func (sqliteDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (sqliteDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '"', '"', ident) }
@@ -330,7 +336,7 @@ func (postgresDialect) Features() dialect.Feature {
 	return dialect.FeatReturning | dialect.FeatInsertOnConflict | dialect.FeatCTE |
 		dialect.FeatJSON | dialect.FeatJSONB | dialect.FeatArray | dialect.FeatIdentity |
 		dialect.FeatRowLocking | dialect.FeatDistinctOn | dialect.FeatIntersectExcept |
-		dialect.FeatLateral | dialect.FeatUpdateFrom
+		dialect.FeatLateral | dialect.FeatUpdateFrom | dialect.FeatFunctionalIndex
 }
 func (postgresDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, '$')
@@ -381,9 +387,11 @@ func (postgresDialect) IndexesQuery(table string) string {
 	return "SELECT indexname AS name FROM pg_indexes WHERE tablename = " + sqlLit(table)
 }
 
-// IndexDefinitionsQuery reads pg_index for the table in the current schema: key
-// columns from indkey (0 = an expression, rendered by pg_get_indexdef), the
-// predicate from indpred, and constraint backing from pg_constraint.
+// IndexDefinitionsQuery reads pg_index for the table an unqualified reference
+// resolves to through the search_path (to_regclass, as DDL naming the table
+// does): key columns from indkey (0 = an expression, rendered by
+// pg_get_indexdef), the predicate from indpred, and constraint backing from
+// pg_constraint.
 func (postgresDialect) IndexDefinitionsQuery(table string) string {
 	return `SELECT i.relname AS name, k.n AS seq,
 	CASE WHEN k.attnum > 0 THEN a.attname::text END AS col,
@@ -392,12 +400,10 @@ func (postgresDialect) IndexDefinitionsQuery(table string) string {
 	CASE WHEN EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = ix.indexrelid AND c.contype = 'u') THEN 1 ELSE 0 END AS cons,
 	pg_get_expr(ix.indpred, ix.indrelid) AS pred
 FROM pg_index ix
-JOIN pg_class t ON t.oid = ix.indrelid
 JOIN pg_class i ON i.oid = ix.indexrelid
-JOIN pg_namespace ns ON ns.oid = t.relnamespace
 CROSS JOIN LATERAL unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, n)
-LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
-WHERE t.relname = ` + sqlLit(table) + ` AND ns.nspname = current_schema()
+LEFT JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
+WHERE ix.indrelid = to_regclass(quote_ident(` + sqlLit(table) + `))
 	AND NOT ix.indisprimary AND k.n <= ix.indnkeyatts
 ORDER BY i.relname, k.n`
 }
@@ -429,12 +435,18 @@ func postgresType(f *dialect.Field) string {
 
 // --- MySQL ----------------------------------------------------------------
 
-type mysqlDialect struct{}
+// mysqlDialect renders MySQL SQL. noFunctionalIndexes marks a server without
+// functional key parts (MariaDB, MySQL before 8.0.13).
+type mysqlDialect struct{ noFunctionalIndexes bool }
 
 func (mysqlDialect) Name() string { return "mysql" }
-func (mysqlDialect) Features() dialect.Feature {
-	return dialect.FeatOnDuplicateKey | dialect.FeatCTE | dialect.FeatJSON |
+func (d mysqlDialect) Features() dialect.Feature {
+	f := dialect.FeatOnDuplicateKey | dialect.FeatCTE | dialect.FeatJSON |
 		dialect.FeatIdentity | dialect.FeatLastInsertID | dialect.FeatRowLocking
+	if !d.noFunctionalIndexes {
+		f |= dialect.FeatFunctionalIndex
+	}
+	return f
 }
 func (mysqlDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (mysqlDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '`', '`', ident) }
@@ -487,9 +499,14 @@ func (mysqlDialect) IndexesQuery(table string) string {
 // IndexDefinitionsQuery reads information_schema.statistics. MySQL has no
 // partial indexes (pred is always NULL); a functional key part has a NULL
 // column and its text in EXPRESSION. A UNIQUE constraint is an ordinary unique
-// index here, so cons is 0.
-func (mysqlDialect) IndexDefinitionsQuery(table string) string {
-	return `SELECT index_name AS name, seq_in_index AS seq, column_name AS col, expression AS expr,
+// index here, so cons is 0. On a server without functional indexes there is no
+// EXPRESSION column, and expr is always NULL.
+func (d mysqlDialect) IndexDefinitionsQuery(table string) string {
+	expr := "expression"
+	if d.noFunctionalIndexes {
+		expr = "NULL"
+	}
+	return `SELECT index_name AS name, seq_in_index AS seq, column_name AS col, ` + expr + ` AS expr,
 	CASE WHEN non_unique = 0 THEN 1 ELSE 0 END AS uniq, 0 AS cons, NULL AS pred
 FROM information_schema.statistics
 WHERE table_schema = DATABASE() AND table_name = ` + sqlLit(table) + ` AND index_name <> 'PRIMARY'
