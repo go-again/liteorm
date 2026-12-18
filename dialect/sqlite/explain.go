@@ -35,7 +35,7 @@ func ExplainPlanNative(ctx context.Context, sess liteorm.Session, query string, 
 	if err != nil {
 		return nil, err
 	}
-	defer sc.Close()
+	defer func() { _ = sc.Close() }()
 
 	var flat []liteorm.PlanNode
 	rawErr := sc.Raw(func(dc any) error {
@@ -47,7 +47,7 @@ func ExplainPlanNative(ctx context.Context, sess liteorm.Session, query string, 
 		if err != nil {
 			return err
 		}
-		defer ds.Close()
+		defer func() { _ = ds.Close() }()
 		es, ok := ds.(explainStmt)
 		if !ok {
 			return errors.New("liteorm/sqlite: this gosqlite build does not support statement EXPLAIN (needs SQLite 3.46+)")
@@ -67,7 +67,7 @@ func ExplainPlanNative(ctx context.Context, sess liteorm.Session, query string, 
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		cols := rows.Columns()
 		if len(cols) < 3 {
 			return fmt.Errorf("liteorm/sqlite: unexpected EXPLAIN QUERY PLAN columns %v", cols)
