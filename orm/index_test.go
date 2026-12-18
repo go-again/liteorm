@@ -1,0 +1,360 @@
+package orm
+
+import (
+	"database/sql"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
+)
+
+type ixShared struct {
+	ID       int64
+	FileType string `gorm:"not null;index:idx_cv_file"`
+	FileName string `gorm:"not null;index:idx_cv_file"`
+	A        string `gorm:"uniqueIndex:idx_a_b"`
+	B        string `gorm:"uniqueIndex:idx_a_b"`
+}
+
+func (ixShared) TableName() string { return "ix_shared" }
+
+type ixGormPriority struct {
+	ID int64
+	P1 string `gorm:"index:idx_prio,priority:2"`
+	P2 string `gorm:"index:idx_prio,priority:1"`
+	P3 string `gorm:"index:idx_prio"` // default priority 10 sorts last
+}
+
+func (ixGormPriority) TableName() string { return "ix_gorm_priority" }
+
+type ixOrmPriority struct {
+	ID int64
+	P1 string `orm:"p1,index:idx_prio:2"`
+	P2 string `orm:"p2,index:idx_prio:1"`
+	U1 string `orm:"u1,uniqueindex:ux_pair:5"`
+	U2 string `orm:"u2,uniqueindex:ux_pair:4"`
+}
+
+func (ixOrmPriority) TableName() string { return "ix_orm_priority" }
+
+type ixTwoIndexes struct {
+	ID    int64
+	Owner string `gorm:"index:idx_a;index:idx_b"`
+	Kind  string `gorm:"index:idx_b"`
+}
+
+func (ixTwoIndexes) TableName() string { return "ix_two" }
+
+type ixGormSubOptions struct {
+	ID     int64
+	Code   string `gorm:"index:,unique"`
+	Region string `gorm:"index:idx_live,class:UNIQUE,where:region <> ''"`
+	Asc    string `gorm:"index:idx_sorted,sort:asc"`
+}
+
+func (ixGormSubOptions) TableName() string { return "ix_sub" }
+
+type ixClash struct {
+	ID int64
+	A  string `gorm:"index:idx_x"`
+	B  string `gorm:"uniqueIndex:idx_x"`
+}
+
+func (ixClash) TableName() string { return "ix_clash" }
+
+type ixWhereClash struct {
+	ID int64
+	A  string `gorm:"index:idx_w,where:a <> ''"`
+	B  string `gorm:"index:idx_w,where:b <> ''"`
+}
+
+func (ixWhereClash) TableName() string { return "ix_where_clash" }
+
+type ixUnsupported struct {
+	ID int64
+	A  string `gorm:"index:idx_u,length:10"`
+}
+
+func (ixUnsupported) TableName() string { return "ix_unsupported" }
+
+type ixUnsupportedSort struct {
+	ID int64
+	A  string `gorm:"uniqueIndex:idx_s,sort:desc"`
+}
+
+func (ixUnsupportedSort) TableName() string { return "ix_unsupported_sort" }
+
+type ixDupColumn struct {
+	ID int64
+	A  string `gorm:"index:idx_d;index:idx_d"`
+}
+
+func (ixDupColumn) TableName() string { return "ix_dup" }
+
+type ixSoftDelete struct {
+	ID        int64
+	Email     string       `orm:"email,unique"`
+	Slug      string       `orm:"slug,index"`
+	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+}
+
+func (ixSoftDelete) TableName() string { return "ix_soft" }
+
+type ixSoftDeleteIndexed struct {
+	ID        int64
+	DeletedAt sql.NullTime `gorm:"index;softDelete"`
+}
+
+func (ixSoftDeleteIndexed) TableName() string { return "ix_soft_indexed" }
+
+type ixUniqueAndIndex struct {
+	ID   int64
+	Name string `orm:"name,unique,index"`
+}
+
+func (ixUniqueAndIndex) TableName() string { return "ix_unique_and_index" }
+
+func indexesOf(t *testing.T, typ reflect.Type) []Index {
+	t.Helper()
+	s, err := SchemaOfType(typ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.Indexes
+}
+
+func findIndex(ixs []Index, name string) *Index {
+	for i := range ixs {
+		if ixs[i].Name == name {
+			return &ixs[i]
+		}
+	}
+	return nil
+}
+
+func TestIndexSharedNameFormsComposite(t *testing.T) {
+	ixs := indexesOf(t, reflect.TypeFor[ixShared]())
+	if len(ixs) != 2 {
+		t.Fatalf("indexes = %+v, want idx_a_b and idx_cv_file", ixs)
+	}
+	ab, cv := findIndex(ixs, "idx_a_b"), findIndex(ixs, "idx_cv_file")
+	if ab == nil || !ab.Unique || !reflect.DeepEqual(ab.Columns, []string{"a", "b"}) {
+		t.Errorf("idx_a_b = %+v, want unique (a, b)", ab)
+	}
+	if cv == nil || cv.Unique || !reflect.DeepEqual(cv.Columns, []string{"file_type", "file_name"}) {
+		t.Errorf("idx_cv_file = %+v, want non-unique (file_type, file_name)", cv)
+	}
+	s, _ := SchemaOf[ixShared]()
+	stmts, err := indexSQL(s, sqlgen.SQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`CREATE UNIQUE INDEX "idx_a_b" ON "ix_shared" ("a", "b")`,
+		`CREATE INDEX "idx_cv_file" ON "ix_shared" ("file_type", "file_name")`,
+	}
+	if !reflect.DeepEqual(stmts, want) {
+		t.Errorf("indexSQL =\n%q\nwant\n%q", stmts, want)
+	}
+}
+
+func TestIndexPriorityOrdering(t *testing.T) {
+	g := findIndex(indexesOf(t, reflect.TypeFor[ixGormPriority]()), "idx_prio")
+	if g == nil || !reflect.DeepEqual(g.Columns, []string{"p2", "p1", "p3"}) {
+		t.Errorf("gorm idx_prio = %+v, want (p2, p1, p3)", g)
+	}
+	ixs := indexesOf(t, reflect.TypeFor[ixOrmPriority]())
+	if o := findIndex(ixs, "idx_prio"); o == nil || !reflect.DeepEqual(o.Columns, []string{"p2", "p1"}) {
+		t.Errorf("orm idx_prio = %+v, want (p2, p1)", o)
+	}
+	if u := findIndex(ixs, "ux_pair"); u == nil || !u.Unique || !reflect.DeepEqual(u.Columns, []string{"u2", "u1"}) {
+		t.Errorf("orm ux_pair = %+v, want unique (u2, u1)", u)
+	}
+}
+
+func TestIndexRepeatedEntriesOnOneField(t *testing.T) {
+	ixs := indexesOf(t, reflect.TypeFor[ixTwoIndexes]())
+	a, b := findIndex(ixs, "idx_a"), findIndex(ixs, "idx_b")
+	if a == nil || !reflect.DeepEqual(a.Columns, []string{"owner"}) {
+		t.Errorf("idx_a = %+v, want (owner)", a)
+	}
+	if b == nil || !reflect.DeepEqual(b.Columns, []string{"owner", "kind"}) {
+		t.Errorf("idx_b = %+v, want (owner, kind)", b)
+	}
+}
+
+func TestIndexGormSubOptions(t *testing.T) {
+	ixs := indexesOf(t, reflect.TypeFor[ixGormSubOptions]())
+	if c := findIndex(ixs, "ux_ix_sub_code"); c == nil || !c.Unique {
+		t.Errorf("index:,unique = %+v, want unique ux_ix_sub_code (indexes %+v)", c, ixs)
+	}
+	r := findIndex(ixs, "idx_live")
+	if r == nil || !r.Unique || r.Where != "region <> ''" {
+		t.Errorf("idx_live = %+v, want unique with where", r)
+	}
+	if findIndex(ixs, "idx_sorted") == nil {
+		t.Errorf("idx_sorted missing: %+v", ixs)
+	}
+	for _, ix := range ixs {
+		if strings.ContainsAny(ix.Name, ",:") {
+			t.Errorf("option leaked into index name %q", ix.Name)
+		}
+	}
+	s, _ := SchemaOf[ixGormSubOptions]()
+	stmts, err := indexSQL(s, sqlgen.Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(stmts, `CREATE UNIQUE INDEX "idx_live" ON "ix_sub" ("region") WHERE region <> ''`) {
+		t.Errorf("postgres stmts = %q", stmts)
+	}
+	if _, err := indexSQL(s, sqlgen.MySQL); err == nil || !strings.Contains(err.Error(), "partial") {
+		t.Errorf("MySQL with a where predicate: err = %v, want a no-partial-index error", err)
+	}
+}
+
+func TestIndexResolutionErrors(t *testing.T) {
+	cases := []struct {
+		typ  reflect.Type
+		want string
+	}{
+		{reflect.TypeFor[ixClash](), "unique on one field and non-unique"},
+		{reflect.TypeFor[ixWhereClash](), "conflicting where"},
+		{reflect.TypeFor[ixUnsupported](), `"length:10" is not supported`},
+		{reflect.TypeFor[ixUnsupportedSort](), "sort order"},
+		{reflect.TypeFor[ixDupColumn](), "listed twice"},
+	}
+	for _, c := range cases {
+		_, err := SchemaOfType(c.typ)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", c.typ.Name(), err, c.want)
+		}
+	}
+}
+
+func TestIndexOrmTagErrors(t *testing.T) {
+	for _, tag := range []string{"a,index::2", "a,index:idx:x", "a,unique:idx_u"} {
+		if _, err := ormIndexDecls("A", tag); err == nil {
+			t.Errorf("ormIndexDecls(%q) = nil error", tag)
+		}
+	}
+	if d, err := ormIndexDecls("A", "a,unique:false"); err != nil || len(d) != 0 {
+		t.Errorf("unique:false = %+v, %v; want no index", d, err)
+	}
+}
+
+func TestIndexSoftDelete(t *testing.T) {
+	ixs := indexesOf(t, reflect.TypeFor[ixSoftDelete]())
+	names := make([]string, len(ixs))
+	for i, ix := range ixs {
+		names[i] = ix.Name
+	}
+	want := []string{"ux_ix_soft_email", "ix_ix_soft_slug", "ix_ix_soft_deleted_at"}
+	if !reflect.DeepEqual(names, want) {
+		t.Fatalf("index names = %v, want %v", names, want)
+	}
+	if !ixs[0].LiveRowsOnly || !ixs[2].Implied {
+		t.Errorf("indexes = %+v", ixs)
+	}
+	s, _ := SchemaOf[ixSoftDelete]()
+	cases := []struct {
+		d    dialect.Dialect
+		want string
+	}{
+		{sqlgen.SQLite, `CREATE UNIQUE INDEX "ux_ix_soft_email" ON "ix_soft" ("email") WHERE "deleted_at" IS NULL`},
+		{sqlgen.Postgres, `CREATE UNIQUE INDEX "ux_ix_soft_email" ON "ix_soft" ("email") WHERE "deleted_at" IS NULL`},
+		{sqlgen.MSSQL, `CREATE UNIQUE INDEX [ux_ix_soft_email] ON [ix_soft] ([email]) WHERE [deleted_at] IS NULL`},
+		{sqlgen.MySQL, "CREATE UNIQUE INDEX `ux_ix_soft_email` ON `ix_soft` ((CASE WHEN `deleted_at` IS NULL THEN `email` ELSE NULL END))"},
+	}
+	for _, c := range cases {
+		stmts, err := indexSQL(s, c.d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stmts[0] != c.want {
+			t.Errorf("%s: %s\nwant %s", c.d.Name(), stmts[0], c.want)
+		}
+		if !strings.Contains(stmts[2], "deleted_at") || strings.Contains(stmts[2], "UNIQUE") {
+			t.Errorf("%s: soft-delete index = %s", c.d.Name(), stmts[2])
+		}
+	}
+	// A declared index on the soft-delete column replaces the implied one.
+	ixs = indexesOf(t, reflect.TypeFor[ixSoftDeleteIndexed]())
+	if len(ixs) != 1 || ixs[0].Implied || ixs[0].Name != "ix_ix_soft_indexed_deleted_at" {
+		t.Errorf("declared soft-delete index = %+v", ixs)
+	}
+}
+
+func TestIndexUniqueAndIndexOnOneField(t *testing.T) {
+	ixs := indexesOf(t, reflect.TypeFor[ixUniqueAndIndex]())
+	if len(ixs) != 1 || ixs[0].Name != "ux_ix_unique_and_index_name" {
+		t.Errorf("indexes = %+v, want only the unique index", ixs)
+	}
+	s, _ := SchemaOf[ixUniqueAndIndex]()
+	if f := s.Fields[1]; !f.Unique || f.HasIndex {
+		t.Errorf("field %s: Unique = %v, HasIndex = %v; want true, false", f.GoName, f.Unique, f.HasIndex)
+	}
+}
+
+func TestNormalizeSQL(t *testing.T) {
+	cases := map[string]string{
+		`"deleted_at" IS NULL`:                                         "deleted_at is null",
+		`(deleted_at IS NULL)`:                                         "deleted_at is null",
+		`([deleted_at] IS NULL)`:                                       "deleted_at is null",
+		"`Deleted_At`  IS\n NULL":                                      "deleted_at is null",
+		`((status)::text = 'Active'::text)`:                            "(status) = 'Active'",
+		`(a = 'It''s') AND (b IS NOT NULL)`:                            "(a = 'It''s') and (b is not null)",
+		"(case when (`deleted_at` is null) then `name` else NULL end)": "case when (deleted_at is null) then name else null end",
+	}
+	for in, want := range cases {
+		if got := normalizeSQL(in); got != want {
+			t.Errorf("normalizeSQL(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if !samePredicate(`("x" > 0) AND "deleted_at" IS NULL`, `((x > 0) AND (deleted_at IS NULL))`) {
+		t.Error("samePredicate should ignore parenthesisation")
+	}
+	if samePredicate(`"deleted_at" IS NULL`, ``) {
+		t.Error("a partial and a full index must differ")
+	}
+}
+
+func TestLiveRowsKeys(t *testing.T) {
+	cols, scope, ok := liveRowsKeys([]string{
+		"(case when (`deleted_at` is null) then `a` else NULL end)",
+		"(case when (`deleted_at` is null) then `b` else NULL end)",
+	})
+	if !ok || scope != "deleted_at" || !reflect.DeepEqual(cols, []string{"a", "b"}) {
+		t.Errorf("liveRowsKeys = %v, %q, %v", cols, scope, ok)
+	}
+	if _, _, ok := liveRowsKeys([]string{"lower(`name`)"}); ok {
+		t.Error("an arbitrary expression must not decode")
+	}
+}
+
+func TestIndexDropAndRecreateSQL(t *testing.T) {
+	live := indexSpec{Name: "uni_t_email", Table: "t", Columns: []string{"email"}, Unique: true, Constraint: true}
+	if got := dropIndexSQL(sqlgen.Postgres, live); got != `ALTER TABLE "t" DROP CONSTRAINT "uni_t_email";` {
+		t.Errorf("postgres drop constraint = %s", got)
+	}
+	if got := dropIndexSQL(sqlgen.SQLite, live); !strings.HasPrefix(got, "-- ") {
+		t.Errorf("sqlite drop constraint should be a note, got %s", got)
+	}
+	if got := recreateIndexSQL(sqlgen.MSSQL, live); got != `ALTER TABLE [t] ADD CONSTRAINT [uni_t_email] UNIQUE ([email]);` {
+		t.Errorf("mssql recreate constraint = %s", got)
+	}
+	plain := indexSpec{Name: "ix", Table: "t", Columns: []string{"a"}}
+	if got := dropIndexSQL(sqlgen.MySQL, plain); got != "DROP INDEX `ix` ON `t`;" {
+		t.Errorf("mysql drop = %s", got)
+	}
+	if got := dropIndexSQL(sqlgen.SQLite, plain); got != `DROP INDEX "ix";` {
+		t.Errorf("sqlite drop = %s", got)
+	}
+	scoped := indexSpec{Name: "ux", Table: "t", Columns: []string{"a"}, Unique: true, Where: "deleted_at IS NULL"}
+	if got := recreateIndexSQL(sqlgen.MySQL, scoped); !strings.Contains(got, "CASE WHEN `deleted_at` IS NULL THEN `a` ELSE NULL END") {
+		t.Errorf("mysql recreate scoped = %s", got)
+	}
+}

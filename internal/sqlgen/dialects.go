@@ -60,6 +60,22 @@ func (sqliteDialect) ColumnsQuery(table string) string {
 func (sqliteDialect) IndexesQuery(table string) string {
 	return "SELECT name FROM pragma_index_list(" + sqlLit(table) + ")"
 }
+
+// IndexDefinitionsQuery reads pragma_index_list / pragma_index_info; origin
+// tells a CREATE INDEX ('c') from a UNIQUE constraint ('u') and the primary key
+// ('pk', excluded). The partial predicate is the text after WHERE in the stored
+// CREATE INDEX statement (whitespace normalised in place, so offsets agree).
+func (sqliteDialect) IndexDefinitionsQuery(table string) string {
+	flat := "replace(replace(replace(m.sql, char(10), ' '), char(13), ' '), char(9), ' ')"
+	return `SELECT il.name AS name, ii.seqno AS seq, ii.name AS col, NULL AS expr,
+	il."unique" AS uniq, CASE WHEN il.origin = 'u' THEN 1 ELSE 0 END AS cons,
+	CASE WHEN il.partial = 1 THEN trim(substr(m.sql, instr(upper(` + flat + `), ' WHERE ') + 7)) END AS pred
+FROM pragma_index_list(` + sqlLit(table) + `) il
+JOIN pragma_index_info(il.name) ii
+LEFT JOIN sqlite_master m ON m.type = 'index' AND m.name = il.name
+WHERE il.origin <> 'pk'
+ORDER BY il.name, ii.seqno`
+}
 func (sqliteDialect) TablesQuery() string {
 	return "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
 }
@@ -364,6 +380,27 @@ WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = current_schema()`
 func (postgresDialect) IndexesQuery(table string) string {
 	return "SELECT indexname AS name FROM pg_indexes WHERE tablename = " + sqlLit(table)
 }
+
+// IndexDefinitionsQuery reads pg_index for the table in the current schema: key
+// columns from indkey (0 = an expression, rendered by pg_get_indexdef), the
+// predicate from indpred, and constraint backing from pg_constraint.
+func (postgresDialect) IndexDefinitionsQuery(table string) string {
+	return `SELECT i.relname AS name, k.n AS seq,
+	CASE WHEN k.attnum > 0 THEN a.attname::text END AS col,
+	CASE WHEN k.attnum = 0 THEN pg_get_indexdef(ix.indexrelid, k.n::int, true) END AS expr,
+	CASE WHEN ix.indisunique THEN 1 ELSE 0 END AS uniq,
+	CASE WHEN EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = ix.indexrelid AND c.contype = 'u') THEN 1 ELSE 0 END AS cons,
+	pg_get_expr(ix.indpred, ix.indrelid) AS pred
+FROM pg_index ix
+JOIN pg_class t ON t.oid = ix.indrelid
+JOIN pg_class i ON i.oid = ix.indexrelid
+JOIN pg_namespace ns ON ns.oid = t.relnamespace
+CROSS JOIN LATERAL unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, n)
+LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+WHERE t.relname = ` + sqlLit(table) + ` AND ns.nspname = current_schema()
+	AND NOT ix.indisprimary AND k.n <= ix.indnkeyatts
+ORDER BY i.relname, k.n`
+}
 func (postgresDialect) TablesQuery() string {
 	return "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"
 }
@@ -445,6 +482,18 @@ WHERE table_schema = DATABASE() AND referenced_table_name IS NOT NULL`
 }
 func (mysqlDialect) IndexesQuery(table string) string {
 	return "SELECT DISTINCT index_name AS name FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = " + sqlLit(table)
+}
+
+// IndexDefinitionsQuery reads information_schema.statistics. MySQL has no
+// partial indexes (pred is always NULL); a functional key part has a NULL
+// column and its text in EXPRESSION. A UNIQUE constraint is an ordinary unique
+// index here, so cons is 0.
+func (mysqlDialect) IndexDefinitionsQuery(table string) string {
+	return `SELECT index_name AS name, seq_in_index AS seq, column_name AS col, expression AS expr,
+	CASE WHEN non_unique = 0 THEN 1 ELSE 0 END AS uniq, 0 AS cons, NULL AS pred
+FROM information_schema.statistics
+WHERE table_schema = DATABASE() AND table_name = ` + sqlLit(table) + ` AND index_name <> 'PRIMARY'
+ORDER BY index_name, seq_in_index`
 }
 func (mysqlDialect) TablesQuery() string {
 	return "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name"
@@ -532,6 +581,18 @@ JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id 
 }
 func (mssqlDialect) IndexesQuery(table string) string {
 	return "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(" + sqlLit(table) + ") AND name IS NOT NULL"
+}
+
+// IndexDefinitionsQuery reads sys.indexes / sys.index_columns (key columns only,
+// INCLUDE columns excluded); a filtered index carries its filter_definition.
+func (mssqlDialect) IndexDefinitionsQuery(table string) string {
+	return `SELECT i.name AS name, ic.key_ordinal AS seq, c.name AS col, CAST(NULL AS NVARCHAR(1)) AS expr,
+	CAST(i.is_unique AS INT) AS uniq, CAST(i.is_unique_constraint AS INT) AS cons, i.filter_definition AS pred
+FROM sys.indexes i
+JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
+JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+WHERE i.object_id = OBJECT_ID(` + sqlLit(table) + `) AND i.is_primary_key = 0 AND i.name IS NOT NULL
+ORDER BY i.name, ic.key_ordinal`
 }
 func (mssqlDialect) TablesQuery() string {
 	return "SELECT name FROM sys.tables ORDER BY name"

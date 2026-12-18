@@ -156,6 +156,27 @@ type QueryPlanExplainer interface {
 	QueryPlanSQL(stmt string) string
 }
 
+// IndexDefinitionIntrospector is an optional capability (checked separately from
+// [IndexIntrospector], which lists names only) describing each index of an
+// existing table by definition, so auto-migrate can recognise an equivalent
+// index under any name. IndexDefinitionsQuery returns SQL yielding one row per
+// index key part, ordered by index name then key position, the FIXED seven-column
+// shape:
+//
+//	name  TEXT     -- index name
+//	seq   INTEGER  -- position of the key part within the index
+//	col   TEXT     -- key column, or NULL for an expression key part
+//	expr  TEXT     -- the expression of an expression key part, else NULL
+//	uniq  INTEGER  -- 1 if the index is unique, else 0
+//	cons  INTEGER  -- 1 if the index backs a UNIQUE table constraint, else 0
+//	pred  TEXT     -- the partial-index predicate, or NULL for a full index
+//
+// Indexes backing the primary key are excluded; indexes backing UNIQUE
+// constraints are included.
+type IndexDefinitionIntrospector interface {
+	IndexDefinitionsQuery(table string) string
+}
+
 // SearchKind distinguishes the sidecar kinds a [SearchProvisioner] builds.
 type SearchKind int
 

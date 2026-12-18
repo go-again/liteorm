@@ -153,12 +153,18 @@ func buildMigrateConfig(opts []MigrateOption) migrateConfig {
 // schema — the shared core of AutoMigrate[T] and AutoMigrateAll.
 func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig) error {
 	d := sess.Dialect()
+	// Render every index first: one the dialect can't build fails here, before
+	// any DDL runs.
+	creates, err := indexSQL(s, d)
+	if err != nil {
+		return err
+	}
 	existing, _ := tryIntrospect(ctx, sess, s.Table)
 	if len(existing) == 0 {
 		if _, err := sess.ExecContext(ctx, createTableSQL(s, d, foreignKeysFor(s, cfg))); err != nil {
 			return err
 		}
-		for _, stmt := range indexSQL(s, d) {
+		for _, stmt := range creates {
 			if _, err := sess.ExecContext(ctx, stmt); err != nil {
 				return err
 			}
@@ -349,29 +355,95 @@ func DropSearchIndexes[T any](ctx context.Context, sess liteorm.Session) error {
 	return nil
 }
 
-// syncIndexes creates any model-declared index missing from the live table. It is
-// a no-op when the dialect can't list indexes (the capability is optional), so a
-// backend without index introspection simply skips this additive step.
+// syncIndexes creates every model index the live table has no equivalent of
+// (see planIndexes). It never drops or replaces an index: a superseded one is
+// left in place and reported by Diff / GenerateMigration.
 func syncIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect.Dialect) error {
-	if _, ok := sess.Dialect().(dialect.IndexIntrospector); !ok {
-		return nil // optional capability — skip the additive index sync
-	}
-	names, err := IntrospectIndexes(ctx, sess, s.Table)
+	plan, err := planIndexes(ctx, sess, s, d)
 	if err != nil {
 		return err
 	}
-	live := make(map[string]bool, len(names))
-	for _, n := range names {
-		live[strings.ToLower(n)] = true
-	}
-	for _, def := range indexDefs(s, d) {
-		if !live[strings.ToLower(def.Name)] {
-			if _, err := sess.ExecContext(ctx, def.SQL); err != nil {
-				return err
-			}
+	for _, c := range plan.create {
+		stmt, err := createIndexSQL(d, c.spec)
+		if err != nil {
+			return err
+		}
+		if _, err := sess.ExecContext(ctx, stmt); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// plannedIndex pairs a model index with its rendering and, when it supersedes
+// one, the live index.
+type plannedIndex struct {
+	model Index
+	spec  indexSpec
+	info  IndexInfo // superseded live index (changed only)
+	live  indexSpec // superseded live index, rendered (changed only)
+}
+
+// indexPlan is the outcome of comparing the model's indexes with the live
+// table's: the ones to create, and the live ones the model supersedes.
+type indexPlan struct {
+	create  []plannedIndex
+	changed []plannedIndex
+}
+
+// planIndexes compares the model's indexes with the live table. With
+// [dialect.IndexDefinitionIntrospector], a model index is satisfied by any live
+// index with the same ordered columns, uniqueness and an equivalent predicate,
+// whatever its name. A live index with the same columns and uniqueness but a
+// different predicate, or with the same name but a different definition, is
+// superseded: it is reported, and nothing is created (creating would duplicate
+// it, or fail on the name). Dialects with only [dialect.IndexIntrospector] match
+// by name; dialects with neither plan nothing.
+func planIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect.Dialect) (indexPlan, error) {
+	var plan indexPlan
+	specs := modelIndexSpecs(s, d)
+	if _, ok := d.(dialect.IndexDefinitionIntrospector); !ok {
+		if _, ok := d.(dialect.IndexIntrospector); !ok {
+			return plan, nil // optional capability — skip the additive index sync
+		}
+		names, err := IntrospectIndexes(ctx, sess, s.Table)
+		if err != nil {
+			return plan, err
+		}
+		for i, spec := range specs {
+			if !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, spec.Name) }) {
+				plan.create = append(plan.create, plannedIndex{model: s.Indexes[i], spec: spec})
+			}
+		}
+		return plan, nil
+	}
+	live, err := IntrospectIndexDefinitions(ctx, sess, s.Table)
+	if err != nil {
+		return plan, err
+	}
+	for i, spec := range specs {
+		p := plannedIndex{model: s.Indexes[i], spec: spec}
+		shape := func(l IndexInfo) bool { return l.Unique == spec.Unique && sameColumns(l.Columns, spec.Columns) }
+		if slices.ContainsFunc(live, func(l IndexInfo) bool { return shape(l) && samePredicate(l.Where, spec.Where) }) {
+			continue
+		}
+		j := slices.IndexFunc(live, shape)
+		if j < 0 {
+			j = slices.IndexFunc(live, func(l IndexInfo) bool { return strings.EqualFold(l.Name, spec.Name) })
+		}
+		if j < 0 {
+			plan.create = append(plan.create, p)
+			continue
+		}
+		l := live[j]
+		p.info = l
+		p.live = indexSpec{
+			Name: l.Name, Table: s.Table, Columns: l.Columns, Unique: l.Unique, Where: l.Where, Constraint: l.Constraint,
+			Opaque: slices.ContainsFunc(l.Columns, func(c string) bool { return strings.HasPrefix(c, "(") }),
+		}
+		plan.changed = append(plan.changed, p)
+	}
+	return plan, nil
 }
 
 // foreignKey is a FOREIGN KEY (Column) REFERENCES RefTable(RefColumn) constraint
@@ -513,81 +585,19 @@ func columnType(f *Field, d dialect.Dialect) string {
 	return d.ColumnType(&f.dialField)
 }
 
-// indexDef is one model-declared index: its name (used to detect whether the live
-// table already has it) and the CREATE statement that builds it.
-type indexDef struct {
-	Name string
-	SQL  string
-}
-
-// indexSQL returns just the CREATE statements (the table-creation path runs them all).
-func indexSQL(s *Schema, d dialect.Dialect) []string {
-	defs := indexDefs(s, d)
-	out := make([]string, len(defs))
-	for i, def := range defs {
-		out[i] = def.SQL
+// indexSQL renders the CREATE statement of every model index (the
+// table-creation path runs them all).
+func indexSQL(s *Schema, d dialect.Dialect) ([]string, error) {
+	specs := modelIndexSpecs(s, d)
+	out := make([]string, len(specs))
+	for i, spec := range specs {
+		stmt, err := createIndexSQL(d, spec)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = stmt
 	}
-	return out
-}
-
-// indexDefs returns every index the model declares (unique first, then non-unique
-// secondary indexes), each paired with its name so the additive sync can create
-// only the ones the live table is missing.
-func indexDefs(s *Schema, d dialect.Dialect) []indexDef {
-	var out []indexDef
-	for _, f := range s.Fields {
-		if !f.Unique {
-			continue
-		}
-		name := "ux_" + s.Table + "_" + f.Column
-		var b strings.Builder
-		b.WriteString("CREATE UNIQUE INDEX ")
-		b.Write(d.QuoteIdent(nil, name))
-		b.WriteString(" ON ")
-		b.Write(d.QuoteIdent(nil, s.Table))
-		switch {
-		case s.SoftDelete != nil && d.Name() == "mysql":
-			// MySQL has no partial index; a functional index returning NULL for
-			// soft-deleted rows excludes them from uniqueness (NULLs are distinct).
-			b.WriteString(" ((CASE WHEN ")
-			b.Write(d.QuoteIdent(nil, s.SoftDelete.Column))
-			b.WriteString(" IS NULL THEN ")
-			b.Write(d.QuoteIdent(nil, f.Column))
-			b.WriteString(" ELSE NULL END))")
-		case s.SoftDelete != nil:
-			// Partial/filtered unique index (SQLite, Postgres, MSSQL).
-			b.WriteString(" (")
-			b.Write(d.QuoteIdent(nil, f.Column))
-			b.WriteString(") WHERE ")
-			b.Write(d.QuoteIdent(nil, s.SoftDelete.Column))
-			b.WriteString(" IS NULL")
-		default:
-			b.WriteString(" (")
-			b.Write(d.QuoteIdent(nil, f.Column))
-			b.WriteByte(')')
-		}
-		out = append(out, indexDef{Name: name, SQL: b.String()})
-	}
-	// Non-unique secondary indexes (orm/gorm "index").
-	for _, f := range s.Fields {
-		if !f.HasIndex || f.Unique { // a unique field already has an index above
-			continue
-		}
-		name := f.IndexName
-		if name == "" {
-			name = "ix_" + s.Table + "_" + f.Column
-		}
-		var b strings.Builder
-		b.WriteString("CREATE INDEX ")
-		b.Write(d.QuoteIdent(nil, name))
-		b.WriteString(" ON ")
-		b.Write(d.QuoteIdent(nil, s.Table))
-		b.WriteString(" (")
-		b.Write(d.QuoteIdent(nil, f.Column))
-		b.WriteByte(')')
-		out = append(out, indexDef{Name: name, SQL: b.String()})
-	}
-	return out
+	return out, nil
 }
 
 func createJoinTableSQL(rel *Relation, ownerPK *Field, d dialect.Dialect) string {

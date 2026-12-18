@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 
 	liteorm "liteorm.org"
@@ -207,6 +209,97 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 	return out, rows.Err()
 }
 
+// IndexInfo describes one live index by definition. Indexes backing the primary
+// key are not reported.
+type IndexInfo struct {
+	Name string
+	// Columns are the key columns in order. An expression key part that is not
+	// a plain column appears as "(<expression>)".
+	Columns []string
+	Unique  bool
+	// Where is the partial-index predicate as the catalog reports it, empty for
+	// a full index. On MySQL, a functional index whose every key part is
+	// CASE WHEN <c> IS NULL THEN <col> ELSE NULL END — the shape AutoMigrate
+	// builds for a soft-delete unique index — is reported as the plain columns
+	// with Where "<c> IS NULL", so it compares equal to its partial-index form.
+	Where string
+	// Constraint reports an index backing a UNIQUE table constraint (dropped
+	// through the constraint, not DROP INDEX).
+	Constraint bool
+}
+
+// IntrospectIndexDefinitions describes every non-primary-key index on table via
+// the dialect's [dialect.IndexDefinitionIntrospector] capability. It errors when
+// the dialect cannot describe indexes. A missing table yields no indexes.
+func IntrospectIndexDefinitions(ctx context.Context, sess liteorm.Session, table string) ([]IndexInfo, error) {
+	intro, ok := sess.Dialect().(dialect.IndexDefinitionIntrospector)
+	if !ok {
+		return nil, fmt.Errorf("orm: dialect %q does not support index definition introspection", sess.Dialect().Name())
+	}
+	rows, err := sess.QueryContext(ctx, intro.IndexDefinitionsQuery(table))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []IndexInfo
+	pos := map[string]int{}
+	exprs := map[string][]string{}
+	for rows.Next() {
+		var (
+			name           string
+			seq, uniq, cns int64
+			col, expr, prd sql.NullString
+		)
+		if err := rows.Scan(&name, &seq, &col, &expr, &uniq, &cns, &prd); err != nil {
+			return nil, err
+		}
+		i, seen := pos[name]
+		if !seen {
+			i = len(out)
+			pos[name] = i
+			out = append(out, IndexInfo{Name: name, Unique: uniq != 0, Constraint: cns != 0, Where: strings.TrimSpace(prd.String)})
+		}
+		switch {
+		case col.Valid && col.String != "":
+			out[i].Columns = append(out[i].Columns, col.String)
+		case expr.Valid && expr.String != "":
+			out[i].Columns = append(out[i].Columns, "("+expr.String+")")
+			exprs[name] = append(exprs[name], expr.String)
+		default:
+			out[i].Columns = append(out[i].Columns, "(<expression>)")
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if e := exprs[out[i].Name]; len(e) == len(out[i].Columns) && out[i].Where == "" {
+			if cols, scope, ok := liveRowsKeys(e); ok {
+				out[i].Columns, out[i].Where = cols, scope+" IS NULL"
+			}
+		}
+	}
+	return out, nil
+}
+
+// liveRowsKey matches a normalised CASE WHEN <scope> IS NULL THEN <col> ELSE
+// NULL END key part — a column constrained only while <scope> is NULL.
+var liveRowsKey = regexp.MustCompile(`^case when \(?([a-z0-9_$]+) is null\)? then \(?([a-z0-9_$]+)\)? else null end$`)
+
+// liveRowsKeys decodes an all-functional index whose every key part is the
+// live-rows CASE shape over one shared scope column.
+func liveRowsKeys(exprs []string) (cols []string, scope string, ok bool) {
+	for _, e := range exprs {
+		m := liveRowsKey.FindStringSubmatch(normalizeSQL(e))
+		if m == nil || (scope != "" && scope != m[1]) {
+			return nil, "", false
+		}
+		scope = m[1]
+		cols = append(cols, m[2])
+	}
+	return cols, scope, len(cols) > 0
+}
+
 // tryIntrospect lists columns when the dialect supports introspection; it returns
 // a non-nil error (used as a signal to fall back to CREATE TABLE) otherwise.
 func tryIntrospect(ctx context.Context, sess liteorm.Session, table string) ([]ColumnMeta, error) {
@@ -225,28 +318,55 @@ type ColumnChange struct {
 	To     string
 }
 
+// IndexChange is a live index the model supersedes: one with the model index's
+// columns and uniqueness but a different predicate (e.g. a full unique index
+// where the soft-delete model declares a partial one), or one with the model
+// index's name but a different definition. AutoMigrate never replaces it; it
+// is reported for a reviewable migration.
+type IndexChange struct {
+	Live  IndexInfo // the index in the database
+	Model Index     // the model index that replaces it
+}
+
 // Changes is a schema diff between the model T and the live table.
 type Changes struct {
 	Table   string
 	Added   []*Field       // in the model, missing in the DB (additive)
 	Removed []ColumnMeta   // in the DB, missing from the model (destructive to drop)
 	Changed []ColumnChange // present on both sides with a different type (reviewable)
+	// AddedIndexes are model indexes with no equivalent live index — what
+	// AutoMigrate creates. A live index is equivalent when it has the same
+	// ordered columns, uniqueness and predicate, under any name.
+	AddedIndexes []Index
+	// ChangedIndexes are live indexes the model supersedes (reviewable only).
+	ChangedIndexes []IndexChange
 }
 
 // Empty reports whether the model and the live table already agree.
 func (c Changes) Empty() bool {
-	return len(c.Added) == 0 && len(c.Removed) == 0 && len(c.Changed) == 0
+	return len(c.Added) == 0 && len(c.Removed) == 0 && len(c.Changed) == 0 &&
+		len(c.AddedIndexes) == 0 && len(c.ChangedIndexes) == 0
 }
 
-// Diff compares the model T against the live table's columns.
+// Diff compares the model T against the live table's columns and indexes.
+// Index changes need index introspection: with [dialect.IndexDefinitionIntrospector]
+// indexes are matched by definition; with only [dialect.IndexIntrospector], by
+// name (and ChangedIndexes stays empty); with neither, no index changes are reported.
 func Diff[T any](ctx context.Context, sess liteorm.Session) (Changes, error) {
 	s, err := SchemaOf[T]()
 	if err != nil {
 		return Changes{}, err
 	}
+	ch, _, err := diffSchema(ctx, sess, s)
+	return ch, err
+}
+
+// diffSchema is Diff for a resolved schema; it also returns the index plan so
+// GenerateMigration can render the index changes.
+func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, indexPlan, error) {
 	existing, err := IntrospectColumns(ctx, sess, s.Table)
 	if err != nil {
-		return Changes{}, err
+		return Changes{}, indexPlan{}, err
 	}
 	d := sess.Dialect()
 	model := map[string]bool{}
@@ -274,19 +394,32 @@ func Diff[T any](ctx context.Context, sess liteorm.Session) (Changes, error) {
 			ch.Removed = append(ch.Removed, c)
 		}
 	}
-	return ch, nil
+	plan, err := planIndexes(ctx, sess, s, d)
+	if err != nil {
+		return Changes{}, indexPlan{}, err
+	}
+	for _, c := range plan.create {
+		ch.AddedIndexes = append(ch.AddedIndexes, c.model)
+	}
+	for _, c := range plan.changed {
+		ch.ChangedIndexes = append(ch.ChangedIndexes, IndexChange{Live: c.info, Model: c.model})
+	}
+	return ch, plan, nil
 }
 
 // GenerateMigration computes the diff for T and returns reviewable up/down SQL —
 // it does NOT execute anything (the two-track model: additive changes auto-apply
 // via AutoMigrate; destructive ones are emitted here for review). Added columns
-// become ADD/DROP; removed columns become a commented destructive DROP.
+// become ADD/DROP; removed columns become a commented destructive DROP. Added
+// indexes become CREATE/DROP INDEX; a superseded live index becomes DROP of the
+// live index plus CREATE of the model's, and the down SQL restores it. Down
+// statements are in reverse order of the up statements they undo.
 func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, down string, err error) {
 	s, err := SchemaOf[T]()
 	if err != nil {
 		return "", "", err
 	}
-	ch, err := Diff[T](ctx, sess)
+	ch, plan, err := diffSchema(ctx, sess, s)
 	if err != nil {
 		return "", "", err
 	}
@@ -304,6 +437,23 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 		ups = append(ups, "-- reviewable type change ("+cc.From+" -> "+cc.To+"): "+alterColumnTypeSQL(d, s.Table, cc.Column, cc.To)+";")
 		downs = append(downs, "-- revert "+cc.Column+" to "+cc.From+" manually")
 	}
+	for _, c := range plan.changed {
+		create, err := createIndexSQL(d, c.spec)
+		if err != nil {
+			return "", "", err
+		}
+		ups = append(ups, dropIndexSQL(d, c.live), create+";")
+		downs = append(downs, recreateIndexSQL(d, c.live), dropIndexSQL(d, c.spec))
+	}
+	for _, c := range plan.create {
+		create, err := createIndexSQL(d, c.spec)
+		if err != nil {
+			return "", "", err
+		}
+		ups = append(ups, create+";")
+		downs = append(downs, dropIndexSQL(d, c.spec))
+	}
+	slices.Reverse(downs)
 	return strings.Join(ups, "\n"), strings.Join(downs, "\n"), nil
 }
 
