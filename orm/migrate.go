@@ -113,7 +113,8 @@ func (c *migrateConfig) recordOptErr(err error) {
 // PreviousTableNames method, or WithPreviousTableNames) adopts the one that still
 // exists by renaming it to the current table, so a renamed model keeps its data;
 // an ambiguous state (both tables holding rows, or several previous tables) is an
-// error with nothing touched. See WithPreviousTableNames.
+// error raised before anything changes. See WithPreviousTableNames for the rules
+// and for what is atomic on which dialect.
 func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...MigrateOption) error {
 	s, err := SchemaOf[T]()
 	if err != nil {
@@ -142,10 +143,14 @@ func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...Migra
 // per model.
 //
 // Every model is resolved, and every previous-table adoption (see
-// WithPreviousTableNames) is planned and applied, before any table is created or
-// synced — so a foreign key from one adopted table to another still resolves, and
-// an invalid adoption anywhere in the set leaves every table untouched. Only a
-// model's PreviousTableNames method declares previous names here;
+// WithPreviousTableNames) is planned and applied as one unit, before any table is
+// created or synced — so a foreign key from one adopted table to another still
+// resolves. Empty current tables are dropped before any rename, referencing
+// tables first. An invalid adoption anywhere in the set is reported before
+// anything changes; on a dialect with transactional DDL (SQLite, Postgres, SQL
+// Server) the drops and renames also run in one transaction, so a failure part way
+// rolls all of them back (on MySQL it leaves the earlier statements applied). Only
+// a model's PreviousTableNames method declares previous names here;
 // WithPreviousTableNames needs the generic AutoMigrate[T].
 func AutoMigrateAll(ctx context.Context, sess liteorm.Session, models ...any) error {
 	schemas := make([]*Schema, 0, len(models))

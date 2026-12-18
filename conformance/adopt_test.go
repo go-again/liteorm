@@ -240,6 +240,13 @@ type adDoc struct {
 func (adDoc) TableName() string            { return "ad_docs" }
 func (adDoc) PreviousTableNames() []string { return []string{"ad_old_docs"} }
 
+type adDocOld struct {
+	ID   int64
+	Body string `fts:""`
+}
+
+func (adDocOld) TableName() string { return "ad_old_docs" }
+
 type adOwner struct {
 	ID   int64
 	Name string
@@ -348,12 +355,31 @@ func TestAdoptPreviousTableRules(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := orm.AutoMigrate[adItem](ctx, db, prev)
-		if err == nil || !strings.Contains(err.Error(), `"ad_old_items"`) || !strings.Contains(err.Error(), `"ad_items"`) {
-			t.Fatalf("err = %v, want an error naming both tables", err)
+		if err == nil || !strings.Contains(err.Error(), "both tables have rows") {
+			t.Fatalf("err = %v, want an error saying both tables have rows", err)
 		}
 		if countRows(t, db, "ad_items") != 1 || countRows(t, db, "ad_old_items") != 1 {
 			t.Fatal("refused adoption touched a table")
 		}
+	})
+
+	t.Run("CurrentHasRowsPreviousEmpty", func(t *testing.T) {
+		db := open(t)
+		seed(t, db) // previous table exists, empty
+		if err := orm.AutoMigrate[adItem](ctx, db); err != nil {
+			t.Fatal(err)
+		}
+		if err := orm.NewRepo[adItem](db).Create(ctx, &adItem{Name: "new"}); err != nil {
+			t.Fatal(err)
+		}
+		err := orm.AutoMigrate[adItem](ctx, db, prev)
+		if err == nil ||
+			!strings.Contains(err.Error(), `"ad_items" already has rows`) ||
+			!strings.Contains(err.Error(), `previous table "ad_old_items" is empty`) ||
+			!strings.Contains(err.Error(), "remove it from the model's previous table names") {
+			t.Fatalf("err = %v, want it to name the table with rows, the empty previous table, and both fixes", err)
+		}
+		assertTables(t, db, map[string]bool{"ad_items": true, "ad_old_items": true})
 	})
 
 	t.Run("SeveralPrevious", func(t *testing.T) {
@@ -407,16 +433,57 @@ func TestAdoptPreviousTableRules(t *testing.T) {
 		assertTables(t, db, map[string]bool{"ad_items": false})
 	})
 
-	t.Run("SearchSidecarRefused", func(t *testing.T) {
+	t.Run("SearchSidecarAbsentAdopts", func(t *testing.T) {
+		// A model that declares search indexes adopts when no sidecar exists yet;
+		// AutoMigrate then provisions the sidecars on the adopted table.
 		db := open(t)
 		if _, err := db.ExecContext(ctx, `CREATE TABLE ad_old_docs (id INTEGER PRIMARY KEY, body TEXT)`); err != nil {
 			t.Fatal(err)
 		}
-		err := orm.AutoMigrate[adDoc](ctx, db)
-		if err == nil || !strings.Contains(err.Error(), "search") {
-			t.Fatalf("err = %v, want a search-sidecar refusal", err)
+		if err := orm.AutoMigrate[adDoc](ctx, db); err != nil {
+			t.Fatal(err)
 		}
-		assertTables(t, db, map[string]bool{"ad_docs": false, "ad_old_docs": true})
+		assertTables(t, db, map[string]bool{"ad_docs": true, "ad_old_docs": false, "ad_docs_fts": true})
+	})
+
+	t.Run("SearchSidecarPresentRefused", func(t *testing.T) {
+		db := open(t)
+		if err := orm.AutoMigrate[adDocOld](ctx, db); err != nil { // provisions ad_old_docs_fts
+			t.Fatal(err)
+		}
+		err := orm.AutoMigrate[adDoc](ctx, db)
+		if err == nil || !strings.Contains(err.Error(), "ad_old_docs_fts") {
+			t.Fatalf("err = %v, want a refusal naming the existing sidecar", err)
+		}
+		assertTables(t, db, map[string]bool{"ad_docs": false, "ad_old_docs": true, "ad_old_docs_fts": true})
+	})
+
+	t.Run("ViewIsNotAPreviousTable", func(t *testing.T) {
+		db := open(t)
+		for _, q := range []string{
+			`CREATE TABLE ad_src (id INTEGER PRIMARY KEY, name TEXT)`,
+			`CREATE VIEW ad_old_items AS SELECT id, name FROM ad_src`,
+		} {
+			if _, err := db.ExecContext(ctx, q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := orm.AutoMigrate[adItem](ctx, db, prev); err != nil {
+			t.Fatalf("a view named like a previous table must be ignored: %v", err)
+		}
+		assertTables(t, db, map[string]bool{"ad_items": true})
+		if n := countRows(t, db, "ad_old_items"); n != 0 { // the view still resolves
+			t.Fatalf("view rows = %d", n)
+		}
+	})
+
+	t.Run("CaseInsensitiveNamesDeduplicated", func(t *testing.T) {
+		db := open(t)
+		seed(t, db, "a")
+		if err := orm.AutoMigrate[adItem](ctx, db, orm.WithPreviousTableNames("AD_OLD_ITEMS", "ad_old_items")); err != nil {
+			t.Fatalf("two spellings of one SQLite table are one candidate: %v", err)
+		}
+		assertTables(t, db, map[string]bool{"ad_items": true, "ad_old_items": false})
 	})
 
 	t.Run("PolymorphicValueRefused", func(t *testing.T) {
