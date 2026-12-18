@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"liteorm.org/codec"
 	"liteorm.org/dialect"
@@ -129,9 +128,14 @@ func (s *Schema) WriteColumns(forUpdate bool) []string {
 	return out
 }
 
-var schemaCache sync.Map // reflect.Type -> *Schema (or *schemaErr)
+// schemaCache holds each type's resolved schema (or the error resolving it),
+// derived under the current naming configuration.
+var schemaCache scan.GenCache[reflect.Type, schemaResult]
 
-type schemaErr struct{ err error }
+type schemaResult struct {
+	s   *Schema
+	err error
+}
 
 // SchemaOf returns the resolved schema for T, building and caching it once.
 func SchemaOf[T any]() (*Schema, error) {
@@ -155,22 +159,11 @@ func SchemaOfType(t reflect.Type) (*Schema, error) {
 }
 
 func schemaOf(t reflect.Type) (*Schema, error) {
-	if v, ok := schemaCache.Load(t); ok {
-		if se, ok := v.(*schemaErr); ok {
-			return nil, se.err
-		}
-		return v.(*Schema), nil
-	}
-	s, err := buildSchema(t)
-	if err != nil {
-		schemaCache.LoadOrStore(t, &schemaErr{err: err})
-		return nil, err
-	}
-	actual, _ := schemaCache.LoadOrStore(t, s)
-	if se, ok := actual.(*schemaErr); ok {
-		return nil, se.err
-	}
-	return actual.(*Schema), nil
+	r := schemaCache.Get(t, func() schemaResult {
+		s, err := buildSchema(t)
+		return schemaResult{s, err}
+	})
+	return r.s, r.err
 }
 
 func buildSchema(t reflect.Type) (*Schema, error) {

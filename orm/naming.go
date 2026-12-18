@@ -47,9 +47,6 @@ func UseNamingStrategy(s NamingStrategy) {
 	} else {
 		scan.SetNaming(scan.NativeNaming)
 	}
-	schemaCache.Clear()
-	colSetCache.Clear()
-	goNameCache.Clear()
 }
 
 // UsePluralTableNames switches NativeNaming's default table names to pluralized
@@ -62,13 +59,12 @@ func UseNamingStrategy(s NamingStrategy) {
 // TableName() method always wins, regardless of this setting.
 //
 // It applies to both the orm and query front-ends (they share the naming
-// resolver). Call it once at startup, before any schema is resolved; it resets
-// the orm schema cache so a toggle takes effect, but other components may have
-// already captured a name. Register irregular plurals the rules miss with
+// resolver). Call it once at startup, before any schema is resolved; every cache
+// of derived names re-derives them after a toggle, but a component that copied
+// a name earlier keeps it. Register irregular plurals the rules miss with
 // RegisterPlural.
 func UsePluralTableNames(on bool) {
 	scan.SetPluralTableNames(on)
-	schemaCache.Clear()
 }
 
 // RegisterPlural overrides the pluralization of a single irregular word for the

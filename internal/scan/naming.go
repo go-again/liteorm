@@ -25,22 +25,25 @@ const (
 // activeNaming is the process-wide strategy; toggled via orm.UseNamingStrategy.
 var activeNaming atomic.Uint32
 
-// generation counts naming changes. Caches outside this package that derive
-// names from scan plans key on it, so a strategy switch invalidates them too.
+// generation counts naming changes. Every cache of derived names (a GenCache)
+// is stamped with it, so a strategy switch invalidates them all.
 var generation atomic.Uint64
 
-// SetNaming sets the process-wide naming strategy, drops the cached scan plans
-// so the next use re-derives column names, and advances Generation. The
-// user-facing entry point is orm.UseNamingStrategy.
+// SetNaming sets the process-wide naming strategy and advances Generation, so
+// every cache of derived names (scan plans included) re-derives them. The
+// strategy is stored before the generation advances: a reader that sees the
+// new generation also sees the new strategy. The user-facing entry point is
+// orm.UseNamingStrategy.
 func SetNaming(n Naming) {
 	activeNaming.Store(uint32(n))
-	cache.Clear()
 	generation.Add(1)
 }
 
 // Generation identifies the current naming configuration. It changes whenever
-// SetNaming or SetPluralTableNames is called; a cache of derived column or table
-// names keyed on it never serves names from an earlier configuration.
+// SetNaming or SetPluralTableNames is called. Read it before deriving names from
+// the configuration, and stamp the result with it (GenCache does both): a
+// result derived while the configuration changed then carries the older
+// generation and is never served afterwards.
 func Generation() uint64 { return generation.Load() }
 
 // ActiveNaming returns the process-wide naming strategy.

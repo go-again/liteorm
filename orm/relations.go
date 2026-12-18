@@ -5,12 +5,11 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"sync"
 
 	"liteorm.org/internal/scan"
 )
 
-var colSetCache sync.Map // reflect.Type -> map[string]bool
+var colSetCache scan.GenCache[reflect.Type, map[string]bool]
 
 // columnsOnly builds a columns-only schema (no relations) for t. The relation
 // inference helpers use it so resolving a target type's columns/PK never
@@ -29,16 +28,14 @@ func columnsOnly(t reflect.Type) *Schema {
 // columnSet returns the column names of t (no relations), cached. Used to verify
 // inferred foreign keys exist on the referenced side.
 func columnSet(t reflect.Type) map[string]bool {
-	if c, ok := colSetCache.Load(t); ok {
-		return c.(map[string]bool)
-	}
-	tmp := columnsOnly(t)
-	set := make(map[string]bool, len(tmp.Fields))
-	for _, f := range tmp.Fields {
-		set[f.Column] = true
-	}
-	actual, _ := colSetCache.LoadOrStore(t, set)
-	return actual.(map[string]bool)
+	return colSetCache.Get(t, func() map[string]bool {
+		tmp := columnsOnly(t)
+		set := make(map[string]bool, len(tmp.Fields))
+		for _, f := range tmp.Fields {
+			set[f.Column] = true
+		}
+		return set
+	})
 }
 
 func pkColumn(t reflect.Type) (string, bool) {
@@ -54,19 +51,17 @@ func pkField(t reflect.Type) *Field {
 	return tmp.PK
 }
 
-var goNameCache sync.Map // reflect.Type -> map[string]string (Go field name -> column)
+var goNameCache scan.GenCache[reflect.Type, map[string]string] // Go field name -> column
 
 func goNameColumns(t reflect.Type) map[string]string {
-	if c, ok := goNameCache.Load(t); ok {
-		return c.(map[string]string)
-	}
-	tmp := columnsOnly(t)
-	m := make(map[string]string, len(tmp.Fields))
-	for _, f := range tmp.Fields {
-		m[f.GoName] = f.Column
-	}
-	actual, _ := goNameCache.LoadOrStore(t, m)
-	return actual.(map[string]string)
+	return goNameCache.Get(t, func() map[string]string {
+		tmp := columnsOnly(t)
+		m := make(map[string]string, len(tmp.Fields))
+		for _, f := range tmp.Fields {
+			m[f.GoName] = f.Column
+		}
+		return m
+	})
 }
 
 // resolveCol maps a foreignKey/references override to a column for type t. The

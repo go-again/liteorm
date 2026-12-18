@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"iter"
 	"reflect"
-	"sync"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -34,37 +33,27 @@ func tableName[T any]() string {
 
 // colListKey caches a table-qualified column list per (type, table) — table
 // varies because a CTE/subquery aliases the same model under a different name.
-// gen is the naming generation the list was derived under (scan.Generation), so
-// switching the naming strategy never serves stale column names.
 type colListKey struct {
 	t     reflect.Type
 	table string
-	gen   uint64
 }
 
-// colSetKey caches a model's column set per naming generation.
-type colSetKey struct {
-	t   reflect.Type
-	gen uint64
-}
-
+// The column caches are stamped with the naming generation, so switching the
+// naming strategy never serves stale column names.
 var (
-	colListCache sync.Map // colListKey -> []sqlgen.Column (read-only; callers reassign, never mutate elements)
-	colSetCache  sync.Map // colSetKey -> map[string]bool (read-only)
+	colListCache scan.GenCache[colListKey, []sqlgen.Column]  // read-only; callers reassign, never mutate elements
+	colSetCache  scan.GenCache[reflect.Type, map[string]bool] // read-only
 )
 
 func columnsOf[T any](table string) []sqlgen.Column {
-	key := colListKey{t: reflect.TypeFor[T](), table: table, gen: scan.Generation()}
-	if v, ok := colListCache.Load(key); ok {
-		return v.([]sqlgen.Column)
-	}
-	cols := scan.Columns[T](false)
-	out := make([]sqlgen.Column, len(cols))
-	for i, c := range cols {
-		out[i] = sqlgen.Column{Table: table, Name: c}
-	}
-	actual, _ := colListCache.LoadOrStore(key, out)
-	return actual.([]sqlgen.Column)
+	return colListCache.Get(colListKey{t: reflect.TypeFor[T](), table: table}, func() []sqlgen.Column {
+		cols := scan.Columns[T](false)
+		out := make([]sqlgen.Column, len(cols))
+		for i, c := range cols {
+			out[i] = sqlgen.Column{Table: table, Name: c}
+		}
+		return out
+	})
 }
 
 // SelectBuilder is a typed SELECT builder. T fixes the result type at compile time.
@@ -202,17 +191,14 @@ func (b *SelectBuilder[T]) Offset(n int) *SelectBuilder[T] {
 // columnSet returns the model's columns for predicate validation, cached per type
 // (the returned map is read-only — callers only test membership).
 func columnSet[T any]() map[string]bool {
-	key := colSetKey{t: reflect.TypeFor[T](), gen: scan.Generation()}
-	if v, ok := colSetCache.Load(key); ok {
-		return v.(map[string]bool)
-	}
-	cols := scan.Columns[T](false)
-	m := make(map[string]bool, len(cols))
-	for _, c := range cols {
-		m[c] = true
-	}
-	actual, _ := colSetCache.LoadOrStore(key, m)
-	return actual.(map[string]bool)
+	return colSetCache.Get(reflect.TypeFor[T](), func() map[string]bool {
+		cols := scan.Columns[T](false)
+		m := make(map[string]bool, len(cols))
+		for _, c := range cols {
+			m[c] = true
+		}
+		return m
+	})
 }
 
 // resolved returns a copy of the select with typed predicates validated against

@@ -12,7 +12,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 
 	"liteorm.org/codec"
 )
@@ -42,7 +41,9 @@ type plan struct {
 	err    error          // the first misshaped column tag, reported by every read and write
 }
 
-var cache sync.Map // reflect.Type -> *plan
+// cache holds one scan plan per type, derived under the current naming
+// configuration.
+var cache GenCache[reflect.Type, *plan]
 
 func planFor[T any]() *plan {
 	return planForType(reflect.TypeFor[T]())
@@ -52,12 +53,7 @@ func planFor[T any]() *plan {
 // runtime. It backs the reflection-based loaders (nested eager load) that cannot
 // name the target as a type parameter.
 func planForType(t reflect.Type) *plan {
-	if p, ok := cache.Load(t); ok {
-		return p.(*plan)
-	}
-	p := buildPlan(t)
-	actual, _ := cache.LoadOrStore(t, p)
-	return actual.(*plan)
+	return cache.Get(t, func() *plan { return buildPlan(t) })
 }
 
 func buildPlan(t reflect.Type) *plan {
