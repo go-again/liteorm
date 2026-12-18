@@ -2,6 +2,7 @@ package orm
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -11,12 +12,16 @@ import (
 //
 //   - lowercases keywords and identifiers and removes identifier quoting
 //     ("x", `x`, [x]); string literals are kept verbatim, spaces and case included;
-//   - drops Postgres casts (x::text, 'a'::character varying) and SQL Server's
-//     N'…' literal prefix, and spells != as <>, ~~ as LIKE and
-//     = ANY (ARRAY[…]) as IN (…);
+//   - drops Postgres casts (x::text, 'a'::character varying, x::numeric(10,2))
+//     and SQL Server's N'…' literal prefix; a quoted number cast to a numeric
+//     type ('-1'::integer) becomes the number;
+//   - spells != as <>, ~~ as LIKE, x IN (a, b) as x = a OR x = b (one element:
+//     x = a), x NOT IN (a, b) as x <> a AND x <> b, x BETWEEN a AND b as
+//     x >= a AND x <= b and x NOT BETWEEN a AND b as x < a OR x > b — the forms
+//     Postgres and SQL Server store — and = ANY (ARRAY[…]) as IN (…);
 //   - removes only parentheses that cannot change the meaning: ones wrapping the
 //     whole expression, an operand of AND/OR (an OR operand of AND keeps them),
-//     or a single token.
+//     a single token or a signed number.
 //
 // It is not a full SQL parser: expressions it can't see through keep their
 // structure, so two spellings it doesn't recognise as equal compare unequal
@@ -107,6 +112,39 @@ var castTypeTail = map[string][]string{
 	"bit":       {"varying"},
 }
 
+// numericTypes lists the Postgres type names (first word) whose casts of a
+// quoted number denote that number.
+var numericTypes = map[string]bool{
+	"smallint": true, "integer": true, "int": true, "bigint": true, "int2": true, "int4": true, "int8": true,
+	"numeric": true, "decimal": true, "real": true, "double": true, "float4": true, "float8": true,
+}
+
+// quotedNumber returns the tokens of the number a string literal holds ('-1'
+// gives -, 1), or false when it holds something else.
+func quotedNumber(lit string) ([]sqlTok, bool) {
+	v := strings.TrimSuffix(strings.TrimPrefix(lit, "'"), "'")
+	sign := ""
+	if strings.HasPrefix(v, "-") || strings.HasPrefix(v, "+") {
+		sign, v = v[:1], v[1:]
+	}
+	if v == "" || (v[0] < '0' || v[0] > '9') && v[0] != '.' {
+		return nil, false
+	}
+	if _, err := strconv.ParseFloat(v, 64); err != nil {
+		return nil, false
+	}
+	if sign == "-" {
+		return []sqlTok{{s: "-"}, {s: strings.ToLower(v)}}, true
+	}
+	return []sqlTok{{s: strings.ToLower(v)}}, true
+}
+
+// isSignedNumber reports whether t is a sign followed by a number, as SQL
+// Server stores a negative constant: (-1).
+func isSignedNumber(t []sqlTok) bool {
+	return len(t) == 2 && !t[0].lit && (t[0].s == "-" || t[0].s == "+") && !t[1].lit && t[1].s[0] >= '0' && t[1].s[0] <= '9'
+}
+
 // rewriteTokens drops casts and maps operator spellings to one form.
 func rewriteTokens(t []sqlTok) []sqlTok {
 	var out []sqlTok
@@ -122,14 +160,22 @@ func rewriteTokens(t []sqlTok) []sqlTok {
 				continue
 			}
 			i++
+			typ := t[i].s
 			for i+1 < len(t) && slices.Contains(castTypeTail[t[i].s], t[i+1].s) {
 				i++
 			}
-			if i+3 < len(t) && t[i+1].s == "(" && t[i+3].s == ")" { // varchar(255)
-				i += 3
+			if i+1 < len(t) && t[i+1].s == "(" { // varchar(255), numeric(10,2)
+				if end := closing(t, i+1); end > 0 {
+					i = end
+				}
 			}
 			if i+1 < len(t) && t[i+1].s == "[]" {
 				i++
+			}
+			if n := len(out); n > 0 && out[n-1].lit && numericTypes[typ] {
+				if num, ok := quotedNumber(out[n-1].s); ok { // '-1'::integer
+					out = append(out[:n-1], num...)
+				}
 			}
 		case "!=":
 			out = append(out, sqlTok{s: "<>"})
@@ -234,25 +280,115 @@ func splitTop(t []sqlTok, kw string) [][]sqlTok {
 }
 
 func canonExpr(t []sqlTok) string {
+	s, _ := canonExprOr(t)
+	return s
+}
+
+// canonExprOr renders t canonically and reports whether the result is an OR at
+// the top level (and so needs parentheses as an operand of AND).
+func canonExprOr(t []sqlTok) (string, bool) {
 	t = stripWrap(t)
 	if ors := splitTop(t, "or"); len(ors) > 1 {
 		parts := make([]string, len(ors))
 		for i, p := range ors {
 			parts[i] = canonExpr(p)
 		}
-		return strings.Join(parts, " or ")
+		return strings.Join(parts, " or "), true
 	}
 	if ands := splitTop(t, "and"); len(ands) > 1 {
 		parts := make([]string, len(ands))
 		for i, p := range ands {
-			parts[i] = canonExpr(p)
-			if len(splitTop(stripWrap(p), "or")) > 1 {
+			var or bool
+			if parts[i], or = canonExprOr(p); or {
 				parts[i] = "(" + parts[i] + ")"
 			}
 		}
-		return strings.Join(parts, " and ")
+		return strings.Join(parts, " and "), false
 	}
-	return canonAtom(t)
+	if x, ok := expandComparison(t); ok {
+		return canonExprOr(x)
+	}
+	return canonAtom(t), false
+}
+
+// predicateWords may not appear in the left operand of an expanded IN or
+// BETWEEN: an operand holding one is left as written.
+var predicateWords = []string{"not", "and", "or", "between", "in", "is", "like", "ilike", "case", "exists", "select"}
+
+// expandComparison spells a predicate with no top-level AND/OR the way Postgres
+// and SQL Server store it: x IN (a, b) as (x = a OR x = b), x NOT IN (a, b) as
+// (x <> a AND x <> b), x BETWEEN a AND b as (x >= a AND x <= b) and
+// x NOT BETWEEN a AND b as (x < a OR x > b). It reports false for any other
+// expression, a subquery list included.
+func expandComparison(t []sqlTok) ([]sqlTok, bool) {
+	depth := 0
+	for i, tk := range t {
+		if tk.lit {
+			continue
+		}
+		switch tk.s {
+		case "(":
+			depth++
+			continue
+		case ")":
+			depth--
+			continue
+		}
+		if depth != 0 || (tk.s != "in" && tk.s != "between") {
+			continue
+		}
+		lhs, neg := t[:i], false
+		if n := len(lhs); n > 0 && !lhs[n-1].lit && lhs[n-1].s == "not" {
+			lhs, neg = lhs[:n-1], true
+		}
+		if len(lhs) == 0 || slices.ContainsFunc(lhs, func(x sqlTok) bool { return !x.lit && slices.Contains(predicateWords, x.s) }) {
+			return nil, false
+		}
+		chain := func(join string, terms ...[]sqlTok) []sqlTok {
+			out := []sqlTok{{s: "("}}
+			for k, term := range terms {
+				if k > 0 {
+					out = append(out, sqlTok{s: join})
+				}
+				out = append(out, term...)
+			}
+			return append(out, sqlTok{s: ")"})
+		}
+		compare := func(op string, v []sqlTok) []sqlTok {
+			return slices.Concat(lhs, []sqlTok{{s: op}}, v)
+		}
+		if tk.s == "in" {
+			if i+1 >= len(t) || t[i+1].s != "(" || closing(t, i+1) != len(t)-1 {
+				return nil, false
+			}
+			items := splitTopComma(t[i+2 : len(t)-1])
+			terms := make([][]sqlTok, len(items))
+			for k, it := range items {
+				if len(it) == 0 || !it[0].lit && it[0].s == "select" {
+					return nil, false
+				}
+				terms[k] = compare("=", it)
+				if neg {
+					terms[k] = compare("<>", it)
+				}
+			}
+			if neg {
+				return chain("and", terms...), true
+			}
+			return chain("or", terms...), true
+		}
+		rest := t[i+1:]
+		k := slices.IndexFunc(rest, func(x sqlTok) bool { return !x.lit && x.s == "and" })
+		if k <= 0 || k == len(rest)-1 || len(splitTop(rest, "and")) != 2 {
+			return nil, false
+		}
+		lo, hi := rest[:k], rest[k+1:]
+		if neg {
+			return chain("or", compare("<", lo), compare(">", hi)), true
+		}
+		return chain("and", compare(">=", lo), compare("<=", hi)), true
+	}
+	return nil, false
 }
 
 // canonAtom renders an expression with no top-level AND/OR. A parenthesised
@@ -287,7 +423,7 @@ func canonAtom(t []sqlTok) string {
 				parts[k] = canonExpr(a)
 			}
 			b.WriteString("(" + strings.Join(parts, ", ") + ")") // no space: a call's argument list
-		case len(stripWrap(inner)) == 1:
+		case len(stripWrap(inner)) == 1 || isSignedNumber(stripWrap(inner)):
 			write(canonExpr(inner))
 		default:
 			write("(" + canonExpr(inner) + ")")

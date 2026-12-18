@@ -396,9 +396,9 @@ func TestCanonicalSQL(t *testing.T) {
 		`([x]>(0))`:                                    "x > 0",
 		`[name] = N'Bob'`:                              "name = 'Bob'",
 		`((name)::text ~~ 'a%'::text)`:                 "name like 'a%'",
-		`(status = ANY (ARRAY['a'::text, 'b'::text]))`: "status in ('a', 'b')",
-		`status IN ('a', 'b')`:                         "status in ('a', 'b')",
-		`x BETWEEN 1 AND 5 AND y = 2`:                  "x between 1 and 5 and y = 2",
+		`(status = ANY (ARRAY['a'::text, 'b'::text]))`: "status = 'a' or status = 'b'",
+		`status IN ('a', 'b')`:                         "status = 'a' or status = 'b'",
+		`x BETWEEN 1 AND 5 AND y = 2`:                  "x >= 1 and x <= 5 and y = 2",
 		`(a OR b) AND c`:                               "(a or b) and c",
 		`lower("Name") = 'x'`:                          "lower(name) = 'x'",
 		"(case when (`deleted_at` is null) then `name` else NULL end)": "case when (deleted_at is null) then name else null end",
@@ -425,6 +425,49 @@ func TestCanonicalSQL(t *testing.T) {
 		{`name = 'A'`, `name = 'a'`},           // so is literal case
 		{`(a OR b) AND c`, `a OR (b AND c)`},   // precedence-changing parentheses
 		{`(a + b) * c > 0`, `a + (b * c) > 0`}, // arithmetic grouping
+	}
+	for _, p := range different {
+		if samePredicate(p[0], p[1]) {
+			t.Errorf("samePredicate(%q, %q) = true, want false (both %q)", p[0], p[1], canonicalSQL(p[0]))
+		}
+	}
+}
+
+// Catalog renderings that differ from the model's text only in spelling
+// compare equal: casts with a type modifier, negative constants, IN lists and
+// BETWEEN, as Postgres and SQL Server store them.
+func TestCanonicalSQLCatalogForms(t *testing.T) {
+	same := [][2]string{
+		// Postgres keeps a two-argument type modifier on a cast.
+		{`price > 0`, `((price)::numeric(10,2) > (0)::numeric)`},
+		{`price::numeric(10, 2) > 0`, `price > 0`},
+		// Negative constants: Postgres quotes and casts them, SQL Server wraps them.
+		{`x > -1`, `(x > '-1'::integer)`},
+		{`x > -1`, `([x]>(-1))`},
+		{`x > -1.5`, `(x > '-1.5'::numeric)`},
+		// SQL Server stores IN as an OR chain, NOT IN as an AND chain.
+		{`x IN (1, 2)`, `([x]=(1) OR [x]=(2))`},
+		{`x NOT IN (1, 2)`, `([x]<>(1) AND [x]<>(2))`},
+		{`status IN ('a', 'b') AND y = 2`, `(([status]='a' OR [status]='b') AND [y]=(2))`},
+		// Postgres stores a one-element IN as =, and expands BETWEEN.
+		{`x IN (1)`, `(x = 1)`},
+		{`x BETWEEN 1 AND 5`, `((x >= 1) AND (x <= 5))`},
+		{`x NOT BETWEEN 1 AND 5`, `((x < 1) OR (x > 5))`},
+		{`c = 1 OR x BETWEEN 1 AND 5`, `((c = 1) OR ((x >= 1) AND (x <= 5)))`},
+		{`x IN (1, 2) AND y = 0`, `(([x]=(1) OR [x]=(2)) AND [y]=(0))`},
+	}
+	for _, p := range same {
+		if !samePredicate(p[0], p[1]) {
+			t.Errorf("samePredicate(%q, %q) = false (%q vs %q)", p[0], p[1], canonicalSQL(p[0]), canonicalSQL(p[1]))
+		}
+	}
+	different := [][2]string{
+		{`x > -1`, `x > 1`},
+		{`x > '-1'`, `x > -1`}, // a string literal is not a number unless cast to one
+		{`x IN (1, 2) AND y = 0`, `x = 1 OR x = 2 AND y = 0`},
+		{`x NOT IN (1, 2)`, `x <> 1 OR x <> 2`},
+		{`x NOT BETWEEN 1 AND 5`, `x < 1 AND x > 5`},
+		{`x IN (SELECT 1)`, `x = 1`},
 	}
 	for _, p := range different {
 		if samePredicate(p[0], p[1]) {
