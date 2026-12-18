@@ -93,6 +93,14 @@ func PortSource(src []byte) ([]byte, []Note, error) {
 			if !hasGorm && !softDelete {
 				continue
 			}
+			// An index option the orm tag can't carry (a where: predicate, an
+			// expression, …) would be lost in the port — a uniqueIndex with where:
+			// would become a stricter full unique index. Keep the gorm tag, which
+			// the orm package reads natively, instead.
+			if opt := gormOnlyIndexOption(gormContent); opt != "" && !softDelete {
+				notes = append(notes, Note{pos(field.Pos()), fmt.Sprintf("kept the gorm tag on %s: index option %q has no orm-tag form", fieldName, opt)})
+				continue
+			}
 
 			ormContent, ns := portGormContent(fieldName, gormContent, softDelete)
 			for _, m := range ns {
@@ -210,6 +218,21 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 		column = scan.Snake(fieldName)
 	}
 	return strings.Join(append([]string{column}, opts...), ","), notes
+}
+
+// gormOnlyIndexOption returns the first index option in a gorm tag that the orm
+// tag can't carry, or "" when every index entry ports.
+func gormOnlyIndexOption(gormContent string) string {
+	for part := range strings.SplitSeq(gormContent, ";") {
+		k, v, _ := strings.Cut(strings.TrimSpace(part), ":")
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "index", "uniqueindex":
+			if _, dropped := portGormIndex(false, strings.TrimSpace(v)); len(dropped) > 0 {
+				return dropped[0]
+			}
+		}
+	}
+	return ""
 }
 
 // portGormIndex translates one gorm index entry ("[<name>][,<option>...]") into

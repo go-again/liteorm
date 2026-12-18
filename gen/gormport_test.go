@@ -115,3 +115,33 @@ func TestPortSource(t *testing.T) {
 		t.Errorf("expected a note about gorm.DeletedAt, got %+v", notes)
 	}
 }
+
+// A field whose index carries an option the orm tag can't express keeps its
+// gorm tag rather than being ported to a different (stricter) index.
+func TestPortSourceKeepsGormTagForInexpressibleIndex(t *testing.T) {
+	src := []byte("package m\n\ntype Account struct {\n" +
+		"\tID    int64\n" +
+		"\tEmail string `gorm:\"uniqueIndex:idx_live_email,where:deleted_at IS NULL\" json:\"email\"`\n" +
+		"\tName  string `gorm:\"index\"`\n" +
+		"}\n")
+	out, notes, err := PortSource(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
+	if !strings.Contains(got, "`gorm:\"uniqueIndex:idx_live_email,where:deleted_at IS NULL\" json:\"email\"`") {
+		t.Errorf("the Email tag was rewritten:\n%s", got)
+	}
+	if !strings.Contains(got, "`orm:\"name,index\"`") {
+		t.Errorf("the Name tag should still be ported:\n%s", got)
+	}
+	found := false
+	for _, n := range notes {
+		if strings.Contains(n.Message, "kept the gorm tag on Email") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("notes = %+v, want one explaining the kept gorm tag", notes)
+	}
+}
