@@ -4,8 +4,9 @@
 // can be captured on one database, inspected, inverted, and applied to another
 // with a Go conflict handler.
 //
-// It is SQLite-specific and capability-gated: Capture/Apply take a liteorm
-// session opened by liteorm.org/dialect/sqlite. Capture pins a dedicated
+// It is SQLite-specific and capability-gated: every function takes a liteorm
+// session opened by liteorm.org/dialect/sqlite, or a remote SQLite session; a
+// session on another dialect returns ErrUnsupportedBackend. Capture pins a dedicated
 // connection so the recording session and the mutations share one physical
 // connection — the mutations passed to Capture MUST run against the session it
 // hands back, not the original handle.
@@ -19,6 +20,7 @@ import (
 	gosqlite "gosqlite.org"
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
+	"liteorm.org/internal/sqlgen"
 )
 
 // ConflictType describes why applying a change conflicted with the target.
@@ -49,7 +51,11 @@ const (
 // do not operate on the pinned capture handle (this holds for local and remote
 // sessions alike).
 func Capture(ctx context.Context, sess liteorm.Session, tables []string, fn func(ctx context.Context, s liteorm.Session) error) ([]byte, error) {
-	if db, ok := sqlite.RawDB(sess); ok { // remote quicSQL session
+	db, remote, err := remoteOf(sess)
+	if err != nil {
+		return nil, err
+	}
+	if remote { // remote quicSQL session
 		return captureRemote(ctx, db, tables, fn, observeOptions(sess)...)
 	}
 	bound, gc, release, err := sqlite.Pin(ctx, sess)
@@ -100,7 +106,11 @@ func WithTableFilter(f func(table string) bool) ApplyOption {
 // filters are not supported remotely (they would run client-side against a
 // server connection), so passing opts to a remote Apply is an error.
 func Apply(ctx context.Context, sess liteorm.Session, cs []byte, opts ...ApplyOption) error {
-	if db, ok := sqlite.RawDB(sess); ok {
+	db, remote, err := remoteOf(sess)
+	if err != nil {
+		return err
+	}
+	if remote {
 		if len(opts) > 0 {
 			return errors.New("liteorm/changeset: remote Apply does not support conflict handlers or table filters")
 		}
@@ -117,7 +127,11 @@ func Apply(ctx context.Context, sess liteorm.Session, cs []byte, opts ...ApplyOp
 // Invert reverses a changeset: applying the result undoes the original (an undo
 // log). The session connection is only needed to reach the extension.
 func Invert(ctx context.Context, sess liteorm.Session, cs []byte) ([]byte, error) {
-	if db, ok := sqlite.RawDB(sess); ok {
+	db, remote, err := remoteOf(sess)
+	if err != nil {
+		return nil, err
+	}
+	if remote {
 		var out []byte
 		err := withRemote(ctx, db, func(rc changesetConn) error {
 			b, e := rc.InvertChangeset(ctx, cs)
@@ -137,7 +151,11 @@ func Invert(ctx context.Context, sess liteorm.Session, cs []byte) ([]byte, error
 // Concat concatenates two changesets into one, as if the second were recorded
 // immediately after the first.
 func Concat(ctx context.Context, sess liteorm.Session, a, b []byte) ([]byte, error) {
-	if db, ok := sqlite.RawDB(sess); ok {
+	db, remote, err := remoteOf(sess)
+	if err != nil {
+		return nil, err
+	}
+	if remote {
 		var out []byte
 		err := withRemote(ctx, db, func(rc changesetConn) error {
 			r, e := rc.ConcatChangesets(ctx, a, b)
@@ -172,7 +190,24 @@ type captureConn interface {
 	EndCapture(ctx context.Context) error
 }
 
+// ErrUnsupportedBackend is returned when the session is not a SQLite database:
+// changesets are a feature of the SQLite SESSION extension, so a session on
+// Postgres, MySQL or SQL Server is refused before any statement runs.
+var ErrUnsupportedBackend = errors.New("liteorm/changeset: session is not a SQLite database")
+
 var errRemoteUnsupported = errors.New("liteorm/changeset: the underlying driver does not support changesets over the wire")
+
+// remoteOf selects the path for sess. A database opened in-process by
+// dialect/sqlite is local (false). Any other database/sql-backed SQLite session —
+// a remote quicSQL handle — runs the operation on the server (true). A session on
+// another dialect returns ErrUnsupportedBackend.
+func remoteOf(sess liteorm.Session) (*sql.DB, bool, error) {
+	if sess.Dialect() != sqlgen.SQLite {
+		return nil, false, ErrUnsupportedBackend
+	}
+	db, ok := sqlite.RawDB(sess)
+	return db, ok, nil
+}
 
 // withRemote runs fn against the changeset-capable driver conn of a fresh pooled
 // connection.

@@ -62,7 +62,7 @@ combined, err := changeset.Concat(ctx, db, csA, csB) // as if csB were recorded 
 
 - Writes inside `Capture` that don't use the handed-back session are silently **not recorded**.
 - A table must have a PRIMARY KEY to be captured.
-- SQLite-only; on other backends the import isn't available. For change tracking across backends, use an observer (the observability skill) or hooks.
+- SQLite-only: a session on Postgres, MySQL or SQL Server returns `changeset.ErrUnsupportedBackend` before any statement runs. For change tracking across backends, use an observer (the observability skill) or hooks.
 
 ## Deeper
 
