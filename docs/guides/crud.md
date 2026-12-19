@@ -70,7 +70,7 @@ found, err := posts.FirstOrInit(ctx, &p, query.Col[string]("slug").Eq("hello"))
 
 `Save` fires the hooks of the write it runs, create or update, never both. A caller-assigned key — a composite key, or one tagged `noauto` — that matches no row is inserted; an auto-increment key that matches no row is `liteorm.ErrNoRows`, since the database, not the caller, assigns those keys.
 
-`Upsert` writes the same columns `Create` does: the writable fields, narrowed by `Select`/`Omit`, never a `readonly` field or the auto-increment key. Without `DoUpdate`, a conflict updates every written column except the conflict columns; a `DoUpdate` column that isn't written is an error.
+`Upsert` writes the same columns `Create` does: the writable fields, narrowed by `Select`/`Omit`, never a `readonly` field or the auto-increment key. Without `DoUpdate`, a conflict updates every written column except the conflict columns and any create-only column (gorm `<-:create`); a `DoUpdate` column that isn't written, or is create-only, is an error.
 
 ## Partial writes: Updates, Select, Omit
 
