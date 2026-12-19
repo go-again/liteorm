@@ -600,3 +600,28 @@ func TestIndexPartialUniqueKeepsPlainIndex(t *testing.T) {
 		}
 	})
 }
+
+// Malformed quoting never panics the canonicaliser or the index paths that use
+// it: an empty quoted identifier keeps its literal text as a token.
+func TestCanonicalSQLEmptyQuotedIdentifier(t *testing.T) {
+	for _, in := range []string{`x = (-"")`, `(-"") IS NULL`, `""(1)`, `x = "`, `x = (-")`, "x = (-``)", `x = (-[)`, `"`} {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("canonicalSQL(%q) panicked: %v", in, r)
+				}
+			}()
+			_ = canonicalSQL(in)
+			_ = samePredicate(in, `x IS NULL`)
+			for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.MySQL} {
+				_, _ = createIndexSQL(d, indexSpec{Name: "ix", Table: "t", Columns: []string{"x"}, Where: in})
+			}
+		}()
+	}
+	if got := canonicalSQL(`"" = 1`); got != `"" = 1` {
+		t.Errorf(`canonicalSQL("" = 1) = %q, want the empty identifier kept as ""`, got)
+	}
+	if samePredicate(`"" IS NULL`, `x IS NULL`) {
+		t.Error(`an empty quoted identifier compares equal to a column`)
+	}
+}
