@@ -313,3 +313,145 @@ func mustSchemaErr(t *testing.T, fetch func() (*orm.Schema, error), want string)
 		t.Fatalf("error %q does not contain %q", err.Error(), want)
 	}
 }
+
+// --- tag keys ---
+
+// An unknown vec:/fts: key is an error naming the field and the key, never a
+// silently ignored option.
+func TestSearchTagUnknownKey(t *testing.T) {
+	t.Run("vec", func(t *testing.T) {
+		type m struct {
+			ID  int64
+			Emb []float32 `vec:"dim=3;metrik=l1"`
+		}
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, `field "Emb": unknown vec tag key "metrik"`)
+	})
+	t.Run("vec takes no full-text key", func(t *testing.T) {
+		type m struct {
+			ID  int64
+			Emb []float32 `vec:"dim=3;tokenize=porter"`
+		}
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, `unknown vec tag key "tokenize"`)
+	})
+	t.Run("fts", func(t *testing.T) {
+		type m struct {
+			ID    int64
+			Title string `fts:"tokenise=porter"`
+		}
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, `field "Title": unknown fts tag key "tokenise"`)
+	})
+	t.Run("fts takes no vector key", func(t *testing.T) {
+		type m struct {
+			ID    int64
+			Title string `fts5:"dim=3"`
+		}
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, `unknown fts tag key "dim"`)
+	})
+}
+
+type vecAllKeys struct {
+	ID  int64
+	Emb []float32 `vec:"dim=4;metric=l1;encoding=int8;table=emb_idx;sync=hooks"`
+}
+
+func (vecAllKeys) TableName() string { return "vec_all_keys" }
+
+type ftsAllKeys struct {
+	ID    int64
+	Title string `fts:"tokenize=porter+unicode61;detail=column;prefix=2,3;weights=2;table=title_idx;sync=triggers;external=true;contentless=false"`
+}
+
+func (ftsAllKeys) TableName() string { return "fts_all_keys" }
+
+// Every documented key is accepted.
+func TestSearchTagKnownKeys(t *testing.T) {
+	s, err := orm.SchemaOf[vecAllKeys]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := s.SearchIndexes[0]
+	if v.Dim != 4 || v.Metric != orm.L1 || v.Encoding != "int8" || v.Name != "emb_idx" || v.Sync != orm.SyncHooks {
+		t.Errorf("vec index = %+v", v)
+	}
+	s, err = orm.SchemaOf[ftsAllKeys]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := s.SearchIndexes[0]
+	if f.Tokenizer != "porter unicode61" || f.Detail != "column" || !slices.Equal(f.Prefix, []int{2, 3}) ||
+		!slices.Equal(f.Weights, []float64{2}) || f.Name != "title_idx" || f.Sync != orm.SyncTriggers || f.Content != "" {
+		t.Errorf("fts index = %+v", f)
+	}
+}
+
+// The content modes a full-text index can't use are an error, not ignored.
+func TestSearchTagUnsupportedContentMode(t *testing.T) {
+	t.Run("external=false", func(t *testing.T) {
+		type m struct {
+			ID    int64
+			Title string `fts:"external=false"`
+		}
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, "external content")
+	})
+	t.Run("contentless", func(t *testing.T) {
+		type m struct {
+			ID    int64
+			Title string `fts:"contentless=true"`
+		}
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, "external content")
+	})
+}
+
+// --- sync mode ---
+
+type ftsHooksMethod struct {
+	ID    int64
+	Title string
+	Body  string
+}
+
+func (ftsHooksMethod) TableName() string { return "fts_hooks_method" }
+func (ftsHooksMethod) SearchIndexes() []orm.SearchIndex {
+	return []orm.SearchIndex{orm.FullText("Title", "Body").WithSync(orm.SyncHooks)}
+}
+
+// A full-text index is kept in sync by triggers only: hook sync, by tag or by
+// WithSync, is an error naming the field rather than silently ignored.
+func TestSearchFullTextHookSyncRejected(t *testing.T) {
+	t.Run("tag", func(t *testing.T) {
+		type m struct {
+			ID    int64
+			Title string `fts:"sync=hooks"`
+		}
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, `full-text index on "m" field Title`)
+	})
+	t.Run("WithSync", func(t *testing.T) {
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[ftsHooksMethod]() }, "Title, Body")
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[ftsHooksMethod]() }, "hook sync")
+	})
+	t.Run("vector hook sync still works", func(t *testing.T) {
+		specs, err := orm.SearchSpecs[vecAllKeys]()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if specs[0].Sync != "hooks" {
+			t.Errorf("vector sync = %q, want hooks", specs[0].Sync)
+		}
+	})
+}
+
+type ftsContentlessMethod struct {
+	ID    int64
+	Title string
+}
+
+func (ftsContentlessMethod) TableName() string { return "fts_contentless_method" }
+func (ftsContentlessMethod) SearchIndexes() []orm.SearchIndex {
+	ix := orm.FullText("Title")
+	ix.Content = "contentless"
+	return []orm.SearchIndex{ix}
+}
+
+func TestSearchMethodUnsupportedContentMode(t *testing.T) {
+	mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[ftsContentlessMethod]() }, `content mode "contentless"`)
+}

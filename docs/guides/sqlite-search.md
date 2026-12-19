@@ -55,6 +55,13 @@ Both front-ends lower to the same `orm.SearchIndex`:
 - A `SearchIndexes() []orm.SearchIndex` method is the typed, full-power form — multi-column full-text, per-column BM25 weights (`WithWeights`), and the tokenizer/prefix/detail options.
 - Struct tags cover the common single-field case: `vec:"dim=384;metric=cosine"` on the embedding field, or `fts:"tokenize=porter unicode61"` on a text field. (`fts5:` is accepted as an alias.)
 
+A tag is a `;`-separated list of `key=value` options. The keys are:
+
+- `vec:` — `dim` (required, positive), `metric` (`cosine`, the default, `l2`, `l1` or `hamming`), `encoding` (`float32`, the default, `int8` or `bit`), `table` (the sidecar name) and `sync` (`triggers` or `hooks`).
+- `fts:` — `tokenize` (a `+` stands for a space: `porter+unicode61`), `detail` (`full`, `column` or `none`), `prefix` (lengths separated by commas or spaces), `weights` (BM25 weights), `table` (the sidecar name), `sync` (`triggers` only, see below), and `external` / `contentless`, which accept only `external=true` and `contentless=false`: a full-text index always uses external content, the text living on the base table.
+
+Any other key is an error naming the field and the key, so a misspelt option fails schema resolution instead of being ignored.
+
 When both are present, the method wins on a sidecar-name collision.
 
 ### How writes stay in sync
@@ -62,7 +69,7 @@ When both are present, the method wins on a sidecar-name collision.
 Each index syncs one of two ways, set with `.WithSync(...)` or left to the default:
 
 - **Triggers** — SQL `AFTER INSERT/UPDATE/DELETE` triggers maintain the sidecar, so *every* write stays indexed: bulk inserts and raw `query` writes that never touch the ORM included. This is the default for full-text (the indexed text already lives on the base table, so it costs nothing) and for a vector whose embedding is a stored column.
-- **Hooks** — the ORM write path maintains the sidecar. This is the default for a vector whose embedding is sidecar-only (`orm:"-"`, so the vector is not duplicated on the base table); writes that bypass the ORM are not indexed.
+- **Hooks** — the ORM write path maintains the sidecar. This is the default for a vector whose embedding is sidecar-only (`orm:"-"`, so the vector is not duplicated on the base table); writes that bypass the ORM are not indexed. Hooks apply to vector indexes only: a full-text index is always kept in sync by triggers, and declaring hook sync on one, by `sync=hooks` or `WithSync(orm.SyncHooks)`, is a schema error naming the field.
 
 Sidecars are bound to the base table's name, so when `AutoMigrate` adopts a previous table name (`PreviousTableNames` / `WithPreviousTableNames`) it refuses if sidecar tables already exist under the previous or the current name. Drop them with `orm.DropSearchIndexes`, called with the model as declared under the table name they belong to (for the previous table's sidecars, a copy of the model with the previous `TableName()`), adopt, and let `AutoMigrate` provision them again; a newly provisioned sidecar indexes rows written from then on, so re-index the existing rows (for FTS5, its `'rebuild'` command). See [Renaming a model's table](migrations.md#renaming-a-models-table).
 
