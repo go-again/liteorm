@@ -79,9 +79,9 @@ type edit struct {
 // untagged field of such a type is reported, not tagged, and so is an
 // anonymous embed of one (a standard-library type aside), since it may make the
 // embedding struct a model or give it a TableName. Conversely, a TableName the
-// porter adds to an embedded struct is inherited by structs embedding it
-// outside the ported source; its note says so. Use PortPackage to port a package's files together, so
-// a base struct in its own file is resolved.
+// porter adds to a struct is inherited by any struct that embeds that one
+// outside the ported source; its note says so. Use PortPackage to port a package's files
+// together, so a base struct in its own file is resolved.
 func PortSource(src []byte) ([]byte, []Note, error) {
 	out, notes, err := PortPackage(map[string][]byte{"": src})
 	if err != nil {
@@ -95,7 +95,9 @@ func PortSource(src []byte) ([]byte, []Note, error) {
 // maps each file name to its source; the result maps the same names to the
 // rewritten sources. Each note's Pos is "file:line:col". It behaves as
 // PortSource otherwise; a type declared outside the given files is reported as
-// described there.
+// described there. A type declared in two of the files (build-tagged
+// variants) is ported by its later declaration only, and reported: port each
+// variant on its own.
 func PortPackage(files map[string][]byte) (map[string][]byte, []Note, error) {
 	fset := token.NewFileSet()
 	names := slices.Sorted(maps.Keys(files))
@@ -204,6 +206,17 @@ func PortPackage(files map[string][]byte) (map[string][]byte, []Note, error) {
 	}
 	for _, n := range slices.Concat(decls.tableNameNotes(), decls.unseenEmbedNotes()) {
 		notes = append(notes, Note{pos(n.at), n.msg})
+	}
+	// A type declared in two files (build-tagged variants) can only be ported
+	// as one of them: the later declaration wins and the earlier is left alone.
+	for _, dup := range decls.dups {
+		first, second := fset.Position(dup.earlier), fset.Position(dup.later)
+		msg := fmt.Sprintf("type %s is declared twice; the porter classified it by the later declaration and left the earlier one unported", dup.name)
+		if first.Filename != second.Filename {
+			msg = fmt.Sprintf("type %s is declared in both %s and %s (build-tagged variants?); the porter classified it by the declaration in %s and left the one in %s unported: port each variant on its own",
+				dup.name, first.Filename, second.Filename, second.Filename, first.Filename)
+		}
+		notes = append(notes, Note{pos(dup.earlier), msg})
 	}
 
 	if len(rewroteType) > 0 {
@@ -415,6 +428,14 @@ type typeDecls struct {
 	imports   map[string]map[string]string // struct -> its file's imports, local name -> path
 	hasMethod map[string]bool              // types with a TableName method in the ported source
 	aliases   map[string]ast.Expr          // type aliases (type A = B), by name -> target type
+	declared  map[string]token.Pos         // every top-level type, by name -> its (last) declaration
+	dups      []dupType                    // type names declared more than once
+}
+
+// dupType is a type name declared twice: the earlier and the later declaration.
+type dupType struct {
+	name           string
+	earlier, later token.Pos
 }
 
 func collectTypes(files []*ast.File) *typeDecls {
@@ -424,6 +445,7 @@ func collectTypes(files []*ast.File) *typeDecls {
 		mixins: map[*ast.StructType]string{}, embedders: map[string][]string{},
 		hasMethod: map[string]bool{}, adds: map[string]bool{},
 		imports: map[string]map[string]string{}, aliases: map[string]ast.Expr{},
+		declared: map[string]token.Pos{},
 	}
 	var receivers []string // types declaring TableName, possibly through an alias
 	for _, f := range files {
@@ -436,6 +458,10 @@ func collectTypes(files []*ast.File) *typeDecls {
 				}
 				for _, spec := range decl.Specs {
 					ts := spec.(*ast.TypeSpec)
+					if prev, ok := d.declared[ts.Name.Name]; ok {
+						d.dups = append(d.dups, dupType{ts.Name.Name, prev, ts.Pos()})
+					}
+					d.declared[ts.Name.Name] = ts.Pos()
 					if ts.Assign.IsValid() {
 						d.aliases[ts.Name.Name] = ts.Type
 						continue
@@ -637,9 +663,7 @@ func (d *typeDecls) tableNameMethods() []tableNameMethod {
 			m.note += "; "
 		}
 		m.note += fmt.Sprintf("added %s.TableName() returning GORM's table name %q", name, gormTable)
-		if len(d.embedders[name]) > 0 {
-			m.note += fmt.Sprintf(" (%s is embedded anonymously: a struct embedding it outside the ported files inherits this method, so give each such struct its own TableName())", name)
-		}
+		m.note += fmt.Sprintf(" (a struct embedding %s anonymously outside the ported files inherits this method, so give each such struct its own TableName())", name)
 	}
 	res := make([]tableNameMethod, len(out))
 	for i, m := range out {

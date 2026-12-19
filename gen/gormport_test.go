@@ -843,3 +843,32 @@ type APIUser struct {
 		t.Errorf("alias-to-unseen note = %q; notes: %v", n.Message, notes)
 	}
 }
+
+// TestPortPackageReportsDuplicateTypes: a type declared in two files (build-
+// tagged variants) is ported by its later declaration, and the note names both
+// files.
+func TestPortPackageReportsDuplicateTypes(t *testing.T) {
+	a := "//go:build linux\n\npackage models\n\ntype Host struct {\n\tID      uint\n\tTLSMode string\n}\n"
+	b := "//go:build !linux\n\npackage models\n\ntype Host struct {\n\tID      uint\n\tTLSMode string\n}\n"
+	_, notes, err := PortPackage(map[string][]byte{"host_linux.go": []byte(a), "host_other.go": []byte(b)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, ok := noteWith(notes, "type Host is declared in both host_linux.go and host_other.go")
+	if !ok || !strings.HasPrefix(n.Pos, "host_linux.go:") || !strings.Contains(n.Message, "left the one in host_linux.go unported") {
+		t.Errorf("duplicate-type note = %+v; notes: %v", n, notes)
+	}
+}
+
+// TestPortSourceWarnsOnEveryAddedTableName: any struct that gets a TableName
+// may be embedded by a struct outside the ported source, so every added
+// TableName carries the warning, not only those of visibly embedded structs.
+func TestPortSourceWarnsOnEveryAddedTableName(t *testing.T) {
+	_, notes, err := PortSource([]byte("package models\n\ntype APIToken struct {\n\tID    uint\n\tValue string\n}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := noteWith(notes, "added APIToken.TableName()"); !ok || !strings.Contains(n.Message, "a struct embedding APIToken anonymously outside the ported files inherits this method") {
+		t.Errorf("TableName note = %q; notes: %v", n.Message, notes)
+	}
+}
