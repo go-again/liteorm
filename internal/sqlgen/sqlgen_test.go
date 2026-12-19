@@ -110,21 +110,35 @@ func TestInsertUpsertReturning(t *testing.T) {
 	}
 }
 
-// MSSQL renders a plain INSERT with OUTPUT, and an upsert as a MERGE.
+// MSSQL renders a capturing INSERT, and an upsert as a MERGE, as one batch that
+// routes OUTPUT INTO a table variable and selects it back (valid on tables with
+// triggers, where a bare OUTPUT is rejected).
 func TestMSSQLInsertOutputAndMerge(t *testing.T) {
 	out := sqlgen.Insert{
-		Table:     "users",
-		Columns:   []string{"name", "email"},
-		Rows:      [][]any{{"alice", "a@x.io"}},
-		Returning: []string{"id"},
+		Table:          "users",
+		Columns:        []string{"name", "email"},
+		Rows:           [][]any{{"alice", "a@x.io"}},
+		Returning:      []string{"id"},
+		ReturningTypes: []string{"BIGINT"},
 	}
 	got, _, err := out.Build(sqlgen.MSSQL)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	want := `INSERT INTO [users] ([name], [email]) OUTPUT INSERTED.[id] VALUES (@p1, @p2)`
+	want := `DECLARE @inserted TABLE ([id] BIGINT); INSERT INTO [users] ([name], [email]) OUTPUT INSERTED.[id] INTO @inserted VALUES (@p1, @p2); SELECT [id] FROM @inserted`
 	if got != want {
 		t.Errorf("INSERT mismatch\n got: %s\nwant: %s", got, want)
+	}
+
+	multi := out
+	multi.Rows = [][]any{{"alice", "a@x.io"}, {"bob", "b@x.io"}}
+	got, args, err := multi.Build(sqlgen.MSSQL)
+	if err != nil {
+		t.Fatalf("multi-row Build: %v", err)
+	}
+	want = `DECLARE @inserted TABLE ([id] BIGINT); INSERT INTO [users] ([name], [email]) OUTPUT INSERTED.[id] INTO @inserted VALUES (@p1, @p2), (@p3, @p4); SELECT [id] FROM @inserted`
+	if got != want || len(args) != 4 {
+		t.Errorf("multi-row INSERT mismatch (args %v)\n got: %s\nwant: %s", args, got, want)
 	}
 
 	upsert := out
@@ -133,12 +147,22 @@ func TestMSSQLInsertOutputAndMerge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("merge build: %v", err)
 	}
-	wantM := `MERGE INTO [users] AS tgt USING (VALUES (@p1, @p2)) AS src ([name], [email]) ON tgt.[email] = src.[email] WHEN MATCHED THEN UPDATE SET tgt.[name] = src.[name] WHEN NOT MATCHED THEN INSERT ([name], [email]) VALUES (src.[name], src.[email]) OUTPUT INSERTED.[id];`
+	wantM := `DECLARE @inserted TABLE ([id] BIGINT); MERGE INTO [users] AS tgt USING (VALUES (@p1, @p2)) AS src ([name], [email]) ON tgt.[email] = src.[email] WHEN MATCHED THEN UPDATE SET tgt.[name] = src.[name] WHEN NOT MATCHED THEN INSERT ([name], [email]) VALUES (src.[name], src.[email]) OUTPUT INSERTED.[id] INTO @inserted; SELECT [id] FROM @inserted`
 	if gotM != wantM {
 		t.Errorf("MERGE mismatch\n got: %s\nwant: %s", gotM, wantM)
 	}
 	if len(args) != 2 {
 		t.Errorf("merge args = %v, want 2", args)
+	}
+
+	// The table variable needs a type per returned column.
+	untyped := out
+	untyped.ReturningTypes = nil
+	if _, _, err := untyped.Build(sqlgen.MSSQL); err == nil {
+		t.Error("OUTPUT without returning types should error")
+	}
+	if _, _, err := untyped.Build(sqlgen.Postgres); err != nil {
+		t.Errorf("RETURNING needs no types: %v", err)
 	}
 }
 

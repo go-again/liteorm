@@ -485,8 +485,8 @@ func AutoPrimaryKey[T any]() (string, bool) {
 	return "", false
 }
 
-// SetPrimaryKey assigns id into v's integer primary-key field (used after an
-// INSERT when the backend returns a LastInsertId rather than RETURNING/OUTPUT).
+// SetPrimaryKey assigns id into v's integer (or pointer-to-integer) primary-key
+// field, after an INSERT that reports generated keys as integers.
 func SetPrimaryKey[T any](v *T, id int64) {
 	p := planFor[T]()
 	rv := reflect.ValueOf(v).Elem()
@@ -495,6 +495,10 @@ func SetPrimaryKey[T any](v *T, id int64) {
 			continue
 		}
 		fv := fieldByIndexAlloc(rv, f.index)
+		if fv.Kind() == reflect.Pointer && isIntKind(fv.Type().Elem().Kind()) {
+			fv.Set(reflect.New(fv.Type().Elem()))
+			fv = fv.Elem()
+		}
 		switch {
 		case fv.CanInt():
 			fv.SetInt(id)

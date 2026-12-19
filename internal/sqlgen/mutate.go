@@ -22,12 +22,20 @@ type Conflict struct {
 
 // Insert is an INSERT statement model with optional multi-row VALUES, upsert,
 // and RETURNING/OUTPUT. Identifiers are quoted; values bind as placeholders.
+//
+// On a dialect with RETURNING the returned columns trail the statement. On a
+// dialect with OUTPUT (SQL Server) the statement is rendered as one batch that
+// declares a table variable, routes the OUTPUT rows INTO it and ends with a
+// SELECT of it, because a bare OUTPUT is rejected on a table with an enabled
+// trigger. The table variable's columns are typed by ReturningTypes, which must
+// then hold one SQL type per Returning column (from Dialect.ColumnType).
 type Insert struct {
-	Table      string
-	Columns    []string
-	Rows       [][]any
-	OnConflict *Conflict
-	Returning  []string
+	Table          string
+	Columns        []string
+	Rows           [][]any
+	OnConflict     *Conflict
+	Returning      []string
+	ReturningTypes []string
 }
 
 // Build renders ins for the dialect. Upsert syntax and the returning-clause
@@ -56,10 +64,17 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 		return ins.buildMerge(d)
 	}
 	feat := d.Features()
+	output := len(ins.Returning) > 0 && feat.Has(dialect.FeatOutput)
 	var b []byte
 	var args []any
 	n := 1
 
+	if output {
+		var err error
+		if b, err = ins.appendOutputTable(b, d); err != nil {
+			return "", nil, err
+		}
+	}
 	b = append(b, "INSERT INTO "...)
 	b = d.QuoteIdent(b, ins.Table)
 	b = append(b, " ("...)
@@ -72,8 +87,8 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 	b = append(b, ')')
 
 	// MSSQL OUTPUT goes between the column list and VALUES.
-	if len(ins.Returning) > 0 && feat.Has(dialect.FeatOutput) {
-		b = appendOutput(b, d, ins.Returning, "INSERTED.")
+	if output {
+		b = appendOutputInto(b, d, ins.Returning)
 	}
 
 	b = append(b, " VALUES "...)
@@ -100,9 +115,14 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 		}
 	}
 
-	// RETURNING at statement end (pg/sqlite). OUTPUT was already emitted above.
+	// RETURNING at statement end (pg/sqlite). OUTPUT was already emitted above;
+	// its rows are read back from the table variable.
 	if len(ins.Returning) > 0 && feat.Has(dialect.FeatReturning) {
 		b = appendReturning(b, d, ins.Returning)
+	}
+	if output {
+		b = append(b, "; "...)
+		b = appendOutputSelect(b, d, ins.Returning)
 	}
 	return string(b), args, nil
 }
@@ -135,13 +155,19 @@ func (ins Insert) checkMerge() error {
 	return nil
 }
 
-// buildMerge renders an upsert as a T-SQL MERGE (MSSQL), with OUTPUT for the
-// returning columns.
+// buildMerge renders an upsert as a T-SQL MERGE (MSSQL), with OUTPUT … INTO a
+// table variable for the returning columns.
 func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 	c := ins.OnConflict
 	var b []byte
 	var args []any
 	n := 1
+	if len(ins.Returning) > 0 {
+		var err error
+		if b, err = ins.appendOutputTable(b, d); err != nil {
+			return "", nil, err
+		}
+	}
 	b = append(b, "MERGE INTO "...)
 	b = d.QuoteIdent(b, ins.Table)
 	b = append(b, " AS tgt USING (VALUES "...)
@@ -196,10 +222,50 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 	}
 	b = append(b, ')')
 	if len(ins.Returning) > 0 {
-		b = appendOutput(b, d, ins.Returning, "INSERTED.")
+		b = appendOutputInto(b, d, ins.Returning)
 	}
 	b = append(b, ';')
+	if len(ins.Returning) > 0 {
+		b = append(b, ' ')
+		b = appendOutputSelect(b, d, ins.Returning)
+	}
 	return string(b), args, nil
+}
+
+// outputTable is the table variable a capturing INSERT or MERGE on an OUTPUT
+// dialect collects its OUTPUT rows in.
+const outputTable = "@inserted"
+
+// appendOutputTable declares the outputTable variable, one column per Returning
+// column typed by ReturningTypes.
+func (ins Insert) appendOutputTable(b []byte, d dialect.Dialect) ([]byte, error) {
+	if len(ins.ReturningTypes) != len(ins.Returning) {
+		return nil, fmt.Errorf("sqlgen: INSERT into %q returns %d columns but has %d returning types", ins.Table, len(ins.Returning), len(ins.ReturningTypes))
+	}
+	b = append(b, "DECLARE "+outputTable+" TABLE ("...)
+	for i, c := range ins.Returning {
+		if i > 0 {
+			b = append(b, ", "...)
+		}
+		b = d.QuoteIdent(b, c)
+		b = append(b, ' ')
+		b = append(b, ins.ReturningTypes[i]...)
+	}
+	return append(b, "); "...), nil
+}
+
+// appendOutputInto renders OUTPUT INSERTED.<cols> INTO the outputTable variable.
+func appendOutputInto(b []byte, d dialect.Dialect, cols []string) []byte {
+	b = appendOutput(b, d, cols, "INSERTED.")
+	return append(b, " INTO "+outputTable...)
+}
+
+// appendOutputSelect renders the trailing SELECT that returns the rows collected
+// in the outputTable variable.
+func appendOutputSelect(b []byte, d dialect.Dialect, cols []string) []byte {
+	b = append(b, "SELECT "...)
+	b = appendCols(b, d, cols)
+	return append(b, " FROM "+outputTable...)
 }
 
 // appendOutput renders a T-SQL OUTPUT clause (e.g. `OUTPUT INSERTED."col"`); the
