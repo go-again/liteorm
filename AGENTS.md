@@ -28,12 +28,12 @@ querier.go        Querier / Rows / Result / Beginner / Tx / Session contracts
 db.go             *DB and *BoundTx (both are Session)
 capability.go     LastInsertIder / BulkInserter / Returner / ConnPinner (demand-driven)
 errors.go         normalized error sentinels
-dialect/          Dialect contract + Feature bitset + Field + Introspector + TableLocker
+dialect/          Dialect contract + Feature bitset + Field + optional capabilities (Introspector, IndexDefinitionIntrospector, TableRenamer, TableLocker, DatabaseLocker, …)
 internal/sqlgen/  the SQL generator: Select/Insert/Update/Delete + 4 dialect renderers
 internal/scan/    per-T scan-plan cache (All[T] / Iter[T] / Into[T]) + iter.Seq2 streaming + shared tag resolver
 internal/sqladapter/  shared database/sql → core adapter (sqlite/mysql/mssql)
 query/            Select[T], predicates, subqueries, JSON/array ops, Repo[T], Raw[T]
-orm/              schema, AutoMigrate, Repo, relations, Load, hooks, soft-delete, introspect
+orm/              schema, indexes, AutoMigrate (incl. table adoption), Repo, relations, Load, hooks, soft-delete, introspect
 migrate/          the migration runner (Load, Up/Down, WritePair, splitStatements)
 gen/              codegen: typed columns, models, SQL→Go, the gorm porter
 ```
@@ -112,7 +112,7 @@ Always:
 | ORM schema / tags / relations | `orm/schema.go` · `orm/relations.go` |
 | Eager load (N+1-safe) / m2m attach | `orm/load.go` |
 | Hooks | `orm/hooks.go` |
-| AutoMigrate / introspection / diff | `orm/migrate.go` · `orm/introspect.go` |
+| AutoMigrate / introspection / diff | `orm/migrate.go` · `orm/introspect.go` · `orm/index.go` (index resolution) · `orm/sqlcanon.go` (predicate matching) · `orm/adopt.go` (previous table names) |
 | Migration runner / file formats | `migrate/migrate.go` · `migrate/source.go` · `migrate/emit.go` |
 | Codegen modes | `gen/gen.go` (columns/models) · `gen/queries.go` (SQL→Go) · `gen/gormport.go` (gorm porter) |
 | sqlc plugin | `cmd/sqlc-gen-liteorm/{main,generate,types}.go` |
