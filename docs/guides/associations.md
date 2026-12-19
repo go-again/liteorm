@@ -86,6 +86,8 @@ When your columns don't follow the convention, override per relation with tags:
 
 The values may be column names or Go field names. `gorm` `foreignKey` / `references` / `many2many` tags are read too.
 
+A relation declared on an embedded struct (a shared base struct, exported or not) belongs to each model that embeds it, so its keys are inferred from that model: a `Comments []Comment` on a base struct embedded in `Post` joins on `comments.post_id`.
+
 ## Loading a relation
 
 `orm.Load[Parent, Child](ctx, sess, parents, fieldName)` eager-loads one relation for a slice of parents in a single batched query, then assigns the results back onto each parent's field. It's N+1-safe by construction: one `Load` call is one query regardless of how many parents you pass.
@@ -138,7 +140,7 @@ orm.Load[Author, Post](ctx, db, authors, "Posts", orm.LoadIncludeDeleted()) // d
 
 ### Key types
 
-Owner and related keys are matched by value, not by Go type: an `int64` primary key matches a `uint`, `int32`, `*uint`, `sql.NullInt16`, or `sql.Null[int64]` foreign key, and any `driver.Valuer` key is compared by the value it writes. A nil pointer or NULL foreign key simply has no related row.
+Owner and related keys are matched by value, not by Go type: an `int64` primary key matches a `uint`, `int32`, `*uint`, `sql.NullInt16`, or `sql.Null[int64]` foreign key, and any `driver.Valuer` key is compared by the value it writes. A `time.Time` key is compared by instant, whatever its location, at the precision the column stores. A nil pointer or NULL foreign key simply has no related row.
 
 ## Nested loading
 

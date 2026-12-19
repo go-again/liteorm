@@ -376,6 +376,9 @@ func checkSoftDeleteField(s *Schema, sf reflect.StructField, ci scan.ColumnInfo)
 	return nil
 }
 
+// walkRelations adds t's associations to s, descending into embedded structs.
+// A relation promoted from an embed belongs to the model, so its keys are
+// inferred against the model type (s.Type): its name and its full column set.
 func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 	for i := range t.NumField() {
 		sf := t.Field(i)
@@ -400,7 +403,7 @@ func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 		if err := checkOptions(s, sf, false); err != nil {
 			return err
 		}
-		rel, err := inferRelation(t, sf, idx, s)
+		rel, err := inferRelation(s.Type, sf, idx, s)
 		if err != nil {
 			return err
 		}
