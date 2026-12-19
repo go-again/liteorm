@@ -70,7 +70,7 @@ func baseGoType(name string) string {
 
 // lowerCamel makes a lowerCamelCase Go identifier from a column name: the first
 // segment is lowercased, later segments are title-cased (with the shared
-// initialism table). Go keywords get a trailing underscore so they stay valid.
+// initialism table). gen.EmitQuery turns a Go keyword into a valid name.
 func lowerCamel(s string) string {
 	parts := strings.FieldsFunc(s, func(r rune) bool { return r == '_' || r == ' ' || r == '.' })
 	if len(parts) == 0 {
@@ -81,17 +81,5 @@ func lowerCamel(s string) string {
 	for _, p := range parts[1:] {
 		b.WriteString(gen.Initialism(p))
 	}
-	out := b.String()
-	if goKeywords[out] {
-		out += "_"
-	}
-	return out
-}
-
-var goKeywords = map[string]bool{
-	"break": true, "case": true, "chan": true, "const": true, "continue": true,
-	"default": true, "defer": true, "else": true, "fallthrough": true, "for": true,
-	"func": true, "go": true, "goto": true, "if": true, "import": true,
-	"interface": true, "map": true, "package": true, "range": true, "return": true,
-	"select": true, "struct": true, "switch": true, "type": true, "var": true,
+	return b.String()
 }

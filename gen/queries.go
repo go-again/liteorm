@@ -24,8 +24,14 @@ import (
 //	SELECT id, name FROM users WHERE id = ?;
 //
 // Result/arg types are emitted verbatim, so they must be valid in the generated
-// package (a local type like User, a builtin like int64, or an imported type the
-// caller wires up). The :exec family needs no result directive.
+// package (a local type like User, a builtin like int64, or time.Time, which the
+// generated file imports when used). The :exec family needs no result
+// directive. Without -- liteorm:arg directives, the arguments are named arg1,
+// arg2, … and typed any, one per bind parameter: the highest $N, or else the
+// number of ? markers, outside strings, quoted identifiers and comments.
+// Argument names are made unique in the generated function (see [EmitQuery]).
+// SQL that a raw string cannot hold, such as MySQL's backtick-quoted
+// identifiers, is emitted as an interpreted string literal.
 
 // QueryCmd is the sqlc command verb after the colon.
 type QueryCmd string
@@ -63,7 +69,6 @@ var (
 	nameRe   = regexp.MustCompile(`^--\s*name:\s*(\w+)\s+:(\w+)\s*$`)
 	resultRe = regexp.MustCompile(`^--\s*liteorm:result\s+(.+?)\s*$`)
 	argRe    = regexp.MustCompile(`^--\s*liteorm:arg\s+(\w+)(?:\s+(.+?))?\s*$`)
-	dollarRe = regexp.MustCompile(`\$\d+`)
 )
 
 // ParseQueries parses sqlc-annotated SQL into Query values, in source order.
@@ -146,69 +151,122 @@ func finalize(q *Query) error {
 	return nil
 }
 
-// placeholderCount returns the number of bind parameters: distinct $N for
-// Postgres-style SQL, else the count of ? markers.
+// placeholderCount returns the number of bind parameters: the highest $N for
+// Postgres-style SQL, else the count of ? markers. Markers inside strings,
+// quoted identifiers, comments and dollar-quoted bodies are not parameters. When
+// $N appears, ? is not counted, as it is then the Postgres jsonb operator.
 func placeholderCount(sql string) int {
-	if ds := dollarRe.FindAllString(sql, -1); len(ds) > 0 {
-		hi := 0
-		for _, d := range ds {
-			n, err := strconv.Atoi(d[1:]) // strip the leading '$'
-			if err == nil && n > hi {
-				hi = n
-			}
-		}
+	hi, questions := scanPlaceholders(sql)
+	if hi > 0 {
 		return hi
 	}
-	return strings.Count(sql, "?")
+	return questions
 }
 
-// WriteQueries writes Go source for queries into package pkg.
+// scanPlaceholders walks sql outside quoted text and comments, returning the
+// highest $N parameter and the number of ? markers. It reads quotes and
+// comments the way the migration splitter does: '…' strings end at a quote that
+// is not doubled, and in a Postgres escape string (E'…') a backslash also
+// escapes a quote; "…" and `…` are quoted identifiers; -- and /* … */ are
+// comments; $tag$ … $tag$ is a dollar-quoted body. A […] identifier (SQLite,
+// SQL Server) hides a ?, but not a $N, which is a Postgres array subscript there.
+func scanPlaceholders(sql string) (hi, questions int) {
+	inBracket := false
+	for i := 0; i < len(sql); {
+		c := sql[i]
+		switch {
+		case c == '-' && strings.HasPrefix(sql[i:], "--"):
+			i = indexFrom(sql, i, "\n")
+		case c == '/' && strings.HasPrefix(sql[i:], "/*"):
+			i = indexFrom(sql, i+2, "*/") + 2
+		case c == '\'':
+			escapes := i > 0 && (sql[i-1] == 'E' || sql[i-1] == 'e') && (i == 1 || !isWordByte(sql[i-2]))
+			for i++; i < len(sql); i++ {
+				if escapes && sql[i] == '\\' {
+					i++
+					continue
+				}
+				if sql[i] == '\'' {
+					if i+1 < len(sql) && sql[i+1] == '\'' {
+						i++
+						continue
+					}
+					break
+				}
+			}
+			i++
+		case c == '"' || c == '`':
+			i = indexFrom(sql, i+1, string(c)) + 1
+		case c == '[':
+			inBracket = true
+			i++
+		case c == ']':
+			inBracket = false
+			i++
+		case c == '?':
+			if !inBracket {
+				questions++
+			}
+			i++
+		case c == '$':
+			if i > 0 && (isWordByte(sql[i-1]) || sql[i-1] == '$') {
+				i++ // continues an identifier (t$1) or a tag
+				continue
+			}
+			j := i + 1
+			for j < len(sql) && sql[j] >= '0' && sql[j] <= '9' {
+				j++
+			}
+			if j > i+1 {
+				if n, err := strconv.Atoi(sql[i+1 : j]); err == nil {
+					hi = max(hi, n)
+				}
+				i = j
+				continue
+			}
+			for j < len(sql) && isWordByte(sql[j]) {
+				j++
+			}
+			if j < len(sql) && sql[j] == '$' { // a $tag$ … $tag$ body
+				tag := sql[i : j+1]
+				i = indexFrom(sql, j+1, tag) + len(tag)
+				continue
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return hi, questions
+}
+
+// indexFrom returns the index of sub in s at or after i, or len(s) when absent.
+func indexFrom(s string, i int, sub string) int {
+	if i >= len(s) {
+		return len(s)
+	}
+	if j := strings.Index(s[i:], sub); j >= 0 {
+		return i + j
+	}
+	return len(s)
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+// WriteQueries writes Go source for queries into package pkg: one SQL constant
+// and one function per query (see [EmitQuery] for how parameters are named).
 func WriteQueries(w io.Writer, pkg string, queries []Query) error {
-	var needQuery, needErrors bool
-	for _, q := range queries {
-		if NeedsQueryImport(q.Cmd, q.Result) {
-			needQuery = true
-		}
-		if q.Cmd == CmdExecLastID {
-			needErrors = true
-		}
-	}
-
 	var b strings.Builder
-	b.WriteString("// Code generated by liteorm gen. DO NOT EDIT.\n\n")
-	fmt.Fprintf(&b, "package %s\n\n", pkg)
-	b.WriteString("import (\n\t\"context\"\n")
-	if needErrors {
-		b.WriteString("\t\"errors\"\n")
-	}
-	b.WriteString("\n\tliteorm \"liteorm.org\"\n")
-	if needQuery {
-		b.WriteString("\t\"liteorm.org/query\"\n")
-	}
-	b.WriteString(")\n\n")
-
+	EmitHeader(&b, "liteorm gen", pkg, ImportsFor(queries))
 	for _, q := range queries {
-		emitQuery(&b, q)
+		EmitQuery(&b, q)
 	}
-
 	src, err := format.Source([]byte(b.String()))
 	if err != nil {
 		return fmt.Errorf("gen: formatting generated source: %w\n--- source ---\n%s", err, b.String())
 	}
 	_, err = w.Write(src)
 	return err
-}
-
-func emitQuery(b *strings.Builder, q Query) {
-	constName := LowerFirst(q.Name) + "SQL"
-	fmt.Fprintf(b, "const %s = `%s`\n\n", constName, q.SQL)
-
-	var paramsB, callB strings.Builder
-	paramsB.WriteString("ctx context.Context, sess liteorm.Session")
-	for _, a := range q.Args {
-		fmt.Fprintf(&paramsB, ", %s %s", a.Name, a.Type)
-		callB.WriteString(", ")
-		callB.WriteString(a.Name)
-	}
-	EmitFunc(b, q.Name, q.Cmd, constName, q.Result, paramsB.String(), callB.String())
 }
