@@ -138,7 +138,7 @@ For has-many/has-one, `Append` sets each target's FK to the owner; `Delete`/`Cle
 
 ## Hooks
 
-Implement the hook method on `*T`. Hooks are found by a runtime type assertion, so a method with the wrong signature is silently never called: pin every hook with a compile-time assertion (`var _ orm.BeforeCreateHook[Post] = (*Post)(nil)`) so a wrong signature fails the build. The `*orm.Event[T]` carries `Sess` (the executing session) and `Model` (`*T`). Returning an error aborts the operation.
+Implement the hook method on `*T`. Hooks are found by a runtime type assertion, so a method with the wrong signature is silently never called: pin every hook with a compile-time assertion (`var _ orm.BeforeCreateHook[Post] = (*Post)(nil)`) so a wrong signature fails the build. The `*orm.Event[T]` carries `Sess` (the executing session) and `Model` (`*T`). Returning an error aborts the operation. Use a pointer receiver: a value-receiver hook still fires but runs on a copy, so its changes to the model are lost.
 
 ```go
 func (p *Post) BeforeCreate(ctx context.Context, ev *orm.Event[Post]) error {
