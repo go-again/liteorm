@@ -46,7 +46,7 @@ func TestGeneratedCompiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "query.liteorm.go"), resp.GetFiles()[0].GetContents(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gomod := "module sqlcgen_compile_test\n\ngo 1.25.7\n\nrequire liteorm.org v0.0.0\n\nreplace liteorm.org => " + root + "\n"
+	gomod := "module sqlcgen_compile_test\n\ngo 1.26.0\n\nrequire liteorm.org v0.0.0\n\nreplace liteorm.org => " + root + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,7 @@ module liteorm.org/dialect/mssql
 go 1.26.0
 
 require (
-	github.com/microsoft/go-mssqldb v1.10.0
+	github.com/microsoft/go-mssqldb v1.12.0
 	liteorm.org v0.14.0
 )
 

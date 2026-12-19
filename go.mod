@@ -3,4 +3,4 @@
 // their own modules (liteorm.org/dialect/*).
 module liteorm.org
 
-go 1.25.0
+go 1.26.0

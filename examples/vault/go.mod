@@ -20,7 +20,6 @@ require (
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
-	golang.org/x/tools v0.53.0 // indirect
 	gosqlite.org/crypto/keyring v0.15.0 // indirect
 	gosqlite.org/vfs/crypto v0.15.0 // indirect
 	gosqlite.org/vfs/vault v0.15.0 // indirect

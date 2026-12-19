@@ -4,7 +4,7 @@ description: Set up Go with module caching for the liteorm multi-module workspac
 inputs:
   go-version:
     description: Go toolchain version.
-    default: '1.25.x'
+    default: '1.26.x'
 
 runs:
   using: composite
