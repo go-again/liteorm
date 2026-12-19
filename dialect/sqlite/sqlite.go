@@ -320,7 +320,12 @@ func (p *pinnedConn) Begin(ctx context.Context) (liteorm.Tx, error) {
 	return p.BeginTx(ctx, liteorm.TxOptions{})
 }
 
+// BeginTx begins a transaction on the pinned connection. A ReadOnly transaction
+// refuses writes (see beginReadOnly).
 func (p *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+	if opts.ReadOnly {
+		return beginReadOnly(ctx, p.sc, opts, false)
+	}
 	return sqladapter.BeginTx(ctx, p.sc, sqlgen.SQLite, normalizeError, opts)
 }
 
@@ -361,7 +366,16 @@ func (c *conn) Begin(ctx context.Context) (liteorm.Tx, error) {
 	return c.BeginTx(ctx, liteorm.TxOptions{})
 }
 
+// BeginTx begins a transaction on a pooled connection. A ReadOnly transaction
+// holds its connection until it ends and refuses writes (see beginReadOnly).
 func (c *conn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+	if opts.ReadOnly {
+		sc, err := c.gdb.Conn(ctx)
+		if err != nil {
+			return nil, normalizeError(err)
+		}
+		return beginReadOnly(ctx, sc, opts, true)
+	}
 	return sqladapter.BeginTx(ctx, c.gdb.DB, sqlgen.SQLite, normalizeError, opts)
 }
 

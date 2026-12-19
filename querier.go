@@ -58,9 +58,10 @@ const (
 type TxOptions struct {
 	// IsoLevel is the isolation level; the zero value is the backend default.
 	IsoLevel IsoLevel
-	// ReadOnly begins a read-only transaction on Postgres and MySQL. On SQLite
-	// it only skips taking the write lock up front and does not refuse writes;
-	// SQL Server has no read-only transactions, and its driver returns an error.
+	// ReadOnly begins a transaction that refuses writes on Postgres, MySQL and
+	// a local SQLite database (where the connection is query-only until the
+	// transaction ends); a write fails with the database's error. SQL Server has no read-only
+	// transactions, and its driver returns an error.
 	ReadOnly bool
 	// Deferrable begins a DEFERRABLE transaction on Postgres: combined with
 	// LevelSerializable and ReadOnly, the transaction waits for a snapshot that
