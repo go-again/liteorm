@@ -49,7 +49,7 @@ import "liteorm.org/dialect/mysql"
 db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname?parseTime=true")
 ```
 
-The DSN is the go-sql-driver/mysql format.
+The DSN is the go-sql-driver/mysql format. `Open` always turns on `clientFoundRows` (overriding `clientFoundRows=false`), so rows affected counts the rows a write matched, including rows rewritten with their current values, as on every other backend.
 
 ### MSSQL
 
@@ -95,7 +95,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 
 A few notes on reading this table:
 
-- **Upsert** — every backend supports an upsert, but the SQL differs: `ON CONFLICT ... DO UPDATE` (SQLite, Postgres), `ON DUPLICATE KEY UPDATE` (MySQL), `MERGE` (MSSQL). The query builder emits the right one.
+- **Upsert** — every backend supports an upsert, but the SQL differs: `ON CONFLICT ... DO UPDATE` (SQLite, Postgres), `ON DUPLICATE KEY UPDATE` (MySQL), `MERGE` (MSSQL). The query builder emits the right one. The `MERGE` carries a `HOLDLOCK` hint on its target, so concurrent upserts of the same key wait for each other rather than both inserting and one failing with a unique violation.
 - **Output** — `RETURNING` (SQLite, Postgres) and `OUTPUT` (SQL Server) let an insert, update or delete return rows; MySQL has neither and uses `LastInsertId` for generated keys. On SQL Server every statement that returns rows (an insert reading generated keys back, and `Update`/`Delete` `Returning`) routes `OUTPUT … INTO` a table variable and selects it, so it also works on a table with triggers.
 - **Recursive CTEs** — every backend runs them; `FeatRecursiveKeyword` only says whether the `RECURSIVE` keyword is spelled, and the builder omits it on SQL Server.
 - **JSON vs JSONB** — a native JSON column (`FeatJSON`) is broader than the JSON operators. Key extraction with `->` / `->>` and a bound key (`FeatJSONPath`, behind `query.JSON(...).Key(...)` comparisons) runs on SQLite and Postgres; MySQL's `->>` takes a `'$.path'` literal instead and SQL Server has no such operator, so the comparison is rejected at build time there. The `@>` / `<@` containment operators (`FeatJSONB`) are Postgres-only.

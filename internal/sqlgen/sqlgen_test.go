@@ -147,7 +147,7 @@ func TestMSSQLInsertOutputAndMerge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("merge build: %v", err)
 	}
-	wantM := `DECLARE @inserted TABLE ([id] BIGINT); MERGE INTO [users] AS tgt USING (VALUES (@p1, @p2)) AS src ([name], [email]) ON tgt.[email] = src.[email] WHEN MATCHED THEN UPDATE SET tgt.[name] = src.[name] WHEN NOT MATCHED THEN INSERT ([name], [email]) VALUES (src.[name], src.[email]) OUTPUT INSERTED.[id] INTO @inserted; SELECT [id] FROM @inserted`
+	wantM := `DECLARE @inserted TABLE ([id] BIGINT); MERGE INTO [users] WITH (HOLDLOCK) AS tgt USING (VALUES (@p1, @p2)) AS src ([name], [email]) ON tgt.[email] = src.[email] WHEN MATCHED THEN UPDATE SET tgt.[name] = src.[name] WHEN NOT MATCHED THEN INSERT ([name], [email]) VALUES (src.[name], src.[email]) OUTPUT INSERTED.[id] INTO @inserted; SELECT [id] FROM @inserted`
 	if gotM != wantM {
 		t.Errorf("MERGE mismatch\n got: %s\nwant: %s", gotM, wantM)
 	}
@@ -184,7 +184,7 @@ func TestUpsertDoNothing(t *testing.T) {
 		{sqlgen.SQLite, `INSERT INTO "users" ("name", "email") VALUES (?, ?) ON CONFLICT ("email") DO NOTHING`},
 		{sqlgen.Postgres, `INSERT INTO "users" ("name", "email") VALUES ($1, $2) ON CONFLICT ("email") DO NOTHING`},
 		{sqlgen.MySQL, "INSERT INTO `users` (`name`, `email`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `email` = `email`"},
-		{sqlgen.MSSQL, `MERGE INTO [users] AS tgt USING (VALUES (@p1, @p2)) AS src ([name], [email]) ON tgt.[email] = src.[email] WHEN NOT MATCHED THEN INSERT ([name], [email]) VALUES (src.[name], src.[email]);`},
+		{sqlgen.MSSQL, `MERGE INTO [users] WITH (HOLDLOCK) AS tgt USING (VALUES (@p1, @p2)) AS src ([name], [email]) ON tgt.[email] = src.[email] WHEN NOT MATCHED THEN INSERT ([name], [email]) VALUES (src.[name], src.[email]);`},
 	}
 	for _, c := range cases {
 		t.Run(c.d.Name(), func(t *testing.T) {

@@ -47,7 +47,7 @@ err = posts.Create(ctx, &p)
 tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable})
 ```
 
-A backend runs a level it doesn't implement at the next stricter one: Postgres runs read uncommitted as read committed, and a SQLite transaction is always serializable. `ReadOnly` begins a read-only transaction on Postgres and MySQL. On SQLite it only skips taking the write lock up front and doesn't refuse writes, and SQL Server has no read-only transactions and returns an error for one. `Deferrable` is Postgres-only: with `LevelSerializable` and `ReadOnly` it waits for a snapshot that can't fail with a serialization error, which suits long reports. The other backends return an error from `BeginTx` when `Deferrable` is set.
+A backend runs a level it doesn't implement at the next stricter one: Postgres runs read uncommitted as read committed, and a SQLite transaction is always serializable. `ReadOnly` begins a transaction that refuses writes on Postgres, MySQL and a local SQLite database; a write inside it fails with the database's own error (on SQLite, `SQLITE_READONLY`). On SQLite the transaction makes its connection query-only (`PRAGMA query_only`) and makes it writable again when it commits or rolls back, so a pooled connection never stays read-only. A remote quicSQL handle passes `ReadOnly` to its driver. SQL Server has no read-only transactions and returns an error for one. `Deferrable` is Postgres-only: with `LevelSerializable` and `ReadOnly` it waits for a snapshot that can't fail with a serialization error, which suits long reports. The other backends return an error from `BeginTx` when `Deferrable` is set.
 
 ```go
 report, err := db.BeginTx(ctx, liteorm.TxOptions{

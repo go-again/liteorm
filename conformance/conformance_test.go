@@ -47,11 +47,7 @@ func TestSQLite(t *testing.T) {
 		Name:   "sqlite",
 		Schema: sqliteSchema,
 		Open: func() (*liteorm.DB, error) {
-			dir, err := os.MkdirTemp("", "liteorm-conf-*")
-			if err != nil {
-				return nil, err
-			}
-			return sqlite.Open(filepath.Join(dir, "conf.db"))
+			return sqlite.Open(filepath.Join(t.TempDir(), "conf.db"))
 		},
 	})
 }

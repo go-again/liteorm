@@ -24,6 +24,11 @@ func TestNormalizeError(t *testing.T) {
 	if errors.Is(normalizeError(mssqldriver.Error{Number: 1222}), liteorm.ErrDeadlock) {
 		t.Error("1222 (lock request timeout) must not map to ErrDeadlock")
 	}
+	check(3960, "Snapshot isolation transaction aborted due to update conflict.", liteorm.ErrSerialization)
+	check(3961, "Snapshot isolation transaction failed in database because the object accessed by the statement has been modified by a DDL statement in another concurrent transaction since the start of this transaction.", liteorm.ErrSerialization)
+	if errors.Is(normalizeError(mssqldriver.Error{Number: 3966}), liteorm.ErrSerialization) {
+		t.Error("3966 (version store shrunk) is a resource failure, not a serialization conflict")
+	}
 	check(547, "The INSERT statement conflicted with the CHECK constraint", liteorm.ErrCheck)
 	check(547, "The INSERT statement conflicted with the FOREIGN KEY constraint", liteorm.ErrForeignKey)
 

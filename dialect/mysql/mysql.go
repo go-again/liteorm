@@ -28,11 +28,22 @@ import (
 // dialect.FeatFunctionalIndex — so AutoMigrate builds a soft-delete model's
 // unique index as a plain unique index, and index introspection doesn't read
 // the missing information_schema.STATISTICS.EXPRESSION column.
+//
+// Open always enables the driver's clientFoundRows option, overriding a
+// clientFoundRows=false in dsn: a write's rows affected is the number of rows
+// it matched, including rows it rewrote with their current values, as on every
+// other backend. LiteORM depends on this: an orm Update of an unchanged row
+// succeeds instead of reporting liteorm.ErrNoRows.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
-	db, err := sql.Open("mysql", dsn)
+	cfg, err := parseDSN(dsn)
 	if err != nil {
 		return nil, err
 	}
+	conn, err := driver.NewConnector(cfg)
+	if err != nil {
+		return nil, err
+	}
+	db := sql.OpenDB(conn)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -45,6 +56,16 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 		out.Logger().WarnContext(ctx, "mysql: server capability probe failed; assuming no functional indexes, so soft-delete unique indexes cover all rows", "err", probeErr)
 	}
 	return out, nil
+}
+
+// parseDSN parses dsn into a driver config with clientFoundRows forced on.
+func parseDSN(dsn string) (*driver.Config, error) {
+	cfg, err := driver.ParseDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+	cfg.ClientFoundRows = true
+	return cfg, nil
 }
 
 // probeDialect picks the dialect variant from the result of serverProbeQuery,

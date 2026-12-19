@@ -65,7 +65,7 @@ For a portable upsert, name the conflict columns and keep them among the columns
 
 ## Multi-row UPDATE and DELETE
 
-The `Repo` writes one row by primary key; `query.Update[T]` and `query.Delete[T]` are the builders for writing *many* rows by condition. `Set`/`SetExpr` assign columns, `Where`/`Filter` scope the statement, and `Exec` returns the number of rows affected. A WHERE-less write is **refused** (add `Where("1 = 1")` to affect every row on purpose).
+The `Repo` writes one row by primary key; `query.Update[T]` and `query.Delete[T]` are the builders for writing *many* rows by condition. `Set`/`SetExpr` assign columns, `Where`/`Filter` scope the statement, and `Exec` returns the number of rows affected: the rows the statement matched, on every backend, including rows whose values it left unchanged. A WHERE-less write is **refused** (add `Where("1 = 1")` to affect every row on purpose).
 
 ```go
 deactivated, err := query.Update[Product](db).
@@ -115,7 +115,7 @@ restocked, err := query.Update[Product](db).
 
 `Delete[T].Returning(ctx)` returns the deleted rows the same way.
 
-On SQL Server, `Returning` routes the `OUTPUT` rows `INTO` a table variable and selects them back in the same batch, so it works on a table with triggers (SQL Server rejects a bare `OUTPUT` there). The table variable's columns are typed from your model's Go field types: integers, floats, booleans, `[]byte` and `time.Time` take their usual column types, and text and every other Go type take `NVARCHAR(MAX)`, so a returned value is never cut short whatever the column's declared size. A `time.Time` comes back through `DATETIME2`, so a `DATETIMEOFFSET` column loses its offset on this path; read such rows back with a `Select` instead.
+On SQL Server, `Returning` routes the `OUTPUT` rows `INTO` a table variable and selects them back in the same batch, so it works on a table with triggers (SQL Server rejects a bare `OUTPUT` there). Each column of the table variable takes the type a field's `type:` tag declares, when it declares one, so a column such as `UNIQUEIDENTIFIER` comes back exactly as a `Select` returns it. Otherwise the type follows the Go type of the stored value — for a field with a [codec](field-codecs.md), the codec's storage type (text, bytes or an integer), not the field's: integers, floats, booleans, `[]byte` and `time.Time` take their usual column types, and text and every other Go type take `NVARCHAR(MAX)`, so a returned value is never cut short whatever the column's declared size. A `time.Time` comes back through `DATETIME2`, so a `DATETIMEOFFSET` column loses its offset on this path; read such rows back with a `Select` instead.
 
 ## See also
 

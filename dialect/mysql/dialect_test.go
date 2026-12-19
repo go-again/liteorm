@@ -50,3 +50,22 @@ func TestProbeDialectFallsBack(t *testing.T) {
 		t.Errorf("probeDialect on MySQL 8.0.36 = %v, %v; want sqlgen.MySQL", d, err)
 	}
 }
+
+func TestParseDSNForcesClientFoundRows(t *testing.T) {
+	for _, dsn := range []string{
+		"root:pw@tcp(localhost:3306)/app",
+		"root:pw@tcp(localhost:3306)/app?clientFoundRows=false",
+		"root:pw@tcp(localhost:3306)/app?parseTime=true&clientFoundRows=true",
+	} {
+		cfg, err := parseDSN(dsn)
+		if err != nil {
+			t.Fatalf("parseDSN(%q): %v", dsn, err)
+		}
+		if !cfg.ClientFoundRows {
+			t.Errorf("parseDSN(%q): ClientFoundRows = false, want true", dsn)
+		}
+	}
+	if _, err := parseDSN("root:pw@tcp(localhost:3306)/app?parseTime=maybe"); err == nil {
+		t.Error("parseDSN of a malformed DSN succeeded, want an error")
+	}
+}
