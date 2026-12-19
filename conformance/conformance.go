@@ -361,6 +361,25 @@ func queryFinishersAndBulk(t *testing.T, b Backend) {
 	if err != nil || len(found) != 2 {
 		t.Errorf("Find(name in a,c) = %d rows, %v; want 2", len(found), err)
 	}
+
+	// A session pinned to one connection keeps the bulk-insert fast path
+	// (COPY on Postgres) whenever the pool has it.
+	_, poolBulk := db.Querier().(liteorm.BulkInserter)
+	err = db.RunPinned(ctx, func(pinned *liteorm.DB) error {
+		if _, ok := pinned.Querier().(liteorm.BulkInserter); ok != poolBulk {
+			t.Errorf("pinned session BulkInserter = %v, want %v (as the pool)", ok, poolBulk)
+		}
+		return query.NewRepo[User](pinned).InsertMany(ctx, []User{{Name: "d", Email: "d@x.io", CreatedAt: now()}})
+	})
+	switch {
+	case errors.Is(err, liteorm.ErrNoConnPinning):
+	case err != nil:
+		t.Errorf("InsertMany on a pinned session: %v", err)
+	default:
+		if n, err := query.Select[User](db).Count(ctx); err != nil || n != 4 {
+			t.Errorf("Count after the pinned InsertMany = %d, %v; want 4", n, err)
+		}
+	}
 }
 
 func crudAndReturning(t *testing.T, b Backend) {
