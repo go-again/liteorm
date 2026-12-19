@@ -116,8 +116,8 @@ func (u *UpdateBuilder[T]) Exec(ctx context.Context) (int64, error) {
 }
 
 // Returning runs the UPDATE and returns the changed rows as []T via RETURNING
-// (Postgres/SQLite) or OUTPUT (SQL Server). It errors on a dialect with neither
-// (MySQL).
+// (Postgres/SQLite) or OUTPUT (SQL Server), reading back the columns a SELECT of
+// T reads. It errors on a dialect with neither (MySQL).
 func (u *UpdateBuilder[T]) Returning(ctx context.Context) ([]T, error) {
 	d := u.sess.Dialect()
 	if err := checkReturning(d); err != nil {
@@ -127,7 +127,7 @@ func (u *UpdateBuilder[T]) Returning(ctx context.Context) ([]T, error) {
 	if err != nil {
 		return nil, err
 	}
-	up.Returning = scan.Columns[T](false)
+	up.Returning = scan.ReadColumns[T]()
 	up.ReturningTypes = outputTypes[T](d, up.Returning)
 	q, args, err := up.Build(d)
 	if err != nil {
@@ -195,7 +195,8 @@ func (b *DeleteBuilder[T]) Exec(ctx context.Context) (int64, error) {
 }
 
 // Returning runs the DELETE and returns the deleted rows as []T via RETURNING
-// (Postgres/SQLite) or OUTPUT (SQL Server). It errors on a dialect with neither.
+// (Postgres/SQLite) or OUTPUT (SQL Server), reading back the columns a SELECT of
+// T reads. It errors on a dialect with neither.
 func (b *DeleteBuilder[T]) Returning(ctx context.Context) ([]T, error) {
 	d := b.sess.Dialect()
 	if err := checkReturning(d); err != nil {
@@ -205,7 +206,7 @@ func (b *DeleteBuilder[T]) Returning(ctx context.Context) ([]T, error) {
 	if err != nil {
 		return nil, err
 	}
-	del.Returning = scan.Columns[T](false)
+	del.Returning = scan.ReadColumns[T]()
 	del.ReturningTypes = outputTypes[T](d, del.Returning)
 	q, args, err := del.Build(d)
 	if err != nil {

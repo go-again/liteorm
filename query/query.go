@@ -45,9 +45,11 @@ var (
 	colSetCache  scan.GenCache[reflect.Type, map[string]bool] // read-only
 )
 
+// columnsOf returns T's SELECT list qualified by table: the columns reads fill,
+// without the fields that are not readable (which filters may still name).
 func columnsOf[T any](table string) []sqlgen.Column {
 	return colListCache.Get(colListKey{t: reflect.TypeFor[T](), table: table}, func() []sqlgen.Column {
-		cols := scan.Columns[T](false)
+		cols := scan.ReadColumns[T]()
 		out := make([]sqlgen.Column, len(cols))
 		for i, c := range cols {
 			out[i] = sqlgen.Column{Table: table, Name: c}
@@ -144,7 +146,8 @@ func (b *SelectBuilder[T]) joinKind(kind, table, on string, args []any) *SelectB
 
 // Project overrides the SELECT list with raw column expressions — used to select
 // a single column for an IN subquery, or specific columns/aggregates. With no
-// Project the full model column set is selected.
+// Project the model's readable columns are selected (a field that is not
+// readable, orm writeonly or gorm ->:false, is left out).
 func (b *SelectBuilder[T]) Project(cols ...string) *SelectBuilder[T] {
 	b.sel.Projection = append(b.sel.Projection, cols...)
 	return b
@@ -189,7 +192,9 @@ func (b *SelectBuilder[T]) Offset(n int) *SelectBuilder[T] {
 }
 
 // columnSet returns the model's columns for predicate validation, cached per type
-// (the returned map is read-only — callers only test membership).
+// (the returned map is read-only — callers only test membership). It holds every
+// column, including those the SELECT list leaves out because reads never fill
+// them, so a filter, an ordering or an explicit Pluck may name any of them.
 func columnSet[T any]() map[string]bool {
 	return colSetCache.Get(reflect.TypeFor[T](), func() map[string]bool {
 		cols := scan.Columns[T](false)
