@@ -351,3 +351,46 @@ func TestRegisterPluralRefreshesResolvedSchemas(t *testing.T) {
 		t.Errorf("table after RegisterPlural = %q (was %q), want pl_octopodes", got, before)
 	}
 }
+
+type m2mTagOwner struct {
+	ID     int64
+	Bare   []m2mTagItem `orm:"m2m,many2many:owner_items"` // a set value beats a bare key
+	Canon  []m2mTagItem `orm:"many2many:alias_items,m2m:canon_items"`
+	GormJT []m2mTagItem `gorm:"many2many:gorm_items"`
+}
+
+type m2mTagItem struct{ ID int64 }
+
+// TestM2MTableFromMixedSpellings: a bare m2m next to many2many:x names x, and
+// m2m beats its many2many alias when both carry a value.
+func TestM2MTableFromMixedSpellings(t *testing.T) {
+	s, err := orm.SchemaOf[m2mTagOwner]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"Bare": "owner_items", "Canon": "canon_items", "GormJT": "gorm_items"} {
+		if rel := s.Relations[name]; rel == nil || rel.Kind != orm.RelManyToMany || rel.JoinTable != want {
+			t.Errorf("%s = %+v, want many-to-many through %s", name, rel, want)
+		}
+	}
+}
+
+type polyNoneOwner struct {
+	ID    int64
+	Items []polyNoneItem `orm:"polymorphic:Owner"`
+}
+
+type polyNoneItem struct{ ID int64 }
+
+// TestPolymorphicMissingBothColumns: with neither column present the error
+// names both and asks to add them.
+func TestPolymorphicMissingBothColumns(t *testing.T) {
+	_, err := orm.SchemaOf[polyNoneOwner]()
+	if err == nil || !strings.Contains(err.Error(), `needs an id column "owner_id" and a type column "owner_type" — add them or set polymorphicId/polymorphicType`) {
+		t.Errorf("error = %v", err)
+	}
+	_, err = orm.SchemaOf[polyMissOwner]()
+	if err == nil || !strings.Contains(err.Error(), "— add it or set polymorphicType") {
+		t.Errorf("single missing column error = %v", err)
+	}
+}

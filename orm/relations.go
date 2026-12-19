@@ -208,16 +208,22 @@ func inferPolymorphic(owner, target reflect.Type, sf reflect.StructField, idx []
 	if err != nil {
 		return nil, fmt.Errorf("orm: %s.%s (polymorphic %s): %w on %s — set polymorphicType", owner.Name(), sf.Name, target.Name(), err, target.Name())
 	}
-	var missing []string
+	var missing, fix []string
 	if idCol == "" {
 		missing = append(missing, "an id column "+describeKeys(idCands))
+		fix = append(fix, "polymorphicId")
 	}
 	if typeCol == "" {
 		missing = append(missing, "a type column "+describeKeys(typeCands))
+		fix = append(fix, "polymorphicType")
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("orm: %s.%s (polymorphic %s): %s needs %s — add it or set polymorphicId/polymorphicType",
-			owner.Name(), sf.Name, target.Name(), target.Name(), strings.Join(missing, " and "))
+		pronoun := "it"
+		if len(missing) > 1 {
+			pronoun = "them"
+		}
+		return nil, fmt.Errorf("orm: %s.%s (polymorphic %s): %s needs %s — add %s or set %s",
+			owner.Name(), sf.Name, target.Name(), target.Name(), strings.Join(missing, " and "), pronoun, strings.Join(fix, "/"))
 	}
 	ownerKey := s.PK.Column
 	if refOverride != "" {

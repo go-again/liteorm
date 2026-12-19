@@ -320,3 +320,18 @@ func TestGormTagOptionSpellings(t *testing.T) {
 		t.Errorf(`gorm:"COLUMN:old_name" column = %q, want old_name`, c.Name)
 	}
 }
+
+// TestGormSerializerBeatsCodec: serializer is GORM's own key, so it wins over
+// codec in one gorm tag whatever the order.
+func TestGormSerializerBeatsCodec(t *testing.T) {
+	type m struct {
+		A []byte `gorm:"serializer:json;codec:gob"`
+		B []byte `gorm:"codec:gob;serializer:json"`
+	}
+	rt := reflect.TypeFor[m]()
+	for i := range rt.NumField() {
+		if ci, err := ResolveColumn(rt.Field(i)); err != nil || ci.Codec != "json" {
+			t.Errorf("%s codec = %q, %v; want json", rt.Field(i).Name, ci.Codec, err)
+		}
+	}
+}

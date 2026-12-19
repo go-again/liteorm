@@ -22,10 +22,11 @@ type ColumnInfo struct {
 // for its Go name under the process-wide naming strategy — except a field that
 // itself carries a gorm tag, which always gets GORM's name, as GORM would have
 // created it, even when an orm or db tag with an empty name sits beside it
-// (`orm:",notnull" gorm:"not null"`). The rule is per field: an untagged field stays on the active
-// strategy even when other fields of its model carry gorm tags. Shared by the
-// scanner and the orm schema builder so both front-ends agree on column
-// identity — a gorm-annotated model works in `query` and `orm` alike.
+// (`orm:",notnull" gorm:"not null"`). The rule is per field: an untagged field
+// stays on the active strategy even when other fields of its model carry gorm
+// tags. Shared by the scanner and the orm schema builder so both front-ends
+// agree on column identity — a gorm-annotated model works in `query` and `orm`
+// alike.
 //
 // The first token of an orm tag is the column name. ResolveColumn rejects one
 // that is an option instead — a bare flag such as `orm:"pk,autoincrement"`, or a
@@ -66,7 +67,12 @@ func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
 			return ColumnInfo{Skip: true}, nil
 		}
 		ci := finalize(sf, GormNaming, g[OptColumn], has(g, OptPK), has(g, OptAutoIncrement), false)
-		ci.Codec = g[OptCodec]
+		// serializer: is GORM's own key, so it wins over codec: in one tag.
+		if s := ParseGormTag(tag)["serializer"]; s != "" {
+			ci.Codec = s
+		} else {
+			ci.Codec = g[OptCodec]
+		}
 		return ci, nil
 	}
 	return finalize(sf, n, "", false, false, false), nil
