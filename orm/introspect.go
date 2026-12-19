@@ -396,6 +396,9 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 	for _, f := range s.Fields {
 		key := strings.ToLower(f.Column)
 		model[key] = true
+		if f.NoMigrate {
+			continue
+		}
 		if !have[key] {
 			ch.Added = append(ch.Added, f)
 			continue

@@ -158,7 +158,9 @@ func parseSyncMode(s string) (SyncMode, error) {
 // SearchIndexer is the optional interface a model implements to declare its
 // search indexes in typed Go rather than struct tags. Tag-declared and
 // method-declared indexes are merged; on a sidecar-name collision the
-// method-declared one wins.
+// method-declared one replaces the tag-declared one. Two method-declared
+// indexes resolving to the same sidecar name are an error: give one a distinct
+// name with [SearchIndex.Named].
 type SearchIndexer interface {
 	SearchIndexes() []SearchIndex
 }
@@ -181,15 +183,23 @@ func resolveSearchIndexes(t reflect.Type, s *Schema) ([]SearchIndex, error) {
 	}
 
 	// Validate + default-name every index, keyed by sidecar name. The method's
-	// indexes are applied last so they win on a name collision.
+	// indexes are applied last so they replace a tag's index of the same name.
 	byName := map[string]SearchIndex{}
+	fromMethod := map[string]SearchIndex{}
 	order := []string{}
-	add := func(ix SearchIndex, fromMethod bool) error {
+	add := func(ix SearchIndex, method bool) error {
 		if err := validateSearchIndex(&ix, s.Table, valid); err != nil {
 			return err
 		}
-		if _, dup := byName[ix.Name]; dup && !fromMethod {
+		if _, dup := byName[ix.Name]; dup && !method {
 			return fmt.Errorf("orm: model %s has two search indexes named %q — give each an explicit name", t.Name(), ix.Name)
+		}
+		if prev, dup := fromMethod[ix.Name]; dup {
+			return fmt.Errorf("orm: model %s: SearchIndexes declares two indexes resolving to sidecar %q (%s and %s) — give one a distinct name with .Named(...)",
+				t.Name(), ix.Name, describeSearchIndex(prev), describeSearchIndex(ix))
+		}
+		if method {
+			fromMethod[ix.Name] = ix
 		}
 		if _, seen := byName[ix.Name]; !seen {
 			order = append(order, ix.Name)
@@ -215,6 +225,15 @@ func resolveSearchIndexes(t reflect.Type, s *Schema) ([]SearchIndex, error) {
 		out = append(out, byName[name])
 	}
 	return out, nil
+}
+
+// describeSearchIndex names an index by kind and fields, e.g. "full-text [Title Body]".
+func describeSearchIndex(ix SearchIndex) string {
+	kind := "full-text"
+	if ix.Kind == dialect.SearchVector {
+		kind = "vector"
+	}
+	return fmt.Sprintf("%s %v", kind, ix.Fields)
 }
 
 // validateSearchIndex checks an index and fills its default sidecar name. table

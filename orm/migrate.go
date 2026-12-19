@@ -236,7 +236,7 @@ func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg mig
 			}
 		}
 		for _, f := range s.Fields {
-			if !have[strings.ToLower(f.Column)] {
+			if !f.NoMigrate && !have[strings.ToLower(f.Column)] {
 				if _, err := sess.ExecContext(ctx, addColumnSQL(s.Table, f, d)); err != nil {
 					return err
 				}
@@ -746,10 +746,15 @@ func createTableSQL(s *Schema, d dialect.Dialect, fks []foreignKey) string {
 	b.WriteString("CREATE TABLE ")
 	b.Write(d.QuoteIdent(nil, s.Table))
 	b.WriteString(" (\n")
-	for i, f := range s.Fields {
-		if i > 0 {
+	first := true
+	for _, f := range s.Fields {
+		if f.NoMigrate {
+			continue
+		}
+		if !first {
 			b.WriteString(",\n")
 		}
+		first = false
 		b.WriteString("  ")
 		b.WriteString(columnDef(f, d, inlinePK))
 	}
@@ -901,10 +906,10 @@ func fkColumnType(pk *Field, d dialect.Dialect) string {
 // and GORM "tls_mode" for TLSMode — keeping any embedded-struct column prefix; a
 // column named explicitly in a tag, neither variant, has none. A live column
 // another field of the model maps to (claimed, lower-cased) is that field's, not
-// a variant of f.
+// a variant of f. A nomigrate field has none: its column is never added.
 func namingVariant(f *Field, have, claimed map[string]bool) (string, bool) {
 	col := strings.ToLower(f.Column)
-	if have[col] {
+	if f.NoMigrate || have[col] {
 		return "", false
 	}
 	native := scan.NativeNaming.Column(f.GoName)
