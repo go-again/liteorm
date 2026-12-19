@@ -81,6 +81,8 @@ import "liteorm.org/dialect/mysql"
 db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname?parseTime=true")
 ```
 
+`Open` always turns on the driver's `clientFoundRows` option, and overrides `clientFoundRows=false` in the DSN: a write's rows affected is the number of rows it matched, counting a row rewritten with its current values, as on every other backend. LiteORM depends on that count, so an `Update` of an unchanged row succeeds rather than returning `liteorm.ErrNoRows`.
+
 ## SQL Server
 
 The SQL Server backend runs over go-mssqldb via `database/sql`. The DSN is a `sqlserver://` URL:

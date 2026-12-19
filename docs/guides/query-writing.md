@@ -65,7 +65,7 @@ For a portable upsert, name the conflict columns and keep them among the columns
 
 ## Multi-row UPDATE and DELETE
 
-The `Repo` writes one row by primary key; `query.Update[T]` and `query.Delete[T]` are the builders for writing *many* rows by condition. `Set`/`SetExpr` assign columns, `Where`/`Filter` scope the statement, and `Exec` returns the number of rows affected. A WHERE-less write is **refused** (add `Where("1 = 1")` to affect every row on purpose).
+The `Repo` writes one row by primary key; `query.Update[T]` and `query.Delete[T]` are the builders for writing *many* rows by condition. `Set`/`SetExpr` assign columns, `Where`/`Filter` scope the statement, and `Exec` returns the number of rows affected: the rows the statement matched, on every backend, including rows whose values it left unchanged. A WHERE-less write is **refused** (add `Where("1 = 1")` to affect every row on purpose).
 
 ```go
 deactivated, err := query.Update[Product](db).

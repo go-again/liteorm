@@ -49,7 +49,7 @@ import "liteorm.org/dialect/mysql"
 db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname?parseTime=true")
 ```
 
-The DSN is the go-sql-driver/mysql format.
+The DSN is the go-sql-driver/mysql format. `Open` always turns on `clientFoundRows` (overriding `clientFoundRows=false`), so rows affected counts the rows a write matched, including rows rewritten with their current values, as on every other backend.
 
 ### MSSQL
 
