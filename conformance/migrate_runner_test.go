@@ -778,3 +778,37 @@ func TestMigrateRefusesUnsafeStatementBlock(t *testing.T) {
 		})
 	}
 }
+
+// TestMigrateRefusesRebuildAfterMisreadTrigger: SQLite accepts begin as a
+// column name, so a trigger body using it never closes for the splitter and
+// the rebuild after it is merged into the trigger statement. The PRAGMA
+// foreign_keys check does not depend on that reading, so the step is still
+// refused, as a plain file and inside a statement block.
+func TestMigrateRefusesRebuildAfterMisreadTrigger(t *testing.T) {
+	ctx := context.Background()
+	const step = "ALTER TABLE child ADD COLUMN begin INT;\n" +
+		"CREATE TRIGGER t_ai AFTER INSERT ON child BEGIN UPDATE child SET begin = 1 WHERE id = new.id; END;\n" + childRebuild
+	for name, body := range map[string]string{
+		"plain": "-- +goose Up\n" + step + "-- +goose Down\nSELECT 1;\n",
+		"block": "-- +goose Up\n-- +goose StatementBegin\n" + step + "-- +goose StatementEnd\n-- +goose Down\nSELECT 1;\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := openSQLite(t)
+			cascadeFixture(t, db)
+			file := "000001_" + name + ".sql"
+			migs, err := migrate.Load(fstest.MapFS{file: {Data: []byte(body)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := migrate.New(db)
+			_, err = m.Up(ctx, migs)
+			if n := childRows(t, db); n != 2 {
+				t.Fatalf("child rows = %d after the refused step, want 2 (Up err: %v)", n, err)
+			}
+			if err == nil || !strings.Contains(err.Error(), "PRAGMA foreign_keys") || !strings.Contains(err.Error(), file) {
+				t.Fatalf("Up = %v, want a PRAGMA foreign_keys refusal naming %s", err, file)
+			}
+			wantVersion(t, m, 0, false)
+		})
+	}
+}

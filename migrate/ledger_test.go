@@ -107,6 +107,12 @@ func TestCheckStepBlockBodies(t *testing.T) {
 		{"procedure with a body", block("CREATE PROCEDURE dbo.p AS BEGIN BEGIN TRAN; UPDATE t SET a = 1; COMMIT; END;"), ""},
 		{"transaction control before the procedure", block("BEGIN TRAN;\nCREATE PROCEDURE dbo.p AS SELECT 1;"), "BEGIN"},
 		{"rebuild after a trigger", block("CREATE TRIGGER tr ON t AFTER INSERT AS BEGIN SELECT 1; END;\nPRAGMA foreign_keys=OFF;\nDROP TABLE parent;"), "PRAGMA foreign_keys"},
+		// A dollar-quoted body cannot be misread, so it does not stop the checks.
+		{"COMMIT after a $$ function", block("CREATE FUNCTION f() RETURNS int AS $$ BEGIN RETURN 1; END $$ LANGUAGE plpgsql;\nCOMMIT;\nDROP TABLE x;"), "COMMIT"},
+		{"BEGIN after a table and a $$ function", block("CREATE TABLE t (a int);\nCREATE FUNCTION f() RETURNS int AS $body$ SELECT 1 $body$ LANGUAGE sql;\nBEGIN;\nCOMMIT;"), "BEGIN"},
+		{"COMMIT after a single-quoted function body", block("CREATE FUNCTION f() RETURNS int AS 'SELECT 1' LANGUAGE sql;\nCOMMIT;"), "COMMIT"},
+		{"COMMIT after a trigger with no body", block("CREATE TRIGGER tr AFTER INSERT ON t REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION f();\nCOMMIT;"), "COMMIT"},
+		{"t-sql trigger with an AS body", block("CREATE TRIGGER tr ON t AFTER INSERT AS SET NOCOUNT ON; BEGIN TRAN; COMMIT;"), ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

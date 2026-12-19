@@ -10,10 +10,10 @@ import (
 // StatementBegin … StatementEnd block, the statements inside the block.
 //
 // checks[body:] start at the block's first CREATE TRIGGER, PROCEDURE or
-// FUNCTION. Its body may hold transaction control that runs only when the
-// object fires or is called, and a block is often marked because the splitter
-// would misread where that body ends, so those statements get only the checks
-// that cannot match inside a body (see txUnsafe and connScoped). body is
+// FUNCTION with a body the splitter may misread (see splitPlain). That body may
+// hold transaction control that runs only when the object fires or is called,
+// and a block is often marked because the splitter would misread where the
+// body ends, so the transaction-control checks skip those statements. body is
 // len(checks) when there is no such statement.
 type statement struct {
 	sql    string
@@ -112,8 +112,26 @@ func parseStatements(sql string) ([]statement, error) {
 // or comments between the two) opens none, and neither does a BEGIN that is a
 // statement of its own: BEGIN TRAN, TRANSACTION, DISTRIBUTED or WORK, and SQL
 // Server's BEGIN DIALOG and BEGIN CONVERSATION. body is the index of the first
-// statement that creates a trigger, procedure or function, or -1.
+// statement that creates a trigger, procedure or function whose body the split
+// may misread, or -1: a BEGIN … END body, or a T-SQL AS body (AS followed by
+// anything but a string or a dollar quote). A dollar-quoted or single-quoted
+// body, or none (a Postgres trigger's EXECUTE FUNCTION), is read exactly.
 func splitPlain(sql string) (stmts []string, body int) {
+	return split(sql, true)
+}
+
+// splitFlat splits SQL on every top-level ';' outside strings, quoted
+// identifiers, comments and dollar-quoted bodies, with no BEGIN … END
+// tracking, so it does not depend on reading a body's end correctly. A body
+// comes back in pieces; the checks that run over it look only for statements
+// no body can hold.
+func splitFlat(sql string) []string {
+	stmts, _ := split(sql, false)
+	return stmts
+}
+
+// split is splitPlain, with BEGIN … END tracking only when blocks is set.
+func split(sql string, blocks bool) (stmts []string, body int) {
 	var b strings.Builder
 	body = -1
 	r := []rune(sql)
@@ -125,16 +143,18 @@ func splitPlain(sql string) (stmts []string, body int) {
 	blockBody := false // the statement creates a trigger, procedure or function
 	depth := 0         // open BEGIN/CASE levels inside such a body
 	afterEnd := false  // the last token was END (comments and whitespace aside)
+	prev := ""         // the previous word of the statement
+	misread := false   // the statement's body is one the split may misread
 
 	flush := func() {
 		if s := strings.TrimSpace(b.String()); s != "" {
 			stmts = append(stmts, s)
-			if blockBody && body < 0 {
+			if misread && body < 0 {
 				body = len(stmts) - 1
 			}
 		}
 		b.Reset()
-		words, kind, blockBody, depth, afterEnd = 0, kindNone, false, 0, false
+		words, kind, blockBody, depth, afterEnd, prev, misread = 0, kindNone, false, 0, false, "", false
 	}
 
 	for i := 0; i < n; {
@@ -157,21 +177,27 @@ func splitPlain(sql string) (stmts []string, body int) {
 			afterEnd = w == "end"
 			switch {
 			case words == 1:
-				if w == "create" {
+				if blocks && w == "create" {
 					kind = kindStart
 				}
 			case kind != kindNone:
 				kind, blockBody = createPrefix(kind, w, nextRune(r, i))
 			case !blockBody:
+			case w == "as" && depth == 0 && prev != "table" && prev != "row":
+				// AS starts the body, unless it names a transition table
+				// (REFERENCING NEW TABLE AS n) or its body is quoted.
+				if next := runeAfterSpace(r, i); next != '$' && next != '\'' {
+					misread = true
+				}
 			case w == "begin":
 				switch nextWord(r, i) {
 				case "tran", "transaction", "distributed", "work", "dialog", "conversation":
 				default:
-					depth++
+					depth, misread = depth+1, true
 				}
 			case w == "case":
 				if !endCase {
-					depth++
+					depth, misread = depth+1, true
 				}
 			case w == "end" && depth > 0:
 				switch nextWord(r, i) {
@@ -180,6 +206,7 @@ func splitPlain(sql string) (stmts []string, body int) {
 					depth--
 				}
 			}
+			prev = w
 		case c == '/' && i+1 < n && r[i+1] == '*':
 			i += 2
 			for i+1 < n && (r[i] != '*' || r[i+1] != '/') {
@@ -349,6 +376,15 @@ func nextRune(r []rune, i int) rune {
 		return r[i]
 	}
 	return 0
+}
+
+// runeAfterSpace returns the first rune at or after r[i] that is not
+// whitespace, or 0 if none is.
+func runeAfterSpace(r []rune, i int) rune {
+	for i < len(r) && (r[i] == ' ' || r[i] == '\t' || r[i] == '\n' || r[i] == '\r') {
+		i++
+	}
+	return nextRune(r, i)
 }
 
 // nextWord returns the lowercased word that follows position i in r after any

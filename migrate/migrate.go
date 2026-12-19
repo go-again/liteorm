@@ -53,9 +53,13 @@
 // lines between goose's -- +goose StatementBegin and -- +goose StatementEnd (or
 // sql-migrate's -- +migrate StatementBegin and StatementEnd) run as one
 // statement. The refusal checks still look at each statement inside such a
-// block: the PRAGMA foreign_keys check at all of them, the transaction-control
-// checks only up to the block's first CREATE TRIGGER, PROCEDURE or FUNCTION,
-// whose body may hold transaction control of its own. As in goose, those
+// block. The transaction-control checks stop at the block's first CREATE
+// TRIGGER, PROCEDURE or FUNCTION whose body the splitter may misread (a
+// BEGIN … END body, or a T-SQL AS body), as that body may hold transaction
+// control of its own; a dollar-quoted or quoted body does not stop them. The
+// PRAGMA foreign_keys check covers every statement of the step, block or not,
+// over a split that ignores BEGIN … END, so it does not depend on reading a
+// body's end correctly (no body can hold that pragma). As in goose, those
 // markers and the section markers are read line by line, so a marker line
 // inside a string or a dollar-quoted body is still a marker, and an unmatched
 // statement marker is an error.
@@ -391,7 +395,11 @@ func (m *Migrator) checkStep(mig Migration, up bool) error {
 	}
 	// A StatementBegin … StatementEnd block runs as one statement, but the
 	// statements inside it are checked; those from its first CREATE TRIGGER,
-	// PROCEDURE or FUNCTION on may be that object's body (see statement).
+	// PROCEDURE or FUNCTION with a body the splitter may misread on may be that
+	// object's body (see statement), so they get only the checks no body can
+	// match. Those checks also run over a split that ignores BEGIN … END, so a
+	// body whose end is misread (a column named begin, say) cannot hide a
+	// PRAGMA foreign_keys after it.
 	type check struct {
 		sql    string
 		inBody bool
@@ -401,6 +409,9 @@ func (m *Migrator) checkStep(mig Migration, up bool) error {
 		for i, c := range s.checks {
 			checks = append(checks, check{c, i >= s.body})
 		}
+	}
+	for _, f := range splitFlat(body) {
+		checks = append(checks, check{f, true})
 	}
 	_, callerTx := m.sess.(*liteorm.BoundTx)
 	if callerTx && noTx {

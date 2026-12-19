@@ -227,7 +227,7 @@ For a statement the splitter doesn't recognise as one, mark it the goose way; th
 -- +goose StatementEnd
 ```
 
-The block runs verbatim, but the runner still looks at each statement inside it before running the step, so a table rebuild or a `BEGIN` … `COMMIT` hidden in a block is refused like any other. The `PRAGMA foreign_keys` check covers the whole block. The transaction-control checks stop at the block's first `CREATE TRIGGER`, `CREATE PROCEDURE` or `CREATE FUNCTION`, since that object's body may begin and commit transactions of its own, which run only when it fires or is called. A `StatementBegin` without its `StatementEnd` is a `Load` error, as in goose.
+The block runs verbatim, but the runner still looks at each statement inside it before running the step, so a table rebuild or a `BEGIN` … `COMMIT` hidden in a block is refused like any other. The transaction-control checks stop at the block's first `CREATE TRIGGER`, `CREATE PROCEDURE` or `CREATE FUNCTION` whose body the splitter could misread (a `BEGIN … END` body, or a SQL Server `AS` body), since that body may begin and commit transactions of its own, which run only when it fires or is called. A Postgres function with a `$$` body doesn't stop them. The `PRAGMA foreign_keys` check covers every statement of every step, inside a block or not, and doesn't rely on finding where a body ends, so a trigger whose body the splitter misreads (one using a column named `begin`, say) can't hide a table rebuild after it. A `StatementBegin` without its `StatementEnd` is a `Load` error, as in goose.
 
 ### Running inside your own transaction
 
