@@ -598,3 +598,134 @@ type Order struct {
 		}
 	}
 }
+
+// noteWith returns the first note whose message starts with prefix.
+func noteWith(notes []Note, prefix string) (Note, bool) {
+	for _, n := range notes {
+		if strings.HasPrefix(n.Message, prefix) {
+			return n, true
+		}
+	}
+	return Note{}, false
+}
+
+// TestPortSourceWarnsAboutUnseenEmbedders: a TableName added for an embedded
+// model is inherited by embedders the porter can't see, and an embedder of an
+// unseen type is told the TableName question is about the GORM original.
+func TestPortSourceWarnsAboutUnseenEmbedders(t *testing.T) {
+	a := `package models
+
+type APIToken struct {
+	ID    uint
+	Value string
+}
+
+type Account struct {
+	ID       uint
+	APIToken
+	Tokens   []APIToken
+}
+`
+	_, notes, err := PortSource([]byte(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := noteWith(notes, "added APIToken.TableName()"); !ok || !strings.Contains(n.Message, "outside the ported files inherits this method") {
+		t.Errorf("APIToken TableName note = %q; want a warning about embedders outside the ported files", n.Message)
+	}
+
+	b := "package models\n\ntype Session struct {\n\tAPIToken\n\tExpiresAt int64\n}\n"
+	_, notes, err = PortSource([]byte(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := noteWith(notes, "Session embeds APIToken"); !ok || !strings.Contains(n.Message, `returning "sessions" unless APIToken declared one under GORM`) {
+		t.Errorf("Session note = %q", n.Message)
+	}
+}
+
+// TestPortSourceAmbiguousInheritedTableName: two TableName methods at the same
+// embedding depth are ambiguous, so Go promotes neither and GORM used the
+// default table name; the porter writes that one out.
+func TestPortSourceAmbiguousInheritedTableName(t *testing.T) {
+	src := `package models
+
+type A struct{ ID uint }
+
+func (A) TableName() string { return "a" }
+
+type B struct{ Name string }
+
+func (B) TableName() string { return "b" }
+
+type Both struct {
+	A
+	B
+	APIKey string
+}
+`
+	out, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `func (Both) TableName() string { return "boths" }`) {
+		t.Errorf("Both should get GORM's default table name:\n%s", out)
+	}
+	if n, ok := noteWith(notes, "Both inherits TableName()"); ok {
+		t.Errorf("unexpected inherited-TableName note: %q", n.Message)
+	}
+}
+
+// TestPortSourceSkipsStdlibEmbeds: an embedded standard-library type is never
+// a model, so it isn't reported as an unseen embed; a third-party one is.
+func TestPortSourceSkipsStdlibEmbeds(t *testing.T) {
+	src := `package models
+
+import (
+	"net/http"
+	"sync"
+
+	"example.com/common"
+)
+
+type Cache struct {
+	sync.Mutex
+	*http.Client
+	common.Base
+	ID uint
+}
+`
+	_, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, std := range []string{"Cache embeds sync.Mutex", "Cache embeds *http.Client"} {
+		if n, ok := noteWith(notes, std); ok {
+			t.Errorf("unexpected note for a standard-library embed: %q", n.Message)
+		}
+	}
+	if _, ok := noteWith(notes, "Cache embeds common.Base"); !ok {
+		t.Errorf("no note for the third-party embed; notes: %v", notes)
+	}
+}
+
+// TestPortImportsNoteNamesFiles: the goimports reminder names the files whose
+// gorm.DeletedAt field was rewritten.
+func TestPortImportsNoteNamesFiles(t *testing.T) {
+	a := "package models\n\ntype A struct {\n\tID        uint\n\tDeletedAt gorm.DeletedAt\n}\n"
+	b := "package models\n\ntype B struct{ ID uint }\n"
+	_, notes, err := PortPackage(map[string][]byte{"a.go": []byte(a), "b.go": []byte(b)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := noteWith(notes, "run `goimports -w` on a.go:"); !ok || n.Pos != "imports" {
+		t.Errorf("imports note = %+v; want it to name a.go only; notes: %v", n, notes)
+	}
+	_, notes, err = PortSource([]byte(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := noteWith(notes, "run `goimports -w` on the result:"); !ok {
+		t.Errorf("single-file imports note changed; notes: %v", notes)
+	}
+}

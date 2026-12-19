@@ -58,7 +58,8 @@ type edit struct {
 // from liteorm's default (APIKey -> orm:"api_key"). A model gains a TableName
 // method when GORM's plural table name differs from liteorm's default, unless
 // it declares one or inherits one through an anonymous embed at any depth (GORM
-// uses the promoted method, so the porter keeps it and adds a note).
+// uses the promoted method, so the porter keeps it and adds a note). As in Go,
+// two TableName methods at the shallowest depth promote neither.
 //
 // A top-level struct counts as a model when it carries a gorm tag, embeds
 // gorm.Model, has a gorm.DeletedAt or ID field, embeds anonymously a struct that
@@ -75,8 +76,10 @@ type edit struct {
 //
 // PortSource sees only src. A type declared elsewhere is invisible to it: an
 // untagged field of such a type is reported, not tagged, and so is an
-// anonymous embed of one, since it may make the embedding struct a model or
-// give it a TableName. Use PortPackage to port a package's files together, so
+// anonymous embed of one (a standard-library type aside), since it may make the
+// embedding struct a model or give it a TableName. Conversely, a TableName the
+// porter adds to an embedded struct is inherited by structs embedding it
+// outside the ported source; its note says so. Use PortPackage to port a package's files together, so
 // a base struct in its own file is resolved.
 func PortSource(src []byte) ([]byte, []Note, error) {
 	out, notes, err := PortPackage(map[string][]byte{"": src})
@@ -106,7 +109,7 @@ func PortPackage(files map[string][]byte) (map[string][]byte, []Note, error) {
 
 	var notes []Note
 	edits := map[string][]edit{}
-	rewroteType := false
+	var rewroteType []string // files whose gorm.DeletedAt fields became sql.NullTime
 	pos := func(p token.Pos) string {
 		pp := fset.Position(p)
 		if pp.Filename == "" {
@@ -147,7 +150,9 @@ func PortPackage(files map[string][]byte) (map[string][]byte, []Note, error) {
 				if sel, ok := field.Type.(*ast.SelectorExpr); ok && isGorm(sel, "DeletedAt") {
 					addEdit(field.Pos(), off(field.Type.Pos()), off(field.Type.End()), "sql.NullTime")
 					softDelete = true
-					rewroteType = true
+					if file := fset.Position(field.Pos()).Filename; !slices.Contains(rewroteType, file) {
+						rewroteType = append(rewroteType, file)
+					}
 					notes = append(notes, Note{pos(field.Type.Pos()),
 						`field type gorm.DeletedAt rewritten to sql.NullTime (ensure the "database/sql" import is present)`})
 				}
@@ -200,9 +205,13 @@ func PortPackage(files map[string][]byte) (map[string][]byte, []Note, error) {
 		notes = append(notes, Note{pos(n.at), n.msg})
 	}
 
-	if rewroteType {
+	if len(rewroteType) > 0 {
+		target := "the result"
+		if rewroteType[0] != "" {
+			target = strings.Join(rewroteType, ", ")
+		}
 		notes = append(notes, Note{"imports",
-			"run `goimports -w` on the result: gorm.io/gorm is likely now unused and database/sql is required"})
+			"run `goimports -w` on " + target + ": gorm.io/gorm is likely now unused and database/sql is required"})
 	}
 
 	outs := make(map[string][]byte, len(files))
@@ -398,11 +407,12 @@ type typeDecls struct {
 	others    map[string]bool          // top-level non-struct types (scalar candidates)
 	declEnd   map[string]token.Pos     // end of the declaration holding each struct
 	models    map[*ast.StructType]string
-	mixins    map[*ast.StructType]string // structs flattened into another (anonymous or `embedded`)
-	embedders map[string][]string        // struct -> the structs that embed it anonymously
-	blocked   []string                   // models or model-like structs embedded anonymously
-	adds      map[string]bool            // memo for addsTableName
-	hasMethod map[string]bool            // types with a TableName method in this file
+	mixins    map[*ast.StructType]string   // structs flattened into another (anonymous or `embedded`)
+	embedders map[string][]string          // struct -> the structs that embed it anonymously
+	blocked   []string                     // models or model-like structs embedded anonymously
+	adds      map[string]bool              // memo for addsTableName
+	imports   map[string]map[string]string // struct -> its file's imports, local name -> path
+	hasMethod map[string]bool              // types with a TableName method in this file
 }
 
 func collectTypes(files []*ast.File) *typeDecls {
@@ -411,8 +421,10 @@ func collectTypes(files []*ast.File) *typeDecls {
 		declEnd: map[string]token.Pos{}, models: map[*ast.StructType]string{},
 		mixins: map[*ast.StructType]string{}, embedders: map[string][]string{},
 		hasMethod: map[string]bool{}, adds: map[string]bool{},
+		imports: map[string]map[string]string{},
 	}
 	for _, f := range files {
+		imports := fileImports(f)
 		for _, decl := range f.Decls {
 			switch decl := decl.(type) {
 			case *ast.GenDecl:
@@ -424,6 +436,7 @@ func collectTypes(files []*ast.File) *typeDecls {
 					if _, ok := ts.Type.(*ast.StructType); ok {
 						d.structs[ts.Name.Name] = ts
 						d.declEnd[ts.Name.Name] = decl.End()
+						d.imports[ts.Name.Name] = imports
 					} else {
 						d.others[ts.Name.Name] = true
 					}
@@ -606,6 +619,9 @@ func (d *typeDecls) tableNameMethods() []tableNameMethod {
 			m.note += "; "
 		}
 		m.note += fmt.Sprintf("added %s.TableName() returning GORM's table name %q", name, gormTable)
+		if len(d.embedders[name]) > 0 {
+			m.note += fmt.Sprintf(" (%s is embedded anonymously: a struct embedding it outside the ported files inherits this method, so give each such struct its own TableName())", name)
+		}
 	}
 	res := make([]tableNameMethod, len(out))
 	for i, m := range out {
@@ -633,7 +649,7 @@ func (d *typeDecls) addsTableName(name string) bool {
 	}
 	d.adds[name] = false // breaks embedding cycles through pointers
 	_, isModel := d.models[d.structs[name].Type.(*ast.StructType)]
-	v := isModel && d.needsTableName(name) && d.inheritedTableName(name, map[string]bool{}) == ""
+	v := isModel && d.needsTableName(name) && d.inheritedTableName(name) == ""
 	for _, e := range d.embedders[name] {
 		if v && !d.hasMethod[e] && !d.addsTableName(e) {
 			v = false
@@ -643,24 +659,33 @@ func (d *typeDecls) addsTableName(name string) bool {
 	return v
 }
 
-// inheritedTableName returns a struct embedded anonymously in name, at any
-// depth, that declares its own TableName, or "" when none does.
-func (d *typeDecls) inheritedTableName(name string, seen map[string]bool) string {
-	if seen[name] {
-		return ""
-	}
-	seen[name] = true
-	for _, field := range d.structs[name].Type.(*ast.StructType).Fields.List {
-		emb := baseIdent(field.Type)
-		if len(field.Names) != 0 || d.structs[emb] == nil {
-			continue
+// inheritedTableName returns the struct embedded anonymously in name whose
+// TableName Go promotes into name, or "" when none is promoted. As in Go, the
+// shallowest embedding depth with a TableName decides; two or more at that
+// depth are ambiguous, so none is promoted.
+func (d *typeDecls) inheritedTableName(name string) string {
+	level := []string{name}
+	for range len(d.structs) { // deeper than the number of structs only repeats a pointer cycle
+		var next, found []string
+		for _, n := range level {
+			for _, field := range d.structs[n].Type.(*ast.StructType).Fields.List {
+				emb := baseIdent(field.Type)
+				if len(field.Names) != 0 || d.structs[emb] == nil {
+					continue
+				}
+				if d.hasMethod[emb] {
+					found = append(found, emb)
+				}
+				next = append(next, emb)
+			}
 		}
-		if d.hasMethod[emb] {
-			return emb
+		switch {
+		case len(found) == 1:
+			return found[0]
+		case len(found) > 1, len(next) == 0:
+			return ""
 		}
-		if src := d.inheritedTableName(emb, seen); src != "" {
-			return src
-		}
+		level = next
 	}
 	return ""
 }
@@ -676,14 +701,14 @@ func (d *typeDecls) tableNameNotes() []posNote {
 		if !d.needsTableName(name) {
 			continue
 		}
-		if src := d.inheritedTableName(name, map[string]bool{}); src != "" {
+		if src := d.inheritedTableName(name); src != "" {
 			notes = append(notes, posNote{d.structs[name].Pos(), fmt.Sprintf(
 				"%s inherits TableName() from the embedded %s, as it did under GORM, so no TableName() was added for it; its table name comes from %s", name, src, src)})
 		}
 	}
 	for _, name := range d.blocked {
 		gormTable := scan.GormNaming.Table(name)
-		if !d.needsTableName(name) || d.addsTableName(name) || d.inheritedTableName(name, map[string]bool{}) != "" {
+		if !d.needsTableName(name) || d.addsTableName(name) || d.inheritedTableName(name) != "" {
 			continue
 		}
 		in := strings.Join(d.embedders[name], ", ")
@@ -713,23 +738,67 @@ func (d *typeDecls) unseenEmbedNotes() []posNote {
 			if id := baseIdent(field.Type); id != "" && (d.structs[id] != nil || d.others[id]) {
 				continue
 			}
+			if d.fromStdlib(name, field.Type) {
+				continue // sync.Mutex and the like: never a model
+			}
 			emb := types.ExprString(field.Type)
 			var msg string
 			switch _, isModel := d.models[d.structs[name].Type.(*ast.StructType)]; {
 			case d.addsTableName(name):
-				msg = fmt.Sprintf("%s embeds %s, which is not among the ported files: if %s declares TableName(), %s inherits it under GORM, so remove the TableName() added for %s; port its file too (PortPackage) to have its fields named", name, emb, emb, name, name)
+				msg = fmt.Sprintf("%s embeds %s, which is not among the ported files: if %s declared TableName() under GORM, %s inherited it, so remove the TableName() added for %s; port its file too (PortPackage) to have its fields named", name, emb, emb, name, name)
 			case isModel:
-				msg = fmt.Sprintf("%s embeds %s, which is not among the ported files: port its file too (PortPackage) to have its fields named, and check whether it declares TableName()", name, emb)
+				msg = fmt.Sprintf("%s embeds %s, which is not among the ported files: port its file too (PortPackage) to have its fields named, and check whether it declared TableName() under GORM", name, emb)
 			default:
 				msg = fmt.Sprintf("%s embeds %s, which is not among the ported files: if %s carries a primary key or gorm tags, %s is a model; port its file too (PortPackage), or check %s's untagged column fields by hand", name, emb, emb, name, name)
 				if !d.hasMethod[name] && d.structs[name].TypeParams == nil && scan.GormNaming.Table(name) != scan.NativeNaming.Column(name) {
-					msg += fmt.Sprintf(" and add TableName() returning %q unless %s declares one", scan.GormNaming.Table(name), emb)
+					msg += fmt.Sprintf(" and add TableName() returning %q unless %s declared one under GORM", scan.GormNaming.Table(name), emb)
 				}
 			}
 			notes = append(notes, posNote{field.Pos(), msg})
 		}
 	}
 	return notes
+}
+
+// fromStdlib reports whether t, a field type of struct name, is a type from the
+// standard library, judged by its import path having no dot in its first
+// element ("sync", "net/http").
+func (d *typeDecls) fromStdlib(name string, t ast.Expr) bool {
+	if star, ok := t.(*ast.StarExpr); ok {
+		t = star.X
+	}
+	sel, ok := t.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	path, ok := d.imports[name][pkg.Name]
+	if !ok {
+		return false
+	}
+	first, _, _ := strings.Cut(path, "/")
+	return !strings.Contains(first, ".")
+}
+
+// fileImports maps a file's import names (the explicit name, else the last
+// path element) to their paths.
+func fileImports(f *ast.File) map[string]string {
+	m := map[string]string{}
+	for _, imp := range f.Imports {
+		path, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		name := path[strings.LastIndex(path, "/")+1:]
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		m[name] = path
+	}
+	return m
 }
 
 func sortedStructNames(d *typeDecls) []string {
