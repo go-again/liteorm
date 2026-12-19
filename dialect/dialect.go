@@ -273,12 +273,12 @@ const (
 	// insert into an empty table, and every other LockBlockWriters lock on it;
 	// readers go on.
 	LockBlockWriters LockMode = iota
-	// LockExclusive blocks every other access to the table, readers included —
+	// LockBlockAll blocks every other access to the table, readers included —
 	// the lock DROP TABLE and ALTER TABLE take. Take it up front in a transaction
 	// that will drop or rename the table: starting from LockBlockWriters and
 	// upgrading at the DROP deadlocks with a session that read the table and then
 	// writes it.
-	LockExclusive
+	LockBlockAll
 )
 
 // TableLocker is an optional capability for serialising access to one table
@@ -287,7 +287,7 @@ const (
 // ends, so concurrent lockers queue on it and each then sees what the previous
 // one committed. A transaction that must create a single row exactly once (row
 // locks cannot guard an insert into an empty table) asks for LockBlockWriters;
-// one that changes the table's schema asks for LockExclusive. A dialect may
+// one that changes the table's schema asks for LockBlockAll. A dialect may
 // render a stronger lock than the mode asks for. SQLite needs no such statement
 // (its first write in a transaction already takes the database's write lock;
 // see DatabaseLocker), so only row-locking dialects implement it.

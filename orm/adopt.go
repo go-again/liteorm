@@ -188,7 +188,7 @@ func adoptLocked(ctx context.Context, b interface {
 		l := d.(dialect.TableLocker)
 		lockedTables = &tableSet{names: lockOrder(plans), fold: foldsTableNames(d)}
 		for _, t := range lockedTables.names {
-			if _, err := tx.ExecContext(ctx, l.LockTableSQL(t, dialect.LockExclusive)); err != nil {
+			if _, err := tx.ExecContext(ctx, l.LockTableSQL(t, dialect.LockBlockAll)); err != nil {
 				// Typically the table vanished: another process adopted it while this
 				// one waited. Planning again tells.
 				return &adoptLockError{table: t, err: err}, nil

@@ -10,11 +10,11 @@ func TestTableLocker(t *testing.T) {
 	want := map[string]map[dialect.LockMode]string{
 		"postgres": {
 			dialect.LockBlockWriters: `LOCK TABLE "schema_migrations" IN SHARE ROW EXCLUSIVE MODE`,
-			dialect.LockExclusive:    `LOCK TABLE "schema_migrations" IN ACCESS EXCLUSIVE MODE`,
+			dialect.LockBlockAll:     `LOCK TABLE "schema_migrations" IN ACCESS EXCLUSIVE MODE`,
 		},
 		"mssql": {
 			dialect.LockBlockWriters: `SELECT TOP (1) 1 FROM [schema_migrations] WITH (TABLOCKX, HOLDLOCK)`,
-			dialect.LockExclusive:    `SELECT TOP (1) 1 FROM [schema_migrations] WITH (TABLOCKX, HOLDLOCK)`,
+			dialect.LockBlockAll:     `SELECT TOP (1) 1 FROM [schema_migrations] WITH (TABLOCKX, HOLDLOCK)`,
 		},
 	}
 	for _, d := range []dialect.Dialect{SQLite, Postgres, MySQL, MSSQL} {

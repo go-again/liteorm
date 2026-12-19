@@ -364,10 +364,10 @@ WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = current_schema()`
 
 // LockTableSQL takes SHARE ROW EXCLUSIVE for dialect.LockBlockWriters (it
 // conflicts with itself and with row writes, so concurrent lockers and writers
-// queue until commit) and ACCESS EXCLUSIVE for dialect.LockExclusive.
+// queue until commit) and ACCESS EXCLUSIVE for dialect.LockBlockAll.
 func (d postgresDialect) LockTableSQL(table string, mode dialect.LockMode) string {
 	m := "SHARE ROW EXCLUSIVE"
-	if mode == dialect.LockExclusive {
+	if mode == dialect.LockBlockAll {
 		m = "ACCESS EXCLUSIVE"
 	}
 	return "LOCK TABLE " + string(d.QuoteIdent(nil, table)) + " IN " + m + " MODE"

@@ -177,10 +177,10 @@ func (d sqliteForwarder) RenameTableSQL(from, to string) string {
 // tableLockingSQLite locks table by table, as Postgres and SQL Server do.
 type tableLockingSQLite struct{ sqliteForwarder }
 
-// LockTableSQL accepts only the exclusive mode that adoption must ask for; any
+// LockTableSQL accepts only LockBlockAll, the mode adoption must ask for; any
 // other renders a statement that fails, failing the adoption.
 func (d tableLockingSQLite) LockTableSQL(t string, mode dialect.LockMode) string {
-	if mode != dialect.LockExclusive {
+	if mode != dialect.LockBlockAll {
 		return "SELECT adoption_must_lock_exclusively"
 	}
 	return "DELETE FROM " + string(d.QuoteIdent(nil, t)) + " WHERE 0"
