@@ -28,6 +28,9 @@ type ColumnInfo struct {
 // agree on column identity — a gorm-annotated model works in `query` and `orm`
 // alike.
 //
+// A db tag takes only pk, autoincrement, noauto and codec: after the column
+// name; ResolveColumn rejects any other option.
+//
 // The first token of an orm tag is the column name. ResolveColumn rejects one
 // that is an option instead — a bare flag such as `orm:"pk,autoincrement"`, or a
 // key:value such as `orm:"type:text"` — since that would silently name the
@@ -39,6 +42,9 @@ func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
 		name, rest := ParseList(tag)
 		if name == "-" {
 			return ColumnInfo{Skip: true}, nil
+		}
+		if err := checkDBOptions(sf, rest); err != nil {
+			return ColumnInfo{}, err
 		}
 		opts := optionMap(rest)
 		nn, name := gormFallback(sf, n, name)
@@ -76,6 +82,23 @@ func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
 		return ci, nil
 	}
 	return finalize(sf, n, "", false, false, false), nil
+}
+
+// dbOptions are the canonical keys the db tag takes after the column name.
+var dbOptions = map[string]bool{OptPK: true, OptAutoIncrement: true, OptNoAuto: true, OptCodec: true}
+
+// checkDBOptions rejects a db tag option other than pk, autoincrement, noauto
+// and codec: (in any accepted spelling), naming the field and the option. An
+// empty option, as from a trailing comma, is ignored.
+func checkDBOptions(sf reflect.StructField, opts []string) error {
+	for _, o := range opts {
+		k, _, _ := strings.Cut(o, ":")
+		if k = strings.TrimSpace(k); k == "" || dbOptions[OptionKey(k)] {
+			continue
+		}
+		return fmt.Errorf("field %s: unknown db tag option %q (the db tag takes pk, autoincrement, noauto and codec:; schema options go in an orm tag)", sf.Name, k)
+	}
+	return nil
 }
 
 // gormSkip reports whether parsed gorm options skip the field entirely: `-`
