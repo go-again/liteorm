@@ -139,20 +139,15 @@ gone, _ := posts.OnlyDeleted().Find(ctx) // the deleted rows
 
 ## Retry a transaction on a transient failure
 
-`IsRetryable` is true for a deadlock, a serialization failure or a lock timeout — roll back and try again:
+`TransactionRetry` re-runs the closure on a fresh transaction while the error is a deadlock, a serialization failure or a lock timeout (`liteorm.IsRetryable`); see [retrying on contention](transactions.md#retrying-on-contention):
 
 ```go
-for attempt := 0; attempt < 3; attempt++ {
-	tx, err := db.Begin(ctx)
-	if err != nil { return err }
-	err = doWork(ctx, tx) // your repo/query calls on tx
-	if err == nil {
-		if err = tx.Commit(ctx); err == nil { return nil }
-	}
-	_ = tx.Rollback(ctx)
-	if !liteorm.IsRetryable(err) { return err }
-}
-return errors.New("gave up after retries")
+err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{
+	Max:     3,
+	Backoff: func(attempt int) time.Duration { return time.Duration(attempt) * 50 * time.Millisecond },
+}, func(tx *liteorm.BoundTx) error {
+	return doWork(ctx, tx) // your repo/query calls on tx
+})
 ```
 
 ## Map errors at an HTTP boundary

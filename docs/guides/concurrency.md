@@ -123,24 +123,7 @@ When two clients read `version = 7` and both try to write, the database applies 
 
 ## Retrying on contention
 
-Under `serializable` or `repeatable read` isolation the database may abort a transaction it can't order safely — a serialization failure — or break a deadlock by killing one participant. A statement can also give up waiting for a lock another transaction holds once the connection's lock timeout runs out. All three are transient: the correct response is to roll back and run the whole unit of work again. LiteORM normalizes them to `liteorm.ErrSerialization`, `liteorm.ErrDeadlock` and `liteorm.ErrLockTimeout`. Test for them with `liteorm.IsRetryable`, which is true for any of the three on every backend, rather than with a single sentinel: which one you get depends on the backend. A contended SQLite write is usually a lock timeout, and a serialization failure when a transaction that started by reading tries to write after another connection committed; Postgres reports a serialization failure where MySQL and SQL Server report a deadlock or a lock timeout.
-
-`liteorm.TransactionRetry` is the retry loop written once. It runs your function in a fresh transaction, and while the error is retryable it retries up to `RetryPolicy.Max` attempts, waiting per the optional `Backoff`; any non-retryable error (or success) returns immediately.
-
-```go
-err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{
-	Max:     5,
-	Backoff: func(attempt int) time.Duration { return time.Duration(attempt) * 10 * time.Millisecond },
-}, func(tx *liteorm.BoundTx) error {
-	return transfer(ctx, tx, from, to, amount)
-})
-```
-
-Each attempt begins a new transaction, so the function must be safe to run more than once — read your inputs and compute inside the closure rather than closing over state mutated by a prior attempt. A `nil` `Backoff` retries immediately; a cancelled `ctx` stops the wait between attempts and returns the context error.
-
-You can pair this with the optimistic pattern above: return `ErrSerialization` (or a retryable sentinel) on a stale write and let `TransactionRetry` reload-and-reapply for you, turning a hand-rolled retry loop into one call.
-
-To run at an isolation level higher than the backend default, begin the transaction yourself with `db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable})` (see [transaction options](transactions.md#transaction-options)); the retryable-error normalization and `IsRetryable` classification work the same whether you use the closure helpers or a manual `BeginTx`.
+Under `serializable` or `repeatable read` isolation the database may abort a transaction it can't order safely, or break a deadlock by killing one participant, and under any isolation a statement can give up waiting for a lock. All three are transient: LiteORM normalizes them to `liteorm.ErrSerialization`, `ErrDeadlock` and `ErrLockTimeout`, `liteorm.IsRetryable` is true for any of them on every backend, and `liteorm.TransactionRetry` re-runs the whole unit of work on a fresh transaction. Pair it with the optimistic pattern above by returning a retryable error on a stale write. See [retrying on contention](transactions.md#retrying-on-contention) for the policy, which error each backend reports, and how to retry at a non-default isolation level.
 
 ## SQLite's single-writer model
 

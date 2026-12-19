@@ -88,21 +88,15 @@ if errors.As(err, &pgErr) {
 
 ## Retrying transient failures
 
-`ErrDeadlock`, `ErrSerialization` and `ErrLockTimeout` indicate the transaction can be retried. Test them together with `liteorm.IsRetryable` rather than one sentinel at a time, so a retry loop written on one backend covers the failures the others report:
+`ErrDeadlock`, `ErrSerialization` and `ErrLockTimeout` indicate the transaction can be retried. Test them together with `liteorm.IsRetryable` rather than one sentinel at a time, since the same contention surfaces as a different one on each backend, and let `liteorm.TransactionRetry` run the retry loop with a fresh transaction per attempt:
 
 ```go
-var err error
-for attempt := range maxRetries {
-	err = doWork(ctx)
-	if !liteorm.IsRetryable(err) { // not a deadlock, serialization failure or lock timeout
-		return err
-	}
-	time.Sleep(time.Duration(attempt+1) * 50 * time.Millisecond) // back off, then retry
-}
-return err
+err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 5}, func(tx *liteorm.BoundTx) error {
+	return doWork(ctx, tx)
+})
 ```
 
-`liteorm.TransactionRetry` is this loop written once, with a fresh transaction per attempt; see [Transactions](transactions.md#retrying-on-contention).
+See [Transactions](transactions.md#retrying-on-contention) for the policy and the per-backend details.
 
 ## See also
 
