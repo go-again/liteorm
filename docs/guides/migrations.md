@@ -220,7 +220,7 @@ The same transaction makes concurrent runners safe. When several processes boot 
 
 A runner queued behind another runner's long step can outwait the database's lock timeout (SQLite's `busy_timeout`, five seconds by default). It then retries the step, which is safe because each attempt re-reads the ledger and skips a step that was applied meanwhile. The default allows 50 attempts with a backoff growing to 250ms; for steps that hold the lock for minutes, raise it with `migrate.WithRetryPolicy(liteorm.RetryPolicy{...})`.
 
-MySQL commits implicitly on DDL, so it cannot roll a step back. On MySQL each step keeps the [dirty-flag protocol](#the-dirty-flag-and-recovery) instead.
+MySQL commits implicitly on DDL, so it cannot roll a step back. On MySQL each step keeps the [dirty-flag protocol](#the-dirty-flag-and-recovery) instead, and concurrent runners are not serialised: run migrations from a single deploy step there. A [no-transaction step](#steps-that-cant-run-in-a-transaction) is not serialised on any backend either.
 
 ### Steps that can't run in a transaction
 
@@ -253,7 +253,7 @@ Migrations built in Go set the same flags directly:
 migrate.Migration{Version: 7, Name: "email_idx", Up: "CREATE INDEX CONCURRENTLY ...", UpNoTx: true, Down: "DROP INDEX ...", DownNoTx: true}
 ```
 
-A no-transaction step runs its statements directly under the dirty-flag protocol described below.
+A no-transaction step runs its statements directly under the dirty-flag protocol described below, so keep each such step to the one statement that needs it: there is then little to leave half-done.
 
 A migration file that issues its own transaction control (`BEGIN`, `START TRANSACTION`, `COMMIT`, `END`, `ROLLBACK`), or sets `PRAGMA foreign_keys`, needs the no-transaction directive, because every other step runs in a transaction. The runner refuses such a step without it, before running any step, with an error naming the file and the directive. This matters most for the standard SQLite table rebuild: inside a transaction `PRAGMA foreign_keys=OFF` is silently ignored, so dropping the old table would delete every child row through `ON DELETE CASCADE`. Reading the pragma (a bare `PRAGMA foreign_keys`) is harmless and allowed, and so are savepoints (`SAVEPOINT`, `RELEASE`, `ROLLBACK TO`), which nest inside the step's transaction.
 
@@ -308,15 +308,27 @@ Only meaningful on a transactional-DDL backend; MySQL commits each DDL statement
 
 ### The dirty flag and recovery
 
-A step that runs outside a transaction — a no-transaction step, or any step on MySQL — follows the dirty-flag protocol: the ledger is marked dirty at that version before the statements run and cleared after they all succeed. If such a step fails part-way, the ledger is left **dirty** at that version and the next `Up`/`Down` refuses with a `*migrate.DirtyError`. Resolve the database by hand, then declare the true state:
+A step that runs outside a transaction — a no-transaction step, or any step on MySQL — follows the dirty-flag protocol: the ledger is marked dirty at that version before the statements run and cleared after they all succeed. If such a step fails part-way — a statement errors, the process is killed mid-run — the ledger is left **dirty** at that version, and the next `Up`, `UpTo`, `Down` or `DownTo` refuses with a `*migrate.DirtyError` rather than layering more changes onto an unknown state.
+
+Recovery is deliberate and manual, because only you know what the half-applied migration actually did to the database:
 
 ```go
+n, err := m.Up(ctx, migs)
+
 var de *migrate.DirtyError
 if errors.As(err, &de) {
-	// inspect the database, fix it manually, then:
-	err = m.Force(ctx, de.Version) // sets the version and clears the dirty flag
+	// The database is in an unknown state at de.Version.
+	// 1. Inspect it. Decide whether that migration is effectively applied or not.
+	// 2. Fix the schema by hand so it matches one clean version.
+	// 3. Declare that version — this clears the dirty flag:
+	if err := m.Force(ctx, de.Version); err != nil { // or the previous version
+		return err
+	}
+	// Up can proceed again.
 }
 ```
+
+`Force` sets the version and clears the dirty flag without running any SQL — it records "the database is at version N". Point it at `de.Version` if you finished the migration's work by hand, or at the previous version if you undid it. To check the ledger without changing anything, `m.Version(ctx)` returns the current version and dirty flag, and `m.Status(ctx, migs)` reports which migrations are applied.
 
 ## Bridging generated SQL to the runner
 
