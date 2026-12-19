@@ -363,8 +363,11 @@ func queryFinishersAndBulk(t *testing.T, b Backend) {
 	}
 
 	// A session pinned to one connection keeps the bulk-insert fast path
-	// (COPY on Postgres) whenever the pool has it.
+	// whenever the pool has it, and on Postgres the pool has it (COPY).
 	_, poolBulk := db.Querier().(liteorm.BulkInserter)
+	if b.Name == "postgres" && !poolBulk {
+		t.Error("the Postgres pool is not a BulkInserter (COPY)")
+	}
 	err = db.RunPinned(ctx, func(pinned *liteorm.DB) error {
 		if _, ok := pinned.Querier().(liteorm.BulkInserter); ok != poolBulk {
 			t.Errorf("pinned session BulkInserter = %v, want %v (as the pool)", ok, poolBulk)
