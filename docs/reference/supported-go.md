@@ -28,7 +28,7 @@ If your `go version` is at or above the module's declared `go` line, you're insi
 Upgrade your toolchain alongside each Go release and you never leave the range. When you do upgrade, bump the directive in your own `go.mod` too if you want your project to require the same floor:
 
 ```sh
-go get go@latest        # or a specific line, e.g. go@1.x
+go get go@latest        # or name a specific Go release
 go mod tidy
 ```
 

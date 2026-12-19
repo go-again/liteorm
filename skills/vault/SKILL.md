@@ -9,6 +9,9 @@ Import `liteorm.org/dialect/sqlite/vault`. It stores a SQLite database in a gosq
 
 ```go
 db, err := vault.Open("app.db")  // compressed at the default level, live
+if err != nil {
+    return err
+}
 defer db.Close()
 ```
 
@@ -29,11 +32,18 @@ db, err := vault.OpenConfig(
 ## Live vs snapshot
 
 - `vault.Open` / `OpenConfig` — **live**, per-transaction durable, in place. The default; use for anything long-lived.
-- `vault.OpenSnapshot` / `OpenSnapshotConfig` — **archival** model: inflated to a plaintext working copy for the session, recompressed at Close. Per-session durability, plaintext on disk (NOT at-rest encryption). For distribution / open-modify-close only.
+- `vault.OpenSnapshot` / `OpenSnapshotConfig` — **archival** model: inflated to a plaintext working copy for the session, recompressed at Close. Per-session durability, plaintext on disk (NOT at-rest encryption). For distribution / open-modify-close only. Opening a file from an untrusted source: set `Options.MaxInflatedSize` so a crafted file can't inflate without bound.
+
+## Access control and tamper evidence
+
+- `Masters` (+ `SignWith` at create): admin keys; only a master changes the recipient list, and an unsigned keyslot is rejected on open.
+- `Writers` (+ `WriteAs` on the writing connection): every commit is writer-signed and verified; a non-writer recipient is read-only. Requires `Masters`.
+- `Authenticate`: tamper-evident commits (HMAC from the data key) without writer keys; a modified file fails with `ErrTampered`. Set it at create **and on every reopen**. Not anti-replay — add `Anchor` for that.
+- Without `Authenticate`/`Writers`, a vault is confidential but not tamper-evident.
 
 ## Pitfalls
 
-- A live container plateaus but doesn't shrink itself; **never run plain `VACUUM`** (≈doubles the file). Reclaim via the `gosqlite.org/vfs/vault` path functions: online `Checkpoint`/`Trim`/`CompactLogicalOnline`, offline `Compact`/`CompactLogical`; plus `Pack`/`Unpack`, `Snapshot`, `Rekey`/`Rewrap`/`Members`.
+- A live container plateaus but doesn't shrink itself; **never run plain `VACUUM`** (≈doubles the file). Reclaim via the `gosqlite.org/vfs/vault` functions: online `Trim(path, max)`/`CompactLogicalOnline(path)`, and `Checkpoint(g, path)`, which also takes the `*gosqlite.DB` from `sqlite.Conn(db)`; offline (closed) `Compact`/`CompactLogical(cfg, opts)` with the open-time config and options; plus `Pack`/`Unpack`, `Snapshot`, `Rekey`/`Rewrap`/`Members` on the closed file.
 - For encryption **without** a container (no format change, lightest deps) use `sqlite.OpenEncrypted` instead — vault is for compression and/or multi-recipient/tamper-evident encryption.
 - For compressing big *values* inside a database (not the whole file), use an `orm.LOB` field — see the large-objects skill.
 

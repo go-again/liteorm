@@ -5,10 +5,11 @@ The whole surface on one screen. Each row links to the guide that explains it. F
 ## Open a backend
 
 ```go
-db, err := sqlite.Open("app.db")                 // also OpenEncrypted(path, key), OpenConfig(cfg)
-db, err := postgres.Open(ctx, dsn)               // native pgx
-db, err := mysql.Open(ctx, dsn)
-db, err := mssql.Open(ctx, dsn)
+db, err := sqlite.Open("app.db") // also sqlite.OpenEncrypted(path, key), sqlite.OpenConfig(cfg)
+// or: postgres.Open(ctx, dsn) (native pgx) · mysql.Open(ctx, dsn) · mssql.Open(ctx, dsn)
+if err != nil {
+	return err
+}
 defer db.Close()
 ```
 
@@ -39,7 +40,7 @@ Keyed `Update`/`Delete`/`Restore` return `liteorm.ErrNoRows` when no row matches
 
 ```go
 orm.AutoMigrate[T](ctx, sess, orm.WithForeignKeys())   // one model (opt-in FK constraints)
-orm.AutoMigrateAll(ctx, sess, A{}, B{}, C{})           // a whole set, in dependency order
+orm.AutoMigrateAll(ctx, sess, A{}, B{}, C{})           // a whole set, in argument order (referenced tables first)
 orm.AutoMigrate[T](ctx, sess, orm.WithPreviousTableNames("old_name")) // adopt a renamed table (or a PreviousTableNames() method)
 ```
 

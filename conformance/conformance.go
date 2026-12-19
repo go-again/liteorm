@@ -1,7 +1,8 @@
 // Package conformance is liteorm's cross-dialect conformance suite: one set of
 // behavior-level scenarios run against every backend, so adding a backend is
 // "implement the contracts and go green". The same scenarios run live on SQLite
-// and (when LITEORM_PG_DSN is set) on Postgres.
+// always, and on Postgres, MySQL and SQL Server when LITEORM_PG_DSN,
+// LITEORM_MYSQL_DSN and LITEORM_MSSQL_DSN point at a database.
 package conformance
 
 import (

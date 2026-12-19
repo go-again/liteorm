@@ -1,6 +1,6 @@
 ---
 name: query-builder
-description: Use when writing explicit typed queries with liteorm's query front-end — predicates, joins, unions, subqueries/EXISTS, streaming, Raw, or the query.Repo CRUD.
+description: Use when writing explicit typed queries with liteorm's query front-end — Select[T] and typed Col predicates, joins, GROUP BY/HAVING, unions and set ops, subqueries/EXISTS, CTEs, window functions, Pluck/aggregates, row locking, JSON/array operators, multi-row Update/Delete builders, Iter streaming, Raw, or the query.Repo CRUD (Insert/InsertMany/Upsert).
 ---
 
 # query builder

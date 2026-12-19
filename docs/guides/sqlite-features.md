@@ -1,6 +1,6 @@
 # Which SQLite feature?
 
-LiteORM's SQLite backend carries a cluster of capabilities that go well beyond plain rows — search, streamed blobs, column transforms, at-rest encryption, and change capture. This page is the front door: find the job you have, follow the link. Every feature here is SQLite-only and works transparently above both the [query builder](query.md) and the [orm](orm.md).
+LiteORM's SQLite backend carries a cluster of capabilities that go well beyond plain rows — search, streamed blobs, at-rest encryption, and change capture — plus column transforms that work on every backend. This page is the front door: find the job you have, follow the link. Every feature here except field codecs is SQLite-only (a codec works on every backend), and each works transparently above both the [query builder](query.md) and the [orm](orm.md).
 
 ## Pick by need
 

@@ -4,16 +4,16 @@ A dialect is the contract a backend implements so LiteORM's query builder can em
 
 ## Placeholder styles
 
-Each dialect writes bind-variable placeholders in its native style. The query builder asks the dialect to append the placeholder for parameter *n*, so the right syntax is emitted directly with no rewrite pass.
+Each dialect writes bind-variable placeholders in its native style. Predicates, `Where` fragments and every other builder fragment carry a plain `?` marker; when a statement is built, one pass over the whole statement rewrites each `?` to the dialect's placeholder for parameter *n*, numbering across subqueries, CTEs and joins. So you write `?` in a builder fragment on every backend.
 
 | Dialect | Placeholder for parameter *n* |
 | --- | --- |
 | SQLite | `?` |
 | MySQL | `?` |
 | Postgres | `$1`, `$2`, … |
-| MSSQL | `@p1`, `@p2`, … |
+| SQL Server | `@p1`, `@p2`, … |
 
-When you write raw SQL for a backend (for example in a generated query or a hand-written statement), use that backend's placeholder style.
+Raw SQL is passed to the driver untouched: when you write a whole statement for a backend (`query.Raw`, `ExecContext`/`QueryContext` on a session, a generated query), use that backend's placeholder style.
 
 ## Identifier quoting
 
@@ -24,7 +24,7 @@ Identifiers are quoted in the dialect's native style, with embedded quote charac
 | SQLite | `"name"` | `main` |
 | Postgres | `"name"` | `public` |
 | MySQL | `` `name` `` | (none) |
-| MSSQL | `[name]` | `dbo` |
+| SQL Server | `[name]` | `dbo` |
 
 ## Feature flags
 
@@ -50,8 +50,8 @@ See the [backends reference](backends.md) for the per-dialect matrix of which fl
 
 Some dialect differences leak into behaviour you should be aware of:
 
-- **MSSQL `OFFSET`/`FETCH` needs `ORDER BY`.** T-SQL's `OFFSET ... FETCH` pagination is only valid with an explicit `ORDER BY`. Order your query when paginating on MSSQL.
-- **MySQL has no partial index.** Soft-delete unique constraints rely on a partial unique index (`... WHERE deleted_at IS NULL`) on SQLite, Postgres, and MSSQL. MySQL lacks partial indexes (no `FeatPartialIndex`), so the schema sync uses a functional unique index instead to achieve the same effect — a soft-deleted row stops occupying the unique key. MariaDB and MySQL before 8.0.13 have no functional indexes either (the dialect then lacks `FeatFunctionalIndex`, detected at `mysql.Open`), so a soft-delete unique column there gets a plain unique index and a soft-deleted row's value can't be reused.
+- **SQL Server `OFFSET`/`FETCH` needs `ORDER BY`.** T-SQL's `OFFSET ... FETCH` pagination is only valid with an `ORDER BY`, so a limited or offset query with no `OrderBy` gets `ORDER BY (SELECT NULL)` added automatically. That order is arbitrary: order the query yourself when the pages must be stable.
+- **MySQL has no partial index.** Soft-delete unique constraints rely on a partial unique index (`... WHERE deleted_at IS NULL`) on SQLite, Postgres, and SQL Server. MySQL lacks partial indexes (no `FeatPartialIndex`), so the schema sync uses a functional unique index instead to achieve the same effect — a soft-deleted row stops occupying the unique key. MariaDB and MySQL before 8.0.13 have no functional indexes either (the dialect then lacks `FeatFunctionalIndex`, detected at `mysql.Open`), so a soft-delete unique column there gets a plain unique index and a soft-deleted row's value can't be reused.
 - **SQLite `time.Time` wants a `TIMESTAMP`-affinity column.** A `time.Time` (or `sql.NullTime`) field maps to a column declared `TIMESTAMP` so the driver round-trips a real time value instead of returning a bare string. When you hand-write SQLite DDL for a time column, declare it with `TIMESTAMP` affinity.
 
 ## See also
