@@ -1,8 +1,12 @@
 // Package dialect defines the SQL-dialect contract liteorm's core depends on.
 // It is driver-free: each backend implements [Dialect]; the internal query
 // builder consumes it. Kept deliberately lean (the hot SQL-generation methods
-// only); optional SQL capabilities are expressed as [Feature] flags rather than
-// interface methods.
+// only). Every difference between dialects is expressed through the dialect
+// itself, never by testing its [Dialect.Name]: a yes/no difference in SQL shape
+// is a [Feature] flag, and a difference that produces SQL text or a value is a
+// method of an optional capability interface ([Introspector], [TableRenamer],
+// [Savepointer], [ColumnTypeAlterer], [ColumnTypeCanonicalizer], …) that callers
+// type-assert, falling back to the standard form when a dialect lacks it.
 package dialect
 
 // Feature is a bitset of optional SQL capabilities a [Dialect] advertises:
@@ -89,6 +93,36 @@ const (
 	// rather than a key, and SQL Server has no such operator, so both leave it
 	// off and a JSON key comparison is rejected there at build time.
 	FeatJSONPath
+	// FeatDropIndexOnTable: DROP INDEX names the table the index belongs to,
+	// DROP INDEX ix ON t (MySQL, SQL Server), because an index name is only
+	// unique within its table. Without it an index name is unique within the
+	// schema and DROP INDEX ix is the whole statement (SQLite, Postgres).
+	FeatDropIndexOnTable
+	// FeatAlterUniqueConstraint: a UNIQUE table constraint that introspection
+	// reports apart from plain indexes is removed with ALTER TABLE … DROP
+	// CONSTRAINT and restored with ALTER TABLE … ADD CONSTRAINT … UNIQUE
+	// (Postgres, SQL Server). SQLite cannot change a table's constraints in
+	// place, so it leaves this off and a generated migration carries a rebuild
+	// note instead; MySQL reports a UNIQUE constraint as an ordinary unique
+	// index, so the flag never applies there.
+	FeatAlterUniqueConstraint
+	// FeatAddColumnKeyword: ALTER TABLE … ADD COLUMN, with the COLUMN keyword
+	// (SQLite, Postgres, MySQL). T-SQL's ALTER TABLE … ADD takes no COLUMN
+	// keyword, so SQL Server leaves this off and the keyword is omitted there.
+	FeatAddColumnKeyword
+	// FeatAutoIncrementAfterPrimaryKey: in a column definition the
+	// [Dialect.AutoIncrement] fragment follows PRIMARY KEY, as in SQLite's
+	// INTEGER PRIMARY KEY AUTOINCREMENT. Without it the fragment precedes
+	// PRIMARY KEY, as in BIGINT IDENTITY(1,1) PRIMARY KEY (SQL Server) and
+	// BIGINT AUTO_INCREMENT PRIMARY KEY (MySQL).
+	FeatAutoIncrementAfterPrimaryKey
+	// FeatCaseInsensitiveTableNames: a table name refers to an existing table
+	// whatever its letter case, so "Users" and "users" cannot both exist (SQLite
+	// always; SQL Server under its default case-insensitive collation). Postgres
+	// quoted names, and MySQL on a case-sensitive file system, are exact, so they
+	// leave it off. Auto-migrate compares table names case-insensitively when
+	// this is set.
+	FeatCaseInsensitiveTableNames
 )
 
 // Has reports whether f includes all of the given feature bits.
@@ -368,4 +402,40 @@ type DatabaseLocker interface {
 // uses it to check which previous table names exist before adopting one.
 type SchemaTableLister interface {
 	SchemaTablesQuery() string
+}
+
+// Savepointer is an optional capability for a dialect whose savepoint
+// statements differ from the standard SAVEPOINT name / ROLLBACK TO SAVEPOINT
+// name / RELEASE SAVEPOINT name, which a dialect without it uses. A nested
+// transaction runs SavepointSQL when it begins and RollbackToSavepointSQL when
+// it rolls back; ReleaseSavepointSQL, run when it commits and after a rollback,
+// returns "" when the dialect has no release statement (on SQL Server a
+// savepoint lasts until its transaction ends).
+type Savepointer interface {
+	SavepointSQL(name string) string
+	RollbackToSavepointSQL(name string) string
+	ReleaseSavepointSQL(name string) string
+}
+
+// ColumnTypeAlterer is an optional capability for changing a column's type in
+// place. AlterColumnTypeSQL returns the single statement that changes column of
+// table to newType, a type as [Dialect.ColumnType] renders it. A dialect that
+// cannot change a column's type in place (SQLite) does not implement it, and a
+// generated migration carries a rebuild note instead.
+type ColumnTypeAlterer interface {
+	AlterColumnTypeSQL(table, column, newType string) string
+}
+
+// ColumnTypeCanonicalizer is an optional capability for comparing column types.
+// CanonicalColumnType maps a column type, as [Dialect.ColumnType] renders it or
+// as the catalog reports it through [Introspector] (in any letter case, with or
+// without a size such as "(255)" or "(10,2)"), to a token that is the same for
+// every spelling of one type and different for different types. Size and
+// precision are dropped, so it tells int from text but not varchar(100) from
+// varchar(255). known is false for a spelling the dialect does not recognise.
+// Schema diffing reports a column's type as changed only when both its live and
+// its model type are known and their tokens differ; on a dialect without this
+// capability it reports no type changes.
+type ColumnTypeCanonicalizer interface {
+	CanonicalColumnType(raw string) (canonical string, known bool)
 }

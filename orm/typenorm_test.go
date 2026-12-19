@@ -1,6 +1,18 @@
 package orm
 
-import "testing"
+import (
+	"testing"
+
+	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
+)
+
+// typeDialects maps the dialect names in the cases below to dialect values;
+// "oracle" stands for a dialect without dialect.ColumnTypeCanonicalizer.
+var typeDialects = map[string]dialect.Dialect{
+	"postgres": sqlgen.Postgres, "mysql": sqlgen.MySQL, "mssql": sqlgen.MSSQL, "sqlite": sqlgen.SQLite,
+	"oracle": struct{ dialect.Dialect }{},
+}
 
 // TestTypeNormalizerEquivalences: each pair is the emitted-DDL spelling vs the
 // catalog spelling for the same logical type — they must NOT register as a change.
@@ -29,7 +41,7 @@ func TestTypeNormalizerEquivalences(t *testing.T) {
 		{"sqlite", "TIMESTAMP", "TIMESTAMP"},
 	}
 	for _, c := range cases {
-		if typeChanged(c.dialect, c.introspected, c.emitted) {
+		if typeChanged(typeDialects[c.dialect], c.introspected, c.emitted) {
 			t.Errorf("%s: %q vs %q wrongly flagged as a type change (false positive)", c.dialect, c.introspected, c.emitted)
 		}
 	}
@@ -45,7 +57,7 @@ func TestTypeNormalizerRealChanges(t *testing.T) {
 		{"sqlite", "INTEGER", "TEXT"},
 	}
 	for _, c := range cases {
-		if !typeChanged(c.dialect, c.from, c.to) {
+		if !typeChanged(typeDialects[c.dialect], c.from, c.to) {
 			t.Errorf("%s: %q -> %q should be a type change", c.dialect, c.from, c.to)
 		}
 	}
@@ -54,13 +66,13 @@ func TestTypeNormalizerRealChanges(t *testing.T) {
 // TestTypeNormalizerConservative: an unrecognized type on either side yields no
 // change (a missed change is safe; a false positive churns migrations).
 func TestTypeNormalizerConservative(t *testing.T) {
-	if typeChanged("postgres", "some_custom_domain", "TEXT") {
+	if typeChanged(typeDialects["postgres"], "some_custom_domain", "TEXT") {
 		t.Error("an unknown DB type must be treated as no change")
 	}
-	if typeChanged("postgres", "bigint", "CITEXT") {
+	if typeChanged(typeDialects["postgres"], "bigint", "CITEXT") {
 		t.Error("an unknown model type must be treated as no change")
 	}
-	if typeChanged("oracle", "NUMBER", "VARCHAR2") {
+	if typeChanged(typeDialects["oracle"], "NUMBER", "VARCHAR2") {
 		t.Error("an unknown dialect must be treated as no change")
 	}
 }

@@ -404,7 +404,7 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 			continue
 		}
 		// Present on both sides — flag a type change (reviewable only, conservative).
-		if from := dbType[key]; typeChanged(d.Name(), from, columnType(f, d)) {
+		if from := dbType[key]; typeChanged(d, from, columnType(f, d)) {
 			ch.Changed = append(ch.Changed, ColumnChange{Column: f.Column, From: from, To: columnType(f, d)})
 		}
 	}
@@ -507,32 +507,25 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 	return strings.Join(ups, "\n"), strings.Join(downs, "\n"), nil
 }
 
-// alterColumnTypeSQL renders the dialect's column-type ALTER. It is only ever
-// emitted commented-out by GenerateMigration (a type change is never auto-applied);
-// SQLite, which can't ALTER a column type in place, gets a manual-rebuild note.
+// alterColumnTypeSQL renders the dialect's column-type ALTER
+// ([dialect.ColumnTypeAlterer]). It is only ever emitted commented-out by
+// GenerateMigration (a type change is never auto-applied); a dialect that can't
+// change a column type in place (SQLite) gets a manual-rebuild note.
 func alterColumnTypeSQL(d dialect.Dialect, table, col, newType string) string {
-	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
-	switch d.Name() {
-	case "mysql":
-		return "ALTER TABLE " + q(table) + " MODIFY COLUMN " + q(col) + " " + newType
-	case "mssql":
-		return "ALTER TABLE " + q(table) + " ALTER COLUMN " + q(col) + " " + newType
-	case "sqlite":
-		return "SQLite cannot ALTER a column type in place — rebuild " + table + " to change " + col + " to " + newType
-	default: // postgres
-		return "ALTER TABLE " + q(table) + " ALTER COLUMN " + q(col) + " TYPE " + newType
+	if a, ok := d.(dialect.ColumnTypeAlterer); ok {
+		return a.AlterColumnTypeSQL(table, col, newType)
 	}
+	return "cannot ALTER a column type in place — rebuild " + table + " to change " + col + " to " + newType
 }
 
 func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 	var b strings.Builder
 	b.WriteString("ALTER TABLE ")
 	b.Write(d.QuoteIdent(nil, table))
-	// T-SQL is "ALTER TABLE t ADD col type" (no COLUMN keyword).
-	if d.Name() == "mssql" {
-		b.WriteString(" ADD ")
-	} else {
+	if d.Features().Has(dialect.FeatAddColumnKeyword) {
 		b.WriteString(" ADD COLUMN ")
+	} else {
+		b.WriteString(" ADD ") // T-SQL: ALTER TABLE t ADD col type
 	}
 	b.Write(d.QuoteIdent(nil, f.Column))
 	b.WriteByte(' ')

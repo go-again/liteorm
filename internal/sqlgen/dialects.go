@@ -55,7 +55,8 @@ func (sqliteDialect) Features() dialect.Feature {
 		dialect.FeatJSON | dialect.FeatLastInsertID | dialect.FeatIntersectExcept |
 		dialect.FeatUpdateFrom | dialect.FeatMatch | dialect.FeatTransactionalDDL |
 		dialect.FeatCreateTableIfNotExists | dialect.FeatFunctionalIndex | dialect.FeatPartialIndex |
-		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath
+		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAddColumnKeyword |
+		dialect.FeatAutoIncrementAfterPrimaryKey | dialect.FeatCaseInsensitiveTableNames
 }
 func (sqliteDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (sqliteDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '"', '"', ident) }
@@ -354,7 +355,8 @@ func (postgresDialect) Features() dialect.Feature {
 		dialect.FeatRowLocking | dialect.FeatDistinctOn | dialect.FeatIntersectExcept |
 		dialect.FeatLateral | dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL |
 		dialect.FeatCreateTableIfNotExists | dialect.FeatFunctionalIndex | dialect.FeatPartialIndex |
-		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath
+		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAlterUniqueConstraint |
+		dialect.FeatAddColumnKeyword
 }
 func (postgresDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, '$')
@@ -479,7 +481,8 @@ func (mysqlDialect) Name() string { return "mysql" }
 func (d mysqlDialect) Features() dialect.Feature {
 	f := dialect.FeatOnDuplicateKey | dialect.FeatCTE | dialect.FeatJSON |
 		dialect.FeatIdentity | dialect.FeatLastInsertID | dialect.FeatRowLocking |
-		dialect.FeatCreateTableIfNotExists | dialect.FeatRecursiveKeyword
+		dialect.FeatCreateTableIfNotExists | dialect.FeatRecursiveKeyword | dialect.FeatDropIndexOnTable |
+		dialect.FeatAddColumnKeyword
 	if !d.noFunctionalIndexes {
 		f |= dialect.FeatFunctionalIndex
 	}
@@ -587,7 +590,8 @@ func (mssqlDialect) Name() string { return "mssql" }
 func (mssqlDialect) Features() dialect.Feature {
 	return dialect.FeatOutput | dialect.FeatMerge | dialect.FeatOffsetFetch |
 		dialect.FeatIdentity | dialect.FeatIntersectExcept | dialect.FeatCTE |
-		dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL | dialect.FeatPartialIndex
+		dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL | dialect.FeatPartialIndex |
+		dialect.FeatDropIndexOnTable | dialect.FeatAlterUniqueConstraint | dialect.FeatCaseInsensitiveTableNames
 }
 func (mssqlDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, "@p"...)
@@ -736,4 +740,36 @@ func (sqliteDialect) LockDatabaseSQL() string { return "PRAGMA main.incremental_
 // TablesQuery lists the tables of every schema.
 func (mssqlDialect) SchemaTablesQuery() string {
 	return "SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID() ORDER BY name"
+}
+
+// --- Savepoints (dialect.Savepointer) ---------------------------------------
+
+// SavepointSQL renders T-SQL's SAVE TRANSACTION, which takes the place of
+// SAVEPOINT.
+func (mssqlDialect) SavepointSQL(name string) string { return "SAVE TRANSACTION " + name }
+
+// RollbackToSavepointSQL renders ROLLBACK TRANSACTION to the named savepoint.
+func (mssqlDialect) RollbackToSavepointSQL(name string) string {
+	return "ROLLBACK TRANSACTION " + name
+}
+
+// ReleaseSavepointSQL returns "": T-SQL has no RELEASE, and a savepoint lasts
+// until its transaction ends.
+func (mssqlDialect) ReleaseSavepointSQL(string) string { return "" }
+
+// --- Column type changes (dialect.ColumnTypeAlterer) -------------------------
+
+// AlterColumnTypeSQL renders ALTER TABLE … ALTER COLUMN … TYPE.
+func (d postgresDialect) AlterColumnTypeSQL(table, column, newType string) string {
+	return "ALTER TABLE " + string(d.QuoteIdent(nil, table)) + " ALTER COLUMN " + string(d.QuoteIdent(nil, column)) + " TYPE " + newType
+}
+
+// AlterColumnTypeSQL renders ALTER TABLE … MODIFY COLUMN.
+func (d mysqlDialect) AlterColumnTypeSQL(table, column, newType string) string {
+	return "ALTER TABLE " + string(d.QuoteIdent(nil, table)) + " MODIFY COLUMN " + string(d.QuoteIdent(nil, column)) + " " + newType
+}
+
+// AlterColumnTypeSQL renders ALTER TABLE … ALTER COLUMN.
+func (d mssqlDialect) AlterColumnTypeSQL(table, column, newType string) string {
+	return "ALTER TABLE " + string(d.QuoteIdent(nil, table)) + " ALTER COLUMN " + string(d.QuoteIdent(nil, column)) + " " + newType
 }

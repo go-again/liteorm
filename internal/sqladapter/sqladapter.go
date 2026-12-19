@@ -276,8 +276,9 @@ func (s *savepoint) Begin(ctx context.Context) (liteorm.Tx, error) {
 	return beginSavepoint(ctx, s.txQuerier, s.depth)
 }
 func (s *savepoint) Commit(ctx context.Context) error {
-	// Releasing a savepoint keeps its changes pending in the outer tx. T-SQL has
-	// no RELEASE — the SAVE TRANSACTION marker just persists — so it's a no-op there.
+	// Releasing a savepoint keeps its changes pending in the outer tx. A dialect
+	// with no release statement (T-SQL: the SAVE TRANSACTION marker just
+	// persists) makes it a no-op.
 	if rel := releaseSavepointSQL(s.d, s.name); rel != "" {
 		if _, err := s.tx.ExecContext(ctx, rel); err != nil {
 			return s.norm(err)
@@ -305,23 +306,23 @@ func beginSavepoint(ctx context.Context, q txQuerier, depth int) (liteorm.Tx, er
 	return &savepoint{txQuerier: q, depth: depth + 1, name: name}, nil
 }
 
-// Savepoint syntax: ANSI (SQLite/MySQL/Postgres) vs T-SQL (MSSQL), which uses
-// SAVE/ROLLBACK TRANSACTION and has no RELEASE.
+// Savepoint statements: the dialect's own ([dialect.Savepointer], e.g. T-SQL's
+// SAVE/ROLLBACK TRANSACTION with no release), else the standard ones.
 func saveSavepointSQL(d dialect.Dialect, name string) string {
-	if d.Name() == "mssql" {
-		return "SAVE TRANSACTION " + name
+	if s, ok := d.(dialect.Savepointer); ok {
+		return s.SavepointSQL(name)
 	}
 	return "SAVEPOINT " + name
 }
 func rollbackToSavepointSQL(d dialect.Dialect, name string) string {
-	if d.Name() == "mssql" {
-		return "ROLLBACK TRANSACTION " + name
+	if s, ok := d.(dialect.Savepointer); ok {
+		return s.RollbackToSavepointSQL(name)
 	}
 	return "ROLLBACK TO SAVEPOINT " + name
 }
 func releaseSavepointSQL(d dialect.Dialect, name string) string {
-	if d.Name() == "mssql" {
-		return ""
+	if s, ok := d.(dialect.Savepointer); ok {
+		return s.ReleaseSavepointSQL(name)
 	}
 	return "RELEASE SAVEPOINT " + name
 }
