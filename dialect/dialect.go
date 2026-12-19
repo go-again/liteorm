@@ -25,7 +25,7 @@ const (
 	// FeatOffsetFetch: OFFSET .. FETCH pagination instead of LIMIT/OFFSET (MSSQL).
 	FeatOffsetFetch
 	// FeatCTE: WITH common table expressions (incl. recursive). All four dialects
-	// support them.
+	// support them; FeatRecursiveKeyword says how a recursive one is spelled.
 	FeatCTE
 	// FeatJSON: native JSON/JSONB column type.
 	FeatJSON
@@ -79,6 +79,16 @@ const (
 	// index, and any index with a where: predicate, as a partial index only on a
 	// dialect with this flag.
 	FeatPartialIndex
+	// FeatRecursiveKeyword: a recursive common table expression is introduced by
+	// WITH RECURSIVE (SQLite, Postgres, MySQL). T-SQL has no such keyword — a CTE
+	// that refers to itself is recursive — so SQL Server leaves this off and the
+	// keyword is omitted there.
+	FeatRecursiveKeyword
+	// FeatJSONPath: JSON path extraction with the -> / ->> operators taking a
+	// bound object key (SQLite, Postgres). MySQL's ->> takes a '$.path' literal
+	// rather than a key, and SQL Server has no such operator, so both leave it
+	// off and a JSON key comparison is rejected there at build time.
+	FeatJSONPath
 )
 
 // Has reports whether f includes all of the given feature bits.

@@ -45,6 +45,8 @@ A predicate's column is checked against your model's fields — a typo is a buil
 query.Col[int]("scope").Unvalidated().Le(2) // renders "scope" <= ?
 ```
 
+`.Unvalidated()` composes everywhere a typed column is accepted: the operators, `Field`, `Asc`/`Desc`, `Pluck`, the aggregates (`SumAs`…, `Sum`…), window functions and window ordering, and `InQuery`. So does `.Of("t")`, which qualifies the column as `"t"."col"` in every one of those positions — useful for a column of a joined table. Validation still checks the bare column name against the query's model, so a joined table's column that isn't also on the model needs both: `query.Col[string]("title").Of("posts").Unvalidated()`.
+
 ## Combining predicates: And / Or / Not
 
 `Filter`'s top-level `AND` covers the common case. For anything richer, compose explicitly with `query.And`, `query.Or`, and `query.Not`, which nest to any depth:

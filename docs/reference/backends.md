@@ -71,7 +71,9 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | Insert/update output | `FeatReturning` / `FeatOutput` | `RETURNING` | `RETURNING` | — | `OUTPUT` |
 | `LastInsertId` | `FeatLastInsertID` | yes | — (use `RETURNING`) | yes | — (use `OUTPUT`) |
 | Common table expressions | `FeatCTE` | yes | yes | yes | yes |
+| `WITH RECURSIVE` keyword | `FeatRecursiveKeyword` | yes | yes | yes | — (plain `WITH`) |
 | Native JSON column | `FeatJSON` | yes | yes | yes | — |
+| JSON path extraction (`->`, `->>`) | `FeatJSONPath` | yes | yes | — | — |
 | JSONB containment (`@>`, `<@`) | `FeatJSONB` | — | yes | — | — |
 | Array column + operators | `FeatArray` | — | yes | — | — |
 | Identity / autoincrement | `FeatIdentity` | `AUTOINCREMENT` (not flagged) | `SERIAL`/`IDENTITY` | `AUTO_INCREMENT` | `IDENTITY` |
@@ -89,8 +91,9 @@ Each dialect advertises optional capabilities as feature flags the query builder
 A few notes on reading this table:
 
 - **Upsert** — every backend supports an upsert, but the SQL differs: `ON CONFLICT ... DO UPDATE` (SQLite, Postgres), `ON DUPLICATE KEY UPDATE` (MySQL), `MERGE` (MSSQL). The query builder emits the right one.
-- **Output** — `RETURNING` (SQLite, Postgres) and `OUTPUT` (MSSQL) let an insert or update return rows; MySQL has neither and uses `LastInsertId` for generated keys.
-- **JSON vs JSONB** — a native JSON column (`FeatJSON`) is broader than the JSONB containment operators (`FeatJSONB`): SQLite and MySQL have JSON types but not the `@>` / `<@` operators, which are Postgres-only.
+- **Output** — `RETURNING` (SQLite, Postgres) and `OUTPUT` (MSSQL) let an insert or update return rows; MySQL has neither and uses `LastInsertId` for generated keys. On SQL Server an insert that reads generated keys back routes `OUTPUT … INTO` a table variable and selects it, so it also works on a table with triggers.
+- **Recursive CTEs** — every backend runs them; `FeatRecursiveKeyword` only says whether the `RECURSIVE` keyword is spelled, and the builder omits it on SQL Server.
+- **JSON vs JSONB** — a native JSON column (`FeatJSON`) is broader than the JSON operators. Key extraction with `->` / `->>` and a bound key (`FeatJSONPath`, behind `query.JSON(...).Key(...)` comparisons) runs on SQLite and Postgres; MySQL's `->>` takes a `'$.path'` literal instead and SQL Server has no such operator, so the comparison is rejected at build time there. The `@>` / `<@` containment operators (`FeatJSONB`) are Postgres-only.
 - **Row locking** — `FOR UPDATE`/`FOR SHARE` (with optional `SKIP LOCKED`/`NOWAIT`) on Postgres and MySQL 8+; SQLite has no row locks and MSSQL uses table hints instead, so neither advertises it.
 - **Partial and functional indexes** (`FeatPartialIndex`, `FeatFunctionalIndex`) — a soft-delete model's unique index is a partial index where the dialect has them, else a functional one. `mysql.Open` detects whether the server has functional indexes (and, logging a warning, assumes it doesn't if it can't tell); MariaDB and MySQL before 8.0.13 don't, and AutoMigrate then gives a soft-delete model's unique column a plain unique index, so a soft-deleted row's value can't be reused. See [soft delete](../guides/soft-delete.md#mariadb-and-mysql-before-8013-a-soft-deleted-value-cant-be-reused).
 - **INTERSECT / EXCEPT** — SQLite, Postgres, and MSSQL; left off MySQL (supported only since 8.0.31). **LATERAL** and **`DISTINCT ON`** are Postgres-only; **`UPDATE … FROM`** is everywhere except MySQL (which uses `UPDATE … JOIN`).

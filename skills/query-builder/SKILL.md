@@ -58,7 +58,7 @@ query.Match("body", "rocket")                       // SQLite MATCH (FTS5/spellf
 
 `HasPrefix`/`HasSuffix`/`Contains` escape `%`/`_` so user input matches literally (the safe substring search). `query.Match` is SQLite-only and feature-gated.
 
-A predicate's column is validated against the model's schema — an undeclared name is a build-time error (catches typos). For a column that exists on the underlying table but isn't a model field — a virtual table's HIDDEN constraint columns (spellfix1's `scope`, FTS5/vec hidden cols) or the implicit `rowid`/`oid` — chain `.Unvalidated()` to waive that check; the column stays typed and dialect-quoted, only the "is it declared?" guard is skipped. It composes everywhere a `Column[V]` is accepted (`Filter`, `Asc`/`Desc`, `Pluck`, `Field`):
+A predicate's column is validated against the model's schema — an undeclared name is a build-time error (catches typos). For a column that exists on the underlying table but isn't a model field — a virtual table's HIDDEN constraint columns (spellfix1's `scope`, FTS5/vec hidden cols) or the implicit `rowid`/`oid` — chain `.Unvalidated()` to waive that check; the column stays typed and dialect-quoted, only the "is it declared?" guard is skipped. It composes everywhere a `Column[V]` is accepted (`Filter`, `Asc`/`Desc`, `Pluck`, `Field`, the aggregates, window functions and window ordering, `InQuery`). `.Of("t")` composes the same way, rendering `"t"."col"` in every one of those positions; validation still checks the bare name against the model, so a joined table's column that isn't on the model needs `.Of("t").Unvalidated()`:
 
 ```go
 query.Col[int]("scope").Unvalidated().Le(2)   // vtab HIDDEN column — renders "scope" <= ?
@@ -154,7 +154,7 @@ big, _ := query.FromSubquery[Order](sess, "r", recent).Filter(query.Col[int64]("
 joined, _ := query.Select[Customer](sess).JoinSub("INNER JOIN", "o", recent, "o.customer_id = customers.id").All(ctx)
 ```
 
-`With`/`WithRecursive` are gated by `FeatCTE` (all backends); `JoinLateral` (subquery references earlier FROM items) is Postgres-only. The subquery's placeholders renumber into the outer statement automatically.
+`With`/`WithRecursive` are gated by `FeatCTE` (all backends); `WithRecursive` renders `WITH RECURSIVE` where the dialect has `FeatRecursiveKeyword` and plain `WITH` on SQL Server, so the same code is portable. `JoinLateral` (subquery references earlier FROM items) is Postgres-only. The subquery's placeholders renumber into the outer statement automatically.
 
 ## Window functions & scalar subqueries (projection items → Into)
 

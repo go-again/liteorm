@@ -31,9 +31,9 @@ func (c Column[V]) inSub(op string, sub Subquery) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
 			f, a, _ := sub.fragment(d) // error pre-captured in err below
-			return quoteCol(d, c.name) + " " + op + " (" + f + ")", a
+			return c.sql(d) + " " + op + " (" + f + ")", a
 		},
-		cols: []string{c.name},
+		cols: c.validated(),
 		feat: sub.featUnion(),
 		err:  sub.validateColumns(),
 	}

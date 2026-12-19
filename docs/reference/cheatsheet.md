@@ -64,7 +64,7 @@ Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedInd
 | Aggregates | `query.Sum/Avg/Min/Max/CountCol(ctx, b, col)` · `SumAs`/`AvgAs`/... in `Into` |
 | Window / scalar subq | `RowNumber`/`Rank`/`DenseRank`/`Lag`/`Lead`/`WindowSum`...`.Over(...)` · `ScalarSubquery` |
 
-Predicates: `query.Col[V]("col").Eq/Ne/Gt/Ge/Lt/Le/In/NotIn/Like/IsNull/IsNotNull` · `query.And/Or/Not` · `Exists`/`NotExists` · Postgres `query.JSON(...)` / `query.Array[E](...)`.
+Predicates: `query.Col[V]("col").Eq/Ne/Gt/Ge/Lt/Le/In/NotIn/Like/IsNull/IsNotNull` · `query.And/Or/Not` · `Exists`/`NotExists` · `query.JSON(...).Key(...)` (key extraction on SQLite and Postgres; `.Contains` on Postgres) / Postgres `query.Array[E](...)`.
 
 CRUD: `query.NewRepo[T](sess)` → `Insert` · `InsertMany` (bulk) · `Get` · `Find(preds...)` · `Update` · `Delete` · `Upsert`. Multi-row writes: `query.Update[T](sess).Set/SetExpr(...).Where/Filter(...).Exec(ctx)` (returns affected count) and `query.Delete[T](sess)...Exec`. Escape hatch: `query.Raw[T](ctx, sess, sql, args...)`.
 

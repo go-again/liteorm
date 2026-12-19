@@ -1,6 +1,7 @@
 package query
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -118,6 +119,47 @@ func TestUnvalidatedColumn(t *testing.T) {
 	}
 	if _, _, err := Select[tuser](lite).Order(Asc(Col[int64]("rowid"))).buildSQL(); err == nil {
 		t.Error("a validated order term on an unknown column should be rejected")
+	}
+
+	ctx := context.Background()
+	scope := Col[int]("scope").Unvalidated()
+	rowid := Col[int64]("rowid").Unvalidated()
+	type agg struct{ S int }
+
+	// Aggregate projection items.
+	fs := &fakeSession{d: sqlgen.SQLite}
+	if _, err := Into[tuser, agg](ctx, Select[tuser](fs), SumAs(scope, "s")); err != nil {
+		t.Errorf("SumAs over an unvalidated column rejected: %v", err)
+	} else if q := fs.queries[0]; !strings.HasPrefix(q, `SELECT SUM("scope") AS "s" FROM`) {
+		t.Errorf("SumAs render: %s", q)
+	}
+
+	// Whole-set aggregate terminal.
+	fs = &fakeSession{d: sqlgen.SQLite}
+	if _, err := Sum(ctx, Select[tuser](fs), scope); err != nil {
+		t.Errorf("Sum over an unvalidated column rejected: %v", err)
+	} else if q := fs.queries[0]; !strings.HasPrefix(q, `SELECT SUM("scope") FROM`) {
+		t.Errorf("Sum render: %s", q)
+	}
+
+	// Window aggregate, and a window ordered by an unvalidated column.
+	fs = &fakeSession{d: sqlgen.SQLite}
+	if _, err := Into[tuser, agg](ctx, Select[tuser](fs), WindowSum(scope).Over(Over(), "s")); err != nil {
+		t.Errorf("WindowSum over an unvalidated column rejected: %v", err)
+	}
+	fs = &fakeSession{d: sqlgen.SQLite}
+	if _, err := Into[tuser, agg](ctx, Select[tuser](fs), RowNumber().Over(Over().OrderBy(Asc(rowid)), "s")); err != nil {
+		t.Errorf("window ordered by an unvalidated column rejected: %v", err)
+	} else if q := fs.queries[0]; !strings.Contains(q, `OVER (ORDER BY "rowid" ASC)`) {
+		t.Errorf("window order render: %s", q)
+	}
+
+	// Subquery membership.
+	sub := Select[tdoc](lite).Project("id")
+	if q, _, err := Select[tuser](lite).Filter(scope.InQuery(sub)).buildSQL(); err != nil {
+		t.Errorf("InQuery on an unvalidated column rejected: %v", err)
+	} else if !strings.Contains(q, `WHERE "scope" IN (SELECT id FROM "docs")`) {
+		t.Errorf("InQuery render: %s", q)
 	}
 }
 

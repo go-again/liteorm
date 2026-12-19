@@ -3,6 +3,8 @@ package query
 import (
 	"context"
 	"fmt"
+	"reflect"
+	"slices"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -98,7 +100,11 @@ func (s *sliceRowSource[T]) Values() ([]any, error) {
 func (s *sliceRowSource[T]) Err() error { return nil }
 
 // Upsert inserts v or, on conflict with oc.Columns, updates oc.Update (defaulting
-// to all non-conflict insert columns).
+// to all non-conflict insert columns). It returns an error, before running
+// anything, for a shape the dialect can't express: no columns left to update; on
+// SQL Server (MERGE) no conflict columns, or a conflict or update column that
+// isn't inserted (such as the auto-increment primary key); on MySQL a DoNothing
+// with no conflict column.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
 	cols := scan.Columns[T](true)
 	update := oc.Update
@@ -130,8 +136,10 @@ func (r *Repo[T]) Find(ctx context.Context, preds ...Predicate) ([]T, error) {
 
 // InsertCapturingPK runs an INSERT and writes the generated primary key back into
 // v, using the best mechanism the dialect supports: RETURNING (Postgres/SQLite)
-// or OUTPUT (MSSQL) read back via a query, else LastInsertId (MySQL/SQLite). It is
-// exported so the orm front-end can reuse the same capture logic.
+// or OUTPUT (SQL Server) read back via a query, else LastInsertId (MySQL/SQLite).
+// An insert skipped by a DO NOTHING conflict returns no key and leaves v's key
+// unchanged. It is exported so the orm front-end can reuse the same capture
+// logic.
 func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, v *T) error {
 	if err := scan.ModelError[T](); err != nil {
 		return err
@@ -140,7 +148,7 @@ func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sql
 	feat := d.Features()
 	pk, hasPK := scan.AutoPrimaryKey[T]()
 	if hasPK && (feat.Has(dialect.FeatReturning) || feat.Has(dialect.FeatOutput)) {
-		ins.Returning = []string{pk}
+		setReturning[T](&ins, d, pk)
 		q, args, err := ins.Build(d)
 		if err != nil {
 			return err
@@ -175,12 +183,21 @@ func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sql
 	return nil
 }
 
-// InsertManyCapturingPK runs one multi-row INSERT (ins.Rows holds the batch) and,
-// on a dialect with RETURNING/OUTPUT, writes each generated primary key back into
-// the matching element of vs by position. Without RETURNING it inserts the batch
-// without reading keys back (callers that need generated keys on such dialects
-// insert per row). It is exported so the orm front-end can reuse the capture
-// logic for batched creates.
+// InsertManyCapturingPK runs one multi-row INSERT (ins.Rows holds the batch,
+// ins.Rows[i] encoding vs[i]) and, on a dialect with RETURNING/OUTPUT, writes each
+// generated primary key back into its element of vs. Without RETURNING it inserts
+// the batch without reading keys back (callers that need generated keys on such
+// dialects insert per row). It is exported so the orm front-end can reuse the
+// capture logic for batched creates.
+//
+// No backend guarantees the order of RETURNING/OUTPUT rows, so keys are not
+// matched by arrival order. For an integer key the returned keys are sorted
+// ascending and assigned in input order; this relies on the database assigning
+// auto-increment keys in row order within one statement. The statement must
+// return exactly one key per row (so it cannot carry a DO NOTHING conflict
+// clause); any other count is an error, reported after the statement has run.
+// A non-integer generated key can only be captured for a single-row batch, and a
+// larger batch is rejected before anything runs.
 func InsertManyCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, vs []*T) error {
 	if err := scan.ModelError[T](); err != nil {
 		return err
@@ -189,7 +206,11 @@ func InsertManyCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins
 	feat := d.Features()
 	pk, hasPK := scan.AutoPrimaryKey[T]()
 	if hasPK && (feat.Has(dialect.FeatReturning) || feat.Has(dialect.FeatOutput)) {
-		ins.Returning = []string{pk}
+		intKey := integerKey[T]()
+		if !intKey && len(vs) > 1 {
+			return fmt.Errorf("query: cannot match %d generated %q keys of a non-integer type to the rows of one INSERT into %q; insert one row at a time", len(vs), pk, ins.Table)
+		}
+		setReturning[T](&ins, d, pk)
 		q, args, err := ins.Build(d)
 		if err != nil {
 			return err
@@ -199,16 +220,34 @@ func InsertManyCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins
 			return err
 		}
 		defer func() { _ = rows.Close() }()
-		i := 0
+		var keys []int64
+		n := 0
 		for rows.Next() {
-			if i < len(vs) {
-				if err := scan.Into(rows, vs[i]); err != nil {
+			n++
+			switch {
+			case intKey:
+				var k int64
+				if err := rows.Scan(&k); err != nil {
+					return err
+				}
+				keys = append(keys, k)
+			case n == 1:
+				if err := scan.Into(rows, vs[0]); err != nil {
 					return err
 				}
 			}
-			i++
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if n != len(vs) {
+			return fmt.Errorf("query: INSERT into %q returned %d generated keys for %d rows", ins.Table, n, len(vs))
+		}
+		slices.Sort(keys)
+		for i, k := range keys {
+			scan.SetPrimaryKey(vs[i], k)
+		}
+		return nil
 	}
 	q, args, err := ins.Build(d)
 	if err != nil {
@@ -216,6 +255,40 @@ func InsertManyCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins
 	}
 	_, err = sess.ExecContext(ctx, q, args...)
 	return err
+}
+
+// setReturning makes ins return the generated key column pk. On an OUTPUT
+// dialect it also supplies the key's SQL type, derived from T's key field through
+// the dialect's type mapping, for the table variable the OUTPUT rows go into.
+func setReturning[T any](ins *sqlgen.Insert, d dialect.Dialect, pk string) {
+	ins.Returning = []string{pk}
+	ins.ReturningTypes = nil
+	if d.Features().Has(dialect.FeatOutput) {
+		ins.ReturningTypes = []string{d.ColumnType(&dialect.Field{Name: pk, GoType: scan.GoTypeName(keyType[T]())})}
+	}
+}
+
+// keyType is the Go type of T's primary-key field.
+func keyType[T any]() reflect.Type {
+	v, _ := scan.PrimaryKeyValue(new(T))
+	return reflect.TypeOf(v)
+}
+
+// integerKey reports whether T's primary key is an integer (or a pointer to one).
+func integerKey[T any]() bool {
+	t := keyType[T]()
+	if t == nil {
+		return false
+	}
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return true
+	}
+	return false
 }
 
 // Get fetches the row whose primary key equals the given key, or

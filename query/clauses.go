@@ -14,22 +14,18 @@ import (
 // Asc/Desc (the column is quoted by the dialect), or a raw fragment with
 // OrderExpr (the escape hatch). Pass terms to SelectBuilder.Order.
 type OrderTerm struct {
-	col         string // column to quote; empty when raw is set
-	dir         string // "ASC" / "DESC" / ""
-	raw         string // a raw ORDER BY fragment, emitted verbatim
-	unvalidated bool   // skip model-schema validation of col (an Unvalidated column)
+	col colRef // the typed column; unused when raw is set
+	dir string // "ASC" / "DESC" / ""
+	raw string // a raw ORDER BY fragment, emitted verbatim
 }
 
 // Asc orders by a typed column ascending; the column is validated against the
-// model (unless it is Unvalidated) and quoted by the dialect.
-func Asc[V any](c Column[V]) OrderTerm {
-	return OrderTerm{col: c.name, dir: "ASC", unvalidated: c.unvalidated}
-}
+// model (unless it is Unvalidated) and quoted by the dialect (qualified when the
+// column carries Of).
+func Asc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.colRef, dir: "ASC"} }
 
 // Desc orders by a typed column descending.
-func Desc[V any](c Column[V]) OrderTerm {
-	return OrderTerm{col: c.name, dir: "DESC", unvalidated: c.unvalidated}
-}
+func Desc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.colRef, dir: "DESC"} }
 
 // OrderExpr is the raw escape hatch for an ORDER BY term the typed helpers can't
 // express (a function, a collation, NULLS FIRST). It is emitted verbatim.
@@ -39,7 +35,7 @@ func (t OrderTerm) renderInto(d dialect.Dialect) string {
 	if t.raw != "" {
 		return t.raw
 	}
-	s := quoteCol(d, t.col)
+	s := t.col.sql(d)
 	if t.dir != "" {
 		s += " " + t.dir
 	}
@@ -71,9 +67,10 @@ func plainField(cols []string, render func(d dialect.Dialect) string) Field {
 }
 
 // Field erases a typed column for a clause position; it is quoted by the dialect
-// (and validated against the model unless the column is Unvalidated).
+// (qualified when the column carries Of) and validated against the model unless
+// the column is Unvalidated.
 func (c Column[V]) Field() Field {
-	return plainField(c.colsRef(), func(d dialect.Dialect) string { return quoteCol(d, c.name) })
+	return plainField(c.validated(), c.sql)
 }
 
 // Name references a column by name (quoted by the dialect, validated against the
@@ -89,14 +86,14 @@ func Expr(raw string) Field {
 }
 
 func aggField[V any](fn string, c Column[V], alias string) Field {
-	return plainField([]string{c.name}, func(d dialect.Dialect) string {
-		return fn + "(" + quoteCol(d, c.name) + ") AS " + quoteCol(d, alias)
+	return plainField(c.validated(), func(d dialect.Dialect) string {
+		return fn + "(" + c.sql(d) + ") AS " + quoteCol(d, alias)
 	})
 }
 
 // SumAs/AvgAs/MinAs/MaxAs/CountAs are aggregate projection items (e.g. for a
-// grouped query): each renders AGG(col) AS alias and validates col. Use them in
-// Into alongside the grouped columns.
+// grouped query): each renders AGG(col) AS alias and validates col (unless it is
+// Unvalidated). Use them in Into alongside the grouped columns.
 func SumAs[V any](c Column[V], alias string) Field   { return aggField("SUM", c, alias) }
 func AvgAs[V any](c Column[V], alias string) Field   { return aggField("AVG", c, alias) }
 func MinAs[V any](c Column[V], alias string) Field   { return aggField("MIN", c, alias) }
@@ -156,8 +153,8 @@ func (b *SelectBuilder[T]) renderClauses(sel *sqlgen.Select, cols map[string]boo
 		sel.GroupBy = append(sel.GroupBy, s)
 	}
 	for _, t := range b.orderTerms {
-		if t.raw == "" && !t.unvalidated {
-			if err := unknownCol[T](cols, t.col); err != nil {
+		if t.raw == "" {
+			if err := unknownCol[T](cols, t.col.validated()...); err != nil {
 				return err
 			}
 		}
@@ -279,27 +276,28 @@ func PluckExprFirst[T any, V any](ctx context.Context, b *SelectBuilder[T], expr
 
 // Sum/Avg/Min/Max/CountCol are whole-set aggregate terminals: each builds
 // SELECT AGG(col) over b's filters/joins (ignoring order/limit) and returns the
-// scalar. NULL (e.g. an aggregate over no rows) returns R's zero value. For
-// grouped aggregates use Into with the AggAs helpers.
+// scalar. NULL (e.g. an aggregate over no rows) returns R's zero value. The
+// column is validated against T unless it is Unvalidated, and qualified when it
+// carries Of. For grouped aggregates use Into with the AggAs helpers.
 func Sum[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
-	return scalarAgg[T, V](ctx, b, "SUM", col.name)
+	return scalarAgg[T, V](ctx, b, "SUM", col.colRef)
 }
 func Avg[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (float64, error) {
-	return scalarAgg[T, float64](ctx, b, "AVG", col.name)
+	return scalarAgg[T, float64](ctx, b, "AVG", col.colRef)
 }
 func Min[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
-	return scalarAgg[T, V](ctx, b, "MIN", col.name)
+	return scalarAgg[T, V](ctx, b, "MIN", col.colRef)
 }
 func Max[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
-	return scalarAgg[T, V](ctx, b, "MAX", col.name)
+	return scalarAgg[T, V](ctx, b, "MAX", col.colRef)
 }
 func CountCol[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (int64, error) {
-	return scalarAgg[T, int64](ctx, b, "COUNT", col.name)
+	return scalarAgg[T, int64](ctx, b, "COUNT", col.colRef)
 }
 
-func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], fn, col string) (R, error) {
+func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], fn string, col colRef) (R, error) {
 	var zero R
-	if err := unknownCol[T](columnSet[T](), col); err != nil {
+	if err := unknownCol[T](columnSet[T](), col.validated()...); err != nil {
 		return zero, err
 	}
 	sel, err := b.resolved()
@@ -314,7 +312,7 @@ func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], fn, col s
 	d := b.sess.Dialect()
 	sel.OrderBy, sel.HasLimit, sel.HasOffset, sel.Lock = nil, false, false, nil
 	sel.Columns = nil
-	sel.Projection = []string{fn + "(" + quoteCol(d, col) + ")"}
+	sel.Projection = []string{fn + "(" + col.sql(d) + ")"}
 	q, args, err := sel.Build(d)
 	if err != nil {
 		return zero, err

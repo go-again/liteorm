@@ -28,13 +28,15 @@ Identifiers are quoted in the dialect's native style, with embedded quote charac
 
 ## Feature flags
 
-A dialect advertises a bitset of optional capabilities. The query builder consults these to choose a code path — and predicates gated to a feature (Postgres JSONB containment, array operators) refuse to build against a dialect that lacks it, so a mistake is a build-time failure rather than opaque SQL. The flags are:
+A dialect advertises a bitset of optional capabilities. The query builder consults these to choose a code path — and predicates gated to a feature (JSON key extraction, Postgres JSONB containment, array operators) refuse to build against a dialect that lacks it, so a mistake is a build-time failure rather than opaque SQL. The flags are:
 
 - **RETURNING / OUTPUT** — return rows from an insert or update. SQLite and Postgres use `RETURNING`; MSSQL uses the T-SQL `OUTPUT` clause.
 - **OnConflict / OnDuplicateKey / Merge** — the three upsert dialects. `ON CONFLICT ... DO UPDATE` (SQLite, Postgres), `ON DUPLICATE KEY UPDATE` (MySQL), `MERGE` (MSSQL).
 - **OffsetFetch** — `OFFSET ... FETCH` pagination instead of `LIMIT`/`OFFSET` (MSSQL).
 - **CTE** — `WITH` common table expressions (all four).
+- **RecursiveKeyword** — a recursive CTE is spelled `WITH RECURSIVE` (SQLite, Postgres, MySQL). SQL Server's recursive CTEs take no keyword, so the builder emits a plain `WITH` there.
 - **JSON** — a native JSON/JSONB column type exists.
+- **JSONPath** — `->` / `->>` JSON key extraction with a bound key (SQLite, Postgres). `query.JSON(...).Key(...)` comparisons need it and are rejected at build time on MySQL and MSSQL.
 - **JSONB** — Postgres binary-JSON containment operators (`@>`, `<@`); narrower than JSON, which only means a native JSON type exists.
 - **Array** — native array column type and its operators (Postgres).
 - **Identity** — `IDENTITY` / `SERIAL` / `AUTO_INCREMENT` autoincrement.
