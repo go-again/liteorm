@@ -43,13 +43,15 @@ err = posts.Create(ctx, &p)
 
 ## Transaction options
 
-`db.BeginTx(ctx, opts)` begins a transaction with a `liteorm.TxOptions`. `IsoLevel` takes one of the typed constants `liteorm.LevelReadUncommitted`, `LevelReadCommitted`, `LevelRepeatableRead` or `LevelSerializable`; leave it empty for the backend's default level. Any other value is an error from `BeginTx`, so a misspelled level never silently runs at the default:
+`db.BeginTx(ctx, opts)` begins a transaction with a `liteorm.TxOptions`. `IsoLevel` takes one of the typed constants `liteorm.LevelReadUncommitted`, `LevelReadCommitted`, `LevelRepeatableRead`, `LevelSerializable` or `LevelSnapshot`; leave it empty for the backend's default level. Any other value is an error from `BeginTx`, so a misspelled level never silently runs at the default:
 
 ```go
 tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable})
 ```
 
-A backend runs a level it doesn't implement at the next stricter one: Postgres runs read uncommitted as read committed, and a SQLite transaction is always serializable. `ReadOnly` begins a transaction that refuses writes on Postgres, MySQL and a local SQLite database; a write inside it fails with the database's own error (on SQLite, `SQLITE_READONLY`). On SQLite the transaction makes its connection query-only (`PRAGMA query_only`) and makes it writable again when it commits or rolls back, so a pooled connection never stays read-only. A remote quicSQL handle passes `ReadOnly` to its driver. SQL Server has no read-only transactions and returns an error for one. `Deferrable` is Postgres-only: with `LevelSerializable` and `ReadOnly` it waits for a snapshot that can't fail with a serialization error, which suits long reports. The other backends return an error from `BeginTx` when `Deferrable` is set.
+A backend runs a standard level it doesn't implement at the next stricter one: Postgres runs read uncommitted as read committed, and a SQLite transaction is always serializable. `LevelSnapshot` is SQL Server's `SNAPSHOT` isolation: the transaction reads the data as committed when it began, and updating a row another transaction changed since then fails with `liteorm.ErrSerialization`. The database must allow it (`ALTER DATABASE … SET ALLOW_SNAPSHOT_ISOLATION ON`), or the transaction's first statement fails. The other backends have no such level, and `BeginTx` returns an error for it (the dialect's `FeatSnapshotIsolation` flag says which backends have it).
+
+`ReadOnly` begins a transaction that refuses writes on Postgres, MySQL and a local SQLite database; a write inside it fails with `liteorm.ErrReadOnly` (see [Errors](errors.md)). On SQLite the transaction makes its connection query-only (`PRAGMA query_only`) and makes it writable again when it commits or rolls back, so a pooled connection never stays read-only. A remote [quicSQL](quicsql.md) session can't make a transaction refuse writes, so `BeginTx` returns an error for `ReadOnly` there; restrict writes with the server's grants instead. SQL Server has no read-only transactions and returns an error for one; a write to a SQL Server database set `READ_ONLY` fails with `ErrReadOnly`. `Deferrable` is Postgres-only: with `LevelSerializable` and `ReadOnly` it waits for a snapshot that can't fail with a serialization error, which suits long reports. The other backends return an error from `BeginTx` when `Deferrable` is set.
 
 ```go
 report, err := db.BeginTx(ctx, liteorm.TxOptions{
@@ -159,7 +161,7 @@ if err := repo.Insert(ctx, &dup); err != nil {
 }
 ```
 
-The normalized set spans `liteorm.ErrNoRows`, `ErrUniqueViolation`, `ErrForeignKey`, `ErrNotNull`, `ErrCheck`, `ErrDeadlock`, `ErrSerialization`, and `ErrLockTimeout`, consistent across every backend. To decide whether to retry, test `liteorm.IsRetryable(err)` rather than one sentinel: the same contention surfaces as a serialization failure on one backend and a deadlock or lock timeout on another, and `IsRetryable` covers all three, so retry logic you write for one database works on all of them.
+The normalized set spans `liteorm.ErrNoRows`, `ErrUniqueViolation`, `ErrForeignKey`, `ErrNotNull`, `ErrCheck`, `ErrDeadlock`, `ErrSerialization`, `ErrLockTimeout` and `ErrReadOnly`, consistent across every backend. To decide whether to retry, test `liteorm.IsRetryable(err)` rather than one sentinel: the same contention surfaces as a serialization failure on one backend and a deadlock or lock timeout on another, and `IsRetryable` covers all three, so retry logic you write for one database works on all of them.
 
 ## Where to next
 

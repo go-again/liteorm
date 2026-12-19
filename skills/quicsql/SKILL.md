@@ -20,7 +20,7 @@ import (
 db, err := sqlite.Open("quicsql://host:7777/app?transport=h2&token=…")
 ```
 
-Then everything is the normal SQLite backend: `orm.AutoMigrateAll`, `orm.Repo`, the `query` builder, transactions (SAVEPOINT-nested `Begin`), introspection, and migrations run server-side; constraint errors normalize to `liteorm.ErrUniqueViolation` etc.
+`Open` runs a first statement on the server, so an unreachable server or a bad token fails `Open`. Then everything is the normal SQLite backend: `orm.AutoMigrateAll`, `orm.Repo`, the `query` builder, transactions (SAVEPOINT-nested `Begin`), introspection, and migrations run server-side; constraint errors normalize to `liteorm.ErrUniqueViolation` etc.
 
 ## mTLS / keyring: WrapDB
 
@@ -31,7 +31,7 @@ A DSN can't carry an mTLS cert or ed25519 keyring. Build the `*sql.DB` with the 
 db := sqlite.WrapDB(sql.OpenDB(sqldriver.OpenConnectorClient(qc, "app")))
 ```
 
-`sqlite.WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB` is the seam `Open` uses internally. `sqlite.RawDB(sess)` returns the underlying `*sql.DB` of a remote session.
+`sqlite.WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB` is the seam `Open` uses internally; unlike `Open`, it does not connect. `sqlite.RawDB(sess)` returns the underlying `*sql.DB` of a remote session.
 
 ## What works over the wire
 
@@ -47,6 +47,7 @@ Anything not listed returns the package's `ErrUnsupportedBackend` on a remote se
 - **Forgetting the blank import** means the `quicsql://` scheme isn't registered and `Open` fails.
 - **A token needs TLS.** The driver fails closed — it refuses a credential over a plaintext/unverified transport (`h1`, `h2c`, `insecure=1`); use `transport=h2`/`h3` (a `transport=unix` socket is exempt; `allow_insecure_auth=1` overrides on a trusted local link).
 - Vector search needs `vec0` registered on the **server**; you don't register it client-side.
+- **No read-only transactions.** `BeginTx` with `liteorm.TxOptions{ReadOnly: true}` is an error on a remote session (the driver would begin a read-write one). Restrict writes with a read-only grant on the server.
 
 ## Deeper
 

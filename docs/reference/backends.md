@@ -95,6 +95,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `ADD COLUMN` keyword | `FeatAddColumnKeyword` | yes | yes | yes | — (`ADD`) |
 | Autoincrement after `PRIMARY KEY` | `FeatAutoIncrementAfterPrimaryKey` | yes | — | — | — |
 | Case-insensitive table names | `FeatCaseInsensitiveTableNames` | yes | — | — | yes |
+| `SNAPSHOT` isolation (`liteorm.LevelSnapshot`) | `FeatSnapshotIsolation` | — | — | — | yes |
 | `LISTEN`/`NOTIFY` | — | — | yes | — | — |
 
 A few notes on reading this table:

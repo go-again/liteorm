@@ -40,7 +40,7 @@ A dialect advertises a bitset of optional capabilities. The query builder consul
 - **JSONB** — Postgres binary-JSON containment operators (`@>`, `<@`); narrower than JSON, which only means a native JSON type exists.
 - **Array** — native array column type and its operators (Postgres).
 - **Identity** — `IDENTITY` / `SERIAL` / `AUTO_INCREMENT` autoincrement.
-- **LastInsertID** — the driver returns a usable last-insert id (SQLite, MySQL).
+- **LastInsertID** — the driver returns a usable last-insert id (SQLite, MySQL). A result on another backend may still have a `LastInsertId` method (SQL Server's returns an error), so check the flag, not the method.
 - **PartialIndex** — `CREATE INDEX … WHERE <predicate>` (SQLite, Postgres, SQL Server; not MySQL or MariaDB). AutoMigrate builds a soft-delete model's unique index, and any index with a `where:` predicate, as a partial index only where this flag is set.
 - **FunctionalIndex** — an index key part may be an expression (SQLite, Postgres, MySQL 8.0.13+; not MariaDB). On a dialect without PartialIndex, AutoMigrate builds a soft-delete model's unique index as a functional index where this flag is set, and as a plain unique index over all rows where neither is (so a soft-deleted row's value can't be reused). `mysql.Open` detects it, and assumes it is missing (logging a warning) if it can't tell.
 - **DropIndexOnTable** — `DROP INDEX ix ON t` names the table (MySQL, SQL Server); elsewhere an index name is unique within the schema and `DROP INDEX ix` is enough.
@@ -48,6 +48,7 @@ A dialect advertises a bitset of optional capabilities. The query builder consul
 - **AddColumnKeyword** — `ALTER TABLE … ADD COLUMN` spells the `COLUMN` keyword (SQLite, Postgres, MySQL); T-SQL's `ALTER TABLE … ADD` takes none.
 - **AutoIncrementAfterPrimaryKey** — the autoincrement keyword follows `PRIMARY KEY` in a column definition (SQLite's `INTEGER PRIMARY KEY AUTOINCREMENT`); elsewhere it precedes it (`BIGINT IDENTITY(1,1) PRIMARY KEY`).
 - **CaseInsensitiveTableNames** — a table name matches an existing table whatever its letter case (SQLite; SQL Server under its default collation). Table adoption compares previous table names case-insensitively where this is set.
+- **SnapshotIsolation** — a `SNAPSHOT` isolation level apart from the standard four (SQL Server). `BeginTx` with `liteorm.LevelSnapshot` is an error on a dialect without it.
 
 See the [backends reference](backends.md#capability-matrix) for the per-dialect matrix of which flags each backend sets.
 
