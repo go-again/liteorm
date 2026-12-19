@@ -217,3 +217,24 @@ func TestLoadMarkersSurviveOpenQuotes(t *testing.T) {
 		}
 	}
 }
+
+// TestLoadRejectsUnmatchedStatementMarkers: as in goose, a StatementBegin with
+// no StatementEnd is an error rather than running the rest of the file as one
+// statement, and so is a StatementEnd with no StatementBegin.
+func TestLoadRejectsUnmatchedStatementMarkers(t *testing.T) {
+	for name, c := range map[string]struct {
+		body string
+		want error
+	}{
+		"001_open.sql":     {"-- +goose Up\n-- +goose StatementBegin\nCREATE TABLE a (x int);\nCREATE TABLE b (y int);\n-- +goose Down\nDROP TABLE a;", errNoStatementEnd},
+		"002_nested.sql":   {"-- +migrate Up\n-- +migrate StatementBegin\nSELECT 1;\n-- +migrate StatementBegin\nSELECT 2;\n-- +migrate StatementEnd", errNoStatementEnd},
+		"003_stray.up.sql": {"SELECT 1;\n-- +goose StatementEnd\nSELECT 2;", errStrayStatementEnd},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(fstest.MapFS{name: {Data: []byte(c.body)}})
+			if !errors.Is(err, c.want) || !strings.Contains(err.Error(), name) {
+				t.Fatalf("Load = %v, want %v naming %s", err, c.want, name)
+			}
+		})
+	}
+}

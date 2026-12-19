@@ -45,10 +45,13 @@ var (
 // may follow the directive only after whitespace and "--", as a comment), and
 // so is a directive placed after a statement. That includes the code
 // generator's -- liteorm:arg and -- liteorm:result directives, which have no
-// meaning in a migration. A "-- liteorm:" line inside a string or a
-// dollar-quoted body is data, not a directive. SQL before the first section
-// marker of an annotated file would never run, so, as in goose, it is an
-// error.
+// meaning in a migration. Only a "-- liteorm:" line that seems to sit inside a
+// string or a dollar-quoted body may be data: there an unknown directive is not
+// an error, though the known directive still counts. Section markers are read
+// line by line, as goose reads them, whatever quote seems open. SQL before the
+// first section marker of an annotated file would never run, so, as in goose,
+// it is an error, and so is a goose StatementBegin marker without its
+// StatementEnd.
 //
 // Returned migrations are sorted by version.
 func Load(fsys fs.FS) ([]Migration, error) {
@@ -97,6 +100,11 @@ func Load(fsys fs.FS) ([]Migration, error) {
 	}
 	out := make([]Migration, 0, len(byV))
 	for _, m := range byV {
+		for _, part := range []struct{ file, body string }{{m.upFile, m.Up}, {m.downFile, m.Down}} {
+			if _, err := parseStatements(part.body); err != nil {
+				return nil, fmt.Errorf("migrate: %s: %w", part.file, err)
+			}
+		}
 		out = append(out, *m)
 	}
 	slices.SortFunc(out, func(a, b Migration) int {
