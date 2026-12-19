@@ -12,18 +12,20 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// loadOpts carries optional filters/order applied to the batched children query of
-// an eager load. It stays one query — these constrain the single IN-based fetch,
-// they do not make it per-parent.
+// loadOpts carries the optional filters, order, and soft-delete scope applied to
+// the batched children query of an eager load. It stays one query — these
+// constrain the single IN-based fetch, they do not make it per-parent.
 type loadOpts struct {
 	where []sqlgen.Expr
 	order []string
+	scope DeletedScope // WithoutDeleted (the zero value) or IncludeDeleted
 }
 
-// LoadOption customizes the batched children query of Load — a filter and/or an
-// order on the related rows. Options keep the load N+1-safe (still one query); they
-// are raw SQL fragments with "?" placeholders (renumbered per dialect), the same
-// escape-hatch style as Repo.Where/OrderBy.
+// LoadOption customizes the batched children query of Load and LoadPath: a filter
+// and/or an order on the related rows (Load only), or whether soft-deleted related
+// rows are included. Options keep the load N+1-safe (still one query per
+// relation). LoadWhere/LoadOrderBy take raw SQL fragments with "?" placeholders
+// (renumbered per dialect), the same escape-hatch style as Repo.Where/OrderBy.
 type LoadOption func(*loadOpts)
 
 // LoadWhere restricts the loaded children with a raw predicate fragment, e.g.
@@ -37,20 +39,42 @@ func LoadOrderBy(terms ...string) LoadOption {
 	return func(o *loadOpts) { o.order = append(o.order, terms...) }
 }
 
-// Load eager-loads the has-many / belongs-to relation `field` (whose target type
-// is C) for the given parents in ONE batched query
+// LoadIncludeDeleted makes an eager load return soft-deleted related rows too —
+// the load-side counterpart of Repo.IncludeDeleted. Without it, a related model
+// with a soft-delete column contributes only its live rows. It applies to every
+// relation kind (has-many, has-one, belongs-to, many-to-many) and, in LoadPath,
+// to every segment of the path.
+func LoadIncludeDeleted() LoadOption {
+	return func(o *loadOpts) { o.scope = IncludeDeleted }
+}
+
+func buildLoadOpts(opts []LoadOption) loadOpts {
+	var lo loadOpts
+	for _, o := range opts {
+		o(&lo)
+	}
+	return lo
+}
+
+// Load eager-loads the relation `field` (has-many, has-one, belongs-to, or
+// many-to-many; its target type is C) for the given parents in ONE batched query
 // (SELECT ... WHERE TargetKey IN (ownerKeys...)), then assigns the results into
 // each parent's field. N+1-safe by construction: the query count is exactly 1
 // per Load call, never O(len(parents)). There is no lazy load — you eager-load
 // explicitly or you don't have the data.
 //
+// When C has a soft-delete column, soft-deleted related rows are excluded unless
+// LoadIncludeDeleted is passed. Owner and related keys are matched by value, not
+// Go type: an int64 primary key matches a uint, int32, *uint, sql.NullInt16, or
+// sql.Null[int64] foreign key, and a nil or NULL key matches nothing.
+//
 // Optional LoadWhere/LoadOrderBy options filter and order the loaded children
-// (still one query); they are not yet supported for many-to-many (a clear error).
-// Nested relations are loaded by chaining Load calls one level at a time. A
-// belongs-to into a non-pointer struct field cannot represent "no matching row"
-// (the field stays its zero value); use a pointer field if that distinction
-// matters. An fk override resolves against the target type for has-many and the
-// owner type for belongs-to.
+// (still one query); they are not supported for many-to-many (a clear error).
+// Nested relations are loaded with LoadPath, or by chaining Load calls one level
+// at a time. A belongs-to into a non-pointer struct field cannot represent "no
+// matching row" (the field stays its zero value); use a pointer field if that
+// distinction matters. An fk override resolves against the target type for
+// has-many and the owner type for belongs-to.
 func Load[P any, C any](ctx context.Context, sess liteorm.Session, parents []P, field string, opts ...LoadOption) error {
 	if len(parents) == 0 {
 		return nil
@@ -66,22 +90,19 @@ func Load[P any, C any](ctx context.Context, sess liteorm.Session, parents []P, 
 	if rel.Target != reflect.TypeFor[C]() {
 		return fmt.Errorf("orm: relation %q targets %s, not %s", field, rel.Target, reflect.TypeFor[C]())
 	}
-	var lo loadOpts
-	for _, o := range opts {
-		o(&lo)
-	}
 	pv := make([]reflect.Value, len(parents))
 	for i := range parents {
 		pv[i] = reflect.ValueOf(&parents[i]).Elem()
 	}
-	_, err = loadRelation(ctx, sess, pv, rel, lo)
+	_, err = loadRelation(ctx, sess, pv, rel, buildLoadOpts(opts))
 	return err
 }
 
 // m2mQuery builds "SELECT j.<ownerFK> AS __k, t.* FROM <target> t JOIN <join> j
-// ON j.<targetFK> = t.<targetKey> WHERE j.<ownerFK> IN (...)" with dialect-correct
-// placeholders.
-func m2mQuery(rel *Relation, cs *Schema, d dialect.Dialect, ownerVals []any) (string, []any) {
+// ON j.<targetFK> = t.<targetKey> WHERE j.<ownerFK> IN (...) [AND <targetPred>]"
+// with dialect-correct placeholders. targetPred, when non-empty, is an arg-free
+// predicate over the target alias "t" (the soft-delete scope).
+func m2mQuery(rel *Relation, cs *Schema, d dialect.Dialect, ownerVals []any, targetPred string) (string, []any) {
 	var b []byte
 	b = append(b, "SELECT "...)
 	b = d.QuoteIdent(b, "j")
@@ -120,6 +141,10 @@ func m2mQuery(rel *Relation, cs *Schema, d dialect.Dialect, ownerVals []any) (st
 		b = d.AppendPlaceholder(b, i+1)
 	}
 	b = append(b, ')')
+	if targetPred != "" {
+		b = append(b, " AND "...)
+		b = append(b, targetPred...)
+	}
 	return string(b), ownerVals
 }
 

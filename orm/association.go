@@ -243,15 +243,23 @@ func (a *Association[P, C]) Replace(ctx context.Context, targets ...*C) error {
 	return a.Append(ctx, targets...)
 }
 
-// Count returns how many targets are currently linked to the owner.
+// Count returns how many targets are currently linked to the owner. When the
+// target model has a soft-delete column, soft-deleted targets are not counted, so
+// Count agrees with what Load returns for the relation.
 func (a *Association[P, C]) Count(ctx context.Context) (int64, error) {
 	ownerKey := a.ownerKeyVal()
 	d := a.sess.Dialect()
+	pred, live := softDeletePredicate(d, a.cs, WithoutDeleted, "")
 	if a.rel.Kind == RelManyToMany {
+		where := []sqlgen.Expr{{SQL: a.qi(a.rel.OwnerFK) + " = ?", Args: []any{ownerKey}}}
+		if live { // count only links whose target row is live
+			where = append(where, sqlgen.Expr{SQL: a.qi(a.rel.TargetFK) + " IN (SELECT " +
+				a.qi(a.rel.TargetKey) + " FROM " + a.qi(a.cs.Table) + " WHERE " + pred + ")"})
+		}
 		sel := sqlgen.Select{
 			Table:      a.rel.JoinTable,
 			Projection: []string{"count(*)"},
-			Where:      []sqlgen.Expr{{SQL: a.qi(a.rel.OwnerFK) + " = ?", Args: []any{ownerKey}}},
+			Where:      where,
 		}
 		q, args, err := sel.Build(d)
 		if err != nil {
@@ -273,6 +281,9 @@ func (a *Association[P, C]) Count(ctx context.Context) (int64, error) {
 	qb := query.Select[C](a.sess).Where(a.qi(a.rel.TargetKey)+" = ?", ownerKey)
 	if a.rel.PolymorphicType != "" {
 		qb = qb.Where(a.qi(a.rel.PolymorphicType)+" = ?", a.rel.PolymorphicValue)
+	}
+	if live {
+		qb = qb.Where(pred)
 	}
 	return qb.Count(ctx)
 }
