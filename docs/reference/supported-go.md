@@ -1,6 +1,6 @@
 # Supported Go versions
 
-LiteORM targets the **two most recent Go releases**. The exact lower bound is pinned in the module's [`go.mod`](../../go.mod) — check there for the authoritative minimum rather than any number written here. Tracking a narrow, current window is a deliberate choice: it keeps the codebase free to use modern language and standard-library features directly, with no compatibility shims and no reflection fallbacks for things the type system now expresses.
+LiteORM targets the **two most recent Go releases**. The exact lower bound is pinned in the module's [`go.mod`](../../go.mod) — check there for the authoritative minimum rather than any number written here. Tracking a narrow, current window is a deliberate choice: it keeps the codebase free to use modern language and standard-library features directly, with no compatibility shims and no reflection fallbacks for things the type system expresses.
 
 ## Why a narrow window
 

@@ -121,11 +121,10 @@ var sourceDir = func() string {
 }()
 
 // caller returns the "file:line" of the first stack frame outside liteorm's own
-// source — the user code that issued the statement. The path-based stack walk is
-// ported from gorm's logger (utils.FileWithLineNum / callerFrame): a frame
-// counts as the caller when it lives outside liteorm's source dir, or is a test
-// file, or is an example program (so liteorm's own tests/examples report their
-// own line rather than being skipped).
+// source — the user code that issued the statement. A frame counts as the
+// caller when it lives outside liteorm's source dir, or is a test file, or is
+// an example program (so liteorm's own tests/examples report their own line
+// rather than being skipped).
 func caller() string {
 	var pcs [20]uintptr
 	n := runtime.Callers(2, pcs[:]) // skip runtime.Callers and caller itself

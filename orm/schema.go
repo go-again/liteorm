@@ -1,11 +1,12 @@
 // Package orm is liteorm's declarative front-end: convention + struct-tag driven
 // models over the SAME core (Conn, Tx, dialect, scanner) as the explicit `query`
 // front-end, so a value fetched via one feeds the other on the same transaction.
-// Its design is generics-first (no reflection/interface{} on the hot path),
-// value-oriented (immutable handles, not shared mutable state), and explicit
-// (no lazy loading, explicit soft-delete scopes, hard errors instead of silent
-// guesses). Models may be annotated with native `orm:"..."` tags or `gorm:"..."`
-// tags — both lower into the same schema.
+// Its design is generics-first (typed handles, no any-typed destinations; the
+// reflection a model needs is computed once per type and cached, so the hot path
+// reuses a ready scan plan), value-oriented (immutable handles, not shared
+// mutable state), and explicit (no lazy loading, explicit soft-delete scopes,
+// hard errors instead of silent guesses). Models may be annotated with native
+// `orm:"..."` tags or `gorm:"..."` tags — both lower into the same schema.
 package orm
 
 import (

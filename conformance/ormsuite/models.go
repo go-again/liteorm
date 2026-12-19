@@ -1,11 +1,10 @@
 // Package ormsuite is an integration test suite for liteorm's declarative orm
 // front-end, organized by topic (create, query, update, delete, associations,
 // preload, hooks, soft delete, scopes, transactions, count, upsert) over one
-// shared set of models — modeled on gorm's gorm.io/gorm/tests, adapted to
-// liteorm's explicit semantics: associations are has-one / has-many / belongs-to
-// / many-to-many / self-referential (no polymorphic), composite primary keys are
-// supported, and writes never cascade a graph (you persist associations
-// explicitly).
+// shared set of models, exercising liteorm's explicit semantics: the models'
+// associations are has-one / has-many / belongs-to / many-to-many /
+// self-referential, composite primary keys are covered, and writes never
+// cascade a graph (you persist associations explicitly).
 //
 // The suite opens one backend per `go test` run (SQLite by default; set
 // LITEORM_DIALECT=postgres|mysql|mssql with the matching DSN env to run it
@@ -85,7 +84,7 @@ type Toy struct {
 
 func (Toy) TableName() string { return "toys" }
 
-// Company is the belongs-to target of User (no soft delete, like gorm's Company).
+// Company is the belongs-to target of User (no soft delete).
 type Company struct {
 	ID   int64
 	Name string
@@ -115,8 +114,8 @@ func (Membership) TableName() string { return "memberships" }
 
 // CSV is a custom scalar type stored as a comma-separated string — it implements
 // driver.Valuer (write) and sql.Scanner (read), so liteorm treats it as a plain
-// column rather than a relation. This is the bun/xorm "custom type / conversion"
-// pattern, portable across every backend (it lands in a text column).
+// column rather than a relation. It is the custom-type conversion pattern,
+// portable across every backend (it lands in a text column).
 type CSV []string
 
 func (c CSV) Value() (driver.Value, error) { return strings.Join(c, ","), nil }
@@ -142,8 +141,8 @@ func splitCSV(s string) CSV {
 	return strings.Split(s, ",")
 }
 
-// JSONMap is a custom scalar type stored as a JSON object — the bun/xorm "JSON
-// column" pattern, again portable (a text column holding JSON).
+// JSONMap is a custom scalar type stored as a JSON object — the JSON-column
+// pattern, again portable (a text column holding JSON).
 type JSONMap map[string]string
 
 func (m JSONMap) Value() (driver.Value, error) {

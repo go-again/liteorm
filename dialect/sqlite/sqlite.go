@@ -1,8 +1,9 @@
 // Package sqlite is liteorm's SQLite backend. It wraps the sibling pure-Go
 // driver gosqlite.org (it does NOT reimplement SQLite) and adapts its
 // database/sql surface to liteorm's core contracts: Querier, Rows, Result,
-// Beginner, Tx (with savepoint-nested Begin), the LastInsertIder capability, and
-// SQLite error normalization via the driver's extended result codes.
+// Beginner, Tx (with savepoint-nested Begin), the LastInsertIder, StatsProvider
+// and ConnPinner capabilities, and SQLite error normalization via the driver's
+// extended result codes.
 package sqlite
 
 import (

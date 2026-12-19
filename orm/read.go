@@ -11,8 +11,8 @@ import (
 
 // Scope is a reusable, named read transformer over the query builder — the unit
 // teams package common filters in (ActiveOnly, OwnedBy(user), …) and pass to
-// Repo.Scopes, mirroring gorm's Scopes. It receives and returns the builder, so
-// scopes compose by chaining.
+// Repo.Scopes. It receives and returns the builder, so scopes compose by
+// chaining.
 type Scope[T any] func(*query.SelectBuilder[T]) *query.SelectBuilder[T]
 
 // scopeKind classifies a read scope, so key lookups can apply a view's filters
@@ -155,8 +155,8 @@ func (r *Repo[T]) Exists(ctx context.Context) (bool, error) {
 // FindInBatches processes every row matching the current scopes in chunks of
 // batchSize, calling fn once per non-empty batch. It walks the table by keyset on
 // the primary key (WHERE pk > cursor ORDER BY pk LIMIT batchSize), so memory stays
-// bounded regardless of total rows — the batched-callback scan gorm and xorm ship,
-// for backfills and exports. It honors the soft-delete scope and any composed
+// bounded regardless of total rows — the batched-callback scan for backfills and
+// exports. It honors the soft-delete scope and any composed
 // Where/Filter/Scopes, but imposes its own primary-key ordering, so do not combine
 // it with OrderBy; it requires a single-column primary key. Iteration stops when a
 // short batch is returned or fn returns an error (which is propagated). A

@@ -1,7 +1,7 @@
 // Package migrate is liteorm's thin, driver-free migration runner. It applies
 // ordered migrations against any liteorm.Session, tracking state in a single-row
-// (version, dirty) ledger table (the golang-migrate model) created dialect-aware
-// so it works on SQLite/Postgres/MySQL/MSSQL. It does NOT generate DDL — that is
+// (version, dirty) ledger table created dialect-aware, so it works on SQLite,
+// Postgres, MySQL and SQL Server. It does NOT generate DDL — that is
 // orm.AutoMigrate / orm.GenerateMigration; this runs the SQL you (or the
 // generator) wrote. [Load] reads three on-disk formats.
 //

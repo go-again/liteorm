@@ -203,9 +203,9 @@ func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], fields ...Fiel
 	return scan.All[R](rows)
 }
 
-// Pluck projects a single typed column and returns its values as []V — the
-// column-validated, dialect-quoted equivalent of gorm's Pluck / xorm's Cols, for
-// the common "give me all the emails / ids" read without allocating full rows.
+// Pluck projects a single typed column and returns its values as []V —
+// column-validated and dialect-quoted — for the common "give me all the emails /
+// ids" read without allocating full rows.
 // It honors the builder's filters/order/limit.
 func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) ([]V, error) {
 	f := col.Field()
