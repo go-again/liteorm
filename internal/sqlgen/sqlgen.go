@@ -68,7 +68,8 @@ type Select struct {
 }
 
 // CTE is one named common table expression in a WITH clause. Recursive marks the
-// whole WITH as RECURSIVE (the keyword is emitted once if any CTE sets it).
+// whole WITH as RECURSIVE (the keyword is emitted once if any CTE sets it, on a
+// dialect that spells it; see dialect.FeatRecursiveKeyword).
 type CTE struct {
 	Name      string
 	Recursive bool
@@ -123,12 +124,14 @@ func (s Select) Build(d dialect.Dialect) (string, []any, error) {
 
 // appendWith renders the leading WITH [RECURSIVE] clause, if any, threading the
 // shared placeholder counter so a CTE body's binds number before the main query's.
+// The RECURSIVE keyword is emitted only on a dialect with FeatRecursiveKeyword;
+// T-SQL recursive CTEs take none.
 func (s Select) appendWith(b []byte, args []any, d dialect.Dialect, n *int) ([]byte, []any) {
 	if len(s.With) == 0 {
 		return b, args
 	}
 	b = append(b, "WITH "...)
-	if s.anyRecursive() {
+	if s.anyRecursive() && d.Features().Has(dialect.FeatRecursiveKeyword) {
 		b = append(b, "RECURSIVE "...)
 	}
 	for i, c := range s.With {

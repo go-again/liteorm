@@ -56,13 +56,41 @@ func TestJSONAndArrayPredicates(t *testing.T) {
 		if len(args) != 3 || args[0] != "addr" || args[1] != "city" || args[2] != "Paris" {
 			t.Errorf("args = %v, want [addr city Paris]", args)
 		}
-		// SQLite supports ->/->> too — path extraction is not feature-gated.
+		// SQLite supports ->/->> too.
 		q, _, err = Select[tdoc](lite).Filter(JSON("data").Key("k").Eq("v")).buildSQL()
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !strings.HasSuffix(q, `WHERE "data" ->> ? = ?`) {
 			t.Errorf("sqlite json path: %s", q)
+		}
+	})
+
+	t.Run("json path extraction is gated by FeatJSONPath", func(t *testing.T) {
+		preds := map[string]Predicate{
+			"Eq":     JSON("data").Key("k").Eq("v"),
+			"Ne":     JSON("data").Key("k").Ne("v"),
+			"Like":   JSON("data").Key("k").Like("v%"),
+			"In":     JSON("data").Key("a").Key("b").In("x", "y"),
+			"nested": And(Col[int64]("id").Gt(0), Not(JSON("data").Key("k").Eq("v"))),
+		}
+		for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MySQL, sqlgen.MSSQL} {
+			supported := d.Features().Has(dialect.FeatJSONPath)
+			for name, p := range preds {
+				_, _, err := Select[tdoc](mockSession{d: d}).Filter(p).buildSQL()
+				if supported != (err == nil) {
+					t.Errorf("%s %s: err = %v, want supported=%v", d.Name(), name, err, supported)
+				}
+			}
+			// The bare column (no key walked) is plain SQL on every dialect.
+			if _, _, err := Select[tdoc](mockSession{d: d}).Filter(JSON("data").Eq("{}")).buildSQL(); err != nil {
+				t.Errorf("%s keyless comparison: %v", d.Name(), err)
+			}
+		}
+		for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres} {
+			if !d.Features().Has(dialect.FeatJSONPath) {
+				t.Errorf("%s should advertise FeatJSONPath", d.Name())
+			}
 		}
 	})
 

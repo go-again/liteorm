@@ -9,15 +9,18 @@ import (
 )
 
 // This file adds typed JSON and array predicates. JSON path extraction (-> /
-// ->>) works on both Postgres and SQLite; jsonb containment (@>) and the array
-// operators are Postgres-only and are gated by FeatJSONB / FeatArray, so building
-// them against another dialect fails at build time instead of producing opaque
-// SQL. Path keys and values are always bound parameters — never interpolated —
-// so a key like `a'); drop table` is harmless.
+// ->>) runs on SQLite and Postgres and is gated by FeatJSONPath; jsonb
+// containment (@>) and the array operators are Postgres-only and are gated by
+// FeatJSONB / FeatArray. Building any of them against a dialect without the flag
+// fails at build time instead of producing opaque SQL. Path keys and values are
+// always bound parameters — never interpolated — so a key like `a'); drop table`
+// is harmless.
 
 // JSON names a JSON/JSONB column for path extraction and containment. Drill into
 // nested keys with Key, then compare the extracted text (Eq/Ne/Like/In) or test
-// containment (Contains).
+// containment (Contains). A comparison through at least one Key needs
+// FeatJSONPath (SQLite, Postgres); on MySQL and SQL Server it is rejected when
+// the query is built.
 func JSON(name string) JSONPath { return JSONPath{col: name} }
 
 // JSONPath is a JSON column plus a (possibly empty) object-key path.
@@ -50,6 +53,15 @@ func (p JSONPath) extractText(d dialect.Dialect) (string, []any) {
 	return b.String(), args
 }
 
+// feat is the Feature a comparison on p needs: FeatJSONPath once a key is
+// walked; none for the bare column.
+func (p JSONPath) feat() dialect.Feature {
+	if len(p.keys) == 0 {
+		return 0
+	}
+	return dialect.FeatJSONPath
+}
+
 func (p JSONPath) textCmp(op string, v any) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
@@ -57,6 +69,7 @@ func (p JSONPath) textCmp(op string, v any) Predicate {
 			return expr + " " + op + " ?", append(args, v)
 		},
 		cols: []string{p.col},
+		feat: p.feat(),
 	}
 }
 
@@ -86,6 +99,7 @@ func (p JSONPath) In(vs ...any) Predicate {
 			return b.String(), append(args, vs...)
 		},
 		cols: []string{p.col},
+		feat: p.feat(),
 	}
 }
 

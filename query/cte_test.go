@@ -35,19 +35,32 @@ func TestCTERenders(t *testing.T) {
 	}
 }
 
+// TestRecursiveCTERenders: the RECURSIVE keyword is spelled only where the
+// dialect takes it; T-SQL recursive CTEs have none.
 func TestRecursiveCTERenders(t *testing.T) {
-	sess := mockSession{d: sqlgen.SQLite}
-	anchor := Select[tuser](sess).Where("age IS NULL")
-	recur := Select[tuser](sess).Join("JOIN tree ON tree.id = users.age")
-	q, _, err := Select[tuser](sess).
-		WithRecursive("tree", anchor.UnionAll(recur)).
-		From("tree").
-		buildSQL()
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		d      dialect.Dialect
+		prefix string
+	}{
+		{sqlgen.SQLite, `WITH RECURSIVE "tree" AS (SELECT `},
+		{sqlgen.Postgres, `WITH RECURSIVE "tree" AS (SELECT `},
+		{sqlgen.MySQL, "WITH RECURSIVE `tree` AS (SELECT "},
+		{sqlgen.MSSQL, `WITH [tree] AS (SELECT `},
 	}
-	if !strings.HasPrefix(q, `WITH RECURSIVE "tree" AS (`) || !strings.Contains(q, " UNION ALL SELECT ") {
-		t.Errorf("recursive CTE: %q", q)
+	for _, c := range cases {
+		sess := mockSession{d: c.d}
+		anchor := Select[tuser](sess).Where("age IS NULL")
+		recur := Select[tuser](sess).Join("JOIN tree ON tree.id = users.age")
+		q, _, err := Select[tuser](sess).
+			WithRecursive("tree", anchor.UnionAll(recur)).
+			From("tree").
+			buildSQL()
+		if err != nil {
+			t.Fatalf("%s: %v", c.d.Name(), err)
+		}
+		if !strings.HasPrefix(q, c.prefix) || !strings.Contains(q, " UNION ALL SELECT ") {
+			t.Errorf("%s recursive CTE: %q, want prefix %q", c.d.Name(), q, c.prefix)
+		}
 	}
 }
 
