@@ -110,6 +110,7 @@ var castTypeTail = map[string][]string{
 	"timestamp": {"with", "without", "time", "zone"},
 	"time":      {"with", "without", "time", "zone"},
 	"bit":       {"varying"},
+	"interval":  {"year", "month", "day", "hour", "minute", "second", "to"},
 }
 
 // numericTypes lists the Postgres type names (first word) whose casts of a
