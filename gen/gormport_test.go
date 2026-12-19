@@ -1,8 +1,11 @@
 package gen
 
 import (
+	"go/build"
 	"go/parser"
 	"go/token"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -727,5 +730,116 @@ func TestPortImportsNoteNamesFiles(t *testing.T) {
 	}
 	if _, ok := noteWith(notes, "run `goimports -w` on the result:"); !ok {
 		t.Errorf("single-file imports note changed; notes: %v", notes)
+	}
+}
+
+// TestPortSourceReportsDotlessModuleEmbed: a module path needs no dot
+// ("myapp/common"), so an embed from one is reported like any unseen type.
+func TestPortSourceReportsDotlessModuleEmbed(t *testing.T) {
+	src := `package models
+
+import "myapp/common"
+
+type User struct {
+	common.Base
+	APIKey string
+}
+`
+	_, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := noteWith(notes, "User embeds common.Base, which is not among the ported files"); !ok {
+		t.Errorf("no note for an embed from a dotless module path; notes: %v", notes)
+	}
+}
+
+// TestStdlibRootsCoverGOROOT: every importable top-level directory of the
+// toolchain's standard library is in stdlibRoots.
+func TestStdlibRootsCoverGOROOT(t *testing.T) {
+	root := build.Default.GOROOT
+	entries, err := os.ReadDir(filepath.Join(root, "src"))
+	if root == "" || err != nil {
+		t.Skipf("no GOROOT source to compare against: %v", err)
+	}
+	for _, e := range entries {
+		switch name := e.Name(); {
+		case !e.IsDir(), name == "cmd", name == "internal", name == "vendor", name == "testdata":
+		case !stdlibRoots[name]:
+			t.Errorf("standard-library root %q is missing from stdlibRoots", name)
+		}
+	}
+}
+
+// TestPortSourceResolvesAliasEmbeds: an embed through a type alias promotes the
+// aliased struct's fields and methods, so it is classified as that struct.
+func TestPortSourceResolvesAliasEmbeds(t *testing.T) {
+	src := `package models
+
+type Base struct {
+	ID uint ` + "`gorm:\"primaryKey\"`" + `
+}
+
+type Alias = Base
+
+type APIUser struct {
+	Alias
+	APIKey string
+}
+`
+	out, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Join(strings.Fields(string(out)), " ")
+	for _, w := range []string{
+		"APIKey string `orm:\"api_key\"`",
+		"func (APIUser) TableName() string { return \"api_users\" }",
+	} {
+		if !strings.Contains(s, w) {
+			t.Errorf("ported source missing %q\n--- got ---\n%s", w, out)
+		}
+	}
+	if strings.Contains(s, "func (Base) TableName()") {
+		t.Errorf("Base got a TableName that APIUser would inherit through the alias:\n%s", out)
+	}
+	if _, ok := noteWith(notes, "Base is embedded anonymously in APIUser"); !ok {
+		t.Errorf("no note for Base embedded through the alias; notes: %v", notes)
+	}
+
+	// A TableName declared through the alias is Base's, and APIUser inherits it.
+	withMethod := src + "\nfunc (Alias) TableName() string { return \"x\" }\n"
+	out, notes, err = PortSource([]byte(withMethod))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "func (APIUser) TableName()") {
+		t.Errorf("APIUser shadows the TableName it inherits through the alias:\n%s", out)
+	}
+	if _, ok := noteWith(notes, "APIUser inherits TableName() from the embedded Base"); !ok {
+		t.Errorf("no inherited-TableName note; notes: %v", notes)
+	}
+}
+
+// TestPortSourceReportsAliasToUnseenType: an alias of a type outside the ported
+// source is reported like a direct embed of it.
+func TestPortSourceReportsAliasToUnseenType(t *testing.T) {
+	src := `package models
+
+import "example.com/common"
+
+type Alias = common.Base
+
+type APIUser struct {
+	Alias
+	APIKey string
+}
+`
+	_, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := noteWith(notes, "APIUser embeds Alias (= common.Base), which is not among the ported files"); !ok || !strings.Contains(n.Message, `"api_users"`) {
+		t.Errorf("alias-to-unseen note = %q; notes: %v", n.Message, notes)
 	}
 }

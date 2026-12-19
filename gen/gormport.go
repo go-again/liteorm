@@ -64,7 +64,8 @@ type edit struct {
 // A top-level struct counts as a model when it carries a gorm tag, embeds
 // gorm.Model, has a gorm.DeletedAt or ID field, embeds anonymously a struct that
 // does (type APIUser struct{ Base; … }), or is the type of a relation field of
-// another model. Only an anonymous embed promotes methods, so only a struct
+// another model. An embed through a type alias (type Alias = Base) is an embed
+// of the aliased type. Only an anonymous embed promotes methods, so only a struct
 // embedded anonymously may go without a TableName: it gets one only when every
 // struct embedding it declares or gets its own, which shadows the promoted
 // method. Otherwise the porter reports it when it looks like a model or is a
@@ -412,7 +413,8 @@ type typeDecls struct {
 	blocked   []string                     // models or model-like structs embedded anonymously
 	adds      map[string]bool              // memo for addsTableName
 	imports   map[string]map[string]string // struct -> its file's imports, local name -> path
-	hasMethod map[string]bool              // types with a TableName method in this file
+	hasMethod map[string]bool              // types with a TableName method in the ported source
+	aliases   map[string]ast.Expr          // type aliases (type A = B), by name -> target type
 }
 
 func collectTypes(files []*ast.File) *typeDecls {
@@ -421,8 +423,9 @@ func collectTypes(files []*ast.File) *typeDecls {
 		declEnd: map[string]token.Pos{}, models: map[*ast.StructType]string{},
 		mixins: map[*ast.StructType]string{}, embedders: map[string][]string{},
 		hasMethod: map[string]bool{}, adds: map[string]bool{},
-		imports: map[string]map[string]string{},
+		imports: map[string]map[string]string{}, aliases: map[string]ast.Expr{},
 	}
+	var receivers []string // types declaring TableName, possibly through an alias
 	for _, f := range files {
 		imports := fileImports(f)
 		for _, decl := range f.Decls {
@@ -433,6 +436,10 @@ func collectTypes(files []*ast.File) *typeDecls {
 				}
 				for _, spec := range decl.Specs {
 					ts := spec.(*ast.TypeSpec)
+					if ts.Assign.IsValid() {
+						d.aliases[ts.Name.Name] = ts.Type
+						continue
+					}
 					if _, ok := ts.Type.(*ast.StructType); ok {
 						d.structs[ts.Name.Name] = ts
 						d.declEnd[ts.Name.Name] = decl.End()
@@ -444,11 +451,22 @@ func collectTypes(files []*ast.File) *typeDecls {
 			case *ast.FuncDecl:
 				if decl.Name.Name == "TableName" && decl.Recv != nil && len(decl.Recv.List) == 1 {
 					if name := baseIdent(decl.Recv.List[0].Type); name != "" {
-						d.hasMethod[name] = true
+						receivers = append(receivers, name)
 					}
 				}
 			}
 		}
+	}
+	// Drop alias chains that never end (invalid Go, but parseable), so following
+	// an alias always terminates; then credit a method declared through an
+	// alias (func (A) TableName() with type A = Base) to the aliased type.
+	for name := range d.aliases {
+		if d.aliasLoops(name) {
+			delete(d.aliases, name)
+		}
+	}
+	for _, r := range receivers {
+		d.hasMethod[d.typeName(&ast.Ident{Name: r})] = true
 	}
 	// A struct flattened into another (an anonymous embed or an `embedded`
 	// field) is a mixin: its fields are columns of the outer struct. Only an
@@ -458,7 +476,7 @@ func collectTypes(files []*ast.File) *typeDecls {
 	serialized := map[string]bool{}
 	for _, outer := range sortedStructNames(d) {
 		for _, field := range d.structs[outer].Type.(*ast.StructType).Fields.List {
-			name := baseIdent(field.Type)
+			name := d.typeName(field.Type)
 			ref, ok := d.structs[name]
 			if !ok {
 				continue
@@ -496,7 +514,7 @@ func collectTypes(files []*ast.File) *typeDecls {
 			if v {
 				break
 			}
-			if emb := baseIdent(field.Type); len(field.Names) == 0 && d.structs[emb] != nil {
+			if emb := d.typeName(field.Type); len(field.Names) == 0 && d.structs[emb] != nil {
 				v = hasTraits(emb, seen)
 			}
 		}
@@ -512,7 +530,7 @@ func collectTypes(files []*ast.File) *typeDecls {
 		changed = false
 		for st := range d.models {
 			for _, field := range st.Fields.List {
-				name := baseIdent(field.Type)
+				name := d.typeName(field.Type)
 				ref, ok := d.structs[name]
 				if !ok || fieldUse(field) != useRelation {
 					continue
@@ -669,7 +687,7 @@ func (d *typeDecls) inheritedTableName(name string) string {
 		var next, found []string
 		for _, n := range level {
 			for _, field := range d.structs[n].Type.(*ast.StructType).Fields.List {
-				emb := baseIdent(field.Type)
+				emb := d.typeName(field.Type)
 				if len(field.Names) != 0 || d.structs[emb] == nil {
 					continue
 				}
@@ -735,13 +753,16 @@ func (d *typeDecls) unseenEmbedNotes() []posNote {
 			if sel, ok := field.Type.(*ast.SelectorExpr); ok && isGorm(sel, "Model") {
 				continue
 			}
-			if id := baseIdent(field.Type); id != "" && (d.structs[id] != nil || d.others[id]) {
+			if id := d.typeName(field.Type); id != "" && (d.structs[id] != nil || d.others[id] || isBasicType(id)) {
 				continue
 			}
 			if d.fromStdlib(name, field.Type) {
 				continue // sync.Mutex and the like: never a model
 			}
 			emb := types.ExprString(field.Type)
+			if target := d.unalias(field.Type); target != field.Type {
+				emb += " (= " + types.ExprString(target) + ")"
+			}
 			var msg string
 			switch _, isModel := d.models[d.structs[name].Type.(*ast.StructType)]; {
 			case d.addsTableName(name):
@@ -760,10 +781,29 @@ func (d *typeDecls) unseenEmbedNotes() []posNote {
 	return notes
 }
 
+// stdlibRoots are the first path elements of the standard library's importable
+// packages ("net" for "net/http"). A module path may lack a dot ("myapp/common"),
+// so the shape of a path can't tell a standard-library import apart; the list
+// can. A test checks it against the toolchain's GOROOT.
+var stdlibRoots = map[string]bool{
+	"C": true, "archive": true, "arena": true, "bufio": true, "builtin": true,
+	"bytes": true, "cmp": true, "compress": true, "container": true,
+	"context": true, "crypto": true, "database": true, "debug": true,
+	"embed": true, "encoding": true, "errors": true, "expvar": true,
+	"flag": true, "fmt": true, "go": true, "hash": true, "html": true,
+	"image": true, "index": true, "io": true, "iter": true, "log": true,
+	"maps": true, "math": true, "mime": true, "net": true, "os": true,
+	"path": true, "plugin": true, "reflect": true, "regexp": true,
+	"runtime": true, "simd": true, "slices": true, "sort": true,
+	"strconv": true, "strings": true, "structs": true, "sync": true,
+	"syscall": true, "testing": true, "text": true, "time": true,
+	"unicode": true, "unique": true, "unsafe": true, "uuid": true, "weak": true,
+}
+
 // fromStdlib reports whether t, a field type of struct name, is a type from the
-// standard library, judged by its import path having no dot in its first
-// element ("sync", "net/http").
+// standard library (sync.Mutex, *http.Client), judged by its import path.
 func (d *typeDecls) fromStdlib(name string, t ast.Expr) bool {
+	t = d.unalias(t)
 	if star, ok := t.(*ast.StarExpr); ok {
 		t = star.X
 	}
@@ -780,7 +820,7 @@ func (d *typeDecls) fromStdlib(name string, t ast.Expr) bool {
 		return false
 	}
 	first, _, _ := strings.Cut(path, "/")
-	return !strings.Contains(first, ".")
+	return stdlibRoots[first]
 }
 
 // fileImports maps a file's import names (the explicit name, else the last
@@ -900,7 +940,7 @@ func relationFK(model string, st *ast.StructType, field *ast.Field, d *typeDecls
 	if len(field.Names) != 1 {
 		return ""
 	}
-	target := baseIdent(field.Type)
+	target := d.typeName(field.Type)
 	if d.structs[target] == nil || columnKind(field.Type, d) == scalarColumn {
 		return ""
 	}
@@ -967,6 +1007,9 @@ func columnKind(t ast.Expr, d *typeDecls) fieldKind {
 	case *ast.StarExpr:
 		return columnKind(t.X, d)
 	case *ast.Ident:
+		if target, ok := d.aliases[t.Name]; ok {
+			return columnKind(target, d)
+		}
 		switch {
 		case isBasicType(t.Name), d.others[t.Name]:
 			return scalarColumn
@@ -995,6 +1038,58 @@ func isBasicType(name string) bool {
 		return true
 	}
 	return false
+}
+
+// typeName returns the name of the local type t refers to through pointers,
+// slices, type arguments and type aliases (type A = Base), or "" when it
+// refers to none (a type from another package, or an alias of one).
+func (d *typeDecls) typeName(t ast.Expr) string {
+	name := baseIdent(t)
+	for {
+		target, ok := d.aliases[name]
+		if !ok {
+			return name
+		}
+		name = baseIdent(target)
+	}
+}
+
+// unalias returns the type an alias field type stands for, following alias
+// chains (*A with type A = common.Base gives common.Base); any other type is
+// returned as is.
+func (d *typeDecls) unalias(t ast.Expr) ast.Expr {
+	for {
+		x := t
+		if star, ok := x.(*ast.StarExpr); ok {
+			x = star.X
+		}
+		id, ok := x.(*ast.Ident)
+		if !ok {
+			return t
+		}
+		target, ok := d.aliases[id.Name]
+		if !ok {
+			return t
+		}
+		t = target
+	}
+}
+
+// aliasLoops reports whether following the alias name never reaches a type
+// that isn't an alias.
+func (d *typeDecls) aliasLoops(name string) bool {
+	seen := map[string]bool{}
+	for {
+		if seen[name] {
+			return true
+		}
+		seen[name] = true
+		target, ok := d.aliases[name]
+		if !ok {
+			return false
+		}
+		name = baseIdent(target)
+	}
 }
 
 // baseIdent returns the name of the local type a field or receiver type refers
