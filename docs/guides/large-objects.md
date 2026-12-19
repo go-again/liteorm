@@ -1,6 +1,6 @@
 # Large objects
 
-The `liteorm.org/dialect/sqlite/lob` package gives a model a field whose value is *streamed* content rather than a materialized `[]byte`: a file, an upload, a media blob — anything too large to load whole. It is SQLite-only and capability-gated: every helper takes a `liteorm.Session` opened by `liteorm.org/dialect/sqlite` and returns `lob.ErrUnsupportedBackend` for any other dialect. The streaming engine is the sibling driver's `gosqlite.org/blobstore` (a chunked, growable object store with O(chunk) memory and correct incremental BLOB I/O); this package is the typed, model-bound front door over it.
+The `liteorm.org/dialect/sqlite/lob` package gives a model a field whose value is *streamed* content rather than a materialized `[]byte`: a file, an upload, a media blob — anything too large to load whole. It is SQLite-only and capability-gated: every helper takes the `*liteorm.DB` opened by `liteorm.org/dialect/sqlite` and returns `lob.ErrUnsupportedBackend` for any other dialect, and for a transaction handle, since content I/O runs on its own pooled connection. To write content inside a transaction, use `lob.InTx` (see [Transactions](#transactions)). The streaming engine is the sibling driver's `gosqlite.org/blobstore` (a chunked, growable object store with O(chunk) memory and correct incremental BLOB I/O); this package is the typed, model-bound front door over it.
 
 An ORM normally maps a BLOB column to a `[]byte` struct field, loaded and stored whole — exactly what you must *not* do for a multi-gigabyte upload. A large object is different: the model row stores only an 8-byte object **id** (an INTEGER column), and the bytes live in a content sidecar addressed out-of-band. It is the same *sidecar* shape LiteORM already uses for search — your table owns the row, a content store owns the bytes, and the row's id ties them together — so `AutoMigrate` provisions it the same way it provisions a full-text or vector index.
 
@@ -95,7 +95,7 @@ err := lob.InTx(ctx, db, func(tx *lob.Tx) error {
 })
 ```
 
-Run `AutoMigrate` before the first `InTx` (so the store is provisioned) and keep the pool above one connection (the default), since the transaction holds one for its duration. `lob.DropTx` deletes a row's content inside the transaction, for an atomic row+content delete.
+If `ctx` is cancelled while the callback runs, `InTx` still rolls the transaction back before returning the pinned connection to the pool; if that rollback fails, the connection is discarded rather than reused. Run `AutoMigrate` before the first `InTx` (so the store is provisioned) and keep the pool above one connection (the default), since the transaction holds one for its duration. `lob.DropTx` deletes a row's content inside the transaction, for an atomic row+content delete.
 
 ## Lifecycle
 

@@ -3,9 +3,10 @@
 // model row stores only an object id (an INTEGER column); the bytes are read and
 // written out-of-band as io.ReaderAt/io.WriterAt, never materialized with the row.
 //
-// It is SQLite-specific: every helper takes a session opened by
+// It is SQLite-specific: every helper takes the *liteorm.DB opened by
 // liteorm.org/dialect/sqlite and returns ErrUnsupportedBackend for any other
-// dialect. Importing this package registers the AutoMigrate provisioner for
+// dialect and for a transaction handle, because content I/O runs on its own
+// pooled connection. InTx runs row and content writes in one transaction. Importing this package registers the AutoMigrate provisioner for
 // orm.LOB fields, so a model with a LOB field provisions its content store on
 // AutoMigrate just as a search index provisions its sidecar.
 package lob
