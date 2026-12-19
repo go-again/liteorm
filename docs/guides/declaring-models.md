@@ -30,11 +30,15 @@ type Post struct {
 func (Post) TableName() string { return "posts" }
 ```
 
-An unexported field is ignored entirely. To skip an exported field, tag it `orm:"-"`.
+An unexported field is ignored entirely. To skip an exported field, tag it `orm:"-"` (or `db:"-"`, or gorm's `-` / `-:all`).
 
 ## The tag grammar
 
 An `orm` tag is a comma-separated list: the first token is the column name (leave it empty to keep the snake_case default and still pass options, e.g. `orm:",unique"`), and the rest are options. Gorm tags use the `;`-separated `key:value` form and are read natively, so an existing gorm model needs no changes.
+
+A field can carry more than one of the `db`, `orm` and `gorm` tags. Its column name and key come from the first of them present, in that order: a `db` tag names the column, takes only `pk`, `autoincrement`, `noauto` and `codec:`, and wins over the others. The schema options — `notnull`, indexes, defaults, `nomigrate` and the rest below — come from the `orm` tag, or from the `gorm` tag when the field has no `orm` tag. A `db` or `orm` tag that names no column falls back to the `gorm` tag's name, as [conventions](conventions.md#column-naming) describes.
+
+An option LiteORM doesn't know is an error naming the model, the field and the option, so `orm:"name,uniq"` fails schema resolution instead of being ignored. That holds for the `orm` tag of a column, an embed and a relation alike; a `gorm` tag stays lenient, since gorm has many options LiteORM doesn't model.
 
 Because the first token is always the name, an option in that position is a mistake that would silently name the column after it, so resolving the model fails instead — in `AutoMigrate`, the `orm` repository and the `query` builder alike, before any SQL runs:
 
@@ -62,15 +66,16 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `autocreatetime` | stamp to now on Create |
 | `autoupdatetime` | stamp to now on Create and Update |
 | `soft_delete` | mark the soft-delete timestamp column (see [soft delete](soft-delete.md)) |
-| `codec:name` | run the field through a registered [field codec](field-codecs.md) |
+| `codec:name` | run the field through a registered [field codec](field-codecs.md); a struct, `*struct` or `[]struct` field with a codec is one column, never an association |
 | `readonly` | included in reads, excluded from INSERT/UPDATE |
 | `writeonly` | written but excluded from SELECT column lists |
+| `nomigrate` | a column `AutoMigrate` never creates — read and written as usual, for a column managed outside it (a generated column, one owned by another tool); `Diff` and `GenerateMigration` never add, drop or retype it. gorm's `-:migration` means the same. It can't be the primary key or the soft-delete column, or carry an index |
 | `embedded` | flatten an embedded struct's columns into this table |
-| `embeddedprefix:p` | prefix the flattened columns of an embed |
+| `embeddedprefix:p` | prefix the flattened columns of an embed, anonymous or named (alias `prefix:p`) |
 | `m2m:join_table` | many-to-many through the named junction (see [associations](associations.md)) |
 | `fk:Field` | override the inferred foreign-key column |
 | `references:Field` | override the referenced key column |
-| `-` | skip this field — not a column |
+| `-` | skip this field — not a column, an embed or an association |
 
 `autocreatetime` / `autoupdatetime` work with `time.Time`, `sql.NullTime`, or `*time.Time` fields and are stamped by the repository. A `check:` or `default:` value that contains a comma must use the gorm tag form (`gorm:"check:price > 0"`), because the `orm` tag splits on commas.
 
@@ -78,7 +83,7 @@ The index and constraint options (`unique`, `index`, `notnull`, `check`, foreign
 
 ## Embedded structs
 
-An anonymous embed, or a named field tagged `embedded`, flattens the inner struct's columns into the outer table rather than becoming a relation. Use `embeddedprefix:` to disambiguate columns when you embed the same shape twice:
+An anonymous embed, or a named field tagged `embedded`, flattens the inner struct's columns into the outer table rather than becoming a relation. Use `embeddedprefix:` (alias `prefix:`, gorm `embeddedPrefix:`) to prefix the flattened columns — on an anonymous embed too, as in ``Timestamps `orm:",prefix:row_"` `` — and to disambiguate columns when you embed the same shape twice:
 
 ```go
 type Timestamps struct {
@@ -99,7 +104,7 @@ type Order struct {
 }
 ```
 
-A named struct field *without* the `embedded` tag is treated as an association, not an embed.
+A named struct field *without* the `embedded` tag is treated as an association, not an embed. A struct field with a [codec](field-codecs.md) (`codec:json`) is one column, embedded or not. An embed tagged `-` (`orm:"-"`, `db:"-"`, gorm `-`) is skipped entirely: none of its columns are mapped.
 
 ## The table name
 

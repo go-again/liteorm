@@ -57,6 +57,7 @@ type Field struct {
 	Readable   bool   // included in SELECT column lists
 	Writable   bool   // included in INSERT/UPDATE column lists
 	Size       int
+	NoMigrate  bool   // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
 	Codec      string // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
 	sqlType    string // explicit type override (orm/gorm "type:"), else dialect-derived
 	dialField  dialect.Field
@@ -218,6 +219,9 @@ func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) erro
 		ft := sf.Type
 		idx := append(slices.Clone(prefix), i)
 		if ep, emb := scan.EmbeddedInfo(sf); emb {
+			if err := checkOptions(s, sf, false); err != nil {
+				return err
+			}
 			et := ft
 			for et.Kind() == reflect.Pointer {
 				et = et.Elem()
@@ -227,7 +231,7 @@ func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) erro
 			}
 			continue
 		}
-		if scan.IsRelationField(ft) {
+		if scan.IsRelationField(sf) {
 			continue
 		}
 		ci, err := scan.ResolveColumn(sf)
@@ -237,13 +241,61 @@ func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) erro
 		if ci.Skip {
 			continue
 		}
-		addColumn(sf, idx, colPrefix, ci, s)
+		if err := addColumn(sf, idx, colPrefix, ci, s); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.ColumnInfo, s *Schema) {
+// checkOptions rejects an orm tag option LiteORM does not know, naming the
+// model, field and option. A column field's first token is its name; every
+// token of an embed's or relation's tag is an option. Gorm tags are not
+// checked: they carry many options LiteORM does not model.
+func checkOptions(s *Schema, sf reflect.StructField, column bool) error {
+	tag, ok := sf.Tag.Lookup("orm")
+	if !ok {
+		return nil
+	}
+	opts := strings.Split(tag, ",")
+	if column {
+		opts = opts[1:]
+	}
+	for _, o := range opts {
+		k, _, _ := strings.Cut(o, ":")
+		if k = strings.TrimSpace(k); k == "" || scan.IsOption(k) {
+			continue
+		}
+		hint := ""
+		if strings.ContainsAny(k, " ()<>=!'\"") {
+			hint = " (the orm tag splits on commas: a check:, default: or type: value containing one needs the gorm tag)"
+		}
+		return fmt.Errorf("orm: model %s: field %s: unknown orm tag option %q%s", s.Type.Name(), sf.Name, k, hint)
+	}
+	return nil
+}
+
+func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.ColumnInfo, s *Schema) error {
 	m := readFieldMeta(sf)
+	if m.indexErr == nil {
+		if err := checkOptions(s, sf, true); err != nil {
+			return err
+		}
+	}
+	if m.noMigrate {
+		var clash string
+		switch {
+		case ci.PK:
+			clash = "is a primary key"
+		case m.softDelete:
+			clash = "is the soft-delete column"
+		case len(m.indexes) > 0:
+			clash = "declares an index"
+		}
+		if clash != "" {
+			return fmt.Errorf("orm: model %s: field %s is nomigrate and %s, which AutoMigrate would have to build on a column it never creates", s.Type.Name(), sf.Name, clash)
+		}
+	}
 	col := colPrefix + ci.Name
 	notNull := (m.notNull || ci.PK) && !m.softDelete
 	goType := scan.GoTypeName(sf.Type)
@@ -262,6 +314,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		HasDefault: m.hasDef, Default: m.def, SoftDelete: m.softDelete,
 		AutoCreate: m.autoCreate, AutoUpdate: m.autoUpdate, Check: m.check,
 		Readable: m.readable, Writable: m.writable, Size: m.size,
+		NoMigrate:  m.noMigrate,
 		Codec:      ci.Codec,
 		sqlType:    m.typeOverride,
 		indexDecls: m.indexes,
@@ -278,6 +331,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 	if f.SoftDelete {
 		s.SoftDelete = f
 	}
+	return nil
 }
 
 func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
@@ -298,8 +352,11 @@ func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 			}
 			continue
 		}
-		if !scan.IsRelationField(ft) {
+		if !scan.IsRelationField(sf) {
 			continue
+		}
+		if err := checkOptions(s, sf, false); err != nil {
+			return err
 		}
 		rel, err := inferRelation(t, sf, idx, s)
 		if err != nil {
@@ -314,7 +371,7 @@ func tableName(t reflect.Type) string { return scan.TableNameOf(t) }
 
 type fieldMeta struct {
 	notNull, softDelete, hasDef, autoCreate, autoUpdate bool
-	readable, writable                                  bool
+	readable, writable, noMigrate                       bool
 	def, typeOverride, check                            string
 	size                                                int
 	indexes                                             []indexDecl
@@ -375,6 +432,12 @@ func readFieldMeta(sf reflect.StructField) fieldMeta {
 		case scan.OptWritePerm:
 			if v == "false" {
 				m.writable = false
+			}
+		case scan.OptNoMigrate:
+			m.noMigrate = true
+		case "-": // gorm -:migration
+			if strings.EqualFold(v, "migration") {
+				m.noMigrate = true
 			}
 		}
 	}

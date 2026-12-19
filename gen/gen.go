@@ -65,7 +65,7 @@ func walkFields(t reflect.Type, colPrefix string, m *Model) {
 			walkFields(et, colPrefix+ep, m)
 			continue
 		}
-		if scan.IsRelationField(sf.Type) {
+		if scan.IsRelationField(sf) {
 			continue
 		}
 		// FromType has no error path; a misshaped tag is reported when the model

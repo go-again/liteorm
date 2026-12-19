@@ -63,7 +63,7 @@ func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
 	}
 	if tag, ok := sf.Tag.Lookup("gorm"); ok {
 		g := gormOptions(tag)
-		if _, skip := g["-"]; skip {
+		if gormSkip(g) {
 			return ColumnInfo{Skip: true}, nil
 		}
 		ci := finalize(sf, GormNaming, g[OptColumn], has(g, OptPK), has(g, OptAutoIncrement), false)
@@ -76,6 +76,14 @@ func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
 		return ci, nil
 	}
 	return finalize(sf, n, "", false, false, false), nil
+}
+
+// gormSkip reports whether parsed gorm options skip the field entirely: `-`
+// and `-:all` do; `-:migration` keeps the field as a column AutoMigrate leaves
+// alone.
+func gormSkip(g map[string]string) bool {
+	v, ok := g["-"]
+	return ok && !strings.EqualFold(v, "migration")
 }
 
 // gormFallback completes a column name an orm or db tag left empty: a field
@@ -207,61 +215,104 @@ var (
 	valuerType  = reflect.TypeFor[driver.Valuer]()
 )
 
-// IsRelationField reports whether a struct field is an association (a struct, a
-// pointer-to-struct, or a slice-of-struct that is not time.Time and does not
-// implement sql.Scanner/driver.Valuer) rather than a scalar column. The scanner
-// skips these; the orm schema treats them as relations.
-func IsRelationField(ft reflect.Type) bool {
-	if implementsScannerOrValuer(ft) {
-		return false
-	}
-	base := ft
-	for base.Kind() == reflect.Pointer || base.Kind() == reflect.Slice {
-		base = base.Elem()
-	}
-	if base.Kind() != reflect.Struct {
-		return false
-	}
-	if base.String() == "time.Time" {
-		return false
-	}
-	return true
-}
-
-// EmbeddedInfo reports whether a struct field should be flattened into the parent
-// (an anonymous struct embed, or a named struct tagged `embedded`), and the column
-// prefix to apply (from `embeddedPrefix`). A named struct WITHOUT the tag is a
-// relation, not an embed.
-func EmbeddedInfo(sf reflect.StructField) (prefix string, embedded bool) {
-	base := sf.Type
-	for base.Kind() == reflect.Pointer {
-		base = base.Elem()
-	}
-	if base.Kind() != reflect.Struct || base.String() == "time.Time" || implementsScannerOrValuer(sf.Type) {
-		return "", false
+// skipped reports whether sf's tags skip it entirely, under the precedence
+// ResolveColumn uses: `db:"-"`, `orm:"-"`, gorm `-` or `-:all`.
+func skipped(sf reflect.StructField) bool {
+	if tag, ok := sf.Tag.Lookup("db"); ok {
+		name, _ := ParseList(tag)
+		return name == "-"
 	}
 	if tag, ok := sf.Tag.Lookup("orm"); ok {
-		var emb bool
+		first, _ := ParseList(tag)
+		return first == "-"
+	}
+	if tag, ok := sf.Tag.Lookup("gorm"); ok {
+		return gormSkip(gormOptions(tag))
+	}
+	return false
+}
+
+// hasCodec reports whether sf's tags name a field codec, under the precedence
+// ResolveColumn uses. Every orm tag token is read, so a codec misplaced in the
+// column-name position still makes the field a column, whose tag
+// ResolveColumn then rejects.
+func hasCodec(sf reflect.StructField) bool {
+	if tag, ok := sf.Tag.Lookup("db"); ok {
+		_, rest := ParseList(tag)
+		return optionMap(rest)[OptCodec] != ""
+	}
+	if tag, ok := sf.Tag.Lookup("orm"); ok {
+		return optionMap(strings.Split(tag, ","))[OptCodec] != ""
+	}
+	if tag, ok := sf.Tag.Lookup("gorm"); ok {
+		return gormOptions(tag)[OptCodec] != ""
+	}
+	return false
+}
+
+// structBase returns the struct type a field holds through pointers and slices,
+// or nil when it holds no struct, or holds a scalar struct: time.Time, or a type
+// implementing sql.Scanner or driver.Valuer.
+func structBase(ft reflect.Type, throughSlices bool) reflect.Type {
+	if implementsScannerOrValuer(ft) {
+		return nil
+	}
+	base := ft
+	for base.Kind() == reflect.Pointer || (throughSlices && base.Kind() == reflect.Slice) {
+		base = base.Elem()
+	}
+	if base.Kind() != reflect.Struct || base.String() == "time.Time" {
+		return nil
+	}
+	return base
+}
+
+// IsRelationField reports whether a struct field is an association (a struct, a
+// pointer-to-struct, or a slice-of-struct that is not time.Time and does not
+// implement sql.Scanner/driver.Valuer) rather than a scalar column. A field
+// that names a codec is a column whatever its type, and a skipped field is
+// neither. The scanner skips associations; the orm schema treats them as
+// relations.
+func IsRelationField(sf reflect.StructField) bool {
+	return structBase(sf.Type, true) != nil && !skipped(sf) && !hasCodec(sf)
+}
+
+// EmbeddedInfo reports whether a struct field should be flattened into the
+// parent (an anonymous struct embed, or a named struct tagged `embedded`), and
+// the column prefix to apply (`embeddedprefix:` or its alias `prefix:` in an orm
+// tag, gorm's `embeddedPrefix`). The prefix applies to an anonymous embed as
+// well. A named struct without the tag is a relation, not an embed; a skipped
+// field (`-`) and a field that names a codec are never flattened.
+func EmbeddedInfo(sf reflect.StructField) (prefix string, embedded bool) {
+	if structBase(sf.Type, false) == nil || skipped(sf) || hasCodec(sf) {
+		return "", false
+	}
+	embedded = sf.Anonymous
+	hasPrefix := false
+	if tag, ok := sf.Tag.Lookup("orm"); ok {
 		for o := range strings.SplitSeq(tag, ",") {
 			k, v, _ := strings.Cut(o, ":")
 			switch OptionKey(k) {
 			case OptEmbedded:
-				emb = true
+				embedded = true
 			case OptEmbeddedPrefix:
-				prefix = strings.TrimSpace(v)
+				prefix, hasPrefix = strings.TrimSpace(v), true
 			}
-		}
-		if emb {
-			return prefix, true
 		}
 	}
 	if tag, ok := sf.Tag.Lookup("gorm"); ok {
-		g := ParseGormTag(tag)
-		if _, ok := g["embedded"]; ok {
-			return g["embeddedprefix"], true
+		g := gormOptions(tag)
+		if _, ok := g[OptEmbedded]; ok {
+			embedded = true
+		}
+		if p, ok := g[OptEmbeddedPrefix]; ok && !hasPrefix {
+			prefix = p
 		}
 	}
-	return "", sf.Anonymous
+	if !embedded {
+		return "", false
+	}
+	return prefix, true
 }
 
 func implementsScannerOrValuer(ft reflect.Type) bool {

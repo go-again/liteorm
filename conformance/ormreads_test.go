@@ -129,10 +129,10 @@ type KeyShort struct {
 
 func (KeyShort) TableName() string { return "rd_key_shorts" }
 
-// KeyNull's column type is explicit: AutoMigrate does not infer one from sql.Null[T].
+// KeyNull has a generic sql.Null[T] foreign key.
 type KeyNull struct {
 	ID         int64
-	KeyOwnerID sql.Null[int64] `orm:"key_owner_id,type:bigint"`
+	KeyOwnerID sql.Null[int64] `orm:"key_owner_id"`
 	KeyOwner   *KeyOwner       `orm:"fk:key_owner_id"`
 }
 

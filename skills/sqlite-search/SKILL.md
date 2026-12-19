@@ -47,6 +47,7 @@ for _, h := range near { use(h.Model, h.Score) }
 - `SearchIndexes() []orm.SearchIndex` — full power: multi-column full-text, `WithWeights`, tokenizer/prefix/detail.
 - Tags for the common case: `vec:"dim=384;metric=cosine"` on the embedding, `fts:"tokenize=porter unicode61"` on a text field (`fts5:` is an alias).
 - Tag keys (`;`-separated `key=value`): `vec:` takes `dim` (required), `metric` (`cosine` default, `l2`, `l1`, `hamming`), `encoding` (`float32` default, `int8`, `bit`), `table`, `sync`. `fts:` takes `tokenize` (`+` for a space), `detail` (`full|column|none`), `prefix` (`2,3`), `weights`, `table`, `sync=triggers`, and `external=true` / `contentless=false` (full-text is always external-content). Any other key is a schema error naming the field and key.
+- Both declared: a method index replaces a tag index with the same sidecar name. Two method indexes resolving to one name (two `orm.FullText(...)` both default to `<table>_fts`) are a schema error naming both — give the extra one `.Named("...")`.
 
 ### Sync mode (`.WithSync(...)`)
 

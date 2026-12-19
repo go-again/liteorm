@@ -196,6 +196,73 @@ func TestSearchMerge_MethodWins(t *testing.T) {
 	}
 }
 
+// --- two method-declared indexes resolving to one sidecar name ---
+
+type methodCollide struct {
+	ID    int64
+	Title string
+	Body  string
+}
+
+func (methodCollide) TableName() string { return "mc" }
+
+func (methodCollide) SearchIndexes() []orm.SearchIndex {
+	return []orm.SearchIndex{orm.FullText("Title"), orm.FullText("Body")}
+}
+
+type methodCollideNamed struct {
+	ID    int64
+	Title string
+	Body  string
+}
+
+func (methodCollideNamed) TableName() string { return "mcn" }
+
+func (methodCollideNamed) SearchIndexes() []orm.SearchIndex {
+	return []orm.SearchIndex{orm.FullText("Title"), orm.FullText("Body").Named("mcn_body_fts")}
+}
+
+// methodCollideTag declares a tag index and two method indexes sharing its
+// name: the method may replace the tag's index, but not twice.
+type methodCollideTag struct {
+	ID    int64
+	Title string `fts:""`
+	Body  string
+}
+
+func (methodCollideTag) TableName() string { return "mct" }
+
+func (methodCollideTag) SearchIndexes() []orm.SearchIndex {
+	return []orm.SearchIndex{orm.FullText("Title", "Body"), orm.FullText("Body").Named("mct_fts")}
+}
+
+func TestSearchMethodNameCollision(t *testing.T) {
+	_, err := orm.SchemaOf[methodCollide]()
+	if err == nil {
+		t.Fatal("two method indexes named mc_fts: want an error")
+	}
+	for _, want := range []string{"mc_fts", "[Title]", "[Body]", "Named"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %q", err, want)
+		}
+	}
+	if _, err := orm.SchemaOf[methodCollideTag](); err == nil || !strings.Contains(err.Error(), "mct_fts") {
+		t.Errorf("methodCollideTag: err = %v, want a collision on mct_fts", err)
+	}
+	s, err := orm.SchemaOf[methodCollideNamed]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.SearchIndexes) != 2 {
+		t.Fatalf("want 2 indexes, got %d", len(s.SearchIndexes))
+	}
+	for _, name := range []string{"mcn_fts", "mcn_body_fts"} {
+		if _, ok := indexByName(s, name); !ok {
+			t.Errorf("missing %s", name)
+		}
+	}
+}
+
 func TestSearch_NoIndexes(t *testing.T) {
 	type plain struct {
 		ID   int64
