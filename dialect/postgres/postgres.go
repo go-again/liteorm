@@ -107,6 +107,13 @@ func (p *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteo
 	return &txAdapter{tx: tx}, nil
 }
 
+// CopyFrom is the COPY bulk-insert fast path on the pinned connection, so bulk
+// inserts inside a pinned session keep it (see conn.CopyFrom).
+func (p *pinnedConn) CopyFrom(ctx context.Context, table string, columns []string, src liteorm.RowSource) (int64, error) {
+	n, err := p.pc.CopyFrom(ctx, pgx.Identifier{table}, columns, &copySource{src: src})
+	return n, normalizeError(err)
+}
+
 // RunOnConn runs fn on the pinned connection itself.
 func (p *pinnedConn) RunOnConn(_ context.Context, fn func(q liteorm.Querier) error) error {
 	return fn(p)
@@ -255,6 +262,7 @@ var (
 	_ liteorm.Querier      = (*pinnedConn)(nil)
 	_ liteorm.Beginner     = (*pinnedConn)(nil)
 	_ liteorm.ConnPinner   = (*pinnedConn)(nil)
+	_ liteorm.BulkInserter = (*pinnedConn)(nil)
 	_ liteorm.Tx           = (*txAdapter)(nil)
 	_ liteorm.Rows         = (*rowsAdapter)(nil)
 	_ liteorm.Result       = result{}

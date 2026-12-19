@@ -64,7 +64,8 @@ type StatsProvider interface {
 // returns. It is what connection-scoped state needs: SQLite pragmas such as
 // foreign_keys, session settings, temporary tables. The SQLite, MySQL, SQL
 // Server and Postgres backends implement it; a handle that is already pinned
-// runs fn on itself.
+// runs fn on itself. The pinned Querier keeps the backend's fast paths (the
+// Postgres one is a BulkInserter too, so BulkInsert still uses COPY).
 type ConnPinner interface {
 	RunOnConn(ctx context.Context, fn func(q Querier) error) error
 }
