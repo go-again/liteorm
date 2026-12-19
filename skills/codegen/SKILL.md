@@ -32,7 +32,7 @@ models, _ := gen.FromDB(ctx, sess, "users", "orders")
 _ = gen.WriteModels(out, "models", models...)
 ```
 
-Column types map by whole type name, the same on every dialect: any integer width → `int64`, `bit`/`boolean` → `bool`, floats and decimals → `float64`, binary → `[]byte`, date/time → `time.Time`, everything else (text, `uuid`, `json`, `interval`, ranges, arrays) → `string`.
+Column types map by whole type name, the same on every dialect: any integer width → `int64`, `bit`/`boolean` → `bool`, floats and decimals → `float64`, binary → `[]byte`, date/time → `time.Time`, everything else (text, `uuid`, `json`, `interval`, ranges, arrays) → `string`. Two columns mapping to one Go name (`user_id`, `user.id`) give `UserID` and `UserID2`, each keeping its own `db:` tag; tables likewise.
 
 `FromType` + `WriteColumns` is "struct is the source of truth, emit columns"; `FromDB` + `WriteModels` is "DB is the source of truth, emit the struct too."
 

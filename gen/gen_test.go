@@ -2,6 +2,12 @@ package gen
 
 import (
 	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,5 +103,69 @@ func TestSQLToGo(t *testing.T) {
 		if got := sqlToGo(c.sqlType); got != c.want {
 			t.Errorf("sqlToGo(%q) = %q, want %q", c.sqlType, got, c.want)
 		}
+	}
+}
+
+// Distinct columns whose Go names coincide (user_id, user.id → UserID) get
+// distinct fields, each keeping its own column; tables likewise get distinct
+// model names, and the generated models compile.
+func TestFromDBUniqueFieldNames(t *testing.T) {
+	sess := &catalogSession{tables: map[string][][2]string{
+		"accounts":      {{"id", "INTEGER"}, {"user_id", "INTEGER"}, {"user.id", "TEXT"}, {"_", "TEXT"}, {"col", "TEXT"}},
+		"user_accounts": {{"id", "INTEGER"}},
+		"user.accounts": {{"id", "INTEGER"}},
+	}}
+	models, err := FromDB(context.Background(), sess, "accounts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Field{
+		{"ID", "id", "int64"}, {"UserID", "user_id", "int64"}, {"UserID2", "user.id", "string"},
+		{"Col", "_", "string"}, {"Col2", "col", "string"},
+	}
+	if !slices.Equal(models[0].Fields, want) {
+		t.Errorf("fields = %+v, want %+v", models[0].Fields, want)
+	}
+	if models, err = FromDB(context.Background(), sess, "accounts", "user_accounts", "user.accounts"); err != nil {
+		t.Fatal(err)
+	}
+	if got := []string{models[1].GoName, models[2].GoName}; !slices.Equal(got, []string{"UserAccounts", "UserAccounts2"}) {
+		t.Errorf("model names = %q, want distinct names for user_accounts and user.accounts", got)
+	}
+
+	var buf bytes.Buffer
+	if err := WriteModels(&buf, "models", models...); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"UserID  int64  `db:\"user_id\"`", "UserID2 string `db:\"user.id\"`"} {
+		if !strings.Contains(buf.String(), w) {
+			t.Errorf("generated source missing %s\n%s", w, buf.String())
+		}
+	}
+	compiles(t, buf.Bytes())
+}
+
+// compiles builds src as the only file of a throwaway module that requires the
+// liteorm root, failing t if it doesn't compile.
+func compiles(t *testing.T, src []byte) {
+	t.Helper()
+	_, thisFile, _, _ := runtime.Caller(0)
+	root, err := filepath.Abs(filepath.Join(filepath.Dir(thisFile), ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "models.go"), src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gomod := "module gen_compile_test\n\ngo 1.26.0\n\nrequire liteorm.org v0.0.0\n\nreplace liteorm.org => " + root + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "build", "./...")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generated code does not compile: %v\n%s\n--- source ---\n%s", err, out, src)
 	}
 }

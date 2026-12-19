@@ -79,9 +79,12 @@ func walkFields(t reflect.Type, colPrefix string, m *Model) {
 }
 
 // FromDB introspects the given tables on a live session into Models, mapping each
-// column's SQL type to a Go type.
+// column's SQL type to a Go type. Go names are derived with GoName and made
+// unique: two columns of a table that map to one name (user_id, user.id) give
+// UserID and UserID2, each keeping its own column, and so do two tables.
 func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Model, error) {
 	out := make([]Model, 0, len(tables))
+	var modelNames Idents
 	for _, tbl := range tables {
 		cols, err := orm.IntrospectColumns(ctx, sess, tbl)
 		if err != nil {
@@ -90,9 +93,10 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 		if len(cols) == 0 {
 			return nil, fmt.Errorf("gen: table %q not found or has no columns", tbl)
 		}
-		m := Model{GoName: GoName(tbl), Table: tbl}
+		m := Model{GoName: modelNames.Unique(GoName(tbl)), Table: tbl}
+		var fieldNames Idents
 		for _, c := range cols {
-			m.Fields = append(m.Fields, Field{GoName: GoName(c.Name), Column: c.Name, GoType: sqlToGo(c.Type)})
+			m.Fields = append(m.Fields, Field{GoName: fieldNames.Unique(GoName(c.Name)), Column: c.Name, GoType: sqlToGo(c.Type)})
 		}
 		out = append(out, m)
 	}
