@@ -32,10 +32,10 @@ import (
 //
 // A ported model has no gorm tags left (apart from a field kept for its where:
 // index predicate, which keeps GORM's column name), so liteorm names it with its
-// default (native) naming. To keep the names GORM gave the database, the porter writes
-// them out wherever they differ from that default: an explicit orm column name
-// (TLSMode -> orm:"tls_mode", also on fields that had no tag) and a TableName
-// method (ALBSnippet -> "alb_snippets").
+// default (native) naming. To keep the names GORM gave the database, the porter
+// writes them out wherever they differ from that default: an explicit orm
+// column name (TLSMode -> orm:"tls_mode", also on fields that had no tag) and a
+// TableName method (ALBSnippet -> "alb_snippets").
 
 // Note is one porter observation tied to a source position.
 type Note struct {
@@ -81,8 +81,8 @@ type edit struct {
 // anonymous embed of one (a standard-library type aside), since it may make the
 // embedding struct a model or give it a TableName. Conversely, a TableName the
 // porter adds to a struct is inherited by any struct that embeds that one
-// outside the ported source; its note says so. Use PortPackage to port a package's files
-// together, so a base struct in its own file is resolved.
+// outside the ported source; its note says so. Use PortPackage to port a
+// package's files together, so a base struct in its own file is resolved.
 func PortSource(src []byte) ([]byte, []Note, error) {
 	out, notes, err := PortPackage(map[string][]byte{"": src})
 	if err != nil {
@@ -139,7 +139,7 @@ func PortPackage(files map[string][]byte) (map[string][]byte, []Note, error) {
 			_, isMixin := decls.mixins[st]
 			for _, field := range st.Fields.List {
 				if len(field.Names) == 0 { // embedded
-					if sel, ok := field.Type.(*ast.SelectorExpr); ok && isGorm(sel, "Model") {
+					if decls.isGormType(field.Type, "Model") {
 						notes = append(notes, Note{pos(field.Pos()),
 							`replace embedded gorm.Model with explicit fields: ID int64; ` +
 								`CreatedAt time.Time ` + "`" + `orm:"created_at,autocreatetime"` + "`" + `; ` +
@@ -151,14 +151,17 @@ func PortPackage(files map[string][]byte) (map[string][]byte, []Note, error) {
 				fieldName := field.Names[0].Name
 
 				softDelete := false
-				if sel, ok := field.Type.(*ast.SelectorExpr); ok && isGorm(sel, "DeletedAt") {
+				if decls.isGormType(field.Type, "DeletedAt") {
 					addEdit(field.Pos(), off(field.Type.Pos()), off(field.Type.End()), "sql.NullTime")
 					softDelete = true
 					if file := fset.Position(field.Pos()).Filename; !slices.Contains(rewroteType, file) {
 						rewroteType = append(rewroteType, file)
 					}
-					notes = append(notes, Note{pos(field.Type.Pos()),
-						`field type gorm.DeletedAt rewritten to sql.NullTime (ensure the "database/sql" import is present)`})
+					msg := `field type gorm.DeletedAt rewritten to sql.NullTime (ensure the "database/sql" import is present)`
+					if id, ok := field.Type.(*ast.Ident); ok {
+						msg = fmt.Sprintf(`field type %s (= gorm.DeletedAt) rewritten to sql.NullTime (ensure the "database/sql" import is present; remove the alias %s once nothing else uses it)`, id.Name, id.Name)
+					}
+					notes = append(notes, Note{pos(field.Type.Pos()), msg})
 				}
 
 				gormContent, hasGorm := "", false
@@ -297,6 +300,8 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 			add("size:" + v)
 		case "check":
 			add("check:" + v)
+		case "serializer", "codec":
+			add("codec:" + v)
 		case "autocreatetime":
 			add("autocreatetime")
 		case "autoupdatetime":
@@ -486,7 +491,22 @@ func parseStructTagPairs(tag string) []tagPair {
 	return out
 }
 
-func isGorm(sel *ast.SelectorExpr, name string) bool {
+// isGormType reports whether t is gorm.<name>, written directly or through a
+// local alias (type M = gorm.Model).
+func (d *typeDecls) isGormType(t ast.Expr, name string) bool {
+	for {
+		id, ok := t.(*ast.Ident)
+		if !ok {
+			break
+		}
+		if t, ok = d.aliases[id.Name]; !ok {
+			return false
+		}
+	}
+	sel, ok := t.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
 	pkg, ok := sel.X.(*ast.Ident)
 	return ok && pkg.Name == "gorm" && sel.Sel.Name == name
 }
@@ -612,7 +632,7 @@ func collectTypes(files []*ast.File) *typeDecls {
 		}
 		seen[name] = true
 		st := d.structs[name].Type.(*ast.StructType)
-		v := looksLikeGormModel(st)
+		v := d.looksLikeGormModel(st)
 		for _, field := range st.Fields.List {
 			if v {
 				break
@@ -851,7 +871,7 @@ func (d *typeDecls) unseenEmbedNotes() []posNote {
 			if len(field.Names) != 0 {
 				continue
 			}
-			if sel, ok := field.Type.(*ast.SelectorExpr); ok && isGorm(sel, "Model") {
+			if d.isGormType(field.Type, "Model") {
 				continue
 			}
 			if id := d.typeName(field.Type); id != "" && (d.structs[id] != nil || d.others[id] || isBasicType(id)) {
@@ -959,9 +979,9 @@ func sortedModelNames(d *typeDecls) []string {
 
 // looksLikeGormModel reports whether a struct carries a gorm tag, embeds
 // gorm.Model, or has a gorm.DeletedAt or ID field.
-func looksLikeGormModel(st *ast.StructType) bool {
+func (d *typeDecls) looksLikeGormModel(st *ast.StructType) bool {
 	for _, field := range st.Fields.List {
-		if sel, ok := field.Type.(*ast.SelectorExpr); ok && (isGorm(sel, "Model") || isGorm(sel, "DeletedAt")) {
+		if d.isGormType(field.Type, "Model") || d.isGormType(field.Type, "DeletedAt") {
 			return true
 		}
 		if field.Tag != nil {

@@ -39,6 +39,8 @@ func TestPortGormContent(t *testing.T) {
 		{"DeletedAt", "", true, "deleted_at,soft_delete"},
 		// a field whose gorm tag reduces to just the default column → no tag.
 		{"Title", "column:title", false, "title"},
+		{"Tags", "column:tags;serializer:json", false, "tags,codec:json"},
+		{"Seen", "serializer:unixtime", false, "seen,codec:unixtime"},
 	}
 	for _, c := range cases {
 		got, _ := portGormContent(c.field, c.gorm, c.soft)
@@ -59,9 +61,9 @@ func TestPortGormIndexDropsUnsupportedOptions(t *testing.T) {
 }
 
 func TestPortGormContentNotes(t *testing.T) {
-	_, notes := portGormContent("X", "column:x;serializer:json;comment:hi", false)
-	if len(notes) != 2 {
-		t.Fatalf("expected 2 notes for unsupported keys, got %v", notes)
+	got, notes := portGormContent("X", "column:x;serializer:json;comment:hi;embeddedPrefix_x", false)
+	if got != "x,codec:json" || len(notes) != 2 {
+		t.Fatalf("got %q with notes %v, want \"x,codec:json\" and 2 notes for unsupported keys", got, notes)
 	}
 }
 
@@ -839,6 +841,53 @@ type APIUser struct {
 	}
 	if _, ok := noteWith(notes, "APIUser inherits TableName() from the embedded Base"); !ok {
 		t.Errorf("no inherited-TableName note; notes: %v", notes)
+	}
+}
+
+// TestPortSourceFollowsGormAliases: a local alias of gorm.Model or
+// gorm.DeletedAt ports like the gorm type itself — the embed is reported with
+// the suggested fields (not as an unseen embed) and makes the struct a model,
+// and the soft-delete field is rewritten.
+func TestPortSourceFollowsGormAliases(t *testing.T) {
+	src := `package models
+
+import "gorm.io/gorm"
+
+type M = gorm.Model
+
+type DA = gorm.DeletedAt
+
+type Widget struct {
+	M
+	Name string
+}
+
+type Gadget struct {
+	Label  string
+	Gone   DA
+}
+`
+	out, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Join(strings.Fields(string(out)), " ")
+	for _, w := range []string{
+		"Gone sql.NullTime `orm:\"gone,soft_delete\"`",
+		"func (Widget) TableName() string { return \"widgets\" }",
+	} {
+		if !strings.Contains(s, w) {
+			t.Errorf("ported source missing %q\n--- got ---\n%s", w, out)
+		}
+	}
+	if _, ok := noteWith(notes, "replace embedded gorm.Model with explicit fields"); !ok {
+		t.Errorf("no gorm.Model note for the alias embed; notes: %v", notes)
+	}
+	if n, ok := noteWith(notes, "Widget embeds M"); ok {
+		t.Errorf("alias of gorm.Model reported as an unseen embed: %q", n.Message)
+	}
+	if _, ok := noteWith(notes, "field type DA (= gorm.DeletedAt) rewritten to sql.NullTime"); !ok {
+		t.Errorf("no rewrite note for the DeletedAt alias; notes: %v", notes)
 	}
 }
 

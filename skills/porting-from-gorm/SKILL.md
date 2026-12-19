@@ -69,8 +69,9 @@ Tag translation (a sample):
 | `autoCreateTime` / `autoUpdateTime` | `autocreatetime` / `autoupdatetime` |
 | `many2many:t` | `m2m:t` |
 | `foreignKey:c` / `references:c` | `fk:c` / `references:c` |
-| `gorm.Model` embed | reported with suggested explicit fields (ID + timestamps + soft-delete) |
-| `gorm.DeletedAt` | `sql.NullTime` + `soft_delete` |
+| `serializer:json` (or `gob`, `unixtime`, a registered codec) | `codec:json` |
+| `gorm.Model` embed (also through a local alias, `type M = gorm.Model`) | reported with suggested explicit fields (ID + timestamps + soft-delete) |
+| `gorm.DeletedAt` (also through a local alias) | `sql.NullTime` + `soft_delete`; an alias declaration is left for you to remove |
 
 ## Step 3 — adjust for what differs
 
