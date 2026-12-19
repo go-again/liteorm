@@ -90,14 +90,18 @@ func TestParseCompression(t *testing.T) {
 }
 
 func TestParseByteSize(t *testing.T) {
-	for in, want := range map[string]int{"64k": 64 << 10, "1m": 1 << 20, "512": 512, "2G": 2 << 30} {
+	for in, want := range map[string]int{"64k": 64 << 10, "1m": 1 << 20, "512": 512, "1G": 1 << 30, "1024m": 1 << 30, "1073741824": 1 << 30} {
 		got, err := parseByteSize(in)
 		if err != nil || got != want {
 			t.Errorf("parseByteSize(%q) = %d, %v; want %d", in, got, err, want)
 		}
 	}
-	if _, err := parseByteSize("nope"); err == nil {
-		t.Error("a non-numeric size should error")
+	// Overflowing products (one wraps to 0, one goes negative), non-positive
+	// sizes and anything past the 1 GiB chunk ceiling are rejected.
+	for _, in := range []string{"nope", "", "k", "17179869184g", "9999999999g", "9223372036854775807k", "0", "0k", "-1", "-5m", "1073741825", "1025m", "2G"} {
+		if got, err := parseByteSize(in); err == nil {
+			t.Errorf("parseByteSize(%q) = %d, want an error", in, got)
+		}
 	}
 }
 
@@ -154,8 +158,9 @@ func TestWithLOBOptionValidation(t *testing.T) {
 		opt  MigrateOption
 		want string
 	}{
-		{"zero chunk", WithLOBChunkSize("Blob", 0), "must be positive"},
-		{"negative chunk", WithLOBChunkSize("Blob", -1), "must be positive"},
+		{"zero chunk", WithLOBChunkSize("Blob", 0), "between 1 and"},
+		{"negative chunk", WithLOBChunkSize("Blob", -1), "between 1 and"},
+		{"chunk past the ceiling", WithLOBChunkSize("Blob", 1<<30+1), "between 1 and"},
 		{"out-of-range compression", WithLOBCompression("Blob", Compression(99)), "unknown compression"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

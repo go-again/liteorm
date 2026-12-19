@@ -47,15 +47,16 @@ func WithForeignKeys() MigrateOption { return func(c *migrateConfig) { c.foreign
 // (by Go field name) when AutoMigrate provisions its content store, taking
 // precedence over the field's `lob:"chunk=…"` tag. This makes chunk size an
 // operator decision per database — e.g. wired to a CLI flag — while the tag stays
-// the default. It overrides only the chunk size; compression keeps its tag value
+// the default. The size must be positive and at most 1 GiB. It overrides only
+// the chunk size; compression keeps its tag value
 // unless WithLOBCompression is also given. Like the tag, the value is frozen per
 // object at creation and is a default for newly created objects, not a persisted
 // property of the database — pass it consistently across launches, and run
 // AutoMigrate before the first lob.Open so the store is provisioned with it.
 func WithLOBChunkSize(field string, bytes int) MigrateOption {
 	return func(c *migrateConfig) {
-		if bytes <= 0 {
-			c.recordOptErr(fmt.Errorf("orm: WithLOBChunkSize(%q, %d): chunk size must be positive", field, bytes))
+		if bytes <= 0 || bytes > maxLOBChunkSize {
+			c.recordOptErr(fmt.Errorf("orm: WithLOBChunkSize(%q, %d): chunk size must be between 1 and %d bytes (1 GiB)", field, bytes, maxLOBChunkSize))
 			return
 		}
 		c.addLOBOverride(field, func(o *LOBProvisionOptions) { o.ChunkSize = bytes })

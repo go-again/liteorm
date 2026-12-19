@@ -197,7 +197,12 @@ func lobOptions(sf reflect.StructField) (LOBField, error) {
 	return lf, nil
 }
 
-// parseByteSize parses a byte count with an optional k/m/g (1024-based) suffix.
+// maxLOBChunkSize is the largest chunk size a large-object store accepts
+// (1 GiB): a chunk is held whole in memory while it is read or written.
+const maxLOBChunkSize = 1 << 30
+
+// parseByteSize parses a chunk size: a positive byte count with an optional
+// k/m/g (1024-based) suffix, at most maxLOBChunkSize.
 func parseByteSize(s string) (int, error) {
 	if s == "" {
 		return 0, fmt.Errorf("empty")
@@ -217,6 +222,9 @@ func parseByteSize(s string) (int, error) {
 	}
 	if n <= 0 {
 		return 0, fmt.Errorf("must be positive")
+	}
+	if n > maxLOBChunkSize/mult { // also keeps n*mult from overflowing
+		return 0, fmt.Errorf("must be at most 1g (%d bytes)", maxLOBChunkSize)
 	}
 	return n * mult, nil
 }
