@@ -35,20 +35,6 @@ func runsAsSQL(sess liteorm.Session) (bool, error) {
 	return true, nil
 }
 
-// vecEncoding maps a SearchSpec encoding token to the gosqlite/vec encoding used
-// to bind the query vector on the right-hand side of MATCH: a float column takes
-// JSON text; int8/bit columns quantize the JSON vector at the SQL layer.
-func vecEncoding(enc string) vec.Encoding {
-	switch enc {
-	case "int8":
-		return vec.Int8
-	case "bit":
-		return vec.Bit
-	default:
-		return vec.JSON
-	}
-}
-
 // vectorScoredSQL runs a KNN search against a vec0 sidecar as SQL and returns the
 // ranked (key, distance) pairs. The key column is the vec rowid for an int64 PK,
 // or the model's PK column for a keyed sidecar. k is inlined (it is a validated
@@ -58,7 +44,11 @@ func vectorScoredSQL(ctx context.Context, sess liteorm.Session, spec dialect.Sea
 	if !spec.RowidKeyed() {
 		keyCol = spec.PKColumn
 	}
-	ph, val := vec.Encode(query, vecEncoding(spec.Encoding))
+	opts, err := vectorOptions(spec)
+	if err != nil {
+		return nil, err
+	}
+	ph, val := vec.Encode(query, opts.Encoding)
 	q := fmt.Sprintf(`SELECT %s, distance FROM %s WHERE embedding MATCH %s ORDER BY distance LIMIT %d`,
 		quoteIdent(sess, keyCol), quoteIdent(sess, spec.Name), ph, k)
 	return scanScored(ctx, sess, q, spec.RowidKeyed(), val)

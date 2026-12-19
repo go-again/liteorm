@@ -114,24 +114,35 @@ WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'`
 // ProvisionSearchSQL builds the CREATE VIRTUAL TABLE for a search sidecar — an
 // FTS5 table for full-text, a sqlite-vec vec0 table for vector — keyed by the
 // base table's primary key, plus the AFTER INSERT/UPDATE/DELETE triggers that
-// keep it in sync when Sync is "triggers" (FTS external-content always; vectors
-// when the embedding is a stored column). Idempotent via IF NOT EXISTS.
+// keep it in sync when Sync is [dialect.SearchSyncTriggers] (FTS external-content
+// always; vectors when the embedding is a stored column). Idempotent via IF NOT
+// EXISTS. An option value outside its set is an error.
 func (d sqliteDialect) ProvisionSearchSQL(spec dialect.SearchSpec) ([]string, error) {
 	switch spec.Kind {
 	case dialect.SearchVector:
-		stmts := []string{d.vec0CreateSQL(spec)}
-		if spec.Sync == "triggers" {
-			stmts = append(stmts, d.vecTriggerSQL(spec)...)
+		create, err := d.vec0CreateSQL(spec)
+		if err != nil {
+			return nil, err
 		}
-		return stmts, nil
+		switch spec.Sync {
+		case dialect.SearchSyncTriggers:
+			return append([]string{create}, d.vecTriggerSQL(spec)...), nil
+		case dialect.SearchSyncHooks:
+			return []string{create}, nil
+		}
+		return nil, fmt.Errorf("sqlite: vector sidecar %q has unknown sync %v", spec.Name, spec.Sync)
 	case dialect.SearchFullText:
-		if !d.ftsExternal(spec) {
+		if spec.Content != dialect.FTSContentExternal {
 			// Only external-content FTS5 is sync-wired (its triggers mirror the base
 			// table). Refuse other content modes rather than create a sidecar that
 			// silently never updates.
 			return nil, fmt.Errorf("sqlite: full-text content=%q is not supported yet — only external content is kept in sync", spec.Content)
 		}
-		return append([]string{d.fts5CreateSQL(spec)}, d.ftsTriggerSQL(spec)...), nil
+		create, err := d.fts5CreateSQL(spec)
+		if err != nil {
+			return nil, err
+		}
+		return append([]string{create}, d.ftsTriggerSQL(spec)...), nil
 	}
 	return nil, fmt.Errorf("sqlite: unknown search kind %d", spec.Kind)
 }
@@ -144,10 +155,6 @@ func (d sqliteDialect) DropSearchSQL(spec dialect.SearchSpec) ([]string, error) 
 	}
 	stmts = append(stmts, "DROP TABLE IF EXISTS "+string(d.QuoteIdent(nil, spec.Name)))
 	return stmts, nil
-}
-
-func (d sqliteDialect) ftsExternal(spec dialect.SearchSpec) bool {
-	return spec.Content == "" || spec.Content == "external"
 }
 
 // vecKeyToken is the SQL token a vec0 sidecar is keyed by: the implicit "rowid"
@@ -174,10 +181,13 @@ func (d sqliteDialect) UpsertSearchRowSQL(spec dialect.SearchSpec, key any, valu
 	ph := "?"
 	if _, raw := value.([]byte); !raw {
 		switch spec.Encoding {
-		case "int8":
+		case dialect.VectorEncodingFloat32:
+		case dialect.VectorEncodingInt8:
 			ph = "vec_quantize_int8(vec_f32(?), 'unit')"
-		case "bit":
+		case dialect.VectorEncodingBit:
 			ph = "vec_quantize_binary(vec_f32(?))"
+		default:
+			return nil, fmt.Errorf("sqlite: vector sidecar %q has unknown encoding %v", spec.Name, spec.Encoding)
 		}
 	}
 	name, keyCol := string(d.QuoteIdent(nil, spec.Name)), d.vecKeyToken(spec)
@@ -264,21 +274,26 @@ func (d sqliteDialect) vecTriggerSQL(spec dialect.SearchSpec) []string {
 	}
 }
 
-func (d sqliteDialect) vec0CreateSQL(spec dialect.SearchSpec) string {
-	colType := "float"
+func (d sqliteDialect) vec0CreateSQL(spec dialect.SearchSpec) (string, error) {
+	var colType string
 	switch spec.Encoding {
-	case "int8":
+	case dialect.VectorEncodingFloat32:
+		colType = "float"
+	case dialect.VectorEncodingInt8:
 		colType = "int8"
-	case "bit":
+	case dialect.VectorEncodingBit:
 		colType = "bit"
+	default:
+		return "", fmt.Errorf("sqlite: vector sidecar %q has unknown encoding %v", spec.Name, spec.Encoding)
+	}
+	switch spec.Metric {
+	case dialect.VectorMetricL2, dialect.VectorMetricCosine, dialect.VectorMetricL1, dialect.VectorMetricHamming:
+	default:
+		return "", fmt.Errorf("sqlite: vector sidecar %q has unknown metric %v", spec.Name, spec.Metric)
 	}
 	embed := "embedding " + colType + "[" + strconv.Itoa(spec.Dim) + "]"
-	if colType != "bit" { // bit[] ranks by Hamming implicitly and rejects a distance= clause
-		metric := spec.Metric
-		if metric == "" {
-			metric = "l2"
-		}
-		embed += " distance=" + metric
+	if spec.Encoding != dialect.VectorEncodingBit { // bit[] ranks by Hamming implicitly and rejects a distance= clause
+		embed += " distance=" + spec.Metric.String()
 	}
 	var b strings.Builder
 	b.WriteString("CREATE VIRTUAL TABLE IF NOT EXISTS ")
@@ -292,10 +307,10 @@ func (d sqliteDialect) vec0CreateSQL(spec dialect.SearchSpec) string {
 	}
 	b.WriteString(embed)
 	b.WriteByte(')')
-	return b.String()
+	return b.String(), nil
 }
 
-func (d sqliteDialect) fts5CreateSQL(spec dialect.SearchSpec) string {
+func (d sqliteDialect) fts5CreateSQL(spec dialect.SearchSpec) (string, error) {
 	var b strings.Builder
 	b.WriteString("CREATE VIRTUAL TABLE IF NOT EXISTS ")
 	b.Write(d.QuoteIdent(nil, spec.Name))
@@ -320,11 +335,15 @@ func (d sqliteDialect) fts5CreateSQL(spec dialect.SearchSpec) string {
 		}
 		b.WriteString(", prefix=" + sqlLit(strings.Join(parts, " ")))
 	}
-	if spec.Detail != "" {
-		b.WriteString(", detail=" + spec.Detail)
+	switch spec.Detail {
+	case dialect.FTSDetailFull: // the FTS5 default; no option written
+	case dialect.FTSDetailColumn, dialect.FTSDetailNone:
+		b.WriteString(", detail=" + spec.Detail.String())
+	default:
+		return "", fmt.Errorf("sqlite: full-text sidecar %q has unknown detail %v", spec.Name, spec.Detail)
 	}
 	b.WriteByte(')')
-	return b.String()
+	return b.String(), nil
 }
 
 func sqliteType(goType string) string {

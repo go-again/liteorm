@@ -9,6 +9,13 @@
 // type-assert, falling back to the standard form when a dialect lacks it.
 package dialect
 
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+)
+
 // Feature is a bitset of optional SQL capabilities a [Dialect] advertises:
 // a dialect opts into what it supports instead of growing the interface.
 type Feature uint64
@@ -256,29 +263,175 @@ const (
 	SearchVector
 )
 
+// SearchSync is the resolved strategy that keeps a search sidecar current with
+// its base table. Its String form is the token used in a search tag's sync key.
+type SearchSync uint8
+
+const (
+	// SearchSyncTriggers keeps the sidecar current with SQL triggers on the base
+	// table, so every write is indexed, including writes outside the ORM.
+	SearchSyncTriggers SearchSync = iota
+	// SearchSyncHooks keeps the sidecar current from the ORM write path through a
+	// [SearchRowSyncer]; writes that bypass the ORM are not indexed.
+	SearchSyncHooks
+)
+
+// FTSDetail is a full-text index's FTS5 detail level: how much position
+// information the index stores.
+type FTSDetail uint8
+
+const (
+	// FTSDetailFull stores every token position (the FTS5 default).
+	FTSDetailFull FTSDetail = iota
+	// FTSDetailColumn stores which columns hold each token, not positions.
+	FTSDetailColumn
+	// FTSDetailNone stores only which rows hold each token.
+	FTSDetailNone
+)
+
+// FTSContent is a full-text index's FTS5 content mode: where the indexed text
+// lives.
+type FTSContent uint8
+
+const (
+	// FTSContentExternal reads the text from the base table by rowid; the
+	// sidecar stores only the index.
+	FTSContentExternal FTSContent = iota
+	// FTSContentInTable stores a copy of the text in the sidecar itself.
+	FTSContentInTable
+	// FTSContentless stores no text at all, only the index.
+	FTSContentless
+)
+
+// VectorMetric is a vector index's distance function.
+type VectorMetric uint8
+
+const (
+	// VectorMetricL2 is Euclidean distance (the vec0 default).
+	VectorMetricL2 VectorMetric = iota
+	// VectorMetricCosine is cosine distance.
+	VectorMetricCosine
+	// VectorMetricL1 is Manhattan distance.
+	VectorMetricL1
+	// VectorMetricHamming is bit-vector Hamming distance.
+	VectorMetricHamming
+)
+
+// VectorEncoding is a vector index's storage encoding: the element type of the
+// embedding column.
+type VectorEncoding uint8
+
+const (
+	// VectorEncodingFloat32 stores 32-bit floats.
+	VectorEncodingFloat32 VectorEncoding = iota
+	// VectorEncodingInt8 stores each component quantized to an 8-bit integer.
+	VectorEncodingInt8
+	// VectorEncodingBit stores one bit per component (its sign).
+	VectorEncodingBit
+)
+
+var (
+	searchSyncTokens     = []string{"triggers", "hooks"}
+	ftsDetailTokens      = []string{"full", "column", "none"}
+	ftsContentTokens     = []string{"external", "intable", "contentless"}
+	vectorMetricTokens   = []string{"l2", "cosine", "l1", "hamming"}
+	vectorEncodingTokens = []string{"float32", "int8", "bit"}
+)
+
+// enumToken returns tokens[v], or "<typ>(v)" for a value outside the set.
+func enumToken(typ string, tokens []string, v uint8) string {
+	if int(v) < len(tokens) {
+		return tokens[v]
+	}
+	return typ + "(" + strconv.Itoa(int(v)) + ")"
+}
+
+// parseEnum returns the index of tok in tokens, or an error naming the set.
+func parseEnum(what string, tokens []string, tok string) (uint8, error) {
+	if i := slices.Index(tokens, tok); i >= 0 {
+		return uint8(i), nil
+	}
+	return 0, fmt.Errorf("unknown %s %q (want %s)", what, tok, strings.Join(tokens, ", "))
+}
+
+// String returns the sync token: "triggers" or "hooks".
+func (s SearchSync) String() string { return enumToken("SearchSync", searchSyncTokens, uint8(s)) }
+
+// String returns the FTS5 detail token: "full", "column" or "none".
+func (d FTSDetail) String() string { return enumToken("FTSDetail", ftsDetailTokens, uint8(d)) }
+
+// String returns the content-mode token: "external", "intable" or "contentless".
+func (c FTSContent) String() string { return enumToken("FTSContent", ftsContentTokens, uint8(c)) }
+
+// String returns the distance token: "l2", "cosine", "l1" or "hamming".
+func (m VectorMetric) String() string {
+	return enumToken("VectorMetric", vectorMetricTokens, uint8(m))
+}
+
+// String returns the encoding token: "float32", "int8" or "bit".
+func (e VectorEncoding) String() string {
+	return enumToken("VectorEncoding", vectorEncodingTokens, uint8(e))
+}
+
+// ParseSearchSync returns the [SearchSync] whose String form is tok; any other
+// token is an error.
+func ParseSearchSync(tok string) (SearchSync, error) {
+	v, err := parseEnum("search sync", searchSyncTokens, tok)
+	return SearchSync(v), err
+}
+
+// ParseFTSDetail returns the [FTSDetail] whose String form is tok; any other
+// token is an error.
+func ParseFTSDetail(tok string) (FTSDetail, error) {
+	v, err := parseEnum("full-text detail", ftsDetailTokens, tok)
+	return FTSDetail(v), err
+}
+
+// ParseFTSContent returns the [FTSContent] whose String form is tok; any other
+// token is an error.
+func ParseFTSContent(tok string) (FTSContent, error) {
+	v, err := parseEnum("full-text content mode", ftsContentTokens, tok)
+	return FTSContent(v), err
+}
+
+// ParseVectorMetric returns the [VectorMetric] whose String form is tok; any
+// other token is an error.
+func ParseVectorMetric(tok string) (VectorMetric, error) {
+	v, err := parseEnum("vector metric", vectorMetricTokens, tok)
+	return VectorMetric(v), err
+}
+
+// ParseVectorEncoding returns the [VectorEncoding] whose String form is tok;
+// any other token is an error.
+func ParseVectorEncoding(tok string) (VectorEncoding, error) {
+	v, err := parseEnum("vector encoding", vectorEncodingTokens, tok)
+	return VectorEncoding(v), err
+}
+
 // SearchSpec is a dialect-neutral description of one search sidecar, resolved
 // from a model's declared index (columns already mapped to their SQL names). It
 // is the hand-off type between the orm front-end and a [SearchProvisioner]
-// backend, so the dialect package needs no dependency on orm.
+// backend, so the dialect package needs no dependency on orm. The zero value of
+// each option is its default.
 type SearchSpec struct {
 	Kind     SearchKind
-	Name     string   // sidecar table name
-	Table    string   // base table the sidecar mirrors
-	Columns  []string // indexed columns (text columns for full-text; the embedding column for vector)
-	PKColumn string   // base-table primary-key column the sidecar is keyed by
-	PKType   string   // canonical Go type of the PK ("int64", "string", …)
-	Sync     string   // resolved sync strategy: "triggers" or "hooks"
+	Name     string     // sidecar table name
+	Table    string     // base table the sidecar mirrors
+	Columns  []string   // indexed columns (text columns for full-text; the embedding column for vector)
+	PKColumn string     // base-table primary-key column the sidecar is keyed by
+	PKType   string     // canonical Go type of the PK ("int64", "string", …)
+	Sync     SearchSync // resolved sync strategy
 
 	// Full-text options.
 	Tokenizer string
 	Prefix    []int
-	Detail    string // "full" | "column" | "none"
-	Content   string // "external" (default) | "intable" | "contentless"
+	Detail    FTSDetail
+	Content   FTSContent
 
 	// Vector options.
 	Dim      int
-	Metric   string // distance token: "l2" | "cosine" | "l1" | "hamming"
-	Encoding string // "float32" (default) | "int8" | "bit"
+	Metric   VectorMetric
+	Encoding VectorEncoding
 }
 
 // RowidKeyed reports whether the sidecar is keyed by the table's implicit integer

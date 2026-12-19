@@ -29,7 +29,7 @@ func syncSearchUpsert[T any](ctx context.Context, ev *Event[T]) error {
 		if err != nil {
 			return err
 		}
-		if spec.Kind != dialect.SearchVector || spec.Sync != "hooks" {
+		if spec.Kind != dialect.SearchVector || spec.Sync != dialect.SearchSyncHooks {
 			continue // trigger-synced (or non-vector) indexes maintain themselves
 		}
 		emb := mv.FieldByName(ix.Fields[0])
@@ -65,7 +65,7 @@ func syncSearchDelete[T any](ctx context.Context, sess liteorm.Session, s *Schem
 		if err != nil {
 			return err
 		}
-		if spec.Kind != dialect.SearchVector || spec.Sync != "hooks" {
+		if spec.Kind != dialect.SearchVector || spec.Sync != dialect.SearchSyncHooks {
 			continue
 		}
 		stmts, err := rs.DeleteSearchRowSQL(spec, key)
