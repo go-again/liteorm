@@ -45,10 +45,11 @@ type RetryPolicy struct {
 	Backoff func(attempt int) time.Duration
 }
 
-// TransactionRetry runs fn in a transaction like Transaction and retries the WHOLE transaction when
-// it fails with a transient, retryable error — a deadlock or serialization
-// failure (IsRetryable), normalized identically across every backend, so the same
-// retry loop is correct on SQLite, Postgres, MySQL, and SQL Server. Each attempt
+// TransactionRetry runs fn in a transaction like Transaction and retries the
+// WHOLE transaction when it fails with a transient, retryable error — a
+// deadlock, a serialization failure or a lock wait timeout (IsRetryable),
+// normalized identically across every backend, so the same retry loop is
+// correct on SQLite, Postgres, MySQL, and SQL Server. Each attempt
 // begins a fresh transaction, so fn must be safe to run more than once. A
 // non-retryable error, or success, returns immediately; the last error is
 // returned once attempts are exhausted. A cancelled context stops the wait

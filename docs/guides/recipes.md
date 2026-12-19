@@ -133,7 +133,7 @@ gone, _ := posts.OnlyDeleted().Find(ctx) // the deleted rows
 
 ## Retry a transaction on a transient failure
 
-`IsRetryable` is true for a deadlock or serialization failure — roll back and try again:
+`IsRetryable` is true for a deadlock, a serialization failure or a lock timeout — roll back and try again:
 
 ```go
 for attempt := 0; attempt < 3; attempt++ {

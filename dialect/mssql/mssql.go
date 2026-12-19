@@ -45,6 +45,8 @@ func normalizeError(err error) error {
 			return fmt.Errorf("%w: %w", liteorm.ErrNotNull, err)
 		case 1205: // deadlock victim
 			return fmt.Errorf("%w: %w", liteorm.ErrDeadlock, err)
+		case 1222: // lock request timeout (LOCK_TIMEOUT or a NOWAIT hint)
+			return fmt.Errorf("%w: %w", liteorm.ErrLockTimeout, err)
 		case 547: // FK and CHECK share 547 — disambiguate on the message
 			if strings.Contains(me.Message, "CHECK") {
 				return fmt.Errorf("%w: %w", liteorm.ErrCheck, err)

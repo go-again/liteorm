@@ -72,7 +72,7 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 
 ### Retrying on contention
 
-Under `serializable` (or `repeatable read`) isolation, a transaction can fail with a serialization or deadlock error that is safe to retry — the database is telling you to run the whole unit of work again. `liteorm.TransactionRetry` does exactly that, re-running the function on a fresh transaction while the error is a retryable one ([`liteorm.IsRetryable`](errors.md) — a deadlock or serialization failure, normalized identically across every backend), and returning any other error (or success) immediately:
+Under `serializable` (or `repeatable read`) isolation, a transaction can fail with a serialization or deadlock error that is safe to retry, and under any isolation a statement can give up waiting for a lock — the database is telling you to run the whole unit of work again. `liteorm.TransactionRetry` does exactly that, re-running the function on a fresh transaction while the error is a retryable one ([`liteorm.IsRetryable`](errors.md) — a deadlock, a serialization failure or a lock timeout, normalized identically across every backend), and returning any other error (or success) immediately:
 
 ```go
 err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{
@@ -152,7 +152,7 @@ if err := repo.Insert(ctx, &dup); err != nil {
 }
 ```
 
-The normalized set spans `liteorm.ErrNoRows`, `ErrUniqueViolation`, `ErrForeignKey`, `ErrNotNull`, `ErrCheck`, `ErrDeadlock`, and `ErrSerialization`, consistent across every backend — so retry-on-`ErrSerialization` logic you write for one database works on all of them.
+The normalized set spans `liteorm.ErrNoRows`, `ErrUniqueViolation`, `ErrForeignKey`, `ErrNotNull`, `ErrCheck`, `ErrDeadlock`, `ErrSerialization`, and `ErrLockTimeout`, consistent across every backend. To decide whether to retry, test `liteorm.IsRetryable(err)` rather than one sentinel: the same contention surfaces as a serialization failure on one backend and a deadlock or lock timeout on another, and `IsRetryable` covers all three, so retry logic you write for one database works on all of them.
 
 ## Where to next
 

@@ -93,8 +93,10 @@ errors.Is(err, liteorm.ErrUniqueViolation)
 errors.Is(err, liteorm.ErrForeignKey)
 errors.Is(err, liteorm.ErrNotNull)
 errors.Is(err, liteorm.ErrCheck)
-errors.Is(err, liteorm.ErrDeadlock)        // serialize/retry
+errors.Is(err, liteorm.ErrDeadlock)
 errors.Is(err, liteorm.ErrSerialization)
+errors.Is(err, liteorm.ErrLockTimeout)
+liteorm.IsRetryable(err) // any of the three above: roll back and retry
 ```
 
 ## Deeper

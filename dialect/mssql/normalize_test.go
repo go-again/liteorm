@@ -20,6 +20,10 @@ func TestNormalizeError(t *testing.T) {
 	check(2601, "", liteorm.ErrUniqueViolation)
 	check(515, "", liteorm.ErrNotNull)
 	check(1205, "", liteorm.ErrDeadlock)
+	check(1222, "Lock request time out period exceeded.", liteorm.ErrLockTimeout)
+	if errors.Is(normalizeError(mssqldriver.Error{Number: 1222}), liteorm.ErrDeadlock) {
+		t.Error("1222 (lock request timeout) must not map to ErrDeadlock")
+	}
 	check(547, "The INSERT statement conflicted with the CHECK constraint", liteorm.ErrCheck)
 	check(547, "The INSERT statement conflicted with the FOREIGN KEY constraint", liteorm.ErrForeignKey)
 

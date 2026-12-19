@@ -268,6 +268,8 @@ func normalizeError(err error) error {
 			return fmt.Errorf("%w: %w", liteorm.ErrDeadlock, err)
 		case "40001":
 			return fmt.Errorf("%w: %w", liteorm.ErrSerialization, err)
+		case "55P03": // lock_not_available: lock_timeout or NOWAIT
+			return fmt.Errorf("%w: %w", liteorm.ErrLockTimeout, err)
 		}
 	}
 	return err

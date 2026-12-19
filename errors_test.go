@@ -38,6 +38,9 @@ func TestIsRetryable(t *testing.T) {
 	if !IsRetryable(ErrDeadlock) || !IsRetryable(fmt.Errorf("tx: %w", ErrSerialization)) {
 		t.Error("IsRetryable should match deadlock and serialization (wrapped too)")
 	}
+	if !IsRetryable(ErrLockTimeout) || !IsRetryable(fmt.Errorf("tx: %w", ErrLockTimeout)) {
+		t.Error("IsRetryable should match a lock wait timeout (wrapped too)")
+	}
 	if IsRetryable(ErrUniqueViolation) || IsRetryable(nil) {
 		t.Error("IsRetryable should not match a non-transient error or nil")
 	}

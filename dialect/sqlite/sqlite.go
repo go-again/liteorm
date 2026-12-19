@@ -430,8 +430,8 @@ func normalizeError(err error) error {
 		return fmt.Errorf("%w: %w", liteorm.ErrSerialization, err)
 	}
 	switch ext & 0xff {
-	case 5, 6: // SQLITE_BUSY / SQLITE_LOCKED
-		return fmt.Errorf("%w: %w", liteorm.ErrDeadlock, err)
+	case 5, 6: // SQLITE_BUSY / SQLITE_LOCKED: the lock wait outlasted the busy timeout
+		return fmt.Errorf("%w: %w", liteorm.ErrLockTimeout, err)
 	}
 	return err
 }

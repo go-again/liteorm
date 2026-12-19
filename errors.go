@@ -14,8 +14,21 @@ var (
 	ErrForeignKey      = errors.New("liteorm: foreign key constraint violation")
 	ErrNotNull         = errors.New("liteorm: not-null constraint violation")
 	ErrCheck           = errors.New("liteorm: check constraint violation")
-	ErrDeadlock        = errors.New("liteorm: deadlock detected")
-	ErrSerialization   = errors.New("liteorm: serialization failure")
+	// ErrDeadlock: the database broke a deadlock by aborting this transaction
+	// (Postgres 40P01, MySQL 1213, SQL Server 1205). Retryable.
+	ErrDeadlock = errors.New("liteorm: deadlock detected")
+	// ErrSerialization: the database could not order this transaction with a
+	// concurrent one (Postgres 40001, SQLite SQLITE_BUSY_SNAPSHOT). Retryable.
+	ErrSerialization = errors.New("liteorm: serialization failure")
+	// ErrLockTimeout: a statement gave up waiting for a lock another
+	// transaction holds — the connection's lock timeout ran out, or a NOWAIT
+	// lock found the row taken. Postgres 55P03 (lock_timeout, NOWAIT), MySQL
+	// 1205 (innodb_lock_wait_timeout) and 3572 (NOWAIT), SQL Server 1222
+	// (LOCK_TIMEOUT, NOWAIT), and SQLite SQLITE_BUSY/SQLITE_LOCKED once the busy
+	// timeout has passed. Retryable: the transaction holding the lock may finish.
+	// On MySQL and SQL Server only the statement fails; the transaction stays
+	// open, so roll it back before retrying.
+	ErrLockTimeout = errors.New("liteorm: lock wait timeout")
 )
 
 // ErrNoRows is returned by single-row reads that find nothing. It IS
@@ -44,8 +57,9 @@ func IsCheckViolation(err error) bool { return errors.Is(err, ErrCheck) }
 // matched nothing).
 func IsNotFound(err error) bool { return errors.Is(err, ErrNoRows) }
 
-// IsRetryable reports whether err is a transient transaction failure (deadlock or
-// serialization) that is safe to retry after rolling back.
+// IsRetryable reports whether err is a transient transaction failure — a
+// deadlock, a serialization failure or a lock wait timeout — that is safe to
+// retry after rolling back.
 func IsRetryable(err error) bool {
-	return errors.Is(err, ErrDeadlock) || errors.Is(err, ErrSerialization)
+	return errors.Is(err, ErrDeadlock) || errors.Is(err, ErrSerialization) || errors.Is(err, ErrLockTimeout)
 }

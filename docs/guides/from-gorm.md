@@ -47,7 +47,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 
 ### Transactions
 
-`liteorm.Transaction(ctx, db, fn)` is the closure helper, like gorm's `db.Transaction` — it commits when `fn` returns nil, rolls back on an error or panic. `liteorm.TransactionRetry` adds something gorm's helper doesn't: automatic retry of the whole closure on a normalized serialization/deadlock failure. You can still drive a transaction directly (a nested `Begin` is a savepoint) when you want manual control:
+`liteorm.Transaction(ctx, db, fn)` is the closure helper, like gorm's `db.Transaction` — it commits when `fn` returns nil, rolls back on an error or panic. `liteorm.TransactionRetry` adds something gorm's helper doesn't: automatic retry of the whole closure on a normalized serialization, deadlock or lock-timeout failure. You can still drive a transaction directly (a nested `Begin` is a savepoint) when you want manual control:
 
 ```go
 err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {

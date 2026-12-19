@@ -16,7 +16,8 @@ func (e codeErr) ExtendedCode() int { return int(e) }
 
 // TestNormalizeError_Codes pins the extended-code mapping, including the codes
 // whose primary code alone would pick the wrong sentinel: SQLITE_BUSY_SNAPSHOT is
-// a snapshot conflict (serialization), not a lock wait.
+// a snapshot conflict (serialization), not a lock wait. BUSY and LOCKED are lock
+// waits that outlasted the busy timeout.
 func TestNormalizeError_Codes(t *testing.T) {
 	cases := []struct {
 		name string
@@ -29,10 +30,11 @@ func TestNormalizeError_Codes(t *testing.T) {
 		{"CONSTRAINT_FOREIGNKEY", 787, liteorm.ErrForeignKey},
 		{"CONSTRAINT_NOTNULL", 1299, liteorm.ErrNotNull},
 		{"CONSTRAINT_CHECK", 275, liteorm.ErrCheck},
-		{"BUSY", 5, liteorm.ErrDeadlock},
-		{"BUSY_RECOVERY", 261, liteorm.ErrDeadlock},
-		{"LOCKED", 6, liteorm.ErrDeadlock},
-		{"LOCKED_SHAREDCACHE", 262, liteorm.ErrDeadlock},
+		{"BUSY", 5, liteorm.ErrLockTimeout},
+		{"BUSY_RECOVERY", 261, liteorm.ErrLockTimeout},
+		{"LOCKED", 6, liteorm.ErrLockTimeout},
+		{"LOCKED_SHAREDCACHE", 262, liteorm.ErrLockTimeout},
+		{"BUSY_TIMEOUT", 773, liteorm.ErrLockTimeout},
 		{"BUSY_SNAPSHOT", 517, liteorm.ErrSerialization},
 	}
 	for _, c := range cases {
@@ -47,7 +49,7 @@ func TestNormalizeError_Codes(t *testing.T) {
 			}
 		})
 	}
-	if err := normalizeError(codeErr(517)); errors.Is(err, liteorm.ErrDeadlock) {
-		t.Fatal("BUSY_SNAPSHOT must not map to ErrDeadlock")
+	if err := normalizeError(codeErr(517)); errors.Is(err, liteorm.ErrDeadlock) || errors.Is(err, liteorm.ErrLockTimeout) {
+		t.Fatal("BUSY_SNAPSHOT must map to ErrSerialization only")
 	}
 }
