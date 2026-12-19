@@ -39,6 +39,24 @@ posts := orm.NewRepo[Post](tx)
 err = posts.Create(ctx, &p)
 ```
 
+## Transaction options
+
+`db.BeginTx(ctx, opts)` begins a transaction with a `liteorm.TxOptions`. `IsoLevel` takes one of the typed constants `liteorm.LevelReadUncommitted`, `LevelReadCommitted`, `LevelRepeatableRead` or `LevelSerializable`; leave it empty for the backend's default level. Any other value is an error from `BeginTx`, so a misspelled level never silently runs at the default:
+
+```go
+tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable})
+```
+
+A backend runs a level it doesn't implement at the next stricter one: Postgres runs read uncommitted as read committed, and a SQLite transaction is always serializable. `ReadOnly` begins a read-only transaction on Postgres and MySQL. On SQLite it only skips taking the write lock up front and doesn't refuse writes, and SQL Server has no read-only transactions and returns an error for one. `Deferrable` is Postgres-only: with `LevelSerializable` and `ReadOnly` it waits for a snapshot that can't fail with a serialization error, which suits long reports. The other backends return an error from `BeginTx` when `Deferrable` is set.
+
+```go
+report, err := db.BeginTx(ctx, liteorm.TxOptions{
+	IsoLevel:   liteorm.LevelSerializable,
+	ReadOnly:   true,
+	Deferrable: true, // Postgres only
+})
+```
+
 ## The closure helper
 
 `liteorm.Transaction` runs a function in a transaction and handles the commit, rollback, and panic-rollback for you — the manual dance above, done correctly once. It commits when the function returns nil, rolls back when it returns an error (returning that error), and rolls back and re-raises if the function panics.

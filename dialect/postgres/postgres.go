@@ -60,7 +60,11 @@ func (c *conn) Begin(ctx context.Context) (liteorm.Tx, error) {
 }
 
 func (c *conn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
-	tx, err := c.pool.BeginTx(ctx, pgTxOpts(opts))
+	o, err := pgTxOpts(opts)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := c.pool.BeginTx(ctx, o)
 	if err != nil {
 		return nil, normalizeError(err)
 	}
@@ -105,7 +109,11 @@ func (p *pinnedConn) Begin(ctx context.Context) (liteorm.Tx, error) {
 }
 
 func (p *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
-	tx, err := p.pc.BeginTx(ctx, pgTxOpts(opts))
+	o, err := pgTxOpts(opts)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := p.pc.BeginTx(ctx, o)
 	if err != nil {
 		return nil, normalizeError(err)
 	}
@@ -151,22 +159,29 @@ func (c *conn) CopyFrom(ctx context.Context, table string, columns []string, src
 	return n, normalizeError(err)
 }
 
-func pgTxOpts(o liteorm.TxOptions) pgx.TxOptions {
+// pgTxOpts maps o to pgx options. An unknown isolation level is an error.
+func pgTxOpts(o liteorm.TxOptions) (pgx.TxOptions, error) {
 	var opt pgx.TxOptions
 	switch o.IsoLevel {
-	case "serializable":
+	case "":
+	case liteorm.LevelSerializable:
 		opt.IsoLevel = pgx.Serializable
-	case "repeatable read":
+	case liteorm.LevelRepeatableRead:
 		opt.IsoLevel = pgx.RepeatableRead
-	case "read committed":
+	case liteorm.LevelReadCommitted:
 		opt.IsoLevel = pgx.ReadCommitted
-	case "read uncommitted":
+	case liteorm.LevelReadUncommitted:
 		opt.IsoLevel = pgx.ReadUncommitted
+	default:
+		return opt, fmt.Errorf("liteorm: unknown isolation level %q", o.IsoLevel)
 	}
 	if o.ReadOnly {
 		opt.AccessMode = pgx.ReadOnly
 	}
-	return opt
+	if o.Deferrable {
+		opt.DeferrableMode = pgx.Deferrable
+	}
+	return opt, nil
 }
 
 // rowsAdapter wraps pgx.Rows as liteorm.Rows. CommandTag/FieldDescriptions/Conn
