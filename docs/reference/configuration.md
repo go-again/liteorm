@@ -58,7 +58,7 @@ Each backend's `Open` takes the portable options above plus a connection argumen
 
 | Backend | Entry point | Connection argument |
 | --- | --- | --- |
-| SQLite | `sqlite.Open(path string, opts ...liteorm.Option)` | A filesystem path or `":memory:"`. Applies the production pragma preset (WAL, busy timeout, foreign keys on). |
+| SQLite | `sqlite.Open(path string, opts ...liteorm.Option)` | A filesystem path, or `":memory:"` for one in-memory database per handle. Applies the production pragma preset (WAL for a file, busy timeout, foreign keys on). |
 | SQLite (full config) | `sqlite.OpenConfig(cfg gosqlite.Config, opts ...liteorm.Option)` | A full `gosqlite.Config` for a custom VFS, non-default pragmas, or pool sizing. |
 | SQLite (encrypted) | `sqlite.OpenEncrypted(path string, key []byte, opts ...liteorm.Option)` | A path plus a 32-byte key (Adiantum at rest). See [Encryption](../guides/encryption.md). |
 | Postgres | `postgres.Open(ctx context.Context, dsn string, opts ...liteorm.Option)` | A libpq connection string or URL, as accepted by pgx. |
