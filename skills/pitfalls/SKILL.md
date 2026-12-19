@@ -43,6 +43,7 @@ The gotchas that trip people up, with the fix.
 
 - **AutoMigrate is additive only** — it never drops columns or alters types. Destructive changes go through `orm.GenerateMigration` + the migrate runner.
 - **A dirty migration ledger blocks `Up`/`Down`** — fix the DB by hand, then `Force` to the correct version.
+- **Named indexes must be unique per schema on SQLite and Postgres.** Index names there are schema-wide, so `index:idx_x` reused on two tables makes `AutoMigrate` fail with "already exists" on every start (as under gorm). Include the table in explicit index names; generated `ux_`/`ix_<table>_<column>` names already do.
 
 ## Hooks
 

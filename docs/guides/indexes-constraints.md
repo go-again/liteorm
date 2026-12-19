@@ -108,7 +108,7 @@ type Snippet struct {
 // → CREATE INDEX "idx_prio" ON "snippet" ("p2", "p1")
 ```
 
-A gorm tag may list several index entries on one field (`gorm:"index:idx_a;index:idx_b"`), putting the field in each index. Besides `priority`, the gorm index sub-options `unique` (`index:,unique` is an unnamed unique index), `class:UNIQUE`, `sort:asc` and `where:<predicate>` (a partial index, not available on MySQL) are honoured.
+A gorm tag may list several index entries on one field (`gorm:"index:idx_a;index:idx_b"`), putting the field in each index. Besides `priority`, the gorm index sub-options `unique` (`index:,unique` is an unnamed unique index), `class:UNIQUE`, `sort:asc` and `where:<predicate>` (a partial index; MySQL accepts only one form, see below) are honoured.
 
 In the native `orm` tag, an index sub-option given as its own comma-separated option (`index:idx,priority:2`, `index:idx,where:…`) is an error, since it can't say which index it belongs to: write the priority as `index:<name>:<priority>`, and use the gorm tag for a `where:` predicate.
 
@@ -118,7 +118,7 @@ Anything that can't be honoured is an error when the model's schema is resolved,
 - two different `where:` predicates on one index name, or one field listed in an index twice with different priorities (an identical repeat, such as gorm's `unique;uniqueIndex`, is the same index);
 - a gorm index sub-option LiteORM doesn't support (`expression:`, `length:`, `type:`, `class:FULLTEXT`, `sort:desc`, …) — it is never folded into the index name;
 - a value on `unique` other than `true`/`false` (name a unique index with `uniqueindex:<name>` instead);
-- a `where:` predicate on MariaDB or MySQL before 8.0.13 (no partial indexes), reported by `AutoMigrate` before any DDL.
+- on MySQL 8.0.13 and later, a `where:` predicate other than `<column> IS NULL`: MySQL has no partial indexes, and only that form can be built as a functional index; on MariaDB and MySQL before 8.0.13, any `where:` predicate. Both are reported by `AutoMigrate` before any DDL.
 
 ## Composite primary keys
 
@@ -182,11 +182,15 @@ Two near-misses are reported instead of acted on, because creating the model's i
 Each live index is claimed by at most one model index, in a fixed order that doesn't depend on field, tag or catalog order:
 
 1. A model index takes the live index with its own name if the definitions match.
-2. A model index still without one takes a live index with the same definition under another name — but never a live index named after another model index: that one is left for the model index with its name.
-3. A model index still without one takes the live index with its own name (the definitions differ, so it is reported as superseded), or else an unclaimed live index with the same columns and uniqueness but another predicate (again never one named after another model index).
-4. Whatever is left is created. No index is ever created under a name a live index holds, so `AutoMigrate` can't fail with "index already exists": a live index with the model index's name is always reported as superseded instead.
+2. A model index still without one takes a live index with the same definition under another name. A live index named after another model index is reserved for that index, until that index has found its own exact match elsewhere; then it is free for any model index whose definition it has.
+3. A model index still without one takes the live index with its own name (the definitions differ, so it is reported as superseded), or else an unclaimed live index with the same columns and uniqueness but another predicate (never one still reserved for another model index).
+4. Whatever is left is created. No index is ever created under a name a live index on the table holds, so `AutoMigrate` can't fail on its own table with "index already exists": a model index that reaches this step had no exact match, so the live index with its name was reserved for it and is reported as superseded instead.
+
+For example, with model indexes `idx_a (x)` and `idx_b (y)` and live indexes `idx_a (y)` and `idx_other (x)`, `idx_a` is satisfied by `idx_other`, and the live `idx_a`, no longer needed by its namesake, satisfies `idx_b`: nothing is built or reported, though the names are crossed.
 
 So a live index the model still declares is never reported as superseded by another model index, and when two model indexes could replace the same live index, only one does: one with a generated name (`ux_`/`ix_…`) before one you named, otherwise the first by name. The other is created. For example, with a leftover single-column `idx_cv_file (file_type)` and a model that declares both a plain index on `file_type` and a composite `idx_cv_file (file_type, file_name)`, the leftover is reported as superseded by the composite index and the plain index is created next to it.
+
+Index names are compared per table, but SQLite and Postgres keep index names unique across the whole schema (MySQL and SQL Server per table). On those two, an explicitly named index — `index:idx_x` — whose name an index on another table already uses fails with "already exists" on every `AutoMigrate`, as it does under gorm. Give each named index a name unique in the schema, for instance by including the table name; the generated `ux_`/`ix_<table>_<column>` names already are.
 
 A live index that no model index claims is reported in `orm.Diff`'s `RemovedIndexes` (`AutoMigrate` doesn't look at it), and `orm.GenerateMigration` emits its `DROP INDEX` **commented out**, for review. That is how an index you removed from the model shows up, and how a database whose indexes are stricter than the model's becomes visible — for example per-column unique indexes on `a` and `b` where the model now declares one composite unique index on `(a, b)`. Two kinds of unclaimed index are not reported: a non-unique index whose first column is a foreign-key column (a foreign key may need it; MySQL creates one for every foreign key), and an expression index.
 
