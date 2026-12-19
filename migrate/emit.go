@@ -18,9 +18,9 @@ import (
 // a model diff (orm.GenerateMigration) drops straight into the runner an adopter
 // already uses. dir is created if missing.
 //
-// An empty up is an error. An empty down is written as a single comment so the
-// step is explicitly irreversible rather than silently empty — [Migrator.Down]
-// then reports it as irreversible instead of treating "no statements" as success.
+// An empty up is an error. An empty down is written as a single comment that
+// marks the step irreversible; [Load] reads a down file with no statements as an
+// empty [Migration.Down], so [Migrator.Down] refuses to roll the step back.
 func WritePair(dir string, version uint64, name, up, down string) (upPath, downPath string, err error) {
 	if strings.TrimSpace(up) == "" {
 		return "", "", fmt.Errorf("migrate: WritePair: empty up migration for %q", name)

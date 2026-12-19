@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -53,6 +54,17 @@ var (
 // it is an error, and so is a goose StatementBegin marker without its
 // StatementEnd.
 //
+// Each version is defined once: two files for one direction of a version (two
+// up files, or two single files such as 001_a.sql and 1_b.sql, which parse to
+// the same version), a single file and a split file at one version, or an
+// up/down pair whose names differ are an error naming both files.
+//
+// A down body with no statements, empty or only comments and blank lines (the
+// comment [WritePair] writes for an empty down, or a goose Down section holding
+// only comments), is loaded as an empty [Migration.Down]: the step is
+// irreversible, and [Migrator.Down] refuses it. An up body with no statements
+// is allowed; applying it only records its version.
+//
 // Returned migrations are sorted by version.
 func Load(fsys fs.FS) ([]Migration, error) {
 	ents, err := fs.ReadDir(fsys, ".")
@@ -77,6 +89,9 @@ func Load(fsys fs.FS) ([]Migration, error) {
 			mig = &Migration{Version: ver, Name: name}
 			byV[ver] = mig
 		}
+		if err := checkDuplicate(mig, e.Name(), name, dir); err != nil {
+			return nil, err
+		}
 		switch dir {
 		case "up", "down":
 			noTx, err := splitFileNoTx(string(content))
@@ -100,17 +115,56 @@ func Load(fsys fs.FS) ([]Migration, error) {
 	}
 	out := make([]Migration, 0, len(byV))
 	for _, m := range byV {
-		for _, part := range []struct{ file, body string }{{m.upFile, m.Up}, {m.downFile, m.Down}} {
-			if _, err := parseStatements(part.body); err != nil {
-				return nil, fmt.Errorf("migrate: %s: %w", part.file, err)
-			}
+		if _, err := parseStatements(m.Up); err != nil {
+			return nil, fmt.Errorf("migrate: %s: %w", m.upFile, err)
+		}
+		down, err := parseStatements(m.Down)
+		if err != nil {
+			return nil, fmt.Errorf("migrate: %s: %w", m.downFile, err)
+		}
+		if len(down) == 0 {
+			// A down body with no statements (empty, or only comments, as
+			// WritePair writes for an irreversible step) has nothing to undo:
+			// the step is irreversible.
+			m.Down, m.DownNoTx = "", false
 		}
 		out = append(out, *m)
 	}
-	slices.SortFunc(out, func(a, b Migration) int {
-		return int(a.Version) - int(b.Version)
-	})
+	sortMigs(out)
 	return out, nil
+}
+
+// checkDuplicate reports a migration file whose version another file already
+// claims for the same direction, or that cannot pair with it: two files for one
+// direction (two up files, or two single files such as 001_a.sql and 1_b.sql),
+// a single file and a split file, or an up/down pair whose names differ. mig is
+// the version's entry so far; file, name and dir describe the file being added
+// (dir is "" for a single file).
+func checkDuplicate(mig *Migration, file, name, dir string) error {
+	dup := func(other, why string) error {
+		return fmt.Errorf("migrate: %s and %s both define version %d (%s)", other, file, mig.Version, why)
+	}
+	if dir == "" {
+		if other := cmp.Or(mig.upFile, mig.downFile); other != "" {
+			return dup(other, "a single-file migration holds both directions of its version")
+		}
+		return nil
+	}
+	same, other := mig.upFile, mig.downFile
+	if dir == "down" {
+		same, other = other, same
+	}
+	switch {
+	case same != "":
+		return dup(same, "a direction may have only one file")
+	case other == "":
+		return nil
+	case !strings.HasSuffix(other, ".up.sql") && !strings.HasSuffix(other, ".down.sql"):
+		return dup(other, "a single-file migration cannot be paired with a split file")
+	case mig.Name != name:
+		return dup(other, "the up and down files of a pair must have the same name")
+	}
+	return nil
 }
 
 func parseName(file string) (version uint64, name, dir string, ok bool) {

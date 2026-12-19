@@ -238,3 +238,84 @@ func TestLoadRejectsUnmatchedStatementMarkers(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadRejectsDuplicateVersions(t *testing.T) {
+	cases := []struct {
+		name  string
+		files []string
+	}{
+		{"two up files", []string{"001_a.up.sql", "001_b.up.sql"}},
+		{"two down files", []string{"001_a.down.sql", "1_a.down.sql"}},
+		{"two single files", []string{"001_a.sql", "1_b.sql"}},
+		{"single and split", []string{"001_a.sql", "001_a.up.sql"}},
+		{"split and single", []string{"001_a.down.sql", "1_b.sql"}},
+		{"pair names differ", []string{"001_a.up.sql", "001_b.down.sql"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fsys := fstest.MapFS{}
+			for _, f := range c.files {
+				fsys[f] = &fstest.MapFile{Data: []byte("SELECT 1;")}
+			}
+			_, err := Load(fsys)
+			if err == nil {
+				t.Fatalf("Load(%v) = nil, want a duplicate-version error", c.files)
+			}
+			for _, f := range c.files {
+				if !strings.Contains(err.Error(), f) {
+					t.Errorf("error %q does not name %s", err, f)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadPairsSplitFiles(t *testing.T) {
+	migs, err := Load(fstest.MapFS{
+		"001_a.up.sql":   {Data: []byte("CREATE TABLE a (x int);")},
+		"001_a.down.sql": {Data: []byte("DROP TABLE a;")},
+		"2_b.down.sql":   {Data: []byte("DROP TABLE b;")},
+		"002_b.up.sql":   {Data: []byte("CREATE TABLE b (x int);")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(migs) != 2 || migs[1].Up == "" || migs[1].Down == "" {
+		t.Fatalf("Load = %+v, want two paired migrations", migs)
+	}
+}
+
+func TestLoadCommentOnlyDownIsIrreversible(t *testing.T) {
+	migs, err := Load(fstest.MapFS{
+		"001_split.up.sql":   {Data: []byte("CREATE TABLE a (x int);")},
+		"001_split.down.sql": {Data: []byte("-- liteorm:no-transaction\n-- nothing to undo\n\n/* really */\n")},
+		"002_goose.sql":      {Data: []byte("-- +goose Up\nCREATE TABLE b (x int);\n-- +goose Down\n-- irreversible\n\n")},
+		"003_empty.sql":      {Data: []byte("-- +goose Up\nCREATE TABLE c (x int);\n-- +goose Down\n")},
+		"004_sql.sql":        {Data: []byte("-- +goose Up\nCREATE TABLE d (x int);\n-- +goose Down\nDROP TABLE d;")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migs[:3] {
+		if m.Down != "" || m.DownNoTx {
+			t.Errorf("v%d: Down = %q, DownNoTx = %v; want an empty, irreversible down", m.Version, m.Down, m.DownNoTx)
+		}
+	}
+	if strings.TrimSpace(migs[3].Down) != "DROP TABLE d;" {
+		t.Errorf("v4: Down = %q", migs[3].Down)
+	}
+}
+
+func TestLoadSortsLargeVersions(t *testing.T) {
+	migs, err := Load(fstest.MapFS{
+		"18446744073709551615_last.sql": {Data: []byte("SELECT 1;")},
+		"9223372036854775808_mid.sql":   {Data: []byte("SELECT 1;")},
+		"1_first.sql":                   {Data: []byte("SELECT 1;")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if migs[0].Version != 1 || migs[1].Version != 1<<63 || migs[2].Version != ^uint64(0) {
+		t.Fatalf("versions = %d, %d, %d; want ascending", migs[0].Version, migs[1].Version, migs[2].Version)
+	}
+}
