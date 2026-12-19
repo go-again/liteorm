@@ -87,7 +87,7 @@ err = posts.Select("title", "body").Update(ctx, &p)
 err = posts.Omit("internal_notes").Update(ctx, &p)
 ```
 
-A name passed to `Updates`, `Select` or `Omit` that matches no field or column of the model is an error from the write, naming the token, so a typo never silently widens or narrows a write. An update is always keyed by the full primary key, whatever the scope names. Auto timestamps are stamped on the struct either way, but the scope decides which columns are written: under `Select` only the named columns are written, so an `autoupdatetime` column (or, on `Create`, a caller-assigned key) is written only when you name it; under `Omit` everything else is written. The soft-delete scope still applies, so a keyed `Save`/`Updates` that reaches a soft-deleted row returns `liteorm.ErrNoRows` rather than silently resurrecting it.
+A name passed to `Updates`, `Select` or `Omit` that matches no field or column of the model is an error from the write, naming the token, so a typo never silently widens or narrows a write. An update is always keyed by the full primary key, whatever the scope names. Auto timestamps are stamped on the struct either way, but the scope decides which columns are written: under `Select` only the named columns are written, so an `autoupdatetime` column is written only when you name it, while an insert always writes a caller-assigned key; under `Omit` everything else is written. The soft-delete scope still applies, so a keyed `Save`/`Updates` that reaches a soft-deleted row returns `liteorm.ErrNoRows` rather than silently resurrecting it.
 
 ## Batches: CreateInBatches and FindInBatches
 

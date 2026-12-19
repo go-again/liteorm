@@ -53,8 +53,10 @@ func (r *Repo[T]) OnlyDeleted() *Repo[T] { c := *r; c.scope = OnlyDeleted; retur
 
 // Select returns a Repo view whose writes (Create, Update, Save, Upsert,
 // CreateInBatches) touch only the named columns. Tokens match a column name or a
-// Go field name; a token that names neither makes the write return an error. The
-// primary key and auto timestamps are still handled.
+// Go field name; a token that names neither makes the write return an error. An
+// insert also writes the caller-assigned primary-key columns, named or not; an
+// auto-increment key is generated as usual. Auto-timestamp fields are stamped in
+// memory but written only when named.
 func (r *Repo[T]) Select(cols ...string) *Repo[T] { c := *r; c.selectCols = cols; return &c }
 
 // Omit returns a Repo view whose writes never touch the named columns (matched
@@ -62,14 +64,19 @@ func (r *Repo[T]) Select(cols ...string) *Repo[T] { c := *r; c.selectCols = cols
 // return an error.
 func (r *Repo[T]) Omit(cols ...string) *Repo[T] { c := *r; c.omitCols = cols; return &c }
 
-// writeColumns applies any Select/Omit scope on top of the schema's writable set.
-// It errors on a Select or Omit token that names no field of T.
+// writeColumns applies any Select/Omit scope on top of the schema's writable set;
+// on an insert, Select keeps the writable primary-key columns. It errors on a Select or Omit token that names no field of T.
 func (r *Repo[T]) writeColumns(s *Schema, forUpdate bool) ([]string, error) {
 	cols := s.WriteColumns(forUpdate)
 	if len(r.selectCols) > 0 {
 		sel, err := colSet[T](s, "Select", r.selectCols)
 		if err != nil {
 			return nil, err
+		}
+		if !forUpdate {
+			for _, pk := range s.PKs {
+				sel[pk.Column] = true
+			}
 		}
 		cols = filterCols(cols, func(c string) bool { return sel[c] })
 	}

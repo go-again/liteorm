@@ -328,3 +328,61 @@ func assertUnpaged(t *testing.T, rec *recordSession, wantLimitOne bool) {
 		t.Errorf("lookup %q: want LIMIT 1 = %v", q, wantLimitOne)
 	}
 }
+
+type selKeyDoc struct {
+	Code  string `orm:"code,pk,noauto"`
+	Title string
+	Body  string
+}
+
+func (selKeyDoc) TableName() string { return "sel_key_docs" }
+
+type selKeyPair struct {
+	A     int64 `orm:"a,pk"`
+	B     int64 `orm:"b,pk"`
+	Title string
+	Body  string
+}
+
+func (selKeyPair) TableName() string { return "sel_key_pairs" }
+
+// A Select scope narrows the written value columns; an insert still writes the
+// caller-assigned key columns, which identify the row.
+func TestSelectCreateKeepsAssignedKey(t *testing.T) {
+	ctx := context.Background()
+	t.Run("noauto", func(t *testing.T) {
+		rec := &recordSession{d: sqlgen.SQLite}
+		r := NewRepo[selKeyDoc](rec).Select("title")
+		if err := r.Create(ctx, &selKeyDoc{Code: "k1", Title: "t", Body: "b"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.CreateInBatches(ctx, []*selKeyDoc{{Code: "k2", Title: "t"}}, 10); err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range rec.stmts {
+			got, _ := upsertColumns(t, q)
+			if want := []string{"code", "title"}; !slices.Equal(got, want) {
+				t.Errorf("inserted columns = %v, want %v\n%s", got, want, q)
+			}
+		}
+	})
+	t.Run("composite", func(t *testing.T) {
+		rec := &recordSession{d: sqlgen.SQLite}
+		if err := NewRepo[selKeyPair](rec).Select("Body").Create(ctx, &selKeyPair{A: 1, B: 2, Body: "b"}); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := upsertColumns(t, rec.stmts[0])
+		if want := []string{"a", "b", "body"}; !slices.Equal(got, want) {
+			t.Errorf("inserted columns = %v, want %v\n%s", got, want, rec.stmts[0])
+		}
+	})
+	t.Run("update unchanged", func(t *testing.T) {
+		rec := &recordSession{d: sqlgen.SQLite}
+		if err := NewRepo[selKeyDoc](rec).Select("title").Update(ctx, &selKeyDoc{Code: "k1", Title: "t"}); err != nil {
+			t.Fatal(err)
+		}
+		if q := rec.stmts[0]; !strings.Contains(q, `SET "title" = ?`) || strings.Contains(q, `SET "code"`) {
+			t.Errorf("update = %q, want only title set", q)
+		}
+	})
+}
