@@ -2,7 +2,7 @@
 
 LiteORM logs every executed SQL statement so that during development you can watch the queries go by and trace each one back to the line of Go that issued it. Each log event carries the SQL, the bind arguments, how long it took, the rows affected (for writes), the originating source location, and the error if any.
 
-Logging goes through a standard `*slog.Logger`, so you pick the output: a colored, human-readable handler for development, or any structured handler (JSON, text, or an OpenTelemetry bridge) for production. Statement events are emitted at `slog.LevelDebug`, so **logging is silent unless the logger is enabled for debug** — there is no overhead in production where the level is higher.
+Logging goes through a standard `*slog.Logger`, so you pick the output: a colored, human-readable handler for development, or any structured handler (JSON, text, or an OpenTelemetry bridge) for production. Statement events are emitted at `slog.LevelDebug`, so **logging is silent unless the logger is enabled for debug** — with no debug logger and no [observer](observability.md) registered, a statement isn't timed or logged at all.
 
 ## Colored development output
 
@@ -68,7 +68,7 @@ The event uses the message strings `liteorm.query` / `liteorm.exec` and the attr
 Logging is purely level-gated:
 
 - **On** — give LiteORM a logger enabled for `slog.LevelDebug` (`devlog.New(...)` is at debug by default; for a standard handler set `Level: slog.LevelDebug`).
-- **Off** — use any logger above debug (the default `slog.Default()` is at info, and `devlog` takes `Level: slog.LevelInfo`), and statements are not logged and not timed.
+- **Off** — use any logger above debug (the default `slog.Default()` is at info, and `devlog` takes `Level: slog.LevelInfo`), and statements are not logged. They are still timed when an [observer](observability.md) is registered, since the observer receives the duration; with neither, nothing is measured.
 
 So a common pattern is to enable debug logging via a flag or env var:
 

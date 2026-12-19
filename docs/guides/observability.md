@@ -79,7 +79,7 @@ Tracing is what the threaded context is *for*. Open a span in `BeforeQuery`, ret
 type tracing struct{ tracer trace.Tracer }
 
 func (t tracing) BeforeQuery(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
-	ctx, span := t.tracer.Start(ctx, "db."+ev.Op,
+	ctx, _ = t.tracer.Start(ctx, "db."+ev.Op,
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(
 			semconv.DBSystemKey.String("sql"),

@@ -1,6 +1,6 @@
 # Code generation
 
-LiteORM's runtime is fully usable without generating anything: `query.Col[V]("name")` builds typed predicate tokens, and the orm front-end reflects over your structs. Code generation buys you *compile-time* safety on top of that runtime — typed column constants the compiler checks, model structs lifted from a live database, and typed Go functions for hand-written SQL. The generator is in `liteorm.org/gen`; a sqlc plugin and a gorm-tag porter round out the toolkit.
+LiteORM's runtime is fully usable without generating anything: `query.Col[V]("name")` builds typed predicate tokens, and the orm front-end reflects over your structs. Code generation buys you *compile-time* safety on top of that runtime — a typed column variable the compiler checks, model structs lifted from a live database, and typed Go functions for hand-written SQL. The generator is in `liteorm.org/gen`; a sqlc plugin and a gorm-tag porter round out the toolkit.
 
 Pick the mode that fits where your source of truth lives:
 

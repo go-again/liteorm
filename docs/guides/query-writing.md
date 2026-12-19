@@ -37,7 +37,7 @@ err = repo.Delete(ctx, p.ID)
 
 ## Bulk insert
 
-`InsertMany(ctx, vs)` inserts a slice efficiently — using the backend's native bulk path when available (Postgres `CopyFrom`), otherwise chunked multi-row `VALUES`. It does not read primary keys back, so use `Insert` per row when you need each generated id.
+`InsertMany(ctx, vs)` inserts a slice efficiently — using the backend's native bulk path when available (Postgres `CopyFrom`, on a `*liteorm.DB` only), otherwise chunked multi-row `VALUES`, which is also what it uses inside a transaction. It does not read primary keys back, so use `Insert` per row when you need each generated id.
 
 ```go
 err := repo.InsertMany(ctx, []Product{
@@ -82,7 +82,7 @@ For the common atomic read-modify-write, `Inc`/`Dec` are typed sugar over `SetEx
 
 ```go
 _, err := query.Update[Product](db).
-	Inc("view_count", 1). // view_count = view_count + 1, atomically
+	Inc("stock", 1). // stock = stock + 1, atomically
 	Filter(query.Col[int64]("id").Eq(id)).
 	Exec(ctx)
 ```

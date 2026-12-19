@@ -41,12 +41,12 @@ A per-type `TableName()` always beats the process-wide setting. The table name f
 
 ## Primary keys and auto-increment
 
-A field named `ID` (column `id`) is the primary key by convention. An integer primary key is treated as auto-increment — the database assigns it and `Create` reads the generated value back into your struct. Override:
+A field named `ID` (column `id`) is the primary key by convention. Every single-column integer primary key — the conventional `ID` or a field you tag `pk` — is auto-increment unless you tag it `noauto`: the database assigns it and `Create` reads the generated value back into your struct. Override:
 
 | I want… | Do this |
 | --- | --- |
-| a different field as the key | tag it `orm:",pk"` (or `orm:"code,pk"` to name its column too) |
-| force auto-increment on a key | tag it `orm:",pk,autoincrement"` |
+| a different field as the key | tag it `orm:",pk"` (or `orm:"code,pk"` to name its column too); an integer key is still auto-increment |
+| auto-increment on a key that isn't an integer type | tag it `orm:",pk,autoincrement"` |
 | a caller-assigned integer key (no auto-increment) | tag it `orm:",pk,noauto"` |
 | a key spanning several columns | tag each field `orm:",pk"` — see [composite keys](composite-keys.md) |
 
@@ -63,7 +63,9 @@ The two namings can disagree on that name for an acronym type, because gorm name
 ```go
 type Post struct {
 	ID       int64
-	Author   *Author `orm:"fk:writer_id"`             // FK column is writer_id, not author_id
+	WriterID int64   `orm:"writer_id"`
+	EditorID int64   `orm:"editor_id"`
+	Author   *Author `orm:"fk:writer_id"`               // FK column is writer_id, not author_id
 	Editor   *Author `orm:"fk:editor_id,references:ID"` // and the key it references
 }
 ```

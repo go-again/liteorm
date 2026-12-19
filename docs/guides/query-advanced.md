@@ -1,6 +1,6 @@
 # Advanced SQL
 
-This is the part of the [query builder](query.md) that most ORMs leave you writing raw strings for: common table expressions and recursive CTEs, window functions, set operations, `DISTINCT ON`, row locking, and scalar subqueries — all typed, all column-validated, all rendered for the backend you're on. Every one of these gates *honestly*: on a dialect that can't do it, you get a clear build-time error, never surprising SQL. This page builds on [reading data](query-reading.md) and [joins & subqueries](query-joins.md).
+This is the part of the [query builder](query.md) that covers the larger SQL shapes: common table expressions and recursive CTEs, window functions, set operations, `DISTINCT ON`, row locking, and scalar subqueries — all typed, all column-validated, all rendered for the backend you're on. Every one of these gates *honestly*: on a dialect that can't do it, you get a clear build-time error, never surprising SQL. This page builds on [reading data](query-reading.md) and [joins & subqueries](query-joins.md).
 
 For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/query](https://pkg.go.dev/liteorm.org/query).
 
@@ -54,7 +54,7 @@ ranked, err := query.Into[Sale, Ranked](ctx,
 		"rank"))
 ```
 
-The functions: ranking `RowNumber()` / `Rank()` / `DenseRank()`, offset `Lag(col, n)` / `Lead(col, n)`, and running aggregates `WindowSum` / `WindowAvg` / `WindowCount` / `WindowMin` / `WindowMax(col)`. Each is finished with `.Over(window, alias)`, and the window is `query.Over().PartitionBy(...Field).OrderBy(...term)`. Window functions need a modern engine (SQLite 3.25+, Postgres, MySQL 8+, SQL Server).
+The functions: ranking `RowNumber()` / `Rank()` / `DenseRank()`, offset `Lag(col, n)` / `Lead(col, n)`, and running aggregates `WindowSum` / `WindowAvg` / `WindowCount` / `WindowMin` / `WindowMax(col)`. Each is finished with `.Over(window, alias)`, and the window is `query.Over().PartitionBy(...Field).OrderBy(...term)`. Window functions render on all four backends.
 
 ## Scalar subqueries
 
@@ -94,7 +94,7 @@ both, _ := a.Intersect(b).All(ctx)  // + IntersectAll
 only, _ := a.Except(b).All(ctx)     // + ExceptAll
 ```
 
-`INTERSECT` / `EXCEPT` are supported on SQLite, Postgres, and SQL Server; on MySQL they raise a clear build error (MySQL only added them in 8.0.31, so LiteORM doesn't advertise them there). A row lock can't be set on a compound arm — apply it to the whole compound.
+`INTERSECT` / `EXCEPT` are supported on SQLite, Postgres, and SQL Server; on MySQL they raise a clear build error, since the MySQL dialect doesn't enable them. A row lock can't be set on a compound arm — apply it to the whole compound.
 
 ## DISTINCT ON (Postgres)
 

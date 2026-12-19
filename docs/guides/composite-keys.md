@@ -58,10 +58,11 @@ For a composite-key model, reach these batch shapes with an explicit [`query.Sel
 
 ## Composite keys and associations
 
-Association loading joins on a **single** foreign-key column, so a relation whose join key is a composite key isn't inferred from struct shape. Model those links explicitly:
+Relations join on a **single** key column, so a composite key can't be the owner side of a relation:
 
-- The natural table for a `(tenant_id, user_id)` membership is itself a **join table** connecting a tenant and a user. Model the tenant↔user link as a many-to-many via that table and load it with `orm.Load`, treating `Membership` as an ordinary keyed row when you need its `Role` column.
-- When you need a belongs-to from a composite-key model, keep the pointing column single (e.g. `TenantID`) and let that drive the relation; a composite key does not block ordinary single-column FKs elsewhere on the struct.
+- A has-many, has-one, many-to-many, or polymorphic relation field on a composite-key model is a schema error: resolving the model fails with an error naming the field, and every orm call on the model returns that error. Keep such a field out of the schema with `orm:"-"`, and fetch the related rows with an explicit [`query.Select`](query.md) on the same session.
+- A many-to-many whose target has a composite key is an error for the same reason, and so is a belongs-to pointing at a composite-key target unless `references:` names a single target column.
+- A belongs-to **from** a composite-key model works: keep the pointing column single (e.g. `TenantID` referencing `Tenant.ID`) and let it drive the relation. A composite key doesn't block ordinary single-column foreign keys on the struct.
 
 See [associations](associations.md) for how `orm.Load` and the `orm.Assoc` handle work.
 
@@ -90,4 +91,4 @@ One interaction is worth knowing: the [partial unique index](soft-delete.md) tha
 - [CRUD with the Repo](crud.md) — `Get`/`Update`/`Delete` and the batch helpers.
 - [Soft delete](soft-delete.md) — the partial unique index and `Restore`.
 - [Migrations](migrations.md) — how the key is emitted and why it's create-time.
-- [Associations](associations.md) — modeling links that a composite key can't infer.
+- [Associations](associations.md) — the relations a composite-key model can and can't declare.

@@ -34,7 +34,7 @@ The column type follows the codec's storage, not the Go field's type: `json` sto
 
 A field with a codec is one column whatever its Go type: a struct, `*struct` or `[]struct` field tagged `codec:json` (or gorm `serializer:json`) is stored as JSON in its own column, never taken for an association.
 
-A codec naming a name that is not registered fails `AutoMigrate` loudly, naming the field — never a silent fallback to the raw value.
+A codec naming a name that is not registered is an error, never a silent fallback to the raw value: the model's schema fails to resolve, so every orm call on it (`AutoMigrate`, the `Repo` verbs) returns an error naming the field, and a `query` read or write that touches the field returns an error naming the codec.
 
 ## Write your own
 
@@ -76,6 +76,8 @@ type Post struct {
 
 - **Register before first use.** Codecs are resolved when a model's schema (or scan plan) is first built. Register them at `init` or early in startup, before the first query or `AutoMigrate`; the last registration for a name wins, so you can override a built-in.
 - **NULL is preserved.** A nil-pointer field stores `NULL` rather than an encoded zero, and a `NULL` column decodes to the field's zero value — the codec is not invoked for either.
+- **Value columns only.** A codec on a primary-key field is a schema error: keys are matched raw in `WHERE` clauses, so an encoded key would never match. Foreign-key, join-table and polymorphic-type columns are written raw by the association code too, so keep codecs off them as well.
+- **`gob` trusts its input.** `encoding/gob` is not hardened against adversarial input, so use the `gob` codec only on columns that your own code writes; for data anyone else can write, use `json` or your own codec.
 - **Reads are decoded everywhere.** Every typed read path decodes — `orm` repository reads, `query.Select`, `query.Raw[T]` into the model type, `RETURNING` read-backs, and eager-loaded rows. A raw read into a *different* struct whose field has no codec tag sees the stored (encoded) value, which is how you inspect the bytes at rest.
 
 ## See also

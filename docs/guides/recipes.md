@@ -15,7 +15,7 @@ page, _ := query.Select[User](db).
 // next cursor = page[len(page)-1].ID
 ```
 
-Classic offset pagination (portable to MSSQL's `OFFSET…FETCH`):
+Classic offset pagination (rendered as `OFFSET…FETCH` on SQL Server):
 
 ```go
 page, _ := query.Select[User](db).Order(query.Asc(id)).Limit(pageSize).Offset(n).All(ctx)
@@ -24,9 +24,15 @@ page, _ := query.Select[User](db).Order(query.Asc(id)).Limit(pageSize).Offset(n)
 ## Insert many rows
 
 ```go
+// orm: hooks, auto timestamps and generated keys read back; one multi-row INSERT
+// per chunk, capped at 900 bound values.
 users := []*User{{Name: "a"}, {Name: "b"}, {Name: "c"}}
-_ = orm.NewRepo[User](db).CreateInBatches(ctx, users, 500) // one multi-row INSERT per chunk, capped at 900 bound values
-// query side: query.NewRepo[User](db).InsertMany(ctx, users) (uses pgx CopyFrom when available)
+_ = orm.NewRepo[User](db).CreateInBatches(ctx, users, 500)
+
+// query: no hooks and no keys read back. Postgres COPY on a *DB; chunked
+// multi-row VALUES inside a transaction and on the other backends.
+rows := []User{{Name: "d"}, {Name: "e"}}
+_ = query.NewRepo[User](db).InsertMany(ctx, rows)
 ```
 
 ## Upsert (insert or update on conflict)
@@ -47,7 +53,7 @@ users, _ := orm.NewRepo[User](db).GetByKeys(ctx, 1, 2, 3) // one WHERE id IN (..
 
 ## Process a large table without loading it all
 
-Stream row-by-row with `Iter` (a Go 1.23 range-over-func):
+Stream row-by-row with `Iter`, an `iter.Seq2` you range over:
 
 ```go
 for u, err := range query.Select[User](db).Where("active = ?", true).Iter(ctx) {
@@ -91,7 +97,7 @@ orm.Load[Author, Post](ctx, db, authors, "Posts",
 emails, _ := query.Pluck(ctx, query.Select[User](db).Filter(active), query.Col[string]("email")) // []string
 
 // a raw scalar expression (aggregate, function, rowid):
-max, _ := query.PluckExprFirst[Post, int64](ctx, query.Select[Post](db), "MAX(view_count)")
+maxViews, _ := query.PluckExprFirst[Post, int64](ctx, query.Select[Post](db), "MAX(views)")
 ```
 
 ## Prefix or substring search (wildcards escaped)

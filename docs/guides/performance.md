@@ -1,13 +1,13 @@
 # Performance
 
-LiteORM is fast because of what it doesn't do: no reflection on the query hot path, no loading a whole result set when you can stream it, and no per-row round trips when you can insert in bulk. This guide covers the knobs that matter in production — the reflection-free predicate path, streaming with `iter.Seq2`, bulk insert, connection-pool visibility, and SQLite pragma tuning.
+LiteORM is fast because of what it doesn't repeat: reflection over a model type happens once and is cached, a result set is streamed when you don't need it all, and many rows go in one statement instead of one round trip each. This guide covers the knobs that matter in production — the cached predicate and scan path, streaming with `iter.Seq2`, bulk insert, connection-pool visibility, and SQLite pragma tuning.
 
-## The reflection-free hot path
+## Reflection once per type
 
-Typed predicates are the fast path. `query.Col[V]("...")` operators build SQL through `internal/sqlgen` without reflecting over your struct at query time — the column set is resolved once per type and cached, and building a `WHERE` clause is string assembly over that cache, not a walk of struct tags. Row scanning uses a scan plan that is likewise computed once per type and reused, so a tight read loop pays no repeated reflection cost.
+Typed predicates are the fast path. `query.Col[V]("...")` operators build SQL through `internal/sqlgen` without walking your struct's tags on each query — the column set is resolved once per type by reflection and cached, and building a `WHERE` clause is string assembly over that cache, not a walk of struct tags. Row scanning uses a scan plan that is likewise computed once per type and reused, so a tight read loop pays no repeated reflection cost.
 
 ```go
-// No reflection when building this predicate — it renders "price" > ? directly.
+// The column check is a lookup in the cached column set; it renders "price" > ?.
 hot, err := query.Select[Product](db).
 	Filter(query.Col[float64]("price").Gt(threshold)).
 	OrderBy("price").
@@ -29,7 +29,7 @@ for p, err := range query.Select[Product](db).Filter(active).Iter(ctx) {
 }
 ```
 
-The `orm` repository doesn't expose `Iter` directly; for a large scan through the ORM, use `FindInBatches`, which walks the table by primary-key keyset and hands you one slice per batch (honoring soft-delete and any composed scopes):
+The `orm` repository doesn't expose `Iter` directly; for a large scan through the ORM, use `FindInBatches`, which walks the table by primary-key keyset and hands you one slice per batch (honoring the soft-delete scope and any composed scopes):
 
 ```go
 repo := orm.NewRepo[Product](db)
@@ -64,7 +64,7 @@ On backends without a native bulk path, `InsertMany` falls back to chunked multi
 
 ### Postgres COPY
 
-On Postgres, `InsertMany` uses the native `COPY` protocol (pgx `CopyFrom`) automatically — the fastest way to load rows into Postgres, streaming them over a dedicated framing rather than as individual `INSERT`s. You don't ask for it: the backend advertises the capability, and the query layer uses it when present and falls back to chunked `VALUES` when it isn't. Loading a large batch into Postgres and into SQLite is the same call; only the wire path differs.
+On Postgres, `InsertMany` on a `*liteorm.DB` uses the native `COPY` protocol (pgx `CopyFrom`) automatically — the fastest way to load rows into Postgres, streaming them over a dedicated framing rather than as individual `INSERT`s. You don't ask for it: the backend advertises the capability, and the query layer uses it when present and falls back to chunked `VALUES` when it isn't. Inside a transaction (a `*liteorm.BoundTx`) the capability isn't available, so `InsertMany` there uses chunked `VALUES` on Postgres too. Loading a large batch into Postgres and into SQLite is the same call; only the wire path differs.
 
 ## Connection-pool visibility
 
