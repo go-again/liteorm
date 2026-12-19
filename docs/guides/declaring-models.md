@@ -65,7 +65,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `uniqueindex` | unique index on the column (`uniqueindex:name[:priority]` for a named, possibly composite, unique index) |
 | `autocreatetime` | stamp to now on Create |
 | `autoupdatetime` | stamp to now on Create and Update |
-| `soft_delete` | mark the soft-delete timestamp column (see [soft delete](soft-delete.md)) |
+| `soft_delete` | mark the soft-delete timestamp column, a `sql.NullTime`, `*time.Time` or `sql.Null[time.Time]` field (see [soft delete](soft-delete.md)) |
 | `codec:name` | run the field through a registered [field codec](field-codecs.md); a struct, `*struct` or `[]struct` field with a codec is one column, never an association |
 | `readonly` | included in reads, excluded from INSERT/UPDATE |
 | `writeonly` | written but never read: a read leaves the field at its zero value (the column can still be filtered on) |
@@ -88,7 +88,7 @@ A gorm tag's read and write permissions mean what they mean to gorm. `->` makes 
 `autocreatetime` and `autoupdatetime` work with `time.Time`, `sql.NullTime`, and `*time.Time` fields. The `orm` repository stamps them with the current time in UTC; the `query` builder never does.
 
 - An `autocreatetime` field is stamped on every insert — `Create`, `CreateInBatches`, `Upsert`, and the insert path of `Save` and `FirstOrCreate` — but only when it is still zero (a zero `time.Time`, an invalid `sql.NullTime`, a nil pointer), so a value you set yourself is kept.
-- An `autoupdatetime` field is stamped on every insert and every update (`Update`, `Updates`, the update path of `Save`), overwriting its value, and also on a soft `Delete`, which is an `UPDATE`. `Restore` doesn't stamp it.
+- An `autoupdatetime` field is stamped on every insert and every update (`Update`, `Updates`, the update path of `Save`), overwriting its value, and also on a soft `Delete` and on `Restore`, which are `UPDATE`s.
 - Stamping happens after the `Before*` [hooks](hooks.md) run and before the row is encoded, so a `BeforeCreate` hook that sets the created time keeps it, while an updated time a hook sets is overwritten.
 - The field is stamped in memory either way, but under a `Select` [write scope](crud.md#partial-writes-updates-select-omit) its column is written only when you name it.
 - `Upsert` updates every written column on a conflict by default, `created_at` included; narrow it with `DoUpdate` to keep the original created time.

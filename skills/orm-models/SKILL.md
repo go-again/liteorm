@@ -73,7 +73,7 @@ repo := orm.NewRepo[Post](sess)
 | `CreateInBatches(ctx, []*T, n)` | Insert in chunks of `n` (one multi-row INSERT each), capped at 900 bound values per INSERT; `n <= 0` = one chunk up to the cap; per-row hooks; keys read back on RETURNING/OUTPUT dialects. |
 | `Delete(ctx, *v)` | Soft delete (sets `deleted_at`) if the model has a soft-delete column, else hard DELETE. Fires Before/AfterDelete. Returns `ErrNoRows` if no row matches. |
 | `ForceDelete(ctx, *v)` | Always a hard DELETE. |
-| `Restore(ctx, *v)` | Un-soft-delete: clears `deleted_at` for the row by PK (reaches the deleted row), fires Before/AfterUpdate; `ErrNoRows` if none; errors without a soft-delete column. |
+| `Restore(ctx, *v)` | Un-soft-delete: clears `deleted_at` for the row by PK (reaches the deleted row) and bumps the autoUpdate time in the same UPDATE, fires Before/AfterUpdate; `ErrNoRows` if none; errors without a soft-delete column. |
 | `Select(cols...)` / `Omit(cols...)` | Return a Repo view whose writes touch only / never the named columns (PK + auto-times still managed); an unknown name makes the write error. |
 | `Where/Filter/OrderBy/Limit/Offset` | Compose a read scope onto every read (delegates to the query builder). Get/GetByKeys apply only Where/Filter/Scopes; FirstOrCreate/FirstOrInit add OrderBy. |
 | `First/Count/Exists(ctx)` | Read finishers honoring the composed + soft-delete scopes. |
@@ -163,7 +163,7 @@ Then `Delete` soft-deletes, reads exclude deleted rows by default, and `IncludeD
 ## Pitfalls
 
 - No lazy loading: accessing `post.Comments` without first calling `orm.Load` gives an empty/zero value, not the rows.
-- A soft-delete column must be a nullable time (`sql.NullTime`, `*time.Time` or `sql.Null[time.Time]`) with the `soft_delete` tag. A plain `time.Time` doesn't work: Create writes its zero value instead of NULL, so every row reads as deleted.
+- A soft-delete column must be a nullable time (`sql.NullTime`, `*time.Time` or `sql.Null[time.Time]`) with the `soft_delete` tag and no codec. Any other type, a plain `time.Time` included, is a schema error (a zero `time.Time` is not NULL, so every new row would read as deleted).
 - Default reads hide soft-deleted rows; use `IncludeDeleted()`/`OnlyDeleted()` when you need them.
 - Changing `TableName()` without declaring `PreviousTableNames()` leaves the data in the old table and creates an empty new one.
 - Nested eager loading uses a dotted path (`orm.LoadPath` / `Preloader.With("A.B")`), one batched query per segment — not lazy traversal. A single `orm.Load` still loads one relation level.

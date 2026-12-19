@@ -10,11 +10,13 @@
 package orm
 
 import (
+	"database/sql"
 	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"liteorm.org/codec"
 	"liteorm.org/dialect"
@@ -307,6 +309,11 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 			return fmt.Errorf("orm: model %s: field %s is nomigrate and %s, which AutoMigrate would have to build on a column it never creates", s.Type.Name(), sf.Name, clash)
 		}
 	}
+	if m.softDelete {
+		if err := checkSoftDeleteField(s, sf, ci); err != nil {
+			return err
+		}
+	}
 	col := colPrefix + ci.Name
 	notNull := (m.notNull || ci.PK) && !m.softDelete
 	goType := scan.GoTypeName(sf.Type)
@@ -342,6 +349,29 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 	}
 	if f.SoftDelete {
 		s.SoftDelete = f
+	}
+	return nil
+}
+
+// softDeleteTypes are the accepted soft-delete field types: nullable times,
+// whose zero value stores NULL (a live row).
+var softDeleteTypes = []reflect.Type{
+	reflect.TypeFor[sql.NullTime](),
+	reflect.TypeFor[*time.Time](),
+	reflect.TypeFor[sql.Null[time.Time]](),
+}
+
+// checkSoftDeleteField rejects a soft-delete field that is not a nullable time,
+// or that names a codec. A live row is one whose soft-delete column is NULL and
+// Delete binds the deletion time to it as is, so any other type either writes a
+// non-NULL value on insert (every row would read as deleted) or can't hold the
+// time.
+func checkSoftDeleteField(s *Schema, sf reflect.StructField, ci scan.ColumnInfo) error {
+	if !slices.Contains(softDeleteTypes, sf.Type) {
+		return fmt.Errorf("orm: model %s: soft-delete field %s has type %s; it must be a nullable time: sql.NullTime, *time.Time or sql.Null[time.Time]", s.Type.Name(), sf.Name, sf.Type)
+	}
+	if ci.Codec != "" {
+		return fmt.Errorf("orm: model %s: soft-delete field %s cannot use codec %q (the column is written and filtered raw)", s.Type.Name(), sf.Name, ci.Codec)
 	}
 	return nil
 }
