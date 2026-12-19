@@ -3,6 +3,8 @@ package gen
 import (
 	"bytes"
 	"context"
+	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -168,4 +170,51 @@ func compiles(t *testing.T, src []byte) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("generated code does not compile: %v\n%s\n--- source ---\n%s", err, out, src)
 	}
+}
+
+type genAddr struct {
+	Line string
+	City string
+}
+
+type genCodecModel struct {
+	ID     int64
+	Attrs  map[string]any         `orm:"attrs,codec:json"`
+	Tags   []string               `orm:"tags,codec:json"`
+	Addr   genAddr                `orm:"addr,codec:json"`
+	Home   *genAddr               `orm:"home,codec:json"`
+	Link   url.URL                `orm:"link,codec:json"`
+	Stamps map[string][]time.Time `gorm:"serializer:json"`
+	Name   string
+}
+
+// A field of non-scalar type (a codec field) gets its Go type expression,
+// qualified by package name. WriteColumns imports each package named, or drops
+// the qualifier of the output package, so the columns it emits compile.
+func TestFromTypeCodecFields(t *testing.T) {
+	m := FromType[genCodecModel]()
+	got := map[string]string{}
+	for _, f := range m.Fields {
+		got[f.GoName] = f.GoType
+	}
+	want := map[string]string{
+		"ID": "int64", "Attrs": "map[string]any", "Tags": "[]string", "Addr": "gen.genAddr",
+		"Home": "gen.genAddr", "Link": "url.URL", "Stamps": "map[string][]time.Time", "Name": "string",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("GoTypes = %v, want %v", got, want)
+	}
+	var buf bytes.Buffer
+	if err := WriteColumns(&buf, "gen", m); err != nil {
+		t.Fatal(err)
+	}
+	for _, imp := range []string{`"net/url"`, `"time"`} {
+		if !strings.Contains(buf.String(), imp) {
+			t.Errorf("generated source does not import %s:\n%s", imp, buf.String())
+		}
+	}
+	compileModule(t, map[string]string{
+		"columns.go": buf.String(),
+		"model.go":   "package gen\n\ntype genAddr struct{ Line, City string }\n",
+	})
 }

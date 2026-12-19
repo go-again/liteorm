@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,11 +49,54 @@ func TestPortGormContent(t *testing.T) {
 		{"Title", "column:title", false, "title"},
 		{"Tags", "column:tags;serializer:json", false, "tags,codec:json"},
 		{"Seen", "serializer:unixtime", false, "seen,codec:unixtime"},
+		{"Sep", `default:'a\;b'`, false, "sep,default:'a;b'"},
+		{"Rule", `column:rule;check:rule <> 'x\;y';not null`, false, "rule,check:rule <> 'x;y',notnull"},
 	}
 	for _, c := range cases {
 		got, _ := portGormContent(c.field, c.gorm, c.soft)
 		if got != c.want {
 			t.Errorf("portGormContent(%q, %q, %v) = %q, want %q", c.field, c.gorm, c.soft, got, c.want)
+		}
+	}
+}
+
+// A ported model resolves like the gorm-tagged original: an escaped ';' in a
+// value, -:migration as nomigrate, and a named check's expression.
+func TestPortSourceResolvesLikeOriginal(t *testing.T) {
+	src := []byte("package m\n\ntype Account struct {\n" +
+		"\tID    int64\n" +
+		"\tSep   string `gorm:\"default:'a\\\\;b';not null\"`\n" +
+		"\tCache string `gorm:\"-:migration\"`\n" +
+		"\tPrice int64  `gorm:\"check:positive_price,price > 0\"`\n" +
+		"}\n")
+	out, _, err := PortSource(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "gorm:") {
+		t.Fatalf("a gorm tag was kept:\n%s", out)
+	}
+	resolve := func(src []byte) *orm.Schema {
+		s, err := orm.SchemaOfType(reflect.StructOf(structsOf(t, src)["Account"]))
+		if err != nil {
+			t.Fatalf("%v\n%s", err, src)
+		}
+		return s
+	}
+	orig, ported := resolve(src), resolve(out)
+	for i, o := range orig.Fields {
+		p := ported.Fields[i]
+		if o.Column != p.Column || o.Default != p.Default || o.NotNull != p.NotNull || o.NoMigrate != p.NoMigrate || o.Check != p.Check {
+			t.Errorf("field %s: original %+v, ported %+v\n%s", o.GoName, *o, *p, out)
+		}
+	}
+	for name, ok := range map[string]bool{
+		"Sep":   ported.Fields[1].Default == "'a;b'",
+		"Cache": ported.Fields[2].NoMigrate,
+		"Price": ported.Fields[3].Check == "price > 0",
+	} {
+		if !ok {
+			t.Errorf("ported field %s resolves wrongly: %+v\n%s", name, ported.Fields, out)
 		}
 	}
 }
@@ -1037,23 +1081,37 @@ func schemaField(t *testing.T, fields []reflect.StructField, goName string) *orm
 }
 
 // Ported read and write permissions follow gorm's: -> makes a field read-only
-// and ->:false unreadable, each unless <- grants writing back, and <-:false
-// makes a field read-only. Where the orm package reads the original gorm tag
-// the same way, the ported model and the original resolve alike.
+// and ->:false unreadable, each unless <- grants writing back, and <-:<v>
+// grants only those of create and update that v names. The ported model and
+// the gorm-tagged original resolve alike for every form; a create-only or
+// update-only field keeps its gorm tag, since the orm tag has no such form.
 func TestPortSourcePermissions(t *testing.T) {
 	cases := []struct {
-		gorm               string
-		readable, writable bool // as gorm treats the field
-		sameAsGormTag      bool // the orm package reads the original gorm tag this way too
+		gorm                 string
+		read, create, update bool // as gorm treats the field
+		keepsGorm            bool
 	}{
-		{"->:false;<-", false, true, true},
-		{"->:false;<-:create", false, true, true},
-		{"<-:false", true, false, true},
-		{"<-", true, true, true},
-		{"<-:create", true, true, true},
-		{"->;<-:update", true, true, true},
-		{"->", true, false, false},
-		{"->:false", false, false, false},
+		{"->:false;<-", false, true, true, false},
+		{"->:false;<-:create", false, true, false, true},
+		{"<-:false", true, false, false, false},
+		{"<-", true, true, true, false},
+		{"<-:create", true, true, false, true},
+		{"<-:update", true, false, true, true},
+		{"<-:create,update", true, true, true, false},
+		{"<-:true", true, false, false, false},
+		{"->;<-:update", true, false, true, true},
+		{"->", true, false, false, false},
+		{"->:true", true, false, false, false},
+		{"->:false", false, false, false, false},
+	}
+	access := func(t *testing.T, fields []reflect.StructField) (read, create, update bool) {
+		t.Helper()
+		s, err := orm.SchemaOfType(reflect.StructOf(fields))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := schemaField(t, fields, "F")
+		return f.Readable, slices.Contains(s.WriteColumns(false), f.Column), slices.Contains(s.WriteColumns(true), f.Column)
 	}
 	for _, c := range cases {
 		t.Run(c.gorm, func(t *testing.T) {
@@ -1062,18 +1120,16 @@ func TestPortSourcePermissions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(string(out), "gorm:") {
-				t.Fatalf("the gorm tag was kept:\n%s", out)
+			if kept := strings.Contains(string(out), "gorm:"); kept != c.keepsGorm {
+				t.Fatalf("gorm tag kept = %v, want %v:\n%s", kept, c.keepsGorm, out)
 			}
-			got := schemaField(t, structsOf(t, out)["Account"], "F")
-			if got.Readable != c.readable || got.Writable != c.writable {
-				t.Errorf("ported (readable, writable) = (%v, %v), want (%v, %v)\n%s", got.Readable, got.Writable, c.readable, c.writable, out)
+			r, cr, up := access(t, structsOf(t, out)["Account"])
+			if r != c.read || cr != c.create || up != c.update {
+				t.Errorf("ported (read, create, update) = (%v, %v, %v), want (%v, %v, %v)\n%s", r, cr, up, c.read, c.create, c.update, out)
 			}
-			if c.sameAsGormTag {
-				orig := schemaField(t, structsOf(t, src)["Account"], "F")
-				if orig.Readable != got.Readable || orig.Writable != got.Writable {
-					t.Errorf("original (readable, writable) = (%v, %v), ported = (%v, %v)", orig.Readable, orig.Writable, got.Readable, got.Writable)
-				}
+			r, cr, up = access(t, structsOf(t, src)["Account"])
+			if r != c.read || cr != c.create || up != c.update {
+				t.Errorf("original (read, create, update) = (%v, %v, %v), want (%v, %v, %v)", r, cr, up, c.read, c.create, c.update)
 			}
 		})
 	}
@@ -1179,5 +1235,24 @@ func TestPortGormContentCommaValues(t *testing.T) {
 	got, notes = portGormContent("Age", "check:age_range,age > 0", false)
 	if got != "age,check:age > 0" || len(notes) != 1 || !strings.Contains(notes[0], "age_range") {
 		t.Errorf("ported %q with notes %q, want \"age,check:age > 0\" and a note naming age_range", got, notes)
+	}
+}
+
+// A field keeps its gorm tag for a setting only the gorm tag carries: a named
+// check whose expression has a comma, and a create-only or update-only write.
+func TestGormTagKeptForms(t *testing.T) {
+	for gorm, reason := range map[string]string{
+		"check:kind_ok,kind IN ('a','b')": "its check: value contains a comma",
+		"<-:create":                       "create-only write permission",
+		"->:false;<-:create":              "create-only write permission",
+		"<-:update;size:10":               "update-only write permission",
+		"<-:create;index:idx_x,length:3":  "",
+		"<-:create,update":                "",
+		"check:,a > 0":                    "",
+	} {
+		got := gormTagKept(gorm)
+		if reason == "" && got != "" || !strings.Contains(got, reason) {
+			t.Errorf("gormTagKept(%q) = %q, want a reason containing %q", gorm, got, reason)
+		}
 	}
 }
