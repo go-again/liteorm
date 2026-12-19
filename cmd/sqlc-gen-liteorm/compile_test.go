@@ -35,15 +35,16 @@ func TestGeneratedCompiles(t *testing.T) {
 	compileGenerated(t, req)
 }
 
-// TestGeneratedNamesCompile: parameters and row fields that share a name, and
-// parameters named like the function's fixed parameters, its locals or the
-// packages the file imports, are renamed so the file still compiles.
+// TestGeneratedNamesCompile: parameters that share a name, row fields whose
+// distinct columns map to one Go name, and parameters named like the
+// function's fixed parameters, its locals or the packages the file imports, are
+// renamed so the file still compiles.
 func TestGeneratedNamesCompile(t *testing.T) {
 	req := &plugin.GenerateRequest{
 		PluginOptions: []byte(`{"package":"db"}`),
 		Queries: []*plugin.Query{
-			{Name: "JoinAB", Cmd: ":many", Text: "SELECT a.id, b.id FROM a JOIN b ON a.id = $1 AND b.id = $2",
-				Columns: []*plugin.Column{col("id", "bigint", true), col("id", "bigint", true)},
+			{Name: "JoinAB", Cmd: ":many", Text: `SELECT a.user_id, b."User_ID" FROM a JOIN b ON a.id = $1 AND b.id = $2`,
+				Columns: []*plugin.Column{col("user_id", "bigint", true), col("User_ID", "bigint", true)},
 				Params:  []*plugin.Parameter{{Number: 1, Column: col("id", "bigint", true)}, {Number: 2, Column: col("id", "bigint", true)}}},
 			{Name: "Shadow", Cmd: ":one", Text: "SELECT x, y FROM a WHERE ctx = $1 AND rows = $2 AND query = $3 AND err = $4 AND sess = $5 AND type = $6 AND shadow_sql = $7",
 				Columns: []*plugin.Column{col("x", "bigint", true), col("y", "text", true)},
@@ -66,8 +67,8 @@ func TestGeneratedNamesCompile(t *testing.T) {
 	src := compileGenerated(t, req)
 	for _, w := range []string{
 		"func JoinAB(ctx context.Context, sess liteorm.Session, id int64, id2 int64) ([]JoinABRow, error)",
-		"ID  int64 `db:\"id\"`",
-		"ID2 int64 `db:\"id\"`",
+		"UserID  int64 `db:\"user_id\"`",
+		"UserID2 int64 `db:\"User_ID\"`",
 		"ctx2 string, rows2 int64, query2 string, err2 string, sess2 string, type_ string, shadowSQL2 string",
 		"zero2 int64, context2 string, liteorm2 string, time2 time.Time",
 		"res2 string, li2 string, ok2 bool",

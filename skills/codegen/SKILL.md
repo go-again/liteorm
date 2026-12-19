@@ -80,7 +80,7 @@ sql:
         options: { package: db }
 ```
 
-This path does parse SQL (sqlc does it), so result/arg types are inferred — no `liteorm:` directives needed. Parameter and row-struct field names are de-duplicated the same way (`id`, `id2`; `ID`, `ID2`), but rows scan by column name, so alias duplicate result columns (`a.id AS a_id`) to read both.
+This path does parse SQL (sqlc does it), so result/arg types are inferred — no `liteorm:` directives needed. Parameter names are de-duplicated the same way (`id`, `id2`), and row-struct fields too when distinct columns map to one Go name (`UserID`, `UserID2`). Rows scan by column name, so a query returning two columns of the same name fails generation, naming the query and column: alias them (`a.id AS a_id, b.id AS b_id`).
 
 ## Gorm tag porter (PortSource / PortPackage)
 
