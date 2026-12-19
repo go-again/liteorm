@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"slices"
 	"sync"
 
@@ -214,11 +213,4 @@ func (c *Conn) EndCapture(context.Context) error {
 	c.srv.record("EndCapture")
 	c.capture = false
 	return nil
-}
-
-// Stores lists the stores holding objects, sorted.
-func (s *Server) Stores() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Sorted(maps.Keys(s.blobs))
 }
