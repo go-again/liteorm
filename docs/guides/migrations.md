@@ -177,7 +177,7 @@ Directives are strict, so a typo can't silently drop the opt-out. `Load` fails o
 -- liteorm:no-transaction -- builds the index without locking writes
 ```
 
-`Load` also honours the opt-outs of the formats it reads, so existing files keep working. It reads goose and sql-migrate annotations more leniently than goose does: `--+goose` and `-- +goose` alike, any whitespace between words, any case. Like goose, it reads them line by line: a marker at the start of a line is a marker whatever comes before it, so a string `Load` can't read (a MySQL `'it\'s'`, a Postgres `E'it\'s'`, a MySQL `# comment`) never hides the `Down` section.
+`Load` also honours the opt-outs of the formats it reads, so existing files keep working. It reads goose and sql-migrate annotations more leniently than goose does: `--+goose` and `-- +goose` alike, any whitespace between words, any case. Like goose, it reads them line by line: a marker at the start of a line is a marker whatever comes before it, so a string `Load` can't read (a MySQL `'it\'s'`, a Postgres `E'it\'s'`, a MySQL `# comment`) never hides the `Down` section. The flip side, also as in goose: a marker line inside a multi-line string or a `$$` body is still a marker.
 
 | Format | Opt-out | Covers |
 | --- | --- | --- |
@@ -217,7 +217,7 @@ CREATE TRIGGER users_audit AFTER UPDATE ON users BEGIN
 END;
 ```
 
-Inside such a body, `END IF`, `END LOOP`, `END WHILE`, `END REPEAT` and `END CASE` close only their own construct, and a `BEGIN TRAN` / `BEGIN TRANSACTION` / `BEGIN WORK` is a statement, not a block.
+Inside such a body, `END IF`, `END LOOP`, `END WHILE`, `END REPEAT` and `END CASE` close only their own construct, and a `BEGIN TRAN` / `BEGIN TRANSACTION` / `BEGIN DISTRIBUTED TRANSACTION` / `BEGIN WORK` (or SQL Server's `BEGIN DIALOG` / `BEGIN CONVERSATION`) is a statement, not a block.
 
 For a statement the splitter doesn't recognise as one, mark it the goose way; the lines between the markers run as one statement (sql-migrate's `-- +migrate StatementBegin` / `StatementEnd` work the same):
 
@@ -227,7 +227,7 @@ For a statement the splitter doesn't recognise as one, mark it the goose way; th
 -- +goose StatementEnd
 ```
 
-The block runs verbatim, but the runner still looks at each statement inside it before running the step, so a table rebuild or a `BEGIN` … `COMMIT` hidden in a block is refused like any other. It stops looking at the first statement with a `BEGIN … END` body, since that body is usually why the block was marked. A `StatementBegin` without its `StatementEnd` is a `Load` error, as in goose.
+The block runs verbatim, but the runner still looks at each statement inside it before running the step, so a table rebuild or a `BEGIN` … `COMMIT` hidden in a block is refused like any other. The `PRAGMA foreign_keys` check covers the whole block. The transaction-control checks stop at the block's first `CREATE TRIGGER`, `CREATE PROCEDURE` or `CREATE FUNCTION`, since that object's body may begin and commit transactions of its own, which run only when it fires or is called. A `StatementBegin` without its `StatementEnd` is a `Load` error, as in goose.
 
 ### Running inside your own transaction
 
