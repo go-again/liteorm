@@ -19,7 +19,7 @@ import (
 // produced, so "Author.Company" loads each root's Author, then each of those
 // authors' Company. A self-referential relation may repeat ("Children.Children")
 // for a bounded-depth tree load; depth is exactly the number of segments, so there
-// is no unbounded recursion. It is the typed analogue of gorm's Preload("A.B").
+// is no unbounded recursion.
 //
 // Every segment excludes soft-deleted related rows, as Load does, unless
 // LoadIncludeDeleted is passed, which then applies to every segment. LoadWhere and
@@ -60,7 +60,7 @@ func LoadPath[Root any](ctx context.Context, sess liteorm.Session, roots []Root,
 
 // Preloader plans several relation paths off one root slice; Load runs each path
 // with one batched query per segment. It is the fluent form of repeated LoadPath
-// calls (gorm's chained Preload).
+// calls.
 type Preloader[Root any] struct {
 	sess  liteorm.Session
 	paths []preloadPath

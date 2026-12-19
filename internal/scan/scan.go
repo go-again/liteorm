@@ -1,9 +1,10 @@
 // Package scan maps result rows to typed Go values. It caches a per-T scan plan
-// (computed once, reused) and adds the two things generics make possible: no
-// interface{} dest, and iter.Seq2[T, error] streaming.
+// (computed once by reflection, then reused) and adds the two things generics
+// make possible: typed results instead of an any destination, and
+// iter.Seq2[T, error] streaming.
 //
-// Scanning uses direct field-address scanning (rows.Scan into &struct.Field) for
-// correctness and simplicity.
+// Each column scans directly into the address of its struct field
+// (rows.Scan into &struct.Field), through the field's codec when it has one.
 package scan
 
 import (

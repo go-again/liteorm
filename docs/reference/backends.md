@@ -11,14 +11,16 @@ The SQLite backend wraps the pure-Go driver gosqlite.org — no cgo. `Open` appl
 ```go
 import "liteorm.org/dialect/sqlite"
 
-db, err := sqlite.Open("app.db")                    // path, or ":memory:"
-db, err := sqlite.OpenEncrypted("secret.db", key)   // 32-byte key, Adiantum at rest
-db, err := sqlite.OpenConfig(cfg)                    // full gosqlite.Config: custom VFS, pragmas, pooling
+db, err := sqlite.Open("app.db") // a path, a file: URI, ":memory:", or a quicsql:// URL
+
+// The other entry points return the same (*liteorm.DB, error):
+//   sqlite.OpenEncrypted("secret.db", key) // 32-byte key, Adiantum at rest
+//   sqlite.OpenConfig(cfg)                 // full gosqlite.Config: custom VFS, pragmas, pooling
 ```
 
-The DSN is a filesystem path (or `:memory:`). SQLite is the only backend with the advanced search and changeset extensions — see [SQLite search](../guides/sqlite-search.md) and [SQLite changesets](../guides/sqlite-changeset.md).
+The DSN is a filesystem path, a `file:` URI (`file:app.db?mode=ro`), or `:memory:` for an in-memory database shared by the handle's connections; a URL whose scheme is not `file` (such as `quicsql://host:7777/app`) opens a remote server instead (below). SQLite is the only backend with the advanced search and changeset extensions — see [SQLite search](../guides/sqlite-search.md) and [SQLite changesets](../guides/sqlite-changeset.md).
 
-**Remote (quicSQL).** The same SQLite dialect can target a remote server — [quicSQL](https://quicsql.net) — through a `quicsql://` DSN or `sqlite.WrapDB`, with the identical capability set below. Search, changesets, and whole-object large objects all run server-side; only *streaming* (partial `io.ReaderAt`/`io.WriterAt`) blob I/O is local-only. See [Remote SQLite with quicSQL](../guides/quicsql.md).
+**Remote (quicSQL).** The same SQLite dialect can target a remote server — [quicSQL](https://quicsql.net) — through a `quicsql://` DSN or `sqlite.WrapDB`, with the identical capability set below. Which search, large-object and changeset calls work remotely: see [Remote feature scope](../guides/quicsql.md#remote-feature-scope).
 
 **At-rest encryption.** `sqlite.OpenEncrypted` opens an encrypted database using the default Adiantum cipher with a 32-byte key; the on-disk file is ciphertext and reopens only with the same key. Encryption refuses `:memory:` and is mutually exclusive with a custom VFS; the recommended pragma preset still applies.
 
@@ -29,7 +31,7 @@ db, err := sqlite.OpenEncrypted("secret.db", key)
 
 ### Postgres
 
-The Postgres backend runs over the native pgx/v5 API (pgxpool), giving the binary protocol scan path and native fast paths.
+The Postgres backend runs over the native pgx API (pgxpool), giving the binary protocol scan path and native fast paths.
 
 ```go
 import "liteorm.org/dialect/postgres"
@@ -51,9 +53,9 @@ db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname?parseTime=true")
 
 The DSN is the go-sql-driver/mysql format. `Open` always turns on `clientFoundRows` (overriding `clientFoundRows=false`), so rows affected counts the rows a write matched, including rows rewritten with their current values, as on every other backend.
 
-### MSSQL
+### SQL Server
 
-The MSSQL backend targets SQL Server.
+The SQL Server backend runs over microsoft/go-mssqldb via `database/sql`.
 
 ```go
 import "liteorm.org/dialect/mssql"
@@ -61,11 +63,13 @@ import "liteorm.org/dialect/mssql"
 db, err := mssql.Open(ctx, "sqlserver://user:pass@host:1433?database=dbname")
 ```
 
+The DSN is the go-mssqldb format: a `sqlserver://` URL or the ADO-style `server=…;user id=…;password=…;database=…` form.
+
 ## Capability matrix
 
 Each dialect advertises optional capabilities as feature flags the query builder consults. The table below summarizes what each backend supports.
 
-| Capability | Flag | SQLite | Postgres | MySQL | MSSQL |
+| Capability | Flag | SQLite | Postgres | MySQL | SQL Server |
 | --- | --- | --- | --- | --- | --- |
 | Upsert clause | `FeatInsertOnConflict` / `FeatOnDuplicateKey` / `FeatMerge` | `ON CONFLICT` | `ON CONFLICT` | `ON DUPLICATE KEY` | `MERGE` |
 | Insert/update output | `FeatReturning` / `FeatOutput` | `RETURNING` | `RETURNING` | — | `OUTPUT` |
@@ -95,13 +99,13 @@ Each dialect advertises optional capabilities as feature flags the query builder
 
 A few notes on reading this table:
 
-- **Upsert** — every backend supports an upsert, but the SQL differs: `ON CONFLICT ... DO UPDATE` (SQLite, Postgres), `ON DUPLICATE KEY UPDATE` (MySQL), `MERGE` (MSSQL). The query builder emits the right one. The `MERGE` carries a `HOLDLOCK` hint on its target, so concurrent upserts of the same key wait for each other rather than both inserting and one failing with a unique violation.
+- **Upsert** — every backend supports an upsert, but the SQL differs: `ON CONFLICT ... DO UPDATE` (SQLite, Postgres), `ON DUPLICATE KEY UPDATE` (MySQL), `MERGE` (SQL Server). The query builder emits the right one. The `MERGE` carries a `HOLDLOCK` hint on its target, so concurrent upserts of the same key wait for each other rather than both inserting and one failing with a unique violation.
 - **Output** — `RETURNING` (SQLite, Postgres) and `OUTPUT` (SQL Server) let an insert, update or delete return rows; MySQL has neither and uses `LastInsertId` for generated keys. On SQL Server every statement that returns rows (an insert reading generated keys back, and `Update`/`Delete` `Returning`) routes `OUTPUT … INTO` a table variable and selects it, so it also works on a table with triggers.
 - **Recursive CTEs** — every backend runs them; `FeatRecursiveKeyword` only says whether the `RECURSIVE` keyword is spelled, and the builder omits it on SQL Server.
 - **JSON vs JSONB** — a native JSON column (`FeatJSON`) is broader than the JSON operators. Key extraction with `->` / `->>` and a bound key (`FeatJSONPath`, behind `query.JSON(...).Key(...)` comparisons) runs on SQLite and Postgres; MySQL's `->>` takes a `'$.path'` literal instead and SQL Server has no such operator, so the comparison is rejected at build time there. The `@>` / `<@` containment operators (`FeatJSONB`) are Postgres-only.
-- **Row locking** — `FOR UPDATE`/`FOR SHARE` (with optional `SKIP LOCKED`/`NOWAIT`) on Postgres and MySQL 8+; SQLite has no row locks and MSSQL uses table hints instead, so neither advertises it.
+- **Row locking** — `FOR UPDATE`/`FOR SHARE` (with optional `SKIP LOCKED`/`NOWAIT`) on Postgres and MySQL 8+; SQLite has no row locks and SQL Server uses table hints instead, so neither advertises it.
 - **Partial and functional indexes** (`FeatPartialIndex`, `FeatFunctionalIndex`) — a soft-delete model's unique index is a partial index where the dialect has them, else a functional one. `mysql.Open` detects whether the server has functional indexes (and, logging a warning, assumes it doesn't if it can't tell); MariaDB and MySQL before 8.0.13 don't, and AutoMigrate then gives a soft-delete model's unique column a plain unique index, so a soft-deleted row's value can't be reused. See [soft delete](../guides/soft-delete.md#mariadb-and-mysql-before-8013-a-soft-deleted-value-cant-be-reused).
-- **INTERSECT / EXCEPT** — SQLite, Postgres, and MSSQL; left off MySQL (supported only since 8.0.31). **LATERAL** and **`DISTINCT ON`** are Postgres-only; **`UPDATE … FROM`** is everywhere except MySQL (which uses `UPDATE … JOIN`).
+- **INTERSECT / EXCEPT** — SQLite, Postgres, and SQL Server; left off MySQL (supported only since 8.0.31). **LATERAL** and **`DISTINCT ON`** are Postgres-only; **`UPDATE … FROM`** is everywhere except MySQL (which uses `UPDATE … JOIN`).
 - **LISTEN/NOTIFY** — Postgres-only; see [Postgres features](../guides/postgres.md).
 
 ## See also

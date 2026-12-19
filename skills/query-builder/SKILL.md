@@ -1,6 +1,6 @@
 ---
 name: query-builder
-description: Use when writing explicit typed queries with liteorm's query front-end — predicates, joins, unions, subqueries/EXISTS, streaming, Raw, or the query.Repo CRUD.
+description: Use when writing explicit typed queries with liteorm's query front-end — Select[T] and typed Col predicates, joins, GROUP BY/HAVING, unions and set ops, subqueries/EXISTS, CTEs, window functions, Pluck/aggregates, row locking, JSON/array operators, multi-row Update/Delete builders, Iter streaming, Raw, or the query.Repo CRUD (Insert/InsertMany/Upsert).
 ---
 
 # query builder
@@ -128,9 +128,9 @@ combined, _ := cheap.Union(books).OrderBy("name").All(ctx)  // + UnionAll (keeps
 both, _ := cheap.Intersect(books).All(ctx)                  // + Except / IntersectAll / ExceptAll
 ```
 
-Compound arms must share the same column shape; the receiver's `OrderBy`/`Limit` apply to the whole compound. `Intersect`/`Except` work on SQLite/Postgres/MSSQL (a clear build error on MySQL).
+Compound arms must share the same column shape; the receiver's `OrderBy`/`Limit` apply to the whole compound. `Intersect`/`Except` work on SQLite/Postgres/SQL Server (a clear build error on MySQL).
 
-- **Row locking** (Postgres/MySQL, inside a tx): `.ForUpdate()` / `.ForShare()`, refined by `.SkipLocked()` or `.NoWait()`. The work-queue claim is `.OrderBy("id").Limit(1).ForUpdate().SkipLocked().First(ctx)`. A clear build error on SQLite/MSSQL.
+- **Row locking** (Postgres/MySQL, inside a tx): `.ForUpdate()` / `.ForShare()`, refined by `.SkipLocked()` or `.NoWait()`. The work-queue claim is `.OrderBy("id").Limit(1).ForUpdate().SkipLocked().First(ctx)`. A clear build error on SQLite/SQL Server.
 - **`.DistinctOn(cols...)`** (Postgres): first row per distinct combination; pair with an `Order` whose leading terms match. A clear build error elsewhere.
 
 Each of these gates honestly on `dialect.Feature`: an unsupported dialect fails loudly at build time, never emits surprising SQL.
@@ -233,7 +233,7 @@ rows, _ := query.Update[Product](sess).SetExpr("stock", "stock + ?", 100).Where(
 del, _ := query.Delete[Product](sess).Filter(query.Col[string]("category").Eq("legacy")).Exec(ctx)
 ```
 
-`From(source)` adds a correlated `UPDATE … FROM` (set columns from another table / a `VALUES` list — the "set many rows to different values" pattern). Gated by `FeatUpdateFrom` (Postgres/SQLite/MSSQL; MySQL errors). Correlated DELETE: scope with a subquery predicate (`InQuery`/`Exists`).
+`From(source)` adds a correlated `UPDATE … FROM` (set columns from another table / a `VALUES` list — the "set many rows to different values" pattern). Gated by `FeatUpdateFrom` (Postgres/SQLite/SQL Server; MySQL errors). Correlated DELETE: scope with a subquery predicate (`InQuery`/`Exists`).
 
 ## Pitfalls
 

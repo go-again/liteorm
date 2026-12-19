@@ -379,7 +379,7 @@ func (r *Repo[T]) update(ctx context.Context, verb string, v *T) error {
 		return err
 	}
 	// A keyed update that matched no row (a wrong PK, or a soft-deleted row that is
-	// out of the current scope) is ErrNoRows, not a silent no-ev.
+	// out of the current scope) is ErrNoRows, not a silent no-op.
 	if res.RowsAffected() == 0 {
 		return liteorm.ErrNoRows
 	}
@@ -451,7 +451,7 @@ func (r *Repo[T]) delete(ctx context.Context, verb string, v *T, force bool) err
 		return err
 	}
 	// A keyed delete that matched no row (a wrong PK, or an already-deleted row out
-	// of the current scope) is ErrNoRows, not a silent no-ev.
+	// of the current scope) is ErrNoRows, not a silent no-op.
 	if res.RowsAffected() == 0 {
 		return liteorm.ErrNoRows
 	}

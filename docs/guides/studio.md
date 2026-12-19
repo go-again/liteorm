@@ -90,8 +90,11 @@ type AIFunc func(ctx context.Context, req studio.AIRequest) (string, error)
 type AIRequest struct {
 	Prompt string // the user's text plus the assembled schema context
 	Task   string // "table-filter", "sql-generation", "sql-visualization", "query-insights"
+	SQL    string // the statement under analysis, for tasks that have one ("query-insights")
 }
 ```
+
+When a request carries `SQL`, the studio grounds it before calling your function: it runs `EXPLAIN QUERY PLAN` on the statement, which plans it without running it so no row data is read, and appends the plan to `Prompt`, so the model reasons about the indexes the query really uses. This needs a dialect that can explain a plan (SQLite, local or over quicSQL); elsewhere, or if the plan fails, the prompt goes through unchanged.
 
 Wire it to any provider. Here it is backed by Anthropic's Claude — the studio has already built the full prompt (schema context plus the required output format), so the function just relays prompt → model → text:
 
@@ -104,10 +107,11 @@ import (
 	"liteorm.org/studio"
 )
 
-func claudeAI(client anthropic.Client) studio.AIFunc {
+// model is the Claude model ID to call, e.g. read from your configuration.
+func claudeAI(client anthropic.Client, model string) studio.AIFunc {
 	return func(ctx context.Context, req studio.AIRequest) (string, error) {
 		resp, err := client.Messages.New(ctx, anthropic.MessageNewParams{
-			Model:     anthropic.ModelClaudeHaiku4_5_20251001,
+			Model:     anthropic.Model(model),
 			MaxTokens: 1024,
 			Messages: []anthropic.MessageParam{
 				anthropic.NewUserMessage(anthropic.NewTextBlock(req.Prompt)),
@@ -127,10 +131,10 @@ func claudeAI(client anthropic.Client) studio.AIFunc {
 }
 
 // then:
-studio.Handler(db, studio.WithAI(claudeAI(client)))
+studio.Handler(db, studio.WithAI(claudeAI(client, model)))
 ```
 
-A fast, cheap model like Haiku is the right fit for short SQL and filter generation; swap the model constant for a higher-quality one if you prefer. When `WithAI` is not supplied the studio hides its AI affordances entirely — the AI endpoint isn't even registered.
+A fast, inexpensive model is the right fit for short SQL and filter generation; pass a more capable one if you prefer. When `WithAI` is not supplied the studio hides its AI affordances entirely — the AI endpoint isn't even registered.
 
 ## Full documentation
 

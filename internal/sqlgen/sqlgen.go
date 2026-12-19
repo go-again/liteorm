@@ -1,8 +1,9 @@
 // Package sqlgen generates SQL for liteorm's core. It is built around a Dialect
 // interface plus a Feature capability bitmask and clause-assembly logic, and
-// always emits BOUND placeholders (never inlined literals). The four dialect
-// renderers live in dialects.go; all four render correctly under
-// sqlgen_test.go, and SQLite is the dialect wired to a live DB.
+// always emits BOUND placeholders (never inlined literals): fragments carry "?"
+// markers, which Build rewrites to the dialect's placeholder in one numbering
+// pass over the whole statement. The four dialect renderers — SQLite, Postgres,
+// MySQL and SQL Server — live in dialects.go.
 package sqlgen
 
 import (

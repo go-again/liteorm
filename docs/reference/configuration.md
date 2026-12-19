@@ -58,21 +58,27 @@ Each backend's `Open` takes the portable options above plus a connection argumen
 
 | Backend | Entry point | Connection argument |
 | --- | --- | --- |
-| SQLite | `sqlite.Open(path string, opts ...liteorm.Option)` | A filesystem path, or `":memory:"` for one in-memory database per handle. Applies the production pragma preset (WAL for a file, busy timeout, foreign keys on). |
+| SQLite | `sqlite.Open(dsn string, opts ...liteorm.Option)` | A filesystem path, a `file:` URI, or `":memory:"` for one in-memory database per handle. Applies the production pragma preset (WAL for a file, busy timeout, foreign keys on). A URL whose scheme is not `file` (`quicsql://…`) opens a remote [quicSQL](../guides/quicsql.md) server instead. |
 | SQLite (full config) | `sqlite.OpenConfig(cfg gosqlite.Config, opts ...liteorm.Option)` | A full `gosqlite.Config` for a custom VFS, non-default pragmas, or pool sizing. |
-| SQLite (encrypted) | `sqlite.OpenEncrypted(path string, key []byte, opts ...liteorm.Option)` | A path plus a 32-byte key (Adiantum at rest). See [Encryption](../guides/encryption.md). |
-| Postgres | `postgres.Open(ctx context.Context, dsn string, opts ...liteorm.Option)` | A libpq connection string or URL, as accepted by pgx. |
+| SQLite (encrypted) | `sqlite.OpenEncrypted(path string, key []byte, opts ...liteorm.Option)` / `sqlite.OpenEncryptedConfig(cfg gosqlite.Config, copts crypto.Options, opts ...liteorm.Option)` | A path plus a 32-byte key (Adiantum at rest), or a full config plus cipher options. See [Encryption](../guides/encryption.md). |
+| SQLite (vault container) | `vault.Open(path string, opts ...liteorm.Option)` / `vault.OpenConfig(cfg gosqlite.Config, vopts vault.Options, opts ...liteorm.Option)` | A compressed and/or encrypted single-file container, from `liteorm.org/dialect/sqlite/vault`. See [Vault](../guides/vault.md). |
+| SQLite (your own handle) | `sqlite.Wrap(g *gosqlite.DB, opts ...liteorm.Option)` / `sqlite.WrapDB(db *sql.DB, opts ...liteorm.Option)` | A `*gosqlite.DB` you opened, or a `*sql.DB` on a remote quicSQL server (for mTLS or keyring auth). Returns a `*liteorm.DB` and no error. |
+| Postgres | `postgres.Open(ctx context.Context, dsn string, opts ...liteorm.Option)` | A libpq connection string or URL, as accepted by pgx. `Open` pings before returning. |
 | MySQL | `mysql.Open(ctx context.Context, dsn string, opts ...liteorm.Option)` | A go-sql-driver/mysql DSN. `Open` pings before returning. |
-| MSSQL | `mssql.Open(ctx context.Context, dsn string, opts ...liteorm.Option)` | A `sqlserver://…` URL or ADO connection string. `Open` pings before returning. |
+| SQL Server | `mssql.Open(ctx context.Context, dsn string, opts ...liteorm.Option)` | A `sqlserver://…` URL or ADO connection string. `Open` pings before returning. |
 
-The SQL backends take their driver configuration inside the DSN — pool sizing, TLS, timeouts, and driver flags are all DSN query parameters, so there is no separate config struct to pass. SQLite is the exception: `OpenConfig` accepts a `gosqlite.Config` when you need a custom VFS or explicit pragma/pool control that a path alone cannot express.
+The server backends take their driver configuration inside the DSN — TLS, timeouts, and driver flags are DSN parameters, so there is no separate config struct to pass. Postgres also reads its pgxpool sizing from the DSN (`pool_max_conns`, `pool_min_conns`, …), and `postgres.Pool` returns the pool. The MySQL and SQL Server backends keep `database/sql`'s default pool settings; they expose no pool setters. SQLite is the exception: `OpenConfig` accepts a `gosqlite.Config` when you need a custom VFS or explicit pragma/pool control that a path alone cannot express.
 
 ```go
 import (
+	"log/slog"
+
 	gosqlite "gosqlite.org"
+	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
 )
 
+logger := slog.Default()
 db, err := sqlite.OpenConfig(gosqlite.Config{
 	Path:    "app.db",
 	Pragmas: gosqlite.RecommendedPragmas(),

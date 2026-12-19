@@ -25,7 +25,7 @@ _ = orm.AutoMigrateAll(ctx, db, User{}, Post{})
 
 `orm.AutoMigrateAll`, the `orm.Repo`, the `query` builder, transactions (with `SAVEPOINT`-nested `Begin`), schema introspection, and migrations all run as SQL on the server, and SQLite constraint violations normalize to the same `liteorm.ErrUniqueViolation` / `ErrForeignKey` / … sentinels you get locally.
 
-**Credentials require TLS.** A `token` (or any credential) rides in the DSN, so use a verified TLS transport — `transport=h2` or `h3`. The driver **fails closed**: it refuses to connect when a credential would ride an unverified or plaintext channel (`insecure=1`, `transport=h2c`, or the `h1` default) rather than send the token in the clear.
+**Credentials require TLS.** A `token` (or any credential) rides in the DSN, so use a verified TLS transport — `transport=h2` or `h3`. The driver **fails closed**: it refuses to connect when a credential would ride an unverified or plaintext channel (`insecure=1`, `transport=h2c`, or the `h1` default) rather than send the token in the clear. A `transport=unix` socket is local and exempt. On a trusted local link, `allow_insecure_auth=1` lifts the refusal explicitly.
 
 ## mTLS and keyring auth: WrapDB
 
@@ -33,23 +33,24 @@ A DSN can't carry an mTLS client certificate or an ed25519 keyring. For those, b
 
 ```go
 // qc is a *client.Client from quicsql.net/client, configured with your mTLS
-// certificate or keyring; sqldriver turns it into a database/sql connector.
-db := sqlite.WrapDB(sql.OpenDB(sqldriver.OpenConnectorClient(qc)))
+// certificate or keyring; sqldriver turns it into a database/sql connector for
+// the named database on the server.
+db := sqlite.WrapDB(sql.OpenDB(sqldriver.OpenConnectorClient(qc, "app")))
 ```
 
 `Open` with a `quicsql://` DSN is just `WrapDB` over `sql.Open("sqlite", dsn)`, so reach for `WrapDB` only when you built the connection yourself. `sqlite.RawDB(sess)` returns the underlying `*sql.DB` of a remote session if you need the driver handle directly.
 
-## What works over the wire
+## Remote feature scope
 
-The SQLite subpackages run against a remote server, not just a local file:
+This is the one statement of what the SQLite subpackages do over a remote handle; the other guides link here. Everything not listed as remote returns the package's `ErrUnsupportedBackend` on a remote session.
 
-| Feature | Remote behavior |
-| --- | --- |
-| [Search](sqlite-search.md) — vector / FTS5 / hybrid | runs as SQL against the `vec0`/`fts5` sidecars on the server (the server must have `vec0` registered; `fts5` is built in) |
-| [Changesets](sqlite-changeset.md) — Capture / Apply / Invert / Concat | drives the SESSION extension server-side |
-| [Large objects](large-objects.md) | transfer **whole** — `WriteFrom` / `ReadAll` / `Size` / `Drop` |
+| Package | Works remotely | Local only |
+| --- | --- | --- |
+| [Search](sqlite-search.md) | `search.For[T]` — `.Vector`, `.FullText`, `.Hybrid` — run as SQL against the `vec0`/`fts5` sidecars on the server, which must have `vec0` registered (`fts5` is built in). `AutoMigrate` provisions declared indexes there as usual. | The low-level handles: `NewVector`, `NewFullText`, `OpenVector`, `OpenFullText` (and so `search.Hybrid` over them), and `NewSpellfix` / `OpenSpellfix`. |
+| [Large objects](large-objects.md) | Whole-object transfer: `lob.WriteFrom`, `ReadAll`, `Size`, `Drop`. A remote `WriteFrom` takes the options the field's `lob` tag provisioned; passing a per-call option is an error. | The streaming handles (`Open`, `Read`, `Truncate`, which return `io.WriterAt` / `io.ReaderAt`), `InTx` and the `*Tx` calls, `Stat`, `Clone`, `List` / `ListAfter` / `Objects`, `SetCompression`, and the version calls. |
+| [Changesets](sqlite-changeset.md) | `changeset.Capture`, `Invert`, `Concat`, and `Apply` without options, all run by the SESSION extension on the server. | `Apply` with `WithConflictHandler` or `WithTableFilter`: both would run client-side against a server connection, so a remote `Apply` with options is an error. |
 
-The one local-only remainder is the **streaming** large-object handle (`lob.Open` / `Read` / `Truncate`, which return native `io.WriterAt` / `io.ReaderAt`) — over the wire, large objects move whole. Use a local database (`Open` / `OpenEncrypted` / a [vault](vault.md)) when you need streaming or partial blob I/O.
+Use a local database (`Open` / `OpenEncrypted` / a [vault](vault.md)) when you need streaming or partial blob I/O, the low-level search handles, or a conflict handler.
 
 ## Where quicSQL fits
 

@@ -1,6 +1,6 @@
 ---
 name: sqlite-search
-description: Use when adding vector (sqlite-vec), full-text (FTS5), or hybrid RRF search to liteorm's SQLite backend.
+description: Use when adding or querying vector (sqlite-vec), full-text (FTS5), hybrid RRF, MATCH-predicate, or spellfix1 fuzzy-correction search on liteorm's SQLite backend — declaring vec:/fts: indexes, search.For[T], the low-level Vector/FullText handles, or dropping to fts/vec SQL with query.Raw.
 ---
 
 # SQLite search
@@ -79,8 +79,13 @@ Query builders (re-exported, no gosqlite import): `Term`, `Phrase`, `Prefix`, `A
 When your row shape diverges from the model — extra computed columns, a JOIN, a non-ranking filter, a `Score`/`Distance` projection — drop below `search.For[T]` and compose the SQL through gosqlite's typed `fts.SearchSQL` / `vec.KNNSQL` (with their `WithSelect` / `WithJoin` / `WithFilter` options), then execute it with `query.Raw[T](ctx, sess, sql, args...)`. That is the **canonical, intended executor for `*SQL`-returning APIs — the typed pipeline's final step, not a raw-SQL escape hatch.** Reach for `search.For[T]` when you want model-shaped ranked results; drop one level down when the shape diverges.
 
 ```go
-sql, args, _ := vecTbl.KNNSQL(queryEmb, 10, vec.WithSelect("rowid, distance"), vec.WithFilter("source = ?", src))
-hits, _ := query.Raw[searchHit](ctx, db, sql, args...)
+g, _ := sqlite.Conn(db)                                       // the in-process *gosqlite.DB
+vecTbl, _ := vec.Open(g.DB, "docs_vec", 384, vec.Options{Metric: vec.Cosine}) // match the declared index
+q, args, _ := vecTbl.KNNSQL(queryEmb, 10,                      // selects rowid (= the PK) and distance
+    vec.WithSelect("docs.title"),
+    vec.WithJoin("JOIN docs ON docs.id = docs_vec.rowid"),
+    vec.WithFilter("docs.source = ?", src))
+hits, _ := query.Raw[searchHit](ctx, db, q, args...)          // searchHit: ID `db:"rowid"`, Distance `db:"distance"`, Title `db:"title"`
 ```
 
 ## MATCH in a composed query
@@ -135,6 +140,8 @@ On an INTEGER PRIMARY KEY table `rowid` is an alias of the PK column, so a Rowid
 - Declarative trigger-mode keeps the index current on all writes; **hook-mode** indexes only sync through the orm Repo — a raw `query` insert won't be indexed.
 - `Score` is larger-is-better for `.Hybrid` (RRF) but smaller-is-nearer for `.Vector`/`SearchScored` (distance). Don't compare across them.
 - Full-text requires an `int64` primary key (FTS5 is keyed by the integer rowid; a string-PK model errors at migrate). Vector search supports both `int64` and string PKs.
+- `search.OpenVector` attaches to `float32` sidecars only; search an `int8`/`bit` index through `search.For[T]`, which uses the declared encoding. Hook sync quantizes a `[]float32` embedding into an `int8`/`bit` sidecar; a trigger copies the base column unchanged, so a trigger-mode `int8`/`bit` index expects that column to hold already-encoded vectors.
+- A declared vector index defaults to `orm.Cosine`; the low-level `NewVector`/`OpenVector` take the metric explicitly (zero value `search.L2`).
 - A search on a non-SQLite session (Postgres, MySQL, SQL Server) returns `ErrUnsupportedBackend`; the low-level constructors also return it for a transaction or remote session.
 - **Virtual tables don't honor `ON CONFLICT`.** A vtab's `xUpdate` callback sees an INSERT but not the statement's `ON CONFLICT … DO NOTHING` clause (spellfix1, FTS5, sqlite-vec all ignore it), so an `Upsert(..., OnConflict(...).DoNothing())` against a vtab won't dedup. For idempotent inserts use `Create` and swallow the duplicate — `if err := repo.Create(ctx, &v); err != nil && !errors.Is(err, liteorm.ErrUniqueViolation) { return err }` — or, for a spellfix1 vocabulary, `search.NewSpellfix(...).Add(ctx, words...)`, whose vocabulary is a set — the spellfix1 virtual table drops duplicate words.
 

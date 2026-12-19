@@ -11,11 +11,10 @@ import (
 )
 
 // Association is a typed write handle over the relation `field` of one owner *P
-// whose target type is C. It mirrors gorm's db.Model(&owner).Association("Rel")
-// for every relation whose foreign key is not on the owner — has-many, has-one,
-// and many-to-many — exposing Append, Replace, Delete, Clear, and Count. (For a
-// to-one has-one, Replace is the natural setter: it detaches the old target and
-// points the new one at the owner.)
+// whose target type is C, for every relation whose foreign key is not on the
+// owner — has-many, has-one, and many-to-many — exposing Append, Replace,
+// Delete, Clear, and Count. (For a to-one has-one, Replace is the natural
+// setter: it detaches the old target and points the new one at the owner.)
 //
 // It never cascade-saves target rows: targets are linked by their existing
 // primary keys, so create them first with a Repo. For has-many/has-one, Delete and

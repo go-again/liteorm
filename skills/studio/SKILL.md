@@ -33,7 +33,7 @@ http.Handle("/studio/", http.StripPrefix("/studio", studio.Handler(db,
 - `studio.WithModels(&User{}, &Post{}, ...)` — register your models so introspection is model-aware: belongs-to relations become navigable foreign keys, and Go types refine datatypes the catalog can't (a `bool` stored as SQLite `INTEGER` shows as a boolean). Optional but recommended; unregistered tables still work from the catalog.
 - `studio.WithReadOnly()` — disable all writes (browse-only).
 - `studio.WithDisableSQL()` — remove the raw SQL editor.
-- `studio.WithAI(fn)` — enable AI features (NL filters, SQL generation, result charts, query analysis). `fn` is `func(ctx, studio.AIRequest) (string, error)` — LLM-agnostic; the studio passes the assembled prompt (schema context, no row data) and you return the model's text. The key stays server-side. See the guide for a Claude example.
+- `studio.WithAI(fn)` — enable AI features (NL filters, SQL generation, result charts, query analysis). `fn` is `func(ctx, studio.AIRequest) (string, error)` — LLM-agnostic; the studio passes the assembled prompt (schema context, no row data) and you return the model's text. A request about a statement carries it in `AIRequest.SQL`, and on SQLite the studio appends that statement's `EXPLAIN QUERY PLAN` to the prompt before calling `fn`. The key stays server-side. See the guide for a Claude example.
 
 ## Rules
 

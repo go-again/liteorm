@@ -5,7 +5,7 @@ description: Use when capturing, applying, inverting, or concatenating SQLite ch
 
 # SQLite changesets
 
-Import `liteorm.org/dialect/sqlite/changeset`. A changeset is a compact binary (`[]byte`) diff of the rows a set of statements touched. Capture one, invert it, concatenate it, or apply it to another database with a Go conflict handler. Classic uses: audit logs, one-way replication, undo. SQLite-only — every function takes a `liteorm.Session` opened by `liteorm.org/dialect/sqlite`.
+Import `liteorm.org/dialect/sqlite/changeset`. A changeset is a compact binary (`[]byte`) diff of the rows a set of statements touched. Capture one, invert it, concatenate it, or apply it to another database with a Go conflict handler. Classic uses: audit logs, one-way replication, undo. SQLite-only — every function takes a `liteorm.Session` opened by `liteorm.org/dialect/sqlite`, or a remote quicSQL session (see the quicsql skill for what runs remotely).
 
 ## Capturing
 
@@ -50,6 +50,7 @@ err := changeset.Apply(ctx, replica, cs,
 - Conflict types: `ConflictData`, `ConflictNotFound`, `ConflictConflict`, `ConflictConstraint`, `ConflictForeignKey`.
 - Actions: `Omit`, `Replace`, `Abort`.
 - `WithTableFilter(func(table string) bool)` restricts which tables the changeset applies to.
+- Over a remote quicSQL session, `Apply` takes no options: a conflict handler or table filter is an error there.
 
 ## Inverting & concatenating
 

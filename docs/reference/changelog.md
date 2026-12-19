@@ -11,14 +11,14 @@ To pin or upgrade, use the standard Go tooling against those versions:
 
 ```sh
 go get liteorm.org@latest        # newest release
-go get liteorm.org@v1.2.3        # a specific tag
+go get liteorm.org@<tag>         # a specific release tag
 ```
 
 The backend and tooling subpackages (`liteorm.org/dialect/postgres`, `liteorm.org/studio`, and so on) are separate modules with their own tags — check each on pkg.go.dev.
 
 ## Versioning policy
 
-LiteORM follows [semantic versioning](https://semver.org). Within a major version, minor releases add features and patch releases fix bugs without breaking the public API; a breaking change bumps the major version. Anything under an `internal/` path or documented as experimental is exempt and may change at any time.
+LiteORM follows [semantic versioning](https://semver.org). While the major version is zero the API is still settling: a minor release may include breaking changes, each called out in its release notes, and a patch release only fixes bugs. Once the major version is above zero, minor releases add features and patch releases fix bugs without breaking the public API, and a breaking change bumps the major version. Anything under an `internal/` path is exempt and may change at any time.
 
 ## Supported Go versions
 

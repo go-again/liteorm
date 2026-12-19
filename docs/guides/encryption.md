@@ -35,7 +35,7 @@ db, err := sqlite.OpenEncryptedConfig(
 )
 ```
 
-The cipher is itself a VFS that the crypto package registers on open and tears down on `Close`, so `cfg.VFS` must be empty. The page-level format is stable, so a database encrypted by an earlier release opens with the same key.
+The cipher is itself a VFS that the crypto package registers on open and tears down on `Close`, so `cfg.VFS` must be empty. The page-level format is a stable on-disk contract: an encrypted file always reopens with the key and cipher it was created with.
 
 ## Cipher choice
 

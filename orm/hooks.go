@@ -11,8 +11,7 @@ import (
 // Event is the narrow, explicit handle passed to a hook — the executing session and
 // the typed model. It is not a mutable shared *DB: control flow and capabilities
 // are visible at the signature, and hook errors propagate and abort (they are
-// never swallowed). Wrong hook signatures are a compile error, not a
-// silently-dead hook, because the interfaces are typed on T.
+// never swallowed).
 type Event[T any] struct {
 	Sess  liteorm.Session
 	Model *T
@@ -28,6 +27,13 @@ type Event[T any] struct {
 // Hook interfaces. A model opts in by implementing the ones it needs on *T:
 //
 //	func (u *User) BeforeCreate(ctx context.Context, ev *orm.Event[User]) error { ... }
+//
+// Hooks are found by a runtime type assertion on *T, so a method whose
+// signature does not match its interface exactly is not a hook and is never
+// called. Pin each hook with a compile-time assertion so a wrong signature fails
+// the build:
+//
+//	var _ orm.BeforeCreateHook[User] = (*User)(nil)
 //
 // BeforeSave/AfterSave fire on both Create and Update (around the more specific
 // Before/AfterCreate / Before/AfterUpdate); AfterFind fires after a read

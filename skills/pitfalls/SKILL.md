@@ -16,7 +16,7 @@ The gotchas that trip people up, with the fix.
 ## Soft delete
 
 - **Default reads exclude deleted rows.** Use `repo.IncludeDeleted()` or `repo.OnlyDeleted()` when you need them, and `ForceDelete` for a hard delete.
-- **The column must be `sql.NullTime` with the `soft_delete` tag** — `DeletedAt sql.NullTime \`orm:"deleted_at,soft_delete"\``. A plain `time.Time`, a `*time.Time`, or a missing tag won't trigger soft-delete behavior.
+- **The column must be a nullable time with the `soft_delete` tag** — `DeletedAt sql.NullTime \`orm:"deleted_at,soft_delete"\`` (`*time.Time` and `sql.Null[time.Time]` work too). A plain `time.Time` doesn't: Create writes its zero value instead of NULL, so every new row reads as deleted. Without the tag the field is an ordinary column.
 - **Unique indexes on soft-delete models are partial** (`WHERE deleted_at IS NULL`), so a soft-deleted row frees its unique key for reuse. That's intended. Exception: MariaDB and MySQL before 8.0.13 have no partial or functional indexes, so there the unique index covers all rows and a soft-deleted row's value can't be reused.
 
 ## Types on SQLite
@@ -47,7 +47,7 @@ The gotchas that trip people up, with the fix.
 
 ## Hooks
 
-- **A mis-signed hook is a compile error, not a silent no-ev** — hooks are typed on T. The signature is `func (t *T) BeforeCreate(ctx context.Context, ev *orm.Event[T]) error`. Returning an error aborts the operation.
+- **A mis-signed hook is silently never called.** Hooks are found by a runtime type assertion on `*T`, so a method whose signature is off (a value receiver, a missing `ctx`, `*orm.Event[Other]`) is just a method. Pin every hook so the mistake fails the build: `var _ orm.BeforeCreateHook[Post] = (*Post)(nil)` (one per hook: `AfterCreateHook`, `BeforeUpdateHook`, `AfterUpdateHook`, `BeforeDeleteHook`, `AfterDeleteHook`, `BeforeSaveHook`, `AfterSaveHook`, `AfterFindHook`). The signature is `func (t *T) BeforeCreate(ctx context.Context, ev *orm.Event[T]) error`. Returning an error aborts the operation.
 
 ## Deeper
 

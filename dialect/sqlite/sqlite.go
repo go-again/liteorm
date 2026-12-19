@@ -1,8 +1,9 @@
 // Package sqlite is liteorm's SQLite backend. It wraps the sibling pure-Go
 // driver gosqlite.org (it does NOT reimplement SQLite) and adapts its
 // database/sql surface to liteorm's core contracts: Querier, Rows, Result,
-// Beginner, Tx (with savepoint-nested Begin), the LastInsertIder capability, and
-// SQLite error normalization via the driver's extended result codes.
+// Beginner, Tx (with savepoint-nested Begin), the LastInsertIder, StatsProvider
+// and ConnPinner capabilities, and SQLite error normalization via the driver's
+// extended result codes.
 package sqlite
 
 import (
@@ -177,10 +178,11 @@ func OpenEncrypted(path string, key []byte, opts ...liteorm.Option) (*liteorm.DB
 // gosqlite.org/vfs/crypto registers and tears down on Close, so cfg.VFS must be
 // empty. Encryption refuses an in-memory database.
 //
-// The page-level cipher format is unchanged, so a database encrypted by an
-// earlier liteorm release opens with the same key. When reopening an existing
-// database created with a non-default page size, set crypto.Options.PageSize to
-// match its PRAGMA page_size (it defaults to 4096); a mismatch fails to decrypt.
+// The page-level cipher format is a stable on-disk contract: an encrypted file
+// always reopens with the key and cipher it was created with. When reopening an
+// existing database created with a non-default page size, set
+// crypto.Options.PageSize to match its PRAGMA page_size (it defaults to 4096); a
+// mismatch fails to decrypt.
 func OpenEncryptedConfig(cfg gosqlite.Config, copts crypto.Options, opts ...liteorm.Option) (*liteorm.DB, error) {
 	g, err := crypto.Open(cfg, copts)
 	if err != nil {

@@ -25,9 +25,11 @@ import (
 )
 
 db, err := sqlite.Open("app.db")            // *liteorm.DB
+// or: db, err := postgres.Open(ctx, dsn)   // ctx-first; also mysql.Open, mssql.Open
+if err != nil {
+    return err
+}
 defer db.Close()
-
-db, err := postgres.Open(ctx, dsn)          // ctx-first; also mysql.Open, mssql.Open
 ```
 
 | Backend | Open |
@@ -72,6 +74,26 @@ A model is just a struct with a `TableName() string` method. No method ⇒ the t
 ## Session & transactions
 
 `liteorm.Session` is the one interface both front-ends take. Both `*liteorm.DB` and a transaction satisfy it, so the same code runs on a connection or inside a tx.
+
+Prefer the closure helper — it commits when `fn` returns nil and rolls back on an error or panic:
+
+```go
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+    if err := orm.NewRepo[User](tx).Create(ctx, &u); err != nil {
+        return err // rolls back
+    }
+    _, err := query.Select[User](tx).Filter(...).All(ctx) // read via query — SAME tx
+    return err
+})
+
+// Retry the whole transaction on a deadlock, serialization failure or lock timeout
+// (liteorm.IsRetryable); fn must be safe to run more than once.
+err = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 3}, func(tx *liteorm.BoundTx) error {
+    return orm.NewRepo[User](tx).Update(ctx, &u)
+})
+```
+
+Or drive it by hand:
 
 ```go
 tx, err := db.Begin(ctx)          // *BoundTx, also a Session

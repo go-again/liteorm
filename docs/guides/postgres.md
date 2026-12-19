@@ -1,6 +1,6 @@
 # Postgres features
 
-LiteORM's Postgres backend runs over the native pgx/v5 API (pgxpool, not the `database/sql` shim), so you get the binary protocol scan path and pgx's native fast paths. On top of the portable query and orm front-ends, a handful of Postgres-specific capabilities are available: `RETURNING`, `CopyFrom` bulk insert, `LISTEN`/`NOTIFY`, and JSONB / array operators.
+LiteORM's Postgres backend runs over the native pgx API (pgxpool, not the `database/sql` shim), so you get the binary protocol scan path and pgx's native fast paths. On top of the portable query and orm front-ends, a handful of Postgres-specific capabilities are available: `RETURNING`, `CopyFrom` bulk insert, `LISTEN`/`NOTIFY`, and JSONB / array operators.
 
 Open a Postgres database with `liteorm.org/dialect/postgres`:
 
@@ -12,11 +12,11 @@ db, err := postgres.Open(ctx, "postgres://user:pass@host:5432/dbname")
 
 ## RETURNING and bulk insert
 
-The native pgx backend reports rows affected via `RETURNING` and supports `CopyFrom`, Postgres's `COPY`-based bulk insert — the fast path for loading many rows. These are surfaced through the portable front-ends; see the query and orm guides for how inserts opt into `RETURNING`, and the [backends reference](../reference/backends.md) for the capability matrix.
+Postgres has `RETURNING`, so an insert reads its generated key back in the same statement (Postgres has no last-insert id), and the update and delete builders' `Returning` hands back the changed rows. Bulk insert uses Postgres's `COPY` protocol: `query.Repo.InsertMany` on a `*liteorm.DB` streams the rows through pgx's `CopyFrom`, the fast path for loading many rows; inside a transaction it falls back to multi-row `INSERT … VALUES`. Both are reached through the portable front-ends; see [Writing with the query builder](query-writing.md) and the [backends reference](../reference/backends.md) for the capability matrix.
 
 ## LISTEN / NOTIFY
 
-`postgres.Listen` subscribes to one or more channels on a single dedicated connection (LISTEN is connection-scoped, so it cannot ride the pool's round-robin). `Receive` blocks until a notification arrives or the context is cancelled.
+`postgres.Listen` subscribes to one or more channels on a single dedicated connection (LISTEN is connection-scoped, so it cannot ride the pool's round-robin). It takes the connection from the pool, so pass the `*liteorm.DB` returned by `postgres.Open`; a transaction or a pinned handle is an error. `Receive` blocks until a notification arrives or the context is cancelled.
 
 ```go
 l, err := postgres.Listen(ctx, db, "jobs")
@@ -36,7 +36,7 @@ for {
 
 A `Listener` is not safe for concurrent use — run one `Receive` loop per listener. Subscribe to more channels with `l.Add(ctx, "other")`, drop one with `l.Remove(ctx, "jobs")`, and always `Close` it to release the connection back to the pool.
 
-Send a notification from any pooled connection with `postgres.Notify`:
+Send a notification with `postgres.Notify`, on the `*liteorm.DB` or on any session over it (inside a transaction, Postgres delivers it at commit):
 
 ```go
 err := postgres.Notify(ctx, db, "jobs", "job-42 ready")

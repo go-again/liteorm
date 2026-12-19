@@ -1,6 +1,6 @@
 # Supported Go versions
 
-LiteORM targets the **two most recent Go releases**. The exact lower bound is pinned in the module's [`go.mod`](../../go.mod) — check there for the authoritative minimum rather than any number written here. Tracking a narrow, current window is a deliberate choice: it keeps the codebase free to use modern language and standard-library features directly, with no compatibility shims and no reflection fallbacks for things the type system now expresses.
+LiteORM targets the **two most recent Go releases**. The exact lower bound is pinned in the module's [`go.mod`](../../go.mod) — check there for the authoritative minimum rather than any number written here. Tracking a narrow, current window is a deliberate choice: it keeps the codebase free to use modern language and standard-library features directly, with no compatibility shims and no reflection fallbacks for things the type system expresses.
 
 ## Why a narrow window
 
@@ -28,7 +28,7 @@ If your `go version` is at or above the module's declared `go` line, you're insi
 Upgrade your toolchain alongside each Go release and you never leave the range. When you do upgrade, bump the directive in your own `go.mod` too if you want your project to require the same floor:
 
 ```sh
-go get go@latest        # or a specific line, e.g. go@1.x
+go get go@latest        # or name a specific Go release
 go mod tidy
 ```
 

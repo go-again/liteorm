@@ -1,15 +1,17 @@
 // Package vault opens a SQLite database stored in a gosqlite.org/vfs/vault
 // container: a single file that is, independently, compressed and/or encrypted
-// at rest. Unlike the removed snapshot-only compressor it replaces, the default
-// Open is LIVE — the database is queried in place, nothing is ever written to
-// disk in a weaker form than configured, and durability is per transaction
-// (a crash leaves the last committed state intact). Use the returned *liteorm.DB
-// exactly like one from sqlite.Open: query, orm, and migrations all work above it.
+// at rest. The default Open is LIVE — the database is queried in place, nothing
+// is ever written to disk in a weaker form than configured, and durability is
+// per transaction (a crash leaves the last committed state intact). Use the
+// returned *liteorm.DB exactly like one from sqlite.Open: query, orm, and
+// migrations all work above it.
 //
-//	db, err := vault.Open("app.db")                 // compressed, live, per-transaction durable
-//	db, err := vault.OpenConfig(cfg, vault.Options{ // compressed AND encrypted
-//	    Level: vault.CompressionBest, Key: key,     // 32-byte Adiantum / 64-byte AES-XTS key
-//	})
+//	db, err := vault.Open("app.db") // compressed, live, per-transaction durable
+//	// or, compressed AND encrypted (32-byte Adiantum / 64-byte AES-XTS key):
+//	// db, err := vault.OpenConfig(cfg, vault.Options{Level: vault.CompressionBest, Key: key})
+//	if err != nil {
+//		return err
+//	}
 //	defer db.Close()
 //
 // Compression and encryption are independent: Level alone compresses, Key (or
@@ -25,9 +27,11 @@
 //
 // Reclaiming space is a manual maintenance op (the container plateaus but does
 // not shrink mid-session, and plain VACUUM would roughly double the file). Call
-// the gosqlite.org/vfs/vault functions directly on the file path: online
-// Checkpoint / Trim / CompactLogicalOnline, or offline Compact / CompactLogical,
-// plus Pack / Unpack, Snapshot, and the keyring ops Rekey / Rewrap / Members.
+// the gosqlite.org/vfs/vault functions directly: online Trim and
+// CompactLogicalOnline take the file path, and Checkpoint also takes the open
+// *gosqlite.DB, which sqlite.Conn returns for the *liteorm.DB; offline Compact /
+// CompactLogical take the gosqlite.Config and Options you open with; Pack /
+// Unpack, Snapshot, and the keyring ops Rekey / Rewrap / Members take paths.
 package vault
 
 import (

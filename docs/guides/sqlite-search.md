@@ -62,6 +62,8 @@ A tag is a `;`-separated list of `key=value` options. The keys are:
 
 Any other key is an error naming the field and the key, so a misspelt option fails schema resolution instead of being ignored.
 
+The `encoding` decides how the sidecar stores each vector. With hook sync, the ORM write path quantizes the model's `[]float32` into an `int8` or `bit` sidecar itself. A trigger copies the base-table column into the sidecar unchanged, so an `int8` or `bit` index in trigger mode expects that column to hold vectors already encoded in the sidecar's format.
+
 When both are present, a method index replaces a tag index with the same sidecar name. Within the method, sidecar names must be unique: two indexes resolving to one name — two `orm.FullText(...)` without `.Named(...)`, which both default to `<table>_fts` — are an error naming both. Give each extra index its own name with `.Named(...)`.
 
 ### How writes stay in sync
@@ -87,7 +89,7 @@ search.Not(search.Term("space"), search.Term("opera"))  // "space" but not "oper
 search.Near(3, "rocket", "engine")                      // terms within 3 of each other
 ```
 
-The vector metrics are `orm.Cosine` (the usual choice for normalized embeddings), `orm.L2` (the default), `orm.L1`, and `orm.Hamming` (bit vectors).
+The vector metrics are `orm.Cosine` (the usual choice for normalized embeddings), `orm.L2` (Euclidean), `orm.L1` (Manhattan), and `orm.Hamming` (bit vectors). A declared index (`orm.Vector`, or a `vec:` tag without `metric`) defaults to `orm.Cosine`. The low-level `search.NewVector` and `search.OpenVector` take the metric as an argument, where the zero value is `search.L2`.
 
 ## Low-level building blocks
 
@@ -106,7 +108,63 @@ keys, _ = f.Search(ctx, search.Term("rocket"), 5)
 
 `SearchScored` reports each vector neighbour's raw distance (smaller is nearer), and `search.Hybrid` fuses an explicit `Vector` and `FullText` with reciprocal rank fusion — the same fusion the searcher's `.Hybrid` runs, on handles you hold yourself. `Hybrid` takes optional knobs: `search.WithK` (the RRF damping constant) and `search.WithWeights` (weighting the vector and full-text rankings, in that order).
 
-`OpenVector` and `OpenFullText` attach to an already-provisioned sidecar (the shape `AutoMigrate` creates) without re-creating it — the read-path counterparts to the `New*` constructors.
+`OpenVector` and `OpenFullText` attach to an already-provisioned sidecar (the shape `AutoMigrate` creates) without re-creating it — the read-path counterparts to the `New*` constructors. `OpenVector` reads `float32` sidecars only; search an `int8` or `bit` index through `search.For[T]`, which uses each declared index's own encoding.
+
+## Dropping down to SQL
+
+When a search needs SQL the typed searcher doesn't build — a join to your table, an extra filter, snippets or highlights — let gosqlite's `fts` and `vec` packages write the statement and run it with `query.Raw`. `sqlite.Conn` hands you the in-process `*gosqlite.DB`; open the sidecar `AutoMigrate` provisioned (`<table>_fts` with the indexed columns, `<table>_vec` with the declared dimension and metric) and ask it for SQL. Both statements select the sidecar's `rowid`, which is the model's primary key, and use the `?` placeholders SQLite expects.
+
+```go
+import (
+	"gosqlite.org/fts"
+	"gosqlite.org/vec"
+	"liteorm.org/dialect/sqlite"
+	"liteorm.org/query"
+)
+
+g, ok := sqlite.Conn(db) // false for a remote or non-SQLite session
+if !ok {
+	return errors.New("not an in-process SQLite database")
+}
+
+idx, err := fts.Open[int64, string](g.DB, "articles_fts", "title", "body")
+if err != nil {
+	return err
+}
+q, args, err := idx.SearchSQL(fts.Term("rocket"),
+	fts.WithJoin("JOIN articles ON articles.id = articles_fts.rowid"),
+	fts.WithFilter("articles.tenant = ?", tenant),
+	fts.WithLimit(10),
+)
+if err != nil {
+	return err
+}
+type hit struct {
+	ID    int64  `db:"rowid"`
+	Title string `db:"title"`
+}
+hits, err := query.Raw[hit](ctx, db, q, args...)
+
+tbl, err := vec.Open(g.DB, "articles_vec", 384, vec.Options{Metric: vec.Cosine})
+if err != nil {
+	return err
+}
+q, args, err = tbl.KNNSQL(queryVec, 5,
+	vec.WithSelect("articles.title"),
+	vec.WithJoin("JOIN articles ON articles.id = articles_vec.rowid"),
+)
+if err != nil {
+	return err
+}
+type near struct {
+	ID       int64   `db:"rowid"`
+	Distance float64 `db:"distance"`
+	Title    string  `db:"title"`
+}
+nearest, err := query.Raw[near](ctx, db, q, args...)
+```
+
+See the [`fts`](https://pkg.go.dev/gosqlite.org/fts) and [`vec`](https://pkg.go.dev/gosqlite.org/vec) package docs for the other options (`WithSnippet`, `WithHighlight`, `WithRanking`, `WithOrderBy`). This path needs the database opened in-process; over a remote handle, use `search.For[T]`.
 
 ## The MATCH operator in a composed query
 
@@ -152,6 +210,6 @@ rows, _ := query.Select[Doc](db).Where(frag, args...).All(ctx)
 
 - `examples/search` — the declarative path and the low-level building blocks, end to end.
 - [SQLite changeset](sqlite-changeset.md) — the other SQLite-only extension.
-- [Remote SQLite (quicSQL)](quicsql.md) — search runs server-side over a remote database (which must have `vec0` registered).
+- [Remote SQLite (quicSQL)](quicsql.md#remote-feature-scope) — which search calls work over a remote database.
 - [Backends reference](../reference/backends.md) — the SQLite backend, how to open it, and at-rest encryption.
 - Full API: [`liteorm.org/dialect/sqlite/search`](https://pkg.go.dev/liteorm.org/dialect/sqlite/search) and [`liteorm.org/dialect/sqlite`](https://pkg.go.dev/liteorm.org/dialect/sqlite).
