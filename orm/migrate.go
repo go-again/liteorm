@@ -784,9 +784,10 @@ func createTableSQL(s *Schema, d dialect.Dialect, fks []foreignKey) string {
 }
 
 // columnDef renders one column definition, ordering the autoincrement keyword
-// per dialect: SQLite wants "INTEGER PRIMARY KEY AUTOINCREMENT" (after PK), while
-// MySQL/MSSQL want the keyword before PRIMARY KEY ("BIGINT IDENTITY(1,1) PRIMARY
-// KEY"). Postgres encodes it in the type (BIGSERIAL) so AutoIncrement is empty.
+// per dialect: after PRIMARY KEY with dialect.FeatAutoIncrementAfterPrimaryKey
+// ("INTEGER PRIMARY KEY AUTOINCREMENT"), else before it ("BIGINT IDENTITY(1,1)
+// PRIMARY KEY"). Postgres encodes it in the type (BIGSERIAL) so AutoIncrement is
+// empty.
 func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 	var b strings.Builder
 	b.Write(d.QuoteIdent(nil, f.Column))
@@ -797,7 +798,7 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 		auto = d.AutoIncrement(&f.dialField)
 	}
 	pk := f.PK && inlinePK // composite-PK columns render their key as a table-level constraint
-	if d.Name() == "sqlite" {
+	if d.Features().Has(dialect.FeatAutoIncrementAfterPrimaryKey) {
 		if pk {
 			b.WriteString(" PRIMARY KEY")
 		}

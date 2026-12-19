@@ -86,6 +86,11 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `MATCH` (FTS5 and other virtual tables) | `FeatMatch` | yes | — | — | — |
 | Partial index (`WHERE`) | `FeatPartialIndex` | yes | yes | — | yes |
 | Functional index key parts | `FeatFunctionalIndex` | yes | yes | 8.0.13+ (not MariaDB) | — |
+| `DROP INDEX … ON <table>` | `FeatDropIndexOnTable` | — | — | yes | yes |
+| `ALTER TABLE … DROP`/`ADD CONSTRAINT` for UNIQUE constraints | `FeatAlterUniqueConstraint` | — (rebuild) | yes | — (unique index) | yes |
+| `ADD COLUMN` keyword | `FeatAddColumnKeyword` | yes | yes | yes | — (`ADD`) |
+| Autoincrement after `PRIMARY KEY` | `FeatAutoIncrementAfterPrimaryKey` | yes | — | — | — |
+| Case-insensitive table names | `FeatCaseInsensitiveTableNames` | yes | — | — | yes |
 | `LISTEN`/`NOTIFY` | — | — | yes | — | — |
 
 A few notes on reading this table:

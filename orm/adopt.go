@@ -592,14 +592,9 @@ func (t tableSet) has(n string) bool {
 }
 
 // foldsTableNames reports whether the dialect resolves table names ignoring case
-// (SQLite always; SQL Server under its default collation). Postgres quoted names
-// and MySQL on a case-sensitive file system are exact.
+// ([dialect.FeatCaseInsensitiveTableNames]).
 func foldsTableNames(d dialect.Dialect) bool {
-	switch d.Name() {
-	case "sqlite", "mssql":
-		return true
-	}
-	return false
+	return d.Features().Has(dialect.FeatCaseInsensitiveTableNames)
 }
 
 // hasRows reports whether table has at least one row matching where (all rows

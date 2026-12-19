@@ -43,8 +43,21 @@ A dialect advertises a bitset of optional capabilities. The query builder consul
 - **LastInsertID** — the driver returns a usable last-insert id (SQLite, MySQL).
 - **PartialIndex** — `CREATE INDEX … WHERE <predicate>` (SQLite, Postgres, MSSQL; not MySQL or MariaDB). AutoMigrate builds a soft-delete model's unique index, and any index with a `where:` predicate, as a partial index only where this flag is set.
 - **FunctionalIndex** — an index key part may be an expression (SQLite, Postgres, MySQL 8.0.13+; not MariaDB). On a dialect without PartialIndex, AutoMigrate builds a soft-delete model's unique index as a functional index where this flag is set, and as a plain unique index over all rows where neither is (so a soft-deleted row's value can't be reused). `mysql.Open` detects it, and assumes it is missing (logging a warning) if it can't tell.
+- **DropIndexOnTable** — `DROP INDEX ix ON t` names the table (MySQL, SQL Server); elsewhere an index name is unique within the schema and `DROP INDEX ix` is enough.
+- **AlterUniqueConstraint** — a UNIQUE table constraint is dropped and restored with `ALTER TABLE … DROP CONSTRAINT` / `ADD CONSTRAINT … UNIQUE` (Postgres, SQL Server). SQLite cannot change a table's constraints in place, so a generated migration carries a rebuild note instead; MySQL reports a UNIQUE constraint as an ordinary unique index.
+- **AddColumnKeyword** — `ALTER TABLE … ADD COLUMN` spells the `COLUMN` keyword (SQLite, Postgres, MySQL); T-SQL's `ALTER TABLE … ADD` takes none.
+- **AutoIncrementAfterPrimaryKey** — the autoincrement keyword follows `PRIMARY KEY` in a column definition (SQLite's `INTEGER PRIMARY KEY AUTOINCREMENT`); elsewhere it precedes it (`BIGINT IDENTITY(1,1) PRIMARY KEY`).
+- **CaseInsensitiveTableNames** — a table name matches an existing table whatever its letter case (SQLite; SQL Server under its default collation). Table adoption compares previous table names case-insensitively where this is set.
 
-See the [backends reference](backends.md) for the per-dialect matrix of which flags each backend sets.
+See the [backends reference](backends.md#capability-matrix) for the per-dialect matrix of which flags each backend sets.
+
+## Capability interfaces
+
+A difference that produces SQL text or a value, rather than a yes/no choice of shape, is an optional interface a dialect implements; LiteORM type-asserts it and falls back to the standard form when a dialect lacks it. Beyond introspection, table renaming and locking (see the [`dialect` package](https://pkg.go.dev/liteorm.org/dialect)):
+
+- **`Savepointer`** — the dialect's own savepoint statements for nested transactions. SQL Server implements it (`SAVE TRANSACTION` / `ROLLBACK TRANSACTION`, no release); the others use `SAVEPOINT` / `ROLLBACK TO SAVEPOINT` / `RELEASE SAVEPOINT`.
+- **`ColumnTypeAlterer`** — the statement that changes a column's type in place (Postgres `ALTER COLUMN … TYPE`, MySQL `MODIFY COLUMN`, SQL Server `ALTER COLUMN`). SQLite cannot, so a generated migration notes that the table must be rebuilt.
+- **`ColumnTypeCanonicalizer`** — maps every spelling of a column type (as LiteORM's DDL writes it and as the catalog reports it) to one token, so schema diffing reports a type change only when the types really differ. All four dialects implement it; on a dialect without it, diffing reports no type changes.
 
 ## Notable quirks
 

@@ -413,24 +413,21 @@ func createIndexSQL(d dialect.Dialect, spec indexSpec) (string, error) {
 }
 
 // dropIndexSQL renders the statement removing a live index. An index backing a
-// UNIQUE table constraint is dropped through its constraint; SQLite cannot drop
-// such a constraint in place, so it gets a commented rebuild note instead.
+// UNIQUE table constraint is dropped through its constraint
+// (dialect.FeatAlterUniqueConstraint); a dialect that cannot drop such a
+// constraint in place (SQLite) gets a commented rebuild note instead.
 func dropIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
 	if spec.Constraint {
-		switch d.Name() {
-		case "sqlite":
-			return "-- SQLite cannot drop the UNIQUE table constraint behind " + spec.Name + " in place — rebuild " + spec.Table + " without it"
-		case "postgres", "mssql":
-			return "ALTER TABLE " + q(spec.Table) + " DROP CONSTRAINT " + q(spec.Name) + ";"
+		if !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
+			return "-- the UNIQUE table constraint behind " + spec.Name + " cannot be dropped in place — rebuild " + spec.Table + " without it"
 		}
+		return "ALTER TABLE " + q(spec.Table) + " DROP CONSTRAINT " + q(spec.Name) + ";"
 	}
-	switch d.Name() {
-	case "mysql", "mssql":
+	if d.Features().Has(dialect.FeatDropIndexOnTable) {
 		return "DROP INDEX " + q(spec.Name) + " ON " + q(spec.Table) + ";"
-	default:
-		return "DROP INDEX " + q(spec.Name) + ";"
 	}
+	return "DROP INDEX " + q(spec.Name) + ";"
 }
 
 // recreateIndexSQL renders the statement restoring a live index (the down side
@@ -441,16 +438,14 @@ func recreateIndexSQL(d dialect.Dialect, spec indexSpec) string {
 		return "-- restore expression index " + spec.Name + " on " + spec.Table + " manually"
 	}
 	if spec.Constraint {
-		switch d.Name() {
-		case "sqlite":
+		if !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
 			return "-- restore the UNIQUE table constraint behind " + spec.Name + " by rebuilding " + spec.Table
-		case "postgres", "mssql":
-			cols := make([]string, len(spec.Columns))
-			for i, c := range spec.Columns {
-				cols[i] = q(c)
-			}
-			return "ALTER TABLE " + q(spec.Table) + " ADD CONSTRAINT " + q(spec.Name) + " UNIQUE (" + strings.Join(cols, ", ") + ");"
 		}
+		cols := make([]string, len(spec.Columns))
+		for i, c := range spec.Columns {
+			cols[i] = q(c)
+		}
+		return "ALTER TABLE " + q(spec.Table) + " ADD CONSTRAINT " + q(spec.Name) + " UNIQUE (" + strings.Join(cols, ", ") + ");"
 	}
 	stmt, err := createIndexSQL(d, spec)
 	if err != nil {
