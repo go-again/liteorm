@@ -46,10 +46,15 @@
 //
 // A step body is split into statements on top-level ';', ignoring semicolons in
 // strings, quoted identifiers, comments and dollar-quoted bodies. The BEGIN … END
-// body of a CREATE TRIGGER, CREATE PROCEDURE or CREATE FUNCTION statement stays
-// one statement, and the lines between goose's -- +goose StatementBegin and
-// -- +goose StatementEnd (or sql-migrate's -- +migrate StatementBegin and
-// StatementEnd) are passed through as one statement.
+// body of a CREATE [OR REPLACE | OR ALTER] [TEMP] [DEFINER = …] TRIGGER,
+// PROCEDURE or FUNCTION statement stays one statement; inside it, END IF / LOOP
+// / WHILE / REPEAT, the CASE of END CASE and a BEGIN TRAN / TRANSACTION / WORK
+// don't open or close the body. The lines between goose's
+// -- +goose StatementBegin and -- +goose StatementEnd (or sql-migrate's
+// -- +migrate StatementBegin and StatementEnd) run as one statement; the
+// refusal checks still look at each statement inside such a block, up to the
+// first one with a BEGIN … END body. Those markers are read line by line, as
+// goose reads them, and an unmatched one is an error.
 //
 // # Caller-owned transaction
 //
@@ -380,8 +385,8 @@ func (m *Migrator) checkStep(mig Migration, up bool) error {
 	if err != nil {
 		return fmt.Errorf("migrate: %s: %w", stepLabel(mig, up), err)
 	}
-	// A StatementBegin … StatementEnd block runs as one statement, but each
-	// statement inside it is checked.
+	// A StatementBegin … StatementEnd block runs as one statement, but the
+	// statements inside it are checked (see parseStatements).
 	var checks []string
 	for _, s := range stmts {
 		checks = append(checks, s.checks...)

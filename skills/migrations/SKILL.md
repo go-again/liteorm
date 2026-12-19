@@ -90,7 +90,7 @@ In a split `.up.sql`/`.down.sql` file it covers that direction; in a single anno
 
 Without the directive, the runner refuses (before running anything, naming the file and the directive) a step that sets `PRAGMA foreign_keys` or issues its own `BEGIN`/`START TRANSACTION`/`COMMIT`/`END`/`ROLLBACK`. Reading the pragma and savepoints are fine. A SQLite table rebuild (`PRAGMA foreign_keys=OFF` … `=ON`) needs only the directive: a no-transaction step runs all its statements on one pinned connection (`liteorm.ConnPinner`, implemented by every bundled backend; a backend without it gets connection-scoped steps refused).
 
-Triggers, procedures and functions with a `BEGIN … END` body are kept as one statement and run inside the step's transaction. For anything else the splitter would cut, wrap it in `-- +goose StatementBegin` / `-- +goose StatementEnd`. SQL before the first `-- +goose Up` marker is a `Load` error, as are `-- liteorm:arg` / `-- liteorm:result` (codegen-only directives) in a migration file.
+Triggers, procedures and functions with a `BEGIN … END` body are kept as one statement and run inside the step's transaction. For anything else the splitter would cut, wrap it in `-- +goose StatementBegin` / `-- +goose StatementEnd` (an unmatched marker is a `Load` error); the block runs verbatim, but the refusal checks still see each statement in it, up to the first `BEGIN … END` body. Section markers are read line by line, so a string `Load` misreads (`'it\'s'`, `# comment`) never hides `-- +goose Down`. SQL before the first `-- +goose Up` marker is a `Load` error, as are `-- liteorm:arg` / `-- liteorm:result` (codegen-only directives) in a migration file.
 
 ### Running inside your own transaction (supported)
 

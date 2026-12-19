@@ -17,7 +17,7 @@ Supported Go: the **two most recent releases** (the pin lives in `go.mod`; never
 
 ## Architecture in one paragraph
 
-The **core module `liteorm.org` carries zero database drivers**. It defines lean contracts (`Querier`, `Rows`, `Result`, `Beginner`, `Tx`, `Session` in `querier.go`/`db.go`), demand-driven capability interfaces (`LastInsertIder`, `BulkInserter`, `Returner` in `capability.go`), normalized error sentinels (`errors.go`), a `Dialect` contract with a `Feature` bitset (`dialect/`), an internal SQL generator (`internal/sqlgen`), a reflect-cached scanner (`internal/scan`), and the two front-ends (`query/`, `orm/`), plus `migrate/` and `gen/`. Each **backend is its own module** (`dialect/sqlite`, `dialect/postgres`, `dialect/mysql`, `dialect/mssql`) that implements the core contracts and is wired in at `Open` time, so the core's dependency graph stays driver-free. A `go.work` ties the modules together for local development.
+The **core module `liteorm.org` carries zero database drivers**. It defines lean contracts (`Querier`, `Rows`, `Result`, `Beginner`, `Tx`, `Session` in `querier.go`/`db.go`), demand-driven capability interfaces (`LastInsertIder`, `BulkInserter`, `Returner`, `ConnPinner` in `capability.go`), normalized error sentinels (`errors.go`), a `Dialect` contract with a `Feature` bitset (`dialect/`), an internal SQL generator (`internal/sqlgen`), a reflect-cached scanner (`internal/scan`), and the two front-ends (`query/`, `orm/`), plus `migrate/` and `gen/`. Each **backend is its own module** (`dialect/sqlite`, `dialect/postgres`, `dialect/mysql`, `dialect/mssql`) that implements the core contracts and is wired in at `Open` time, so the core's dependency graph stays driver-free. A `go.work` ties the modules together for local development.
 
 ## Repository layout
 
@@ -26,9 +26,9 @@ The **core module `liteorm.org` carries zero database drivers**. It defines lean
 ```
 querier.go        Querier / Rows / Result / Beginner / Tx / Session contracts
 db.go             *DB and *BoundTx (both are Session)
-capability.go     LastInsertIder / BulkInserter / Returner (demand-driven)
+capability.go     LastInsertIder / BulkInserter / Returner / ConnPinner (demand-driven)
 errors.go         normalized error sentinels
-dialect/          Dialect contract + Feature bitset + Field + Introspector
+dialect/          Dialect contract + Feature bitset + Field + Introspector + TableLocker
 internal/sqlgen/  the SQL generator: Select/Insert/Update/Delete + 4 dialect renderers
 internal/scan/    per-T scan-plan cache (All[T] / Iter[T] / Into[T]) + iter.Seq2 streaming + shared tag resolver
 internal/sqladapter/  shared database/sql → core adapter (sqlite/mysql/mssql)
@@ -55,7 +55,7 @@ Dot-prefixed top-level dirs (`.plans/` for planning notes, plus local dependency
 1. **The core stays driver-free.** `liteorm.org` (root) must import no backend and no driver. Backends depend on the core, never the reverse. A feature that needs a driver type lives in that backend's module (and exposes it via a backend accessor like `sqlite.Conn`/`sqlite.Pin` or `postgres.Pool`), never on the core's public surface.
 2. **Placeholders are rendered late.** Predicates and builder fragments emit `?` markers; `internal/sqlgen` renumbers every `?` to the dialect's placeholder (`$n` / `?` / `@pN`) in one global pass at `Build` time. Never bake a dialect-specific placeholder into a predicate or a fragment.
 3. **Dialect-specific operators are `Feature`-gated.** JSONB/array operators and any non-portable SQL carry a `Predicate.feat` (or check `d.Features()`), enforced in `query.resolved()` *before* rendering, so an unsupported operator fails at build time, not as opaque SQL. Add a `Feature` flag (append to the const block to keep bit positions stable) rather than dialect name checks.
-4. **Capability interfaces are demand-driven.** A backend implements `LastInsertIder`/`BulkInserter`/`Returner` only when it can; front-ends type-assert and fall back. Don't widen a core interface to add an optional capability.
+4. **Capability interfaces are demand-driven.** A backend implements `LastInsertIder`/`BulkInserter`/`Returner`/`ConnPinner` only when it can; front-ends type-assert and fall back. Don't widen a core interface to add an optional capability.
 5. **Soft-delete uniqueness is dialect-aware.** A unique column under soft-delete gets a *partial* unique index (SQLite/Postgres/SQL Server) or a *functional* index (MySQL, which lacks partial indexes). Keep both paths.
 6. **The sqlc plugin's protobuf is vendored.** `cmd/sqlc-gen-liteorm/plugin/codegen.pb.go` is generated; regenerate or re-vendor it, never edit by hand. `just modernize` skips `.pb.go`/`.gen.go` (like golangci skips generated files).
 7. **Example generator helpers are not named `main.go`.** The `examples` recipe runs every `examples/**/main.go`; a codegen helper (e.g. `examples/queries/generate/`) uses `gen.go` so the runner skips it while `go generate` still compiles it.
@@ -104,7 +104,7 @@ Always:
 
 | Question | File |
 |---|---|
-| Core contracts / capabilities | `querier.go`, `capability.go`, `db.go` |
+| Core contracts / capabilities (`ConnPinner`, `DB.RunPinned`) | `querier.go`, `capability.go`, `db.go` |
 | Error normalization | `errors.go` + each backend's `normalizeError` |
 | SQL rendering / placeholder renumbering | `internal/sqlgen/sqlgen.go` (Select) · `mutate.go` (Insert/Update/Delete) · `dialects.go` (4 renderers) |
 | Typed predicates / JSON / array / subquery | `query/predicate.go` · `jsonarray.go` · `subquery.go` |
