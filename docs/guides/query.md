@@ -9,10 +9,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/query](h
 Every query runs on a `liteorm.Session` — a `*liteorm.DB` or a transaction, since both satisfy the interface. Open one with a dialect package; SQLite is the simplest, and the rest open the same way:
 
 ```go
-import (
-	"liteorm.org/dialect/sqlite"
-	"liteorm.org/query"
-)
+import "liteorm.org/dialect/sqlite"
 
 db, err := sqlite.Open("app.db")
 if err != nil {
