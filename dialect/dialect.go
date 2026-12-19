@@ -315,12 +315,14 @@ const (
 	// readers go on.
 	LockBlockWriters LockMode = iota
 	// LockBlockAll blocks every other access to the table, readers included —
-	// the lock DROP TABLE and ALTER TABLE take. (On SQL Server with
-	// READ_COMMITTED_SNAPSHOT on, readers at READ COMMITTED read row versions and
-	// go on; writers are still blocked.) Take it up front in a transaction
-	// that will drop or rename the table: starting from LockBlockWriters and
-	// upgrading at the DROP deadlocks with a session that read the table and then
-	// writes it.
+	// on Postgres the lock DROP TABLE and ALTER TABLE take. On SQL Server it is
+	// an exclusive table lock, which DROP and ALTER raise to a schema
+	// modification lock; readers that use row versioning (READ COMMITTED with
+	// READ_COMMITTED_SNAPSHOT on, or SNAPSHOT isolation) take no shared lock, so
+	// they read the last committed rows and go on until then, while writers are
+	// blocked. Take it up front in a transaction that will drop or rename the
+	// table: starting from LockBlockWriters and upgrading at the DROP deadlocks
+	// with a session that read the table and then writes it.
 	LockBlockAll
 )
 

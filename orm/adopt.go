@@ -46,11 +46,12 @@ type PreviousTableNamer interface {
 // Postgres, SQL Server): the transaction first takes a write lock (SQLite's
 // database lock, with a statement that touches no table; on Postgres and SQL
 // Server a lock that blocks all access to each table involved, ACCESS EXCLUSIVE
-// and TABLOCKX respectively), then checks the state again under it, so
-// concurrent processes adopting the same table serialise and the later one finds
-// nothing left to do, and a failure part way rolls every change back. When the
-// check under table locks needs a table that wasn't locked, the attempt is rolled
-// back and planned again, at most three times before an error.
+// and TABLOCKX respectively; SQL Server readers that use row versioning still
+// read the last committed rows until the rename), then checks the state again
+// under it, so concurrent processes adopting the same table serialise and the
+// later one finds nothing left to do, and a failure part way rolls every change
+// back. When the check under table locks needs a table that wasn't locked, the
+// attempt is rolled back and planned again, at most three times before an error.
 // MySQL commits each DDL statement implicitly, so there the drop and rename run
 // unprotected: run AutoMigrate from one process at a time, and expect a failure
 // part way to leave the earlier statements applied (re-running then finishes the
