@@ -24,16 +24,16 @@ page, _ := query.Select[User](db).Order(query.Asc(id)).Limit(pageSize).Offset(n)
 ## Insert many rows
 
 ```go
-// orm: hooks, auto timestamps and generated keys read back; one multi-row INSERT
-// per chunk, capped at 900 bound values.
+// orm: hooks and auto timestamps per row, keys read back where the dialect has RETURNING.
 users := []*User{{Name: "a"}, {Name: "b"}, {Name: "c"}}
 _ = orm.NewRepo[User](db).CreateInBatches(ctx, users, 500)
 
-// query: no hooks and no keys read back. Postgres COPY on a *DB; chunked
-// multi-row VALUES inside a transaction and on the other backends.
+// query: no hooks, no keys read back; Postgres COPY on a *DB.
 rows := []User{{Name: "d"}, {Name: "e"}}
 _ = query.NewRepo[User](db).InsertMany(ctx, rows)
 ```
+
+See [bulk insert](query-writing.md#bulk-insert) and [batches](crud.md#batches-createinbatches-and-findinbatches).
 
 ## Upsert (insert or update on conflict)
 
@@ -71,6 +71,8 @@ err := orm.NewRepo[User](db).Where("active = ?", true).
 		return nil
 	})
 ```
+
+See [All, Iter or FindInBatches](query-streaming.md#all-iter-or-findinbatches).
 
 ## Atomically increment a column
 

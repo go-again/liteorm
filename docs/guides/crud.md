@@ -91,7 +91,7 @@ A name passed to `Updates`, `Select` or `Omit` that matches no field or column o
 
 ## Batches: CreateInBatches and FindInBatches
 
-For bulk writes, `CreateInBatches` inserts many rows in chunks of `N` — one multi-row `INSERT` per chunk — firing per-row hooks and reading generated keys back into each element. A chunk binds at most 900 values, so its row count is capped at 900 divided by the number of written columns whatever `N` you pass, and an `N` of zero or less means one chunk up to that cap:
+For bulk writes, `CreateInBatches` inserts many rows in chunks of `N` — one multi-row `INSERT` per chunk — firing per-row hooks and, where the dialect has `RETURNING`/`OUTPUT`, reading generated keys back into each element (MySQL inserts the batch without reading keys back). A chunk binds at most 900 values, so its row count is capped at 900 divided by the number of written columns whatever `N` you pass, and an `N` of zero or less means one chunk up to that cap:
 
 ```go
 err := posts.CreateInBatches(ctx, []*Post{&p1, &p2, &p3}, 100)

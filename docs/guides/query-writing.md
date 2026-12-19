@@ -37,7 +37,12 @@ err = repo.Delete(ctx, p.ID)
 
 ## Bulk insert
 
-`InsertMany(ctx, vs)` inserts a slice efficiently — using the backend's native bulk path when available (Postgres `CopyFrom`, on a `*liteorm.DB` only), otherwise chunked multi-row `VALUES`, which is also what it uses inside a transaction. It does not read primary keys back, so use `Insert` per row when you need each generated id.
+`InsertMany(ctx, vs)` inserts a slice in bulk rather than one round trip per row. You don't choose the path: the backend advertises a native bulk capability and `InsertMany` uses it when present.
+
+- On Postgres, on a `*liteorm.DB`, it uses the native `COPY` protocol (pgx `CopyFrom`), streaming the rows over a dedicated framing rather than as `INSERT`s — the fastest way to load rows into Postgres.
+- Everywhere else, and inside a transaction (a `*liteorm.BoundTx`, Postgres included), it falls back to chunked multi-row `VALUES`: one `INSERT` per chunk, each binding at most 900 values to stay under every backend's bind-variable limit.
+
+It does not read primary keys back, so use `Insert` per row when you need each generated id. The `orm` counterpart, with hooks and timestamps per row, is [`CreateInBatches`](crud.md#batches-createinbatches-and-findinbatches).
 
 ```go
 err := repo.InsertMany(ctx, []Product{
