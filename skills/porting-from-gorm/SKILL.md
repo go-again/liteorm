@@ -5,7 +5,7 @@ description: Use when migrating a gorm codebase to liteorm — running models on
 
 # Porting from gorm
 
-liteorm's `orm` front-end reads `gorm:"..."` struct tags natively, so most gorm models run unchanged. Rewriting to native `orm:"..."` tags is optional cleanup that drops the gorm dependency. The behavioral differences (explicit loading, soft-delete scopes) are the part that needs attention.
+liteorm's `orm` front-end reads `gorm:"..."` struct tags natively, so most gorm models run unchanged. Rewriting to native `orm:"..."` tags is optional cleanup that drops the gorm dependency; the porter keeps each tag's gorm meaning and notes what the orm tag can only approximate. The behavioral differences (explicit loading, soft-delete scopes) are the part that needs attention.
 
 ## Step 1 — it probably already works
 
@@ -22,7 +22,7 @@ _ = orm.AutoMigrate[User](ctx, db)
 _ = orm.NewRepo[User](db).Create(ctx, &u)
 ```
 
-A ported model and the original behave identically; gorm tags are translated by the same resolver.
+Gorm tags are translated by the same resolver the orm tag uses, column names included.
 
 **Names.** The gorm rule is per field: a field that carries a `gorm:` tag (without `column:`) is named exactly as gorm names it (``TLSMode string `gorm:"not null"` `` → `tls_mode`) under either naming strategy, also next to an `orm`/`db` tag that names no column. Every untagged field, including those in embedded structs, uses the active strategy, which is liteorm's native naming by default (`APIKey` → `apikey`, where gorm has `api_key`). So untagged fields of an unported gorm model need `GormNaming` or an explicit name (`orm:"api_key"`):
 
@@ -48,9 +48,9 @@ outs, notes, err := gen.PortPackage(files /* map[file name][]byte, one package *
 
 Port a package's model files together with `PortPackage`: a `Base` in its own file is only resolved when the porter sees it, and the structs embedding it are only recognized as models then. Types from other packages are reported in `notes`.
 
-Then `goimports -w` the result: `gorm.io/gorm` becomes unused and `database/sql` is now required. The porter only edits tag literals and the one field type, and adds `TableName()` methods; all other formatting is preserved.
+Then `goimports -w` the result: `gorm.io/gorm` becomes unused and `database/sql` is now required. The porter only edits tag literals and the one field type, and adds `TableName()` methods; all other formatting is preserved. Apart from what `notes` reports, the ported model behaves as gorm treats the original.
 
-The output keeps gorm's names (the ported model has no gorm tags, so it would otherwise get native names): rewritten tags start with gorm's column (`TLSMode` + `gorm:"not null"` → `orm:"tls_mode,notnull"`), untagged column fields gain `orm:"<gorm column>"` where it differs (`APIKey` → `orm:"api_key"`), relations gain `fk:<gorm key>` where liteorm would infer another, and each model gains `func (T) TableName() string` returning gorm's table (`ALBSnippet` → `"alb_snippets"`) unless it declares one or inherits one through an anonymous embed (gorm used that one; a note says so). Untagged fields whose types are declared elsewhere are listed in `notes` with their gorm column instead. A struct that anonymously embeds a model-like base (`struct{ Base; APIKey string }`) is a model. The anonymously embedded base gets gorm column names but no `TableName()` (embedders would inherit it), plus a note when it is model-like or a relation target; a relation target gets one only when every embedder has its own. A struct flattened by a named `gorm:"embedded"` field still gets one when it is a table. A struct stored through `serializer:` is not a table: no `TableName()` and its untagged fields keep their names, though its gorm tags are rewritten.
+The output keeps gorm's names (the ported model has no gorm tags apart from the kept ones below, so it would otherwise get native names): rewritten tags start with gorm's column (`TLSMode` + `gorm:"not null"` → `orm:"tls_mode,notnull"`), untagged column fields gain `orm:"<gorm column>"` where it differs (`APIKey` → `orm:"api_key"`), relations gain `fk:<gorm key>` where liteorm would infer another, and each model gains `func (T) TableName() string` returning gorm's table (`ALBSnippet` → `"alb_snippets"`) unless it declares one or inherits one through an anonymous embed (gorm used that one; a note says so). Untagged fields whose types are declared elsewhere are listed in `notes` with their gorm column instead. A struct that anonymously embeds a model-like base (`struct{ Base; APIKey string }`) is a model. The anonymously embedded base gets gorm column names but no `TableName()` (embedders would inherit it), plus a note when it is model-like or a relation target; a relation target gets one only when every embedder has its own. A struct flattened by a named `gorm:"embedded"` field still gets one when it is a table. A struct stored through `serializer:` is not a table: no `TableName()` and its untagged fields keep their names, though its gorm tags are rewritten.
 
 Tag translation (a sample):
 
@@ -63,9 +63,17 @@ Tag translation (a sample):
 | `uniqueIndex:n` / `uniqueIndex:n,priority:p` | `uniqueindex:n` / `uniqueindex:n:p` |
 | `index:n` / `index:n,priority:p` | `index:n` / `index:n:p` |
 | `where:` index predicate (the field's only unportable index option) | the field keeps its gorm tag (read natively), with a note |
+| a value containing a comma (`type:decimal(10,2)`, `default:'a,b'`, `check:a IN (1,2)`) | the field keeps its gorm tag (read natively), with a note; orm tag options are comma-separated |
+| `check:<name>,<expr>` (gorm's named check) | `check:<expr>`, with a note: the orm tag declares an unnamed CHECK |
 | other index options (`length:`, `type:`, `sort:desc`, `expression:`, `class:` other than `UNIQUE`) | dropped with a note — orm rejects them in either tag; declare that index in a migration |
 | `not null` | `notnull` |
 | `default:v` / `size:n` / `type:t` / `check:e` | `default:v` / `size:n` / `type:t` / `check:e` |
+| `<-:false` / `->` (read-only) | `readonly` |
+| `->:false;<-` / `->:false;<-:create` (not read) | `writeonly` (a create-only or update-only write is written on both, with a note) |
+| `->:false` alone (gorm neither reads nor writes it) | `readonly,writeonly`, with a note |
+| `<-:create` / `<-:update` | no option (written on both create and update), with a note |
+| `-` / `-:all` | `-` |
+| `-:migration` | `nomigrate` (read and written; `AutoMigrate` never creates the column) |
 | `autoCreateTime` / `autoUpdateTime` | `autocreatetime` / `autoupdatetime` |
 | `many2many:t` | `m2m:t` |
 | `foreignKey:c` / `references:c` | `fk:c` / `references:c` |
