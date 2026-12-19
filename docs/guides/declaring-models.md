@@ -36,7 +36,7 @@ An unexported field is ignored, except an anonymous embed of an unexported struc
 
 An `orm` tag is a comma-separated list: the first token is the column name (leave it empty to keep the snake_case default and still pass options, e.g. `orm:",unique"`), and the rest are options. Gorm tags use the `;`-separated `key:value` form and are read natively, so an existing gorm model needs no changes.
 
-A field can carry more than one of the `db`, `orm` and `gorm` tags. Its column name and key come from the first of them present, in that order: a `db` tag names the column, takes only `pk`, `autoincrement`, `noauto` and `codec:`, and wins over the others. The schema options — `notnull`, indexes, defaults, `nomigrate` and the rest below — come from the `orm` tag, or from the `gorm` tag when the field has no `orm` tag. A `db` or `orm` tag that names no column falls back to the `gorm` tag's name, as [conventions](conventions.md#column-naming) describes.
+A field can carry more than one of the `db`, `orm` and `gorm` tags. Its column name and key come from the first of them present, in that order: a `db` tag names the column, takes only `pk`, `autoincrement`, `noauto` and `codec:` (it ignores any other option), and wins over the others. The schema options — `notnull`, indexes, defaults, `nomigrate` and the rest below — come from the `orm` tag, or from the `gorm` tag when the field has no `orm` tag. A `db` or `orm` tag that names no column falls back to the `gorm` tag's name, as [conventions](conventions.md#column-naming) describes.
 
 An option LiteORM doesn't know is an error naming the model, the field and the option, so `orm:"name,uniq"` fails schema resolution instead of being ignored. That holds for the `orm` tag of a column, an embed and a relation alike; a `gorm` tag stays lenient, since gorm has many options LiteORM doesn't model.
 
@@ -73,13 +73,25 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `embedded` | flatten an embedded struct's columns into this table |
 | `embeddedprefix:p` | prefix the flattened columns of an embed, anonymous or named (alias `prefix:p`) |
 | `m2m:join_table` | many-to-many through the named junction (see [associations](associations.md)) |
+| `joinfk:col` | on an `m2m` field, the junction column that references this model (default `<owner_type>_id`; gorm `joinForeignKey`) |
+| `joinref:col` | on an `m2m` field, the junction column that references the target model (default `<target_type>_id`; gorm `joinReferences`) |
 | `fk:Field` | override the inferred foreign-key column |
 | `references:Field` | override the referenced key column |
 | `-` | skip this field — not a column, an embed or an association |
 
-`autocreatetime` / `autoupdatetime` work with `time.Time`, `sql.NullTime`, or `*time.Time` fields and are stamped by the repository. A `check:` or `default:` value that contains a comma must use the gorm tag form (`gorm:"check:price > 0"`), because the `orm` tag splits on commas. In a gorm tag, `\;` is a literal `;` inside a value rather than a separator: `default:'a\;b'`, written `` `gorm:"default:'a\\;b'"` `` in Go source. A gorm check may name its constraint, `check:positive_price,price > 0`: the expression after the name becomes the column's `CHECK`, which is declared unnamed.
+A `check:` or `default:` value that contains a comma must use the gorm tag form (`gorm:"check:price > 0"`), because the `orm` tag splits on commas. In a gorm tag, `\;` is a literal `;` inside a value rather than a separator: `default:'a\;b'`, written `` `gorm:"default:'a\\;b'"` `` in Go source. A gorm check may name its constraint, `check:positive_price,price > 0`: the expression after the name becomes the column's `CHECK`, which is declared unnamed.
 
 A gorm tag's read and write permissions mean what they mean to gorm. `->` makes a field read-only and `->:false` also unread; `<-` makes it writable again, and `<-:create` or `<-:update` writes it only on Create (including the insert of `Save` and `Upsert`) or only on Update; an `Upsert` conflict leaves a create-only column alone. `<-:false` is read-only. So `->:false;<-` is write-only, while `->:false` alone is neither read nor written, though still migrated. A field that is not read is still selected and can be filtered on; a read just leaves it at its zero value. The `orm` tag's `readonly` and `writeonly` drop writing and reading.
+
+### Timestamp stamping
+
+`autocreatetime` and `autoupdatetime` work with `time.Time`, `sql.NullTime`, and `*time.Time` fields. The `orm` repository stamps them with the current time in UTC; the `query` builder never does.
+
+- An `autocreatetime` field is stamped on every insert — `Create`, `CreateInBatches`, `Upsert`, and the insert path of `Save` and `FirstOrCreate` — but only when it is still zero (a zero `time.Time`, an invalid `sql.NullTime`, a nil pointer), so a value you set yourself is kept.
+- An `autoupdatetime` field is stamped on every insert and every update (`Update`, `Updates`, the update path of `Save`), overwriting its value, and also on a soft `Delete`, which is an `UPDATE`. `Restore` doesn't stamp it.
+- Stamping happens after the `Before*` [hooks](hooks.md) run and before the row is encoded, so a `BeforeCreate` hook that sets the created time keeps it, while an updated time a hook sets is overwritten.
+- The field is stamped in memory either way, but under a `Select` [write scope](crud.md#partial-writes-updates-select-omit) its column is written only when you name it.
+- `Upsert` updates every written column on a conflict by default, `created_at` included; narrow it with `DoUpdate` to keep the original created time.
 
 The index and constraint options (`unique`, `index`, `notnull`, `check`, foreign keys) are covered in depth, with composite and partial indexes, in [indexes & constraints](indexes-constraints.md).
 

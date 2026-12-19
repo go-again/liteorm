@@ -8,6 +8,8 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org](https:/
 
 `db.Begin(ctx)` starts a transaction. Commit it with `.Commit(ctx)` to persist your work, or `.Rollback(ctx)` to discard it. A deferred rollback is the safe idiom — it's a no-op once you've committed.
 
+`Rollback` ends the transaction even when its context is already cancelled, so a deferred rollback is safe on a request whose deadline has passed. On SQLite, MySQL and SQL Server the context is not used: `database/sql` has already rolled the transaction back if the context given to `Begin` was cancelled (and `Rollback` then returns `sql.ErrTxDone`), and rolls it back otherwise. On Postgres the `ROLLBACK` statement fails with the context's error, and the connection is closed instead, which makes the server discard the transaction. Either way nothing is committed, and a deferred `Rollback`'s error can be ignored.
+
 ```go
 tx, err := db.Begin(ctx)
 if err != nil {
@@ -87,7 +89,12 @@ Each attempt is a new transaction, so the function must be safe to run more than
 
 ## Nested transactions are savepoints
 
-Calling `.Begin(ctx)` on a transaction opens a nested transaction implemented as a SAVEPOINT. Rolling back the nested handle undoes only the work done since that savepoint; the outer transaction keeps everything before it. This lets you make part of a unit of work optional without abandoning the whole thing.
+Calling `.Begin(ctx)` on a transaction opens a nested transaction implemented as a SAVEPOINT, and nesting can go as deep as you like. The nested handle is a `*liteorm.BoundTx` like the outer one:
+
+- `Commit` on the nested handle releases the savepoint (`RELEASE SAVEPOINT`; a no-op on SQL Server, which has no release). Its work stays pending in the outer transaction and is persisted only when the outer transaction commits.
+- `Rollback` on the nested handle rolls back to the savepoint and releases it, undoing only the work done since that savepoint; the outer transaction keeps everything before it and stays usable.
+
+This lets you make part of a unit of work optional without abandoning the whole thing. A nested `Commit` or `Rollback` runs a statement on the context you pass, so with a cancelled context it fails and leaves the savepoint's work in the outer transaction; roll back the outer transaction in that case.
 
 ```go
 tx, err := db.Begin(ctx)

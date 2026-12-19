@@ -20,7 +20,15 @@ stats, err := query.Raw[catStat](ctx, db,
 	 FROM products GROUP BY category ORDER BY total DESC`)
 ```
 
-Args bind positionally with `?` markers and are renumbered for the dialect, so your SQL stays parameterized on every backend — pass values as arguments, never interpolate them into the string.
+`Raw` sends your SQL to the database untouched, so write the target dialect's placeholders: `?` on SQLite and MySQL, `$1, $2, …` on Postgres, `@p1, @p2, …` on SQL Server. Args bind positionally to those placeholders — pass values as arguments, never interpolate them into the string:
+
+```go
+// Postgres: $n placeholders, passed through as written.
+cheap, err := query.Raw[Product](ctx, db,
+	`SELECT * FROM products WHERE price < $1 ORDER BY price`, 40)
+```
+
+The raw fragments below are different: they sit inside a builder query, so they take `?` markers on every backend and the builder renumbers them for the dialect.
 
 `Raw[T]` expects `T` to be a struct. For a single-column scalar, use `query.Pluck` (a typed column) or `query.PluckExpr` / `PluckExprFirst` (a raw expression) instead — they scan into `[]V` / `V`. See [streaming & aggregates](query-streaming.md).
 
@@ -34,10 +42,10 @@ You rarely need a fully raw statement. Most one-off SQL fits *inside* a typed bu
 - `Having("frag", args...)` and a raw `Join("clause", args...)` cover the remaining clauses.
 
 ```go
-recent, err := query.Select[Product](db).
+restock, err := query.Select[Product](db).
 	Filter(query.Col[bool]("active").Eq(true)). // typed
-	Where("created_at > ?", cutoff).            // raw fragment
-	OrderBy("created_at DESC NULLS LAST").       // raw ordering
+	Where("stock > ?", minStock).               // raw fragment
+	OrderBy("price DESC NULLS LAST").            // raw ordering
 	All(ctx)
 ```
 

@@ -49,8 +49,7 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 	if err != nil {
 		return err
 	}
-	// ... more work on tx, all committed or rolled back together
-	return nil
+	return rewardAll(ctx, tx, top) // more work on tx, all committed or rolled back together
 })
 ```
 
@@ -70,7 +69,7 @@ Passing `db` runs each update on its own; passing a `*BoundTx` runs both in one 
 
 ## Context goes to every call
 
-Every method that reaches the database takes a `context.Context` as its first argument — the query finishers (`All`, `One`, `Count`, `Exists`, `Iter`), every `Repo` method, `AutoMigrate`, the migration runner, `Begin`/`Commit`/`Rollback`. Pass the request's context (or a derived one) down; don't reach for `context.Background()` except at a true top level.
+Every method that reaches the database takes a `context.Context` as its first argument — the query finishers (`All`, `First`, `Count`, `Exists`, `Iter`), every `Repo` method, `AutoMigrate`, the migration runner, `Begin`/`Commit`/`Rollback`. Pass the request's context (or a derived one) down; don't reach for `context.Background()` except at a true top level.
 
 ```go
 users, err := query.Select[User](db).Where("active").All(ctx)

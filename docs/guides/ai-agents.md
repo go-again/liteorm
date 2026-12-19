@@ -1,6 +1,6 @@
 # AI agents & skills
 
-LiteORM is built for how software gets written now: through AI coding assistants. Rather than leave your assistant to guess the API from training data — and write subtly wrong code — LiteORM ships **Agent Skills**: task-scoped instruction files that hand the assistant the exact, current API for one job, so it gets it right the first time. If your day-to-day coding involves an AI assistant, setting this up is the highest-leverage five minutes you'll spend getting started.
+LiteORM ships **Agent Skills**: task-scoped instruction files that give an AI coding assistant the exact, current API for one job, so it doesn't have to reconstruct the API from training data. If you write code with an AI assistant, setting them up takes a few minutes and is worth doing first.
 
 There are three distinct pieces, for three different audiences:
 
@@ -45,7 +45,7 @@ Either way, point your assistant at **[`skills/using-liteorm`](../../skills/usin
 | [`studio`](../../skills/studio/SKILL.md) | Mounting the embedded database studio, registering models, locking it down. |
 | [`pitfalls`](../../skills/pitfalls/SKILL.md) | Avoiding the gotchas around loading, soft delete, types, and dialect-gated operators — proactively or when code misbehaves. |
 
-Skills ship alongside the code and are updated with it, so they stay in lockstep with the API — a skill won't recommend a method that no longer exists or miss one that was just added.
+Skills ship alongside the code and are updated with it, so they stay in lockstep with the API — a skill describes the API of the LiteORM version it ships with.
 
 ## Contributing to LiteORM with an agent
 

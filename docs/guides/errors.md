@@ -6,20 +6,18 @@ The normalization is non-destructive: each backend dual-wraps the sentinel *and*
 
 ## The sentinels
 
-```go
-import liteorm "liteorm.org"
+All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 
-var (
-	liteorm.ErrNoRows           // single-row read found nothing
-	liteorm.ErrUniqueViolation  // unique / primary-key constraint
-	liteorm.ErrForeignKey       // foreign-key constraint
-	liteorm.ErrNotNull          // not-null constraint
-	liteorm.ErrCheck            // check constraint
-	liteorm.ErrDeadlock         // deadlock detected (retryable)
-	liteorm.ErrSerialization    // serialization failure (retryable)
-	liteorm.ErrLockTimeout      // gave up waiting for a lock (retryable)
-)
-```
+| Sentinel | Meaning |
+|---|---|
+| `liteorm.ErrNoRows` | a single-row read found nothing |
+| `liteorm.ErrUniqueViolation` | a unique or primary-key constraint |
+| `liteorm.ErrForeignKey` | a foreign-key constraint |
+| `liteorm.ErrNotNull` | a not-null constraint |
+| `liteorm.ErrCheck` | a check constraint |
+| `liteorm.ErrDeadlock` | a deadlock was detected (retryable) |
+| `liteorm.ErrSerialization` | a serialization failure (retryable) |
+| `liteorm.ErrLockTimeout` | gave up waiting for a lock (retryable) |
 
 `liteorm.ErrNoRows` *is* `database/sql.ErrNoRows`, so `errors.Is` against either works uniformly across backends.
 
@@ -93,13 +91,15 @@ if errors.As(err, &pgErr) {
 `ErrDeadlock`, `ErrSerialization` and `ErrLockTimeout` indicate the transaction can be retried. Test them together with `liteorm.IsRetryable` rather than one sentinel at a time, so a retry loop written on one backend covers the failures the others report:
 
 ```go
-for attempt := 0; attempt < maxRetries; attempt++ {
-	err := doWork(ctx)
-	if liteorm.IsRetryable(err) { // deadlock, serialization failure or lock timeout
-		continue // back off and retry
+var err error
+for attempt := range maxRetries {
+	err = doWork(ctx)
+	if !liteorm.IsRetryable(err) { // not a deadlock, serialization failure or lock timeout
+		return err
 	}
-	return err
+	time.Sleep(time.Duration(attempt+1) * 50 * time.Millisecond) // back off, then retry
 }
+return err
 ```
 
 `liteorm.TransactionRetry` is this loop written once, with a fresh transaction per attempt; see [Transactions](transactions.md#retrying-on-contention).

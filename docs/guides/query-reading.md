@@ -76,16 +76,16 @@ page, err := query.Select[Product](db).
 	All(ctx)
 
 // raw escape hatch (e.g. a collation or a NULLS ordering the typed form can't express):
-recent, _ := query.Select[Product](db).OrderBy("created_at DESC NULLS LAST").All(ctx)
+byStock, _ := query.Select[Product](db).OrderBy("stock DESC NULLS LAST").All(ctx)
 ```
 
 ## Terminals: All, First, Count, Exists
 
 `.All(ctx)` returns `[]T`. Three more terminals round out the common reads:
 
-- `.First(ctx)` returns the first matching row, or `liteorm.ErrNoRows` if there are none. It applies `LIMIT 1` for you.
+- `.First(ctx)` returns the first matching row, or `liteorm.ErrNoRows` if there are none. It applies `LIMIT 1` for you by setting the builder's limit, so a builder you reuse after `First` keeps that limit; build a fresh one for the next query.
 - `.Count(ctx)` returns the matching row count as `int64`, ignoring order/limit/offset.
-- `.Exists(ctx)` returns a `bool`.
+- `.Exists(ctx)` returns a `bool`. It runs the same `count(*)` query as `Count` and reports whether the count is above zero, so on a large match it counts every matching row rather than stopping at the first.
 
 ```go
 cheapest, err := query.Select[Product](db).

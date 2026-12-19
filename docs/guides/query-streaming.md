@@ -21,7 +21,7 @@ for p, err := range query.Select[Product](db).OrderBy("price").Iter(ctx) {
 }
 ```
 
-This is the reflection-free streaming path — a constant-memory alternative to `All` for large scans. See [performance](performance.md) for how it compares to batched reads.
+Each row is scanned through the type's cached scan plan, built by reflection once per type, so the loop doesn't re-inspect the struct — a constant-memory alternative to `All` for large scans. See [performance](performance.md) for how it compares to batched reads.
 
 ## Pluck a single column
 
@@ -39,11 +39,25 @@ emails, _ := query.Pluck(ctx, query.Select[User](db).Filter(active), query.Col[s
 `Distinct()` adds `SELECT DISTINCT`. `GroupByCols(cols...)` groups by typed, validated, dialect-quoted columns (`GroupBy(cols...)` is the raw-string escape hatch); `Having(frag, args...)` adds a raw, `AND`-joined `HAVING` condition (the `frag` carries positional `?` markers bound by `args`).
 
 ```go
-rows, err := query.Select[Product](db).
-	Distinct().
-	GroupByCols(query.Col[string]("category").Field()).
-	Having("count(*) > ?", 2).
-	All(ctx)
+// SELECT DISTINCT "category" FROM "products"
+categories, err := query.Pluck(ctx, query.Select[Product](db).Distinct(), query.Col[string]("category"))
+```
+
+A grouped query selects only the grouped columns and aggregates, so read it with [`Into`](#grouped-aggregates-with-into) rather than `All`: selecting every model column under `GROUP BY` is an error on Postgres, MySQL and SQL Server.
+
+```go
+type catCount struct {
+	Category string `db:"category"`
+	Items    int64  `db:"items"`
+}
+
+// categories with more than two products
+busy, err := query.Into[Product, catCount](ctx,
+	query.Select[Product](db).
+		GroupByCols(query.Col[string]("category").Field()).
+		Having("count(*) > ?", 2),
+	query.Col[string]("category").Field(),
+	query.CountAs(query.Col[int64]("id"), "items"))
 ```
 
 ## Whole-set aggregates

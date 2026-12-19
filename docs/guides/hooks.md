@@ -1,6 +1,6 @@
 # Hooks
 
-Hooks are typed, context-first lifecycle methods that run around operations through the [orm repository](orm.md). You opt a model into a hook by implementing a method on `*T`; the repository fires it automatically. Hooks are compile-checked against the model type, so a wrong signature is a build error — never a silently-dead callback that drops your logic on the floor.
+Hooks are typed, context-first lifecycle methods that run around operations through the [orm repository](orm.md). You opt a model into a hook by implementing a method on `*T`; the repository fires it automatically. The repository finds hooks by a runtime type assertion, so a method whose name or signature doesn't match is not a hook and never runs; [pin each hook](#pin-each-hook-at-compile-time) with a one-line interface assertion so the compiler catches a mismatch.
 
 For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](https://pkg.go.dev/liteorm.org/orm).
 
@@ -8,12 +8,30 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 
 | Operation | Before | After |
 | --- | --- | --- |
-| `Create` | `BeforeSave`, `BeforeCreate` | `AfterCreate`, `AfterSave` |
-| `Update` | `BeforeSave`, `BeforeUpdate` | `AfterUpdate`, `AfterSave` |
-| `Delete` | `BeforeDelete` | `AfterDelete` |
+| create | `BeforeSave`, `BeforeCreate` | `AfterCreate`, `AfterSave` |
+| update | `BeforeSave`, `BeforeUpdate` | `AfterUpdate`, `AfterSave` |
+| delete | `BeforeDelete` | `AfterDelete` |
 | read | — | `AfterFind` |
 
 `BeforeSave`/`AfterSave` fire on **both** create and update — `BeforeSave` runs before the operation-specific `BeforeCreate`/`BeforeUpdate`, and `AfterSave` runs after `AfterCreate`/`AfterUpdate` — so a validation or normalization common to every write lives in one place. `AfterFind` runs after a read hydrates a row (covered [below](#afterfind-the-read-hook)).
+
+### Which verbs fire which hooks
+
+| Repository verb | Hooks fired |
+| --- | --- |
+| `Create` | the create set |
+| `CreateInBatches` | the create set, for every row: each batch runs every row's `Before*` hooks, then one multi-row `INSERT`, then every row's `After*` hooks |
+| `Upsert` | the create set, whether the row was inserted or updated (it is one statement) |
+| `Save` | the set of the write it runs: the create set when it inserts, the update set when it updates |
+| `FirstOrCreate` | `AfterFind` when a row is found; the create set when it inserts |
+| `FirstOrInit` | `AfterFind` when a row is found; nothing otherwise |
+| `Update`, `Updates` | the update set |
+| `Restore` | the update set |
+| `Delete`, `ForceDelete` | the delete set, for a soft delete too |
+| `Get`, `GetByKeys`, `First`, `Find`, `FindInBatches` | `AfterFind`, once per returned row |
+| `Count`, `Exists` | none |
+
+`orm.Load`, `orm.LoadPath`, the `orm.Assoc` methods (`Append`, `Delete`, `Clear`, `Replace`, `Count`) and the `query` builder fire no hooks.
 
 Every hook has the same signature, taking a `context.Context` and a typed `*orm.Event[T]`, and returning an `error`:
 
@@ -34,7 +52,7 @@ Implement only the hooks you need. The repository checks once per type which hoo
 
 - `ev.Model` — the typed `*T` being operated on. Mutate it in a `Before*` hook to change what gets persisted (the slug example above), or read it in an `After*` / `AfterFind` hook.
 - `ev.Sess` — the executing `liteorm.Session`. When the write runs inside a transaction, this is that transaction, so anything you do through it commits or rolls back atomically with the write — see [transactions](transactions.md).
-- `ev.Columns` — on `Create` and `Update`, the resolved set of columns the write touches (after any `Select`/`Omit`); nil on read and delete hooks. An audit hook can record exactly which columns changed without diffing the row by hand.
+- `ev.Columns` — on the create and update paths (`Create`, `CreateInBatches`, `Upsert`, `Update`, `Updates`, `Save`, and `Restore`, where it is the soft-delete column), the resolved set of columns the write touches (after any `Select`/`Omit`); nil on read and delete hooks. It is advisory: changing it doesn't change which columns are written. An audit hook can record exactly which columns changed without diffing the row by hand.
 
 ```go
 func (p *Post) AfterCreate(ctx context.Context, ev *orm.Event[Post]) error {
@@ -59,6 +77,8 @@ func (u *User) AfterFind(ctx context.Context, ev *orm.Event[User]) error {
 
 It does not fire when a read matches nothing (`Get` of a missing key returns `ErrNoRows` and runs no hook). A returned error fails the read, symmetric with how `BeforeCreate` aborts a write.
 
+Don't read the same model type through the repository inside its own `AfterFind`: `orm.NewRepo[User](ev.Sess).Get(...)` inside `User.AfterFind` fires `AfterFind` again and recurses without bound. Read other types freely, or use `query.Select[User]`, which fires no hooks.
+
 `AfterFind` is an **orm repository** hook — it does not fire on a bare `query.Select[T]` read. The `query` builder is the explicit, magic-free front-end by design; reach for the repository when you want lifecycle hooks, and `query` when you want exactly the SQL you wrote and nothing more. (For a transform that must apply on *both* front-ends — like decrypting a column — use a [field codec](field-codecs.md) instead, which lives below both.)
 
 ## Errors abort the operation
@@ -80,15 +100,18 @@ if err := users.Create(ctx, &User{}); err != nil {
 }
 ```
 
-## Compile-checked opt-in
+## Pin each hook at compile time
 
-Each hook point is a typed interface — `orm.BeforeCreateHook[T]`, `orm.AfterUpdateHook[T]`, and so on, all parameterized on your model type `T`. A satisfying method must match the exact signature, which means a typo in the method name or a wrong parameter type won't compile if you assert the interface. Pin it with a blank assignment so a mistake is caught at build time rather than discovered at runtime:
+Each hook point is a typed interface — `orm.BeforeCreateHook[T]`, `orm.AfterUpdateHook[T]`, and so on, all parameterized on your model type `T`. The repository checks once per type, at run time, which of these interfaces `*T` satisfies. A method with a typo in its name or a wrong parameter or result type satisfies none of them, so it compiles and silently never runs. Pin every hook you implement with a blank assignment; the assertion fails to compile when the method doesn't match:
 
 ```go
-var _ orm.BeforeCreateHook[Post] = (*Post)(nil)
+var (
+	_ orm.BeforeCreateHook[Post] = (*Post)(nil)
+	_ orm.AfterCreateHook[Post]  = (*Post)(nil)
+)
 ```
 
-This is the recommended pattern for every hook you implement.
+The interfaces are `BeforeCreateHook`, `AfterCreateHook`, `BeforeUpdateHook`, `AfterUpdateHook`, `BeforeSaveHook`, `AfterSaveHook`, `BeforeDeleteHook`, `AfterDeleteHook` and `AfterFindHook`.
 
 ## Where to next
 

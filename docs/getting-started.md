@@ -1,6 +1,6 @@
 # Getting started
 
-LiteORM gives you two ways to talk to a database, sharing one core. The **`query`** front-end is explicit and generics-first — you write the shape of the query and get typed rows back. The **`orm`** front-end is declarative — you describe a model with struct tags and get CRUD, associations, hooks, soft-delete, and migrations. They interoperate: both take a `liteorm.Session` (a database handle or a transaction), so a value fetched one way feeds the other on the same transaction.
+LiteORM gives you two ways to talk to a database, sharing one core. The **`query`** front-end is explicit and generics-first — you write the shape of the query and get typed rows back. The **`orm`** front-end is declarative — you describe a model with struct tags and get CRUD, associations, hooks, soft delete, and migrations. They interoperate: both take a `liteorm.Session` (a database handle or a transaction), so a value fetched one way feeds the other on the same transaction.
 
 > **Using an AI coding assistant?** LiteORM ships [Agent Skills](guides/ai-agents.md) that give your assistant the exact, current API for each task, so it writes correct LiteORM the first time. Setting them up is the highest-leverage few minutes here — see [AI agents & skills](guides/ai-agents.md).
 
@@ -97,7 +97,7 @@ ada := Author{Name: "Ada", Email: "ada@example.com"}
 _ = authors.Create(ctx, &ada)
 ```
 
-Most apps have several models. Migrate them all in one call, in dependency order (referenced tables first) — the same additive guarantees apply:
+Most apps have several models. Migrate them all in one call — the same additive guarantees apply. Tables are created in argument order, so list a referenced table before the tables whose foreign keys point at it:
 
 ```go
 _ = orm.AutoMigrateAll(ctx, db, Author{}, Book{}, Review{})
@@ -112,7 +112,8 @@ From here: [associations](guides/associations.md) (with N+1-safe eager loading),
 ```go
 tx, _ := db.Begin(ctx)
 _ = orm.NewRepo[Author](tx).Create(ctx, &Author{Name: "Grace", Email: "grace@example.com"})
-back, _ := query.Select[Author](tx).Filter(query.Col[string]("name").Eq("Grace")).First(ctx)
+grace, _ := query.Select[Author](tx).Filter(query.Col[string]("name").Eq("Grace")).First(ctx)
+fmt.Println(grace.ID) // the row the orm wrote, read by query on the same transaction
 _ = tx.Commit(ctx)
 ```
 

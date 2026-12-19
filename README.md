@@ -10,9 +10,9 @@
 
 </div>
 
-**Lite by design, not by omission.** LiteORM is *lite* because it's **modern**, not minimal — built from a clean Go baseline (generics, `iter.Seq2`, `log/slog`, CGo-free pure-Go SQLite) instead of a decade-old codebase patched a thousand times. Being lean is what lets it ship *more*, not less.
+**Lite by design, not by omission.** LiteORM is *lite* because it's **modern**, not minimal — built on a current Go baseline (generics, `iter.Seq2`, `log/slog`, CGo-free pure-Go SQLite) with a small, driver-free core. Being lean is what lets it ship *more*, not less.
 
-One library, **two front-ends over one core**: an explicit, generics-first **`query`** builder *and* a declarative, convention-driven **`orm`** — same backends, same transaction, same normalized errors. Use `orm` for CRUD and drop to `query` for a hot path on the *same* connection. SQLite is CGo-free (via [gosqlite.org](https://pkg.go.dev/gosqlite.org)) — in-process, or a remote server over the network via [quicSQL](https://quicsql.net); Postgres, MySQL, and SQL Server are first-class too. And it's **built for how software gets written now** — the first Go ORM with an embedded [database studio](https://github.com/liteorm/studio) that has **AI built in**, plus [**Agent Skills**](skills/) so your AI assistant writes correct LiteORM on the first try.
+One library, **two front-ends over one core**: an explicit, generics-first **`query`** builder *and* a declarative, convention-driven **`orm`** — same backends, same transaction, same normalized errors. Use `orm` for CRUD and drop to `query` for a hot path on the *same* connection. SQLite is CGo-free (via [gosqlite.org](https://pkg.go.dev/gosqlite.org)) — in-process, or a remote server over the network via [quicSQL](https://quicsql.net); Postgres, MySQL, and SQL Server are first-class too. And it's **built for how software gets written now** — it ships an embedded [database studio](https://github.com/liteorm/studio) with **AI built in**, plus [**Agent Skills**](skills/) so your AI assistant writes correct LiteORM on the first try.
 
 ```go
 import (
@@ -39,15 +39,15 @@ books, _ := query.Select[Product](db).
 
 ## Why LiteORM
 
-Most libraries that call themselves *lite* got there by leaving features out. LiteORM got there by never taking on the weight — no decade of reflection-heavy runtime, no `interface{}` plumbing, no mandatory CGo, no API grown by accretion. That's what frees it to do more, not less:
+LiteORM keeps its core small: generic, typed APIs, reflection done once per type and cached, no mandatory CGo, and no database driver in the core module. That small core is what frees it to do more:
 
-- **🧩 Two paradigms, one core — no library lock-in.** The `query` builder (typed, low-magic) and the `orm` (declarative, tag-driven) share one `Session`, one dialect, one scanner, and one set of normalized errors. A row fetched via `orm` feeds `query` on the *same* transaction. Most stacks make you pick a camp; LiteORM lets each part of your app pick the right tool.
+- **🧩 Two paradigms, one core — no library lock-in.** The `query` builder (typed, low-magic) and the `orm` (declarative, tag-driven) share one `Session`, one dialect, one scanner, and one set of normalized errors. A row fetched via `orm` feeds `query` on the *same* transaction. Each part of your app picks the right tool.
 
-- **⚡ Modern baseline, lean core.** Generics-first: typed result rows and typed `Col[V]` predicates, with no reflection on the hot path. The core module pulls in **no** database drivers — each backend (`dialect/sqlite`, `dialect/postgres`, `dialect/mysql`, `dialect/mssql`) is its own module, so your build only carries the driver you use. SQLite is pure Go: cross-compile with plain `go build`, ship static distroless/alpine binaries, no C toolchain — and open it **[encrypted at rest](docs/guides/encryption.md)** with a key, transparent page-level encryption (Adiantum) without a CGo sqlcipher build. `iter.Seq2` streaming, `log/slog` logging, and `gopls modernize` enforced in CI keep it from drifting backward.
+- **⚡ Modern baseline, lean core.** Generics-first: typed result rows and typed `Col[V]` predicates. Rows scan through a plan built by reflection once per type and cached, so a query doesn't re-inspect the struct. The core module pulls in **no** database drivers — each backend (`dialect/sqlite`, `dialect/postgres`, `dialect/mysql`, `dialect/mssql`) is its own module, so your build only carries the driver you use. SQLite is pure Go: cross-compile with plain `go build`, ship static distroless/alpine binaries, no C toolchain — and open it **[encrypted at rest](docs/guides/encryption.md)** with a key, transparent page-level encryption (Adiantum) without a CGo sqlcipher build. `iter.Seq2` streaming, `log/slog` logging, and `gopls modernize` enforced in CI keep it from drifting backward.
 
-- **🤖 Built for agents — AI-native two ways.** The embedded [**studio**](https://github.com/liteorm/studio) turns plain English into SQL through one server-side `WithAI` hook to any model, so your API key never reaches the browser — no other Go ORM ships this. *Separately*, the repo ships [**Agent Skills**](skills/) and an [`AGENTS.md`](AGENTS.md) so an AI coding assistant writes correct LiteORM without guessing. AI for the people *using* your database and the people *building* against it.
+- **🤖 Built for agents — AI-native two ways.** The embedded [**studio**](https://github.com/liteorm/studio) turns plain English into SQL through one server-side `WithAI` hook to any model, so your API key never reaches the browser. *Separately*, the repo ships [**Agent Skills**](skills/) and an [`AGENTS.md`](AGENTS.md) so an AI coding assistant writes correct LiteORM without guessing. AI for the people *using* your database and the people *building* against it.
 
-- **🎯 Safe by default.** No implicit lazy loading — eager `Load` is N+1-safe by construction. Soft-delete is an explicit tri-state scope, not a magic global filter. Constraint and not-found errors normalize to the *same* sentinels on every backend, so you write the check once.
+- **🎯 Safe by default.** No implicit lazy loading — eager `Load` is N+1-safe by construction. Soft delete is an explicit tri-state scope, not a magic global filter. Constraint and not-found errors normalize to the *same* sentinels on every backend, so you write the check once.
 
 - **⚙️ Codegen on-ramps when you want them.** Generate compile-time-safe typed columns, models from a live database, or typed Go functions from annotated SQL — and there's a [sqlc plugin](docs/guides/codegen.md) and a [gorm-tag porter](docs/guides/codegen.md). Opt in per need; the runtime path never requires codegen.
 
@@ -64,38 +64,18 @@ Most libraries that call themselves *lite* got there by leaving features out. Li
 - **[Field codecs](docs/guides/field-codecs.md)** — transform a field on read/write — a JSON or gob column, an encrypted or compressed `[]byte` — without changing its Go type. Built-in `json`/`gob`/`unixtime`, a type-safe `codec.Func` for your own (no codegen), gorm `serializer:` compatible, and applied in the shared scan layer so it works the **same on both front-ends**.
 - **[Transactions](docs/guides/transactions.md)** — `liteorm.Transaction(ctx, db, fn)` for closure-style commit/rollback, and `liteorm.TransactionRetry` that retries the whole unit of work on a normalized serialization/deadlock failure — across every backend.
 - **[Observability](docs/guides/observability.md)** — one `Observer` seam around every statement (SQL, args, timing, rows, error) for OpenTelemetry tracing, metrics, or audit, on a connection or a transaction; the built-in `slog` statement logging rides the same event.
-- **[Studio + AI](https://github.com/liteorm/studio)** — the first Go ORM to ship an **embedded database studio**: a browser admin GUI (browse, filter, edit, follow foreign keys, run SQL, import/export CSV·JSON·SQL) as a stdlib `http.Handler` you mount behind your own auth. **AI is built in** — natural-language → SQL, English filters, and automatic result charts via one server-side `WithAI` hook to any model. Backend is LiteORM-native (so it knows your relations and types); frontend is the Prisma Studio UI, embedded.
+- **[Studio + AI](https://github.com/liteorm/studio)** — an **embedded database studio**: a browser admin GUI (browse, filter, edit, follow foreign keys, run SQL, import/export CSV·JSON·SQL) as a stdlib `http.Handler` you mount behind your own auth. **AI is built in** — natural-language → SQL, English filters, and automatic result charts via one server-side `WithAI` hook to any model. It reads your schema through LiteORM, so it knows your relations and types, and its web UI is embedded in the Go module.
 - **[Migrations](docs/guides/migrations.md)** — additive `AutoMigrate` plus a two-track model: destructive changes become a *reviewable* migration you apply through a thin runner that reads golang-migrate / goose / plain SQL files.
 - **[Normalized errors](docs/guides/errors.md)** — `ErrUniqueViolation`, `ErrForeignKey`, `ErrNotNull`, `ErrCheck`, `ErrNoRows`, `ErrDeadlock`, `ErrSerialization`, `ErrLockTimeout` — the same on SQLite, Postgres, MySQL, and SQL Server.
-- **[Code generation](docs/guides/codegen.md)** — typed `Column[V]` constants for compile-time column safety, models from a live DB, SQL→typed-Go from annotated queries, a sqlc process plugin, and a gorm→LiteORM tag porter.
+- **[Code generation](docs/guides/codegen.md)** — a typed `<Model>Columns` variable of `query.Column[V]` fields for compile-time column safety, models from a live DB, SQL→typed-Go from annotated queries, a sqlc process plugin, and a gorm→LiteORM tag porter.
 - **[SQLite vector / full-text / hybrid search](docs/guides/sqlite-search.md)** — typed vector (sqlite-vec) and FTS5 search, plus reciprocal-rank-fusion **hybrid** search, keyed by your model's primary key.
 - **[At-rest encryption](docs/guides/encryption.md)** — open an encrypted SQLite database with a 32-byte key: transparent, page-level encryption (Adiantum), **pure Go — no CGo sqlcipher**. The on-disk file is ciphertext; the `query` builder, `orm`, and migrations all work unchanged above it.
 - **[SQLite changesets](docs/guides/sqlite-changeset.md)** — capture, apply, invert, and concat changesets for audit logs, one-way replication, and undo.
 - **[Postgres extras](docs/guides/postgres.md)** — LISTEN/NOTIFY and typed JSONB (`->`, `->>`, `@>`) and array (`@>`, `&&`, `= ANY`) operators.
 
-## How it compares
+## Design choices
 
-Read top-down: who LiteORM is, what it's built for, then the capability depth behind it.
-
-| Capability | LiteORM | gorm | bun | sqlc | ent |
-|---|---|---|---|---|---|
-| Core runtime model | generics, no reflection | reflection | reflection | generated code | generated code |
-| Explicit query builder **and** declarative ORM in one lib | ✓ | ✗ (ORM) | ✓ builder (light ORM) | ✗ (SQL→Go) | ✗ (generated ORM) |
-| CGo-free SQLite (pure Go, no C toolchain) | ✓ | driver of choice | driver of choice | driver of choice | driver of choice |
-| At-rest encrypted SQLite, **pure Go** (no CGo sqlcipher) | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Ships an **embedded database studio** (admin GUI) | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Studio with **built-in AI** (NL→SQL, English filters, result charts) | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Ships AI Agent Skills + task-oriented docs | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Typed joins, set ops, subqueries, CTEs, window functions | ✓ | partial | partial | n/a | ✓ |
-| Associations + **N+1-safe** eager load | ✓ (explicit, no lazy) | ✓ (lazy preload) | ✓ | ✗ | ✓ |
-| Normalized errors across all backends | ✓ | ✗ | ✗ | ✗ | ✗ |
-| Migrations: additive auto **+** reviewable destructive | ✓ | ✓ (auto only) | ✓ (files) | ✗ | ✓ |
-| Codegen: typed columns / models / SQL→Go + sqlc plugin | ✓ | ✗ | ✗ | ✓ (SQL→Go) | ✓ (schema→code) |
-| SQLite vector + FTS5 + hybrid search, changesets | ✓ | ✗ | ✗ | ✗ | ✗ |
-
-**Where it's strongest:** LiteORM is the only Go library that puts a typed query builder *and* a declarative ORM over one core — so the wins above (normalized errors on every backend, N+1-safe-by-construction loading, CGo-free SQLite with vector/FTS/hybrid search and changesets, an embedded database studio with built-in AI, shipped Agent Skills) hold across both front-ends, not just one.
-
-**By design:** LiteORM is runtime-first — typed predicates and clauses cover the everyday SQL surface, with `Project` / `Raw[T]` as the escape hatch for the genuinely exotic, rather than a fully-generated DSL like ent. Full compile-time *column* safety is therefore opt-in through the [codegen](docs/guides/codegen.md) on-ramp instead of mandatory, and the ecosystem is younger than gorm's or ent's.
+LiteORM is runtime-first: typed predicates and clauses cover the everyday SQL surface, with `Project` and `Raw[T]` as the escape hatch for the rest. Compile-time *column* safety is opt-in through the [codegen](docs/guides/codegen.md) on-ramp rather than mandatory. Eager loading is explicit (`Load`), never lazy, and the soft-delete filter is a scope you can name and change per call.
 
 ## Quick start
 
@@ -136,7 +116,7 @@ Full walkthrough in **[Getting started](docs/getting-started.md)**.
 |---|---|
 | `liteorm.org` | core: `DB` / `Session` / `Tx`, normalized error sentinels, capability interfaces (driver-free) |
 | `liteorm.org/query` | the explicit builder: `Select[T]`, typed predicates, `Repo[T]`, `Raw[T]` |
-| `liteorm.org/orm` | the declarative ORM: models, `AutoMigrate`, `Repo[T]`, associations, hooks, soft-delete |
+| `liteorm.org/orm` | the declarative ORM: models, `AutoMigrate`, `Repo[T]`, associations, hooks, soft delete |
 | `liteorm.org/migrate` | the migration runner (`Load`, `Up`/`Down`, `WritePair`) |
 | `liteorm.org/gen` | codegen: typed columns, models, SQL→Go, the gorm porter |
 | `liteorm.org/dialect/sqlite` | CGo-free SQLite backend, local or remote ([quicSQL](https://quicsql.net)) (+ `/search`, `/changeset` sub-packages) |
@@ -148,7 +128,7 @@ Full walkthrough in **[Getting started](docs/getting-started.md)**.
 
 | Coming from | Path |
 |---|---|
-| **gorm** | your `gorm:"..."`-tagged models work in `orm` unchanged; run [`gen.PortSource`](docs/guides/codegen.md) to rewrite them to native `orm:"..."` tags and drop the gorm dependency. Differences: eager loading is explicit (`Load`), soft-delete uses tri-state scopes. |
+| **gorm** | your `gorm:"..."`-tagged models work in `orm` unchanged; run [`gen.PortSource`](docs/guides/codegen.md) to rewrite them to native `orm:"..."` tags and drop the gorm dependency. Differences: eager loading is explicit (`Load`), and soft delete uses tri-state scopes. |
 | **sqlc** | keep your annotated `.sql` files — the [`sqlc-gen-liteorm`](docs/guides/codegen.md) plugin emits LiteORM runtime functions from them; or use LiteORM's own annotated-SQL generator. |
 | **database/sql** | open a backend, then use `query.Raw[T]` for existing SQL and adopt the builder / ORM incrementally on the same `*sql`-backed connection. |
 

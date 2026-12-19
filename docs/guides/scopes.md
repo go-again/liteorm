@@ -1,6 +1,6 @@
 # Scopes
 
-A scope is a reusable, named read filter — the unit a team packages common conditions in (`ActiveOnly`, `OwnedBy(user)`, `Published`) and shares across queries. The [orm Repo](crud.md) applies scopes with `Repo.Scopes(...)`, and because each is just a function over the [query](query.md) builder, scopes compose by chaining. This is the same idea as gorm's `Scopes`, made type-safe.
+A scope is a reusable, named read filter — the unit a team packages common conditions in (`ActiveOnly`, `OwnedBy(user)`, `Published`) and shares across queries. The [orm Repo](crud.md) applies scopes with `Repo.Scopes(...)`, and because each is just a typed function over the [query](query.md) builder, scopes compose by chaining.
 
 For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](https://pkg.go.dev/liteorm.org/orm).
 
@@ -12,7 +12,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 type Scope[T any] func(*query.SelectBuilder[T]) *query.SelectBuilder[T]
 ```
 
-Because it takes and returns the builder, a scope can add a `Where`, an `OrderBy`, a `Limit`, or anything else the builder exposes — and several scopes chain into one read. A parameterless scope is just such a function; a parameterized one is a constructor that returns a closure:
+Because it takes and returns the builder, a scope can add a `Where`, an `OrderBy`, a `Limit`, or anything else the builder exposes — and several scopes chain into one read. A parameterless scope is just such a function; a parameterized one is a constructor that returns a closure. The examples use the [orm guide's](orm.md) `Post` with one more field, `PublishedAt sql.NullTime` (column `published_at`):
 
 ```go
 // A bare scope: no arguments, references only the row.

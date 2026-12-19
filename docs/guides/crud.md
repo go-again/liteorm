@@ -87,7 +87,7 @@ err = posts.Select("title", "body").Update(ctx, &p)
 err = posts.Omit("internal_notes").Update(ctx, &p)
 ```
 
-A name passed to `Updates`, `Select` or `Omit` that matches no field or column of the model is an error from the write, naming the token, so a typo never silently widens or narrows a write. The primary key and auto-timestamp columns are still managed for you under `Select`/`Omit`; the scope governs the ordinary data columns. The soft-delete scope still applies, so a keyed `Save`/`Updates` that reaches a soft-deleted row returns `liteorm.ErrNoRows` rather than silently resurrecting it.
+A name passed to `Updates`, `Select` or `Omit` that matches no field or column of the model is an error from the write, naming the token, so a typo never silently widens or narrows a write. An update is always keyed by the full primary key, whatever the scope names. Auto timestamps are stamped on the struct either way, but the scope decides which columns are written: under `Select` only the named columns are written, so an `autoupdatetime` column (or, on `Create`, a caller-assigned key) is written only when you name it; under `Omit` everything else is written. The soft-delete scope still applies, so a keyed `Save`/`Updates` that reaches a soft-deleted row returns `liteorm.ErrNoRows` rather than silently resurrecting it.
 
 ## Batches: CreateInBatches and FindInBatches
 
@@ -112,13 +112,13 @@ For row-at-a-time streaming instead, range over `query.Select[Post](db).Iter(ctx
 
 ## Filtered reads
 
-`Find` isn't all-or-nothing. The Repo carries a thin read surface — `Where`, `Filter`, `OrderBy`, `Limit`, `Offset` — that composes onto the query builder, plus the finishers `First`, `Count`, and `Exists`. Each returns a Repo view, so you chain them and the soft-delete scope still applies underneath. The key lookups `Get`, `GetByKeys`, `FirstOrCreate`, and `FirstOrInit` honor the same view, so a row the view filters out is not found:
+`Find` isn't all-or-nothing. The Repo carries a thin read surface — `Where`, `Filter`, `OrderBy`, `Limit`, `Offset` — that composes onto the query builder, plus the finishers `First`, `Count`, and `Exists`. Each returns a Repo view, so you chain them and the soft-delete scope still applies underneath. The key lookups `Get`, `GetByKeys`, `FirstOrCreate`, and `FirstOrInit` honor the same view, so a row the view filters out is not found. `FirstOrCreate` then inserts `v` as given — the view's filters aren't copied into it — so on a scoped view, set the fields the scope filters on yourself, or the new row can land outside the view:
 
 ```go
 recent, _ := posts.Where("views > ?", 100).OrderBy("created_at DESC").Limit(10).Find(ctx)
 top, _    := posts.OrderBy("views DESC").First(ctx)
 n, _      := posts.Where("author_id = ?", ada.ID).Count(ctx)
-any, _    := posts.Filter(query.Col[string]("slug").Eq("hello")).Exists(ctx)
+exists, _ := posts.Filter(query.Col[string]("slug").Eq("hello")).Exists(ctx)
 ```
 
 `Where` takes a raw fragment with `?` placeholders; `Filter` takes typed `query.Col[V]` predicates. When you need joins, unions, projections, or grouping, build a `query.Select[T]` on the same session directly — the Repo *composes* the [query](query.md) builder rather than forking it. For filters you reuse, package them as [scopes](scopes.md).

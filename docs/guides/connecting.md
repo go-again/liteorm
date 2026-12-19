@@ -7,13 +7,17 @@ Every LiteORM program starts by opening a database. Each backend lives in its ow
 Every backend returns the same `*liteorm.DB`, so the rest of your code is identical no matter which one you opened. SQLite takes a filesystem path and no context; the network backends take a `context.Context` and a DSN string:
 
 ```go
-db, err := sqlite.Open("app.db")                          // path (or ":memory:")
-db, err := postgres.Open(ctx, "postgres://…")             // DSN
-db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/db") // DSN
-db, err := mssql.Open(ctx, "sqlserver://…")               // DSN
+var db *liteorm.DB
+var err error
+
+// one of:
+db, err = sqlite.Open("app.db")                          // path (or ":memory:")
+db, err = postgres.Open(ctx, "postgres://…")             // DSN
+db, err = mysql.Open(ctx, "user:pass@tcp(host:3306)/db") // DSN
+db, err = mssql.Open(ctx, "sqlserver://…")               // DSN
 ```
 
-Always `defer db.Close()` once you have a handle, and check the error. The Postgres, MySQL and SQL Server backends connect to the server before `Open` returns, so a bad DSN, wrong credentials or an unreachable server is an error from `Open`, not from the first query.
+Always `defer db.Close()` once you have a handle, and check the error. Every backend connects before `Open` returns: Postgres, MySQL and SQL Server ping the server, and a local SQLite open applies its pragmas on a first connection. So a bad DSN, wrong credentials, an unreachable server or an unopenable file is an error from `Open`, not from the first query. A remote [quicSQL](#remote-quicsql) DSN is the exception: it connects on first use.
 
 ## SQLite
 
@@ -61,7 +65,7 @@ Your models and queries are unchanged. See [Remote SQLite with quicSQL](quicsql.
 
 ## Postgres
 
-The Postgres backend runs over the native pgx/v5 API (pgxpool), giving the binary protocol scan path rather than a `database/sql` wrapper. The DSN is a libpq connection string or URL, as accepted by pgx:
+The Postgres backend runs over the native pgx API (pgxpool), giving the binary protocol scan path rather than a `database/sql` wrapper. The DSN is a libpq connection string or URL, as accepted by pgx:
 
 ```go
 import "liteorm.org/dialect/postgres"
@@ -95,13 +99,13 @@ db, err := mssql.Open(ctx, "sqlserver://user:pass@host:1433?database=dbname")
 
 ## Passing options at open time
 
-Every `Open` variant takes a trailing `...liteorm.Option`, so cross-cutting concerns are configured the same way on every backend. The common ones attach a logger, an [observer](observability.md), or turn on SQL-argument logging:
+Every `Open` variant takes a trailing `...liteorm.Option`, so cross-cutting concerns are configured the same way on every backend. The common ones attach a logger, attach an [observer](observability.md), or keep bound argument values out of the statement log:
 
 ```go
 db, err := sqlite.Open("app.db",
 	liteorm.WithLogger(slog.Default()), // slog statement logging
 	liteorm.WithObserver(metrics),      // one seam around every statement
-	liteorm.WithSQLArgs(true),          // include bound args in log events
+	liteorm.WithSQLArgs(false),         // log the argument count, not the values
 )
 ```
 

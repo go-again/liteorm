@@ -4,7 +4,7 @@ LiteORM is built so the safe path is the default one: every value you filter, in
 
 ## SQL is always parameterized
 
-The SQL generator never interpolates values into statement text. Typed predicates, builder clauses, and repository writes all emit `?` placeholders; `internal/sqlgen` renumbers those placeholders to the dialect's form (`$1` on Postgres, `?` on SQLite/MySQL, `@p1` on SQL Server) in one pass at build time, and the values travel separately as bind arguments. A predicate like `query.Col[string]("email").Eq(userInput)` renders `"email" = ?` with `userInput` bound out of band — there is no code path that concatenates a value into the query string, so classic string-injection has nothing to attack.
+User values are always bound: every value you filter on, insert, or update travels as a bind argument, never in the statement text. The only values the SQL generator writes into the text are ones it controls — `LIMIT`/`OFFSET` row counts, rendered from Go integers, and the `default:` literals from your model tags in DDL. Typed predicates, builder clauses, and repository writes all emit `?` placeholders; `internal/sqlgen` renumbers those placeholders to the dialect's form (`$1` on Postgres, `?` on SQLite/MySQL, `@p1` on SQL Server) in one pass at build time, and the values travel separately as bind arguments. A predicate like `query.Col[string]("email").Eq(userInput)` renders `"email" = ?` with `userInput` bound out of band — no code path concatenates a string value into the query, so classic string injection has nothing to attack.
 
 ```go
 // The value never touches the SQL text — it is a bind parameter.
@@ -18,7 +18,7 @@ Identifiers are handled separately and safely: table and column names are quoted
 
 ### The escape hatches still bind their args
 
-`Where("frag", args...)`, `Having`, join `ON` conditions, and `query.Raw[T]` let you drop to raw SQL fragments. These still pass `args` as bind parameters — the safe way to include a value is a `?` marker plus the value in `args`, exactly as with a typed predicate:
+`Where("frag", args...)`, `Having`, join `ON` conditions, and `query.Raw[T]` let you drop to raw SQL. These still pass `args` as bind parameters — the safe way to include a value is a placeholder plus the value in `args`, exactly as with a typed predicate. Builder fragments take `?` markers on every backend (the builder renumbers them); `query.Raw[T]` sends its SQL untouched, so it takes the target dialect's placeholders (`$1` on Postgres, `@p1` on SQL Server, `?` on SQLite and MySQL):
 
 ```go
 // Safe: the value is a bound argument.

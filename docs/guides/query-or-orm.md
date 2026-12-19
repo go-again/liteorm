@@ -69,7 +69,7 @@ That gap is the whole point: `orm.Create` is CRUD *with model semantics*, `query
 | Associations & migrations | not its job | `AutoMigrate`, N+1-safe eager `Load` |
 | Type safety | typed `Col[V]` predicates, typed result `T` | typed repo + the same typed predicates in `Filter` |
 
-Neither column is "advanced" and the other "beginner." The query builder is not a lower-level fallback — it's the front-end that does joins, window functions, and set operations that most ORMs can't express typed at all. The orm front-end is not a leaky abstraction — it's the shortest path for the writes and reads that make up most of an app.
+Neither column is "advanced" and the other "beginner." The query builder is not a lower-level fallback — it's the front-end that expresses joins, window functions, and set operations as typed calls. The orm front-end is not a leaky abstraction — it's the shortest path for the writes and reads that make up most of an app.
 
 ## When to reach for each
 

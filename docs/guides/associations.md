@@ -19,13 +19,14 @@ type Author struct {
 func (Author) TableName() string { return "authors" }
 
 type Post struct {
-	ID       int64
-	AuthorID int64 `orm:"author_id"`
-	Title    string
-	Slug     string    `orm:"slug,unique"`
-	Author   *Author   // belongs-to: the FK author_id lives on Post
-	Tags     []Tag     `orm:"m2m:post_tags"` // many-to-many via post_tags
-	Comments []Comment // has-many: the FK post_id lives on Comment
+	ID          int64
+	AuthorID    int64 `orm:"author_id"`
+	Title       string
+	Slug        string       `orm:"slug,unique"`
+	PublishedAt sql.NullTime `orm:"published_at"`
+	Author      *Author      // belongs-to: the FK author_id lives on Post
+	Tags        []Tag        `orm:"m2m:post_tags"` // many-to-many via post_tags
+	Comments    []Comment    // has-many: the FK post_id lives on Comment
 }
 
 func (Post) TableName() string { return "posts" }
@@ -33,7 +34,7 @@ func (Post) TableName() string { return "posts" }
 
 ### Has-many
 
-A slice field whose element is another model: `Author.Posts []Post`. The foreign key lives on the *target* (`post.author_id`) and references the owner's primary key. By convention the key is `<owner_type>_id` — here `author_id`. If that column doesn't exist on the target, `Load` returns an error telling you to add it or set `orm:"fk:<col>"`.
+A slice field whose element is another model: `Author.Posts []Post`. The foreign key lives on the *target* (`post.author_id`) and references the owner's primary key. By convention the key is `<owner_type>_id` — here `author_id`. If that column doesn't exist on the target, resolving the owner model fails with an error telling you to add it or set `orm:"fk:<col>"`; every orm call on the model (`AutoMigrate`, the `Repo` verbs, `Load`) returns that error.
 
 ### Belongs-to
 
@@ -43,7 +44,7 @@ A single-model field (often a pointer): `Post.Author *Author`. The foreign key l
 
 Also a single-model field (`User.Profile *Profile`), but the foreign key lives on the *target* (`profile.user_id`) and references the owner's primary key — the mirror image of belongs-to. By convention the key is `<owner_type>_id`.
 
-Has-one and belongs-to have the same Go shape (a non-slice struct or pointer), so LiteORM tells them apart by **where the foreign key is**: it looks for the key on the owner first (belongs-to), and falls through to the target (has-one) when the owner doesn't carry it — the same owner-first resolution gorm uses. If neither side has the key, you get a hard error that names both columns it looked for. Override the column with `fk` (and the referenced key with `references`); the override is read against whichever side owns the key.
+Has-one and belongs-to have the same Go shape (a non-slice struct or pointer), so LiteORM tells them apart by **where the foreign key is**: it looks for the key on the owner first (belongs-to), and falls through to the target (has-one) when the owner doesn't carry it. If neither side has the key, you get a hard error that names both columns it looked for. Override the column with `fk` (and the referenced key with `references`); the override is read against whichever side owns the key.
 
 ### Many-to-many
 
@@ -122,7 +123,7 @@ orm.Load[Author, Post](ctx, db, authors, "Posts",
 	orm.LoadOrderBy("published_at DESC"))
 ```
 
-These options are for the foreign-key relations (has-many, has-one, belongs-to); filtering a many-to-many load is a clear error. They constrain the one fetch — they do not impose a per-parent limit (a true "top N per parent" needs a window/lateral query, which LiteORM doesn't generate for eager loads yet).
+These options are for the foreign-key relations (has-many, has-one, belongs-to); filtering a many-to-many load is a clear error. They constrain the one fetch — they do not impose a per-parent limit (a true "top N per parent" needs a window or lateral query, which eager loading doesn't generate; write it with the [query builder](query-advanced.md)).
 
 ### Soft-deleted related rows
 
@@ -133,7 +134,7 @@ orm.Load[Author, Post](ctx, db, authors, "Posts")                            // 
 orm.Load[Author, Post](ctx, db, authors, "Posts", orm.LoadIncludeDeleted()) // deleted posts too
 ```
 
-`Assoc(...).Count` follows the same rule, so it agrees with what `Load` returns.
+`Assoc(...).Count` follows the same rule, so it agrees with what `Load` returns. The parent repository's scope doesn't carry over: loading children for parents read through `repo.IncludeDeleted()` still skips soft-deleted children unless you pass `orm.LoadIncludeDeleted()`.
 
 ### Key types
 

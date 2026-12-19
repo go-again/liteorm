@@ -30,7 +30,7 @@ type User struct {
 func (User) TableName() string { return "users" }
 ```
 
-`notnull` renders `NOT NULL` on the column, `default:` renders `DEFAULT` (a string default is quoted as a SQL literal, matching gorm; wrap a SQL expression in parentheses to pass it through verbatim), and `check:` renders an inline `CHECK (expr)`. Because the native `orm` tag is comma-separated, a `check:` or `default:` expression that itself contains a comma is truncated — use the semicolon-separated `gorm` tag for those:
+`notnull` renders `NOT NULL` on the column, `default:` renders `DEFAULT` (a string default is quoted as a SQL literal; wrap a SQL expression in parentheses to pass it through verbatim), and `check:` renders an inline `CHECK (expr)`. Because the native `orm` tag is comma-separated, a `check:` or `default:` expression that itself contains a comma is truncated — use the semicolon-separated `gorm` tag for those:
 
 ```go
 Age int `gorm:"column:age;check:age BETWEEN 0 AND 150"`
@@ -62,7 +62,7 @@ The effect is identical on these backends: once a row is soft-deleted its unique
 
 ### MariaDB and MySQL before 8.0.13
 
-MariaDB and MySQL servers older than 8.0.13 have neither partial nor functional indexes, and LiteORM builds a soft-delete unique index from one or the other. On those servers a soft-delete model's `unique` (or `uniqueindex`) column gets a **plain unique index over all rows**, which is stricter than on the other backends: **a soft-deleted row's value can't be reused.** Creating a new row with it fails with `ErrUniqueViolation`, as it would on a model without soft delete (and as in gorm). To free a value, hard-delete the old row with `ForceDelete`, or change the unique column when you soft-delete it (for example, append the row's id). A `where:` index predicate is an error on these servers.
+MariaDB and MySQL servers older than 8.0.13 have neither partial nor functional indexes, and LiteORM builds a soft-delete unique index from one or the other. On those servers a soft-delete model's `unique` (or `uniqueindex`) column gets a **plain unique index over all rows**, which is stricter than on the other backends: **a soft-deleted row's value can't be reused.** Creating a new row with it fails with `ErrUniqueViolation`, as it would on a model without soft delete. To free a value, hard-delete the old row with `ForceDelete`, or change the unique column when you soft-delete it (for example, append the row's id). A `where:` index predicate is an error on these servers.
 
 LiteORM detects the server when you `mysql.Open` it, so the same model gets a live-rows unique index on MySQL 8.0.13+ and a plain one on MariaDB; a database moved from one to the other is reported by `orm.Diff` as having a superseded unique index. LiteORM doesn't emulate the partial index with a generated column (one holding the value only for live rows, with a unique index on it): that column would be one the model doesn't declare, on every such table, seen by every column diff and `SELECT *`.
 
@@ -72,7 +72,7 @@ Every default read of a soft-delete model filters on the soft-delete column, so 
 
 ## Secondary indexes
 
-`index` emits a plain `CREATE INDEX` named `ix_<table>_<column>`, or the name you give with `index:name`. Under `orm.UseNamingStrategy(orm.GormNaming)` an unnamed index — unique or not, the soft-delete column's included — takes gorm's name instead, `idx_<table>_<column>` (shortened with a hash suffix past 64 characters, as gorm does):
+`index` emits a plain `CREATE INDEX` named `ix_<table>_<column>`, or the name you give with `index:name`. Under `orm.UseNamingStrategy(orm.GormNaming)` an unnamed index — unique or not, the soft-delete column's included — takes gorm's name instead, `idx_<table>_<column>` (shortened with a hash suffix past 64 characters):
 
 ```go
 type Event struct {
@@ -164,7 +164,7 @@ Two rules follow from how the constraint is emitted:
 - It is written only into a **newly created** table, so migrate the referenced table first (or use `AutoMigrateAll`, which migrates its arguments in the order you list them). Adding a constraint to a table that already exists is never automatic — it can fail on existing rows — so do that through a reviewable migration.
 - `AutoMigrateAll` does not take options, so a global `WithForeignKeys()` rollout calls the generic `AutoMigrate[T]` per model. A single `constraint:fk` tag works under either path, since it lives on the model.
 
-On SQLite, foreign-key enforcement also requires the `foreign_keys` pragma to be on at the connection — see [connecting](connecting.md) for how to set backend pragmas.
+On SQLite, enforcement also needs the `foreign_keys` pragma, which `sqlite.Open` turns on for every connection; only a `sqlite.OpenConfig` call with your own pragma list has to include it — see [connecting](connecting.md).
 
 ## How AutoMigrate emits all of this
 
@@ -192,7 +192,7 @@ For example, with model indexes `idx_a (x)` and `idx_b (y)` and live indexes `id
 
 So a live index the model still declares is never reported as superseded by another model index, and when two model indexes could replace the same live index, only one does: one with a generated name (`ux_`/`ix_…`) before one you named, otherwise the first by name. The other is created. For example, with a leftover single-column `idx_cv_file (file_type)` and a model that declares both a plain index on `file_type` and a composite `idx_cv_file (file_type, file_name)`, the leftover is reported as superseded by the composite index and the plain index is created next to it.
 
-Index names are compared per table, but SQLite and Postgres keep index names unique across the whole schema (MySQL and SQL Server per table). On those two, an explicitly named index — `index:idx_x` — whose name an index on another table already uses fails with "already exists" on every `AutoMigrate`, as it does under gorm. Give each named index a name unique in the schema, for instance by including the table name; the generated `ux_`/`ix_<table>_<column>` names already are.
+Index names are compared per table, but SQLite and Postgres keep index names unique across the whole schema (MySQL and SQL Server per table). On those two, an explicitly named index — `index:idx_x` — whose name an index on another table already uses fails with "already exists" on every `AutoMigrate`. Give each named index a name unique in the schema, for instance by including the table name; the generated `ux_`/`ix_<table>_<column>` names already are.
 
 A live index that no model index claims is reported in `orm.Diff`'s `RemovedIndexes` (`AutoMigrate` doesn't look at it), and `orm.GenerateMigration` emits its `DROP INDEX` **commented out**, for review. That is how an index you removed from the model shows up, and how a database whose indexes are stricter than the model's becomes visible — for example per-column unique indexes on `a` and `b` where the model now declares one composite unique index on `(a, b)`. Two kinds of unclaimed index are not reported: a non-unique index whose first column is a foreign-key column (a foreign key may need it; MySQL creates one for every foreign key), and an expression index.
 

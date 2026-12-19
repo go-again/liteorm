@@ -25,7 +25,7 @@ That single tag changes the behavior of `Delete`, of every read on the model's r
 
 ## Deleting and the default scope
 
-`Delete` on a soft-delete model issues an `UPDATE` that stamps the timestamp column — it does not remove the row. By default, reads then exclude that row: `Find`, `Get`, and the repository's other reads only see rows whose delete timestamp is null. Relation reads do the same: when the model is the target of a relation, `orm.Load`, `orm.LoadPath`, and an `Assoc` handle's `Count` skip its soft-deleted rows, and `orm.LoadIncludeDeleted()` includes them in a load.
+`Delete` on a soft-delete model issues an `UPDATE` that stamps the timestamp column — it does not remove the row. By default, reads then exclude that row: `Find`, `Get`, and the repository's other reads only see rows whose delete timestamp is null. Relation reads do the same: when the model is the target of a relation, `orm.Load`, `orm.LoadPath`, and an `Assoc` handle's `Count` skip its soft-deleted rows, and `orm.LoadIncludeDeleted()` includes them in a load. A repository's scope doesn't carry into a load: comments loaded for posts read through `posts.IncludeDeleted()` still skip deleted comments unless you pass `orm.LoadIncludeDeleted()`. The `Assoc` writes act on links rather than live rows, so `Clear`, `Delete` and `Replace` detach soft-deleted children too.
 
 ```go
 posts := orm.NewRepo[Post](db)
@@ -67,7 +67,7 @@ Both paths fire the `BeforeDelete` / `AfterDelete` [hooks](hooks.md).
 
 ## Bringing a row back: Restore
 
-`Restore` is the symmetric partner to `Delete` — it clears the `deleted_at` timestamp, returning a soft-deleted row to the live set. It reaches the row by primary key regardless of the delete scope (so it works on an already-deleted row), fires the `BeforeUpdate` / `AfterUpdate` hooks, and returns `liteorm.ErrNoRows` if no row matches:
+`Restore` is the symmetric partner to `Delete` — it clears the `deleted_at` timestamp, returning a soft-deleted row to the live set. It reaches the row by primary key regardless of the delete scope (so it works on an already-deleted row), fires the update [hooks](hooks.md) (`BeforeSave`/`BeforeUpdate`, then `AfterUpdate`/`AfterSave`), and returns `liteorm.ErrNoRows` if no row matches:
 
 ```go
 posts.Delete(ctx, &p)  // soft delete
@@ -76,7 +76,7 @@ posts.Restore(ctx, &p) // un-delete: deleted_at back to NULL, row live again
 
 ## Unique columns are freed on soft delete
 
-A soft-deleted row would normally keep occupying any `unique` column — so you couldn't reuse, say, a slug or an email belonging to a deleted record. LiteORM avoids this: `AutoMigrate` builds the unique constraint as a *partial* unique index scoped to live rows (`... WHERE deleted_at IS NULL` on SQLite, Postgres, and MSSQL; a functional unique index on MySQL 8.0.13 and later, which lacks partial indexes). The effect is the same on all of them — once a row is soft-deleted, its unique value is released and a new live row can take it.
+A soft-deleted row would normally keep occupying any `unique` column — so you couldn't reuse, say, a slug or an email belonging to a deleted record. LiteORM avoids this: `AutoMigrate` builds the unique constraint as a *partial* unique index scoped to live rows (`... WHERE deleted_at IS NULL` on SQLite, Postgres, and SQL Server; a functional unique index on MySQL 8.0.13 and later, which lacks partial indexes). The effect is the same on all of them — once a row is soft-deleted, its unique value is released and a new live row can take it.
 
 ```go
 posts.Delete(ctx, &p) // p had slug "iterators-are-nice"
@@ -98,7 +98,7 @@ MariaDB and MySQL servers older than 8.0.13 have neither partial nor functional 
 
 Every default read filters on the soft-delete column (`deleted_at IS NULL`), so `AutoMigrate` gives a soft-delete model a plain index on it, `ix_<table>_<column>`. A field that already declares a single-column index on that column keeps its own, and an existing equivalent index under any name (such as `idx_<table>_deleted_at`) is adopted rather than duplicated.
 
-On a database whose soft-delete tables lack such an index, the next `AutoMigrate` builds one for every soft-delete table. That is an index build at startup, which can take noticeable time (and, on some backends, block writes) on a large table. To control when it happens, create the index ahead of the upgrade in a migration — `CREATE INDEX ix_posts_deleted_at ON posts (deleted_at)`, using your backend's online index option if it has one — and `AutoMigrate` will find it and add nothing.
+On a database whose soft-delete tables lack such an index, the next `AutoMigrate` builds one for every soft-delete table. That is an index build at startup, which can take noticeable time (and, on some backends, block writes) on a large table. To control when it happens, create the index ahead of time in a migration — `CREATE INDEX ix_posts_deleted_at ON posts (deleted_at)`, using your backend's online index option if it has one — and `AutoMigrate` will find it and add nothing.
 
 ## Where to next
 
