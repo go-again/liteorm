@@ -274,7 +274,9 @@ const (
 	// readers go on.
 	LockBlockWriters LockMode = iota
 	// LockBlockAll blocks every other access to the table, readers included —
-	// the lock DROP TABLE and ALTER TABLE take. Take it up front in a transaction
+	// the lock DROP TABLE and ALTER TABLE take. (On SQL Server with
+	// READ_COMMITTED_SNAPSHOT on, readers at READ COMMITTED read row versions and
+	// go on; writers are still blocked.) Take it up front in a transaction
 	// that will drop or rename the table: starting from LockBlockWriters and
 	// upgrading at the DROP deadlocks with a session that read the table and then
 	// writes it.

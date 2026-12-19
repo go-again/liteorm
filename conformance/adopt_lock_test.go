@@ -181,7 +181,7 @@ type tableLockingSQLite struct{ sqliteForwarder }
 // other renders a statement that fails, failing the adoption.
 func (d tableLockingSQLite) LockTableSQL(t string, mode dialect.LockMode) string {
 	if mode != dialect.LockBlockAll {
-		return "SELECT adoption_must_lock_exclusively"
+		return "SELECT adoption_must_lock_block_all"
 	}
 	return "DELETE FROM " + string(d.QuoteIdent(nil, t)) + " WHERE 0"
 }
