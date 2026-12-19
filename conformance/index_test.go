@@ -155,6 +155,19 @@ type ixcSoftTwice struct {
 
 func (ixcSoftTwice) TableName() string { return "ixc_items" }
 
+// ixcSoftUniqueIndexed tags one column of a soft-delete model both unique and
+// index: the unique index covers live rows only, so the plain index stays.
+type ixcSoftUniqueIndexed struct {
+	ID        int64
+	A         string
+	B         string
+	Code      string `orm:"code,unique,index"`
+	X         string
+	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+}
+
+func (ixcSoftUniqueIndexed) TableName() string { return "ixc_items" }
+
 func TestIndexesSQLite(t *testing.T) {
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "ix.db"))
 	if err != nil {
@@ -514,6 +527,27 @@ func indexScenarios(t *testing.T, db *liteorm.DB) {
 		}
 		if n := strings.Count(up, "uni_ixc_items_code"); n > 1 {
 			t.Errorf("the constraint is dropped %d times:\n%s", n, up)
+		}
+	})
+
+	t.Run("SoftDeleteUniqueKeepsPlainIndex", func(t *testing.T) {
+		fresh(t)
+		ixs := migrateNoop(t, orm.AutoMigrate[ixcSoftUniqueIndexed], "ixc_items")
+		ux, ix := find(ixs, "ux_ixc_items_code"), find(ixs, "ix_ixc_items_code")
+		if ux == nil || !ux.Unique || !slices.Equal(ux.Columns, []string{"code"}) {
+			t.Errorf("ux_ixc_items_code = %+v, want unique (code)", ux)
+		} else if scoped && ux.Where == "" {
+			t.Errorf("ux_ixc_items_code = %+v, want it scoped to live rows", ux)
+		}
+		if ix == nil || ix.Unique || ix.Where != "" || !slices.Equal(ix.Columns, []string{"code"}) {
+			t.Errorf("ix_ixc_items_code = %+v, want a plain index on (code)", ix)
+		}
+		ch, err := orm.Diff[ixcSoftUniqueIndexed](ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ch.AddedIndexes) != 0 || len(ch.ChangedIndexes) != 0 || len(ch.RemovedIndexes) != 0 {
+			t.Errorf("index drift = %+v / %+v / %+v", ch.AddedIndexes, ch.ChangedIndexes, ch.RemovedIndexes)
 		}
 	})
 
