@@ -376,6 +376,16 @@ func (m *Migrator) checkStep(mig Migration, up bool) error {
 	if up {
 		body, noTx, flag = mig.Up, mig.UpNoTx, "UpNoTx"
 	}
+	stmts, err := parseStatements(body)
+	if err != nil {
+		return fmt.Errorf("migrate: %s: %w", stepLabel(mig, up), err)
+	}
+	// A StatementBegin … StatementEnd block runs as one statement, but each
+	// statement inside it is checked.
+	var checks []string
+	for _, s := range stmts {
+		checks = append(checks, s.checks...)
+	}
 	_, callerTx := m.sess.(*liteorm.BoundTx)
 	if callerTx && noTx {
 		return fmt.Errorf("migrate: %s is marked no-transaction, which a Migrator inside a caller-owned transaction cannot honour; run it with a Migrator on the *liteorm.DB", stepLabel(mig, up))
@@ -388,14 +398,14 @@ func (m *Migrator) checkStep(mig Migration, up bool) error {
 		if isDB && canPin(db) {
 			return nil
 		}
-		for _, stmt := range splitStatements(body) {
+		for _, stmt := range checks {
 			if connScoped(stmt) {
 				return fmt.Errorf("migrate: %s: %q is connection-scoped, and a no-transaction step must run all its statements on a single connection, which this backend cannot pin (it does not implement liteorm.ConnPinner); run the Migrator on a session bound to one connection", stepLabel(mig, up), firstLine(stmt))
 			}
 		}
 		return nil
 	}
-	for _, stmt := range splitStatements(body) {
+	for _, stmt := range checks {
 		reason := txUnsafe(stmt)
 		if reason == "" {
 			continue

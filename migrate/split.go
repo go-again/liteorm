@@ -1,22 +1,101 @@
 package migrate
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
 
-// splitStatements splits a migration body into individual SQL statements on
-// top-level ';', so each runs as its own Exec (MySQL/MSSQL can't always run a
-// multi-statement Exec). It is quote- and comment-aware: it ignores ';' inside
-// single-quoted strings, quoted identifiers ("..." / `...` / [...]), line
-// (`--`) and block (`/* */`) comments, and Postgres dollar-quoted bodies
-// ($tag$...$tag$), so function/trigger definitions survive intact.
+// statement is one statement of a step: sql is what runs, and checks are the
+// statements the refusal checks look at, which is sql itself or, for a goose
+// StatementBegin … StatementEnd block, every statement inside the block.
+type statement struct {
+	sql    string
+	checks []string
+}
+
+var (
+	errNoStatementEnd    = errors.New("a StatementBegin marker has no matching StatementEnd")
+	errStrayStatementEnd = errors.New("a StatementEnd marker has no matching StatementBegin")
+)
+
+// splitStatements returns the statements of a migration body as they run (see
+// parseStatements). A body with unmatched statement markers, which checkStep
+// refuses before any step runs, yields the statements read so far.
+func splitStatements(sql string) []string {
+	stmts, _ := parseStatements(sql)
+	var out []string
+	for _, s := range stmts {
+		out = append(out, s.sql)
+	}
+	return out
+}
+
+// parseStatements splits a migration body into its statements, so each runs as
+// its own Exec (MySQL/MSSQL can't always run a multi-statement Exec).
+//
+// Lines between goose's -- +goose StatementBegin and -- +goose StatementEnd (or
+// sql-migrate's -- +migrate StatementBegin / StatementEnd) form one statement,
+// run verbatim without its trailing ';'. As in goose, the markers are read line
+// by line, whatever precedes them, and a StatementBegin without its
+// StatementEnd (or the reverse) is an error. The rest of the body is split by
+// splitPlain.
+func parseStatements(sql string) ([]statement, error) {
+	var out []statement
+	var lines []string
+	inBlock := false
+	flush := func() {
+		text := strings.Join(lines, "\n")
+		lines = lines[:0]
+		if !inBlock {
+			for _, s := range splitPlain(text) {
+				out = append(out, statement{sql: s, checks: []string{s}})
+			}
+			return
+		}
+		s := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text), ";"))
+		if s != "" {
+			out = append(out, statement{sql: s, checks: splitPlain(text)})
+		}
+	}
+	for ln := range strings.SplitSeq(sql, "\n") {
+		if t := strings.TrimLeft(ln, " \t"); strings.HasPrefix(t, "--") {
+			switch ann, _ := parseAnnotation(t[2:]); ann {
+			case annStatementBegin:
+				if inBlock {
+					return out, errNoStatementEnd
+				}
+				flush()
+				inBlock = true
+				continue
+			case annStatementEnd:
+				if !inBlock {
+					return out, errStrayStatementEnd
+				}
+				flush()
+				inBlock = false
+				continue
+			}
+		}
+		lines = append(lines, ln)
+	}
+	if inBlock {
+		return out, errNoStatementEnd
+	}
+	flush()
+	return out, nil
+}
+
+// splitPlain splits SQL into statements on top-level ';'. It is quote- and
+// comment-aware: it ignores ';' inside single-quoted strings, quoted
+// identifiers ("..." / `...` / [...]), line (`--`) and block (`/* */`)
+// comments, and Postgres dollar-quoted bodies ($tag$...$tag$), so
+// function/trigger definitions survive intact. Comments are dropped.
 //
 // It also keeps a BEGIN … END body together: inside a CREATE TRIGGER,
 // CREATE PROCEDURE or CREATE FUNCTION statement, ';' does not split while a
 // BEGIN (or CASE) is open; END closes it, except END IF / END LOOP / END WHILE /
-// END REPEAT, which close constructs that never opened a level. Lines between
-// goose's -- +goose StatementBegin and -- +goose StatementEnd (or sql-migrate's
-// -- +migrate StatementBegin / StatementEnd) are passed through verbatim as one
-// statement, without their trailing ';'.
-func splitStatements(sql string) []string {
+// END REPEAT, which close constructs that never opened a level.
+func splitPlain(sql string) []string {
 	var stmts []string
 	var b strings.Builder
 	r := []rune(sql)
@@ -40,15 +119,8 @@ func splitStatements(sql string) []string {
 		c := r[i]
 		switch {
 		case c == '-' && i+1 < n && r[i+1] == '-':
-			end := i
-			for end < n && r[end] != '\n' {
-				end++
-			}
-			comment := string(r[i+2 : end])
-			i = end
-			if ann, _ := parseAnnotation(comment); ann == annStatementBegin {
-				flush()
-				i = verbatimStatement(r, i, &stmts)
+			for i < n && r[i] != '\n' {
+				i++
 			}
 		case isWordRune(c) && (i == 0 || !isWordRune(r[i-1])):
 			j := i
@@ -192,36 +264,4 @@ func nextWord(r []rune, i int) string {
 		j++
 	}
 	return strings.ToLower(string(r[i:j]))
-}
-
-// verbatimStatement collects the lines after a StatementBegin marker (r[i] is
-// the marker line's end) up to the matching StatementEnd marker as one
-// statement, appends it to stmts without its trailing ';', and returns the
-// position after the end marker (or the end of r if it is missing).
-func verbatimStatement(r []rune, i int, stmts *[]string) int {
-	var vb strings.Builder
-	for i < len(r) {
-		if r[i] == '\n' {
-			i++
-		}
-		end := i
-		for end < len(r) && r[end] != '\n' {
-			end++
-		}
-		line := string(r[i:end])
-		i = end
-		if t := strings.TrimSpace(line); strings.HasPrefix(t, "--") {
-			if ann, _ := parseAnnotation(t[2:]); ann == annStatementEnd {
-				break
-			}
-		}
-		vb.WriteString(line)
-		vb.WriteByte('\n')
-	}
-	s := strings.TrimSpace(vb.String())
-	s = strings.TrimSpace(strings.TrimSuffix(s, ";"))
-	if s != "" {
-		*stmts = append(*stmts, s)
-	}
-	return i
 }

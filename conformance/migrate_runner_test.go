@@ -726,3 +726,42 @@ END;
 		})
 	}
 }
+
+// TestMigrateRefusesUnsafeStatementBlock: a goose StatementBegin/StatementEnd
+// block runs verbatim as one statement, but the refusal checks still look at
+// every statement inside it, so a table rebuild that turns foreign keys off, or
+// a block carrying its own BEGIN … COMMIT, is refused rather than run inside
+// the step's transaction.
+func TestMigrateRefusesUnsafeStatementBlock(t *testing.T) {
+	ctx := context.Background()
+	block := func(body string) string {
+		return "-- +goose Up\n-- +goose StatementBegin\n-- the whole step as one statement\n" + body +
+			"\n-- +goose StatementEnd\n-- +goose Down\nSELECT 1;\n"
+	}
+	for name, body := range map[string]string{
+		"rebuild":      block(childRebuild),
+		"begin-commit": block("BEGIN;\nCREATE TABLE x (a INTEGER);\nCOMMIT;"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := openSQLite(t)
+			cascadeFixture(t, db)
+			file := "000001_" + strings.ReplaceAll(name, "-", "_") + ".sql"
+			migs, err := migrate.Load(fstest.MapFS{file: {Data: []byte(body)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := migrate.New(db)
+			_, err = m.Up(ctx, migs)
+			if n := childRows(t, db); n != 2 {
+				t.Fatalf("child rows = %d after the refused step, want 2 (Up err: %v)", n, err)
+			}
+			if err == nil || !strings.Contains(err.Error(), file) || !strings.Contains(err.Error(), "-- liteorm:no-transaction") {
+				t.Fatalf("Up = %v, want a refusal naming %s and the directive", err, file)
+			}
+			if sqliteObject(t, db, "x") {
+				t.Error("a refused step must not run")
+			}
+			wantVersion(t, m, 0, false)
+		})
+	}
+}
