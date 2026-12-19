@@ -201,7 +201,7 @@ func TestIndexSyncGormDatabase(t *testing.T) {
 			`CREATE UNIQUE INDEX "ux_alb_snippets_name" ON "alb_snippets" ("name") WHERE "deleted_at" IS NULL;`,
 			`DROP INDEX "idx_a_b";`,
 			`CREATE UNIQUE INDEX "idx_a_b" ON "alb_snippets" ("a", "b") WHERE "deleted_at" IS NULL;`,
-			`-- SQLite cannot drop the UNIQUE table constraint behind sqlite_autoindex_alb_snippets_1`,
+			`-- the UNIQUE table constraint behind sqlite_autoindex_alb_snippets_1 cannot be dropped in place`,
 		} {
 			if !strings.Contains(up, want) {
 				t.Errorf("up SQL lacks %q:\n%s", want, up)

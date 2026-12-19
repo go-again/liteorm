@@ -515,7 +515,7 @@ func alterColumnTypeSQL(d dialect.Dialect, table, col, newType string) string {
 	if a, ok := d.(dialect.ColumnTypeAlterer); ok {
 		return a.AlterColumnTypeSQL(table, col, newType)
 	}
-	return "cannot ALTER a column type in place — rebuild " + table + " to change " + col + " to " + newType
+	return "the column type cannot be changed in place — rebuild " + table + " to change " + col + " to " + newType
 }
 
 func addColumnSQL(table string, f *Field, d dialect.Dialect) string {

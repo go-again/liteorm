@@ -420,7 +420,7 @@ func dropIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
 	if spec.Constraint {
 		if !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
-			return "-- cannot drop the UNIQUE table constraint behind " + spec.Name + " in place — rebuild " + spec.Table + " without it"
+			return "-- the UNIQUE table constraint behind " + spec.Name + " cannot be dropped in place — rebuild " + spec.Table + " without it"
 		}
 		return "ALTER TABLE " + q(spec.Table) + " DROP CONSTRAINT " + q(spec.Name) + ";"
 	}
