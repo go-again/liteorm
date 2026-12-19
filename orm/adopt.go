@@ -368,6 +368,26 @@ func adoptionBlockers(ctx context.Context, sess liteorm.Session, s *Schema, a *a
 	if sidecars := existingSidecars(s, a, tables); len(sidecars) > 0 {
 		return fmt.Errorf("orm: cannot adopt %q as %q: search sidecar tables bound to the table name exist (%s); drop them with orm.DropSearchIndexes (called with the model as declared under the table name they belong to), then AutoMigrate adopts the table and provisions the sidecars again (they start empty: re-index the existing rows)", a.from, a.to, strings.Join(sidecars, ", "))
 	}
+	// The table must also be one AutoMigrate can sync once adopted: a column
+	// the model names under the other naming strategy would fail that sync with
+	// the table already renamed.
+	var cols []ColumnMeta
+	if _, ok := sess.Dialect().(dialect.Introspector); ok {
+		var err error
+		if cols, err = IntrospectColumns(ctx, sess, a.from); err != nil {
+			return err
+		}
+	}
+	have := make(map[string]bool, len(cols))
+	for _, c := range cols {
+		have[strings.ToLower(c.Name)] = true
+	}
+	claimed := modelColumns(s)
+	for _, f := range s.Fields {
+		if live, ok := namingVariant(f, have, claimed); ok {
+			return fmt.Errorf("orm: cannot adopt %q as %q: %w", a.from, a.to, namingCollisionError(a.from, f, live))
+		}
+	}
 	names := make([]string, 0, len(s.Relations))
 	for n := range s.Relations {
 		names = append(names, n)
