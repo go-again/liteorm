@@ -12,6 +12,8 @@ import (
 	"liteorm.org/dialect/sqlite"
 	"liteorm.org/dialect/sqlite/internal/remotefake"
 	"liteorm.org/dialect/sqlite/lob"
+	"liteorm.org/internal/sqladapter"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/orm"
 )
 
@@ -65,5 +67,35 @@ func TestRemote_WriteFromRejectsOptions(t *testing.T) {
 	got, err := lob.ReadAll(ctx, db, d, "Content")
 	if err != nil || !bytes.Equal(got, content) {
 		t.Fatalf("ReadAll = %q, %v", got, err)
+	}
+}
+
+// TestRemote_OtherDialectUnsupported: a database/sql-backed session on another
+// dialect is not a remote SQLite session, even if its driver connection could
+// serve the blob operations; every helper refuses it without touching the server.
+func TestRemote_OtherDialectUnsupported(t *testing.T) {
+	ctx := context.Background()
+	sdb, srv, err := remotefake.Open(filepath.Join(t.TempDir(), "other.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := sqladapter.Open(sdb, sqlgen.MySQL, func(err error) error { return err })
+	defer db.Close()
+	d := &ovdoc{ID: 1}
+	if _, err := lob.WriteFrom(ctx, db, d, "Content", strings.NewReader("x")); !errors.Is(err, lob.ErrUnsupportedBackend) {
+		t.Errorf("WriteFrom: err = %v, want ErrUnsupportedBackend", err)
+	}
+	d.Content = orm.LOB(7)
+	if _, err := lob.ReadAll(ctx, db, d, "Content"); !errors.Is(err, lob.ErrUnsupportedBackend) {
+		t.Errorf("ReadAll: err = %v, want ErrUnsupportedBackend", err)
+	}
+	if _, err := lob.Size(ctx, db, d, "Content"); !errors.Is(err, lob.ErrUnsupportedBackend) {
+		t.Errorf("Size: err = %v, want ErrUnsupportedBackend", err)
+	}
+	if err := lob.Drop(ctx, db, d, "Content"); !errors.Is(err, lob.ErrUnsupportedBackend) {
+		t.Errorf("Drop: err = %v, want ErrUnsupportedBackend", err)
+	}
+	if calls := srv.Calls(); len(calls) != 0 {
+		t.Errorf("wire operations reached the server: %v", calls)
 	}
 }

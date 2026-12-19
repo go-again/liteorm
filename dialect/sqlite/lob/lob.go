@@ -41,7 +41,7 @@ func init() { orm.RegisterLOBProvisioner(provision) }
 // provision creates (idempotently) the object store backing one LOB column. It is
 // the AutoMigrate hook registered with orm; applications do not call it.
 func provision(ctx context.Context, sess liteorm.Session, store string, opts orm.LOBProvisionOptions) error {
-	if db, ok := sqlite.RawDB(sess); ok {
+	if db, ok := remoteOf(sess); ok {
 		// Remote: provision the server-side store WITH the field's options (chunk
 		// size, compression, dedup), so objects created in it honor them — the
 		// server opens the store per those options and caches it.
@@ -279,7 +279,7 @@ func Size[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	if id == 0 {
 		return 0, nil
 	}
-	if db, ok := sqlite.RawDB(sess); ok { // remote
+	if db, ok := remoteOf(sess); ok { // remote
 		return sizeRemote(ctx, db, b.store, id)
 	}
 	l, ok := localOf(sess)
@@ -328,7 +328,7 @@ func Drop[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	if err != nil {
 		return err
 	}
-	if db, ok := sqlite.RawDB(sess); ok { // remote
+	if db, ok := remoteOf(sess); ok { // remote
 		return dropRemote[T](ctx, sess, db, row, b)
 	}
 	l, ok := localOf(sess)
