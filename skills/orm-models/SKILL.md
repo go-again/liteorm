@@ -60,14 +60,14 @@ repo := orm.NewRepo[Post](sess)
 | Method | Notes |
 | --- | --- |
 | `Create(ctx, *v)` | Insert; fires Before/AfterCreate; stamps autoCreate/autoUpdate times; PK read back. |
-| `Get(ctx, id)` | By PK, honoring the soft-delete scope; `ErrNoRows` if missing. Composite key: one value per column, `Get(ctx, a, b)`. |
-| `GetByKeys(ctx, keys...)` | Batch get by a list of primary keys (one `WHERE pk IN (...)`); honors the soft-delete scope; single-PK only. |
+| `Get(ctx, id)` | By PK, honoring the soft-delete scope and every Where/Filter/Scopes on the view; `ErrNoRows` if missing or out of view. Composite key: one value per column, `Get(ctx, a, b)`. |
+| `GetByKeys(ctx, keys...)` | Batch get by a list of primary keys (one `WHERE pk IN (...)`); honors the soft-delete scope and every Where/Filter/Scopes; single-PK only. |
 | `Find(ctx)` | All rows in the current scope. |
 | `Update(ctx, *v)` | Non-key columns by PK; fires Before/AfterUpdate; bumps autoUpdate time. Returns `ErrNoRows` if no row matches (wrong PK, or out-of-scope soft-deleted). |
 | `Save(ctx, *v)` | Insert when the PK is zero, else Update — upsert by identity; fires the matching hooks. |
 | `Upsert(ctx, *v, query.OnConflict(...).DoUpdate(...))` | INSERT … ON CONFLICT DO UPDATE in one statement; fires Before/AfterCreate; narrow DoUpdate cols to preserve e.g. created_at. `.DoNothing()` ignores the conflict (portable INSERT OR IGNORE). |
-| `FirstOrCreate(ctx, *v, conds...)` | Load the first row matching `conds`, or Create `v` if none; returns `created bool`. |
-| `FirstOrInit(ctx, *v, conds...)` | Load the first row matching `conds`, or leave `*v` as its defaults and write nothing; returns `found bool` (non-persisting sibling of FirstOrCreate). |
+| `FirstOrCreate(ctx, *v, conds...)` | Load the first row in the view (all scopes) matching `conds`, or Create `v` if none; returns `created bool`. |
+| `FirstOrInit(ctx, *v, conds...)` | Load the first row in the view (all scopes) matching `conds`, or leave `*v` as its defaults and write nothing; returns `found bool` (non-persisting sibling of FirstOrCreate). |
 | `FindInBatches(ctx, n, fn)` | Process matching rows in keyset chunks of `n` (calls `fn(batch []T)`); honors scopes + soft-delete; single-PK only; stops on short batch or `fn` error. |
 | `Updates(ctx, *v, cols...)` | Partial update: write only the named columns (column or Go field name). No cols → full Update. |
 | `CreateInBatches(ctx, []*T, n)` | Insert in chunks of `n` (one multi-row INSERT each); per-row hooks; keys read back on RETURNING/OUTPUT dialects. |
@@ -75,7 +75,7 @@ repo := orm.NewRepo[Post](sess)
 | `ForceDelete(ctx, *v)` | Always a hard DELETE. |
 | `Restore(ctx, *v)` | Un-soft-delete: clears `deleted_at` for the row by PK (reaches the deleted row), fires Before/AfterUpdate; `ErrNoRows` if none; errors without a soft-delete column. |
 | `Select(cols...)` / `Omit(cols...)` | Return a Repo view whose writes touch only / never the named columns (PK + auto-times still managed). |
-| `Where/Filter/OrderBy/Limit/Offset` | Compose a read scope onto Find/First/Count/Exists (delegates to the query builder). |
+| `Where/Filter/OrderBy/Limit/Offset` | Compose a read scope onto every read: Find/First/Count/Exists and Get/GetByKeys/FirstOrCreate/FirstOrInit (delegates to the query builder). |
 | `First/Count/Exists(ctx)` | Read finishers honoring the composed + soft-delete scopes. |
 | `Scopes(scopes...)` | Apply reusable `orm.Scope[T]` filters (gorm Scopes). |
 | `IncludeDeleted()` / `OnlyDeleted()` | Return a Repo view with that read scope (chain before Get/Find). |
@@ -109,6 +109,8 @@ _ = orm.Load[Post, PostMeta](ctx, sess, posts, "Meta")    // has-one
 // now posts[i].Author / .Tags / .Comments are populated
 ```
 
+Loads skip soft-deleted related rows (every relation kind, and every `LoadPath` segment); pass `orm.LoadIncludeDeleted()` to include them — the load-side `IncludeDeleted()`. `Assoc(...).Count` also skips them. Keys match by value across Go types (`int64` PK ↔ `uint`/`int32`/`*uint`/`sql.NullInt16`/`sql.Null[int64]` FK); a nil/NULL FK loads nothing.
+
 Filter/order the loaded children with `orm.LoadWhere("...", args...)` / `orm.LoadOrderBy("...")` (raw fragments, still one query) — for the FK relations (has-many/has-one/belongs-to); filtering a many-to-many load errors. They don't impose a per-parent limit (top-N-per-parent needs a window/lateral query, not generated yet).
 
 The field name is the Go struct field. For nested eager loads, walk a dotted path with `orm.LoadPath` — one batched query per segment, still N+1-safe:
@@ -119,7 +121,7 @@ _ = orm.NewPreloader[Post](sess).With("Tags").With("Comments.Author").Load(ctx, 
 _ = orm.LoadPath[Category](ctx, sess, roots, "Children.Children") // bounded-depth tree
 ```
 
-A self-referential segment may repeat; depth equals the number of segments (no unbounded recursion). An unknown segment is a hard error.
+A self-referential segment may repeat; depth equals the number of segments (no unbounded recursion). An unknown segment is a hard error. `LoadPath(ctx, sess, roots, path, orm.LoadIncludeDeleted())` and `Preloader.With(path, orm.LoadIncludeDeleted())` include deleted rows at every segment; `LoadWhere`/`LoadOrderBy` are rejected by `LoadPath` (use `Load` for one filtered level).
 
 Write a relation whose FK is not on the owner (has-many, has-one, or many-to-many) with the `orm.Assoc` handle — never cascade-saves, links by existing PKs:
 

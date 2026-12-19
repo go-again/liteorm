@@ -33,7 +33,7 @@ Keyed `Update`/`Delete`/`Restore` return `liteorm.ErrNoRows` when no row matches
 
 ## Associations (orm)
 
-`orm.Load[P, C](ctx, sess, parents, "Field", opts...)` — one batched query, N+1-safe; `opts`: `LoadWhere("...", args...)`, `LoadOrderBy("...")`. Nested: `orm.LoadPath[P](ctx, sess, roots, "A.B")` or `orm.NewPreloader[P](sess).With("A").With("B.C").Load(ctx, roots)`. Write the non-owner side with `orm.Assoc[P, C](sess, "Field", &owner)` → `Append`/`Delete`/`Replace`/`Clear`/`Count`; m2m primitives `orm.Attach`/`orm.Detach`. See [Associations](../guides/associations.md).
+`orm.Load[P, C](ctx, sess, parents, "Field", opts...)` — one batched query, N+1-safe; `opts`: `LoadWhere("...", args...)`, `LoadOrderBy("...")`, `LoadIncludeDeleted()` (soft-deleted related rows are skipped otherwise). Nested: `orm.LoadPath[P](ctx, sess, roots, "A.B", opts...)` or `orm.NewPreloader[P](sess).With("A").With("B.C", opts...).Load(ctx, roots)`. Write the non-owner side with `orm.Assoc[P, C](sess, "Field", &owner)` → `Append`/`Delete`/`Replace`/`Clear`/`Count`; m2m primitives `orm.Attach`/`orm.Detach`. See [Associations](../guides/associations.md).
 
 ## Schema & migrations
 
