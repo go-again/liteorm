@@ -32,6 +32,8 @@ models, _ := gen.FromDB(ctx, sess, "users", "orders")
 _ = gen.WriteModels(out, "models", models...)
 ```
 
+Column types map by whole type name, the same on every dialect: any integer width → `int64`, `bit`/`boolean` → `bool`, floats and decimals → `float64`, binary → `[]byte`, date/time → `time.Time`, everything else (text, `uuid`, `json`, `interval`, ranges, arrays) → `string`.
+
 `FromType` + `WriteColumns` is "struct is the source of truth, emit columns"; `FromDB` + `WriteModels` is "DB is the source of truth, emit the struct too."
 
 ## SQL → typed Go (annotated queries)
@@ -50,7 +52,7 @@ qs, _ := gen.ParseQueries(src)         // src is the .sql file contents
 _ = gen.WriteQueries(out, "main", qs)  // emits GetUser(ctx, sess, id) (User, error)
 ```
 
-Commands: `:one` (T, error; ErrNoRows when empty), `:many` ([]T, error), `:exec` (error), `:execrows` (int64 affected), `:execresult` (liteorm.Result), `:execlastid` (int64). `:one`/`:many` need a `-- liteorm:result <Type>` directive (unless the result is a scalar like `int64`/`string`, which is scanned directly). Args default to `any` and `argN` when undeclared.
+Commands: `:one` (T, error; ErrNoRows when empty), `:many` ([]T, error), `:exec` (error), `:execrows` (int64 affected), `:execresult` (liteorm.Result), `:execlastid` (int64). `:one`/`:many` need a `-- liteorm:result <Type>` directive (unless the result is a scalar like `int64`/`string`, which is scanned directly). Args default to `any` and `argN` when undeclared; their count is the highest `$N`, or else the number of `?`, outside strings, quoted identifiers and comments (with `$N`, `?` is the jsonb operator). Arg names are made unique per function: a repeat or a clash with `ctx`, `sess`, a local (`rows`, `err`, …) or an imported package (`query`, `time`, …) gets a numeric suffix (`id2`), a Go keyword a trailing `_`. SQL with backticks (MySQL identifiers) is emitted as an interpreted string literal.
 
 Wire it with `go generate`:
 
@@ -78,7 +80,7 @@ sql:
         options: { package: db }
 ```
 
-This path does parse SQL (sqlc does it), so result/arg types are inferred — no `liteorm:` directives needed.
+This path does parse SQL (sqlc does it), so result/arg types are inferred — no `liteorm:` directives needed. Parameter and row-struct field names are de-duplicated the same way (`id`, `id2`; `ID`, `ID2`), but rows scan by column name, so alias duplicate result columns (`a.id AS a_id`) to read both.
 
 ## Gorm tag porter (PortSource / PortPackage)
 
@@ -107,7 +109,7 @@ After porting, run `goimports -w` (gorm.io/gorm is now unused; database/sql is r
 
 - `WriteColumns`/`WriteModels`/`WriteQueries` gofmt their output and error if it won't parse — fix the input types, not the generated file (it's `DO NOT EDIT`).
 - In the annotated-SQL path, a `:one`/`:many` non-scalar result without a `-- liteorm:result` directive is an error.
-- Emitted result/arg type strings are verbatim — they must be valid in the generated package (a local type, a builtin, or a wired import).
+- Emitted result/arg type strings are verbatim — they must be valid in the generated package (a local type, a builtin, or `time.Time`, which is imported when used).
 
 ## Deeper
 
