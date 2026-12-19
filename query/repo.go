@@ -420,7 +420,8 @@ type OnConflictSpec struct {
 
 // OnConflict names the conflict-target columns. Chain DoUpdate to pick the
 // columns to overwrite, or DoNothing to ignore the conflicting row; with neither,
-// all non-conflict columns are updated.
+// every written column that is not a conflict column is updated (Repo.Upsert
+// also skips a column its field's permissions keep out of updates).
 func OnConflict(cols ...string) OnConflictSpec { return OnConflictSpec{Columns: cols} }
 
 // DoUpdate sets the columns to overwrite on conflict.
