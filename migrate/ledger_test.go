@@ -113,6 +113,15 @@ func TestCheckStepBlockBodies(t *testing.T) {
 		{"COMMIT after a single-quoted function body", block("CREATE FUNCTION f() RETURNS int AS 'SELECT 1' LANGUAGE sql;\nCOMMIT;"), "COMMIT"},
 		{"COMMIT after a trigger with no body", block("CREATE TRIGGER tr AFTER INSERT ON t REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION f();\nCOMMIT;"), "COMMIT"},
 		{"t-sql trigger with an AS body", block("CREATE TRIGGER tr ON t AFTER INSERT AS SET NOCOUNT ON; BEGIN TRAN; COMMIT;"), ""},
+		// An AS inside parentheses is a cast, not a body; a comment or an E
+		// prefix before a quoted body does not hide the quote.
+		{"COMMIT after a cast in a function signature", block("CREATE FUNCTION f(a text DEFAULT CAST(1 AS text)) RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;\nCOMMIT;"), "COMMIT"},
+		{"COMMIT after a cast in a trigger condition", block("CREATE TRIGGER tr BEFORE UPDATE ON t FOR EACH ROW WHEN (CAST(old.a AS text) <> 'x') EXECUTE FUNCTION f();\nCOMMIT;"), "COMMIT"},
+		{"COMMIT after a block comment before a $$ body", block("CREATE FUNCTION f() RETURNS int AS /* body */ $$ SELECT 1 $$ LANGUAGE sql;\nCOMMIT;"), "COMMIT"},
+		{"COMMIT after a line comment before a $$ body", block("CREATE FUNCTION f() RETURNS int AS -- body\n$$ SELECT 1 $$ LANGUAGE sql;\nCOMMIT;"), "COMMIT"},
+		{"COMMIT after an escape-string body", block(`CREATE FUNCTION f() RETURNS text AS E'SELECT ''it\'s''' LANGUAGE sql;` + "\nCOMMIT;"), "COMMIT"},
+		{"COMMIT after an escape string", block(`INSERT INTO t VALUES (E'it\'s');` + "\nCOMMIT;"), "COMMIT"},
+		{"t-sql procedure with parameters and an AS body", block("CREATE PROCEDURE p (@a int) AS SET NOCOUNT ON; BEGIN TRAN; COMMIT;"), ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

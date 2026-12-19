@@ -45,7 +45,10 @@
 // # Statements
 //
 // A step body is split into statements on top-level ';', ignoring semicolons in
-// strings, quoted identifiers, comments and dollar-quoted bodies. The BEGIN … END
+// strings, quoted identifiers, comments and dollar-quoted bodies. A string ends
+// at a quote that is not doubled; in a Postgres escape string (E'…') a
+// backslash also escapes a quote, while a MySQL backslash-escaped quote is
+// misread (write it doubled, or use a StatementBegin block). The BEGIN … END
 // body of a CREATE [OR REPLACE | OR ALTER] [TEMP] [DEFINER = …] TRIGGER,
 // PROCEDURE or FUNCTION statement stays one statement; inside it, END IF / LOOP
 // / WHILE / REPEAT, the CASE of END CASE and a BEGIN TRAN / TRANSACTION /
@@ -55,8 +58,9 @@
 // statement. The refusal checks still look at each statement inside such a
 // block. The transaction-control checks stop at the block's first CREATE
 // TRIGGER, PROCEDURE or FUNCTION whose body the splitter may misread (a
-// BEGIN … END body, or a T-SQL AS body), as that body may hold transaction
-// control of its own; a dollar-quoted or quoted body does not stop them. The
+// BEGIN … END body, or a T-SQL AS body: an AS outside parentheses not followed
+// by a quote), as that body may hold transaction control of its own; a
+// dollar-quoted or quoted body does not stop them. The
 // PRAGMA foreign_keys check covers every statement of the step, block or not,
 // over a split that ignores BEGIN … END, so it does not depend on reading a
 // body's end correctly (no body can hold that pragma). As in goose, those

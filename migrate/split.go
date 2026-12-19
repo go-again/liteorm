@@ -113,9 +113,12 @@ func parseStatements(sql string) ([]statement, error) {
 // statement of its own: BEGIN TRAN, TRANSACTION, DISTRIBUTED or WORK, and SQL
 // Server's BEGIN DIALOG and BEGIN CONVERSATION. body is the index of the first
 // statement that creates a trigger, procedure or function whose body the split
-// may misread, or -1: a BEGIN … END body, or a T-SQL AS body (AS followed by
-// anything but a string or a dollar quote). A dollar-quoted or single-quoted
-// body, or none (a Postgres trigger's EXECUTE FUNCTION), is read exactly.
+// may misread, or -1: a BEGIN … END body, or a T-SQL AS body (an AS outside
+// parentheses followed, comments aside, by anything but a string or a dollar
+// quote). A dollar-quoted or single-quoted body (E'…' included), or none (a
+// Postgres trigger's EXECUTE FUNCTION), is read exactly. Inside a Postgres
+// escape string (E'…' or e'…') a backslash escapes the next character; other
+// strings escape a quote only by doubling it.
 func splitPlain(sql string) (stmts []string, body int) {
 	return split(sql, true)
 }
@@ -145,6 +148,7 @@ func split(sql string, blocks bool) (stmts []string, body int) {
 	afterEnd := false  // the last token was END (comments and whitespace aside)
 	prev := ""         // the previous word of the statement
 	misread := false   // the statement's body is one the split may misread
+	parens := 0        // open parentheses in the current statement
 
 	flush := func() {
 		if s := strings.TrimSpace(b.String()); s != "" {
@@ -154,7 +158,7 @@ func split(sql string, blocks bool) (stmts []string, body int) {
 			}
 		}
 		b.Reset()
-		words, kind, blockBody, depth, afterEnd, prev, misread = 0, kindNone, false, 0, false, "", false
+		words, kind, blockBody, depth, afterEnd, prev, misread, parens = 0, kindNone, false, 0, false, "", false, 0
 	}
 
 	for i := 0; i < n; {
@@ -183,10 +187,11 @@ func split(sql string, blocks bool) (stmts []string, body int) {
 			case kind != kindNone:
 				kind, blockBody = createPrefix(kind, w, nextRune(r, i))
 			case !blockBody:
-			case w == "as" && depth == 0 && prev != "table" && prev != "row":
+			case w == "as" && depth == 0 && parens == 0 && prev != "table" && prev != "row":
 				// AS starts the body, unless it names a transition table
-				// (REFERENCING NEW TABLE AS n) or its body is quoted.
-				if next := runeAfterSpace(r, i); next != '$' && next != '\'' {
+				// (REFERENCING NEW TABLE AS n) or its body is quoted. An AS
+				// inside parentheses is a cast or an alias, never a body.
+				if !quotedBody(r, skipSpace(r, i)) {
 					misread = true
 				}
 			case w == "begin":
@@ -216,10 +221,16 @@ func split(sql string, blocks bool) (stmts []string, body int) {
 			b.WriteRune(' ') // keep a token boundary where the comment was
 		case c == '\'':
 			afterEnd = false
+			escapes := escapeString(r, i)
 			b.WriteRune(c)
 			i++
 			for i < n {
 				b.WriteRune(r[i])
+				if escapes && r[i] == '\\' && i+1 < n {
+					b.WriteRune(r[i+1])
+					i += 2
+					continue
+				}
 				if r[i] == '\'' {
 					if i+1 < n && r[i+1] == '\'' { // escaped ''
 						b.WriteRune(r[i+1])
@@ -273,6 +284,12 @@ func split(sql string, blocks bool) (stmts []string, body int) {
 			i++
 			flush()
 		default:
+			switch c {
+			case '(':
+				parens++
+			case ')':
+				parens--
+			}
 			b.WriteRune(c)
 			afterEnd = afterEnd && (c == ' ' || c == '\t' || c == '\n' || c == '\r')
 			i++
@@ -378,21 +395,52 @@ func nextRune(r []rune, i int) rune {
 	return 0
 }
 
-// runeAfterSpace returns the first rune at or after r[i] that is not
-// whitespace, or 0 if none is.
-func runeAfterSpace(r []rune, i int) rune {
-	for i < len(r) && (r[i] == ' ' || r[i] == '\t' || r[i] == '\n' || r[i] == '\r') {
-		i++
+// skipSpace returns the position of the first rune at or after r[i] that is
+// neither whitespace nor part of a line (--) or block (/* */) comment.
+func skipSpace(r []rune, i int) int {
+	for i < len(r) {
+		switch {
+		case r[i] == ' ' || r[i] == '\t' || r[i] == '\n' || r[i] == '\r':
+			i++
+		case r[i] == '-' && i+1 < len(r) && r[i+1] == '-':
+			for i < len(r) && r[i] != '\n' {
+				i++
+			}
+		case r[i] == '/' && i+1 < len(r) && r[i+1] == '*':
+			i += 2
+			for i+1 < len(r) && (r[i] != '*' || r[i+1] != '/') {
+				i++
+			}
+			i += 2
+		default:
+			return i
+		}
 	}
-	return nextRune(r, i)
+	return len(r)
+}
+
+// quotedBody reports whether a string or a dollar quote starts at r[i]: ', E'
+// or e', or $.
+func quotedBody(r []rune, i int) bool {
+	switch nextRune(r, i) {
+	case '$', '\'':
+		return true
+	case 'E', 'e':
+		return nextRune(r, i+1) == '\''
+	}
+	return false
+}
+
+// escapeString reports whether the quote at r[i] opens a Postgres escape string:
+// it directly follows an E or e that is a word of its own.
+func escapeString(r []rune, i int) bool {
+	return i > 0 && (r[i-1] == 'E' || r[i-1] == 'e') && (i == 1 || !isWordRune(r[i-2]))
 }
 
 // nextWord returns the lowercased word that follows position i in r after any
-// whitespace, or "" if none does.
+// whitespace and comments, or "" if none does.
 func nextWord(r []rune, i int) string {
-	for i < len(r) && (r[i] == ' ' || r[i] == '\t' || r[i] == '\n' || r[i] == '\r') {
-		i++
-	}
+	i = skipSpace(r, i)
 	j := i
 	for j < len(r) && isWordRune(r[j]) {
 		j++

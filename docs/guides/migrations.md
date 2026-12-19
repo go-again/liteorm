@@ -269,7 +269,7 @@ PRAGMA foreign_keys=ON;
 
 ### How a step is split into statements
 
-The runner executes a step one statement at a time, splitting the body on top-level `;`. Semicolons inside strings, quoted identifiers, comments and Postgres dollar-quoted bodies don't split. Neither do those inside the `BEGIN … END` body of a `CREATE TRIGGER`, `CREATE PROCEDURE` or `CREATE FUNCTION` statement (also with `OR REPLACE`, `OR ALTER`, `TEMP` or a MySQL `DEFINER` clause), so a SQLite trigger applies as written, inside the step's transaction:
+The runner executes a step one statement at a time, splitting the body on top-level `;`. Semicolons inside strings, quoted identifiers, comments and Postgres dollar-quoted bodies don't split. A quote inside a string is read as a doubled `''`, and inside a Postgres escape string (`E'…'`) also as `\'`; a MySQL string that escapes a quote with a backslash (`'it\'s'`) is misread, so write it `'it''s'` or wrap the statement in a `StatementBegin` block. Neither do those inside the `BEGIN … END` body of a `CREATE TRIGGER`, `CREATE PROCEDURE` or `CREATE FUNCTION` statement (also with `OR REPLACE`, `OR ALTER`, `TEMP` or a MySQL `DEFINER` clause), so a SQLite trigger applies as written, inside the step's transaction:
 
 ```sql
 CREATE TRIGGER users_audit AFTER UPDATE ON users BEGIN
@@ -287,7 +287,7 @@ For a statement the splitter doesn't recognise as one, mark it the goose way; th
 -- +goose StatementEnd
 ```
 
-The block runs verbatim, but the runner still looks at each statement inside it before running the step, so a table rebuild or a `BEGIN` … `COMMIT` hidden in a block is refused like any other. The transaction-control checks stop at the block's first `CREATE TRIGGER`, `CREATE PROCEDURE` or `CREATE FUNCTION` whose body the splitter could misread (a `BEGIN … END` body, or a SQL Server `AS` body), since that body may begin and commit transactions of its own, which run only when it fires or is called. A Postgres function with a `$$` body doesn't stop them. The `PRAGMA foreign_keys` check covers every statement of every step, inside a block or not, and doesn't rely on finding where a body ends, so a trigger whose body the splitter misreads (one using a column named `begin`, say) can't hide a table rebuild after it. A `StatementBegin` without its `StatementEnd` is a `Load` error, as in goose.
+The block runs verbatim, but the runner still looks at each statement inside it before running the step, so a table rebuild or a `BEGIN` … `COMMIT` hidden in a block is refused like any other. The transaction-control checks stop at the block's first `CREATE TRIGGER`, `CREATE PROCEDURE` or `CREATE FUNCTION` whose body the splitter could misread (a `BEGIN … END` body, or a SQL Server `AS` body), since that body may begin and commit transactions of its own, which run only when it fires or is called. A Postgres function with a `$$` or quoted body doesn't stop them, and neither does an `AS` inside parentheses (a cast in a signature or a trigger's `WHEN` condition). The `PRAGMA foreign_keys` check covers every statement of every step, inside a block or not, and doesn't rely on finding where a body ends, so a trigger whose body the splitter misreads (one using a column named `begin`, say) can't hide a table rebuild after it. A `StatementBegin` without its `StatementEnd` is a `Load` error, as in goose.
 
 ### Running inside your own transaction
 

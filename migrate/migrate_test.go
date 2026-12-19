@@ -177,6 +177,14 @@ func TestSplitStatementsBlockDepth(t *testing.T) {
 			[]string{"CREATE DEFINER=root@127.0.0.1 TRIGGER tr AFTER INSERT ON t FOR EACH ROW BEGIN SELECT 1; END", "SELECT 22"}},
 		{"hyphenated definer host", "CREATE DEFINER=app@db-1.example.com PROCEDURE p() BEGIN SELECT 1; END; SELECT 23;",
 			[]string{"CREATE DEFINER=app@db-1.example.com PROCEDURE p() BEGIN SELECT 1; END", "SELECT 23"}},
+		{"escape string with an escaped quote", `INSERT INTO t VALUES (E'it\'s; here'); SELECT 24;`,
+			[]string{`INSERT INTO t VALUES (E'it\'s; here')`, "SELECT 24"}},
+		{"lowercase escape string ending in a backslash", `INSERT INTO t VALUES (e'a\\'); SELECT 25;`,
+			[]string{`INSERT INTO t VALUES (e'a\\')`, "SELECT 25"}},
+		{"plain string ending in a backslash", `INSERT INTO t VALUES ('C:\'); SELECT 26;`,
+			[]string{`INSERT INTO t VALUES ('C:\')`, "SELECT 26"}},
+		{"word ending in e before a string", `SELECT name'x\', 1; SELECT 27;`,
+			[]string{`SELECT name'x\', 1`, "SELECT 27"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
