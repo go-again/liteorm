@@ -163,6 +163,20 @@ func TestSplitStatementsBlockDepth(t *testing.T) {
 			[]string{"CREATE OR ALTER PROC p AS BEGIN SELECT 1; END", "SELECT 15"}},
 		{"or replace temporary function", "CREATE OR REPLACE TEMPORARY FUNCTION f() RETURNS int BEGIN RETURN 1; END; SELECT 16;",
 			[]string{"CREATE OR REPLACE TEMPORARY FUNCTION f() RETURNS int BEGIN RETURN 1; END", "SELECT 16"}},
+		{"CASE after END and a comma", "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END, CASE WHEN 1 THEN 3 END; SELECT 4; END; SELECT 17;",
+			[]string{"CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END, CASE WHEN 1 THEN 3 END; SELECT 4; END", "SELECT 17"}},
+		{"CASE after END and an operator", "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT (CASE WHEN 1 THEN 2 END) + CASE WHEN 1 THEN 3 END; END; SELECT 18;",
+			[]string{"CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT (CASE WHEN 1 THEN 2 END) + CASE WHEN 1 THEN 3 END; END", "SELECT 18"}},
+		{"CASE values in a row", "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO a VALUES (CASE WHEN 1 THEN 2 END, CASE WHEN 1 THEN 3 END); END; SELECT 19;",
+			[]string{"CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO a VALUES (CASE WHEN 1 THEN 2 END, CASE WHEN 1 THEN 3 END); END", "SELECT 19"}},
+		{"END CASE across a comment", "CREATE PROCEDURE p(v int) BEGIN CASE v WHEN 1 THEN SELECT 1; END /* done */ CASE; SELECT 2; END; SELECT 20;",
+			[]string{"CREATE PROCEDURE p(v int) BEGIN CASE v WHEN 1 THEN SELECT 1; END   CASE; SELECT 2; END", "SELECT 20"}},
+		{"service broker BEGIN DIALOG and CONVERSATION", "CREATE PROCEDURE p AS BEGIN BEGIN DIALOG @h FROM SERVICE s TO SERVICE 't'; BEGIN CONVERSATION TIMER (@h) TIMEOUT = 5; END; SELECT 21;",
+			[]string{"CREATE PROCEDURE p AS BEGIN BEGIN DIALOG @h FROM SERVICE s TO SERVICE 't'; BEGIN CONVERSATION TIMER (@h) TIMEOUT = 5; END", "SELECT 21"}},
+		{"unquoted definer host", "CREATE DEFINER=root@127.0.0.1 TRIGGER tr AFTER INSERT ON t FOR EACH ROW BEGIN SELECT 1; END; SELECT 22;",
+			[]string{"CREATE DEFINER=root@127.0.0.1 TRIGGER tr AFTER INSERT ON t FOR EACH ROW BEGIN SELECT 1; END", "SELECT 22"}},
+		{"hyphenated definer host", "CREATE DEFINER=app@db-1.example.com PROCEDURE p() BEGIN SELECT 1; END; SELECT 23;",
+			[]string{"CREATE DEFINER=app@db-1.example.com PROCEDURE p() BEGIN SELECT 1; END", "SELECT 23"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -202,5 +216,14 @@ func TestParseStatementsBlockChecks(t *testing.T) {
 				t.Errorf("\n got: %+v\nwant one statement checking %q with body %d", stmts, c.checks, c.body)
 			}
 		})
+	}
+}
+
+// TestSplitStatementsDollarInIdentifier: a '$' inside an identifier does not
+// open a dollar quote, so the statement after it still splits off.
+func TestSplitStatementsDollarInIdentifier(t *testing.T) {
+	got := splitStatements("CREATE TABLE a$x$b (id int); SELECT 1;")
+	if want := []string{"CREATE TABLE a$x$b (id int)", "SELECT 1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("\n got: %q\nwant: %q", got, want)
 	}
 }

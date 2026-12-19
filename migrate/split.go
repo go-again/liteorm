@@ -108,10 +108,11 @@ func parseStatements(sql string) ([]statement, error) {
 // ALTER] [TEMP | TEMPORARY] [DEFINER = user] TRIGGER, PROCEDURE (PROC) or
 // FUNCTION statement, ';' does not split while a BEGIN (or CASE) is open. END
 // closes one, except END IF / END LOOP / END WHILE / END REPEAT, which close
-// constructs that never opened a level; the CASE of END CASE and a BEGIN that
-// starts a transaction (BEGIN TRAN, TRANSACTION, DISTRIBUTED or WORK) open
-// none. body is the index of the first statement that creates a trigger,
-// procedure or function, or -1.
+// constructs that never opened a level. The CASE of END CASE (only whitespace
+// or comments between the two) opens none, and neither does a BEGIN that is a
+// statement of its own: BEGIN TRAN, TRANSACTION, DISTRIBUTED or WORK, and SQL
+// Server's BEGIN DIALOG and BEGIN CONVERSATION. body is the index of the first
+// statement that creates a trigger, procedure or function, or -1.
 func splitPlain(sql string) (stmts []string, body int) {
 	var b strings.Builder
 	body = -1
@@ -123,7 +124,7 @@ func splitPlain(sql string) (stmts []string, body int) {
 	kind := kindNone   // where the CREATE prefix parse is
 	blockBody := false // the statement creates a trigger, procedure or function
 	depth := 0         // open BEGIN/CASE levels inside such a body
-	prev := ""         // the previous word since the last ';'
+	afterEnd := false  // the last token was END (comments and whitespace aside)
 
 	flush := func() {
 		if s := strings.TrimSpace(b.String()); s != "" {
@@ -133,7 +134,7 @@ func splitPlain(sql string) (stmts []string, body int) {
 			}
 		}
 		b.Reset()
-		words, kind, blockBody, depth, prev = 0, kindNone, false, 0, ""
+		words, kind, blockBody, depth, afterEnd = 0, kindNone, false, 0, false
 	}
 
 	for i := 0; i < n; {
@@ -152,6 +153,8 @@ func splitPlain(sql string) (stmts []string, body int) {
 			b.WriteString(string(r[i:j]))
 			i = j
 			words++
+			endCase := afterEnd && w == "case"
+			afterEnd = w == "end"
 			switch {
 			case words == 1:
 				if w == "create" {
@@ -162,12 +165,12 @@ func splitPlain(sql string) (stmts []string, body int) {
 			case !blockBody:
 			case w == "begin":
 				switch nextWord(r, i) {
-				case "tran", "transaction", "distributed", "work":
+				case "tran", "transaction", "distributed", "work", "dialog", "conversation":
 				default:
 					depth++
 				}
 			case w == "case":
-				if prev != "end" {
+				if !endCase {
 					depth++
 				}
 			case w == "end" && depth > 0:
@@ -177,7 +180,6 @@ func splitPlain(sql string) (stmts []string, body int) {
 					depth--
 				}
 			}
-			prev = w
 		case c == '/' && i+1 < n && r[i+1] == '*':
 			i += 2
 			for i+1 < n && (r[i] != '*' || r[i+1] != '/') {
@@ -186,6 +188,7 @@ func splitPlain(sql string) (stmts []string, body int) {
 			i += 2
 			b.WriteRune(' ') // keep a token boundary where the comment was
 		case c == '\'':
+			afterEnd = false
 			b.WriteRune(c)
 			i++
 			for i < n {
@@ -202,6 +205,7 @@ func splitPlain(sql string) (stmts []string, body int) {
 				i++
 			}
 		case c == '"' || c == '`' || c == '[':
+			afterEnd = false
 			closer := c
 			if c == '[' {
 				closer = ']'
@@ -217,6 +221,7 @@ func splitPlain(sql string) (stmts []string, body int) {
 				i++
 			}
 		case c == '$':
+			afterEnd = false
 			if tag, ok := dollarTag(r, i); ok {
 				b.WriteString(tag)
 				i += len([]rune(tag))
@@ -235,13 +240,14 @@ func splitPlain(sql string) (stmts []string, body int) {
 			}
 		case c == ';' && depth > 0:
 			b.WriteRune(c)
-			prev = ""
+			afterEnd = false
 			i++
 		case c == ';':
 			i++
 			flush()
 		default:
 			b.WriteRune(c)
+			afterEnd = afterEnd && (c == ' ' || c == '\t' || c == '\n' || c == '\r')
 			i++
 		}
 	}
@@ -257,14 +263,15 @@ const (
 	kindStart                          // after CREATE, OR REPLACE, TEMP or a DEFINER clause
 	kindOr                             // after OR
 	kindDefiner                        // after DEFINER, before the user
-	kindDefinerHost                    // after a user name followed by '@', before the host
+	kindDefinerHost                    // after a user name followed by '@', in the host
 )
 
 // createPrefix advances the CREATE prefix parse by the word w, followed by the
 // rune next. It reports whether w is the object kind of a statement with a
 // BEGIN … END body (TRIGGER, PROCEDURE, PROC, FUNCTION); any word that cannot
 // continue the prefix ends it. Quoted user and host names ('u'@'h') are not
-// words, so the parse stays in place over them.
+// words, so the parse stays in place over them; an unquoted host runs on over
+// '.' and '-' (root@127.0.0.1, app@db-1.example.com).
 func createPrefix(st createState, w string, next rune) (createState, bool) {
 	switch w {
 	case "trigger", "procedure", "proc", "function":
@@ -290,6 +297,9 @@ func createPrefix(st createState, w string, next rune) (createState, bool) {
 		}
 		return kindStart, false
 	case kindDefinerHost:
+		if next == '.' || next == '-' {
+			return kindDefinerHost, false
+		}
 		return kindStart, false
 	}
 	return kindNone, false
