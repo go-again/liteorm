@@ -115,6 +115,8 @@ restocked, err := query.Update[Product](db).
 
 `Delete[T].Returning(ctx)` returns the deleted rows the same way.
 
+On SQL Server, `Returning` routes the `OUTPUT` rows `INTO` a table variable and selects them back in the same batch, so it works on a table with triggers (SQL Server rejects a bare `OUTPUT` there). The table variable's columns are typed from your model's Go field types: integers, floats, booleans, `[]byte` and `time.Time` take their usual column types, and text and every other Go type take `NVARCHAR(MAX)`, so a returned value is never cut short whatever the column's declared size. A `time.Time` comes back through `DATETIME2`, so a `DATETIMEOFFSET` column loses its offset on this path; read such rows back with a `Select` instead.
+
 ## See also
 
 - [Reading data](query-reading.md) — the predicates that scope these writes.

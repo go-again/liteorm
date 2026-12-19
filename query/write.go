@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -128,6 +129,7 @@ func (u *UpdateBuilder[T]) Returning(ctx context.Context) ([]T, error) {
 		return nil, err
 	}
 	up.Returning = scan.Columns[T](false)
+	up.ReturningTypes = outputTypes[T](d, up.Returning)
 	q, args, err := up.Build(d)
 	if err != nil {
 		return nil, err
@@ -205,6 +207,7 @@ func (b *DeleteBuilder[T]) Returning(ctx context.Context) ([]T, error) {
 		return nil, err
 	}
 	del.Returning = scan.Columns[T](false)
+	del.ReturningTypes = outputTypes[T](d, del.Returning)
 	q, args, err := del.Build(d)
 	if err != nil {
 		return nil, err
@@ -219,6 +222,24 @@ func requireWhere[T any](verb string, where []sqlgen.Expr) error {
 		return fmt.Errorf("query: refusing a WHERE-less %s on %q — add a Where/Filter (use Where(\"1 = 1\") to affect every row on purpose)", verb, tableName[T]())
 	}
 	return nil
+}
+
+// outputTypes returns, on an OUTPUT dialect, the SQL type of each returned
+// column for the table variable the rows are collected in, derived from the Go
+// type of T's field for that column. It returns nil on other dialects.
+func outputTypes[T any](d dialect.Dialect, cols []string) []string {
+	if !d.Features().Has(dialect.FeatOutput) {
+		return nil
+	}
+	types := make([]string, len(cols))
+	for i, v := range scan.Values(new(T), cols) {
+		goType := ""
+		if v != nil {
+			goType = scan.GoTypeName(reflect.TypeOf(v))
+		}
+		types[i] = sqlgen.OutputColumnType(d, goType)
+	}
+	return types
 }
 
 // checkReturning rejects a RETURNING request on a dialect that has neither

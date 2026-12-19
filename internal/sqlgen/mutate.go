@@ -71,7 +71,7 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 
 	if output {
 		var err error
-		if b, err = ins.appendOutputTable(b, d); err != nil {
+		if b, err = appendOutputTable(b, d, "INSERT into", ins.Table, insertedTable, ins.Returning, ins.ReturningTypes); err != nil {
 			return "", nil, err
 		}
 	}
@@ -88,7 +88,7 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 
 	// MSSQL OUTPUT goes between the column list and VALUES.
 	if output {
-		b = appendOutputInto(b, d, ins.Returning)
+		b = appendOutputInto(b, d, ins.Returning, "INSERTED.", insertedTable)
 	}
 
 	b = append(b, " VALUES "...)
@@ -122,7 +122,7 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 	}
 	if output {
 		b = append(b, "; "...)
-		b = appendOutputSelect(b, d, ins.Returning)
+		b = appendOutputSelect(b, d, ins.Returning, insertedTable)
 	}
 	return string(b), args, nil
 }
@@ -164,7 +164,7 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 	n := 1
 	if len(ins.Returning) > 0 {
 		var err error
-		if b, err = ins.appendOutputTable(b, d); err != nil {
+		if b, err = appendOutputTable(b, d, "INSERT into", ins.Table, insertedTable, ins.Returning, ins.ReturningTypes); err != nil {
 			return "", nil, err
 		}
 	}
@@ -222,50 +222,75 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 	}
 	b = append(b, ')')
 	if len(ins.Returning) > 0 {
-		b = appendOutputInto(b, d, ins.Returning)
+		b = appendOutputInto(b, d, ins.Returning, "INSERTED.", insertedTable)
 	}
 	b = append(b, ';')
 	if len(ins.Returning) > 0 {
 		b = append(b, ' ')
-		b = appendOutputSelect(b, d, ins.Returning)
+		b = appendOutputSelect(b, d, ins.Returning, insertedTable)
 	}
 	return string(b), args, nil
 }
 
-// outputTable is the table variable a capturing INSERT or MERGE on an OUTPUT
-// dialect collects its OUTPUT rows in.
-const outputTable = "@inserted"
+// The table variables a statement on an OUTPUT dialect collects its OUTPUT rows
+// in: the INSERTED rows of an INSERT, MERGE or UPDATE, and the DELETED rows of a
+// DELETE.
+const (
+	insertedTable = "@inserted"
+	deletedTable  = "@deleted"
+)
 
-// appendOutputTable declares the outputTable variable, one column per Returning
-// column typed by ReturningTypes.
-func (ins Insert) appendOutputTable(b []byte, d dialect.Dialect) ([]byte, error) {
-	if len(ins.ReturningTypes) != len(ins.Returning) {
-		return nil, fmt.Errorf("sqlgen: INSERT into %q returns %d columns but has %d returning types", ins.Table, len(ins.Returning), len(ins.ReturningTypes))
+// appendOutputTable declares the table variable name, one column per returned
+// column typed by types. verb and table name the statement in the error for a
+// types slice of the wrong length.
+func appendOutputTable(b []byte, d dialect.Dialect, verb, table, name string, cols, types []string) ([]byte, error) {
+	if len(types) != len(cols) {
+		return nil, fmt.Errorf("sqlgen: %s %q returns %d columns but has %d returning types", verb, table, len(cols), len(types))
 	}
-	b = append(b, "DECLARE "+outputTable+" TABLE ("...)
-	for i, c := range ins.Returning {
+	b = append(b, "DECLARE "...)
+	b = append(b, name...)
+	b = append(b, " TABLE ("...)
+	for i, c := range cols {
 		if i > 0 {
 			b = append(b, ", "...)
 		}
 		b = d.QuoteIdent(b, c)
 		b = append(b, ' ')
-		b = append(b, ins.ReturningTypes[i]...)
+		b = append(b, types[i]...)
 	}
 	return append(b, "); "...), nil
 }
 
-// appendOutputInto renders OUTPUT INSERTED.<cols> INTO the outputTable variable.
-func appendOutputInto(b []byte, d dialect.Dialect, cols []string) []byte {
-	b = appendOutput(b, d, cols, "INSERTED.")
-	return append(b, " INTO "+outputTable...)
+// appendOutputInto renders OUTPUT <prefix><cols> INTO the table variable name;
+// prefix selects the pseudo-table ("INSERTED." or "DELETED.").
+func appendOutputInto(b []byte, d dialect.Dialect, cols []string, prefix, name string) []byte {
+	b = appendOutput(b, d, cols, prefix)
+	b = append(b, " INTO "...)
+	return append(b, name...)
 }
 
 // appendOutputSelect renders the trailing SELECT that returns the rows collected
-// in the outputTable variable.
-func appendOutputSelect(b []byte, d dialect.Dialect, cols []string) []byte {
+// in the table variable name.
+func appendOutputSelect(b []byte, d dialect.Dialect, cols []string, name string) []byte {
 	b = append(b, "SELECT "...)
 	b = appendCols(b, d, cols)
-	return append(b, " FROM "+outputTable...)
+	b = append(b, " FROM "...)
+	return append(b, name...)
+}
+
+// OutputColumnType returns the SQL type of a column of the table variable that
+// an UPDATE or DELETE on an OUTPUT dialect collects its returned rows in, for a
+// field of the canonical Go type goType (scan.GoTypeName). Fixed-size values
+// take the dialect's column type for goType. Text, and any other Go type, take
+// NVARCHAR(MAX), so a returned value is never cut to a default string length
+// whatever the declared size of its column.
+func OutputColumnType(d dialect.Dialect, goType string) string {
+	switch goType {
+	case "bool", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64",
+		"float32", "float64", "[]byte", "time.Time":
+		return d.ColumnType(&dialect.Field{GoType: goType})
+	}
+	return "NVARCHAR(MAX)"
 }
 
 // appendOutput renders a T-SQL OUTPUT clause (e.g. `OUTPUT INSERTED."col"`); the
@@ -373,12 +398,19 @@ type SetClause struct {
 
 // Update is an UPDATE statement model. From, when set, is a correlated
 // `FROM <source>` fragment (UPDATE … FROM); it may carry "?" markers.
+//
+// With Returning on a dialect with OUTPUT (SQL Server) the statement is
+// rendered as one batch that routes the OUTPUT rows INTO a table variable and
+// ends with a SELECT of it, as Insert does, because a bare OUTPUT is rejected on
+// a table with an enabled trigger. ReturningTypes must then hold one SQL type
+// per Returning column (see OutputColumnType).
 type Update struct {
-	Table     string
-	Set       []SetClause
-	From      *Expr
-	Where     []Expr
-	Returning []string
+	Table          string
+	Set            []SetClause
+	From           *Expr
+	Where          []Expr
+	Returning      []string
+	ReturningTypes []string
 }
 
 // Build renders u. Args bind in clause order: SET, then FROM, then WHERE.
@@ -386,10 +418,17 @@ func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 	if len(u.Set) == 0 {
 		return "", nil, fmt.Errorf("sqlgen: UPDATE %q has no SET clauses", u.Table)
 	}
+	output := len(u.Returning) > 0 && d.Features().Has(dialect.FeatOutput)
 	var b []byte
 	var args []any
 	n := 1
 
+	if output {
+		var err error
+		if b, err = appendOutputTable(b, d, "UPDATE", u.Table, insertedTable, u.Returning, u.ReturningTypes); err != nil {
+			return "", nil, err
+		}
+	}
 	b = append(b, "UPDATE "...)
 	b = d.QuoteIdent(b, u.Table)
 	b = append(b, " SET "...)
@@ -409,8 +448,8 @@ func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 		}
 	}
 	// T-SQL OUTPUT sits after SET and before FROM; RETURNING goes at the end.
-	if len(u.Returning) > 0 && d.Features().Has(dialect.FeatOutput) {
-		b = appendOutput(b, d, u.Returning, "INSERTED.")
+	if output {
+		b = appendOutputInto(b, d, u.Returning, "INSERTED.", insertedTable)
 	}
 	if u.From != nil {
 		b = append(b, " FROM "...)
@@ -421,30 +460,48 @@ func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 	if len(u.Returning) > 0 && d.Features().Has(dialect.FeatReturning) {
 		b = appendReturning(b, d, u.Returning)
 	}
+	if output {
+		b = append(b, "; "...)
+		b = appendOutputSelect(b, d, u.Returning, insertedTable)
+	}
 	return string(b), args, nil
 }
 
-// Delete is a DELETE statement model.
+// Delete is a DELETE statement model. With Returning on a dialect with OUTPUT
+// (SQL Server) it renders the same table-variable batch as Update, so
+// ReturningTypes must then hold one SQL type per Returning column.
 type Delete struct {
-	Table     string
-	Where     []Expr
-	Returning []string
+	Table          string
+	Where          []Expr
+	Returning      []string
+	ReturningTypes []string
 }
 
 // Build renders del.
 func (del Delete) Build(d dialect.Dialect) (string, []any, error) {
+	output := len(del.Returning) > 0 && d.Features().Has(dialect.FeatOutput)
 	var b []byte
 	var args []any
 	n := 1
+	if output {
+		var err error
+		if b, err = appendOutputTable(b, d, "DELETE from", del.Table, deletedTable, del.Returning, del.ReturningTypes); err != nil {
+			return "", nil, err
+		}
+	}
 	b = append(b, "DELETE FROM "...)
 	b = d.QuoteIdent(b, del.Table)
 	// T-SQL OUTPUT (of the DELETED rows) sits before WHERE; RETURNING at the end.
-	if len(del.Returning) > 0 && d.Features().Has(dialect.FeatOutput) {
-		b = appendOutput(b, d, del.Returning, "DELETED.")
+	if output {
+		b = appendOutputInto(b, d, del.Returning, "DELETED.", deletedTable)
 	}
 	b, args = appendWhere(b, d, del.Where, &n, args)
 	if len(del.Returning) > 0 && d.Features().Has(dialect.FeatReturning) {
 		b = appendReturning(b, d, del.Returning)
+	}
+	if output {
+		b = append(b, "; "...)
+		b = appendOutputSelect(b, d, del.Returning, deletedTable)
 	}
 	return string(b), args, nil
 }
