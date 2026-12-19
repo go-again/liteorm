@@ -36,8 +36,8 @@ See [All, Iter or FindInBatches](query-streaming.md#all-iter-or-findinbatches) f
 Inserting rows one at a time is a round trip per row. `query`'s `InsertMany` and `orm`'s `CreateInBatches` collapse a slice into few statements, and on Postgres `InsertMany` on a `*liteorm.DB` uses `COPY`:
 
 ```go
-err := query.NewRepo[Product](db).InsertMany(ctx, products)        // COPY on Postgres, else chunked VALUES
-err = orm.NewRepo[Product](db).CreateInBatches(ctx, ptrs, 1000)    // hooks and timestamps per row
+err := query.NewRepo[Product](db).InsertMany(ctx, products)     // COPY on Postgres, else chunked VALUES
+err = orm.NewRepo[Product](db).CreateInBatches(ctx, ptrs, 1000) // hooks and timestamps per row
 ```
 
 See [bulk insert](query-writing.md#bulk-insert) and [batches](crud.md#batches-createinbatches-and-findinbatches) for the chunking and key read-back rules.
