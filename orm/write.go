@@ -203,7 +203,7 @@ func upsertConflict[T any](cols, createOnly []string, oc query.OnConflictSpec) (
 func createOnlyColumns(s *Schema) []string {
 	var out []string
 	for _, f := range s.Fields {
-		if f.noUpdate && !f.noCreate {
+		if f.Creatable && !f.Updatable {
 			out = append(out, f.Column)
 		}
 	}

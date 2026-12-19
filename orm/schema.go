@@ -55,14 +55,21 @@ type Field struct {
 	AutoCreate bool   // set to now() on Create (autoCreateTime)
 	AutoUpdate bool   // set to now() on Create and Update (autoUpdateTime)
 	Check      string // CHECK constraint expression, if any
-	Readable   bool   // reads fill the field; a non-readable field is left at its zero value
-	Writable   bool   // Create or Update writes the column (WriteColumns tells which)
+	// Readable, Creatable, Updatable and Writable are the field's read and write
+	// permissions (orm "readonly"/"writeonly", gorm "->"/"<-"). Reads leave a field
+	// that is not Readable at its zero value; filters on it stay valid. Creatable:
+	// inserts (Create, CreateInBatches, Upsert, the insert of
+	// Save and FirstOrCreate) write it; Updatable: updates write it. Writable is
+	// Creatable || Updatable. WriteColumns also leaves out an auto-increment
+	// column, and a primary key on update, whatever these say.
+	Readable   bool
+	Creatable  bool
+	Updatable  bool
+	Writable   bool
 	Size       int
 	NoMigrate  bool   // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
 	Codec      string // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
 	sqlType    string // explicit type override (orm/gorm "type:"), else dialect-derived
-	noCreate   bool   // Create leaves the column out (gorm "<-:update")
-	noUpdate   bool   // Update leaves the column out (gorm "<-:create")
 	dialField  dialect.Field
 	indexDecls []indexDecl // index memberships from the tag, grouped by resolveIndexes
 	idxErr     error       // an index tag that can't be honoured, surfaced by resolveIndexes
@@ -131,7 +138,7 @@ func (s *Schema) WriteColumns(forUpdate bool) []string {
 		if f.Auto || !f.Writable {
 			continue
 		}
-		if forUpdate && (f.PK || f.noUpdate) || !forUpdate && f.noCreate {
+		if forUpdate && (f.PK || !f.Updatable) || !forUpdate && !f.Creatable {
 			continue
 		}
 		out = append(out, f.Column)
@@ -317,12 +324,11 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		PK: ci.PK, Auto: ci.Auto, NotNull: notNull,
 		HasDefault: m.hasDef, Default: m.def, SoftDelete: m.softDelete,
 		AutoCreate: m.autoCreate, AutoUpdate: m.autoUpdate, Check: m.check,
-		Readable: m.access.Read, Writable: m.access.Create || m.access.Update, Size: m.size,
+		Readable: m.access.Read, Creatable: m.access.Create, Updatable: m.access.Update,
+		Writable: m.access.Create || m.access.Update, Size: m.size,
 		NoMigrate:  m.noMigrate,
 		Codec:      ci.Codec,
 		sqlType:    m.typeOverride,
-		noCreate:   !m.access.Create,
-		noUpdate:   !m.access.Update,
 		indexDecls: m.indexes,
 		idxErr:     m.indexErr,
 		dialField: dialect.Field{
