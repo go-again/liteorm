@@ -421,9 +421,10 @@ type indexPlan struct {
 //  2. Any-name exact match. A model index still unmatched claims an unclaimed
 //     live index with the same definition under another name. A live index
 //     named after another model index is reserved for that index: a first
-//     sweep skips every such live index; a second sweep may take one whose
-//     namesake matched in the first sweep or in step 1, since that model
-//     index no longer needs it.
+//     sweep skips every such live index; each further sweep may take one
+//     whose namesake matched in step 1 or an earlier sweep, since that model
+//     index no longer needs it. Sweeps repeat until one matches nothing new,
+//     so a chain of such hand-offs resolves in full.
 //  3. Supersede. A model index still unmatched claims the live index with its
 //     name. If that is an expression index (a key part that is not a plain
 //     column), which can't be compared by definition, the model index counts
@@ -505,8 +506,8 @@ func claimIndexes(table string, models []Index, specs []indexSpec, live []IndexI
 	for i := range superseded {
 		superseded[i] = -1
 	}
-	// settled marks the model indexes matched by the end of step 2's first
-	// sweep; nil until then.
+	// settled marks the model indexes matched before the current sweep of
+	// step 2; nil during the first sweep.
 	var settled []bool
 	// reserved reports whether live index j is reserved for a model index
 	// other than i: it carries that index's name, and that index has not
@@ -552,11 +553,15 @@ func claimIndexes(table string, models []Index, specs []indexSpec, live []IndexI
 	// 1. Same-name exact match.
 	step(func(i, j int) bool { return sameName(i, j) && exact(i, j) }, match)
 	// 2. Any-name exact match, never taking a live index reserved for another
-	// model index: first while every namesake is still open, then again once
-	// the namesakes matched so far are settled.
-	step(func(i, j int) bool { return exact(i, j) && !reserved(i, j) }, match)
-	settled = slices.Clone(matched)
-	step(func(i, j int) bool { return exact(i, j) && !reserved(i, j) }, match)
+	// model index: first while every namesake is still open, then again, with
+	// the namesakes matched so far settled, until a sweep matches nothing new.
+	for {
+		step(func(i, j int) bool { return exact(i, j) && !reserved(i, j) }, match)
+		if slices.Equal(settled, matched) {
+			break
+		}
+		settled = slices.Clone(matched)
+	}
 	// 3. Supersede: the live index with its name (an expression index there
 	// counts as a match), else one with its shape.
 	step(sameName, func(i, j int) {

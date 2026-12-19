@@ -100,6 +100,23 @@ func TestClaimIndexesOrderIndependent(t *testing.T) {
 			want: "create=[] changed=[] unclaimed=[]",
 		},
 		{
+			// A chain of hand-offs: idx_a matches idx_other, which frees the
+			// live idx_a for idx_b, which frees the live idx_b for idx_c.
+			name:  "chain of live indexes named after model indexes",
+			table: "t",
+			models: []Index{
+				{Name: "idx_a", Columns: []string{"x"}},
+				{Name: "idx_b", Columns: []string{"y"}},
+				{Name: "idx_c", Columns: []string{"z"}},
+			},
+			live: []IndexInfo{
+				{Name: "idx_a", Columns: []string{"y"}},
+				{Name: "idx_b", Columns: []string{"z"}},
+				{Name: "idx_other", Columns: []string{"x"}},
+			},
+			want: "create=[] changed=[] unclaimed=[]",
+		},
+		{
 			// The same with a different predicate: idx_b supersedes the live
 			// idx_a instead of being built next to it.
 			name:  "supersede of a live index whose namesake matched elsewhere",
