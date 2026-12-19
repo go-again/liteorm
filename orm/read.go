@@ -15,11 +15,27 @@ import (
 // scopes compose by chaining.
 type Scope[T any] func(*query.SelectBuilder[T]) *query.SelectBuilder[T]
 
+// scopeKind classifies a read scope, so key lookups can apply a view's filters
+// without its order or paging.
+type scopeKind uint8
+
+const (
+	scopeFilter scopeKind = iota // Where, Filter, Scopes
+	scopeOrder                   // OrderBy
+	scopePage                    // Limit, Offset
+)
+
+// readScope is one composed read scope and its kind.
+type readScope[T any] struct {
+	fn   Scope[T]
+	kind scopeKind
+}
+
 // withScope returns a Repo view with sc appended to its read scopes. The slice is
 // copied so sibling Repo views never alias each other's scope chain.
-func (r *Repo[T]) withScope(sc Scope[T]) *Repo[T] {
+func (r *Repo[T]) withScope(kind scopeKind, sc Scope[T]) *Repo[T] {
 	c := *r
-	c.readScopes = append(slices.Clone(r.readScopes), sc)
+	c.readScopes = append(slices.Clone(r.readScopes), readScope[T]{fn: sc, kind: kind})
 	return &c
 }
 
@@ -27,50 +43,64 @@ func (r *Repo[T]) withScope(sc Scope[T]) *Repo[T] {
 // It returns a Repo view, so reads stay the orm convenience layer while delegating
 // to the query builder underneath.
 func (r *Repo[T]) Where(frag string, args ...any) *Repo[T] {
-	return r.withScope(func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
+	return r.withScope(scopeFilter, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
 		return b.Where(frag, args...)
 	})
 }
 
 // Filter adds typed predicates (query.Col[V]…) to the read scope.
 func (r *Repo[T]) Filter(preds ...query.Predicate) *Repo[T] {
-	return r.withScope(func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
+	return r.withScope(scopeFilter, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
 		return b.Filter(preds...)
 	})
 }
 
-// OrderBy adds ORDER BY terms to the read scope.
+// OrderBy adds ORDER BY terms to the read scope. Get and GetByKeys ignore it.
 func (r *Repo[T]) OrderBy(terms ...string) *Repo[T] {
-	return r.withScope(func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
+	return r.withScope(scopeOrder, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
 		return b.OrderBy(terms...)
 	})
 }
 
-// Limit caps the number of rows a read returns.
+// Limit caps the number of rows a read returns. Get, GetByKeys, FirstOrCreate and
+// FirstOrInit ignore it.
 func (r *Repo[T]) Limit(n int) *Repo[T] {
-	return r.withScope(func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
+	return r.withScope(scopePage, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
 		return b.Limit(n)
 	})
 }
 
-// Offset skips the first n rows of a read.
+// Offset skips the first n rows of a read. Get, GetByKeys, FirstOrCreate and
+// FirstOrInit ignore it.
 func (r *Repo[T]) Offset(n int) *Repo[T] {
-	return r.withScope(func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
+	return r.withScope(scopePage, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
 		return b.Offset(n)
 	})
 }
 
 // Scopes appends reusable scopes to the read, in order. Each scope is a function
-// over the query builder, so teams can package and share common filters.
+// over the query builder, so teams can package and share common filters. A scope
+// applies in full to every read, key lookups included, so keep ordering and
+// paging out of a scope meant for those.
 func (r *Repo[T]) Scopes(scopes ...Scope[T]) *Repo[T] {
 	c := *r
-	c.readScopes = slices.Concat(r.readScopes, scopes)
+	c.readScopes = slices.Clone(r.readScopes)
+	for _, sc := range scopes {
+		c.readScopes = append(c.readScopes, readScope[T]{fn: sc, kind: scopeFilter})
+	}
 	return &c
 }
 
 // selectBuilder constructs a query.SelectBuilder[T] carrying the soft-delete scope
 // and every composed read scope — the single place orm reads turn into a query.
 func (r *Repo[T]) selectBuilder() (*query.SelectBuilder[T], error) {
+	return r.viewBuilder(scopePage)
+}
+
+// viewBuilder is selectBuilder restricted to the read scopes of kind at most
+// upTo: scopeFilter for key lookups, scopeOrder for lookups that keep the view's
+// order but not its paging, scopePage for everything.
+func (r *Repo[T]) viewBuilder(upTo scopeKind) (*query.SelectBuilder[T], error) {
 	s, err := SchemaOf[T]()
 	if err != nil {
 		return nil, err
@@ -80,7 +110,9 @@ func (r *Repo[T]) selectBuilder() (*query.SelectBuilder[T], error) {
 		q = q.Where(pred)
 	}
 	for _, sc := range r.readScopes {
-		q = sc(q)
+		if sc.kind <= upTo {
+			q = sc.fn(q)
+		}
 	}
 	return q, nil
 }

@@ -31,9 +31,9 @@ const (
 type Repo[T any] struct {
 	sess       liteorm.Session
 	scope      DeletedScope
-	selectCols []string   // if set, only these columns are written
-	omitCols   []string   // these columns are never written
-	readScopes []Scope[T] // composed onto reads (Find/First/Count/Exists)
+	selectCols []string       // if set, only these columns are written
+	omitCols   []string       // these columns are never written
+	readScopes []readScope[T] // composed onto reads (Find/First/Count/Exists)
 }
 
 // NewRepo constructs a Repo[T] bound to sess (a *DB or a transaction).
@@ -51,42 +51,69 @@ func (r *Repo[T]) IncludeDeleted() *Repo[T] { c := *r; c.scope = IncludeDeleted;
 // OnlyDeleted returns a Repo view that returns only soft-deleted rows.
 func (r *Repo[T]) OnlyDeleted() *Repo[T] { c := *r; c.scope = OnlyDeleted; return &c }
 
-// Select returns a Repo view whose writes (Create/Update/Save) touch only the
-// named columns. Tokens match a column name or a Go field name. The primary key
-// and auto timestamps are still handled. Mirrors gorm's Select for writes.
+// Select returns a Repo view whose writes (Create, Update, Save, Upsert,
+// CreateInBatches) touch only the named columns. Tokens match a column name or a
+// Go field name; a token that names neither makes the write return an error. The
+// primary key and auto timestamps are still handled.
 func (r *Repo[T]) Select(cols ...string) *Repo[T] { c := *r; c.selectCols = cols; return &c }
 
 // Omit returns a Repo view whose writes never touch the named columns (matched
-// by column name or Go field name). Mirrors gorm's Omit.
+// by column name or Go field name). A token that names neither makes the write
+// return an error.
 func (r *Repo[T]) Omit(cols ...string) *Repo[T] { c := *r; c.omitCols = cols; return &c }
 
 // writeColumns applies any Select/Omit scope on top of the schema's writable set.
-func (r *Repo[T]) writeColumns(s *Schema, forUpdate bool) []string {
+// It errors on a Select or Omit token that names no field of T.
+func (r *Repo[T]) writeColumns(s *Schema, forUpdate bool) ([]string, error) {
 	cols := s.WriteColumns(forUpdate)
 	if len(r.selectCols) > 0 {
-		sel := r.colSet(s, r.selectCols)
+		sel, err := colSet[T](s, "Select", r.selectCols)
+		if err != nil {
+			return nil, err
+		}
 		cols = filterCols(cols, func(c string) bool { return sel[c] })
 	}
 	if len(r.omitCols) > 0 {
-		om := r.colSet(s, r.omitCols)
+		om, err := colSet[T](s, "Omit", r.omitCols)
+		if err != nil {
+			return nil, err
+		}
 		cols = filterCols(cols, func(c string) bool { return !om[c] })
 	}
-	return cols
+	return cols, nil
 }
 
-// colSet resolves Select/Omit tokens (column names or Go field names) to a set
-// of column names.
-func (r *Repo[T]) colSet(s *Schema, tokens []string) map[string]bool {
+// colSet resolves column-name or Go-field-name tokens to a set of column names.
+// A token that names no field of T is an error naming the token and verb.
+func colSet[T any](s *Schema, verb string, tokens []string) (map[string]bool, error) {
 	set := make(map[string]bool, len(tokens))
 	for _, tok := range tokens {
+		found := false
 		for _, f := range s.Fields {
 			if f.Column == tok || f.GoName == tok {
 				set[f.Column] = true
+				found = true
 				break
 			}
 		}
+		if !found {
+			return nil, fmt.Errorf("orm: %s(%q): %T has no field or column %q", verb, tok, *new(T), tok)
+		}
 	}
-	return set
+	return set, nil
+}
+
+// nilModel returns the error for a write verb handed a nil model.
+func nilModel[T any](verb string, v *T) error {
+	if v != nil {
+		return nil
+	}
+	return fmt.Errorf("orm: %s: nil *%T", verb, *new(T))
+}
+
+// noPrimaryKey is the error for a keyed verb on a model without a primary key.
+func noPrimaryKey[T any]() error {
+	return fmt.Errorf("orm: type %T has no primary key", *new(T))
 }
 
 func filterCols(cols []string, keep func(string) bool) []string {
@@ -172,13 +199,19 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope DeletedScope, alias
 }
 
 // Create inserts v, firing Before/AfterCreate hooks; the generated PK is read
-// back via RETURNING where supported.
+// back via RETURNING where supported. A nil v is an error.
 func (r *Repo[T]) Create(ctx context.Context, v *T) error {
+	if err := nilModel("Create", v); err != nil {
+		return err
+	}
 	s, err := SchemaOf[T]()
 	if err != nil {
 		return err
 	}
-	cols := r.writeColumns(s, false)
+	cols, err := r.writeColumns(s, false)
+	if err != nil {
+		return err
+	}
 	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
 	if err := fireBeforeCreate(ctx, ev); err != nil {
 		return err
@@ -196,10 +229,11 @@ func (r *Repo[T]) Create(ctx context.Context, v *T) error {
 }
 
 // Get fetches the row whose primary key equals the given key, or
-// liteorm.ErrNoRows. The lookup honors the same scopes as First: the soft-delete
-// scope (IncludeDeleted/OnlyDeleted) and every Where/Filter/Scopes on the Repo
-// view, so a row outside the view is ErrNoRows. For a composite primary key, pass
-// one value per key column, in declaration order: Get(ctx, tenantID, code).
+// liteorm.ErrNoRows. The lookup honors the soft-delete scope
+// (IncludeDeleted/OnlyDeleted) and every Where/Filter/Scopes on the Repo view, so
+// a row outside the view is ErrNoRows; the view's OrderBy, Limit and Offset do
+// not apply. For a composite primary key, pass one value per key column, in
+// declaration order: Get(ctx, tenantID, code).
 func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	var zero T
 	s, err := SchemaOf[T]()
@@ -207,12 +241,12 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 		return zero, err
 	}
 	if len(s.PKs) == 0 {
-		return zero, fmt.Errorf("orm: type %T has no primary key", zero)
+		return zero, noPrimaryKey[T]()
 	}
 	if len(keys) != len(s.PKs) {
 		return zero, fmt.Errorf("orm: Get on %T needs %d primary-key value(s), got %d", zero, len(s.PKs), len(keys))
 	}
-	q, err := r.selectBuilder()
+	q, err := r.viewBuilder(scopeFilter)
 	if err != nil {
 		return zero, err
 	}
@@ -234,9 +268,10 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 
 // GetByKeys fetches the rows whose primary key is one of keys, in a single query —
 // the batch form of Get, honoring the same scopes (soft-delete scope and every
-// Where/Filter/Scopes on the Repo view). It requires a single-column primary key
-// (a clear error on a composite key). Rows come back in no particular order, and
-// a key with no row in the view is simply absent.
+// Where/Filter/Scopes on the Repo view, but not its OrderBy, Limit or Offset). It
+// requires a single-column primary key (a clear error on a composite key). Rows
+// come back in no particular order, and a key with no row in the view is simply
+// absent.
 func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
 	var zero T
 	s, err := SchemaOf[T]()
@@ -249,7 +284,7 @@ func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
 	if len(keys) == 0 {
 		return nil, nil
 	}
-	q, err := r.selectBuilder()
+	q, err := r.viewBuilder(scopeFilter)
 	if err != nil {
 		return nil, err
 	}
@@ -296,16 +331,27 @@ func (r *Repo[T]) Find(ctx context.Context) ([]T, error) {
 }
 
 // Update writes v's non-key columns to the row identified by its PK, firing
-// Before/AfterUpdate hooks.
+// Before/AfterUpdate hooks. It returns liteorm.ErrNoRows when no row in the
+// soft-delete scope has that key. A nil v is an error.
 func (r *Repo[T]) Update(ctx context.Context, v *T) error {
+	return r.update(ctx, "Update", v)
+}
+
+func (r *Repo[T]) update(ctx context.Context, verb string, v *T) error {
+	if err := nilModel(verb, v); err != nil {
+		return err
+	}
 	s, err := SchemaOf[T]()
 	if err != nil {
 		return err
 	}
 	if len(s.PKs) == 0 {
-		return fmt.Errorf("orm: type %T has no primary key", *v)
+		return noPrimaryKey[T]()
 	}
-	cols := r.writeColumns(s, true)
+	cols, err := r.writeColumns(s, true)
+	if err != nil {
+		return err
+	}
 	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
 	if err := fireBeforeUpdate(ctx, ev); err != nil {
 		return err
@@ -342,23 +388,27 @@ func (r *Repo[T]) Update(ctx context.Context, v *T) error {
 
 // Delete removes v: a soft delete (UPDATE deleted_at = now) when the model has a
 // soft-delete column, else a hard DELETE. Always scoped by PK (no WHERE-less
-// delete). Fires Before/AfterDelete hooks.
+// delete). Fires Before/AfterDelete hooks. A nil v is an error.
 func (r *Repo[T]) Delete(ctx context.Context, v *T) error {
-	return r.delete(ctx, v, false)
+	return r.delete(ctx, "Delete", v, false)
 }
 
-// ForceDelete always issues a hard DELETE, even for soft-delete models.
+// ForceDelete always issues a hard DELETE, even for soft-delete models. A nil v
+// is an error.
 func (r *Repo[T]) ForceDelete(ctx context.Context, v *T) error {
-	return r.delete(ctx, v, true)
+	return r.delete(ctx, "ForceDelete", v, true)
 }
 
-func (r *Repo[T]) delete(ctx context.Context, v *T, force bool) error {
+func (r *Repo[T]) delete(ctx context.Context, verb string, v *T, force bool) error {
+	if err := nilModel(verb, v); err != nil {
+		return err
+	}
 	s, err := SchemaOf[T]()
 	if err != nil {
 		return err
 	}
 	if len(s.PKs) == 0 {
-		return fmt.Errorf("orm: type %T has no primary key", *v)
+		return noPrimaryKey[T]()
 	}
 	ev := &Event[T]{Sess: r.sess, Model: v}
 	if err := fireBeforeDelete(ctx, ev); err != nil {

@@ -2,13 +2,14 @@ package orm
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -109,7 +110,7 @@ func m2mQuery(rel *Relation, cs *Schema, d dialect.Dialect, ownerVals []any, tar
 	b = append(b, '.')
 	b = d.QuoteIdent(b, rel.OwnerFK)
 	b = append(b, " AS "...)
-	b = d.QuoteIdent(b, "__k")
+	b = d.QuoteIdent(b, m2mKeyColumn)
 	b = append(b, ", "...)
 	b = d.QuoteIdent(b, "t")
 	b = append(b, ".*"...)
@@ -148,6 +149,50 @@ func m2mQuery(rel *Relation, cs *Schema, d dialect.Dialect, ownerVals []any, tar
 	return string(b), ownerVals
 }
 
+// m2mKeyColumn is the alias m2mQuery gives the join table's owner key.
+const m2mKeyColumn = "__k"
+
+// scanM2M scans the rows of an m2mQuery into target elements and, alongside each,
+// its owner key. The key is scanned into a new value of the owner key's Go type
+// (keyType), not an untyped destination, so it compares by value with the
+// owner's field whatever Go type the driver would otherwise pick for the column
+// (a Postgres uuid comes back as [16]byte, not the string the owner holds). Each
+// returned key is an addressable value of keyType, ready for relationKey.
+func scanM2M(rows liteorm.Rows, keyType, target reflect.Type) ([]reflect.Value, reflect.Value, error) {
+	cols, err := rows.Columns()
+	if err != nil {
+		_ = rows.Close()
+		return nil, reflect.Value{}, err
+	}
+	tr := &typedKeyRows{Rows: rows, idx: slices.Index(cols, m2mKeyColumn), typ: keyType}
+	_, items, err := scan.AllKeyedReflect(tr, m2mKeyColumn, target)
+	return tr.keys, items, err
+}
+
+// typedKeyRows wraps rows so the column at idx scans into a new value of typ;
+// the scanned values collect in keys, one per row.
+type typedKeyRows struct {
+	liteorm.Rows
+	idx  int
+	typ  reflect.Type
+	keys []reflect.Value
+}
+
+func (r *typedKeyRows) Scan(dest ...any) error {
+	if r.idx < 0 || r.idx >= len(dest) {
+		return r.Rows.Scan(dest...)
+	}
+	untyped := dest[r.idx]
+	key := reflect.New(r.typ)
+	dest[r.idx] = key.Interface()
+	err := r.Rows.Scan(dest...)
+	dest[r.idx] = untyped
+	if err == nil {
+		r.keys = append(r.keys, key.Elem())
+	}
+	return err
+}
+
 // m2mLink resolves the join-table context for a many-to-many relation: the
 // relation, the owner's key value, the target key field, and the dialect.
 func m2mLink[P any, C any](sess liteorm.Session, field string, owner *P) (*Relation, any, *Field, dialect.Dialect, error) {
@@ -168,21 +213,30 @@ func m2mLink[P any, C any](sess liteorm.Session, field string, owner *P) (*Relat
 }
 
 // Attach inserts many-to-many links from owner to each target in the relation's
-// join table. It is idempotent: re-attaching an existing pair is a no-op (the
-// duplicate-key insert is caught and ignored).
+// join table. It is idempotent: each link is inserted with a do-nothing conflict
+// clause on the (owner, target) key columns, so re-attaching an existing pair is a
+// no-op that raises no error and leaves an enclosing transaction usable. The join
+// table needs a primary key or unique constraint over those two columns, which
+// AutoMigrate creates.
 func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field string, owner *P, targets ...*C) error {
 	rel, ownerKey, tkField, d, err := m2mLink[P, C](sess, field, owner)
 	if err != nil {
 		return err
 	}
+	cols := []string{rel.OwnerFK, rel.TargetFK}
 	for _, tgt := range targets {
 		tk := reflect.ValueOf(tgt).Elem().FieldByIndex(tkField.Index).Interface()
-		ins := sqlgen.Insert{Table: rel.JoinTable, Columns: []string{rel.OwnerFK, rel.TargetFK}, Rows: [][]any{{ownerKey, tk}}}
+		ins := sqlgen.Insert{
+			Table:      rel.JoinTable,
+			Columns:    cols,
+			Rows:       [][]any{{ownerKey, tk}},
+			OnConflict: &sqlgen.Conflict{Columns: cols, Nothing: true},
+		}
 		q, args, berr := ins.Build(d)
 		if berr != nil {
 			return berr
 		}
-		if _, err := sess.ExecContext(ctx, q, args...); err != nil && !errors.Is(err, liteorm.ErrUniqueViolation) {
+		if _, err := sess.ExecContext(ctx, q, args...); err != nil {
 			return err
 		}
 	}

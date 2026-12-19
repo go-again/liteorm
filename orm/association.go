@@ -235,8 +235,23 @@ func (a *Association[P, C]) Clear(ctx context.Context) error {
 }
 
 // Replace clears the association and then appends targets — the set becomes
-// exactly targets.
+// exactly targets. On a *liteorm.DB session it runs the clear and the append in
+// one transaction, so a failed append leaves the original links in place. On any
+// other session, such as a transaction, it runs on that session as is, and the
+// enclosing transaction decides what a failure undoes.
 func (a *Association[P, C]) Replace(ctx context.Context, targets ...*C) error {
+	db, ok := a.sess.(*liteorm.DB)
+	if !ok {
+		return a.replace(ctx, targets)
+	}
+	return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+		inTx := *a
+		inTx.sess = tx
+		return inTx.replace(ctx, targets)
+	})
+}
+
+func (a *Association[P, C]) replace(ctx context.Context, targets []*C) error {
 	if err := a.Clear(ctx); err != nil {
 		return err
 	}
