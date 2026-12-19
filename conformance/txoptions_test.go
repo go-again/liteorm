@@ -40,15 +40,14 @@ func TestTxOptionsAllBackends(t *testing.T) {
 				}
 			}
 
-			opts := liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable, ReadOnly: true, Deferrable: true}
-			tx, err := b.db.BeginTx(ctx, opts)
 			if b.name != "postgres" {
-				if err == nil {
+				if tx, err := b.db.BeginTx(ctx, liteorm.TxOptions{Deferrable: true}); err == nil {
 					_ = tx.Rollback(ctx)
 					t.Error("a deferrable transaction began, want an error")
 				}
 				return
 			}
+			tx, err := b.db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable, ReadOnly: true, Deferrable: true})
 			if err != nil {
 				t.Fatalf("deferrable BeginTx: %v", err)
 			}
