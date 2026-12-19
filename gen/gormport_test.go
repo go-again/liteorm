@@ -1,14 +1,13 @@
 package gen
 
 import (
-	"go/ast"
+	"context"
 	"go/build"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -24,8 +23,13 @@ func TestPortGormContent(t *testing.T) {
 		{"Email", "column:email;unique", false, "email,unique"},
 		{"ID", "primaryKey;autoIncrement", false, "id,pk,autoincrement"},
 		{"Name", "not null;size:255;default:anon", false, "name,notnull,size:255,default:anon"},
-		{"Bio", "->:false", false, "bio,readonly"},
-		{"Secret", "<-:false", false, "secret,writeonly"},
+		{"Secret", "->:false;<-", false, "secret,writeonly"},
+		{"Token", "->:false;<-:create", false, "token,writeonly"},
+		{"Bio", "<-:false", false, "bio,readonly"},
+		{"Total", "->", false, "total,readonly"},
+		{"Hidden", "->:false", false, "hidden,readonly,writeonly"},
+		{"Note", "->;<-:update", false, ""},
+		{"Code", "<-", false, ""},
 		{"Roles", "many2many:user_roles", false, "roles,m2m:user_roles"},
 		{"Company", "foreignKey:CompanyID;references:ID", false, "company,fk:CompanyID,references:ID"},
 		{"Slug", "uniqueIndex;index:idx_slug", false, "slug,unique,index:idx_slug"},
@@ -36,6 +40,9 @@ func TestPortGormContent(t *testing.T) {
 		{"Code", "index:,unique", false, "code,unique"},
 		{"Owner", "index:idx_a;index:idx_b,class:UNIQUE", false, "owner,index:idx_a,uniqueindex:idx_b"},
 		{"Ignore", "-", false, "-"},
+		{"Ignore", "-:all", false, "-"},
+		{"Cache", "-:migration", false, "cache,nomigrate"},
+		{"CacheKey", "-:migration;size:64", false, "cache_key,nomigrate,size:64"},
 		{"DeletedAt", "", true, "deleted_at,soft_delete"},
 		// a field whose gorm tag reduces to just the default column → no tag.
 		{"Title", "column:title", false, "title"},
@@ -992,31 +999,7 @@ func TestPortSourceDropsOptionsOrmRejects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := parser.ParseFile(token.NewFileSet(), "m.go", out, 0)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	var fields []reflect.StructField
-	for _, decl := range f.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok {
-			continue
-		}
-		for _, spec := range gd.Specs {
-			st := spec.(*ast.TypeSpec).Type.(*ast.StructType)
-			for _, fl := range st.Fields.List {
-				sf := reflect.StructField{Name: fl.Names[0].Name, Type: reflect.TypeFor[string]()}
-				if sf.Name == "ID" {
-					sf.Type = reflect.TypeFor[int64]()
-				}
-				if fl.Tag != nil {
-					raw, _ := strconv.Unquote(fl.Tag.Value)
-					sf.Tag = reflect.StructTag(raw)
-				}
-				fields = append(fields, sf)
-			}
-		}
-	}
+	fields := structsOf(t, out)["Account"]
 	for _, sf := range fields {
 		_, gorm := sf.Tag.Lookup("gorm")
 		if want := sf.Name == "Live"; gorm != want {
@@ -1034,5 +1017,167 @@ func TestPortSourceDropsOptionsOrmRejects(t *testing.T) {
 	}
 	if dropped != 7 { // length, sort:desc, type, class, expression, and Mixed's where + length
 		t.Errorf("notes = %+v, want a dropped-option note for each unportable option", notes)
+	}
+}
+
+// schemaField resolves fields as a model and returns the field named goName.
+func schemaField(t *testing.T, fields []reflect.StructField, goName string) *orm.Field {
+	t.Helper()
+	s, err := orm.SchemaOfType(reflect.StructOf(fields))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range s.Fields {
+		if f.GoName == goName {
+			return f
+		}
+	}
+	t.Fatalf("no field %s in %+v", goName, fields)
+	return nil
+}
+
+// Ported read and write permissions follow gorm's: -> makes a field read-only
+// and ->:false unreadable, each unless <- grants writing back, and <-:false
+// makes a field read-only. Where the orm package reads the original gorm tag
+// the same way, the ported model and the original resolve alike.
+func TestPortSourcePermissions(t *testing.T) {
+	cases := []struct {
+		gorm               string
+		readable, writable bool // as gorm treats the field
+		sameAsGormTag      bool // the orm package reads the original gorm tag this way too
+	}{
+		{"->:false;<-", false, true, true},
+		{"->:false;<-:create", false, true, true},
+		{"<-:false", true, false, true},
+		{"<-", true, true, true},
+		{"<-:create", true, true, true},
+		{"->;<-:update", true, true, true},
+		{"->", true, false, false},
+		{"->:false", false, false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.gorm, func(t *testing.T) {
+			src := []byte("package m\n\ntype Account struct {\n\tID int64\n\tF  string `gorm:\"" + c.gorm + "\"`\n}\n")
+			out, _, err := PortSource(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(out), "gorm:") {
+				t.Fatalf("the gorm tag was kept:\n%s", out)
+			}
+			got := schemaField(t, structsOf(t, out)["Account"], "F")
+			if got.Readable != c.readable || got.Writable != c.writable {
+				t.Errorf("ported (readable, writable) = (%v, %v), want (%v, %v)\n%s", got.Readable, got.Writable, c.readable, c.writable, out)
+			}
+			if c.sameAsGormTag {
+				orig := schemaField(t, structsOf(t, src)["Account"], "F")
+				if orig.Readable != got.Readable || orig.Writable != got.Writable {
+					t.Errorf("original (readable, writable) = (%v, %v), ported = (%v, %v)", orig.Readable, orig.Writable, got.Readable, got.Writable)
+				}
+			}
+		})
+	}
+}
+
+// A permission the orm tag can't express exactly is reported: gorm's
+// create-only and update-only writes, and a field gorm neither reads nor
+// writes.
+func TestPortGormContentPermissionNotes(t *testing.T) {
+	cases := []struct{ gorm, note string }{
+		{"<-:create", "written on create only"},
+		{"->:false;<-:create", "written on create only"},
+		{"<-:update", "written on update only"},
+		{"->:false", "neither reads nor writes"},
+	}
+	for _, c := range cases {
+		_, notes := portGormContent("F", c.gorm, false)
+		if len(notes) != 1 || !strings.Contains(notes[0], c.note) {
+			t.Errorf("portGormContent(%q) notes = %q, want one containing %q", c.gorm, notes, c.note)
+		}
+	}
+	for _, g := range []string{"<-", "<-:false", "->", "->:false;<-", "<-:create,update"} {
+		if _, notes := portGormContent("F", g, false); len(notes) != 0 {
+			t.Errorf("portGormContent(%q) notes = %q, want none", g, notes)
+		}
+	}
+}
+
+// gorm's -:migration keeps a field readable and writable and only keeps
+// AutoMigrate from creating its column; an unknown -:<value> is ignored by
+// gorm and dropped with a note.
+func TestPortGormContentSkipForms(t *testing.T) {
+	got, notes := portGormContent("Cache", "-:migration", false)
+	if got != "cache,nomigrate" || len(notes) != 0 {
+		t.Errorf("-:migration ported to %q with notes %q, want \"cache,nomigrate\"", got, notes)
+	}
+	got, notes = portGormContent("Cache", "-:sometimes;size:8", false)
+	if got != "cache,size:8" || len(notes) != 1 || !strings.Contains(notes[0], `"-:sometimes"`) {
+		t.Errorf("-:sometimes ported to %q with notes %q, want \"cache,size:8\" and a note", got, notes)
+	}
+}
+
+// A type, default or check value containing a comma can't go into the
+// comma-separated orm tag, so the field keeps its gorm tag, which the orm
+// package reads whole.
+func TestPortSourceKeepsGormTagForCommaValues(t *testing.T) {
+	src := []byte("package m\n\ntype Item struct {\n" +
+		"\tID    int64\n" +
+		"\tPrice float64 `gorm:\"type:decimal(10,2);default:'a,b'\" json:\"price\"`\n" +
+		"\tKind  string  `gorm:\"check:kind IN ('a','b')\"`\n" +
+		"\tName  string  `gorm:\"size:40\"`\n" +
+		"\tAge   int64   `gorm:\"check:age_range,age > 0\"`\n" +
+		"\tTotal float64 `gorm:\"type:decimal(10,2);index:idx_total,length:3\"`\n" +
+		"}\n")
+	out, notes, err := PortSource(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{
+		"`gorm:\"type:decimal(10,2);default:'a,b'\" json:\"price\"`",
+		"`gorm:\"check:kind IN ('a','b')\"`",
+		"`orm:\"name,size:40\"`",
+		"`orm:\"age,check:age > 0\"`",     // gorm's named check ports its expression
+		"`orm:\"total,index:idx_total\"`", // length: rules out keeping the tag; the type is dropped
+	} {
+		if !strings.Contains(string(out), w) {
+			t.Errorf("ported source missing %s\n%s", w, out)
+		}
+	}
+	for field, reason := range map[string]string{"Price": "its type:, default: values contain commas", "Kind": "its check: value contains a comma"} {
+		if n, ok := noteWith(notes, "kept the gorm tag on "+field); !ok || !strings.Contains(n.Message, reason) {
+			t.Errorf("notes = %+v, want one explaining the kept gorm tag on %s (%s)", notes, field, reason)
+		}
+	}
+
+	fields := structsOf(t, out)["Item"]
+	price := schemaField(t, fields, "Price")
+	if !price.HasDefault || price.Default != "'a,b'" {
+		t.Errorf("Price default = %q (set %v), want 'a,b'", price.Default, price.HasDefault)
+	}
+	if kind := schemaField(t, fields, "Kind"); kind.Check != "kind IN ('a','b')" {
+		t.Errorf("Kind check = %q", kind.Check)
+	}
+	sess := &catalogSession{}
+	if err := orm.AutoMigrateAll(context.Background(), sess, reflect.New(reflect.StructOf(fields)).Interface()); err != nil {
+		t.Fatal(err)
+	}
+	if len(sess.execs) == 0 || !strings.Contains(sess.execs[0], "decimal(10,2)") {
+		t.Errorf("DDL = %q, want the price column typed decimal(10,2)", sess.execs)
+	}
+}
+
+// When a field must be ported although a value holds a comma (an index option
+// the orm package rejects in either tag rules out keeping the gorm tag), that
+// value is dropped with a note rather than split. gorm's named check
+// (check:<name>,<expr>) ports its expression; the orm tag has no constraint
+// name.
+func TestPortGormContentCommaValues(t *testing.T) {
+	got, notes := portGormContent("Price", "type:decimal(10,2);index:idx_p,length:3", false)
+	if got != "price,index:idx_p" || len(notes) != 2 {
+		t.Errorf("ported %q with notes %q, want \"price,index:idx_p\" and notes for the type and length", got, notes)
+	}
+	got, notes = portGormContent("Age", "check:age_range,age > 0", false)
+	if got != "age,check:age > 0" || len(notes) != 1 || !strings.Contains(notes[0], "age_range") {
+		t.Errorf("ported %q with notes %q, want \"age,check:age > 0\" and a note naming age_range", got, notes)
 	}
 }

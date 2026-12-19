@@ -68,6 +68,9 @@ func emit(pkg string, queries []*plugin.Query) (string, error) {
 			case 1:
 				result, needTime = goType(cols[0], needTime)
 			default:
+				if dup := duplicateColumn(cols); dup != "" {
+					return "", fmt.Errorf("sqlc-gen-liteorm: query %s returns more than one column named %q; rows are read into the row struct by column name, so give each its own name with an alias (a.%s AS a_%s)", q.GetName(), dup, dup, dup)
+				}
 				rowName := q.GetName() + "Row"
 				emitRowStruct(&body, rowName, cols, &needTime)
 				result = rowName
@@ -93,9 +96,23 @@ func emit(pkg string, queries []*plugin.Query) (string, error) {
 	return h.String(), nil
 }
 
-// emitRowStruct writes the row struct for a multi-column read. Each field is
-// named after its column, made unique within the struct (ID, ID2, …) when two
-// columns share a name, and tagged with the column name.
+// duplicateColumn returns the first column name that occurs more than once in
+// cols, or "" when every name is distinct.
+func duplicateColumn(cols []*plugin.Column) string {
+	seen := map[string]bool{}
+	for _, c := range cols {
+		if seen[c.GetName()] {
+			return c.GetName()
+		}
+		seen[c.GetName()] = true
+	}
+	return ""
+}
+
+// emitRowStruct writes the row struct for a multi-column read, whose column
+// names are distinct. Each field is named after its column, made unique within
+// the struct (UserID, UserID2, …) when two columns map to one Go name
+// (user_id, "User_ID"), and tagged with the column name.
 func emitRowStruct(b *strings.Builder, name string, cols []*plugin.Column, needTime *bool) {
 	fmt.Fprintf(b, "type %s struct {\n", name)
 	var fields gen.Idents

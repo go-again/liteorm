@@ -155,3 +155,31 @@ func constValue(t *testing.T, f *ast.File, name string) string {
 	t.Fatalf("no constant %s", name)
 	return ""
 }
+
+// Rows are read into the row struct by column name, so a result with two
+// columns of one name could fill only one field: generation fails, naming the
+// query and the column, and asks for an alias.
+func TestGenerateRejectsDuplicateResultColumns(t *testing.T) {
+	req := &plugin.GenerateRequest{
+		Queries: []*plugin.Query{
+			{Name: "ListPairs", Cmd: ":many", Text: "SELECT a.id, b.id, a.name FROM a JOIN b ON b.a_id = a.id",
+				Columns: []*plugin.Column{col("id", "bigint", true), col("id", "bigint", true), col("name", "text", true)}},
+		},
+	}
+	_, err := generate(req)
+	if err == nil {
+		t.Fatal("generate succeeded with a duplicate result column")
+	}
+	for _, w := range []string{"ListPairs", `"id"`, "alias"} {
+		if !strings.Contains(err.Error(), w) {
+			t.Errorf("error %q does not mention %s", err, w)
+		}
+	}
+
+	// One column read as a scalar is never ambiguous.
+	req.Queries = []*plugin.Query{{Name: "One", Cmd: ":one", Text: "SELECT id FROM a",
+		Columns: []*plugin.Column{col("id", "bigint", true)}}}
+	if _, err := generate(req); err != nil {
+		t.Errorf("single column: %v", err)
+	}
+}

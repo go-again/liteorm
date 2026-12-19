@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"liteorm.org/internal/scan"
 )
@@ -24,14 +25,19 @@ import (
 // and keep idiomatic, liteorm-native models. It works purely on Go source (AST),
 // so it imports no gorm runtime.
 //
-// liteorm's orm package already reads gorm tags directly, so a ported model and
-// the original behave identically; the port is about cleanliness and dropping
-// the dependency. Two things the porter rewrites or flags specially: the
-// gorm.DeletedAt field type (rewritten to sql.NullTime + a soft_delete tag) and
-// the gorm.Model embed (reported with the suggested explicit fields).
+// liteorm's orm package also reads gorm tags directly; the port is about
+// cleanliness and dropping the dependency. Each ported tag keeps the meaning
+// gorm gives it, including its read and write permissions (->:false, <-:false,
+// …) and -:migration (orm's nomigrate); a note reports each setting the orm tag
+// can only approximate, such as a create-only write. Two things the porter
+// rewrites or flags specially: the gorm.DeletedAt field type (rewritten to
+// sql.NullTime + a soft_delete tag) and the gorm.Model embed (reported with the
+// suggested explicit fields).
 //
-// A ported model has no gorm tags left (apart from a field kept for its where:
-// index predicate, which keeps GORM's column name), so liteorm names it with its
+// A ported model has no gorm tags left, apart from a field that keeps its gorm
+// tag for a setting the orm tag can't carry: an index where: predicate, or a
+// value containing a comma (type:decimal(10,2), default:'a,b'). Such a field
+// keeps GORM's column name, and every other field is named by liteorm's
 // default (native) naming. To keep the names GORM gave the database, the porter
 // writes them out wherever they differ from that default: an explicit orm
 // column name (TLSMode -> orm:"tls_mode", also on fields that had no tag) and a
@@ -182,14 +188,11 @@ func PortPackage(files map[string][]byte) (map[string][]byte, []Note, error) {
 					}
 					continue
 				}
-				// A where: index predicate has no orm-tag form, and dropping it would
-				// change the index — a partial uniqueIndex would become a stricter
-				// full one. When where: is the only option that doesn't port, keep
-				// the gorm tag, which the orm package reads natively. Other dropped
-				// options (length, type, sort:desc, …) the orm package rejects in a
-				// gorm tag too, so those are dropped with a note as usual.
-				if keepGormTag(gormContent) && !softDelete {
-					notes = append(notes, Note{pos(field.Pos()), fmt.Sprintf("kept the gorm tag on %s: its where: index predicate has no orm-tag form", fieldName)})
+				// Some gorm settings have no orm-tag form, and dropping them would
+				// change the schema; such a field keeps its gorm tag, which the orm
+				// package reads natively (see gormTagKept).
+				if reason := gormTagKept(gormContent); reason != "" && !softDelete {
+					notes = append(notes, Note{pos(field.Pos()), fmt.Sprintf("kept the gorm tag on %s: %s", fieldName, reason)})
 					continue
 				}
 
@@ -267,15 +270,34 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 	var column string
 	var opts []string
 	var notes []string
+	var perm permissions
 	add := func(o string) { opts = append(opts, o) }
 
 	for part := range strings.SplitSeq(gormContent, ";") {
 		k, v, hasV := strings.Cut(strings.TrimSpace(part), ":")
 		v = strings.TrimSpace(v)
-		switch strings.ToLower(strings.TrimSpace(k)) {
+		key := strings.ToLower(strings.TrimSpace(k))
+		if key == "check" {
+			if name, expr, named := gormCheckName(v); named {
+				v = expr
+				notes = append(notes, fmt.Sprintf("dropped the check constraint name %q: the orm tag declares an unnamed CHECK", name))
+			}
+		}
+		if verbatimKeys[key] && strings.Contains(v, ",") {
+			notes = append(notes, fmt.Sprintf("dropped gorm tag key %q: its value contains a comma, which the comma-separated orm tag can't carry (declare it in a migration)", key+":"+v))
+			continue
+		}
+		switch key {
 		case "":
 		case "-":
-			return "-", notes
+			switch strings.ToLower(v) {
+			case "", "-", "all":
+				return "-", notes
+			case "migration":
+				add("nomigrate")
+			default:
+				notes = append(notes, fmt.Sprintf("dropped unsupported gorm tag key %q", "-:"+v))
+			}
 		case "column":
 			column = v
 		case "primarykey", "primary_key":
@@ -321,13 +343,9 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 		case "joinreferences":
 			add("joinref:" + v)
 		case "->":
-			if v == "false" {
-				add("readonly")
-			}
+			perm.read, perm.readValue = true, v
 		case "<-":
-			if v == "false" {
-				add("writeonly")
-			}
+			perm.write, perm.writeValue = true, v
 		default:
 			kept := strings.ToLower(strings.TrimSpace(k))
 			if hasV {
@@ -335,6 +353,11 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 			}
 			notes = append(notes, fmt.Sprintf("dropped unsupported gorm tag key %q", kept))
 		}
+	}
+	permOpts, permNote := perm.port()
+	opts = append(opts, permOpts...)
+	if permNote != "" {
+		notes = append(notes, permNote)
 	}
 	if softDelete {
 		add("soft_delete")
@@ -348,23 +371,121 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 	return strings.Join(append([]string{column}, opts...), ","), notes
 }
 
-// keepGormTag reports whether a gorm tag's index entries drop options when
-// ported and every dropped option is a where: predicate — which the orm package
-// honours in a gorm tag but the orm tag can't carry.
-func keepGormTag(gormContent string) bool {
-	var dropped []string
+// verbatimKeys are the gorm tag keys whose value the port copies into the orm
+// tag as is. The orm tag separates its options with commas, so such a value
+// containing a comma can't be ported. Index values are absent: their commas
+// separate gorm's own index options, which the port translates one by one.
+var verbatimKeys = map[string]bool{
+	"column": true, "default": true, "type": true, "size": true, "check": true,
+	"serializer": true, "codec": true, "embeddedprefix": true, "many2many": true,
+	"foreignkey": true, "references": true, "joinforeignkey": true, "joinreferences": true,
+}
+
+// gormCheckName splits gorm's named check form, check:<name>,<expr>, where the
+// name is ASCII letters, digits, '_' and '-'. named is false for a plain expression,
+// which gorm reads whole even when it contains commas.
+func gormCheckName(v string) (name, expr string, named bool) {
+	name, expr, ok := strings.Cut(v, ",")
+	if !ok || !isCheckName(name) {
+		return "", v, false
+	}
+	return name, expr, true
+}
+
+func isCheckName(s string) bool {
+	return s != "" && !strings.ContainsFunc(s, func(r rune) bool {
+		return r != '_' && r != '-' && (r > unicode.MaxASCII || !unicode.IsLetter(r) && !unicode.IsDigit(r))
+	})
+}
+
+// gormTagKept reports why a field keeps its gorm tag instead of being ported,
+// or "" when it is ported. A field keeps it when it carries a setting the orm
+// tag can't express and dropping it would change the schema: an index where:
+// predicate (a partial unique index would become a stricter full one) or a
+// type, default or other copied value containing a comma (decimal(10,2)). The
+// orm package reads both from the gorm tag. A field is ported regardless when
+// an index option the orm package rejects in either tag (length, sort:desc, …)
+// rules out keeping its gorm tag; the port drops that option and any
+// comma-bearing value with a note.
+func gormTagKept(gormContent string) string {
+	var dropped, commas []string
 	for part := range strings.SplitSeq(gormContent, ";") {
 		k, v, _ := strings.Cut(strings.TrimSpace(part), ":")
-		switch strings.ToLower(strings.TrimSpace(k)) {
-		case "index", "uniqueindex":
-			_, d := portGormIndex(false, strings.TrimSpace(v))
+		k, v = strings.ToLower(strings.TrimSpace(k)), strings.TrimSpace(v)
+		switch {
+		case k == "index" || k == "uniqueindex":
+			_, d := portGormIndex(false, v)
 			dropped = append(dropped, d...)
+		case k == "check":
+			// A named check whose expression has a comma has no form the orm
+			// package reads; the port drops it.
+			if _, _, named := gormCheckName(v); !named && strings.Contains(v, ",") {
+				commas = append(commas, k)
+			}
+		case verbatimKeys[k] && strings.Contains(v, ","):
+			commas = append(commas, k)
 		}
 	}
-	return len(dropped) > 0 && !slices.ContainsFunc(dropped, func(opt string) bool {
+	if slices.ContainsFunc(dropped, func(opt string) bool {
 		k, _, _ := strings.Cut(opt, ":")
 		return !strings.EqualFold(strings.TrimSpace(k), "where")
-	})
+	}) {
+		return ""
+	}
+	var reasons []string
+	if len(dropped) > 0 {
+		reasons = append(reasons, "its where: index predicate has no orm-tag form")
+	}
+	switch len(commas) {
+	case 0:
+	case 1:
+		reasons = append(reasons, "its "+commas[0]+": value contains a comma, which the comma-separated orm tag can't carry")
+	default:
+		reasons = append(reasons, "its "+strings.Join(commas, ":, ")+": values contain commas, which the comma-separated orm tag can't carry")
+	}
+	return strings.Join(reasons, "; ")
+}
+
+// permissions are a field's gorm read (->) and write (<-) permission settings.
+type permissions struct {
+	read, write           bool
+	readValue, writeValue string
+}
+
+// port returns the orm options giving the field gorm's permissions, plus a
+// note when the orm tag can't express them exactly. gorm reads them so: ->
+// makes a field read-only and ->:false also unreadable; <- then grants create
+// and update again, and <-:<v> grants only those of create and update that v
+// names, so <-:false grants neither. The orm tag has no create-only or
+// update-only form; such a field is written on both.
+func (p permissions) port() (opts []string, note string) {
+	readable, creatable, updatable := true, true, true
+	if p.read {
+		readable = !strings.EqualFold(p.readValue, "false")
+		creatable, updatable = false, false
+	}
+	if p.write {
+		creatable, updatable = true, true
+		if p.writeValue != "" {
+			creatable = strings.Contains(p.writeValue, "create")
+			updatable = strings.Contains(p.writeValue, "update")
+		}
+	}
+	if !creatable && !updatable {
+		opts = append(opts, "readonly")
+	}
+	if !readable {
+		opts = append(opts, "writeonly")
+	}
+	switch {
+	case creatable && !updatable:
+		note = "gorm's <-:" + p.writeValue + " is written on create only; the orm tag has no create-only form, so the ported field is written on create and update"
+	case updatable && !creatable:
+		note = "gorm's <-:" + p.writeValue + " is written on update only; the orm tag has no update-only form, so the ported field is written on create and update"
+	case !readable && !creatable:
+		note = "gorm neither reads nor writes a field tagged ->:false that no <- makes writable; ported as readonly,writeonly (add <- or <-:create to the gorm tag before porting to have it written)"
+	}
+	return opts, note
 }
 
 // portGormIndex translates one gorm index entry ("[<name>][,<option>...]") into

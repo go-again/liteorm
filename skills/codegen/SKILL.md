@@ -32,7 +32,7 @@ models, _ := gen.FromDB(ctx, sess, "users", "orders")
 _ = gen.WriteModels(out, "models", models...)
 ```
 
-Column types map by whole type name, the same on every dialect: any integer width → `int64`, `bit`/`boolean` → `bool`, floats and decimals → `float64`, binary → `[]byte`, date/time → `time.Time`, everything else (text, `uuid`, `json`, `interval`, ranges, arrays) → `string`.
+Column types map by whole type name, the same on every dialect: any integer width → `int64`, `bit`/`boolean` → `bool`, floats and decimals → `float64`, binary → `[]byte`, date/time → `time.Time`, everything else (text, `uuid`, `json`, `interval`, ranges, arrays) → `string`. Two columns mapping to one Go name (`user_id`, `user.id`) give `UserID` and `UserID2`, each keeping its own `db:` tag; tables likewise.
 
 `FromType` + `WriteColumns` is "struct is the source of truth, emit columns"; `FromDB` + `WriteModels` is "DB is the source of truth, emit the struct too."
 
@@ -80,7 +80,7 @@ sql:
         options: { package: db }
 ```
 
-This path does parse SQL (sqlc does it), so result/arg types are inferred — no `liteorm:` directives needed. Parameter and row-struct field names are de-duplicated the same way (`id`, `id2`; `ID`, `ID2`), but rows scan by column name, so alias duplicate result columns (`a.id AS a_id`) to read both.
+This path does parse SQL (sqlc does it), so result/arg types are inferred — no `liteorm:` directives needed. Parameter names are de-duplicated the same way (`id`, `id2`), and row-struct fields too when distinct columns map to one Go name (`UserID`, `UserID2`). Rows scan by column name, so a query returning two columns of the same name fails generation, naming the query and column: alias them (`a.id AS a_id, b.id AS b_id`).
 
 ## Gorm tag porter (PortSource / PortPackage)
 
@@ -103,7 +103,9 @@ Output keeps gorm's names, because the ported model (no gorm tags left) is named
 
 A model is a top-level struct with a gorm tag, a `gorm.Model` embed, a `gorm.DeletedAt` or `ID` field (the gorm types also through a local alias), an anonymous embed of a struct that has one (`struct{ Base; APIKey string }`), or one referenced by a relation field of another model in the ported source. Only an anonymous embed blocks `TableName()` (the method would be promoted into every embedder): such a struct gets gorm column names, and a `TableName()` only if it is a relation target and every embedder has its own; otherwise, if it is model-like or a relation target, a note with gorm's table. A struct flattened by a named `gorm:"embedded"` field still gets `TableName()` when it is a table. A `serializer:` target struct is not a model: no `TableName()`, untagged fields keep their names, gorm tags still rewritten. Untagged fields, and anonymous embeds (standard-library types aside), of types not in the ported source are reported in notes rather than handled. A `TableName()` added to any struct is inherited by structs embedding it outside the ported source: give those their own. A type declared in two files (build-tagged variants) is ported by its later declaration only and reported: port each variant on its own.
 
-After porting, run `goimports -w` (gorm.io/gorm is now unused; database/sql is required). The orm package reads gorm tags natively, so porting is about cleanliness, not making it work.
+Each tag keeps its gorm meaning: `<-:false`/`->` → `readonly`, `->:false` with `<-` → `writeonly`, `->:false` alone → `readonly,writeonly`, `-:migration` → `nomigrate`; `<-:create`/`<-:update` are written on both (the orm tag has no create-only form), with a note. A field keeps its gorm tag, with a note, when its only unportable index option is `where:` or a value contains a comma (`type:decimal(10,2)`, `default:'a,b'`), since orm tag options are comma-separated; the orm package reads it natively.
+
+After porting, run `goimports -w` (gorm.io/gorm is now unused; database/sql is required). Porting is about cleanliness and dropping the dependency: the ported model behaves as gorm treats the original, apart from what the notes report.
 
 ## Pitfalls
 
