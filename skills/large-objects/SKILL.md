@@ -56,6 +56,7 @@ lob.Drop(ctx, db, f, "Content")             // free the content; resets the fiel
 - **`lob.Clone(ctx, db, dst, src, "Content")`** — O(metadata) copy-on-write copy of a large object.
 - **`lob.WriteFrom(ctx, db, row, "Content", r)`** — stream an `io.Reader` into the object (one txn); `lob.WriteFromTx` for the in-transaction variant.
 - **Versioning:** `lob.NewVersion(…, lob.WithLabel("v1"))`, `lob.ListVersions`, `lob.OpenVersion(…, n)`, `lob.SetRetention(…, lob.Policy{KeepVersions: N})` / `lob.Prune`; default retention at allocate via `lob.WithVersioning(lob.Policy{…})`.
+- **Remote (quicSQL):** only `WriteFrom`/`ReadAll`/`Size`/`Drop` work over the wire; objects take the field's `lob` tag defaults, and a remote `WriteFrom` with `WithCompression`/`WithVersioning` returns `lob.ErrUnsupportedBackend`.
 - **Dedup:** tag `lob:"dedup"` (or `orm.WithLOBDedup`) → content-addressed block dedup for the store (store-wide, fixed at first open).
 - **Atomic row+content:** `lob.InTx(ctx, db, func(tx *lob.Tx) error { … })` runs ORM writes via `tx.Session()` and content via `lob.OpenTx`/`lob.WriteFromTx`/`lob.DropTx` on one transaction — they commit/roll back together, and a cancelled `ctx` still rolls back (a connection whose rollback fails is discarded, never reused). AutoMigrate first; pool > 1 conn (default).
 

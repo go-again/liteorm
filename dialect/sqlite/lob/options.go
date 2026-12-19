@@ -45,6 +45,18 @@ func collect(opts []Option) objOptions {
 	return o
 }
 
+// names lists the options that were set, by their constructor names.
+func (o objOptions) names() []string {
+	var out []string
+	if o.hasCompression {
+		out = append(out, "WithCompression")
+	}
+	if o.versioning != nil {
+		out = append(out, "WithVersioning")
+	}
+	return out
+}
+
 func (o objOptions) createOpts() []blobstore.CreateOption {
 	var out []blobstore.CreateOption
 	if o.hasCompression {
