@@ -174,20 +174,23 @@ func TestSplitStatementsBlockDepth(t *testing.T) {
 }
 
 // TestParseStatementsBlockChecks: a StatementBegin block runs as one statement,
-// and the refusal checks see the statements inside it, up to the first one
-// with a BEGIN … END body (whose end the splitter may misread).
+// and the refusal checks see every statement inside it; body marks where the
+// block's first CREATE TRIGGER / PROCEDURE / FUNCTION starts.
 func TestParseStatementsBlockChecks(t *testing.T) {
 	cases := []struct {
 		name   string
 		in     string
 		checks []string
+		body   int
 	}{
 		{"rebuild behind a comment", "-- +goose StatementBegin\n-- rebuild\nPRAGMA foreign_keys=OFF;\nDROP TABLE parent;\n-- +goose StatementEnd",
-			[]string{"PRAGMA foreign_keys=OFF", "DROP TABLE parent"}},
+			[]string{"PRAGMA foreign_keys=OFF", "DROP TABLE parent"}, 2},
 		{"transaction control", "-- +goose StatementBegin\nBEGIN;\nCREATE TABLE x (a int);\nCOMMIT;\n-- +goose StatementEnd",
-			[]string{"BEGIN", "CREATE TABLE x (a int)", "COMMIT"}},
-		{"checks stop at a body", "-- +goose StatementBegin\nPRAGMA foreign_keys=OFF;\nCREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO a (end) VALUES (1); END;\n-- +goose StatementEnd",
-			[]string{"PRAGMA foreign_keys=OFF", "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO a (end) VALUES (1)"}},
+			[]string{"BEGIN", "CREATE TABLE x (a int)", "COMMIT"}, 3},
+		{"a body the splitter cuts", "-- +goose StatementBegin\nPRAGMA foreign_keys=OFF;\nCREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO a (end) VALUES (1); END;\n-- +goose StatementEnd",
+			[]string{"PRAGMA foreign_keys=OFF", "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO a (end) VALUES (1)", "END"}, 1},
+		{"procedure without a body", "-- +goose StatementBegin\nCREATE PROCEDURE p AS SET XACT_ABORT ON; BEGIN TRAN; COMMIT;\n-- +goose StatementEnd",
+			[]string{"CREATE PROCEDURE p AS SET XACT_ABORT ON", "BEGIN TRAN", "COMMIT"}, 0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -195,8 +198,8 @@ func TestParseStatementsBlockChecks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(stmts) != 1 || !reflect.DeepEqual(stmts[0].checks, c.checks) {
-				t.Errorf("\n got: %+v\nwant one statement checking %q", stmts, c.checks)
+			if len(stmts) != 1 || !reflect.DeepEqual(stmts[0].checks, c.checks) || stmts[0].body != c.body {
+				t.Errorf("\n got: %+v\nwant one statement checking %q with body %d", stmts, c.checks, c.body)
 			}
 		})
 	}

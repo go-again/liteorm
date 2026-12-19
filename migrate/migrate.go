@@ -48,13 +48,17 @@
 // strings, quoted identifiers, comments and dollar-quoted bodies. The BEGIN … END
 // body of a CREATE [OR REPLACE | OR ALTER] [TEMP] [DEFINER = …] TRIGGER,
 // PROCEDURE or FUNCTION statement stays one statement; inside it, END IF / LOOP
-// / WHILE / REPEAT, the CASE of END CASE and a BEGIN TRAN / TRANSACTION / WORK
-// don't open or close the body. The lines between goose's
-// -- +goose StatementBegin and -- +goose StatementEnd (or sql-migrate's
-// -- +migrate StatementBegin and StatementEnd) run as one statement; the
-// refusal checks still look at each statement inside such a block, up to the
-// first one with a BEGIN … END body. Those markers are read line by line, as
-// goose reads them, and an unmatched one is an error.
+// / WHILE / REPEAT, the CASE of END CASE and a BEGIN TRAN / TRANSACTION /
+// DISTRIBUTED / WORK / DIALOG / CONVERSATION don't open or close the body. The
+// lines between goose's -- +goose StatementBegin and -- +goose StatementEnd (or
+// sql-migrate's -- +migrate StatementBegin and StatementEnd) run as one
+// statement. The refusal checks still look at each statement inside such a
+// block: the PRAGMA foreign_keys check at all of them, the transaction-control
+// checks only up to the block's first CREATE TRIGGER, PROCEDURE or FUNCTION,
+// whose body may hold transaction control of its own. As in goose, those
+// markers and the section markers are read line by line, so a marker line
+// inside a string or a dollar-quoted body is still a marker, and an unmatched
+// statement marker is an error.
 //
 // # Caller-owned transaction
 //
@@ -386,10 +390,17 @@ func (m *Migrator) checkStep(mig Migration, up bool) error {
 		return fmt.Errorf("migrate: %s: %w", stepLabel(mig, up), err)
 	}
 	// A StatementBegin … StatementEnd block runs as one statement, but the
-	// statements inside it are checked (see parseStatements).
-	var checks []string
+	// statements inside it are checked; those from its first CREATE TRIGGER,
+	// PROCEDURE or FUNCTION on may be that object's body (see statement).
+	type check struct {
+		sql    string
+		inBody bool
+	}
+	var checks []check
 	for _, s := range stmts {
-		checks = append(checks, s.checks...)
+		for i, c := range s.checks {
+			checks = append(checks, check{c, i >= s.body})
+		}
 	}
 	_, callerTx := m.sess.(*liteorm.BoundTx)
 	if callerTx && noTx {
@@ -403,15 +414,15 @@ func (m *Migrator) checkStep(mig Migration, up bool) error {
 		if isDB && canPin(db) {
 			return nil
 		}
-		for _, stmt := range checks {
-			if connScoped(stmt) {
-				return fmt.Errorf("migrate: %s: %q is connection-scoped, and a no-transaction step must run all its statements on a single connection, which this backend cannot pin (it does not implement liteorm.ConnPinner); run the Migrator on a session bound to one connection", stepLabel(mig, up), firstLine(stmt))
+		for _, c := range checks {
+			if connScoped(c.sql, c.inBody) {
+				return fmt.Errorf("migrate: %s: %q is connection-scoped, and a no-transaction step must run all its statements on a single connection, which this backend cannot pin (it does not implement liteorm.ConnPinner); run the Migrator on a session bound to one connection", stepLabel(mig, up), firstLine(c.sql))
 			}
 		}
 		return nil
 	}
-	for _, stmt := range checks {
-		reason := txUnsafe(stmt)
+	for _, c := range checks {
+		reason := txUnsafe(c.sql, c.inBody)
 		if reason == "" {
 			continue
 		}
@@ -457,9 +468,15 @@ var beginWords = map[string]bool{
 // transaction (so a table rebuild that relies on it cascades deletes or fails
 // foreign-key checks), and transaction control would end or nest the step's
 // transaction. Savepoints (SAVEPOINT, RELEASE, ROLLBACK TO) nest and are allowed.
-func txUnsafe(stmt string) string {
+// For a statement that may be part of a trigger, procedure or function body
+// (inBody), only the PRAGMA check applies: transaction control there runs when
+// the object fires or is called, and no body can hold a PRAGMA.
+func txUnsafe(stmt string, inBody bool) string {
 	if foreignKeysPragmaSet(stmt) {
 		return "setting PRAGMA foreign_keys has no effect inside a transaction"
+	}
+	if inBody {
+		return ""
 	}
 	if kw := txControl(stmt); kw != "" {
 		return "the step issues its own " + kw
@@ -528,17 +545,21 @@ func txControl(stmt string) string {
 // connScoped reports whether stmt sets or depends on per-connection state, so
 // running it on one pooled connection and the step's next statement on another
 // would change what that statement does: PRAGMA, ATTACH/DETACH, SET, USE, and
-// transaction control.
-func connScoped(stmt string) bool {
+// transaction control. For a statement that may be part of a trigger,
+// procedure or function body (inBody), only PRAGMA, ATTACH and DETACH count,
+// as SQLite allows none of them in a trigger body.
+func connScoped(stmt string, inBody bool) bool {
 	f := strings.Fields(strings.ToLower(stmt))
 	if len(f) == 0 {
 		return false
 	}
 	switch f[0] {
-	case "pragma", "attach", "detach", "set", "use":
+	case "pragma", "attach", "detach":
 		return true
+	case "set", "use":
+		return !inBody
 	}
-	return txControl(stmt) != ""
+	return !inBody && txControl(stmt) != ""
 }
 
 // errSkipStep aborts a step transaction whose ledger another runner moved.

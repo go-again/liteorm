@@ -89,3 +89,35 @@ func TestReseedLocksLedgerFirst(t *testing.T) {
 		}
 	}
 }
+
+// TestCheckStepBlockBodies: in a StatementBegin block, the transaction-control
+// checks stop at the first CREATE TRIGGER / PROCEDURE / FUNCTION (whose body
+// the splitter may misread), while the PRAGMA foreign_keys check covers the
+// whole block.
+func TestCheckStepBlockBodies(t *testing.T) {
+	block := func(body string) string {
+		return "-- +goose StatementBegin\n" + body + "\n-- +goose StatementEnd\n"
+	}
+	cases := []struct {
+		name   string
+		body   string
+		refuse string // substring of the refusal, or "" to accept
+	}{
+		{"procedure without a BEGIN … END body", block("CREATE PROCEDURE dbo.p AS SET XACT_ABORT ON; BEGIN TRAN; UPDATE t SET a = 1; COMMIT;"), ""},
+		{"procedure with a body", block("CREATE PROCEDURE dbo.p AS BEGIN BEGIN TRAN; UPDATE t SET a = 1; COMMIT; END;"), ""},
+		{"transaction control before the procedure", block("BEGIN TRAN;\nCREATE PROCEDURE dbo.p AS SELECT 1;"), "BEGIN"},
+		{"rebuild after a trigger", block("CREATE TRIGGER tr ON t AFTER INSERT AS BEGIN SELECT 1; END;\nPRAGMA foreign_keys=OFF;\nDROP TABLE parent;"), "PRAGMA foreign_keys"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := New(liteorm.New(&recQuerier{}, sqlgen.MSSQL))
+			err := m.checkStep(Migration{Version: 1, Name: "p", Up: c.body}, true)
+			switch {
+			case c.refuse == "" && err != nil:
+				t.Fatalf("checkStep = %v, want nil", err)
+			case c.refuse != "" && (err == nil || !strings.Contains(err.Error(), c.refuse)):
+				t.Fatalf("checkStep = %v, want a refusal mentioning %q", err, c.refuse)
+			}
+		})
+	}
+}

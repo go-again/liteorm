@@ -8,9 +8,17 @@ import (
 // statement is one statement of a step: sql is what runs, and checks are the
 // statements the refusal checks look at, which is sql itself or, for a goose
 // StatementBegin … StatementEnd block, the statements inside the block.
+//
+// checks[body:] start at the block's first CREATE TRIGGER, PROCEDURE or
+// FUNCTION. Its body may hold transaction control that runs only when the
+// object fires or is called, and a block is often marked because the splitter
+// would misread where that body ends, so those statements get only the checks
+// that cannot match inside a body (see txUnsafe and connScoped). body is
+// len(checks) when there is no such statement.
 type statement struct {
 	sql    string
 	checks []string
+	body   int
 }
 
 var (
@@ -36,11 +44,10 @@ func splitStatements(sql string) []string {
 // Lines between goose's -- +goose StatementBegin and -- +goose StatementEnd (or
 // sql-migrate's -- +migrate StatementBegin / StatementEnd) form one statement,
 // run verbatim without its trailing ';'; the refusal checks see each statement
-// inside it, up to and including the first one with a BEGIN … END body. As in
-// goose, the markers are read line
-// by line, whatever precedes them, and a StatementBegin without its
-// StatementEnd (or the reverse) is an error. The rest of the body is split by
-// splitPlain.
+// inside it (see statement). As in goose, the markers are read line by line,
+// whatever precedes them, so a marker line inside a string or a dollar-quoted
+// body is still a marker, and a StatementBegin without its StatementEnd (or the
+// reverse) is an error. The rest of the body is split by splitPlain.
 func parseStatements(sql string) ([]statement, error) {
 	var out []statement
 	var lines []string
@@ -51,20 +58,16 @@ func parseStatements(sql string) ([]statement, error) {
 		subs, body := splitPlain(text)
 		if !inBlock {
 			for _, s := range subs {
-				out = append(out, statement{sql: s, checks: []string{s}})
+				out = append(out, statement{sql: s, checks: []string{s}, body: 1})
 			}
 			return
 		}
-		// A block is often marked because its BEGIN … END body is one the
-		// splitter would cut, so the split is trusted only up to the first
-		// statement with such a body; the rest of the block is taken to be that
-		// body.
-		if body >= 0 {
-			subs = subs[:body+1]
+		if body < 0 {
+			body = len(subs)
 		}
 		s := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text), ";"))
 		if s != "" {
-			out = append(out, statement{sql: s, checks: subs})
+			out = append(out, statement{sql: s, checks: subs, body: body})
 		}
 	}
 	for ln := range strings.SplitSeq(sql, "\n") {
@@ -107,8 +110,8 @@ func parseStatements(sql string) ([]statement, error) {
 // closes one, except END IF / END LOOP / END WHILE / END REPEAT, which close
 // constructs that never opened a level; the CASE of END CASE and a BEGIN that
 // starts a transaction (BEGIN TRAN, TRANSACTION, DISTRIBUTED or WORK) open
-// none. body is the index of the first statement in which a BEGIN … END body
-// was tracked, or -1.
+// none. body is the index of the first statement that creates a trigger,
+// procedure or function, or -1.
 func splitPlain(sql string) (stmts []string, body int) {
 	var b strings.Builder
 	body = -1
@@ -121,17 +124,16 @@ func splitPlain(sql string) (stmts []string, body int) {
 	blockBody := false // the statement creates a trigger, procedure or function
 	depth := 0         // open BEGIN/CASE levels inside such a body
 	prev := ""         // the previous word since the last ';'
-	tracked := false   // a level was opened in the current statement
 
 	flush := func() {
 		if s := strings.TrimSpace(b.String()); s != "" {
 			stmts = append(stmts, s)
-			if tracked && body < 0 {
+			if blockBody && body < 0 {
 				body = len(stmts) - 1
 			}
 		}
 		b.Reset()
-		words, kind, blockBody, depth, prev, tracked = 0, kindNone, false, 0, "", false
+		words, kind, blockBody, depth, prev = 0, kindNone, false, 0, ""
 	}
 
 	for i := 0; i < n; {
@@ -162,11 +164,11 @@ func splitPlain(sql string) (stmts []string, body int) {
 				switch nextWord(r, i) {
 				case "tran", "transaction", "distributed", "work":
 				default:
-					depth, tracked = depth+1, true
+					depth++
 				}
 			case w == "case":
 				if prev != "end" {
-					depth, tracked = depth+1, true
+					depth++
 				}
 			case w == "end" && depth > 0:
 				switch nextWord(r, i) {

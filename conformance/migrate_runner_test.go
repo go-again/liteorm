@@ -751,6 +751,9 @@ func TestMigrateRefusesUnsafeStatementBlock(t *testing.T) {
 	for name, body := range map[string]string{
 		"rebuild":      block(childRebuild),
 		"begin-commit": block("BEGIN;\nCREATE TABLE x (a INTEGER);\nCOMMIT;"),
+		// The rebuild comes after a trigger, whose body ends the transaction
+		// checks but not the PRAGMA foreign_keys check.
+		"trigger-then-rebuild": block("CREATE TRIGGER t_ai AFTER INSERT ON child BEGIN SELECT 1; END;\n" + childRebuild),
 	} {
 		t.Run(name, func(t *testing.T) {
 			db := openSQLite(t)
