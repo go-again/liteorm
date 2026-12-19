@@ -2,13 +2,15 @@ package liteorm
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
 // Capability interfaces are demand-driven: a backend implements one only when it
 // can, and the front-ends type-assert for it and fall back otherwise. SQLite and
 // MySQL implement LastInsertIder; the Postgres backend implements BulkInserter
-// (native COPY) and adds LISTEN/NOTIFY. RETURNING/OUTPUT is reached directly via
+// (native COPY) and adds LISTEN/NOTIFY; every bundled backend implements
+// ConnPinner. RETURNING/OUTPUT is reached directly via
 // QueryContext, gated by the dialect's Feature bits, so it needs no interface.
 
 // LastInsertIder is implemented by backends whose driver returns a usable
@@ -53,4 +55,36 @@ type PoolStats struct {
 // stats are available.
 type StatsProvider interface {
 	Stats() PoolStats
+}
+
+// ConnPinner is implemented by backends that can run work on one dedicated
+// connection of their pool. RunOnConn takes a connection, calls fn with a
+// Querier bound to exactly that connection (a Beginner too, so transactions
+// started on it stay on it), and returns the connection to the pool when fn
+// returns. It is what connection-scoped state needs: SQLite pragmas such as
+// foreign_keys, session settings, temporary tables. The SQLite, MySQL, SQL
+// Server and Postgres backends implement it; a handle that is already pinned
+// runs fn on itself. The pinned Querier keeps the backend's fast paths (the
+// Postgres one is a BulkInserter too, so BulkInsert still uses COPY).
+type ConnPinner interface {
+	RunOnConn(ctx context.Context, fn func(q Querier) error) error
+}
+
+// ErrNoConnPinning is returned by DB.RunPinned when the backend does not
+// implement ConnPinner.
+var ErrNoConnPinning = errors.New("liteorm: backend cannot pin a connection")
+
+// RunPinned runs fn with a *DB bound to one dedicated connection of db's pool,
+// carrying db's dialect, logger and observers, and returns the connection to
+// the pool when fn returns. Every statement fn runs through pinned uses that
+// same connection, so connection-scoped state set by one statement is seen by
+// the next. It returns ErrNoConnPinning if the backend is not a ConnPinner.
+func (db *DB) RunPinned(ctx context.Context, fn func(pinned *DB) error) error {
+	p, ok := db.q.(ConnPinner)
+	if !ok {
+		return ErrNoConnPinning
+	}
+	return p.RunOnConn(ctx, func(q Querier) error {
+		return fn(&DB{q: q, d: db.d, log: db.log, logArgs: db.logArgs, observers: db.observers})
+	})
 }

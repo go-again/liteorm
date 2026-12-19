@@ -70,7 +70,7 @@ func ExplainPlan(ctx context.Context, sess Session, query string, args ...any) (
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var flat []PlanNode
 	for rows.Next() {

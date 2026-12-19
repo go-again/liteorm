@@ -99,7 +99,7 @@ To feed this output to the runner, write it as a migration pair (see [the bridge
 
 ## The migration runner
 
-`liteorm.org/migrate` is a thin, driver-free runner. It applies ordered SQL migrations against any `liteorm.Session`, tracking state in a single-row `(version, dirty)` ledger table created dialect-aware so it works across every backend. It does not generate DDL — it runs the SQL you (or `GenerateMigration`) wrote.
+`liteorm.org/migrate` is a thin, driver-free runner. It applies ordered SQL migrations against any `liteorm.Session`, tracking state in a single-row `(version, dirty)` ledger table created dialect-aware so it works across every backend. It does not generate DDL — it runs the SQL you (or `GenerateMigration`) wrote. On SQLite, Postgres, and SQL Server each step runs in its own transaction, so a failing step leaves nothing half-applied (see [transactional steps](#transactional-steps)).
 
 A migration is a versioned step. `Down` may be empty, marking the step irreversible.
 
@@ -117,8 +117,10 @@ migs := []migrate.Migration{
 `migrate.Load` reads migrations from the root of any `fs.FS` (for example an `embed.FS` subtree) and auto-detects three on-disk formats, so adopters keep their existing history:
 
 - golang-migrate split files — `NNN_name.up.sql` and `NNN_name.down.sql`
-- goose- or sql-migrate-annotated single files — `-- +goose Up` / `-- +goose Down`
+- goose- or sql-migrate-annotated single files — `-- +goose Up` / `-- +goose Down` (or `-- +migrate Up` / `-- +migrate Down`)
 - plain numbered single files — `NNN_name.sql` (up-only)
+
+A file can also opt its step out of the per-step transaction; see [steps that can't run in a transaction](#steps-that-cant-run-in-a-transaction) for the directive and the goose and sql-migrate equivalents `Load` honours.
 
 ```go
 import "embed"
@@ -148,9 +150,103 @@ statuses, err := m.Status(ctx, migs) // []Status{Version, Name, Applied}
 
 `Up` and `UpTo` skip already-applied versions and run pending ones in version order. `Down` requires a non-empty `Down` script — an irreversible step is reported as such rather than silently skipped.
 
+### Transactional steps
+
+On a backend whose DDL is transactional — SQLite, Postgres, and SQL Server — and a `Migrator` built on a `*liteorm.DB`, every step runs in its own transaction: the step's statements and its ledger update commit together. If any statement fails, the whole step rolls back. None of its statements stay applied, the ledger stays clean at the previous version, and `Up` returns the error with the steps before it still committed. Fix the migration and run `Up` again; there is nothing to repair by hand.
+
+The same transaction makes concurrent runners safe. When several processes boot against one database and all call `Up`, each step's transaction takes the ledger's write lock before it reads the version, so the runners queue on it and a runner that finds the step already applied by another simply skips it. Every version is applied exactly once and no runner sees another's step half-done. Creating the ledger on a fresh database is race-free too, and a ledger table left without its row (a crash between creating and seeding it) is seeded on the next run.
+
+A runner queued behind another runner's long step can outwait the database's lock timeout (SQLite's `busy_timeout`, five seconds by default). It then retries the step, which is safe because each attempt re-reads the ledger and skips a step that was applied meanwhile. The default allows 50 attempts with a backoff growing to 250ms; for steps that hold the lock for minutes, raise it with `migrate.WithRetryPolicy(liteorm.RetryPolicy{...})`.
+
+MySQL commits implicitly on DDL, so it cannot roll a step back. On MySQL each step keeps the [dirty-flag protocol](#the-dirty-flag-and-recovery) instead.
+
+### Steps that can't run in a transaction
+
+Some statements must not run inside a transaction: Postgres `CREATE INDEX CONCURRENTLY` refuses to, and SQLite's `PRAGMA foreign_keys` is silently ignored inside one. Mark such a step with a header line among the leading comment lines of its file, before the first statement:
+
+```sql
+-- liteorm:no-transaction
+CREATE INDEX CONCURRENTLY idx_users_email ON users (email);
+```
+
+Comment lines and `/* … */` block comments may come before it. In a split `.up.sql` / `.down.sql` file the directive covers that direction only. In a single annotated file it covers both directions when it comes before the first `-- +goose Up` / `-- +migrate Up` marker, or one direction when it sits at the top of that section. SQL placed before the first marker would never run, so, as in goose, `Load` reports it as an error.
+
+Directives are strict, so a typo can't silently drop the opt-out. `Load` fails on a directive placed after a statement, and on any `-- liteorm:` line that isn't exactly `-- liteorm:no-transaction` (matched case-insensitively). That includes the code generator's `-- liteorm:arg` and `-- liteorm:result` directives, which have no meaning in a migration file. A `-- liteorm:` line that seems to sit inside a string or a dollar-quoted body may be data, so an unknown directive there is not an error; the real directive still counts. Text may follow the directive only as a comment, after whitespace and `--`:
+
+```sql
+-- liteorm:no-transaction -- builds the index without locking writes
+```
+
+`Load` also honours the opt-outs of the formats it reads, so existing files keep working. It reads goose and sql-migrate annotations more leniently than goose does: `--+goose` and `-- +goose` alike, any whitespace between words, any case. Like goose, it reads them line by line: a marker at the start of a line is a marker whatever comes before it, so a string `Load` can't read (a MySQL `'it\'s'`, a Postgres `E'it\'s'`, a MySQL `# comment`) never hides the `Down` section. The flip side, also as in goose: a marker line inside a multi-line string or a `$$` body is still a marker.
+
+| Format | Opt-out | Covers |
+| --- | --- | --- |
+| liteorm | `-- liteorm:no-transaction` | the file, or the section it heads |
+| goose | `-- +goose NO TRANSACTION` | both directions of the file |
+| sql-migrate | `-- +migrate Up notransaction` / `-- +migrate Down notransaction` | that direction |
+
+Migrations built in Go set the same flags directly:
+
+```go
+migrate.Migration{Version: 7, Name: "email_idx", Up: "CREATE INDEX CONCURRENTLY ...", UpNoTx: true, Down: "DROP INDEX ...", DownNoTx: true}
+```
+
+A no-transaction step runs its statements directly under the dirty-flag protocol described below.
+
+A migration file that issues its own transaction control (`BEGIN`, `START TRANSACTION`, `COMMIT`, `END`, `ROLLBACK`), or sets `PRAGMA foreign_keys`, needs the no-transaction directive now that steps are wrapped in a transaction. The runner refuses such a step without it, before running any step, with an error naming the file and the directive. This matters most for the standard SQLite table rebuild: inside a transaction `PRAGMA foreign_keys=OFF` is silently ignored, so dropping the old table would delete every child row through `ON DELETE CASCADE`. Reading the pragma (a bare `PRAGMA foreign_keys`) is harmless and allowed, and so are savepoints (`SAVEPOINT`, `RELEASE`, `ROLLBACK TO`), which nest inside the step's transaction.
+
+A no-transaction step runs all its statements on one connection. SQLite pragmas such as `foreign_keys` are per connection, so this is what lets the `OFF` reach the `DROP TABLE` after it: on a `*liteorm.DB` the runner pins one connection of the pool for the step, through the `liteorm.ConnPinner` capability that every bundled backend implements. A custom backend without it can't guarantee that, so the runner refuses a no-transaction step containing a connection-scoped statement (`PRAGMA`, `ATTACH`, `DETACH`, `SET`, `USE`, transaction control) instead of running it across pooled connections. A table rebuild therefore needs nothing more than the directive:
+
+```sql
+-- liteorm:no-transaction
+PRAGMA foreign_keys=OFF;
+CREATE TABLE parent_new (id INTEGER PRIMARY KEY, name TEXT NOT NULL, note TEXT);
+INSERT INTO parent_new (id, name) SELECT id, name FROM parent;
+DROP TABLE parent;
+ALTER TABLE parent_new RENAME TO parent;
+PRAGMA foreign_keys=ON;
+```
+
+### How a step is split into statements
+
+The runner executes a step one statement at a time, splitting the body on top-level `;`. Semicolons inside strings, quoted identifiers, comments and Postgres dollar-quoted bodies don't split. Neither do those inside the `BEGIN … END` body of a `CREATE TRIGGER`, `CREATE PROCEDURE` or `CREATE FUNCTION` statement (also with `OR REPLACE`, `OR ALTER`, `TEMP` or a MySQL `DEFINER` clause), so a SQLite trigger applies as written, inside the step's transaction:
+
+```sql
+CREATE TRIGGER users_audit AFTER UPDATE ON users BEGIN
+  INSERT INTO audit (user_id, at) VALUES (NEW.id, CURRENT_TIMESTAMP);
+END;
+```
+
+Inside such a body, `END IF`, `END LOOP`, `END WHILE`, `END REPEAT` and `END CASE` close only their own construct, and a `BEGIN TRAN` / `BEGIN TRANSACTION` / `BEGIN DISTRIBUTED TRANSACTION` / `BEGIN WORK` (or SQL Server's `BEGIN DIALOG` / `BEGIN CONVERSATION`) is a statement, not a block.
+
+For a statement the splitter doesn't recognise as one, mark it the goose way; the lines between the markers run as one statement (sql-migrate's `-- +migrate StatementBegin` / `StatementEnd` work the same):
+
+```sql
+-- +goose StatementBegin
+...
+-- +goose StatementEnd
+```
+
+The block runs verbatim, but the runner still looks at each statement inside it before running the step, so a table rebuild or a `BEGIN` … `COMMIT` hidden in a block is refused like any other. The transaction-control checks stop at the block's first `CREATE TRIGGER`, `CREATE PROCEDURE` or `CREATE FUNCTION` whose body the splitter could misread (a `BEGIN … END` body, or a SQL Server `AS` body), since that body may begin and commit transactions of its own, which run only when it fires or is called. A Postgres function with a `$$` body doesn't stop them. The `PRAGMA foreign_keys` check covers every statement of every step, inside a block or not, and doesn't rely on finding where a body ends, so a trigger whose body the splitter misreads (one using a column named `begin`, say) can't hide a table rebuild after it. A `StatementBegin` without its `StatementEnd` is a `Load` error, as in goose.
+
+### Running inside your own transaction
+
+A `Migrator` built on a `*liteorm.BoundTx` is supported: it runs every step inline in that transaction and never commits or rolls back itself. You own the outcome. Commit to apply the run, or roll back (for example when `Up` returned an error) to leave the schema and the ledger exactly as they were, including a ledger table the run created. This is how to apply migrations atomically together with other work, such as seeding data:
+
+```go
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	if _, err := migrate.New(tx).Up(ctx, migs); err != nil {
+		return err // rolls back every step of this run
+	}
+	return seed(ctx, tx)
+})
+```
+
+Only meaningful on a transactional-DDL backend; MySQL commits each DDL statement regardless. Serialising concurrent runners is your transaction's concern in this mode. A no-transaction step can't be honoured inside your transaction, so `Up` and `Down` return an error before running anything when the run includes one; apply such steps with a `Migrator` on the `*liteorm.DB`.
+
 ### The dirty flag and recovery
 
-If a migration fails part-way, the ledger is left **dirty** at that version and the next `Up`/`Down` refuses with a `*migrate.DirtyError`. Resolve the database by hand, then declare the true state:
+A step that runs outside a transaction — a no-transaction step, or any step on MySQL — follows the dirty-flag protocol: the ledger is marked dirty at that version before the statements run and cleared after they all succeed. If such a step fails part-way, the ledger is left **dirty** at that version and the next `Up`/`Down` refuses with a `*migrate.DirtyError`. Resolve the database by hand, then declare the true state:
 
 ```go
 var de *migrate.DirtyError

@@ -47,7 +47,8 @@ func (sqliteDialect) Name() string { return "sqlite" }
 func (sqliteDialect) Features() dialect.Feature {
 	return dialect.FeatReturning | dialect.FeatInsertOnConflict | dialect.FeatCTE |
 		dialect.FeatJSON | dialect.FeatLastInsertID | dialect.FeatIntersectExcept |
-		dialect.FeatUpdateFrom | dialect.FeatMatch
+		dialect.FeatUpdateFrom | dialect.FeatMatch | dialect.FeatTransactionalDDL |
+		dialect.FeatCreateTableIfNotExists
 }
 func (sqliteDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (sqliteDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '"', '"', ident) }
@@ -314,7 +315,8 @@ func (postgresDialect) Features() dialect.Feature {
 	return dialect.FeatReturning | dialect.FeatInsertOnConflict | dialect.FeatCTE |
 		dialect.FeatJSON | dialect.FeatJSONB | dialect.FeatArray | dialect.FeatIdentity |
 		dialect.FeatRowLocking | dialect.FeatDistinctOn | dialect.FeatIntersectExcept |
-		dialect.FeatLateral | dialect.FeatUpdateFrom
+		dialect.FeatLateral | dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL |
+		dialect.FeatCreateTableIfNotExists
 }
 func (postgresDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, '$')
@@ -361,6 +363,13 @@ JOIN information_schema.key_column_usage kcu ON kcu.constraint_name = tc.constra
 JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
 WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = current_schema()`
 }
+
+// LockTableSQL takes a SHARE ROW EXCLUSIVE lock: it conflicts with itself and
+// with row writes, so concurrent lockers and writers queue until commit.
+func (d postgresDialect) LockTableSQL(table string) string {
+	return "LOCK TABLE " + string(d.QuoteIdent(nil, table)) + " IN SHARE ROW EXCLUSIVE MODE"
+}
+
 func (postgresDialect) IndexesQuery(table string) string {
 	return "SELECT indexname AS name FROM pg_indexes WHERE tablename = " + sqlLit(table)
 }
@@ -397,7 +406,8 @@ type mysqlDialect struct{}
 func (mysqlDialect) Name() string { return "mysql" }
 func (mysqlDialect) Features() dialect.Feature {
 	return dialect.FeatOnDuplicateKey | dialect.FeatCTE | dialect.FeatJSON |
-		dialect.FeatIdentity | dialect.FeatLastInsertID | dialect.FeatRowLocking
+		dialect.FeatIdentity | dialect.FeatLastInsertID | dialect.FeatRowLocking |
+		dialect.FeatCreateTableIfNotExists
 }
 func (mysqlDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (mysqlDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '`', '`', ident) }
@@ -480,7 +490,7 @@ func (mssqlDialect) Name() string { return "mssql" }
 func (mssqlDialect) Features() dialect.Feature {
 	return dialect.FeatOutput | dialect.FeatMerge | dialect.FeatOffsetFetch |
 		dialect.FeatIdentity | dialect.FeatIntersectExcept | dialect.FeatCTE |
-		dialect.FeatUpdateFrom
+		dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL
 }
 func (mssqlDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, "@p"...)
@@ -530,6 +540,14 @@ JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fk
 JOIN sys.tables rt ON rt.object_id = fkc.referenced_object_id
 JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id`
 }
+
+// LockTableSQL takes an exclusive table lock held to the end of the
+// transaction (TABLOCKX, HOLDLOCK), reading at most one row rather than
+// scanning the table.
+func (d mssqlDialect) LockTableSQL(table string) string {
+	return "SELECT TOP (1) 1 FROM " + string(d.QuoteIdent(nil, table)) + " WITH (TABLOCKX, HOLDLOCK)"
+}
+
 func (mssqlDialect) IndexesQuery(table string) string {
 	return "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(" + sqlLit(table) + ") AND name IS NOT NULL"
 }

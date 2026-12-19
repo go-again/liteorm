@@ -43,7 +43,9 @@ You review the SQL, then either run it yourself or feed it into the runner via `
 
 ## The migrate runner (Load / New / Up / Down)
 
-State lives in a single-row `(version, dirty)` ledger table (default `schema_migrations`), created dialect-aware. A failed step leaves the ledger dirty; the next run refuses until you `Force`.
+State lives in a single-row `(version, dirty)` ledger table (default `schema_migrations`), created dialect-aware.
+
+On SQLite, Postgres, and SQL Server with `migrate.New(db)` on a `*liteorm.DB`, each step runs in its own transaction: statements and ledger update commit together, and a failure rolls the whole step back, leaving the ledger clean at the previous version. Concurrent runners (several replicas booting together) serialise on the ledger, so each version is applied exactly once; a runner that outwaits the lock timeout retries (tune with `migrate.WithRetryPolicy`). On MySQL, and for steps marked no-transaction, a failed step leaves the ledger dirty and the next run refuses until you `Force`.
 
 ```go
 import (
@@ -75,6 +77,32 @@ n, err := m.Up(ctx, migs)             // apply all pending, in version order
 - goose / sql-migrate annotated single file: `-- +goose Up` / `-- +goose Down`
 - plain numbered single file: `NNN_name.sql` (up-only)
 
+### Steps that can't run in a transaction
+
+Postgres `CREATE INDEX CONCURRENTLY` and SQLite `PRAGMA foreign_keys` (a silent no-op inside a transaction) need the step to opt out. Put the directive among the file's leading comment lines, before the first statement:
+
+```sql
+-- liteorm:no-transaction
+CREATE INDEX CONCURRENTLY idx_users_email ON users (email);
+```
+
+In a split `.up.sql`/`.down.sql` file it covers that direction; in a single annotated file it covers both directions above the first section marker, or one direction at the top of that section. Comment lines and `/* … */` blocks may precede it. Directives are strict: `Load` errors on a directive after a statement and on any other `-- liteorm:` line (e.g. `-- liteorm:notransaction`); trailing text is allowed only as `-- liteorm:no-transaction -- comment`.
+
+Without the directive, the runner refuses (before running anything, naming the file and the directive) a step that sets `PRAGMA foreign_keys` or issues its own `BEGIN`/`START TRANSACTION`/`COMMIT`/`END`/`ROLLBACK`. Reading the pragma and savepoints are fine. A SQLite table rebuild (`PRAGMA foreign_keys=OFF` … `=ON`) needs only the directive: a no-transaction step runs all its statements on one pinned connection (`liteorm.ConnPinner`, implemented by every bundled backend; a backend without it gets connection-scoped steps refused).
+
+Triggers, procedures and functions with a `BEGIN … END` body are kept as one statement and run inside the step's transaction. For anything else the splitter would cut, wrap it in `-- +goose StatementBegin` / `-- +goose StatementEnd` (an unmatched marker is a `Load` error); the block runs verbatim, but the refusal checks still see each statement in it (`PRAGMA foreign_keys` across the whole step, whatever the splitter makes of trigger bodies; transaction control only up to the first `CREATE TRIGGER/PROCEDURE/FUNCTION` with a `BEGIN … END` or T-SQL `AS` body — a `$$` body doesn't stop it). Markers are read line by line, as in goose: a string `Load` misreads (`'it\'s'`, `# comment`) never hides `-- +goose Down`, and a marker line inside a string or `$$` body is still a marker. SQL before the first `-- +goose Up` marker is a `Load` error, as are `-- liteorm:arg` / `-- liteorm:result` (codegen-only directives) in a migration file.
+
+### Running inside your own transaction (supported)
+
+`migrate.New(tx)` on a `*liteorm.BoundTx` runs every step inline; the caller commits or rolls back. A rollback leaves no trace, ledger included. A run that includes a no-transaction step is refused in this mode.
+
+```go
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+    _, err := migrate.New(tx).Up(ctx, migs)
+    return err
+})
+```
+
 ## WritePair: bridge generated SQL into the runner
 
 `migrate.WritePair` writes a golang-migrate-style pair that `Load` reads back — so a generated diff drops straight into the runner an adopter already uses.
@@ -90,10 +118,11 @@ Version is zero-padded to six digits; the name is slugified. An empty `up` is an
 ## Pitfalls
 
 - AutoMigrate never alters or drops — a type change or column removal needs `GenerateMigration` + the runner.
-- A dirty ledger blocks all `Up`/`Down`: fix the DB by hand, then `Force` to the correct version.
+- A dirty ledger blocks all `Up`/`Down`: fix the DB by hand, then `Force` to the correct version. With transactional steps it only arises from a no-transaction step or on MySQL.
+- A migration file that issues its own `BEGIN`/`COMMIT`, or sets `PRAGMA foreign_keys`, needs `-- liteorm:no-transaction`; the runner refuses it otherwise.
 - A migration with no down section is irreversible; `Down` errors instead of skipping it.
 
 ## Deeper
 
-- Guide: [../../docs/guides/query.md](../../docs/guides/query.md)
+- Guides: [../../docs/guides/migrations.md](../../docs/guides/migrations.md) and [../../docs/guides/deploying-migrations.md](../../docs/guides/deploying-migrations.md)
 - API: https://pkg.go.dev/liteorm.org/migrate and https://pkg.go.dev/liteorm.org/orm

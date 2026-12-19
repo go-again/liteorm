@@ -13,6 +13,7 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/gen"
 	"liteorm.org/migrate"
 	"liteorm.org/orm"
@@ -66,6 +67,7 @@ func Run(t *testing.T, b Backend) {
 	t.Run("RawEscapeHatch", func(t *testing.T) { rawEscapeHatch(t, b) })
 	t.Run("QueryFinishersAndBulk", func(t *testing.T) { queryFinishersAndBulk(t, b) })
 	t.Run("MigrateRunner", func(t *testing.T) { migrateRunner(t, b) })
+	t.Run("MigrateStepRollback", func(t *testing.T) { migrateStepRollback(t, b) })
 	t.Run("CodegenFromDB", func(t *testing.T) { codegenFromDB(t, b) })
 	t.Run("FieldCodecRoundTrip", func(t *testing.T) { codecRoundTrip(t, b) })
 }
@@ -203,6 +205,113 @@ func migrateRunner(t *testing.T, b Backend) {
 	}
 }
 
+// migrateStepRollback checks what a failing step leaves behind. On a dialect
+// with transactional DDL the step rolls back whole — up or down — and the ledger
+// stays clean at the previous version; a caller-owned transaction rolled back by
+// the caller leaves no trace. MySQL, which commits DDL implicitly, keeps the
+// dirty-flag protocol: the earlier statements stay applied and the ledger is dirty.
+func migrateStepRollback(t *testing.T, b Backend) {
+	ctx := context.Background()
+	db, err := b.Open()
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	const ledger = "cf_mig_ledger"
+	drop := func() {
+		for _, tbl := range []string{"cf_mig_base", "cf_mig_partial", "cf_mig_down", ledger} {
+			if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	drop()
+	t.Cleanup(drop)
+	exists := func(tbl string) bool {
+		t.Helper()
+		cols, err := orm.IntrospectColumns(ctx, db, tbl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(cols) > 0
+	}
+	transactional := db.Dialect().Features().Has(dialect.FeatTransactionalDDL)
+
+	migs := []migrate.Migration{
+		{Version: 1, Name: "base", Up: "CREATE TABLE cf_mig_base (id BIGINT NOT NULL)", Down: "DROP TABLE cf_mig_base"},
+		{
+			Version: 2, Name: "partial",
+			Up:   "CREATE TABLE cf_mig_partial (id BIGINT NOT NULL); INSERT INTO cf_mig_missing (id) VALUES (1)",
+			Down: "DROP TABLE cf_mig_partial",
+		},
+	}
+
+	if transactional {
+		// A caller-owned transaction: the caller's rollback undoes the whole run,
+		// ledger creation included.
+		tx, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := migrate.New(tx, migrate.WithTable(ledger)).UpTo(ctx, migs, 1); err != nil || n != 1 {
+			t.Fatalf("UpTo in caller tx = %d, %v; want 1", n, err)
+		}
+		if err := tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if exists(ledger) || exists("cf_mig_base") {
+			t.Fatal("caller rollback left the ledger or the schema change behind")
+		}
+	}
+
+	m := migrate.New(db, migrate.WithTable(ledger))
+	n, err := m.Up(ctx, migs)
+	if err == nil || n != 1 {
+		t.Fatalf("Up = %d, %v; want 1 applied and an error", n, err)
+	}
+	v, dirty, err := m.Version(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !transactional {
+		if v != 2 || !dirty || !exists("cf_mig_partial") {
+			t.Fatalf("Version = %d dirty=%v partial=%v; want the dirty-flag protocol (2, dirty, applied)", v, dirty, exists("cf_mig_partial"))
+		}
+		return
+	}
+	if v != 1 || dirty {
+		t.Fatalf("after a failed step, Version = %d dirty=%v; want 1 clean", v, dirty)
+	}
+	if exists("cf_mig_partial") {
+		t.Fatal("the failed step's first statement was not rolled back")
+	}
+
+	// A step that issues its own transaction control is refused before it runs.
+	ctl := []migrate.Migration{migs[0], {Version: 2, Name: "ctl", Up: "CREATE TABLE cf_mig_partial (id BIGINT NOT NULL); COMMIT"}}
+	if _, err := m.Up(ctx, ctl); err == nil || !strings.Contains(err.Error(), "-- liteorm:no-transaction") {
+		t.Fatalf("Up with a COMMIT step = %v; want a refusal naming the directive", err)
+	}
+	if exists("cf_mig_partial") {
+		t.Fatal("a refused step ran")
+	}
+
+	// The down path rolls back the same way.
+	down := []migrate.Migration{{
+		Version: 1, Name: "base",
+		Up:   migs[0].Up,
+		Down: "CREATE TABLE cf_mig_down (id BIGINT NOT NULL); DROP TABLE cf_mig_missing",
+	}}
+	if err := m.Down(ctx, down); err == nil {
+		t.Fatal("a broken down step should fail")
+	}
+	if v, dirty, _ := m.Version(ctx); v != 1 || dirty {
+		t.Fatalf("after a failed down step, Version = %d dirty=%v; want 1 clean", v, dirty)
+	}
+	if exists("cf_mig_down") || !exists("cf_mig_base") {
+		t.Fatal("the failed down step was not rolled back")
+	}
+}
+
 func migCount(t *testing.T, db *liteorm.DB) int64 {
 	t.Helper()
 	type cnt struct {
@@ -251,6 +360,28 @@ func queryFinishersAndBulk(t *testing.T, b Backend) {
 	found, err := repo.Find(ctx, query.Col[string]("name").In("a", "c"))
 	if err != nil || len(found) != 2 {
 		t.Errorf("Find(name in a,c) = %d rows, %v; want 2", len(found), err)
+	}
+
+	// A session pinned to one connection keeps the bulk-insert fast path
+	// whenever the pool has it, and on Postgres the pool has it (COPY).
+	_, poolBulk := db.Querier().(liteorm.BulkInserter)
+	if b.Name == "postgres" && !poolBulk {
+		t.Error("the Postgres pool is not a BulkInserter (COPY)")
+	}
+	err = db.RunPinned(ctx, func(pinned *liteorm.DB) error {
+		if _, ok := pinned.Querier().(liteorm.BulkInserter); ok != poolBulk {
+			t.Errorf("pinned session BulkInserter = %v, want %v (as the pool)", ok, poolBulk)
+		}
+		return query.NewRepo[User](pinned).InsertMany(ctx, []User{{Name: "d", Email: "d@x.io", CreatedAt: now()}})
+	})
+	switch {
+	case errors.Is(err, liteorm.ErrNoConnPinning):
+	case err != nil:
+		t.Errorf("InsertMany on a pinned session: %v", err)
+	default:
+		if n, err := query.Select[User](db).Count(ctx); err != nil || n != 4 {
+			t.Errorf("Count after the pinned InsertMany = %d, %v; want 4", n, err)
+		}
 	}
 }
 

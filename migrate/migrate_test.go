@@ -75,3 +75,155 @@ func trim(s string) string {
 	}
 	return s
 }
+
+func TestSplitStatementsBlocks(t *testing.T) {
+	trigger := "CREATE TRIGGER t_ai AFTER INSERT ON t BEGIN\n" +
+		"  INSERT INTO audit (a, kind) VALUES (NEW.a, CASE WHEN NEW.a > 0 THEN 'pos' ELSE 'neg' END);\n" +
+		"  INSERT INTO audit (a, kind) VALUES (NEW.a, 'end;');\n" +
+		"END"
+	cases := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{"trigger body kept whole", "CREATE TABLE t (a int);\n" + trigger + ";\nINSERT INTO t VALUES (1);",
+			[]string{"CREATE TABLE t (a int)", trigger, "INSERT INTO t VALUES (1)"}},
+		{"temp trigger, lower case", "create temp trigger x after delete on t begin delete from u; end; select 1;",
+			[]string{"create temp trigger x after delete on t begin delete from u; end", "select 1"}},
+		{"mysql procedure with END IF and nested block",
+			"CREATE PROCEDURE p() BEGIN IF 1 THEN BEGIN SELECT 1; END; END IF; WHILE 0 DO SELECT 2; END WHILE; END; SELECT 3;",
+			[]string{"CREATE PROCEDURE p() BEGIN IF 1 THEN BEGIN SELECT 1; END; END IF; WHILE 0 DO SELECT 2; END WHILE; END", "SELECT 3"}},
+		{"case expression outside a block", "SELECT CASE WHEN 1 THEN 2 END; SELECT 3;",
+			[]string{"SELECT CASE WHEN 1 THEN 2 END", "SELECT 3"}},
+		{"transaction control still splits", "BEGIN; CREATE TABLE x (a int); END;",
+			[]string{"BEGIN", "CREATE TABLE x (a int)", "END"}},
+		{"identifier named like a keyword", "CREATE TABLE trigger_log (begin_at int, end_at int); SELECT 1;",
+			[]string{"CREATE TABLE trigger_log (begin_at int, end_at int)", "SELECT 1"}},
+		{"goose statement block", "-- +goose StatementBegin\nSELECT 1; SELECT 2;\n-- +goose StatementEnd\nSELECT 3;",
+			[]string{"SELECT 1; SELECT 2", "SELECT 3"}},
+		{"sql-migrate statement block, loose spelling", "SELECT 0;\n--+migrate   statementbegin\nSELECT 1; SELECT 2;\n-- +migrate StatementEnd\n",
+			[]string{"SELECT 0", "SELECT 1; SELECT 2"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := splitStatements(c.in); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("\n got: %q\nwant: %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestForeignKeysPragmaSet(t *testing.T) {
+	for stmt, want := range map[string]bool{
+		"PRAGMA foreign_keys=OFF":            true,
+		"pragma FOREIGN_KEYS = 1":            true,
+		"PRAGMA main.foreign_keys = 0":       true,
+		"PRAGMA main . foreign_keys = 0":     true,
+		`PRAGMA "foreign_keys"(off)`:         true,
+		"PRAGMA foreign_keys":                false, // a read
+		"PRAGMA main . foreign_keys":         false,
+		"PRAGMA defer_foreign_keys = ON":     false,
+		"PRAGMA foreign_key_check":           false,
+		"SELECT 'PRAGMA foreign_keys = OFF'": false,
+	} {
+		if got := foreignKeysPragmaSet(stmt); got != want {
+			t.Errorf("foreignKeysPragmaSet(%q) = %v, want %v", stmt, got, want)
+		}
+	}
+}
+
+// TestSplitStatementsBlockDepth: END CASE closes one level, a BEGIN that starts
+// a transaction opens none, and only the object-kind position of a CREATE
+// statement decides whether it has a BEGIN … END body.
+func TestSplitStatementsBlockDepth(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{"mysql END CASE", "CREATE PROCEDURE p(v int) BEGIN CASE v WHEN 1 THEN SELECT 1; ELSE SELECT 2; END CASE; SELECT 3; END; SELECT 4;",
+			[]string{"CREATE PROCEDURE p(v int) BEGIN CASE v WHEN 1 THEN SELECT 1; ELSE SELECT 2; END CASE; SELECT 3; END", "SELECT 4"}},
+		{"CASE right after a block END", "CREATE PROCEDURE p(v int) BEGIN BEGIN SELECT 1; END; CASE v WHEN 1 THEN SELECT 2; END CASE; END; SELECT 5;",
+			[]string{"CREATE PROCEDURE p(v int) BEGIN BEGIN SELECT 1; END; CASE v WHEN 1 THEN SELECT 2; END CASE; END", "SELECT 5"}},
+		{"t-sql BEGIN TRAN", "CREATE PROCEDURE p AS BEGIN BEGIN TRAN; UPDATE t SET a = 1; COMMIT; END; SELECT 1;",
+			[]string{"CREATE PROCEDURE p AS BEGIN BEGIN TRAN; UPDATE t SET a = 1; COMMIT; END", "SELECT 1"}},
+		{"t-sql BEGIN TRANSACTION and DISTRIBUTED", "CREATE PROC p AS BEGIN BEGIN TRANSACTION; BEGIN DISTRIBUTED TRANSACTION; COMMIT; COMMIT; END; SELECT 2;",
+			[]string{"CREATE PROC p AS BEGIN BEGIN TRANSACTION; BEGIN DISTRIBUTED TRANSACTION; COMMIT; COMMIT; END", "SELECT 2"}},
+		{"BEGIN WORK", "CREATE PROCEDURE p() BEGIN BEGIN WORK; COMMIT; END; SELECT 3;",
+			[]string{"CREATE PROCEDURE p() BEGIN BEGIN WORK; COMMIT; END", "SELECT 3"}},
+		{"keyword-named columns in a table", "CREATE TABLE ev (id int, trigger text, begin int); SELECT 11;",
+			[]string{"CREATE TABLE ev (id int, trigger text, begin int)", "SELECT 11"}},
+		{"view selecting a keyword-named column", "CREATE DEFINER = CURRENT_USER() VIEW v AS SELECT trigger, begin FROM ev; SELECT 12;",
+			[]string{"CREATE DEFINER = CURRENT_USER() VIEW v AS SELECT trigger, begin FROM ev", "SELECT 12"}},
+		{"definer user@host", "CREATE DEFINER = admin@localhost TRIGGER tr AFTER INSERT ON t FOR EACH ROW BEGIN SELECT 1; END; SELECT 13;",
+			[]string{"CREATE DEFINER = admin@localhost TRIGGER tr AFTER INSERT ON t FOR EACH ROW BEGIN SELECT 1; END", "SELECT 13"}},
+		{"quoted definer", "CREATE DEFINER='a'@'%' PROCEDURE p() BEGIN SELECT 1; END; SELECT 14;",
+			[]string{"CREATE DEFINER='a'@'%' PROCEDURE p() BEGIN SELECT 1; END", "SELECT 14"}},
+		{"or alter proc", "CREATE OR ALTER PROC p AS BEGIN SELECT 1; END; SELECT 15;",
+			[]string{"CREATE OR ALTER PROC p AS BEGIN SELECT 1; END", "SELECT 15"}},
+		{"or replace temporary function", "CREATE OR REPLACE TEMPORARY FUNCTION f() RETURNS int BEGIN RETURN 1; END; SELECT 16;",
+			[]string{"CREATE OR REPLACE TEMPORARY FUNCTION f() RETURNS int BEGIN RETURN 1; END", "SELECT 16"}},
+		{"CASE after END and a comma", "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END, CASE WHEN 1 THEN 3 END; SELECT 4; END; SELECT 17;",
+			[]string{"CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END, CASE WHEN 1 THEN 3 END; SELECT 4; END", "SELECT 17"}},
+		{"CASE after END and an operator", "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT (CASE WHEN 1 THEN 2 END) + CASE WHEN 1 THEN 3 END; END; SELECT 18;",
+			[]string{"CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT (CASE WHEN 1 THEN 2 END) + CASE WHEN 1 THEN 3 END; END", "SELECT 18"}},
+		{"CASE values in a row", "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO a VALUES (CASE WHEN 1 THEN 2 END, CASE WHEN 1 THEN 3 END); END; SELECT 19;",
+			[]string{"CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO a VALUES (CASE WHEN 1 THEN 2 END, CASE WHEN 1 THEN 3 END); END", "SELECT 19"}},
+		{"END CASE across a comment", "CREATE PROCEDURE p(v int) BEGIN CASE v WHEN 1 THEN SELECT 1; END /* done */ CASE; SELECT 2; END; SELECT 20;",
+			[]string{"CREATE PROCEDURE p(v int) BEGIN CASE v WHEN 1 THEN SELECT 1; END   CASE; SELECT 2; END", "SELECT 20"}},
+		{"service broker BEGIN DIALOG and CONVERSATION", "CREATE PROCEDURE p AS BEGIN BEGIN DIALOG @h FROM SERVICE s TO SERVICE 't'; BEGIN CONVERSATION TIMER (@h) TIMEOUT = 5; END; SELECT 21;",
+			[]string{"CREATE PROCEDURE p AS BEGIN BEGIN DIALOG @h FROM SERVICE s TO SERVICE 't'; BEGIN CONVERSATION TIMER (@h) TIMEOUT = 5; END", "SELECT 21"}},
+		{"unquoted definer host", "CREATE DEFINER=root@127.0.0.1 TRIGGER tr AFTER INSERT ON t FOR EACH ROW BEGIN SELECT 1; END; SELECT 22;",
+			[]string{"CREATE DEFINER=root@127.0.0.1 TRIGGER tr AFTER INSERT ON t FOR EACH ROW BEGIN SELECT 1; END", "SELECT 22"}},
+		{"hyphenated definer host", "CREATE DEFINER=app@db-1.example.com PROCEDURE p() BEGIN SELECT 1; END; SELECT 23;",
+			[]string{"CREATE DEFINER=app@db-1.example.com PROCEDURE p() BEGIN SELECT 1; END", "SELECT 23"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := splitStatements(c.in); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("\n got: %q\nwant: %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestParseStatementsBlockChecks: a StatementBegin block runs as one statement,
+// and the refusal checks see every statement inside it; body marks where the
+// block's first CREATE TRIGGER / PROCEDURE / FUNCTION starts.
+func TestParseStatementsBlockChecks(t *testing.T) {
+	cases := []struct {
+		name   string
+		in     string
+		checks []string
+		body   int
+	}{
+		{"rebuild behind a comment", "-- +goose StatementBegin\n-- rebuild\nPRAGMA foreign_keys=OFF;\nDROP TABLE parent;\n-- +goose StatementEnd",
+			[]string{"PRAGMA foreign_keys=OFF", "DROP TABLE parent"}, 2},
+		{"transaction control", "-- +goose StatementBegin\nBEGIN;\nCREATE TABLE x (a int);\nCOMMIT;\n-- +goose StatementEnd",
+			[]string{"BEGIN", "CREATE TABLE x (a int)", "COMMIT"}, 3},
+		{"a body the splitter cuts", "-- +goose StatementBegin\nPRAGMA foreign_keys=OFF;\nCREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO a (end) VALUES (1); END;\n-- +goose StatementEnd",
+			[]string{"PRAGMA foreign_keys=OFF", "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO a (end) VALUES (1)", "END"}, 1},
+		{"procedure without a body", "-- +goose StatementBegin\nCREATE PROCEDURE p AS SET XACT_ABORT ON; BEGIN TRAN; COMMIT;\n-- +goose StatementEnd",
+			[]string{"CREATE PROCEDURE p AS SET XACT_ABORT ON", "BEGIN TRAN", "COMMIT"}, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			stmts, err := parseStatements(c.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(stmts) != 1 || !reflect.DeepEqual(stmts[0].checks, c.checks) || stmts[0].body != c.body {
+				t.Errorf("\n got: %+v\nwant one statement checking %q with body %d", stmts, c.checks, c.body)
+			}
+		})
+	}
+}
+
+// TestSplitStatementsDollarInIdentifier: a '$' inside an identifier does not
+// open a dollar quote, so the statement after it still splits off.
+func TestSplitStatementsDollarInIdentifier(t *testing.T) {
+	got := splitStatements("CREATE TABLE a$x$b (id int); SELECT 1;")
+	if want := []string{"CREATE TABLE a$x$b (id int)", "SELECT 1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("\n got: %q\nwant: %q", got, want)
+	}
+}

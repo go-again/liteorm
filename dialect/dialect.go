@@ -60,6 +60,14 @@ const (
 	// spellfix1, sqlite-vec). SQLite only — Postgres/MySQL full-text use different
 	// operators and are not covered by this bit.
 	FeatMatch
+	// FeatTransactionalDDL: schema changes (CREATE/ALTER/DROP) take part in the
+	// surrounding transaction and roll back with it (SQLite, Postgres, MSSQL).
+	// MySQL commits implicitly on DDL, so it is left off. The migration runner
+	// wraps each step in a transaction only when this bit is set.
+	FeatTransactionalDDL
+	// FeatCreateTableIfNotExists: CREATE TABLE IF NOT EXISTS (SQLite, Postgres,
+	// MySQL). SQL Server has no such form, so it is left off.
+	FeatCreateTableIfNotExists
 )
 
 // Has reports whether f includes all of the given feature bits.
@@ -248,4 +256,16 @@ type Dialect interface {
 	AutoIncrement(f *Field) string
 	// DefaultSchema is the implicit schema name ("public"/"main"/"dbo"/"").
 	DefaultSchema() string
+}
+
+// TableLocker is an optional capability for serialising writers of one table
+// inside a transaction. LockTableSQL returns a statement that, run in a
+// transaction, holds a lock on table until the transaction ends that blocks
+// every other writer, including an insert into an empty table, which row locks
+// cannot guard. The migration runner uses it to seed an empty ledger exactly
+// once under concurrent runners. SQLite needs no such statement (its first
+// write in a transaction already takes the database's write lock), so only
+// row-locking dialects implement it.
+type TableLocker interface {
+	LockTableSQL(table string) string
 }

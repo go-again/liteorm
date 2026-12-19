@@ -65,6 +65,60 @@ func (c *conn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx,
 // Close closes the pool.
 func (c *conn) Close() error { c.pool.Close(); return nil }
 
+// RunOnConn acquires one connection from the pool, runs fn on it, and releases
+// it, satisfying liteorm.ConnPinner.
+func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) error {
+	pc, err := c.pool.Acquire(ctx)
+	if err != nil {
+		return normalizeError(err)
+	}
+	defer pc.Release()
+	return fn(&pinnedConn{pc: pc})
+}
+
+// pinnedConn adapts one acquired pool connection to the core contracts.
+type pinnedConn struct{ pc *pgxpool.Conn }
+
+func (p *pinnedConn) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+	rows, err := p.pc.Query(ctx, query, args...)
+	if err != nil {
+		return nil, normalizeError(err)
+	}
+	return &rowsAdapter{rows: rows}, nil
+}
+
+func (p *pinnedConn) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+	ct, err := p.pc.Exec(ctx, query, args...)
+	if err != nil {
+		return nil, normalizeError(err)
+	}
+	return result{ct: ct}, nil
+}
+
+func (p *pinnedConn) Begin(ctx context.Context) (liteorm.Tx, error) {
+	return p.BeginTx(ctx, liteorm.TxOptions{})
+}
+
+func (p *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+	tx, err := p.pc.BeginTx(ctx, pgTxOpts(opts))
+	if err != nil {
+		return nil, normalizeError(err)
+	}
+	return &txAdapter{tx: tx}, nil
+}
+
+// CopyFrom is the COPY bulk-insert fast path on the pinned connection, so bulk
+// inserts inside a pinned session keep it (see conn.CopyFrom).
+func (p *pinnedConn) CopyFrom(ctx context.Context, table string, columns []string, src liteorm.RowSource) (int64, error) {
+	n, err := p.pc.CopyFrom(ctx, pgx.Identifier{table}, columns, &copySource{src: src})
+	return n, normalizeError(err)
+}
+
+// RunOnConn runs fn on the pinned connection itself.
+func (p *pinnedConn) RunOnConn(_ context.Context, fn func(q liteorm.Querier) error) error {
+	return fn(p)
+}
+
 // Stats maps the pgxpool statistics onto liteorm.PoolStats (satisfying
 // liteorm.StatsProvider), so Postgres exposes pool health like the sql-backed
 // dialects. pgx tracks acquire waits rather than per-reason idle closes, so
@@ -204,6 +258,11 @@ var (
 	_ liteorm.Querier      = (*conn)(nil)
 	_ liteorm.Beginner     = (*conn)(nil)
 	_ liteorm.BulkInserter = (*conn)(nil)
+	_ liteorm.ConnPinner   = (*conn)(nil)
+	_ liteorm.Querier      = (*pinnedConn)(nil)
+	_ liteorm.Beginner     = (*pinnedConn)(nil)
+	_ liteorm.ConnPinner   = (*pinnedConn)(nil)
+	_ liteorm.BulkInserter = (*pinnedConn)(nil)
 	_ liteorm.Tx           = (*txAdapter)(nil)
 	_ liteorm.Rows         = (*rowsAdapter)(nil)
 	_ liteorm.Result       = result{}
