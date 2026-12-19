@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 var (
@@ -155,39 +156,91 @@ func parseDirective(body string) (bool, error) {
 
 // lineScanner classifies the lines of a migration file in order, carrying
 // block-comment, quoted-text and dollar-quote state from one line to the next.
+//
+// That state is a best guess: the scanner knows neither backslash escapes
+// (MySQL 'it\'s', Postgres E'it\'s') nor MySQL # comments, so it can believe a
+// quote is open when it is not. It therefore never decides on its own whether a
+// line is a marker: goose and sql-migrate read files line by line, and a line
+// that starts with "--" is a comment line to them whatever came before it.
 type lineScanner struct {
 	inBlock bool   // inside /* … */
 	quote   byte   // inside '…', "…" or `…` (the quote byte), or 0
 	dollar  string // inside a $tag$ … $tag$ body (the tag), or ""
 }
 
-// scan classifies one line. When the line is a line comment (its first content
-// outside any comment, string or dollar-quoted body is "--", possibly after a
-// block comment) it returns the comment body (the text after "--") and
-// isComment. Otherwise sql reports whether the line carries anything outside
-// comments. Text inside strings and dollar-quoted bodies is never read as a
-// comment, so a "-- liteorm:" line inside one is not a directive.
-func (s *lineScanner) scan(line string) (body string, isComment, sql bool) {
+// scannedLine is one classified line.
+type scannedLine struct {
+	// comment reports a line comment: one whose first non-blank text is "--",
+	// or whose first content outside comments, strings and dollar-quoted bodies
+	// is "--" (after a block comment, say). body is the text after "--". A line
+	// comment is always checked for a section marker.
+	comment bool
+	body    string
+	// inBlock reports a comment line inside a /* … */ comment: a directive on it
+	// is commented out.
+	inBlock bool
+	// inQuote reports a comment line that starts while the scanner believes a
+	// string or dollar-quoted body is open, so it may be data: a valid directive
+	// on it still counts, but an unknown "-- liteorm:" line is not an error.
+	inQuote bool
+	// sql reports that the line carries something outside comments.
+	sql bool
+}
+
+// directive reports whether the line is the no-transaction directive, and
+// errors on an unknown "-- liteorm:" directive (see parseDirective).
+func (l scannedLine) directive() (bool, error) {
+	if !l.comment || l.inBlock {
+		return false, nil
+	}
+	ok, err := parseDirective(l.body)
+	if err != nil && l.inQuote {
+		return false, nil
+	}
+	return ok, err
+}
+
+// reset forgets any carried state, at a section marker: a quote cannot span
+// sections, so whatever the scanner believed was open was a misreading.
+func (s *lineScanner) reset() { *s = lineScanner{} }
+
+// scan classifies one line and advances the carried state over it.
+func (s *lineScanner) scan(line string) scannedLine {
+	inBlock, inQuote := s.inBlock, s.quote != 0 || s.dollar != ""
+	sql, body, comment := s.advance(line)
+	if t := strings.TrimLeft(line, " \t"); strings.HasPrefix(t, "--") && (inBlock || inQuote) {
+		return scannedLine{comment: true, body: t[2:], inBlock: inBlock, inQuote: inQuote}
+	}
+	if comment {
+		return scannedLine{comment: true, body: body}
+	}
+	return scannedLine{sql: sql}
+}
+
+// advance walks line, updating the carried state. It reports whether the line
+// carries anything outside comments (strings and dollar-quoted bodies count),
+// and, when its first such content is "--", the comment body.
+func (s *lineScanner) advance(line string) (sql bool, body string, comment bool) {
 	for i := 0; i < len(line); {
 		switch {
 		case s.inBlock:
 			j := strings.Index(line[i:], "*/")
 			if j < 0 {
-				return "", false, sql
+				return sql, "", false
 			}
 			i, s.inBlock = i+j+2, false
 			continue
 		case s.quote != 0:
 			j := strings.IndexByte(line[i:], s.quote)
 			if j < 0 {
-				return "", false, true
+				return true, "", false
 			}
 			i, s.quote = i+j+1, 0
 			continue
 		case s.dollar != "":
 			j := strings.Index(line[i:], s.dollar)
 			if j < 0 {
-				return "", false, true
+				return true, "", false
 			}
 			i, s.dollar = i+j+len(s.dollar), ""
 			continue
@@ -197,9 +250,9 @@ func (s *lineScanner) scan(line string) (body string, isComment, sql bool) {
 			i++
 		case strings.HasPrefix(line[i:], "--"):
 			if !sql {
-				return line[i+2:], true, false
+				return false, line[i+2:], true
 			}
-			return "", false, sql
+			return sql, "", false
 		case strings.HasPrefix(line[i:], "/*"):
 			i, s.inBlock = i+2, true
 		case c == '\'' || c == '"' || c == '`':
@@ -207,7 +260,7 @@ func (s *lineScanner) scan(line string) (body string, isComment, sql bool) {
 			i++
 		case c == '$':
 			sql = true
-			if tag, ok := dollarTag([]rune(line[i:]), 0); ok {
+			if tag, ok := dollarTag([]rune(line), utf8.RuneCountInString(line[:i])); ok {
 				s.dollar = tag
 				i += len(tag)
 			} else {
@@ -218,7 +271,7 @@ func (s *lineScanner) scan(line string) (body string, isComment, sql bool) {
 			i++
 		}
 	}
-	return "", false, sql
+	return sql, "", false
 }
 
 // splitFileNoTx reports whether a split-format file opts out of the per-step
@@ -227,12 +280,12 @@ func splitFileNoTx(content string) (bool, error) {
 	var sc lineScanner
 	noTx, sawSQL := false, false
 	for ln := range strings.SplitSeq(content, "\n") {
-		body, isComment, sql := sc.scan(ln)
-		if !isComment {
-			sawSQL = sawSQL || sql
+		l := sc.scan(ln)
+		if !l.comment {
+			sawSQL = sawSQL || l.sql
 			continue
 		}
-		directive, err := parseDirective(body)
+		directive, err := l.directive()
 		if err != nil {
 			return false, err
 		}
@@ -301,9 +354,13 @@ func splitAnnotated(content string) (annotated, error) {
 	seen, fileNoTx, preambleLate := false, false, false
 	sawSQL := map[string]bool{}
 	for ln := range strings.SplitSeq(content, "\n") {
-		body, isComment, sql := sc.scan(ln)
-		if isComment {
-			switch ann, noTx := parseAnnotation(body); ann {
+		l := sc.scan(ln)
+		if l.comment {
+			ann, noTx := parseAnnotation(l.body)
+			if ann != annNone {
+				sc.reset()
+			}
+			switch ann {
 			case annUp:
 				section, seen = "up", true
 				out.upNoTx = out.upNoTx || noTx
@@ -319,7 +376,7 @@ func splitAnnotated(content string) (annotated, error) {
 				// Kept in the section: the statement splitter treats the lines
 				// between them as one statement.
 			}
-			directive, err := parseDirective(body)
+			directive, err := l.directive()
 			if err != nil {
 				return annotated{}, err
 			}
@@ -336,7 +393,7 @@ func splitAnnotated(content string) (annotated, error) {
 					out.downNoTx = true
 				}
 			}
-		} else if sql {
+		} else if l.sql {
 			sawSQL[section] = true
 		}
 		switch section {

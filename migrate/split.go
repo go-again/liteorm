@@ -143,10 +143,19 @@ func splitStatements(sql string) []string {
 	return stmts
 }
 
-// dollarTag reads an opening Postgres dollar-quote tag ("$$" or "$name$") at r[i].
+// dollarTag reads an opening Postgres dollar-quote tag ("$$" or "$name$") at
+// r[i]. As in Postgres, a '$' that continues an identifier (t$x$1) or a
+// positional parameter ($1) does not open one, and a tag does not start with a
+// digit.
 func dollarTag(r []rune, i int) (string, bool) {
+	if i > 0 && (isWordRune(r[i-1]) || r[i-1] == '$') {
+		return "", false
+	}
 	j := i + 1
-	for j < len(r) && (isWordRune(r[j])) {
+	if j < len(r) && r[j] >= '0' && r[j] <= '9' {
+		return "", false
+	}
+	for j < len(r) && isWordRune(r[j]) {
 		j++
 	}
 	if j < len(r) && r[j] == '$' {

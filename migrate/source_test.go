@@ -184,3 +184,36 @@ func TestLoadRejectsPreambleSQL(t *testing.T) {
 		})
 	}
 }
+
+// TestLoadMarkersSurviveOpenQuotes: a section marker at the start of a line is
+// a marker even when the scanner thinks a quote is still open, because a quote
+// it cannot read (a backslash escape, a MySQL # comment) or a dollar sign
+// inside an identifier must not move the Down SQL into Up.
+func TestLoadMarkersSurviveOpenQuotes(t *testing.T) {
+	for name, stmt := range map[string]string{
+		"mysql backslash escape":   `INSERT INTO t VALUES ('it\'s');`,
+		"postgres escape string":   `INSERT INTO t VALUES (E'it\'s');`,
+		"mysql hash comment":       `CREATE TABLE t (id int); # don't`,
+		"dollar inside identifier": `CREATE TABLE t$x$1 (id int);`,
+	} {
+		for _, tool := range []string{"goose", "migrate"} {
+			t.Run(name+"/"+tool, func(t *testing.T) {
+				body := "-- +" + tool + " Up\n" + stmt + "\n-- +" + tool + " Down\n-- liteorm:no-transaction\nDROP TABLE t;\n"
+				migs, err := Load(fstest.MapFS{"001_x.sql": {Data: []byte(body)}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				m := migs[0]
+				if got := strings.TrimSpace(m.Up); got != stmt {
+					t.Errorf("Up = %q, want %q", got, stmt)
+				}
+				if got := strings.TrimSpace(m.Down); got != "-- liteorm:no-transaction\nDROP TABLE t;" {
+					t.Errorf("Down = %q, want the DROP TABLE section", got)
+				}
+				if m.UpNoTx || !m.DownNoTx {
+					t.Errorf("UpNoTx, DownNoTx = %v, %v; want false, true", m.UpNoTx, m.DownNoTx)
+				}
+			})
+		}
+	}
+}
