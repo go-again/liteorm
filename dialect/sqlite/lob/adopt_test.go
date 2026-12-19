@@ -135,3 +135,49 @@ func TestLOB_AdoptPreviousTableWithoutStore(t *testing.T) {
 		t.Fatalf("tables = %v, want notes_v1 adopted and the store under the new name", tables)
 	}
 }
+
+// TestLOB_AdoptIgnoresUnrelatedPrefixedTable: only the store's own tables block an
+// adoption, not a table whose name merely starts with the store name.
+func TestLOB_AdoptIgnoresUnrelatedPrefixedTable(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	if err := orm.AutoMigrate[plainNote](ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `CREATE TABLE notes_v1_content_archive (id INTEGER PRIMARY KEY)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := orm.AutoMigrate[lobNote](ctx, db); err != nil {
+		t.Fatalf("an unrelated table blocked the adoption: %v", err)
+	}
+}
+
+// TestLOB_AdoptRefusalNamesEveryStoreTable: the refusal lists exactly the tables a
+// provisioned store has, so the names adoption checks follow the store's layout.
+func TestLOB_AdoptRefusalNamesEveryStoreTable(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	if err := orm.AutoMigrate[doc](ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	tables, err := orm.IntrospectTables(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var store []string
+	for _, n := range tables {
+		if strings.HasPrefix(n, orm.LOBStoreName("docs", "content")+"_") {
+			store = append(store, n)
+		}
+	}
+	if len(store) == 0 {
+		t.Fatal("no store tables provisioned")
+	}
+	err = orm.AutoMigrate[renamedDoc](ctx, db)
+	if err == nil {
+		t.Fatal("want a refusal while the store exists")
+	}
+	if want := "(" + strings.Join(store, ", ") + ")"; !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v, want it to list the store tables %s", err, want)
+	}
+}

@@ -44,16 +44,16 @@ type PreviousTableNamer interface {
 // Errors in these checks are raised before anything changes. The changes
 // themselves run in one transaction on a dialect with transactional DDL (SQLite,
 // Postgres, SQL Server): the transaction first takes a write lock (SQLite's
-// database lock, with a statement that touches no table; a lock on each table
-// involved on Postgres and SQL Server), then checks the state again under it, so
-// concurrent processes adopting the same table serialise and the later one finds
-// nothing left to do, and a failure part way rolls every change back. When the
-// check under table locks needs a table that wasn't locked, the attempt is rolled
-// back and planned again, at most three times before an error. MySQL commits each
-// DDL statement implicitly, so there the drop and rename run unprotected: run
-// AutoMigrate from one process at a time, and expect a failure part way to leave
-// the earlier statements applied (re-running then finishes the adoption). A
-// rename also commits any transaction the caller has open on MySQL.
+// database lock, with a statement that touches no table; an exclusive lock on
+// each table involved on Postgres and SQL Server), then checks the state again
+// under it, so concurrent processes adopting the same table serialise and the
+// later one finds nothing left to do, and a failure part way rolls every change
+// back. When the check under table locks needs a table that wasn't locked, the
+// attempt is rolled back and planned again, at most three times before an error.
+// MySQL commits each DDL statement implicitly, so there the drop and rename run
+// unprotected: run AutoMigrate from one process at a time, and expect a failure
+// part way to leave the earlier statements applied (re-running then finishes the
+// adoption). A rename also commits any transaction the caller has open on MySQL.
 //
 // Dropping an empty current table fails on Postgres, MySQL and SQL Server while a
 // table that isn't being dropped holds a foreign key to it, or when empty current
@@ -129,7 +129,9 @@ func adopt(ctx context.Context, sess liteorm.Session, targets []adoptTarget) err
 	_, lockTables := d.(dialect.TableLocker)
 	locked := canBegin && d.Features().Has(dialect.FeatTransactionalDDL) && (lockDB || lockTables)
 	var stale error
-	for range adoptAttempts {
+	for attempt := 0; ; attempt++ {
+		// After the last attempt this plans once more, without locking, to tell a
+		// failed lock from a table that changed.
 		plans, err := planAdoptions(ctx, sess, targets)
 		if err != nil || len(plans) == 0 {
 			return err
@@ -139,13 +141,17 @@ func adopt(ctx context.Context, sess liteorm.Session, targets []adoptTarget) err
 		}
 		var le *adoptLockError
 		if errors.As(stale, &le) && slices.Contains(lockOrder(plans), le.table) {
-			return fmt.Errorf("orm: adopt previous tables: %w", le) // not a vanished table
+			// The table is still needed, so it didn't vanish: the lock failed for a
+			// reason of its own (a timeout, a deadlock, a permission).
+			return fmt.Errorf("orm: adopt previous tables: %w", le)
+		}
+		if attempt == adoptAttempts {
+			return fmt.Errorf("orm: adopt previous tables: the tables to lock changed between planning and locking %d times in a row, as other sessions created or dropped them (last: %w); run AutoMigrate again once concurrent schema changes have finished", adoptAttempts, stale)
 		}
 		if stale, err = adoptLocked(ctx, b, targets, plans); err != nil || stale == nil {
 			return err
 		}
 	}
-	return fmt.Errorf("orm: adopt previous tables: the tables changed between planning and locking %d times in a row (last: %w); run AutoMigrate again once concurrent schema changes have finished", adoptAttempts, stale)
 }
 
 // adoptLocked runs one locked apply attempt in a transaction from b. A non-nil
@@ -182,7 +188,7 @@ func adoptLocked(ctx context.Context, b interface {
 		l := d.(dialect.TableLocker)
 		lockedTables = &tableSet{names: lockOrder(plans), fold: foldsTableNames(d)}
 		for _, t := range lockedTables.names {
-			if _, err := tx.ExecContext(ctx, l.LockTableSQL(t)); err != nil {
+			if _, err := tx.ExecContext(ctx, l.LockTableSQL(t, dialect.LockExclusive)); err != nil {
 				// Typically the table vanished: another process adopted it while this
 				// one waited. Planning again tells.
 				return &adoptLockError{table: t, err: err}, nil
@@ -387,18 +393,23 @@ func adoptionBlockers(ctx context.Context, sess liteorm.Session, s *Schema, a *a
 	return nil
 }
 
+// lobStoreTables names the tables the object store behind a LOB field keeps its
+// data in, for a store named store (see LOBStoreName); dialect/sqlite/lob
+// provisions exactly these.
+func lobStoreTables(store string) []string {
+	return []string{store + "_objects", store + "_blocks", store + "_chunks", store + "_versions"}
+}
+
 // existingLOBStores lists the tables of the model's LOB content stores that exist
-// under the previous table's name or the current one's (a store "<table>_<column>"
-// keeps its data in tables named "<store>_*"). A store of the previous table stays
-// bound to that name through a rename; one of an empty current table would survive
-// its drop. With no store on either side the rename orphans nothing.
+// under the previous table's name or the current one's. A store of the previous
+// table stays bound to that name through a rename; one of an empty current table
+// would survive its drop. With no store on either side the rename orphans nothing.
 func existingLOBStores(s *Schema, a *adoption, tables tableSet) []string {
 	var out []string
 	for _, f := range s.LOBFields {
 		for _, store := range []string{LOBStoreName(a.from, f.Column), LOBStoreName(a.to, f.Column)} {
-			prefix := tables.key(store + "_")
-			for _, n := range tables.names {
-				if strings.HasPrefix(tables.key(n), prefix) && !slices.Contains(out, n) {
+			for _, n := range lobStoreTables(store) {
+				if tables.has(n) && !slices.Contains(out, n) {
 					out = append(out, n)
 				}
 			}

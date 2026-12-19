@@ -362,10 +362,15 @@ JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.
 WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = current_schema()`
 }
 
-// LockTableSQL takes a SHARE ROW EXCLUSIVE lock: it conflicts with itself and
-// with row writes, so concurrent lockers and writers queue until commit.
-func (d postgresDialect) LockTableSQL(table string) string {
-	return "LOCK TABLE " + string(d.QuoteIdent(nil, table)) + " IN SHARE ROW EXCLUSIVE MODE"
+// LockTableSQL takes SHARE ROW EXCLUSIVE for dialect.LockBlockWriters (it
+// conflicts with itself and with row writes, so concurrent lockers and writers
+// queue until commit) and ACCESS EXCLUSIVE for dialect.LockExclusive.
+func (d postgresDialect) LockTableSQL(table string, mode dialect.LockMode) string {
+	m := "SHARE ROW EXCLUSIVE"
+	if mode == dialect.LockExclusive {
+		m = "ACCESS EXCLUSIVE"
+	}
+	return "LOCK TABLE " + string(d.QuoteIdent(nil, table)) + " IN " + m + " MODE"
 }
 
 func (postgresDialect) IndexesQuery(table string) string {
@@ -538,10 +543,12 @@ JOIN sys.tables rt ON rt.object_id = fkc.referenced_object_id
 JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id`
 }
 
-// LockTableSQL reads the table under an exclusive table lock held to the end
-// of the transaction (TABLOCKX, HOLDLOCK).
-func (d mssqlDialect) LockTableSQL(table string) string {
-	return "SELECT COUNT(*) FROM " + string(d.QuoteIdent(nil, table)) + " WITH (TABLOCKX, HOLDLOCK)"
+// LockTableSQL reads one row under an exclusive table lock held to the end of
+// the transaction (TABLOCKX, HOLDLOCK), whatever the mode: the exclusive lock
+// covers both. TOP (1) takes the lock without scanning the table; TOP (0) would
+// be answered without touching it and take no lock.
+func (d mssqlDialect) LockTableSQL(table string, _ dialect.LockMode) string {
+	return "SELECT TOP (1) 1 FROM " + string(d.QuoteIdent(nil, table)) + " WITH (TABLOCKX, HOLDLOCK)"
 }
 
 func (mssqlDialect) IndexesQuery(table string) string {

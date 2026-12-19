@@ -90,8 +90,10 @@ func TestAdoptReplansUnderLock(t *testing.T) {
 
 // TestAdoptSQLiteLockTouchesNoTable: on SQLite the adoption's write lock must not
 // be a statement on the previous table, which would run that table's delete
-// triggers and foreign key checks. Schemas those reject still adopt: a REFERENCES
-// to a column that isn't unique, and a trigger left pointing at a dropped table.
+// triggers and foreign key checks. Schemas those reject get past the lock: a
+// REFERENCES to a column that isn't unique adopts, and a trigger left pointing at
+// a dropped table adopts or fails at the rename with the rename's own error,
+// depending on the SQLite version.
 func TestAdoptSQLiteLockTouchesNoTable(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct{ name, ddl string }{
@@ -175,13 +177,18 @@ func (d sqliteForwarder) RenameTableSQL(from, to string) string {
 // tableLockingSQLite locks table by table, as Postgres and SQL Server do.
 type tableLockingSQLite struct{ sqliteForwarder }
 
-func (d tableLockingSQLite) LockTableSQL(t string) string {
+// LockTableSQL accepts only the exclusive mode that adoption must ask for; any
+// other renders a statement that fails, failing the adoption.
+func (d tableLockingSQLite) LockTableSQL(t string, mode dialect.LockMode) string {
+	if mode != dialect.LockExclusive {
+		return "SELECT adoption_must_lock_exclusively"
+	}
 	return "DELETE FROM " + string(d.QuoteIdent(nil, t)) + " WHERE 0"
 }
 
 // openTableLocking opens db on other's file with table locks and records every
-// statement it runs; hook, when set, runs before each one.
-func openTableLocking(t *testing.T, hook func(ev *liteorm.QueryEvent)) (db, other *liteorm.DB, stmts *[]string) {
+// statement it runs; hook, when set, runs before each one, then any extra observers.
+func openTableLocking(t *testing.T, hook func(ev *liteorm.QueryEvent), extra ...liteorm.Observer) (db, other *liteorm.DB, stmts *[]string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tablelock.db")
 	other, err := sqlite.Open(path)
@@ -202,7 +209,7 @@ func openTableLocking(t *testing.T, hook func(ev *liteorm.QueryEvent)) (db, othe
 				hook(ev)
 			}
 			return ctx
-		})))
+		})), liteorm.WithObserver(extra...))
 	return db, other, stmts
 }
 
@@ -279,6 +286,55 @@ func TestAdoptGivesUpWhenTablesKeepChanging(t *testing.T) {
 	}
 	if toggles != 3 {
 		t.Fatalf("attempts = %d, want 3", toggles)
+	}
+	if countRows(t, db, "ad_old_items") != 2 {
+		t.Fatal("the previous table lost rows")
+	}
+}
+
+// TestAdoptLockFailureLeadsTheError: the attempts run out with a lock that failed
+// on a table the adoption still needs (here a cancelled statement; in production a
+// lock timeout or a deadlock). The error reports that failure, not tables that
+// kept changing.
+func TestAdoptLockFailureLeadsTheError(t *testing.T) {
+	ctx := context.Background()
+	var other *liteorm.DB
+	var stmts *[]string
+	attempts, failLock := 0, false
+	db, other, stmts := openTableLocking(t, func(ev *liteorm.QueryEvent) {
+		if !firstLock(stmts, ev) {
+			return
+		}
+		attempts++
+		var err error
+		switch attempts {
+		case 1: // the current table appears after the plan
+			err = orm.AutoMigrate[adItem](ctx, other)
+		case 2: // and vanishes again
+			_, err = other.ExecContext(ctx, `DROP TABLE "ad_items"`)
+		case 3: // then the last attempt's lock on the previous table fails
+			failLock = true
+		}
+		if err != nil {
+			t.Errorf("other process: %v", err)
+		}
+	}, statementHook(func(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
+		if failLock {
+			failLock = false
+			cctx, cancel := context.WithCancel(ctx)
+			cancel()
+			return cctx
+		}
+		return ctx
+	}))
+	seedOldItems(t, other)
+
+	err := orm.AutoMigrate[adItem](ctx, db, orm.WithPreviousTableNames("ad_old_items"))
+	if err == nil || !strings.HasPrefix(err.Error(), `orm: adopt previous tables: lock "ad_old_items": `) || strings.Contains(err.Error(), "changed") {
+		t.Fatalf("err = %v, want the failed lock on ad_old_items to lead", err)
+	}
+	if attempts != 3 {
+		t.Fatalf("attempts = %d, want 3", attempts)
 	}
 	if countRows(t, db, "ad_old_items") != 2 {
 		t.Fatal("the previous table lost rows")

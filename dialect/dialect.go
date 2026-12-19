@@ -265,16 +265,34 @@ type TableRenamer interface {
 	RenameTableSQL(from, to string) string
 }
 
-// TableLocker is an optional capability for serialising writers of one table
+// LockMode is how much of a table a TableLocker statement locks.
+type LockMode int
+
+const (
+	// LockBlockWriters blocks every other writer of the table, including an
+	// insert into an empty table, and every other LockBlockWriters lock on it;
+	// readers go on.
+	LockBlockWriters LockMode = iota
+	// LockExclusive blocks every other access to the table, readers included —
+	// the lock DROP TABLE and ALTER TABLE take. Take it up front in a transaction
+	// that will drop or rename the table: starting from LockBlockWriters and
+	// upgrading at the DROP deadlocks with a session that read the table and then
+	// writes it.
+	LockExclusive
+)
+
+// TableLocker is an optional capability for serialising access to one table
 // inside a transaction. LockTableSQL returns a statement that, run in a
-// transaction, holds a lock on table until the transaction ends that blocks
-// every other writer, including an insert into an empty table, which row locks
-// cannot guard. The migration runner uses it to seed an empty ledger exactly
-// once under concurrent runners. SQLite needs no such statement (its first
-// write in a transaction already takes the database's write lock), so only
-// row-locking dialects implement it.
+// transaction, holds a lock of the given mode on table until the transaction
+// ends, so concurrent lockers queue on it and each then sees what the previous
+// one committed. A transaction that must create a single row exactly once (row
+// locks cannot guard an insert into an empty table) asks for LockBlockWriters;
+// one that changes the table's schema asks for LockExclusive. A dialect may
+// render a stronger lock than the mode asks for. SQLite needs no such statement
+// (its first write in a transaction already takes the database's write lock;
+// see DatabaseLocker), so only row-locking dialects implement it.
 type TableLocker interface {
-	LockTableSQL(table string) string
+	LockTableSQL(table string, mode LockMode) string
 }
 
 // DatabaseLocker is an optional capability for a dialect whose write lock covers
