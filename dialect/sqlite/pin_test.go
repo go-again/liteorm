@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -154,5 +155,65 @@ func TestPin_RejectsTransaction(t *testing.T) {
 
 	if _, _, _, err := sqlite.Pin(ctx, tx); err == nil {
 		t.Fatal("Pin of a transaction should return an error")
+	}
+}
+
+// sqlRecorder is an Observer that records the SQL of every statement it sees.
+type sqlRecorder struct {
+	mu  sync.Mutex
+	sql []string
+}
+
+func (r *sqlRecorder) BeforeQuery(ctx context.Context, _ *liteorm.QueryEvent) context.Context {
+	return ctx
+}
+
+func (r *sqlRecorder) AfterQuery(_ context.Context, ev *liteorm.QueryEvent) {
+	r.mu.Lock()
+	r.sql = append(r.sql, ev.SQL)
+	r.mu.Unlock()
+}
+
+func (r *sqlRecorder) saw(sql string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Contains(r.sql, sql)
+}
+
+// TestPin_InheritsObservers proves statements run on a handle from Pin or PinConn
+// pass through the observers registered on the source DB.
+func TestPin_InheritsObservers(t *testing.T) {
+	ctx := context.Background()
+	rec := &sqlRecorder{}
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "pinobs.db"), liteorm.WithObserver(rec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	bound, _, release, err := sqlite.Pin(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const viaPin = `CREATE TABLE via_pin (id INTEGER PRIMARY KEY)`
+	if _, err := bound.ExecContext(ctx, viaPin); err != nil {
+		t.Fatal(err)
+	}
+	_ = release()
+	if !rec.saw(viaPin) {
+		t.Error("observer did not see a statement run on the Pin handle")
+	}
+
+	bound, _, release, err = sqlite.PinConn(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const viaPinConn = `CREATE TABLE via_pinconn (id INTEGER PRIMARY KEY)`
+	if _, err := bound.ExecContext(ctx, viaPinConn); err != nil {
+		t.Fatal(err)
+	}
+	_ = release()
+	if !rec.saw(viaPinConn) {
+		t.Error("observer did not see a statement run on the PinConn handle")
 	}
 }

@@ -15,7 +15,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log/slog"
 
 	gosqlite "gosqlite.org"
 	liteorm "liteorm.org"
@@ -51,7 +50,7 @@ const (
 // sessions alike).
 func Capture(ctx context.Context, sess liteorm.Session, tables []string, fn func(ctx context.Context, s liteorm.Session) error) ([]byte, error) {
 	if db, ok := sqlite.RawDB(sess); ok { // remote quicSQL session
-		return captureRemote(ctx, db, tables, fn, logOptions(sess)...)
+		return captureRemote(ctx, db, tables, fn, observeOptions(sess)...)
 	}
 	bound, gc, release, err := sqlite.Pin(ctx, sess)
 	if err != nil {
@@ -181,18 +180,20 @@ func withRemote(ctx context.Context, db *sql.DB, fn func(changesetConn) error) e
 	return sqlite.WithRemoteConn(ctx, db, errRemoteUnsupported, fn)
 }
 
-// logOptions carries the session's logger configuration onto the WrapConn-bound
-// capture handle, so statements fn runs during a remote capture log the same way
-// the source DB does (matching how Pin propagates it on the local path).
-func logOptions(sess liteorm.Session) []liteorm.Option {
-	lc, ok := sess.(interface {
-		Logger() *slog.Logger
-		LogArgs() bool
-	})
+// observeOptions carries the session's logger, WithSQLArgs setting and observers
+// onto the WrapConn-bound capture handle, so statements fn runs during a remote
+// capture are logged and observed the same way as on the source DB (matching how
+// Pin propagates them on the local path).
+func observeOptions(sess liteorm.Session) []liteorm.Option {
+	db, ok := sess.(*liteorm.DB)
 	if !ok {
 		return nil
 	}
-	return []liteorm.Option{liteorm.WithLogger(lc.Logger()), liteorm.WithSQLArgs(lc.LogArgs())}
+	return []liteorm.Option{
+		liteorm.WithLogger(db.Logger()),
+		liteorm.WithSQLArgs(db.LogArgs()),
+		liteorm.WithObserver(db.Observers()...),
+	}
 }
 
 // captureRemote pins one connection, starts a server-side SESSION capture on it,

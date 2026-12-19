@@ -34,8 +34,9 @@ type QueryEvent struct {
 // (in reverse order), with the event's Duration, Rows, and Err filled in. Return
 // ctx unchanged from BeforeQuery when there is nothing to carry.
 //
-// Register observers with WithObserver. They fire for statements on a *DB and on
-// any transaction started from it.
+// Register observers with WithObserver. They fire for statements on a *DB, on
+// any transaction started from it, and on any handle pinned to one of its
+// connections (DB.RunPinned, and a backend's pinning accessors such as sqlite.Pin).
 type Observer interface {
 	BeforeQuery(ctx context.Context, ev *QueryEvent) context.Context
 	AfterQuery(ctx context.Context, ev *QueryEvent)

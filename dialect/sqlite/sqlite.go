@@ -144,7 +144,8 @@ func Conn(sess liteorm.Session) (*gosqlite.DB, bool) {
 // physical connection) and as the gosqlite *Conn — the receiver for connection-
 // scoped features such as the SESSION/changeset extension. Call release when
 // done to return the connection to the pool; until then the *Conn stays valid.
-// sess must be a *liteorm.DB opened by this package (not a transaction).
+// sess must be a *liteorm.DB opened by this package (not a transaction). The
+// bound DB inherits sess's logger, WithSQLArgs and observers.
 func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosqlite.Conn, release func() error, err error) {
 	parent, ok := sess.(*liteorm.DB)
 	if !ok {
@@ -169,11 +170,19 @@ func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosq
 		_ = sc.Close()
 		return nil, nil, nil, err
 	}
-	// Inherit the source DB's logging configuration so statements on the pinned
-	// connection (e.g. SESSION/changeset capture) log through the same logger,
-	// honoring WithLogger and WithSQLArgs rather than falling back to defaults.
-	return liteorm.New(&pinnedConn{sc: sc}, sqlgen.SQLite,
-		liteorm.WithLogger(parent.Logger()), liteorm.WithSQLArgs(parent.LogArgs())), gc, sc.Close, nil
+	return liteorm.New(&pinnedConn{sc: sc}, sqlgen.SQLite, inheritOptions(parent)...), gc, sc.Close, nil
+}
+
+// inheritOptions carries parent's statement observability onto a handle bound to
+// one of its connections: the logger, the WithSQLArgs setting and the observers.
+// Statements on the bound handle (e.g. SESSION/changeset capture) are then logged
+// and observed exactly as on parent.
+func inheritOptions(parent *liteorm.DB) []liteorm.Option {
+	return []liteorm.Option{
+		liteorm.WithLogger(parent.Logger()),
+		liteorm.WithSQLArgs(parent.LogArgs()),
+		liteorm.WithObserver(parent.Observers()...),
+	}
 }
 
 // PinConn acquires a single dedicated connection from sess's pool and returns it
@@ -182,7 +191,8 @@ func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosq
 // writes can join a transaction the caller drives on this connection (it is how
 // liteorm.org/dialect/sqlite/lob's InTx makes content writes atomic with the row).
 // Call release to return the connection to the pool. sess must be a *liteorm.DB
-// opened by this package; the bound DB inherits sess's logger and WithSQLArgs.
+// opened by this package; the bound DB inherits sess's logger, WithSQLArgs and
+// observers.
 func PinConn(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, sc *sql.Conn, release func() error, err error) {
 	parent, ok := sess.(*liteorm.DB)
 	if !ok {
@@ -196,8 +206,7 @@ func PinConn(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, sc *
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	bound = liteorm.New(&pinnedConn{sc: sc}, sqlgen.SQLite,
-		liteorm.WithLogger(parent.Logger()), liteorm.WithSQLArgs(parent.LogArgs()))
+	bound = liteorm.New(&pinnedConn{sc: sc}, sqlgen.SQLite, inheritOptions(parent)...)
 	return bound, sc, sc.Close, nil
 }
 

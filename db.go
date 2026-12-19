@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 
 	"liteorm.org/dialect"
 )
@@ -40,8 +41,9 @@ func WithLogger(l *slog.Logger) Option {
 // sensitive.
 func WithSQLArgs(v bool) Option { return func(db *DB) { db.logArgs = v } }
 
-// WithObserver registers observers invoked around every statement on the DB and
-// on any transaction started from it — the seam for tracing, metrics, or audit.
+// WithObserver registers observers invoked around every statement on the DB, on
+// any transaction started from it, and on any handle pinned to one of its
+// connections — the seam for tracing, metrics, or audit.
 // Observers run independently of statement logging (no log level gates them).
 // Multiple WithObserver options accumulate, in registration order. Note an
 // observer receives the real bind arguments in QueryEvent.Args regardless of
@@ -70,6 +72,12 @@ func (db *DB) Logger() *slog.Logger { return db.log }
 // (the WithSQLArgs setting). A backend that binds a DB to a specific connection
 // propagates it alongside Logger, so the bound handle logs identically.
 func (db *DB) LogArgs() bool { return db.logArgs }
+
+// Observers returns a copy of the observers registered with WithObserver, in
+// registration order. A backend that binds a DB to a specific connection passes
+// them on with WithObserver alongside Logger and LogArgs, so every statement on
+// the bound handle reaches the same observers.
+func (db *DB) Observers() []Observer { return slices.Clone(db.observers) }
 
 // Querier exposes the underlying backend Querier (for capability type-asserts).
 func (db *DB) Querier() Querier { return db.q }
