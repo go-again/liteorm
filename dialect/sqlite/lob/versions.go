@@ -7,7 +7,6 @@ import (
 
 	"gosqlite.org/blobstore"
 	liteorm "liteorm.org"
-	"liteorm.org/dialect/sqlite"
 )
 
 // Policy is a large object's version-retention policy.
@@ -41,7 +40,7 @@ func toBlobstorePolicy(p Policy) blobstore.Policy {
 // objectStore resolves the (pooled) store + object id for a row's field, requiring
 // the field to be allocated. Shared by the version helpers.
 func objectStore[T any](sess liteorm.Session, row *T, field string) (*blobstore.Store, int64, error) {
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return nil, 0, ErrUnsupportedBackend
 	}
@@ -53,7 +52,7 @@ func objectStore[T any](sess liteorm.Session, row *T, field string) (*blobstore.
 	if id == 0 {
 		return nil, 0, ErrNotAllocated
 	}
-	st, err := storeForField(g, b)
+	st, err := l.storeForField(b)
 	if err != nil {
 		return nil, 0, err
 	}

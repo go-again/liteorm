@@ -34,7 +34,7 @@ func WriteFrom[T any](ctx context.Context, sess liteorm.Session, row *T, field s
 		}
 		return writeFromRemote[T](ctx, sess, db, row, b, r)
 	}
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return 0, ErrUnsupportedBackend
 	}
@@ -42,7 +42,7 @@ func WriteFrom[T any](ctx context.Context, sess liteorm.Session, row *T, field s
 	if err != nil {
 		return 0, err
 	}
-	st, err := storeForField(g, b)
+	st, err := l.storeForField(b)
 	if err != nil {
 		return 0, err
 	}
@@ -60,7 +60,7 @@ func WriteFromTx[T any](ctx context.Context, tx *Tx, row *T, field string, r io.
 	if err != nil {
 		return 0, err
 	}
-	st, err := storeForField(tx.g, b)
+	st, err := tx.l.storeForField(b)
 	if err != nil {
 		return 0, err
 	}

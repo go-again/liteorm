@@ -7,7 +7,6 @@ import (
 
 	"gosqlite.org/blobstore"
 	liteorm "liteorm.org"
-	"liteorm.org/dialect/sqlite"
 	"liteorm.org/orm"
 	"liteorm.org/query"
 )
@@ -29,7 +28,7 @@ type Info struct {
 // a clone's cheapness visible. A field that was never written returns
 // ErrNotAllocated.
 func Stat[T any](ctx context.Context, sess liteorm.Session, row *T, field string) (Info, error) {
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return Info{}, ErrUnsupportedBackend
 	}
@@ -41,7 +40,7 @@ func Stat[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	if id == 0 {
 		return Info{}, ErrNotAllocated
 	}
-	st, err := storeForField(g, b)
+	st, err := l.storeForField(b)
 	if err != nil {
 		return Info{}, err
 	}
@@ -62,7 +61,7 @@ func Stat[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 // block-by-block. src must be allocated; dst's previous content, if any, is freed
 // and replaced by the clone's id (persisted to dst's row and struct).
 func Clone[T any](ctx context.Context, sess liteorm.Session, dst, src *T, field string) error {
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return ErrUnsupportedBackend
 	}
@@ -74,7 +73,7 @@ func Clone[T any](ctx context.Context, sess liteorm.Session, dst, src *T, field 
 	if srcID == 0 {
 		return ErrNotAllocated
 	}
-	st, err := storeForField(g, b)
+	st, err := l.storeForField(b)
 	if err != nil {
 		return err
 	}

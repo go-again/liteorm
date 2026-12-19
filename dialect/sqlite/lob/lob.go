@@ -16,7 +16,9 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime"
 	"sync"
+	"weak"
 
 	gosqlite "gosqlite.org"
 	"gosqlite.org/blobstore"
@@ -47,34 +49,75 @@ func provision(ctx context.Context, sess liteorm.Session, store string, opts orm
 			return bc.BlobProvision(ctx, store, opts.ChunkSize, compressName(opts.Compression), opts.Dedup)
 		})
 	}
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return ErrUnsupportedBackend
 	}
-	_, err := storeFor(g, store, opts.ChunkSize, opts.Compression, opts.Dedup)
+	_, err := l.store(store, opts.ChunkSize, opts.Compression, opts.Dedup)
 	return err
 }
 
-// storeCache memoizes opened Stores per (database, name), so repeated Open/Read
-// calls don't re-run blobstore's idempotent CREATE TABLE on every access. A Store
-// is safe for concurrent use and doesn't own the db, so caching it is sound.
-var storeCache sync.Map // map[cacheKey]*blobstore.Store
-
-type cacheKey struct {
-	db   *gosqlite.DB
-	name string
+// local is a session resolved to a database opened in-process by
+// dialect/sqlite: the handle the store cache is keyed by, and its gosqlite
+// database.
+type local struct {
+	db *liteorm.DB
+	g  *gosqlite.DB
 }
 
-// storeFor returns the (cached) Store for a database + name, opening it (which
-// idempotently creates the backing tables) on first use. chunkSize and
-// compression come from the column's resolved orm.LOBField; they configure the
-// Store that allocates new objects (both are frozen per object at Create), so a
-// Writer that may allocate must open with them. A store name maps to exactly one
-// column, so caching by (db, name) is sound.
-func storeFor(g *gosqlite.DB, name string, chunkSize int, compression orm.Compression, dedup bool) (*blobstore.Store, error) {
-	key := cacheKey{db: g, name: name}
+// localOf resolves sess to a local SQLite handle. It reports false for any other
+// backend, a remote session, and a transaction handle.
+func localOf(sess liteorm.Session) (local, bool) {
+	db, ok := sess.(*liteorm.DB)
+	if !ok {
+		return local{}, false
+	}
+	g, ok := sqlite.Conn(db)
+	if !ok {
+		return local{}, false
+	}
+	return local{db: db, g: g}, true
+}
+
+// storeCache memoizes opened Stores per handle and store name, so repeated
+// Open/Read calls don't re-run blobstore's idempotent CREATE TABLE on every
+// access. A Store is safe for concurrent use and doesn't own the database, so
+// caching it is sound. The cache is keyed by a weak pointer to the *liteorm.DB,
+// which no Store references, so it never keeps a handle alive: once the handle
+// is collected, a cleanup removes its stores (and with them the last reference
+// to its gosqlite database).
+var storeCache sync.Map // map[weak.Pointer[liteorm.DB]]*handleStores
+
+// handleStores is one handle's opened stores, by name.
+type handleStores struct {
+	mu     sync.Mutex
+	byName map[string]*blobstore.Store
+}
+
+func storesOf(db *liteorm.DB) *handleStores {
+	key := weak.Make(db)
 	if v, ok := storeCache.Load(key); ok {
-		return v.(*blobstore.Store), nil
+		return v.(*handleStores)
+	}
+	v, loaded := storeCache.LoadOrStore(key, &handleStores{byName: map[string]*blobstore.Store{}})
+	if !loaded {
+		runtime.AddCleanup(db, func(k weak.Pointer[liteorm.DB]) { storeCache.Delete(k) }, key)
+	}
+	return v.(*handleStores)
+}
+
+// store returns the (cached) Store for name, opening it (which idempotently
+// creates the backing tables) on first use. chunkSize and compression come from
+// the column's resolved orm.LOBField; they configure the Store that allocates new
+// objects (both are frozen per object at Create), so a Writer that may allocate
+// must open with them. A store name maps to exactly one column, so caching by
+// name is sound.
+func (l local) store(name string, chunkSize int, compression orm.Compression, dedup bool) (*blobstore.Store, error) {
+	hs := storesOf(l.db)
+	hs.mu.Lock()
+	defer hs.mu.Unlock()
+	if st, ok := hs.byName[name]; ok {
+		return st, nil
 	}
 	var opts []blobstore.Option
 	if chunkSize > 0 {
@@ -86,17 +129,17 @@ func storeFor(g *gosqlite.DB, name string, chunkSize int, compression orm.Compre
 	if dedup {
 		opts = append(opts, blobstore.WithDedup())
 	}
-	st, err := blobstore.Open(g, name, opts...)
+	st, err := blobstore.Open(l.g, name, opts...)
 	if err != nil {
 		return nil, err
 	}
-	actual, _ := storeCache.LoadOrStore(key, st)
-	return actual.(*blobstore.Store), nil
+	hs.byName[name] = st
+	return st, nil
 }
 
-// storeForField is storeFor with the options taken from a resolved field binding.
-func storeForField(g *gosqlite.DB, b binding) (*blobstore.Store, error) {
-	return storeFor(g, b.store, b.lf.ChunkSize, b.lf.Compression, b.lf.Dedup)
+// storeForField is store with the options taken from a resolved field binding.
+func (l local) storeForField(b binding) (*blobstore.Store, error) {
+	return l.store(b.store, b.lf.ChunkSize, b.lf.Compression, b.lf.Dedup)
 }
 
 // toBlobstoreCompression maps the backend-neutral orm.Compression onto the
@@ -185,7 +228,7 @@ func ensure[T any](ctx context.Context, sess liteorm.Session, c creator, rv refl
 // sets the at-rest compression of the object allocated on first use, overriding
 // the field's tag default for that object only.
 func Open[T any](ctx context.Context, sess liteorm.Session, row *T, field string, opts ...Option) (*blobstore.Writer, error) {
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return nil, ErrUnsupportedBackend
 	}
@@ -193,7 +236,7 @@ func Open[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	if err != nil {
 		return nil, err
 	}
-	st, err := storeForField(g, b)
+	st, err := l.storeForField(b)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +250,7 @@ func Open[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 // Read returns an io.ReaderAt+io.Closer over the row's large-object content.
 // A field that has never been written returns ErrNotAllocated (treat as empty).
 func Read[T any](ctx context.Context, sess liteorm.Session, row *T, field string) (*blobstore.Reader, error) {
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return nil, ErrUnsupportedBackend
 	}
@@ -219,7 +262,7 @@ func Read[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	if id == 0 {
 		return nil, ErrNotAllocated
 	}
-	st, err := storeForField(g, b)
+	st, err := l.storeForField(b)
 	if err != nil {
 		return nil, err
 	}
@@ -239,11 +282,11 @@ func Size[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	if db, ok := sqlite.RawDB(sess); ok { // remote
 		return sizeRemote(ctx, db, b.store, id)
 	}
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return 0, ErrUnsupportedBackend
 	}
-	st, err := storeForField(g, b)
+	st, err := l.storeForField(b)
 	if err != nil {
 		return 0, err
 	}
@@ -254,7 +297,7 @@ func Size[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 // shrinking), allocating the object first if needed. A WithCompression option
 // sets the at-rest compression of the object if this call is what allocates it.
 func Truncate[T any](ctx context.Context, sess liteorm.Session, row *T, field string, size int64, opts ...Option) error {
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return ErrUnsupportedBackend
 	}
@@ -266,7 +309,7 @@ func Truncate[T any](ctx context.Context, sess liteorm.Session, row *T, field st
 	if size == 0 && rv.FieldByIndex(b.lf.Index).Int() == 0 {
 		return nil // already empty + unallocated
 	}
-	st, err := storeForField(g, b)
+	st, err := l.storeForField(b)
 	if err != nil {
 		return err
 	}
@@ -288,7 +331,7 @@ func Drop[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	if db, ok := sqlite.RawDB(sess); ok { // remote
 		return dropRemote[T](ctx, sess, db, row, b)
 	}
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return ErrUnsupportedBackend
 	}
@@ -298,7 +341,7 @@ func Drop[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	if id == 0 {
 		return nil
 	}
-	st, err := storeForField(g, b)
+	st, err := l.storeForField(b)
 	if err != nil {
 		return err
 	}

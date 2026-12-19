@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"time"
 
-	gosqlite "gosqlite.org"
 	"gosqlite.org/blobstore"
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
@@ -29,7 +28,7 @@ type TxWriter interface {
 // content writes, so they commit or roll back together.
 type Tx struct {
 	sess *liteorm.DB
-	g    *gosqlite.DB
+	l    local
 	sc   *sql.Conn
 }
 
@@ -53,7 +52,7 @@ func (tx *Tx) Session() liteorm.Session { return tx.sess }
 // provisioned) and keep the pool at more than one connection (the default), since
 // the transaction holds one connection for its duration.
 func InTx(ctx context.Context, sess liteorm.Session, fn func(tx *Tx) error) error {
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return ErrUnsupportedBackend
 	}
@@ -71,7 +70,7 @@ func InTx(ctx context.Context, sess liteorm.Session, fn func(tx *Tx) error) erro
 			rollbackOrDiscard(ctx, sc)
 		}
 	}()
-	if err := fn(&Tx{sess: bound, g: g, sc: sc}); err != nil {
+	if err := fn(&Tx{sess: bound, l: l, sc: sc}); err != nil {
 		return err
 	}
 	if _, err := sc.ExecContext(ctx, "COMMIT"); err != nil {
@@ -107,7 +106,7 @@ func OpenTx[T any](ctx context.Context, tx *Tx, row *T, field string, opts ...Op
 	if err != nil {
 		return nil, err
 	}
-	st, err := storeForField(tx.g, b)
+	st, err := tx.l.storeForField(b)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +132,7 @@ func DropTx[T any](ctx context.Context, tx *Tx, row *T, field string) error {
 	if id == 0 {
 		return nil
 	}
-	st, err := storeForField(tx.g, b)
+	st, err := tx.l.storeForField(b)
 	if err != nil {
 		return err
 	}

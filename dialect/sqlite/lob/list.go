@@ -7,7 +7,6 @@ import (
 
 	"gosqlite.org/blobstore"
 	"liteorm.org"
-	"liteorm.org/dialect/sqlite"
 )
 
 // Object is a stored large object as reported by the enumeration functions: its
@@ -30,11 +29,11 @@ func enumStore[T any](sess liteorm.Session, field string) (*blobstore.Store, err
 	if err != nil {
 		return nil, err
 	}
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return nil, ErrUnsupportedBackend
 	}
-	return storeForField(g, b)
+	return l.storeForField(b)
 }
 
 func toObject(r blobstore.ObjectRecord) Object {

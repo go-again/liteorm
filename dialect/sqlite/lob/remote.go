@@ -77,11 +77,11 @@ func ReadAll[T any](ctx context.Context, sess liteorm.Session, row *T, field str
 		})
 		return data, err
 	}
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return nil, ErrUnsupportedBackend
 	}
-	st, err := storeForField(g, b)
+	st, err := l.storeForField(b)
 	if err != nil {
 		return nil, err
 	}
