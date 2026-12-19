@@ -70,8 +70,10 @@ func TestUpdateReturningOutputOrder(t *testing.T) {
 	}
 }
 
-// TestOutputTypes: the table-variable column types come from the Go types of
-// the model's fields, with text unbounded; other dialects need none.
+// TestOutputTypes: the table-variable column types come from the storage types
+// of the model's fields, with text unbounded: a codec'd field takes its codec's
+// storage type, and an explicit `type:` tag is used as written. Other dialects
+// need none.
 func TestOutputTypes(t *testing.T) {
 	type typed struct {
 		ID      int64
@@ -82,10 +84,14 @@ func TestOutputTypes(t *testing.T) {
 		Data    []byte
 		Created time.Time
 		Extra   any
+		Tags    []string       `orm:"tags,codec:gob"`
+		Meta    map[string]any `orm:"meta,codec:json"`
+		Seen    time.Time      `orm:"seen,codec:unixtime"`
+		Ref     string         `orm:"ref,type:uniqueidentifier"`
 	}
-	cols := []string{"id", "name", "nick", "small", "ok", "data", "created", "extra"}
+	cols := []string{"id", "name", "nick", "small", "ok", "data", "created", "extra", "tags", "meta", "seen", "ref"}
 	got := outputTypes[typed](sqlgen.MSSQL, cols)
-	want := []string{"BIGINT", "NVARCHAR(MAX)", "NVARCHAR(MAX)", "INT", "BIT", "VARBINARY(MAX)", "DATETIME2", "NVARCHAR(MAX)"}
+	want := []string{"BIGINT", "NVARCHAR(MAX)", "NVARCHAR(MAX)", "INT", "BIT", "VARBINARY(MAX)", "DATETIME2", "NVARCHAR(MAX)", "VARBINARY(MAX)", "NVARCHAR(MAX)", "BIGINT", "uniqueidentifier"}
 	if !slices.Equal(got, want) {
 		t.Errorf("outputTypes = %v, want %v", got, want)
 	}

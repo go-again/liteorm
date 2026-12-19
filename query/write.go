@@ -3,7 +3,6 @@ package query
 import (
 	"context"
 	"fmt"
-	"reflect"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -225,19 +224,26 @@ func requireWhere[T any](verb string, where []sqlgen.Expr) error {
 }
 
 // outputTypes returns, on an OUTPUT dialect, the SQL type of each returned
-// column for the table variable the rows are collected in, derived from the Go
-// type of T's field for that column. It returns nil on other dialects.
+// column for the table variable the rows are collected in. A field whose tag
+// declares a column type with `type:` gets that type, so the value comes back
+// exactly as a plain SELECT of the column returns it; any other field gets the
+// type for the Go type of its stored value (its codec's storage type, for a
+// field with a codec). It returns nil on other dialects.
 func outputTypes[T any](d dialect.Dialect, cols []string) []string {
 	if !d.Features().Has(dialect.FeatOutput) {
 		return nil
 	}
 	types := make([]string, len(cols))
-	for i, v := range scan.Values(new(T), cols) {
-		goType := ""
-		if v != nil {
-			goType = scan.GoTypeName(reflect.TypeOf(v))
+	for i, col := range cols {
+		goType, sqlType, ok := scan.StorageType[T](col)
+		switch {
+		case sqlType != "":
+			types[i] = sqlType
+		case ok:
+			types[i] = sqlgen.OutputColumnType(d, scan.GoTypeName(goType))
+		default:
+			types[i] = sqlgen.OutputColumnType(d, "")
 		}
-		types[i] = sqlgen.OutputColumnType(d, goType)
 	}
 	return types
 }
