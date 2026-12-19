@@ -76,16 +76,7 @@ For a row-level, replayable trail on SQLite specifically, [changesets](sqlite-ch
 
 ## Keep secrets out of logs
 
-Statement [logging](logging.md) records bind argument values by default, which is what makes a query traceable — but in a sensitive environment that can leak secrets into your logs. Redact argument values (only their count is logged) with `WithSQLArgs(false)`:
-
-```go
-db, _ := sqlite.Open("app.db",
-	liteorm.WithLogger(logger),
-	liteorm.WithSQLArgs(false), // statements log arg counts, not values
-)
-```
-
-Two more log-side protections apply automatically: large bind values are bounded (a `string` over 256 bytes is truncated to a preview, a `[]byte` over 256 bytes becomes a `<N bytes>` summary), and streamed [large-object](large-objects.md) content never appears at all — an `orm.LOB` field binds an id, not the payload. Remember that `WithSQLArgs(false)` affects the built-in log only; an observer forwarding `QueryEvent.Args` to another sink must do its own redaction.
+Statement logging records bind argument values by default. In a sensitive environment, open the database with `liteorm.WithSQLArgs(false)` so only their count is logged, and redact in any query observer that forwards arguments, which always sees the real values; see [argument values and secrets](logging.md#argument-values-and-secrets).
 
 ## See also
 

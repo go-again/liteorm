@@ -113,7 +113,7 @@ rows, _ := query.Select[Item](db).Filter(query.Col[string]("id").HasPrefix(idPre
 
 ## Project whether a related row exists
 
-`ExistsField` projects a correlated EXISTS as a boolean column (portable `CASE WHEN EXISTS …`), correlated with the typed `EqCol`:
+A boolean column saying whether a correlated subquery matches; see [subqueries: IN and EXISTS](query-joins.md#subqueries-in-and-exists):
 
 ```go
 hasComment := query.ExistsField("has_comment",

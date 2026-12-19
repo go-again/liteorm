@@ -92,6 +92,8 @@ db, _ := sqlite.Open("app.db", liteorm.WithLogger(devlog.New(os.Stderr, nil)), l
 
 Large bind values are bounded automatically: a `string` over 256 bytes is truncated to a preview with a byte-count marker, and a `[]byte` over 256 bytes is replaced with a `<N bytes>` summary — so a statement that binds a multi-megabyte blob or text never dumps the whole payload into the log. One consequence for a custom slog handler: an over-cap `[]byte` arrives as that summary *string*, not as `[]byte`, so don't assume blob args keep their Go type. Streamed large-object content never appears at all — an `orm.LOB` field binds an id, not the bytes.
 
+`WithSQLArgs(false)` redacts the statement log only. A [query observer](observability.md) always receives the real `QueryEvent.Args`, so an observer that forwards arguments to a tracing, metrics or audit sink must redact sensitive values itself.
+
 ## What gets logged
 
 Statements run through a `liteorm.Session` (a `*DB` or a transaction) are logged — that covers both the `query` and `orm` front-ends and raw `ExecContext`/`QueryContext`/`query.Raw`, including statements inside a transaction. A connection pinned with `sqlite.Pin` (for SESSION/changeset capture) inherits the database's logger and `WithSQLArgs` setting, so its statements log identically.
