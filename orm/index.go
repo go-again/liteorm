@@ -288,10 +288,13 @@ func resolveIndexes(s *Schema) error {
 		}
 	}
 	// A single-column index on a column that already carries a single-column
-	// unique index is redundant and is not emitted.
+	// unique index over every row is redundant and is not emitted. A unique
+	// index that constrains only some rows — one with a predicate, or one scoped
+	// to live rows under soft delete — can't serve lookups over all rows, so the
+	// plain index is kept beside it.
 	soleUnique := map[string]bool{}
 	for _, ix := range unique {
-		if len(ix.Columns) == 1 {
+		if len(ix.Columns) == 1 && ix.Where == "" && !ix.LiveRowsOnly {
 			soleUnique[strings.ToLower(ix.Columns[0])] = true
 		}
 	}

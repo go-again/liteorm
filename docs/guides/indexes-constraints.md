@@ -81,7 +81,7 @@ type Event struct {
 }
 ```
 
-A column tagged both `unique` and `index` gets only the unique index, which already serves lookups.
+A column tagged both `unique` and `index` gets only the unique index, which already serves lookups — when that unique index covers every row. A unique index that constrains only some rows, one with a `where:` predicate or one scoped to live rows on a [soft-delete](soft-delete.md) model, can't serve a lookup over all rows, so the plain index is created beside it.
 
 ## Composite indexes
 
