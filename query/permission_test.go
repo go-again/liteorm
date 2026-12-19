@@ -86,3 +86,79 @@ func TestReturningOmitsUnreadableColumns(t *testing.T) {
 		t.Errorf("delete returning: %s", got)
 	}
 }
+
+// permDoc has a readonly field, a create-only field and an update-only field.
+type permDoc struct {
+	ID      int64
+	Title   string
+	Views   int    `orm:"views,readonly"`
+	Born    string `gorm:"column:born;<-:create"`
+	Touched string `gorm:"column:touched;<-:update"`
+}
+
+func (permDoc) TableName() string { return "perm_docs" }
+
+// TestRepoWritesHonourPermissions: Insert and InsertMany write only the
+// creatable columns, Update sets only the updatable ones, and an upsert whose
+// only non-conflict column is create-only has nothing to update.
+func TestRepoWritesHonourPermissions(t *testing.T) {
+	ctx := context.Background()
+	v := &permDoc{ID: 1, Title: "t", Views: 9, Born: "b", Touched: "u"}
+	cases := []struct {
+		name string
+		run  func(r *Repo[permDoc]) error
+		want string
+	}{
+		{"Insert", func(r *Repo[permDoc]) error { return r.Insert(ctx, v) },
+			`INSERT INTO "perm_docs" ("title", "born") VALUES (?, ?)`},
+		{"InsertMany", func(r *Repo[permDoc]) error { return r.InsertMany(ctx, []permDoc{*v, *v}) },
+			`INSERT INTO "perm_docs" ("title", "born") VALUES (?, ?), (?, ?)`},
+		{"Update", func(r *Repo[permDoc]) error { return r.Update(ctx, v) },
+			`UPDATE "perm_docs" SET "title" = ?, "touched" = ? WHERE "id" = ?`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fs := &fakeSession{d: sqlgen.SQLite}
+			if err := c.run(NewRepo[permDoc](fs)); err != nil {
+				t.Fatal(err)
+			}
+			if got := fs.queries[0]; !strings.HasPrefix(got, c.want) {
+				t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
+			}
+		})
+	}
+	fs := &fakeSession{d: sqlgen.SQLite}
+	if err := NewRepo[permDoc](fs).Upsert(ctx, v, OnConflict("title")); err == nil {
+		t.Errorf("upsert with nothing updatable: want an error, ran %v", fs.queries)
+	}
+}
+
+// TestRepoUpsertUpdatesOnlyUpdatableColumns: an upsert inserts the creatable
+// columns and, by default, updates those of them that are updatable; an
+// explicit update column the permissions exclude is an error.
+func TestRepoUpsertUpdatesOnlyUpdatableColumns(t *testing.T) {
+	ctx := context.Background()
+	type permRow struct {
+		ID    int64
+		Slug  string
+		Title string
+		Views int    `orm:"views,readonly"`
+		Born  string `gorm:"column:born;<-:create"`
+		Edit  string `gorm:"column:edit;<-:update"`
+	}
+	v := &permRow{Slug: "s", Title: "t", Views: 9, Born: "b", Edit: "e"}
+	fs := &fakeSession{d: sqlgen.SQLite}
+	if err := NewRepo[permRow](fs).Upsert(ctx, v, OnConflict("slug")); err != nil {
+		t.Fatal(err)
+	}
+	want := `INSERT INTO "perm_row" ("slug", "title", "born") VALUES (?, ?, ?) ON CONFLICT ("slug") DO UPDATE SET "title" = EXCLUDED."title" RETURNING "id"`
+	if got := fs.queries[0]; got != want {
+		t.Errorf("upsert:\n got %s\nwant %s", got, want)
+	}
+	for _, col := range []string{"views", "born", "edit"} {
+		err := NewRepo[permRow](fs).Upsert(ctx, v, OnConflict("slug").DoUpdate("title", col))
+		if err == nil {
+			t.Errorf("DoUpdate(%q): want an error, ran %s", col, fs.queries[len(fs.queries)-1])
+		}
+	}
+}

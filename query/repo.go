@@ -22,8 +22,11 @@ func NewRepo[T any](sess liteorm.Session) *Repo[T] { return &Repo[T]{sess: sess}
 
 // Insert inserts v, reading the generated primary key back via RETURNING (or a
 // plain exec where the dialect lacks it). v is updated in place on RETURNING.
+// It writes every creatable column: not the auto-increment key, and not a field
+// whose permissions exclude creates (orm readonly, gorm -> or <-:false,
+// update-only <-:update), which the database fills with its default.
 func (r *Repo[T]) Insert(ctx context.Context, v *T) error {
-	cols := scan.Columns[T](true) // omit auto-increment PK
+	cols := scan.CreateColumns[T]()
 	row, err := scan.EncodeValues(v, cols)
 	if err != nil {
 		return err
@@ -37,8 +40,9 @@ func (r *Repo[T]) Insert(ctx context.Context, v *T) error {
 }
 
 // InsertMany inserts vs in bulk: the backend's BulkInserter (pgx native CopyFrom)
-// when available, else chunked multi-row VALUES. It does not read primary keys
-// back (use Insert per row when you need the generated id).
+// when available, else chunked multi-row VALUES. It writes the columns Insert
+// does. It does not read primary keys back (use Insert per row when you need the
+// generated id).
 func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
 	if len(vs) == 0 {
 		return nil
@@ -46,7 +50,7 @@ func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
 	if err := scan.ModelError[T](); err != nil {
 		return err
 	}
-	cols := scan.Columns[T](true)
+	cols := scan.CreateColumns[T]()
 	table := tableName[T]()
 	if bi, ok := bulkInserter(r.sess); ok {
 		_, err := bi.CopyFrom(ctx, table, cols, &sliceRowSource[T]{vs: vs, cols: cols})
@@ -99,18 +103,25 @@ func (s *sliceRowSource[T]) Values() ([]any, error) {
 }
 func (s *sliceRowSource[T]) Err() error { return nil }
 
-// Upsert inserts v or, on conflict with oc.Columns, updates oc.Update (defaulting
-// to all non-conflict insert columns). It returns an error, before running
-// anything, for a shape the dialect can't express: no columns left to update; on
-// SQL Server (MERGE) no conflict columns, or a conflict or update column that
-// isn't inserted (such as the auto-increment primary key); on MySQL a DoNothing
-// with no conflict column.
+// Upsert inserts v or, on conflict with oc.Columns, updates oc.Update. It
+// inserts the columns Insert writes; the default update list is every inserted
+// column that is neither a conflict column nor excluded from updates by its
+// field's permissions (orm readonly, gorm -> or <-:false, create-only
+// <-:create). An explicit update column of a field that is not both creatable
+// and updatable is an error. It returns an error, before running anything, for
+// a shape the dialect can't express: no columns left to update; on SQL Server
+// (MERGE) no conflict columns, or a conflict or update column that isn't
+// inserted (such as the auto-increment primary key); on MySQL a DoNothing with
+// no conflict column.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
-	cols := scan.Columns[T](true)
+	cols := scan.CreateColumns[T]()
 	update := oc.Update
 	if !oc.Nothing {
+		updatable := scan.UpdateColumns[T]()
 		if len(update) == 0 {
-			update = subtract(cols, oc.Columns)
+			update = slices.DeleteFunc(subtract(cols, oc.Columns), func(c string) bool { return !slices.Contains(updatable, c) })
+		} else if err := checkUpsertUpdate[T](update, cols, updatable); err != nil {
+			return err
 		}
 		if len(update) == 0 {
 			return fmt.Errorf("liteorm: upsert has no columns to update")
@@ -127,6 +138,22 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
 		OnConflict: &sqlgen.Conflict{Columns: oc.Columns, Update: update, Nothing: oc.Nothing},
 	}
 	return InsertCapturingPK(ctx, r.sess, ins, v)
+}
+
+// checkUpsertUpdate rejects an explicit upsert update column whose field's
+// permissions keep it out of the insert or the update. A column T does not map,
+// and the auto-increment key, are left to the dialect.
+func checkUpsertUpdate[T any](update, inserted, updatable []string) error {
+	written := scan.Columns[T](true)
+	for _, u := range update {
+		if !slices.Contains(written, u) {
+			continue
+		}
+		if !slices.Contains(inserted, u) || !slices.Contains(updatable, u) {
+			return fmt.Errorf("liteorm: upsert on %q cannot update column %q: its field is not both creatable and updatable", tableName[T](), u)
+		}
+	}
+	return nil
 }
 
 // Find returns all rows matching the typed predicates.
@@ -325,13 +352,15 @@ func pkWhereExprs[T any](v *T, pks []string, d dialect.Dialect) []sqlgen.Expr {
 	return out
 }
 
-// Update writes v's non-key columns to the row identified by its primary key.
+// Update writes v's updatable columns to the row identified by its primary key:
+// not the auto-increment key, and not a field whose permissions exclude updates
+// (orm readonly, gorm -> or <-:false, create-only <-:create).
 func (r *Repo[T]) Update(ctx context.Context, v *T) error {
 	pks := scan.PrimaryKeys[T]()
 	if len(pks) == 0 {
 		return fmt.Errorf("liteorm: type %T has no primary key", *v)
 	}
-	cols := scan.Columns[T](true) // non-auto-PK columns
+	cols := scan.UpdateColumns[T]()
 	vals, err := scan.EncodeValues(v, cols)
 	if err != nil {
 		return err
