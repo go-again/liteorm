@@ -131,3 +131,73 @@ func TestForeignKeysPragmaSet(t *testing.T) {
 		}
 	}
 }
+
+// TestSplitStatementsBlockDepth: END CASE closes one level, a BEGIN that starts
+// a transaction opens none, and only the object-kind position of a CREATE
+// statement decides whether it has a BEGIN … END body.
+func TestSplitStatementsBlockDepth(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{"mysql END CASE", "CREATE PROCEDURE p(v int) BEGIN CASE v WHEN 1 THEN SELECT 1; ELSE SELECT 2; END CASE; SELECT 3; END; SELECT 4;",
+			[]string{"CREATE PROCEDURE p(v int) BEGIN CASE v WHEN 1 THEN SELECT 1; ELSE SELECT 2; END CASE; SELECT 3; END", "SELECT 4"}},
+		{"CASE right after a block END", "CREATE PROCEDURE p(v int) BEGIN BEGIN SELECT 1; END; CASE v WHEN 1 THEN SELECT 2; END CASE; END; SELECT 5;",
+			[]string{"CREATE PROCEDURE p(v int) BEGIN BEGIN SELECT 1; END; CASE v WHEN 1 THEN SELECT 2; END CASE; END", "SELECT 5"}},
+		{"t-sql BEGIN TRAN", "CREATE PROCEDURE p AS BEGIN BEGIN TRAN; UPDATE t SET a = 1; COMMIT; END; SELECT 1;",
+			[]string{"CREATE PROCEDURE p AS BEGIN BEGIN TRAN; UPDATE t SET a = 1; COMMIT; END", "SELECT 1"}},
+		{"t-sql BEGIN TRANSACTION and DISTRIBUTED", "CREATE PROC p AS BEGIN BEGIN TRANSACTION; BEGIN DISTRIBUTED TRANSACTION; COMMIT; COMMIT; END; SELECT 2;",
+			[]string{"CREATE PROC p AS BEGIN BEGIN TRANSACTION; BEGIN DISTRIBUTED TRANSACTION; COMMIT; COMMIT; END", "SELECT 2"}},
+		{"BEGIN WORK", "CREATE PROCEDURE p() BEGIN BEGIN WORK; COMMIT; END; SELECT 3;",
+			[]string{"CREATE PROCEDURE p() BEGIN BEGIN WORK; COMMIT; END", "SELECT 3"}},
+		{"keyword-named columns in a table", "CREATE TABLE ev (id int, trigger text, begin int); SELECT 11;",
+			[]string{"CREATE TABLE ev (id int, trigger text, begin int)", "SELECT 11"}},
+		{"view selecting a keyword-named column", "CREATE DEFINER = CURRENT_USER() VIEW v AS SELECT trigger, begin FROM ev; SELECT 12;",
+			[]string{"CREATE DEFINER = CURRENT_USER() VIEW v AS SELECT trigger, begin FROM ev", "SELECT 12"}},
+		{"definer user@host", "CREATE DEFINER = admin@localhost TRIGGER tr AFTER INSERT ON t FOR EACH ROW BEGIN SELECT 1; END; SELECT 13;",
+			[]string{"CREATE DEFINER = admin@localhost TRIGGER tr AFTER INSERT ON t FOR EACH ROW BEGIN SELECT 1; END", "SELECT 13"}},
+		{"quoted definer", "CREATE DEFINER='a'@'%' PROCEDURE p() BEGIN SELECT 1; END; SELECT 14;",
+			[]string{"CREATE DEFINER='a'@'%' PROCEDURE p() BEGIN SELECT 1; END", "SELECT 14"}},
+		{"or alter proc", "CREATE OR ALTER PROC p AS BEGIN SELECT 1; END; SELECT 15;",
+			[]string{"CREATE OR ALTER PROC p AS BEGIN SELECT 1; END", "SELECT 15"}},
+		{"or replace temporary function", "CREATE OR REPLACE TEMPORARY FUNCTION f() RETURNS int BEGIN RETURN 1; END; SELECT 16;",
+			[]string{"CREATE OR REPLACE TEMPORARY FUNCTION f() RETURNS int BEGIN RETURN 1; END", "SELECT 16"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := splitStatements(c.in); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("\n got: %q\nwant: %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestParseStatementsBlockChecks: a StatementBegin block runs as one statement,
+// and the refusal checks see the statements inside it, up to the first one
+// with a BEGIN … END body (whose end the splitter may misread).
+func TestParseStatementsBlockChecks(t *testing.T) {
+	cases := []struct {
+		name   string
+		in     string
+		checks []string
+	}{
+		{"rebuild behind a comment", "-- +goose StatementBegin\n-- rebuild\nPRAGMA foreign_keys=OFF;\nDROP TABLE parent;\n-- +goose StatementEnd",
+			[]string{"PRAGMA foreign_keys=OFF", "DROP TABLE parent"}},
+		{"transaction control", "-- +goose StatementBegin\nBEGIN;\nCREATE TABLE x (a int);\nCOMMIT;\n-- +goose StatementEnd",
+			[]string{"BEGIN", "CREATE TABLE x (a int)", "COMMIT"}},
+		{"checks stop at a body", "-- +goose StatementBegin\nPRAGMA foreign_keys=OFF;\nCREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO a (end) VALUES (1); END;\n-- +goose StatementEnd",
+			[]string{"PRAGMA foreign_keys=OFF", "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO a (end) VALUES (1)"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			stmts, err := parseStatements(c.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(stmts) != 1 || !reflect.DeepEqual(stmts[0].checks, c.checks) {
+				t.Errorf("\n got: %+v\nwant one statement checking %q", stmts, c.checks)
+			}
+		})
+	}
+}

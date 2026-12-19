@@ -7,7 +7,7 @@ import (
 
 // statement is one statement of a step: sql is what runs, and checks are the
 // statements the refusal checks look at, which is sql itself or, for a goose
-// StatementBegin … StatementEnd block, every statement inside the block.
+// StatementBegin … StatementEnd block, the statements inside the block.
 type statement struct {
 	sql    string
 	checks []string
@@ -35,7 +35,9 @@ func splitStatements(sql string) []string {
 //
 // Lines between goose's -- +goose StatementBegin and -- +goose StatementEnd (or
 // sql-migrate's -- +migrate StatementBegin / StatementEnd) form one statement,
-// run verbatim without its trailing ';'. As in goose, the markers are read line
+// run verbatim without its trailing ';'; the refusal checks see each statement
+// inside it, up to and including the first one with a BEGIN … END body. As in
+// goose, the markers are read line
 // by line, whatever precedes them, and a StatementBegin without its
 // StatementEnd (or the reverse) is an error. The rest of the body is split by
 // splitPlain.
@@ -46,15 +48,23 @@ func parseStatements(sql string) ([]statement, error) {
 	flush := func() {
 		text := strings.Join(lines, "\n")
 		lines = lines[:0]
+		subs, body := splitPlain(text)
 		if !inBlock {
-			for _, s := range splitPlain(text) {
+			for _, s := range subs {
 				out = append(out, statement{sql: s, checks: []string{s}})
 			}
 			return
 		}
+		// A block is often marked because its BEGIN … END body is one the
+		// splitter would cut, so the split is trusted only up to the first
+		// statement with such a body; the rest of the block is taken to be that
+		// body.
+		if body >= 0 {
+			subs = subs[:body+1]
+		}
 		s := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text), ";"))
 		if s != "" {
-			out = append(out, statement{sql: s, checks: splitPlain(text)})
+			out = append(out, statement{sql: s, checks: subs})
 		}
 	}
 	for ln := range strings.SplitSeq(sql, "\n") {
@@ -91,28 +101,37 @@ func parseStatements(sql string) ([]statement, error) {
 // comments, and Postgres dollar-quoted bodies ($tag$...$tag$), so
 // function/trigger definitions survive intact. Comments are dropped.
 //
-// It also keeps a BEGIN … END body together: inside a CREATE TRIGGER,
-// CREATE PROCEDURE or CREATE FUNCTION statement, ';' does not split while a
-// BEGIN (or CASE) is open; END closes it, except END IF / END LOOP / END WHILE /
-// END REPEAT, which close constructs that never opened a level.
-func splitPlain(sql string) []string {
-	var stmts []string
+// It also keeps a BEGIN … END body together: in a CREATE [OR REPLACE | OR
+// ALTER] [TEMP | TEMPORARY] [DEFINER = user] TRIGGER, PROCEDURE (PROC) or
+// FUNCTION statement, ';' does not split while a BEGIN (or CASE) is open. END
+// closes one, except END IF / END LOOP / END WHILE / END REPEAT, which close
+// constructs that never opened a level; the CASE of END CASE and a BEGIN that
+// starts a transaction (BEGIN TRAN, TRANSACTION, DISTRIBUTED or WORK) open
+// none. body is the index of the first statement in which a BEGIN … END body
+// was tracked, or -1.
+func splitPlain(sql string) (stmts []string, body int) {
 	var b strings.Builder
+	body = -1
 	r := []rune(sql)
 	n := len(r)
 
 	// Per-statement block tracking for CREATE TRIGGER/PROCEDURE/FUNCTION bodies.
 	words := 0         // words seen in the current statement
-	creating := false  // the statement starts with CREATE
-	blockBody := false // … and creates a trigger, procedure or function
+	kind := kindNone   // where the CREATE prefix parse is
+	blockBody := false // the statement creates a trigger, procedure or function
 	depth := 0         // open BEGIN/CASE levels inside such a body
+	prev := ""         // the previous word since the last ';'
+	tracked := false   // a level was opened in the current statement
 
 	flush := func() {
 		if s := strings.TrimSpace(b.String()); s != "" {
 			stmts = append(stmts, s)
+			if tracked && body < 0 {
+				body = len(stmts) - 1
+			}
 		}
 		b.Reset()
-		words, creating, blockBody, depth = 0, false, false, 0
+		words, kind, blockBody, depth, prev, tracked = 0, kindNone, false, 0, "", false
 	}
 
 	for i := 0; i < n; {
@@ -133,18 +152,30 @@ func splitPlain(sql string) []string {
 			words++
 			switch {
 			case words == 1:
-				creating = w == "create"
-			case creating && !blockBody && words <= 6 && (w == "trigger" || w == "procedure" || w == "function"):
-				blockBody = true
-			case blockBody && (w == "begin" || w == "case"):
-				depth++
-			case blockBody && w == "end" && depth > 0:
+				if w == "create" {
+					kind = kindStart
+				}
+			case kind != kindNone:
+				kind, blockBody = createPrefix(kind, w, nextRune(r, i))
+			case !blockBody:
+			case w == "begin":
+				switch nextWord(r, i) {
+				case "tran", "transaction", "distributed", "work":
+				default:
+					depth, tracked = depth+1, true
+				}
+			case w == "case":
+				if prev != "end" {
+					depth, tracked = depth+1, true
+				}
+			case w == "end" && depth > 0:
 				switch nextWord(r, i) {
 				case "if", "loop", "while", "repeat":
 				default:
 					depth--
 				}
 			}
+			prev = w
 		case c == '/' && i+1 < n && r[i+1] == '*':
 			i += 2
 			for i+1 < n && (r[i] != '*' || r[i+1] != '/') {
@@ -202,6 +233,7 @@ func splitPlain(sql string) []string {
 			}
 		case c == ';' && depth > 0:
 			b.WriteRune(c)
+			prev = ""
 			i++
 		case c == ';':
 			i++
@@ -212,7 +244,53 @@ func splitPlain(sql string) []string {
 		}
 	}
 	flush()
-	return stmts
+	return stmts, body
+}
+
+// createState tracks the words of a CREATE statement before its object kind.
+type createState int
+
+const (
+	kindNone        createState = iota // not in a CREATE prefix
+	kindStart                          // after CREATE, OR REPLACE, TEMP or a DEFINER clause
+	kindOr                             // after OR
+	kindDefiner                        // after DEFINER, before the user
+	kindDefinerHost                    // after a user name followed by '@', before the host
+)
+
+// createPrefix advances the CREATE prefix parse by the word w, followed by the
+// rune next. It reports whether w is the object kind of a statement with a
+// BEGIN … END body (TRIGGER, PROCEDURE, PROC, FUNCTION); any word that cannot
+// continue the prefix ends it. Quoted user and host names ('u'@'h') are not
+// words, so the parse stays in place over them.
+func createPrefix(st createState, w string, next rune) (createState, bool) {
+	switch w {
+	case "trigger", "procedure", "proc", "function":
+		return kindNone, st == kindStart || st == kindDefiner || st == kindDefinerHost
+	}
+	switch st {
+	case kindStart:
+		switch w {
+		case "or":
+			return kindOr, false
+		case "temp", "temporary":
+			return kindStart, false
+		case "definer":
+			return kindDefiner, false
+		}
+	case kindOr:
+		if w == "replace" || w == "alter" {
+			return kindStart, false
+		}
+	case kindDefiner:
+		if next == '@' {
+			return kindDefinerHost, false
+		}
+		return kindStart, false
+	case kindDefinerHost:
+		return kindStart, false
+	}
+	return kindNone, false
 }
 
 // dollarTag reads an opening Postgres dollar-quote tag ("$$" or "$name$") at
@@ -251,6 +329,14 @@ func hasRunePrefix(r []rune, prefix string) bool {
 
 func isWordRune(c rune) bool {
 	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+// nextRune returns the rune at r[i], or 0 past the end.
+func nextRune(r []rune, i int) rune {
+	if i < len(r) {
+		return r[i]
+	}
+	return 0
 }
 
 // nextWord returns the lowercased word that follows position i in r after any

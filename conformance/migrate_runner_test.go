@@ -685,7 +685,8 @@ func TestMigrateNoTxStepNeedsOneConnection(t *testing.T) {
 // TestMigrateTriggerSteps: a trigger's BEGIN … END body is one statement, so a
 // step creating one applies inside the step's transaction with no refusal,
 // whether it comes from a split file, a goose file marking the statement with
-// StatementBegin/StatementEnd, or Go.
+// StatementBegin/StatementEnd (with a body only those markers keep whole), or
+// Go.
 func TestMigrateTriggerSteps(t *testing.T) {
 	const tables = "CREATE TABLE t (a INTEGER);\nCREATE TABLE audit (a INTEGER, kind TEXT);\n"
 	const trigger = `CREATE TRIGGER t_ai AFTER INSERT ON t BEGIN
@@ -700,9 +701,18 @@ END;
 		}
 		return migs
 	}
+	// A body the splitter alone would cut: the column named end looks like the
+	// END closing the body, so only the StatementBegin/StatementEnd markers
+	// keep it whole.
+	const endColumn = `CREATE TRIGGER t_ai AFTER INSERT ON t BEGIN
+  INSERT INTO audit (a, kind, end) VALUES (NEW.a, 'first', 1);
+  INSERT INTO audit (a, kind) VALUES (NEW.a, 'second');
+END;
+`
 	cases := map[string][]migrate.Migration{
 		"split": load("000001_trigger.up.sql", tables+trigger),
-		"goose": load("000001_trigger.sql", "-- +goose Up\n"+tables+"-- +goose StatementBegin\n"+trigger+"-- +goose StatementEnd\n"+
+		"goose": load("000001_trigger.sql", "-- +goose Up\n"+tables+"ALTER TABLE audit ADD COLUMN end INTEGER;\n"+
+			"-- +goose StatementBegin\n"+endColumn+"-- +goose StatementEnd\n"+
 			"-- +goose Down\nDROP TRIGGER t_ai;\n"),
 		"go": {{Version: 1, Name: "trigger", Up: tables + trigger}},
 	}
