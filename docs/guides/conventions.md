@@ -8,12 +8,12 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 
 A field without an explicit column name gets the snake_case of its Go name. LiteORM's own (native) snake_case keeps a run of capitals together as one word: `AuthorID` → `author_id`, `CreatedAt` → `created_at`, `TLSMode` → `tlsmode`, `APIKey` → `apikey`. Name a column explicitly with the first token of its `orm` tag (`orm:"tls_mode"`).
 
-gorm splits such runs differently (`TLSMode` → `tls_mode`, `APIKey` → `api_key`, `HTTPSPort` → `http_s_port`). Two rules keep gorm databases readable:
+gorm splits such runs differently (`TLSMode` → `tls_mode`, `APIKey` → `api_key`, `HTTPSPort` → `http_s_port`, `HAProxyHTTPSRule` → `ha_proxy_http_s_rule`, where native naming writes `haproxy_httpsrule`). Two rules keep gorm databases readable:
 
 - A **field that carries a `gorm:"..."` tag** without a `column:` key is named exactly as gorm names it (``TLSMode string `gorm:"not null"` `` → `tls_mode`), whatever the naming strategy, also when an `orm` or `db` tag beside it names no column (`orm:",notnull"`). The rule is per field: an untagged field next to it, or in a struct it embeds, still gets the active strategy's name.
 - `orm.UseNamingStrategy(orm.GormNaming)`, called once at startup, applies gorm's rules to every field of every model, including gorm's plural table names (below) and gorm's `idx_<table>_<column>` names for unnamed indexes. `orm.NativeNaming` is the default.
 
-So a model written for gorm, carried over unchanged, needs `GormNaming` (or an explicit name on each untagged field whose gorm name differs) to read the columns gorm created.
+So a model written for gorm, carried over unchanged, needs `GormNaming` (or an explicit name on each untagged field whose gorm name differs, and a `TableName()` on each model, since table names stay native) to read the columns gorm created. The [gorm porter](codegen.md#the-gorm-porter) writes these names out for the types in the source you port.
 
 | I want… | Do this |
 | --- | --- |
