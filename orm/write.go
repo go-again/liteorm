@@ -13,35 +13,65 @@ import (
 	"liteorm.org/query"
 )
 
-// Save inserts v when its primary key is zero and updates it otherwise — the
-// upsert-by-identity convenience (gorm's Save). It fires the matching
-// Before/After Create or Update hooks of the path it takes.
+// Save writes v whether or not its row exists yet. When v's primary key is
+// incomplete (any key part is zero) or the model has none, it inserts v (Create).
+// When every key part is set, it updates the row with that key (Update), and if
+// no row has that key and the key is caller-assigned (not auto-increment), it
+// inserts v instead. Only the hooks of the write that runs fire: Before/After
+// Create or Before/After Update, each with Before/AfterSave. An auto-increment
+// key that matches no row, or a row outside the soft-delete scope, is
+// liteorm.ErrNoRows. A nil v is an error.
 func (r *Repo[T]) Save(ctx context.Context, v *T) error {
+	if err := nilModel("Save", v); err != nil {
+		return err
+	}
 	s, err := SchemaOf[T]()
 	if err != nil {
 		return err
 	}
-	// Update when every primary-key part is set; otherwise insert. (A composite key
-	// with any part still zero is treated as new.)
-	if len(s.PKs) > 0 {
-		cols := make([]string, len(s.PKs))
-		for i, pk := range s.PKs {
-			cols[i] = pk.Column
+	if _, err := r.writeColumns(s, false); err != nil {
+		return err
+	}
+	if len(s.PKs) == 0 {
+		return r.Create(ctx, v)
+	}
+	cols := make([]string, len(s.PKs))
+	auto := false
+	for i, pk := range s.PKs {
+		cols[i] = pk.Column
+		auto = auto || pk.Auto
+	}
+	keys := scan.Values(v, cols)
+	if slices.ContainsFunc(keys, isZeroValue) {
+		return r.Create(ctx, v)
+	}
+	if !auto {
+		// A caller-assigned key may name a row that does not exist yet. Probe for it
+		// in any soft-delete state, so the hooks of only the write that runs fire and
+		// a soft-deleted row is not inserted twice.
+		q := query.Select[T](r.sess)
+		for i, c := range cols {
+			q = q.Where(r.qi(c)+" = ?", keys[i])
 		}
-		anyZero := slices.ContainsFunc(scan.Values(v, cols), isZeroValue)
-		if !anyZero {
-			return r.Update(ctx, v)
+		exists, err := q.Exists(ctx)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return r.Create(ctx, v)
 		}
 	}
-	return r.Create(ctx, v)
+	return r.update(ctx, "Save", v)
 }
 
 // FirstOrCreate looks up the first row matching conds; if one exists it is loaded
 // into *v and created is false. Otherwise v is inserted as-is (Create, firing
-// hooks) and created is true. The lookup honors the same scopes as First (the
-// soft-delete scope and every Where/Filter/Scopes on the Repo view), so a row
-// outside the view is not found and v is created. Mirrors gorm's FirstOrCreate
-// (the conds are the lookup; v supplies the new row).
+// hooks) and created is true. The lookup honors the soft-delete scope and every
+// Where/Filter/Scopes and OrderBy on the Repo view, but not its Limit or Offset,
+// so a row outside the view is not found and v is created. The insert writes v
+// as given: a view's filters are not copied into v, so set the fields a scoped
+// view filters on before calling it, or the new row may fall outside the view.
+// The conds are the lookup; v supplies the new row.
 func (r *Repo[T]) FirstOrCreate(ctx context.Context, v *T, conds ...query.Predicate) (created bool, err error) {
 	got, err := r.firstMatching(ctx, conds)
 	if err == nil {
@@ -60,10 +90,10 @@ func (r *Repo[T]) FirstOrCreate(ctx context.Context, v *T, conds ...query.Predic
 // FirstOrInit looks up the first row matching conds; if one exists it is loaded
 // into *v and found is true. Otherwise *v is left exactly as the caller supplied
 // it (its default/attribute values) and NOTHING is written — found is false. The
-// lookup honors the same scopes as First (the soft-delete scope and every
-// Where/Filter/Scopes on the Repo view). It is the non-persisting sibling of
-// FirstOrCreate (gorm's FirstOrInit): use it to load-or-prepare a value, then
-// decide whether to Save it yourself.
+// lookup is FirstOrCreate's: the soft-delete scope and every Where/Filter/Scopes
+// and OrderBy on the Repo view, but not its Limit or Offset. It is the
+// non-persisting sibling of FirstOrCreate: use it to load-or-prepare a value,
+// then decide whether to Save it yourself.
 func (r *Repo[T]) FirstOrInit(ctx context.Context, v *T, conds ...query.Predicate) (found bool, err error) {
 	got, err := r.firstMatching(ctx, conds)
 	if err == nil {
@@ -79,10 +109,10 @@ func (r *Repo[T]) FirstOrInit(ctx context.Context, v *T, conds ...query.Predicat
 	return false, err
 }
 
-// firstMatching returns the first row of the Repo view (every read scope) that
-// also matches conds, or liteorm.ErrNoRows.
+// firstMatching returns the first row of the Repo view (its filters and order,
+// without its paging) that also matches conds, or liteorm.ErrNoRows.
 func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T, error) {
-	q, err := r.selectBuilder()
+	q, err := r.viewBuilder(scopeOrder)
 	if err != nil {
 		var zero T
 		return zero, err
@@ -90,46 +120,97 @@ func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T
 	return q.Filter(conds...).First(ctx)
 }
 
-// Upsert inserts v, or on a conflict with oc's columns updates the existing row —
-// INSERT ... ON CONFLICT DO UPDATE (gorm/xorm upsert) in a single statement,
-// unlike FirstOrCreate's lookup-then-insert. It fires the Create hook set
-// (Before/AfterCreate and Before/AfterSave) and stamps auto timestamps. Because
-// it is one statement, the hooks fire the same way whether the row is inserted or
-// updated — there is no separate update-branch hook. It then delegates to the
-// query front-end (which reads a generated key back where the dialect supports
-// it). The update path overwrites the columns oc updates; narrow them with
-// OnConflict(cols...).DoUpdate(cols...) to preserve a column like created_at.
+// Upsert inserts v, or on a conflict with oc's columns updates the existing row,
+// in a single INSERT ... ON CONFLICT statement (a MERGE on SQL Server), unlike
+// FirstOrCreate's lookup-then-insert. It writes the same columns Create does: the
+// writable fields, narrowed by Select/Omit, never a readonly field or the
+// auto-increment key. On a conflict it updates oc's DoUpdate columns, or by
+// default every written column that is not a conflict column; a DoUpdate column
+// outside the written set is an error. It fires the Create hook set
+// (Before/AfterCreate and Before/AfterSave), whose Event.Columns are the written
+// columns, and stamps auto timestamps. Because it is one statement, the hooks
+// fire the same way whether the row is inserted or updated. A generated key is
+// read back where the dialect supports it. Narrow the update with
+// OnConflict(cols...).DoUpdate(cols...) to preserve a column like created_at. A
+// nil v is an error.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) error {
+	if err := nilModel("Upsert", v); err != nil {
+		return err
+	}
 	s, err := SchemaOf[T]()
 	if err != nil {
 		return err
 	}
-	ev := &Event[T]{Sess: r.sess, Model: v, Columns: r.writeColumns(s, false)}
+	cols, err := r.writeColumns(s, false)
+	if err != nil {
+		return err
+	}
+	conflict, err := upsertConflict[T](cols, oc)
+	if err != nil {
+		return err
+	}
+	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
 	if err := fireBeforeCreate(ctx, ev); err != nil {
 		return err
 	}
 	setAutoTimes(s, v, true)
-	if err := query.NewRepo[T](r.sess).Upsert(ctx, v, oc); err != nil {
+	row, err := scan.EncodeValues(v, cols)
+	if err != nil {
+		return err
+	}
+	ins := sqlgen.Insert{Table: s.Table, Columns: cols, Rows: [][]any{row}, OnConflict: conflict}
+	if err := query.InsertCapturingPK(ctx, r.sess, ins, v); err != nil {
 		return err
 	}
 	return fireAfterCreate(ctx, ev)
+}
+
+// upsertConflict resolves oc against the written columns: an explicit update
+// list must be a subset of them, and the default update list is every written
+// column that is not a conflict column.
+func upsertConflict[T any](cols []string, oc query.OnConflictSpec) (*sqlgen.Conflict, error) {
+	c := &sqlgen.Conflict{Columns: oc.Columns, Nothing: oc.Nothing}
+	if oc.Nothing {
+		return c, nil
+	}
+	if len(oc.Update) > 0 {
+		for _, u := range oc.Update {
+			if !slices.Contains(cols, u) {
+				return nil, fmt.Errorf("orm: Upsert on %T: update column %q is not written (unknown, readonly, auto-increment, or excluded by Select/Omit)", *new(T), u)
+			}
+		}
+		c.Update = oc.Update
+		return c, nil
+	}
+	for _, col := range cols {
+		if !slices.Contains(oc.Columns, col) {
+			c.Update = append(c.Update, col)
+		}
+	}
+	if len(c.Update) == 0 {
+		return nil, fmt.Errorf("orm: Upsert on %T has no columns to update", *new(T))
+	}
+	return c, nil
 }
 
 // Restore clears the soft-delete timestamp of v's row, bringing a soft-deleted row
 // back into the live set — the symmetric partner to Delete. It targets the row by
 // primary key regardless of the delete scope (so it can reach an already-deleted
 // row), fires Before/AfterUpdate, and returns liteorm.ErrNoRows if no row matches.
-// It errors on a model without a soft-delete column.
+// It errors on a model without a soft-delete column, and on a nil v.
 func (r *Repo[T]) Restore(ctx context.Context, v *T) error {
+	if err := nilModel("Restore", v); err != nil {
+		return err
+	}
 	s, err := SchemaOf[T]()
 	if err != nil {
 		return err
 	}
 	if s.SoftDelete == nil {
-		return fmt.Errorf("orm: Restore requires a soft-delete column on %T", *v)
+		return fmt.Errorf("orm: Restore requires a soft-delete column on %T", *new(T))
 	}
 	if len(s.PKs) == 0 {
-		return fmt.Errorf("orm: type %T has no primary key", *v)
+		return noPrimaryKey[T]()
 	}
 	ev := &Event[T]{Sess: r.sess, Model: v, Columns: []string{s.SoftDelete.Column}}
 	if err := fireBeforeUpdate(ctx, ev); err != nil {
@@ -156,33 +237,53 @@ func (r *Repo[T]) Restore(ctx context.Context, v *T) error {
 }
 
 // Updates writes only the named columns (matched by column or Go field name) of
-// v to its row, firing Before/AfterUpdate hooks — a partial update (gorm's
-// Updates). With no columns named it updates the full writable set, like Update.
+// v to its row, firing Before/AfterUpdate hooks — a partial update. A name that
+// matches no field is an error. With no columns named it updates the full
+// writable set, like Update. A nil v is an error.
 func (r *Repo[T]) Updates(ctx context.Context, v *T, cols ...string) error {
 	if len(cols) == 0 {
-		return r.Update(ctx, v)
+		return r.update(ctx, "Updates", v)
 	}
-	return r.Select(cols...).Update(ctx, v)
+	if err := nilModel("Updates", v); err != nil {
+		return err
+	}
+	s, err := SchemaOf[T]()
+	if err != nil {
+		return err
+	}
+	if _, err := colSet[T](s, "Updates", cols); err != nil {
+		return err
+	}
+	return r.Select(cols...).update(ctx, "Updates", v)
 }
 
 // CreateInBatches inserts vs in chunks of batchSize, firing Before/AfterCreate
 // hooks and stamping auto timestamps for every row, and reading generated primary
 // keys back into each element where the dialect supports RETURNING/OUTPUT (a
 // non-RETURNING dialect inserts the batch without reading keys back). Each chunk
-// is one multi-row INSERT — far fewer round trips than Create per row. Mirrors
-// gorm's CreateInBatches. A batchSize <= 0 inserts everything in a single batch.
+// is one multi-row INSERT — far fewer round trips than Create per row. A
+// batchSize <= 0 means one batch for all of vs. Either way a batch is capped so
+// its statement binds at most 900 values (900 / written columns rows), which
+// keeps it under every backend's bind-variable limit. A nil element is an error,
+// reported before anything is written.
 func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) error {
 	if len(vs) == 0 {
 		return nil
+	}
+	for i, v := range vs {
+		if v == nil {
+			return fmt.Errorf("orm: CreateInBatches: element %d is a nil *%T", i, *new(T))
+		}
 	}
 	s, err := SchemaOf[T]()
 	if err != nil {
 		return err
 	}
-	if batchSize <= 0 {
-		batchSize = len(vs)
+	cols, err := r.writeColumns(s, false)
+	if err != nil {
+		return err
 	}
-	cols := r.writeColumns(s, false)
+	batchSize = sqlgen.RowsPerInsert(batchSize, len(vs), len(cols))
 	for start := 0; start < len(vs); start += batchSize {
 		end := min(start+batchSize, len(vs))
 		batch := vs[start:end]

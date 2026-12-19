@@ -25,7 +25,7 @@ page, _ := query.Select[User](db).Order(query.Asc(id)).Limit(pageSize).Offset(n)
 
 ```go
 users := []*User{{Name: "a"}, {Name: "b"}, {Name: "c"}}
-_ = orm.NewRepo[User](db).CreateInBatches(ctx, users, 500) // one multi-row INSERT per chunk
+_ = orm.NewRepo[User](db).CreateInBatches(ctx, users, 500) // one multi-row INSERT per chunk, capped at 900 bound values
 // query side: query.NewRepo[User](db).InsertMany(ctx, users) (uses pgx CopyFrom when available)
 ```
 

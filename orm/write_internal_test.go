@@ -1,0 +1,330 @@
+package orm
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	liteorm "liteorm.org"
+	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
+	"liteorm.org/query"
+)
+
+// recordSession records every statement it is handed. Exec reports one affected
+// row; Query returns no rows.
+type recordSession struct {
+	d     dialect.Dialect
+	stmts []string
+	args  [][]any
+}
+
+func (s *recordSession) QueryContext(_ context.Context, q string, args ...any) (liteorm.Rows, error) {
+	s.stmts = append(s.stmts, q)
+	s.args = append(s.args, args)
+	return noRows{}, nil
+}
+
+func (s *recordSession) ExecContext(_ context.Context, q string, args ...any) (liteorm.Result, error) {
+	s.stmts = append(s.stmts, q)
+	s.args = append(s.args, args)
+	return oneRow{}, nil
+}
+
+func (s *recordSession) Dialect() dialect.Dialect { return s.d }
+func (s *recordSession) Logger() *slog.Logger     { return slog.Default() }
+
+type oneRow struct{}
+
+func (oneRow) RowsAffected() int64 { return 1 }
+
+type noRows struct{}
+
+func (noRows) Next() bool                 { return false }
+func (noRows) Scan(...any) error          { return fmt.Errorf("noRows: no row") }
+func (noRows) Columns() ([]string, error) { return nil, nil }
+func (noRows) Close() error               { return nil }
+func (noRows) Err() error                 { return nil }
+func (noRows) Values() ([]any, error)     { return nil, nil }
+
+// wrPost has a read-only column and a hook that records the columns it is told
+// the write touches.
+type wrPost struct {
+	ID    int64
+	Slug  string `orm:"slug,unique"`
+	Title string
+	Body  string
+	Views int `orm:"views,readonly"`
+}
+
+func (wrPost) TableName() string { return "wr_posts" }
+
+var wrPostHookCols []string
+
+func (p *wrPost) BeforeCreate(_ context.Context, ev *Event[wrPost]) error {
+	wrPostHookCols = slices.Clone(ev.Columns)
+	return nil
+}
+
+var (
+	insertColsRe = regexp.MustCompile(`INSERT INTO "[a-z_]+" \(([^)]*)\)`)
+	updateSetRe  = regexp.MustCompile(`DO UPDATE SET (.*?)(?: RETURNING|$)`)
+)
+
+// quotedNames returns the double-quoted identifiers in s, in order.
+func quotedNames(s string) []string {
+	var out []string
+	for _, m := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(s, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+// upsertColumns returns the inserted and updated columns of the recorded upsert.
+func upsertColumns(t *testing.T, q string) (inserted, updated []string) {
+	t.Helper()
+	ins := insertColsRe.FindStringSubmatch(q)
+	if ins == nil {
+		t.Fatalf("no INSERT column list in %q", q)
+	}
+	inserted = quotedNames(ins[1])
+	if up := updateSetRe.FindStringSubmatch(q); up != nil {
+		for _, n := range quotedNames(up[1]) {
+			if !slices.Contains(updated, n) {
+				updated = append(updated, n)
+			}
+		}
+	}
+	return inserted, updated
+}
+
+func TestUpsertWritesTheRepoColumnSet(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name         string
+		repo         func(*Repo[wrPost]) *Repo[wrPost]
+		wantInserted []string
+		wantUpdated  []string
+	}{
+		{"readonly", func(r *Repo[wrPost]) *Repo[wrPost] { return r },
+			[]string{"slug", "title", "body"}, []string{"title", "body"}},
+		{"Omit", func(r *Repo[wrPost]) *Repo[wrPost] { return r.Omit("Body") },
+			[]string{"slug", "title"}, []string{"title"}},
+		{"Select", func(r *Repo[wrPost]) *Repo[wrPost] { return r.Select("slug", "body") },
+			[]string{"slug", "body"}, []string{"body"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recordSession{d: sqlgen.SQLite}
+			wrPostHookCols = nil
+			p := &wrPost{Slug: "s", Title: "t", Body: "b", Views: 9}
+			if err := c.repo(NewRepo[wrPost](rec)).Upsert(ctx, p, query.OnConflict("slug")); err != nil {
+				t.Fatal(err)
+			}
+			if len(rec.stmts) != 1 {
+				t.Fatalf("statements = %q, want one upsert", rec.stmts)
+			}
+			inserted, updated := upsertColumns(t, rec.stmts[0])
+			if !slices.Equal(inserted, c.wantInserted) {
+				t.Errorf("inserted columns = %v, want %v\n%s", inserted, c.wantInserted, rec.stmts[0])
+			}
+			if !slices.Equal(updated, c.wantUpdated) {
+				t.Errorf("updated columns = %v, want %v\n%s", updated, c.wantUpdated, rec.stmts[0])
+			}
+			if !slices.Equal(wrPostHookCols, inserted) {
+				t.Errorf("hook saw columns %v, statement inserts %v", wrPostHookCols, inserted)
+			}
+		})
+	}
+}
+
+func TestUpsertExplicitUpdateOutsideWriteSet(t *testing.T) {
+	rec := &recordSession{d: sqlgen.SQLite}
+	p := &wrPost{Slug: "s"}
+	err := NewRepo[wrPost](rec).Omit("body").Upsert(context.Background(), p, query.OnConflict("slug").DoUpdate("body"))
+	if err == nil || !strings.Contains(err.Error(), "body") {
+		t.Fatalf("err = %v, want an error naming the omitted update column", err)
+	}
+	if len(rec.stmts) != 0 {
+		t.Errorf("statements ran: %q", rec.stmts)
+	}
+}
+
+// wrWide has ten caller-assigned columns.
+type wrWide struct {
+	ID                         int64 `orm:"id,pk,noauto"`
+	A, B, C, D, E, F, G, H, I2 string
+}
+
+func (wrWide) TableName() string { return "wr_wides" }
+
+func TestCreateInBatchesStaysUnderBindLimit(t *testing.T) {
+	for _, size := range []int{0, 1000} {
+		t.Run(fmt.Sprint("size=", size), func(t *testing.T) {
+			rec := &recordSession{d: sqlgen.SQLite}
+			vs := make([]*wrWide, 1000)
+			for i := range vs {
+				vs[i] = &wrWide{ID: int64(i + 1)}
+			}
+			if err := NewRepo[wrWide](rec).CreateInBatches(context.Background(), vs, size); err != nil {
+				t.Fatal(err)
+			}
+			total := 0
+			for i, args := range rec.args {
+				if len(args) > 900 {
+					t.Errorf("statement %d binds %d values, want at most 900", i, len(args))
+				}
+				total += len(args)
+			}
+			if total != 1000*10 {
+				t.Errorf("bound %d values over %d statements, want %d", total, len(rec.stmts), 1000*10)
+			}
+		})
+	}
+}
+
+// wrNoKey has no primary key.
+type wrNoKey struct {
+	Name string
+}
+
+func (wrNoKey) TableName() string { return "wr_no_keys" }
+
+type wrSoft struct {
+	ID        int64
+	Name      string
+	DeletedAt *string `orm:"deleted_at,soft_delete"`
+}
+
+func (wrSoft) TableName() string { return "wr_softs" }
+
+func verbsOnNil[T any]() map[string]func(context.Context, *Repo[T]) error {
+	return map[string]func(context.Context, *Repo[T]) error{
+		"Create":      func(ctx context.Context, r *Repo[T]) error { return r.Create(ctx, nil) },
+		"Update":      func(ctx context.Context, r *Repo[T]) error { return r.Update(ctx, nil) },
+		"Updates":     func(ctx context.Context, r *Repo[T]) error { return r.Updates(ctx, nil, "name") },
+		"Delete":      func(ctx context.Context, r *Repo[T]) error { return r.Delete(ctx, nil) },
+		"ForceDelete": func(ctx context.Context, r *Repo[T]) error { return r.ForceDelete(ctx, nil) },
+		"Restore":     func(ctx context.Context, r *Repo[T]) error { return r.Restore(ctx, nil) },
+		"Save":        func(ctx context.Context, r *Repo[T]) error { return r.Save(ctx, nil) },
+		"Upsert": func(ctx context.Context, r *Repo[T]) error {
+			return r.Upsert(ctx, nil, query.OnConflict("name"))
+		},
+	}
+}
+
+func checkNilVerbs[T any](t *testing.T) {
+	for name, verb := range verbsOnNil[T]() {
+		t.Run(name, func(t *testing.T) {
+			rec := &recordSession{d: sqlgen.SQLite}
+			var err error
+			func() {
+				defer func() {
+					if p := recover(); p != nil {
+						t.Fatalf("panicked: %v", p)
+					}
+				}()
+				err = verb(context.Background(), NewRepo[T](rec))
+			}()
+			if err == nil {
+				t.Fatal("err = nil, want an error for a nil model")
+			}
+			if len(rec.stmts) != 0 {
+				t.Errorf("statements ran: %q", rec.stmts)
+			}
+		})
+	}
+}
+
+func TestWriteVerbsRejectNilModel(t *testing.T) {
+	t.Run("withKey", checkNilVerbs[wrSoft])
+	t.Run("withoutKey", checkNilVerbs[wrNoKey])
+}
+
+func TestUnknownWriteNamesAreErrors(t *testing.T) {
+	ctx := context.Background()
+	cases := map[string]func(*Repo[wrPost], *wrPost) error{
+		"Select.Create": func(r *Repo[wrPost], p *wrPost) error { return r.Select("Titel").Create(ctx, p) },
+		"Select.Update": func(r *Repo[wrPost], p *wrPost) error { return r.Select("Titel").Update(ctx, p) },
+		"Omit.Create":   func(r *Repo[wrPost], p *wrPost) error { return r.Omit("Titel").Create(ctx, p) },
+		"Omit.Update":   func(r *Repo[wrPost], p *wrPost) error { return r.Omit("Titel").Update(ctx, p) },
+		"Updates":       func(r *Repo[wrPost], p *wrPost) error { return r.Updates(ctx, p, "title", "Titel") },
+		"Select.Save":   func(r *Repo[wrPost], p *wrPost) error { return r.Select("Titel").Save(ctx, p) },
+		"Omit.Upsert": func(r *Repo[wrPost], p *wrPost) error {
+			return r.Omit("Titel").Upsert(ctx, p, query.OnConflict("slug"))
+		},
+		"Select.CreateInBatches": func(r *Repo[wrPost], p *wrPost) error {
+			return r.Select("Titel").CreateInBatches(ctx, []*wrPost{p}, 10)
+		},
+	}
+	for name, run := range cases {
+		t.Run(name, func(t *testing.T) {
+			rec := &recordSession{d: sqlgen.SQLite}
+			err := run(NewRepo[wrPost](rec), &wrPost{ID: 1, Slug: "s"})
+			if err == nil || !strings.Contains(err.Error(), `"Titel"`) {
+				t.Fatalf("err = %v, want an error naming \"Titel\"", err)
+			}
+			if len(rec.stmts) != 0 {
+				t.Errorf("statements ran: %q", rec.stmts)
+			}
+		})
+	}
+	t.Run("knownNamesPass", func(t *testing.T) {
+		rec := &recordSession{d: sqlgen.SQLite}
+		if err := NewRepo[wrPost](rec).Select("Title", "body").Omit("views").Update(ctx, &wrPost{ID: 1}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestKeyLookupsIgnorePaging(t *testing.T) {
+	ctx := context.Background()
+	repo := NewRepo[wrPost](nil)
+	paged := func(rec *recordSession) *Repo[wrPost] {
+		r := *repo
+		r.sess = rec
+		return r.Where("title <> ?", "x").Offset(5).Limit(1).OrderBy("title DESC")
+	}
+	t.Run("Get", func(t *testing.T) {
+		rec := &recordSession{d: sqlgen.SQLite}
+		_, _ = paged(rec).Get(ctx, 1)
+		assertUnpaged(t, rec, true)
+	})
+	t.Run("GetByKeys", func(t *testing.T) {
+		rec := &recordSession{d: sqlgen.SQLite}
+		_, _ = paged(rec).GetByKeys(ctx, 1, 2)
+		assertUnpaged(t, rec, false)
+	})
+	t.Run("FirstOrInitKeepsOrder", func(t *testing.T) {
+		rec := &recordSession{d: sqlgen.SQLite}
+		_, _ = paged(rec).FirstOrInit(ctx, &wrPost{})
+		if len(rec.stmts) != 1 {
+			t.Fatalf("statements = %q", rec.stmts)
+		}
+		q := rec.stmts[0]
+		if !strings.Contains(q, "ORDER BY title DESC") || strings.Contains(q, "OFFSET") {
+			t.Errorf("FirstOrInit lookup = %q, want the view's order and no offset", q)
+		}
+	})
+}
+
+func assertUnpaged(t *testing.T, rec *recordSession, wantLimitOne bool) {
+	t.Helper()
+	if len(rec.stmts) != 1 {
+		t.Fatalf("statements = %q", rec.stmts)
+	}
+	q := rec.stmts[0]
+	if !strings.Contains(q, `title <> ?`) {
+		t.Errorf("lookup %q dropped the view's Where", q)
+	}
+	if strings.Contains(q, "ORDER BY") || strings.Contains(q, "OFFSET") {
+		t.Errorf("lookup %q carries the view's order or offset", q)
+	}
+	if strings.Contains(q, "LIMIT") != wantLimitOne || (wantLimitOne && !strings.Contains(q, "LIMIT 1")) {
+		t.Errorf("lookup %q: want LIMIT 1 = %v", q, wantLimitOne)
+	}
+}

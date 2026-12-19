@@ -262,14 +262,15 @@ func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 	if err != nil {
 		return nil, err
 	}
-	keys, items, err := scan.AllKeyedReflect(rows, "__k", rel.Target)
+	ownerType := parents[0].Type().FieldByIndex(ownerField.Index).Type
+	keys, items, err := scanM2M(rows, ownerType, rel.Target)
 	if err != nil {
 		return nil, err
 	}
 	perParent := make([][]reflect.Value, len(parents))
 	for i := range items.Len() {
 		cv := items.Index(i)
-		key, err := relationKey(reflect.ValueOf(keys[i]))
+		key, err := relationKey(keys[i])
 		if err != nil {
 			return nil, err
 		}
