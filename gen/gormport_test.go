@@ -578,7 +578,7 @@ type Order struct {
 		t.Fatal(err)
 	}
 	want := map[string][]string{
-		"APIUser embeds Base, which is not among the ported files": {"is a model", `"api_users"`, "PortPackage"},
+		"APIUser embeds Base, which is not among the ported files":      {"is a model", `"api_users"`, "PortPackage"},
 		"Order embeds common.Base, which is not among the ported files": {"remove the TableName() added for Order"},
 	}
 	for prefix, parts := range want {
