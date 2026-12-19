@@ -109,20 +109,7 @@ Anything that can't be honoured is an error when the model's schema is resolved,
 
 ## Composite primary keys
 
-Tag more than one field `pk` and the key spans all of them, in declaration order, as a table-level `PRIMARY KEY (a, b)` — never auto-increment, since you assign the parts yourself:
-
-```go
-type Membership struct {
-	TenantID int64 `orm:"tenant_id,pk"`
-	UserID   int64 `orm:"user_id,pk"`
-	Role     string
-}
-
-func (Membership) TableName() string { return "memberships" }
-// → PRIMARY KEY ("tenant_id", "user_id")
-```
-
-Reads and writes then address a row by its whole key: `repo.Get(ctx, tenantID, userID)`. See [composite keys](composite-keys.md) for the full story.
+Tag more than one field `pk` and the key spans all of them, in declaration order, as a table-level `PRIMARY KEY (a, b)` that is never auto-increment; see [composite keys](composite-keys.md#declaring-a-composite-key).
 
 ## Foreign keys are opt-in
 
