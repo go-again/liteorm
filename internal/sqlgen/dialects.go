@@ -541,10 +541,11 @@ JOIN sys.tables rt ON rt.object_id = fkc.referenced_object_id
 JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id`
 }
 
-// LockTableSQL reads the table under an exclusive table lock held to the end
-// of the transaction (TABLOCKX, HOLDLOCK).
+// LockTableSQL takes an exclusive table lock held to the end of the
+// transaction (TABLOCKX, HOLDLOCK), reading at most one row rather than
+// scanning the table.
 func (d mssqlDialect) LockTableSQL(table string) string {
-	return "SELECT COUNT(*) FROM " + string(d.QuoteIdent(nil, table)) + " WITH (TABLOCKX, HOLDLOCK)"
+	return "SELECT TOP (1) 1 FROM " + string(d.QuoteIdent(nil, table)) + " WITH (TABLOCKX, HOLDLOCK)"
 }
 
 func (mssqlDialect) IndexesQuery(table string) string {
