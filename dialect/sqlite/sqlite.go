@@ -317,8 +317,11 @@ func normalizeError(err error) error {
 	default:
 		return err
 	}
+	// Extended codes first: a few share a primary code with a different meaning
+	// (SQLITE_BUSY_SNAPSHOT is a BUSY, but it reports a snapshot conflict that only
+	// a retry of the whole transaction resolves, not a lock wait).
 	switch ext {
-	case 2067, 1555: // SQLITE_CONSTRAINT_UNIQUE / _PRIMARYKEY
+	case 2067, 1555, 2579: // SQLITE_CONSTRAINT_UNIQUE / _PRIMARYKEY / _ROWID
 		return fmt.Errorf("%w: %w", liteorm.ErrUniqueViolation, err)
 	case 787: // SQLITE_CONSTRAINT_FOREIGNKEY
 		return fmt.Errorf("%w: %w", liteorm.ErrForeignKey, err)
@@ -326,6 +329,8 @@ func normalizeError(err error) error {
 		return fmt.Errorf("%w: %w", liteorm.ErrNotNull, err)
 	case 275: // SQLITE_CONSTRAINT_CHECK
 		return fmt.Errorf("%w: %w", liteorm.ErrCheck, err)
+	case 517: // SQLITE_BUSY_SNAPSHOT
+		return fmt.Errorf("%w: %w", liteorm.ErrSerialization, err)
 	}
 	switch ext & 0xff {
 	case 5, 6: // SQLITE_BUSY / SQLITE_LOCKED
