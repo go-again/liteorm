@@ -117,7 +117,7 @@ func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 // other option is an error.
 func gormIndexDecls(field, tag string) ([]indexDecl, error) {
 	var out []indexDecl
-	for part := range strings.SplitSeq(tag, ";") {
+	for _, part := range scan.SplitGormTag(tag) {
 		k, v, hasV := strings.Cut(strings.TrimSpace(part), ":")
 		v = strings.TrimSpace(v)
 		switch key := scan.OptionKey(k); key {

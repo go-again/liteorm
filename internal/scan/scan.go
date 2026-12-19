@@ -32,6 +32,9 @@ type field struct {
 	auto  bool
 	kind  reflect.Kind
 	codec codec.Codec // a field codec, or nil for a plain column
+	// noRead marks a field reads never fill (orm writeonly, gorm ->:false): its
+	// column is still selectable and filterable, but its value is discarded.
+	noRead bool
 }
 
 type plan struct {
@@ -62,7 +65,7 @@ func buildPlan(t reflect.Type) *plan {
 	walk = func(rt reflect.Type, prefix []int, colPrefix string) {
 		for i := range rt.NumField() {
 			sf := rt.Field(i)
-			if !sf.IsExported() {
+			if !Flattened(sf) {
 				continue
 			}
 			ft := sf.Type
@@ -92,7 +95,7 @@ func buildPlan(t reflect.Type) *plan {
 			}
 			name := colPrefix + ci.Name
 			p.byDB[name] = len(p.fields)
-			p.fields = append(p.fields, field{index: idx, db: name, kind: ft.Kind(), pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec)})
+			p.fields = append(p.fields, field{index: idx, db: name, kind: ft.Kind(), pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), noRead: !FieldAccess(sf).Read})
 		}
 	}
 	walk(t, nil, "")
@@ -224,19 +227,25 @@ func Into[T any](rows Rows, v *T) error {
 // scanned value is discarded, so sharing one target across columns/rows is safe).
 func scanRow(p *plan, rows Rows, rv reflect.Value, cols []string, dest []any, skip *any) error {
 	for i, c := range cols {
-		if fi, ok := p.byDB[c]; ok {
-			f := &p.fields[fi]
-			fv := fieldByIndexAlloc(rv, f.index)
-			if f.codec != nil {
-				dest[i] = codecScanner{c: f.codec, dst: fv}
-			} else {
-				dest[i] = scanDest(fv)
-			}
-		} else {
-			dest[i] = skip
-		}
+		dest[i] = p.dest(rv, c, skip)
 	}
 	return rows.Scan(dest...)
+}
+
+// dest returns the scan target for column c of a row read into rv: the field's
+// address (through its codec, if any), or skip for a column no readable field
+// maps to.
+func (p *plan) dest(rv reflect.Value, c string, skip *any) any {
+	fi, ok := p.byDB[c]
+	if !ok || p.fields[fi].noRead {
+		return skip
+	}
+	f := &p.fields[fi]
+	fv := fieldByIndexAlloc(rv, f.index)
+	if f.codec != nil {
+		return codecScanner{c: f.codec, dst: fv}
+	}
+	return scanDest(fv)
 }
 
 // codecScanner decodes a column value into a codec'd field. It is the read twin
@@ -354,17 +363,7 @@ func AllKeyedReflect(rows Rows, keyCol string, elem reflect.Type) (keys []any, i
 			case keyCol:
 				dest[i] = &key
 			default:
-				if fi, ok := p.byDB[c]; ok {
-					f := &p.fields[fi]
-					fv := fieldByIndexAlloc(rv, f.index)
-					if f.codec != nil {
-						dest[i] = codecScanner{c: f.codec, dst: fv}
-					} else {
-						dest[i] = scanDest(fv)
-					}
-				} else {
-					dest[i] = &skip
-				}
+				dest[i] = p.dest(rv, c, &skip)
 			}
 		}
 		if err := rows.Scan(dest...); err != nil {

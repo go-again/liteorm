@@ -125,8 +125,9 @@ func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T
 // FirstOrCreate's lookup-then-insert. It writes the same columns Create does: the
 // writable fields, narrowed by Select/Omit, never a readonly field or the
 // auto-increment key. On a conflict it updates oc's DoUpdate columns, or by
-// default every written column that is not a conflict column; a DoUpdate column
-// outside the written set is an error. It fires the Create hook set
+// default every written column that is neither a conflict column nor
+// create-only (gorm "<-:create"); a DoUpdate column outside the written set, or
+// a create-only one, is an error. It fires the Create hook set
 // (Before/AfterCreate and Before/AfterSave), whose Event.Columns are the written
 // columns, and stamps auto timestamps. Because it is one statement, the hooks
 // fire the same way whether the row is inserted or updated. A generated key is
@@ -145,7 +146,7 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 	if err != nil {
 		return err
 	}
-	conflict, err := upsertConflict[T](cols, oc)
+	conflict, err := upsertConflict[T](cols, createOnlyColumns(s), oc)
 	if err != nil {
 		return err
 	}
@@ -166,9 +167,10 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 }
 
 // upsertConflict resolves oc against the written columns: an explicit update
-// list must be a subset of them, and the default update list is every written
-// column that is not a conflict column.
-func upsertConflict[T any](cols []string, oc query.OnConflictSpec) (*sqlgen.Conflict, error) {
+// list must be a subset of them naming no create-only column, and the default
+// update list is every written column that is neither a conflict column nor
+// create-only.
+func upsertConflict[T any](cols, createOnly []string, oc query.OnConflictSpec) (*sqlgen.Conflict, error) {
 	c := &sqlgen.Conflict{Columns: oc.Columns, Nothing: oc.Nothing}
 	if oc.Nothing {
 		return c, nil
@@ -178,12 +180,15 @@ func upsertConflict[T any](cols []string, oc query.OnConflictSpec) (*sqlgen.Conf
 			if !slices.Contains(cols, u) {
 				return nil, fmt.Errorf("orm: Upsert on %T: update column %q is not written (unknown, readonly, auto-increment, or excluded by Select/Omit)", *new(T), u)
 			}
+			if slices.Contains(createOnly, u) {
+				return nil, fmt.Errorf("orm: Upsert on %T: update column %q is written on create only", *new(T), u)
+			}
 		}
 		c.Update = oc.Update
 		return c, nil
 	}
 	for _, col := range cols {
-		if !slices.Contains(oc.Columns, col) {
+		if !slices.Contains(oc.Columns, col) && !slices.Contains(createOnly, col) {
 			c.Update = append(c.Update, col)
 		}
 	}
@@ -191,6 +196,18 @@ func upsertConflict[T any](cols []string, oc query.OnConflictSpec) (*sqlgen.Conf
 		return nil, fmt.Errorf("orm: Upsert on %T has no columns to update", *new(T))
 	}
 	return c, nil
+}
+
+// createOnlyColumns returns the columns of s an update never writes but a
+// create does (gorm "<-:create").
+func createOnlyColumns(s *Schema) []string {
+	var out []string
+	for _, f := range s.Fields {
+		if f.noUpdate && !f.noCreate {
+			out = append(out, f.Column)
+		}
+	}
+	return out
 }
 
 // Restore clears the soft-delete timestamp of v's row, bringing a soft-deleted row

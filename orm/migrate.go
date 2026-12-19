@@ -893,13 +893,21 @@ func createJoinTableSQL(rel *Relation, ownerPK *Field, d dialect.Dialect) string
 	return b.String()
 }
 
-// fkColumnType returns the non-autoincrement column type matching a referenced
-// primary key (e.g. int64 PK -> BIGINT, not BIGSERIAL).
+// fkColumnType returns the column type of a column referencing key pk: the
+// key's own column type, including an explicit type: (a string key tagged
+// type:uuid gives a uuid column) and size:. An auto-increment key's type names
+// its generator (BIGSERIAL, or an explicit type:bigserial), so its referencing
+// column takes the plain type of its Go type (int64 -> BIGINT).
 func fkColumnType(pk *Field, d dialect.Dialect) string {
 	if pk == nil {
 		return d.ColumnType(&dialect.Field{GoType: "int64"})
 	}
-	return d.ColumnType(&dialect.Field{GoType: pk.dialField.GoType})
+	if pk.Auto {
+		f := pk.dialField
+		f.AutoIncrement = false
+		return d.ColumnType(&f)
+	}
+	return columnType(pk, d)
 }
 
 // namingVariant reports the live column that holds field f under the other

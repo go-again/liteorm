@@ -455,7 +455,8 @@ type WrSite struct {
 func (WrSite) TableName() string { return "wr_sites" }
 
 // TestORMWritesPostgresUUIDKeys loads a many-to-many relation whose owner key is
-// a uuid column held in a Go string.
+// a uuid column held in a Go string; AutoMigrate gives the join table's owner
+// column the key's uuid type.
 func TestORMWritesPostgresUUIDKeys(t *testing.T) {
 	dsn := os.Getenv("LITEORM_PG_DSN")
 	if dsn == "" {
@@ -472,18 +473,21 @@ func TestORMWritesPostgresUUIDKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := orm.AutoMigrateAll(ctx, db, WrRegion{}, WrSite{}); err != nil {
+		t.Fatal(err)
+	}
 	rs, err := orm.SchemaOf[WrRegion]()
 	if err != nil {
 		t.Fatal(err)
 	}
-	rel := rs.Relations["Sites"]
-	if _, err := db.ExecContext(ctx, fmt.Sprintf(
-		"CREATE TABLE wr_region_sites (%[1]s uuid NOT NULL, %[2]s BIGINT NOT NULL, PRIMARY KEY (%[1]s, %[2]s))",
-		rel.OwnerFK, rel.TargetFK)); err != nil {
+	cols, err := orm.IntrospectColumns(ctx, db, "wr_region_sites")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := orm.AutoMigrateAll(ctx, db, WrRegion{}, WrSite{}); err != nil {
-		t.Fatal(err)
+	for _, c := range cols {
+		if c.Name == rs.Relations["Sites"].OwnerFK && !strings.EqualFold(c.Type, "uuid") {
+			t.Errorf("join column %s has type %s, want uuid", c.Name, c.Type)
+		}
 	}
 	r1 := &WrRegion{ID: "6f1c2a52-6a0e-4a3c-9d1e-6d7f0c1b2a01", Name: "north"}
 	r2 := &WrRegion{ID: "6f1c2a52-6a0e-4a3c-9d1e-6d7f0c1b2a02", Name: "south"}

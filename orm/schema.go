@@ -54,12 +54,14 @@ type Field struct {
 	AutoCreate bool   // set to now() on Create (autoCreateTime)
 	AutoUpdate bool   // set to now() on Create and Update (autoUpdateTime)
 	Check      string // CHECK constraint expression, if any
-	Readable   bool   // included in SELECT column lists
-	Writable   bool   // included in INSERT/UPDATE column lists
+	Readable   bool   // reads fill the field; a non-readable field is left at its zero value
+	Writable   bool   // Create or Update writes the column (WriteColumns tells which)
 	Size       int
 	NoMigrate  bool   // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
 	Codec      string // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
 	sqlType    string // explicit type override (orm/gorm "type:"), else dialect-derived
+	noCreate   bool   // Create leaves the column out (gorm "<-:update")
+	noUpdate   bool   // Update leaves the column out (gorm "<-:create")
 	dialField  dialect.Field
 	indexDecls []indexDecl // index memberships from the tag, grouped by resolveIndexes
 	idxErr     error       // an index tag that can't be honoured, surfaced by resolveIndexes
@@ -120,14 +122,15 @@ type Schema struct {
 
 // WriteColumns returns the columns to write: writable, non-auto-increment, and
 // (for updates) non-primary-key. Respects read-only fields (orm "readonly" /
-// gorm "<-:false").
+// gorm "->", "<-:false") and gorm's create-only ("<-:create", left out of
+// updates) and update-only ("<-:update", left out of creates) fields.
 func (s *Schema) WriteColumns(forUpdate bool) []string {
 	var out []string
 	for _, f := range s.Fields {
 		if f.Auto || !f.Writable {
 			continue
 		}
-		if forUpdate && f.PK {
+		if forUpdate && (f.PK || f.noUpdate) || !forUpdate && f.noCreate {
 			continue
 		}
 		out = append(out, f.Column)
@@ -213,7 +216,7 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) error {
 	for i := range t.NumField() {
 		sf := t.Field(i)
-		if !sf.IsExported() {
+		if !scan.Flattened(sf) {
 			continue
 		}
 		ft := sf.Type
@@ -313,10 +316,12 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		PK: ci.PK, Auto: ci.Auto, NotNull: notNull,
 		HasDefault: m.hasDef, Default: m.def, SoftDelete: m.softDelete,
 		AutoCreate: m.autoCreate, AutoUpdate: m.autoUpdate, Check: m.check,
-		Readable: m.readable, Writable: m.writable, Size: m.size,
+		Readable: m.access.Read, Writable: m.access.Create || m.access.Update, Size: m.size,
 		NoMigrate:  m.noMigrate,
 		Codec:      ci.Codec,
 		sqlType:    m.typeOverride,
+		noCreate:   !m.access.Create,
+		noUpdate:   !m.access.Update,
 		indexDecls: m.indexes,
 		idxErr:     m.indexErr,
 		dialField: dialect.Field{
@@ -337,7 +342,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 	for i := range t.NumField() {
 		sf := t.Field(i)
-		if !sf.IsExported() {
+		if !scan.Flattened(sf) {
 			continue
 		}
 		ft := sf.Type
@@ -371,7 +376,8 @@ func tableName(t reflect.Type) string { return scan.TableNameOf(t) }
 
 type fieldMeta struct {
 	notNull, softDelete, hasDef, autoCreate, autoUpdate bool
-	readable, writable, noMigrate                       bool
+	noMigrate                                           bool
+	access                                              scan.Access
 	def, typeOverride, check                            string
 	size                                                int
 	indexes                                             []indexDecl
@@ -379,11 +385,12 @@ type fieldMeta struct {
 }
 
 // tagOptions normalizes a field's orm or gorm tag into one lowercased
-// key→value option map, so a single switch lowers both into fieldMeta. Note: the
-// orm tag is comma-separated, so a value containing a comma (e.g. a multi-part
+// key→value option map, so a single switch lowers both into fieldMeta, and
+// reports whether it came from the gorm tag. Note: the orm tag is
+// comma-separated, so a value containing a comma (e.g. a multi-part
 // `check:`/`default:` expression) is truncated — use the semicolon-separated
 // gorm tag form for such values.
-func tagOptions(sf reflect.StructField) map[string]string {
+func tagOptions(sf reflect.StructField) (opts map[string]string, gorm bool) {
 	if tag, ok := sf.Tag.Lookup("orm"); ok {
 		out := map[string]string{}
 		_, opts := scan.ParseList(tag)
@@ -391,17 +398,18 @@ func tagOptions(sf reflect.StructField) map[string]string {
 			k, v, _ := strings.Cut(o, ":")
 			out[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
 		}
-		return out
+		return out, false
 	}
 	if tag, ok := sf.Tag.Lookup("gorm"); ok {
-		return scan.ParseGormTag(tag) // already lowercased keys
+		return scan.ParseGormTag(tag), true // already lowercased keys
 	}
-	return nil
+	return nil, false
 }
 
 func readFieldMeta(sf reflect.StructField) fieldMeta {
-	m := fieldMeta{readable: true, writable: true}
-	for k, v := range tagOptions(sf) {
+	m := fieldMeta{access: scan.FieldAccess(sf)}
+	opts, gorm := tagOptions(sf)
+	for k, v := range opts {
 		switch scan.OptionKey(k) {
 		case scan.OptNotNull:
 			m.notNull = true
@@ -421,17 +429,9 @@ func readFieldMeta(sf reflect.StructField) fieldMeta {
 			m.autoUpdate = true
 		case scan.OptCheck:
 			m.check = v
-		case scan.OptReadOnly:
-			m.writable = false
-		case scan.OptWriteOnly:
-			m.readable = false
-		case scan.OptReadPerm:
-			if v == "false" {
-				m.readable = false
-			}
-		case scan.OptWritePerm:
-			if v == "false" {
-				m.writable = false
+			if gorm {
+				// gorm's check:<name>,<expr>; the CHECK is declared unnamed.
+				_, m.check = scan.GormCheck(v)
 			}
 		case scan.OptNoMigrate:
 			m.noMigrate = true
