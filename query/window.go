@@ -56,7 +56,7 @@ func (w Window) cols() []string {
 	}
 	for _, t := range w.order {
 		if t.raw == "" {
-			c = append(c, t.col)
+			c = append(c, t.col.validated()...)
 		}
 	}
 	return c
@@ -97,25 +97,25 @@ func DenseRank() WindowFunc {
 
 // Lag / Lead read a column from a row `offset` positions before / after the
 // current one within the window.
-func Lag[V any](c Column[V], offset int) WindowFunc  { return offsetFunc("LAG", c.name, offset) }
-func Lead[V any](c Column[V], offset int) WindowFunc { return offsetFunc("LEAD", c.name, offset) }
+func Lag[V any](c Column[V], offset int) WindowFunc  { return offsetFunc("LAG", c.colRef, offset) }
+func Lead[V any](c Column[V], offset int) WindowFunc { return offsetFunc("LEAD", c.colRef, offset) }
 
-func offsetFunc(fn, col string, offset int) WindowFunc {
-	return WindowFunc{cols: []string{col}, call: func(d dialect.Dialect) string {
-		return fn + "(" + quoteCol(d, col) + ", " + strconv.Itoa(offset) + ")"
+func offsetFunc(fn string, col colRef, offset int) WindowFunc {
+	return WindowFunc{cols: col.validated(), call: func(d dialect.Dialect) string {
+		return fn + "(" + col.sql(d) + ", " + strconv.Itoa(offset) + ")"
 	}}
 }
 
 // Aggregate window functions (running / partitioned aggregates).
-func WindowSum[V any](c Column[V]) WindowFunc   { return aggWindow("SUM", c.name) }
-func WindowAvg[V any](c Column[V]) WindowFunc   { return aggWindow("AVG", c.name) }
-func WindowCount[V any](c Column[V]) WindowFunc { return aggWindow("COUNT", c.name) }
-func WindowMin[V any](c Column[V]) WindowFunc   { return aggWindow("MIN", c.name) }
-func WindowMax[V any](c Column[V]) WindowFunc   { return aggWindow("MAX", c.name) }
+func WindowSum[V any](c Column[V]) WindowFunc   { return aggWindow("SUM", c.colRef) }
+func WindowAvg[V any](c Column[V]) WindowFunc   { return aggWindow("AVG", c.colRef) }
+func WindowCount[V any](c Column[V]) WindowFunc { return aggWindow("COUNT", c.colRef) }
+func WindowMin[V any](c Column[V]) WindowFunc   { return aggWindow("MIN", c.colRef) }
+func WindowMax[V any](c Column[V]) WindowFunc   { return aggWindow("MAX", c.colRef) }
 
-func aggWindow(fn, col string) WindowFunc {
-	return WindowFunc{cols: []string{col}, call: func(d dialect.Dialect) string {
-		return fn + "(" + quoteCol(d, col) + ")"
+func aggWindow(fn string, col colRef) WindowFunc {
+	return WindowFunc{cols: col.validated(), call: func(d dialect.Dialect) string {
+		return fn + "(" + col.sql(d) + ")"
 	}}
 }
 

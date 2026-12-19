@@ -27,21 +27,30 @@ type Predicate struct {
 }
 
 // Column is a typed column token. Its operators take values of type V.
-type Column[V any] struct {
+type Column[V any] struct{ colRef }
+
+// colRef is the value-type-erased identity of a Column: its name, optional
+// table/alias qualifier, and whether model-schema validation is waived. Every
+// position that renders a column (predicates, fields, aggregates, order terms,
+// window functions, subquery membership) goes through sql and validated, so Of
+// and Unvalidated compose everywhere.
+type colRef struct {
 	name string
-	tbl  string // optional table/alias qualifier (for correlated refs); "" = unqualified
+	tbl  string // optional table/alias qualifier; "" = unqualified
 	// unvalidated skips the model-schema column validation (see Unvalidated). The
-	// column is still typed and dialect-quoted; only the "is this a declared
-	// column?" check is waived, so its predicates/fields/order terms emit no
-	// cols for validation.
+	// column is still dialect-quoted; only the "is this a declared column?" check
+	// is waived, so its predicates/fields/order terms emit no cols for validation.
 	unvalidated bool
 }
 
 // Col names a typed column, e.g. Col[string]("email").Eq("a@b.c").
-func Col[V any](name string) Column[V] { return Column[V]{name: name} }
+func Col[V any](name string) Column[V] { return Column[V]{colRef{name: name}} }
 
-// Of qualifies the column with a table name or alias, so it renders
-// "table"."col" — for correlating a subquery to its outer query (see EqCol).
+// Of qualifies the column with a table name or alias, so every rendering of it
+// (predicates, Field, Asc/Desc, aggregates, window functions, InQuery) is
+// "table"."col" — for a joined table or to correlate a subquery to its outer
+// query (see EqCol). Validation still checks the bare column name against the
+// query's model.
 func (c Column[V]) Of(table string) Column[V] { c.tbl = table; return c }
 
 // Unvalidated waives the model-schema validation that normally rejects a column
@@ -53,37 +62,38 @@ func (c Column[V]) Of(table string) Column[V] { c.tbl = table; return c }
 //
 //	Filter(query.Col[int]("scope").Unvalidated().Le(2)) // renders "scope" <= ?
 //
-// Everything else (operators, Of, Field, Asc/Desc, Pluck) composes as usual.
+// Everything else composes as usual: operators, Of, Field, Asc/Desc, Pluck, the
+// aggregates (SumAs…, Sum…), window functions and window ordering, and InQuery.
 func (c Column[V]) Unvalidated() Column[V] { c.unvalidated = true; return c }
 
-// colsRef is the column list a predicate/field carries for model-schema
+// validated is the column list a predicate/field carries for model-schema
 // validation: the column name normally, or nil when unvalidated (skips the check,
 // the same way Expr does).
-func (c Column[V]) colsRef() []string {
-	if c.unvalidated {
+func (r colRef) validated() []string {
+	if r.unvalidated {
 		return nil
 	}
-	return []string{c.name}
+	return []string{r.name}
 }
 
 func quoteCol(d dialect.Dialect, name string) string {
 	return string(d.QuoteIdent(nil, name))
 }
 
-// ref renders the column reference, qualified by its table/alias when set.
-func (c Column[V]) ref(d dialect.Dialect) string {
-	if c.tbl == "" {
-		return quoteCol(d, c.name)
+// sql renders the column reference, qualified by its table/alias when set.
+func (r colRef) sql(d dialect.Dialect) string {
+	if r.tbl == "" {
+		return quoteCol(d, r.name)
 	}
-	return quoteCol(d, c.tbl) + "." + quoteCol(d, c.name)
+	return quoteCol(d, r.tbl) + "." + quoteCol(d, r.name)
 }
 
 func (c Column[V]) cmp(op string, v V) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			return quoteCol(d, c.name) + " " + op + " ?", []any{v}
+			return c.sql(d) + " " + op + " ?", []any{v}
 		},
-		cols: c.colsRef(),
+		cols: c.validated(),
 	}
 }
 
@@ -101,9 +111,9 @@ func (c Column[V]) Le(v V) Predicate { return c.cmp("<=", v) }
 func (c Column[V]) Like(pattern string) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			return quoteCol(d, c.name) + " LIKE ?", []any{pattern}
+			return c.sql(d) + " LIKE ?", []any{pattern}
 		},
-		cols: c.colsRef(),
+		cols: c.validated(),
 	}
 }
 
@@ -118,9 +128,9 @@ func (c Column[V]) Contains(sub string) Predicate     { return c.likeEsc("%" + e
 func (c Column[V]) likeEsc(pattern string) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			return quoteCol(d, c.name) + ` LIKE ? ESCAPE '~'`, []any{pattern}
+			return c.sql(d) + ` LIKE ? ESCAPE '~'`, []any{pattern}
 		},
-		cols: c.colsRef(),
+		cols: c.validated(),
 	}
 }
 
@@ -140,9 +150,9 @@ func escapeLike(s string) string {
 func (c Column[V]) EqCol(other Column[V]) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			return c.ref(d) + " = " + other.ref(d), nil
+			return c.sql(d) + " = " + other.sql(d), nil
 		},
-		cols: c.colsRef(),
+		cols: c.validated(),
 	}
 }
 
@@ -162,7 +172,7 @@ func (c Column[V]) inList(op string, vs []V) Predicate {
 				return "1=0", nil
 			}
 			var b strings.Builder
-			b.WriteString(quoteCol(d, c.name))
+			b.WriteString(c.sql(d))
 			b.WriteByte(' ')
 			b.WriteString(op)
 			b.WriteString(" (")
@@ -177,7 +187,7 @@ func (c Column[V]) inList(op string, vs []V) Predicate {
 			b.WriteByte(')')
 			return b.String(), args
 		},
-		cols: c.colsRef(),
+		cols: c.validated(),
 	}
 }
 
@@ -188,9 +198,9 @@ func (c Column[V]) IsNotNull() Predicate { return c.nullCheck(" IS NOT NULL") }
 func (c Column[V]) nullCheck(suffix string) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			return quoteCol(d, c.name) + suffix, nil
+			return c.sql(d) + suffix, nil
 		},
-		cols: c.colsRef(),
+		cols: c.validated(),
 	}
 }
 
