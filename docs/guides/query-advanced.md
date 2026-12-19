@@ -112,19 +112,7 @@ latest, err := query.Select[Event](db).
 
 ## Row locking
 
-On Postgres and MySQL, a `SELECT` can take row locks — take them inside a transaction. `ForUpdate()` takes exclusive locks, `ForShare()` shared ones; `SkipLocked()` skips already-locked rows instead of blocking, and `NoWait()` fails with `liteorm.ErrLockTimeout` instead. `SkipLocked`/`NoWait` imply a lock, defaulting to `FOR UPDATE`.
-
-```go
-tx, _ := db.Begin(ctx)
-job, err := query.Select[Job](tx).
-	Filter(query.Col[string]("status").Eq("queued")).
-	OrderBy("id").Limit(1).
-	ForUpdate().SkipLocked().      // the classic work-queue claim
-	First(ctx)
-// … process job, update status, tx.Commit(ctx)
-```
-
-Locking is gated by dialect: SQLite (no row locks) and SQL Server (which uses table hints instead) raise a clear build error rather than emit SQL that wouldn't mean what you intended. For the optimistic (version-column) alternative and retry-on-conflict, see [concurrency & locking](concurrency.md).
+On Postgres and MySQL a select inside a transaction can lock the rows it reads: `ForUpdate()`, `ForShare()`, and `SkipLocked()` / `NoWait()` for a work queue or a fail-fast read; SQLite and SQL Server raise a build error. See [pessimistic locking](concurrency.md#pessimistic-locking) for the rules and [a work queue with SkipLocked](concurrency.md#a-work-queue-with-skiplocked) for the classic claim loop.
 
 ## When the builder stops
 
