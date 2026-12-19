@@ -22,12 +22,7 @@ The DSN is a filesystem path, a `file:` URI (`file:app.db?mode=ro`), or `:memory
 
 **Remote (quicSQL).** The same SQLite dialect can target a remote server — [quicSQL](https://quicsql.net) — through a `quicsql://` DSN or `sqlite.WrapDB`, with the identical capability set below. Which search, large-object and changeset calls work remotely: see [Remote feature scope](../guides/quicsql.md#remote-feature-scope).
 
-**At-rest encryption.** `sqlite.OpenEncrypted` opens an encrypted database using the default Adiantum cipher with a 32-byte key; the on-disk file is ciphertext and reopens only with the same key. Encryption refuses `:memory:` and is mutually exclusive with a custom VFS; the recommended pragma preset still applies.
-
-```go
-key := make([]byte, 32) // supply real 32-byte key material
-db, err := sqlite.OpenEncrypted("secret.db", key)
-```
+**At-rest encryption.** `sqlite.OpenEncrypted(path, key)` opens a database whose file is ciphertext; see [Encryption](../guides/encryption.md#opening).
 
 ### Postgres
 

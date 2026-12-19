@@ -35,7 +35,7 @@ db, err := sqlite.OpenEncryptedConfig(
 )
 ```
 
-The cipher is itself a VFS that the crypto package registers on open and tears down on `Close`, so `cfg.VFS` must be empty. The page-level format is a stable on-disk contract: an encrypted file always reopens with the key and cipher it was created with.
+`OpenEncrypted` applies the recommended pragma preset `sqlite.Open` uses, and `OpenEncryptedConfig` the pragmas you pass. Both refuse `:memory:`, since an in-memory database has nothing at rest to encrypt. The cipher is itself a VFS that the crypto package registers on open and tears down on `Close`, so `cfg.VFS` must be empty: encryption can't be combined with a custom VFS. The page-level format is a stable on-disk contract: an encrypted file always reopens with the key and cipher it was created with.
 
 ## Cipher choice
 

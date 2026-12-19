@@ -33,13 +33,20 @@ if err != nil {
 defer db.Close()
 ```
 
-For full control over the underlying driver — a custom VFS, your own pragmas, connection pooling — pass a `gosqlite.Config` to `OpenConfig`:
+The path may also be a `file:` URI (`file:app.db?mode=ro`). For full control over the underlying driver — a custom VFS, your own pragmas, connection pooling — pass a `gosqlite.Config` to `OpenConfig`:
 
 ```go
 db, err := sqlite.OpenConfig(cfg) // cfg is a gosqlite.Config
 ```
 
-To open a database that is encrypted at rest, use `sqlite.OpenEncrypted(path, key)` with a 32-byte key; see [Encryption](encryption.md) for cipher choice and key handling.
+The other SQLite entry points return the same `*liteorm.DB`:
+
+| Entry point | Opens |
+| --- | --- |
+| `sqlite.OpenEncrypted(path, key)` / `sqlite.OpenEncryptedConfig(cfg, copts)` | a database encrypted at rest, with a 32-byte key or full cipher options; see [Encryption](encryption.md) |
+| `vault.Open(path)` / `vault.OpenConfig(cfg, vopts)` | a compressed and/or encrypted single-file container, from `liteorm.org/dialect/sqlite/vault`; see [Vault](vault.md) |
+| `sqlite.Wrap(g)` | a `*gosqlite.DB` you opened yourself, typically through a VFS package; returns no error |
+| `sqlite.WrapDB(db)` | a `*sql.DB` on a remote quicSQL server, for mTLS or keyring auth; returns no error (see below) |
 
 ### In-memory databases
 
@@ -110,6 +117,17 @@ db, err := sqlite.Open("app.db",
 ```
 
 These options apply to the connection and to every transaction opened from it. The full list of open-time and DB options, with their effects, is in [Configuration](../reference/configuration.md).
+
+## Driver settings and pools
+
+The server backends take their driver configuration inside the DSN — TLS, timeouts and driver flags are DSN parameters, so there is no separate config struct to pass. Postgres also reads its pgxpool sizing from the DSN (`pool_max_conns`, `pool_min_conns`, …), and `postgres.Pool` returns the pool. The MySQL and SQL Server backends keep `database/sql`'s default pool settings and expose no pool setters. On SQLite, `OpenConfig` takes a `gosqlite.Config` for a custom VFS or explicit pragma and pool control:
+
+```go
+db, err := sqlite.OpenConfig(gosqlite.Config{
+	Path:    "app.db",
+	Pragmas: gosqlite.RecommendedPragmas(),
+}, liteorm.WithLogger(logger))
+```
 
 ## Where to next
 
