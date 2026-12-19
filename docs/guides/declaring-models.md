@@ -57,7 +57,8 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `size:N` | column size hint (e.g. varchar length) |
 | `type:T` | explicit SQL column type, overriding the dialect default |
 | `check:EXPR` | a `CHECK` constraint |
-| `index` | index the column (`index:name` for an explicit index name) |
+| `index` | index the column (`index:name` for an explicit index name; fields sharing a name form one composite index, ordered by `index:name:priority`) |
+| `uniqueindex` | unique index on the column (`uniqueindex:name[:priority]` for a named, possibly composite, unique index) |
 | `autocreatetime` | stamp to now on Create |
 | `autoupdatetime` | stamp to now on Create and Update |
 | `soft_delete` | mark the soft-delete timestamp column (see [soft delete](soft-delete.md)) |

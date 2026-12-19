@@ -17,7 +17,7 @@ The gotchas that trip people up, with the fix.
 
 - **Default reads exclude deleted rows.** Use `repo.IncludeDeleted()` or `repo.OnlyDeleted()` when you need them, and `ForceDelete` for a hard delete.
 - **The column must be `sql.NullTime` with the `soft_delete` tag** — `DeletedAt sql.NullTime \`orm:"deleted_at,soft_delete"\``. A plain `time.Time`, a `*time.Time`, or a missing tag won't trigger soft-delete behavior.
-- **Unique indexes on soft-delete models are partial** (`WHERE deleted_at IS NULL`), so a soft-deleted row frees its unique key for reuse. That's intended.
+- **Unique indexes on soft-delete models are partial** (`WHERE deleted_at IS NULL`), so a soft-deleted row frees its unique key for reuse. That's intended. Exception: MariaDB and MySQL before 8.0.13 have no partial or functional indexes, so there the unique index covers all rows and a soft-deleted row's value can't be reused.
 
 ## Types on SQLite
 
@@ -43,6 +43,7 @@ The gotchas that trip people up, with the fix.
 
 - **AutoMigrate is additive only** — it never drops columns or alters types. Destructive changes go through `orm.GenerateMigration` + the migrate runner.
 - **A dirty migration ledger blocks `Up`/`Down`** — fix the DB by hand, then `Force` to the correct version.
+- **Named indexes must be unique per schema on SQLite and Postgres.** Index names there are schema-wide, so `index:idx_x` reused on two tables makes `AutoMigrate` fail with "already exists" on every start (as under gorm). Include the table in explicit index names; generated `ux_`/`ix_<table>_<column>` names already do.
 
 ## Hooks
 

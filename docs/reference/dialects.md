@@ -39,6 +39,8 @@ A dialect advertises a bitset of optional capabilities. The query builder consul
 - **Array** — native array column type and its operators (Postgres).
 - **Identity** — `IDENTITY` / `SERIAL` / `AUTO_INCREMENT` autoincrement.
 - **LastInsertID** — the driver returns a usable last-insert id (SQLite, MySQL).
+- **PartialIndex** — `CREATE INDEX … WHERE <predicate>` (SQLite, Postgres, MSSQL; not MySQL or MariaDB). AutoMigrate builds a soft-delete model's unique index, and any index with a `where:` predicate, as a partial index only where this flag is set.
+- **FunctionalIndex** — an index key part may be an expression (SQLite, Postgres, MySQL 8.0.13+; not MariaDB). On a dialect without PartialIndex, AutoMigrate builds a soft-delete model's unique index as a functional index where this flag is set, and as a plain unique index over all rows where neither is (so a soft-deleted row's value can't be reused). `mysql.Open` detects it, and assumes it is missing (logging a warning) if it can't tell.
 
 See the [backends reference](backends.md) for the per-dialect matrix of which flags each backend sets.
 
@@ -47,7 +49,7 @@ See the [backends reference](backends.md) for the per-dialect matrix of which fl
 Some dialect differences leak into behaviour you should be aware of:
 
 - **MSSQL `OFFSET`/`FETCH` needs `ORDER BY`.** T-SQL's `OFFSET ... FETCH` pagination is only valid with an explicit `ORDER BY`. Order your query when paginating on MSSQL.
-- **MySQL has no partial index.** Soft-delete unique constraints rely on a partial unique index (`... WHERE deleted_at IS NULL`) on SQLite, Postgres, and MSSQL. MySQL lacks partial indexes, so the schema sync uses a functional unique index instead to achieve the same effect — a soft-deleted row stops occupying the unique key.
+- **MySQL has no partial index.** Soft-delete unique constraints rely on a partial unique index (`... WHERE deleted_at IS NULL`) on SQLite, Postgres, and MSSQL. MySQL lacks partial indexes (no `FeatPartialIndex`), so the schema sync uses a functional unique index instead to achieve the same effect — a soft-deleted row stops occupying the unique key. MariaDB and MySQL before 8.0.13 have no functional indexes either (the dialect then lacks `FeatFunctionalIndex`, detected at `mysql.Open`), so a soft-delete unique column there gets a plain unique index and a soft-deleted row's value can't be reused.
 - **SQLite `time.Time` wants a `TIMESTAMP`-affinity column.** A `time.Time` (or `sql.NullTime`) field maps to a column declared `TIMESTAMP` so the driver round-trips a real time value instead of returning a bare string. When you hand-write SQLite DDL for a time column, declare it with `TIMESTAMP` affinity.
 
 ## See also

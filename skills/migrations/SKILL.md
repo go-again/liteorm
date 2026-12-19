@@ -22,7 +22,7 @@ _ = orm.AutoMigrate[Order](ctx, sess, orm.WithForeignKeys()) // opt-in FK constr
 _ = orm.AutoMigrateAll(ctx, sess, User{}, Order{}, Item{})   // one-liner for a set, in order (no options)
 ```
 
-Creates a missing table (plus its unique indexes and m2m junctions) or `ADD COLUMN`s for fields the model gained. Also syncs **indexes** additively: an `index`/`unique` tag added to an existing model's field is created on the next migrate (a removed tag is reviewable, never an auto `DROP INDEX`). Iterates the model, never the DB, so it can never drop.
+Creates a missing table (plus its indexes and m2m junctions) or `ADD COLUMN`s for fields the model gained. Also syncs **indexes** additively: an `index`/`unique` tag added to an existing model's field is created on the next migrate (a removed tag is reviewable, never an auto `DROP INDEX`). Live indexes are matched **by definition** (ordered columns + uniqueness + predicate), not by name, so an equivalent index under another name — including one backing a `UNIQUE` constraint — is adopted, not duplicated. Each live index is claimed at most once, order-independently: same-name exact matches, then exact matches under another name (a live index named after another model index stays reserved for it until that one has matched elsewhere), then supersedes; nothing is ever created under a name a live index holds (that live index is reported as superseded instead), and an index the model declares is never reported as superseded. A live index the model supersedes (same columns/uniqueness but a different predicate, or the model index's name with a different definition) is left alone, nothing is created over it, and `Diff` reports it; a live index no model index matches is reported in `RemovedIndexes` (not foreign-key-leading non-unique or expression indexes). Expression indexes match by name only. A `soft_delete` model also gets a plain index on its soft-delete column (an index build at startup for existing tables lacking one). Iterates the model, never the DB, so it can never drop.
 
 **Naming collisions abort before DDL**: if a field would be added as `tlsmode` while the table has `tls_mode` (or the reverse — native vs gorm naming of `TLSMode`), AutoMigrate errors naming the field and both columns and changes nothing on that table; GenerateMigration emits a `-- naming collision (not added)` comment. Fix with an explicit column name or `orm.UseNamingStrategy(orm.GormNaming)`.
 
@@ -31,15 +31,18 @@ Creates a missing table (plus its unique indexes and m2m junctions) or `ADD COLU
 ## Diff / GenerateMigration (reviewable)
 
 ```go
-ch, _ := orm.Diff[User](ctx, sess)   // Changes{Added []*Field, Removed []ColumnMeta, Changed []ColumnChange}; ch.Empty()
+ch, _ := orm.Diff[User](ctx, sess)   // Changes{Added, Removed, Changed, AddedIndexes []Index, ChangedIndexes []IndexChange, RemovedIndexes []IndexInfo}; ch.Empty()
 
 up, down, _ := orm.GenerateMigration[User](ctx, sess)
 // up/down are SQL strings — NOT executed. Added cols become ADD/DROP;
 // removed cols become a commented "-- destructive" DROP; a type change becomes a
 // commented "-- reviewable type change" ALTER (a rebuild note on SQLite).
+// Added indexes become CREATE/DROP INDEX; a superseded live index becomes
+// DROP INDEX <live> + CREATE INDEX <model> (down restores the live one);
+// an unmatched live index becomes a commented "-- destructive" DROP INDEX.
 ```
 
-`ch.Changed` reports columns whose type the model changed. Detection canonicalizes both sides before comparing, so cross-dialect spellings (`BIGSERIAL`/`bigint`, `VARCHAR(255)`/`varchar`, `TINYINT(1)`/`tinyint`) don't false-positive; an un-canonicalizable type reports *no* change (conservative — a missed change is a safe no-op, a false one churns migrations). Type changes are never auto-applied. Index introspection is the optional `orm.IntrospectIndexes(ctx, sess, table)`.
+`ch.Changed` reports columns whose type the model changed. Detection canonicalizes both sides before comparing, so cross-dialect spellings (`BIGSERIAL`/`bigint`, `VARCHAR(255)`/`varchar`, `TINYINT(1)`/`tinyint`) don't false-positive; an un-canonicalizable type reports *no* change (conservative — a missed change is a safe no-op, a false one churns migrations). Type changes are never auto-applied. Index introspection: `orm.IntrospectIndexDefinitions(ctx, sess, table)` (name, ordered columns, unique, predicate, constraint-backed; all four built-in backends) and the names-only `orm.IntrospectIndexes`. A dialect without definition introspection falls back to name matching.
 
 You review the SQL, then either run it yourself or feed it into the runner via `WritePair`.
 

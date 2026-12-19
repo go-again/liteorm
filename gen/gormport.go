@@ -30,8 +30,9 @@ import (
 // gorm.DeletedAt field type (rewritten to sql.NullTime + a soft_delete tag) and
 // the gorm.Model embed (reported with the suggested explicit fields).
 //
-// A ported model has no gorm tags left, so liteorm names it with its default
-// (native) naming. To keep the names GORM gave the database, the porter writes
+// A ported model has no gorm tags left (apart from a field kept for its where:
+// index predicate, which keeps GORM's column name), so liteorm names it with its
+// default (native) naming. To keep the names GORM gave the database, the porter writes
 // them out wherever they differ from that default: an explicit orm column name
 // (TLSMode -> orm:"tls_mode", also on fields that had no tag) and a TableName
 // method (ALBSnippet -> "alb_snippets").
@@ -178,6 +179,16 @@ func PortPackage(files map[string][]byte) (map[string][]byte, []Note, error) {
 					}
 					continue
 				}
+				// A where: index predicate has no orm-tag form, and dropping it would
+				// change the index — a partial uniqueIndex would become a stricter
+				// full one. When where: is the only option that doesn't port, keep
+				// the gorm tag, which the orm package reads natively. Other dropped
+				// options (length, type, sort:desc, …) the orm package rejects in a
+				// gorm tag too, so those are dropped with a note as usual.
+				if keepGormTag(gormContent) && !softDelete {
+					notes = append(notes, Note{pos(field.Pos()), fmt.Sprintf("kept the gorm tag on %s: its where: index predicate has no orm-tag form", fieldName)})
+					continue
+				}
 
 				ormContent, ns := portGormContent(fieldName, gormContent, softDelete)
 				if isModel && ormContent != "-" && !explicitRelationKeys(gormContent) {
@@ -268,8 +279,14 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 			add("pk")
 		case "autoincrement":
 			add("autoincrement")
-		case "unique", "uniqueindex":
+		case "unique":
 			add("unique")
+		case "uniqueindex", "index":
+			o, dropped := portGormIndex(strings.ToLower(strings.TrimSpace(k)) == "uniqueindex", v)
+			add(o)
+			for _, d := range dropped {
+				notes = append(notes, fmt.Sprintf("dropped unsupported gorm index option %q (declare that index in a migration)", d))
+			}
 		case "not null", "notnull":
 			add("notnull")
 		case "default":
@@ -298,12 +315,6 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 			add("joinfk:" + v)
 		case "joinreferences":
 			add("joinref:" + v)
-		case "index":
-			if v != "" {
-				add("index:" + v)
-			} else {
-				add("index")
-			}
 		case "->":
 			if v == "false" {
 				add("readonly")
@@ -330,6 +341,72 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 		}
 	}
 	return strings.Join(append([]string{column}, opts...), ","), notes
+}
+
+// keepGormTag reports whether a gorm tag's index entries drop options when
+// ported and every dropped option is a where: predicate — which the orm package
+// honours in a gorm tag but the orm tag can't carry.
+func keepGormTag(gormContent string) bool {
+	var dropped []string
+	for part := range strings.SplitSeq(gormContent, ";") {
+		k, v, _ := strings.Cut(strings.TrimSpace(part), ":")
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "index", "uniqueindex":
+			_, d := portGormIndex(false, strings.TrimSpace(v))
+			dropped = append(dropped, d...)
+		}
+	}
+	return len(dropped) > 0 && !slices.ContainsFunc(dropped, func(opt string) bool {
+		k, _, _ := strings.Cut(opt, ":")
+		return !strings.EqualFold(strings.TrimSpace(k), "where")
+	})
+}
+
+// portGormIndex translates one gorm index entry ("[<name>][,<option>...]") into
+// the orm-tag form: unique / index for an unnamed index, else
+// index:<name>[:<priority>] or uniqueindex:<name>[:<priority>]. The unique and
+// class:UNIQUE options make it a unique index; options the orm tag cannot carry
+// (where, expression, length, …) are returned as dropped.
+func portGormIndex(unique bool, v string) (opt string, dropped []string) {
+	parts := strings.Split(v, ",")
+	name, priority := strings.TrimSpace(parts[0]), ""
+	for _, p := range parts[1:] {
+		k, pv, _ := strings.Cut(strings.TrimSpace(p), ":")
+		pv = strings.TrimSpace(pv)
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "":
+		case "priority":
+			priority = pv
+		case "unique":
+			unique = true
+		case "class":
+			if strings.EqualFold(pv, "unique") {
+				unique = true
+			} else {
+				dropped = append(dropped, strings.TrimSpace(p))
+			}
+		case "sort":
+			if !strings.EqualFold(pv, "asc") {
+				dropped = append(dropped, strings.TrimSpace(p))
+			}
+		default:
+			dropped = append(dropped, strings.TrimSpace(p))
+		}
+	}
+	switch {
+	case name == "" && unique:
+		return "unique", dropped
+	case name == "":
+		return "index", dropped
+	}
+	opt = "index:" + name
+	if unique {
+		opt = "uniqueindex:" + name
+	}
+	if priority != "" {
+		opt += ":" + priority
+	}
+	return opt, dropped
 }
 
 // rewriteTag rebuilds the raw struct-tag literal (with backticks), replacing the

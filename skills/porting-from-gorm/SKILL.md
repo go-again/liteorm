@@ -59,7 +59,11 @@ Tag translation (a sample):
 | `primaryKey` | `pk` |
 | `column:x` | `x` (the column name, always the first token) |
 | (no `column:`) | gorm's column name, e.g. `tls_mode` for `TLSMode` |
-| `uniqueIndex` / `unique` | `unique` |
+| `unique` / `uniqueIndex` (unnamed) | `unique` |
+| `uniqueIndex:n` / `uniqueIndex:n,priority:p` | `uniqueindex:n` / `uniqueindex:n:p` |
+| `index:n` / `index:n,priority:p` | `index:n` / `index:n:p` |
+| `where:` index predicate (the field's only unportable index option) | the field keeps its gorm tag (read natively), with a note |
+| other index options (`length:`, `type:`, `sort:desc`, `expression:`, `class:` other than `UNIQUE`) | dropped with a note — orm rejects them in either tag; declare that index in a migration |
 | `not null` | `notnull` |
 | `default:v` / `size:n` / `type:t` / `check:e` | `default:v` / `size:n` / `type:t` / `check:e` |
 | `autoCreateTime` / `autoUpdateTime` | `autocreatetime` / `autoupdatetime` |
@@ -78,6 +82,10 @@ Tag translation (a sample):
 | `gorm.DeletedAt` field type | `sql.NullTime` with the `soft_delete` tag. |
 | Pluralized table names by default | Opt-in: `orm.UseNamingStrategy(orm.GormNaming)` gives gorm's exact table and column names globally. Otherwise `snake_case(TypeName)` singular, or pin with `TableName()`. (`orm.UsePluralTableNames(true)` pluralizes native snake_case — not gorm-exact for acronyms.) |
 | Every tag token is an option (`primaryKey;autoIncrement`) | In `orm:"..."` the first token is the column name: `orm:"id,pk,autoincrement"` or `orm:",pk,autoincrement"`. `orm:"pk,autoincrement"` / `orm:"type:text"` fail with a did-you-mean error before any DDL. A column named like an option: `orm:"column:index"`. |
+| Shared `index:<name>` / `uniqueIndex:<name>` = one composite index | Same: one composite index, ordered by `priority:` then field order. Unsupported index sub-options are a schema error, never part of the name. |
+| Index names `idx_<table>_<col>` | `ix_`/`ux_<table>_<col>`, but `AutoMigrate` matches live indexes by definition (columns, order, uniqueness, predicate), so gorm's indexes — and the index behind a gorm `unique` constraint — are adopted, not duplicated. |
+| `uniqueIndex` / `unique` is a full unique index; a soft-deleted row keeps its value | On a `soft_delete` model it is partial (`WHERE deleted_at IS NULL`; functional on MySQL 8.0.13+), so a soft-deleted value is reusable — except on MariaDB / older MySQL, where it is a plain full unique index, as in gorm, and a soft-deleted row's value can't be reused. An upgraded gorm database keeps gorm's full index until converged — `orm.Diff` reports it in `ChangedIndexes`; `orm.GenerateMigration` emits the SQL. For a `uniqueIndex`: `DROP INDEX idx_<t>_<c>;` (the next `AutoMigrate` creates the partial one). For a `unique` constraint: `ALTER TABLE <t> DROP CONSTRAINT uni_<t>_<c>` (Postgres/SQL Server), `DROP INDEX uni_<t>_<c> ON <t>` (MySQL), table rebuild (SQLite). |
+| `gorm.Model`'s `DeletedAt` carries `index` | `soft_delete` implies the same index; gorm's `idx_<t>_deleted_at` is adopted. A soft-delete table without one gets it on the next `AutoMigrate` (an index build at startup on large tables). |
 | Hooks as methods (silent if mis-signed) | Hooks are typed on T — a wrong signature is a compile error (see orm-models skill). |
 
 ## Pitfalls
@@ -87,6 +95,7 @@ Tag translation (a sample):
 - Don't forget the `database/sql` import for the rewritten `sql.NullTime` field.
 - Hand-writing `orm:"pk"` (gorm habit) is an error, not a column named `pk` — put the column name (or nothing) first: `orm:",pk"`.
 - Under the default strategy, an untagged field of a gorm model is named natively even when its neighbours carry gorm tags (`APIKey string` → `apikey`, not gorm's `api_key`). Use `GormNaming`, name the column, or run the porter; otherwise `AutoMigrate` against gorm's table errors rather than adding the column.
+- After the first `AutoMigrate` on an upgraded gorm database, run `orm.Diff` once: `ChangedIndexes` lists the gorm unique indexes that still differ from a fresh LiteORM database (full vs partial under soft delete), and `RemovedIndexes` the gorm indexes no model index matches (e.g. per-column uniques replaced by a composite one). Converge them with `orm.GenerateMigration`, or upgraded and fresh databases will disagree on whether a soft-deleted value can be reused.
 
 ## Deeper
 

@@ -97,14 +97,31 @@ func (c *migrateConfig) recordOptErr(err error) {
 }
 
 // AutoMigrate brings the table for T into being and in sync, additively. It is
-// introspection-gated: a non-existent table is CREATEd (with its unique indexes
-// and any m2m junction tables); an existing one is synced by ADD COLUMN for
-// anything the model gained — it never drops or alters types (those are a
+// introspection-gated: a non-existent table is CREATEd (with its indexes and any
+// m2m junction tables); an existing one is synced by ADD COLUMN for anything the
+// model gained and by creating each model index (see [Schema.Indexes]) the live
+// table has no equivalent of — it never drops or alters types (those are a
 // reviewable migration via GenerateMigration). Iterating the model (never the
-// live DB) is what makes "never drop" structural. Unique indexes get the
-// soft-delete fix: a partial unique index (... WHERE deleted_at IS NULL) on
-// SQLite/Postgres/MSSQL, or a functional unique index on MySQL (which lacks
-// partial indexes) — so a soft-deleted row stops occupying the unique key.
+// live DB) is what makes "never drop" structural.
+//
+// Live indexes are matched by definition — the same ordered columns, uniqueness
+// and predicate, under any name not taken by another model index (see
+// planIndexes). A live index with the model index's columns and uniqueness but
+// another predicate, or with its name but another definition, is left in place
+// and nothing is created over it — no index is ever created under a name a live
+// index holds; Diff reports the pair and GenerateMigration emits the SQL that
+// replaces it.
+//
+// Unique indexes get the soft-delete fix: a partial unique index (... WHERE
+// deleted_at IS NULL) where the dialect has partial indexes
+// (dialect.FeatPartialIndex: SQLite, Postgres, SQL Server), else a functional
+// unique index where it has those (dialect.FeatFunctionalIndex: MySQL 8.0.13+)
+// — so a soft-deleted row stops occupying the unique key. A server with neither
+// (MariaDB, MySQL before 8.0.13) gets a plain unique index over all rows, so a
+// soft-deleted row's value can't be reused there. A soft-delete model also gets
+// a plain index on its soft-delete column. A model whose index tags can't be
+// honoured fails schema resolution, so AutoMigrate returns the error before
+// running any DDL.
 func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...MigrateOption) error {
 	s, err := SchemaOf[T]()
 	if err != nil {
@@ -153,12 +170,18 @@ func buildMigrateConfig(opts []MigrateOption) migrateConfig {
 // schema — the shared core of AutoMigrate[T] and AutoMigrateAll.
 func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig) error {
 	d := sess.Dialect()
+	// Render every index first: one the dialect can't build fails here, before
+	// any DDL runs.
+	creates, err := indexSQL(s, d)
+	if err != nil {
+		return err
+	}
 	existing, _ := tryIntrospect(ctx, sess, s.Table)
 	if len(existing) == 0 {
 		if _, err := sess.ExecContext(ctx, createTableSQL(s, d, foreignKeysFor(s, cfg))); err != nil {
 			return err
 		}
-		for _, stmt := range indexSQL(s, d) {
+		for _, stmt := range creates {
 			if _, err := sess.ExecContext(ctx, stmt); err != nil {
 				return err
 			}
@@ -357,29 +380,295 @@ func DropSearchIndexes[T any](ctx context.Context, sess liteorm.Session) error {
 	return nil
 }
 
-// syncIndexes creates any model-declared index missing from the live table. It is
-// a no-op when the dialect can't list indexes (the capability is optional), so a
-// backend without index introspection simply skips this additive step.
+// syncIndexes creates every model index the live table has no equivalent of
+// (see planIndexes). It never drops or replaces an index: a superseded one is
+// left in place and reported by Diff / GenerateMigration.
 func syncIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect.Dialect) error {
-	if _, ok := sess.Dialect().(dialect.IndexIntrospector); !ok {
-		return nil // optional capability — skip the additive index sync
-	}
-	names, err := IntrospectIndexes(ctx, sess, s.Table)
+	plan, err := planIndexes(ctx, sess, s, d)
 	if err != nil {
 		return err
 	}
-	live := make(map[string]bool, len(names))
-	for _, n := range names {
-		live[strings.ToLower(n)] = true
-	}
-	for _, def := range indexDefs(s, d) {
-		if !live[strings.ToLower(def.Name)] {
-			if _, err := sess.ExecContext(ctx, def.SQL); err != nil {
-				return err
-			}
+	for _, c := range plan.create {
+		stmt, err := createIndexSQL(d, c.spec)
+		if err != nil {
+			return err
+		}
+		if _, err := sess.ExecContext(ctx, stmt); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// plannedIndex pairs a model index with its rendering and, when it supersedes
+// one, the live index.
+type plannedIndex struct {
+	model Index
+	spec  indexSpec
+	info  IndexInfo // superseded live index (changed only)
+	live  indexSpec // superseded live index, rendered (changed only)
+}
+
+// indexPlan is the outcome of comparing the model's indexes with the live
+// table's: the model indexes to create, the live ones the model supersedes, and
+// the live ones no model index claimed (see unmatchedIndexes for which of those
+// Diff reports).
+type indexPlan struct {
+	create    []plannedIndex
+	changed   []plannedIndex
+	unclaimed []IndexInfo
+}
+
+// planIndexes compares the model's indexes with the live table's. Each live
+// index is claimed by at most one model index, in four steps, each run over
+// every model index before the next starts:
+//
+//  1. Same-name exact match. A model index claims the live index with its name
+//     when that has the same ordered columns, uniqueness and an equivalent
+//     predicate (see canonicalSQL).
+//  2. Any-name exact match. A model index still unmatched claims an unclaimed
+//     live index with the same definition under another name. A live index
+//     named after another model index is reserved for that index: a first
+//     sweep skips every such live index; each further sweep may take one
+//     whose namesake matched in step 1 or an earlier sweep, since that model
+//     index no longer needs it. Sweeps repeat until one matches nothing new,
+//     so a chain of such hand-offs resolves in full.
+//  3. Supersede. A model index still unmatched claims the live index with its
+//     name. If that is an expression index (a key part that is not a plain
+//     column), which can't be compared by definition, the model index counts
+//     as present and nothing is reported; otherwise the definitions differ.
+//     Failing a same-named one, it claims an unclaimed live index with its
+//     ordered columns and uniqueness but another predicate, never one still
+//     reserved for another model index. A superseded pair is reported
+//     (ChangedIndexes) and nothing is created.
+//  4. Create. A model index left without a claim is created. No live index
+//     holds its name: a model index unmatched after step 2 has its namesake
+//     reserved for it, so step 3 claims that live index for it.
+//
+// Each step visits model indexes with a generated name (ux_/ix_<table>_<column>)
+// first and the rest by name, and tries live candidates by name, so the plan
+// does not depend on field, tag or catalog order; when two model indexes could
+// supersede one live index, the one named in a tag is the one created. A live
+// index left unclaimed matches no model index.
+//
+// Dialects with only [dialect.IndexIntrospector] match by name and report no
+// changed or unclaimed indexes (a name says nothing about the definition, nor
+// whether the index backs the primary key); dialects with neither plan nothing.
+func planIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect.Dialect) (indexPlan, error) {
+	specs := modelIndexSpecs(s, d)
+	if _, ok := d.(dialect.IndexDefinitionIntrospector); !ok {
+		var plan indexPlan
+		if _, ok := d.(dialect.IndexIntrospector); !ok {
+			return plan, nil // optional capability — skip the additive index sync
+		}
+		names, err := IntrospectIndexes(ctx, sess, s.Table)
+		if err != nil {
+			return plan, err
+		}
+		for i, spec := range specs {
+			if !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, spec.Name) }) {
+				plan.create = append(plan.create, plannedIndex{model: s.Indexes[i], spec: spec})
+			}
+		}
+		return plan, nil
+	}
+	live, err := IntrospectIndexDefinitions(ctx, sess, s.Table)
+	if err != nil {
+		return indexPlan{}, err
+	}
+	return claimIndexes(s.Table, s.Indexes, specs, live), nil
+}
+
+// claimIndexes is planIndexes' claiming over introspected live indexes; specs
+// renders models one for one. The plan lists model indexes in models' order and
+// unclaimed live indexes in live's order.
+func claimIndexes(table string, models []Index, specs []indexSpec, live []IndexInfo) indexPlan {
+	modelOrder := make([]int, len(specs))
+	for i := range modelOrder {
+		modelOrder[i] = i
+	}
+	slices.SortStableFunc(modelOrder, func(a, b int) int {
+		ga, gb := generatedIndexName(table, models[a]), generatedIndexName(table, models[b])
+		if ga != gb {
+			if ga {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(specs[a].Name), strings.ToLower(specs[b].Name))
+	})
+	liveOrder := make([]int, len(live))
+	for j := range liveOrder {
+		liveOrder[j] = j
+	}
+	slices.SortStableFunc(liveOrder, func(a, b int) int {
+		return strings.Compare(strings.ToLower(live[a].Name), strings.ToLower(live[b].Name))
+	})
+
+	claimedBy := make([]int, len(live)) // model index claiming each live index, or -1
+	for j := range claimedBy {
+		claimedBy[j] = -1
+	}
+	matched := make([]bool, len(specs))
+	superseded := make([]int, len(specs)) // live index each model index supersedes, or -1
+	for i := range superseded {
+		superseded[i] = -1
+	}
+	// settled marks the model indexes matched before the current sweep of
+	// step 2; nil during the first sweep.
+	var settled []bool
+	// reserved reports whether live index j is reserved for a model index
+	// other than i: it carries that index's name, and that index has not
+	// settled.
+	reserved := func(i, j int) bool {
+		for k, spec := range specs {
+			if k != i && strings.EqualFold(spec.Name, live[j].Name) && (settled == nil || !settled[k]) {
+				return true
+			}
+		}
+		return false
+	}
+	sameName := func(i, j int) bool { return strings.EqualFold(live[j].Name, specs[i].Name) }
+	sameShape := func(i, j int) bool {
+		l := live[j]
+		return !l.Expression && l.Unique == specs[i].Unique && sameColumns(l.Columns, specs[i].Columns)
+	}
+	exact := func(i, j int) bool { return sameShape(i, j) && samePredicate(live[j].Where, specs[i].Where) }
+	// claim gives model index i the first unclaimed live index (in live order)
+	// that ok accepts, and returns it, or -1.
+	claim := func(i int, ok func(i, j int) bool) int {
+		for _, j := range liveOrder {
+			if claimedBy[j] < 0 && ok(i, j) {
+				claimedBy[j] = i
+				return j
+			}
+		}
+		return -1
+	}
+	// step runs one claiming step over every model index still unmatched.
+	step := func(ok func(i, j int) bool, onClaim func(i, j int)) {
+		for _, i := range modelOrder {
+			if matched[i] {
+				continue
+			}
+			if j := claim(i, ok); j >= 0 {
+				matched[i] = true
+				onClaim(i, j)
+			}
+		}
+	}
+	match := func(int, int) {}
+	// 1. Same-name exact match.
+	step(func(i, j int) bool { return sameName(i, j) && exact(i, j) }, match)
+	// 2. Any-name exact match, never taking a live index reserved for another
+	// model index: first while every namesake is still open, then again, with
+	// the namesakes matched so far settled, until a sweep matches nothing new.
+	for {
+		step(func(i, j int) bool { return exact(i, j) && !reserved(i, j) }, match)
+		if slices.Equal(settled, matched) {
+			break
+		}
+		settled = slices.Clone(matched)
+	}
+	// 3. Supersede: the live index with its name (an expression index there
+	// counts as a match), else one with its shape.
+	step(sameName, func(i, j int) {
+		if !live[j].Expression {
+			superseded[i] = j
+		}
+	})
+	step(func(i, j int) bool { return sameShape(i, j) && !reserved(i, j) }, func(i, j int) { superseded[i] = j })
+
+	var plan indexPlan
+	for i, spec := range specs {
+		p := plannedIndex{model: models[i], spec: spec}
+		switch j := superseded[i]; {
+		case j >= 0:
+			p.info, p.live = live[j], liveIndexSpec(table, live[j])
+			plan.changed = append(plan.changed, p)
+		case !matched[i]: // 4. create
+			plan.create = append(plan.create, p)
+		}
+	}
+	for j, l := range live {
+		if claimedBy[j] < 0 {
+			plan.unclaimed = append(plan.unclaimed, l)
+		}
+	}
+	return plan
+}
+
+// generatedIndexName reports whether ix carries the name LiteORM gives an
+// unnamed single-column index: ux_<table>_<column> or ix_<table>_<column>.
+func generatedIndexName(table string, ix Index) bool {
+	if len(ix.Columns) != 1 {
+		return false
+	}
+	prefix := "ix_"
+	if ix.Unique {
+		prefix = "ux_"
+	}
+	return strings.EqualFold(ix.Name, prefix+table+"_"+ix.Columns[0])
+}
+
+// unmatchedIndexes returns the unclaimed live indexes Diff reports for review:
+// all but expression indexes and non-unique indexes whose first column is a
+// foreign-key column, which a foreign key may need (MySQL creates one for every
+// foreign key). Only Diff and GenerateMigration need it; AutoMigrate never
+// looks at unclaimed indexes.
+func unmatchedIndexes(ctx context.Context, sess liteorm.Session, table string, unclaimed []IndexInfo) ([]IndexInfo, error) {
+	var out []IndexInfo
+	var fkCols map[string]bool
+	for _, l := range unclaimed {
+		if l.Expression {
+			continue
+		}
+		if !l.Unique {
+			if fkCols == nil {
+				var err error
+				if fkCols, err = foreignKeyColumns(ctx, sess, table); err != nil {
+					return nil, err
+				}
+			}
+			if fkCols[strings.ToLower(l.Columns[0])] {
+				continue
+			}
+		}
+		out = append(out, l)
+	}
+	return out, nil
+}
+
+// liveIndexSpec renders a live index for DROP / re-CREATE statements.
+func liveIndexSpec(table string, l IndexInfo) indexSpec {
+	return indexSpec{
+		Name: l.Name, Table: table, Columns: l.Columns, Unique: l.Unique, Where: l.Where,
+		Constraint: l.Constraint, Opaque: l.Expression,
+	}
+}
+
+// foreignKeyColumns returns the lowercased referencing columns of table's
+// foreign keys, read through the dialect's ForeignKeyColumnsQuery, which
+// resolves the table as its IndexDefinitionsQuery does.
+func foreignKeyColumns(ctx context.Context, sess liteorm.Session, table string) (map[string]bool, error) {
+	out := map[string]bool{}
+	di, ok := sess.Dialect().(dialect.IndexDefinitionIntrospector)
+	if !ok {
+		return out, nil
+	}
+	rows, err := sess.QueryContext(ctx, di.ForeignKeyColumnsQuery(table))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var col string
+		if err := rows.Scan(&col); err != nil {
+			return nil, err
+		}
+		out[strings.ToLower(col)] = true
+	}
+	return out, rows.Err()
 }
 
 // foreignKey is a FOREIGN KEY (Column) REFERENCES RefTable(RefColumn) constraint
@@ -521,81 +810,19 @@ func columnType(f *Field, d dialect.Dialect) string {
 	return d.ColumnType(&f.dialField)
 }
 
-// indexDef is one model-declared index: its name (used to detect whether the live
-// table already has it) and the CREATE statement that builds it.
-type indexDef struct {
-	Name string
-	SQL  string
-}
-
-// indexSQL returns just the CREATE statements (the table-creation path runs them all).
-func indexSQL(s *Schema, d dialect.Dialect) []string {
-	defs := indexDefs(s, d)
-	out := make([]string, len(defs))
-	for i, def := range defs {
-		out[i] = def.SQL
+// indexSQL renders the CREATE statement of every model index (the
+// table-creation path runs them all).
+func indexSQL(s *Schema, d dialect.Dialect) ([]string, error) {
+	specs := modelIndexSpecs(s, d)
+	out := make([]string, len(specs))
+	for i, spec := range specs {
+		stmt, err := createIndexSQL(d, spec)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = stmt
 	}
-	return out
-}
-
-// indexDefs returns every index the model declares (unique first, then non-unique
-// secondary indexes), each paired with its name so the additive sync can create
-// only the ones the live table is missing.
-func indexDefs(s *Schema, d dialect.Dialect) []indexDef {
-	var out []indexDef
-	for _, f := range s.Fields {
-		if !f.Unique {
-			continue
-		}
-		name := "ux_" + s.Table + "_" + f.Column
-		var b strings.Builder
-		b.WriteString("CREATE UNIQUE INDEX ")
-		b.Write(d.QuoteIdent(nil, name))
-		b.WriteString(" ON ")
-		b.Write(d.QuoteIdent(nil, s.Table))
-		switch {
-		case s.SoftDelete != nil && d.Name() == "mysql":
-			// MySQL has no partial index; a functional index returning NULL for
-			// soft-deleted rows excludes them from uniqueness (NULLs are distinct).
-			b.WriteString(" ((CASE WHEN ")
-			b.Write(d.QuoteIdent(nil, s.SoftDelete.Column))
-			b.WriteString(" IS NULL THEN ")
-			b.Write(d.QuoteIdent(nil, f.Column))
-			b.WriteString(" ELSE NULL END))")
-		case s.SoftDelete != nil:
-			// Partial/filtered unique index (SQLite, Postgres, MSSQL).
-			b.WriteString(" (")
-			b.Write(d.QuoteIdent(nil, f.Column))
-			b.WriteString(") WHERE ")
-			b.Write(d.QuoteIdent(nil, s.SoftDelete.Column))
-			b.WriteString(" IS NULL")
-		default:
-			b.WriteString(" (")
-			b.Write(d.QuoteIdent(nil, f.Column))
-			b.WriteByte(')')
-		}
-		out = append(out, indexDef{Name: name, SQL: b.String()})
-	}
-	// Non-unique secondary indexes (orm/gorm "index").
-	for _, f := range s.Fields {
-		if !f.HasIndex || f.Unique { // a unique field already has an index above
-			continue
-		}
-		name := f.IndexName
-		if name == "" {
-			name = "ix_" + s.Table + "_" + f.Column
-		}
-		var b strings.Builder
-		b.WriteString("CREATE INDEX ")
-		b.Write(d.QuoteIdent(nil, name))
-		b.WriteString(" ON ")
-		b.Write(d.QuoteIdent(nil, s.Table))
-		b.WriteString(" (")
-		b.Write(d.QuoteIdent(nil, f.Column))
-		b.WriteByte(')')
-		out = append(out, indexDef{Name: name, SQL: b.String()})
-	}
-	return out
+	return out, nil
 }
 
 func createJoinTableSQL(rel *Relation, ownerPK *Field, d dialect.Dialect) string {

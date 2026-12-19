@@ -65,23 +65,26 @@ db, err := mssql.Open(ctx, "sqlserver://user:pass@host:1433?database=dbname")
 
 Each dialect advertises optional capabilities as feature flags the query builder consults. The table below summarizes what each backend supports.
 
-| Capability | SQLite | Postgres | MySQL | MSSQL |
-| --- | --- | --- | --- | --- |
-| Upsert clause | `ON CONFLICT` | `ON CONFLICT` | `ON DUPLICATE KEY` | `MERGE` |
-| Insert/update output | `RETURNING` | `RETURNING` | — | `OUTPUT` |
-| `LastInsertId` | yes | — (use `RETURNING`) | yes | — (use `OUTPUT`) |
-| Common table expressions | yes | yes | yes | yes |
-| Native JSON column | yes | yes | yes | — |
-| JSONB containment (`@>`, `<@`) | — | yes | — | — |
-| Array column + operators | — | yes | — | — |
-| Identity / autoincrement | `AUTOINCREMENT` | `SERIAL`/`IDENTITY` | `AUTO_INCREMENT` | `IDENTITY` |
-| `OFFSET`/`FETCH` pagination | — (`LIMIT`/`OFFSET`) | — (`LIMIT`/`OFFSET`) | — (`LIMIT`/`OFFSET`) | yes |
-| Row locking (`FOR UPDATE`/`SHARE`, `SKIP LOCKED`) | — | yes | yes | — |
-| `DISTINCT ON` | — | yes | — | — |
-| `INTERSECT` / `EXCEPT` | yes | yes | — | yes |
-| `LATERAL` join | — | yes | — | — |
-| `UPDATE … FROM` | yes | yes | — | yes |
-| `LISTEN`/`NOTIFY` | — | yes | — | — |
+| Capability | Flag | SQLite | Postgres | MySQL | MSSQL |
+| --- | --- | --- | --- | --- | --- |
+| Upsert clause | `FeatInsertOnConflict` / `FeatOnDuplicateKey` / `FeatMerge` | `ON CONFLICT` | `ON CONFLICT` | `ON DUPLICATE KEY` | `MERGE` |
+| Insert/update output | `FeatReturning` / `FeatOutput` | `RETURNING` | `RETURNING` | — | `OUTPUT` |
+| `LastInsertId` | `FeatLastInsertID` | yes | — (use `RETURNING`) | yes | — (use `OUTPUT`) |
+| Common table expressions | `FeatCTE` | yes | yes | yes | yes |
+| Native JSON column | `FeatJSON` | yes | yes | yes | — |
+| JSONB containment (`@>`, `<@`) | `FeatJSONB` | — | yes | — | — |
+| Array column + operators | `FeatArray` | — | yes | — | — |
+| Identity / autoincrement | `FeatIdentity` | `AUTOINCREMENT` (not flagged) | `SERIAL`/`IDENTITY` | `AUTO_INCREMENT` | `IDENTITY` |
+| `OFFSET`/`FETCH` pagination | `FeatOffsetFetch` | — (`LIMIT`/`OFFSET`) | — (`LIMIT`/`OFFSET`) | — (`LIMIT`/`OFFSET`) | yes |
+| Row locking (`FOR UPDATE`/`SHARE`, `SKIP LOCKED`) | `FeatRowLocking` | — | yes | yes | — |
+| `DISTINCT ON` | `FeatDistinctOn` | — | yes | — | — |
+| `INTERSECT` / `EXCEPT` | `FeatIntersectExcept` | yes | yes | — | yes |
+| `LATERAL` join | `FeatLateral` | — | yes | — | — |
+| `UPDATE … FROM` | `FeatUpdateFrom` | yes | yes | — | yes |
+| `MATCH` (FTS5 and other virtual tables) | `FeatMatch` | yes | — | — | — |
+| Partial index (`WHERE`) | `FeatPartialIndex` | yes | yes | — | yes |
+| Functional index key parts | `FeatFunctionalIndex` | yes | yes | 8.0.13+ (not MariaDB) | — |
+| `LISTEN`/`NOTIFY` | — | — | yes | — | — |
 
 A few notes on reading this table:
 
@@ -89,6 +92,7 @@ A few notes on reading this table:
 - **Output** — `RETURNING` (SQLite, Postgres) and `OUTPUT` (MSSQL) let an insert or update return rows; MySQL has neither and uses `LastInsertId` for generated keys.
 - **JSON vs JSONB** — a native JSON column (`FeatJSON`) is broader than the JSONB containment operators (`FeatJSONB`): SQLite and MySQL have JSON types but not the `@>` / `<@` operators, which are Postgres-only.
 - **Row locking** — `FOR UPDATE`/`FOR SHARE` (with optional `SKIP LOCKED`/`NOWAIT`) on Postgres and MySQL 8+; SQLite has no row locks and MSSQL uses table hints instead, so neither advertises it.
+- **Partial and functional indexes** (`FeatPartialIndex`, `FeatFunctionalIndex`) — a soft-delete model's unique index is a partial index where the dialect has them, else a functional one. `mysql.Open` detects whether the server has functional indexes (and, logging a warning, assumes it doesn't if it can't tell); MariaDB and MySQL before 8.0.13 don't, and AutoMigrate then gives a soft-delete model's unique column a plain unique index, so a soft-deleted row's value can't be reused. See [soft delete](../guides/soft-delete.md#mariadb-and-mysql-before-8013-a-soft-deleted-value-cant-be-reused).
 - **INTERSECT / EXCEPT** — SQLite, Postgres, and MSSQL; left off MySQL (supported only since 8.0.31). **LATERAL** and **`DISTINCT ON`** are Postgres-only; **`UPDATE … FROM`** is everywhere except MySQL (which uses `UPDATE … JOIN`).
 - **LISTEN/NOTIFY** — Postgres-only; see [Postgres features](../guides/postgres.md).
 

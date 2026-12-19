@@ -45,9 +45,9 @@ type Field struct {
 	PK         bool
 	Auto       bool
 	NotNull    bool
-	Unique     bool
-	HasIndex   bool   // non-unique secondary index (orm/gorm "index")
-	IndexName  string // optional explicit index name
+	Unique     bool   // the column alone carries a unique index (see Schema.Indexes)
+	HasIndex   bool   // the column is part of a non-unique index (see Schema.Indexes)
+	IndexName  string // name of the first non-unique index the column is part of
 	HasDefault bool
 	Default    string
 	SoftDelete bool
@@ -60,6 +60,8 @@ type Field struct {
 	Codec      string // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
 	sqlType    string // explicit type override (orm/gorm "type:"), else dialect-derived
 	dialField  dialect.Field
+	indexDecls []indexDecl // index memberships from the tag, grouped by resolveIndexes
+	idxErr     error       // an index tag that can't be honoured, surfaced by resolveIndexes
 }
 
 // Relation is an association. For has-many/belongs-to, OwnerKey/TargetKey are the
@@ -109,6 +111,10 @@ type Schema struct {
 	// LOBFields are the model's large-object columns (fields of type orm.LOB),
 	// each backed by an out-of-band content store. Empty for a model with none.
 	LOBFields []LOBField
+	// Indexes are the model's secondary indexes, resolved from the field tags:
+	// unique indexes first, then non-unique ones, then the index soft delete
+	// implies on its column.
+	Indexes []Index
 }
 
 // WriteColumns returns the columns to write: writable, non-auto-increment, and
@@ -172,6 +178,9 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 		return nil, err
 	}
 	if err := validateCodecs(s); err != nil {
+		return nil, err
+	}
+	if err := resolveIndexes(s); err != nil {
 		return nil, err
 	}
 	if len(s.PKs) == 1 {
@@ -249,13 +258,14 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 	}
 	f := &Field{
 		GoName: sf.Name, Column: col, Index: idx,
-		PK: ci.PK, Auto: ci.Auto, NotNull: notNull, Unique: m.unique,
-		HasIndex: m.index, IndexName: m.indexName,
+		PK: ci.PK, Auto: ci.Auto, NotNull: notNull,
 		HasDefault: m.hasDef, Default: m.def, SoftDelete: m.softDelete,
 		AutoCreate: m.autoCreate, AutoUpdate: m.autoUpdate, Check: m.check,
 		Readable: m.readable, Writable: m.writable, Size: m.size,
-		Codec:   ci.Codec,
-		sqlType: m.typeOverride,
+		Codec:      ci.Codec,
+		sqlType:    m.typeOverride,
+		indexDecls: m.indexes,
+		idxErr:     m.indexErr,
 		dialField: dialect.Field{
 			Name: col, GoType: goType, PrimaryKey: ci.PK,
 			AutoIncrement: ci.Auto, Nullable: !notNull, Size: m.size,
@@ -303,10 +313,12 @@ func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 func tableName(t reflect.Type) string { return scan.TableNameOf(t) }
 
 type fieldMeta struct {
-	notNull, unique, index, softDelete, hasDef, autoCreate, autoUpdate bool
-	readable, writable                                                 bool
-	def, typeOverride, check, indexName                                string
-	size                                                               int
+	notNull, softDelete, hasDef, autoCreate, autoUpdate bool
+	readable, writable                                  bool
+	def, typeOverride, check                            string
+	size                                                int
+	indexes                                             []indexDecl
+	indexErr                                            error
 }
 
 // tagOptions normalizes a field's orm or gorm tag into one lowercased
@@ -336,10 +348,8 @@ func readFieldMeta(sf reflect.StructField) fieldMeta {
 		switch scan.OptionKey(k) {
 		case scan.OptNotNull:
 			m.notNull = true
-		case scan.OptUnique, scan.OptUniqueIndex:
-			m.unique = true
-		case scan.OptIndex:
-			m.index, m.indexName = true, v
+		case scan.OptUnique, scan.OptUniqueIndex, scan.OptIndex:
+			// Read from the raw tag below: a gorm tag may repeat these entries.
 		case scan.OptSoftDelete:
 			m.softDelete = true
 		case scan.OptDefault:
@@ -368,6 +378,7 @@ func readFieldMeta(sf reflect.StructField) fieldMeta {
 			}
 		}
 	}
+	m.indexes, m.indexErr = fieldIndexDecls(sf)
 	return m
 }
 

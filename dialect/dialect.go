@@ -68,6 +68,17 @@ const (
 	// FeatCreateTableIfNotExists: CREATE TABLE IF NOT EXISTS (SQLite, Postgres,
 	// MySQL). SQL Server has no such form, so it is left off.
 	FeatCreateTableIfNotExists
+	// FeatFunctionalIndex: an index key part may be an expression (SQLite,
+	// Postgres, MySQL 8.0.13+). MariaDB and older MySQL lack it; SQL Server
+	// indexes computed columns instead. On a dialect without FeatPartialIndex,
+	// AutoMigrate uses it to build a soft-delete unique index as a functional
+	// one.
+	FeatFunctionalIndex
+	// FeatPartialIndex: CREATE INDEX … WHERE <predicate> (SQLite, Postgres, SQL
+	// Server; not MySQL or MariaDB). AutoMigrate builds a soft-delete unique
+	// index, and any index with a where: predicate, as a partial index only on a
+	// dialect with this flag.
+	FeatPartialIndex
 )
 
 // Has reports whether f includes all of the given feature bits.
@@ -93,10 +104,10 @@ type Introspector interface {
 
 // IndexIntrospector is an optional capability (checked separately from
 // Introspector) for listing an existing table's index names. IndexesQuery returns
-// SQL yielding one row per index with a single `name` column. It powers
-// auto-migrate's additive index sync: an index a model gained is created, but a
-// missing index name is simply created — dropping one is left to a reviewable
-// migration.
+// SQL yielding one row per index with a single `name` column. Auto-migrate's
+// additive index sync uses it to match indexes by name when the dialect lacks
+// [IndexDefinitionIntrospector]: a model index whose name is missing is created;
+// dropping one is left to a reviewable migration.
 type IndexIntrospector interface {
 	IndexesQuery(table string) string
 }
@@ -162,6 +173,33 @@ type ForeignKeyIntrospector interface {
 // backend, being ordinary SQL).
 type QueryPlanExplainer interface {
 	QueryPlanSQL(stmt string) string
+}
+
+// IndexDefinitionIntrospector is an optional capability (checked separately from
+// [IndexIntrospector], which lists names only) describing each index of an
+// existing table by definition, so auto-migrate can recognise an equivalent
+// index under any name. IndexDefinitionsQuery returns SQL yielding one row per
+// index key part, ordered by index name then key position, the FIXED seven-column
+// shape:
+//
+//	name  TEXT     -- index name
+//	seq   INTEGER  -- position of the key part within the index
+//	col   TEXT     -- key column, or NULL for an expression key part
+//	expr  TEXT     -- the expression of an expression key part, else NULL
+//	uniq  INTEGER  -- 1 if the index is unique, else 0
+//	cons  INTEGER  -- 1 if the index backs a UNIQUE table constraint, else 0
+//	pred  TEXT     -- the partial-index predicate, or NULL for a full index
+//
+// Indexes backing the primary key are excluded; indexes backing UNIQUE
+// constraints are included.
+//
+// ForeignKeyColumnsQuery returns SQL yielding one row per referencing column of
+// the table's foreign keys, a single `col` TEXT column, resolving the table the
+// same way as IndexDefinitionsQuery. Schema diffing uses it to leave alone a
+// non-unique index a foreign key may need.
+type IndexDefinitionIntrospector interface {
+	IndexDefinitionsQuery(table string) string
+	ForeignKeyColumnsQuery(table string) string
 }
 
 // SearchKind distinguishes the sidecar kinds a [SearchProvisioner] builds.
