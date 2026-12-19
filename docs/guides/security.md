@@ -42,14 +42,7 @@ See [At-rest encryption](encryption.md) for cipher choice (Adiantum / AES-XTS), 
 
 ## Lock down the studio
 
-The embedded [studio](studio.md) is an admin surface with a raw-SQL escape hatch, and it ships no authentication of its own. It returns a plain `http.Handler`, so you mount it behind the auth middleware you already run and never expose it unauthenticated:
-
-```go
-// Always wrap the handler with your own authentication.
-http.Handle("/studio/", requireAdmin(http.StripPrefix("/studio", studio.Handler(db))))
-```
-
-Narrow what it can do with `studio.WithReadOnly()` (no writes) and `studio.WithDisableSQL()` (no ad-hoc SQL), or bake read-only in at compile time with `-tags studio_readonly` for a public demo that cannot be flipped back on. The AI features run through one server-side `WithAI` hook, so your model API key stays on the server and never reaches the browser.
+The embedded [studio](studio.md) is an admin surface with a raw-SQL escape hatch and no authentication of its own: mount its `http.Handler` behind the auth middleware you already run, and narrow it with read-only and no-SQL options or a compile-time read-only build; see [Mount it safely](studio.md#mount-it-safely).
 
 ## Audit trails
 

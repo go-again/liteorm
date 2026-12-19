@@ -22,7 +22,7 @@ LiteORM follows [semantic versioning](https://semver.org). While the major versi
 
 ## Supported Go versions
 
-LiteORM targets the two most recent Go releases; the authoritative minimum is pinned in each module's `go.mod`. This narrow, current window is deliberate — it lets the code use generics, `iter.Seq2`, and `log/slog` without compatibility shims. See [Supported Go versions](supported-go.md) for the rationale and upgrade guidance.
+LiteORM targets the two most recent Go releases, with the minimum pinned in each module's `go.mod`; see [Supported Go versions](supported-go.md).
 
 ## See also
 
