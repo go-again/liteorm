@@ -19,12 +19,17 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// Open creates a pgx connection pool for dsn and returns a liteorm.DB on the
-// Postgres dialect.
+// Open creates a pgx connection pool for dsn, connects to the server, and
+// returns a liteorm.DB on the Postgres dialect. A server that cannot be reached
+// or refuses the credentials is an error from Open, and the pool is closed.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		return nil, err
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, normalizeError(err)
 	}
 	return liteorm.New(&conn{pool: pool}, sqlgen.Postgres, opts...), nil
 }
