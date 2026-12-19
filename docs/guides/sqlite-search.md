@@ -62,7 +62,7 @@ A tag is a `;`-separated list of `key=value` options. The keys are:
 
 Any other key is an error naming the field and the key, so a misspelt option fails schema resolution instead of being ignored.
 
-When both are present, the method wins on a sidecar-name collision.
+When both are present, a method index replaces a tag index with the same sidecar name. Within the method, sidecar names must be unique: two indexes resolving to one name — two `orm.FullText(...)` without `.Named(...)`, which both default to `<table>_fts` — are an error naming both. Give each extra index its own name with `.Named(...)`.
 
 ### How writes stay in sync
 

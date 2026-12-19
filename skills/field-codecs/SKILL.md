@@ -13,7 +13,7 @@ Reach for a codec instead of a `sql.Scanner`/`driver.Valuer` when you do not wan
 
 | Name | Column | Use |
 | --- | --- | --- |
-| `json` | TEXT | a struct/map/slice field as JSON |
+| `json` | TEXT | a struct/map/slice field as JSON (a struct, `*struct` or `[]struct` field with a codec is one column, never an association) |
 | `gob` | BLOB | any gob-encodable value |
 | `unixtime` | INTEGER | a `time.Time` as Unix seconds |
 

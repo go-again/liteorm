@@ -107,7 +107,9 @@ func (c *migrateConfig) recordOptErr(err error) {
 // model gained and by creating each model index (see [Schema.Indexes]) the live
 // table has no equivalent of — it never drops or alters types (those are a
 // reviewable migration via GenerateMigration). Iterating the model (never the
-// live DB) is what makes "never drop" structural.
+// live DB) is what makes "never drop" structural. A nomigrate field (gorm
+// -:migration) is left out: its column is never created or added, and Diff and
+// GenerateMigration never report it.
 //
 // Live indexes are matched by definition — the same ordered columns, uniqueness
 // and predicate, under any name not taken by another model index (see
