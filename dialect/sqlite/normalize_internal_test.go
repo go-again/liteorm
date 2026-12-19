@@ -36,6 +36,13 @@ func TestNormalizeError_Codes(t *testing.T) {
 		{"LOCKED_SHAREDCACHE", 262, liteorm.ErrLockTimeout},
 		{"BUSY_TIMEOUT", 773, liteorm.ErrLockTimeout},
 		{"BUSY_SNAPSHOT", 517, liteorm.ErrSerialization},
+		{"READONLY", 8, liteorm.ErrReadOnly},
+		{"READONLY_RECOVERY", 264, liteorm.ErrReadOnly},
+		{"READONLY_CANTLOCK", 520, liteorm.ErrReadOnly},
+		{"READONLY_ROLLBACK", 776, liteorm.ErrReadOnly},
+		{"READONLY_DBMOVED", 1032, liteorm.ErrReadOnly},
+		{"READONLY_CANTINIT", 1288, liteorm.ErrReadOnly},
+		{"READONLY_DIRECTORY", 1544, liteorm.ErrReadOnly},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

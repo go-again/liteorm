@@ -22,6 +22,9 @@ func TestNormalizeError(t *testing.T) {
 		{1213, liteorm.ErrDeadlock},
 		{1205, liteorm.ErrLockTimeout},
 		{3572, liteorm.ErrLockTimeout},
+		{1792, liteorm.ErrReadOnly},
+		{1836, liteorm.ErrReadOnly},
+		{1874, liteorm.ErrReadOnly},
 	}
 	// A lock wait timeout is not a deadlock: only the deadlock code maps to ErrDeadlock.
 	if got := normalizeError(&mysqldriver.MySQLError{Number: 1205}); errors.Is(got, liteorm.ErrDeadlock) {
@@ -32,6 +35,24 @@ func TestNormalizeError(t *testing.T) {
 		if !errors.Is(got, c.want) {
 			t.Errorf("number %d → %v, want errors.Is %v", c.num, got, c.want)
 		}
+	}
+	// 1290 names the server option that refused the statement; only the
+	// read-only options mean a read-only server.
+	for _, msg := range []string{
+		"The MySQL server is running with the --read-only option so it cannot execute this statement",
+		"The MySQL server is running with the --super-read-only option so it cannot execute this statement",
+		"The MariaDB server is running with the --read-only option so it cannot execute this statement",
+	} {
+		if got := normalizeError(&mysqldriver.MySQLError{Number: 1290, Message: msg}); !errors.Is(got, liteorm.ErrReadOnly) {
+			t.Errorf("1290 %q → %v, want ErrReadOnly", msg, got)
+		}
+	}
+	if got := normalizeError(&mysqldriver.MySQLError{Number: 1290, Message: "The MySQL server is running with the --secure-file-priv option so it cannot execute this statement"}); errors.Is(got, liteorm.ErrReadOnly) {
+		t.Error("1290 for --secure-file-priv must not map to ErrReadOnly")
+	}
+	var back *mysqldriver.MySQLError
+	if !errors.As(normalizeError(&mysqldriver.MySQLError{Number: 1792}), &back) || back.Number != 1792 {
+		t.Error("1792: driver error not reachable via errors.As")
 	}
 	if normalizeError(nil) != nil {
 		t.Error("nil must stay nil")

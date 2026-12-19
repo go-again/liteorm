@@ -117,6 +117,12 @@ func normalizeError(err error) error {
 			return fmt.Errorf("%w: %w", liteorm.ErrDeadlock, err)
 		case 1205, 3572: // lock wait timeout / NOWAIT lock not acquired; only the statement failed
 			return fmt.Errorf("%w: %w", liteorm.ErrLockTimeout, err)
+		case 1792, 1836, 1874: // write in a read-only transaction / server in read-only mode / InnoDB read-only
+			return fmt.Errorf("%w: %w", liteorm.ErrReadOnly, err)
+		case 1290: // a server option refused the statement; only --read-only and --super-read-only mean read-only
+			if strings.Contains(my.Message, "read-only option") {
+				return fmt.Errorf("%w: %w", liteorm.ErrReadOnly, err)
+			}
 		}
 	}
 	return err

@@ -2,14 +2,16 @@ package conformance_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	liteorm "liteorm.org"
 )
 
 // TestReadOnlyTxAllBackends: a ReadOnly transaction reads but refuses writes on
-// every backend that has read-only transactions, and once it ends the database
-// accepts writes again. SQL Server has none and refuses to begin one.
+// every backend that has read-only transactions, with ErrReadOnly, which is not
+// retryable; once it ends the database accepts writes again. SQL Server has
+// none and refuses to begin one.
 func TestReadOnlyTxAllBackends(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
@@ -31,8 +33,13 @@ func TestReadOnlyTxAllBackends(t *testing.T) {
 			if n := queryInt(t, tx, "SELECT n FROM ro_rows WHERE id = 1"); n != 0 {
 				t.Errorf("read in a read-only transaction: n = %d, want 0", n)
 			}
-			if _, err := tx.ExecContext(ctx, "UPDATE ro_rows SET n = 1 WHERE id = 1"); err == nil {
-				t.Error("write in a read-only transaction succeeded, want an error")
+			switch _, err := tx.ExecContext(ctx, "UPDATE ro_rows SET n = 1 WHERE id = 1"); {
+			case err == nil:
+				t.Error("write in a read-only transaction succeeded, want ErrReadOnly")
+			case !errors.Is(err, liteorm.ErrReadOnly):
+				t.Errorf("write in a read-only transaction: err = %v, want ErrReadOnly", err)
+			case liteorm.IsRetryable(err):
+				t.Errorf("ErrReadOnly is retryable: %v", err)
 			}
 			_ = tx.Rollback(ctx)
 			if _, err := b.db.ExecContext(ctx, "UPDATE ro_rows SET n = 2 WHERE id = 1"); err != nil {

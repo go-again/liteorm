@@ -14,9 +14,11 @@ import (
 // connection refuses.
 const sqliteReadOnly = 8
 
+// isReadOnlyErr reports whether err is the normalized ErrReadOnly with the
+// driver's SQLITE_READONLY still reachable beneath it.
 func isReadOnlyErr(err error) bool {
 	var co interface{ Code() int }
-	return errors.As(err, &co) && co.Code() == sqliteReadOnly
+	return errors.Is(err, liteorm.ErrReadOnly) && errors.As(err, &co) && co.Code() == sqliteReadOnly
 }
 
 func openReadOnlyTest(t *testing.T) *liteorm.DB {
@@ -33,7 +35,7 @@ func openReadOnlyTest(t *testing.T) *liteorm.DB {
 }
 
 // TestReadOnlyTxRefusesWrites: a write inside a ReadOnly transaction fails
-// with SQLITE_READONLY, reads still work, and a nested savepoint ending does
+// with ErrReadOnly over SQLITE_READONLY, reads still work, and a nested savepoint ending does
 // not lift the restriction.
 func TestReadOnlyTxRefusesWrites(t *testing.T) {
 	ctx := context.Background()
@@ -47,7 +49,7 @@ func TestReadOnlyTxRefusesWrites(t *testing.T) {
 		t.Fatalf("read in a read-only transaction: %v", err)
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (1)"); !isReadOnlyErr(err) {
-		t.Fatalf("write in a read-only transaction: err = %v, want SQLITE_READONLY", err)
+		t.Fatalf("write in a read-only transaction: err = %v, want ErrReadOnly over SQLITE_READONLY", err)
 	}
 	sp, err := tx.Begin(ctx)
 	if err != nil {
@@ -57,7 +59,7 @@ func TestReadOnlyTxRefusesWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (1)"); !isReadOnlyErr(err) {
-		t.Fatalf("write after a nested savepoint: err = %v, want SQLITE_READONLY", err)
+		t.Fatalf("write after a nested savepoint: err = %v, want ErrReadOnly over SQLITE_READONLY", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -136,7 +138,7 @@ func TestReadOnlyTxKeepsQueryOnlyConnection(t *testing.T) {
 			return err
 		}
 		if _, err := p.ExecContext(ctx, "INSERT INTO ro (n) VALUES (1)"); !isReadOnlyErr(err) {
-			t.Errorf("write after the transaction: err = %v, want SQLITE_READONLY", err)
+			t.Errorf("write after the transaction: err = %v, want ErrReadOnly over SQLITE_READONLY", err)
 		}
 		return nil
 	})

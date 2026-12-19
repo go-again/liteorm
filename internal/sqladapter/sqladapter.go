@@ -20,7 +20,19 @@ type NormalizeFunc func(error) error
 
 // Open wraps db as a liteorm.DB on dialect d, normalizing driver errors via norm.
 func Open(db *sql.DB, d dialect.Dialect, norm NormalizeFunc, opts ...liteorm.Option) *liteorm.DB {
-	return liteorm.New(&conn{db: db, d: d, norm: norm}, d, opts...)
+	return OpenChecked(db, d, norm, nil, opts...)
+}
+
+// TxCheck vets the options of a transaction before it begins. An error it
+// returns is returned from BeginTx as is, and no transaction begins.
+type TxCheck func(liteorm.TxOptions) error
+
+// OpenChecked is Open with check run before every transaction begins, on the
+// returned handle and on any connection pinned from it. A backend uses it to
+// refuse options its driver accepts but does not honour. A nil check accepts
+// every option.
+func OpenChecked(db *sql.DB, d dialect.Dialect, norm NormalizeFunc, check TxCheck, opts ...liteorm.Option) *liteorm.DB {
+	return liteorm.New(&conn{db: db, d: d, norm: norm, check: check}, d, opts...)
 }
 
 // RawDB returns the underlying *sql.DB of a sqladapter-backed session (e.g. a
@@ -71,9 +83,10 @@ func BeginTx(ctx context.Context, src TxBeginner, d dialect.Dialect, norm Normal
 }
 
 type conn struct {
-	db   *sql.DB
-	d    dialect.Dialect
-	norm NormalizeFunc
+	db    *sql.DB
+	d     dialect.Dialect
+	norm  NormalizeFunc
+	check TxCheck // nil: every option is accepted
 }
 
 func (c *conn) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
@@ -97,6 +110,11 @@ func (c *conn) Begin(ctx context.Context) (liteorm.Tx, error) {
 }
 
 func (c *conn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+	if c.check != nil {
+		if err := c.check(opts); err != nil {
+			return nil, err
+		}
+	}
 	return BeginTx(ctx, c.db, c.d, c.norm, opts)
 }
 
@@ -110,14 +128,15 @@ func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) 
 		return c.norm(err)
 	}
 	defer func() { _ = sc.Close() }()
-	return fn(&pinnedConn{sc: sc, d: c.d, norm: c.norm})
+	return fn(&pinnedConn{sc: sc, d: c.d, norm: c.norm, check: c.check})
 }
 
 // pinnedConn adapts one *sql.Conn taken from the pool to the core contracts.
 type pinnedConn struct {
-	sc   *sql.Conn
-	d    dialect.Dialect
-	norm NormalizeFunc
+	sc    *sql.Conn
+	d     dialect.Dialect
+	norm  NormalizeFunc
+	check TxCheck // the pool's check; nil accepts every option
 }
 
 func (p *pinnedConn) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
@@ -141,6 +160,11 @@ func (p *pinnedConn) Begin(ctx context.Context) (liteorm.Tx, error) {
 }
 
 func (p *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+	if p.check != nil {
+		if err := p.check(opts); err != nil {
+			return nil, err
+		}
+	}
 	return BeginTx(ctx, p.sc, p.d, p.norm, opts)
 }
 
@@ -168,8 +192,9 @@ func (c *conn) Stats() liteorm.PoolStats {
 }
 
 // txOpts maps o to database/sql options. An unknown isolation level is an
-// error, and so is Deferrable: no database/sql backend has deferrable
-// transactions.
+// error, and so is LevelSnapshot on a dialect without
+// dialect.FeatSnapshotIsolation, and Deferrable: no database/sql backend has
+// deferrable transactions.
 func txOpts(d dialect.Dialect, o liteorm.TxOptions) (*sql.TxOptions, error) {
 	var lvl sql.IsolationLevel
 	switch o.IsoLevel {
@@ -183,6 +208,11 @@ func txOpts(d dialect.Dialect, o liteorm.TxOptions) (*sql.TxOptions, error) {
 		lvl = sql.LevelReadCommitted
 	case liteorm.LevelReadUncommitted:
 		lvl = sql.LevelReadUncommitted
+	case liteorm.LevelSnapshot:
+		if !d.Features().Has(dialect.FeatSnapshotIsolation) {
+			return nil, fmt.Errorf("liteorm: snapshot isolation is not supported on %s", d.Name())
+		}
+		lvl = sql.LevelSnapshot
 	default:
 		return nil, fmt.Errorf("liteorm: unknown isolation level %q", o.IsoLevel)
 	}
@@ -227,10 +257,11 @@ func (r resultAdapter) RowsAffected() int64 {
 }
 
 // LastInsertId is exposed unconditionally, so resultAdapter advertises
-// liteorm.LastInsertIder for every database/sql backend — including MSSQL, whose
-// driver returns no usable id. Callers must gate on the dialect's
-// FeatLastInsertID before using it (see query.Repo's insert path); the
-// capability assertion alone is not a promise the value is meaningful.
+// liteorm.LastInsertIder for every database/sql backend — including SQL Server,
+// whose driver returns an error from it (an inserted key comes back through
+// OUTPUT instead). Callers must gate on the dialect's FeatLastInsertID before
+// using it (see query.Repo's insert path); the capability assertion alone is
+// not a promise the value is meaningful.
 func (r resultAdapter) LastInsertId() (int64, error) { return r.res.LastInsertId() }
 
 type txQuerier struct {

@@ -159,7 +159,9 @@ func (c *conn) CopyFrom(ctx context.Context, table string, columns []string, src
 	return n, normalizeError(err)
 }
 
-// pgTxOpts maps o to pgx options. An unknown isolation level is an error.
+// pgTxOpts maps o to pgx options. An unknown isolation level is an error, and
+// so is LevelSnapshot: Postgres has no SNAPSHOT level apart from the standard
+// ones.
 func pgTxOpts(o liteorm.TxOptions) (pgx.TxOptions, error) {
 	var opt pgx.TxOptions
 	switch o.IsoLevel {
@@ -172,6 +174,8 @@ func pgTxOpts(o liteorm.TxOptions) (pgx.TxOptions, error) {
 		opt.IsoLevel = pgx.ReadCommitted
 	case liteorm.LevelReadUncommitted:
 		opt.IsoLevel = pgx.ReadUncommitted
+	case liteorm.LevelSnapshot:
+		return opt, errors.New("liteorm: snapshot isolation is not supported on postgres")
 	default:
 		return opt, fmt.Errorf("liteorm: unknown isolation level %q", o.IsoLevel)
 	}
@@ -202,7 +206,7 @@ func (r *rowsAdapter) Close() error { r.rows.Close(); return nil }
 func (r *rowsAdapter) Err() error   { return normalizeError(r.rows.Err()) }
 
 // Values is advanced/best-effort: on pgx-native it may surface pgtype values for
-// exotic columns (the one intrinsic leak documented in R3). Prefer Scan.
+// exotic columns. Prefer Scan.
 func (r *rowsAdapter) Values() ([]any, error) { return r.rows.Values() }
 
 // result wraps pgconn.CommandTag as liteorm.Result. It intentionally does NOT
@@ -270,6 +274,8 @@ func normalizeError(err error) error {
 			return fmt.Errorf("%w: %w", liteorm.ErrSerialization, err)
 		case "55P03": // lock_not_available: lock_timeout or NOWAIT
 			return fmt.Errorf("%w: %w", liteorm.ErrLockTimeout, err)
+		case "25006": // read_only_sql_transaction: a read-only transaction or a hot standby
+			return fmt.Errorf("%w: %w", liteorm.ErrReadOnly, err)
 		}
 	}
 	return err

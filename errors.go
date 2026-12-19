@@ -30,11 +30,20 @@ var (
 	// On MySQL and SQL Server only the statement fails; the transaction stays
 	// open, so roll it back before retrying.
 	ErrLockTimeout = errors.New("liteorm: lock wait timeout")
+	// ErrReadOnly: the database refused a write because the transaction or the
+	// database is read-only. Postgres 25006 (a write in a read-only transaction,
+	// or on a hot standby), MySQL 1792 (a write in a read-only transaction), 1836
+	// and 1874 (read-only mode), and 1290 when the server runs with --read-only or
+	// --super-read-only, SQL Server 3906 (a read-only database), and SQLite
+	// SQLITE_READONLY with its extended codes (a read-only transaction, a
+	// query-only connection or a read-only file). Not retryable: the same write
+	// fails again until the transaction or database accepts writes.
+	ErrReadOnly = errors.New("liteorm: read-only transaction or database")
 )
 
 // ErrNoRows is returned by single-row reads that find nothing. It IS
 // database/sql.ErrNoRows so errors.Is works uniformly across backends (pgx
-// already proxies the same sentinel — see the R3 research).
+// returns the same sentinel).
 var ErrNoRows = sql.ErrNoRows
 
 // Classification helpers over the sentinels above — small conveniences so callers

@@ -123,6 +123,11 @@ const (
 	// leave it off. Auto-migrate compares table names case-insensitively when
 	// this is set.
 	FeatCaseInsensitiveTableNames
+	// FeatSnapshotIsolation: the database has a SNAPSHOT isolation level apart
+	// from the four standard ones, so a transaction can begin at
+	// liteorm.LevelSnapshot (SQL Server, once ALLOW_SNAPSHOT_ISOLATION is on for
+	// the database). Without it, LevelSnapshot is an error from BeginTx.
+	FeatSnapshotIsolation
 )
 
 // Has reports whether f includes all of the given feature bits.

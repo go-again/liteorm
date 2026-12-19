@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -36,9 +37,18 @@ func TestPgTxOpts(t *testing.T) {
 }
 
 func TestPgTxOpts_UnknownLevel(t *testing.T) {
-	for _, lvl := range []liteorm.IsoLevel{"bogus", "SERIALIZABLE", "snapshot"} {
+	for _, lvl := range []liteorm.IsoLevel{"bogus", "SERIALIZABLE", "SNAPSHOT"} {
 		if _, err := pgTxOpts(liteorm.TxOptions{IsoLevel: lvl}); err == nil {
 			t.Errorf("%q: want an error", lvl)
 		}
+	}
+}
+
+// TestPgTxOpts_Snapshot: Postgres has no SNAPSHOT level apart from the
+// standard ones, so LevelSnapshot is a "not supported" error.
+func TestPgTxOpts_Snapshot(t *testing.T) {
+	_, err := pgTxOpts(liteorm.TxOptions{IsoLevel: liteorm.LevelSnapshot})
+	if err == nil || !strings.Contains(err.Error(), "not supported on postgres") {
+		t.Fatalf("err = %v, want snapshot isolation not supported on postgres", err)
 	}
 }
