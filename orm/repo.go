@@ -179,6 +179,35 @@ func setTimeField(fv reflect.Value, now time.Time) {
 	}
 }
 
+// autoUpdateColumns returns the columns of s's autoupdatetime fields.
+func autoUpdateColumns(s *Schema) []string {
+	var out []string
+	for _, f := range s.Fields {
+		if f.AutoUpdate {
+			out = append(out, f.Column)
+		}
+	}
+	return out
+}
+
+// softDeleteSet stamps v's autoupdatetime fields and returns the SET clauses of
+// a soft Delete or Restore: the soft-delete column set to deletedAt (nil for
+// Restore), then each autoupdatetime column with its stamped value.
+func softDeleteSet[T any](s *Schema, v *T, deletedAt any) ([]sqlgen.SetClause, error) {
+	setAutoTimes(s, v, false)
+	cols := autoUpdateColumns(s)
+	vals, err := scan.EncodeValues(v, cols)
+	if err != nil {
+		return nil, err
+	}
+	set := make([]sqlgen.SetClause, 0, 1+len(cols))
+	set = append(set, sqlgen.SetClause{Column: s.SoftDelete.Column, Arg: deletedAt})
+	for i, c := range cols {
+		set = append(set, sqlgen.SetClause{Column: c, Arg: vals[i]})
+	}
+	return set, nil
+}
+
 // qi quotes an identifier via the session's dialect.
 func (r *Repo[T]) qi(col string) string { return string(r.sess.Dialect().QuoteIdent(nil, col)) }
 
@@ -433,16 +462,9 @@ func (r *Repo[T]) delete(ctx context.Context, verb string, v *T, force bool) err
 	var args []any
 	if s.SoftDelete != nil && !force {
 		// A soft delete is an UPDATE, so it also bumps any autoUpdateTime column.
-		setAutoTimes(s, v, false)
-		set := []sqlgen.SetClause{{Column: s.SoftDelete.Column, Arg: time.Now().UTC()}}
-		for _, f := range s.Fields {
-			if f.AutoUpdate {
-				av, encErr := scan.EncodeValues(v, []string{f.Column})
-				if encErr != nil {
-					return encErr
-				}
-				set = append(set, sqlgen.SetClause{Column: f.Column, Arg: av[0]})
-			}
+		set, setErr := softDeleteSet(s, v, time.Now().UTC())
+		if setErr != nil {
+			return setErr
 		}
 		up := sqlgen.Update{Table: s.Table, Set: set, Where: where}
 		stmt, args, err = up.Build(d)
