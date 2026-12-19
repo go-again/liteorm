@@ -5,11 +5,11 @@ description: Use when generating liteorm code — typed columns from a Go type, 
 
 # codegen
 
-`liteorm.org/gen` emits Go from three inputs. There is also a sqlc process plugin and a gorm tag porter. All paths are driver-free: `FromDB` takes a `liteorm.Session`, the caller wires the backend.
+`liteorm.org/gen` is a library (there is no `liteorm gen` command): call it from a small `go:generate` program. It emits Go from three inputs — a Go type, a live database, annotated SQL — and also ports gorm tags. There is also a sqlc process plugin. All paths are driver-free: `FromDB` takes a `liteorm.Session`, the caller wires the backend.
 
 ## Typed columns (compile-time column safety)
 
-`FromType[T]` reflects over an existing model; `WriteColumns` emits a typed `TColumns` struct so predicates get compile-time COLUMN safety on top of the runtime-validated `query.Col`.
+`FromType[T]` reflects over an existing model; `WriteColumns` emits a `<Model>Columns` variable (a struct with one `query.Column[V]` field per column, e.g. `UserColumns`) so predicates get compile-time COLUMN safety on top of the runtime-validated `query.Col`.
 
 ```go
 import "liteorm.org/gen"
@@ -52,7 +52,7 @@ qs, _ := gen.ParseQueries(src)         // src is the .sql file contents
 _ = gen.WriteQueries(out, "main", qs)  // emits GetUser(ctx, sess, id) (User, error)
 ```
 
-Commands: `:one` (T, error; ErrNoRows when empty), `:many` ([]T, error), `:exec` (error), `:execrows` (int64 affected), `:execresult` (liteorm.Result), `:execlastid` (int64). `:one`/`:many` need a `-- liteorm:result <Type>` directive (unless the result is a scalar like `int64`/`string`, which is scanned directly). Args default to `any` and `argN` when undeclared; their count is the highest `$N`, or else the number of `?`, outside strings, quoted identifiers and comments (with `$N`, `?` is the jsonb operator). Arg names are made unique per function: a repeat or a clash with `ctx`, `sess`, a local (`rows`, `err`, …) or an imported package (`query`, `time`, …) gets a numeric suffix (`id2`), a Go keyword a trailing `_`. SQL with backticks (MySQL identifiers) is emitted as an interpreted string literal.
+Commands: `:one` (T, error; ErrNoRows when empty), `:many` ([]T, error), `:exec` (error), `:execrows` (int64 affected), `:execresult` (liteorm.Result), `:execlastid` (int64). `:one`/`:many` always need a `-- liteorm:result <Type>` directive; a scalar result type (`-- liteorm:result int64`, `string`, …) is scanned directly instead of as a struct. Args default to `any` and `argN` when undeclared; their count is the highest `$N`, or else the number of `?`, outside strings, quoted identifiers and comments (with `$N`, `?` is the jsonb operator). Arg names are made unique per function: a repeat or a clash with `ctx`, `sess`, a local (`rows`, `err`, …) or an imported package (`query`, `time`, …) gets a numeric suffix (`id2`), a Go keyword a trailing `_`. SQL with backticks (MySQL identifiers) is emitted as an interpreted string literal.
 
 Wire it with `go generate`:
 
@@ -110,7 +110,7 @@ After porting, run `goimports -w` (gorm.io/gorm is now unused; database/sql is r
 ## Pitfalls
 
 - `WriteColumns`/`WriteModels`/`WriteQueries` gofmt their output and error if it won't parse — fix the input types, not the generated file (it's `DO NOT EDIT`).
-- In the annotated-SQL path, a `:one`/`:many` non-scalar result without a `-- liteorm:result` directive is an error.
+- In the annotated-SQL path, a `:one`/`:many` query without a `-- liteorm:result` directive is an error, scalar or not.
 - Emitted result/arg type strings are verbatim — they must be valid in the generated package (a local type, a builtin, or `time.Time`, which is imported when used).
 
 ## Deeper

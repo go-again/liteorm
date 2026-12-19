@@ -78,7 +78,7 @@ Tag translation (a sample):
 | `many2many:t` | `m2m:t` |
 | `foreignKey:c` / `references:c` | `fk:c` / `references:c` |
 | `serializer:json` (or `gob`, `unixtime`, a registered codec) | `codec:json` |
-| `gorm.Model` embed (also through a local alias, `type M = gorm.Model`) | reported with suggested explicit fields (ID + timestamps + soft-delete) |
+| `gorm.Model` embed (also through a local alias, `type M = gorm.Model`) | reported with suggested explicit fields (ID + timestamps + soft delete) |
 | `gorm.DeletedAt` (also through a local alias) | `sql.NullTime` + `soft_delete`; an alias declaration is left for you to remove |
 
 ## Step 3 — adjust for what differs
@@ -96,7 +96,7 @@ Tag translation (a sample):
 | Index names `idx_<table>_<col>` | Under `GormNaming`, the same `idx_<table>_<col>` (hash-shortened past 64 characters, as gorm). Under the default naming `ix_`/`ux_<table>_<col>`, but `AutoMigrate` matches live indexes by definition (columns, order, uniqueness, predicate), so gorm's indexes — and the index behind a gorm `unique` constraint — are adopted, not duplicated. |
 | `uniqueIndex` / `unique` is a full unique index; a soft-deleted row keeps its value | On a `soft_delete` model it is partial (`WHERE deleted_at IS NULL`; functional on MySQL 8.0.13+), so a soft-deleted value is reusable — except on MariaDB / older MySQL, where it is a plain full unique index, as in gorm, and a soft-deleted row's value can't be reused. An upgraded gorm database keeps gorm's full index until converged — `orm.Diff` reports it in `ChangedIndexes`; `orm.GenerateMigration` emits the SQL. For a `uniqueIndex`: `DROP INDEX idx_<t>_<c>;` (the next `AutoMigrate` creates the partial one). For a `unique` constraint: `ALTER TABLE <t> DROP CONSTRAINT uni_<t>_<c>` (Postgres/SQL Server), `DROP INDEX uni_<t>_<c> ON <t>` (MySQL), table rebuild (SQLite). |
 | `gorm.Model`'s `DeletedAt` carries `index` | `soft_delete` implies the same index; gorm's `idx_<t>_deleted_at` is adopted. A soft-delete table without one gets it on the next `AutoMigrate` (an index build at startup on large tables). |
-| Hooks as methods (silent if mis-signed) | Hooks are typed on T — a wrong signature is a compile error (see orm-models skill). |
+| Hooks as methods, `BeforeCreate(tx *gorm.DB) error` (silent if mis-signed) | Also methods, also silent if mis-signed, with a new signature: `func (u *User) BeforeCreate(ctx context.Context, ev *orm.Event[User]) error`. Pin each one so a wrong signature fails the build: `var _ orm.BeforeCreateHook[User] = (*User)(nil)` (see orm-models skill). |
 
 ## Pitfalls
 
@@ -106,7 +106,7 @@ Tag translation (a sample):
 - Don't forget the `database/sql` import for the rewritten `sql.NullTime` field.
 - Hand-writing `orm:"pk"` (gorm habit) is an error, not a column named `pk` — put the column name (or nothing) first: `orm:",pk"`.
 - Under the default strategy, an untagged field of a gorm model is named natively even when its neighbours carry gorm tags (`APIKey string` → `apikey`, not gorm's `api_key`). Use `GormNaming`, name the column, or run the porter; otherwise `AutoMigrate` against gorm's table errors rather than adding the column.
-- After the first `AutoMigrate` on an upgraded gorm database, run `orm.Diff` once: `ChangedIndexes` lists the gorm unique indexes that still differ from a fresh LiteORM database (full vs partial under soft delete), and `RemovedIndexes` the gorm indexes no model index matches (e.g. per-column uniques replaced by a composite one). Converge them with `orm.GenerateMigration`, or upgraded and fresh databases will disagree on whether a soft-deleted value can be reused.
+- After the first `AutoMigrate` on an upgraded gorm database, run `orm.Diff` once: `ChangedIndexes` lists the gorm unique indexes that still differ from a fresh liteorm database (full vs partial under soft delete), and `RemovedIndexes` the gorm indexes no model index matches (e.g. per-column uniques replaced by a composite one). Converge them with `orm.GenerateMigration`, or upgraded and fresh databases will disagree on whether a soft-deleted value can be reused.
 
 ## Deeper
 

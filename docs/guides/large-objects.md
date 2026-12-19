@@ -68,7 +68,7 @@ lob.Drop(ctx, db, f, "Content")             // free the content; field resets to
 
 ## More operations
 
-- **Per-object compression.** Pass `lob.WithCompression(orm.CompressionBest)` to `Open` (or `Truncate`) to set the at-rest compression of the object it allocates, overriding the field's tag default for that object only — raw and compressed objects coexist in one store. Over a remote [quicSQL](quicsql.md) session, objects take the field's tag default and a per-call `WithCompression` is rejected with `lob.ErrUnsupportedBackend`. Change an existing object's level, or convert it raw↔compressed with content preserved, via `lob.SetCompression(ctx, db, &row, "Content", orm.CompressionBest)`.
+- **Per-object compression.** Pass `lob.WithCompression(orm.CompressionBest)` to `Open` (or `Truncate`) to set the at-rest compression of the object it allocates, overriding the field's tag default for that object only — raw and compressed objects coexist in one store. Over a remote [quicSQL](quicsql.md#remote-feature-scope) session, objects take the field's tag default and a per-call `WithCompression` is rejected with `lob.ErrUnsupportedBackend`. Change an existing object's level, or convert it raw↔compressed with content preserved, via `lob.SetCompression(ctx, db, &row, "Content", orm.CompressionBest)`.
 - **Stat.** `lob.Stat(ctx, db, &row, "Content")` returns a `lob.Info`: logical `Size`, on-disk `StoredBytes`, the compression `Ratio` / `Level` / `Compressed`, the object's `ChunkSize`, and the `UniqueBytes` / `SharedBytes` split that shows how much a clone shares.
 - **Clone.** `lob.Clone(ctx, db, &dst, &src, "Content")` makes `dst`'s content a copy-on-write copy of `src`'s — O(metadata), no bytes copied; the two share storage until one is written. A cheap "duplicate this asset."
 - **Write from a reader.** `lob.WriteFrom(ctx, db, &row, "Content", r)` streams an `io.Reader` straight into the object in one engine transaction (allocating on first use) — the "save this upload" one-liner. `lob.WriteFromTx` is its in-transaction variant.
@@ -111,4 +111,4 @@ A few properties follow from the engine borrowing a pooled connection per operat
 
 - The runnable `examples/largeobjects` shows store, range-read, checksum-by-streaming, and delete end to end.
 - For *small* binary values that fit in memory, a plain `[]byte` field is simpler — reach for a large object only when the content is big or grows.
-- Over [quicSQL](quicsql.md) (remote SQLite), whole-object operations (`WriteFrom`/`ReadAll`/`Size`/`Drop`) work; the *streaming* handle API is local-only — over the wire, objects move whole. A remote `WriteFrom` takes no per-call options: objects use the field's `lob` tag defaults, and passing `WithCompression` or `WithVersioning` returns `lob.ErrUnsupportedBackend`.
+- Over [quicSQL](quicsql.md) (remote SQLite), objects move whole: see [Remote feature scope](quicsql.md#remote-feature-scope) for the calls that work.

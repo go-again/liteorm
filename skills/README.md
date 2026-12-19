@@ -15,7 +15,7 @@ Each `SKILL.md` begins with YAML frontmatter (`name` + a one-sentence `descripti
 | [orm-models](orm-models/SKILL.md) | Declarative models: structs + tags, AutoMigrate, the `orm.Repo`, associations (Load/Attach), hooks, soft delete. |
 | [field-codecs](field-codecs/SKILL.md) | Transforming a field on read/write (JSON/gob columns, encryption, compression) without changing its Go type — the `codec:` tag, applied on both front-ends. |
 | [migrations](migrations/SKILL.md) | Evolving a schema: AutoMigrate (additive), GenerateMigration (reviewable), the migrate runner, WritePair. |
-| [codegen](codegen/SKILL.md) | Generating typed columns/models/queries: `liteorm gen`, the sqlc plugin, the gorm porter. |
+| [codegen](codegen/SKILL.md) | Generating typed columns/models/queries with the `liteorm.org/gen` library (from `go:generate`), the sqlc plugin, the gorm porter. |
 | [sqlite-search](sqlite-search/SKILL.md) | SQLite vector (sqlite-vec), full-text (FTS5), and hybrid RRF search. |
 | [large-objects](large-objects/SKILL.md) | Storing large/growing binary content (files, uploads, blobs) in SQLite as streamed `io.ReaderAt`/`io.WriterAt` via an `orm.LOB` field. |
 | [encryption](encryption/SKILL.md) | Opening a SQLite database with at-rest (transparent page-level) encryption: keys, reopening, constraints. |

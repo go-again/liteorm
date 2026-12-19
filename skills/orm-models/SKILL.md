@@ -26,7 +26,7 @@ type Post struct {
 func (Post) TableName() string { return "posts" }
 ```
 
-Relation kinds, inferred from shape + where the FK is: **slice** → has-many (or `m2m:` → many-to-many); **non-slice struct/pointer** → belongs-to when the *owner* has the FK (`<target>_id`), else has-one when the *target* has it (`<owner>_id`). Belongs-to is tried first (owner-first, like gorm); a real miss is a hard error naming both columns. Override with `fk:`/`references:` (read against whichever side owns the key). Inferred keys have two candidates, native `<snake type>_id` and gorm's `<Type>ID` column (`ALBSnippet` → `albsnippet_id` / `alb_snippet_id`; `GPU` → `gpu_id` / `gp_uid`): under the default strategy whichever exists on the key-holding model is used, and neither or both is an error naming both; under `orm.UseNamingStrategy(orm.GormNaming)` only gorm's is considered.
+Relation kinds, inferred from shape + where the FK is: **slice** → has-many (or `m2m:` → many-to-many); **non-slice struct/pointer** → belongs-to when the *owner* has the FK (`<target>_id`), else has-one when the *target* has it (`<owner>_id`). Belongs-to is tried first (owner-first); a real miss is a hard error naming both columns. Override with `fk:`/`references:` (read against whichever side owns the key). Inferred keys have two candidates, native `<snake type>_id` and gorm's `<Type>ID` column (`ALBSnippet` → `albsnippet_id` / `alb_snippet_id`; `GPU` → `gpu_id` / `gp_uid`): under the default strategy whichever exists on the key-holding model is used, and neither or both is an error naming both; under `orm.UseNamingStrategy(orm.GormNaming)` only gorm's is considered.
 
 **Polymorphic** (`orm:"polymorphic:Owner"` on a slice → has-many, on a struct/pointer → has-one): the target carries `owner_id` + `owner_type` columns (derived from the `Owner` prefix), so one table is owned by several owner types. The type value defaults to the owner's table name; override columns with `polymorphicid:`/`polymorphictype:` and the constant with `polymorphicvalue:` (gorm spellings read too). Load/Count/Assoc are all auto-scoped to the owner type. Make `owner_id` `sql.NullInt64` so detach can null it. Forward-only — the inverse (`Toy.Owner` → User *or* Pet at runtime) is out of scope.
 
@@ -68,7 +68,7 @@ repo := orm.NewRepo[Post](sess)
 | `Upsert(ctx, *v, query.OnConflict(...).DoUpdate(...))` | INSERT … ON CONFLICT DO UPDATE in one statement over Create's column set (Select/Omit honored, `readonly` and auto key never written); fires Before/AfterCreate; default update = written cols minus conflict cols; a DoUpdate col outside that set errors. `.DoNothing()` ignores the conflict (portable INSERT OR IGNORE). |
 | `FirstOrCreate(ctx, *v, conds...)` | Load the first row in the view (filters + OrderBy, not Limit/Offset) matching `conds`, or Create `v` as given if none (set scoped fields like the tenant yourself); returns `created bool`. |
 | `FirstOrInit(ctx, *v, conds...)` | Same lookup as FirstOrCreate, or leave `*v` as its defaults and write nothing; returns `found bool` (non-persisting sibling of FirstOrCreate). |
-| `FindInBatches(ctx, n, fn)` | Process matching rows in keyset chunks of `n` (calls `fn(batch []T)`); honors scopes + soft-delete; single-PK only; stops on short batch or `fn` error. |
+| `FindInBatches(ctx, n, fn)` | Process matching rows in keyset chunks of `n` (calls `fn(batch []T)`); honors scopes + soft delete; single-PK only; stops on short batch or `fn` error. |
 | `Updates(ctx, *v, cols...)` | Partial update: write only the named columns (column or Go field name; an unknown name errors). No cols → full Update. |
 | `CreateInBatches(ctx, []*T, n)` | Insert in chunks of `n` (one multi-row INSERT each), capped at 900 bound values per INSERT; `n <= 0` = one chunk up to the cap; per-row hooks; keys read back on RETURNING/OUTPUT dialects. |
 | `Delete(ctx, *v)` | Soft delete (sets `deleted_at`) if the model has a soft-delete column, else hard DELETE. Fires Before/AfterDelete. Returns `ErrNoRows` if no row matches. |
@@ -138,21 +138,21 @@ For has-many/has-one, `Append` sets each target's FK to the owner; `Delete`/`Cle
 
 ## Hooks
 
-Implement the hook method on `*T`; a wrong signature is a compile error, not a dead hook. The `*orm.Event[T]` carries `Sess` (the executing session) and `Model` (`*T`). Returning an error aborts the operation.
+Implement the hook method on `*T`. Hooks are found by a runtime type assertion, so a method with the wrong signature is silently never called: pin every hook with a compile-time assertion (`var _ orm.BeforeCreateHook[Post] = (*Post)(nil)`) so a wrong signature fails the build. The `*orm.Event[T]` carries `Sess` (the executing session) and `Model` (`*T`). Returning an error aborts the operation.
 
 ```go
 func (p *Post) BeforeCreate(ctx context.Context, ev *orm.Event[Post]) error {
     if ev.Model.Slug == "" { ev.Model.Slug = slugify(ev.Model.Title) }
     return nil
 }
-var _ orm.BeforeCreateHook[Post] = (*Post)(nil) // optional compile-time assert
+var _ orm.BeforeCreateHook[Post] = (*Post)(nil) // compile-time pin: a mis-signed hook fails the build
 ```
 
-Available: `BeforeCreate` / `AfterCreate`, `BeforeUpdate` / `AfterUpdate`, `BeforeDelete` / `AfterDelete`, the write-common `BeforeSave` / `AfterSave` (both create and update), and `AfterFind` (fires after a read hydrates a row) — each `(ctx, *orm.Event[T]) error`.
+Available (interface in parentheses, for the pin): `BeforeCreate` / `AfterCreate` (`BeforeCreateHook[T]` / `AfterCreateHook[T]`), `BeforeUpdate` / `AfterUpdate` (`BeforeUpdateHook[T]` / `AfterUpdateHook[T]`), `BeforeDelete` / `AfterDelete` (`BeforeDeleteHook[T]` / `AfterDeleteHook[T]`), the write-common `BeforeSave` / `AfterSave` (`BeforeSaveHook[T]` / `AfterSaveHook[T]`, both create and update), and `AfterFind` (`AfterFindHook[T]`, fires after a read hydrates a row) — each `(ctx, *orm.Event[T]) error`.
 
 ## Soft delete
 
-Declare a `sql.NullTime` field with the `soft_delete` tag:
+Declare a nullable time field (`sql.NullTime`, `*time.Time` or `sql.Null[time.Time]`) with the `soft_delete` tag:
 
 ```go
 DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
@@ -163,7 +163,7 @@ Then `Delete` soft-deletes, reads exclude deleted rows by default, and `IncludeD
 ## Pitfalls
 
 - No lazy loading: accessing `post.Comments` without first calling `orm.Load` gives an empty/zero value, not the rows.
-- A soft-delete column MUST be `sql.NullTime` with the `soft_delete` tag — a plain `time.Time` or a different type won't work.
+- A soft-delete column must be a nullable time (`sql.NullTime`, `*time.Time` or `sql.Null[time.Time]`) with the `soft_delete` tag. A plain `time.Time` doesn't work: Create writes its zero value instead of NULL, so every row reads as deleted.
 - Default reads hide soft-deleted rows; use `IncludeDeleted()`/`OnlyDeleted()` when you need them.
 - Changing `TableName()` without declaring `PreviousTableNames()` leaves the data in the old table and creates an empty new one.
 - Nested eager loading uses a dotted path (`orm.LoadPath` / `Preloader.With("A.B")`), one batched query per segment — not lazy traversal. A single `orm.Load` still loads one relation level.

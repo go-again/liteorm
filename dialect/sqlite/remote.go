@@ -20,15 +20,14 @@ import (
 // Most callers do not call WrapDB directly: Open with a quicsql:// DSN does it
 // for them. Reach for WrapDB when you built the *sql.DB yourself — in particular
 // for mTLS or the ed25519 keyring, which a DSN cannot carry, where you construct
-// a *client.Client and hand it to sqldriver.OpenConnectorClient. The SQLite
-// subpackages work over a remote handle: search (vector/full-text/hybrid) runs as SQL against the
-// vec0/fts5 sidecars on the server (which must have vec0 registered; fts5 is
-// built in); changeset (Capture/Apply/Invert/Concat) drives the SESSION extension
-// server-side; and lob transfers large objects whole (WriteFrom/ReadAll/Size/
-// Drop). The only local-only remainder is the streaming lob handle API
-// (Open/Read/Truncate return native io.WriterAt/ReaderAt) — over the wire, large
-// objects move whole. Use a database opened with Open/OpenEncrypted/a vault entry
-// point for streaming/partial blob I/O.
+// a *client.Client and hand it to sqldriver.OpenConnectorClient. Over a remote
+// handle the SQLite subpackages offer a subset: search.For[T] runs as SQL against
+// the vec0/fts5 sidecars on the server (which must have vec0 registered; fts5 is
+// built in); changeset Capture/Invert/Concat and Apply without options run
+// server-side; and lob transfers whole objects only (WriteFrom/ReadAll/Size/
+// Drop). Their other calls — the low-level search handles, Apply with a conflict
+// handler or table filter, streaming and enumerating large objects — need a
+// database opened with Open/OpenEncrypted/a vault entry point.
 //
 // The returned liteorm.DB owns db: its Close closes the connection pool.
 func WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB {

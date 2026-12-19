@@ -5,7 +5,7 @@ description: Use when instrumenting liteorm with metrics, tracing, or audit arou
 
 # Observability (metrics / tracing / audit)
 
-LiteORM invokes an **observer** around every statement, on a `*liteorm.DB` and on any transaction started from it. Its own slog statement logging rides the same event, so an observer sees exactly what the logger sees: the SQL, bind args, elapsed time, rows affected, and error. This is the hook for Prometheus metrics, OpenTelemetry traces, or an audit sink.
+liteorm invokes an **observer** around every statement, on a `*liteorm.DB` and on any transaction started from it. Its own slog statement logging rides the same event, so an observer sees exactly what the logger sees: the SQL, bind args, elapsed time, rows affected, and error. This is the hook for Prometheus metrics, OpenTelemetry traces, or an audit sink.
 
 ```go
 type Observer interface {
@@ -14,7 +14,7 @@ type Observer interface {
 }
 ```
 
-`BeforeQuery` runs before the statement and may return a derived context carrying per-statement state (an open span, a start marker); LiteORM threads it into the execution and back to `AfterQuery`, which runs after with `Duration`/`Rows`/`Err` filled in. Register at construction — observers compose as an onion (before in order, after in reverse):
+`BeforeQuery` runs before the statement and may return a derived context carrying per-statement state (an open span, a start marker); liteorm threads it into the execution and back to `AfterQuery`, which runs after with `Duration`/`Rows`/`Err` filled in. Register at construction — observers compose as an onion (before in order, after in reverse):
 
 ```go
 db, _ := sqlite.Open("app.db", liteorm.WithObserver(metrics, tracing))

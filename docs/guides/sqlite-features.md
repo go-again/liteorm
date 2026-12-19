@@ -27,4 +27,4 @@ They stack: a field-codec-encrypted column inside a database opened with `OpenEn
 
 - [At-rest encryption](encryption.md) — the single-key whole-file page cipher, and the vault-vs-codec comparison table.
 - [Backends reference](../reference/backends.md) — opening the SQLite backend and its configuration.
-- [Remote SQLite (quicSQL)](quicsql.md) — every feature here (except streaming large objects) works against a remote server too.
+- [Remote SQLite (quicSQL)](quicsql.md#remote-feature-scope) — which of these features work against a remote server.

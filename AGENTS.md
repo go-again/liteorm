@@ -9,7 +9,7 @@ Onboarding for AI agents and humans **developing** this repository. Read it top-
 liteorm is a Go data-access library with **two front-ends over one driver-free core**:
 
 - **`query`** — an explicit, generics-first SQL builder (`Select[T]`, typed `Col[V]` predicates, a CRUD `Repo[T]`, `Raw[T]`).
-- **`orm`** — a declarative, tag-driven layer (models, `AutoMigrate`, associations, hooks, soft-delete) built on the same core.
+- **`orm`** — a declarative, tag-driven layer (models, `AutoMigrate`, associations, hooks, soft delete) built on the same core.
 
 Both run against four backends — SQLite (CGo-free, via the sibling `gosqlite.org`), Postgres (native pgx), MySQL, and SQL Server — and surface the same normalized errors.
 
@@ -17,7 +17,7 @@ Supported Go: the **two most recent releases** (the pin lives in `go.mod`; never
 
 ## Architecture in one paragraph
 
-The **core module `liteorm.org` carries zero database drivers**. It defines lean contracts (`Querier`, `Rows`, `Result`, `Beginner`, `Tx`, `Session` in `querier.go`/`db.go`), demand-driven capability interfaces (`LastInsertIder`, `BulkInserter`, `Returner`, `ConnPinner` in `capability.go`), normalized error sentinels (`errors.go`), a `Dialect` contract with a `Feature` bitset (`dialect/`), an internal SQL generator (`internal/sqlgen`), a reflect-cached scanner (`internal/scan`), and the two front-ends (`query/`, `orm/`), plus `migrate/` and `gen/`. Each **backend is its own module** (`dialect/sqlite`, `dialect/postgres`, `dialect/mysql`, `dialect/mssql`) that implements the core contracts and is wired in at `Open` time, so the core's dependency graph stays driver-free. A `go.work` ties the modules together for local development.
+The **core module `liteorm.org` carries zero database drivers**. It defines lean contracts (`Querier`, `Rows`, `Result`, `Beginner`, `Tx`, `Session` in `querier.go`/`db.go`), demand-driven capability interfaces (`LastInsertIder`, `BulkInserter` with its `RowSource`, `StatsProvider`, `ConnPinner` in `capability.go`; RETURNING/OUTPUT needs no interface, it is gated by the dialect's `Feature` bits), normalized error sentinels (`errors.go`), a `Dialect` contract with a `Feature` bitset (`dialect/`), an internal SQL generator (`internal/sqlgen`), a reflect-cached scanner (`internal/scan`), and the two front-ends (`query/`, `orm/`), plus `migrate/`, `codec/` and `log/`. Codegen (`gen/`) and each **backend are their own modules** (`dialect/sqlite`, `dialect/postgres`, `dialect/mysql`, `dialect/mssql`) that implements the core contracts and is wired in at `Open` time, so the core's dependency graph stays driver-free. A `go.work` ties the modules together for local development.
 
 ## Repository layout
 
@@ -26,21 +26,24 @@ The **core module `liteorm.org` carries zero database drivers**. It defines lean
 ```
 querier.go        Querier / Rows / Result / Beginner / Tx / Session contracts
 db.go             *DB and *BoundTx (both are Session)
-capability.go     LastInsertIder / BulkInserter / Returner / ConnPinner (demand-driven)
+capability.go     LastInsertIder / BulkInserter + RowSource / StatsProvider / ConnPinner (demand-driven)
 errors.go         normalized error sentinels
 dialect/          Dialect contract + Feature bitset + Field + optional capabilities (Introspector, IndexDefinitionIntrospector, TableRenamer, TableLocker, DatabaseLocker, …)
 internal/sqlgen/  the SQL generator: Select/Insert/Update/Delete + 4 dialect renderers
 internal/scan/    per-T scan-plan cache (All[T] / Iter[T] / Into[T]) + iter.Seq2 streaming + shared tag resolver
 internal/sqladapter/  shared database/sql → core adapter (sqlite/mysql/mssql)
 query/            Select[T], predicates, subqueries, JSON/array ops, Repo[T], Raw[T]
-orm/              schema, indexes, AutoMigrate (incl. table adoption), Repo, relations, Load, hooks, soft-delete, introspect
+orm/              schema, indexes, AutoMigrate (incl. table adoption), Repo, relations, Load, hooks, soft delete, introspect
 migrate/          the migration runner (Load, Up/Down, WritePair, splitStatements)
-gen/              codegen: typed columns, models, SQL→Go, the gorm porter
+codec/            field codecs (json, gob, unixtime, Register) applied by the shared scan layer
+log/              the slog handler behind liteorm's query logging
 ```
 
 **Separate modules (own `go.mod`, local `replace` directives):**
 
-- `dialect/sqlite` — wraps the sibling `gosqlite.org`; `/search` (vector + FTS5 + RRF) and `/changeset` (SESSION ext) are sub-packages of this module so they add no deps to plain-backend users.
+- `gen/` — codegen: typed columns, models, SQL→Go, the gorm porter.
+- `dialect/sqlite` — wraps the sibling `gosqlite.org`; `/search` (vector + FTS5 + RRF), `/lob` (chunked large objects) and `/changeset` (SESSION ext) are sub-packages of this module so they add no deps to plain-backend users.
+- `dialect/sqlite/vault` — a compressed and/or encrypted single-file container (gosqlite's vault VFS); its own module, nested under `dialect/sqlite`.
 - `dialect/postgres` — native pgx; `listen.go` adds LISTEN/NOTIFY.
 - `dialect/mysql`, `dialect/mssql` — over `internal/sqladapter`.
 - `conformance/` — the cross-dialect test suite (one scenario set, run against every backend; live DBs gated behind `LITEORM_*_DSN`).
@@ -55,8 +58,8 @@ Dot-prefixed top-level dirs (`.plans/` for planning notes, plus local dependency
 1. **The core stays driver-free.** `liteorm.org` (root) must import no backend and no driver. Backends depend on the core, never the reverse. A feature that needs a driver type lives in that backend's module (and exposes it via a backend accessor like `sqlite.Conn`/`sqlite.Pin` or `postgres.Pool`), never on the core's public surface.
 2. **Placeholders are rendered late.** Predicates and builder fragments emit `?` markers; `internal/sqlgen` renumbers every `?` to the dialect's placeholder (`$n` / `?` / `@pN`) in one global pass at `Build` time. Never bake a dialect-specific placeholder into a predicate or a fragment.
 3. **Dialect-specific operators are `Feature`-gated.** JSONB/array operators and any non-portable SQL carry a `Predicate.feat` (or check `d.Features()`), enforced in `query.resolved()` *before* rendering, so an unsupported operator fails at build time, not as opaque SQL. Add a `Feature` flag (append to the const block to keep bit positions stable) rather than dialect name checks.
-4. **Capability interfaces are demand-driven.** A backend implements `LastInsertIder`/`BulkInserter`/`Returner`/`ConnPinner` only when it can; front-ends type-assert and fall back. Don't widen a core interface to add an optional capability.
-5. **Soft-delete uniqueness is dialect-aware.** A unique column under soft-delete gets a *partial* unique index (SQLite/Postgres/SQL Server) or a *functional* index (MySQL, which lacks partial indexes). Keep both paths.
+4. **Capability interfaces are demand-driven.** A backend implements `LastInsertIder`/`BulkInserter`/`StatsProvider`/`ConnPinner` only when it can; front-ends type-assert and fall back. Don't widen a core interface to add an optional capability.
+5. **Soft-delete uniqueness is dialect-aware.** A unique column under soft delete gets a *partial* unique index (SQLite/Postgres/SQL Server) or a *functional* index (MySQL, which lacks partial indexes). Keep both paths.
 6. **The sqlc plugin's protobuf is vendored.** `cmd/sqlc-gen-liteorm/plugin/codegen.pb.go` is generated; regenerate or re-vendor it, never edit by hand. `just modernize` skips `.pb.go`/`.gen.go` (like golangci skips generated files).
 7. **Example generator helpers are not named `main.go`.** The `examples` recipe runs every `examples/**/main.go`; a codegen helper (e.g. `examples/queries/generate/`) uses `gen.go` so the runner skips it while `go generate` still compiles it.
 
@@ -98,7 +101,7 @@ Always:
 
 1. Add tests next to the code, and a `conformance` scenario if it touches SQL the four backends must agree on — run it live (`just db-up && just test-live`).
 2. `just lint` and `just test` green before reporting done.
-3. **Update the docs the change touches, in the same change:** the package `doc.go` / doc comments (pkg.go.dev), the relevant `docs/guides|reference/*.md`, the matching `skills/<name>/SKILL.md` (skills ship to consumers and go stale silently — treat them as part of the feature), and `README.md` only if the landing surface changes. Don't quote test counts in user-facing docs.
+3. **Update the docs the change touches, in the same change:** the package doc comment and the doc comments (pkg.go.dev), the relevant `docs/guides|reference/*.md`, the matching `skills/<name>/SKILL.md` (skills ship to consumers and go stale silently — treat them as part of the feature), and `README.md` only if the landing surface changes. Don't quote test counts in user-facing docs.
 
 ## Where to look for what
 
@@ -116,7 +119,7 @@ Always:
 | Migration runner / file formats | `migrate/migrate.go` · `migrate/source.go` · `migrate/emit.go` |
 | Codegen modes | `gen/gen.go` (columns/models) · `gen/queries.go` (SQL→Go) · `gen/gormport.go` (gorm porter) |
 | sqlc plugin | `cmd/sqlc-gen-liteorm/{main,generate,types}.go` |
-| SQLite vector/FTS/hybrid · changesets | `dialect/sqlite/search/search.go` · `dialect/sqlite/changeset/changeset.go` |
+| SQLite vector/FTS/hybrid · large objects · changesets | `dialect/sqlite/search/search.go` · `dialect/sqlite/lob/lob.go` · `dialect/sqlite/changeset/changeset.go` |
 | SQLite backend / accessors | `dialect/sqlite/sqlite.go` (`Open`, `OpenEncrypted`, `Conn`, `Pin`) |
 | Postgres LISTEN/NOTIFY | `dialect/postgres/listen.go` |
 

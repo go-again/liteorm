@@ -1,18 +1,28 @@
-// Package gen is liteorm's code generator. It emits typed Column[V] constants
-// (and, from DB introspection, model structs) so queries get compile-time COLUMN
-// safety on top of the runtime-validated query.Col tokens:
+// Package gen is liteorm's code generator. It has four modes:
 //
-//	query.Select[User](db).Filter(UserColumns.Name.Eq("alice"))
+//   - FromType[T] + WriteColumns — reflect over an existing Go model (the struct
+//     stays the source of truth) and emit a typed <Model>Columns variable: a
+//     struct with one query.Column[V] field per column, so predicates get
+//     compile-time column safety on top of the runtime-validated query.Col:
 //
-// Two input modes share one emitter:
-//   - FromType[T]   — reflect over an existing Go model (the struct stays the
-//     source of truth); emit just the columns.
-//   - FromDB        — introspect a live database (via orm.IntrospectColumns) and
-//     emit the model struct + columns for tables that have no Go type yet.
+//     query.Select[User](db).Filter(UserColumns.Name.Eq("alice"))
 //
-// gen is driver-free: FromDB takes a liteorm.Session, so the caller wires the
-// backend. The "SQL → typed Go" path (a SQL parser) lives in the separate
-// sqlc-gen-liteorm plugin.
+//   - FromDB + WriteModels — introspect a live database (via
+//     orm.IntrospectColumns) and emit the model struct, its TableName method and
+//     the <Model>Columns variable for tables that have no Go type yet.
+//
+//   - ParseQueries + WriteQueries — read sqlc-style annotated SQL
+//     (-- name: X :cmd) and emit typed Go functions over the liteorm runtime;
+//     result and argument types come from -- liteorm:result / -- liteorm:arg
+//     directives, because this mode does not parse SQL.
+//
+//   - PortSource / PortPackage — rewrite gorm:"..." struct tags on Go source to
+//     native orm:"..." tags.
+//
+// gen is a library, driven from a go:generate program: FromDB takes a
+// liteorm.Session, so the caller wires the backend and gen stays driver-free.
+// The sqlc-gen-liteorm process plugin emits the same query functions with types
+// inferred by sqlc's SQL parser.
 package gen
 
 import (
@@ -103,14 +113,15 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 	return out, nil
 }
 
-// WriteColumns emits typed Column[V] constants for each model — for models whose
-// Go struct already exists.
+// WriteColumns emits a typed <Model>Columns variable (a struct of
+// query.Column[V] fields) for each model — for models whose Go struct already
+// exists.
 func WriteColumns(w io.Writer, pkg string, models ...Model) error {
 	return emit(w, pkg, models, false)
 }
 
-// WriteModels emits the struct + TableName + Column constants for each model —
-// for DB-introspected models that have no Go type yet.
+// WriteModels emits the struct, its TableName method and the <Model>Columns
+// variable for each model — for DB-introspected models that have no Go type yet.
 func WriteModels(w io.Writer, pkg string, models ...Model) error {
 	return emit(w, pkg, models, true)
 }

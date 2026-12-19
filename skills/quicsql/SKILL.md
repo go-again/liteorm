@@ -5,7 +5,7 @@ description: Use when connecting liteorm to a remote quicSQL server (quicsql.net
 
 # Remote SQLite with quicSQL
 
-quicSQL (`quicsql.net`) is a remote SQLite **server**. LiteORM reaches it through the ordinary `liteorm.org/dialect/sqlite` backend — same models, same `query`/`orm` API, same normalized errors — by opening a `quicsql://` DSN instead of a file path. Local (in-process, via `gosqlite.org`) and remote share one dialect; only the DSN differs.
+quicSQL (`quicsql.net`) is a remote SQLite **server**. liteorm reaches it through the ordinary `liteorm.org/dialect/sqlite` backend — same models, same `query`/`orm` API, same normalized errors — by opening a `quicsql://` DSN instead of a file path. Local (in-process, via `gosqlite.org`) and remote share one dialect; only the DSN differs.
 
 ## Connect
 
@@ -27,25 +27,28 @@ Then everything is the normal SQLite backend: `orm.AutoMigrateAll`, `orm.Repo`, 
 A DSN can't carry an mTLS cert or ed25519 keyring. Build the `*sql.DB` with the quicSQL client and wrap it:
 
 ```go
-db := sqlite.WrapDB(sql.OpenDB(sqldriver.OpenConnectorClient(qc))) // qc is a *client.Client from quicsql.net/client
+// qc is a *client.Client from quicsql.net/client; "app" is the database name on the server.
+db := sqlite.WrapDB(sql.OpenDB(sqldriver.OpenConnectorClient(qc, "app")))
 ```
 
 `sqlite.WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB` is the seam `Open` uses internally. `sqlite.RawDB(sess)` returns the underlying `*sql.DB` of a remote session.
 
 ## What works over the wire
 
-- **search** (vector / FTS5 / hybrid) — runs as SQL against `vec0`/`fts5` sidecars on the server (server must have `vec0` registered; `fts5` is built in).
-- **changeset** (`Capture`/`Apply`/`Invert`/`Concat`) — SESSION extension, server-side.
-- **large objects** — transfer **whole**: `lob.WriteFrom` / `ReadAll` / `Size` / `Drop`.
+Anything not listed returns the package's `ErrUnsupportedBackend` on a remote session.
+
+- **search** — only `search.For[T]` (`.Vector` / `.FullText` / `.Hybrid`), run as SQL against the `vec0`/`fts5` sidecars on the server (server must have `vec0` registered; `fts5` is built in). The low-level `NewVector`/`NewFullText`/`OpenVector`/`OpenFullText`/`NewSpellfix` are local-only.
+- **changeset** — `Capture`/`Invert`/`Concat`, and `Apply` without options (SESSION extension, server-side). `Apply` with `WithConflictHandler`/`WithTableFilter` is an error remotely.
+- **large objects** — transfer **whole**: `lob.WriteFrom` / `ReadAll` / `Size` / `Drop` only. A remote `WriteFrom` takes the field's `lob` tag defaults; a per-call option is an error. Streaming handles, `InTx`, `Stat`, `Clone`, `List`/`ListAfter`/`Objects`, `SetCompression` and versions are local-only.
 
 ## Pitfalls
 
 - **Streaming LOB is local-only.** The streaming handle API (`lob.Open`/`Read`/`Truncate`, native `io.WriterAt`/`io.ReaderAt`) does not work remotely — over the wire, blobs move whole. Use a local DB (`Open`/`OpenEncrypted`/vault) for partial/streaming blob I/O.
 - **Forgetting the blank import** means the `quicsql://` scheme isn't registered and `Open` fails.
-- **A token needs TLS.** The driver fails closed — it refuses a credential over a plaintext/unverified transport (`h1`, `h2c`, `insecure=1`); use `transport=h2`/`h3`.
+- **A token needs TLS.** The driver fails closed — it refuses a credential over a plaintext/unverified transport (`h1`, `h2c`, `insecure=1`); use `transport=h2`/`h3` (a `transport=unix` socket is exempt; `allow_insecure_auth=1` overrides on a trusted local link).
 - Vector search needs `vec0` registered on the **server**; you don't register it client-side.
 
 ## Deeper
 
 - API: https://pkg.go.dev/liteorm.org/dialect/sqlite (`Open`, `WrapDB`, `RawDB`). Guide: `docs/guides/quicsql.md`.
-- Related: the using-liteorm, sqlite-search, large-objects, and changesets skills — all apply over a remote handle.
+- Related: the using-liteorm, sqlite-search, large-objects, and changesets skills — within the remote scope above.
