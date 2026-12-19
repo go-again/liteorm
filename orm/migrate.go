@@ -47,15 +47,16 @@ func WithForeignKeys() MigrateOption { return func(c *migrateConfig) { c.foreign
 // (by Go field name) when AutoMigrate provisions its content store, taking
 // precedence over the field's `lob:"chunk=…"` tag. This makes chunk size an
 // operator decision per database — e.g. wired to a CLI flag — while the tag stays
-// the default. It overrides only the chunk size; compression keeps its tag value
+// the default. The size must be positive and at most 1 GiB. It overrides only
+// the chunk size; compression keeps its tag value
 // unless WithLOBCompression is also given. Like the tag, the value is frozen per
 // object at creation and is a default for newly created objects, not a persisted
 // property of the database — pass it consistently across launches, and run
 // AutoMigrate before the first lob.Open so the store is provisioned with it.
 func WithLOBChunkSize(field string, bytes int) MigrateOption {
 	return func(c *migrateConfig) {
-		if bytes <= 0 {
-			c.recordOptErr(fmt.Errorf("orm: WithLOBChunkSize(%q, %d): chunk size must be positive", field, bytes))
+		if bytes <= 0 || bytes > maxLOBChunkSize {
+			c.recordOptErr(fmt.Errorf("orm: WithLOBChunkSize(%q, %d): chunk size must be between 1 and %d bytes (1 GiB)", field, bytes, maxLOBChunkSize))
 			return
 		}
 		c.addLOBOverride(field, func(o *LOBProvisionOptions) { o.ChunkSize = bytes })
@@ -101,7 +102,8 @@ func (c *migrateConfig) recordOptErr(err error) {
 
 // AutoMigrate brings the table for T into being and in sync, additively. It is
 // introspection-gated: a non-existent table is CREATEd (with its indexes and any
-// m2m junction tables); an existing one is synced by ADD COLUMN for anything the
+// m2m junction tables); a failed catalog read is returned as an error naming the
+// table, never taken for a missing table; an existing one is synced by ADD COLUMN for anything the
 // model gained and by creating each model index (see [Schema.Indexes]) the live
 // table has no equivalent of — it never drops or alters types (those are a
 // reviewable migration via GenerateMigration). Iterating the model (never the
@@ -207,7 +209,10 @@ func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg mig
 	if err != nil {
 		return err
 	}
-	existing, _ := tryIntrospect(ctx, sess, s.Table)
+	existing, err := tryIntrospect(ctx, sess, s.Table)
+	if err != nil {
+		return err
+	}
 	if len(existing) == 0 {
 		if _, err := sess.ExecContext(ctx, createTableSQL(s, d, foreignKeysFor(s, cfg))); err != nil {
 			return err
@@ -248,7 +253,11 @@ func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg mig
 		if rel.Kind != RelManyToMany {
 			continue
 		}
-		if jcols, _ := tryIntrospect(ctx, sess, rel.JoinTable); len(jcols) == 0 {
+		jcols, err := tryIntrospect(ctx, sess, rel.JoinTable)
+		if err != nil {
+			return err
+		}
+		if len(jcols) == 0 {
 			if _, err := sess.ExecContext(ctx, createJoinTableSQL(rel, s.PK, d)); err != nil {
 				return err
 			}

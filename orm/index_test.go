@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"context"
 	"database/sql"
 	"reflect"
 	"slices"
@@ -531,5 +532,96 @@ func TestIndexDropAndRecreateSQL(t *testing.T) {
 	scoped := indexSpec{Name: "ux", Table: "t", Columns: []string{"a"}, Unique: true, Where: "deleted_at IS NULL"}
 	if got := recreateIndexSQL(sqlgen.MySQL, scoped); !strings.Contains(got, "CASE WHEN `deleted_at` IS NULL THEN `a` ELSE NULL END") {
 		t.Errorf("mysql recreate scoped = %s", got)
+	}
+}
+
+type ixSoftUniqueAndIndex struct {
+	ID        int64
+	Email     string       `orm:"email,unique,index"`
+	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+}
+
+func (ixSoftUniqueAndIndex) TableName() string { return "ix_soft_unique_and_index" }
+
+type ixPartialUniqueAndIndex struct {
+	ID   int64
+	Code string `gorm:"uniqueIndex:ux_code_live,where:code <> '';index"`
+}
+
+func (ixPartialUniqueAndIndex) TableName() string { return "ix_partial_unique_and_index" }
+
+// A unique index that constrains only some rows — every unique index of a
+// soft-delete model, or one with a where: predicate — can't serve lookups over
+// all rows, so the plain index on the same column is kept beside it.
+func TestIndexPartialUniqueKeepsPlainIndex(t *testing.T) {
+	t.Run("soft delete", func(t *testing.T) {
+		ixs := indexesOf(t, reflect.TypeFor[ixSoftUniqueAndIndex]())
+		ux := findIndex(ixs, "ux_ix_soft_unique_and_index_email")
+		ix := findIndex(ixs, "ix_ix_soft_unique_and_index_email")
+		if ux == nil || !ux.LiveRowsOnly || ix == nil || ix.Unique || ix.Where != "" {
+			t.Fatalf("indexes = %+v, want a live-rows unique index and a plain index on email", ixs)
+		}
+		s, _ := SchemaOf[ixSoftUniqueAndIndex]()
+		if f := s.Fields[1]; !f.Unique || !f.HasIndex || f.IndexName != ix.Name {
+			t.Errorf("field %s: Unique = %v, HasIndex = %v, IndexName = %q", f.GoName, f.Unique, f.HasIndex, f.IndexName)
+		}
+		for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MySQL, sqlgen.MSSQL} {
+			stmts, err := indexSQL(s, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var plain bool
+			for _, st := range stmts {
+				plain = plain || strings.HasPrefix(st, "CREATE INDEX "+string(d.QuoteIdent(nil, ix.Name))+" ")
+			}
+			if !plain {
+				t.Errorf("%s: no plain email index in %q", d.Name(), stmts)
+			}
+		}
+		sess := &catalogSession{d: sqlgen.SQLite}
+		if err := AutoMigrate[ixSoftUniqueAndIndex](context.Background(), sess); err != nil {
+			t.Fatal(err)
+		}
+		want := `CREATE INDEX "ix_ix_soft_unique_and_index_email" ON "ix_soft_unique_and_index" ("email")`
+		if !slices.Contains(sess.execs, want) {
+			t.Errorf("AutoMigrate ran %q, want %s", sess.execs, want)
+		}
+	})
+	t.Run("where predicate", func(t *testing.T) {
+		ixs := indexesOf(t, reflect.TypeFor[ixPartialUniqueAndIndex]())
+		if ux, ix := findIndex(ixs, "ux_code_live"), findIndex(ixs, "ix_ix_partial_unique_and_index_code"); ux == nil || ix == nil {
+			t.Fatalf("indexes = %+v, want the partial unique index and a plain index on code", ixs)
+		}
+	})
+	t.Run("full unique index still covers", func(t *testing.T) {
+		ixs := indexesOf(t, reflect.TypeFor[ixUniqueAndIndex]())
+		if len(ixs) != 1 || !ixs[0].Unique {
+			t.Errorf("indexes = %+v, want only the unique index", ixs)
+		}
+	})
+}
+
+// Malformed quoting never panics the canonicaliser or the index paths that use
+// it: an empty quoted identifier keeps its literal text as a token.
+func TestCanonicalSQLEmptyQuotedIdentifier(t *testing.T) {
+	for _, in := range []string{`x = (-"")`, `(-"") IS NULL`, `""(1)`, `x = "`, `x = (-")`, "x = (-``)", `x = (-[)`, `"`} {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("canonicalSQL(%q) panicked: %v", in, r)
+				}
+			}()
+			_ = canonicalSQL(in)
+			_ = samePredicate(in, `x IS NULL`)
+			for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.MySQL} {
+				_, _ = createIndexSQL(d, indexSpec{Name: "ix", Table: "t", Columns: []string{"x"}, Where: in})
+			}
+		}()
+	}
+	if got := canonicalSQL(`"" = 1`); got != `"" = 1` {
+		t.Errorf(`canonicalSQL("" = 1) = %q, want the empty identifier kept as ""`, got)
+	}
+	if samePredicate(`"" IS NULL`, `x IS NULL`) {
+		t.Error(`an empty quoted identifier compares equal to a column`)
 	}
 }

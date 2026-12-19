@@ -306,13 +306,19 @@ func liveRowsKeys(exprs []string) (cols []string, scope string, ok bool) {
 	return cols, scope, len(cols) > 0
 }
 
-// tryIntrospect lists columns when the dialect supports introspection; it returns
-// a non-nil error (used as a signal to fall back to CREATE TABLE) otherwise.
+// tryIntrospect lists the columns of table for AutoMigrate. No columns and no
+// error means the table is to be created: it does not exist, or the dialect
+// has no [dialect.Introspector] to tell. A failed catalog read is an error
+// naming the table, never taken for an absent table.
 func tryIntrospect(ctx context.Context, sess liteorm.Session, table string) ([]ColumnMeta, error) {
 	if _, ok := sess.Dialect().(dialect.Introspector); !ok {
-		return nil, fmt.Errorf("orm: no introspector")
+		return nil, nil
 	}
-	return IntrospectColumns(ctx, sess, table)
+	cols, err := IntrospectColumns(ctx, sess, table)
+	if err != nil {
+		return nil, fmt.Errorf("orm: reading the columns of %q: %w", table, err)
+	}
+	return cols, nil
 }
 
 // ColumnChange is a column whose type the model changed relative to the live

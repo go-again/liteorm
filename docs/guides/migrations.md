@@ -6,7 +6,7 @@ This guide covers both halves: the `orm` schema sync and diff helpers, and the s
 
 ## Additive sync with AutoMigrate
 
-`orm.AutoMigrate[T]` brings the table for a single model `T` into being and keeps it in sync, additively only. Most apps have several models, so the call you'll usually reach for is **`orm.AutoMigrateAll(ctx, sess, A{}, B{}, …)`**, which migrates a whole set in one go, in the dependency order you list them. Either way, a table that does not exist is created (with its indexes and any many-to-many junction tables), and an existing table gains a column for any model field the database is missing, and any index the model declares that the database has no equivalent of; neither ever drops a column or alters a type — those are reviewable migrations, covered below.
+`orm.AutoMigrate[T]` brings the table for a single model `T` into being and keeps it in sync, additively only. Most apps have several models, so the call you'll usually reach for is **`orm.AutoMigrateAll(ctx, sess, A{}, B{}, …)`**, which migrates a whole set in one go, in the dependency order you list them. Either way, a table that does not exist is created (with its indexes and any many-to-many junction tables), and an existing table gains a column for any model field the database is missing, and any index the model declares that the database has no equivalent of; neither ever drops a column or alters a type — those are reviewable migrations, covered below. Whether a table exists is read from the database catalog; if that read fails (a permission error, a cancelled context), the call returns the error, naming the table, rather than treating the table as absent.
 
 ```go
 import "liteorm.org/orm"

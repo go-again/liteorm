@@ -45,11 +45,12 @@ for _, h := range near { use(h.Model, h.Score) }
 
 - `SearchIndexes() []orm.SearchIndex` — full power: multi-column full-text, `WithWeights`, tokenizer/prefix/detail.
 - Tags for the common case: `vec:"dim=384;metric=cosine"` on the embedding, `fts:"tokenize=porter unicode61"` on a text field (`fts5:` is an alias).
+- Tag keys (`;`-separated `key=value`): `vec:` takes `dim` (required), `metric` (`cosine` default, `l2`, `l1`, `hamming`), `encoding` (`float32` default, `int8`, `bit`), `table`, `sync`. `fts:` takes `tokenize` (`+` for a space), `detail` (`full|column|none`), `prefix` (`2,3`), `weights`, `table`, `sync=triggers`, and `external=true` / `contentless=false` (full-text is always external-content). Any other key is a schema error naming the field and key.
 
 ### Sync mode (`.WithSync(...)`)
 
 - **Triggers** (default for full-text, and for a vector whose embedding is a stored column): SQL triggers keep the sidecar current on *every* write — bulk and raw `query` writes included.
-- **Hooks** (default for a sidecar-only `orm:"-"` vector embedding — no column duplication): synced from the orm write path only; writes bypassing the orm are not indexed.
+- **Hooks** (default for a sidecar-only `orm:"-"` vector embedding — no column duplication): synced from the orm write path only; writes bypassing the orm are not indexed. Vector only: hook sync on a full-text index (`sync=hooks` or `WithSync(orm.SyncHooks)`) is a schema error.
 
 ## Low-level building blocks
 

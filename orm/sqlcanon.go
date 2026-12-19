@@ -11,7 +11,8 @@ import (
 // catalog reports for the same expression compare equal. It:
 //
 //   - lowercases keywords and identifiers and removes identifier quoting
-//     ("x", `x`, [x]); string literals are kept verbatim, spaces and case included;
+//     ("x", `x`, [x]) — an empty or unterminated quoted name keeps its source
+//     text; string literals are kept verbatim, spaces and case included;
 //   - drops Postgres casts (x::text, 'a'::character varying, x::numeric(10,2))
 //     and SQL Server's N'…' literal prefix; a quoted number cast to a numeric
 //     type ('-1'::integer) becomes the number;
@@ -69,11 +70,11 @@ func tokenizeSQL(s string) []sqlTok {
 			i = j
 		case c == '"' || c == '`':
 			v, j := quoted(i, c)
-			out = append(out, sqlTok{s: strings.ToLower(v)})
+			out = append(out, identTok(v, s[i:min(j+1, len(s))]))
 			i = j
 		case c == '[' && (len(out) == 0 || out[len(out)-1].s != "array") && !strings.HasPrefix(s[i:], "[]"):
 			v, j := quoted(i, ']')
-			out = append(out, sqlTok{s: strings.ToLower(v)})
+			out = append(out, identTok(v, s[i:min(j+1, len(s))]))
 			i = j
 		case isWordByte(c):
 			j := i
@@ -100,6 +101,16 @@ func tokenizeSQL(s string) []sqlTok {
 		}
 	}
 	return out
+}
+
+// identTok is the token of a quoted identifier: its name, lowercased. An empty
+// name ("" or an unterminated quote) keeps its source text, so no token is
+// ever empty.
+func identTok(name, src string) sqlTok {
+	if name == "" {
+		return sqlTok{s: src}
+	}
+	return sqlTok{s: strings.ToLower(name)}
 }
 
 // castTypeTail lists the words that may continue a multi-word type name after
@@ -143,7 +154,7 @@ func quotedNumber(lit string) ([]sqlTok, bool) {
 // isSignedNumber reports whether t is a sign followed by a number, as SQL
 // Server stores a negative constant: (-1).
 func isSignedNumber(t []sqlTok) bool {
-	return len(t) == 2 && !t[0].lit && (t[0].s == "-" || t[0].s == "+") && !t[1].lit && t[1].s[0] >= '0' && t[1].s[0] <= '9'
+	return len(t) == 2 && !t[0].lit && (t[0].s == "-" || t[0].s == "+") && !t[1].lit && t[1].s != "" && t[1].s[0] >= '0' && t[1].s[0] <= '9'
 }
 
 // rewriteTokens drops casts and maps operator spellings to one form.
@@ -437,7 +448,7 @@ func canonAtom(t []sqlTok) string {
 			continue
 		}
 		inner := t[i+1 : end]
-		call := i > 0 && !t[i-1].lit && isWordByte(t[i-1].s[0]) && !slices.Contains([]string{"not", "and", "or", "when", "then", "else", "is", "in"}, t[i-1].s)
+		call := i > 0 && !t[i-1].lit && t[i-1].s != "" && isWordByte(t[i-1].s[0]) && !slices.Contains([]string{"not", "and", "or", "when", "then", "else", "is", "in"}, t[i-1].s)
 		switch {
 		case call:
 			args := splitTopComma(inner)

@@ -3,6 +3,7 @@ package orm
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -16,7 +17,8 @@ type SyncMode int
 const (
 	// SyncAuto lets the backend pick: triggers for full-text (the indexed text
 	// already lives on the base table, so it is free and catches every write) and
-	// hooks for vectors (the embedding need not be duplicated on the base table).
+	// for a vector whose embedding is a stored column, hooks for a vector whose
+	// embedding is sidecar-only (orm:"-", not duplicated on the base table).
 	SyncAuto SyncMode = iota
 	// SyncTriggers keeps the sidecar current with SQL triggers, so bulk and raw
 	// (non-ORM) writes stay in sync. A vector index in trigger mode stores the
@@ -24,6 +26,8 @@ const (
 	SyncTriggers
 	// SyncHooks keeps the sidecar current from the ORM write path only (no base
 	// column duplication for vectors); writes that bypass the ORM are not indexed.
+	// It applies to vector indexes only: a full-text index declared with hook
+	// sync fails schema resolution.
 	SyncHooks
 )
 
@@ -62,7 +66,7 @@ type SearchIndex struct {
 	Tokenizer string    // FTS5 tokenizer, e.g. "porter unicode61" (default "unicode61")
 	Prefix    []int     // FTS5 prefix-index lengths
 	Detail    string    // FTS5 detail level: "full" (default), "column", or "none"
-	Content   string    // FTS5 content mode; only external (the default, "") is supported today
+	Content   string    // FTS5 content mode: only external ("" or "external") is supported; any other mode is an error
 	Weights   []float64 // per-column BM25 weights; len must equal len(Fields) when set
 
 	// Vector options.
@@ -88,7 +92,8 @@ func Vector(field string, dim int) SearchIndex {
 // Named overrides the sidecar table name.
 func (i SearchIndex) Named(name string) SearchIndex { i.Name = name; return i }
 
-// WithSync sets the synchronization strategy.
+// WithSync sets the synchronization strategy. A full-text index is always kept
+// in sync by triggers, so SyncHooks on one is a schema error.
 func (i SearchIndex) WithSync(m SyncMode) SearchIndex { i.Sync = m; return i }
 
 // WithTokenizer sets the FTS5 tokenizer (full-text only).
@@ -240,6 +245,18 @@ func validateSearchIndex(ix *SearchIndex, table string, valid map[string]bool) e
 			ix.Name = table + "_vec"
 		}
 	case dialect.SearchFullText:
+		if ix.Sync == SyncHooks {
+			noun := "field"
+			if len(ix.Fields) > 1 {
+				noun = "fields"
+			}
+			return fmt.Errorf("orm: full-text index on %q %s %s: hook sync is not supported — a full-text index is kept in sync by triggers", table, noun, strings.Join(ix.Fields, ", "))
+		}
+		switch ix.Content {
+		case "", "external":
+		default:
+			return fmt.Errorf("orm: full-text index on %q has content mode %q; only external content (the base table holds the text) is supported", table, ix.Content)
+		}
 		if len(ix.Weights) != 0 && len(ix.Weights) != len(ix.Fields) {
 			return fmt.Errorf("orm: full-text index on %q has %d weights for %d fields", table, len(ix.Weights), len(ix.Fields))
 		}
@@ -326,10 +343,10 @@ func searchIndexesFromTags(t reflect.Type) ([]SearchIndex, error) {
 }
 
 // searchTagOf reads a dedicated `vec:` or `fts:` (alias `fts5:`) struct tag whose
-// value is a ;-separated list of key=value options — the same grammar the sibling
-// gosqlite gorm plugins use, so a model ports across with no tag changes. ok is
-// false when the field carries no search tag. A combined multi-column index uses
-// the SearchIndexes method instead.
+// value is a ;-separated list of key=value options (see vecTagKeys and
+// ftsTagKeys; any other key is an error). ok is false when the field carries no
+// search tag. A combined multi-column index uses the SearchIndexes method
+// instead.
 func searchTagOf(sf reflect.StructField) (SearchIndex, bool, error) {
 	vecTag, hasVec := sf.Tag.Lookup("vec")
 	ftsTag, hasFTS := sf.Tag.Lookup("fts")
@@ -347,8 +364,17 @@ func searchTagOf(sf reflect.StructField) (SearchIndex, bool, error) {
 	return SearchIndex{}, false, nil
 }
 
+// vecTagKeys and ftsTagKeys are the keys a vec: and an fts: tag accept.
+var (
+	vecTagKeys = []string{"dim", "metric", "encoding", "table", "sync"}
+	ftsTagKeys = []string{"tokenize", "detail", "prefix", "weights", "table", "sync", "external", "contentless"}
+)
+
 func parseVecTag(field, tag string) (SearchIndex, bool, error) {
-	opts := parseSubOpts(tag)
+	opts, err := parseSubOpts(field, "vec", tag, vecTagKeys)
+	if err != nil {
+		return SearchIndex{}, false, err
+	}
 	dim, err := strconv.Atoi(strings.TrimSpace(opts["dim"]))
 	if err != nil {
 		return SearchIndex{}, false, fmt.Errorf("orm: field %q vec tag needs dim=N, got %q", field, opts["dim"])
@@ -369,8 +395,30 @@ func parseVecTag(field, tag string) (SearchIndex, bool, error) {
 }
 
 func parseFTSTag(field, tag string) (SearchIndex, bool, error) {
-	opts := parseSubOpts(tag)
+	opts, err := parseSubOpts(field, "fts", tag, ftsTagKeys)
+	if err != nil {
+		return SearchIndex{}, false, err
+	}
 	ix := FullText(field)
+	// external and contentless select the content mode; validateSearchIndex
+	// accepts only external content.
+	for _, m := range []struct{ key, on, off string }{{"external", "", "intable"}, {"contentless", "contentless", ""}} {
+		v, ok := opts[m.key]
+		if !ok {
+			continue
+		}
+		on, err := parseBool(v, true)
+		if err != nil {
+			return SearchIndex{}, false, fmt.Errorf("orm: field %q fts tag %s=%q: %w", field, m.key, v, err)
+		}
+		mode := m.off
+		if on {
+			mode = m.on
+		}
+		if mode != "" {
+			ix.Content = mode
+		}
+	}
 	if tk := opts["tokenize"]; tk != "" {
 		ix.Tokenizer = strings.ReplaceAll(tk, "+", " ") // gosqlite "porter+unicode61" -> "porter unicode61"
 	}
@@ -398,8 +446,9 @@ func parseFTSTag(field, tag string) (SearchIndex, bool, error) {
 }
 
 // parseSubOpts parses a ;-separated list of key=value (or bare-key) options into
-// a map with lowercased keys.
-func parseSubOpts(s string) map[string]string {
+// a map with lowercased keys. A key not in allowed is an error naming field and
+// the key; kind ("vec" or "fts") names the tag in the message.
+func parseSubOpts(field, kind, s string, allowed []string) (map[string]string, error) {
 	out := map[string]string{}
 	for part := range strings.SplitSeq(s, ";") {
 		part = strings.TrimSpace(part)
@@ -407,9 +456,13 @@ func parseSubOpts(s string) map[string]string {
 			continue
 		}
 		k, v, _ := strings.Cut(part, "=")
-		out[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+		k = strings.ToLower(strings.TrimSpace(k))
+		if !slices.Contains(allowed, k) {
+			return nil, fmt.Errorf("orm: field %q: unknown %s tag key %q (want one of %s)", field, kind, k, strings.Join(allowed, ", "))
+		}
+		out[k] = strings.TrimSpace(v)
 	}
-	return out
+	return out, nil
 }
 
 func parseFloatList(s string) ([]float64, error) {
