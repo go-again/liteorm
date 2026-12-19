@@ -38,18 +38,12 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 
 // FirstOrCreate looks up the first row matching conds; if one exists it is loaded
 // into *v and created is false. Otherwise v is inserted as-is (Create, firing
-// hooks) and created is true. It honors the Repo's soft-delete scope. Mirrors
-// gorm's FirstOrCreate (the conds are the lookup; v supplies the new row).
+// hooks) and created is true. The lookup honors the same scopes as First (the
+// soft-delete scope and every Where/Filter/Scopes on the Repo view), so a row
+// outside the view is not found and v is created. Mirrors gorm's FirstOrCreate
+// (the conds are the lookup; v supplies the new row).
 func (r *Repo[T]) FirstOrCreate(ctx context.Context, v *T, conds ...query.Predicate) (created bool, err error) {
-	s, err := SchemaOf[T]()
-	if err != nil {
-		return false, err
-	}
-	q := query.Select[T](r.sess).Filter(conds...)
-	if pred, ok := r.scopePredicate(s); ok {
-		q = q.Where(pred)
-	}
-	got, err := q.First(ctx)
+	got, err := r.firstMatching(ctx, conds)
 	if err == nil {
 		*v = got
 		if err := fireAfterFindPtr(ctx, r.sess, v); err != nil {
@@ -65,19 +59,13 @@ func (r *Repo[T]) FirstOrCreate(ctx context.Context, v *T, conds ...query.Predic
 
 // FirstOrInit looks up the first row matching conds; if one exists it is loaded
 // into *v and found is true. Otherwise *v is left exactly as the caller supplied
-// it (its default/attribute values) and NOTHING is written — found is false. It is
-// the non-persisting sibling of FirstOrCreate (gorm's FirstOrInit): use it to
-// load-or-prepare a value, then decide whether to Save it yourself.
+// it (its default/attribute values) and NOTHING is written — found is false. The
+// lookup honors the same scopes as First (the soft-delete scope and every
+// Where/Filter/Scopes on the Repo view). It is the non-persisting sibling of
+// FirstOrCreate (gorm's FirstOrInit): use it to load-or-prepare a value, then
+// decide whether to Save it yourself.
 func (r *Repo[T]) FirstOrInit(ctx context.Context, v *T, conds ...query.Predicate) (found bool, err error) {
-	s, err := SchemaOf[T]()
-	if err != nil {
-		return false, err
-	}
-	q := query.Select[T](r.sess).Filter(conds...)
-	if pred, ok := r.scopePredicate(s); ok {
-		q = q.Where(pred)
-	}
-	got, err := q.First(ctx)
+	got, err := r.firstMatching(ctx, conds)
 	if err == nil {
 		*v = got
 		if err := fireAfterFindPtr(ctx, r.sess, v); err != nil {
@@ -89,6 +77,17 @@ func (r *Repo[T]) FirstOrInit(ctx context.Context, v *T, conds ...query.Predicat
 		return false, nil // not found: leave v as-is, persist nothing
 	}
 	return false, err
+}
+
+// firstMatching returns the first row of the Repo view (every read scope) that
+// also matches conds, or liteorm.ErrNoRows.
+func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T, error) {
+	q, err := r.selectBuilder()
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return q.Filter(conds...).First(ctx)
 }
 
 // Upsert inserts v, or on a conflict with oc's columns updates the existing row —

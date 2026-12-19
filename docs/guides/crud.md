@@ -21,7 +21,8 @@ p := Post{AuthorID: ada.ID, Title: "Generics in Go"}
 err := posts.Create(ctx, &p)
 fmt.Println(p.ID, p.CreatedAt)
 
-// Get by primary key (→ liteorm.ErrNoRows when absent or soft-deleted). For a
+// Get by primary key (→ liteorm.ErrNoRows when absent, soft-deleted, or outside
+// the Repo view's Where/Filter/Scopes). For a
 // composite key, pass one value per column in declaration order: Get(ctx, a, b).
 got, err := posts.Get(ctx, p.ID)
 
@@ -105,7 +106,7 @@ For row-at-a-time streaming instead, range over `query.Select[Post](db).Iter(ctx
 
 ## Filtered reads
 
-`Find` isn't all-or-nothing. The Repo carries a thin read surface — `Where`, `Filter`, `OrderBy`, `Limit`, `Offset` — that composes onto the query builder, plus the finishers `First`, `Count`, and `Exists`. Each returns a Repo view, so you chain them and the soft-delete scope still applies underneath:
+`Find` isn't all-or-nothing. The Repo carries a thin read surface — `Where`, `Filter`, `OrderBy`, `Limit`, `Offset` — that composes onto the query builder, plus the finishers `First`, `Count`, and `Exists`. Each returns a Repo view, so you chain them and the soft-delete scope still applies underneath. The key lookups `Get`, `GetByKeys`, `FirstOrCreate`, and `FirstOrInit` honor the same view, so a row the view filters out is not found:
 
 ```go
 recent, _ := posts.Where("views > ?", 100).OrderBy("created_at DESC").Limit(10).Find(ctx)

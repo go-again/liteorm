@@ -8,6 +8,7 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/query"
@@ -148,17 +149,26 @@ func setTimeField(fv reflect.Value, now time.Time) {
 func (r *Repo[T]) qi(col string) string { return string(r.sess.Dialect().QuoteIdent(nil, col)) }
 
 func (r *Repo[T]) scopePredicate(s *Schema) (string, bool) {
-	if s.SoftDelete == nil {
+	return softDeletePredicate(r.sess.Dialect(), s, r.scope, "")
+}
+
+// softDeletePredicate renders the predicate that applies scope to s's soft-delete
+// column, qualified by alias when alias is non-empty. ok is false when s has no
+// soft-delete column or scope is IncludeDeleted (nothing to filter).
+func softDeletePredicate(d dialect.Dialect, s *Schema, scope DeletedScope, alias string) (pred string, ok bool) {
+	if s.SoftDelete == nil || scope == IncludeDeleted {
 		return "", false
 	}
-	col := r.qi(s.SoftDelete.Column)
-	switch r.scope {
-	case WithoutDeleted:
-		return col + " IS NULL", true
-	case OnlyDeleted:
-		return col + " IS NOT NULL", true
+	var b []byte
+	if alias != "" {
+		b = d.QuoteIdent(b, alias)
+		b = append(b, '.')
 	}
-	return "", false
+	b = d.QuoteIdent(b, s.SoftDelete.Column)
+	if scope == OnlyDeleted {
+		return string(b) + " IS NOT NULL", true
+	}
+	return string(b) + " IS NULL", true
 }
 
 // Create inserts v, firing Before/AfterCreate hooks; the generated PK is read
@@ -185,9 +195,11 @@ func (r *Repo[T]) Create(ctx context.Context, v *T) error {
 	return fireAfterCreate(ctx, ev)
 }
 
-// Get fetches the row whose primary key equals the given key (honoring the
-// soft-delete scope), or liteorm.ErrNoRows. For a composite primary key, pass one
-// value per key column, in declaration order: Get(ctx, tenantID, code).
+// Get fetches the row whose primary key equals the given key, or
+// liteorm.ErrNoRows. The lookup honors the same scopes as First: the soft-delete
+// scope (IncludeDeleted/OnlyDeleted) and every Where/Filter/Scopes on the Repo
+// view, so a row outside the view is ErrNoRows. For a composite primary key, pass
+// one value per key column, in declaration order: Get(ctx, tenantID, code).
 func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	var zero T
 	s, err := SchemaOf[T]()
@@ -200,12 +212,12 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	if len(keys) != len(s.PKs) {
 		return zero, fmt.Errorf("orm: Get on %T needs %d primary-key value(s), got %d", zero, len(s.PKs), len(keys))
 	}
-	q := query.Select[T](r.sess)
+	q, err := r.selectBuilder()
+	if err != nil {
+		return zero, err
+	}
 	for i, pk := range s.PKs {
 		q = q.Where(r.qi(pk.Column)+" = ?", keys[i])
-	}
-	if pred, ok := r.scopePredicate(s); ok {
-		q = q.Where(pred)
 	}
 	out, err := q.Limit(1).All(ctx)
 	if err != nil {
@@ -220,10 +232,11 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	return out[0], nil
 }
 
-// GetByKeys fetches the rows whose primary key is one of keys, in a single query
-// (honoring the soft-delete scope) — the batch form of Get. It requires a
-// single-column primary key (a clear error on a composite key). Rows come back in
-// no particular order, and a key with no row is simply absent.
+// GetByKeys fetches the rows whose primary key is one of keys, in a single query —
+// the batch form of Get, honoring the same scopes (soft-delete scope and every
+// Where/Filter/Scopes on the Repo view). It requires a single-column primary key
+// (a clear error on a composite key). Rows come back in no particular order, and
+// a key with no row in the view is simply absent.
 func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
 	var zero T
 	s, err := SchemaOf[T]()
@@ -236,11 +249,11 @@ func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
 	if len(keys) == 0 {
 		return nil, nil
 	}
-	q := query.Select[T](r.sess).Where(inClause(r.sess.Dialect(), s.PK.Column, len(keys)), keys...)
-	if pred, ok := r.scopePredicate(s); ok {
-		q = q.Where(pred)
+	q, err := r.selectBuilder()
+	if err != nil {
+		return nil, err
 	}
-	rows, err := q.All(ctx)
+	rows, err := q.Where(inClause(r.sess.Dialect(), s.PK.Column, len(keys)), keys...).All(ctx)
 	if err != nil {
 		return nil, err
 	}

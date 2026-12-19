@@ -2,8 +2,9 @@ package orm
 
 import (
 	"context"
-	"database/sql"
+	"database/sql/driver"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 
@@ -19,7 +20,16 @@ import (
 // authors' Company. A self-referential relation may repeat ("Children.Children")
 // for a bounded-depth tree load; depth is exactly the number of segments, so there
 // is no unbounded recursion. It is the typed analogue of gorm's Preload("A.B").
-func LoadPath[Root any](ctx context.Context, sess liteorm.Session, roots []Root, path string) error {
+//
+// Every segment excludes soft-deleted related rows, as Load does, unless
+// LoadIncludeDeleted is passed, which then applies to every segment. LoadWhere and
+// LoadOrderBy name columns of one relation's table, so LoadPath rejects them; use
+// Load for a filtered or ordered level.
+func LoadPath[Root any](ctx context.Context, sess liteorm.Session, roots []Root, path string, opts ...LoadOption) error {
+	lo := buildLoadOpts(opts)
+	if len(lo.where) > 0 || len(lo.order) > 0 {
+		return fmt.Errorf("orm: LoadPath(%q) does not accept LoadWhere/LoadOrderBy; filter or order a single relation with Load", path)
+	}
 	if len(roots) == 0 || path == "" {
 		return nil
 	}
@@ -40,7 +50,7 @@ func LoadPath[Root any](ctx context.Context, sess liteorm.Session, roots []Root,
 		if !ok {
 			return fmt.Errorf("orm: %s has no relation %q (in path %q)", parentType.Name(), seg, path)
 		}
-		level, err = loadRelation(ctx, sess, level, rel, loadOpts{})
+		level, err = loadRelation(ctx, sess, level, rel, lo)
 		if err != nil {
 			return err
 		}
@@ -53,7 +63,12 @@ func LoadPath[Root any](ctx context.Context, sess liteorm.Session, roots []Root,
 // calls (gorm's chained Preload).
 type Preloader[Root any] struct {
 	sess  liteorm.Session
-	paths []string
+	paths []preloadPath
+}
+
+type preloadPath struct {
+	path string
+	opts []LoadOption
 }
 
 // NewPreloader starts a preload plan for roots of type Root on sess.
@@ -61,17 +76,17 @@ func NewPreloader[Root any](sess liteorm.Session) *Preloader[Root] {
 	return &Preloader[Root]{sess: sess}
 }
 
-// With adds a dotted relation path to the plan and returns the preloader for
-// chaining.
-func (p *Preloader[Root]) With(path string) *Preloader[Root] {
-	p.paths = append(p.paths, path)
+// With adds a dotted relation path to the plan, with the LoadPath options for
+// that path (e.g. LoadIncludeDeleted), and returns the preloader for chaining.
+func (p *Preloader[Root]) With(path string, opts ...LoadOption) *Preloader[Root] {
+	p.paths = append(p.paths, preloadPath{path: path, opts: opts})
 	return p
 }
 
 // Load executes every planned path against roots, in order.
 func (p *Preloader[Root]) Load(ctx context.Context, roots []Root) error {
-	for _, path := range p.paths {
-		if err := LoadPath(ctx, p.sess, roots, path); err != nil {
+	for _, pp := range p.paths {
+		if err := LoadPath(ctx, p.sess, roots, pp.path, pp.opts...); err != nil {
 			return err
 		}
 	}
@@ -97,9 +112,9 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	}
 	if rel.Kind == RelManyToMany {
 		if len(opts.where) > 0 || len(opts.order) > 0 {
-			return nil, fmt.Errorf("orm: filtered/ordered eager load is not yet supported for many-to-many relation %q", rel.GoName)
+			return nil, fmt.Errorf("orm: filtered/ordered eager load is not supported for many-to-many relation %q", rel.GoName)
 		}
-		return loadRelationM2M(ctx, sess, parents, rel, ps, cs)
+		return loadRelationM2M(ctx, sess, parents, rel, ps, cs, opts.scope)
 	}
 
 	ownerField := ps.fieldByColumn(rel.OwnerKey)
@@ -108,9 +123,9 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 		return nil, fmt.Errorf("orm: relation %q has unresolved join columns", rel.GoName)
 	}
 
-	byKey, ownerVals := groupByOwnerKey(parents, ownerField)
-	if len(ownerVals) == 0 {
-		return nil, nil
+	byKey, ownerVals, err := groupByOwnerKey(parents, ownerField)
+	if err != nil || len(ownerVals) == 0 {
+		return nil, err
 	}
 	d := sess.Dialect()
 	sel := sqlgen.Select{
@@ -122,6 +137,9 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 			SQL:  string(d.QuoteIdent(nil, rel.PolymorphicType)) + " = ?",
 			Args: []any{rel.PolymorphicValue},
 		})
+	}
+	if pred, ok := softDeletePredicate(d, cs, opts.scope, ""); ok {
+		sel.Where = append(sel.Where, sqlgen.Expr{SQL: pred})
 	}
 	sel.Where = append(sel.Where, opts.where...) // caller filters (one query, still N+1-safe)
 	sel.OrderBy = opts.order
@@ -141,7 +159,10 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	perParent := make([][]reflect.Value, len(parents))
 	for ci := range children.Len() {
 		cv := children.Index(ci)
-		key := normalizeKey(cv.FieldByIndex(targetField.Index).Interface())
+		key, err := relationKey(cv.FieldByIndex(targetField.Index))
+		if err != nil {
+			return nil, err
+		}
 		for _, oi := range byKey[key] {
 			perParent[oi] = append(perParent[oi], cv)
 		}
@@ -149,39 +170,94 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	return scatter(parents, rel, perParent), nil
 }
 
-// normalizeKey unwraps a sql.Null* join key to its underlying value (a NULL key
-// becomes nil) so a nullable foreign key (e.g. a polymorphic owner_id) matches an
-// owner's plain primary key in the grouping maps.
-func normalizeKey(v any) any {
-	switch x := v.(type) {
-	case sql.NullInt64:
-		if x.Valid {
-			return x.Int64
+var valuerType = reflect.TypeFor[driver.Valuer]()
+
+// relationKey normalizes one side of a relation join to a comparable map key, so
+// owner and related keys match by value whatever their Go types. A driver.Valuer
+// (sql.NullInt64, sql.Null[T], a custom ID type) is replaced by its driver value;
+// pointers are dereferenced; nil, a nil pointer, and a NULL Valuer yield nil (no
+// key). Every signed and unsigned integer kind becomes int64 (an unsigned value
+// past math.MaxInt64 is an error), every string kind becomes string, []byte
+// becomes string, floats become float64, and bools stay bool. Any other value is
+// kept as-is if it is comparable and is an error otherwise.
+func relationKey(v reflect.Value) (any, error) {
+	for {
+		if !v.IsValid() {
+			return nil, nil
 		}
-	case sql.NullInt32:
-		if x.Valid {
-			return int64(x.Int32)
+		indirect := v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface
+		if indirect && v.IsNil() {
+			return nil, nil
 		}
-	case sql.NullString:
-		if x.Valid {
-			return x.String
+		if vr, ok := asValuer(v); ok {
+			dv, err := vr.Value()
+			if err != nil || dv == nil {
+				return nil, err
+			}
+			return plainKey(reflect.ValueOf(dv))
 		}
-	default:
-		return v
+		if !indirect {
+			return plainKey(v)
+		}
+		v = v.Elem()
 	}
-	return nil
 }
 
-func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflect.Value, rel *Relation, ps, cs *Schema) ([]reflect.Value, error) {
+// asValuer reports v as a driver.Valuer, using v's address when only the pointer
+// type implements it.
+func asValuer(v reflect.Value) (driver.Valuer, bool) {
+	if !v.CanInterface() {
+		return nil, false
+	}
+	if v.Type().Implements(valuerType) {
+		return v.Interface().(driver.Valuer), true
+	}
+	if v.CanAddr() && reflect.PointerTo(v.Type()).Implements(valuerType) {
+		return v.Addr().Interface().(driver.Valuer), true
+	}
+	return nil, false
+}
+
+// plainKey normalizes a non-Valuer value by kind.
+func plainKey(v reflect.Value) (any, error) {
+	switch v.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return v.Int(), nil
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		u := v.Uint()
+		if u > math.MaxInt64 {
+			return nil, fmt.Errorf("orm: relation key %d of type %s overflows int64", u, v.Type())
+		}
+		return int64(u), nil
+	case reflect.String:
+		return v.String(), nil
+	case reflect.Float32, reflect.Float64:
+		return v.Float(), nil
+	case reflect.Bool:
+		return v.Bool(), nil
+	case reflect.Slice:
+		if v.Type().Elem().Kind() == reflect.Uint8 {
+			return string(v.Bytes()), nil
+		}
+	}
+	if !v.Comparable() || !v.CanInterface() {
+		return nil, fmt.Errorf("orm: relation key of type %s is not comparable", v.Type())
+	}
+	return v.Interface(), nil
+}
+
+func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflect.Value, rel *Relation, ps, cs *Schema, scope DeletedScope) ([]reflect.Value, error) {
 	ownerField := ps.fieldByColumn(rel.OwnerKey)
 	if ownerField == nil {
 		return nil, fmt.Errorf("orm: m2m relation %q has unresolved owner key %q", rel.GoName, rel.OwnerKey)
 	}
-	byKey, ownerVals := groupByOwnerKey(parents, ownerField)
-	if len(ownerVals) == 0 {
-		return nil, nil
+	byKey, ownerVals, err := groupByOwnerKey(parents, ownerField)
+	if err != nil || len(ownerVals) == 0 {
+		return nil, err
 	}
-	sqlStr, args := m2mQuery(rel, cs, sess.Dialect(), ownerVals)
+	d := sess.Dialect()
+	pred, _ := softDeletePredicate(d, cs, scope, "t")
+	sqlStr, args := m2mQuery(rel, cs, d, ownerVals, pred)
 	rows, err := sess.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, err
@@ -193,31 +269,39 @@ func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 	perParent := make([][]reflect.Value, len(parents))
 	for i := range items.Len() {
 		cv := items.Index(i)
-		for _, oi := range byKey[keys[i]] {
+		key, err := relationKey(reflect.ValueOf(keys[i]))
+		if err != nil {
+			return nil, err
+		}
+		for _, oi := range byKey[key] {
 			perParent[oi] = append(perParent[oi], cv)
 		}
 	}
 	return scatter(parents, rel, perParent), nil
 }
 
-// groupByOwnerKey indexes parents by their owner-key value and returns the
-// distinct keys (preserving first-seen order) for the IN clause.
-func groupByOwnerKey(parents []reflect.Value, ownerField *Field) (map[any][]int, []any) {
+// groupByOwnerKey indexes parents by their normalized owner-key value and returns
+// one IN-clause argument per distinct key (preserving first-seen order). The
+// argument is the owner's field value itself, so the driver converts it exactly
+// as it would in any other bind.
+func groupByOwnerKey(parents []reflect.Value, ownerField *Field) (map[any][]int, []any, error) {
 	byKey := map[any][]int{}
 	var ownerVals []any
-	seen := map[any]bool{}
 	for i, p := range parents {
-		key := normalizeKey(p.FieldByIndex(ownerField.Index).Interface())
+		fv := p.FieldByIndex(ownerField.Index)
+		key, err := relationKey(fv)
+		if err != nil {
+			return nil, nil, err
+		}
 		if key == nil {
 			continue // a NULL join key can't match a child
 		}
-		byKey[key] = append(byKey[key], i)
-		if !seen[key] {
-			seen[key] = true
-			ownerVals = append(ownerVals, key)
+		if _, seen := byKey[key]; !seen {
+			ownerVals = append(ownerVals, fv.Interface())
 		}
+		byKey[key] = append(byKey[key], i)
 	}
-	return byKey, ownerVals
+	return byKey, ownerVals, nil
 }
 
 // scatter assigns each parent's grouped children onto its relation field and

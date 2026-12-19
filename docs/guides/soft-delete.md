@@ -21,11 +21,11 @@ type Post struct {
 func (Post) TableName() string { return "posts" }
 ```
 
-That single tag changes the behavior of `Delete` and of every read on the model's repository.
+That single tag changes the behavior of `Delete`, of every read on the model's repository, and of every eager load that targets the model.
 
 ## Deleting and the default scope
 
-`Delete` on a soft-delete model issues an `UPDATE` that stamps the timestamp column — it does not remove the row. By default, reads then exclude that row: `Find`, `Get`, and the repository's other reads only see rows whose delete timestamp is null.
+`Delete` on a soft-delete model issues an `UPDATE` that stamps the timestamp column — it does not remove the row. By default, reads then exclude that row: `Find`, `Get`, and the repository's other reads only see rows whose delete timestamp is null. Relation reads do the same: when the model is the target of a relation, `orm.Load`, `orm.LoadPath`, and an `Assoc` handle's `Count` skip its soft-deleted rows, and `orm.LoadIncludeDeleted()` includes them in a load.
 
 ```go
 posts := orm.NewRepo[Post](db)

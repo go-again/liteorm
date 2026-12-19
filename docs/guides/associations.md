@@ -122,7 +122,22 @@ orm.Load[Author, Post](ctx, db, authors, "Posts",
 	orm.LoadOrderBy("published_at DESC"))
 ```
 
-These options are for the foreign-key relations (has-many, has-one, belongs-to); filtering a many-to-many load is a clear error for now. They constrain the one fetch — they do not impose a per-parent limit (a true "top N per parent" needs a window/lateral query, which LiteORM doesn't generate for eager loads yet).
+These options are for the foreign-key relations (has-many, has-one, belongs-to); filtering a many-to-many load is a clear error. They constrain the one fetch — they do not impose a per-parent limit (a true "top N per parent" needs a window/lateral query, which LiteORM doesn't generate for eager loads yet).
+
+### Soft-deleted related rows
+
+When the related model has a [soft-delete](soft-delete.md) column, every load skips its soft-deleted rows — for all four relation kinds — just as the model's own repository reads do. Pass `orm.LoadIncludeDeleted()` to include them:
+
+```go
+orm.Load[Author, Post](ctx, db, authors, "Posts")                            // live posts only
+orm.Load[Author, Post](ctx, db, authors, "Posts", orm.LoadIncludeDeleted()) // deleted posts too
+```
+
+`Assoc(...).Count` follows the same rule, so it agrees with what `Load` returns.
+
+### Key types
+
+Owner and related keys are matched by value, not by Go type: an `int64` primary key matches a `uint`, `int32`, `*uint`, `sql.NullInt16`, or `sql.Null[int64]` foreign key, and any `driver.Valuer` key is compared by the value it writes. A nil pointer or NULL foreign key simply has no related row.
 
 ## Nested loading
 
@@ -153,6 +168,8 @@ A self-referential relation may repeat in a path for a bounded-depth tree load �
 orm.LoadPath[Category](ctx, db, roots, "Children.Children")
 ```
 
+`LoadPath` and `Preloader.With` take `orm.LoadIncludeDeleted()`, which applies to every segment of the path (`Preloader.With("Posts.Comments", orm.LoadIncludeDeleted())`). `LoadWhere` and `LoadOrderBy` name one relation's columns, so they belong on a single `Load`; `LoadPath` rejects them.
+
 When you'd rather drive the levels yourself, chain single `Load` calls off the slice each level produces; the cost is identical (one query per level).
 
 ## Writing associations
@@ -181,7 +198,7 @@ The relation kinds behave as you'd expect:
 - **Has-one** — the same foreign-key path as has-many, but to-one: `Replace(target)` is the natural setter (it detaches the previous target and points the new one at the owner), `Clear` detaches it, and `Count` is 0 or 1.
 - **Polymorphic has-many / has-one** — as above, but `Append` also stamps the owner-type column, and `Delete` / `Clear` / `Count` are scoped to it, so writes for one owner type never touch another's rows.
 
-`Append` writes the foreign key back into the in-memory target structs for has-many and has-one. To refresh the owner's field after any write, call `orm.Load` with the same field name. Belongs-to is a single foreign key on the owner, not managed here — set that field and `Update` the owner instead; `Assoc` returns an error for it.
+`Append` writes the foreign key back into the in-memory target structs for has-many and has-one. To refresh the owner's field after any write, call `orm.Load` with the same field name. `Count` does not count soft-deleted targets. Belongs-to is a single foreign key on the owner, not managed here — set that field and `Update` the owner instead; `Assoc` returns an error for it.
 
 `orm.Attach` / `orm.Detach` remain as the lower-level many-to-many link/unlink primitives (`Append` / `Delete` are built on them); reach for `Assoc` for the full surface.
 

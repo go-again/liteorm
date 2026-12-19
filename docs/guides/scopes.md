@@ -30,7 +30,7 @@ func OwnedBy(id int64) orm.Scope[Post] {
 
 ## Applying and composing scopes
 
-Pass one or more scopes to `Repo.Scopes`; they apply in order, and the result is a Repo view you finish with any read verb. The soft-delete scope still applies underneath, so a scoped read never leaks deleted rows by accident:
+Pass one or more scopes to `Repo.Scopes`; they apply in order, and the result is a Repo view you finish with any read verb. The soft-delete scope still applies underneath, so a scoped read never leaks deleted rows by accident — and eager loads (`orm.Load`, `orm.LoadPath`) apply it to the related model too, unless you pass `orm.LoadIncludeDeleted()`:
 
 ```go
 posts := orm.NewRepo[Post](db)
@@ -51,7 +51,7 @@ recent, _ := active.OrderBy("created_at DESC").Limit(10).Find(ctx)
 count, _  := active.Scopes(OwnedBy(ada.ID)).Count(ctx)
 ```
 
-`Scopes` composes freely with the Repo's inline read surface (`Where`, `Filter`, `OrderBy`, `Limit`, `Offset`) and the finishers (`Find`, `First`, `Count`, `Exists`) — reach for a named scope when the filter is reused, and inline `Where`/`Filter` for a one-off. See [CRUD with the Repo](crud.md) for that surface.
+`Scopes` composes freely with the Repo's inline read surface (`Where`, `Filter`, `OrderBy`, `Limit`, `Offset`) and every finisher (`Find`, `First`, `Count`, `Exists`, and the key lookups `Get`, `GetByKeys`, `FirstOrCreate`, `FirstOrInit`), so a tenant scope confines `Get(ctx, id)` exactly as it confines `Find` — reach for a named scope when the filter is reused, and inline `Where`/`Filter` for a one-off. See [CRUD with the Repo](crud.md) for that surface.
 
 ## Scopes and soft delete
 
