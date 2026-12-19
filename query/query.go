@@ -348,10 +348,12 @@ func (b *SelectBuilder[T]) Iter(ctx context.Context) iter.Seq2[T, error] {
 	return scan.Iter[T](rows)
 }
 
-// First returns the first matching row, or liteorm.ErrNoRows.
+// First returns the first matching row, or liteorm.ErrNoRows. It limits only
+// the statement it runs: the builder keeps its own limit, so it can be reused.
 func (b *SelectBuilder[T]) First(ctx context.Context) (T, error) {
 	var zero T
-	out, err := b.Limit(1).All(ctx)
+	one := *b // the limit is a scalar, so a shallow copy shares nothing First changes
+	out, err := one.Limit(1).All(ctx)
 	if err != nil {
 		return zero, err
 	}

@@ -83,7 +83,7 @@ byStock, _ := query.Select[Product](db).OrderBy("stock DESC NULLS LAST").All(ctx
 
 `.All(ctx)` returns `[]T`. Three more terminals round out the common reads:
 
-- `.First(ctx)` returns the first matching row, or `liteorm.ErrNoRows` if there are none. It applies `LIMIT 1` for you by setting the builder's limit, so a builder you reuse after `First` keeps that limit; build a fresh one for the next query.
+- `.First(ctx)` returns the first matching row, or `liteorm.ErrNoRows` if there are none. It runs the query with `LIMIT 1` and leaves the builder unchanged, so the same builder can go on to `All`, `Count` or any other terminal.
 - `.Count(ctx)` returns the matching row count as `int64`, ignoring order/limit/offset.
 - `.Exists(ctx)` returns a `bool`. It runs the same `count(*)` query as `Count` and reports whether the count is above zero, so on a large match it counts every matching row rather than stopping at the first.
 
