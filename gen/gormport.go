@@ -436,8 +436,12 @@ func gormTagKept(gormContent string) string {
 	if len(dropped) > 0 {
 		reasons = append(reasons, "its where: index predicate has no orm-tag form")
 	}
-	if len(commas) > 0 {
-		reasons = append(reasons, "its "+strings.Join(commas, ", ")+" value contains a comma, which the comma-separated orm tag can't carry")
+	switch len(commas) {
+	case 0:
+	case 1:
+		reasons = append(reasons, "its "+commas[0]+": value contains a comma, which the comma-separated orm tag can't carry")
+	default:
+		reasons = append(reasons, "its "+strings.Join(commas, ":, ")+": values contain commas, which the comma-separated orm tag can't carry")
 	}
 	return strings.Join(reasons, "; ")
 }
@@ -479,7 +483,7 @@ func (p permissions) port() (opts []string, note string) {
 	case updatable && !creatable:
 		note = "gorm's <-:" + p.writeValue + " is written on update only; the orm tag has no update-only form, so the ported field is written on create and update"
 	case !readable && !creatable:
-		note = "gorm neither reads nor writes a field tagged ->:false without <-; ported as readonly,writeonly (add <-:create or <- to the gorm tag before porting to have it written)"
+		note = "gorm neither reads nor writes a field tagged ->:false that no <- makes writable; ported as readonly,writeonly (add <- or <-:create to the gorm tag before porting to have it written)"
 	}
 	return opts, note
 }

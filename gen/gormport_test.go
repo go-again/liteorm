@@ -1143,9 +1143,9 @@ func TestPortSourceKeepsGormTagForCommaValues(t *testing.T) {
 			t.Errorf("ported source missing %s\n%s", w, out)
 		}
 	}
-	for _, field := range []string{"Price", "Kind"} {
-		if _, ok := noteWith(notes, "kept the gorm tag on "+field); !ok {
-			t.Errorf("notes = %+v, want one explaining the kept gorm tag on %s", notes, field)
+	for field, reason := range map[string]string{"Price": "its type:, default: values contain commas", "Kind": "its check: value contains a comma"} {
+		if n, ok := noteWith(notes, "kept the gorm tag on "+field); !ok || !strings.Contains(n.Message, reason) {
+			t.Errorf("notes = %+v, want one explaining the kept gorm tag on %s (%s)", notes, field, reason)
 		}
 	}
 
