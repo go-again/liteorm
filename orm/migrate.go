@@ -419,20 +419,22 @@ type indexPlan struct {
 //     when that has the same ordered columns, uniqueness and an equivalent
 //     predicate (see canonicalSQL).
 //  2. Any-name exact match. A model index still unmatched claims an unclaimed
-//     live index with the same definition under another name — but never a
-//     live index named after another model index, which is left to that
-//     index.
+//     live index with the same definition under another name. A live index
+//     named after another model index is reserved for that index: a first
+//     sweep skips every such live index; a second sweep may take one whose
+//     namesake matched in the first sweep or in step 1, since that model
+//     index no longer needs it.
 //  3. Supersede. A model index still unmatched claims the live index with its
 //     name. If that is an expression index (a key part that is not a plain
 //     column), which can't be compared by definition, the model index counts
 //     as present and nothing is reported; otherwise the definitions differ.
 //     Failing a same-named one, it claims an unclaimed live index with its
-//     ordered columns and uniqueness but another predicate, again never one
-//     named after another model index. A superseded pair is reported
+//     ordered columns and uniqueness but another predicate, never one still
+//     reserved for another model index. A superseded pair is reported
 //     (ChangedIndexes) and nothing is created.
 //  4. Create. A model index left without a claim is created. No live index
-//     holds its name: step 3 claimed a same-named live index for it, and no
-//     step gives that live index to another model index.
+//     holds its name: a model index unmatched after step 2 has its namesake
+//     reserved for it, so step 3 claims that live index for it.
 //
 // Each step visits model indexes with a generated name (ux_/ix_<table>_<column>)
 // first and the rest by name, and tries live candidates by name, so the plan
@@ -503,11 +505,15 @@ func claimIndexes(table string, models []Index, specs []indexSpec, live []IndexI
 	for i := range superseded {
 		superseded[i] = -1
 	}
-	// namedAfterOther reports whether live index j carries the name of a model
-	// index other than i.
-	namedAfterOther := func(i, j int) bool {
+	// settled marks the model indexes matched by the end of step 2's first
+	// sweep; nil until then.
+	var settled []bool
+	// reserved reports whether live index j is reserved for a model index
+	// other than i: it carries that index's name, and that index has not
+	// settled.
+	reserved := func(i, j int) bool {
 		for k, spec := range specs {
-			if k != i && strings.EqualFold(spec.Name, live[j].Name) {
+			if k != i && strings.EqualFold(spec.Name, live[j].Name) && (settled == nil || !settled[k]) {
 				return true
 			}
 		}
@@ -545,9 +551,12 @@ func claimIndexes(table string, models []Index, specs []indexSpec, live []IndexI
 	match := func(int, int) {}
 	// 1. Same-name exact match.
 	step(func(i, j int) bool { return sameName(i, j) && exact(i, j) }, match)
-	// 2. Any-name exact match, never taking a live index named after another
-	// model index.
-	step(func(i, j int) bool { return exact(i, j) && !namedAfterOther(i, j) }, match)
+	// 2. Any-name exact match, never taking a live index reserved for another
+	// model index: first while every namesake is still open, then again once
+	// the namesakes matched so far are settled.
+	step(func(i, j int) bool { return exact(i, j) && !reserved(i, j) }, match)
+	settled = slices.Clone(matched)
+	step(func(i, j int) bool { return exact(i, j) && !reserved(i, j) }, match)
 	// 3. Supersede: the live index with its name (an expression index there
 	// counts as a match), else one with its shape.
 	step(sameName, func(i, j int) {
@@ -555,7 +564,7 @@ func claimIndexes(table string, models []Index, specs []indexSpec, live []IndexI
 			superseded[i] = j
 		}
 	})
-	step(func(i, j int) bool { return sameShape(i, j) && !namedAfterOther(i, j) }, func(i, j int) { superseded[i] = j })
+	step(func(i, j int) bool { return sameShape(i, j) && !reserved(i, j) }, func(i, j int) { superseded[i] = j })
 
 	var plan indexPlan
 	for i, spec := range specs {

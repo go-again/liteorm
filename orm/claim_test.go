@@ -84,6 +84,37 @@ func TestClaimIndexesOrderIndependent(t *testing.T) {
 			want: "create=[idx_a] changed=[idx_b<-idx_b] unclaimed=[]",
 		},
 		{
+			// idx_a finds its exact match under another name, so the live
+			// idx_a — holding idx_b's definition — is no longer reserved for
+			// it and satisfies idx_b: nothing is built.
+			name:  "live index named after a model index that matched elsewhere",
+			table: "t",
+			models: []Index{
+				{Name: "idx_a", Columns: []string{"x"}},
+				{Name: "idx_b", Columns: []string{"y"}},
+			},
+			live: []IndexInfo{
+				{Name: "idx_a", Columns: []string{"y"}},
+				{Name: "idx_other", Columns: []string{"x"}},
+			},
+			want: "create=[] changed=[] unclaimed=[]",
+		},
+		{
+			// The same with a different predicate: idx_b supersedes the live
+			// idx_a instead of being built next to it.
+			name:  "supersede of a live index whose namesake matched elsewhere",
+			table: "t",
+			models: []Index{
+				{Name: "idx_a", Columns: []string{"x"}},
+				{Name: "idx_b", Columns: []string{"y"}, Where: "y > 0"},
+			},
+			live: []IndexInfo{
+				{Name: "idx_a", Columns: []string{"y"}},
+				{Name: "idx_other", Columns: []string{"x"}},
+			},
+			want: "create=[] changed=[idx_b<-idx_a] unclaimed=[]",
+		},
+		{
 			// Two partial unique indexes could supersede one full unique
 			// constraint: the generated-name one does, the named one is created.
 			name:  "one live index, two supersede candidates",
