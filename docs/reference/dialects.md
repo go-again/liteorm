@@ -30,18 +30,18 @@ Identifiers are quoted in the dialect's native style, with embedded quote charac
 
 A dialect advertises a bitset of optional capabilities. The query builder consults these to choose a code path — and predicates gated to a feature (JSON key extraction, Postgres JSONB containment, array operators) refuse to build against a dialect that lacks it, so a mistake is a build-time failure rather than opaque SQL. The flags are:
 
-- **RETURNING / OUTPUT** — return rows from an insert or update. SQLite and Postgres use `RETURNING`; MSSQL uses the T-SQL `OUTPUT` clause.
-- **OnConflict / OnDuplicateKey / Merge** — the three upsert dialects. `ON CONFLICT ... DO UPDATE` (SQLite, Postgres), `ON DUPLICATE KEY UPDATE` (MySQL), `MERGE` (MSSQL).
-- **OffsetFetch** — `OFFSET ... FETCH` pagination instead of `LIMIT`/`OFFSET` (MSSQL).
+- **RETURNING / OUTPUT** — return rows from an insert or update. SQLite and Postgres use `RETURNING`; SQL Server uses the T-SQL `OUTPUT` clause.
+- **OnConflict / OnDuplicateKey / Merge** — the three upsert dialects. `ON CONFLICT ... DO UPDATE` (SQLite, Postgres), `ON DUPLICATE KEY UPDATE` (MySQL), `MERGE` (SQL Server).
+- **OffsetFetch** — `OFFSET ... FETCH` pagination instead of `LIMIT`/`OFFSET` (SQL Server).
 - **CTE** — `WITH` common table expressions (all four).
 - **RecursiveKeyword** — a recursive CTE is spelled `WITH RECURSIVE` (SQLite, Postgres, MySQL). SQL Server's recursive CTEs take no keyword, so the builder emits a plain `WITH` there.
 - **JSON** — a native JSON/JSONB column type exists.
-- **JSONPath** — `->` / `->>` JSON key extraction with a bound key (SQLite, Postgres). `query.JSON(...).Key(...)` comparisons need it and are rejected at build time on MySQL and MSSQL.
+- **JSONPath** — `->` / `->>` JSON key extraction with a bound key (SQLite, Postgres). `query.JSON(...).Key(...)` comparisons need it and are rejected at build time on MySQL and SQL Server.
 - **JSONB** — Postgres binary-JSON containment operators (`@>`, `<@`); narrower than JSON, which only means a native JSON type exists.
 - **Array** — native array column type and its operators (Postgres).
 - **Identity** — `IDENTITY` / `SERIAL` / `AUTO_INCREMENT` autoincrement.
 - **LastInsertID** — the driver returns a usable last-insert id (SQLite, MySQL).
-- **PartialIndex** — `CREATE INDEX … WHERE <predicate>` (SQLite, Postgres, MSSQL; not MySQL or MariaDB). AutoMigrate builds a soft-delete model's unique index, and any index with a `where:` predicate, as a partial index only where this flag is set.
+- **PartialIndex** — `CREATE INDEX … WHERE <predicate>` (SQLite, Postgres, SQL Server; not MySQL or MariaDB). AutoMigrate builds a soft-delete model's unique index, and any index with a `where:` predicate, as a partial index only where this flag is set.
 - **FunctionalIndex** — an index key part may be an expression (SQLite, Postgres, MySQL 8.0.13+; not MariaDB). On a dialect without PartialIndex, AutoMigrate builds a soft-delete model's unique index as a functional index where this flag is set, and as a plain unique index over all rows where neither is (so a soft-deleted row's value can't be reused). `mysql.Open` detects it, and assumes it is missing (logging a warning) if it can't tell.
 - **DropIndexOnTable** — `DROP INDEX ix ON t` names the table (MySQL, SQL Server); elsewhere an index name is unique within the schema and `DROP INDEX ix` is enough.
 - **AlterUniqueConstraint** — a UNIQUE table constraint is dropped and restored with `ALTER TABLE … DROP CONSTRAINT` / `ADD CONSTRAINT … UNIQUE` (Postgres, SQL Server). SQLite cannot change a table's constraints in place, so a generated migration carries a rebuild note instead; MySQL reports a UNIQUE constraint as an ordinary unique index.
