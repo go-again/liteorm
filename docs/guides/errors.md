@@ -15,18 +15,33 @@ var (
 	liteorm.ErrForeignKey       // foreign-key constraint
 	liteorm.ErrNotNull          // not-null constraint
 	liteorm.ErrCheck            // check constraint
-	liteorm.ErrDeadlock         // deadlock detected
+	liteorm.ErrDeadlock         // deadlock detected (retryable)
 	liteorm.ErrSerialization    // serialization failure (retryable)
+	liteorm.ErrLockTimeout      // gave up waiting for a lock (retryable)
 )
 ```
 
 `liteorm.ErrNoRows` *is* `database/sql.ErrNoRows`, so `errors.Is` against either works uniformly across backends.
 
-Not every backend can produce every sentinel — `ErrSerialization`, for instance, comes from databases with serializable isolation. Test for the ones relevant to your code; an unrecognized error passes through unchanged so you can still inspect it.
+Not every backend can produce every sentinel. Test for the ones relevant to your code; an unrecognized error passes through unchanged so you can still inspect it. This is what each backend's native error maps to:
+
+| Sentinel | SQLite | Postgres | MySQL | SQL Server |
+|---|---|---|---|---|
+| `ErrUniqueViolation` | `SQLITE_CONSTRAINT_UNIQUE`, `_PRIMARYKEY`, `_ROWID` | `23505` | `1062` | `2627`, `2601` |
+| `ErrForeignKey` | `SQLITE_CONSTRAINT_FOREIGNKEY` | `23503` | `1452`, `1451` | `547` (a FOREIGN KEY conflict) |
+| `ErrNotNull` | `SQLITE_CONSTRAINT_NOTNULL` | `23502` | `1048` | `515` |
+| `ErrCheck` | `SQLITE_CONSTRAINT_CHECK` | `23514` | `3819`, MariaDB `4025` | `547` (a CHECK conflict) |
+| `ErrDeadlock` | — | `40P01` | `1213` | `1205` |
+| `ErrSerialization` | `SQLITE_BUSY_SNAPSHOT` | `40001` | — | — |
+| `ErrLockTimeout` | `SQLITE_BUSY`, `SQLITE_LOCKED` | `55P03` | `1205`, `3572` | `1222` |
+
+SQLite reports a busy database in two ways. `SQLITE_BUSY_SNAPSHOT` means a transaction that started by reading in WAL mode tried to write after another connection committed; only re-running the whole transaction resolves it, so it is `ErrSerialization`. Any other `SQLITE_BUSY` or `SQLITE_LOCKED` means a lock was still held when the busy timeout ran out, so it is `ErrLockTimeout`.
+
+`ErrLockTimeout` covers both a lock wait that outlasted the connection's timeout (Postgres `lock_timeout`, MySQL `innodb_lock_wait_timeout`, SQL Server `LOCK_TIMEOUT`, SQLite `busy_timeout`) and a `NOWAIT` locking read that found the row taken. On MySQL and SQL Server only the statement fails and the transaction stays open; roll it back before you retry.
 
 ## Classifier helpers
 
-For the common checks there are one-line predicates over the sentinels, so you can skip spelling out `errors.Is`: `liteorm.IsUniqueViolation(err)`, `IsForeignKeyViolation`, `IsNotNullViolation`, `IsCheckViolation`, `IsNotFound`, and `IsRetryable` (true for a deadlock or serialization failure). Each matches anywhere in the wrapped error chain and is exactly equivalent to the corresponding `errors.Is`.
+For the common checks there are one-line predicates over the sentinels, so you can skip spelling out `errors.Is`: `liteorm.IsUniqueViolation(err)`, `IsForeignKeyViolation`, `IsNotNullViolation`, `IsCheckViolation`, `IsNotFound`, and `IsRetryable` (true for a deadlock, a serialization failure or a lock timeout). Each matches anywhere in the wrapped error chain and is exactly equivalent to the corresponding `errors.Is`.
 
 ## Detecting a unique-violation
 
@@ -73,17 +88,19 @@ if errors.As(err, &pgErr) {
 
 ## Retrying transient failures
 
-`ErrDeadlock` and `ErrSerialization` indicate the transaction can be retried:
+`ErrDeadlock`, `ErrSerialization` and `ErrLockTimeout` indicate the transaction can be retried. Test them together with `liteorm.IsRetryable` rather than one sentinel at a time, so a retry loop written on one backend covers the failures the others report:
 
 ```go
 for attempt := 0; attempt < maxRetries; attempt++ {
 	err := doWork(ctx)
-	if liteorm.IsRetryable(err) { // deadlock or serialization failure
+	if liteorm.IsRetryable(err) { // deadlock, serialization failure or lock timeout
 		continue // back off and retry
 	}
 	return err
 }
 ```
+
+`liteorm.TransactionRetry` is this loop written once, with a fresh transaction per attempt; see [Transactions](transactions.md#retrying-on-contention).
 
 ## See also
 

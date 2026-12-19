@@ -59,7 +59,11 @@ func BeginTx(ctx context.Context, src TxBeginner, d dialect.Dialect, norm Normal
 	if norm == nil {
 		norm = func(e error) error { return e }
 	}
-	tx, err := src.BeginTx(ctx, txOpts(opts))
+	o, err := txOpts(d, opts)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := src.BeginTx(ctx, o)
 	if err != nil {
 		return nil, norm(err)
 	}
@@ -93,11 +97,7 @@ func (c *conn) Begin(ctx context.Context) (liteorm.Tx, error) {
 }
 
 func (c *conn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
-	tx, err := c.db.BeginTx(ctx, txOpts(opts))
-	if err != nil {
-		return nil, c.norm(err)
-	}
-	return &txAdapter{txQuerier: txQuerier{tx: tx, d: c.d, norm: c.norm}}, nil
+	return BeginTx(ctx, c.db, c.d, c.norm, opts)
 }
 
 func (c *conn) Close() error { return c.db.Close() }
@@ -167,19 +167,29 @@ func (c *conn) Stats() liteorm.PoolStats {
 	}
 }
 
-func txOpts(o liteorm.TxOptions) *sql.TxOptions {
-	lvl := sql.LevelDefault
+// txOpts maps o to database/sql options. An unknown isolation level is an
+// error, and so is Deferrable: no database/sql backend has deferrable
+// transactions.
+func txOpts(d dialect.Dialect, o liteorm.TxOptions) (*sql.TxOptions, error) {
+	var lvl sql.IsolationLevel
 	switch o.IsoLevel {
-	case "serializable":
+	case "":
+		lvl = sql.LevelDefault
+	case liteorm.LevelSerializable:
 		lvl = sql.LevelSerializable
-	case "repeatable read":
+	case liteorm.LevelRepeatableRead:
 		lvl = sql.LevelRepeatableRead
-	case "read committed":
+	case liteorm.LevelReadCommitted:
 		lvl = sql.LevelReadCommitted
-	case "read uncommitted":
+	case liteorm.LevelReadUncommitted:
 		lvl = sql.LevelReadUncommitted
+	default:
+		return nil, fmt.Errorf("liteorm: unknown isolation level %q", o.IsoLevel)
 	}
-	return &sql.TxOptions{Isolation: lvl, ReadOnly: o.ReadOnly}
+	if o.Deferrable {
+		return nil, fmt.Errorf("liteorm: deferrable transactions are not supported on %s", d.Name())
+	}
+	return &sql.TxOptions{Isolation: lvl, ReadOnly: o.ReadOnly}, nil
 }
 
 type rowsAdapter struct {

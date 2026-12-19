@@ -34,7 +34,7 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 })
 ```
 
-`SkipLocked` and `NoWait` both imply a lock, defaulting to `FOR UPDATE` when you didn't call `ForUpdate`/`ForShare` first. `SkipLocked` makes the read quietly omit rows another transaction already holds — ideal for handing out work without contention. `NoWait` makes the read fail fast instead of blocking, so a caller can back off rather than queue.
+`SkipLocked` and `NoWait` both imply a lock, defaulting to `FOR UPDATE` when you didn't call `ForUpdate`/`ForShare` first. `SkipLocked` makes the read quietly omit rows another transaction already holds — ideal for handing out work without contention. `NoWait` makes the read fail fast with `liteorm.ErrLockTimeout` instead of blocking, so a caller can back off rather than queue.
 
 Row locking is a Postgres and MySQL feature (`FeatRowLocking`). On SQLite and SQL Server these methods raise a clear build error rather than silently doing nothing — see the [single-writer note](#sqlites-single-writer-model) for why SQLite has no need of them. A lock also can't be attached to a single arm of a `UNION`/`INTERSECT`/`EXCEPT` compound; apply it to the whole compound instead.
 
@@ -121,9 +121,9 @@ if n == 0 {
 
 When two clients read `version = 7` and both try to write, the database applies exactly one — that update matches and moves the row to `version = 8`; the other now matches zero rows (`n == 0`) and knows its copy is stale. No locks are held between the read and the write, so slow clients never block fast ones. The trade-off is that the losing client must reload and reapply its change, so this shines when conflicts are infrequent.
 
-## Retrying on serialization failures and deadlocks
+## Retrying on contention
 
-Under `serializable` or `repeatable read` isolation the database may abort a transaction it can't order safely — a serialization failure — or break a deadlock by killing one participant. Both are transient: the correct response is to run the whole unit of work again. LiteORM normalizes them to `liteorm.ErrSerialization` and `liteorm.ErrDeadlock`, and `liteorm.IsRetryable` is true for either, identically across every backend.
+Under `serializable` or `repeatable read` isolation the database may abort a transaction it can't order safely — a serialization failure — or break a deadlock by killing one participant. A statement can also give up waiting for a lock another transaction holds once the connection's lock timeout runs out. All three are transient: the correct response is to roll back and run the whole unit of work again. LiteORM normalizes them to `liteorm.ErrSerialization`, `liteorm.ErrDeadlock` and `liteorm.ErrLockTimeout`. Test for them with `liteorm.IsRetryable`, which is true for any of the three on every backend, rather than with a single sentinel: which one you get depends on the backend (a contended SQLite write is a lock timeout, where Postgres would report a serialization failure).
 
 `liteorm.TransactionRetry` is the retry loop written once. It runs your function in a fresh transaction, and while the error is retryable it retries up to `RetryPolicy.Max` attempts, waiting per the optional `Backoff`; any non-retryable error (or success) returns immediately.
 
@@ -140,17 +140,17 @@ Each attempt begins a new transaction, so the function must be safe to run more 
 
 You can pair this with the optimistic pattern above: return `ErrSerialization` (or a retryable sentinel) on a stale write and let `TransactionRetry` reload-and-reapply for you, turning a hand-rolled retry loop into one call.
 
-To run at an isolation level higher than the backend default, begin the transaction yourself with `db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: "serializable"})`; the retryable-error normalization and `IsRetryable` classification work the same whether you use the closure helpers or a manual `BeginTx`.
+To run at an isolation level higher than the backend default, begin the transaction yourself with `db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable})` (see [transaction options](transactions.md#transaction-options)); the retryable-error normalization and `IsRetryable` classification work the same whether you use the closure helpers or a manual `BeginTx`.
 
 ## SQLite's single-writer model
 
 SQLite doesn't offer `FOR UPDATE` because it doesn't need it: a SQLite database has at most one writer at a time. A write transaction takes a database-wide write lock, so row-level locking would be redundant — the whole file is already serialized. This is why the locking methods raise a build error on the SQLite dialect rather than pretending to lock.
 
-The practical consequences: enable WAL mode so readers don't block the writer (and vice versa), and set a `busy_timeout` so a writer that finds the lock held waits briefly instead of failing instantly with `SQLITE_BUSY`. Even so, a contended SQLite write can surface a lock-timeout error, so wrapping write paths in `TransactionRetry` is a reasonable belt-and-suspenders even on SQLite. When you outgrow a single writer, the same code — locking reads included — runs against Postgres or MySQL unchanged.
+The practical consequences: enable WAL mode so readers don't block the writer (and vice versa), and set a `busy_timeout` so a writer that finds the lock held waits briefly instead of failing instantly with `SQLITE_BUSY`. Even so, a contended SQLite write can outwait the busy timeout and fail with `liteorm.ErrLockTimeout`, which `IsRetryable` accepts, so wrapping write paths in `TransactionRetry` is a reasonable belt-and-suspenders even on SQLite. When you outgrow a single writer, the same code — locking reads included — runs against Postgres or MySQL unchanged.
 
 ## See also
 
 - [Transactions](transactions.md) — `Transaction`, `TransactionRetry`, savepoints, and running both front-ends on one tx.
-- [Errors](errors.md) — `ErrSerialization`, `ErrDeadlock`, and `IsRetryable`.
+- [Errors](errors.md) — `ErrSerialization`, `ErrDeadlock`, `ErrLockTimeout`, and `IsRetryable`.
 - [Writing data](query-writing.md) — the `Update`/`Delete` builders and `Inc`/`RETURNING`.
 - Full API: [`liteorm.org`](https://pkg.go.dev/liteorm.org) and [`liteorm.org/query`](https://pkg.go.dev/liteorm.org/query).

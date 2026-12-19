@@ -86,16 +86,16 @@ func normalizeError(err error) error {
 		switch my.Number {
 		case 1062:
 			return fmt.Errorf("%w: %w", liteorm.ErrUniqueViolation, err)
-		case 1452:
+		case 1452, 1451: // child row with no parent / parent row still referenced
 			return fmt.Errorf("%w: %w", liteorm.ErrForeignKey, err)
 		case 1048:
 			return fmt.Errorf("%w: %w", liteorm.ErrNotNull, err)
 		case 3819, 4025: // MySQL 8 / MariaDB CHECK
 			return fmt.Errorf("%w: %w", liteorm.ErrCheck, err)
-		case 1213, 1205: // deadlock / lock wait timeout (SQLSTATE 40001)
-			// MySQL reports deadlocks and serialization-failure rollbacks alike
-			// under 1213; check ErrDeadlock OR ErrSerialization when retrying.
+		case 1213: // deadlock; InnoDB rolled the transaction back
 			return fmt.Errorf("%w: %w", liteorm.ErrDeadlock, err)
+		case 1205, 3572: // lock wait timeout / NOWAIT lock not acquired; only the statement failed
+			return fmt.Errorf("%w: %w", liteorm.ErrLockTimeout, err)
 		}
 	}
 	return err

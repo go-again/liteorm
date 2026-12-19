@@ -1,0 +1,41 @@
+package postgres
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+
+	liteorm "liteorm.org"
+)
+
+func TestNormalizeError(t *testing.T) {
+	for _, c := range []struct {
+		code string
+		want error
+	}{
+		{"23505", liteorm.ErrUniqueViolation},
+		{"23503", liteorm.ErrForeignKey},
+		{"23502", liteorm.ErrNotNull},
+		{"23514", liteorm.ErrCheck},
+		{"40P01", liteorm.ErrDeadlock},
+		{"40001", liteorm.ErrSerialization},
+		{"55P03", liteorm.ErrLockTimeout},
+	} {
+		pg := &pgconn.PgError{Code: c.code}
+		got := normalizeError(pg)
+		if !errors.Is(got, c.want) {
+			t.Errorf("SQLSTATE %s → %v, want errors.Is %v", c.code, got, c.want)
+		}
+		var back *pgconn.PgError
+		if !errors.As(got, &back) || back != pg {
+			t.Errorf("SQLSTATE %s: driver error not reachable via errors.As", c.code)
+		}
+	}
+	if normalizeError(nil) != nil {
+		t.Error("nil must stay nil")
+	}
+	if got := normalizeError(&pgconn.PgError{Code: "42P01"}); errors.Is(got, liteorm.ErrLockTimeout) || errors.Is(got, liteorm.ErrDeadlock) {
+		t.Error("an unmapped SQLSTATE must pass through")
+	}
+}

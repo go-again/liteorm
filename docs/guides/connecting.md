@@ -13,7 +13,7 @@ db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/db") // DSN
 db, err := mssql.Open(ctx, "sqlserver://…")               // DSN
 ```
 
-Always `defer db.Close()` once you have a handle, and check the error — a bad DSN or an unreachable server surfaces here.
+Always `defer db.Close()` once you have a handle, and check the error. The Postgres, MySQL and SQL Server backends connect to the server before `Open` returns, so a bad DSN, wrong credentials or an unreachable server is an error from `Open`, not from the first query.
 
 ## SQLite
 
@@ -73,7 +73,7 @@ See [Postgres features](postgres.md) for LISTEN/NOTIFY, typed JSONB and array pr
 
 ## MySQL
 
-The MySQL backend runs over go-sql-driver/mysql via `database/sql`, and `Open` pings the database before returning. The DSN is the go-sql-driver format — include `parseTime=true` so `time.Time` columns scan correctly:
+The MySQL backend runs over go-sql-driver/mysql via `database/sql`. The DSN is the go-sql-driver format — include `parseTime=true` so `time.Time` columns scan correctly:
 
 ```go
 import "liteorm.org/dialect/mysql"
@@ -83,7 +83,7 @@ db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname?parseTime=true")
 
 ## SQL Server
 
-The MSSQL backend targets SQL Server. The DSN is a `sqlserver://` URL:
+The SQL Server backend runs over go-mssqldb via `database/sql`. The DSN is a `sqlserver://` URL:
 
 ```go
 import "liteorm.org/dialect/mssql"

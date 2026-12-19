@@ -23,7 +23,7 @@ db, _ := sqlite.Open("app.db", liteorm.WithLogger(devlog.New(os.Stderr, nil)))
 
 The `(examples/blog/main.go:58)` is the exact line of your code that issued the statement, shown relative to the working directory; bind values are delimited and strings quoted so a value with spaces is unambiguous.
 
-Options: `devlog.New(w, &devlog.Options{Color: true, SlowThreshold: 200*time.Millisecond, Level: slog.LevelDebug, AbsPath: false})`. Color is on by default and auto-disabled when `NO_COLOR` is set; `AbsPath: true` prints the absolute caller path (the structured `caller` attribute is always absolute).
+Options: `devlog.New(w, &devlog.Options{Level: slog.LevelDebug, NoColor: false, SlowThreshold: 200*time.Millisecond, AbsPath: false})`. Each zero field takes its default, so `&devlog.Options{}` equals `nil`: `Level` is any `slog.Leveler` (nil = debug; a `*slog.LevelVar` changes it at run time), `SlowThreshold` zero = 200ms and negative = off. Color is on unless `NoColor: true` or `NO_COLOR` is set; `AbsPath: true` prints the absolute caller path (the structured `caller` attribute is always absolute). Attributes from `logger.With(...)` and extra record attributes are appended to statement lines as `key=value`; `WithGroup("db")` prefixes later keys (`db.pool=main`).
 
 ## Structured logs
 
@@ -50,7 +50,7 @@ Large bind values are bounded automatically: a `string` over 256 bytes truncates
 ## Pitfalls
 
 - **Nothing appears?** The logger must be enabled for `slog.LevelDebug`. A standard `slog.NewJSONHandler(w, nil)` defaults to info — set `&slog.HandlerOptions{Level: slog.LevelDebug}`. `devlog.New` is debug by default.
-- **Don't set `Level: slog.LevelInfo` on `devlog`** expecting statements to show — they are at debug, which is below info. The `devlog` zero `Level` already means debug.
+- **`Level: slog.LevelInfo` on `devlog` hides statements** — they are at debug, which is below info. Leave `Level` nil for debug, or use a `*slog.LevelVar` to switch at run time.
 - Logging covers both front-ends and raw SQL on any `Session`, including inside a transaction.
 
 Deeper guide: [../../docs/guides/logging.md](../../docs/guides/logging.md) · API: https://pkg.go.dev/liteorm.org/log

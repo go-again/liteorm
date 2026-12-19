@@ -2,32 +2,83 @@ package sqlgen_test
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/sqlgen"
 )
 
+// TestUpdateDeleteOutputMSSQL: on an OUTPUT dialect, UPDATE and DELETE with
+// Returning route the OUTPUT rows INTO a table variable and select it back (valid
+// on tables with triggers, where a bare OUTPUT is rejected). OUTPUT sits after
+// SET and before FROM and WHERE.
 func TestUpdateDeleteOutputMSSQL(t *testing.T) {
-	up := sqlgen.Update{Table: "t", Set: []sqlgen.SetClause{{Column: "n", Arg: 1}},
-		Where: []sqlgen.Expr{{SQL: "id = ?", Args: []any{1}}}, Returning: []string{"id"}}
-	q, _, err := up.Build(sqlgen.MSSQL)
-	if err != nil {
-		t.Fatal(err)
+	where := []sqlgen.Expr{{SQL: "id = ?", Args: []any{1}}}
+	up := sqlgen.Update{Table: "t", Set: []sqlgen.SetClause{{Column: "n", Arg: 1}}, Where: where,
+		Returning: []string{"id", "n"}, ReturningTypes: []string{"BIGINT", "NVARCHAR(MAX)"}}
+	for _, tc := range []struct {
+		name string
+		b    interface {
+			Build(dialect.Dialect) (string, []any, error)
+		}
+		want string
+	}{
+		{"update", up,
+			`DECLARE @inserted TABLE ([id] BIGINT, [n] NVARCHAR(MAX)); UPDATE [t] SET [n] = @p1 OUTPUT INSERTED.[id], INSERTED.[n] INTO @inserted WHERE id = @p2; SELECT [id], [n] FROM @inserted`},
+		{"update from", func() sqlgen.Update {
+			u := up
+			u.From = &sqlgen.Expr{SQL: "(VALUES (?)) AS src (k)", Args: []any{2}}
+			return u
+		}(),
+			`DECLARE @inserted TABLE ([id] BIGINT, [n] NVARCHAR(MAX)); UPDATE [t] SET [n] = @p1 OUTPUT INSERTED.[id], INSERTED.[n] INTO @inserted FROM (VALUES (@p2)) AS src (k) WHERE id = @p3; SELECT [id], [n] FROM @inserted`},
+		{"delete", sqlgen.Delete{Table: "t", Where: where, Returning: []string{"id"}, ReturningTypes: []string{"BIGINT"}},
+			`DECLARE @deleted TABLE ([id] BIGINT); DELETE FROM [t] OUTPUT DELETED.[id] INTO @deleted WHERE id = @p1; SELECT [id] FROM @deleted`},
+	} {
+		q, _, err := tc.b.Build(sqlgen.MSSQL)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if q != tc.want {
+			t.Errorf("%s:\n got %s\nwant %s", tc.name, q, tc.want)
+		}
 	}
-	if !strings.Contains(q, "OUTPUT INSERTED.[id]") || strings.Index(q, "OUTPUT") > strings.Index(q, "WHERE") {
-		t.Errorf("UPDATE OUTPUT (must precede WHERE): %s", q)
+
+	// Without one type per returned column the table variable cannot be declared.
+	bad := up
+	bad.ReturningTypes = nil
+	if _, _, err := bad.Build(sqlgen.MSSQL); err == nil {
+		t.Error("UPDATE OUTPUT without returning types should error")
 	}
-	del := sqlgen.Delete{Table: "t", Where: []sqlgen.Expr{{SQL: "id = ?", Args: []any{1}}}, Returning: []string{"id"}}
-	q, _, _ = del.Build(sqlgen.MSSQL)
-	if !strings.Contains(q, "OUTPUT DELETED.[id]") || strings.Index(q, "OUTPUT") > strings.Index(q, "WHERE") {
-		t.Errorf("DELETE OUTPUT (must precede WHERE): %s", q)
+	if _, _, err := (sqlgen.Delete{Table: "t", Where: where, Returning: []string{"id"}}).Build(sqlgen.MSSQL); err == nil {
+		t.Error("DELETE OUTPUT without returning types should error")
 	}
-	// pg uses RETURNING at the end.
-	q, _, _ = up.Build(sqlgen.Postgres)
-	if !strings.HasSuffix(q, `RETURNING "id"`) {
-		t.Errorf("UPDATE RETURNING on pg: %s", q)
+
+	// RETURNING dialects ignore ReturningTypes and put RETURNING at the end.
+	q, _, _ := up.Build(sqlgen.Postgres)
+	if want := `UPDATE "t" SET "n" = $1 WHERE id = $2 RETURNING "id", "n"`; q != want {
+		t.Errorf("UPDATE RETURNING on pg: got %s, want %s", q, want)
+	}
+	q, _, _ = (sqlgen.Delete{Table: "t", Where: where, Returning: []string{"id"}}).Build(sqlgen.SQLite)
+	if want := `DELETE FROM "t" WHERE id = ? RETURNING "id"`; q != want {
+		t.Errorf("DELETE RETURNING on sqlite: got %s, want %s", q, want)
+	}
+}
+
+func TestOutputColumnType(t *testing.T) {
+	for goType, want := range map[string]string{
+		"int64":     "BIGINT",
+		"int32":     "INT",
+		"bool":      "BIT",
+		"float64":   "FLOAT",
+		"[]byte":    "VARBINARY(MAX)",
+		"time.Time": "DATETIME2",
+		"string":    "NVARCHAR(MAX)",
+		"struct":    "NVARCHAR(MAX)",
+		"":          "NVARCHAR(MAX)",
+	} {
+		if got := sqlgen.OutputColumnType(sqlgen.MSSQL, goType); got != want {
+			t.Errorf("OutputColumnType(%q) = %q, want %q", goType, got, want)
+		}
 	}
 }
 

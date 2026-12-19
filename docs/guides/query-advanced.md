@@ -112,7 +112,7 @@ latest, err := query.Select[Event](db).
 
 ## Row locking
 
-On Postgres and MySQL, a `SELECT` can take row locks — take them inside a transaction. `ForUpdate()` takes exclusive locks, `ForShare()` shared ones; `SkipLocked()` skips already-locked rows instead of blocking, and `NoWait()` errors instead. `SkipLocked`/`NoWait` imply a lock, defaulting to `FOR UPDATE`.
+On Postgres and MySQL, a `SELECT` can take row locks — take them inside a transaction. `ForUpdate()` takes exclusive locks, `ForShare()` shared ones; `SkipLocked()` skips already-locked rows instead of blocking, and `NoWait()` fails with `liteorm.ErrLockTimeout` instead. `SkipLocked`/`NoWait` imply a lock, defaulting to `FOR UPDATE`.
 
 ```go
 tx, _ := db.Begin(ctx)

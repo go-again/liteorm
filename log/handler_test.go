@@ -21,7 +21,7 @@ func record(msg string, attrs ...slog.Attr) slog.Record {
 
 func TestStatementLineFormat(t *testing.T) {
 	var buf bytes.Buffer
-	h := NewHandler(&buf, &Options{Color: false, AbsPath: true})
+	h := NewHandler(&buf, &Options{NoColor: true, AbsPath: true})
 	_ = h.Handle(context.Background(), record(liteorm.MsgQuery,
 		slog.String(liteorm.AttrSQL, "SELECT *\n  FROM users\n  WHERE id = $1"),
 		slog.Any(liteorm.AttrArgs, []any{42}),
@@ -41,7 +41,7 @@ func TestStatementLineFormat(t *testing.T) {
 		}
 	}
 	if strings.Contains(out, "\033[") {
-		t.Errorf("Color:false must produce no ANSI codes: %q", out)
+		t.Errorf("NoColor must produce no ANSI codes: %q", out)
 	}
 }
 
@@ -54,7 +54,7 @@ func TestRelativeCallerPath(t *testing.T) {
 
 	// Default: the caller path is shown relative to the working directory.
 	var buf bytes.Buffer
-	_ = NewHandler(&buf, &Options{Color: false}).Handle(context.Background(), record(liteorm.MsgQuery,
+	_ = NewHandler(&buf, &Options{NoColor: true}).Handle(context.Background(), record(liteorm.MsgQuery,
 		slog.String(liteorm.AttrSQL, "SELECT 1"),
 		slog.Duration(liteorm.AttrDur, time.Millisecond),
 		slog.String(liteorm.AttrCaller, abs),
@@ -65,7 +65,7 @@ func TestRelativeCallerPath(t *testing.T) {
 
 	// AbsPath: the absolute caller path is preserved.
 	buf.Reset()
-	_ = NewHandler(&buf, &Options{Color: false, AbsPath: true}).Handle(context.Background(), record(liteorm.MsgQuery,
+	_ = NewHandler(&buf, &Options{NoColor: true, AbsPath: true}).Handle(context.Background(), record(liteorm.MsgQuery,
 		slog.String(liteorm.AttrSQL, "SELECT 1"),
 		slog.Duration(liteorm.AttrDur, time.Millisecond),
 		slog.String(liteorm.AttrCaller, abs),
@@ -78,7 +78,7 @@ func TestRelativeCallerPath(t *testing.T) {
 	// "../../.." relative path would be uglier, not shorter).
 	buf.Reset()
 	outside := filepath.Join(filepath.VolumeName(cwd), string(filepath.Separator), "elsewhere", "pkg", "x.go") + ":7"
-	_ = NewHandler(&buf, &Options{Color: false}).Handle(context.Background(), record(liteorm.MsgQuery,
+	_ = NewHandler(&buf, &Options{NoColor: true}).Handle(context.Background(), record(liteorm.MsgQuery,
 		slog.String(liteorm.AttrSQL, "SELECT 1"),
 		slog.Duration(liteorm.AttrDur, time.Millisecond),
 		slog.String(liteorm.AttrCaller, outside),
@@ -89,7 +89,7 @@ func TestRelativeCallerPath(t *testing.T) {
 
 	// A caller value with no numeric line suffix is left untouched (no bad split).
 	buf.Reset()
-	_ = NewHandler(&buf, &Options{Color: false}).Handle(context.Background(), record(liteorm.MsgQuery,
+	_ = NewHandler(&buf, &Options{NoColor: true}).Handle(context.Background(), record(liteorm.MsgQuery,
 		slog.String(liteorm.AttrSQL, "SELECT 1"),
 		slog.Duration(liteorm.AttrDur, time.Millisecond),
 		slog.String(liteorm.AttrCaller, "/app/main.go"),
@@ -103,7 +103,7 @@ func TestArgsAreDelimited(t *testing.T) {
 	// Each bind value is delimited and strings are quoted, so a value with spaces
 	// is unambiguous; a nil binds as NULL.
 	var buf bytes.Buffer
-	_ = NewHandler(&buf, &Options{Color: false}).Handle(context.Background(), record(liteorm.MsgExec,
+	_ = NewHandler(&buf, &Options{NoColor: true}).Handle(context.Background(), record(liteorm.MsgExec,
 		slog.String(liteorm.AttrSQL, "INSERT INTO t VALUES (?, ?, ?)"),
 		slog.Any(liteorm.AttrArgs, []any{42, "ada lovelace", nil}),
 		slog.Duration(liteorm.AttrDur, time.Millisecond),
@@ -114,7 +114,7 @@ func TestArgsAreDelimited(t *testing.T) {
 
 	// Redacted args (logged as a count) render as a hidden marker.
 	buf.Reset()
-	_ = NewHandler(&buf, &Options{Color: false}).Handle(context.Background(), record(liteorm.MsgExec,
+	_ = NewHandler(&buf, &Options{NoColor: true}).Handle(context.Background(), record(liteorm.MsgExec,
 		slog.String(liteorm.AttrSQL, "INSERT INTO secrets VALUES (?)"),
 		slog.Int(liteorm.AttrArgs, 1),
 		slog.Duration(liteorm.AttrDur, time.Millisecond),
@@ -126,7 +126,7 @@ func TestArgsAreDelimited(t *testing.T) {
 
 func TestExecLineShowsRowsAndError(t *testing.T) {
 	var buf bytes.Buffer
-	h := NewHandler(&buf, &Options{Color: false})
+	h := NewHandler(&buf, &Options{NoColor: true})
 	_ = h.Handle(context.Background(), record(liteorm.MsgExec,
 		slog.String(liteorm.AttrSQL, "DELETE FROM t WHERE id = ?"),
 		slog.Int64(liteorm.AttrRows, 3),
@@ -140,24 +140,25 @@ func TestExecLineShowsRowsAndError(t *testing.T) {
 }
 
 func TestColorEnabled(t *testing.T) {
+	unsetNoColor(t)
 	var buf bytes.Buffer
-	h := NewHandler(&buf, &Options{Color: true})
+	h := NewHandler(&buf, &Options{})
 	_ = h.Handle(context.Background(), record(liteorm.MsgQuery,
 		slog.String(liteorm.AttrSQL, "SELECT 1"),
 		slog.Duration(liteorm.AttrDur, time.Millisecond),
 	))
 	if !strings.Contains(buf.String(), "\033[") {
-		t.Error("Color:true must emit ANSI codes")
+		t.Error("color is on by default and must emit ANSI codes")
 	}
 }
 
 func TestLevelGate(t *testing.T) {
-	// The zero Level defaults to Debug (statement logs are at Debug), so a plain
+	// A nil Level defaults to Debug (statement logs are at Debug), so a plain
 	// dev handler shows them; raising the floor hides them.
 	if !NewHandler(nil, nil).Enabled(context.Background(), slog.LevelDebug) {
 		t.Error("default handler must enable Debug")
 	}
-	if !NewHandler(nil, &Options{Color: false}).Enabled(context.Background(), slog.LevelDebug) {
+	if !NewHandler(nil, &Options{NoColor: true}).Enabled(context.Background(), slog.LevelDebug) {
 		t.Error("a color-only override must still enable Debug")
 	}
 	if NewHandler(nil, &Options{Level: slog.LevelWarn}).Enabled(context.Background(), slog.LevelDebug) {

@@ -39,6 +39,24 @@ posts := orm.NewRepo[Post](tx)
 err = posts.Create(ctx, &p)
 ```
 
+## Transaction options
+
+`db.BeginTx(ctx, opts)` begins a transaction with a `liteorm.TxOptions`. `IsoLevel` takes one of the typed constants `liteorm.LevelReadUncommitted`, `LevelReadCommitted`, `LevelRepeatableRead` or `LevelSerializable`; leave it empty for the backend's default level. Any other value is an error from `BeginTx`, so a misspelled level never silently runs at the default:
+
+```go
+tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable})
+```
+
+A backend runs a level it doesn't implement at the next stricter one: Postgres runs read uncommitted as read committed, and a SQLite transaction is always serializable. `ReadOnly` begins a read-only transaction on Postgres and MySQL. On SQLite it only skips taking the write lock up front and doesn't refuse writes, and SQL Server has no read-only transactions and returns an error for one. `Deferrable` is Postgres-only: with `LevelSerializable` and `ReadOnly` it waits for a snapshot that can't fail with a serialization error, which suits long reports. The other backends return an error from `BeginTx` when `Deferrable` is set.
+
+```go
+report, err := db.BeginTx(ctx, liteorm.TxOptions{
+	IsoLevel:   liteorm.LevelSerializable,
+	ReadOnly:   true,
+	Deferrable: true, // Postgres only
+})
+```
+
 ## The closure helper
 
 `liteorm.Transaction` runs a function in a transaction and handles the commit, rollback, and panic-rollback for you — the manual dance above, done correctly once. It commits when the function returns nil, rolls back when it returns an error (returning that error), and rolls back and re-raises if the function panics.
@@ -54,7 +72,7 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 
 ### Retrying on contention
 
-Under `serializable` (or `repeatable read`) isolation, a transaction can fail with a serialization or deadlock error that is safe to retry — the database is telling you to run the whole unit of work again. `liteorm.TransactionRetry` does exactly that, re-running the function on a fresh transaction while the error is a retryable one ([`liteorm.IsRetryable`](errors.md) — a deadlock or serialization failure, normalized identically across every backend), and returning any other error (or success) immediately:
+Under `serializable` (or `repeatable read`) isolation, a transaction can fail with a serialization or deadlock error that is safe to retry, and under any isolation a statement can give up waiting for a lock — the database is telling you to run the whole unit of work again. `liteorm.TransactionRetry` does exactly that, re-running the function on a fresh transaction while the error is a retryable one ([`liteorm.IsRetryable`](errors.md) — a deadlock, a serialization failure or a lock timeout, normalized identically across every backend), and returning any other error (or success) immediately:
 
 ```go
 err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{
@@ -134,7 +152,7 @@ if err := repo.Insert(ctx, &dup); err != nil {
 }
 ```
 
-The normalized set spans `liteorm.ErrNoRows`, `ErrUniqueViolation`, `ErrForeignKey`, `ErrNotNull`, `ErrCheck`, `ErrDeadlock`, and `ErrSerialization`, consistent across every backend — so retry-on-`ErrSerialization` logic you write for one database works on all of them.
+The normalized set spans `liteorm.ErrNoRows`, `ErrUniqueViolation`, `ErrForeignKey`, `ErrNotNull`, `ErrCheck`, `ErrDeadlock`, `ErrSerialization`, and `ErrLockTimeout`, consistent across every backend. To decide whether to retry, test `liteorm.IsRetryable(err)` rather than one sentinel: the same contention surfaces as a serialization failure on one backend and a deadlock or lock timeout on another, and `IsRetryable` covers all three, so retry logic you write for one database works on all of them.
 
 ## Where to next
 

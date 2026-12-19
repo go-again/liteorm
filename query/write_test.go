@@ -1,8 +1,10 @@
 package query
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/sqlgen"
@@ -58,9 +60,37 @@ func TestUpdateReturningOutputOrder(t *testing.T) {
 	up, _ := Update[tuser](mockSession{d: sqlgen.MSSQL}).
 		SetExpr("name", "s.name").From("src AS s").Where("users.id = s.id").resolved()
 	up.Returning = []string{"id", "name"}
-	q, _, _ := up.Build(sqlgen.MSSQL)
-	if !strings.Contains(q, "OUTPUT INSERTED.[id], INSERTED.[name] FROM src AS s WHERE") {
+	up.ReturningTypes = outputTypes[tuser](sqlgen.MSSQL, up.Returning)
+	q, _, err := up.Build(sqlgen.MSSQL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(q, "OUTPUT INSERTED.[id], INSERTED.[name] INTO @inserted FROM src AS s WHERE") {
 		t.Errorf("MSSQL OUTPUT/FROM order: %q", q)
+	}
+}
+
+// TestOutputTypes: the table-variable column types come from the Go types of
+// the model's fields, with text unbounded; other dialects need none.
+func TestOutputTypes(t *testing.T) {
+	type typed struct {
+		ID      int64
+		Name    string
+		Nick    *string
+		Small   int16
+		Ok      bool
+		Data    []byte
+		Created time.Time
+		Extra   any
+	}
+	cols := []string{"id", "name", "nick", "small", "ok", "data", "created", "extra"}
+	got := outputTypes[typed](sqlgen.MSSQL, cols)
+	want := []string{"BIGINT", "NVARCHAR(MAX)", "NVARCHAR(MAX)", "INT", "BIT", "VARBINARY(MAX)", "DATETIME2", "NVARCHAR(MAX)"}
+	if !slices.Equal(got, want) {
+		t.Errorf("outputTypes = %v, want %v", got, want)
+	}
+	if got := outputTypes[typed](sqlgen.Postgres, cols); got != nil {
+		t.Errorf("outputTypes on a RETURNING dialect = %v, want nil", got)
 	}
 }
 
