@@ -46,11 +46,11 @@ The channel name is passed as a bound parameter to `pg_notify`, so there is no i
 
 ## JSONB and array operators
 
-JSONB containment and the array operators live in the `liteorm.org/query` package and are gated to Postgres: building them against another dialect fails at build time rather than producing opaque SQL. Path keys and values are always bound parameters — never interpolated.
+JSONB containment and the array operators live in the `liteorm.org/query` package and are gated to Postgres: building them against another dialect fails at build time rather than producing opaque SQL. JSON key extraction is gated the same way, to SQLite and Postgres. Path keys and values are always bound parameters — never interpolated.
 
 ### JSON path extraction and containment
 
-`query.JSON` names a JSON/JSONB column. Drill into object keys with `Key`, then compare the extracted text or test containment. Path extraction (`->` / `->>`) works on both Postgres and SQLite; the `@>` containment operator (`Contains`) is Postgres-only.
+`query.JSON` names a JSON/JSONB column. Drill into object keys with `Key`, then compare the extracted text or test containment. Path extraction (`->` / `->>`, `FeatJSONPath`) runs on SQLite and Postgres only, and is rejected at build time on MySQL and SQL Server; the `@>` containment operator (`Contains`) is Postgres-only.
 
 ```go
 import "liteorm.org/query"

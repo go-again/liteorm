@@ -20,13 +20,16 @@ rows, err := query.Select[User](db).
 `WithRecursive(name, sub)` builds a **recursive CTE** — the recursive arm refers back to the CTE name (via a raw `Join`), and the two arms are combined with `UnionAll`. This is how you walk a tree or graph in one round trip:
 
 ```go
-anchor := query.Select[Category](db).Where("id = ?", rootID)
+anchor := query.Select[Category](db).Filter(query.Col[int64]("id").Eq(rootID))
 recurse := query.Select[Category](db).Join("JOIN subtree ON categories.parent_id = subtree.id")
 subtree, err := query.Select[Category](db).
 	WithRecursive("subtree", anchor.UnionAll(recurse)).
 	From("subtree").
+	Order(query.Asc(query.Col[int64]("id"))).
 	All(ctx) // the root and all its descendants
 ```
+
+The same code runs on all four backends: it renders `WITH RECURSIVE` on SQLite, Postgres and MySQL (the dialects with `FeatRecursiveKeyword`) and a plain `WITH` on SQL Server, whose recursive CTEs take no keyword. Keep the recursive arm within what every backend accepts — a `UNION ALL` of an anchor and an inner join back to the CTE — and it stays portable.
 
 CTEs are gated by `FeatCTE` — every backend supports them — and a CTE body may have a different row type than the enclosing query, so its placeholders renumber into the outer statement automatically.
 

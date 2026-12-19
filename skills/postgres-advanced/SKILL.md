@@ -29,7 +29,7 @@ for {
 
 ## JSONB operators
 
-`query.JSON("col")` drills into object keys, then compares the extracted text or tests containment. Keys and values are always bound parameters.
+`query.JSON("col")` drills into object keys, then compares the extracted text or tests containment. Keys and values are always bound parameters. Key extraction (`->`/`->>`, `FeatJSONPath`) also runs on SQLite; MySQL and SQL Server reject it at build time. `Contains` (`@>`) is Postgres-only.
 
 ```go
 import "liteorm.org/query"
