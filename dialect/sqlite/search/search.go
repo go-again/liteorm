@@ -1,13 +1,19 @@
 // Package search adds vector (sqlite-vec), full-text (FTS5), and hybrid
 // (reciprocal-rank-fusion) search to liteorm's SQLite backend, over the typed
 // surface of the sibling driver gosqlite.org. It is SQLite-specific and
-// capability-gated: every constructor takes a liteorm.Session opened by
-// liteorm.org/dialect/sqlite and returns ErrUnsupportedBackend for any other
-// dialect.
+// capability-gated: the typed searches ([For]) take any SQLite session — the
+// database opened by liteorm.org/dialect/sqlite, a transaction or pinned
+// connection on it, or a remote quicSQL handle — and the low-level constructors
+// need the database opened in-process. Both return ErrUnsupportedBackend for a
+// session on any other dialect. Every search takes a result count k, which must
+// be positive.
 //
-// Indexes are keyed by your model's int64 primary key — the canonical recipe is
-// "your table owns the rows, the sidecar index owns the embeddings/terms, the
-// primary key ties them together." A search returns ranked keys (or scored
+// Indexes are keyed by your model's primary key — the canonical recipe is "your
+// table owns the rows, the sidecar index owns the embeddings/terms, the primary
+// key ties them together." A full-text index needs an integer primary key (FTS5
+// is keyed by the rowid); a vector index also accepts a single-column
+// non-integer key, such as a string. The low-level Vector and FullText types are
+// keyed by int64. A search returns ranked keys (or scored
 // keys); Fetch fetches the model rows by key, preserving rank order. Hybrid runs
 // a vector KNN and a full-text query and fuses the two rankings with
 // reciprocal-rank-fusion.
@@ -16,6 +22,7 @@ package search
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"gosqlite.org/fts"
 	"gosqlite.org/fusion"
@@ -25,8 +32,10 @@ import (
 	"liteorm.org/query"
 )
 
-// ErrUnsupportedBackend is returned by a constructor when the session was not
-// opened by liteorm.org/dialect/sqlite (the advanced features are SQLite-only).
+// ErrUnsupportedBackend is returned for a session on a dialect other than SQLite,
+// and by a low-level constructor for a session that is not the database opened
+// in-process by liteorm.org/dialect/sqlite (the advanced features are
+// SQLite-only).
 var ErrUnsupportedBackend = errors.New("liteorm/search: session is not a SQLite database opened by dialect/sqlite")
 
 // Metric mirrors gosqlite/vec's distance functions. Cosine is the usual choice
@@ -75,6 +84,7 @@ func (v *Vector) Add(ctx context.Context, key int64, embedding []float32) error 
 }
 
 // Search returns the k nearest model keys to the query embedding, nearest first.
+// k must be positive.
 func (v *Vector) Search(ctx context.Context, query []float32, k int) ([]int64, error) {
 	scored, err := v.SearchScored(ctx, query, k)
 	if err != nil {
@@ -86,6 +96,9 @@ func (v *Vector) Search(ctx context.Context, query []float32, k int) ([]int64, e
 // SearchScored is Search but also reports each neighbour's raw distance (smaller
 // is nearer).
 func (v *Vector) SearchScored(ctx context.Context, query []float32, k int) ([]Scored, error) {
+	if err := checkK(k); err != nil {
+		return nil, err
+	}
 	ns, err := v.tbl.KNNSlice(ctx, query, k)
 	if err != nil {
 		return nil, err
@@ -123,27 +136,24 @@ func (f *FullText) Add(ctx context.Context, key int64, text string) error {
 }
 
 // Search returns up to k model keys matching the query, best (BM25) rank first.
+// k must be positive; only the k best hits are read from the index.
 func (f *FullText) Search(ctx context.Context, q Query, k int) ([]int64, error) {
-	hits, err := f.idx.SearchSlice(ctx, q, fts.WithRanking())
+	scored, err := f.SearchScored(ctx, q, k)
 	if err != nil {
 		return nil, err
 	}
-	if k > 0 && len(hits) > k {
-		hits = hits[:k]
-	}
-	out := make([]int64, len(hits))
-	for i, h := range hits {
-		out[i] = h.Key
-	}
-	return out, nil
+	return keys(scored), nil
 }
 
 // Hybrid runs a vector KNN and a full-text query, then fuses the two rankings
 // with reciprocal rank fusion (RRF). The result is ordered by descending fusion
-// score (larger is better) and capped at k. RRF lets a key that ranks well in
+// score (larger is better) and capped at k, which must be positive. RRF lets a key that ranks well in
 // either modality surface, while one that ranks well in both surfaces highest —
 // without tuning a brittle score-scale blend.
 func Hybrid(ctx context.Context, v *Vector, f *FullText, embedding []float32, q Query, k int, opts ...Option) ([]Scored, error) {
+	if err := checkK(k); err != nil {
+		return nil, err
+	}
 	vkeys, err := v.Search(ctx, embedding, k)
 	if err != nil {
 		return nil, err
@@ -197,6 +207,14 @@ func Fetch[T any](ctx context.Context, sess liteorm.Session, keys []int64) ([]T,
 // or Hybrid), preserving order.
 func FetchScored[T any](ctx context.Context, sess liteorm.Session, scored []Scored) ([]T, error) {
 	return Fetch[T](ctx, sess, keys(scored))
+}
+
+// checkK rejects a non-positive result count, the same way on every search path.
+func checkK(k int) error {
+	if k <= 0 {
+		return fmt.Errorf("search: k must be positive, got %d", k)
+	}
+	return nil
 }
 
 func keys(s []Scored) []int64 {

@@ -5,7 +5,7 @@ description: Use when adding vector (sqlite-vec), full-text (FTS5), or hybrid RR
 
 # SQLite search
 
-Import `liteorm.org/dialect/sqlite/search`. These features are SQLite-only and capability-gated: the helpers take a session opened by `liteorm.org/dialect/sqlite` and return `search.ErrUnsupportedBackend` for any other dialect. Every index is a sidecar table keyed by the model's primary key.
+Import `liteorm.org/dialect/sqlite/search`. These features are SQLite-only and capability-gated: `search.For[T]` takes any SQLite session (the DB, a transaction, a pinned connection, a remote quicSQL handle), the low-level constructors need the DB opened in-process by `liteorm.org/dialect/sqlite`, and both return `search.ErrUnsupportedBackend` for any other dialect. Every index is a sidecar table keyed by the model's primary key.
 
 ## Declarative (recommended)
 
@@ -39,7 +39,8 @@ for _, h := range near { use(h.Model, h.Score) }
 
 - `h.Score`: vector distance for `.Vector` (smaller nearer), BM25 rank for `.FullText`, RRF score for `.Hybrid` (larger better).
 - Soft-deleted rows are excluded automatically (loaded through the orm Repo).
-- More than one index of a kind → disambiguate with `search.For[Article](db).Field("FieldName")`.
+- More than one index of a kind → disambiguate with `search.For[Article](db).Field("FieldName")`. With `.Hybrid`, `Field` picks each kind's index covering that field; a kind with no index on it falls back to its only index (several → ambiguity error).
+- `k` must be positive: every search returns an error for `k <= 0`.
 
 ### Declaring: method or tags
 
@@ -132,7 +133,7 @@ On an INTEGER PRIMARY KEY table `rowid` is an alias of the PK column, so a Rowid
 - Declarative trigger-mode keeps the index current on all writes; **hook-mode** indexes only sync through the orm Repo — a raw `query` insert won't be indexed.
 - `Score` is larger-is-better for `.Hybrid` (RRF) but smaller-is-nearer for `.Vector`/`SearchScored` (distance). Don't compare across them.
 - Full-text requires an `int64` primary key (FTS5 is keyed by the integer rowid; a string-PK model errors at migrate). Vector search supports both `int64` and string PKs.
-- A helper on a non-`dialect/sqlite` session returns `ErrUnsupportedBackend`.
+- A search on a non-SQLite session (Postgres, MySQL, SQL Server) returns `ErrUnsupportedBackend`; the low-level constructors also return it for a transaction or remote session.
 - **Virtual tables don't honor `ON CONFLICT`.** A vtab's `xUpdate` callback sees an INSERT but not the statement's `ON CONFLICT … DO NOTHING` clause (spellfix1, FTS5, sqlite-vec all ignore it), so an `Upsert(..., OnConflict(...).DoNothing())` against a vtab won't dedup. For idempotent inserts use `Create` and swallow the duplicate — `if err := repo.Create(ctx, &v); err != nil && !errors.Is(err, liteorm.ErrUniqueViolation) { return err }` — or, for a spellfix1 vocabulary, `search.NewSpellfix(...).Add(ctx, words...)`, whose vocabulary is a set — the spellfix1 virtual table drops duplicate words.
 
 ## Deeper

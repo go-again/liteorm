@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -43,11 +44,18 @@ func (s *Searcher[T]) Field(name string) *Searcher[T] { c := *s; c.field = name;
 // Vector runs a nearest-neighbour search over T's vector index, nearest first.
 // Soft-deleted models are excluded.
 func (s *Searcher[T]) Vector(ctx context.Context, query []float32, k int) ([]Hit[T], error) {
+	if err := checkK(k); err != nil {
+		return nil, err
+	}
 	spec, err := targetSpec[T](dialect.SearchVector, "vector", s.field)
 	if err != nil {
 		return nil, err
 	}
-	if isRemote(s.sess) { // no local *gosqlite.DB: run the KNN as SQL on the server
+	viaSQL, err := runsAsSQL(s.sess)
+	if err != nil {
+		return nil, err
+	}
+	if viaSQL { // no local *gosqlite.DB: run the KNN as SQL
 		items, err := vectorScoredSQL(ctx, s.sess, spec, query, k)
 		if err != nil {
 			return nil, err
@@ -71,11 +79,18 @@ func (s *Searcher[T]) Vector(ctx context.Context, query []float32, k int) ([]Hit
 // FullText runs a full-text search over T's FTS index, best (BM25) rank first.
 // Soft-deleted models are excluded.
 func (s *Searcher[T]) FullText(ctx context.Context, q Query, k int) ([]Hit[T], error) {
+	if err := checkK(k); err != nil {
+		return nil, err
+	}
 	spec, err := targetSpec[T](dialect.SearchFullText, "full-text", s.field)
 	if err != nil {
 		return nil, err
 	}
-	if isRemote(s.sess) { // no local *gosqlite.DB: run the MATCH as SQL on the server
+	viaSQL, err := runsAsSQL(s.sess)
+	if err != nil {
+		return nil, err
+	}
+	if viaSQL { // no local *gosqlite.DB: run the MATCH as SQL
 		items, err := ftsScoredSQL(ctx, s.sess, spec, q, k)
 		if err != nil {
 			return nil, err
@@ -96,16 +111,23 @@ func (s *Searcher[T]) FullText(ctx context.Context, q Query, k int) ([]Hit[T], e
 // Hybrid runs a vector and a full-text search over T's indexes and fuses the
 // rankings with reciprocal rank fusion (larger score is better). Soft-deleted
 // models are excluded. The RRF tuning options (WithK, WithWeights) pass via fuse.
+//
+// Field picks the index of each kind that covers the named field. When the field
+// is covered by an index of one kind only, the other kind uses its index if T
+// declares exactly one of that kind; more than one is ambiguous and an error.
 func (s *Searcher[T]) Hybrid(ctx context.Context, query []float32, q Query, k int, fuse ...Option) ([]Hit[T], error) {
-	vspec, err := targetSpec[T](dialect.SearchVector, "vector", s.field)
+	if err := checkK(k); err != nil {
+		return nil, err
+	}
+	vspec, fspec, err := hybridSpecs[T](s.field)
 	if err != nil {
 		return nil, err
 	}
-	fspec, err := targetSpec[T](dialect.SearchFullText, "full-text", s.field)
+	viaSQL, err := runsAsSQL(s.sess)
 	if err != nil {
 		return nil, err
 	}
-	if isRemote(s.sess) { // no local *gosqlite.DB: run both searches as SQL, fuse in Go
+	if viaSQL { // no local *gosqlite.DB: run both searches as SQL, fuse in Go
 		return hybridSQL[T](ctx, s.sess, vspec, fspec, query, q, k, fuse...)
 	}
 	v, err := openVectorSpec(s.sess, vspec)
@@ -201,12 +223,12 @@ func knnKeyed[T any](ctx context.Context, sess liteorm.Session, spec dialect.Sea
 // SearchScored runs a full-text query and returns each matching key with its BM25
 // rank (the scored counterpart of [FullText.Search]).
 func (f *FullText) SearchScored(ctx context.Context, q Query, k int) ([]Scored, error) {
-	hits, err := f.idx.SearchSlice(ctx, q, fts.WithRanking())
-	if err != nil {
+	if err := checkK(k); err != nil {
 		return nil, err
 	}
-	if k > 0 && len(hits) > k {
-		hits = hits[:k]
+	hits, err := f.idx.SearchSlice(ctx, q, fts.WithRanking(), fts.WithLimit(k))
+	if err != nil {
+		return nil, err
 	}
 	out := make([]Scored, len(hits))
 	for i, h := range hits {
@@ -263,6 +285,9 @@ func loadHits[T any](ctx context.Context, sess liteorm.Session, items []scoredKe
 	return out, nil
 }
 
+// errNoIndex reports that no index of the requested kind matched.
+var errNoIndex = errors.New("no index matching the request")
+
 // targetSpec resolves the one search spec of the given kind for T, using the
 // optional field name to disambiguate when the model declares more than one.
 func targetSpec[T any](kind dialect.SearchKind, label, field string) (dialect.SearchSpec, error) {
@@ -289,9 +314,34 @@ func targetSpec[T any](kind dialect.SearchKind, label, field string) (dialect.Se
 		found = &sp
 	}
 	if found == nil {
-		return dialect.SearchSpec{}, fmt.Errorf("search: %T has no %s index matching the request", *new(T), label)
+		return dialect.SearchSpec{}, fmt.Errorf("search: %T has no %s index matching the request: %w", *new(T), label, errNoIndex)
 	}
 	return *found, nil
+}
+
+// hybridSpecs resolves the vector and full-text specs for a Hybrid search. With
+// a field, each kind takes its index covering that field; a kind with no such
+// index falls back to its only index (still an error if it has several). The
+// field must be covered by at least one of the two kinds.
+func hybridSpecs[T any](field string) (vspec, fspec dialect.SearchSpec, err error) {
+	vspec, verr := targetSpec[T](dialect.SearchVector, "vector", field)
+	fspec, ferr := targetSpec[T](dialect.SearchFullText, "full-text", field)
+	if field != "" {
+		vmiss, fmiss := errors.Is(verr, errNoIndex), errors.Is(ferr, errNoIndex)
+		if vmiss && fmiss {
+			return vspec, fspec, fmt.Errorf("search: %T has no vector or full-text index on field %q", *new(T), field)
+		}
+		if vmiss {
+			vspec, verr = targetSpec[T](dialect.SearchVector, "vector", "")
+		}
+		if fmiss {
+			fspec, ferr = targetSpec[T](dialect.SearchFullText, "full-text", "")
+		}
+	}
+	if verr != nil {
+		return vspec, fspec, verr
+	}
+	return vspec, fspec, ferr
 }
 
 func metricToken(s string) Metric {
