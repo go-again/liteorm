@@ -1,6 +1,6 @@
 # Observability
 
-LiteORM logs every statement through `log/slog` (see [logging](logging.md)), and for tracing, metrics, or audit it exposes one seam: an **observer** invoked around every statement, on a `*liteorm.DB` and on any transaction started from it. LiteORM's own statement logging rides on the same event, so an observer sees exactly what the logger sees — the SQL, the bind arguments, the elapsed time, the rows affected, and the error.
+LiteORM logs every statement through `log/slog` (see [logging](logging.md)), and for tracing, metrics, or audit it exposes one seam: an **observer** invoked around every statement, on a `*liteorm.DB`, on any transaction started from it, and on any handle pinned to one of its connections (`DB.RunPinned`, `sqlite.Pin`, `sqlite.PinConn`). LiteORM's own statement logging rides on the same event, so an observer sees exactly what the logger sees — the SQL, the bind arguments, the elapsed time, the rows affected, and the error.
 
 An observer implements two methods:
 

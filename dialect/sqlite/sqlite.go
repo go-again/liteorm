@@ -8,12 +8,15 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	gosqlite "gosqlite.org"
 	"gosqlite.org/vfs/crypto"
+	"gosqlite.org/vfs/mvcc"
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqladapter"
 	"liteorm.org/internal/sqlgen"
@@ -22,9 +25,12 @@ import (
 // Open opens a SQLite database and returns a liteorm.DB on the SQLite dialect.
 // The dsn selects local or remote by shape:
 //
-//   - A local path or file: URI ("app.db", ":memory:", "file:app.db?…") opens an
-//     in-process database via gosqlite.org with the production pragma preset
-//     (WAL + busy_timeout=5s + foreign_keys=on).
+//   - A local path or file: URI ("app.db", "file:app.db?…") opens an in-process
+//     database via gosqlite.org with the production pragma preset (WAL +
+//     busy_timeout=5s + foreign_keys=on). ":memory:" opens an in-memory database
+//     shared by every connection of the returned handle and released by Close
+//     (see OpenConfig); it takes the same preset except WAL, as its journal is
+//     always in memory.
 //
 //   - A URL-scheme DSN whose scheme is not "file" — e.g.
 //     "quicsql://host:7777/app?transport=h2&token=…" — opens a REMOTE quicSQL
@@ -72,12 +78,84 @@ func isRemoteDSN(dsn string) bool {
 // custom VFS or non-default pragmas/pool sizing. The returned liteorm.DB carries
 // the SQLite dialect. For at-rest encryption use OpenEncrypted or
 // OpenEncryptedConfig, which register the cipher VFS for you.
+//
+// An in-memory configuration — Path ":memory:" or "file::memory:", or Mode
+// ModeMemory without CacheShared, and no VFS — opens one in-memory database for
+// the whole handle: every pooled connection sees the same data, the database is
+// private to this handle (a second Open(":memory:") starts empty), it survives
+// idle connections being closed, and it is released by Close. Readers see the
+// last committed state while a write transaction is open on another connection,
+// and writes serialize as they do on a file. The journal of an in-memory
+// database is always kept in memory, so a JournalMode pragma is ignored.
 func OpenConfig(cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error) {
+	if isPrivateMemory(cfg) {
+		return openMemory(cfg, opts...)
+	}
 	g, err := gosqlite.Open(cfg)
 	if err != nil {
 		return nil, err
 	}
 	return liteorm.New(&conn{gdb: g}, sqlgen.SQLite, opts...), nil
+}
+
+// isPrivateMemory reports whether cfg asks for SQLite's plain in-memory database,
+// which is private to each connection. A named shared-cache memory database is
+// process-wide by request and is opened as given.
+func isPrivateMemory(cfg gosqlite.Config) bool {
+	if cfg.VFS != "" || cfg.Cache == gosqlite.CacheShared {
+		return false
+	}
+	return cfg.Path == gosqlite.InMemory || cfg.Path == "file::memory:" || cfg.Mode == gosqlite.ModeMemory
+}
+
+// openMemory opens an in-memory database shared by every connection of one
+// handle. The pages live in a multi-version in-memory VFS registered for this
+// handle alone (readers keep a committed snapshot while a writer works, as WAL
+// gives a file). The VFS drops a database once no connection has it open, so a
+// keeper connection outside the pool holds it for the handle's lifetime; Close
+// releases the keeper, drains the pool and unregisters the VFS.
+func openMemory(cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error) {
+	name, fs, err := mvcc.New(mvcc.Options{})
+	if err != nil {
+		return nil, err
+	}
+	var closer io.Closer = fs
+	if cfg.VFSCloser != nil {
+		closer = closers{fs, cfg.VFSCloser}
+	}
+	cfg.Path = "/main" // a leading slash shares the database across the VFS's connections
+	cfg.Mode = ""
+	cfg.VFS = name
+	cfg.VFSCloser = closer
+	cfg.Pragmas.JournalMode = ""
+	g, err := gosqlite.Open(cfg) // closes cfg.VFSCloser itself on failure
+	if err != nil {
+		return nil, err
+	}
+	kcfg := cfg
+	kcfg.VFSCloser = nil
+	kc, err := gosqlite.NewConnector(gosqlite.BuildDSN(kcfg))
+	if err == nil {
+		var keep driver.Conn
+		if keep, err = kc.Connect(context.Background()); err == nil {
+			return liteorm.New(&conn{gdb: g, keep: keep}, sqlgen.SQLite, opts...), nil
+		}
+	}
+	_ = g.Close()
+	return nil, fmt.Errorf("liteorm/sqlite: open in-memory keeper connection: %w", err)
+}
+
+// closers closes each in order, returning the first error.
+type closers []io.Closer
+
+func (cs closers) Close() error {
+	var first error
+	for _, c := range cs {
+		if err := c.Close(); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 // OpenEncrypted opens an at-rest-encrypted SQLite database at path using the
@@ -144,7 +222,8 @@ func Conn(sess liteorm.Session) (*gosqlite.DB, bool) {
 // physical connection) and as the gosqlite *Conn — the receiver for connection-
 // scoped features such as the SESSION/changeset extension. Call release when
 // done to return the connection to the pool; until then the *Conn stays valid.
-// sess must be a *liteorm.DB opened by this package (not a transaction).
+// sess must be a *liteorm.DB opened by this package (not a transaction). The
+// bound DB inherits sess's logger, WithSQLArgs and observers.
 func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosqlite.Conn, release func() error, err error) {
 	parent, ok := sess.(*liteorm.DB)
 	if !ok {
@@ -169,11 +248,19 @@ func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosq
 		_ = sc.Close()
 		return nil, nil, nil, err
 	}
-	// Inherit the source DB's logging configuration so statements on the pinned
-	// connection (e.g. SESSION/changeset capture) log through the same logger,
-	// honoring WithLogger and WithSQLArgs rather than falling back to defaults.
-	return liteorm.New(&pinnedConn{sc: sc}, sqlgen.SQLite,
-		liteorm.WithLogger(parent.Logger()), liteorm.WithSQLArgs(parent.LogArgs())), gc, sc.Close, nil
+	return liteorm.New(&pinnedConn{sc: sc}, sqlgen.SQLite, inheritOptions(parent)...), gc, sc.Close, nil
+}
+
+// inheritOptions carries parent's statement observability onto a handle bound to
+// one of its connections: the logger, the WithSQLArgs setting and the observers.
+// Statements on the bound handle (e.g. SESSION/changeset capture) are then logged
+// and observed exactly as on parent.
+func inheritOptions(parent *liteorm.DB) []liteorm.Option {
+	return []liteorm.Option{
+		liteorm.WithLogger(parent.Logger()),
+		liteorm.WithSQLArgs(parent.LogArgs()),
+		liteorm.WithObserver(parent.Observers()...),
+	}
 }
 
 // PinConn acquires a single dedicated connection from sess's pool and returns it
@@ -182,7 +269,8 @@ func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosq
 // writes can join a transaction the caller drives on this connection (it is how
 // liteorm.org/dialect/sqlite/lob's InTx makes content writes atomic with the row).
 // Call release to return the connection to the pool. sess must be a *liteorm.DB
-// opened by this package; the bound DB inherits sess's logger and WithSQLArgs.
+// opened by this package; the bound DB inherits sess's logger, WithSQLArgs and
+// observers.
 func PinConn(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, sc *sql.Conn, release func() error, err error) {
 	parent, ok := sess.(*liteorm.DB)
 	if !ok {
@@ -196,15 +284,15 @@ func PinConn(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, sc *
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	bound = liteorm.New(&pinnedConn{sc: sc}, sqlgen.SQLite,
-		liteorm.WithLogger(parent.Logger()), liteorm.WithSQLArgs(parent.LogArgs()))
+	bound = liteorm.New(&pinnedConn{sc: sc}, sqlgen.SQLite, inheritOptions(parent)...)
 	return bound, sc, sc.Close, nil
 }
 
 // conn adapts a *gosqlite.DB (which embeds *sql.DB) to liteorm.Querier +
 // liteorm.Beginner + io.Closer.
 type conn struct {
-	gdb *gosqlite.DB
+	gdb  *gosqlite.DB
+	keep driver.Conn // holds an in-memory database open for the handle's lifetime; nil otherwise
 }
 
 // pinnedConn adapts a single pooled *sql.Conn to the core contracts via the
@@ -277,8 +365,17 @@ func (c *conn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx,
 	return sqladapter.BeginTx(ctx, c.gdb.DB, sqlgen.SQLite, normalizeError, opts)
 }
 
-// Close drains the pool and releases any gosqlite VFS handles.
-func (c *conn) Close() error { return c.gdb.Close() }
+// Close drains the pool and releases any gosqlite VFS handles. An in-memory
+// database's keeper connection closes first, so the VFS is free to unregister.
+func (c *conn) Close() error {
+	if c.keep != nil {
+		if err := c.keep.Close(); err != nil {
+			return err
+		}
+		c.keep = nil
+	}
+	return c.gdb.Close()
+}
 
 // Stats reports the database/sql connection-pool statistics of the underlying
 // gosqlite pool, satisfying liteorm.StatsProvider.
@@ -317,8 +414,11 @@ func normalizeError(err error) error {
 	default:
 		return err
 	}
+	// Extended codes first: a few share a primary code with a different meaning
+	// (SQLITE_BUSY_SNAPSHOT is a BUSY, but it reports a snapshot conflict that only
+	// a retry of the whole transaction resolves, not a lock wait).
 	switch ext {
-	case 2067, 1555: // SQLITE_CONSTRAINT_UNIQUE / _PRIMARYKEY
+	case 2067, 1555, 2579: // SQLITE_CONSTRAINT_UNIQUE / _PRIMARYKEY / _ROWID
 		return fmt.Errorf("%w: %w", liteorm.ErrUniqueViolation, err)
 	case 787: // SQLITE_CONSTRAINT_FOREIGNKEY
 		return fmt.Errorf("%w: %w", liteorm.ErrForeignKey, err)
@@ -326,6 +426,8 @@ func normalizeError(err error) error {
 		return fmt.Errorf("%w: %w", liteorm.ErrNotNull, err)
 	case 275: // SQLITE_CONSTRAINT_CHECK
 		return fmt.Errorf("%w: %w", liteorm.ErrCheck, err)
+	case 517: // SQLITE_BUSY_SNAPSHOT
+		return fmt.Errorf("%w: %w", liteorm.ErrSerialization, err)
 	}
 	switch ext & 0xff {
 	case 5, 6: // SQLITE_BUSY / SQLITE_LOCKED

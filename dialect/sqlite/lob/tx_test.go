@@ -7,6 +7,7 @@ import (
 	"io"
 	"testing"
 
+	"liteorm.org/dialect/sqlite"
 	"liteorm.org/dialect/sqlite/lob"
 	"liteorm.org/orm"
 )
@@ -135,5 +136,55 @@ func TestLOB_InTx_DropAtomic(t *testing.T) {
 	}
 	if n := scalarInt(t, db, "SELECT count(*) FROM ovdocs_content_objects"); n != 0 {
 		t.Fatalf("after committed DropTx, objects = %d, want 0", n)
+	}
+}
+
+// TestLOB_InTx_CancelledContextRollsBack: when the caller's context is cancelled
+// inside the callback, InTx still rolls the transaction back, so the connection
+// it pinned goes back to the pool clean. With a single-connection pool the next
+// transaction runs on that same connection: it must start normally and must not
+// see the rolled-back row.
+func TestLOB_InTx_CancelledContextRollsBack(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	g, _ := sqlite.Conn(db)
+	g.SetMaxOpenConns(1)
+	if err := orm.AutoMigrate[ovdoc](ctx, db); err != nil {
+		t.Fatalf("automigrate: %v", err)
+	}
+
+	cctx, cancel := context.WithCancel(ctx)
+	err := lob.InTx(cctx, db, func(tx *lob.Tx) error {
+		d := &ovdoc{}
+		if err := orm.NewRepo[ovdoc](tx.Session()).Create(cctx, d); err != nil {
+			return err
+		}
+		w, err := lob.OpenTx(cctx, tx, d, "Content")
+		if err != nil {
+			return err
+		}
+		if _, err := w.WriteAt([]byte("doomed"), 0); err != nil {
+			return err
+		}
+		cancel()
+		return cctx.Err()
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("InTx err = %v, want context.Canceled", err)
+	}
+
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatalf("next transaction on the pooled connection: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if n, err := orm.NewRepo[ovdoc](tx).Count(ctx); err != nil || n != 0 {
+		t.Fatalf("rolled-back rows visible: n=%d err=%v", n, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := scalarInt(t, db, "SELECT count(*) FROM ovdocs_content_objects"); n != 0 {
+		t.Fatalf("rolled-back content persisted: %d objects", n)
 	}
 }

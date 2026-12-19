@@ -3,12 +3,13 @@ package lob
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io"
 	"reflect"
+	"time"
 
-	gosqlite "gosqlite.org"
 	"gosqlite.org/blobstore"
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
@@ -27,7 +28,7 @@ type TxWriter interface {
 // content writes, so they commit or roll back together.
 type Tx struct {
 	sess *liteorm.DB
-	g    *gosqlite.DB
+	l    local
 	sc   *sql.Conn
 }
 
@@ -43,11 +44,15 @@ func (tx *Tx) Session() liteorm.Session { return tx.sess }
 // both. This closes the gap that plain lob.Open content writes are not part of an
 // ORM transaction.
 //
+// The rollback runs even when ctx is cancelled, so the pinned connection returns
+// to the pool without an open transaction; if the rollback itself fails, the
+// connection is discarded rather than reused.
+//
 // Run AutoMigrate before the first InTx (so the content store is already
 // provisioned) and keep the pool at more than one connection (the default), since
 // the transaction holds one connection for its duration.
 func InTx(ctx context.Context, sess liteorm.Session, fn func(tx *Tx) error) error {
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return ErrUnsupportedBackend
 	}
@@ -62,10 +67,10 @@ func InTx(ctx context.Context, sess liteorm.Session, fn func(tx *Tx) error) erro
 	committed := false
 	defer func() {
 		if !committed {
-			_, _ = sc.ExecContext(ctx, "ROLLBACK")
+			rollbackOrDiscard(ctx, sc)
 		}
 	}()
-	if err := fn(&Tx{sess: bound, g: g, sc: sc}); err != nil {
+	if err := fn(&Tx{sess: bound, l: l, sc: sc}); err != nil {
 		return err
 	}
 	if _, err := sc.ExecContext(ctx, "COMMIT"); err != nil {
@@ -73,6 +78,23 @@ func InTx(ctx context.Context, sess liteorm.Session, fn func(tx *Tx) error) erro
 	}
 	committed = true
 	return nil
+}
+
+// rollbackTimeout bounds the rollback InTx issues after a failed transaction.
+const rollbackTimeout = 5 * time.Second
+
+// rollbackOrDiscard rolls back the transaction open on sc. The rollback must run
+// even when ctx is already cancelled (often the very reason the transaction
+// failed), so it uses a context detached from ctx's cancellation, bounded by
+// rollbackTimeout. If the rollback still fails, the connection is discarded
+// instead of returning to the pool with the transaction open: a Raw callback
+// returning driver.ErrBadConn makes database/sql close it.
+func rollbackOrDiscard(ctx context.Context, sc *sql.Conn) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+	defer cancel()
+	if _, err := sc.ExecContext(rctx, "ROLLBACK"); err != nil {
+		_ = sc.Raw(func(any) error { return driver.ErrBadConn })
+	}
 }
 
 // OpenTx returns an io.WriterAt over the row's content, allocating the backing
@@ -84,7 +106,7 @@ func OpenTx[T any](ctx context.Context, tx *Tx, row *T, field string, opts ...Op
 	if err != nil {
 		return nil, err
 	}
-	st, err := storeForField(tx.g, b)
+	st, err := tx.l.storeForField(b)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +132,7 @@ func DropTx[T any](ctx context.Context, tx *Tx, row *T, field string) error {
 	if id == 0 {
 		return nil
 	}
-	st, err := storeForField(tx.g, b)
+	st, err := tx.l.storeForField(b)
 	if err != nil {
 		return err
 	}

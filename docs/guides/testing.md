@@ -4,7 +4,7 @@ LiteORM's CGo-free SQLite makes tests cheap: an in-memory database opens in micr
 
 ## In-memory SQLite
 
-Open an in-memory database with the literal path `:memory:` — no file, nothing to clean up, torn down when you close it. Migrate your models with `orm.AutoMigrate`, run the code under test, and close:
+Open an in-memory database with the literal path `:memory:` — no file, nothing to clean up, torn down when you close it. It is one database shared by every connection of the handle, so a transaction, a concurrent read, and any helper that borrows a pooled connection all see the same data. Migrate your models with `orm.AutoMigrate`, run the code under test, and close:
 
 ```go
 func newTestDB(t *testing.T) *liteorm.DB {
@@ -21,7 +21,7 @@ func newTestDB(t *testing.T) *liteorm.DB {
 }
 ```
 
-`sqlite.Open` applies the production pragma preset (WAL, a busy timeout, foreign keys) just as it does in production, so your tests exercise the same settings your app runs under. Registering the cleanup with `t.Cleanup` means every test that calls this helper closes its database automatically.
+`sqlite.Open` applies the same busy timeout and foreign-key enforcement it uses for a file, so your tests exercise the settings your app runs under. An in-memory database keeps its journal in memory rather than in WAL, but behaves the same way for concurrency: a reader sees the last committed state while another connection holds a write transaction open, and writers take turns. Registering the cleanup with `t.Cleanup` means every test that calls this helper closes its database automatically.
 
 ## One database per test
 

@@ -1,8 +1,8 @@
 # SQLite search
 
-The `liteorm.org/dialect/sqlite/search` package adds vector nearest-neighbour, full-text, and hybrid search to LiteORM's SQLite backend. These features are SQLite-only and capability-gated: the typed helpers and constructors take a `liteorm.Session` opened by `liteorm.org/dialect/sqlite` and return `search.ErrUnsupportedBackend` for any other dialect.
+The `liteorm.org/dialect/sqlite/search` package adds vector nearest-neighbour, full-text, and hybrid search to LiteORM's SQLite backend. These features are SQLite-only and capability-gated. The typed searches (`search.For[T]`) take any SQLite session — the database opened by `liteorm.org/dialect/sqlite`, a transaction or pinned connection on it, or a remote [quicSQL](quicsql.md) handle — and return `search.ErrUnsupportedBackend` for a session on any other dialect. The low-level constructors need the database opened in-process by `liteorm.org/dialect/sqlite` and return the same error otherwise.
 
-Every index is a *sidecar*: your table owns the rows, an FTS5 or vec0 table owns the terms or embeddings, and your model's `int64` primary key ties them together. There are two ways to drive that sidecar. The **declarative** layer (recommended) declares the index on the model and lets `AutoMigrate` provision it and keep it in sync; the **low-level** layer drives the sidecar by hand for callers that own its lifecycle.
+Every index is a *sidecar*: your table owns the rows, an FTS5 or vec0 table owns the terms or embeddings, and your model's primary key ties them together. A full-text index needs an integer primary key (FTS5 is keyed by the rowid); a vector index also accepts a single-column non-integer key, such as a string. There are two ways to drive that sidecar. The **declarative** layer (recommended) declares the index on the model and lets `AutoMigrate` provision it and keep it in sync; the **low-level** layer drives the sidecar by hand for callers that own its lifecycle.
 
 ## Declarative search (recommended)
 
@@ -46,7 +46,7 @@ for _, h := range near {
 }
 ```
 
-Soft-deleted rows drop out of results automatically — the searcher loads through the ORM, which honors the soft-delete scope. When a model declares more than one index of the same kind, pick one with `search.For[Article](db).Field("FieldName")`.
+Soft-deleted rows drop out of results automatically — the searcher loads through the ORM, which honors the soft-delete scope. When a model declares more than one index of the same kind, pick one with `search.For[Article](db).Field("FieldName")`. For `Hybrid`, `Field` picks the index of each kind that covers that field; if only one kind covers it, the other kind uses its index when the model declares exactly one of that kind (several are ambiguous and an error). The `k` argument is the number of results and must be positive: every search, typed or low-level, returns an error for `k <= 0` before running anything.
 
 ### Declaring indexes: method or tags
 

@@ -9,6 +9,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/dialect/sqlite"
+	"liteorm.org/internal/sqlgen"
 )
 
 // This file gives the search read-paths a SQL implementation for REMOTE sessions
@@ -19,11 +20,19 @@ import (
 // server owns those sidecars; the client only issues MATCH queries. Model loading
 // (loadHits) already runs as SQL, so it is reused unchanged.
 
-// isRemote reports whether sess is backed by a remote *sql.DB rather than a local
-// *gosqlite.DB — the seam that selects the SQL read-path over the native handles.
-func isRemote(sess liteorm.Session) bool {
-	_, ok := sqlite.Conn(sess)
-	return !ok
+// runsAsSQL selects the read path for sess. A database opened in-process by
+// dialect/sqlite uses the native vec/fts handles (false). Any other SQLite
+// session — a remote quicSQL handle, a transaction, a pinned connection — runs the
+// searches as SQL through the session (true). A session on another dialect has no
+// vec0/fts5 sidecars and returns ErrUnsupportedBackend.
+func runsAsSQL(sess liteorm.Session) (bool, error) {
+	if _, ok := sqlite.Conn(sess); ok {
+		return false, nil
+	}
+	if sess.Dialect() != sqlgen.SQLite {
+		return false, ErrUnsupportedBackend
+	}
+	return true, nil
 }
 
 // vecEncoding maps a SearchSpec encoding token to the gosqlite/vec encoding used

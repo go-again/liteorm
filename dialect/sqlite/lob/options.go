@@ -6,7 +6,6 @@ import (
 
 	"gosqlite.org/blobstore"
 	liteorm "liteorm.org"
-	"liteorm.org/dialect/sqlite"
 	"liteorm.org/orm"
 )
 
@@ -45,6 +44,18 @@ func collect(opts []Option) objOptions {
 	return o
 }
 
+// names lists the options that were set, by their constructor names.
+func (o objOptions) names() []string {
+	var out []string
+	if o.hasCompression {
+		out = append(out, "WithCompression")
+	}
+	if o.versioning != nil {
+		out = append(out, "WithVersioning")
+	}
+	return out
+}
+
 func (o objOptions) createOpts() []blobstore.CreateOption {
 	var out []blobstore.CreateOption
 	if o.hasCompression {
@@ -62,7 +73,7 @@ func (o objOptions) createOpts() []blobstore.CreateOption {
 // rewrites the object's chunks in one transaction, content preserved. The field
 // must be allocated (write something first) — ErrNotAllocated otherwise.
 func SetCompression[T any](ctx context.Context, sess liteorm.Session, row *T, field string, c orm.Compression) error {
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return ErrUnsupportedBackend
 	}
@@ -74,7 +85,7 @@ func SetCompression[T any](ctx context.Context, sess liteorm.Session, row *T, fi
 	if id == 0 {
 		return ErrNotAllocated
 	}
-	st, err := storeForField(g, b)
+	st, err := l.storeForField(b)
 	if err != nil {
 		return err
 	}

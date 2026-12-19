@@ -9,6 +9,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/orm"
 	"liteorm.org/query"
 )
@@ -49,6 +50,15 @@ func compressName(c orm.Compression) string {
 	}
 }
 
+// remoteOf returns the *sql.DB of a remote (quicSQL) SQLite session. Sessions on
+// other dialects are not remote SQLite even when database/sql backs them.
+func remoteOf(sess liteorm.Session) (*sql.DB, bool) {
+	if sess.Dialect() != sqlgen.SQLite {
+		return nil, false
+	}
+	return sqlite.RawDB(sess)
+}
+
 // withBlob runs fn against the blob-capable driver conn of a fresh pooled
 // connection.
 func withBlob(ctx context.Context, db *sql.DB, fn func(blobConn) error) error {
@@ -68,7 +78,7 @@ func ReadAll[T any](ctx context.Context, sess liteorm.Session, row *T, field str
 	if id == 0 {
 		return nil, ErrNotAllocated
 	}
-	if db, ok := sqlite.RawDB(sess); ok { // remote
+	if db, ok := remoteOf(sess); ok { // remote
 		var data []byte
 		err := withBlob(ctx, db, func(bc blobConn) error {
 			d, e := bc.BlobRead(ctx, b.store, id)
@@ -77,11 +87,11 @@ func ReadAll[T any](ctx context.Context, sess liteorm.Session, row *T, field str
 		})
 		return data, err
 	}
-	g, ok := sqlite.Conn(sess)
+	l, ok := localOf(sess)
 	if !ok {
 		return nil, ErrUnsupportedBackend
 	}
-	st, err := storeForField(g, b)
+	st, err := l.storeForField(b)
 	if err != nil {
 		return nil, err
 	}

@@ -163,3 +163,22 @@ func TestObserver_NoneIsFastPath(t *testing.T) {
 		t.Fatalf("fast path broke exec: res=%v err=%v", res, err)
 	}
 }
+
+// TestObserver_Accessor: Observers returns the registered observers in order, and
+// a DB built from them observes like the original.
+func TestObserver_Accessor(t *testing.T) {
+	var seen []string
+	a, b := &recObserver{name: "a", seen: &seen}, &recObserver{name: "b", seen: &seen}
+	db := New(&recConn{}, sqlgen.SQLite, WithObserver(a, b))
+	got := db.Observers()
+	if len(got) != 2 || got[0] != a || got[1] != b {
+		t.Fatalf("Observers() = %v, want [a b]", got)
+	}
+	got[0] = nil // a copy: mutating it must not touch db
+	if db.Observers()[0] != a {
+		t.Fatal("Observers() returned the DB's own slice")
+	}
+	if New(&recConn{}, sqlgen.SQLite).Observers() != nil {
+		t.Fatal("Observers() on a DB without observers should be nil")
+	}
+}

@@ -39,7 +39,7 @@ To open a database that is encrypted at rest, use `sqlite.OpenEncrypted(path, ke
 
 ### In-memory databases
 
-Pass `":memory:"` as the path for a private, in-process database that vanishes when the connection closes. It needs no file, applies the same pragmas, and is the fast, isolated default for tests:
+Pass `":memory:"` as the path for an in-process database that lives as long as the handle. Every pooled connection of that handle shares it, a second `Open(":memory:")` gets its own empty database, and `Close` releases it. It needs no file, enforces foreign keys and waits on a busy lock like a file database, and is the fast, isolated default for tests:
 
 ```go
 db, err := sqlite.Open(":memory:")

@@ -1,0 +1,216 @@
+// Package remotefake is a test double for a remote (quicSQL) SQLite server. It
+// is a database/sql connector whose connections forward every statement to a
+// local SQLite database (standing in for the server's), so the SQL paths of the
+// SQLite subpackages run for real, and which implement the driver-level wire
+// operations those subpackages reach through sql.Conn.Raw — large-object
+// transfer and changeset capture — in memory. A *sql.DB from Open, wrapped with
+// sqlite.WrapDB, is a remote session: sqlite.RawDB reports it and sqlite.Conn
+// does not.
+package remotefake
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"sync"
+
+	gosqlite "gosqlite.org"
+)
+
+// Server is the in-memory state behind the fake's wire operations, shared by
+// every connection of one Open.
+type Server struct {
+	mu     sync.Mutex
+	nextID int64
+	blobs  map[string]map[int64][]byte
+	calls  []string
+}
+
+// Calls returns the wire operations invoked so far, each formatted as
+// "Op(args)", in order.
+func (s *Server) Calls() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.calls)
+}
+
+// Blobs reports the number of large objects held in store.
+func (s *Server) Blobs(store string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.blobs[store])
+}
+
+func (s *Server) record(format string, args ...any) {
+	s.calls = append(s.calls, fmt.Sprintf(format, args...))
+}
+
+// Open returns a *sql.DB whose statements run against the SQLite database at
+// path, and the Server holding its wire-operation state. Close the *sql.DB when
+// done.
+func Open(path string) (*sql.DB, *Server, error) {
+	dsn := gosqlite.BuildDSN(gosqlite.Config{Path: path, Pragmas: gosqlite.RecommendedPragmas()})
+	inner, err := gosqlite.NewConnector(dsn)
+	if err != nil {
+		return nil, nil, err
+	}
+	srv := &Server{blobs: map[string]map[int64][]byte{}}
+	return sql.OpenDB(&connector{inner: inner, srv: srv}), srv, nil
+}
+
+type connector struct {
+	inner driver.Connector
+	srv   *Server
+}
+
+func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
+	ic, err := c.inner.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &Conn{inner: ic, srv: c.srv}, nil
+}
+
+func (c *connector) Driver() driver.Driver { return c.inner.Driver() }
+
+// Conn is one fake remote connection: SQL forwards to the local database, wire
+// operations run against the Server.
+type Conn struct {
+	inner   driver.Conn
+	srv     *Server
+	capture bool
+}
+
+func (c *Conn) Prepare(query string) (driver.Stmt, error) { return c.inner.Prepare(query) }
+func (c *Conn) Close() error                              { return c.inner.Close() }
+func (c *Conn) Begin() (driver.Tx, error) {
+	return c.BeginTx(context.Background(), driver.TxOptions{})
+}
+
+func (c *Conn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	return c.inner.(driver.ConnBeginTx).BeginTx(ctx, opts)
+}
+
+func (c *Conn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+	return c.inner.(driver.ConnPrepareContext).PrepareContext(ctx, query)
+}
+
+func (c *Conn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	return c.inner.(driver.ExecerContext).ExecContext(ctx, query, args)
+}
+
+func (c *Conn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	return c.inner.(driver.QueryerContext).QueryContext(ctx, query, args)
+}
+
+func (c *Conn) CheckNamedValue(nv *driver.NamedValue) error {
+	if ch, ok := c.inner.(driver.NamedValueChecker); ok {
+		return ch.CheckNamedValue(nv)
+	}
+	return driver.ErrSkip
+}
+
+// BlobProvision records the store's provisioning options.
+func (c *Conn) BlobProvision(_ context.Context, store string, chunk int, compress string, dedup bool) error {
+	c.srv.mu.Lock()
+	defer c.srv.mu.Unlock()
+	c.srv.record("BlobProvision(%s,%d,%q,%t)", store, chunk, compress, dedup)
+	if c.srv.blobs[store] == nil {
+		c.srv.blobs[store] = map[int64][]byte{}
+	}
+	return nil
+}
+
+// BlobCreate allocates an empty object in store.
+func (c *Conn) BlobCreate(_ context.Context, store string) (int64, error) {
+	c.srv.mu.Lock()
+	defer c.srv.mu.Unlock()
+	c.srv.nextID++
+	id := c.srv.nextID
+	c.srv.record("BlobCreate(%s)=%d", store, id)
+	if c.srv.blobs[store] == nil {
+		c.srv.blobs[store] = map[int64][]byte{}
+	}
+	c.srv.blobs[store][id] = nil
+	return id, nil
+}
+
+// BlobWrite writes r as the object's content from offset 0.
+func (c *Conn) BlobWrite(_ context.Context, store string, id int64, r io.Reader) (int64, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return 0, err
+	}
+	c.srv.mu.Lock()
+	defer c.srv.mu.Unlock()
+	c.srv.record("BlobWrite(%s,%d)", store, id)
+	old, ok := c.srv.blobs[store][id]
+	if !ok {
+		return 0, errors.New("remotefake: no such object")
+	}
+	if len(old) > len(data) {
+		data = append(data, old[len(data):]...)
+	}
+	c.srv.blobs[store][id] = data
+	return int64(len(data)), nil
+}
+
+// BlobRead returns the object's content.
+func (c *Conn) BlobRead(_ context.Context, store string, id int64) ([]byte, error) {
+	c.srv.mu.Lock()
+	defer c.srv.mu.Unlock()
+	c.srv.record("BlobRead(%s,%d)", store, id)
+	data, ok := c.srv.blobs[store][id]
+	if !ok {
+		return nil, errors.New("remotefake: no such object")
+	}
+	return bytes.Clone(data), nil
+}
+
+// BlobSize returns the object's length.
+func (c *Conn) BlobSize(_ context.Context, store string, id int64) (int64, error) {
+	c.srv.mu.Lock()
+	defer c.srv.mu.Unlock()
+	c.srv.record("BlobSize(%s,%d)", store, id)
+	return int64(len(c.srv.blobs[store][id])), nil
+}
+
+// BlobDelete removes the object.
+func (c *Conn) BlobDelete(_ context.Context, store string, id int64) error {
+	c.srv.mu.Lock()
+	defer c.srv.mu.Unlock()
+	c.srv.record("BlobDelete(%s,%d)", store, id)
+	delete(c.srv.blobs[store], id)
+	return nil
+}
+
+// StartCapture begins a (fake) changeset capture on this connection.
+func (c *Conn) StartCapture(_ context.Context, tables []string) error {
+	c.srv.mu.Lock()
+	defer c.srv.mu.Unlock()
+	c.srv.record("StartCapture(%v)", tables)
+	c.capture = true
+	return nil
+}
+
+// CaptureChangeset returns a placeholder changeset.
+func (c *Conn) CaptureChangeset(context.Context) ([]byte, error) {
+	if !c.capture {
+		return nil, errors.New("remotefake: no capture in progress")
+	}
+	return []byte("changeset"), nil
+}
+
+// EndCapture ends the capture.
+func (c *Conn) EndCapture(context.Context) error {
+	c.srv.mu.Lock()
+	defer c.srv.mu.Unlock()
+	c.srv.record("EndCapture")
+	c.capture = false
+	return nil
+}
