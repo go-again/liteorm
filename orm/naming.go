@@ -76,5 +76,6 @@ func UsePluralTableNames(on bool) {
 //
 // Under GormNaming a registered word extends GORM's built-in irregulars: it
 // matches the end of the whole table name and is tried after them, as an
-// irregular added to GORM's pluralizer would be.
+// irregular added to GORM's pluralizer would be. Register plurals at startup;
+// a schema resolved before the registration is resolved again afterwards.
 func RegisterPlural(singular, plural string) { scan.RegisterPlural(singular, plural) }

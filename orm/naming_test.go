@@ -337,3 +337,17 @@ func TestPolymorphicKeyErrors(t *testing.T) {
 		t.Errorf("missing type column error = %v", err)
 	}
 }
+
+type plOctopus struct{ ID int64 }
+
+// TestRegisterPluralRefreshesResolvedSchemas: a schema resolved before
+// RegisterPlural picks up the new plural afterwards.
+func TestRegisterPluralRefreshesResolvedSchemas(t *testing.T) {
+	orm.UsePluralTableNames(true)
+	t.Cleanup(func() { orm.UsePluralTableNames(false) })
+	before := tableOf[plOctopus](t)
+	orm.RegisterPlural("octopus", "octopodes")
+	if got := tableOf[plOctopus](t); got != "pl_octopodes" {
+		t.Errorf("table after RegisterPlural = %q (was %q), want pl_octopodes", got, before)
+	}
+}

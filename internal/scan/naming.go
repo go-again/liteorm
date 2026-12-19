@@ -40,7 +40,7 @@ func SetNaming(n Naming) {
 }
 
 // Generation identifies the current naming configuration. It changes whenever
-// SetNaming or SetPluralTableNames is called. Read it before deriving names from
+// SetNaming, SetPluralTableNames or RegisterPlural is called. Read it before deriving names from
 // the configuration, and stamp the result with it (GenCache does both): a
 // result derived while the configuration changed then carries the older
 // generation and is never served afterwards.

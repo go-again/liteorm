@@ -23,11 +23,14 @@ func SetPluralTableNames(on bool) {
 
 // RegisterPlural registers an irregular plural for a single snake-case word, e.g.
 // RegisterPlural("person", "people") — for names the rule-based pluralizer gets
-// wrong. The user-facing entry point is orm.RegisterPlural.
+// wrong. It advances Generation, so a table name derived before the
+// registration is derived again. The user-facing entry point is
+// orm.RegisterPlural.
 func RegisterPlural(singular, plural string) {
 	irregularPlurals.Store(singular, plural)
 	registeredMu.Lock()
 	defer registeredMu.Unlock()
+	defer generation.Add(1)
 	for i, p := range registeredPlurals {
 		if p.singular == singular {
 			registeredPlurals[i].plural = plural
