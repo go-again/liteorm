@@ -144,7 +144,7 @@ func TestDuplicateEmailRejected(t *testing.T) {
 }
 ```
 
-The one-line classifiers read well in assertions too — `liteorm.IsUniqueViolation(err)`, `IsNotFound(err)`, `IsForeignKeyViolation(err)`, and the rest. A single-row read that finds nothing returns `liteorm.ErrNoRows` (which *is* `sql.ErrNoRows`), so `errors.Is(err, liteorm.ErrNoRows)` is your not-found assertion. Because these sentinels are identical across backends, a suite you run against in-memory SQLite asserts the same conditions your Postgres or MySQL deployment will hit.
+The one-line [classifiers](errors.md#classifier-helpers) (`liteorm.IsUniqueViolation(err)`, `IsNotFound(err)`, …) read well in assertions too. Because these sentinels are identical across backends, a suite you run against in-memory SQLite asserts the same conditions your Postgres or MySQL deployment will hit.
 
 ## See also
 

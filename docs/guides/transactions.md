@@ -163,7 +163,7 @@ if err := repo.Insert(ctx, &dup); err != nil {
 }
 ```
 
-The normalized set spans `liteorm.ErrNoRows`, `ErrUniqueViolation`, `ErrForeignKey`, `ErrNotNull`, `ErrCheck`, `ErrDeadlock`, `ErrSerialization`, and `ErrLockTimeout`, consistent across every backend. To decide whether to retry, test `liteorm.IsRetryable(err)` rather than one sentinel: the same contention surfaces as a serialization failure on one backend and a deadlock or lock timeout on another, and `IsRetryable` covers all three, so retry logic you write for one database works on all of them.
+[Errors](errors.md#the-sentinels) lists the sentinels and what each backend maps to them; to decide whether to retry, test `liteorm.IsRetryable(err)` or let [`TransactionRetry`](#retrying-on-contention) do it.
 
 ## Where to next
 
