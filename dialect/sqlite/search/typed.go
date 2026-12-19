@@ -57,7 +57,7 @@ func (s *Searcher[T]) Vector(ctx context.Context, query []float32, k int) ([]Hit
 	if !spec.RowidKeyed() {
 		return knnKeyed[T](ctx, s.sess, spec, query, k) // non-integer (e.g. string) key
 	}
-	v, err := OpenVector(s.sess, spec.Name, spec.Dim, metricToken(spec.Metric))
+	v, err := openVectorSpec(s.sess, spec)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +108,7 @@ func (s *Searcher[T]) Hybrid(ctx context.Context, query []float32, q Query, k in
 	if isRemote(s.sess) { // no local *gosqlite.DB: run both searches as SQL, fuse in Go
 		return hybridSQL[T](ctx, s.sess, vspec, fspec, query, q, k, fuse...)
 	}
-	v, err := OpenVector(s.sess, vspec.Name, vspec.Dim, metricToken(vspec.Metric))
+	v, err := openVectorSpec(s.sess, vspec)
 	if err != nil {
 		return nil, err
 	}
@@ -123,8 +123,9 @@ func (s *Searcher[T]) Hybrid(ctx context.Context, query []float32, q Query, k in
 	return loadHits[T](ctx, s.sess, scoredKeys(scored))
 }
 
-// OpenVector attaches to an existing vec0 sidecar (no CREATE), the shape
-// AutoMigrate provisions — the read-path counterpart to NewVector.
+// OpenVector attaches to an existing float32 vec0 sidecar (no CREATE), the shape
+// NewVector creates — its read-path counterpart. Searches through For use each
+// declared index's own metric and encoding (float32, int8 or bit).
 func OpenVector(sess liteorm.Session, name string, dim int, metric Metric) (*Vector, error) {
 	g, ok := sqlite.Conn(sess)
 	if !ok {
@@ -135,6 +136,26 @@ func OpenVector(sess liteorm.Session, name string, dim int, metric Metric) (*Vec
 		return nil, err
 	}
 	return &Vector{tbl: tbl}, nil
+}
+
+// openVectorSpec attaches to the vec0 sidecar a declared index provisioned, with
+// the index's metric and storage encoding, so the query vector is bound in the
+// form the column holds (float32, or quantized to int8 or bit).
+func openVectorSpec(sess liteorm.Session, spec dialect.SearchSpec) (*Vector, error) {
+	g, ok := sqlite.Conn(sess)
+	if !ok {
+		return nil, ErrUnsupportedBackend
+	}
+	tbl, err := vec.Open(g.DB, spec.Name, spec.Dim, vectorOptions(spec))
+	if err != nil {
+		return nil, err
+	}
+	return &Vector{tbl: tbl}, nil
+}
+
+// vectorOptions is the gosqlite/vec configuration of a declared vector index.
+func vectorOptions(spec dialect.SearchSpec) vec.Options {
+	return vec.Options{Metric: metricToken(spec.Metric), Encoding: vecEncoding(spec.Encoding)}
 }
 
 // OpenFullText attaches to an existing FTS5 sidecar (no CREATE) given its indexed
@@ -162,7 +183,7 @@ func knnKeyed[T any](ctx context.Context, sess liteorm.Session, spec dialect.Sea
 	// The sidecar's key column is named after the model's PK (not vec0's default
 	// "id"), matching how it was provisioned.
 	tbl, err := vec.OpenKeyed[string](g.DB, spec.Name, spec.Dim,
-		vec.Options{Metric: metricToken(spec.Metric)}, vec.WithKeyColumn(spec.PKColumn))
+		vectorOptions(spec), vec.WithKeyColumn(spec.PKColumn))
 	if err != nil {
 		return nil, err
 	}

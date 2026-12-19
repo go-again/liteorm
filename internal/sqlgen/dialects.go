@@ -167,10 +167,21 @@ func (d sqliteDialect) UpsertSearchRowSQL(spec dialect.SearchSpec, key any, valu
 	if err != nil {
 		return nil, err
 	}
+	// A []float32 embedding is bound as a float32 blob; an int8 or bit column
+	// quantizes it in SQL. A pre-encoded []byte is bound as given.
+	ph := "?"
+	if _, raw := value.([]byte); !raw {
+		switch spec.Encoding {
+		case "int8":
+			ph = "vec_quantize_int8(vec_f32(?), 'unit')"
+		case "bit":
+			ph = "vec_quantize_binary(vec_f32(?))"
+		}
+	}
 	name, keyCol := string(d.QuoteIdent(nil, spec.Name)), d.vecKeyToken(spec)
 	return []dialect.SearchStmt{
 		{SQL: "DELETE FROM " + name + " WHERE " + keyCol + " = ?", Args: []any{key}},
-		{SQL: "INSERT INTO " + name + "(" + keyCol + ", embedding) VALUES (?, ?)", Args: []any{key, blob}},
+		{SQL: "INSERT INTO " + name + "(" + keyCol + ", embedding) VALUES (?, " + ph + ")", Args: []any{key, blob}},
 	}, nil
 }
 
