@@ -1,20 +1,27 @@
 package scan
 
-import "reflect"
+import (
+	"reflect"
+	"strings"
+)
 
 // GoTypeName maps a struct field's reflect.Type to a canonical Go type name,
-// collapsing the database/sql.Null* wrappers and []byte. Shared by the orm
-// schema builder and the gen codegen so the two agree on type names.
+// collapsing the database/sql.Null* wrappers and []byte. A generic sql.Null[T]
+// takes the name of T. Shared by the orm schema builder and the gen codegen so
+// the two agree on type names.
 func GoTypeName(t reflect.Type) string {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
+	}
+	if t.PkgPath() == "database/sql" && strings.HasPrefix(t.Name(), "Null[") {
+		return GoTypeName(t.Field(0).Type)
 	}
 	switch t.String() {
 	case "time.Time", "sql.NullTime":
 		return "time.Time"
 	case "sql.NullString":
 		return "string"
-	case "sql.NullInt64", "sql.NullInt32", "sql.NullInt16":
+	case "sql.NullInt64", "sql.NullInt32", "sql.NullInt16", "sql.NullByte":
 		return "int64"
 	case "sql.NullBool":
 		return "bool"

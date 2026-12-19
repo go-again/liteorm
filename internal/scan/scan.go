@@ -77,7 +77,7 @@ func buildPlan(t reflect.Type) *plan {
 				continue
 			}
 			// Association fields are not scalar columns; the orm handles them.
-			if IsRelationField(ft) {
+			if IsRelationField(sf) {
 				continue
 			}
 			ci, err := ResolveColumn(sf)
