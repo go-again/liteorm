@@ -18,10 +18,9 @@ type Event[T any] struct {
 	// Columns is the set of columns the write touches — the resolved write set
 	// after any Select/Omit. It is populated on the create and update paths
 	// (Create, Update, Upsert, CreateInBatches, and Restore's soft-delete column
-	// followed by its autoupdatetime columns)
-	// so a hook can see what is being written, and is nil on read and delete
-	// hooks. It is read-only advisory: mutating it does not change which columns
-	// are written.
+	// followed by its autoupdatetime columns) so a hook can see what is being
+	// written, and is nil on read and delete hooks. It is read-only advisory:
+	// mutating it does not change which columns are written.
 	Columns []string
 }
 
