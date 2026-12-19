@@ -304,7 +304,7 @@ func relationOptions(sf reflect.StructField) map[string]string {
 			}
 		}
 	} else if tag, ok := sf.Tag.Lookup("gorm"); ok {
-		for part := range strings.SplitSeq(tag, ";") {
+		for _, part := range scan.SplitGormTag(tag) {
 			if k, v, _ := strings.Cut(part, ":"); strings.TrimSpace(k) != "" {
 				add(k, v, false)
 			}

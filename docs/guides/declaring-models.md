@@ -30,7 +30,7 @@ type Post struct {
 func (Post) TableName() string { return "posts" }
 ```
 
-An unexported field is ignored entirely. To skip an exported field, tag it `orm:"-"` (or `db:"-"`, or gorm's `-` / `-:all`).
+An unexported field is ignored, except an anonymous embed of an unexported struct type, which flattens like any [embed](#embedded-structs). To skip an exported field, tag it `orm:"-"` (or `db:"-"`, or gorm's `-` / `-:all`).
 
 ## The tag grammar
 
@@ -68,8 +68,8 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `soft_delete` | mark the soft-delete timestamp column (see [soft delete](soft-delete.md)) |
 | `codec:name` | run the field through a registered [field codec](field-codecs.md); a struct, `*struct` or `[]struct` field with a codec is one column, never an association |
 | `readonly` | included in reads, excluded from INSERT/UPDATE |
-| `writeonly` | written but excluded from SELECT column lists |
-| `nomigrate` | a column `AutoMigrate` never creates — read and written as usual, for a column managed outside it (a generated column, one owned by another tool); `Diff` and `GenerateMigration` never add, drop or retype it. gorm's `-:migration` means the same. It can't be the primary key or the soft-delete column, or carry an index |
+| `writeonly` | written but never read: a read leaves the field at its zero value (the column can still be filtered on) |
+| `nomigrate` | a column `AutoMigrate` never creates — read and written as usual, for a column managed outside it (a generated column, one owned by another tool); `Diff` and `GenerateMigration` never add, drop or retype it. gorm's `-:migration` means the same. It can't be the primary key or the soft-delete column, or carry an index; a [large-object](large-objects.md) field or a [search index](sqlite-search.md) over it works once the column exists |
 | `embedded` | flatten an embedded struct's columns into this table |
 | `embeddedprefix:p` | prefix the flattened columns of an embed, anonymous or named (alias `prefix:p`) |
 | `m2m:join_table` | many-to-many through the named junction (see [associations](associations.md)) |
@@ -77,7 +77,9 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `references:Field` | override the referenced key column |
 | `-` | skip this field — not a column, an embed or an association |
 
-`autocreatetime` / `autoupdatetime` work with `time.Time`, `sql.NullTime`, or `*time.Time` fields and are stamped by the repository. A `check:` or `default:` value that contains a comma must use the gorm tag form (`gorm:"check:price > 0"`), because the `orm` tag splits on commas.
+`autocreatetime` / `autoupdatetime` work with `time.Time`, `sql.NullTime`, or `*time.Time` fields and are stamped by the repository. A `check:` or `default:` value that contains a comma must use the gorm tag form (`gorm:"check:price > 0"`), because the `orm` tag splits on commas. In a gorm tag, `\;` is a literal `;` inside a value rather than a separator: `default:'a\;b'`, written `` `gorm:"default:'a\\;b'"` `` in Go source. A gorm check may name its constraint, `check:positive_price,price > 0`: the expression after the name becomes the column's `CHECK`, which is declared unnamed.
+
+A gorm tag's read and write permissions mean what they mean to gorm. `->` makes a field read-only and `->:false` also unread; `<-` makes it writable again, and `<-:create` or `<-:update` writes it only on Create (including the insert of `Save` and `Upsert`) or only on Update; an `Upsert` conflict leaves a create-only column alone. `<-:false` is read-only. So `->:false;<-` is write-only, while `->:false` alone is neither read nor written, though still migrated. A field that is not read is still selected and can be filtered on; a read just leaves it at its zero value. The `orm` tag's `readonly` and `writeonly` drop writing and reading.
 
 The index and constraint options (`unique`, `index`, `notnull`, `check`, foreign keys) are covered in depth, with composite and partial indexes, in [indexes & constraints](indexes-constraints.md).
 
@@ -103,6 +105,8 @@ type Order struct {
 	Billing    Address `orm:"embedded,embeddedprefix:bill_"` // → bill_line1, bill_city
 }
 ```
+
+An anonymous embed of an unexported struct type flattens its exported fields the same way, so a shared `type base struct{ ID int64; CreatedAt time.Time }` embedded as `base` gives `id` and `created_at`. An embedded pointer to an unexported struct type (`*base`) is skipped: its fields can't be reached through a nil pointer.
 
 A named struct field *without* the `embedded` tag is treated as an association, not an embed. A struct field with a [codec](field-codecs.md) (`codec:json`) is one column, embedded or not. An embed tagged `-` (`orm:"-"`, `db:"-"`, gorm `-`) is skipped entirely: none of its columns are mapped.
 

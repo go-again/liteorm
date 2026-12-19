@@ -36,6 +36,8 @@ func (User) TableName() string { return "users" }
 Age int `gorm:"column:age;check:age BETWEEN 0 AND 150"`
 ```
 
+A gorm check may name its constraint, as in `check:age_range,age BETWEEN 0 AND 150`: a first comma-separated part of letters, digits, `_` and `-` is the name, and the rest is the expression the column's `CHECK` carries; the constraint is declared unnamed on every backend.
+
 ## Unique columns
 
 `unique` emits a `CREATE UNIQUE INDEX` named `ux_<table>_<column>`, run right after the `CREATE TABLE`:

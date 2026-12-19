@@ -47,7 +47,7 @@ Has-one and belongs-to have the same Go shape (a non-slice struct or pointer), s
 
 ### Many-to-many
 
-A slice field tagged with the junction table: `Post.Tags []Tag \`orm:"m2m:post_tags"\``. The junction links the two primary keys; by convention its columns are `<owner_type>_id` and `<target_type>_id` (`post_id`, `tag_id`). `AutoMigrate` creates the junction table for you when it doesn't exist.
+A slice field tagged with the junction table: `Post.Tags []Tag \`orm:"m2m:post_tags"\``. The junction links the two primary keys; by convention its columns are `<owner_type>_id` and `<target_type>_id` (`post_id`, `tag_id`). `AutoMigrate` creates the junction table for you when it doesn't exist, giving each key column the column type of the key it references, including an explicit `type:` (a `string` key tagged `type:uuid` gets a `uuid` column); a column referencing an auto-increment key gets the plain integer type.
 
 ### Polymorphic (has-many / has-one)
 

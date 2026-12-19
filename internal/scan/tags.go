@@ -106,7 +106,7 @@ func gormFallback(sf reflect.StructField, n Naming, name string) (Naming, string
 // reads the same. A later duplicate overrides an earlier one, as in GORM.
 func gormOptions(tag string) map[string]string {
 	out := map[string]string{}
-	for part := range strings.SplitSeq(tag, ";") {
+	for _, part := range SplitGormTag(tag) {
 		k, v, _ := strings.Cut(part, ":")
 		if k = strings.TrimSpace(k); k != "" {
 			out[OptionKey(k)] = strings.TrimSpace(v)
@@ -183,11 +183,29 @@ func ParseList(tag string) (name string, opts []string) {
 	return strings.TrimSpace(parts[0]), parts[1:]
 }
 
+// SplitGormTag splits a gorm struct tag into its `;`-separated entries. A `\;`
+// is a literal ';' inside an entry, not a separator; a trailing backslash with
+// nothing after it is kept.
+func SplitGormTag(tag string) []string {
+	parts := strings.Split(tag, ";")
+	out := parts[:0]
+	for i := 0; i < len(parts); i++ {
+		p := parts[i]
+		for strings.HasSuffix(p, `\`) && i+1 < len(parts) {
+			i++
+			p = p[:len(p)-1] + ";" + parts[i]
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 // ParseGormTag parses a gorm struct tag (`;`-separated KEY or KEY:VALUE, keys
-// case-insensitive) into a lowercased-key map. Bare keys map to "".
+// case-insensitive, `\;` a literal ';') into a lowercased-key map. Bare keys
+// map to "".
 func ParseGormTag(tag string) map[string]string {
 	out := map[string]string{}
-	for part := range strings.SplitSeq(tag, ";") {
+	for _, part := range SplitGormTag(tag) {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
@@ -201,6 +219,110 @@ func ParseGormTag(tag string) map[string]string {
 		}
 	}
 	return out
+}
+
+// GormCheck splits a gorm check: value into its constraint name and
+// expression. A first comma-separated part of ASCII letters, digits, '_' and
+// '-' followed by more is the name (check:positive,price > 0); an empty first
+// part leaves the rest as the expression (check:,price > 0); otherwise the whole
+// value is the expression, commas and all.
+func GormCheck(v string) (name, expr string) {
+	first, rest, ok := strings.Cut(v, ",")
+	switch {
+	case !ok:
+		return "", v
+	case first == "":
+		return "", rest
+	case isCheckName(first):
+		return first, rest
+	}
+	return "", v
+}
+
+func isCheckName(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool {
+		return r != '_' && r != '-' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+	})
+}
+
+// Access is a column's read and write permissions: whether reads fill the
+// field, and whether Create and Update write it.
+type Access struct {
+	Read, Create, Update bool
+}
+
+// FieldAccess resolves sf's permissions from its orm tag, else its gorm tag.
+// gorm's -> makes the field read-only (->:false also unreadable); <- grants
+// create and update again, and <-:<v> grants only those of create and update
+// whose name v contains (<-:false grants neither). The orm tag's readonly
+// drops both writes and writeonly drops reads; it reads -> and <- as gorm does.
+func FieldAccess(sf reflect.StructField) Access {
+	if tag, ok := sf.Tag.Lookup("orm"); ok {
+		_, rest := ParseList(tag)
+		a := gormAccess(rest)
+		opts := optionMap(rest)
+		if has(opts, OptReadOnly) {
+			a.Create, a.Update = false, false
+		}
+		if has(opts, OptWriteOnly) {
+			a.Read = false
+		}
+		return a
+	}
+	if tag, ok := sf.Tag.Lookup("gorm"); ok {
+		return GormAccess(tag)
+	}
+	return Access{Read: true, Create: true, Update: true}
+}
+
+// GormAccess resolves the permissions a gorm tag's -> and <- entries give.
+func GormAccess(tag string) Access {
+	return gormAccess(SplitGormTag(tag))
+}
+
+// gormAccess applies the -> and <- entries among parts, in gorm's order: ->
+// first, then <-. A bare <- grants both writes.
+func gormAccess(parts []string) Access {
+	a := Access{Read: true, Create: true, Update: true}
+	var read, write string
+	var hasRead, hasWrite, bareWrite bool
+	for _, p := range parts {
+		k, v, hasV := strings.Cut(p, ":")
+		switch strings.TrimSpace(k) {
+		case OptReadPerm:
+			read, hasRead = strings.TrimSpace(v), true
+		case OptWritePerm:
+			write, hasWrite, bareWrite = v, true, !hasV
+		}
+	}
+	if hasRead {
+		a.Create, a.Update = false, false
+		a.Read = !strings.EqualFold(read, "false")
+	}
+	if hasWrite {
+		a.Create, a.Update = true, true
+		if !bareWrite {
+			a.Create = strings.Contains(write, "create")
+			a.Update = strings.Contains(write, "update")
+		}
+	}
+	return a
+}
+
+// Flattened reports whether a struct walk descends into sf: an exported
+// field, or an anonymous embed of an unexported struct type that is flattened
+// (see EmbeddedInfo), whose exported fields are promoted and reachable through
+// it. A pointer to an unexported struct type is not: reflect cannot allocate
+// it, so it stays out.
+func Flattened(sf reflect.StructField) bool {
+	if sf.IsExported() {
+		return true
+	}
+	if !sf.Anonymous || sf.Type.Kind() != reflect.Struct {
+		return false
+	}
+	_, emb := EmbeddedInfo(sf)
+	return emb
 }
 
 func baseKind(t reflect.Type) reflect.Kind {

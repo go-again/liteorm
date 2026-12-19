@@ -23,6 +23,8 @@ Generated usage:
 query.Select[User](db).Filter(UserColumns.Email.Eq("ada@x.io")).All(ctx)
 ```
 
+A scalar field's `V` is its base type (pointer and `sql.Null*` unwrapped). A map, slice, array or struct field (typically a codec field) gets its Go type expression: `query.Column[map[string]any]`, `query.Column[[]string]`, `query.Column[url.URL]` (imported); a type from the model's own package is unqualified when the output package has its name. A field with no such expression (anonymous struct, instantiated generic) is left out.
+
 ## Models from a live DB
 
 When a table has no Go type yet, introspect it and emit struct + TableName + columns:
@@ -103,7 +105,7 @@ Output keeps gorm's names, because the ported model (no gorm tags left) is named
 
 A model is a top-level struct with a gorm tag, a `gorm.Model` embed, a `gorm.DeletedAt` or `ID` field (the gorm types also through a local alias), an anonymous embed of a struct that has one (`struct{ Base; APIKey string }`), or one referenced by a relation field of another model in the ported source. Only an anonymous embed blocks `TableName()` (the method would be promoted into every embedder): such a struct gets gorm column names, and a `TableName()` only if it is a relation target and every embedder has its own; otherwise, if it is model-like or a relation target, a note with gorm's table. A struct flattened by a named `gorm:"embedded"` field still gets `TableName()` when it is a table. A `serializer:` target struct is not a model: no `TableName()`, untagged fields keep their names, gorm tags still rewritten. Untagged fields, and anonymous embeds (standard-library types aside), of types not in the ported source are reported in notes rather than handled. A `TableName()` added to any struct is inherited by structs embedding it outside the ported source: give those their own. A type declared in two files (build-tagged variants) is ported by its later declaration only and reported: port each variant on its own.
 
-Each tag keeps its gorm meaning: `<-:false`/`->` → `readonly`, `->:false` with `<-` → `writeonly`, `->:false` alone → `readonly,writeonly`, `-:migration` → `nomigrate`; `<-:create`/`<-:update` are written on both (the orm tag has no create-only form), with a note. A field keeps its gorm tag, with a note, when its only unportable index option is `where:` or a value contains a comma (`type:decimal(10,2)`, `default:'a,b'`), since orm tag options are comma-separated; the orm package reads it natively.
+Each tag keeps its gorm meaning, the one the orm package gives the original gorm tag: `<-:false`/`->` → `readonly`, `->:false` with `<-` → `writeonly`, `->:false` alone → `readonly,writeonly`, `-:migration` → `nomigrate`, `\;` → a literal `;`. A field keeps its gorm tag, with a note, when its only unportable index option is `where:`, a value contains a comma (`type:decimal(10,2)`, `default:'a,b'`), since orm tag options are comma-separated, or it is written on create only or update only (`<-:create`, `<-:update`), which the orm tag has no form for; the orm package reads it natively.
 
 After porting, run `goimports -w` (gorm.io/gorm is now unused; database/sql is required). Porting is about cleanliness and dropping the dependency: the ported model behaves as gorm treats the original, apart from what the notes report.
 

@@ -64,14 +64,15 @@ Tag translation (a sample):
 | `index:n` / `index:n,priority:p` | `index:n` / `index:n:p` |
 | `where:` index predicate (the field's only unportable index option) | the field keeps its gorm tag (read natively), with a note |
 | a value containing a comma (`type:decimal(10,2)`, `default:'a,b'`, `check:a IN (1,2)`) | the field keeps its gorm tag (read natively), with a note; orm tag options are comma-separated |
-| `check:<name>,<expr>` (gorm's named check) | `check:<expr>`, with a note: the orm tag declares an unnamed CHECK |
+| `check:<name>,<expr>` (gorm's named check) | `check:<expr>`, with a note: the CHECK is declared unnamed (the orm package does the same for the gorm tag) |
+| `\;` inside a value (`default:'a\;b'`) | a literal `;` (`default:'a;b'`) |
 | other index options (`length:`, `type:`, `sort:desc`, `expression:`, `class:` other than `UNIQUE`) | dropped with a note — orm rejects them in either tag; declare that index in a migration |
 | `not null` | `notnull` |
 | `default:v` / `size:n` / `type:t` / `check:e` | `default:v` / `size:n` / `type:t` / `check:e` |
 | `<-:false` / `->` (read-only) | `readonly` |
-| `->:false;<-` / `->:false;<-:create` (not read) | `writeonly` (a create-only or update-only write is written on both, with a note) |
+| `->:false;<-` (not read) | `writeonly` |
 | `->:false` alone (gorm neither reads nor writes it) | `readonly,writeonly`, with a note |
-| `<-:create` / `<-:update` | no option (written on both create and update), with a note |
+| `<-:create` / `<-:update` / `->:false;<-:create` (create-only or update-only write) | the field keeps its gorm tag (read natively: written on create only / update only), with a note; ported anyway (an unportable index option forces it) it is written on both, with a note |
 | `-` / `-:all` | `-` |
 | `-:migration` | `nomigrate` (read and written; `AutoMigrate` never creates the column) |
 | `autoCreateTime` / `autoUpdateTime` | `autocreatetime` / `autoupdatetime` |
