@@ -687,7 +687,7 @@ func (m *Migrator) createLedger(ctx context.Context, sess liteorm.Session, creat
 		// concurrent runners then queue here and the seed below sees the row a
 		// predecessor committed.
 		if l, ok := d.(dialect.TableLocker); ok {
-			if _, err := sess.ExecContext(ctx, l.LockTableSQL(m.table)); err != nil {
+			if _, err := sess.ExecContext(ctx, l.LockTableSQL(m.table, dialect.LockBlockWriters)); err != nil {
 				return err
 			}
 		}

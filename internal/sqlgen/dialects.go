@@ -389,10 +389,15 @@ JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.
 WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = current_schema()`
 }
 
-// LockTableSQL takes a SHARE ROW EXCLUSIVE lock: it conflicts with itself and
-// with row writes, so concurrent lockers and writers queue until commit.
-func (d postgresDialect) LockTableSQL(table string) string {
-	return "LOCK TABLE " + string(d.QuoteIdent(nil, table)) + " IN SHARE ROW EXCLUSIVE MODE"
+// LockTableSQL takes SHARE ROW EXCLUSIVE for dialect.LockBlockWriters (it
+// conflicts with itself and with row writes, so concurrent lockers and writers
+// queue until commit) and ACCESS EXCLUSIVE for dialect.LockBlockAll.
+func (d postgresDialect) LockTableSQL(table string, mode dialect.LockMode) string {
+	m := "SHARE ROW EXCLUSIVE"
+	if mode == dialect.LockBlockAll {
+		m = "ACCESS EXCLUSIVE"
+	}
+	return "LOCK TABLE " + string(d.QuoteIdent(nil, table)) + " IN " + m + " MODE"
 }
 
 func (postgresDialect) IndexesQuery(table string) string {
@@ -620,10 +625,11 @@ JOIN sys.tables rt ON rt.object_id = fkc.referenced_object_id
 JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id`
 }
 
-// LockTableSQL takes an exclusive table lock held to the end of the
-// transaction (TABLOCKX, HOLDLOCK), reading at most one row rather than
-// scanning the table.
-func (d mssqlDialect) LockTableSQL(table string) string {
+// LockTableSQL reads one row under an exclusive table lock held to the end of
+// the transaction (TABLOCKX, HOLDLOCK), whatever the mode: the exclusive lock
+// covers both. TOP (1) takes the lock without scanning the table; TOP (0) would
+// be answered without touching it and take no lock.
+func (d mssqlDialect) LockTableSQL(table string, _ dialect.LockMode) string {
 	return "SELECT TOP (1) 1 FROM " + string(d.QuoteIdent(nil, table)) + " WITH (TABLOCKX, HOLDLOCK)"
 }
 
@@ -672,4 +678,49 @@ func mssqlType(f *dialect.Field) string {
 		}
 		return "NVARCHAR(255)"
 	}
+}
+
+// --- Table rename (dialect.TableRenamer) ----------------------------------
+
+// RenameTableSQL renders ALTER TABLE … RENAME TO; SQLite rewrites references to
+// the table in other tables' foreign keys, triggers and views, and moves its
+// sqlite_sequence row with it.
+func (d sqliteDialect) RenameTableSQL(from, to string) string {
+	return "ALTER TABLE " + string(d.QuoteIdent(nil, from)) + " RENAME TO " + string(d.QuoteIdent(nil, to))
+}
+
+// RenameTableSQL renders ALTER TABLE … RENAME TO; foreign keys and owned
+// sequences are bound by object id, so they follow the rename.
+func (d postgresDialect) RenameTableSQL(from, to string) string {
+	return "ALTER TABLE " + string(d.QuoteIdent(nil, from)) + " RENAME TO " + string(d.QuoteIdent(nil, to))
+}
+
+// RenameTableSQL renders ALTER TABLE … RENAME TO; InnoDB re-points foreign keys
+// in other tables that reference the renamed table and keeps its AUTO_INCREMENT
+// counter.
+func (d mysqlDialect) RenameTableSQL(from, to string) string {
+	return "ALTER TABLE " + string(d.QuoteIdent(nil, from)) + " RENAME TO " + string(d.QuoteIdent(nil, to))
+}
+
+// RenameTableSQL renders sp_rename. Its first argument is an object name (so it
+// is bracket-quoted inside the literal); its second is the bare new name, which
+// sp_rename takes verbatim — quoting it would make the brackets part of the name.
+// Foreign keys and the IDENTITY seed are bound by object id and follow the rename.
+func (d mssqlDialect) RenameTableSQL(from, to string) string {
+	return "EXEC sp_rename N" + sqlLit(string(d.QuoteIdent(nil, from))) + ", N" + sqlLit(to)
+}
+
+// --- Write locks for adoption ----------------------------------------------
+
+// LockDatabaseSQL runs an incremental vacuum of at most one page: a write that
+// reads and changes no table, so it fires no trigger or foreign key action, yet
+// takes the database write lock at once (a deferred transaction otherwise starts
+// as a reader and fails with SQLITE_BUSY when it later tries to write while
+// another writer holds the lock). Without auto_vacuum=INCREMENTAL it frees nothing.
+func (sqliteDialect) LockDatabaseSQL() string { return "PRAGMA main.incremental_vacuum(1)" }
+
+// SchemaTablesQuery lists the tables of the login's default schema only;
+// TablesQuery lists the tables of every schema.
+func (mssqlDialect) SchemaTablesQuery() string {
+	return "SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID() ORDER BY name"
 }

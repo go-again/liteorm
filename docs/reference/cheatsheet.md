@@ -40,6 +40,7 @@ Keyed `Update`/`Delete`/`Restore` return `liteorm.ErrNoRows` when no row matches
 ```go
 orm.AutoMigrate[T](ctx, sess, orm.WithForeignKeys())   // one model (opt-in FK constraints)
 orm.AutoMigrateAll(ctx, sess, A{}, B{}, C{})           // a whole set, in dependency order
+orm.AutoMigrate[T](ctx, sess, orm.WithPreviousTableNames("old_name")) // adopt a renamed table (or a PreviousTableNames() method)
 ```
 
 Naming: `orm.UseNamingStrategy(orm.GormNaming)` (default `orm.NativeNaming`) gives gorm's exact column and table names; a field carrying a `gorm:` tag always gets gorm's column name (per field, not per model). Inferred relation keys accept the native or gorm name (`gpu_id` / `gp_uid`) and error if neither or both exist. `AutoMigrate` refuses to add a column that is another naming of an existing one. The first `orm:"..."` tag token is the column name (`orm:",pk"`, not `orm:"pk"`; `orm:"column:index"` for a name that is also an option).

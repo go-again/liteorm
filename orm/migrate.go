@@ -28,6 +28,9 @@ type migrateConfig struct {
 	// Options can't return errors, so they record it here and AutoMigrate surfaces
 	// it before doing any work.
 	optErr error
+	// previousTables are WithPreviousTableNames entries, merged with the model's
+	// PreviousTableNames method when AutoMigrate plans an adoption.
+	previousTables []string
 }
 
 // WithForeignKeys makes AutoMigrate emit a FOREIGN KEY constraint for every
@@ -122,6 +125,13 @@ func (c *migrateConfig) recordOptErr(err error) {
 // a plain index on its soft-delete column. A model whose index tags can't be
 // honoured fails schema resolution, so AutoMigrate returns the error before
 // running any DDL.
+//
+// Before any of that, a model that declares previous table names (its
+// PreviousTableNames method, or WithPreviousTableNames) adopts the one that still
+// exists by renaming it to the current table, so a renamed model keeps its data;
+// an ambiguous state (both tables holding rows, or several previous tables) is an
+// error raised before anything changes. See WithPreviousTableNames for the rules
+// and for what is atomic on which dialect.
 func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...MigrateOption) error {
 	s, err := SchemaOf[T]()
 	if err != nil {
@@ -130,6 +140,9 @@ func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...Migra
 	cfg := buildMigrateConfig(opts)
 	if cfg.optErr != nil {
 		return cfg.optErr
+	}
+	if err := adoptPreviousTable(ctx, sess, s, cfg); err != nil {
+		return err
 	}
 	return migrateSchema(ctx, sess, s, cfg)
 }
@@ -145,12 +158,30 @@ func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...Migra
 // not applied here (Go has no variadic type parameters to mix them cleanly); when
 // you need WithForeignKeys or a WithLOB* override, call the generic AutoMigrate[T]
 // per model.
+//
+// Every model is resolved, and every previous-table adoption (see
+// WithPreviousTableNames) is planned and applied as one unit, before any table is
+// created or synced — so a foreign key from one adopted table to another still
+// resolves. Empty current tables are dropped before any rename, referencing
+// tables first. An invalid adoption anywhere in the set is reported before
+// anything changes; on a dialect with transactional DDL (SQLite, Postgres, SQL
+// Server) the drops and renames also run in one transaction, so a failure part way
+// rolls all of them back (on MySQL it leaves the earlier statements applied). Only
+// a model's PreviousTableNames method declares previous names here;
+// WithPreviousTableNames needs the generic AutoMigrate[T].
 func AutoMigrateAll(ctx context.Context, sess liteorm.Session, models ...any) error {
+	schemas := make([]*Schema, 0, len(models))
 	for _, m := range models {
 		s, err := SchemaOfType(reflect.TypeOf(m))
 		if err != nil {
 			return err
 		}
+		schemas = append(schemas, s)
+	}
+	if err := adoptPreviousTables(ctx, sess, schemas); err != nil {
+		return err
+	}
+	for _, s := range schemas {
 		if err := migrateSchema(ctx, sess, s, migrateConfig{}); err != nil {
 			return err
 		}

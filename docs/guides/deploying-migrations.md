@@ -4,7 +4,7 @@ Getting schema changes into production safely is a different problem from expres
 
 ## AutoMigrate or the runner?
 
-`orm.AutoMigrate` is convenient because it's implicit — it reads your model and brings the table into agreement, additively. That's exactly right in development and for low-risk additive rollouts. In production it has two limits worth naming: it applies whatever the current binary's models imply, with no artifact to review before it runs, and it only ever adds — it will never drop, retype, or rename, because those are the changes that can lose data. The reviewable `migrate` runner is the opposite: every change is a versioned SQL file you read, edit, and check into source control, applied in order and tracked in a ledger.
+`orm.AutoMigrate` is convenient because it's implicit — it reads your model and brings the table into agreement, additively. That's exactly right in development and for low-risk additive rollouts. In production it has two limits worth naming: it applies whatever the current binary's models imply, with no artifact to review before it runs, and it only ever adds — it will never drop, retype, or rename a column, because those are the changes that can lose data. (The one exception is a table rename you declare on the model: it renames the old table, carrying the data over, and may first drop an *empty* table a previous run created under the new name; see [Renaming a model's table](migrations.md#renaming-a-models-table).) The reviewable `migrate` runner is the opposite: every change is a versioned SQL file you read, edit, and check into source control, applied in order and tracked in a ledger.
 
 | I want… | Use |
 | --- | --- |

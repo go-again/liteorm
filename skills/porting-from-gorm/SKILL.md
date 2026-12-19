@@ -81,6 +81,7 @@ Tag translation (a sample):
 | Soft delete hidden automatically + `Unscoped()` | Default reads also hide deleted rows, but the opt-outs are explicit: `IncludeDeleted()` / `OnlyDeleted()` / `ForceDelete`. |
 | `gorm.DeletedAt` field type | `sql.NullTime` with the `soft_delete` tag. |
 | Pluralized table names by default | Opt-in: `orm.UseNamingStrategy(orm.GormNaming)` gives gorm's exact table and column names globally. Otherwise `snake_case(TypeName)` singular, or pin with `TableName()`. (`orm.UsePluralTableNames(true)` pluralizes native snake_case — not gorm-exact for acronyms.) |
+| Existing gorm database whose table name now differs (new `TableName()`, or not using `GormNaming`) | Declare gorm's name so `AutoMigrate` renames that table instead of creating an empty one: `func (User) PreviousTableNames() []string { return []string{"users"} }`, or `orm.AutoMigrate[User](ctx, db, orm.WithPreviousTableNames("users"))`. An empty new table left by an earlier run is dropped first; a new table with rows → error, never a merge. |
 | Every tag token is an option (`primaryKey;autoIncrement`) | In `orm:"..."` the first token is the column name: `orm:"id,pk,autoincrement"` or `orm:",pk,autoincrement"`. `orm:"pk,autoincrement"` / `orm:"type:text"` fail with a did-you-mean error before any DDL. A column named like an option: `orm:"column:index"`. |
 | Shared `index:<name>` / `uniqueIndex:<name>` = one composite index | Same: one composite index, ordered by `priority:` then field order. Unsupported index sub-options are a schema error, never part of the name. |
 | Index names `idx_<table>_<col>` | `ix_`/`ux_<table>_<col>`, but `AutoMigrate` matches live indexes by definition (columns, order, uniqueness, predicate), so gorm's indexes — and the index behind a gorm `unique` constraint — are adopted, not duplicated. |
@@ -92,6 +93,7 @@ Tag translation (a sample):
 
 - `gorm.Model`'s embedded `ID uint` becomes `int64` in liteorm conventions — the porter reports the suggested explicit fields rather than guessing the embed.
 - After porting, accessing a relation field without `orm.Load` returns zero — there is no lazy fetch to fall back on.
+- Upgrading an existing gorm database: if a model's table name changed in the port, `AutoMigrate` creates an empty table beside gorm's unless you declare the old name (`PreviousTableNames()` / `WithPreviousTableNames`). Before the first upgrade run, compare each model's `Table` (from `orm.SchemaOf[T]()`) with the live names from `orm.IntrospectTables`.
 - Don't forget the `database/sql` import for the rewritten `sql.NullTime` field.
 - Hand-writing `orm:"pk"` (gorm habit) is an error, not a column named `pk` — put the column name (or nothing) first: `orm:",pk"`.
 - Under the default strategy, an untagged field of a gorm model is named natively even when its neighbours carry gorm tags (`APIKey string` → `apikey`, not gorm's `api_key`). Use `GormNaming`, name the column, or run the porter; otherwise `AutoMigrate` against gorm's table errors rather than adding the column.
