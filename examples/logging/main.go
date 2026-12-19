@@ -47,7 +47,7 @@ func run() error {
 	// the captured output stays clean. (Set NO_COLOR=1 to disable globally.)
 	fmt.Println("── colored/plain dev handler (liteorm.org/log) ──")
 	db, err := sqlite.Open(path, liteorm.WithLogger(
-		devlog.New(os.Stdout, &devlog.Options{Color: false})))
+		devlog.New(os.Stdout, &devlog.Options{NoColor: true})))
 	if err != nil {
 		return err
 	}
@@ -77,7 +77,7 @@ func run() error {
 	// ---- 3. Redacting argument values ----
 	fmt.Println("\n── args redacted (WithSQLArgs(false)) ──")
 	db3, _ := sqlite.Open(filepath.Join(dir, "app3.db"),
-		liteorm.WithLogger(devlog.New(os.Stdout, &devlog.Options{Color: false})),
+		liteorm.WithLogger(devlog.New(os.Stdout, &devlog.Options{NoColor: true})),
 		liteorm.WithSQLArgs(false))
 	defer db3.Close()
 	_, _ = db3.ExecContext(ctx, `CREATE TABLE secrets (id INTEGER PRIMARY KEY, token TEXT)`)

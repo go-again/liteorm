@@ -29,14 +29,22 @@ The `(examples/blog/main.go:58)` is the exact line in *your* code that ran the s
 
 ```go
 devlog.New(os.Stderr, &devlog.Options{
-	Color:         true,                   // ANSI color (default true; forced off when NO_COLOR is set)
-	SlowThreshold: 200 * time.Millisecond, // statements at/over this are highlighted yellow
-	Level:         slog.LevelDebug,        // the floor; raise it to quieten
+	Level:         slog.LevelDebug,        // the floor, any slog.Leveler (nil means debug); slog.LevelInfo hides statements
+	NoColor:       false,                  // true turns ANSI color off (it is also off when NO_COLOR is set)
+	SlowThreshold: 200 * time.Millisecond, // statements at/over this are highlighted yellow (zero means 200ms, negative turns it off)
 	AbsPath:       false,                  // true prints the absolute caller path instead of the working-dir-relative one
 })
 ```
 
-Color is on by default and disabled automatically when the `NO_COLOR` environment variable is set. The caller path is relative by default; set `AbsPath: true` to print the absolute path (the structured `caller` attribute below is always absolute).
+Every field's zero value is its default, so `&devlog.Options{}` behaves exactly like `nil`, and you set only the fields you want to change. Statement logs are emitted at debug, so `Level: slog.LevelInfo` hides them while still printing your own info records; pass a `*slog.LevelVar` to change the floor at run time. Color is on by default and disabled automatically when the `NO_COLOR` environment variable is set. The caller path is relative by default; set `AbsPath: true` to print the absolute path (the structured `caller` attribute below is always absolute).
+
+The handler keeps the attributes you attach to the logger. Attributes from `logger.With(...)`, and any record attributes other than the statement fields it renders itself, are appended to the line as `key=value`, and `logger.WithGroup("db")` prefixes the keys after it (`db.pool=main`):
+
+```go
+lg := devlog.New(os.Stderr, nil).With("req", reqID)
+db, _ := sqlite.Open("app.db", liteorm.WithLogger(lg))
+// 15:04:05.123 [liteorm] 14µs  SELECT … args=[300] req=42 (examples/blog/main.go:60)
+```
 
 ## Structured logs (JSON / text)
 
@@ -60,7 +68,7 @@ The event uses the message strings `liteorm.query` / `liteorm.exec` and the attr
 Logging is purely level-gated:
 
 - **On** — give LiteORM a logger enabled for `slog.LevelDebug` (`devlog.New(...)` is at debug by default; for a standard handler set `Level: slog.LevelDebug`).
-- **Off** — use any logger above debug (the default `slog.Default()` is at info), and statements are not logged and not timed.
+- **Off** — use any logger above debug (the default `slog.Default()` is at info, and `devlog` takes `Level: slog.LevelInfo`), and statements are not logged and not timed.
 
 So a common pattern is to enable debug logging via a flag or env var:
 

@@ -29,7 +29,7 @@ func TestStatementLogging(t *testing.T) {
 	var buf bytes.Buffer
 	// Colorless dev handler at debug, capturing into buf.
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "log.db"),
-		liteorm.WithLogger(liteormlog.New(&buf, &liteormlog.Options{Color: false})))
+		liteorm.WithLogger(liteormlog.New(&buf, &liteormlog.Options{NoColor: true})))
 	if err != nil {
 		t.Fatal(err)
 	}

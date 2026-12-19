@@ -27,53 +27,116 @@ import (
 	liteorm "liteorm.org"
 )
 
-// Options configures the handler. A nil *Options uses the defaults.
+// Options configures the handler. A nil *Options and a zero Options both use
+// the defaults; each zero field takes its own default.
 type Options struct {
-	Level         slog.Level    // minimum level (default slog.LevelDebug — statement logs are emitted at debug)
-	Color         bool          // ANSI color (default true; forced off when the NO_COLOR env var is set)
-	SlowThreshold time.Duration // statements at or over this are highlighted (default 200ms; 0 disables)
-	AbsPath       bool          // print the absolute caller path; by default it is shown relative to the working directory
+	// Level is the minimum level logged. Nil means slog.LevelDebug, the level
+	// statement logs are emitted at; slog.LevelInfo or higher hides them. A
+	// *slog.LevelVar changes the level at run time.
+	Level slog.Leveler
+	// NoColor turns off ANSI color. Color is also off when the NO_COLOR
+	// environment variable is set.
+	NoColor bool
+	// SlowThreshold highlights statements that take at least this long. Zero
+	// means 200ms; a negative value turns highlighting off.
+	SlowThreshold time.Duration
+	// AbsPath prints the absolute caller path; by default it is shown relative
+	// to the working directory.
+	AbsPath bool
 }
+
+// defaultSlowThreshold is the SlowThreshold a zero Options uses.
+const defaultSlowThreshold = 200 * time.Millisecond
 
 // New returns an *slog.Logger backed by the colored statement handler.
 func New(w io.Writer, opts *Options) *slog.Logger { return slog.New(NewHandler(w, opts)) }
 
 // NewHandler returns the colored statement handler writing to w.
+//
+// Attributes added with WithAttrs (slog.Logger.With), and record attributes
+// other than the statement attributes the handler renders itself, are appended
+// to each line as key=value. WithGroup qualifies the keys of later attributes
+// with the group name ("db.pool=main").
 func NewHandler(w io.Writer, opts *Options) slog.Handler {
-	o := Options{Level: slog.LevelDebug, Color: true, SlowThreshold: 200 * time.Millisecond}
+	var o Options
 	if opts != nil {
 		o = *opts
-		if o.Level == 0 {
-			o.Level = slog.LevelDebug
-		}
+	}
+	if o.Level == nil {
+		o.Level = slog.LevelDebug
+	}
+	if o.SlowThreshold == 0 {
+		o.SlowThreshold = defaultSlowThreshold
 	}
 	if _, noColor := os.LookupEnv("NO_COLOR"); noColor {
-		o.Color = false
+		o.NoColor = true
 	}
 	cwd, _ := os.Getwd()
 	return &handler{w: w, mu: &sync.Mutex{}, opt: o, cwd: cwd}
 }
 
 type handler struct {
-	w     io.Writer
-	mu    *sync.Mutex
-	opt   Options
-	cwd   string // working directory, for relativizing the caller path
-	attrs []slog.Attr
+	w      io.Writer
+	mu     *sync.Mutex
+	opt    Options
+	cwd    string      // working directory, for relativizing the caller path
+	attrs  []slog.Attr // WithAttrs attributes, keys already qualified by their groups
+	prefix string      // the open groups as a key prefix, "g1.g2."
 }
 
-func (h *handler) Enabled(_ context.Context, l slog.Level) bool { return l >= h.opt.Level }
+func (h *handler) Enabled(_ context.Context, l slog.Level) bool { return l >= h.opt.Level.Level() }
 
 func (h *handler) WithAttrs(as []slog.Attr) slog.Handler {
+	if len(as) == 0 {
+		return h
+	}
 	c := *h
-	c.attrs = slices.Concat(h.attrs, as)
+	c.attrs = slices.Clip(h.attrs)
+	for _, a := range as {
+		c.attrs = appendFlat(c.attrs, h.prefix, a)
+	}
 	return &c
 }
 
 func (h *handler) WithGroup(name string) slog.Handler {
-	// This handler renders statement events on one line and doesn't namespace
-	// attributes under groups, so a group is a structural no-op.
-	return h
+	if name == "" {
+		return h
+	}
+	c := *h
+	c.prefix = h.prefix + name + "."
+	return &c
+}
+
+// appendFlat appends a to dst with its key qualified by prefix, flattening a
+// group attribute into one attribute per member ("g.k"). Empty attributes and
+// empty groups are dropped, and a group with an empty key is inlined, as
+// slog.Handler requires.
+func appendFlat(dst []slog.Attr, prefix string, a slog.Attr) []slog.Attr {
+	a.Value = a.Value.Resolve()
+	if a.Equal(slog.Attr{}) {
+		return dst
+	}
+	if a.Value.Kind() == slog.KindGroup {
+		p := prefix
+		if a.Key != "" {
+			p += a.Key + "."
+		}
+		for _, m := range a.Value.Group() {
+			dst = appendFlat(dst, p, m)
+		}
+		return dst
+	}
+	a.Key = prefix + a.Key
+	return append(dst, a)
+}
+
+// writeAttrs writes the handler's attributes, then extra, as dim " key=value"
+// pairs.
+func (h *handler) writeAttrs(b *strings.Builder, c colors, extra []slog.Attr) {
+	for _, a := range slices.Concat(h.attrs, extra) {
+		b.WriteByte(' ')
+		b.WriteString(c.dim(a.Key + "=" + a.Value.String()))
+	}
 }
 
 func (h *handler) Handle(_ context.Context, r slog.Record) error {
@@ -91,6 +154,7 @@ func (h *handler) statementLine(r slog.Record) string {
 	var argsList []any
 	var argsCount int
 	var argsRedacted bool
+	var extra []slog.Attr
 	r.Attrs(func(a slog.Attr) bool {
 		switch a.Key {
 		case liteorm.AttrSQL:
@@ -110,11 +174,13 @@ func (h *handler) statementLine(r slog.Record) string {
 			} else if as, ok := a.Value.Any().([]any); ok {
 				argsList = as
 			}
+		default:
+			extra = appendFlat(extra, h.prefix, a)
 		}
 		return true
 	})
 
-	c := colors{enabled: h.opt.Color}
+	c := colors{enabled: !h.opt.NoColor}
 	var b strings.Builder
 	b.WriteString(c.dim(r.Time.Format("15:04:05.000")))
 	b.WriteByte(' ')
@@ -144,6 +210,7 @@ func (h *handler) statementLine(r slog.Record) string {
 		b.WriteByte(' ')
 		b.WriteString(c.dim("rows=" + strconv.FormatInt(rows, 10)))
 	}
+	h.writeAttrs(&b, c, extra)
 	if callerStr != "" {
 		b.WriteByte(' ')
 		b.WriteString(c.dim("(" + h.callerPath(callerStr) + ")"))
@@ -156,22 +223,19 @@ func (h *handler) statementLine(r slog.Record) string {
 }
 
 func (h *handler) plainLine(r slog.Record) string {
-	c := colors{enabled: h.opt.Color}
+	c := colors{enabled: !h.opt.NoColor}
 	var b strings.Builder
 	b.WriteString(c.dim(r.Time.Format("15:04:05.000")))
 	b.WriteByte(' ')
 	b.WriteString(levelTag(c, r.Level))
 	b.WriteByte(' ')
 	b.WriteString(r.Message)
-	write := func(a slog.Attr) bool {
-		b.WriteByte(' ')
-		b.WriteString(c.dim(a.Key + "=" + a.Value.String()))
+	var extra []slog.Attr
+	r.Attrs(func(a slog.Attr) bool {
+		extra = appendFlat(extra, h.prefix, a)
 		return true
-	}
-	for _, a := range h.attrs {
-		write(a)
-	}
-	r.Attrs(write)
+	})
+	h.writeAttrs(&b, c, extra)
 	return b.String()
 }
 
