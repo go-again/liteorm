@@ -1,8 +1,11 @@
 package gen
 
 import (
+	"go/build"
 	"go/parser"
 	"go/token"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -97,5 +100,775 @@ func TestPortSource(t *testing.T) {
 	}
 	if !foundNote {
 		t.Errorf("expected a note about gorm.DeletedAt, got %+v", notes)
+	}
+}
+
+const gormAcronymSource = `package models
+
+import (
+	"time"
+
+	"gorm.io/gorm"
+)
+
+type ALBSnippet struct {
+	gorm.Model
+	TLSMode string ` + "`gorm:\"not null\"`" + `
+	Name    string ` + "`gorm:\"uniqueIndex\"`" + `
+	Rules   []HAProxyHTTPSRule
+}
+
+type HAProxyHTTPSRule struct {
+	ID           uint
+	ALBSnippetID uint
+	ALBSnippet   ALBSnippet
+	APIKey       string ` + "`json:\"api_key\"`" + `
+	LBPolicy     string
+	Owner        Account
+	SeenAt       time.Time
+}
+
+type Tag struct {
+	ID   uint
+	Name string
+}
+
+func (Tag) TableName() string { return "labels" }
+
+type Options struct {
+	TLSMode string
+}
+`
+
+func TestPortSourceKeepsGormNames(t *testing.T) {
+	out, notes, err := PortSource([]byte(gormAcronymSource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Join(strings.Fields(string(out)), " ") // compare modulo gofmt alignment
+	if _, perr := parser.ParseFile(token.NewFileSet(), "", out, parser.ParseComments); perr != nil {
+		t.Fatalf("ported source is not valid Go: %v\n%s", perr, out)
+	}
+	for _, w := range []string{
+		"TLSMode string `orm:\"tls_mode,notnull\"`",
+		"Name string `orm:\"name,unique\"`",
+		"ALBSnippetID uint `orm:\"alb_snippet_id\"`",
+		"APIKey string `json:\"api_key\" orm:\"api_key\"`",
+		"LBPolicy string `orm:\"lb_policy\"`",
+		"func (ALBSnippet) TableName() string { return \"alb_snippets\" }",
+		"func (HAProxyHTTPSRule) TableName() string { return \"ha_proxy_http_s_rules\" }",
+		"ALBSnippet ALBSnippet `orm:\"fk:alb_snippet_id\"`",    // belongs-to keeps GORM's key
+		"Rules []HAProxyHTTPSRule `orm:\"fk:alb_snippet_id\"`", // has-many keeps GORM's key
+	} {
+		if !strings.Contains(s, w) {
+			t.Errorf("ported source missing %q\n--- got ---\n%s", w, s)
+		}
+	}
+	for _, unwanted := range []string{
+		"SeenAt time.Time `", // same name under both namings
+		"func (Tag) TableName() string { return \"tags\" }", // the file's own TableName wins
+		"func (Options) TableName()",                        // not a model
+		"Options struct { TLSMode string `",                 // untagged field of a non-model
+	} {
+		if strings.Contains(s, unwanted) {
+			t.Errorf("ported source unexpectedly contains %q\n--- got ---\n%s", unwanted, s)
+		}
+	}
+	var sawTable, sawUnknown bool
+	for _, n := range notes {
+		sawTable = sawTable || strings.Contains(n.Message, `ALBSnippet.TableName() returning GORM's table name "alb_snippets"`)
+		sawUnknown = sawUnknown || strings.Contains(n.Message, "field Owner") // Account is declared elsewhere
+	}
+	if !sawTable {
+		t.Errorf("expected a note about the added TableName, got %+v", notes)
+	}
+	if sawUnknown {
+		t.Errorf("Owner's name is the same under both namings, so no note is needed: %+v", notes)
+	}
+}
+
+func TestPortSourceReportsUnclassifiedField(t *testing.T) {
+	src := "package m\n\nimport \"example.com/money\"\n\ntype Invoice struct {\n\tID uint\n\tUSDAmount money.Amount\n}\n"
+	_, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, n := range notes {
+		found = found || strings.Contains(n.Message, `field USDAmount: if it is a column, GORM named it "usd_amount"`)
+	}
+	if !found {
+		t.Errorf("expected a note for the unclassified field, got %+v", notes)
+	}
+}
+
+func TestPortGormContentAcronyms(t *testing.T) {
+	for _, c := range []struct{ field, gorm, want string }{
+		{"TLSMode", "not null", "tls_mode,notnull"},
+		{"APIKey", "index", "api_key,index"},
+		{"HTTPSPort", "", "http_s_port"}, // GORM's name differs, so it stays explicit
+		{"Name", "", ""},                 // same under both namings: tag dropped
+	} {
+		if got, _ := portGormContent(c.field, c.gorm, false); got != c.want {
+			t.Errorf("portGormContent(%q, %q) = %q, want %q", c.field, c.gorm, got, c.want)
+		}
+	}
+}
+
+const gormMixinSource = `package models
+
+type Audit struct {
+	CreatedBy string ` + "`gorm:\"not null\"`" + `
+	ID        uint
+	IPAddr    string
+}
+
+type Preferences struct {
+	ID       uint
+	UITheme  string
+}
+
+type Settings struct {
+	Audit
+	Key   string ` + "`gorm:\"uniqueIndex\"`" + `
+	Prefs Preferences ` + "`gorm:\"serializer:json\"`" + `
+}
+`
+
+// TestPortSourceSkipsMixinsAndSerializedStructs: an embedded mixin must not get
+// a TableName (it would be promoted to the outer model and rename its table),
+// and a struct stored through a serializer is a value, not a model.
+func TestPortSourceSkipsMixinsAndSerializedStructs(t *testing.T) {
+	out, _, err := PortSource([]byte(gormMixinSource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Join(strings.Fields(string(out)), " ")
+	for _, unwanted := range []string{
+		"func (Audit) TableName()",
+		"func (Preferences) TableName()",
+		"UITheme string `", // a serialized struct's fields are not columns
+	} {
+		if strings.Contains(s, unwanted) {
+			t.Errorf("ported source contains %q\n--- got ---\n%s", unwanted, out)
+		}
+	}
+	// The mixin's columns still keep GORM's names; Settings is the model.
+	for _, w := range []string{
+		"IPAddr string `orm:\"ip_addr\"`",
+		"Key string `orm:\"key,unique\"`",
+	} {
+		if !strings.Contains(s, w) {
+			t.Errorf("ported source missing %q\n--- got ---\n%s", w, out)
+		}
+	}
+}
+
+const gormEmbedMatrixSource = `package models
+
+type Base struct {
+	ID        uint ` + "`gorm:\"primaryKey\"`" + `
+	CreatedAt time.Time
+}
+
+type APIUser struct {
+	Base
+	APIKey string
+}
+
+type Address struct {
+	ID      uint
+	IPRange string
+}
+
+type Order struct {
+	ID        uint
+	Home      Address ` + "`gorm:\"embedded;embeddedPrefix:home_\"`" + `
+	AddressID uint
+	Address   Address
+}
+
+type APIToken struct {
+	ID        uint
+	AccountID uint
+}
+
+type Account struct {
+	APIToken
+	Tokens []APIToken
+}
+
+type Stamps struct {
+	UpdatedAt time.Time
+	IPAddr    string
+}
+
+type Visit struct {
+	Stamps
+	ID uint
+}
+`
+
+// TestPortSourceEmbedMatrix: only an anonymous embed promotes methods, so only
+// it can keep a struct from getting a TableName; a named `embedded` field does
+// not. A struct that embeds a model-like struct anonymously is a model itself.
+func TestPortSourceEmbedMatrix(t *testing.T) {
+	out, notes, err := PortSource([]byte(gormEmbedMatrixSource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Join(strings.Fields(string(out)), " ")
+	for _, w := range []string{
+		// APIUser is a model through its embedded Base.
+		"func (APIUser) TableName() string { return \"api_users\" }",
+		"APIKey string `orm:\"api_key\"`",
+		// Address is flattened into Order by a named field and is also the
+		// belongs-to target Order.Address: it is a table and gets one.
+		"func (Address) TableName() string { return \"addresses\" }",
+		"IPRange string `orm:\"ip_range\"`",
+		"func (Order) TableName() string { return \"orders\" }",
+		"func (Account) TableName() string { return \"accounts\" }",
+		// APIToken is embedded in Account, which declares its own TableName,
+		// so APIToken can have one without renaming Account.
+		"func (APIToken) TableName() string { return \"api_tokens\" }",
+		// A pure mixin's columns keep GORM's names; its embedder is a model.
+		"IPAddr string `orm:\"ip_addr\"`",
+		"func (Visit) TableName() string { return \"visits\" }",
+	} {
+		if !strings.Contains(s, w) {
+			t.Errorf("ported source missing %q\n--- got ---\n%s", w, out)
+		}
+	}
+	for _, unwanted := range []string{
+		"func (Base) TableName()",
+		"func (Stamps) TableName()",
+	} {
+		if strings.Contains(s, unwanted) {
+			t.Errorf("ported source contains %q (it would be promoted into the embedding struct)\n--- got ---\n%s", unwanted, out)
+		}
+	}
+
+	noteFor := func(name string) string {
+		for _, n := range notes {
+			if strings.HasPrefix(n.Message, name+" ") {
+				return n.Message
+			}
+		}
+		return ""
+	}
+	if m := noteFor("Base"); !strings.Contains(m, "APIUser") || !strings.Contains(m, `"bases"`) {
+		t.Errorf("Base note = %q; want it reported as embedded in APIUser", m)
+	}
+	for _, name := range []string{"Stamps", "Address", "APIToken"} {
+		if m := noteFor(name); m != "" {
+			t.Errorf("unexpected note for %s: %q", name, m)
+		}
+	}
+}
+
+const gormInheritedTableNameSource = `package models
+
+type Base struct {
+	ID uint ` + "`gorm:\"primaryKey\"`" + `
+}
+
+func (Base) TableName() string { return "x" }
+
+type APIUser struct {
+	Base
+	APIKey string
+}
+
+type Mid struct {
+	Base
+}
+
+type DeepUser struct {
+	Mid
+	TLSMode string
+}
+
+type User struct {
+	ID   uint
+	Name string
+}
+
+func (User) TableName() string { return "users" }
+
+type UserWithRole struct {
+	User
+	Role string
+}
+`
+
+// TestPortSourceKeepsInheritedTableName: a struct that inherits TableName
+// through an anonymous embed, at any depth, uses that table under GORM, so the
+// porter must not add a TableName that would shadow it.
+func TestPortSourceKeepsInheritedTableName(t *testing.T) {
+	out, notes, err := PortSource([]byte(gormInheritedTableNameSource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Join(strings.Fields(string(out)), " ")
+	for _, unwanted := range []string{
+		"func (APIUser) TableName()",
+		"func (Mid) TableName()",
+		"func (DeepUser) TableName()",
+		"func (UserWithRole) TableName()",
+	} {
+		if strings.Contains(s, unwanted) {
+			t.Errorf("ported source contains %q, shadowing the inherited TableName\n--- got ---\n%s", unwanted, out)
+		}
+	}
+	for _, w := range []string{
+		"APIKey string `orm:\"api_key\"`",
+		"TLSMode string `orm:\"tls_mode\"`",
+	} {
+		if !strings.Contains(s, w) {
+			t.Errorf("ported source missing %q\n--- got ---\n%s", w, out)
+		}
+	}
+	for name, src := range map[string]string{"APIUser": "Base", "DeepUser": "Base", "UserWithRole": "User"} {
+		found := false
+		for _, n := range notes {
+			if strings.HasPrefix(n.Message, name+" inherits TableName() from the embedded "+src) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no note that %s inherits its table name from %s; notes: %v", name, src, notes)
+		}
+	}
+}
+
+const gormEmbeddedModelSource = `package models
+
+type Team struct {
+	ID      uint
+	Members []Member
+}
+
+type Member struct {
+	ID     uint
+	TeamID uint
+}
+
+type MemberWithRole struct {
+	Member
+	Role string
+}
+
+type Animal struct {
+	ID     uint
+	FarmID uint
+}
+
+type Sheep struct {
+	Animal
+	Wool int
+}
+
+type Farm struct {
+	ID      uint
+	Animals []Animal
+}
+`
+
+// TestPortSourceEmbeddedModelTableName: an embedded model gets its own
+// TableName when every struct embedding it gets one too (theirs shadows the
+// promoted method); otherwise it is reported instead.
+func TestPortSourceEmbeddedModelTableName(t *testing.T) {
+	out, notes, err := PortSource([]byte(gormEmbeddedModelSource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Join(strings.Fields(string(out)), " ")
+	for _, w := range []string{
+		"func (Member) TableName() string { return \"members\" }",
+		"func (MemberWithRole) TableName() string { return \"member_with_roles\" }",
+		"func (Farm) TableName() string { return \"farms\" }",
+		"func (Team) TableName() string { return \"teams\" }",
+	} {
+		if !strings.Contains(s, w) {
+			t.Errorf("ported source missing %q\n--- got ---\n%s", w, out)
+		}
+	}
+	// Sheep's table is "sheep" under either naming, so it gets no TableName and
+	// would inherit one added to Animal.
+	for _, unwanted := range []string{"func (Animal) TableName()", "func (Sheep) TableName()"} {
+		if strings.Contains(s, unwanted) {
+			t.Errorf("ported source contains %q\n--- got ---\n%s", unwanted, out)
+		}
+	}
+	found := false
+	for _, n := range notes {
+		if strings.HasPrefix(n.Message, "Animal is a table (a relation target) and is also embedded anonymously in Sheep") && strings.Contains(n.Message, `"animals"`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no note reporting Animal as an embedded table; notes: %v", notes)
+	}
+}
+
+// TestPortPackageResolvesBaseInAnotherFile: ported together, a base struct in
+// its own file makes the embedding struct a model, and a TableName on the base
+// is inherited across files.
+func TestPortPackageResolvesBaseInAnotherFile(t *testing.T) {
+	base := "package models\n\ntype Base struct {\n\tID uint `gorm:\"primaryKey\"`\n}\n"
+	user := "package models\n\ntype APIUser struct {\n\tBase\n\tAPIKey string\n}\n"
+
+	out, notes, err := PortPackage(map[string][]byte{"base.go": []byte(base), "user.go": []byte(user)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := strings.Join(strings.Fields(string(out["user.go"])), " ")
+	for _, w := range []string{
+		"APIKey string `orm:\"api_key\"`",
+		"func (APIUser) TableName() string { return \"api_users\" }",
+	} {
+		if !strings.Contains(u, w) {
+			t.Errorf("user.go missing %q\n--- got ---\n%s", w, out["user.go"])
+		}
+	}
+	if b := string(out["base.go"]); !strings.Contains(b, "`orm:\"id,pk\"`") || strings.Contains(b, "TableName") {
+		t.Errorf("base.go not ported as a mixin:\n%s", b)
+	}
+	for _, n := range notes {
+		if strings.Contains(n.Message, "not among the ported files") {
+			t.Errorf("unexpected unseen-embed note: %+v", n)
+		}
+		if !strings.HasPrefix(n.Pos, "base.go:") && !strings.HasPrefix(n.Pos, "user.go:") {
+			t.Errorf("note position %q does not name its file", n.Pos)
+		}
+	}
+
+	withMethod := base + "\nfunc (Base) TableName() string { return \"x\" }\n"
+	out, notes, err = PortPackage(map[string][]byte{"base.go": []byte(withMethod), "user.go": []byte(user)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out["user.go"]), "TableName") {
+		t.Errorf("user.go shadows the TableName inherited from base.go:\n%s", out["user.go"])
+	}
+	found := false
+	for _, n := range notes {
+		found = found || (strings.HasPrefix(n.Pos, "user.go:") && strings.HasPrefix(n.Message, "APIUser inherits TableName() from the embedded Base"))
+	}
+	if !found {
+		t.Errorf("no inherited-TableName note for APIUser; notes: %v", notes)
+	}
+}
+
+// TestPortSourceReportsUnseenEmbed: an anonymous embed of a type declared
+// outside the ported source is reported, since it may make the embedding
+// struct a model or give it a TableName.
+func TestPortSourceReportsUnseenEmbed(t *testing.T) {
+	src := `package models
+
+type APIUser struct {
+	Base
+	APIKey string
+}
+
+type Order struct {
+	common.Base
+	ID uint
+}
+`
+	_, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"APIUser embeds Base, which is not among the ported files":      {"is a model", `"api_users"`, "PortPackage"},
+		"Order embeds common.Base, which is not among the ported files": {"remove the TableName() added for Order"},
+	}
+	for prefix, parts := range want {
+		found := false
+		for _, n := range notes {
+			if strings.HasPrefix(n.Message, prefix) {
+				found = true
+				for _, p := range parts {
+					if !strings.Contains(n.Message, p) {
+						t.Errorf("note %q lacks %q", n.Message, p)
+					}
+				}
+			}
+		}
+		if !found {
+			t.Errorf("no note starting %q; notes: %v", prefix, notes)
+		}
+	}
+}
+
+// noteWith returns the first note whose message starts with prefix.
+func noteWith(notes []Note, prefix string) (Note, bool) {
+	for _, n := range notes {
+		if strings.HasPrefix(n.Message, prefix) {
+			return n, true
+		}
+	}
+	return Note{}, false
+}
+
+// TestPortSourceWarnsAboutUnseenEmbedders: a TableName added for an embedded
+// model is inherited by embedders the porter can't see, and an embedder of an
+// unseen type is told the TableName question is about the GORM original.
+func TestPortSourceWarnsAboutUnseenEmbedders(t *testing.T) {
+	a := `package models
+
+type APIToken struct {
+	ID    uint
+	Value string
+}
+
+type Account struct {
+	ID       uint
+	APIToken
+	Tokens   []APIToken
+}
+`
+	_, notes, err := PortSource([]byte(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := noteWith(notes, "added APIToken.TableName()"); !ok || !strings.Contains(n.Message, "outside the ported files inherits this method") {
+		t.Errorf("APIToken TableName note = %q; want a warning about embedders outside the ported files", n.Message)
+	}
+
+	b := "package models\n\ntype Session struct {\n\tAPIToken\n\tExpiresAt int64\n}\n"
+	_, notes, err = PortSource([]byte(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := noteWith(notes, "Session embeds APIToken"); !ok || !strings.Contains(n.Message, `returning "sessions" unless APIToken declared one under GORM`) {
+		t.Errorf("Session note = %q", n.Message)
+	}
+}
+
+// TestPortSourceAmbiguousInheritedTableName: two TableName methods at the same
+// embedding depth are ambiguous, so Go promotes neither and GORM used the
+// default table name; the porter writes that one out.
+func TestPortSourceAmbiguousInheritedTableName(t *testing.T) {
+	src := `package models
+
+type A struct{ ID uint }
+
+func (A) TableName() string { return "a" }
+
+type B struct{ Name string }
+
+func (B) TableName() string { return "b" }
+
+type Both struct {
+	A
+	B
+	APIKey string
+}
+`
+	out, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `func (Both) TableName() string { return "boths" }`) {
+		t.Errorf("Both should get GORM's default table name:\n%s", out)
+	}
+	if n, ok := noteWith(notes, "Both inherits TableName()"); ok {
+		t.Errorf("unexpected inherited-TableName note: %q", n.Message)
+	}
+}
+
+// TestPortSourceSkipsStdlibEmbeds: an embedded standard-library type is never
+// a model, so it isn't reported as an unseen embed; a third-party one is.
+func TestPortSourceSkipsStdlibEmbeds(t *testing.T) {
+	src := `package models
+
+import (
+	"net/http"
+	"sync"
+
+	"example.com/common"
+)
+
+type Cache struct {
+	sync.Mutex
+	*http.Client
+	common.Base
+	ID uint
+}
+`
+	_, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, std := range []string{"Cache embeds sync.Mutex", "Cache embeds *http.Client"} {
+		if n, ok := noteWith(notes, std); ok {
+			t.Errorf("unexpected note for a standard-library embed: %q", n.Message)
+		}
+	}
+	if _, ok := noteWith(notes, "Cache embeds common.Base"); !ok {
+		t.Errorf("no note for the third-party embed; notes: %v", notes)
+	}
+}
+
+// TestPortImportsNoteNamesFiles: the goimports reminder names the files whose
+// gorm.DeletedAt field was rewritten.
+func TestPortImportsNoteNamesFiles(t *testing.T) {
+	a := "package models\n\ntype A struct {\n\tID        uint\n\tDeletedAt gorm.DeletedAt\n}\n"
+	b := "package models\n\ntype B struct{ ID uint }\n"
+	_, notes, err := PortPackage(map[string][]byte{"a.go": []byte(a), "b.go": []byte(b)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := noteWith(notes, "run `goimports -w` on a.go:"); !ok || n.Pos != "imports" {
+		t.Errorf("imports note = %+v; want it to name a.go only; notes: %v", n, notes)
+	}
+	_, notes, err = PortSource([]byte(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := noteWith(notes, "run `goimports -w` on the result:"); !ok {
+		t.Errorf("single-file imports note changed; notes: %v", notes)
+	}
+}
+
+// TestPortSourceReportsDotlessModuleEmbed: a module path needs no dot
+// ("myapp/common"), so an embed from one is reported like any unseen type.
+func TestPortSourceReportsDotlessModuleEmbed(t *testing.T) {
+	src := `package models
+
+import "myapp/common"
+
+type User struct {
+	common.Base
+	APIKey string
+}
+`
+	_, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := noteWith(notes, "User embeds common.Base, which is not among the ported files"); !ok {
+		t.Errorf("no note for an embed from a dotless module path; notes: %v", notes)
+	}
+}
+
+// TestStdlibRootsCoverGOROOT: every importable top-level directory of the
+// toolchain's standard library is in stdlibRoots.
+func TestStdlibRootsCoverGOROOT(t *testing.T) {
+	root := build.Default.GOROOT
+	entries, err := os.ReadDir(filepath.Join(root, "src"))
+	if root == "" || err != nil {
+		t.Skipf("no GOROOT source to compare against: %v", err)
+	}
+	for _, e := range entries {
+		switch name := e.Name(); {
+		case !e.IsDir(), name == "cmd", name == "internal", name == "vendor", name == "testdata":
+		case !stdlibRoots[name]:
+			t.Errorf("standard-library root %q is missing from stdlibRoots", name)
+		}
+	}
+}
+
+// TestPortSourceResolvesAliasEmbeds: an embed through a type alias promotes the
+// aliased struct's fields and methods, so it is classified as that struct.
+func TestPortSourceResolvesAliasEmbeds(t *testing.T) {
+	src := `package models
+
+type Base struct {
+	ID uint ` + "`gorm:\"primaryKey\"`" + `
+}
+
+type Alias = Base
+
+type APIUser struct {
+	Alias
+	APIKey string
+}
+`
+	out, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Join(strings.Fields(string(out)), " ")
+	for _, w := range []string{
+		"APIKey string `orm:\"api_key\"`",
+		"func (APIUser) TableName() string { return \"api_users\" }",
+	} {
+		if !strings.Contains(s, w) {
+			t.Errorf("ported source missing %q\n--- got ---\n%s", w, out)
+		}
+	}
+	if strings.Contains(s, "func (Base) TableName()") {
+		t.Errorf("Base got a TableName that APIUser would inherit through the alias:\n%s", out)
+	}
+	if _, ok := noteWith(notes, "Base is embedded anonymously in APIUser"); !ok {
+		t.Errorf("no note for Base embedded through the alias; notes: %v", notes)
+	}
+
+	// A TableName declared through the alias is Base's, and APIUser inherits it.
+	withMethod := src + "\nfunc (Alias) TableName() string { return \"x\" }\n"
+	out, notes, err = PortSource([]byte(withMethod))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "func (APIUser) TableName()") {
+		t.Errorf("APIUser shadows the TableName it inherits through the alias:\n%s", out)
+	}
+	if _, ok := noteWith(notes, "APIUser inherits TableName() from the embedded Base"); !ok {
+		t.Errorf("no inherited-TableName note; notes: %v", notes)
+	}
+}
+
+// TestPortSourceReportsAliasToUnseenType: an alias of a type outside the ported
+// source is reported like a direct embed of it.
+func TestPortSourceReportsAliasToUnseenType(t *testing.T) {
+	src := `package models
+
+import "example.com/common"
+
+type Alias = common.Base
+
+type APIUser struct {
+	Alias
+	APIKey string
+}
+`
+	_, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := noteWith(notes, "APIUser embeds Alias (= common.Base), which is not among the ported files"); !ok || !strings.Contains(n.Message, `"api_users"`) {
+		t.Errorf("alias-to-unseen note = %q; notes: %v", n.Message, notes)
+	}
+}
+
+// TestPortPackageReportsDuplicateTypes: a type declared in two files (build-
+// tagged variants) is ported by its later declaration, and the note names both
+// files.
+func TestPortPackageReportsDuplicateTypes(t *testing.T) {
+	a := "//go:build linux\n\npackage models\n\ntype Host struct {\n\tID      uint\n\tTLSMode string\n}\n"
+	b := "//go:build !linux\n\npackage models\n\ntype Host struct {\n\tID      uint\n\tTLSMode string\n}\n"
+	_, notes, err := PortPackage(map[string][]byte{"host_linux.go": []byte(a), "host_other.go": []byte(b)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, ok := noteWith(notes, "type Host is declared in both host_linux.go and host_other.go")
+	if !ok || !strings.HasPrefix(n.Pos, "host_linux.go:") || !strings.Contains(n.Message, "left the one in host_linux.go unported") {
+		t.Errorf("duplicate-type note = %+v; notes: %v", n, notes)
+	}
+}
+
+// TestPortSourceWarnsOnEveryAddedTableName: any struct that gets a TableName
+// may be embedded by a struct outside the ported source, so every added
+// TableName carries the warning, not only those of visibly embedded structs.
+func TestPortSourceWarnsOnEveryAddedTableName(t *testing.T) {
+	_, notes, err := PortSource([]byte("package models\n\ntype APIToken struct {\n\tID    uint\n\tValue string\n}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := noteWith(notes, "added APIToken.TableName()"); !ok || !strings.Contains(n.Message, "a struct embedding APIToken anonymously outside the ported files inherits this method") {
+		t.Errorf("TableName note = %q; notes: %v", n.Message, notes)
 	}
 }

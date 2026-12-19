@@ -6,7 +6,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 
 ## A struct is a table
 
-Each exported scalar field becomes a column; the field's Go type picks the SQL type via the dialect. Relation fields (a struct, pointer-to-struct, or slice of another model) are not columns — they're [associations](associations.md), resolved separately. With no tag, the column name is the snake_case of the field name, so `AuthorID` maps to `author_id` and `CreatedAt` to `created_at`.
+Each exported scalar field becomes a column; the field's Go type picks the SQL type via the dialect. Relation fields (a struct, pointer-to-struct, or slice of another model) are not columns — they're [associations](associations.md), resolved separately. With no tag, the column name is the snake_case of the field name, so `AuthorID` maps to `author_id` and `CreatedAt` to `created_at`. A run of capitals stays one word (`TLSMode` → `tlsmode`) unless the field itself carries a `gorm:` tag or the gorm naming strategy is on, which give gorm's `tls_mode` — see [column naming](conventions.md#column-naming).
 
 ```go
 import (
@@ -36,9 +36,18 @@ An unexported field is ignored entirely. To skip an exported field, tag it `orm:
 
 An `orm` tag is a comma-separated list: the first token is the column name (leave it empty to keep the snake_case default and still pass options, e.g. `orm:",unique"`), and the rest are options. Gorm tags use the `;`-separated `key:value` form and are read natively, so an existing gorm model needs no changes.
 
+Because the first token is always the name, an option in that position is a mistake that would silently name the column after it, so resolving the model fails instead — in `AutoMigrate`, the `orm` repository and the `query` builder alike, before any SQL runs:
+
+```
+orm: model T: field ID: the first orm tag token is the column name; did you mean orm:"id,pk,autoincrement"?
+```
+
+The check covers a first token that is a bare flag option (`pk`, `primarykey`, `auto`, `autoincrement`, `noauto`, `notnull`, `unique`, `uniqueindex`, `index`, `soft_delete`, `autocreatetime`, `autoupdatetime`, `readonly`, `writeonly`, `embedded`) and one containing `:` (`orm:"type:text"`). A bare value option (`type`, `default`, `size`, `check`, `codec`) is a legitimate column name, so `orm:"type"` names a column `type`. For a column genuinely named like a flag, use the `column:` form, as in a gorm tag: `orm:"column:index"` or `orm:"column:pk,notnull"`.
+
 | Tag option | Effect |
 | --- | --- |
 | `col_name` (first token) | override the column name |
+| `column:col_name` | the column name, spelled as an option — for a name that is also an option (`orm:"column:index"`); give it as the first token or after an empty one |
 | `pk` | primary key |
 | `autoincrement` | auto-increment the key |
 | `noauto` | suppress the auto-increment a bare integer PK gets by convention |
@@ -99,7 +108,7 @@ By default the table name is the snake_case of the type name — `Post` maps to 
 func (Post) TableName() string { return "posts" }
 ```
 
-To opt into gorm-style plurals process-wide, call `orm.UsePluralTableNames(true)` once at startup (and `orm.RegisterPlural` for irregulars); a per-type `TableName()` still takes precedence. The naming rules — and how to override each — are detailed in [conventions](conventions.md).
+To opt into plurals process-wide, call `orm.UsePluralTableNames(true)` once at startup (and `orm.RegisterPlural` for irregulars); for gorm's exact table names (`ALBSnippet` → `alb_snippets`) use `orm.UseNamingStrategy(orm.GormNaming)` instead. A per-type `TableName()` still takes precedence. The naming rules — and how to override each — are detailed in [conventions](conventions.md).
 
 ## Where to next
 

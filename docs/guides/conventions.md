@@ -4,6 +4,24 @@ LiteORM's [orm front-end](orm.md) leans on convention so a plain struct maps to 
 
 For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](https://pkg.go.dev/liteorm.org/orm).
 
+## Column naming
+
+A field without an explicit column name gets the snake_case of its Go name. LiteORM's own (native) snake_case keeps a run of capitals together as one word: `AuthorID` → `author_id`, `CreatedAt` → `created_at`, `TLSMode` → `tlsmode`, `APIKey` → `apikey`. Name a column explicitly with the first token of its `orm` tag (`orm:"tls_mode"`).
+
+gorm splits such runs differently (`TLSMode` → `tls_mode`, `APIKey` → `api_key`, `HTTPSPort` → `http_s_port`). Two rules keep gorm databases readable:
+
+- A **field that carries a `gorm:"..."` tag** without a `column:` key is named exactly as gorm names it (``TLSMode string `gorm:"not null"` `` → `tls_mode`), whatever the naming strategy, also when an `orm` or `db` tag beside it names no column (`orm:",notnull"`). The rule is per field: an untagged field next to it, or in a struct it embeds, still gets the active strategy's name.
+- `orm.UseNamingStrategy(orm.GormNaming)`, called once at startup, applies gorm's rules to every field of every model, including gorm's plural table names (below). `orm.NativeNaming` is the default.
+
+So a model written for gorm, carried over unchanged, needs `GormNaming` (or an explicit name on each untagged field whose gorm name differs) to read the columns gorm created.
+
+| I want… | Do this |
+| --- | --- |
+| one column named exactly | put the name first in its tag: `orm:"tls_mode"` |
+| gorm's names for every model | `orm.UseNamingStrategy(orm.GormNaming)` once at startup |
+
+`AutoMigrate` won't add a column that is the other naming of a column the table already has. If the model resolves `TLSMode` to `tlsmode` and the table has `tls_mode` (or the reverse), it returns an error naming the field and both columns, before running any DDL on that table, so a strategy that doesn't match the database can't silently add an empty duplicate column. `GenerateMigration` reports the same case as a comment instead of an `ADD COLUMN`. A live column that another field of the model already maps to is not a collision: if `Legacy` is tagged `orm:"tls_mode"`, a `TLSMode` field resolving to `tlsmode` is simply a new column.
+
 ## Table naming
 
 By default the table name is the snake_case of the type name — `Post` maps to `post`, `UserProfile` to `user_profile`. LiteORM does *not* pluralize by default. Override, from most specific to least:
@@ -11,14 +29,15 @@ By default the table name is the snake_case of the type name — `Post` maps to 
 | I want… | Do this |
 | --- | --- |
 | one type's table name set exactly | give it a `TableName() string` method |
-| gorm-style plurals process-wide (`Post` → `posts`) | call `orm.UsePluralTableNames(true)` once at startup |
+| gorm's exact table names (`ALBSnippet` → `alb_snippets`, `Person` → `people`) | call `orm.UseNamingStrategy(orm.GormNaming)` once at startup |
+| plurals of the native snake_case (`Post` → `posts`) | call `orm.UsePluralTableNames(true)` once at startup |
 | an irregular plural the pluralizer misses | `orm.RegisterPlural("quiz", "quizzes")` |
 
 ```go
 func (Post) TableName() string { return "posts" } // always wins
 ```
 
-A per-type `TableName()` always beats the process-wide setting. `UsePluralTableNames` applies to both the `orm` and `query` front-ends (they share the naming resolver), so call it once before any schema is resolved; `RegisterPlural` inflects only the last snake_case segment, so register the bare word (`person`, which also covers `blog_person`).
+A per-type `TableName()` always beats the process-wide setting. The table name follows the naming strategy only, never gorm tags, so a gorm model under the default strategy needs a `TableName()` (the [gorm porter](codegen.md#the-gorm-porter) writes them) or `GormNaming`. `UsePluralTableNames` pluralizes the native snake_case and is not gorm-exact (`ALBSnippet` → `albsnippets`, where gorm has `alb_snippets`); it has no effect under `GormNaming`. Both settings apply to the `orm` and `query` front-ends (they share the naming resolver), so call them once before any model is used. `RegisterPlural` inflects only the last snake_case segment under native naming, so register the bare word (`person`, which also covers `blog_person`); under `GormNaming` a registered word extends gorm's irregular plurals and matches the end of the table name.
 
 ## Primary keys and auto-increment
 
@@ -26,17 +45,20 @@ A field named `ID` (column `id`) is the primary key by convention. An integer pr
 
 | I want… | Do this |
 | --- | --- |
-| a different column as the key | tag it `orm:"pk"` |
-| a non-`id` field named the key | tag it `orm:",pk"` (or give it column `id`) |
-| force auto-increment on a key | tag it `orm:"autoincrement"` |
-| a caller-assigned integer key (no auto-increment) | tag it `orm:"pk,noauto"` |
-| a key spanning several columns | tag each field `orm:"pk"` — see [composite keys](composite-keys.md) |
+| a different field as the key | tag it `orm:",pk"` (or `orm:"code,pk"` to name its column too) |
+| force auto-increment on a key | tag it `orm:",pk,autoincrement"` |
+| a caller-assigned integer key (no auto-increment) | tag it `orm:",pk,noauto"` |
+| a key spanning several columns | tag each field `orm:",pk"` — see [composite keys](composite-keys.md) |
+
+The leading comma matters: the first token of an `orm` tag is always the column name, and a misplaced option such as `orm:"pk,autoincrement"` is rejected (see [the tag grammar](declaring-models.md#the-tag-grammar)).
 
 A composite key is never auto-increment: its parts are yours to assign. `Schema.PK` is the single-key convenience (nil for a composite key); `Schema.PKs` is always the full, ordered list.
 
 ## Foreign-key naming
 
-For an [association](associations.md), the foreign key is inferred by convention as `<type>_id` in snake_case, on whichever side owns the key — a belongs-to puts `<target>_id` on the owner (`Post.Author` → `author_id` on `Post`), and a has-many or has-one puts `<owner>_id` on the target (`Author.Posts` → `author_id` on `Post`). A key that can't be found is a hard error naming the column it looked for. Override with tags on the relation field:
+For an [association](associations.md), the foreign key is inferred by convention as `<type>_id`, on whichever side owns the key: a belongs-to puts `<target>_id` on the owner (`Post.Author` → `author_id` on `Post`), and a has-many or has-one puts `<owner>_id` on the target (`Author.Posts` → `author_id` on `Post`).
+
+The two namings can disagree on that name for an acronym type, because gorm names the key as if it were a field `<Type>ID`: for `GPU` gorm's key is `gp_uid`, native naming's is `gpu_id`; for `ALBSnippet` they are `alb_snippet_id` and `albsnippet_id`. Under the default strategy LiteORM computes both candidates and uses whichever one the key-holding model has a field for. Neither present is a hard error naming both; both present is an ambiguity error naming both, so pick one with `fk:`. Under `GormNaming` only gorm's candidate is considered. Override with tags on the relation field:
 
 ```go
 type Post struct {

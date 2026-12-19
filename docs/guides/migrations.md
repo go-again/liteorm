@@ -32,6 +32,8 @@ if err := orm.AutoMigrate[User](ctx, sess); err != nil {
 
 Because `AutoMigrate` iterates the *model* and never the live database, "never drop" is structural: there is no code path that removes a column you stopped mentioning. Unique indexes are created soft-delete-aware — a partial unique index (`... WHERE deleted_at IS NULL`) on SQLite, Postgres, and MSSQL, or a functional unique index on MySQL — so a soft-deleted row stops occupying the unique key.
 
+`AutoMigrate` won't add a column that only differs from an existing one by naming convention. If the model resolves a field to `tlsmode` while the table has `tls_mode` (gorm's name for `TLSMode`), or the reverse, it returns an error naming the field and both columns and runs no DDL on that table, instead of adding an empty duplicate that hides the data. Name the column explicitly or pick the matching [naming strategy](conventions.md#column-naming). `GenerateMigration` lists such a field as a `-- naming collision` comment rather than an `ADD COLUMN`.
+
 Index sync is also additive: an `index` or `unique` tag you add to a model that already has a table is realized on the next `AutoMigrate` (the live table's indexes are listed and any the model declares but the database lacks are created). Removing an index is *not* automatic — a dropped tag surfaces as a reviewable migration, never a silent `DROP INDEX`.
 
 `AutoMigrate` is a good fit for development and for additive production rollouts. When a change is destructive, reach for the diff helpers.

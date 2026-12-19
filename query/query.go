@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"iter"
 	"reflect"
-	"sync"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -39,23 +38,22 @@ type colListKey struct {
 	table string
 }
 
+// The column caches are stamped with the naming generation, so switching the
+// naming strategy never serves stale column names.
 var (
-	colListCache sync.Map // colListKey -> []sqlgen.Column (read-only; callers reassign, never mutate elements)
-	colSetCache  sync.Map // reflect.Type -> map[string]bool (read-only)
+	colListCache scan.GenCache[colListKey, []sqlgen.Column]   // read-only; callers reassign, never mutate elements
+	colSetCache  scan.GenCache[reflect.Type, map[string]bool] // read-only
 )
 
 func columnsOf[T any](table string) []sqlgen.Column {
-	key := colListKey{t: reflect.TypeFor[T](), table: table}
-	if v, ok := colListCache.Load(key); ok {
-		return v.([]sqlgen.Column)
-	}
-	cols := scan.Columns[T](false)
-	out := make([]sqlgen.Column, len(cols))
-	for i, c := range cols {
-		out[i] = sqlgen.Column{Table: table, Name: c}
-	}
-	actual, _ := colListCache.LoadOrStore(key, out)
-	return actual.([]sqlgen.Column)
+	return colListCache.Get(colListKey{t: reflect.TypeFor[T](), table: table}, func() []sqlgen.Column {
+		cols := scan.Columns[T](false)
+		out := make([]sqlgen.Column, len(cols))
+		for i, c := range cols {
+			out[i] = sqlgen.Column{Table: table, Name: c}
+		}
+		return out
+	})
 }
 
 // SelectBuilder is a typed SELECT builder. T fixes the result type at compile time.
@@ -74,8 +72,9 @@ type SelectBuilder[T any] struct {
 func Select[T any](sess liteorm.Session) *SelectBuilder[T] {
 	tbl := tableName[T]()
 	return &SelectBuilder[T]{
-		sess: sess,
-		sel:  sqlgen.Select{Table: tbl, Columns: columnsOf[T](tbl)},
+		sess:     sess,
+		sel:      sqlgen.Select{Table: tbl, Columns: columnsOf[T](tbl)},
+		buildErr: scan.ModelError[T](),
 	}
 }
 
@@ -192,17 +191,14 @@ func (b *SelectBuilder[T]) Offset(n int) *SelectBuilder[T] {
 // columnSet returns the model's columns for predicate validation, cached per type
 // (the returned map is read-only — callers only test membership).
 func columnSet[T any]() map[string]bool {
-	t := reflect.TypeFor[T]()
-	if v, ok := colSetCache.Load(t); ok {
-		return v.(map[string]bool)
-	}
-	cols := scan.Columns[T](false)
-	m := make(map[string]bool, len(cols))
-	for _, c := range cols {
-		m[c] = true
-	}
-	actual, _ := colSetCache.LoadOrStore(t, m)
-	return actual.(map[string]bool)
+	return colSetCache.Get(reflect.TypeFor[T](), func() map[string]bool {
+		cols := scan.Columns[T](false)
+		m := make(map[string]bool, len(cols))
+		for _, c := range cols {
+			m[c] = true
+		}
+		return m
+	})
 }
 
 // resolved returns a copy of the select with typed predicates validated against

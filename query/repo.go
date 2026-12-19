@@ -41,6 +41,9 @@ func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
 	if len(vs) == 0 {
 		return nil
 	}
+	if err := scan.ModelError[T](); err != nil {
+		return err
+	}
 	cols := scan.Columns[T](true)
 	table := tableName[T]()
 	if bi, ok := bulkInserter(r.sess); ok {
@@ -130,6 +133,9 @@ func (r *Repo[T]) Find(ctx context.Context, preds ...Predicate) ([]T, error) {
 // or OUTPUT (MSSQL) read back via a query, else LastInsertId (MySQL/SQLite). It is
 // exported so the orm front-end can reuse the same capture logic.
 func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, v *T) error {
+	if err := scan.ModelError[T](); err != nil {
+		return err
+	}
 	d := sess.Dialect()
 	feat := d.Features()
 	pk, hasPK := scan.AutoPrimaryKey[T]()
@@ -176,6 +182,9 @@ func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sql
 // insert per row). It is exported so the orm front-end can reuse the capture
 // logic for batched creates.
 func InsertManyCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, vs []*T) error {
+	if err := scan.ModelError[T](); err != nil {
+		return err
+	}
 	d := sess.Dialect()
 	feat := d.Features()
 	pk, hasPK := scan.AutoPrimaryKey[T]()
@@ -214,6 +223,9 @@ func InsertManyCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins
 // declaration order: Get(ctx, tenantID, code).
 func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	var zero T
+	if err := scan.ModelError[T](); err != nil {
+		return zero, err
+	}
 	pks := scan.PrimaryKeys[T]()
 	if len(pks) == 0 {
 		return zero, fmt.Errorf("liteorm: type %T has no primary key", zero)
@@ -273,6 +285,9 @@ func (r *Repo[T]) Update(ctx context.Context, v *T) error {
 // key column for a composite key).
 func (r *Repo[T]) Delete(ctx context.Context, keys ...any) error {
 	var zero T
+	if err := scan.ModelError[T](); err != nil {
+		return err
+	}
 	pks := scan.PrimaryKeys[T]()
 	if len(pks) == 0 {
 		return fmt.Errorf("liteorm: type %T has no primary key", zero)

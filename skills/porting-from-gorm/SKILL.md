@@ -24,6 +24,18 @@ _ = orm.NewRepo[User](db).Create(ctx, &u)
 
 A ported model and the original behave identically; gorm tags are translated by the same resolver.
 
+**Names.** The gorm rule is per field: a field that carries a `gorm:` tag (without `column:`) is named exactly as gorm names it (``TLSMode string `gorm:"not null"` `` → `tls_mode`) under either naming strategy, also next to an `orm`/`db` tag that names no column. Every untagged field, including those in embedded structs, uses the active strategy, which is liteorm's native naming by default (`APIKey` → `apikey`, where gorm has `api_key`). So untagged fields of an unported gorm model need `GormNaming` or an explicit name (`orm:"api_key"`):
+
+```go
+orm.UseNamingStrategy(orm.GormNaming) // once at startup, before any model is used
+```
+
+`GormNaming` reproduces gorm's default `NamingStrategy` for every model: columns, and gorm's plural table names (`ALBSnippet` → `alb_snippets`, `HAProxyHTTPSRule` → `ha_proxy_http_s_rules`, `Person` → `people`). Under the default `NativeNaming`, table names stay singular native snake_case: give each model a `TableName()` (as above) — table names do not follow gorm tags. `orm.UsePluralTableNames(true)` is not gorm-exact (`albsnippets`).
+
+**Relation keys.** An inferred key has a native and a gorm candidate (`ALBSnippet` → `albsnippet_id` / `alb_snippet_id`; `GPU` → `gpu_id` / `gp_uid`, since gorm names it like a field `GPUID`). Under the default strategy whichever exists on the key-holding model wins; neither or both is an error naming both (fix with `fk:`). Under `GormNaming` only gorm's candidate counts.
+
+**Safety net.** If a model resolves a field to one naming (`apikey`) while the live table has the other (`api_key`), `AutoMigrate` returns an error naming the field and both columns and runs no DDL on that table; `GenerateMigration` emits it as a `-- naming collision` comment. That is what catches an untagged field you forgot. Fix by naming the column (`orm:"api_key"`) or switching strategy — never by letting it add the column. A live column already mapped by another field of the model is not a collision.
+
 ## Step 2 — rewrite to native tags (optional, drops gorm dep)
 
 `gen.PortSource` rewrites `gorm:"..."` → `orm:"..."` on Go source, and `gorm.DeletedAt` → `sql.NullTime` + a `soft_delete` tag.
@@ -31,16 +43,22 @@ A ported model and the original behave identically; gorm tags are translated by 
 ```go
 out, notes, err := gen.PortSource(src /* []byte of the model file */)
 // out = rewritten source; notes = dropped/unsupported tag keys + import hints
+outs, notes, err := gen.PortPackage(files /* map[file name][]byte, one package */)
 ```
 
-Then `goimports -w` the result: `gorm.io/gorm` becomes unused and `database/sql` is now required. The porter only edits tag literals and the one field type; all other formatting is preserved.
+Port a package's model files together with `PortPackage`: a `Base` in its own file is only resolved when the porter sees it, and the structs embedding it are only recognized as models then. Types from other packages are reported in `notes`.
+
+Then `goimports -w` the result: `gorm.io/gorm` becomes unused and `database/sql` is now required. The porter only edits tag literals and the one field type, and adds `TableName()` methods; all other formatting is preserved.
+
+The output keeps gorm's names (the ported model has no gorm tags, so it would otherwise get native names): rewritten tags start with gorm's column (`TLSMode` + `gorm:"not null"` → `orm:"tls_mode,notnull"`), untagged column fields gain `orm:"<gorm column>"` where it differs (`APIKey` → `orm:"api_key"`), relations gain `fk:<gorm key>` where liteorm would infer another, and each model gains `func (T) TableName() string` returning gorm's table (`ALBSnippet` → `"alb_snippets"`) unless it declares one or inherits one through an anonymous embed (gorm used that one; a note says so). Untagged fields whose types are declared elsewhere are listed in `notes` with their gorm column instead. A struct that anonymously embeds a model-like base (`struct{ Base; APIKey string }`) is a model. The anonymously embedded base gets gorm column names but no `TableName()` (embedders would inherit it), plus a note when it is model-like or a relation target; a relation target gets one only when every embedder has its own. A struct flattened by a named `gorm:"embedded"` field still gets one when it is a table. A struct stored through `serializer:` is not a table: no `TableName()` and its untagged fields keep their names, though its gorm tags are rewritten.
 
 Tag translation (a sample):
 
 | gorm | orm |
 | --- | --- |
 | `primaryKey` | `pk` |
-| `column:x` | `x` (the column name) |
+| `column:x` | `x` (the column name, always the first token) |
+| (no `column:`) | gorm's column name, e.g. `tls_mode` for `TLSMode` |
 | `uniqueIndex` / `unique` | `unique` |
 | `not null` | `notnull` |
 | `default:v` / `size:n` / `type:t` / `check:e` | `default:v` / `size:n` / `type:t` / `check:e` |
@@ -58,7 +76,8 @@ Tag translation (a sample):
 | `Preload("A").Preload("B")` | Separate `orm.Load` calls; for a nested path use `orm.LoadPath(ctx, sess, roots, "A.B")` (or `Preloader.With("A.B")`) — one batched query per segment. |
 | Soft delete hidden automatically + `Unscoped()` | Default reads also hide deleted rows, but the opt-outs are explicit: `IncludeDeleted()` / `OnlyDeleted()` / `ForceDelete`. |
 | `gorm.DeletedAt` field type | `sql.NullTime` with the `soft_delete` tag. |
-| Pluralized table names by default | Opt-in: `orm.UsePluralTableNames(true)` restores gorm-style plurals globally (`orm.RegisterPlural` for irregulars). Otherwise `snake_case(TypeName)` singular, or pin with `TableName()`. |
+| Pluralized table names by default | Opt-in: `orm.UseNamingStrategy(orm.GormNaming)` gives gorm's exact table and column names globally. Otherwise `snake_case(TypeName)` singular, or pin with `TableName()`. (`orm.UsePluralTableNames(true)` pluralizes native snake_case — not gorm-exact for acronyms.) |
+| Every tag token is an option (`primaryKey;autoIncrement`) | In `orm:"..."` the first token is the column name: `orm:"id,pk,autoincrement"` or `orm:",pk,autoincrement"`. `orm:"pk,autoincrement"` / `orm:"type:text"` fail with a did-you-mean error before any DDL. A column named like an option: `orm:"column:index"`. |
 | Hooks as methods (silent if mis-signed) | Hooks are typed on T — a wrong signature is a compile error (see orm-models skill). |
 
 ## Pitfalls
@@ -66,6 +85,8 @@ Tag translation (a sample):
 - `gorm.Model`'s embedded `ID uint` becomes `int64` in liteorm conventions — the porter reports the suggested explicit fields rather than guessing the embed.
 - After porting, accessing a relation field without `orm.Load` returns zero — there is no lazy fetch to fall back on.
 - Don't forget the `database/sql` import for the rewritten `sql.NullTime` field.
+- Hand-writing `orm:"pk"` (gorm habit) is an error, not a column named `pk` — put the column name (or nothing) first: `orm:",pk"`.
+- Under the default strategy, an untagged field of a gorm model is named natively even when its neighbours carry gorm tags (`APIKey string` → `apikey`, not gorm's `api_key`). Use `GormNaming`, name the column, or run the porter; otherwise `AutoMigrate` against gorm's table errors rather than adding the column.
 
 ## Deeper
 

@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"liteorm.org/codec"
 	"liteorm.org/dialect"
@@ -129,9 +128,14 @@ func (s *Schema) WriteColumns(forUpdate bool) []string {
 	return out
 }
 
-var schemaCache sync.Map // reflect.Type -> *Schema (or *schemaErr)
+// schemaCache holds each type's resolved schema (or the error resolving it),
+// derived under the current naming configuration.
+var schemaCache scan.GenCache[reflect.Type, schemaResult]
 
-type schemaErr struct{ err error }
+type schemaResult struct {
+	s   *Schema
+	err error
+}
 
 // SchemaOf returns the resolved schema for T, building and caching it once.
 func SchemaOf[T any]() (*Schema, error) {
@@ -155,27 +159,18 @@ func SchemaOfType(t reflect.Type) (*Schema, error) {
 }
 
 func schemaOf(t reflect.Type) (*Schema, error) {
-	if v, ok := schemaCache.Load(t); ok {
-		if se, ok := v.(*schemaErr); ok {
-			return nil, se.err
-		}
-		return v.(*Schema), nil
-	}
-	s, err := buildSchema(t)
-	if err != nil {
-		schemaCache.LoadOrStore(t, &schemaErr{err: err})
-		return nil, err
-	}
-	actual, _ := schemaCache.LoadOrStore(t, s)
-	if se, ok := actual.(*schemaErr); ok {
-		return nil, se.err
-	}
-	return actual.(*Schema), nil
+	r := schemaCache.Get(t, func() schemaResult {
+		s, err := buildSchema(t)
+		return schemaResult{s, err}
+	})
+	return r.s, r.err
 }
 
 func buildSchema(t reflect.Type) (*Schema, error) {
 	s := &Schema{Type: t, Table: tableName(t), Relations: map[string]*Relation{}}
-	walkColumns(t, nil, "", s)
+	if err := walkColumns(t, nil, "", s); err != nil {
+		return nil, err
+	}
 	if err := validateCodecs(s); err != nil {
 		return nil, err
 	}
@@ -203,7 +198,9 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 	return s, nil
 }
 
-func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) {
+// walkColumns adds t's scalar columns to s, stopping at the first misshaped
+// column tag.
+func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) error {
 	for i := range t.NumField() {
 		sf := t.Field(i)
 		if !sf.IsExported() {
@@ -216,18 +213,24 @@ func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) {
 			for et.Kind() == reflect.Pointer {
 				et = et.Elem()
 			}
-			walkColumns(et, idx, colPrefix+ep, s)
+			if err := walkColumns(et, idx, colPrefix+ep, s); err != nil {
+				return err
+			}
 			continue
 		}
 		if scan.IsRelationField(ft) {
 			continue
 		}
-		ci := scan.ResolveColumn(sf)
+		ci, err := scan.ResolveColumn(sf)
+		if err != nil {
+			return fmt.Errorf("orm: model %s: %w", s.Type.Name(), err)
+		}
 		if ci.Skip {
 			continue
 		}
 		addColumn(sf, idx, colPrefix, ci, s)
 	}
+	return nil
 }
 
 func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.ColumnInfo, s *Schema) {
@@ -330,36 +333,36 @@ func tagOptions(sf reflect.StructField) map[string]string {
 func readFieldMeta(sf reflect.StructField) fieldMeta {
 	m := fieldMeta{readable: true, writable: true}
 	for k, v := range tagOptions(sf) {
-		switch k {
-		case "notnull", "not null":
+		switch scan.OptionKey(k) {
+		case scan.OptNotNull:
 			m.notNull = true
-		case "unique", "uniqueindex":
+		case scan.OptUnique, scan.OptUniqueIndex:
 			m.unique = true
-		case "index":
+		case scan.OptIndex:
 			m.index, m.indexName = true, v
-		case "soft_delete", "softdelete":
+		case scan.OptSoftDelete:
 			m.softDelete = true
-		case "default":
+		case scan.OptDefault:
 			m.hasDef, m.def = true, v
-		case "type":
+		case scan.OptType:
 			m.typeOverride = v
-		case "size":
+		case scan.OptSize:
 			m.size = atoi(v)
-		case "autocreatetime":
+		case scan.OptAutoCreateTime:
 			m.autoCreate = true
-		case "autoupdatetime":
+		case scan.OptAutoUpdateTime:
 			m.autoUpdate = true
-		case "check":
+		case scan.OptCheck:
 			m.check = v
-		case "readonly":
+		case scan.OptReadOnly:
 			m.writable = false
-		case "writeonly":
+		case scan.OptWriteOnly:
 			m.readable = false
-		case "->": // gorm read permission
+		case scan.OptReadPerm:
 			if v == "false" {
 				m.readable = false
 			}
-		case "<-": // gorm write permission
+		case scan.OptWritePerm:
 			if v == "false" {
 				m.writable = false
 			}

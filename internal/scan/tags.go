@@ -3,8 +3,8 @@ package scan
 import (
 	"database/sql"
 	"database/sql/driver"
+	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 )
 
@@ -18,66 +18,145 @@ type ColumnInfo struct {
 }
 
 // ResolveColumn derives a field's column identity from its tags, in precedence
-// db > orm > gorm, falling back to snake_case. Shared by the scanner and the orm
-// schema builder so both front-ends agree on column identity — a gorm-annotated
-// model works in `query` and `orm` alike.
-func ResolveColumn(sf reflect.StructField) ColumnInfo {
+// db > orm > gorm. A field whose tags give no column name gets the default name
+// for its Go name under the process-wide naming strategy — except a field that
+// itself carries a gorm tag, which always gets GORM's name, as GORM would have
+// created it, even when an orm or db tag with an empty name sits beside it
+// (`orm:",notnull" gorm:"not null"`). The rule is per field: an untagged field
+// stays on the active strategy even when other fields of its model carry gorm
+// tags. Shared by the scanner and the orm schema builder so both front-ends
+// agree on column identity — a gorm-annotated model works in `query` and `orm`
+// alike.
+//
+// The first token of an orm tag is the column name. ResolveColumn rejects one
+// that is an option instead — a bare flag such as `orm:"pk,autoincrement"`, or a
+// key:value such as `orm:"type:text"` — since that would silently name the
+// column "pk" or "type:text". A column genuinely named like a flag is written
+// `orm:"column:pk"`.
+func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
+	n := ActiveNaming()
 	if tag, ok := sf.Tag.Lookup("db"); ok {
-		name, opts := ParseList(tag)
+		name, rest := ParseList(tag)
 		if name == "-" {
-			return ColumnInfo{Skip: true}
+			return ColumnInfo{Skip: true}, nil
 		}
-		ci := finalize(sf, name, hasOpt(opts, "pk"), hasOpt(opts, "auto") || hasOpt(opts, "autoincrement"), hasOpt(opts, "noauto"))
-		ci.Codec = optValue(opts, "codec", "serializer")
-		return ci
+		opts := optionMap(rest)
+		nn, name := gormFallback(sf, n, name)
+		ci := finalize(sf, nn, name, has(opts, OptPK), has(opts, OptAutoIncrement), has(opts, OptNoAuto))
+		ci.Codec = opts[OptCodec]
+		return ci, nil
 	}
 	if tag, ok := sf.Tag.Lookup("orm"); ok {
-		name, opts := ParseList(tag)
-		if name == "-" {
-			return ColumnInfo{Skip: true}
+		first, rest := ParseList(tag)
+		if first == "-" {
+			return ColumnInfo{Skip: true}, nil
 		}
-		pk := hasOpt(opts, "pk") || hasOpt(opts, "primarykey")
-		ci := finalize(sf, name, pk, hasOpt(opts, "auto") || hasOpt(opts, "autoincrement"), hasOpt(opts, "noauto"))
-		ci.Codec = optValue(opts, "codec", "serializer")
-		return ci
+		opts := optionMap(rest)
+		name, err := ormColumnName(sf, n, tag, first, opts)
+		if err != nil {
+			return ColumnInfo{}, err
+		}
+		nn, name := gormFallback(sf, n, name)
+		ci := finalize(sf, nn, name, has(opts, OptPK), has(opts, OptAutoIncrement), has(opts, OptNoAuto))
+		ci.Codec = opts[OptCodec]
+		return ci, nil
 	}
 	if tag, ok := sf.Tag.Lookup("gorm"); ok {
-		g := ParseGormTag(tag)
+		g := gormOptions(tag)
 		if _, skip := g["-"]; skip {
-			return ColumnInfo{Skip: true}
+			return ColumnInfo{Skip: true}, nil
 		}
-		_, pk := g["primarykey"]
-		_, auto := g["autoincrement"]
-		ci := finalize(sf, g["column"], pk, auto, false)
-		if s := g["serializer"]; s != "" {
+		ci := finalize(sf, GormNaming, g[OptColumn], has(g, OptPK), has(g, OptAutoIncrement), false)
+		// serializer: is GORM's own key, so it wins over codec: in one tag.
+		if s := ParseGormTag(tag)["serializer"]; s != "" {
 			ci.Codec = s
 		} else {
-			ci.Codec = g["codec"]
+			ci.Codec = g[OptCodec]
 		}
-		return ci
+		return ci, nil
 	}
-	return finalize(sf, "", false, false, false)
+	return finalize(sf, n, "", false, false, false), nil
 }
 
-// optValue returns the value of the first `key:value` option in opts whose key
-// (case-insensitive) matches one of keys.
-func optValue(opts []string, keys ...string) string {
+// gormFallback completes a column name an orm or db tag left empty: a field
+// that also carries a gorm tag gets the gorm tag's column, else GORM's name for
+// the field, because GORM created that column. Otherwise name and n are
+// returned unchanged.
+func gormFallback(sf reflect.StructField, n Naming, name string) (Naming, string) {
+	if name != "" {
+		return n, name
+	}
+	tag, ok := sf.Tag.Lookup("gorm")
+	if !ok {
+		return n, name
+	}
+	return GormNaming, gormOptions(tag)[OptColumn]
+}
+
+// gormOptions parses a gorm tag into options keyed by canonical option key (see
+// OptionKey), so every accepted spelling — primaryKey, primary_key, serializer —
+// reads the same. A later duplicate overrides an earlier one, as in GORM.
+func gormOptions(tag string) map[string]string {
+	out := map[string]string{}
+	for part := range strings.SplitSeq(tag, ";") {
+		k, v, _ := strings.Cut(part, ":")
+		if k = strings.TrimSpace(k); k != "" {
+			out[OptionKey(k)] = strings.TrimSpace(v)
+		}
+	}
+	return out
+}
+
+// ormColumnName returns the explicit column name an orm tag gives (empty for
+// none), from its first token or a column: option, rejecting a first token that
+// is an option rather than a name.
+func ormColumnName(sf reflect.StructField, n Naming, tag, first string, opts map[string]string) (string, error) {
+	if k, v, ok := strings.Cut(first, ":"); ok {
+		if OptionKey(k) != OptColumn {
+			return "", fmt.Errorf("field %s: the first orm tag token is the column name; did you mean orm:%q?", sf.Name, n.Column(sf.Name)+","+tag)
+		}
+		first = strings.TrimSpace(v)
+		if first == "" {
+			return "", fmt.Errorf("field %s: orm tag option column: needs a name", sf.Name)
+		}
+	} else if IsFlagOption(first) {
+		return "", fmt.Errorf("field %s: the first orm tag token is the column name; did you mean orm:%q? (for a column named %q, write orm:%q)",
+			sf.Name, n.Column(sf.Name)+","+tag, first, "column:"+tag)
+	}
+	if col, ok := opts[OptColumn]; ok {
+		if first != "" {
+			return "", fmt.Errorf("field %s: orm tag names the column twice (%q and column:%s)", sf.Name, first, col)
+		}
+		if col == "" {
+			return "", fmt.Errorf("field %s: orm tag option column: needs a name", sf.Name)
+		}
+		return col, nil
+	}
+	return first, nil
+}
+
+// optionMap indexes tag options by canonical key (see OptionKey); a bare option
+// maps to "". The first occurrence of a key wins.
+func optionMap(opts []string) map[string]string {
+	m := make(map[string]string, len(opts))
 	for _, o := range opts {
-		k, v, ok := strings.Cut(o, ":")
-		if !ok {
-			continue
-		}
-		k = strings.ToLower(strings.TrimSpace(k))
-		if slices.Contains(keys, k) {
-			return strings.TrimSpace(v)
+		k, v, _ := strings.Cut(o, ":")
+		k = OptionKey(k)
+		if _, dup := m[k]; !dup {
+			m[k] = strings.TrimSpace(v)
 		}
 	}
-	return ""
+	return m
 }
 
-func finalize(sf reflect.StructField, name string, pk, explicitAuto, noAuto bool) ColumnInfo {
+func has(opts map[string]string, key string) bool {
+	_, ok := opts[key]
+	return ok
+}
+
+func finalize(sf reflect.StructField, n Naming, name string, pk, explicitAuto, noAuto bool) ColumnInfo {
 	if name == "" {
-		name = toSnake(sf.Name)
+		name = n.Column(sf.Name)
 	}
 	if !pk && name == "id" {
 		pk = true
@@ -164,11 +243,11 @@ func EmbeddedInfo(sf reflect.StructField) (prefix string, embedded bool) {
 	if tag, ok := sf.Tag.Lookup("orm"); ok {
 		var emb bool
 		for o := range strings.SplitSeq(tag, ",") {
-			k, v, _ := strings.Cut(strings.TrimSpace(o), ":")
-			switch strings.ToLower(strings.TrimSpace(k)) {
-			case "embedded", "embed":
+			k, v, _ := strings.Cut(o, ":")
+			switch OptionKey(k) {
+			case OptEmbedded:
 				emb = true
-			case "embeddedprefix", "prefix":
+			case OptEmbeddedPrefix:
 				prefix = strings.TrimSpace(v)
 			}
 		}

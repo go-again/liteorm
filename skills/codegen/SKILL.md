@@ -80,14 +80,26 @@ sql:
 
 This path does parse SQL (sqlc does it), so result/arg types are inferred — no `liteorm:` directives needed.
 
-## Gorm tag porter (PortSource)
+## Gorm tag porter (PortSource / PortPackage)
 
 Rewrite `gorm:"..."` struct tags into native `orm:"..."` tags (and `gorm.DeletedAt` → `sql.NullTime` + `soft_delete`) on Go source, so a gorm codebase can drop the gorm dependency. It edits only tag literals and that one field type; everything else stays byte-for-byte.
 
 ```go
 out, notes, err := gen.PortSource(src /* []byte of Go source */)
 // out = rewritten source; notes = []gen.Note{Pos, Message} (dropped keys, import hints)
+outs, notes, err := gen.PortPackage(map[string][]byte{"base.go": b, "user.go": u}) // one package's files together
 ```
+
+The porter sees only the source it is given: port a package's model files together with `PortPackage` so a base struct in its own file is resolved. Types it can't see (other packages) are reported in notes, not guessed.
+
+Output keeps gorm's names, because the ported model (no gorm tags left) is named with liteorm's default naming:
+
+- rewritten tags start with gorm's column: `TLSMode` + `gorm:"not null"` → `orm:"tls_mode,notnull"`;
+- untagged column fields of a model gain `orm:"<gorm column>"` when it differs from the default: `APIKey` → `orm:"api_key"`;
+- relation fields gain `fk:<gorm key>` when liteorm would infer another key: `ALBSnippet ALBSnippet` → `orm:"fk:alb_snippet_id"`;
+- models gain `func (T) TableName() string` returning gorm's plural table (`ALBSnippet` → `"alb_snippets"`), unless they declare one or inherit one through an anonymous embed at any depth (gorm used the promoted one; a note says so).
+
+A model is a top-level struct with a gorm tag, a `gorm.Model` embed, a `gorm.DeletedAt` or `ID` field, an anonymous embed of a struct that has one (`struct{ Base; APIKey string }`), or one referenced by a relation field of another model in the ported source. Only an anonymous embed blocks `TableName()` (the method would be promoted into every embedder): such a struct gets gorm column names, and a `TableName()` only if it is a relation target and every embedder has its own; otherwise, if it is model-like or a relation target, a note with gorm's table. A struct flattened by a named `gorm:"embedded"` field still gets `TableName()` when it is a table. A `serializer:` target struct is not a model: no `TableName()`, untagged fields keep their names, gorm tags still rewritten. Untagged fields, and anonymous embeds (standard-library types aside), of types not in the ported source are reported in notes rather than handled. A `TableName()` added to any struct is inherited by structs embedding it outside the ported source: give those their own. A type declared in two files (build-tagged variants) is ported by its later declaration only and reported: port each variant on its own.
 
 After porting, run `goimports -w` (gorm.io/gorm is now unused; database/sql is required). The orm package reads gorm tags natively, so porting is about cleanliness, not making it work.
 

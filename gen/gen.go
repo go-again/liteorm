@@ -68,8 +68,10 @@ func walkFields(t reflect.Type, colPrefix string, m *Model) {
 		if scan.IsRelationField(sf.Type) {
 			continue
 		}
-		ci := scan.ResolveColumn(sf)
-		if ci.Skip {
+		// FromType has no error path; a misshaped tag is reported when the model
+		// is used through orm or query.
+		ci, err := scan.ResolveColumn(sf)
+		if err != nil || ci.Skip {
 			continue
 		}
 		m.Fields = append(m.Fields, Field{GoName: sf.Name, Column: colPrefix + ci.Name, GoType: scan.GoTypeName(sf.Type)})

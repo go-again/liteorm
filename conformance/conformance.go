@@ -70,6 +70,7 @@ func Run(t *testing.T, b Backend) {
 	t.Run("MigrateStepRollback", func(t *testing.T) { migrateStepRollback(t, b) })
 	t.Run("CodegenFromDB", func(t *testing.T) { codegenFromDB(t, b) })
 	t.Run("FieldCodecRoundTrip", func(t *testing.T) { codecRoundTrip(t, b) })
+	t.Run("GormNamesAndCollision", func(t *testing.T) { gormNamesAndCollision(t, b) })
 }
 
 // cfDoc exercises field codecs across dialects: a JSON (TEXT) column and a gob

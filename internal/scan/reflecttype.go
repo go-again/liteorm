@@ -28,15 +28,11 @@ func GoTypeName(t reflect.Type) string {
 }
 
 // TableNameOf returns t's TableName() method result if it has one (value or
-// pointer receiver), else the snake_case of the type name — pluralized when the
-// plural-table-names convention is enabled (orm.UsePluralTableNames).
+// pointer receiver), else the default table name for the type name under the
+// process-wide naming strategy (see Naming.Table).
 func TableNameOf(t reflect.Type) string {
 	if tn, ok := reflect.New(t).Interface().(interface{ TableName() string }); ok {
 		return tn.TableName()
 	}
-	name := Snake(t.Name())
-	if pluralTables.Load() {
-		return pluralizeTable(name)
-	}
-	return name
+	return ActiveNaming().Table(t.Name())
 }

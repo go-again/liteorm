@@ -168,6 +168,14 @@ func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg mig
 		for _, c := range existing {
 			have[strings.ToLower(c.Name)] = true
 		}
+		// Refuse the whole table before any ADD COLUMN if one would duplicate a
+		// column under its other naming.
+		claimed := modelColumns(s)
+		for _, f := range s.Fields {
+			if live, ok := namingVariant(f, have, claimed); ok {
+				return namingCollisionError(s.Table, f, live)
+			}
+		}
 		for _, f := range s.Fields {
 			if !have[strings.ToLower(f.Column)] {
 				if _, err := sess.ExecContext(ctx, addColumnSQL(s.Table, f, d)); err != nil {
@@ -618,4 +626,44 @@ func fkColumnType(pk *Field, d dialect.Dialect) string {
 		return d.ColumnType(&dialect.Field{GoType: "int64"})
 	}
 	return d.ColumnType(&dialect.Field{GoType: pk.dialField.GoType})
+}
+
+// namingVariant reports the live column that holds field f under the other
+// naming strategy, when f's own column is missing from the table (have, keyed by
+// lower-cased name). The variants come from the Go field name — native "tlsmode"
+// and GORM "tls_mode" for TLSMode — keeping any embedded-struct column prefix; a
+// column named explicitly in a tag, neither variant, has none. A live column
+// another field of the model maps to (claimed, lower-cased) is that field's, not
+// a variant of f.
+func namingVariant(f *Field, have, claimed map[string]bool) (string, bool) {
+	col := strings.ToLower(f.Column)
+	if have[col] {
+		return "", false
+	}
+	native := scan.NativeNaming.Column(f.GoName)
+	gorm := scan.GormNaming.Column(f.GoName)
+	if native == gorm {
+		return "", false
+	}
+	for _, pair := range [2][2]string{{native, gorm}, {gorm, native}} {
+		if prefix, ok := strings.CutSuffix(col, pair[0]); ok && have[prefix+pair[1]] && !claimed[prefix+pair[1]] {
+			return prefix + pair[1], true
+		}
+	}
+	return "", false
+}
+
+// modelColumns is the set of s's column names, lower-cased.
+func modelColumns(s *Schema) map[string]bool {
+	m := make(map[string]bool, len(s.Fields))
+	for _, f := range s.Fields {
+		m[strings.ToLower(f.Column)] = true
+	}
+	return m
+}
+
+func namingCollisionError(table string, f *Field, live string) error {
+	return fmt.Errorf("orm: table %s: field %s resolves to column %q, but the table has %q, the same field under the other naming strategy; "+
+		"refusing to add a duplicate column (name the column explicitly, e.g. orm:%q, or use the naming strategy the table was created with)",
+		table, f.GoName, f.Column, live, live)
 }
