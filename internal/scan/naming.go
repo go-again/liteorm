@@ -1,8 +1,11 @@
 package scan
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 )
 
 // Naming selects the algorithm that derives default column and table names from
@@ -70,6 +73,36 @@ func (n Naming) Table(typeName string) string {
 	}
 	return name
 }
+
+// IndexName returns the name of a field's unnamed single-column index on
+// table: GORM's idx_<table>_<column> under GormNaming (the column derived from
+// the Go field name, as GORM does), else ux_<table>_<column> for a unique index
+// and ix_<table>_<column> otherwise.
+func (n Naming) IndexName(table, goName, column string, unique bool) string {
+	if n == GormNaming {
+		return GormIndexName(table, gormSnake(goName))
+	}
+	if unique {
+		return "ux_" + table + "_" + column
+	}
+	return "ix_" + table + "_" + column
+}
+
+// GormIndexName is GORM's default index name for column of table:
+// idx_<table>_<column> with dots turned into underscores, and a name longer than
+// 64 characters cut to its first 56 bytes plus the first 8 hex digits of the
+// full name's SHA-1.
+func GormIndexName(table, column string) string {
+	name := strings.ReplaceAll("idx_"+table+"_"+column, ".", "_")
+	if utf8.RuneCountInString(name) > gormIdentifierMaxLength {
+		sum := sha1.Sum([]byte(name))
+		name = name[:gormIdentifierMaxLength-8] + hex.EncodeToString(sum[:])[:8]
+	}
+	return name
+}
+
+// gormIdentifierMaxLength is GORM's default identifier length limit.
+const gormIdentifierMaxLength = 64
 
 // gormInitialisms are the initialisms GORM's default naming strategy rewrites to
 // title case ("HTTP" -> "Http") before splitting words, in the order it tries

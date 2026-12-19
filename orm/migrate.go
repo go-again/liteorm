@@ -476,7 +476,8 @@ type indexPlan struct {
 //     holds its name: a model index unmatched after step 2 has its namesake
 //     reserved for it, so step 3 claims that live index for it.
 //
-// Each step visits model indexes with a generated name (ux_/ix_<table>_<column>)
+// Each step visits model indexes with a generated name (ux_/ix_<table>_<column>,
+// or idx_<table>_<column> under GormNaming)
 // first and the rest by name, and tries live candidates by name, so the plan
 // does not depend on field, tag or catalog order; when two model indexes could
 // supersede one live index, the one named in a tag is the one created. A live
@@ -629,17 +630,16 @@ func claimIndexes(table string, models []Index, specs []indexSpec, live []IndexI
 	return plan
 }
 
-// generatedIndexName reports whether ix carries the name LiteORM gives an
-// unnamed single-column index: ux_<table>_<column> or ix_<table>_<column>.
+// generatedIndexName reports whether ix carries a name LiteORM gives an unnamed
+// single-column index: ux_<table>_<column> or ix_<table>_<column>, or GORM's
+// idx_<table>_<column> (under GormNaming).
 func generatedIndexName(table string, ix Index) bool {
 	if len(ix.Columns) != 1 {
 		return false
 	}
-	prefix := "ix_"
-	if ix.Unique {
-		prefix = "ux_"
-	}
-	return strings.EqualFold(ix.Name, prefix+table+"_"+ix.Columns[0])
+	col := ix.Columns[0]
+	return strings.EqualFold(ix.Name, scan.NativeNaming.IndexName(table, "", col, ix.Unique)) ||
+		strings.EqualFold(ix.Name, scan.GormIndexName(table, col))
 }
 
 // unmatchedIndexes returns the unclaimed live indexes Diff reports for review:

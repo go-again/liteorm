@@ -18,7 +18,8 @@ import (
 // index; an unnamed index covers its single field.
 type Index struct {
 	// Name is the index name: the explicit tag name, else ux_<table>_<column>
-	// (unique) or ix_<table>_<column> (non-unique).
+	// (unique) or ix_<table>_<column> (non-unique) — GORM's idx_<table>_<column>
+	// under GormNaming.
 	Name string
 	// Columns are the indexed columns in key order: ascending priority, ties in
 	// field declaration order.
@@ -79,8 +80,8 @@ func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 	for _, o := range opts {
 		k, v, hasV := strings.Cut(strings.TrimSpace(o), ":")
 		v = strings.TrimSpace(v)
-		switch strings.ToLower(strings.TrimSpace(k)) {
-		case "unique":
+		switch key := scan.OptionKey(k); key {
+		case scan.OptUnique:
 			on, err := uniqueFlag(field, v, hasV)
 			if err != nil {
 				return nil, err
@@ -88,8 +89,8 @@ func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 			if on {
 				out = append(out, indexDecl{unique: true, priority: defaultIndexPriority})
 			}
-		case "index", "uniqueindex":
-			d := indexDecl{unique: strings.EqualFold(strings.TrimSpace(k), "uniqueindex"), priority: defaultIndexPriority}
+		case scan.OptIndex, scan.OptUniqueIndex:
+			d := indexDecl{unique: key == scan.OptUniqueIndex, priority: defaultIndexPriority}
 			name, prio, hasPrio := strings.Cut(v, ":")
 			d.name = strings.TrimSpace(name)
 			if hasPrio {
@@ -119,8 +120,8 @@ func gormIndexDecls(field, tag string) ([]indexDecl, error) {
 	for part := range strings.SplitSeq(tag, ";") {
 		k, v, hasV := strings.Cut(strings.TrimSpace(part), ":")
 		v = strings.TrimSpace(v)
-		switch key := strings.ToLower(strings.TrimSpace(k)); key {
-		case "unique":
+		switch key := scan.OptionKey(k); key {
+		case scan.OptUnique:
 			on, err := uniqueFlag(field, v, hasV)
 			if err != nil {
 				return nil, err
@@ -128,12 +129,12 @@ func gormIndexDecls(field, tag string) ([]indexDecl, error) {
 			if on {
 				out = append(out, indexDecl{unique: true, priority: defaultIndexPriority})
 			}
-		case "index", "uniqueindex":
+		case scan.OptIndex, scan.OptUniqueIndex:
 			d, err := parseGormIndexValue(field, v)
 			if err != nil {
 				return nil, err
 			}
-			d.unique = d.unique || key == "uniqueindex"
+			d.unique = d.unique || key == scan.OptUniqueIndex
 			out = append(out, d)
 		}
 	}
@@ -232,6 +233,7 @@ func resolveIndexes(s *Schema) error {
 		members  []member
 		declared string // first field naming the group, for error messages
 	}
+	naming := scan.ActiveNaming()
 	var groups []*group
 	byName := map[string]*group{}
 	order := 0
@@ -242,11 +244,7 @@ func resolveIndexes(s *Schema) error {
 		for _, d := range f.indexDecls {
 			name := d.name
 			if name == "" {
-				prefix := "ix_"
-				if d.unique {
-					prefix = "ux_"
-				}
-				name = prefix + s.Table + "_" + f.Column
+				name = naming.IndexName(s.Table, f.GoName, f.Column, d.unique)
 			}
 			key := strings.ToLower(name)
 			g := byName[key]
@@ -306,7 +304,7 @@ func resolveIndexes(s *Schema) error {
 	if sd := s.SoftDelete; sd != nil && !slices.ContainsFunc(s.Indexes, func(ix Index) bool {
 		return !ix.Unique && ix.Where == "" && len(ix.Columns) == 1 && strings.EqualFold(ix.Columns[0], sd.Column)
 	}) {
-		s.Indexes = append(s.Indexes, Index{Name: "ix_" + s.Table + "_" + sd.Column, Columns: []string{sd.Column}, Implied: true})
+		s.Indexes = append(s.Indexes, Index{Name: naming.IndexName(s.Table, sd.GoName, sd.Column, false), Columns: []string{sd.Column}, Implied: true})
 	}
 	for _, f := range s.Fields {
 		for _, ix := range s.Indexes {

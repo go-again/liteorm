@@ -76,6 +76,9 @@ func TestGormGoldenCoversInitialisms(t *testing.T) {
 		if len("idx_"+ix.Table+"_"+GormNaming.Column(ix.Column)) > 64 {
 			long = true
 		}
+		if got := GormNaming.IndexName(ix.Table, ix.Column, GormNaming.Column(ix.Column), false); got != ix.Name {
+			t.Errorf("GormNaming.IndexName(%q, %q) = %q, want GORM's %q", ix.Table, ix.Column, got, ix.Name)
+		}
 	}
 	if !long {
 		t.Error("golden index list has no name past GORM's 64-character limit")

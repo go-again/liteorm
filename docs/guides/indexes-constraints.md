@@ -70,7 +70,7 @@ Every default read of a soft-delete model filters on the soft-delete column, so 
 
 ## Secondary indexes
 
-`index` emits a plain `CREATE INDEX` named `ix_<table>_<column>`, or the name you give with `index:name`:
+`index` emits a plain `CREATE INDEX` named `ix_<table>_<column>`, or the name you give with `index:name`. Under `orm.UseNamingStrategy(orm.GormNaming)` an unnamed index — unique or not, the soft-delete column's included — takes gorm's name instead, `idx_<table>_<column>` (shortened with a hash suffix past 64 characters, as gorm does):
 
 ```go
 type Event struct {

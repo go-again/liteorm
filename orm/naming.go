@@ -18,7 +18,9 @@ const (
 	// of common initialisms is honoured (TLSMode -> "tls_mode", APIKey ->
 	// "api_key", HAProxyHTTPSRule -> "ha_proxy_http_s_rule"), and table names
 	// are GORM's plurals (ALBSnippet -> "alb_snippets", Person -> "people").
-	// Use it to open a database GORM created without tagging every field.
+	// An index declared without a name is named as GORM names it,
+	// idx_<table>_<column>. Use it to open a database GORM created without
+	// tagging every field.
 	GormNaming
 )
 

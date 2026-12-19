@@ -11,7 +11,7 @@ A field without an explicit column name gets the snake_case of its Go name. Lite
 gorm splits such runs differently (`TLSMode` → `tls_mode`, `APIKey` → `api_key`, `HTTPSPort` → `http_s_port`). Two rules keep gorm databases readable:
 
 - A **field that carries a `gorm:"..."` tag** without a `column:` key is named exactly as gorm names it (``TLSMode string `gorm:"not null"` `` → `tls_mode`), whatever the naming strategy, also when an `orm` or `db` tag beside it names no column (`orm:",notnull"`). The rule is per field: an untagged field next to it, or in a struct it embeds, still gets the active strategy's name.
-- `orm.UseNamingStrategy(orm.GormNaming)`, called once at startup, applies gorm's rules to every field of every model, including gorm's plural table names (below). `orm.NativeNaming` is the default.
+- `orm.UseNamingStrategy(orm.GormNaming)`, called once at startup, applies gorm's rules to every field of every model, including gorm's plural table names (below) and gorm's `idx_<table>_<column>` names for unnamed indexes. `orm.NativeNaming` is the default.
 
 So a model written for gorm, carried over unchanged, needs `GormNaming` (or an explicit name on each untagged field whose gorm name differs) to read the columns gorm created.
 
