@@ -156,7 +156,10 @@ func (ins Insert) checkMerge() error {
 }
 
 // buildMerge renders an upsert as a T-SQL MERGE (MSSQL), with OUTPUT … INTO a
-// table variable for the returning columns.
+// table variable for the returning columns. The target carries a HOLDLOCK
+// (serializable) hint, so the MERGE holds a key-range lock from its match to its
+// insert: concurrent upserts of one key queue on that lock instead of both
+// finding no row and one failing with a unique violation.
 func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 	c := ins.OnConflict
 	var b []byte
@@ -170,7 +173,7 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 	}
 	b = append(b, "MERGE INTO "...)
 	b = d.QuoteIdent(b, ins.Table)
-	b = append(b, " AS tgt USING (VALUES "...)
+	b = append(b, " WITH (HOLDLOCK) AS tgt USING (VALUES "...)
 	for ri, row := range ins.Rows {
 		if ri > 0 {
 			b = append(b, ", "...)
