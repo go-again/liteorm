@@ -1,5 +1,6 @@
-// Command codegen demonstrates `liteorm gen`: emit typed Column[V] constants from
-// a Go model, which gives the query front-end compile-time COLUMN safety:
+// Command codegen demonstrates the liteorm.org/gen library: emit a typed
+// UserColumns variable (a struct of query.Column[V] fields) from a Go model,
+// which gives the query front-end compile-time COLUMN safety:
 //
 //	query.Select[User](db).Filter(UserColumns.Name.Eq("alice"))
 //

@@ -178,10 +178,11 @@ func OpenEncrypted(path string, key []byte, opts ...liteorm.Option) (*liteorm.DB
 // gosqlite.org/vfs/crypto registers and tears down on Close, so cfg.VFS must be
 // empty. Encryption refuses an in-memory database.
 //
-// The page-level cipher format is unchanged, so a database encrypted by an
-// earlier liteorm release opens with the same key. When reopening an existing
-// database created with a non-default page size, set crypto.Options.PageSize to
-// match its PRAGMA page_size (it defaults to 4096); a mismatch fails to decrypt.
+// The page-level cipher format is a stable on-disk contract: an encrypted file
+// always reopens with the key and cipher it was created with. When reopening an
+// existing database created with a non-default page size, set
+// crypto.Options.PageSize to match its PRAGMA page_size (it defaults to 4096); a
+// mismatch fails to decrypt.
 func OpenEncryptedConfig(cfg gosqlite.Config, copts crypto.Options, opts ...liteorm.Option) (*liteorm.DB, error) {
 	g, err := crypto.Open(cfg, copts)
 	if err != nil {
