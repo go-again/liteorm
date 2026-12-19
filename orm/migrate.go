@@ -101,7 +101,8 @@ func (c *migrateConfig) recordOptErr(err error) {
 
 // AutoMigrate brings the table for T into being and in sync, additively. It is
 // introspection-gated: a non-existent table is CREATEd (with its indexes and any
-// m2m junction tables); an existing one is synced by ADD COLUMN for anything the
+// m2m junction tables); a failed catalog read is returned as an error naming the
+// table, never taken for a missing table; an existing one is synced by ADD COLUMN for anything the
 // model gained and by creating each model index (see [Schema.Indexes]) the live
 // table has no equivalent of — it never drops or alters types (those are a
 // reviewable migration via GenerateMigration). Iterating the model (never the
@@ -207,7 +208,10 @@ func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg mig
 	if err != nil {
 		return err
 	}
-	existing, _ := tryIntrospect(ctx, sess, s.Table)
+	existing, err := tryIntrospect(ctx, sess, s.Table)
+	if err != nil {
+		return err
+	}
 	if len(existing) == 0 {
 		if _, err := sess.ExecContext(ctx, createTableSQL(s, d, foreignKeysFor(s, cfg))); err != nil {
 			return err
@@ -248,7 +252,11 @@ func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg mig
 		if rel.Kind != RelManyToMany {
 			continue
 		}
-		if jcols, _ := tryIntrospect(ctx, sess, rel.JoinTable); len(jcols) == 0 {
+		jcols, err := tryIntrospect(ctx, sess, rel.JoinTable)
+		if err != nil {
+			return err
+		}
+		if len(jcols) == 0 {
 			if _, err := sess.ExecContext(ctx, createJoinTableSQL(rel, s.PK, d)); err != nil {
 				return err
 			}
