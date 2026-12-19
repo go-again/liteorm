@@ -114,13 +114,16 @@ type ixcCodeLive struct {
 func (ixcCodeLive) TableName() string { return "ixc_items" }
 
 // ixcCatalogForms declares partial indexes whose predicates a catalog stores in
-// another spelling: a negative constant, IN lists (one element and several).
+// another spelling: a negative constant, IN lists (one element and several),
+// and an IN list on a varchar column, which Postgres stores as
+// (col)::text = ANY ((ARRAY[…])::text[]).
 type ixcCatalogForms struct {
 	ID        int64
 	A         string `gorm:"index:ixc_neg,where:id > -1"`
 	B         string `gorm:"index:ixc_in,where:code IN ('a'\\, 'b');index:ixc_in1,where:code IN ('a')"`
 	Code      string
 	X         string
+	Kind      string `gorm:"type:varchar(20);index:ixc_kind_in,where:kind IN ('a'\\, 'b')"`
 	DeletedAt sql.NullTime
 }
 
@@ -134,6 +137,7 @@ type ixcCatalogRanges struct {
 	B         string `gorm:"index:ixc_not_between,where:id NOT BETWEEN 1 AND 5"`
 	Code      string `gorm:"index:ixc_not_in,where:code NOT IN ('a'\\, 'b')"`
 	X         string
+	Kind      string `gorm:"type:varchar(20);index:ixc_kind_not_in,where:kind NOT IN ('a'\\, 'b')"`
 	DeletedAt sql.NullTime
 }
 
@@ -487,6 +491,9 @@ func indexScenarios(t *testing.T, db *liteorm.DB) {
 			}
 		}
 		check(t, orm.AutoMigrate[ixcCatalogForms], orm.Diff[ixcCatalogForms])
+		if up, _, err := orm.GenerateMigration[ixcCatalogForms](ctx, db); err != nil || strings.Contains(up, "INDEX") {
+			t.Errorf("GenerateMigration after AutoMigrate = %q, %v; want no index statements", up, err)
+		}
 		if d.Name() != "mssql" {
 			check(t, orm.AutoMigrate[ixcCatalogRanges], orm.Diff[ixcCatalogRanges])
 		}

@@ -161,16 +161,24 @@ func rewriteTokens(t []sqlTok) []sqlTok {
 			}
 			i++
 			typ := t[i].s
-			for i+1 < len(t) && slices.Contains(castTypeTail[t[i].s], t[i+1].s) {
-				i++
-			}
-			if i+1 < len(t) && t[i+1].s == "(" { // varchar(255), numeric(10,2)
-				if end := closing(t, i+1); end > 0 {
+			// Skip the rest of the type: a type modifier (varchar(255),
+			// numeric(10,2), timestamp(3)), the words that continue a
+			// multi-word name (timestamp(3) with time zone) and an array
+			// suffix.
+		typeRest:
+			for i+1 < len(t) && !t[i+1].lit {
+				switch next := t[i+1].s; {
+				case next == "(":
+					end := closing(t, i+1)
+					if end < 0 {
+						break typeRest
+					}
 					i = end
+				case next == "[]" || slices.Contains(castTypeTail[typ], next):
+					i++
+				default:
+					break typeRest
 				}
-			}
-			if i+1 < len(t) && t[i+1].s == "[]" {
-				i++
 			}
 			if n := len(out); n > 0 && out[n-1].lit && numericTypes[typ] {
 				if num, ok := quotedNumber(out[n-1].s); ok { // '-1'::integer
@@ -196,24 +204,38 @@ func rewriteTokens(t []sqlTok) []sqlTok {
 
 // rewriteAnyArray spells x = ANY (ARRAY[a, b]) as x IN (a, b) and
 // x <> ALL (ARRAY[a, b]) as x NOT IN (a, b) — Postgres's rendering of IN lists.
+// The array may sit in further parentheses, as Postgres writes it once a cast
+// on the array has been dropped: ANY ((ARRAY['a'::character varying])::text[]).
 func rewriteAnyArray(t []sqlTok) []sqlTok {
 	for i := 0; i+5 < len(t); i++ {
 		op, q := t[i].s, t[i+1].s
 		anyArray := op == "=" && q == "any" || op == "<>" && q == "all"
-		if t[i].lit || !anyArray || t[i+2].s != "(" || t[i+3].s != "array" || t[i+4].s != "[" {
+		if t[i].lit || !anyArray || t[i+2].s != "(" {
 			continue
 		}
-		end := slices.IndexFunc(t[i+5:], func(x sqlTok) bool { return !x.lit && x.s == "]" })
-		if end < 0 || i+5+end+1 >= len(t) || t[i+5+end+1].s != ")" {
+		k := i + 3 // past ANY's own parenthesis
+		for k < len(t) && !t[k].lit && t[k].s == "(" {
+			k++
+		}
+		opens := k - (i + 2)
+		if k+1 >= len(t) || t[k].s != "array" || t[k+1].s != "[" {
 			continue
 		}
-		items := t[i+5 : i+5+end]
+		end := slices.IndexFunc(t[k+2:], func(x sqlTok) bool { return !x.lit && x.s == "]" })
+		if end < 0 {
+			continue
+		}
+		items := t[k+2 : k+2+end]
+		after := k + 2 + end + 1 // past ]
+		if after+opens > len(t) || slices.ContainsFunc(t[after:after+opens], func(x sqlTok) bool { return x.lit || x.s != ")" }) {
+			continue
+		}
 		repl := []sqlTok{{s: "in"}, {s: "("}}
 		if op == "<>" {
 			repl = []sqlTok{{s: "not"}, {s: "in"}, {s: "("}}
 		}
 		repl = append(append(repl, items...), sqlTok{s: ")"})
-		t = slices.Concat(t[:i], repl, t[i+5+end+2:])
+		t = slices.Concat(t[:i], repl, t[after+opens:])
 	}
 	return t
 }

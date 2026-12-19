@@ -476,6 +476,24 @@ func TestCanonicalSQLCatalogForms(t *testing.T) {
 	}
 }
 
+// Postgres casts with multi-word type names, with or without a type modifier,
+// and IN lists on a varchar column, where it casts the array as a whole.
+func TestCanonicalSQLPostgresTypeForms(t *testing.T) {
+	same := [][2]string{
+		{`created_at > '2024-01-01'`, `(created_at > '2024-01-01'::timestamp with time zone)`},
+		{`created_at > '2024-01-01'`, `(created_at > '2024-01-01'::timestamp(3) with time zone)`},
+		{`starts > '09:00'`, `(starts > '09:00'::time without time zone)`},
+		{`code IN ('a', 'b')`, `((code)::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[]))`},
+		{`code NOT IN ('a', 'b')`, `((code)::text <> ALL ((ARRAY['a'::character varying, 'b'::character varying])::text[]))`},
+		{`code IN ('a', 'b') AND x = 1`, `(((code)::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[])) AND (x = 1))`},
+	}
+	for _, p := range same {
+		if !samePredicate(p[0], p[1]) {
+			t.Errorf("samePredicate(%q, %q) = false (%q vs %q)", p[0], p[1], canonicalSQL(p[0]), canonicalSQL(p[1]))
+		}
+	}
+}
+
 func TestLiveRowsKeys(t *testing.T) {
 	cols, scope, ok := liveRowsKeys([]string{
 		"(case when (`deleted_at` is null) then `a` else NULL end)",
