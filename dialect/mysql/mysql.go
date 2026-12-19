@@ -40,15 +40,18 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 	d, probeErr := probeDialect(db.QueryRowContext(ctx, serverProbeQuery).Scan)
 	out := sqladapter.Open(db, d, normalizeError, opts...)
 	if probeErr != nil {
-		out.Logger().DebugContext(ctx, "mysql: server capability probe failed; assuming no functional indexes", "err", probeErr)
+		// Warn, not debug: on a server that does have functional indexes this
+		// makes AutoMigrate build stricter soft-delete unique indexes.
+		out.Logger().WarnContext(ctx, "mysql: server capability probe failed; assuming no functional indexes, so soft-delete unique indexes cover all rows", "err", probeErr)
 	}
 	return out, nil
 }
 
 // probeDialect picks the dialect variant from the result of serverProbeQuery,
 // read through scan. A failed probe never fails Open: it returns the variant
-// without functional indexes (the conservative choice, valid on every server)
-// along with the error.
+// without functional indexes (valid on every server, but stricter for
+// soft-delete unique indexes) along with the error, which Open logs at warn
+// level.
 func probeDialect(scan func(dest ...any) error) (dialect.Dialect, error) {
 	var hasExpression int
 	var version string
