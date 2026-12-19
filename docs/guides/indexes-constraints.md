@@ -53,22 +53,7 @@ A violation surfaces as a normalized `liteorm.ErrUniqueViolation` regardless of 
 
 ### Unique columns on soft-delete models
 
-When the model has a [soft-delete](soft-delete.md) column, a soft-deleted row would normally keep occupying its unique value, so you could never reuse a slug or email that belonged to a deleted record. `AutoMigrate` avoids this by building the unique index as a *partial* index scoped to live rows:
-
-- SQLite, Postgres, and SQL Server get a filtered index: `... ("slug") WHERE "deleted_at" IS NULL`.
-- MySQL 8.0.13 and later, which has no partial index, gets an equivalent functional index that returns `NULL` (and so drops out of the uniqueness check) for soft-deleted rows.
-
-The effect is identical on these backends: once a row is soft-deleted its unique value is released, and a new live row can take it. You get this automatically for any soft-delete model you migrate, and it applies to composite unique indexes too. See [soft delete](soft-delete.md) for the full behavior.
-
-### MariaDB and MySQL before 8.0.13
-
-MariaDB and MySQL servers older than 8.0.13 have neither partial nor functional indexes, and LiteORM builds a soft-delete unique index from one or the other. On those servers a soft-delete model's `unique` (or `uniqueindex`) column gets a **plain unique index over all rows**, which is stricter than on the other backends: **a soft-deleted row's value can't be reused.** Creating a new row with it fails with `ErrUniqueViolation`, as it would on a model without soft delete. To free a value, hard-delete the old row with `ForceDelete`, or change the unique column when you soft-delete it (for example, append the row's id). A `where:` index predicate is an error on these servers.
-
-LiteORM detects the server when you `mysql.Open` it, so the same model gets a live-rows unique index on MySQL 8.0.13+ and a plain one on MariaDB; a database moved from one to the other is reported by `orm.Diff` as having a superseded unique index. LiteORM doesn't emulate the partial index with a generated column (one holding the value only for live rows, with a unique index on it): that column would be one the model doesn't declare, on every such table, seen by every column diff and `SELECT *`.
-
-### The soft-delete column is indexed
-
-Every default read of a soft-delete model filters on the soft-delete column, so the model's index set includes a plain index on it, `ix_<table>_<column>` — unless a field already declares a single-column index on that column (a gorm `DeletedAt` tagged `index`, for instance). Because existing indexes are [matched by definition](#existing-indexes-are-matched-by-definition), a database that already has an equivalent index under another name, such as `idx_<table>_deleted_at`, gets no second one.
+On a [soft-delete](soft-delete.md) model, `AutoMigrate` scopes every unique index to live rows (`... ("slug") WHERE "deleted_at" IS NULL`, or a functional index on MySQL), so a soft-deleted row releases its value, except on MariaDB and MySQL before 8.0.13, where it stays a plain unique index over all rows; the model also gets a plain index on its soft-delete column. [Soft delete](soft-delete.md#unique-columns-are-freed-on-soft-delete) covers both indexes and the per-backend rules.
 
 ## Secondary indexes
 
