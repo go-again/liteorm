@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -42,26 +43,33 @@ type PreviousTableNamer interface {
 //
 // Errors in these checks are raised before anything changes. The changes
 // themselves run in one transaction on a dialect with transactional DDL (SQLite,
-// Postgres, SQL Server): the transaction first locks the tables involved, then
-// re-checks the state under the lock, so concurrent processes adopting the same
-// table serialise and the later one finds nothing left to do, and a failure part
-// way rolls every change back. MySQL commits each DDL statement implicitly, so
-// there the drop and rename run unprotected: run AutoMigrate from one process at
-// a time, and expect a failure part way to leave the earlier statements applied
-// (re-running then finishes the adoption). A rename also commits any transaction
-// the caller has open on MySQL.
+// Postgres, SQL Server): the transaction first takes a write lock (SQLite's
+// database lock, with a statement that touches no table; a lock on each table
+// involved on Postgres and SQL Server), then checks the state again under it, so
+// concurrent processes adopting the same table serialise and the later one finds
+// nothing left to do, and a failure part way rolls every change back. When the
+// check under table locks needs a table that wasn't locked, the attempt is rolled
+// back and planned again, at most three times before an error. MySQL commits each
+// DDL statement implicitly, so there the drop and rename run unprotected: run
+// AutoMigrate from one process at a time, and expect a failure part way to leave
+// the earlier statements applied (re-running then finishes the adoption). A
+// rename also commits any transaction the caller has open on MySQL.
+//
+// Dropping an empty current table fails on Postgres, MySQL and SQL Server while a
+// table that isn't being dropped holds a foreign key to it, or when empty current
+// tables reference each other in a cycle; the error names the referencing tables.
 //
 // The names merge with those returned by the model's PreviousTableNames method
 // (when it has one). A name equal to the current table, or repeated, is skipped —
 // compared ignoring case on SQLite and SQL Server, whose table names are case
-// insensitive. Adoption refuses, before touching anything, a model with orm.LOB
-// fields (their content stores are named after the table and would be orphaned
-// by the rename), a model whose search sidecars exist under the previous or the
-// current table's name, and a model with a polymorphic relation whose type value
-// defaults to the table name while child rows still carry the previous name (pin
-// it with `polymorphicValue:<previous name>` on the relation). Once the rename has
-// happened the previous table no longer exists, so later runs are a no-op and the
-// option can stay in place.
+// insensitive. Adoption refuses, before touching anything, while orm.LOB content
+// stores or search sidecars exist under the previous or the current table's name
+// (both are named after the table, so the rename would orphan them; drop sidecars
+// with DropSearchIndexes), and for a model with a polymorphic relation whose type
+// value defaults to the table name while child rows still carry the previous name
+// (pin it with `polymorphicValue:<previous name>` on the relation). Once the
+// rename has happened the previous table no longer exists, so later runs are a
+// no-op and the option can stay in place.
 func WithPreviousTableNames(names ...string) MigrateOption {
 	return func(c *migrateConfig) {
 		for _, n := range names {
@@ -102,28 +110,54 @@ func adoptPreviousTables(ctx context.Context, sess liteorm.Session, schemas []*S
 	return adopt(ctx, sess, targets)
 }
 
+// adoptAttempts bounds how often adopt plans again when the tables it has to
+// lock change between planning and locking.
+const adoptAttempts = 3
+
 // adopt plans the adoptions for targets and applies them. On a dialect with
-// transactional DDL and a session that can open a transaction (or a savepoint),
-// the apply runs in one: lock the tables of the plan, plan again under the lock
-// (another process may have adopted meanwhile), drop the empty current tables
-// children-first, then rename — so the work is all-or-nothing and concurrent
-// adopters serialise. Otherwise the statements run directly.
+// transactional DDL and a lock statement, and a session that can open a
+// transaction (or a savepoint), the apply runs in one: take the write lock, plan
+// again under it (another process may have adopted meanwhile), drop the empty
+// current tables children-first, then rename — so the work is all-or-nothing and
+// concurrent adopters serialise. Otherwise the statements run directly.
 func adopt(ctx context.Context, sess liteorm.Session, targets []adoptTarget) error {
-	plans, err := planAdoptions(ctx, sess, targets)
-	if err != nil || len(plans) == 0 {
-		return err
-	}
 	d := sess.Dialect()
-	locker, canLock := d.(dialect.TableLocker)
 	b, canBegin := sess.(interface {
 		Begin(context.Context) (*liteorm.BoundTx, error)
 	})
-	if !canLock || !canBegin || !d.Features().Has(dialect.FeatTransactionalDDL) {
-		return execAdoptions(ctx, sess, plans)
+	_, lockDB := d.(dialect.DatabaseLocker)
+	_, lockTables := d.(dialect.TableLocker)
+	locked := canBegin && d.Features().Has(dialect.FeatTransactionalDDL) && (lockDB || lockTables)
+	var stale error
+	for range adoptAttempts {
+		plans, err := planAdoptions(ctx, sess, targets)
+		if err != nil || len(plans) == 0 {
+			return err
+		}
+		if !locked {
+			return execAdoptions(ctx, sess, plans)
+		}
+		var le *adoptLockError
+		if errors.As(stale, &le) && slices.Contains(lockOrder(plans), le.table) {
+			return fmt.Errorf("orm: adopt previous tables: %w", le) // not a vanished table
+		}
+		if stale, err = adoptLocked(ctx, b, targets, plans); err != nil || stale == nil {
+			return err
+		}
 	}
+	return fmt.Errorf("orm: adopt previous tables: the tables changed between planning and locking %d times in a row (last: %w); run AutoMigrate again once concurrent schema changes have finished", adoptAttempts, stale)
+}
+
+// adoptLocked runs one locked apply attempt in a transaction from b. A non-nil
+// stale means the attempt was rolled back because the tables to lock changed
+// since plans was made (a planned table vanished, or the plan under the lock
+// needs a table that isn't locked); the caller plans again.
+func adoptLocked(ctx context.Context, b interface {
+	Begin(context.Context) (*liteorm.BoundTx, error)
+}, targets []adoptTarget, plans []*adoption) (stale, err error) {
 	tx, err := b.Begin(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	done := false
 	defer func() {
@@ -131,42 +165,62 @@ func adopt(ctx context.Context, sess liteorm.Session, targets []adoptTarget) err
 			_ = tx.Rollback(ctx)
 		}
 	}()
-	// ORDERING INVARIANT: the locks are the first statements of the transaction and
-	// the state is read only after them, so a concurrent adopter waits here and then
-	// sees what its predecessor committed. Reading first instead would let two
-	// adopters act on the same stale plan (the later one dropping the table the
-	// earlier one just adopted), and on SQLite would turn the later write into an
+	d := tx.Dialect()
+	// ORDERING INVARIANT: the lock is taken by the first statements of the
+	// transaction and the state is read only after them, so a concurrent adopter
+	// or writer waits here and this plan then sees what it committed. Reading
+	// first instead would let two adopters act on the same stale plan (the later
+	// one dropping the table the earlier one just adopted, or a row just written to
+	// the empty current table), and on SQLite would turn the later write into an
 	// immediate SQLITE_BUSY.
-	for _, t := range lockOrder(plans) {
-		if _, lockErr := tx.ExecContext(ctx, locker.LockTableSQL(t)); lockErr != nil {
-			// A planned table vanished — typically another process adopted it while
-			// this one waited. Plan again outside the failed transaction: nothing left
-			// to do means the work was done elsewhere.
-			done = true
-			_ = tx.Rollback(ctx)
-			again, err := planAdoptions(ctx, sess, targets)
-			if err != nil {
-				return err
+	var lockedTables *tableSet // nil: the whole database is locked
+	if l, ok := d.(dialect.DatabaseLocker); ok {
+		if _, err := tx.ExecContext(ctx, l.LockDatabaseSQL()); err != nil {
+			return nil, fmt.Errorf("orm: adopt previous tables: take the write lock: %w", err)
+		}
+	} else {
+		l := d.(dialect.TableLocker)
+		lockedTables = &tableSet{names: lockOrder(plans), fold: foldsTableNames(d)}
+		for _, t := range lockedTables.names {
+			if _, err := tx.ExecContext(ctx, l.LockTableSQL(t)); err != nil {
+				// Typically the table vanished: another process adopted it while this
+				// one waited. Planning again tells.
+				return &adoptLockError{table: t, err: err}, nil
 			}
-			if len(again) == 0 {
-				return nil
-			}
-			return fmt.Errorf("orm: adopt previous tables: lock %q: %w", t, lockErr)
 		}
 	}
 	plans, err = planAdoptions(ctx, tx, targets)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if lockedTables != nil {
+		for _, t := range lockOrder(plans) {
+			if !lockedTables.has(t) {
+				return fmt.Errorf("%q appeared and must be locked too", t), nil
+			}
+		}
 	}
 	if err := execAdoptions(ctx, tx, plans); err != nil {
-		return err
+		return nil, err
 	}
 	done = true
-	return tx.Commit(ctx)
+	return nil, tx.Commit(ctx)
 }
 
-// lockOrder lists the tables an apply phase locks — every previous table and every
-// current table it drops — in a fixed order, so concurrent adopters can't deadlock.
+// adoptLockError is a failed table lock. adopt plans again after one: when the
+// table is no longer needed (another process adopted it meanwhile) the attempt is
+// retried, otherwise the error is returned.
+type adoptLockError struct {
+	table string
+	err   error
+}
+
+func (e *adoptLockError) Error() string { return fmt.Sprintf("lock %q: %v", e.table, e.err) }
+func (e *adoptLockError) Unwrap() error { return e.err }
+
+// lockOrder lists the tables an apply phase locks on a dialect with table locks —
+// every previous table and every current table it drops — in a fixed order, so
+// concurrent adopters can't deadlock.
 func lockOrder(plans []*adoption) []string {
 	var out []string
 	for _, a := range plans {
@@ -200,7 +254,7 @@ func planAdoptions(ctx context.Context, sess liteorm.Session, targets []adoptTar
 	if _, ok := d.(dialect.TableLister); !ok {
 		return nil, fmt.Errorf("orm: previous table names are declared, but dialect %q cannot list tables to adopt one", d.Name())
 	}
-	names, err := IntrospectTables(ctx, sess)
+	names, err := schemaTables(ctx, sess)
 	if err != nil {
 		return nil, err
 	}
@@ -301,11 +355,11 @@ func planAdoption(ctx context.Context, sess liteorm.Session, s *Schema, candidat
 // adoptionBlockers reports why renaming a.from to a.to would lose track of data
 // keyed by the table name, or nil when the rename is safe.
 func adoptionBlockers(ctx context.Context, sess liteorm.Session, s *Schema, a *adoption, tables tableSet) error {
-	if len(s.LOBFields) > 0 {
-		return fmt.Errorf("orm: cannot adopt %q as %q: the model has orm.LOB fields, whose content stores are named after the table (e.g. %q) and would be orphaned by the rename; rename the table and its stores with a reviewable migration", a.from, a.to, LOBStoreName(a.from, s.LOBFields[0].Column))
+	if stores := existingLOBStores(s, a, tables); len(stores) > 0 {
+		return fmt.Errorf("orm: cannot adopt %q as %q: orm.LOB content stores named after the table exist (%s); a rename would orphan them, so rename the table and its stores with a reviewable migration", a.from, a.to, strings.Join(stores, ", "))
 	}
 	if sidecars := existingSidecars(s, a, tables); len(sidecars) > 0 {
-		return fmt.Errorf("orm: cannot adopt %q as %q: search sidecar tables bound to the table name exist (%s); drop them with their triggers, then AutoMigrate adopts the table and provisions the sidecars again (they start empty: re-index the existing rows)", a.from, a.to, strings.Join(sidecars, ", "))
+		return fmt.Errorf("orm: cannot adopt %q as %q: search sidecar tables bound to the table name exist (%s); drop them with orm.DropSearchIndexes (called with the model as declared under the table name they belong to), then AutoMigrate adopts the table and provisions the sidecars again (they start empty: re-index the existing rows)", a.from, a.to, strings.Join(sidecars, ", "))
 	}
 	names := make([]string, 0, len(s.Relations))
 	for n := range s.Relations {
@@ -331,6 +385,27 @@ func adoptionBlockers(ctx context.Context, sess liteorm.Session, s *Schema, a *a
 		}
 	}
 	return nil
+}
+
+// existingLOBStores lists the tables of the model's LOB content stores that exist
+// under the previous table's name or the current one's (a store "<table>_<column>"
+// keeps its data in tables named "<store>_*"). A store of the previous table stays
+// bound to that name through a rename; one of an empty current table would survive
+// its drop. With no store on either side the rename orphans nothing.
+func existingLOBStores(s *Schema, a *adoption, tables tableSet) []string {
+	var out []string
+	for _, f := range s.LOBFields {
+		for _, store := range []string{LOBStoreName(a.from, f.Column), LOBStoreName(a.to, f.Column)} {
+			prefix := tables.key(store + "_")
+			for _, n := range tables.names {
+				if strings.HasPrefix(tables.key(n), prefix) && !slices.Contains(out, n) {
+					out = append(out, n)
+				}
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // existingSidecars lists the model's search sidecar tables that exist under the
@@ -361,14 +436,36 @@ func existingSidecars(s *Schema, a *adoption, tables tableSet) []string {
 // transaction when there is one.
 func execAdoptions(ctx context.Context, sess liteorm.Session, plans []*adoption) error {
 	d := sess.Dialect()
-	drops, err := dropOrder(ctx, sess, plans)
-	if err != nil {
-		return err
+	fold := foldsTableNames(d)
+	var pending []string
+	for _, a := range slices.Backward(plans) { // AutoMigrateAll lists referenced tables first
+		if a.dropCurrent {
+			pending = append(pending, a.to)
+		}
 	}
-	for _, t := range drops {
+	refs := func(string) []string { return nil }
+	if len(pending) > 0 {
+		fks, err := IntrospectForeignKeys(ctx, sess)
+		if err != nil {
+			return err
+		}
+		refs = referencingTables(fks, fold)
+	}
+	dropped := tableSet{fold: fold}
+	for _, t := range dropOrder(pending, refs, fold) {
 		if _, err := sess.ExecContext(ctx, "DROP TABLE "+string(d.QuoteIdent(nil, t))); err != nil {
+			var still []string
+			for _, r := range refs(t) {
+				if !dropped.has(r) {
+					still = append(still, r)
+				}
+			}
+			if len(still) > 0 {
+				return fmt.Errorf("orm: adopt previous table: drop empty %q: %w; foreign keys in %s still reference it (a table that is not being adopted, or empty current tables that reference each other in a cycle): drop those constraints or tables, then run AutoMigrate again", t, err, strings.Join(still, ", "))
+			}
 			return fmt.Errorf("orm: adopt previous table: drop empty %q: %w", t, err)
 		}
+		dropped.names = append(dropped.names, t)
 	}
 	for _, a := range plans {
 		if _, err := sess.ExecContext(ctx, d.(dialect.TableRenamer).RenameTableSQL(a.from, a.to)); err != nil {
@@ -378,54 +475,69 @@ func execAdoptions(ctx context.Context, sess liteorm.Session, plans []*adoption)
 	return nil
 }
 
-// dropOrder orders the empty current tables to drop so that a table referencing
-// another one in the set by foreign key is dropped first. It starts from the
-// reverse of the plan order (AutoMigrateAll lists referenced tables first) and
-// moves referencing tables ahead using the live foreign keys, when the dialect can
-// list them; a cycle keeps the remaining tables in that starting order.
-func dropOrder(ctx context.Context, sess liteorm.Session, plans []*adoption) ([]string, error) {
-	var pending []string
-	for _, a := range slices.Backward(plans) {
-		if a.dropCurrent {
-			pending = append(pending, a.to)
-		}
-	}
-	if len(pending) < 2 {
-		return pending, nil
-	}
-	fks, err := IntrospectForeignKeys(ctx, sess)
-	if err != nil {
-		return nil, err
-	}
-	// referencedBy reports whether some other pending table references t.
-	referencedBy := func(t string, among []string) bool {
-		for _, child := range among {
-			if strings.EqualFold(child, t) {
+// referencingTables returns a lookup of the tables, other than t itself, that
+// hold a foreign key to t, in sorted order, matching names under the dialect's
+// case rules.
+func referencingTables(fks map[string][]ForeignKey, fold bool) func(t string) []string {
+	return func(t string) []string {
+		target := tableSet{names: []string{t}, fold: fold}
+		var out []string
+		for tbl, list := range fks {
+			if target.has(tbl) {
 				continue
 			}
-			for tbl, list := range fks {
-				if !strings.EqualFold(tbl, child) {
-					continue
-				}
-				for _, fk := range list {
-					if strings.EqualFold(fk.RefTable, t) {
-						return true
-					}
-				}
+			if slices.ContainsFunc(list, func(fk ForeignKey) bool { return target.has(fk.RefTable) }) {
+				out = append(out, tbl)
 			}
 		}
-		return false
+		slices.Sort(out)
+		return out
 	}
+}
+
+// dropOrder orders the empty current tables to drop so that a table referencing
+// another one in the set is dropped first, keeping the given order otherwise. A
+// cycle keeps the remaining tables in that order; the first drop then fails on
+// a dialect that enforces the reference.
+func dropOrder(pending []string, refs func(string) []string, fold bool) []string {
+	pending = slices.Clone(pending)
 	var out []string
 	for len(pending) > 0 {
-		i := slices.IndexFunc(pending, func(t string) bool { return !referencedBy(t, pending) })
+		among := tableSet{names: pending, fold: fold}
+		i := slices.IndexFunc(pending, func(t string) bool {
+			return !slices.ContainsFunc(refs(t), among.has)
+		})
 		if i < 0 {
 			i = 0 // a cycle: no order avoids it
 		}
 		out = append(out, pending[i])
 		pending = slices.Delete(pending, i, i+1)
 	}
-	return out, nil
+	return out
+}
+
+// schemaTables lists the base tables an unqualified name can adopt: those of the
+// connected schema. TablesQuery already lists only those, except where the dialect
+// offers a narrower dialect.SchemaTableLister (SQL Server).
+func schemaTables(ctx context.Context, sess liteorm.Session) ([]string, error) {
+	sl, ok := sess.Dialect().(dialect.SchemaTableLister)
+	if !ok {
+		return IntrospectTables(ctx, sess)
+	}
+	rows, err := sess.QueryContext(ctx, sl.SchemaTablesQuery())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
 }
 
 // tableSet is a list of table names matched exactly, or ignoring case when the

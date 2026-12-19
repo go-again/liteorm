@@ -265,13 +265,34 @@ type TableRenamer interface {
 	RenameTableSQL(from, to string) string
 }
 
-// TableLocker is an optional capability for serialising schema changes on a
-// table. LockTableSQL returns a statement that, run inside a transaction, takes
-// an exclusive write lock covering table and holds it until the transaction ends,
-// so a second transaction issuing the same statement waits for the first to
-// commit. On SQLite the lock is the database write lock. A dialect whose DDL
-// commits implicitly (MySQL) does not implement it. It powers auto-migrate's
-// adoption of a table under its previous name.
+// TableLocker is an optional capability for serialising writers of one table
+// inside a transaction. LockTableSQL returns a statement that, run in a
+// transaction, holds a lock on table until the transaction ends that blocks
+// every other writer, including an insert into an empty table, which row locks
+// cannot guard. The migration runner uses it to seed an empty ledger exactly
+// once under concurrent runners. SQLite needs no such statement (its first
+// write in a transaction already takes the database's write lock), so only
+// row-locking dialects implement it.
 type TableLocker interface {
 	LockTableSQL(table string) string
+}
+
+// DatabaseLocker is an optional capability for a dialect whose write lock covers
+// the whole database (SQLite). LockDatabaseSQL returns a statement that, run as
+// the first statement of a transaction, takes that write lock without reading or
+// writing any table, so it fires no trigger or foreign key action. Concurrent
+// writers then queue on it, and every read after it in the transaction sees what
+// they committed. Auto-migrate takes it before adopting a table under its
+// previous name.
+type DatabaseLocker interface {
+	LockDatabaseSQL() string
+}
+
+// SchemaTableLister is an optional capability for a dialect whose TablesQuery
+// lists the tables of every schema the connection can see (SQL Server).
+// SchemaTablesQuery lists only the base tables of the connection's default
+// schema — the ones an unqualified table name resolves to first. Auto-migrate
+// uses it to check which previous table names exist before adopting one.
+type SchemaTableLister interface {
+	SchemaTablesQuery() string
 }

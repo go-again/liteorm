@@ -361,6 +361,13 @@ JOIN information_schema.key_column_usage kcu ON kcu.constraint_name = tc.constra
 JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
 WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = current_schema()`
 }
+
+// LockTableSQL takes a SHARE ROW EXCLUSIVE lock: it conflicts with itself and
+// with row writes, so concurrent lockers and writers queue until commit.
+func (d postgresDialect) LockTableSQL(table string) string {
+	return "LOCK TABLE " + string(d.QuoteIdent(nil, table)) + " IN SHARE ROW EXCLUSIVE MODE"
+}
+
 func (postgresDialect) IndexesQuery(table string) string {
 	return "SELECT indexname AS name FROM pg_indexes WHERE tablename = " + sqlLit(table)
 }
@@ -530,11 +537,18 @@ JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fk
 JOIN sys.tables rt ON rt.object_id = fkc.referenced_object_id
 JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id`
 }
+
+// LockTableSQL reads the table under an exclusive table lock held to the end
+// of the transaction (TABLOCKX, HOLDLOCK).
+func (d mssqlDialect) LockTableSQL(table string) string {
+	return "SELECT COUNT(*) FROM " + string(d.QuoteIdent(nil, table)) + " WITH (TABLOCKX, HOLDLOCK)"
+}
+
 func (mssqlDialect) IndexesQuery(table string) string {
 	return "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(" + sqlLit(table) + ") AND name IS NOT NULL"
 }
 func (mssqlDialect) TablesQuery() string {
-	return "SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID() ORDER BY name"
+	return "SELECT name FROM sys.tables ORDER BY name"
 }
 
 func mssqlType(f *dialect.Field) string {
@@ -589,24 +603,17 @@ func (d mssqlDialect) RenameTableSQL(from, to string) string {
 	return "EXEC sp_rename N" + sqlLit(string(d.QuoteIdent(nil, from))) + ", N" + sqlLit(to)
 }
 
-// --- Table lock (dialect.TableLocker) -------------------------------------
+// --- Write locks for adoption ----------------------------------------------
 
-// LockTableSQL is a write that matches no rows: it takes the database write lock
-// at once (a deferred transaction otherwise starts as a reader and fails with
-// SQLITE_BUSY when it later tries to write while another writer holds the lock).
-func (d sqliteDialect) LockTableSQL(table string) string {
-	return "DELETE FROM " + string(d.QuoteIdent(nil, table)) + " WHERE 0"
-}
+// LockDatabaseSQL runs an incremental vacuum of at most one page: a write that
+// reads and changes no table, so it fires no trigger or foreign key action, yet
+// takes the database write lock at once (a deferred transaction otherwise starts
+// as a reader and fails with SQLITE_BUSY when it later tries to write while
+// another writer holds the lock). Without auto_vacuum=INCREMENTAL it frees nothing.
+func (sqliteDialect) LockDatabaseSQL() string { return "PRAGMA main.incremental_vacuum(1)" }
 
-// LockTableSQL takes an ACCESS EXCLUSIVE lock, which conflicts with every other
-// lock on the table, readers included.
-func (d postgresDialect) LockTableSQL(table string) string {
-	return "LOCK TABLE " + string(d.QuoteIdent(nil, table)) + " IN ACCESS EXCLUSIVE MODE"
-}
-
-// LockTableSQL reads one row under an exclusive table lock held to the end of the
-// transaction (TOP (1) rather than TOP (0), which is answered without touching
-// the table and so would take no lock).
-func (d mssqlDialect) LockTableSQL(table string) string {
-	return "SELECT TOP (1) 1 FROM " + string(d.QuoteIdent(nil, table)) + " WITH (TABLOCKX, HOLDLOCK)"
+// SchemaTablesQuery lists the tables of the login's default schema only;
+// TablesQuery lists the tables of every schema.
+func (mssqlDialect) SchemaTablesQuery() string {
+	return "SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID() ORDER BY name"
 }

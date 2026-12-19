@@ -74,3 +74,64 @@ func TestLOB_AdoptPreviousTableRefused(t *testing.T) {
 		t.Fatalf("content after refused adoption = %q, %v", buf, err)
 	}
 }
+
+// plainNote is a table from before its model gained a LOB field.
+type plainNote struct {
+	ID   int64 `orm:"id,pk"`
+	Name string
+}
+
+func (plainNote) TableName() string { return "notes_v1" }
+
+// lobNote is plainNote under a new table name, with a LOB field.
+type lobNote struct {
+	ID      int64 `orm:"id,pk"`
+	Name    string
+	Content orm.LOB `lob:"chunk=16"`
+}
+
+func (lobNote) TableName() string            { return "notes" }
+func (lobNote) PreviousTableNames() []string { return []string{"notes_v1"} }
+
+// TestLOB_AdoptPreviousTableWithoutStore: a LOB field blocks adoption only when a
+// content store named after the previous or the current table exists. Without
+// one the rename orphans nothing: the table is adopted and its store provisioned
+// under the new name.
+func TestLOB_AdoptPreviousTableWithoutStore(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	if err := orm.AutoMigrate[plainNote](ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if err := orm.NewRepo[plainNote](db).Create(ctx, &plainNote{Name: "kept"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := orm.AutoMigrate[lobNote](ctx, db); err != nil {
+		t.Fatalf("adopt without a store: %v", err)
+	}
+	rows, err := db.QueryContext(ctx, `SELECT name FROM notes`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, n)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(names, []string{"kept"}) {
+		t.Fatalf("adopted rows = %v, want [kept]", names)
+	}
+	tables, err := orm.IntrospectTables(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(tables, "notes_v1") || !slices.Contains(tables, "notes_content_objects") {
+		t.Fatalf("tables = %v, want notes_v1 adopted and the store under the new name", tables)
+	}
+}

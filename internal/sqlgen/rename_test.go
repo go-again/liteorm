@@ -35,29 +35,34 @@ func TestRenameTableSQL(t *testing.T) {
 	}
 }
 
-func TestLockTableSQL(t *testing.T) {
-	cases := []struct {
-		d    dialect.Dialect
-		want string
-	}{
-		{SQLite, `DELETE FROM "items" WHERE 0`},
-		{Postgres, `LOCK TABLE "items" IN ACCESS EXCLUSIVE MODE`},
-		{MSSQL, `SELECT TOP (1) 1 FROM [items] WITH (TABLOCKX, HOLDLOCK)`},
-	}
-	for _, c := range cases {
-		l, ok := c.d.(dialect.TableLocker)
-		if !ok {
-			t.Fatalf("%s: does not implement dialect.TableLocker", c.d.Name())
+// TestLockDatabaseSQL: only SQLite, whose write lock covers the database, takes
+// it with a statement naming no table (so no trigger or foreign key action runs).
+func TestLockDatabaseSQL(t *testing.T) {
+	for _, d := range []dialect.Dialect{SQLite, Postgres, MySQL, MSSQL} {
+		l, ok := d.(dialect.DatabaseLocker)
+		if ok != (d.Name() == "sqlite") {
+			t.Errorf("%s: implements DatabaseLocker = %v", d.Name(), ok)
+			continue
 		}
-		if got := l.LockTableSQL("items"); got != c.want {
-			t.Errorf("%s: LockTableSQL = %s, want %s", c.d.Name(), got, c.want)
-		}
-		if !c.d.Features().Has(dialect.FeatTransactionalDDL) {
-			t.Errorf("%s: a TableLocker dialect must have transactional DDL", c.d.Name())
+		if ok && l.LockDatabaseSQL() != "PRAGMA main.incremental_vacuum(1)" {
+			t.Errorf("%s: LockDatabaseSQL = %q", d.Name(), l.LockDatabaseSQL())
 		}
 	}
-	// MySQL commits implicitly on DDL, so a lock could not cover the rename.
-	if _, ok := MySQL.(dialect.TableLocker); ok {
-		t.Error("mysql must not implement dialect.TableLocker")
+}
+
+// TestSchemaTablesQuery: SQL Server's TablesQuery keeps listing every schema
+// (table browsers rely on it); only the separate SchemaTablesQuery is scoped to
+// the login's default schema.
+func TestSchemaTablesQuery(t *testing.T) {
+	if got, want := MSSQL.(dialect.TableLister).TablesQuery(), "SELECT name FROM sys.tables ORDER BY name"; got != want {
+		t.Errorf("mssql TablesQuery = %q, want %q", got, want)
+	}
+	if got, want := MSSQL.(dialect.SchemaTableLister).SchemaTablesQuery(), "SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID() ORDER BY name"; got != want {
+		t.Errorf("mssql SchemaTablesQuery = %q, want %q", got, want)
+	}
+	for _, d := range []dialect.Dialect{SQLite, Postgres, MySQL} {
+		if _, ok := d.(dialect.SchemaTableLister); ok {
+			t.Errorf("%s: TablesQuery is already scoped to the connected schema; SchemaTableLister is not needed", d.Name())
+		}
 	}
 }
