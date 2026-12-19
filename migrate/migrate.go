@@ -93,7 +93,9 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// Migration is one versioned step. Down may be empty (irreversible).
+// Migration is one versioned step. A Down with no statements (empty, or only
+// comments) makes the step irreversible: [Migrator.Down] and [Migrator.DownTo]
+// refuse to roll it back.
 //
 // UpNoTx and DownNoTx opt the corresponding direction out of the per-step
 // transaction: its statements run directly under the dirty-flag protocol (see
@@ -264,7 +266,7 @@ func (m *Migrator) Down(ctx context.Context, migs []Migration) error {
 			return fmt.Errorf("migrate: no migration found for current version %d", cur)
 		}
 		mig := migs[idx]
-		if mig.Down == "" {
+		if stmts, err := parseStatements(mig.Down); err == nil && len(stmts) == 0 {
 			return fmt.Errorf("migrate: migration %d (%s) is irreversible (no down)", mig.Version, mig.Name)
 		}
 		if err := m.checkStep(mig, false); err != nil {
@@ -284,7 +286,8 @@ func (m *Migrator) Down(ctx context.Context, migs []Migration) error {
 	return nil
 }
 
-// DownTo rolls back every migration with version greater than target.
+// DownTo rolls back every migration with version greater than target. It stops
+// with an error at an irreversible step, leaving the ledger at that step.
 func (m *Migrator) DownTo(ctx context.Context, migs []Migration, target uint64) error {
 	for {
 		cur, _, err := m.Version(ctx)

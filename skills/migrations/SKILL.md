@@ -128,7 +128,7 @@ upPath, downPath, err := migrate.WritePair("migrations", 2, "add user fields", u
 // → migrations/000002_add_user_fields.up.sql  and  .down.sql
 ```
 
-Version is zero-padded to six digits; the name is slugified. An empty `up` is an error; an empty `down` is written as an irreversibility comment so `Down` reports it as irreversible rather than silently succeeding.
+Version is zero-padded to six digits; the name is slugified. An empty `up` is an error; an empty `down` is written as an irreversibility comment, which `Load` reads as an empty `Down`, so `Down` refuses the step rather than silently succeeding.
 
 ## Pitfalls
 
@@ -136,7 +136,8 @@ Version is zero-padded to six digits; the name is slugified. An empty `up` is an
 - Changing `TableName()` (or the naming convention) without declaring the old name creates an empty table next to the data. Declare `PreviousTableNames()` / `WithPreviousTableNames`.
 - A dirty ledger blocks all `Up`/`Down`: fix the DB by hand, then `Force` to the correct version. With transactional steps it only arises from a no-transaction step or on MySQL.
 - A migration file that issues its own `BEGIN`/`COMMIT`, or sets `PRAGMA foreign_keys`, needs `-- liteorm:no-transaction`; the runner refuses it otherwise.
-- A migration with no down section is irreversible; `Down` errors instead of skipping it.
+- A migration whose down has no statements (missing, empty, or only comments) is irreversible; `Down` and `DownTo` error instead of skipping it.
+- Two files defining one version (`001_a.up.sql` + `001_b.up.sql`, `001_a.sql` + `1_b.sql`, a single file next to a split pair, or an up/down pair with different names) are a `Load` error naming both files.
 
 ## Deeper
 

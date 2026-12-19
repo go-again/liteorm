@@ -48,15 +48,19 @@ func TestWritePairEmptyUpErrors(t *testing.T) {
 
 func TestWritePairIrreversible(t *testing.T) {
 	dir := t.TempDir()
-	if _, _, err := WritePair(dir, 3, "seed data", "INSERT INTO t VALUES (1);", ""); err != nil {
+	_, downPath, err := WritePair(dir, 3, "seed data", "INSERT INTO t VALUES (1);", "")
+	if err != nil {
 		t.Fatal(err)
 	}
 	migs, err := Load(os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migs) != 1 || !strings.Contains(migs[0].Down, "irreversible") {
-		t.Fatalf("empty down should become an irreversible-comment file, got %q", migs[0].Down)
+	if len(migs) != 1 || migs[0].Down != "" || migs[0].DownNoTx {
+		t.Fatalf("an empty down should load as an irreversible step (empty Down), got %q", migs[0].Down)
+	}
+	if b, err := os.ReadFile(downPath); err != nil || !strings.Contains(string(b), "irreversible") {
+		t.Fatalf("the down file should say the step is irreversible, got %q (%v)", b, err)
 	}
 }
 

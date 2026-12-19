@@ -161,7 +161,7 @@ To feed this output to the runner, write it as a migration pair (see [the bridge
 
 `liteorm.org/migrate` is a thin, driver-free runner. It applies ordered SQL migrations against any `liteorm.Session`, tracking state in a single-row `(version, dirty)` ledger table created dialect-aware so it works across every backend. It does not generate DDL — it runs the SQL you (or `GenerateMigration`) wrote. On SQLite, Postgres, and SQL Server each step runs in its own transaction, so a failing step leaves nothing half-applied (see [transactional steps](#transactional-steps)).
 
-A migration is a versioned step. `Down` may be empty, marking the step irreversible.
+A migration is a versioned step. A `Down` with no statements (empty, or only comments) marks the step irreversible.
 
 ```go
 import "liteorm.org/migrate"
@@ -179,6 +179,8 @@ migs := []migrate.Migration{
 - golang-migrate split files — `NNN_name.up.sql` and `NNN_name.down.sql`
 - goose- or sql-migrate-annotated single files — `-- +goose Up` / `-- +goose Down` (or `-- +migrate Up` / `-- +migrate Down`)
 - plain numbered single files — `NNN_name.sql` (up-only)
+
+Each version is defined once. Two files for one direction of a version (two up files, or `001_a.sql` and `1_b.sql`, which parse to the same version), a single file and a split pair at one version, or an up/down pair whose names differ make `Load` return an error naming both files. A down file or `-- +goose Down` section that holds only comments and blank lines loads as an empty `Down`, so the step is irreversible.
 
 A file can also opt its step out of the per-step transaction; see [steps that can't run in a transaction](#steps-that-cant-run-in-a-transaction) for the directive and the goose and sql-migrate equivalents `Load` honours.
 
@@ -208,7 +210,7 @@ ver, dirty, err := m.Version(ctx)    // current version and dirty flag
 statuses, err := m.Status(ctx, migs) // []Status{Version, Name, Applied}
 ```
 
-`Up` and `UpTo` skip already-applied versions and run pending ones in version order. `Down` requires a non-empty `Down` script — an irreversible step is reported as such rather than silently skipped.
+`Up` and `UpTo` skip already-applied versions and run pending ones in version order. `Down` requires a `Down` script with at least one statement: an irreversible step (an empty `Down`, or one holding only comments) is refused with an error, and the ledger stays at that step. `DownTo` stops at the first irreversible step the same way.
 
 ### Transactional steps
 
@@ -333,7 +335,7 @@ upPath, downPath, err := migrate.WritePair("migrations", 3, "add user columns", 
 // later: migrate.Load(...) picks up the new pair
 ```
 
-An empty `up` is an error; an empty `down` is written as an explicit comment so the step is recorded as irreversible rather than silently empty.
+An empty `up` is an error; an empty `down` is written as a comment marking the step irreversible, which `Load` reads as an empty `Down`, so `Down` refuses the step.
 
 ## See also
 

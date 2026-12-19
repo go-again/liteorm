@@ -1,6 +1,14 @@
 package gen
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -106,4 +114,169 @@ func TestPlaceholderCountDollar(t *testing.T) {
 	if n := placeholderCount("SELECT $2, $1, $1 FROM t"); n != 2 {
 		t.Errorf("dollar placeholder count = %d, want 2", n)
 	}
+}
+
+func TestPlaceholderCountSkipsQuotedTextAndComments(t *testing.T) {
+	cases := []struct {
+		sql  string
+		want int
+	}{
+		{"SELECT '?', $1 -- $2\n", 1},
+		{"SELECT 'a?b' WHERE x = ?", 1},
+		{"SELECT /* ? */ ? FROM t", 1},
+		{"SELECT /* $3 */ $1 FROM t", 1},
+		{"SELECT \"col?\", `x?` FROM t WHERE a = ? AND b = ?", 2},
+		{"SELECT 'it''s ?' WHERE a = ?", 1},
+		{"SELECT E'it\\'s ?' WHERE a = ?", 1},
+		{"SELECT $$ $5 ? $$, $tag$ $7 $tag$ WHERE a = $2", 2},
+		{"SELECT [col?] FROM t WHERE a = ?", 1},
+		{"SELECT arr[$2] FROM t WHERE a = $1", 2},
+		{"SELECT t$1 FROM t WHERE a = ? AND b = ?", 2},
+		{"SELECT data ? 'k' FROM t WHERE id = $1", 1}, // jsonb ? operator
+		{"-- name: x\nSELECT 1", 0},
+	}
+	for _, c := range cases {
+		if got := placeholderCount(c.sql); got != c.want {
+			t.Errorf("placeholderCount(%q) = %d, want %d", c.sql, got, c.want)
+		}
+	}
+}
+
+func TestWriteQueriesBacktickSQL(t *testing.T) {
+	qs, err := ParseQueries("-- name: G :exec\nDELETE FROM `t`")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	if err := WriteQueries(&b, "db", qs); err != nil {
+		t.Fatalf("WriteQueries: %v", err)
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), "", b.String(), 0)
+	if err != nil {
+		t.Fatalf("generated source is not valid Go: %v\n%s", err, b.String())
+	}
+	if got := constValue(t, f, "gSQL"); got != "DELETE FROM `t`" {
+		t.Errorf("gSQL = %q, want the SQL unchanged", got)
+	}
+}
+
+func TestSQLLiteral(t *testing.T) {
+	for _, sql := range []string{"SELECT 1", "SELECT `a`", "SELECT 1\r\nFROM t", "SELECT '\x00'", "SELECT '\xff'", "SELECT '\uFEFF'"} {
+		lit := sqlLiteral(sql)
+		got, err := strconv.Unquote(lit)
+		if err != nil || got != sql {
+			t.Errorf("sqlLiteral(%q) = %s, which reads back as %q (%v)", sql, lit, got, err)
+		}
+		if _, err := parser.ParseExpr(lit); err != nil {
+			t.Errorf("sqlLiteral(%q) = %s is not a Go expression: %v", sql, lit, err)
+		}
+	}
+	if got := sqlLiteral("SELECT 1"); got != "`SELECT 1`" {
+		t.Errorf("sqlLiteral without a backtick = %s, want a raw string", got)
+	}
+}
+
+// TestWriteQueriesArgNamesCompile: directive argument names that repeat, or
+// that name the function's fixed parameters, its locals, its SQL constant or an
+// imported package, are renamed so the file compiles.
+func TestWriteQueriesArgNamesCompile(t *testing.T) {
+	src := `
+-- name: GetUser :one
+-- liteorm:result User
+-- liteorm:arg id int64
+-- liteorm:arg id int64
+-- liteorm:arg ctx string
+-- liteorm:arg rows int64
+-- liteorm:arg query string
+-- liteorm:arg getUserSQL string
+SELECT id FROM users WHERE id = ? OR id = ? OR a = ? OR b = ? OR c = ? OR d = ?;
+
+-- name: CountUsers :one
+-- liteorm:result int64
+-- liteorm:arg zero int64
+-- liteorm:arg err string
+-- liteorm:arg type string
+-- liteorm:arg since time.Time
+SELECT count(*) FROM users WHERE a = ? AND b = ? AND c = ? AND d > ?;
+
+-- name: InsertUser :execlastid
+-- liteorm:arg res string
+-- liteorm:arg li string
+-- liteorm:arg ok bool
+-- liteorm:arg errors string
+-- liteorm:arg liteorm string
+-- liteorm:arg context string
+INSERT INTO users (a, b, c, d, e, f) VALUES (?, ?, ?, ?, ?, ?);
+`
+	qs, err := ParseQueries(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	if err := WriteQueries(&b, "db", qs); err != nil {
+		t.Fatalf("WriteQueries: %v", err)
+	}
+	out := b.String()
+	for _, w := range []string{
+		"func GetUser(ctx context.Context, sess liteorm.Session, id int64, id2 int64, ctx2 string, rows2 int64, query2 string, getUserSQL2 string) (User, error)",
+		"func CountUsers(ctx context.Context, sess liteorm.Session, zero2 int64, err2 string, type_ string, since time.Time) (int64, error)",
+		"func InsertUser(ctx context.Context, sess liteorm.Session, res2 string, li2 string, ok2 bool, errors2 string, liteorm2 string, context2 string) (int64, error)",
+		"\t\"time\"\n",
+	} {
+		if !strings.Contains(out, w) {
+			t.Errorf("generated source missing %q\n--- got ---\n%s", w, out)
+		}
+	}
+	compileModule(t, map[string]string{
+		"queries.go": out,
+		"user.go":    "package db\n\ntype User struct {\n\tID int64 `db:\"id\"`\n}\n",
+	})
+}
+
+// compileModule writes files into a throwaway module that requires the real
+// liteorm root (driver-free, so it resolves offline) and runs go build.
+func compileModule(t *testing.T, files map[string]string) {
+	t.Helper()
+	_, thisFile, _, _ := runtime.Caller(0)
+	root, err := filepath.Abs(filepath.Join(filepath.Dir(thisFile), ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	files["go.mod"] = "module gen_compile_test\n\ngo 1.26.0\n\nrequire liteorm.org v0.0.0\n\nreplace liteorm.org => " + root + "\n"
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("go", "build", "./...")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generated code failed to compile: %v\n%s", err, out)
+	}
+}
+
+// constValue returns the string value of the package-level constant name in f.
+func constValue(t *testing.T, f *ast.File, name string) string {
+	t.Helper()
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs := spec.(*ast.ValueSpec)
+			if vs.Names[0].Name != name {
+				continue
+			}
+			v, err := strconv.Unquote(vs.Values[0].(*ast.BasicLit).Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return v
+		}
+	}
+	t.Fatalf("no constant %s", name)
+	return ""
 }

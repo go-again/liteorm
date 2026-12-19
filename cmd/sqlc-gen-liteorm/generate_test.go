@@ -1,8 +1,10 @@
 package main
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -109,4 +111,47 @@ func TestGoTypeMapping(t *testing.T) {
 			t.Errorf("goType(%s notNull=%v array=%v) = %q, want %q", c.typ, c.notNull, c.array, got, c.want)
 		}
 	}
+}
+
+func TestGenerateBacktickSQL(t *testing.T) {
+	const sql = "DELETE FROM `authors` WHERE `id` = ?"
+	resp, err := generate(&plugin.GenerateRequest{Queries: []*plugin.Query{{
+		Name: "DeleteAuthor", Cmd: ":exec", Text: sql,
+		Params: []*plugin.Parameter{{Number: 1, Column: col("id", "bigint", true)}},
+	}}})
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	src := string(resp.GetFiles()[0].GetContents())
+	f, err := parser.ParseFile(token.NewFileSet(), "", src, 0)
+	if err != nil {
+		t.Fatalf("generated source is not valid Go: %v\n%s", err, src)
+	}
+	if got := constValue(t, f, "deleteAuthorSQL"); got != sql {
+		t.Errorf("deleteAuthorSQL = %q, want %q", got, sql)
+	}
+}
+
+// constValue returns the string value of the package-level constant name in f.
+func constValue(t *testing.T, f *ast.File, name string) string {
+	t.Helper()
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs := spec.(*ast.ValueSpec)
+			if vs.Names[0].Name != name {
+				continue
+			}
+			v, err := strconv.Unquote(vs.Values[0].(*ast.BasicLit).Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return v
+		}
+	}
+	t.Fatalf("no constant %s", name)
+	return ""
 }

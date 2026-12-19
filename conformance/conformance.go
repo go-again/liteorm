@@ -8,8 +8,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	liteorm "liteorm.org"
@@ -68,6 +70,7 @@ func Run(t *testing.T, b Backend) {
 	t.Run("QueryFinishersAndBulk", func(t *testing.T) { queryFinishersAndBulk(t, b) })
 	t.Run("MigrateRunner", func(t *testing.T) { migrateRunner(t, b) })
 	t.Run("MigrateStepRollback", func(t *testing.T) { migrateStepRollback(t, b) })
+	t.Run("MigrateIrreversibleDown", func(t *testing.T) { migrateIrreversibleDown(t, b) })
 	t.Run("CodegenFromDB", func(t *testing.T) { codegenFromDB(t, b) })
 	t.Run("FieldCodecRoundTrip", func(t *testing.T) { codecRoundTrip(t, b) })
 	t.Run("GormNamesAndCollision", func(t *testing.T) { gormNamesAndCollision(t, b) })
@@ -310,6 +313,82 @@ func migrateStepRollback(t *testing.T, b Backend) {
 	}
 	if exists("cf_mig_down") || !exists("cf_mig_base") {
 		t.Fatal("the failed down step was not rolled back")
+	}
+}
+
+// migrateIrreversibleDown checks that a step whose down has no statements is
+// irreversible however it was written — an empty down from WritePair, a goose
+// Down section holding only comments, a hand-built Migration whose Down is a
+// comment — so Down and DownTo refuse it and leave the ledger at that step.
+func migrateIrreversibleDown(t *testing.T, b Backend) {
+	ctx := context.Background()
+	db, err := b.Open()
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	const ledger = "cf_irr_ledger"
+	drop := func(t *testing.T) {
+		for _, tbl := range []string{"cf_irr_a", "cf_irr_b", ledger} {
+			if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	wantIrreversible := func(t *testing.T, m *migrate.Migrator, err error, version uint64) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "irreversible") {
+			t.Fatalf("rolling back past version %d = %v; want the irreversible error", version, err)
+		}
+		if v, dirty, err := m.Version(ctx); err != nil || v != version || dirty {
+			t.Fatalf("Version = %d dirty=%v (%v); want %d clean", v, dirty, err, version)
+		}
+		cols, err := orm.IntrospectColumns(ctx, db, "cf_irr_a")
+		if err != nil || len(cols) == 0 {
+			t.Fatalf("the irreversible step's table is gone (%v)", err)
+		}
+	}
+
+	dir := t.TempDir()
+	if _, _, err := migrate.WritePair(dir, 1, "a", "CREATE TABLE cf_irr_a (a INT)", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := migrate.WritePair(dir, 2, "b", "CREATE TABLE cf_irr_b (a INT)", "DROP TABLE cf_irr_b"); err != nil {
+		t.Fatal(err)
+	}
+	written, err := migrate.Load(os.DirFS(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	goose, err := migrate.Load(fstest.MapFS{
+		"001_a.sql": {Data: []byte("-- +goose Up\nCREATE TABLE cf_irr_a (a INT);\n-- +goose Down\n-- cannot be undone\n\n")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	built := []migrate.Migration{{Version: 1, Name: "a", Up: "CREATE TABLE cf_irr_a (a INT)", Down: "-- cannot be undone"}}
+
+	for name, migs := range map[string][]migrate.Migration{"WritePair": written, "goose": goose, "built": built} {
+		t.Run(name, func(t *testing.T) {
+			drop(t)
+			t.Cleanup(func() { drop(t) })
+			m := migrate.New(db, migrate.WithTable(ledger))
+			if _, err := m.Up(ctx, migs); err != nil {
+				t.Fatal(err)
+			}
+			if len(migs) > 1 {
+				if err := m.Down(ctx, migs); err != nil { // the reversible step rolls back
+					t.Fatal(err)
+				}
+			}
+			wantIrreversible(t, m, m.Down(ctx, migs), 1)
+			if len(migs) > 1 {
+				if _, err := m.Up(ctx, migs); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wantIrreversible(t, m, m.DownTo(ctx, migs, 0), 1)
+		})
 	}
 }
 

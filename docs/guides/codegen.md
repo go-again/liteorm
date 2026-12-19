@@ -45,7 +45,7 @@ users, err := query.Select[User](db).Filter(UserColumns.Name.Eq("alice")).All(ct
 
 ## Models from a live database
 
-When the database already exists and you have no Go types for some tables, `gen.FromDB` introspects them and `gen.WriteModels` emits the struct *plus* its `TableName` method *plus* the typed columns. Each SQL column type is mapped to a Go type per dialect.
+When the database already exists and you have no Go types for some tables, `gen.FromDB` introspects them and `gen.WriteModels` emits the struct *plus* its `TableName` method *plus* the typed columns. Each SQL column type is mapped to a Go type the same way on every dialect, by its whole type name with any length or precision dropped: integer types of every width (`int`, `bigint`, `tinyint(1)`, `int unsigned`, …) become `int64`, `bit` and `boolean` become `bool`, floating and decimal types become `float64`, binary types become `[]byte`, and date and time types become `time.Time`. Everything else — character types, `uuid`, `json`, `interval`, ranges, geometric types, arrays — becomes `string`. Re-type a generated field when you want a narrower or richer Go type.
 
 ```go
 models, err := gen.FromDB(ctx, sess, "users", "orders")
@@ -83,7 +83,7 @@ SELECT id, name, email FROM users WHERE id = ?;
 SELECT id, name, email FROM users WHERE active = ?;
 ```
 
-Result and arg types are emitted verbatim, so they must be valid in the generated package — a local type like `User`, a builtin like `int64`, or an imported type you wire up. The `:exec` family needs no result directive; argument count is inferred from the `?` / `$N` placeholders when you omit `-- liteorm:arg`.
+Result and arg types are emitted verbatim, so they must be valid in the generated package — a local type like `User`, a builtin like `int64`, or `time.Time`, which the generated file imports when a query uses it. The `:exec` family needs no result directive. When you omit `-- liteorm:arg`, the argument count is inferred from the placeholders — the highest `$N`, or else the number of `?` — ignoring any inside strings, quoted identifiers and comments; with `$N` placeholders a `?` is the Postgres jsonb operator, not a parameter. Argument names are made unique in each generated function: a repeated name, or one that would clash with the function's own identifiers (`ctx`, `sess`, its locals such as `rows` and `err`, or an imported package such as `query`), gets a numeric suffix (`id`, `id2`), and a Go keyword gets a trailing underscore (`type_`). SQL containing backticks, such as MySQL quoted identifiers, is emitted as an interpreted string literal, so it generates like any other query.
 
 Generate from a Go program:
 
@@ -100,7 +100,7 @@ A `:one` returning a struct is backed by `query.Raw`; a scalar `:one` (`int64`, 
 
 ## The sqlc plugin
 
-If you already run sqlc, the standalone process plugin `liteorm.org/cmd/sqlc-gen-liteorm` emits the same LiteORM-runtime functions with **full type inference and no annotations**. sqlc parses your schema and queries, infers each query's result columns and parameter types from the catalog, and hands the typed result to the plugin — so multi-column reads get a generated row struct and every argument is typed for you.
+If you already run sqlc, the standalone process plugin `liteorm.org/cmd/sqlc-gen-liteorm` emits the same LiteORM-runtime functions with **full type inference and no annotations**. sqlc parses your schema and queries, infers each query's result columns and parameter types from the catalog, and hands the typed result to the plugin — so multi-column reads get a generated row struct and every argument is typed for you. Parameter and row-struct field names are made unique the same way as in the annotation path (`id`, `id2`; `ID`, `ID2`). Rows are read into the struct by column name, so two result columns with the same name both land in one field: alias them in the SQL (`SELECT a.id AS a_id, b.id AS b_id`) to read both.
 
 Build the plugin binary, then wire it in `sqlc.yaml`:
 
