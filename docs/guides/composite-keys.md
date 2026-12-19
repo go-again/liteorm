@@ -40,7 +40,7 @@ err = repo.Update(ctx, &m) // WHERE tenant_id = ? AND user_id = ?
 err = repo.Delete(ctx, &m) // same key match
 ```
 
-`Create`, `Save`, `Find`, and the read finishers (`First`/`Count`/`Exists`) all work unchanged on a composite-key model.
+`Create`, `Save`, `Find`, and the read finishers (`First`/`Count`/`Exists`) all work unchanged on a composite-key model. `Save` with every key part set updates the row with that key, and inserts it when no such row exists yet; with any part still zero it inserts.
 
 ### What needs a single-column key
 
@@ -49,7 +49,8 @@ A few batch helpers key rows through a `WHERE pk IN (...)` clause, which a compo
 | Method | Composite key? |
 | --- | --- |
 | `Get(ctx, a, b)` | yes — one value per column |
-| `Update` / `Delete` / `Save` | yes |
+| `Update` / `Delete` | yes |
+| `Save` | yes — inserts a key that has no row yet |
 | `GetByKeys(ctx, keys...)` | no — single-column PK only |
 | `FindInBatches(ctx, n, fn)` | no — keyset chunks need one key column |
 

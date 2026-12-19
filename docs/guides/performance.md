@@ -58,6 +58,8 @@ err := query.NewRepo[Product](db).InsertMany(ctx, products)
 err = orm.NewRepo[Product](db).CreateInBatches(ctx, ptrs, 1000)
 ```
 
+`CreateInBatches` caps each chunk so it binds at most 900 values, the same bound as the `InsertMany` fallback, so a wide model gets fewer rows per `INSERT` than the batch size you pass.
+
 On backends without a native bulk path, `InsertMany` falls back to chunked multi-row `VALUES` — one `INSERT` per chunk, sized to stay under the driver's bind-variable limit — so it is always at least a large win over per-row inserts.
 
 ### Postgres COPY

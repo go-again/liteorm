@@ -22,8 +22,9 @@ err := posts.Create(ctx, &p)
 fmt.Println(p.ID, p.CreatedAt)
 
 // Get by primary key (→ liteorm.ErrNoRows when absent, soft-deleted, or outside
-// the Repo view's Where/Filter/Scopes). For a
-// composite key, pass one value per column in declaration order: Get(ctx, a, b).
+// the Repo view's Where/Filter/Scopes; the view's OrderBy/Limit/Offset don't
+// apply). For a composite key, pass one value per column in declaration order:
+// Get(ctx, a, b).
 got, err := posts.Get(ctx, p.ID)
 
 // GetByKeys: fetch many rows by a list of primary keys in one query (single-PK).
@@ -48,7 +49,8 @@ A keyed `Update` or `Delete` that matches no row — a primary key that isn't th
 On top of the core verbs the Repo carries the ergonomic write helpers you reach for most, each composed from the hook-firing primitives above:
 
 ```go
-// Save: insert when the primary key is zero, update otherwise — upsert by identity.
+// Save: insert when any primary-key part is zero; otherwise update the row with
+// that key, inserting instead when a caller-assigned key matches no row.
 err := posts.Save(ctx, &p)
 
 // Upsert: INSERT ... ON CONFLICT DO UPDATE in one statement. Name the conflict
@@ -66,6 +68,10 @@ created, err := posts.FirstOrCreate(ctx, &p, query.Col[string]("slug").Eq("hello
 found, err := posts.FirstOrInit(ctx, &p, query.Col[string]("slug").Eq("hello"))
 ```
 
+`Save` fires the hooks of the write it runs, create or update, never both. A caller-assigned key — a composite key, or one tagged `noauto` — that matches no row is inserted; an auto-increment key that matches no row is `liteorm.ErrNoRows`, since the database, not the caller, assigns those keys.
+
+`Upsert` writes the same columns `Create` does: the writable fields, narrowed by `Select`/`Omit`, never a `readonly` field or the auto-increment key. Without `DoUpdate`, a conflict updates every written column except the conflict columns; a `DoUpdate` column that isn't written is an error.
+
 ## Partial writes: Updates, Select, Omit
 
 `Updates` writes only the columns you name (matched by column or Go field name); with no columns it is a full `Update`. `Select` and `Omit` return a scoped Repo *view* that narrows which columns any write touches, so one struct can drive a partial write without zeroing the columns you leave out:
@@ -81,11 +87,11 @@ err = posts.Select("title", "body").Update(ctx, &p)
 err = posts.Omit("internal_notes").Update(ctx, &p)
 ```
 
-The primary key and auto-timestamp columns are still managed for you under `Select`/`Omit`; the scope governs the ordinary data columns. The soft-delete scope still applies, so a keyed `Save`/`Updates` matching no in-scope row returns `liteorm.ErrNoRows` rather than silently resurrecting a deleted row.
+A name passed to `Updates`, `Select` or `Omit` that matches no field or column of the model is an error from the write, naming the token, so a typo never silently widens or narrows a write. The primary key and auto-timestamp columns are still managed for you under `Select`/`Omit`; the scope governs the ordinary data columns. The soft-delete scope still applies, so a keyed `Save`/`Updates` that reaches a soft-deleted row returns `liteorm.ErrNoRows` rather than silently resurrecting it.
 
 ## Batches: CreateInBatches and FindInBatches
 
-For bulk writes, `CreateInBatches` inserts many rows in chunks of `N` — one multi-row `INSERT` per chunk — firing per-row hooks and reading generated keys back into each element:
+For bulk writes, `CreateInBatches` inserts many rows in chunks of `N` — one multi-row `INSERT` per chunk — firing per-row hooks and reading generated keys back into each element. A chunk binds at most 900 values, so its row count is capped at 900 divided by the number of written columns whatever `N` you pass, and an `N` of zero or less means one chunk up to that cap:
 
 ```go
 err := posts.CreateInBatches(ctx, []*Post{&p1, &p2, &p3}, 100)

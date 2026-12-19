@@ -51,7 +51,7 @@ recent, _ := active.OrderBy("created_at DESC").Limit(10).Find(ctx)
 count, _  := active.Scopes(OwnedBy(ada.ID)).Count(ctx)
 ```
 
-`Scopes` composes freely with the Repo's inline read surface (`Where`, `Filter`, `OrderBy`, `Limit`, `Offset`) and every finisher (`Find`, `First`, `Count`, `Exists`, and the key lookups `Get`, `GetByKeys`, `FirstOrCreate`, `FirstOrInit`), so a tenant scope confines `Get(ctx, id)` exactly as it confines `Find` — reach for a named scope when the filter is reused, and inline `Where`/`Filter` for a one-off. See [CRUD with the Repo](crud.md) for that surface.
+`Scopes` composes freely with the Repo's inline read surface (`Where`, `Filter`, `OrderBy`, `Limit`, `Offset`) and every finisher (`Find`, `First`, `Count`, `Exists`, and the key lookups `Get`, `GetByKeys`, `FirstOrCreate`, `FirstOrInit`), so a tenant scope confines `Get(ctx, id)` exactly as it confines `Find` — reach for a named scope when the filter is reused, and inline `Where`/`Filter` for a one-off. The key lookups ignore the view's `OrderBy`, `Limit` and `Offset`; `FirstOrCreate` and `FirstOrInit` keep its `OrderBy` and ignore its `Limit` and `Offset`. A scope's filter confines what `FirstOrCreate` finds, not what it writes: when nothing matches it inserts `v` as given, so set the fields a scope filters on (the tenant, say) yourself, or the new row lands outside the view. See [CRUD with the Repo](crud.md) for that surface.
 
 ## Scopes and soft delete
 

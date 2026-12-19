@@ -60,22 +60,22 @@ repo := orm.NewRepo[Post](sess)
 | Method | Notes |
 | --- | --- |
 | `Create(ctx, *v)` | Insert; fires Before/AfterCreate; stamps autoCreate/autoUpdate times; PK read back. |
-| `Get(ctx, id)` | By PK, honoring the soft-delete scope and every Where/Filter/Scopes on the view; `ErrNoRows` if missing or out of view. Composite key: one value per column, `Get(ctx, a, b)`. |
-| `GetByKeys(ctx, keys...)` | Batch get by a list of primary keys (one `WHERE pk IN (...)`); honors the soft-delete scope and every Where/Filter/Scopes; single-PK only. |
+| `Get(ctx, id)` | By PK, honoring the soft-delete scope and every Where/Filter/Scopes on the view (not its OrderBy/Limit/Offset); `ErrNoRows` if missing or out of view. Composite key: one value per column, `Get(ctx, a, b)`. |
+| `GetByKeys(ctx, keys...)` | Batch get by a list of primary keys (one `WHERE pk IN (...)`); honors the soft-delete scope and every Where/Filter/Scopes (not OrderBy/Limit/Offset); single-PK only. |
 | `Find(ctx)` | All rows in the current scope. |
 | `Update(ctx, *v)` | Non-key columns by PK; fires Before/AfterUpdate; bumps autoUpdate time. Returns `ErrNoRows` if no row matches (wrong PK, or out-of-scope soft-deleted). |
-| `Save(ctx, *v)` | Insert when the PK is zero, else Update — upsert by identity; fires the matching hooks. |
-| `Upsert(ctx, *v, query.OnConflict(...).DoUpdate(...))` | INSERT … ON CONFLICT DO UPDATE in one statement; fires Before/AfterCreate; narrow DoUpdate cols to preserve e.g. created_at. `.DoNothing()` ignores the conflict (portable INSERT OR IGNORE). |
-| `FirstOrCreate(ctx, *v, conds...)` | Load the first row in the view (all scopes) matching `conds`, or Create `v` if none; returns `created bool`. |
-| `FirstOrInit(ctx, *v, conds...)` | Load the first row in the view (all scopes) matching `conds`, or leave `*v` as its defaults and write nothing; returns `found bool` (non-persisting sibling of FirstOrCreate). |
+| `Save(ctx, *v)` | Insert when any PK part is zero; else Update, and Insert instead when a caller-assigned key (composite or `noauto`) has no row. Fires only the hooks of the write that runs. An auto-increment key with no row → `ErrNoRows`. |
+| `Upsert(ctx, *v, query.OnConflict(...).DoUpdate(...))` | INSERT … ON CONFLICT DO UPDATE in one statement over Create's column set (Select/Omit honored, `readonly` and auto key never written); fires Before/AfterCreate; default update = written cols minus conflict cols; a DoUpdate col outside that set errors. `.DoNothing()` ignores the conflict (portable INSERT OR IGNORE). |
+| `FirstOrCreate(ctx, *v, conds...)` | Load the first row in the view (filters + OrderBy, not Limit/Offset) matching `conds`, or Create `v` as given if none (set scoped fields like the tenant yourself); returns `created bool`. |
+| `FirstOrInit(ctx, *v, conds...)` | Same lookup as FirstOrCreate, or leave `*v` as its defaults and write nothing; returns `found bool` (non-persisting sibling of FirstOrCreate). |
 | `FindInBatches(ctx, n, fn)` | Process matching rows in keyset chunks of `n` (calls `fn(batch []T)`); honors scopes + soft-delete; single-PK only; stops on short batch or `fn` error. |
-| `Updates(ctx, *v, cols...)` | Partial update: write only the named columns (column or Go field name). No cols → full Update. |
-| `CreateInBatches(ctx, []*T, n)` | Insert in chunks of `n` (one multi-row INSERT each); per-row hooks; keys read back on RETURNING/OUTPUT dialects. |
+| `Updates(ctx, *v, cols...)` | Partial update: write only the named columns (column or Go field name; an unknown name errors). No cols → full Update. |
+| `CreateInBatches(ctx, []*T, n)` | Insert in chunks of `n` (one multi-row INSERT each), capped at 900 bound values per INSERT; `n <= 0` = one chunk up to the cap; per-row hooks; keys read back on RETURNING/OUTPUT dialects. |
 | `Delete(ctx, *v)` | Soft delete (sets `deleted_at`) if the model has a soft-delete column, else hard DELETE. Fires Before/AfterDelete. Returns `ErrNoRows` if no row matches. |
 | `ForceDelete(ctx, *v)` | Always a hard DELETE. |
 | `Restore(ctx, *v)` | Un-soft-delete: clears `deleted_at` for the row by PK (reaches the deleted row), fires Before/AfterUpdate; `ErrNoRows` if none; errors without a soft-delete column. |
-| `Select(cols...)` / `Omit(cols...)` | Return a Repo view whose writes touch only / never the named columns (PK + auto-times still managed). |
-| `Where/Filter/OrderBy/Limit/Offset` | Compose a read scope onto every read: Find/First/Count/Exists and Get/GetByKeys/FirstOrCreate/FirstOrInit (delegates to the query builder). |
+| `Select(cols...)` / `Omit(cols...)` | Return a Repo view whose writes touch only / never the named columns (PK + auto-times still managed); an unknown name makes the write error. |
+| `Where/Filter/OrderBy/Limit/Offset` | Compose a read scope onto every read (delegates to the query builder). Get/GetByKeys apply only Where/Filter/Scopes; FirstOrCreate/FirstOrInit add OrderBy. |
 | `First/Count/Exists(ctx)` | Read finishers honoring the composed + soft-delete scopes. |
 | `Scopes(scopes...)` | Apply reusable `orm.Scope[T]` filters (gorm Scopes). |
 | `IncludeDeleted()` / `OnlyDeleted()` | Return a Repo view with that read scope (chain before Get/Find). |
@@ -90,7 +90,7 @@ n, _      := repo.Where("author_id = ?", id).Count(ctx)
 // reusable scope: func(b *query.SelectBuilder[Post]) *query.SelectBuilder[Post]
 mine, _   := repo.Scopes(Published, OwnedBy(id)).Find(ctx)
 
-repo.Save(ctx, &p)                            // insert-or-update by PK
+repo.Save(ctx, &p)                            // insert if key zero or absent (caller-assigned), else update
 created, _ := repo.FirstOrCreate(ctx, &p, query.Col[string]("slug").Eq("hello"))
 repo.Updates(ctx, &p, "title", "body")        // write only these columns
 repo.Omit("internal_notes").Update(ctx, &p)   // write everything except this
@@ -127,14 +127,14 @@ Write a relation whose FK is not on the owner (has-many, has-one, or many-to-man
 
 ```go
 rel, _ := orm.Assoc[Post, Tag](sess, "Tags", &post)
-_ = rel.Append(ctx, &goTag, &dbTag) // m2m: insert junction rows (idempotent)
+_ = rel.Append(ctx, &goTag, &dbTag) // m2m: insert junction rows (idempotent, transaction-safe)
 n, _ := rel.Count(ctx)
 _ = rel.Delete(ctx, &goTag)         // m2m: remove links; has-many: null the FK
-_ = rel.Replace(ctx, &dbTag)        // set becomes exactly the args
+_ = rel.Replace(ctx, &dbTag)        // set becomes exactly the args (atomic on a *DB)
 _ = rel.Clear(ctx)
 ```
 
-For has-many/has-one, `Append` sets each target's FK to the owner; `Delete`/`Clear` detach by nulling the FK (column must be nullable), never deleting target rows. For has-one (to-one) `Replace` is the natural setter. Belongs-to is a single FK on the owner — set the field and `Update` the owner; `Assoc` errors on it. For a **polymorphic** relation, `Append` also stamps `owner_type` and `Delete`/`Clear`/`Count` are scoped to it (one owner type never touches another's rows). `orm.Attach`/`orm.Detach` are the lower-level m2m link/unlink primitives `Append`/`Delete` build on.
+For has-many/has-one, `Append` sets each target's FK to the owner; `Delete`/`Clear` detach by nulling the FK (column must be nullable), never deleting target rows. `Clear`/`Delete`/`Replace` detach soft-deleted targets too. `Replace` runs in its own transaction on a `*liteorm.DB` (a failed append keeps the old links) and on the caller's transaction otherwise. For has-one (to-one) `Replace` is the natural setter. Belongs-to is a single FK on the owner — set the field and `Update` the owner; `Assoc` errors on it. For a **polymorphic** relation, `Append` also stamps `owner_type` and `Delete`/`Clear`/`Count` are scoped to it (one owner type never touches another's rows). `orm.Attach`/`orm.Detach` are the lower-level m2m link/unlink primitives `Append`/`Delete` build on.
 
 ## Hooks
 
