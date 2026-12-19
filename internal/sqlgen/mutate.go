@@ -7,7 +7,10 @@ import (
 )
 
 // Conflict is the upsert spec for an INSERT. Columns are the conflict-target
-// columns; Update are the columns to overwrite on conflict.
+// columns; Update are the columns to overwrite on conflict, and must be non-empty
+// unless Nothing is set. On a MERGE dialect (SQL Server) Columns must be
+// non-empty, and every conflict and update column must be one of the inserted
+// columns; Insert.Build returns an error otherwise.
 type Conflict struct {
 	Columns []string
 	Update  []string
@@ -42,8 +45,14 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 			return "", nil, fmt.Errorf("sqlgen: INSERT into %q row %d has %d values, want %d columns", ins.Table, ri, len(row), len(ins.Columns))
 		}
 	}
+	if c := ins.OnConflict; c != nil && !c.Nothing && len(c.Update) == 0 {
+		return "", nil, fmt.Errorf("sqlgen: upsert into %q has no columns to update", ins.Table)
+	}
 	// MSSQL has no INSERT…ON CONFLICT; an upsert is a MERGE.
 	if ins.OnConflict != nil && d.Features().Has(dialect.FeatMerge) {
+		if err := ins.checkMerge(); err != nil {
+			return "", nil, err
+		}
 		return ins.buildMerge(d)
 	}
 	feat := d.Features()
@@ -96,6 +105,34 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 		b = appendReturning(b, d, ins.Returning)
 	}
 	return string(b), args, nil
+}
+
+// checkMerge rejects conflict shapes a MERGE cannot express. The MERGE matches
+// target rows on the conflict columns and copies values from the source row, so
+// it needs at least one conflict column, and every conflict and update column
+// must be one of the inserted columns (the source row has no others).
+func (ins Insert) checkMerge() error {
+	c := ins.OnConflict
+	if len(c.Columns) == 0 {
+		return fmt.Errorf("sqlgen: upsert into %q needs a conflict column on a MERGE dialect", ins.Table)
+	}
+	inserted := make(map[string]bool, len(ins.Columns))
+	for _, col := range ins.Columns {
+		inserted[col] = true
+	}
+	for _, col := range c.Columns {
+		if !inserted[col] {
+			return fmt.Errorf("sqlgen: upsert into %q: conflict column %q is not an inserted column", ins.Table, col)
+		}
+	}
+	if !c.Nothing {
+		for _, col := range c.Update {
+			if !inserted[col] {
+				return fmt.Errorf("sqlgen: upsert into %q: update column %q is not an inserted column", ins.Table, col)
+			}
+		}
+	}
+	return nil
 }
 
 // buildMerge renders an upsert as a T-SQL MERGE (MSSQL), with OUTPUT for the

@@ -98,7 +98,11 @@ func (s *sliceRowSource[T]) Values() ([]any, error) {
 func (s *sliceRowSource[T]) Err() error { return nil }
 
 // Upsert inserts v or, on conflict with oc.Columns, updates oc.Update (defaulting
-// to all non-conflict insert columns).
+// to all non-conflict insert columns). It returns an error, before running
+// anything, for a shape the dialect can't express: no columns left to update; on
+// SQL Server (MERGE) no conflict columns, or a conflict or update column that
+// isn't inserted (such as the auto-increment primary key); on MySQL a DoNothing
+// with no conflict column.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
 	cols := scan.Columns[T](true)
 	update := oc.Update

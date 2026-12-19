@@ -61,6 +61,8 @@ To *ignore* a conflicting row instead of updating it — the typed form of `INSE
 err := repo.Upsert(ctx, &seen, query.OnConflict("url").DoNothing()) // first writer wins; dups skipped
 ```
 
+For a portable upsert, name the conflict columns and keep them among the columns being inserted. SQL Server's `MERGE` matches rows on the conflict columns of the incoming row, so it needs at least one, and an auto-increment primary key (never inserted) can't be the conflict target there; MySQL needs a conflict column for `.DoNothing()`. `Upsert` returns an error for a shape the backend can't express rather than sending invalid SQL.
+
 ## Multi-row UPDATE and DELETE
 
 The `Repo` writes one row by primary key; `query.Update[T]` and `query.Delete[T]` are the builders for writing *many* rows by condition. `Set`/`SetExpr` assign columns, `Where`/`Filter` scope the statement, and `Exec` returns the number of rows affected. A WHERE-less write is **refused** (add `Where("1 = 1")` to affect every row on purpose).
