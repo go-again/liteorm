@@ -65,10 +65,16 @@ func (a *Association[P, C]) ownerKeyVal() any {
 	return reflect.ValueOf(a.owner).Elem().FieldByIndex(f.Index).Interface()
 }
 
-// targetPKValues collects each target's primary-key value, requiring a PK.
-func (a *Association[P, C]) targetPKValues(targets []*C) ([]any, error) {
-	if a.cs.PK == nil {
-		return nil, fmt.Errorf("orm: association target %s has no primary key", a.rel.Target.Name())
+// on names op on this association for an error: "Append on User.Posts".
+func (a *Association[P, C]) on(op string) string {
+	return op + " on " + a.ps.Type.Name() + "." + a.rel.GoName
+}
+
+// targetPKValues collects each target's primary-key value, requiring a
+// single-column primary key on the target type.
+func (a *Association[P, C]) targetPKValues(op string, targets []*C) ([]any, error) {
+	if err := a.cs.requireSinglePK(a.on(op)); err != nil {
+		return nil, err
 	}
 	vals := make([]any, len(targets))
 	for i, t := range targets {
@@ -139,7 +145,7 @@ func (a *Association[P, C]) Append(ctx context.Context, targets ...*C) error {
 	if a.rel.Kind == RelManyToMany {
 		return Attach[P, C](ctx, a.sess, a.rel.GoName, a.owner, targets...)
 	}
-	pkVals, err := a.targetPKValues(targets)
+	pkVals, err := a.targetPKValues("Append", targets)
 	if err != nil {
 		return err
 	}
@@ -176,7 +182,7 @@ func (a *Association[P, C]) Delete(ctx context.Context, targets ...*C) error {
 	if a.rel.Kind == RelManyToMany {
 		return Detach[P, C](ctx, a.sess, a.rel.GoName, a.owner, targets...)
 	}
-	pkVals, err := a.targetPKValues(targets)
+	pkVals, err := a.targetPKValues("Delete", targets)
 	if err != nil {
 		return err
 	}

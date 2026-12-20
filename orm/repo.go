@@ -118,9 +118,33 @@ func nilModel[T any](verb string, v *T) error {
 	return fmt.Errorf("orm: %s: nil *%T", verb, *new(T))
 }
 
-// noPrimaryKey is the error for a keyed verb on a model without a primary key.
-func noPrimaryKey[T any]() error {
-	return fmt.Errorf("orm: type %T has no primary key", *new(T))
+// requirePK returns an error naming op and s's type when s has no primary key.
+func (s *Schema) requirePK(op string) error {
+	if len(s.PKs) == 0 {
+		return fmt.Errorf("orm: %s: type %s has no primary key", op, s.Type)
+	}
+	return nil
+}
+
+// requireSinglePK returns an error naming op and s's type unless s has exactly
+// one primary-key column.
+func (s *Schema) requireSinglePK(op string) error {
+	if err := s.requirePK(op); err != nil {
+		return err
+	}
+	if len(s.PKs) > 1 {
+		return fmt.Errorf("orm: %s: type %s has a composite primary key; a single-column one is required", op, s.Type)
+	}
+	return nil
+}
+
+// pkColumns returns the column names of s's primary key, in declaration order.
+func (s *Schema) pkColumns() []string {
+	cols := make([]string, len(s.PKs))
+	for i, pk := range s.PKs {
+		cols[i] = pk.Column
+	}
+	return cols
 }
 
 func filterCols(cols []string, keep func(string) bool) []string {
@@ -276,8 +300,8 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	if err != nil {
 		return zero, err
 	}
-	if len(s.PKs) == 0 {
-		return zero, noPrimaryKey[T]()
+	if err := s.requirePK("Get"); err != nil {
+		return zero, err
 	}
 	if len(keys) != len(s.PKs) {
 		return zero, fmt.Errorf("orm: Get on %T needs %d primary-key value(s), got %d", zero, len(s.PKs), len(keys))
@@ -286,8 +310,8 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	if err != nil {
 		return zero, err
 	}
-	for i, pk := range s.PKs {
-		q = q.Where(r.qi(pk.Column)+" = ?", keys[i])
+	for _, e := range sqlgen.EqExprs(r.sess.Dialect(), s.pkColumns(), keys) {
+		q = q.Where(e.SQL, e.Args...)
 	}
 	out, err := q.Limit(1).All(ctx)
 	if err != nil {
@@ -309,13 +333,12 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 // come back in no particular order, and a key with no row in the view is simply
 // absent.
 func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
-	var zero T
 	s, err := SchemaOf[T]()
 	if err != nil {
 		return nil, err
 	}
-	if len(s.PKs) != 1 {
-		return nil, fmt.Errorf("orm: GetByKeys requires a single-column primary key on %T", zero)
+	if err := s.requireSinglePK("GetByKeys"); err != nil {
+		return nil, err
 	}
 	if len(keys) == 0 {
 		return nil, nil
@@ -335,18 +358,10 @@ func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
 }
 
 // pkWhere builds the WHERE expressions matching v's primary key — every column of
-// a composite key. The caller has already checked len(s.PKs) > 0.
-func (r *Repo[T]) pkWhere(s *Schema, v *T) []sqlgen.Expr {
-	cols := make([]string, len(s.PKs))
-	for i, pk := range s.PKs {
-		cols[i] = pk.Column
-	}
-	vals := scan.Values(v, cols)
-	out := make([]sqlgen.Expr, len(s.PKs))
-	for i, pk := range s.PKs {
-		out[i] = sqlgen.Expr{SQL: r.qi(pk.Column) + " = ?", Args: []any{vals[i]}}
-	}
-	return out
+// a composite key. The caller has already checked that s has a primary key.
+func pkWhere[T any](d dialect.Dialect, s *Schema, v *T) []sqlgen.Expr {
+	cols := s.pkColumns()
+	return sqlgen.EqExprs(d, cols, scan.Values(v, cols))
 }
 
 // Find returns all rows matching the soft-delete scope and any read scopes
@@ -381,8 +396,8 @@ func (r *Repo[T]) update(ctx context.Context, verb string, v *T) error {
 	if err != nil {
 		return err
 	}
-	if len(s.PKs) == 0 {
-		return noPrimaryKey[T]()
+	if err := s.requirePK(verb); err != nil {
+		return err
 	}
 	cols, err := r.writeColumns(s, true)
 	if err != nil {
@@ -401,7 +416,7 @@ func (r *Repo[T]) update(ctx context.Context, verb string, v *T) error {
 	for i, c := range cols {
 		set[i] = sqlgen.SetClause{Column: c, Arg: vals[i]}
 	}
-	where := r.pkWhere(s, v)
+	where := pkWhere(r.sess.Dialect(), s, v)
 	if pred, ok := r.scopePredicate(s); ok { // don't update an out-of-scope (e.g. soft-deleted) row
 		where = append(where, sqlgen.Expr{SQL: pred})
 	}
@@ -443,20 +458,20 @@ func (r *Repo[T]) delete(ctx context.Context, verb string, v *T, force bool) err
 	if err != nil {
 		return err
 	}
-	if len(s.PKs) == 0 {
-		return noPrimaryKey[T]()
+	if err := s.requirePK(verb); err != nil {
+		return err
 	}
 	ev := &Event[T]{Sess: r.sess, Model: v}
 	if err := fireBeforeDelete(ctx, ev); err != nil {
 		return err
 	}
-	where := r.pkWhere(s, v)
+	d := r.sess.Dialect()
+	where := pkWhere(d, s, v)
 	if !force { // a force delete purges regardless of scope; a normal delete respects it
 		if pred, ok := r.scopePredicate(s); ok {
 			where = append(where, sqlgen.Expr{SQL: pred})
 		}
 	}
-	d := r.sess.Dialect()
 
 	var stmt string
 	var args []any

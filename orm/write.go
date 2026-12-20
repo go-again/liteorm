@@ -35,12 +35,8 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 	if len(s.PKs) == 0 {
 		return r.Create(ctx, v)
 	}
-	cols := make([]string, len(s.PKs))
-	auto := false
-	for i, pk := range s.PKs {
-		cols[i] = pk.Column
-		auto = auto || pk.Auto
-	}
+	cols := s.pkColumns()
+	auto := slices.ContainsFunc(s.PKs, func(pk *Field) bool { return pk.Auto })
 	keys := scan.Values(v, cols)
 	if slices.ContainsFunc(keys, isZeroValue) {
 		return r.Create(ctx, v)
@@ -50,8 +46,8 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 		// in any soft-delete state, so the hooks of only the write that runs fire and
 		// a soft-deleted row is not inserted twice.
 		q := query.Select[T](r.sess)
-		for i, c := range cols {
-			q = q.Where(r.qi(c)+" = ?", keys[i])
+		for _, e := range sqlgen.EqExprs(r.sess.Dialect(), cols, keys) {
+			q = q.Where(e.SQL, e.Args...)
 		}
 		exists, err := q.Exists(ctx)
 		if err != nil {
@@ -229,8 +225,8 @@ func (r *Repo[T]) Restore(ctx context.Context, v *T) error {
 	if s.SoftDelete == nil {
 		return fmt.Errorf("orm: Restore requires a soft-delete column on %T", *new(T))
 	}
-	if len(s.PKs) == 0 {
-		return noPrimaryKey[T]()
+	if err := s.requirePK("Restore"); err != nil {
+		return err
 	}
 	cols := append([]string{s.SoftDelete.Column}, autoUpdateColumns(s)...)
 	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
@@ -241,8 +237,9 @@ func (r *Repo[T]) Restore(ctx context.Context, v *T) error {
 	if err != nil {
 		return err
 	}
-	up := sqlgen.Update{Table: s.Table, Set: set, Where: r.pkWhere(s, v)}
-	q, args, err := up.Build(r.sess.Dialect())
+	d := r.sess.Dialect()
+	up := sqlgen.Update{Table: s.Table, Set: set, Where: pkWhere(d, s, v)}
+	q, args, err := up.Build(d)
 	if err != nil {
 		return err
 	}
