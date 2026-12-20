@@ -33,9 +33,10 @@ type field struct {
 	auto  bool
 	kind  reflect.Kind
 	codec codec.Codec // a field codec, or nil for a plain column
-	// noRead marks a field reads never fill (orm writeonly, gorm ->:false): its
-	// column is still selectable and filterable, but its value is discarded.
-	noRead bool
+	// access is the field's read and write permissions. A field reads never fill
+	// (orm writeonly, gorm ->:false) is left out of ReadColumns, and a value
+	// arriving for it is discarded; it stays filterable.
+	access Access
 }
 
 type plan struct {
@@ -96,7 +97,7 @@ func buildPlan(t reflect.Type) *plan {
 			}
 			name := colPrefix + ci.Name
 			p.byDB[name] = len(p.fields)
-			p.fields = append(p.fields, field{index: idx, db: name, kind: ft.Kind(), pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), noRead: !FieldAccess(sf).Read})
+			p.fields = append(p.fields, field{index: idx, db: name, kind: ft.Kind(), pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), access: FieldAccess(sf)})
 		}
 	}
 	walk(t, nil, "")
@@ -238,7 +239,7 @@ func scanRow(p *plan, rows Rows, rv reflect.Value, cols []string, dest []any, sk
 // maps to.
 func (p *plan) dest(rv reflect.Value, c string, skip *any) any {
 	fi, ok := p.byDB[c]
-	if !ok || p.fields[fi].noRead {
+	if !ok || !p.fields[fi].access.Read {
 		return skip
 	}
 	f := &p.fields[fi]
@@ -377,15 +378,41 @@ func AllKeyedReflect(rows Rows, keyCol string, elem reflect.Type) (keys []any, i
 }
 
 // Columns returns the db column names of T in field order. When skipAuto is
-// true, auto-increment primary-key columns are omitted (for INSERT).
+// true, auto-increment primary-key columns are omitted (for INSERT). It is the
+// full column set, whatever each field's permissions: the set filters and
+// explicitly named columns are validated against.
 func Columns[T any](skipAuto bool) []string {
-	p := planFor[T]()
+	return planFor[T]().columns(func(f *field) bool { return !skipAuto || !f.auto })
+}
+
+// ReadColumns returns the columns of T that reads fill, in field order: the
+// SELECT and RETURNING list for reading whole rows of T. A field that is not
+// readable (orm writeonly, gorm ->:false) is left out.
+func ReadColumns[T any]() []string {
+	return planFor[T]().columns(func(f *field) bool { return f.access.Read })
+}
+
+// CreateColumns returns the columns an insert of a whole T writes, in field
+// order: every column but the auto-increment key and the fields that are not
+// creatable (orm readonly, gorm -> or <-:false, update-only <-:update).
+func CreateColumns[T any]() []string {
+	return planFor[T]().columns(func(f *field) bool { return !f.auto && f.access.Create })
+}
+
+// UpdateColumns returns the columns an update of a whole T sets, in field
+// order: every column but the auto-increment key and the fields that are not
+// updatable (orm readonly, gorm -> or <-:false, create-only <-:create).
+func UpdateColumns[T any]() []string {
+	return planFor[T]().columns(func(f *field) bool { return !f.auto && f.access.Update })
+}
+
+// columns returns the db names of p's fields that keep accepts, in field order.
+func (p *plan) columns(keep func(*field) bool) []string {
 	cols := make([]string, 0, len(p.fields))
-	for _, f := range p.fields {
-		if skipAuto && f.auto {
-			continue
+	for i := range p.fields {
+		if keep(&p.fields[i]) {
+			cols = append(cols, p.fields[i].db)
 		}
-		cols = append(cols, f.db)
 	}
 	return cols
 }

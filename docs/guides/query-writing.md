@@ -25,7 +25,7 @@ cheapBooks, err := repo.Find(ctx,
 	query.Col[float64]("price").Lt(40),
 )
 
-// Update non-key columns of the row identified by its primary key.
+// Update the updatable columns of the row identified by its primary key.
 p.Price = 19.99
 err = repo.Update(ctx, &p)
 
@@ -33,7 +33,7 @@ err = repo.Update(ctx, &p)
 err = repo.Delete(ctx, p.ID)
 ```
 
-`Insert` reads the generated key back via `RETURNING` where the dialect has it, else `LastInsertId`. `Get` and `Delete` also take one value per key column for a composite key, in declaration order — `repo.Get(ctx, tenantID, code)`.
+`Insert` reads the generated key back via `RETURNING` where the dialect has it, else `LastInsertId`. The Repo honours each field's [read and write permissions](declaring-models.md): `Insert`, `InsertMany` and `Upsert` leave out a field that is not creatable (`readonly`, gorm `->`, `<-:false` or `<-:update`), so the database fills it with its default, and `Update` leaves out one that is not updatable (`readonly`, gorm `->`, `<-:false` or `<-:create`). The `Update[T]` builder below sets exactly the columns you name. `Get` and `Delete` also take one value per key column for a composite key, in declaration order — `repo.Get(ctx, tenantID, code)`.
 
 ## Bulk insert
 
@@ -48,7 +48,7 @@ err := repo.InsertMany(ctx, []Product{
 
 ## Upsert
 
-`Upsert(ctx, v, query.OnConflict("col"))` inserts `v` or, on a conflict with the named columns, updates the row. By default every non-conflict column is overwritten; chain `.DoUpdate(...)` to overwrite only specific columns:
+`Upsert(ctx, v, query.OnConflict("col"))` inserts `v` or, on a conflict with the named columns, updates the row. By default every inserted column that is neither a conflict column nor excluded from updates by its permissions is overwritten; chain `.DoUpdate(...)` to overwrite only specific columns (naming one whose field is not both creatable and updatable is an error):
 
 ```go
 restock := Product{Name: "USB Cable", Category: "electronics", Price: 8.49, Stock: 500, Active: true}
