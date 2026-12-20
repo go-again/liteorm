@@ -46,6 +46,8 @@ func (p *Post) BeforeCreate(ctx context.Context, ev *orm.Event[Post]) error {
 
 Implement only the hooks you need. The repository checks once per type which hook interfaces `*T` satisfies, so models without hooks pay nothing.
 
+Declare hooks on a pointer receiver, as above. A method on the value receiver (`func (p Post) BeforeCreate(...)`) is in `*T`'s method set too, so it fires and passes the [compile-time pin](#pin-each-hook-at-compile-time), but it runs on a copy of the model: an assignment to `p.Slug` is lost and never written. Only a change made through the pointer — the receiver of a pointer-receiver hook, or `ev.Model` — reaches the write.
+
 ## The Event handle
 
 `orm.Event[T]` is the narrow, explicit handle passed to every hook. It carries:

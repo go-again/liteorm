@@ -21,7 +21,19 @@ for p, err := range query.Select[Product](db).OrderBy("price").Iter(ctx) {
 }
 ```
 
-Each row is scanned through the type's cached scan plan, built by reflection once per type, so the loop doesn't re-inspect the struct — a constant-memory alternative to `All` for large scans. See [performance](performance.md) for how it compares to batched reads.
+Each row is scanned through the type's cached scan plan, built by reflection once per type, so the loop doesn't re-inspect the struct — a constant-memory alternative to `All` for large scans.
+
+### All, Iter or FindInBatches
+
+`All(ctx)` materializes every row into a slice — fine for a bounded result, wasteful for a large scan you process one row at a time. The `orm` repository has no `Iter`; its large-scan read is `FindInBatches`, which walks the table by primary-key keyset and hands your function one slice per batch, honoring the soft-delete scope and any composed scopes (see [batches](crud.md#batches-createinbatches-and-findinbatches)).
+
+| I want… | Use |
+| --- | --- |
+| all rows of a bounded set | `All(ctx)` |
+| to stream row by row on the `query` builder | `Iter(ctx)` (`iter.Seq2`) |
+| to work through a large scan a page at a time on the `orm` repository | `FindInBatches(ctx, n, fn)` |
+
+`Iter` keeps the least in memory; `FindInBatches` holds one batch at a time. Neither holds the whole result.
 
 ## Pluck a single column
 

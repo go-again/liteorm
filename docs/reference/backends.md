@@ -22,12 +22,7 @@ The DSN is a filesystem path, a `file:` URI (`file:app.db?mode=ro`), or `:memory
 
 **Remote (quicSQL).** The same SQLite dialect can target a remote server — [quicSQL](https://quicsql.net) — through a `quicsql://` DSN or `sqlite.WrapDB`, with the identical capability set below. Which search, large-object and changeset calls work remotely: see [Remote feature scope](../guides/quicsql.md#remote-feature-scope).
 
-**At-rest encryption.** `sqlite.OpenEncrypted` opens an encrypted database using the default Adiantum cipher with a 32-byte key; the on-disk file is ciphertext and reopens only with the same key. Encryption refuses `:memory:` and is mutually exclusive with a custom VFS; the recommended pragma preset still applies.
-
-```go
-key := make([]byte, 32) // supply real 32-byte key material
-db, err := sqlite.OpenEncrypted("secret.db", key)
-```
+**At-rest encryption.** `sqlite.OpenEncrypted(path, key)` opens a database whose file is ciphertext; see [Encryption](../guides/encryption.md#opening).
 
 ### Postgres
 
@@ -105,7 +100,7 @@ A few notes on reading this table:
 - **Recursive CTEs** — every backend runs them; `FeatRecursiveKeyword` only says whether the `RECURSIVE` keyword is spelled, and the builder omits it on SQL Server.
 - **JSON vs JSONB** — a native JSON column (`FeatJSON`) is broader than the JSON operators. Key extraction with `->` / `->>` and a bound key (`FeatJSONPath`, behind `query.JSON(...).Key(...)` comparisons) runs on SQLite and Postgres; MySQL's `->>` takes a `'$.path'` literal instead and SQL Server has no such operator, so the comparison is rejected at build time there. The `@>` / `<@` containment operators (`FeatJSONB`) are Postgres-only.
 - **Row locking** — `FOR UPDATE`/`FOR SHARE` (with optional `SKIP LOCKED`/`NOWAIT`) on Postgres and MySQL 8+; SQLite has no row locks and SQL Server uses table hints instead, so neither advertises it.
-- **Partial and functional indexes** (`FeatPartialIndex`, `FeatFunctionalIndex`) — a soft-delete model's unique index is a partial index where the dialect has them, else a functional one. `mysql.Open` detects whether the server has functional indexes (and, logging a warning, assumes it doesn't if it can't tell); MariaDB and MySQL before 8.0.13 don't, and AutoMigrate then gives a soft-delete model's unique column a plain unique index, so a soft-deleted row's value can't be reused. See [soft delete](../guides/soft-delete.md#mariadb-and-mysql-before-8013-a-soft-deleted-value-cant-be-reused).
+- **Partial and functional indexes** (`FeatPartialIndex`, `FeatFunctionalIndex`) — a soft-delete model's unique index is a partial index where the dialect has them, else a functional one, else (MariaDB, MySQL before 8.0.13, detected by `mysql.Open`) a plain unique index over all rows; see [soft delete](../guides/soft-delete.md#mariadb-and-mysql-before-8013-a-soft-deleted-value-cant-be-reused).
 - **INTERSECT / EXCEPT** — SQLite, Postgres, and SQL Server; left off MySQL (supported only since 8.0.31). **LATERAL** and **`DISTINCT ON`** are Postgres-only; **`UPDATE … FROM`** is everywhere except MySQL (which uses `UPDATE … JOIN`).
 - **LISTEN/NOTIFY** — Postgres-only; see [Postgres features](../guides/postgres.md).
 

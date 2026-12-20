@@ -87,7 +87,11 @@ err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{
 })
 ```
 
-Each attempt is a new transaction, so the function must be safe to run more than once. A `nil` `Backoff` retries immediately; a cancelled context stops the wait between attempts.
+`RetryPolicy.Max` is the maximum number of attempts (a value of 0 or less means a single attempt), and the last error is returned once they are exhausted. `Backoff` gets the 1-based number of the attempt that just failed and returns how long to wait before the next; a `nil` `Backoff` retries immediately, and a cancelled context stops the wait between attempts and returns the context's error.
+
+Each attempt is a new transaction, so the function must be safe to run more than once: read your inputs and compute inside the closure rather than closing over state a previous attempt changed.
+
+Test for contention with `IsRetryable` rather than one sentinel, because which one you get depends on the backend: a contended SQLite write is usually a lock timeout (`ErrLockTimeout`, once the `busy_timeout` runs out), and a serialization failure when a transaction that started by reading tries to write after another connection committed; Postgres reports a serialization failure where MySQL and SQL Server report a deadlock or a lock timeout. `TransactionRetry` begins each attempt at the backend's default isolation level; a transaction you begin yourself with `db.BeginTx` (for example at `LevelSerializable`) is retried with the same `IsRetryable` test in a loop of your own. To retry an [optimistic-locking](concurrency.md#optimistic-locking-with-a-version-column) conflict too, return a retryable error such as `liteorm.ErrSerialization` from the closure on a stale write.
 
 ## Nested transactions are savepoints
 
@@ -161,7 +165,7 @@ if err := repo.Insert(ctx, &dup); err != nil {
 }
 ```
 
-The normalized set spans `liteorm.ErrNoRows`, `ErrUniqueViolation`, `ErrForeignKey`, `ErrNotNull`, `ErrCheck`, `ErrDeadlock`, `ErrSerialization`, `ErrLockTimeout` and `ErrReadOnly`, consistent across every backend. To decide whether to retry, test `liteorm.IsRetryable(err)` rather than one sentinel: the same contention surfaces as a serialization failure on one backend and a deadlock or lock timeout on another, and `IsRetryable` covers all three, so retry logic you write for one database works on all of them.
+[Errors](errors.md#the-sentinels) lists the sentinels and what each backend maps to them; to decide whether to retry, test `liteorm.IsRetryable(err)` or let [`TransactionRetry`](#retrying-on-contention) do it.
 
 ## Where to next
 

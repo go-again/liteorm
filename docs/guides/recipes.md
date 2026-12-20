@@ -24,16 +24,16 @@ page, _ := query.Select[User](db).Order(query.Asc(id)).Limit(pageSize).Offset(n)
 ## Insert many rows
 
 ```go
-// orm: hooks, auto timestamps and generated keys read back; one multi-row INSERT
-// per chunk, capped at 900 bound values.
+// orm: hooks and auto timestamps per row, keys read back where the dialect has RETURNING.
 users := []*User{{Name: "a"}, {Name: "b"}, {Name: "c"}}
 _ = orm.NewRepo[User](db).CreateInBatches(ctx, users, 500)
 
-// query: no hooks and no keys read back. Postgres COPY on a *DB; chunked
-// multi-row VALUES inside a transaction and on the other backends.
+// query: no hooks, no keys read back; Postgres COPY on a *DB.
 rows := []User{{Name: "d"}, {Name: "e"}}
 _ = query.NewRepo[User](db).InsertMany(ctx, rows)
 ```
+
+See [bulk insert](query-writing.md#bulk-insert) and [batches](crud.md#batches-createinbatches-and-findinbatches).
 
 ## Upsert (insert or update on conflict)
 
@@ -71,6 +71,8 @@ err := orm.NewRepo[User](db).Where("active = ?", true).
 		return nil
 	})
 ```
+
+See [All, Iter or FindInBatches](query-streaming.md#all-iter-or-findinbatches).
 
 ## Atomically increment a column
 
@@ -111,7 +113,7 @@ rows, _ := query.Select[Item](db).Filter(query.Col[string]("id").HasPrefix(idPre
 
 ## Project whether a related row exists
 
-`ExistsField` projects a correlated EXISTS as a boolean column (portable `CASE WHEN EXISTS …`), correlated with the typed `EqCol`:
+A boolean column saying whether a correlated subquery matches; see [subqueries: IN and EXISTS](query-joins.md#subqueries-in-and-exists):
 
 ```go
 hasComment := query.ExistsField("has_comment",
@@ -139,20 +141,15 @@ gone, _ := posts.OnlyDeleted().Find(ctx) // the deleted rows
 
 ## Retry a transaction on a transient failure
 
-`IsRetryable` is true for a deadlock, a serialization failure or a lock timeout — roll back and try again:
+`TransactionRetry` re-runs the closure on a fresh transaction while the error is a deadlock, a serialization failure or a lock timeout (`liteorm.IsRetryable`); see [retrying on contention](transactions.md#retrying-on-contention):
 
 ```go
-for attempt := 0; attempt < 3; attempt++ {
-	tx, err := db.Begin(ctx)
-	if err != nil { return err }
-	err = doWork(ctx, tx) // your repo/query calls on tx
-	if err == nil {
-		if err = tx.Commit(ctx); err == nil { return nil }
-	}
-	_ = tx.Rollback(ctx)
-	if !liteorm.IsRetryable(err) { return err }
-}
-return errors.New("gave up after retries")
+err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{
+	Max:     3,
+	Backoff: func(attempt int) time.Duration { return time.Duration(attempt) * 50 * time.Millisecond },
+}, func(tx *liteorm.BoundTx) error {
+	return doWork(ctx, tx) // your repo/query calls on tx
+})
 ```
 
 ## Map errors at an HTTP boundary

@@ -6,7 +6,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/query](h
 
 ## Opening a database
 
-Every query runs on a `liteorm.Session` — a `*liteorm.DB` or a transaction, since both satisfy the interface. Open one with a dialect package; SQLite is the simplest, and the rest open the same way:
+Every query runs on a `liteorm.Session` — a `*liteorm.DB` or a transaction. Open one with a dialect package ([connecting to a database](connecting.md) covers every backend):
 
 ```go
 import "liteorm.org/dialect/sqlite"
@@ -17,8 +17,6 @@ if err != nil {
 }
 defer db.Close()
 ```
-
-Other backends return the same `*liteorm.DB`, so nothing else on these pages changes when you switch: `postgres.Open(ctx, dsn)`, `mysql.Open(ctx, dsn)`, `mssql.Open(ctx, dsn)`. See [connecting to a database](connecting.md) for the full setup.
 
 ## Your model type
 

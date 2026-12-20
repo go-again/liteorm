@@ -52,48 +52,15 @@ log.Printf("applied %d migration(s)", n)
 
 ### Several instances booting at once
 
-An application that migrates at startup often has several replicas starting together. On SQLite, Postgres, and SQL Server that is safe: each step runs in a transaction whose first statement takes the ledger's write lock, so the runners queue on it, every version is applied exactly once, and a runner that finds a step already applied skips it. The ledger table itself is created race-free on a fresh database. A runner that waits behind another's long step past the lock timeout (SQLite's `busy_timeout`) retries the step rather than failing the boot; tune the attempts with `migrate.WithRetryPolicy` if a step holds the lock for minutes. On MySQL the runner offers no such guarantee; run migrations from a single deploy step there. Steps marked no-transaction (below) are not serialised either.
+An application that migrates at startup often has several replicas starting together. On SQLite, Postgres and SQL Server that is safe: each step's transaction serialises the runners, so every version is applied exactly once. On MySQL, and for no-transaction steps, it is not: run migrations from a single deploy step there. See [transactional steps](migrations.md#transactional-steps) for the locking and retry rules.
 
 ### Applying a run atomically
 
-To apply a run together with other work, or all-or-nothing across several steps, build the `Migrator` on your own transaction. It runs every step inline and leaves the commit or rollback to you:
-
-```go
-err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
-	_, err := migrate.New(tx).Up(ctx, migs)
-	return err // an error rolls back the whole run, ledger included
-})
-```
-
-A run that includes a no-transaction step can't be applied this way: `Up` and `Down` refuse it before running anything. Apply those steps with a `Migrator` on the `*liteorm.DB`.
+To apply a run together with other work, or all-or-nothing across several steps, build the `Migrator` on your own transaction (a run with a no-transaction step is refused); see [running inside your own transaction](migrations.md#running-inside-your-own-transaction).
 
 ## Failed steps, the dirty flag, and recovery
 
-On SQLite, Postgres, and SQL Server a step runs in its own transaction, so a failing statement rolls the whole step back: nothing of it stays applied, the ledger stays clean at the previous version, and the next deploy simply retries it once the migration is fixed. There is nothing to recover by hand.
-
-Some statements can't run in a transaction — Postgres `CREATE INDEX CONCURRENTLY`, which is the usual way to build an index online on a large table, and SQLite `PRAGMA foreign_keys`, which is ignored inside one. Mark such a step with `-- liteorm:no-transaction` at the top of its file (goose's `-- +goose NO TRANSACTION` and sql-migrate's `-- +migrate Up notransaction` are honoured too; see [migrations](migrations.md#steps-that-cant-run-in-a-transaction)). Keep each such step to the one statement that needs it, so there is little to leave half-done. A migration file that issues its own `BEGIN` / `COMMIT`, or sets `PRAGMA foreign_keys`, needs the same directive; without it the runner refuses the step before running anything, naming the file and the directive. The runner runs every statement of such a step on one pinned connection, so a SQLite table rebuild's `PRAGMA foreign_keys=OFF` reaches the statements after it.
-
-A no-transaction step, and every step on MySQL (which commits DDL implicitly), follows the dirty-flag protocol instead. Before it runs the step the runner marks the ledger dirty at that version; after the step's statements all succeed it clears the flag. If the step fails part-way — a statement errors, the process is killed mid-run — the ledger is left **dirty**, and the next `Up`, `UpTo`, or `Down` refuses with a `*migrate.DirtyError` rather than layering more changes onto an unknown state.
-
-Recovery is deliberate and manual, because only you know what the half-applied migration actually did to the database:
-
-```go
-n, err := m.Up(ctx, migs)
-
-var de *migrate.DirtyError
-if errors.As(err, &de) {
-	// The database is in an unknown state at de.Version.
-	// 1. Inspect it. Decide whether that migration is effectively applied or not.
-	// 2. Fix the schema by hand so it matches one clean version.
-	// 3. Declare that version — this clears the dirty flag:
-	if err := m.Force(ctx, de.Version); err != nil { // or the previous version
-		return err
-	}
-	// Now Up can proceed again.
-}
-```
-
-`Force` sets the version and clears dirty without running any SQL — it records "trust me, the database is at version N." Point it at `de.Version` if you finished the migration's work by hand, or at the previous version if you undid it. Getting this right is why destructive steps belong in reviewed migrations you understand, not implicit sync. To check the ledger without changing anything, `m.Version(ctx)` returns the current version and dirty flag, and `m.Status(ctx, migs)` reports which migrations are applied.
+On SQLite, Postgres and SQL Server a failing step rolls back whole, so the next deploy simply retries it once the migration is fixed; nothing needs recovering by hand. Statements that can't run in a transaction, such as Postgres `CREATE INDEX CONCURRENTLY` (the usual way to build an index online on a large table), go in a step marked `-- liteorm:no-transaction`; see [steps that can't run in a transaction](migrations.md#steps-that-cant-run-in-a-transaction). Such a step, and every step on MySQL, leaves the ledger **dirty** if it fails part-way, and the runner then refuses to go on until you inspect the database and declare its true version with `Force`; see [the dirty flag and recovery](migrations.md#the-dirty-flag-and-recovery). Getting that right is why destructive steps belong in reviewed migrations you understand, not implicit sync.
 
 ## Rollback safety
 

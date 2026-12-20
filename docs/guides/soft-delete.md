@@ -76,7 +76,12 @@ posts.Restore(ctx, &p) // un-delete: deleted_at back to NULL, row live again
 
 ## Unique columns are freed on soft delete
 
-A soft-deleted row would normally keep occupying any `unique` column — so you couldn't reuse, say, a slug or an email belonging to a deleted record. LiteORM avoids this: `AutoMigrate` builds the unique constraint as a *partial* unique index scoped to live rows (`... WHERE deleted_at IS NULL` on SQLite, Postgres, and SQL Server; a functional unique index on MySQL 8.0.13 and later, which lacks partial indexes). The effect is the same on all of them — once a row is soft-deleted, its unique value is released and a new live row can take it.
+A soft-deleted row would normally keep occupying any `unique` column — so you couldn't reuse, say, a slug or an email belonging to a deleted record. LiteORM avoids this: `AutoMigrate` builds the unique index *scoped to live rows*:
+
+- SQLite, Postgres and SQL Server get a partial unique index, `... WHERE deleted_at IS NULL`;
+- MySQL 8.0.13 and later, which has no partial indexes, gets an equivalent functional unique index whose key is `NULL` (and so drops out of the uniqueness check) for soft-deleted rows.
+
+The effect is the same on all of them — once a row is soft-deleted, its unique value is released and a new live row can take it. This applies to every unique index of the model, `unique` and `uniqueindex`, composite ones included.
 
 ```go
 posts.Delete(ctx, &p) // p had slug "iterators-are-nice"
@@ -92,11 +97,13 @@ A table whose unique index predates soft delete — created before the model gai
 
 ### MariaDB and MySQL before 8.0.13: a soft-deleted value can't be reused
 
-MariaDB and MySQL servers older than 8.0.13 have neither partial nor functional indexes, so a unique index can't be limited to live rows. There, a soft-delete model's unique column gets a plain unique index over all rows, and **a soft-deleted row's value can't be reused**: creating a new row with it fails with `ErrUniqueViolation` until you hard-delete the old row with `ForceDelete` (or change its value as part of the soft delete). `mysql.Open` detects the server, so the model needs no change between MySQL and MariaDB. See [indexes & constraints](indexes-constraints.md#mariadb-and-mysql-before-8013) for details.
+MariaDB and MySQL servers older than 8.0.13 have neither partial nor functional indexes, so a unique index can't be limited to live rows. There, a soft-delete model's `unique` (or `uniqueindex`) column gets a **plain unique index over all rows**, and **a soft-deleted row's value can't be reused**: creating a new row with it fails with `ErrUniqueViolation`, as it would on a model without soft delete. To free a value, hard-delete the old row with `ForceDelete`, or change the unique column when you soft-delete it (for example, append the row's id). A `where:` index predicate is an error on these servers.
+
+`mysql.Open` detects the server (and, logging a warning, assumes it has no functional indexes if it can't tell), so the same model gets a live-rows unique index on MySQL 8.0.13+ and a plain one on MariaDB, with no change to the model; a database moved from one to the other is reported by `orm.Diff` as having a superseded unique index. LiteORM doesn't emulate the partial index with a generated column (one holding the value only for live rows, with a unique index on it): that column would be one the model doesn't declare, on every such table, seen by every column diff and `SELECT *`.
 
 ## The soft-delete column is indexed
 
-Every default read filters on the soft-delete column (`deleted_at IS NULL`), so `AutoMigrate` gives a soft-delete model a plain index on it, `ix_<table>_<column>`. A field that already declares a single-column index on that column keeps its own, and an existing equivalent index under any name (such as `idx_<table>_deleted_at`) is adopted rather than duplicated.
+Every default read filters on the soft-delete column (`deleted_at IS NULL`), so `AutoMigrate` gives a soft-delete model a plain index on it, `ix_<table>_<column>` (`idx_<table>_<column>` under `orm.UseNamingStrategy(orm.GormNaming)`). A field that already declares a single-column index on that column (a gorm `DeletedAt` tagged `index`, for instance) keeps its own, and because existing indexes are [matched by definition](indexes-constraints.md#existing-indexes-are-matched-by-definition), an existing equivalent index under any name (such as gorm's `idx_<table>_deleted_at`) is adopted rather than duplicated.
 
 On a database whose soft-delete tables lack such an index, the next `AutoMigrate` builds one for every soft-delete table. That is an index build at startup, which can take noticeable time (and, on some backends, block writes) on a large table. To control when it happens, create the index ahead of time in a migration — `CREATE INDEX ix_posts_deleted_at ON posts (deleted_at)`, using your backend's online index option if it has one — and `AutoMigrate` will find it and add nothing.
 

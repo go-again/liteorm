@@ -49,7 +49,7 @@ _ = orm.AutoMigrateAll(ctx, sess, Author{}, Post{}, Comment{})
 
 Creates a missing table (with its indexes + m2m junctions); syncs an existing one by `ADD COLUMN` and by creating model indexes the table has no equivalent of. It never drops or alters types — those are a reviewable migration (see the migrations skill). Unique indexes on soft-delete models are partial (`WHERE deleted_at IS NULL`; functional on MySQL 8.0.13+; plain on MariaDB/older MySQL, where a soft-deleted row's value can't be reused) so a soft-deleted row frees its unique key, and the soft-delete column gets a plain index. Existing indexes are matched by definition, not name — an equivalent one under any name is adopted; a superseded one (e.g. full vs partial unique) is reported by `orm.Diff`, never replaced automatically.
 
-Renamed a model's table? Declare the old name — `func (Snippet) PreviousTableNames() []string { return []string{"alb_snippets"} }`, or `orm.AutoMigrate[Snippet](ctx, sess, orm.WithPreviousTableNames("alb_snippets"))` — and `AutoMigrate` renames the old table (data, ids, sequence, inbound FKs kept) instead of creating an empty one. A current table with rows, or several old tables present, is an error raised before anything changes. Refused while LOB stores or search sidecar tables exist under the previous or current table name. Details in the migrations skill.
+Renamed a model's table? Declare the old name — `func (Snippet) PreviousTableNames() []string { return []string{"alb_snippets"} }`, or `orm.AutoMigrate[Snippet](ctx, sess, orm.WithPreviousTableNames("alb_snippets"))` — and `AutoMigrate` renames the old table (data, ids, sequence, inbound FKs kept) instead of creating an empty one. A current table with rows, or several old tables present, is an error raised before anything changes. Refused while LOB stores or search sidecar tables exist under the previous table name (or an empty current table's name). Details in the migrations skill.
 
 ## Repo
 
@@ -138,7 +138,7 @@ For has-many/has-one, `Append` sets each target's FK to the owner; `Delete`/`Cle
 
 ## Hooks
 
-Implement the hook method on `*T`. Hooks are found by a runtime type assertion, so a method with the wrong signature is silently never called: pin every hook with a compile-time assertion (`var _ orm.BeforeCreateHook[Post] = (*Post)(nil)`) so a wrong signature fails the build. The `*orm.Event[T]` carries `Sess` (the executing session) and `Model` (`*T`). Returning an error aborts the operation.
+Implement the hook method on `*T`. Hooks are found by a runtime type assertion, so a method with the wrong signature is silently never called: pin every hook with a compile-time assertion (`var _ orm.BeforeCreateHook[Post] = (*Post)(nil)`) so a wrong signature fails the build. The `*orm.Event[T]` carries `Sess` (the executing session) and `Model` (`*T`). Returning an error aborts the operation. Use a pointer receiver: a value-receiver hook still fires but runs on a copy, so its changes to the model are lost.
 
 ```go
 func (p *Post) BeforeCreate(ctx context.Context, ev *orm.Event[Post]) error {

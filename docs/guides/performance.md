@@ -18,53 +18,29 @@ The practical guidance: for a genuinely hot query, prefer the `query` builder's 
 
 ## Stream instead of buffering: iter.Seq2 vs FindInBatches
 
-`All(ctx)` materializes every row into a slice — fine for bounded results, wasteful for a large scan you process one row at a time. The `query` builder's `Iter` terminal returns an `iter.Seq2[T, error]` that yields rows lazily as they arrive off the wire, so memory stays flat regardless of result size:
+`All(ctx)` materializes every row; for a large scan, stream it with the `query` builder's `Iter` (an `iter.Seq2[T, error]`, one row in flight at a time) or, on the `orm` repository, work through it a batch at a time with `FindInBatches`:
 
 ```go
 for p, err := range query.Select[Product](db).Filter(active).Iter(ctx) {
 	if err != nil {
 		return err
 	}
-	process(p) // one row in flight at a time
+	process(p)
 }
 ```
 
-The `orm` repository doesn't expose `Iter` directly; for a large scan through the ORM, use `FindInBatches`, which walks the table by primary-key keyset and hands you one slice per batch (honoring the soft-delete scope and any composed scopes):
-
-```go
-repo := orm.NewRepo[Product](db)
-err := repo.FindInBatches(ctx, 500, func(batch []Product) error {
-	return index(batch) // up to 500 rows per call, bounded memory
-})
-```
-
-| I want… | Use |
-| --- | --- |
-| all rows, bounded set | `All(ctx)` |
-| stream row-by-row on the `query` builder | `Iter(ctx)` (`iter.Seq2`) |
-| process a large scan through the `orm` repo | `FindInBatches(ctx, n, fn)` |
-
-`Iter` gives you the leanest per-row memory; `FindInBatches` is the ergonomic ORM-side equivalent when you want to work a page at a time. Both avoid holding the whole result in memory. See [streaming & aggregates](query-streaming.md) for the full streaming surface.
+See [All, Iter or FindInBatches](query-streaming.md#all-iter-or-findinbatches) for when to use which.
 
 ## Bulk insert
 
-Inserting rows one at a time is a round trip per row. Insert a slice in one shot instead. The `query` repository's `InsertMany` and the `orm` repository's `CreateInBatches` both collapse many rows into few statements:
+Inserting rows one at a time is a round trip per row. `query`'s `InsertMany` and `orm`'s `CreateInBatches` collapse a slice into few statements, and on Postgres `InsertMany` on a `*liteorm.DB` uses `COPY`:
 
 ```go
-// query builder — one bulk operation.
-err := query.NewRepo[Product](db).InsertMany(ctx, products)
-
-// orm — chunked, with hooks and timestamps per row.
-err = orm.NewRepo[Product](db).CreateInBatches(ctx, ptrs, 1000)
+err := query.NewRepo[Product](db).InsertMany(ctx, products)     // COPY on Postgres, else chunked VALUES
+err = orm.NewRepo[Product](db).CreateInBatches(ctx, ptrs, 1000) // hooks and timestamps per row
 ```
 
-`CreateInBatches` caps each chunk so it binds at most 900 values, the same bound as the `InsertMany` fallback, so a wide model gets fewer rows per `INSERT` than the batch size you pass.
-
-On backends without a native bulk path, `InsertMany` falls back to chunked multi-row `VALUES` — one `INSERT` per chunk, sized to stay under the driver's bind-variable limit — so it is always at least a large win over per-row inserts.
-
-### Postgres COPY
-
-On Postgres, `InsertMany` on a `*liteorm.DB` uses the native `COPY` protocol (pgx `CopyFrom`) automatically — the fastest way to load rows into Postgres, streaming them over a dedicated framing rather than as individual `INSERT`s. You don't ask for it: the backend advertises the capability, and the query layer uses it when present and falls back to chunked `VALUES` when it isn't. Inside a transaction (a `*liteorm.BoundTx`) the capability isn't available, so `InsertMany` there uses chunked `VALUES` on Postgres too. Loading a large batch into Postgres and into SQLite is the same call; only the wire path differs.
+See [bulk insert](query-writing.md#bulk-insert) and [batches](crud.md#batches-createinbatches-and-findinbatches) for the chunking and key read-back rules.
 
 ## Connection-pool visibility
 

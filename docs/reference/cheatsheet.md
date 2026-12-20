@@ -13,7 +13,7 @@ if err != nil {
 defer db.Close()
 ```
 
-`*liteorm.DB` and a transaction (`db.Begin(ctx)`) are both a `liteorm.Session` — pass either to any front-end. See [Backends](backends.md).
+`*liteorm.DB` and a transaction (`db.Begin(ctx)`) are both a `liteorm.Session` — pass either to any front-end. See [Connecting](../guides/connecting.md) and [Backends](backends.md).
 
 ## `orm.Repo[T]` — the declarative repository
 

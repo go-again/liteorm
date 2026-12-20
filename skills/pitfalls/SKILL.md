@@ -26,8 +26,8 @@ The gotchas that trip people up, with the fix.
 
 ## query.Raw and scalars
 
-- **`query.Raw[T]` needs T to be a struct.** It maps rows into struct fields (use `db:"col"` tags for aliases). A single-column scalar will not scan into `int64`/`string` directly.
-- **For a scalar result**, either scan manually (`sess.QueryContext` + `rows.Scan(&n)`), or use the codegen scalar path (a `:one`/`:many` query whose result type is `int64`/`string`/etc. emits a direct `rows.Scan`).
+- **`query.Raw[T]` needs T to be a struct.** It maps rows into struct fields (use `db:"col"` tags for aliases); a scalar `T` such as `int64` or `string` is not supported.
+- **For a scalar result**, use `query.Pluck` (a typed column, `[]V`) or `query.PluckExpr` / `PluckExprFirst` (a raw expression with `?` args, `[]V` / `V`), scan manually (`sess.QueryContext` + `rows.Scan(&n)`), or use the codegen scalar path (a `:one`/`:many` query whose result type is `int64`/`string`/etc. emits a direct `rows.Scan`).
 
 ## Dialect-gated operators
 
@@ -47,7 +47,8 @@ The gotchas that trip people up, with the fix.
 
 ## Hooks
 
-- **A mis-signed hook is silently never called.** Hooks are found by a runtime type assertion on `*T`, so a method whose signature is off (a value receiver, a missing `ctx`, `*orm.Event[Other]`) is just a method. Pin every hook so the mistake fails the build: `var _ orm.BeforeCreateHook[Post] = (*Post)(nil)` (one per hook: `AfterCreateHook`, `BeforeUpdateHook`, `AfterUpdateHook`, `BeforeDeleteHook`, `AfterDeleteHook`, `BeforeSaveHook`, `AfterSaveHook`, `AfterFindHook`). The signature is `func (t *T) BeforeCreate(ctx context.Context, ev *orm.Event[T]) error`. Returning an error aborts the operation.
+- **A mis-signed hook is silently never called.** Hooks are found by a runtime type assertion on `*T`, so a method whose signature is off (a missing `ctx`, `*orm.Event[Other]`) is just a method. Pin every hook so the mistake fails the build: `var _ orm.BeforeCreateHook[Post] = (*Post)(nil)` (one per hook: `AfterCreateHook`, `BeforeUpdateHook`, `AfterUpdateHook`, `BeforeDeleteHook`, `AfterDeleteHook`, `BeforeSaveHook`, `AfterSaveHook`, `AfterFindHook`). The signature is `func (t *T) BeforeCreate(ctx context.Context, ev *orm.Event[T]) error`. Returning an error aborts the operation.
+- **A value-receiver hook fires, but its changes are lost.** `func (p Post) BeforeCreate(...)` is in `*Post`'s method set, so it runs and passes the pin, but on a copy: assigning `p.Slug` changes nothing that is written. Use a pointer receiver (or mutate `ev.Model`).
 
 ## Deeper
 
