@@ -55,7 +55,7 @@ type Field struct {
 	Default    string
 	SoftDelete bool
 	AutoCreate bool   // set to now() on Create (autoCreateTime)
-	AutoUpdate bool   // set to now() on Create and Update (autoUpdateTime)
+	AutoUpdate bool   // set to now() on Create, Update, soft Delete and Restore (autoUpdateTime)
 	Check      string // CHECK constraint expression, if any
 	// Readable, Creatable, Updatable and Writable are the field's read and write
 	// permissions (orm "readonly"/"writeonly", gorm "->"/"<-"). Reads leave a field

@@ -64,7 +64,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `index` | index the column (`index:name` for an explicit index name; fields sharing a name form one composite index, ordered by `index:name:priority`) |
 | `uniqueindex` | unique index on the column (`uniqueindex:name[:priority]` for a named, possibly composite, unique index) |
 | `autocreatetime` | stamp to now on Create |
-| `autoupdatetime` | stamp to now on Create and Update |
+| `autoupdatetime` | stamp to now on Create, Update, soft Delete and Restore |
 | `soft_delete` | mark the soft-delete timestamp column, a `sql.NullTime`, `*time.Time` or `sql.Null[time.Time]` field (see [soft delete](soft-delete.md)) |
 | `codec:name` | run the field through a registered [field codec](field-codecs.md); a struct, `*struct` or `[]struct` field with a codec is one column, never an association |
 | `readonly` | included in reads, excluded from INSERT/UPDATE |
