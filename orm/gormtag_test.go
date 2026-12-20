@@ -57,6 +57,9 @@ func TestFieldPermissions(t *testing.T) {
 			if f.Readable != c.read || create != c.create || update != c.update {
 				t.Errorf("(read, create, update) = (%v, %v, %v), want (%v, %v, %v)", f.Readable, create, update, c.read, c.create, c.update)
 			}
+			if f.Creatable != c.create || f.Updatable != c.update {
+				t.Errorf("(Creatable, Updatable) = (%v, %v), want (%v, %v)", f.Creatable, f.Updatable, c.create, c.update)
+			}
 			if f.Writable != (c.create || c.update) {
 				t.Errorf("Writable = %v, want %v", f.Writable, c.create || c.update)
 			}

@@ -6,7 +6,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 
 ## Opting in
 
-Add a timestamp field tagged `soft_delete`. The conventional type is `sql.NullTime` — null while the row is live, set to the deletion time once it's soft-deleted:
+Add a timestamp field tagged `soft_delete`. It must be a nullable time — `sql.NullTime`, `*time.Time` or `sql.Null[time.Time]` — null while the row is live, set to the deletion time once it's soft-deleted. Any other type, a plain `time.Time` included, is a schema error, as is a [codec](field-codecs.md) on the field: a plain `time.Time` would insert its zero value instead of NULL, so every new row would read as deleted.
 
 ```go
 import "database/sql"
@@ -67,7 +67,7 @@ Both paths fire the `BeforeDelete` / `AfterDelete` [hooks](hooks.md).
 
 ## Bringing a row back: Restore
 
-`Restore` is the symmetric partner to `Delete` — it clears the `deleted_at` timestamp, returning a soft-deleted row to the live set. It reaches the row by primary key regardless of the delete scope (so it works on an already-deleted row), fires the update [hooks](hooks.md) (`BeforeSave`/`BeforeUpdate`, then `AfterUpdate`/`AfterSave`), and returns `liteorm.ErrNoRows` if no row matches:
+`Restore` is the symmetric partner to `Delete` — it clears the `deleted_at` timestamp, returning a soft-deleted row to the live set. It reaches the row by primary key regardless of the delete scope (so it works on an already-deleted row), fires the update [hooks](hooks.md) (`BeforeSave`/`BeforeUpdate`, then `AfterUpdate`/`AfterSave`), and returns `liteorm.ErrNoRows` if no row matches. Like a soft `Delete`, it is an `UPDATE`, so it stamps an `autoupdatetime` field in the same statement:
 
 ```go
 posts.Delete(ctx, &p)  // soft delete

@@ -67,7 +67,8 @@ func buildLoadOpts(opts []LoadOption) loadOpts {
 // When C has a soft-delete column, soft-deleted related rows are excluded unless
 // LoadIncludeDeleted is passed. Owner and related keys are matched by value, not
 // Go type: an int64 primary key matches a uint, int32, *uint, sql.NullInt16, or
-// sql.Null[int64] foreign key, and a nil or NULL key matches nothing.
+// sql.Null[int64] foreign key, a time.Time key matches by instant whatever its
+// location, and a nil or NULL key matches nothing.
 //
 // Optional LoadWhere/LoadOrderBy options filter and order the loaded children
 // (still one query); they are not supported for many-to-many (a clear error).

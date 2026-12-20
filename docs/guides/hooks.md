@@ -52,7 +52,7 @@ Implement only the hooks you need. The repository checks once per type which hoo
 
 - `ev.Model` — the typed `*T` being operated on. Mutate it in a `Before*` hook to change what gets persisted (the slug example above), or read it in an `After*` / `AfterFind` hook.
 - `ev.Sess` — the executing `liteorm.Session`. When the write runs inside a transaction, this is that transaction, so anything you do through it commits or rolls back atomically with the write — see [transactions](transactions.md).
-- `ev.Columns` — on the create and update paths (`Create`, `CreateInBatches`, `Upsert`, `Update`, `Updates`, `Save`, and `Restore`, where it is the soft-delete column), the resolved set of columns the write touches (after any `Select`/`Omit`); nil on read and delete hooks. It is advisory: changing it doesn't change which columns are written. An audit hook can record exactly which columns changed without diffing the row by hand.
+- `ev.Columns` — on the create and update paths (`Create`, `CreateInBatches`, `Upsert`, `Update`, `Updates`, `Save`, and `Restore`, where it is the soft-delete column followed by any `autoupdatetime` columns), the resolved set of columns the write touches (after any `Select`/`Omit`); nil on read and delete hooks. It is advisory: changing it doesn't change which columns are written. An audit hook can record exactly which columns changed without diffing the row by hand.
 
 ```go
 func (p *Post) AfterCreate(ctx context.Context, ev *orm.Event[Post]) error {

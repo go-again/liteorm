@@ -10,11 +10,13 @@
 package orm
 
 import (
+	"database/sql"
 	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"liteorm.org/codec"
 	"liteorm.org/dialect"
@@ -55,14 +57,21 @@ type Field struct {
 	AutoCreate bool   // set to now() on Create (autoCreateTime)
 	AutoUpdate bool   // set to now() on Create and Update (autoUpdateTime)
 	Check      string // CHECK constraint expression, if any
-	Readable   bool   // reads fill the field; a non-readable field is left at its zero value
-	Writable   bool   // Create or Update writes the column (WriteColumns tells which)
+	// Readable, Creatable, Updatable and Writable are the field's read and write
+	// permissions (orm "readonly"/"writeonly", gorm "->"/"<-"). Reads leave a field
+	// that is not Readable at its zero value; filters on it stay valid. Creatable:
+	// inserts (Create, CreateInBatches, Upsert, the insert of
+	// Save and FirstOrCreate) write it; Updatable: updates write it. Writable is
+	// Creatable || Updatable. WriteColumns also leaves out an auto-increment
+	// column, and a primary key on update, whatever these say.
+	Readable   bool
+	Creatable  bool
+	Updatable  bool
+	Writable   bool
 	Size       int
 	NoMigrate  bool   // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
 	Codec      string // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
 	sqlType    string // explicit type override (orm/gorm "type:"), else dialect-derived
-	noCreate   bool   // Create leaves the column out (gorm "<-:update")
-	noUpdate   bool   // Update leaves the column out (gorm "<-:create")
 	dialField  dialect.Field
 	indexDecls []indexDecl // index memberships from the tag, grouped by resolveIndexes
 	idxErr     error       // an index tag that can't be honoured, surfaced by resolveIndexes
@@ -131,7 +140,7 @@ func (s *Schema) WriteColumns(forUpdate bool) []string {
 		if f.Auto || !f.Writable {
 			continue
 		}
-		if forUpdate && (f.PK || f.noUpdate) || !forUpdate && f.noCreate {
+		if forUpdate && (f.PK || !f.Updatable) || !forUpdate && !f.Creatable {
 			continue
 		}
 		out = append(out, f.Column)
@@ -300,6 +309,11 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 			return fmt.Errorf("orm: model %s: field %s is nomigrate and %s, which AutoMigrate would have to build on a column it never creates", s.Type.Name(), sf.Name, clash)
 		}
 	}
+	if m.softDelete {
+		if err := checkSoftDeleteField(s, sf, ci); err != nil {
+			return err
+		}
+	}
 	col := colPrefix + ci.Name
 	notNull := (m.notNull || ci.PK) && !m.softDelete
 	goType := scan.GoTypeName(sf.Type)
@@ -317,12 +331,11 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		PK: ci.PK, Auto: ci.Auto, NotNull: notNull,
 		HasDefault: m.hasDef, Default: m.def, SoftDelete: m.softDelete,
 		AutoCreate: m.autoCreate, AutoUpdate: m.autoUpdate, Check: m.check,
-		Readable: m.access.Read, Writable: m.access.Create || m.access.Update, Size: m.size,
+		Readable: m.access.Read, Creatable: m.access.Create, Updatable: m.access.Update,
+		Writable: m.access.Create || m.access.Update, Size: m.size,
 		NoMigrate:  m.noMigrate,
 		Codec:      ci.Codec,
 		sqlType:    m.typeOverride,
-		noCreate:   !m.access.Create,
-		noUpdate:   !m.access.Update,
 		indexDecls: m.indexes,
 		idxErr:     m.indexErr,
 		dialField: dialect.Field{
@@ -340,6 +353,32 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 	return nil
 }
 
+// softDeleteTypes are the accepted soft-delete field types: nullable times,
+// whose zero value stores NULL (a live row).
+var softDeleteTypes = []reflect.Type{
+	reflect.TypeFor[sql.NullTime](),
+	reflect.TypeFor[*time.Time](),
+	reflect.TypeFor[sql.Null[time.Time]](),
+}
+
+// checkSoftDeleteField rejects a soft-delete field that is not a nullable time,
+// or that names a codec. A live row is one whose soft-delete column is NULL and
+// Delete binds the deletion time to it as is, so any other type either writes a
+// non-NULL value on insert (every row would read as deleted) or can't hold the
+// time.
+func checkSoftDeleteField(s *Schema, sf reflect.StructField, ci scan.ColumnInfo) error {
+	if !slices.Contains(softDeleteTypes, sf.Type) {
+		return fmt.Errorf("orm: model %s: soft-delete field %s has type %s; it must be a nullable time: sql.NullTime, *time.Time or sql.Null[time.Time]", s.Type.Name(), sf.Name, sf.Type)
+	}
+	if ci.Codec != "" {
+		return fmt.Errorf("orm: model %s: soft-delete field %s cannot use codec %q (the column is written and filtered raw)", s.Type.Name(), sf.Name, ci.Codec)
+	}
+	return nil
+}
+
+// walkRelations adds t's associations to s, descending into embedded structs.
+// A relation promoted from an embed belongs to the model, so its keys are
+// inferred against the model type (s.Type): its name and its full column set.
 func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 	for i := range t.NumField() {
 		sf := t.Field(i)
@@ -364,7 +403,7 @@ func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 		if err := checkOptions(s, sf, false); err != nil {
 			return err
 		}
-		rel, err := inferRelation(t, sf, idx, s)
+		rel, err := inferRelation(s.Type, sf, idx, s)
 		if err != nil {
 			return err
 		}

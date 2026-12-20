@@ -7,6 +7,7 @@ import (
 	"math"
 	"reflect"
 	"strings"
+	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/internal/scan"
@@ -170,7 +171,10 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	return scatter(parents, rel, perParent), nil
 }
 
-var valuerType = reflect.TypeFor[driver.Valuer]()
+var (
+	valuerType = reflect.TypeFor[driver.Valuer]()
+	timeType   = reflect.TypeFor[time.Time]()
+)
 
 // relationKey normalizes one side of a relation join to a comparable map key, so
 // owner and related keys match by value whatever their Go types. A driver.Valuer
@@ -178,8 +182,10 @@ var valuerType = reflect.TypeFor[driver.Valuer]()
 // pointers are dereferenced; nil, a nil pointer, and a NULL Valuer yield nil (no
 // key). Every signed and unsigned integer kind becomes int64 (an unsigned value
 // past math.MaxInt64 is an error), every string kind becomes string, []byte
-// becomes string, floats become float64, and bools stay bool. Any other value is
-// kept as-is if it is comparable and is an error otherwise.
+// becomes string, floats become float64, bools stay bool, and a time.Time becomes
+// its instant in UTC (so the same instant read back in another location, or
+// carrying a monotonic clock reading, is the same key). Any other value is kept
+// as-is if it is comparable and is an error otherwise.
 func relationKey(v reflect.Value) (any, error) {
 	for {
 		if !v.IsValid() {
@@ -220,6 +226,9 @@ func asValuer(v reflect.Value) (driver.Valuer, bool) {
 
 // plainKey normalizes a non-Valuer value by kind.
 func plainKey(v reflect.Value) (any, error) {
+	if v.Type() == timeType && v.CanInterface() {
+		return v.Interface().(time.Time).UTC(), nil
+	}
 	switch v.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return v.Int(), nil

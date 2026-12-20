@@ -2,12 +2,14 @@ package orm
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -197,7 +199,7 @@ func (wrNoKey) TableName() string { return "wr_no_keys" }
 type wrSoft struct {
 	ID        int64
 	Name      string
-	DeletedAt *string `orm:"deleted_at,soft_delete"`
+	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
 }
 
 func (wrSoft) TableName() string { return "wr_softs" }
@@ -385,4 +387,64 @@ func TestSelectCreateKeepsAssignedKey(t *testing.T) {
 			t.Errorf("update = %q, want only title set", q)
 		}
 	})
+}
+
+// wrStamped is a soft-delete model with an autoupdatetime column whose update
+// hooks record the columns they are told the write touches.
+type wrStamped struct {
+	ID        int64
+	Name      string
+	UpdatedAt time.Time    `orm:"updated_at,autoupdatetime"`
+	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+}
+
+func (wrStamped) TableName() string { return "wr_stampeds" }
+
+var wrStampedHookCols [][]string
+
+func (*wrStamped) BeforeUpdate(_ context.Context, ev *Event[wrStamped]) error {
+	wrStampedHookCols = append(wrStampedHookCols, slices.Clone(ev.Columns))
+	return nil
+}
+
+func (*wrStamped) AfterUpdate(_ context.Context, ev *Event[wrStamped]) error {
+	wrStampedHookCols = append(wrStampedHookCols, slices.Clone(ev.Columns))
+	return nil
+}
+
+// Restore is an UPDATE, so it stamps an autoupdatetime column and writes it in
+// the same statement that clears the soft-delete column; the update hooks see
+// both columns.
+func TestRestoreStampsAutoUpdateTime(t *testing.T) {
+	wrStampedHookCols = nil
+	rec := &recordSession{d: sqlgen.SQLite}
+	v := &wrStamped{ID: 7, Name: "x", DeletedAt: sql.NullTime{Time: time.Unix(1, 0), Valid: true}}
+	before := time.Now().UTC().Add(-time.Second)
+	if err := NewRepo[wrStamped](rec).Restore(context.Background(), v); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.stmts) != 1 {
+		t.Fatalf("statements = %q, want one UPDATE", rec.stmts)
+	}
+	q, args := rec.stmts[0], rec.args[0]
+	set, _, _ := strings.Cut(strings.TrimPrefix(q, `UPDATE "wr_stampeds" SET `), " WHERE ")
+	if got, want := quotedNames(set), []string{"deleted_at", "updated_at"}; !slices.Equal(got, want) {
+		t.Errorf("SET columns = %v, want %v (in %q)", got, want, q)
+	}
+	if len(args) != 3 || args[0] != nil {
+		t.Fatalf("args = %v, want [nil, <updated_at>, <id>]", args)
+	}
+	if ts, ok := args[1].(time.Time); !ok || ts.Before(before) {
+		t.Errorf("updated_at arg = %v, want the current time", args[1])
+	}
+	if v.UpdatedAt.Before(before) {
+		t.Errorf("in-memory UpdatedAt = %v, want the current time", v.UpdatedAt)
+	}
+	if v.DeletedAt.Valid {
+		t.Errorf("in-memory DeletedAt = %v, want cleared", v.DeletedAt)
+	}
+	want := []string{"deleted_at", "updated_at"}
+	if len(wrStampedHookCols) != 2 || !slices.Equal(wrStampedHookCols[0], want) || !slices.Equal(wrStampedHookCols[1], want) {
+		t.Errorf("hook columns = %v, want %v before and after", wrStampedHookCols, want)
+	}
 }

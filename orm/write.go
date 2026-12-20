@@ -203,7 +203,7 @@ func upsertConflict[T any](cols, createOnly []string, oc query.OnConflictSpec) (
 func createOnlyColumns(s *Schema) []string {
 	var out []string
 	for _, f := range s.Fields {
-		if f.noUpdate && !f.noCreate {
+		if f.Creatable && !f.Updatable {
 			out = append(out, f.Column)
 		}
 	}
@@ -214,7 +214,10 @@ func createOnlyColumns(s *Schema) []string {
 // back into the live set — the symmetric partner to Delete. It targets the row by
 // primary key regardless of the delete scope (so it can reach an already-deleted
 // row), fires Before/AfterUpdate, and returns liteorm.ErrNoRows if no row matches.
-// It errors on a model without a soft-delete column, and on a nil v.
+// Like a soft Delete it is an UPDATE, so it stamps every autoupdatetime field and
+// writes it in the same statement; the hooks' Event.Columns are the soft-delete
+// column followed by those columns. It errors on a model without a soft-delete
+// column, and on a nil v.
 func (r *Repo[T]) Restore(ctx context.Context, v *T) error {
 	if err := nilModel("Restore", v); err != nil {
 		return err
@@ -229,15 +232,16 @@ func (r *Repo[T]) Restore(ctx context.Context, v *T) error {
 	if len(s.PKs) == 0 {
 		return noPrimaryKey[T]()
 	}
-	ev := &Event[T]{Sess: r.sess, Model: v, Columns: []string{s.SoftDelete.Column}}
+	cols := append([]string{s.SoftDelete.Column}, autoUpdateColumns(s)...)
+	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
 	if err := fireBeforeUpdate(ctx, ev); err != nil {
 		return err
 	}
-	up := sqlgen.Update{
-		Table: s.Table,
-		Set:   []sqlgen.SetClause{{Column: s.SoftDelete.Column, Arg: nil}},
-		Where: r.pkWhere(s, v),
+	set, err := softDeleteSet(s, v, nil)
+	if err != nil {
+		return err
 	}
+	up := sqlgen.Update{Table: s.Table, Set: set, Where: r.pkWhere(s, v)}
 	q, args, err := up.Build(r.sess.Dialect())
 	if err != nil {
 		return err

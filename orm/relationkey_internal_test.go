@@ -6,6 +6,7 @@ import (
 	"math"
 	"reflect"
 	"testing"
+	"time"
 )
 
 // ptrValuer implements driver.Valuer on its pointer only.
@@ -19,6 +20,9 @@ func TestRelationKey(t *testing.T) {
 	u := uint(7)
 	var nilU *uint
 	pv := ptrValuer{n: 7}
+	at := time.Date(2026, 3, 4, 5, 6, 7, 8, time.UTC)
+	atLocal := at.In(time.FixedZone("UTC+3", 3*3600))
+	atMono := time.Now()
 	cases := []struct {
 		name string
 		in   reflect.Value
@@ -42,6 +46,11 @@ func TestRelationKey(t *testing.T) {
 		{"named string", reflect.ValueOf(code("a")), "a"},
 		{"[]byte", reflect.ValueOf([]byte("a")), "a"},
 		{"array", reflect.ValueOf([2]byte{1, 2}), [2]byte{1, 2}},
+		{"time UTC", reflect.ValueOf(at), at},
+		{"time other zone", reflect.ValueOf(atLocal), at},
+		{"*time", reflect.ValueOf(&atLocal), at},
+		{"NullTime", reflect.ValueOf(sql.NullTime{Time: atLocal, Valid: true}), at},
+		{"time with monotonic reading", reflect.ValueOf(atMono), atMono.Round(0).UTC()},
 	}
 	for _, c := range cases {
 		got, err := relationKey(c.in)

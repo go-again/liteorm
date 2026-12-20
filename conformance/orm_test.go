@@ -294,23 +294,45 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 		if only, _ := repo.OnlyDeleted().Find(ctx); len(only) != 1 {
 			t.Errorf("OnlyDeleted returned %d, want 1", len(only))
 		}
-		// The soft-delete unique-index fix: re-inserting the freed email succeeds.
+		// A unique index scoped to live rows needs a partial or a functional index.
+		// With one, the soft-deleted email is free again; without one (MariaDB,
+		// MySQL before 8.0.13) the index covers every row, so the value stays taken
+		// until the soft-deleted row is hard-deleted.
+		feat := db.Dialect().Features()
+		if feat.Has(dialect.FeatPartialIndex) || feat.Has(dialect.FeatFunctionalIndex) {
+			a2 := Account{Name: "bob2", Email: "bob@x.io"}
+			if err := repo.Create(ctx, &a2); err != nil {
+				t.Fatalf("re-insert after soft delete should succeed (live-rows unique index): %v", err)
+			}
+			// A live duplicate still violates the unique index. The classifier helper
+			// is exercised alongside the errors.Is form it wraps.
+			dup := Account{Name: "bob3", Email: "bob@x.io"}
+			if err := repo.Create(ctx, &dup); !errors.Is(err, liteorm.ErrUniqueViolation) || !liteorm.IsUniqueViolation(err) {
+				t.Fatalf("live duplicate: got %v, want ErrUniqueViolation", err)
+			}
+			// ForceDelete removes the row for real.
+			if err := repo.ForceDelete(ctx, &a2); err != nil {
+				t.Fatal(err)
+			}
+			if inc, _ := repo.IncludeDeleted().Find(ctx); len(inc) != 1 {
+				t.Errorf("after ForceDelete, IncludeDeleted = %d, want 1 (only the soft-deleted bob)", len(inc))
+			}
+			return
+		}
 		a2 := Account{Name: "bob2", Email: "bob@x.io"}
-		if err := repo.Create(ctx, &a2); err != nil {
-			t.Fatalf("re-insert after soft delete should succeed (partial unique index): %v", err)
+		if err := repo.Create(ctx, &a2); !errors.Is(err, liteorm.ErrUniqueViolation) || !liteorm.IsUniqueViolation(err) {
+			t.Fatalf("re-insert of a soft-deleted value: got %v, want ErrUniqueViolation (the unique index covers every row)", err)
 		}
-		// A live duplicate still violates the unique index. The classifier helper
-		// is exercised alongside the errors.Is form it wraps.
-		dup := Account{Name: "bob3", Email: "bob@x.io"}
-		if err := repo.Create(ctx, &dup); !errors.Is(err, liteorm.ErrUniqueViolation) || !liteorm.IsUniqueViolation(err) {
-			t.Fatalf("live duplicate: got %v, want ErrUniqueViolation", err)
-		}
-		// ForceDelete removes the row for real.
-		if err := repo.ForceDelete(ctx, &a2); err != nil {
+		// Hard-deleting the soft-deleted row frees the value.
+		if err := repo.ForceDelete(ctx, &a); err != nil {
 			t.Fatal(err)
 		}
-		if inc, _ := repo.IncludeDeleted().Find(ctx); len(inc) != 1 {
-			t.Errorf("after ForceDelete, IncludeDeleted = %d, want 1 (only the soft-deleted bob)", len(inc))
+		if inc, _ := repo.IncludeDeleted().Find(ctx); len(inc) != 0 {
+			t.Errorf("after ForceDelete, IncludeDeleted = %d, want 0", len(inc))
+		}
+		a2.ID = 0
+		if err := repo.Create(ctx, &a2); err != nil {
+			t.Fatalf("re-insert after ForceDelete: %v", err)
 		}
 	})
 
@@ -820,7 +842,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 		}
 		// Idempotent: a second migrate of the same model must not error (no duplicate).
 		if err := orm.AutoMigrate[widgetIndexed](ctx, db); err != nil {
-			t.Errorf("re-migrate should be a no-ev, got %v", err)
+			t.Errorf("re-migrate should be a no-op, got %v", err)
 		}
 	})
 
