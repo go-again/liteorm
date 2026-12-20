@@ -130,3 +130,85 @@ func TestDeleteBuilderRender(t *testing.T) {
 		t.Errorf("delete render: %q args=%v", q, args)
 	}
 }
+
+// TestWriteTerminalsRunStatement: Exec runs the resolved UPDATE/DELETE, and
+// Returning runs it with the model's read columns returned (RETURNING, or OUTPUT
+// into a table variable), on every dialect that can return rows; on MySQL
+// Returning errors before anything runs, and a resolve error stops both.
+func TestWriteTerminalsRunStatement(t *testing.T) {
+	ctx := t.Context()
+	cases := []struct {
+		d               dialect.Dialect
+		upExec, upRet   string
+		delExec, delRet string
+	}{
+		{sqlgen.SQLite,
+			`UPDATE "users" SET "name" = ? WHERE "age" < ?`,
+			`UPDATE "users" SET "name" = ? WHERE "age" < ? RETURNING "id", "name", "age", "email"`,
+			`DELETE FROM "users" WHERE "age" < ?`,
+			`DELETE FROM "users" WHERE "age" < ? RETURNING "id", "name", "age", "email"`},
+		{sqlgen.Postgres,
+			`UPDATE "users" SET "name" = $1 WHERE "age" < $2`,
+			`UPDATE "users" SET "name" = $1 WHERE "age" < $2 RETURNING "id", "name", "age", "email"`,
+			`DELETE FROM "users" WHERE "age" < $1`,
+			`DELETE FROM "users" WHERE "age" < $1 RETURNING "id", "name", "age", "email"`},
+		{sqlgen.MSSQL,
+			`UPDATE [users] SET [name] = @p1 WHERE [age] < @p2`,
+			`DECLARE @inserted TABLE ([id] BIGINT, [name] NVARCHAR(MAX), [age] BIGINT, [email] NVARCHAR(MAX)); UPDATE [users] SET [name] = @p1 OUTPUT INSERTED.[id], INSERTED.[name], INSERTED.[age], INSERTED.[email] INTO @inserted WHERE [age] < @p2; SELECT [id], [name], [age], [email] FROM @inserted`,
+			`DELETE FROM [users] WHERE [age] < @p1`,
+			`DECLARE @deleted TABLE ([id] BIGINT, [name] NVARCHAR(MAX), [age] BIGINT, [email] NVARCHAR(MAX)); DELETE FROM [users] OUTPUT DELETED.[id], DELETED.[name], DELETED.[age], DELETED.[email] INTO @deleted WHERE [age] < @p1; SELECT [id], [name], [age], [email] FROM @deleted`},
+		{sqlgen.MySQL,
+			"UPDATE `users` SET `name` = ? WHERE `age` < ?", "",
+			"DELETE FROM `users` WHERE `age` < ?", ""},
+	}
+	for _, c := range cases {
+		s := &fakeSession{d: c.d}
+		up := Update[tuser](s).Set("name", "x").Filter(Col[int]("age").Lt(18))
+		del := Delete[tuser](s).Filter(Col[int]("age").Lt(18))
+		if _, err := up.Exec(ctx); err != nil {
+			t.Fatalf("%s update exec: %v", c.d.Name(), err)
+		}
+		_, upErr := up.Returning(ctx)
+		if _, err := del.Exec(ctx); err != nil {
+			t.Fatalf("%s delete exec: %v", c.d.Name(), err)
+		}
+		_, delErr := del.Returning(ctx)
+		want := []string{c.upExec, c.upRet, c.delExec, c.delRet}
+		wantArgs := [][]any{{"x", 18}, {"x", 18}, {18}, {18}}
+		if c.upRet == "" {
+			if upErr == nil || delErr == nil {
+				t.Errorf("%s: Returning should error (update %v, delete %v)", c.d.Name(), upErr, delErr)
+			}
+			want = []string{c.upExec, c.delExec}
+			wantArgs = [][]any{{"x", 18}, {18}}
+		} else if upErr != nil || delErr != nil {
+			t.Fatalf("%s: Returning: update %v, delete %v", c.d.Name(), upErr, delErr)
+		}
+		if !slices.Equal(s.queries, want) {
+			t.Errorf("%s ran:\n got %q\nwant %q", c.d.Name(), s.queries, want)
+		}
+		for i := range min(len(s.args), len(wantArgs)) {
+			if !slices.Equal(s.args[i], wantArgs[i]) {
+				t.Errorf("%s statement %d args = %v, want %v", c.d.Name(), i, s.args[i], wantArgs[i])
+			}
+		}
+	}
+
+	// A resolve error (here a WHERE-less write) runs nothing.
+	s := &fakeSession{d: sqlgen.SQLite}
+	if _, err := Update[tuser](s).Set("name", "x").Exec(ctx); err == nil {
+		t.Error("WHERE-less UPDATE Exec should error")
+	}
+	if _, err := Update[tuser](s).Set("name", "x").Returning(ctx); err == nil {
+		t.Error("WHERE-less UPDATE Returning should error")
+	}
+	if _, err := Delete[tuser](s).Exec(ctx); err == nil {
+		t.Error("WHERE-less DELETE Exec should error")
+	}
+	if _, err := Delete[tuser](s).Returning(ctx); err == nil {
+		t.Error("WHERE-less DELETE Returning should error")
+	}
+	if len(s.queries) != 0 {
+		t.Errorf("ran %q after a resolve error", s.queries)
+	}
+}
