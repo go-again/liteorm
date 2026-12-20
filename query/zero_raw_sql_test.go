@@ -8,9 +8,9 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// Tests for the typed predicates/fields added to retire raw Where/Set/Expr
-// fragments (the pantry "zero raw SQL" filing): Match, HasPrefix/HasSuffix/
-// Contains, EqCol, ExistsField, and Update.Inc/Dec.
+// Tests for the typed predicates and fields that replace raw Where/Set/Expr
+// fragments: Match, HasPrefix/HasSuffix/Contains, EqCol, ExistsField, and
+// Update.Inc/Dec.
 
 func TestMatchPredicate(t *testing.T) {
 	lite := mockSession{d: sqlgen.SQLite}

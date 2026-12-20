@@ -11,9 +11,9 @@ import (
 	"liteorm.org/query"
 )
 
-// End-to-end coverage for the typed APIs that retire raw fragments (the pantry
-// "zero raw SQL" filing): OnConflict.DoNothing, Update.Inc, PluckExpr,
-// ExistsField, and query.Match against a real FTS5 table.
+// End-to-end coverage for the typed APIs that replace raw SQL fragments:
+// OnConflict.DoNothing, Update.Inc, PluckExpr, ExistsField, and query.Match
+// against a real FTS5 table.
 
 func openDB(t *testing.T) *liteorm.DB {
 	t.Helper()

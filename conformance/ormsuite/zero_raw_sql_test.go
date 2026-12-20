@@ -8,8 +8,8 @@ import (
 	"liteorm.org/query"
 )
 
-// Cross-dialect coverage for the typed predicates/fields that retire raw SQL
-// fragments (the pantry "zero raw SQL" filing). DoNothing lives in upsert_test.go;
+// Cross-dialect coverage for the typed predicates and fields that replace raw
+// SQL fragments. DoNothing lives in upsert_test.go;
 // query.Match is SQLite-only and is covered in dialect/sqlite. Each subtest scopes
 // its rows with a "zrs-" sentinel so it does not collide with the shared suite data.
 
