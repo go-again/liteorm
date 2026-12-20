@@ -166,7 +166,7 @@ func (b *SelectBuilder[T]) UnionAll(other *SelectBuilder[T]) *SelectBuilder[T] {
 }
 
 func (b *SelectBuilder[T]) union(other *SelectBuilder[T], all bool) *SelectBuilder[T] {
-	return b.compound(other, "UNION", all)
+	return b.compound(other, sqlgen.SetUnion, all)
 }
 
 // OrderBy adds raw ORDER BY terms, e.g. "created_at DESC" (emitted verbatim). For
