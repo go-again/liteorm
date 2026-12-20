@@ -140,7 +140,7 @@ Each attempt begins a new transaction, so the function must be safe to run more 
 
 You can pair this with the optimistic pattern above: return `ErrSerialization` (or a retryable sentinel) on a stale write and let `TransactionRetry` reload-and-reapply for you, turning a hand-rolled retry loop into one call.
 
-To run at an isolation level higher than the backend default, begin the transaction yourself with `db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable})` (see [transaction options](transactions.md#transaction-options)); the retryable-error normalization and `IsRetryable` classification work the same whether you use the closure helpers or a manual `BeginTx`.
+To run at an isolation level higher than the backend default, begin the transaction yourself with `db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable})` (see [transaction options](transactions.md#transaction-options)), or with `liteorm.LevelSnapshot` for SQL Server's `SNAPSHOT` isolation, where a conflicting update fails with `ErrSerialization`; the retryable-error normalization and `IsRetryable` classification work the same whether you use the closure helpers or a manual `BeginTx`.
 
 ## SQLite's single-writer model
 

@@ -32,6 +32,8 @@ func TestDDLFeatureFlags(t *testing.T) {
 			map[string]bool{"sqlite": true}},
 		{"FeatCaseInsensitiveTableNames", dialect.FeatCaseInsensitiveTableNames,
 			map[string]bool{"sqlite": true, "mssql": true}},
+		{"FeatSnapshotIsolation", dialect.FeatSnapshotIsolation,
+			map[string]bool{"mssql": true}},
 	}
 	for _, fl := range flags {
 		for _, dd := range dialects {

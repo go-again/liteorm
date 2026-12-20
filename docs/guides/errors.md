@@ -18,6 +18,7 @@ All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 | `liteorm.ErrDeadlock` | a deadlock was detected (retryable) |
 | `liteorm.ErrSerialization` | a serialization failure (retryable) |
 | `liteorm.ErrLockTimeout` | gave up waiting for a lock (retryable) |
+| `liteorm.ErrReadOnly` | a write in a read-only transaction or database (not retryable) |
 
 `liteorm.ErrNoRows` *is* `database/sql.ErrNoRows`, so `errors.Is` against either works uniformly across backends.
 
@@ -32,12 +33,15 @@ Not every backend can produce every sentinel. Test for the ones relevant to your
 | `ErrDeadlock` | — | `40P01` | `1213` | `1205` |
 | `ErrSerialization` | `SQLITE_BUSY_SNAPSHOT` | `40001` | — | `3960`, `3961` |
 | `ErrLockTimeout` | `SQLITE_BUSY`, `SQLITE_LOCKED` | `55P03` | `1205`, `3572` | `1222` |
+| `ErrReadOnly` | `SQLITE_READONLY` and its extended codes | `25006` | `1792`, `1836`, `1874`, `1290` (`--read-only`, `--super-read-only`) | `3906` |
 
 SQLite reports a busy database in two ways. `SQLITE_BUSY_SNAPSHOT` means a transaction that started by reading in WAL mode tried to write after another connection committed; only re-running the whole transaction resolves it, so it is `ErrSerialization`. Any other `SQLITE_BUSY` or `SQLITE_LOCKED` means a lock was still held when the busy timeout ran out, so it is `ErrLockTimeout`.
 
 On SQL Server, `ErrSerialization` comes from a transaction under `SNAPSHOT` isolation: `3960` means it tried to update a row that another transaction changed and committed after the snapshot began, and `3961` means another transaction changed the definition of a table it reads. SQL Server rolls the transaction back in both cases; run the whole transaction again.
 
 `ErrLockTimeout` covers both a lock wait that outlasted the connection's timeout (Postgres `lock_timeout`, MySQL `innodb_lock_wait_timeout`, SQL Server `LOCK_TIMEOUT`, SQLite `busy_timeout`) and a `NOWAIT` locking read that found the row taken. On MySQL and SQL Server only the statement fails and the transaction stays open; roll it back before you retry.
+
+`ErrReadOnly` means the database refused a write because it can't accept one: the transaction began with `TxOptions.ReadOnly` (see [transaction options](transactions.md#transaction-options)), the server or database is read-only (a Postgres hot standby, a MySQL server running with `--read-only` or `--super-read-only`, a SQL Server database set `READ_ONLY`), or a SQLite file or connection is read-only. Running the same write again fails the same way, so `IsRetryable` is false for it. MySQL `1290` also reports other server options, such as `--secure-file-priv`; only the read-only options map to `ErrReadOnly`.
 
 ## Classifier helpers
 

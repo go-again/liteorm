@@ -21,6 +21,7 @@ func TestNormalizeError(t *testing.T) {
 		{"40P01", liteorm.ErrDeadlock},
 		{"40001", liteorm.ErrSerialization},
 		{"55P03", liteorm.ErrLockTimeout},
+		{"25006", liteorm.ErrReadOnly},
 	} {
 		pg := &pgconn.PgError{Code: c.code}
 		got := normalizeError(pg)

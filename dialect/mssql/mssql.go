@@ -49,6 +49,8 @@ func normalizeError(err error) error {
 			return fmt.Errorf("%w: %w", liteorm.ErrSerialization, err)
 		case 1222: // lock request timeout (LOCK_TIMEOUT or a NOWAIT hint)
 			return fmt.Errorf("%w: %w", liteorm.ErrLockTimeout, err)
+		case 3906: // the database is read-only
+			return fmt.Errorf("%w: %w", liteorm.ErrReadOnly, err)
 		case 547: // FK and CHECK share 547 — disambiguate on the message
 			if strings.Contains(me.Message, "CHECK") {
 				return fmt.Errorf("%w: %w", liteorm.ErrCheck, err)

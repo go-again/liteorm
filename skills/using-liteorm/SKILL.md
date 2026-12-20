@@ -119,6 +119,7 @@ errors.Is(err, liteorm.ErrDeadlock)
 errors.Is(err, liteorm.ErrSerialization)
 errors.Is(err, liteorm.ErrLockTimeout)
 liteorm.IsRetryable(err) // any of the three above: roll back and retry
+errors.Is(err, liteorm.ErrReadOnly)       // write in a read-only tx or database; not retryable
 ```
 
 ## Deeper

@@ -28,7 +28,7 @@ func openMSSQL(t *testing.T) *liteorm.DB {
 	return db
 }
 
-// TestMSSQLSnapshotUpdateConflict: under SNAPSHOT isolation, a transaction that
+// TestMSSQLSnapshotUpdateConflict: under LevelSnapshot, a transaction that
 // updates a row another transaction changed and committed after its snapshot
 // began fails with ErrSerialization, which is retryable. It is skipped when the
 // database does not allow snapshot isolation (ALTER DATABASE … SET
@@ -42,16 +42,18 @@ func TestMSSQLSnapshotUpdateConflict(t *testing.T) {
 	execAll(t, db, "DROP TABLE IF EXISTS snap_rows", "CREATE TABLE snap_rows (id INT PRIMARY KEY, n INT NOT NULL)", "INSERT INTO snap_rows (id, n) VALUES (1, 0)")
 	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS snap_rows") })
 
-	// snapshotTx runs fn in a transaction begun on a connection whose session
-	// isolation level is SNAPSHOT, and restores READ COMMITTED afterwards.
+	// snapshotTx runs fn in a transaction at SNAPSHOT isolation, committing
+	// when fn succeeds.
 	snapshotTx := func(fn func(tx *liteorm.BoundTx) error) error {
-		return db.RunPinned(ctx, func(p *liteorm.DB) error {
-			if _, err := p.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL SNAPSHOT"); err != nil {
-				return err
-			}
-			defer func() { _, _ = p.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED") }()
-			return liteorm.Transaction(ctx, p, fn)
-		})
+		tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSnapshot})
+		if err != nil {
+			return err
+		}
+		if err := fn(tx); err != nil {
+			_ = tx.Rollback(ctx)
+			return err
+		}
+		return tx.Commit(ctx)
 	}
 
 	err := snapshotTx(func(a *liteorm.BoundTx) error {
@@ -148,4 +150,41 @@ func queryInt(t *testing.T, sess liteorm.Session, q string) int {
 		t.Fatalf("%s: %v", q, err)
 	}
 	return n
+}
+
+// TestMSSQLReadOnlyDatabase: SQL Server has no read-only transactions, but a
+// write to a read-only database fails with ErrReadOnly, which is not
+// retryable. The scenario creates a scratch database next to the test
+// database, makes it read-only, writes to it by its three-part name, and drops
+// it.
+func TestMSSQLReadOnlyDatabase(t *testing.T) {
+	ctx := context.Background()
+	db := openMSSQL(t)
+	rows, err := db.QueryContext(ctx, "SELECT DB_NAME() + '_ro'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var name string
+	if !rows.Next() || rows.Scan(&name) != nil {
+		_ = rows.Close()
+		t.Fatalf("read the scratch database name: %v", rows.Err())
+	}
+	_ = rows.Close()
+	q := "[" + name + "]"
+	drop := "IF DB_ID('" + name + "') IS NOT NULL DROP DATABASE " + q
+	execAll(t, db, drop, "CREATE DATABASE "+q, "CREATE TABLE "+q+".dbo.ro_rows (id INT PRIMARY KEY)", "ALTER DATABASE "+q+" SET READ_ONLY")
+	t.Cleanup(func() { _, _ = db.ExecContext(ctx, drop) })
+
+	_, err = db.ExecContext(ctx, "INSERT INTO "+q+".dbo.ro_rows (id) VALUES (1)")
+	switch {
+	case err == nil:
+		t.Fatal("write to a read-only database succeeded, want ErrReadOnly")
+	case !errors.Is(err, liteorm.ErrReadOnly):
+		t.Fatalf("err = %v, want ErrReadOnly", err)
+	case liteorm.IsRetryable(err):
+		t.Fatalf("ErrReadOnly is retryable: %v", err)
+	}
+	if n := queryInt(t, db, "SELECT COUNT(*) FROM "+q+".dbo.ro_rows"); n != 0 {
+		t.Errorf("read-only database has %d rows, want 0", n)
+	}
 }

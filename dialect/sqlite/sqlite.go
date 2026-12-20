@@ -40,9 +40,12 @@ import (
 //
 //     import _ "quicsql.net/client/sqldriver"
 //
+//     Open connects to the server before it returns, so an unreachable or
+//     unregistered remote is an error from Open.
+//
 // Both handles expose the same ORM and query-builder surface; for the remote
-// feature scope (search, changeset, whole-object large objects) and the mTLS /
-// keyring path, see WrapDB.
+// feature scope (search, changeset, whole-object large objects), the mTLS /
+// keyring path and read-only transactions, see WrapDB.
 func Open(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 	if isRemoteDSN(dsn) {
 		// gosqlite's RegisterRemoteScheme hook lets the built-in "sqlite" driver
@@ -52,12 +55,26 @@ func Open(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := pingRemote(context.Background(), db); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
 		return WrapDB(db, opts...), nil
 	}
 	return OpenConfig(gosqlite.Config{
 		Path:    dsn,
 		Pragmas: gosqlite.RecommendedPragmas(),
 	}, opts...)
+}
+
+// pingRemote checks that the server behind a remote *sql.DB answers. It runs a
+// statement rather than relying on PingContext alone: a remote driver may open
+// a connection without a round trip and have nothing to ping (the quicSQL
+// driver reaches the server on the first statement), so only a statement
+// proves the server is reachable and accepts the credentials.
+func pingRemote(ctx context.Context, db *sql.DB) error {
+	var one int
+	return db.QueryRowContext(ctx, "SELECT 1").Scan(&one)
 }
 
 // isRemoteDSN reports whether dsn targets a remote backend: a URL-shaped DSN
@@ -300,7 +317,10 @@ type conn struct {
 // pinnedConn adapts a single pooled *sql.Conn to the core contracts via the
 // shared sqladapter helpers. It deliberately has no Close: the pinned connection
 // is released via the func Pin returns, not by closing the session.
-type pinnedConn struct{ sc *sql.Conn }
+type pinnedConn struct {
+	sc     *sql.Conn
+	remote bool // sc is a remote (quicSQL) connection, bound by WrapConn
+}
 
 func (p *pinnedConn) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
 	rows, err := p.sc.QueryContext(ctx, query, args...)
@@ -323,8 +343,15 @@ func (p *pinnedConn) Begin(ctx context.Context) (liteorm.Tx, error) {
 }
 
 // BeginTx begins a transaction on the pinned connection. A ReadOnly transaction
-// refuses writes (see beginReadOnly).
+// refuses writes (see beginReadOnly) on a local connection and is an error on a
+// remote one.
 func (p *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+	if p.remote {
+		if err := checkRemoteTx(opts); err != nil {
+			return nil, err
+		}
+		return sqladapter.BeginTx(ctx, p.sc, sqlgen.SQLite, normalizeError, opts)
+	}
 	if opts.ReadOnly {
 		return beginReadOnly(ctx, p.sc, opts, false)
 	}
@@ -448,6 +475,8 @@ func normalizeError(err error) error {
 	switch ext & 0xff {
 	case 5, 6: // SQLITE_BUSY / SQLITE_LOCKED: the lock wait outlasted the busy timeout
 		return fmt.Errorf("%w: %w", liteorm.ErrLockTimeout, err)
+	case 8: // SQLITE_READONLY and its extended codes: a query-only connection or a read-only file
+		return fmt.Errorf("%w: %w", liteorm.ErrReadOnly, err)
 	}
 	return err
 }

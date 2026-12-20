@@ -23,7 +23,11 @@ defer db.Close()
 _ = orm.AutoMigrateAll(ctx, db, User{}, Post{})
 ```
 
+`Open` runs a first statement on the server before it returns, so an unreachable server or a rejected credential is an error from `Open`, not from the first query.
+
 `orm.AutoMigrateAll`, the `orm.Repo`, the `query` builder, transactions (with `SAVEPOINT`-nested `Begin`), schema introspection, and migrations all run as SQL on the server, and SQLite constraint violations normalize to the same `liteorm.ErrUniqueViolation` / `ErrForeignKey` / … sentinels you get locally.
+
+**No read-only transactions.** The quicSQL driver begins every transaction read-write, so `BeginTx` with `liteorm.TxOptions{ReadOnly: true}` returns an error on a remote session instead of beginning a transaction that would accept writes. To keep a client from writing, give it a read-only grant on the server.
 
 **Credentials require TLS.** A `token` (or any credential) rides in the DSN, so use a verified TLS transport — `transport=h2` or `h3`. The driver **fails closed**: it refuses to connect when a credential would ride an unverified or plaintext channel (`insecure=1`, `transport=h2c`, or the `h1` default) rather than send the token in the clear. A `transport=unix` socket is local and exempt. On a trusted local link, `allow_insecure_auth=1` lifts the refusal explicitly.
 
@@ -38,7 +42,7 @@ A DSN can't carry an mTLS client certificate or an ed25519 keyring. For those, b
 db := sqlite.WrapDB(sql.OpenDB(sqldriver.OpenConnectorClient(qc, "app")))
 ```
 
-`Open` with a `quicsql://` DSN is just `WrapDB` over `sql.Open("sqlite", dsn)`, so reach for `WrapDB` only when you built the connection yourself. `sqlite.RawDB(sess)` returns the underlying `*sql.DB` of a remote session if you need the driver handle directly.
+`Open` with a `quicsql://` DSN is `WrapDB` over `sql.Open("sqlite", dsn)` plus the first statement that checks the server answers, so reach for `WrapDB` only when you built the connection yourself. `WrapDB` does not connect: the first statement you run reaches the server. `sqlite.RawDB(sess)` returns the underlying `*sql.DB` of a remote session if you need the driver handle directly.
 
 ## Remote feature scope
 

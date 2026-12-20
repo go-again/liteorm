@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqladapter"
@@ -29,9 +30,29 @@ import (
 // handler or table filter, streaming and enumerating large objects — need a
 // database opened with Open/OpenEncrypted/a vault entry point.
 //
-// The returned liteorm.DB owns db: its Close closes the connection pool.
+// A remote session has no read-only transactions: BeginTx with
+// TxOptions.ReadOnly returns an error (see errRemoteReadOnly). Restrict writes
+// with the server's grants instead.
+//
+// WrapDB does not connect: the first statement reaches the server. The
+// returned liteorm.DB owns db: its Close closes the connection pool.
 func WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB {
-	return sqladapter.Open(db, sqlgen.SQLite, normalizeError, opts...)
+	return sqladapter.OpenChecked(db, sqlgen.SQLite, normalizeError, checkRemoteTx, opts...)
+}
+
+// errRemoteReadOnly refuses a read-only transaction on a remote session. The
+// quicSQL driver begins every transaction read-write, whatever the options say,
+// and the local mechanism — making the connection query-only for the
+// transaction — would change a pooled connection on the server that a session
+// ending abnormally leaves query-only for its next user.
+var errRemoteReadOnly = errors.New("liteorm/sqlite: read-only transactions are not supported on a remote session")
+
+// checkRemoteTx refuses transaction options a remote session cannot honour.
+func checkRemoteTx(o liteorm.TxOptions) error {
+	if o.ReadOnly {
+		return errRemoteReadOnly
+	}
+	return nil
 }
 
 // RawDB returns the underlying *sql.DB of a session opened by WrapDB (or Open
@@ -74,5 +95,5 @@ func WithRemoteConn[C any](ctx context.Context, db *sql.DB, notSupported error, 
 // yourself. opts (e.g. WithLogger / WithSQLArgs) configure the bound handle, so the
 // caller can inherit the source DB's logging on the pinned connection.
 func WrapConn(sc *sql.Conn, opts ...liteorm.Option) *liteorm.DB {
-	return liteorm.New(&pinnedConn{sc: sc}, sqlgen.SQLite, opts...)
+	return liteorm.New(&pinnedConn{sc: sc, remote: true}, sqlgen.SQLite, opts...)
 }

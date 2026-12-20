@@ -29,6 +29,11 @@ func TestNormalizeError(t *testing.T) {
 	if errors.Is(normalizeError(mssqldriver.Error{Number: 3966}), liteorm.ErrSerialization) {
 		t.Error("3966 (version store shrunk) is a resource failure, not a serialization conflict")
 	}
+	check(3906, "Failed to update database \"app\" because the database is read-only.", liteorm.ErrReadOnly)
+	var back mssqldriver.Error
+	if !errors.As(normalizeError(mssqldriver.Error{Number: 3906}), &back) || back.Number != 3906 {
+		t.Error("3906: driver error not reachable via errors.As")
+	}
 	check(547, "The INSERT statement conflicted with the CHECK constraint", liteorm.ErrCheck)
 	check(547, "The INSERT statement conflicted with the FOREIGN KEY constraint", liteorm.ErrForeignKey)
 

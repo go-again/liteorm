@@ -17,7 +17,7 @@ db, err = mysql.Open(ctx, "user:pass@tcp(host:3306)/db") // DSN
 db, err = mssql.Open(ctx, "sqlserver://…")               // DSN
 ```
 
-Always `defer db.Close()` once you have a handle, and check the error. Every backend connects before `Open` returns: Postgres, MySQL and SQL Server ping the server, and a local SQLite open applies its pragmas on a first connection. So a bad DSN, wrong credentials, an unreachable server or an unopenable file is an error from `Open`, not from the first query. A remote [quicSQL](#remote-quicsql) DSN is the exception: it connects on first use.
+Always `defer db.Close()` once you have a handle, and check the error. Every backend connects before `Open` returns: Postgres, MySQL and SQL Server ping the server, a local SQLite open applies its pragmas on a first connection, and a remote [quicSQL](#remote-quicsql) DSN runs a first statement on the server. So a bad DSN, wrong credentials, an unreachable server or an unopenable file is an error from `Open`, not from the first query. `sqlite.WrapDB`, which adapts a `*sql.DB` you opened yourself, does not connect.
 
 ## SQLite
 

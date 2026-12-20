@@ -22,8 +22,8 @@ type Querier interface {
 }
 
 // Rows is the driver-neutral row cursor. Scan is the primary, leak-free path;
-// Values is advanced/best-effort (on a future pgx backend it may surface driver
-// types for exotic columns — see the R3 research).
+// Values is advanced/best-effort (on the pgx-based Postgres backend it may
+// surface driver types for exotic columns).
 type Rows interface {
 	Next() bool
 	Scan(dest ...any) error
@@ -41,7 +41,7 @@ type Result interface {
 
 // IsoLevel is a transaction isolation level. The zero value begins the
 // transaction at the backend's default level. Any value other than the zero
-// value and the four constants below is an error from BeginTx.
+// value and the constants below is an error from BeginTx.
 type IsoLevel string
 
 // The standard SQL isolation levels. A backend runs a level it does not
@@ -54,14 +54,24 @@ const (
 	LevelSerializable    IsoLevel = "serializable"
 )
 
+// LevelSnapshot is SQL Server's SNAPSHOT isolation: the transaction reads the
+// data as committed when it began, and an update of a row another transaction
+// changed since then fails with ErrSerialization. The database must allow it
+// (ALTER DATABASE … SET ALLOW_SNAPSHOT_ISOLATION ON); otherwise the first
+// statement fails. It is an error from BeginTx on a backend whose dialect lacks
+// dialect.FeatSnapshotIsolation (SQLite, Postgres, MySQL).
+const LevelSnapshot IsoLevel = "snapshot"
+
 // TxOptions configures a transaction.
 type TxOptions struct {
 	// IsoLevel is the isolation level; the zero value is the backend default.
 	IsoLevel IsoLevel
 	// ReadOnly begins a transaction that refuses writes on Postgres, MySQL and
 	// a local SQLite database (where the connection is query-only until the
-	// transaction ends); a write fails with the database's error. SQL Server has no read-only
-	// transactions, and its driver returns an error.
+	// transaction ends); a write fails with ErrReadOnly. SQL Server has no
+	// read-only transactions, and its driver returns an error from BeginTx;
+	// a remote SQLite session cannot make a transaction refuse writes, and
+	// BeginTx returns an error there too.
 	ReadOnly bool
 	// Deferrable begins a DEFERRABLE transaction on Postgres: combined with
 	// LevelSerializable and ReadOnly, the transaction waits for a snapshot that

@@ -8,8 +8,10 @@ import (
 )
 
 // TestTxOptionsAllBackends: every standard isolation level begins a
-// transaction on every backend; an unknown level is an error from BeginTx; a
-// deferrable transaction runs on Postgres and is an error elsewhere.
+// transaction on every backend; an unknown level is an error from BeginTx;
+// LevelSnapshot begins a snapshot transaction on SQL Server and is an error
+// elsewhere; a deferrable transaction runs on Postgres and is an error
+// elsewhere.
 func TestTxOptionsAllBackends(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
@@ -40,6 +42,29 @@ func TestTxOptionsAllBackends(t *testing.T) {
 				}
 			}
 
+			tx, err := b.db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSnapshot})
+			switch {
+			case b.name != "mssql":
+				if err == nil {
+					_ = tx.Rollback(ctx)
+					t.Error("BeginTx(LevelSnapshot) succeeded, want an error")
+				}
+			case err != nil:
+				t.Errorf("BeginTx(LevelSnapshot): %v", err)
+			default:
+				// 5 is SNAPSHOT in sys.dm_exec_sessions.transaction_isolation_level.
+				// A database that does not allow snapshot isolation fails the
+				// first statement instead, so only the begin is checked there.
+				if queryInt(t, b.db, "SELECT snapshot_isolation_state FROM sys.databases WHERE name = DB_NAME()") == 1 {
+					if got := queryInt(t, tx, "SELECT transaction_isolation_level FROM sys.dm_exec_sessions WHERE session_id = @@SPID"); got != 5 {
+						t.Errorf("BeginTx(LevelSnapshot): transaction_isolation_level = %d, want 5 (snapshot)", got)
+					}
+				}
+				if err := tx.Rollback(ctx); err != nil {
+					t.Errorf("BeginTx(LevelSnapshot): rollback: %v", err)
+				}
+			}
+
 			if b.name != "postgres" {
 				if tx, err := b.db.BeginTx(ctx, liteorm.TxOptions{Deferrable: true}); err == nil {
 					_ = tx.Rollback(ctx)
@@ -47,7 +72,7 @@ func TestTxOptionsAllBackends(t *testing.T) {
 				}
 				return
 			}
-			tx, err := b.db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable, ReadOnly: true, Deferrable: true})
+			tx, err = b.db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable, ReadOnly: true, Deferrable: true})
 			if err != nil {
 				t.Fatalf("deferrable BeginTx: %v", err)
 			}

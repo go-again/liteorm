@@ -41,6 +41,9 @@ func TestIsRetryable(t *testing.T) {
 	if !IsRetryable(ErrLockTimeout) || !IsRetryable(fmt.Errorf("tx: %w", ErrLockTimeout)) {
 		t.Error("IsRetryable should match a lock wait timeout (wrapped too)")
 	}
+	if IsRetryable(ErrReadOnly) || IsRetryable(fmt.Errorf("tx: %w", ErrReadOnly)) {
+		t.Error("IsRetryable should not match a read-only refusal: the write fails again")
+	}
 	if IsRetryable(ErrUniqueViolation) || IsRetryable(nil) {
 		t.Error("IsRetryable should not match a non-transient error or nil")
 	}

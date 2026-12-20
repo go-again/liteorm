@@ -8,13 +8,17 @@ import (
 
 // Capability interfaces are demand-driven: a backend implements one only when it
 // can, and the front-ends type-assert for it and fall back otherwise. SQLite and
-// MySQL implement LastInsertIder; the Postgres backend implements BulkInserter
+// MySQL results carry a usable LastInsertIder; the Postgres backend implements BulkInserter
 // (native COPY) and adds LISTEN/NOTIFY; every bundled backend implements
 // ConnPinner. RETURNING/OUTPUT is reached directly via
 // QueryContext, gated by the dialect's Feature bits, so it needs no interface.
 
-// LastInsertIder is implemented by backends whose driver returns a usable
-// last-insert id (SQLite, MySQL). Postgres/MSSQL use RETURNING/OUTPUT instead.
+// LastInsertIder is the last-insert id of a write's Result. It is meaningful
+// only where the dialect advertises dialect.FeatLastInsertID (SQLite, MySQL);
+// Postgres and SQL Server return inserted keys through RETURNING and OUTPUT.
+// A Result may satisfy the interface without a usable id: the results of every
+// database/sql-based backend do, and on SQL Server the method returns an error.
+// Gate on the dialect's feature, not on the type assertion.
 type LastInsertIder interface {
 	LastInsertId() (int64, error)
 }
