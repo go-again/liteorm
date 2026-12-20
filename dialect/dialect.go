@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"liteorm.org/internal/goclass"
 )
 
 // Feature is a bitset of optional SQL capabilities a [Dialect] advertises:
@@ -444,12 +446,7 @@ type SearchSpec struct {
 // since SQLite aliases an integer PK to the rowid. A non-integer PK (e.g. string)
 // is keyed by an explicit key column instead.
 func (s SearchSpec) RowidKeyed() bool {
-	switch s.PKType {
-	case "int", "int8", "int16", "int32", "int64",
-		"uint", "uint8", "uint16", "uint32", "uint64":
-		return true
-	}
-	return false
+	return goclass.Of(s.PKType).Integer()
 }
 
 // SearchProvisioner is an optional capability: a backend that supports search
