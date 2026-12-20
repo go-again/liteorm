@@ -1,6 +1,6 @@
 # Raw SQL
 
-The [query builder](query.md) covers a wide surface, but when you need SQL it doesn't model — an engine-specific construct, a query hint, a hand-tuned statement — drop to `query.Raw[T]`. It runs your SQL with bound args and scans the rows into any result type `T`. This is the deliberate escape hatch, not a fallback for missing features: everything on the [advanced SQL](query-advanced.md) page is typed and validated, so reach for `Raw` only past that edge.
+The [query builder](query.md) covers a wide surface, but when you need SQL it doesn't model — an engine-specific construct, a query hint, a hand-tuned statement — drop to `query.Raw[T]`. It runs your SQL with bound args and scans the rows into a struct type `T`. This is the deliberate escape hatch, not a fallback for missing features: everything on the [advanced SQL](query-advanced.md) page is typed and validated, so reach for `Raw` only past that edge.
 
 For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/query](https://pkg.go.dev/liteorm.org/query).
 
@@ -30,7 +30,7 @@ cheap, err := query.Raw[Product](ctx, db,
 
 The raw fragments below are different: they sit inside a builder query, so they take `?` markers on every backend and the builder renumbers them for the dialect.
 
-`Raw[T]` expects `T` to be a struct. For a single-column scalar, use `query.Pluck` (a typed column) or `query.PluckExpr` / `PluckExprFirst` (a raw expression) instead — they scan into `[]V` / `V`. See [streaming & aggregates](query-streaming.md).
+`Raw[T]` expects `T` to be a struct; any other `T` is an error. For a single-column scalar, use `query.Pluck` (a typed column) or `query.PluckExpr` / `PluckExprFirst` (a raw expression) instead — they scan into `[]V` / `V`. See [streaming & aggregates](query-streaming.md).
 
 ## Raw fragments inside a typed query
 

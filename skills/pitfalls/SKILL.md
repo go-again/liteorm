@@ -26,7 +26,7 @@ The gotchas that trip people up, with the fix.
 
 ## query.Raw and scalars
 
-- **`query.Raw[T]` needs T to be a struct.** It maps rows into struct fields (use `db:"col"` tags for aliases); a scalar `T` such as `int64` or `string` is not supported.
+- **`query.Raw[T]` needs T to be a struct.** It maps rows into struct fields (use `db:"col"` tags for aliases); a scalar `T` such as `int64` or `string` is an error.
 - **For a scalar result**, use `query.Pluck` (a typed column, `[]V`) or `query.PluckExpr` / `PluckExprFirst` (a raw expression with `?` args, `[]V` / `V`), scan manually (`sess.QueryContext` + `rows.Scan(&n)`), or use the codegen scalar path (a `:one`/`:many` query whose result type is `int64`/`string`/etc. emits a direct `rows.Scan`).
 
 ## Dialect-gated operators

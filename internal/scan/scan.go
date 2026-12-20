@@ -63,6 +63,10 @@ func planForType(t reflect.Type) *plan {
 
 func buildPlan(t reflect.Type) *plan {
 	p := &plan{typ: t, byDB: map[string]int{}}
+	if t.Kind() != reflect.Struct {
+		p.err = fmt.Errorf("liteorm: model type %s is not a struct", t)
+		return p
+	}
 	var walk func(rt reflect.Type, prefix []int, colPrefix string)
 	walk = func(rt reflect.Type, prefix []int, colPrefix string) {
 		for i := range rt.NumField() {

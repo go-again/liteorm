@@ -36,3 +36,14 @@ func TestEntryPointsRejectMisshapedModel(t *testing.T) {
 		t.Errorf("Select: %v", err)
 	}
 }
+
+// TestRawNonStructIsAnError: Raw over a non-struct T returns an error instead of
+// panicking.
+func TestRawNonStructIsAnError(t *testing.T) {
+	sess := &fakeSession{d: sqlgen.SQLite, result: func(string, []any) *fakeRows {
+		return &fakeRows{cols: []string{"n"}, data: [][]any{{int64(1)}}}
+	}}
+	if _, err := Raw[int64](context.Background(), sess, "SELECT 1 AS n"); err == nil || !strings.Contains(err.Error(), "not a struct") {
+		t.Fatalf("Raw[int64]: %v", err)
+	}
+}
