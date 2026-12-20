@@ -2,6 +2,7 @@ package conformance_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -109,7 +110,7 @@ func TestAdoptSQLiteLockTouchesNoTable(t *testing.T) {
 			err := orm.AutoMigrate[adItem](ctx, db, orm.WithPreviousTableNames("ad_old_items"))
 			if err != nil {
 				// Acceptable only as the rename's own error, rolled back.
-				if !strings.Contains(err.Error(), `adopt "ad_old_items" as "ad_items"`) || strings.Contains(err.Error(), "lock") {
+				if !strings.HasPrefix(err.Error(), `orm: adopt previous tables: rename "ad_old_items" to "ad_items": `) || strings.Contains(err.Error(), "lock") {
 					t.Fatalf("err = %v, want the adoption to succeed or the rename to report its own error", err)
 				}
 				assertTables(t, db, map[string]bool{"ad_old_items": true, "ad_items": false})
@@ -281,8 +282,8 @@ func TestAdoptGivesUpWhenTablesKeepChanging(t *testing.T) {
 	seedOldItems(t, other)
 
 	err := orm.AutoMigrate[adItem](ctx, db, orm.WithPreviousTableNames("ad_old_items"))
-	if err == nil || !strings.Contains(err.Error(), "3 times") {
-		t.Fatalf("err = %v, want a bounded retry that gives up", err)
+	if !errors.Is(err, orm.ErrAdoptionContended) || !strings.HasPrefix(err.Error(), "orm: adopt previous tables: ") || !strings.Contains(err.Error(), "3 attempts") {
+		t.Fatalf("err = %v, want ErrAdoptionContended after a bounded retry that gives up", err)
 	}
 	if toggles != 3 {
 		t.Fatalf("attempts = %d, want 3", toggles)
@@ -330,7 +331,7 @@ func TestAdoptLockFailureLeadsTheError(t *testing.T) {
 	seedOldItems(t, other)
 
 	err := orm.AutoMigrate[adItem](ctx, db, orm.WithPreviousTableNames("ad_old_items"))
-	if err == nil || !strings.HasPrefix(err.Error(), `orm: adopt previous tables: lock "ad_old_items": `) || strings.Contains(err.Error(), "changed") {
+	if err == nil || !strings.HasPrefix(err.Error(), `orm: adopt previous tables: lock "ad_old_items": `) || errors.Is(err, orm.ErrAdoptionContended) {
 		t.Fatalf("err = %v, want the failed lock on ad_old_items to lead", err)
 	}
 	if attempts != 3 {
@@ -472,8 +473,29 @@ func TestAdoptDropErrorNamesReferencingTables(t *testing.T) {
 	}
 	failDrop = true
 	err := orm.AutoMigrate[adItem](ctx, db, orm.WithPreviousTableNames("ad_old_items"))
-	if err == nil || !strings.Contains(err.Error(), `drop empty "ad_items"`) || !strings.Contains(err.Error(), "foreign keys in ad_notes") {
+	if err == nil || !strings.HasPrefix(err.Error(), `orm: adopt previous tables: drop empty "ad_items": `) || !strings.Contains(err.Error(), "foreign keys in ad_notes") {
 		t.Fatalf("err = %v, want the failed drop naming ad_notes", err)
 	}
 	assertTables(t, db, map[string]bool{"ad_items": true, "ad_old_items": true})
+}
+
+// TestAdoptRenameErrorNamesTheStep: a rename that fails while applying the
+// adoption is reported as an apply-time failure naming both tables, and the
+// transaction leaves the previous table in place.
+func TestAdoptRenameErrorNamesTheStep(t *testing.T) {
+	ctx := context.Background()
+	db, _ := openPair(t, statementHook(func(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
+		if strings.HasPrefix(ev.SQL, "ALTER TABLE") && strings.Contains(ev.SQL, "RENAME") {
+			cctx, cancel := context.WithCancel(ctx)
+			cancel()
+			return cctx
+		}
+		return ctx
+	}))
+	seedOldItems(t, db)
+	err := orm.AutoMigrate[adItem](ctx, db, orm.WithPreviousTableNames("ad_old_items"))
+	if err == nil || !strings.HasPrefix(err.Error(), `orm: adopt previous tables: rename "ad_old_items" to "ad_items": `) {
+		t.Fatalf("err = %v, want the failed rename naming both tables", err)
+	}
+	assertTables(t, db, map[string]bool{"ad_items": false, "ad_old_items": true})
 }
