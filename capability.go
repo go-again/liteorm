@@ -10,7 +10,7 @@ import (
 // can, and the front-ends type-assert for it and fall back otherwise. SQLite and
 // MySQL results carry a usable LastInsertIder; the Postgres backend implements BulkInserter
 // (native COPY) and adds LISTEN/NOTIFY; every bundled backend implements
-// ConnPinner. RETURNING/OUTPUT is reached directly via
+// StatsProvider, PoolSizer and ConnPinner. RETURNING/OUTPUT is reached directly via
 // QueryContext, gated by the dialect's Feature bits, so it needs no interface.
 
 // LastInsertIder is the last-insert id of a write's Result. It is meaningful
@@ -59,6 +59,16 @@ type PoolStats struct {
 // stats are available.
 type StatsProvider interface {
 	Stats() PoolStats
+}
+
+// PoolSizer is implemented by backends whose connection pool can be sized: the
+// SQLite, MySQL and SQL Server backends size their database/sql pool, and the
+// Postgres backend the configuration it builds its pgx pool from. New calls
+// SizePool with the values of a WithPool option, each zero where the setting is
+// to stay as it is, and a backend whose pool is built after New returns applies
+// them when it builds it.
+type PoolSizer interface {
+	SizePool(maxOpen, maxIdle int, maxLifetime time.Duration)
 }
 
 // ConnPinner is implemented by backends that can run work on one dedicated

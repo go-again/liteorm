@@ -10,6 +10,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -23,8 +25,18 @@ import (
 // Open creates a pgx connection pool for dsn, connects to the server, and
 // returns a liteorm.DB on the Postgres dialect. A server that cannot be reached
 // or refuses the credentials is an error from Open, and the pool is closed.
+//
+// Pool settings come from the DSN (pool_max_conns and the other pgxpool
+// parameters) and from liteorm.WithPool, which overrides the DSN's where its
+// values are non-zero.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
-	pool, err := pgxpool.New(ctx, dsn)
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	c := &conn{cfg: cfg}
+	db := liteorm.New(c, sqlgen.Postgres, opts...) // applies WithPool to cfg
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +44,8 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 		pool.Close()
 		return nil, normalizeError(err)
 	}
-	return liteorm.New(newConn(pool), sqlgen.Postgres, opts...), nil
+	c.open(pool)
+	return db, nil
 }
 
 // pgxQuerier is the statement surface a pool, an acquired connection and a
@@ -105,12 +118,35 @@ func (s source) CopyFrom(ctx context.Context, table string, columns []string, sr
 }
 
 // conn adapts a native *pgxpool.Pool to liteorm's contracts and capabilities.
+// Open makes it over the pool's configuration, sizes that through SizePool, then
+// builds the pool and hands it to open.
 type conn struct {
 	source
+	cfg  *pgxpool.Config // the configuration the pool is built from; nil once it is
 	pool *pgxpool.Pool
 }
 
-func newConn(pool *pgxpool.Pool) *conn { return &conn{source: newSource(pool), pool: pool} }
+// open adopts pool, built from c.cfg.
+func (c *conn) open(pool *pgxpool.Pool) {
+	c.source, c.pool, c.cfg = newSource(pool), pool, nil
+}
+
+// SizePool applies the sizing of a liteorm.WithPool option to the configuration
+// the pool is built from, satisfying liteorm.PoolSizer: maxOpen as MaxConns
+// (capped at pgx's int32 range) and maxLifetime as MaxConnLifetime. pgx has no
+// idle cap, so maxIdle is not applied. A zero value leaves that setting as the
+// DSN has it. Once the pool is built it has no effect.
+func (c *conn) SizePool(maxOpen, maxIdle int, maxLifetime time.Duration) {
+	if c.cfg == nil {
+		return
+	}
+	if maxOpen > 0 {
+		c.cfg.MaxConns = int32(min(maxOpen, math.MaxInt32))
+	}
+	if maxLifetime > 0 {
+		c.cfg.MaxConnLifetime = maxLifetime
+	}
+}
 
 // Close closes the pool.
 func (c *conn) Close() error { c.pool.Close(); return nil }
@@ -284,6 +320,7 @@ var (
 	_ liteorm.ConnPinner    = (*pinnedConn)(nil)
 	_ liteorm.BulkInserter  = (*pinnedConn)(nil)
 	_ liteorm.StatsProvider = (*conn)(nil)
+	_ liteorm.PoolSizer     = (*conn)(nil)
 	_ liteorm.Tx            = (*txAdapter)(nil)
 	_ liteorm.Rows          = (*rowsAdapter)(nil)
 	_ liteorm.Result        = result{}

@@ -11,6 +11,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -209,6 +210,20 @@ func (p *Pool) Stats() liteorm.PoolStats {
 	}
 }
 
+// SizePool applies the sizing of a liteorm.WithPool option to the *sql.DB,
+// satisfying liteorm.PoolSizer. A zero value leaves that setting as it is.
+func (p *Pool) SizePool(maxOpen, maxIdle int, maxLifetime time.Duration) {
+	if maxOpen > 0 {
+		p.db.SetMaxOpenConns(maxOpen)
+	}
+	if maxIdle > 0 {
+		p.db.SetMaxIdleConns(maxIdle)
+	}
+	if maxLifetime > 0 {
+		p.db.SetConnMaxLifetime(maxLifetime)
+	}
+}
+
 // Conn adapts one *sql.Conn taken from a pool to the core contracts. It has no
 // Close: the connection belongs to whoever took it from the pool.
 type Conn struct {
@@ -383,6 +398,7 @@ var (
 	_ liteorm.Beginner       = (*Pool)(nil)
 	_ liteorm.ConnPinner     = (*Pool)(nil)
 	_ liteorm.StatsProvider  = (*Pool)(nil)
+	_ liteorm.PoolSizer      = (*Pool)(nil)
 	_ liteorm.Querier        = (*Conn)(nil)
 	_ liteorm.Beginner       = (*Conn)(nil)
 	_ liteorm.ConnPinner     = (*Conn)(nil)
