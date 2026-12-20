@@ -43,18 +43,18 @@ type Insert struct {
 // assembled here.
 func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 	if len(ins.Rows) == 0 {
-		return "", nil, fmt.Errorf("sqlgen: INSERT into %q has no rows", ins.Table)
+		return "", nil, fmt.Errorf("liteorm: INSERT into %q has no rows", ins.Table)
 	}
 	if len(ins.Columns) == 0 {
-		return "", nil, fmt.Errorf("sqlgen: INSERT into %q has no columns", ins.Table)
+		return "", nil, fmt.Errorf("liteorm: INSERT into %q has no columns", ins.Table)
 	}
 	for ri, row := range ins.Rows {
 		if len(row) != len(ins.Columns) {
-			return "", nil, fmt.Errorf("sqlgen: INSERT into %q row %d has %d values, want %d columns", ins.Table, ri, len(row), len(ins.Columns))
+			return "", nil, fmt.Errorf("liteorm: INSERT into %q row %d has %d values, want %d columns", ins.Table, ri, len(row), len(ins.Columns))
 		}
 	}
 	if c := ins.OnConflict; c != nil && !c.Nothing && len(c.Update) == 0 {
-		return "", nil, fmt.Errorf("sqlgen: upsert into %q has no columns to update", ins.Table)
+		return "", nil, fmt.Errorf("liteorm: upsert into %q has no columns to update", ins.Table)
 	}
 	// MSSQL has no INSERT…ON CONFLICT; an upsert is a MERGE.
 	if ins.OnConflict != nil && d.Features().Has(dialect.FeatMerge) {
@@ -134,7 +134,7 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 func (ins Insert) checkMerge() error {
 	c := ins.OnConflict
 	if len(c.Columns) == 0 {
-		return fmt.Errorf("sqlgen: upsert into %q needs a conflict column on a MERGE dialect", ins.Table)
+		return fmt.Errorf("liteorm: upsert into %q needs a conflict column on a MERGE dialect", ins.Table)
 	}
 	inserted := make(map[string]bool, len(ins.Columns))
 	for _, col := range ins.Columns {
@@ -142,13 +142,13 @@ func (ins Insert) checkMerge() error {
 	}
 	for _, col := range c.Columns {
 		if !inserted[col] {
-			return fmt.Errorf("sqlgen: upsert into %q: conflict column %q is not an inserted column", ins.Table, col)
+			return fmt.Errorf("liteorm: upsert into %q: conflict column %q is not an inserted column", ins.Table, col)
 		}
 	}
 	if !c.Nothing {
 		for _, col := range c.Update {
 			if !inserted[col] {
-				return fmt.Errorf("sqlgen: upsert into %q: update column %q is not an inserted column", ins.Table, col)
+				return fmt.Errorf("liteorm: upsert into %q: update column %q is not an inserted column", ins.Table, col)
 			}
 		}
 	}
@@ -248,7 +248,7 @@ const (
 // types slice of the wrong length.
 func appendOutputTable(b []byte, d dialect.Dialect, verb, table, name string, cols, types []string) ([]byte, error) {
 	if len(types) != len(cols) {
-		return nil, fmt.Errorf("sqlgen: %s %q returns %d columns but has %d returning types", verb, table, len(cols), len(types))
+		return nil, fmt.Errorf("liteorm: %s %q returns %d columns but has %d returning types", verb, table, len(cols), len(types))
 	}
 	b = append(b, "DECLARE "...)
 	b = append(b, name...)
@@ -355,7 +355,7 @@ func appendUpsert(b []byte, d dialect.Dialect, c *Conflict) ([]byte, error) {
 		if c.Nothing {
 			// MySQL has no DO NOTHING; assign a conflict column to itself as a no-op.
 			if len(c.Columns) == 0 {
-				return nil, fmt.Errorf("sqlgen: DO NOTHING upsert on %s needs a conflict column", d.Name())
+				return nil, fmt.Errorf("liteorm: DO NOTHING upsert on %s needs a conflict column", d.Name())
 			}
 			b = d.QuoteIdent(b, c.Columns[0])
 			b = append(b, " = "...)
@@ -374,7 +374,7 @@ func appendUpsert(b []byte, d dialect.Dialect, c *Conflict) ([]byte, error) {
 		return b, nil
 	default:
 		// MSSQL MERGE-based upsert is handled separately via buildMerge.
-		return nil, fmt.Errorf("sqlgen: dialect %q has no upsert support", d.Name())
+		return nil, fmt.Errorf("liteorm: dialect %q has no upsert support", d.Name())
 	}
 }
 
@@ -421,7 +421,7 @@ type Update struct {
 // Build renders u. Args bind in clause order: SET, then FROM, then WHERE.
 func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 	if len(u.Set) == 0 {
-		return "", nil, fmt.Errorf("sqlgen: UPDATE %q has no SET clauses", u.Table)
+		return "", nil, fmt.Errorf("liteorm: UPDATE %q has no SET clauses", u.Table)
 	}
 	output := len(u.Returning) > 0 && d.Features().Has(dialect.FeatOutput)
 	var b []byte

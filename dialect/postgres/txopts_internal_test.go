@@ -48,7 +48,7 @@ func TestPgTxOpts_UnknownLevel(t *testing.T) {
 // standard ones, so LevelSnapshot is a "not supported" error.
 func TestPgTxOpts_Snapshot(t *testing.T) {
 	_, err := pgTxOpts(liteorm.TxOptions{IsoLevel: liteorm.LevelSnapshot})
-	if err == nil || !strings.Contains(err.Error(), "not supported on postgres") {
-		t.Fatalf("err = %v, want snapshot isolation not supported on postgres", err)
+	if err == nil || !strings.Contains(err.Error(), "postgres: snapshot isolation is not supported") {
+		t.Fatalf("err = %v, want postgres: snapshot isolation is not supported", err)
 	}
 }

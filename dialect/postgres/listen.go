@@ -56,7 +56,7 @@ type Listener struct {
 func Listen(ctx context.Context, sess liteorm.Session, channels ...string) (*Listener, error) {
 	pool, ok := Pool(sess)
 	if !ok {
-		return nil, errors.New("liteorm/postgres: Listen requires a *liteorm.DB opened by dialect/postgres")
+		return nil, errors.New("postgres: Listen requires a *liteorm.DB opened by dialect/postgres")
 	}
 	pc, err := pool.Acquire(ctx)
 	if err != nil {

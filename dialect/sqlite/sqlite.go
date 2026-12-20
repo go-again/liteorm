@@ -160,7 +160,7 @@ func openMemory(cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error
 		}
 	}
 	_ = g.Close()
-	return nil, fmt.Errorf("liteorm/sqlite: open in-memory keeper connection: %w", err)
+	return nil, fmt.Errorf("sqlite: open in-memory keeper connection: %w", err)
 }
 
 // closers closes each in order, returning the first error.
@@ -246,11 +246,11 @@ func Conn(sess liteorm.Session) (*gosqlite.DB, bool) {
 func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosqlite.Conn, release func() error, err error) {
 	parent, ok := sess.(*liteorm.DB)
 	if !ok {
-		return nil, nil, nil, errors.New("liteorm/sqlite: Pin requires a *liteorm.DB opened by dialect/sqlite")
+		return nil, nil, nil, errors.New("sqlite: Pin requires a *liteorm.DB opened by dialect/sqlite")
 	}
 	g, ok := Conn(parent)
 	if !ok {
-		return nil, nil, nil, errors.New("liteorm/sqlite: Pin requires a *liteorm.DB opened by dialect/sqlite")
+		return nil, nil, nil, errors.New("sqlite: Pin requires a *liteorm.DB opened by dialect/sqlite")
 	}
 	sc, err := g.Conn(ctx)
 	if err != nil {
@@ -259,7 +259,7 @@ func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosq
 	if err := sc.Raw(func(driverConn any) error {
 		c, ok := driverConn.(*gosqlite.Conn)
 		if !ok {
-			return fmt.Errorf("liteorm/sqlite: unexpected driver conn %T", driverConn)
+			return fmt.Errorf("sqlite: unexpected driver conn %T", driverConn)
 		}
 		gc = c
 		return nil
@@ -293,11 +293,11 @@ func inheritOptions(parent *liteorm.DB) []liteorm.Option {
 func PinConn(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, sc *sql.Conn, release func() error, err error) {
 	parent, ok := sess.(*liteorm.DB)
 	if !ok {
-		return nil, nil, nil, errors.New("liteorm/sqlite: PinConn requires a *liteorm.DB opened by dialect/sqlite")
+		return nil, nil, nil, errors.New("sqlite: PinConn requires a *liteorm.DB opened by dialect/sqlite")
 	}
 	g, ok := Conn(parent)
 	if !ok {
-		return nil, nil, nil, errors.New("liteorm/sqlite: PinConn requires a *liteorm.DB opened by dialect/sqlite")
+		return nil, nil, nil, errors.New("sqlite: PinConn requires a *liteorm.DB opened by dialect/sqlite")
 	}
 	sc, err = g.Conn(ctx)
 	if err != nil {

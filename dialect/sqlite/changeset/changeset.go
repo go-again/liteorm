@@ -112,7 +112,7 @@ func Apply(ctx context.Context, sess liteorm.Session, cs []byte, opts ...ApplyOp
 	}
 	if remote {
 		if len(opts) > 0 {
-			return errors.New("liteorm/changeset: remote Apply does not support conflict handlers or table filters")
+			return errors.New("changeset: remote Apply does not support conflict handlers or table filters")
 		}
 		return withRemote(ctx, db, func(rc changesetConn) error { return rc.ApplyChangeset(ctx, cs) })
 	}
@@ -193,9 +193,9 @@ type captureConn interface {
 // ErrUnsupportedBackend is returned when the session is not a SQLite database:
 // changesets are a feature of the SQLite SESSION extension, so a session on
 // Postgres, MySQL or SQL Server is refused before any statement runs.
-var ErrUnsupportedBackend = errors.New("liteorm/changeset: session is not a SQLite database")
+var ErrUnsupportedBackend = errors.New("changeset: session is not a SQLite database")
 
-var errRemoteUnsupported = errors.New("liteorm/changeset: the underlying driver does not support changesets over the wire")
+var errRemoteUnsupported = errors.New("changeset: the underlying driver does not support changesets over the wire")
 
 // remoteOf selects the path for sess. A database opened in-process by
 // dialect/sqlite is local (false). Any other database/sql-backed SQLite session —

@@ -320,7 +320,7 @@ func loadHits[T any](ctx context.Context, sess liteorm.Session, items []scoredKe
 }
 
 // errNoIndex reports that no index of the requested kind matched.
-var errNoIndex = errors.New("no index matching the request")
+var errNoIndex = errors.New("search: no matching index")
 
 // targetSpec resolves the one search spec of the given kind for T, using the
 // optional field name to disambiguate when the model declares more than one.
@@ -348,7 +348,10 @@ func targetSpec[T any](kind dialect.SearchKind, label, field string) (dialect.Se
 		found = &sp
 	}
 	if found == nil {
-		return dialect.SearchSpec{}, fmt.Errorf("search: %T has no %s index matching the request: %w", *new(T), label, errNoIndex)
+		if field != "" {
+			return dialect.SearchSpec{}, fmt.Errorf("%w: %T has no %s index on field %q", errNoIndex, *new(T), label, field)
+		}
+		return dialect.SearchSpec{}, fmt.Errorf("%w: %T has no %s index", errNoIndex, *new(T), label)
 	}
 	return *found, nil
 }

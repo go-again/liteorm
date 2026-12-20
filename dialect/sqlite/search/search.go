@@ -36,7 +36,7 @@ import (
 // and by a low-level constructor for a session that is not the database opened
 // in-process by liteorm.org/dialect/sqlite (the advanced features are
 // SQLite-only).
-var ErrUnsupportedBackend = errors.New("liteorm/search: session is not a SQLite database opened by dialect/sqlite")
+var ErrUnsupportedBackend = errors.New("search: session is not a SQLite database opened by dialect/sqlite")
 
 // Metric mirrors gosqlite/vec's distance functions. Cosine is the usual choice
 // for normalized text embeddings; L2 is the default; L1 is Manhattan; Hamming

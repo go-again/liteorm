@@ -30,11 +30,11 @@ import (
 
 // ErrUnsupportedBackend is returned when the session is not a SQLite database
 // opened by dialect/sqlite (large objects are a SQLite-only feature).
-var ErrUnsupportedBackend = errors.New("liteorm/lob: session is not a SQLite database opened by dialect/sqlite")
+var ErrUnsupportedBackend = errors.New("lob: session is not a SQLite database opened by dialect/sqlite")
 
 // ErrNotAllocated is returned by Read/Size for a LOB field that has never been
 // written, so no content object exists yet. Treat it as empty content.
-var ErrNotAllocated = errors.New("liteorm/lob: field has no content object yet")
+var ErrNotAllocated = errors.New("lob: field has no content object yet")
 
 func init() { orm.RegisterLOBProvisioner(provision) }
 

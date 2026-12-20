@@ -175,9 +175,9 @@ func pgTxOpts(o liteorm.TxOptions) (pgx.TxOptions, error) {
 	case liteorm.LevelReadUncommitted:
 		opt.IsoLevel = pgx.ReadUncommitted
 	case liteorm.LevelSnapshot:
-		return opt, errors.New("liteorm: snapshot isolation is not supported on postgres")
+		return opt, errors.New("postgres: snapshot isolation is not supported")
 	default:
-		return opt, fmt.Errorf("liteorm: unknown isolation level %q", o.IsoLevel)
+		return opt, fmt.Errorf("postgres: unknown isolation level %q", o.IsoLevel)
 	}
 	if o.ReadOnly {
 		opt.AccessMode = pgx.ReadOnly

@@ -45,7 +45,7 @@ func WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB {
 // and the local mechanism — making the connection query-only for the
 // transaction — would change a pooled connection on the server that a session
 // ending abnormally leaves query-only for its next user.
-var errRemoteReadOnly = errors.New("liteorm/sqlite: read-only transactions are not supported on a remote session")
+var errRemoteReadOnly = errors.New("sqlite: read-only transactions are not supported on a remote session")
 
 // checkRemoteTx refuses transaction options a remote session cannot honour.
 func checkRemoteTx(o liteorm.TxOptions) error {

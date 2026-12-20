@@ -151,7 +151,7 @@ func (c *Conn) BlobWrite(_ context.Context, store string, id int64, r io.Reader)
 	c.srv.record("BlobWrite(%s,%d)", store, id)
 	old, ok := c.srv.blobs[store][id]
 	if !ok {
-		return 0, errors.New("remotefake: no such object")
+		return 0, errors.New("liteorm: no such object")
 	}
 	if len(old) > len(data) {
 		data = append(data, old[len(data):]...)
@@ -167,7 +167,7 @@ func (c *Conn) BlobRead(_ context.Context, store string, id int64) ([]byte, erro
 	c.srv.record("BlobRead(%s,%d)", store, id)
 	data, ok := c.srv.blobs[store][id]
 	if !ok {
-		return nil, errors.New("remotefake: no such object")
+		return nil, errors.New("liteorm: no such object")
 	}
 	return bytes.Clone(data), nil
 }
@@ -201,7 +201,7 @@ func (c *Conn) StartCapture(_ context.Context, tables []string) error {
 // CaptureChangeset returns a placeholder changeset.
 func (c *Conn) CaptureChangeset(context.Context) ([]byte, error) {
 	if !c.capture {
-		return nil, errors.New("remotefake: no capture in progress")
+		return nil, errors.New("liteorm: no capture in progress")
 	}
 	return []byte("changeset"), nil
 }
