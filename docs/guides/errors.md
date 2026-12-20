@@ -19,8 +19,12 @@ All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 | `liteorm.ErrSerialization` | a serialization failure (retryable) |
 | `liteorm.ErrLockTimeout` | gave up waiting for a lock (retryable) |
 | `liteorm.ErrReadOnly` | a write in a read-only transaction or database (not retryable) |
+| `liteorm.ErrNoTransactions` | `Begin`, `BeginTx`, `Transaction` or `TransactionRetry` on a backend that does not support transactions |
+| `liteorm.ErrNoConnPinning` | `DB.RunPinned` on a backend that cannot pin a connection |
 
 `liteorm.ErrNoRows` *is* `database/sql.ErrNoRows`, so `errors.Is` against either works uniformly across backends.
+
+The last two come from the core, not from a database error: they report a capability the backend doesn't implement. The four bundled backends implement both, so you meet them only with a custom backend.
 
 Not every backend can produce every sentinel. Test for the ones relevant to your code; an unrecognized error passes through unchanged so you can still inspect it. This is what each backend's native error maps to:
 

@@ -78,6 +78,11 @@ type ConnPinner interface {
 // implement ConnPinner.
 var ErrNoConnPinning = errors.New("liteorm: backend cannot pin a connection")
 
+// ErrNoTransactions is returned by DB.Begin, DB.BeginTx and everything built on
+// them (Transaction, TransactionRetry) when the backend does not implement
+// Beginner.
+var ErrNoTransactions = errors.New("liteorm: backend does not support transactions")
+
 // RunPinned runs fn with a *DB bound to one dedicated connection of db's pool,
 // carrying db's dialect, logger and observers, and returns the connection to
 // the pool when fn returns. Every statement fn runs through pinned uses that
