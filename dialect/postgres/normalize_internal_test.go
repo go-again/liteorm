@@ -28,6 +28,9 @@ func TestNormalizeError(t *testing.T) {
 		if !errors.Is(got, c.want) {
 			t.Errorf("SQLSTATE %s → %v, want errors.Is %v", c.code, got, c.want)
 		}
+		if want := c.want.Error() + ": " + pg.Error(); got.Error() != want {
+			t.Errorf("SQLSTATE %s: message %q, want %q", c.code, got.Error(), want)
+		}
 		var back *pgconn.PgError
 		if !errors.As(got, &back) || back != pg {
 			t.Errorf("SQLSTATE %s: driver error not reachable via errors.As", c.code)

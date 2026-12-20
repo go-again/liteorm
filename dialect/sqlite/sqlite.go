@@ -20,6 +20,7 @@ import (
 	"gosqlite.org/vfs/mvcc"
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqladapter"
+	"liteorm.org/internal/sqlerr"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -453,6 +454,44 @@ func (c *conn) Stats() liteorm.PoolStats {
 	}
 }
 
+// SQLite result codes liteorm classifies: extended codes, matched first, and
+// primary codes, which cover every extended code that shares them.
+const (
+	sqliteConstraintUnique     = 2067
+	sqliteConstraintPrimaryKey = 1555
+	sqliteConstraintRowid      = 2579
+	sqliteConstraintForeignKey = 787
+	sqliteConstraintNotNull    = 1299
+	sqliteConstraintCheck      = 275
+	sqliteBusySnapshot         = 517
+
+	sqliteBusy     = 5
+	sqliteLocked   = 6
+	sqliteReadOnly = 8
+)
+
+// sentinelByExtendedCode maps an extended result code to its liteorm sentinel.
+// It is consulted before the primary code: SQLITE_BUSY_SNAPSHOT is a BUSY, but it
+// reports a snapshot conflict that only a retry of the whole transaction
+// resolves, not a lock wait.
+var sentinelByExtendedCode = map[int]error{
+	sqliteConstraintUnique:     liteorm.ErrUniqueViolation,
+	sqliteConstraintPrimaryKey: liteorm.ErrUniqueViolation,
+	sqliteConstraintRowid:      liteorm.ErrUniqueViolation,
+	sqliteConstraintForeignKey: liteorm.ErrForeignKey,
+	sqliteConstraintNotNull:    liteorm.ErrNotNull,
+	sqliteConstraintCheck:      liteorm.ErrCheck,
+	sqliteBusySnapshot:         liteorm.ErrSerialization,
+}
+
+// sentinelByPrimaryCode maps a primary result code, the low byte of an extended
+// code, to its liteorm sentinel.
+var sentinelByPrimaryCode = map[int]error{
+	sqliteBusy:     liteorm.ErrLockTimeout, // the lock wait outlasted the busy timeout
+	sqliteLocked:   liteorm.ErrLockTimeout,
+	sqliteReadOnly: liteorm.ErrReadOnly, // a query-only connection or a read-only file
+}
+
 // normalizeError maps SQLite constraint/lock errors to liteorm sentinels using
 // the driver's EXTENDED result codes (gosqlite's Code() masks to the primary
 // code, so ExtendedCode() is required to tell unique/FK/not-null/check apart).
@@ -473,28 +512,10 @@ func normalizeError(err error) error {
 	default:
 		return err
 	}
-	// Extended codes first: a few share a primary code with a different meaning
-	// (SQLITE_BUSY_SNAPSHOT is a BUSY, but it reports a snapshot conflict that only
-	// a retry of the whole transaction resolves, not a lock wait).
-	switch ext {
-	case 2067, 1555, 2579: // SQLITE_CONSTRAINT_UNIQUE / _PRIMARYKEY / _ROWID
-		return fmt.Errorf("%w: %w", liteorm.ErrUniqueViolation, err)
-	case 787: // SQLITE_CONSTRAINT_FOREIGNKEY
-		return fmt.Errorf("%w: %w", liteorm.ErrForeignKey, err)
-	case 1299: // SQLITE_CONSTRAINT_NOTNULL
-		return fmt.Errorf("%w: %w", liteorm.ErrNotNull, err)
-	case 275: // SQLITE_CONSTRAINT_CHECK
-		return fmt.Errorf("%w: %w", liteorm.ErrCheck, err)
-	case 517: // SQLITE_BUSY_SNAPSHOT
-		return fmt.Errorf("%w: %w", liteorm.ErrSerialization, err)
+	if sentinel, ok := sentinelByExtendedCode[ext]; ok {
+		return sqlerr.Wrap(sentinel, err)
 	}
-	switch ext & 0xff {
-	case 5, 6: // SQLITE_BUSY / SQLITE_LOCKED: the lock wait outlasted the busy timeout
-		return fmt.Errorf("%w: %w", liteorm.ErrLockTimeout, err)
-	case 8: // SQLITE_READONLY and its extended codes: a query-only connection or a read-only file
-		return fmt.Errorf("%w: %w", liteorm.ErrReadOnly, err)
-	}
-	return err
+	return sqlerr.Classify(sentinelByPrimaryCode, ext&0xff, err)
 }
 
 // Compile-time checks that the adapters satisfy the core contracts.

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	liteorm "liteorm.org"
+	"liteorm.org/internal/sqlerr"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -250,6 +251,30 @@ func (c *copySource) Next() bool             { return c.src.Next() }
 func (c *copySource) Values() ([]any, error) { return c.src.Values() }
 func (c *copySource) Err() error             { return c.src.Err() }
 
+// SQLSTATE codes liteorm classifies.
+const (
+	stateUniqueViolation     = "23505"
+	stateForeignKeyViolation = "23503"
+	stateNotNullViolation    = "23502"
+	stateCheckViolation      = "23514"
+	stateDeadlockDetected    = "40P01"
+	stateSerialization       = "40001"
+	stateLockNotAvailable    = "55P03" // lock_timeout or NOWAIT
+	stateReadOnlyTransaction = "25006" // a read-only transaction or a hot standby
+)
+
+// sentinelByState maps a SQLSTATE to its liteorm sentinel.
+var sentinelByState = map[string]error{
+	stateUniqueViolation:     liteorm.ErrUniqueViolation,
+	stateForeignKeyViolation: liteorm.ErrForeignKey,
+	stateNotNullViolation:    liteorm.ErrNotNull,
+	stateCheckViolation:      liteorm.ErrCheck,
+	stateDeadlockDetected:    liteorm.ErrDeadlock,
+	stateSerialization:       liteorm.ErrSerialization,
+	stateLockNotAvailable:    liteorm.ErrLockTimeout,
+	stateReadOnlyTransaction: liteorm.ErrReadOnly,
+}
+
 // normalizeError maps pgconn.PgError SQLSTATEs to liteorm sentinels, dual-wrapping
 // so both errors.Is (sentinel) and errors.As (driver error) stay reachable. pgx
 // already proxies sql.ErrNoRows, so liteorm.ErrNoRows works unchanged.
@@ -259,24 +284,7 @@ func normalizeError(err error) error {
 	}
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) {
-		switch pg.Code {
-		case "23505":
-			return fmt.Errorf("%w: %w", liteorm.ErrUniqueViolation, err)
-		case "23503":
-			return fmt.Errorf("%w: %w", liteorm.ErrForeignKey, err)
-		case "23502":
-			return fmt.Errorf("%w: %w", liteorm.ErrNotNull, err)
-		case "23514":
-			return fmt.Errorf("%w: %w", liteorm.ErrCheck, err)
-		case "40P01":
-			return fmt.Errorf("%w: %w", liteorm.ErrDeadlock, err)
-		case "40001":
-			return fmt.Errorf("%w: %w", liteorm.ErrSerialization, err)
-		case "55P03": // lock_not_available: lock_timeout or NOWAIT
-			return fmt.Errorf("%w: %w", liteorm.ErrLockTimeout, err)
-		case "25006": // read_only_sql_transaction: a read-only transaction or a hot standby
-			return fmt.Errorf("%w: %w", liteorm.ErrReadOnly, err)
-		}
+		return sqlerr.Classify(sentinelByState, pg.Code, err)
 	}
 	return err
 }

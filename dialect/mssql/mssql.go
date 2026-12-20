@@ -8,13 +8,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"strings"
 
 	mssqldriver "github.com/microsoft/go-mssqldb"
 
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqladapter"
+	"liteorm.org/internal/sqlerr"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -32,31 +32,52 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 	return sqladapter.Open(db, sqlgen.MSSQL, normalizeError, opts...), nil
 }
 
+// SQL Server error numbers liteorm classifies.
+const (
+	errUniqueConstraint   = 2627 // PRIMARY KEY or UNIQUE constraint
+	errUniqueIndex        = 2601
+	errNotNull            = 515 // cannot insert NULL
+	errDeadlockVictim     = 1205
+	errSnapshotUpdate     = 3960 // snapshot transaction aborted: a concurrent update of the same row
+	errSnapshotDDL        = 3961 // snapshot transaction aborted: concurrent DDL on a table it reads
+	errLockTimeout        = 1222 // LOCK_TIMEOUT or a NOWAIT hint
+	errReadOnlyDatabase   = 3906
+	errConstraintConflict = 547 // a FOREIGN KEY or CHECK constraint (see constraintSentinel)
+)
+
+// sentinelByNumber maps a server error number to its liteorm sentinel.
+var sentinelByNumber = map[int32]error{
+	errUniqueConstraint: liteorm.ErrUniqueViolation,
+	errUniqueIndex:      liteorm.ErrUniqueViolation,
+	errNotNull:          liteorm.ErrNotNull,
+	errDeadlockVictim:   liteorm.ErrDeadlock,
+	errSnapshotUpdate:   liteorm.ErrSerialization,
+	errSnapshotDDL:      liteorm.ErrSerialization,
+	errLockTimeout:      liteorm.ErrLockTimeout,
+	errReadOnlyDatabase: liteorm.ErrReadOnly,
+}
+
+// constraintSentinel tells apart the two constraints that share error 547 by
+// the message, which names the CHECK constraint or the FOREIGN KEY one.
+func constraintSentinel(me mssqldriver.Error) error {
+	if strings.Contains(me.Message, "CHECK") {
+		return liteorm.ErrCheck
+	}
+	return liteorm.ErrForeignKey
+}
+
+// normalizeError maps mssql.Error numbers to liteorm sentinels, dual-wrapping so
+// both errors.Is (sentinel) and errors.As (driver error) stay reachable.
 func normalizeError(err error) error {
 	if err == nil {
 		return nil
 	}
 	var me mssqldriver.Error
-	if errors.As(err, &me) {
-		switch me.Number {
-		case 2627, 2601: // PK/unique constraint or unique index
-			return fmt.Errorf("%w: %w", liteorm.ErrUniqueViolation, err)
-		case 515: // cannot insert NULL
-			return fmt.Errorf("%w: %w", liteorm.ErrNotNull, err)
-		case 1205: // deadlock victim
-			return fmt.Errorf("%w: %w", liteorm.ErrDeadlock, err)
-		case 3960, 3961: // snapshot transaction aborted: a concurrent update of the same row, or concurrent DDL on a table it reads
-			return fmt.Errorf("%w: %w", liteorm.ErrSerialization, err)
-		case 1222: // lock request timeout (LOCK_TIMEOUT or a NOWAIT hint)
-			return fmt.Errorf("%w: %w", liteorm.ErrLockTimeout, err)
-		case 3906: // the database is read-only
-			return fmt.Errorf("%w: %w", liteorm.ErrReadOnly, err)
-		case 547: // FK and CHECK share 547 — disambiguate on the message
-			if strings.Contains(me.Message, "CHECK") {
-				return fmt.Errorf("%w: %w", liteorm.ErrCheck, err)
-			}
-			return fmt.Errorf("%w: %w", liteorm.ErrForeignKey, err)
-		}
+	if !errors.As(err, &me) {
+		return err
 	}
-	return err
+	if me.Number == errConstraintConflict {
+		return sqlerr.Wrap(constraintSentinel(me), err)
+	}
+	return sqlerr.Classify(sentinelByNumber, me.Number, err)
 }
