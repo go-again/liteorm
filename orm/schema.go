@@ -187,6 +187,9 @@ func schemaOf(t reflect.Type) (*Schema, error) {
 }
 
 func buildSchema(t reflect.Type) (*Schema, error) {
+	if t.Kind() != reflect.Struct {
+		return nil, fmt.Errorf("orm: model type %v is not a struct", t)
+	}
 	s := &Schema{Type: t, Table: tableName(t), Relations: map[string]*Relation{}}
 	if err := walkColumns(t, nil, "", s); err != nil {
 		return nil, err

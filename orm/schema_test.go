@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -71,4 +72,12 @@ func keys(m map[string]*Field) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// TestSchemaOfNonStructIsAnError: a non-struct model type is a schema error, not
+// a panic.
+func TestSchemaOfNonStructIsAnError(t *testing.T) {
+	if _, err := SchemaOf[int](); err == nil || !strings.Contains(err.Error(), "not a struct") {
+		t.Fatalf("SchemaOf[int]: %v", err)
+	}
 }
