@@ -25,12 +25,12 @@ That single tag changes the behavior of `Delete`, of every read on the model's r
 
 ## Deleting and the default scope
 
-`Delete` on a soft-delete model issues an `UPDATE` that stamps the timestamp column — it does not remove the row. By default, reads then exclude that row: `Find`, `Get`, and the repository's other reads only see rows whose delete timestamp is null. Relation reads do the same: when the model is the target of a relation, `orm.Load`, `orm.LoadPath`, and an `Assoc` handle's `Count` skip its soft-deleted rows, and `orm.LoadIncludeDeleted()` includes them in a load. A repository's scope doesn't carry into a load: comments loaded for posts read through `posts.IncludeDeleted()` still skip deleted comments unless you pass `orm.LoadIncludeDeleted()`. The `Assoc` writes act on links rather than live rows, so `Clear`, `Delete` and `Replace` detach soft-deleted children too.
+`Delete` on a soft-delete model issues an `UPDATE` that stamps the timestamp column — it does not remove the row — and sets the struct's soft-delete field to the same deletion time, so the value you hold reads as deleted and the `AfterDelete` hook sees the stamp. By default, reads then exclude that row: `Find`, `Get`, and the repository's other reads only see rows whose delete timestamp is null. Relation reads do the same: when the model is the target of a relation, `orm.Load`, `orm.LoadPath`, and an `Assoc` handle's `Count` skip its soft-deleted rows, and `orm.LoadIncludeDeleted()` includes them in a load. A repository's scope doesn't carry into a load: comments loaded for posts read through `posts.IncludeDeleted()` still skip deleted comments unless you pass `orm.LoadIncludeDeleted()`. The `Assoc` writes act on links rather than live rows, so `Clear`, `Delete` and `Replace` detach soft-deleted children too.
 
 ```go
 posts := orm.NewRepo[Post](db)
 
-posts.Delete(ctx, &p) // sets deleted_at = now; the row stays in the table
+posts.Delete(ctx, &p) // sets deleted_at = now, in the row and in p; the row stays in the table
 
 live, _ := posts.Find(ctx)      // excludes p
 _, err := posts.Get(ctx, p.ID)  // → liteorm.ErrNoRows
@@ -67,7 +67,7 @@ Both paths fire the `BeforeDelete` / `AfterDelete` [hooks](hooks.md).
 
 ## Bringing a row back: Restore
 
-`Restore` is the symmetric partner to `Delete` — it clears the `deleted_at` timestamp, returning a soft-deleted row to the live set. It reaches the row by primary key regardless of the delete scope (so it works on an already-deleted row), fires the update [hooks](hooks.md) (`BeforeSave`/`BeforeUpdate`, then `AfterUpdate`/`AfterSave`), and returns `liteorm.ErrNoRows` if no row matches. Like a soft `Delete`, it is an `UPDATE`, so it stamps an `autoupdatetime` field in the same statement:
+`Restore` is the symmetric partner to `Delete` — it clears the `deleted_at` timestamp, in the row and in the struct, returning a soft-deleted row to the live set. It reaches the row by primary key regardless of the delete scope (so it works on an already-deleted row), fires the update [hooks](hooks.md) (`BeforeSave`/`BeforeUpdate`, then `AfterUpdate`/`AfterSave`), and returns `liteorm.ErrNoRows` if no row matches. Like a soft `Delete`, it is an `UPDATE`, so it stamps an `autoupdatetime` field in the same statement:
 
 ```go
 posts.Delete(ctx, &p)  // soft delete

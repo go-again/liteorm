@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/internal/scan"
@@ -206,7 +207,7 @@ func createOnlyColumns(s *Schema) []string {
 	return out
 }
 
-// Restore clears the soft-delete timestamp of v's row, bringing a soft-deleted row
+// Restore clears the soft-delete timestamp of v's row and of v, bringing a soft-deleted row
 // back into the live set — the symmetric partner to Delete. It targets the row by
 // primary key regardless of the delete scope (so it can reach an already-deleted
 // row), fires Before/AfterUpdate, and returns liteorm.ErrNoRows if no row matches.
@@ -250,7 +251,7 @@ func (r *Repo[T]) Restore(ctx context.Context, v *T) error {
 	if res.RowsAffected() == 0 {
 		return liteorm.ErrNoRows
 	}
-	reflect.ValueOf(v).Elem().FieldByIndex(s.SoftDelete.Index).SetZero() // clear in memory too
+	setSoftDeleted(s, v, time.Time{})
 	return fireAfterUpdate(ctx, ev)
 }
 

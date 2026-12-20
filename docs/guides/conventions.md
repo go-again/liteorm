@@ -84,7 +84,7 @@ There is no naming magic here — the tag is the switch, so the column can be ca
 
 ## Timestamp columns
 
-`autocreatetime` and `autoupdatetime` opt a `time.Time`, `sql.NullTime`, or `*time.Time` field into automatic stamping — created-time on `Create`, updated-time on `Create`, `Update`, a soft `Delete` and `Restore` ([stamping rules](declaring-models.md#timestamp-stamping)). These are explicit tags, not name-based magic; a field named `CreatedAt` does nothing special until you tag it:
+`autocreatetime` and `autoupdatetime` opt a `time.Time`, `sql.NullTime`, `sql.Null[time.Time]`, or `*time.Time` field into automatic stamping — created-time on `Create`, updated-time on `Create`, `Update`, a soft `Delete` and `Restore` ([stamping rules](declaring-models.md#timestamp-stamping)). These are explicit tags, not name-based magic; a field named `CreatedAt` does nothing special until you tag it:
 
 ```go
 CreatedAt time.Time `orm:"created_at,autocreatetime"`

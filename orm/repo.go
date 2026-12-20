@@ -185,6 +185,8 @@ func isZeroTimeField(fv reflect.Value) bool {
 		return x.IsZero()
 	case sql.NullTime:
 		return !x.Valid
+	case sql.Null[time.Time]:
+		return !x.Valid
 	}
 	return fv.Kind() == reflect.Pointer && fv.IsNil()
 }
@@ -195,6 +197,8 @@ func setTimeField(fv reflect.Value, now time.Time) {
 		fv.Set(reflect.ValueOf(now))
 	case sql.NullTime:
 		fv.Set(reflect.ValueOf(sql.NullTime{Time: now, Valid: true}))
+	case sql.Null[time.Time]:
+		fv.Set(reflect.ValueOf(sql.Null[time.Time]{V: now, Valid: true}))
 	default:
 		if fv.Kind() == reflect.Pointer && fv.Type().Elem() == reflect.TypeFor[time.Time]() {
 			t := now
@@ -230,6 +234,17 @@ func softDeleteSet[T any](s *Schema, v *T, deletedAt any) ([]sqlgen.SetClause, e
 		set = append(set, sqlgen.SetClause{Column: c, Arg: vals[i]})
 	}
 	return set, nil
+}
+
+// setSoftDeleted writes v's soft-delete state in memory: deletedAt marks it
+// deleted, and a zero deletedAt clears the field, marking it live.
+func setSoftDeleted[T any](s *Schema, v *T, deletedAt time.Time) {
+	fv := reflect.ValueOf(v).Elem().FieldByIndex(s.SoftDelete.Index)
+	if deletedAt.IsZero() {
+		fv.SetZero()
+		return
+	}
+	setTimeField(fv, deletedAt)
 }
 
 // qi quotes an identifier via the session's dialect.
@@ -438,8 +453,10 @@ func (r *Repo[T]) update(ctx context.Context, verb string, v *T) error {
 }
 
 // Delete removes v: a soft delete (UPDATE deleted_at = now) when the model has a
-// soft-delete column, else a hard DELETE. Always scoped by PK (no WHERE-less
-// delete). Fires Before/AfterDelete hooks. A nil v is an error.
+// soft-delete column, else a hard DELETE. A soft delete also sets v's
+// soft-delete field to the deletion time it wrote, before the AfterDelete hook
+// runs. Always scoped by PK (no WHERE-less delete). Fires Before/AfterDelete
+// hooks. A nil v is an error.
 func (r *Repo[T]) Delete(ctx context.Context, v *T) error {
 	return r.delete(ctx, "Delete", v, false)
 }
@@ -473,11 +490,13 @@ func (r *Repo[T]) delete(ctx context.Context, verb string, v *T, force bool) err
 		}
 	}
 
+	soft := s.SoftDelete != nil && !force
+	deletedAt := time.Now().UTC()
 	var stmt string
 	var args []any
-	if s.SoftDelete != nil && !force {
+	if soft {
 		// A soft delete is an UPDATE, so it also bumps any autoUpdateTime column.
-		set, setErr := softDeleteSet(s, v, time.Now().UTC())
+		set, setErr := softDeleteSet(s, v, deletedAt)
 		if setErr != nil {
 			return setErr
 		}
@@ -499,7 +518,9 @@ func (r *Repo[T]) delete(ctx context.Context, verb string, v *T, force bool) err
 	if res.RowsAffected() == 0 {
 		return liteorm.ErrNoRows
 	}
-	if force || s.SoftDelete == nil { // a hard delete removes the row from hook-synced sidecars too
+	if soft {
+		setSoftDeleted(s, v, deletedAt)
+	} else { // a hard delete removes the row from hook-synced sidecars too
 		if err := syncSearchDelete(ctx, r.sess, s, v); err != nil {
 			return err
 		}

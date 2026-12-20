@@ -71,9 +71,9 @@ repo := orm.NewRepo[Post](sess)
 | `FindInBatches(ctx, n, fn)` | Process matching rows in keyset chunks of `n` (calls `fn(batch []T)`); honors scopes + soft delete; single-PK only; stops on short batch or `fn` error. |
 | `Updates(ctx, *v, cols...)` | Partial update: write only the named columns (column or Go field name; an unknown name errors). No cols → full Update. |
 | `CreateInBatches(ctx, []*T, n)` | Insert in chunks of `n` (one multi-row INSERT each), capped at 900 bound values per INSERT; `n <= 0` = one chunk up to the cap; per-row hooks; keys read back on RETURNING/OUTPUT dialects. |
-| `Delete(ctx, *v)` | Soft delete (sets `deleted_at`) if the model has a soft-delete column, else hard DELETE. Fires Before/AfterDelete. Returns `ErrNoRows` if no row matches. |
+| `Delete(ctx, *v)` | Soft delete (sets `deleted_at` in the row and in `*v`, so AfterDelete sees it) if the model has a soft-delete column, else hard DELETE. Fires Before/AfterDelete. Returns `ErrNoRows` if no row matches. |
 | `ForceDelete(ctx, *v)` | Always a hard DELETE. |
-| `Restore(ctx, *v)` | Un-soft-delete: clears `deleted_at` for the row by PK (reaches the deleted row) and bumps the autoUpdate time in the same UPDATE, fires Before/AfterUpdate; `ErrNoRows` if none; errors without a soft-delete column. |
+| `Restore(ctx, *v)` | Un-soft-delete: clears `deleted_at` (row and `*v`) for the row by PK (reaches the deleted row) and bumps the autoUpdate time in the same UPDATE, fires Before/AfterUpdate; `ErrNoRows` if none; errors without a soft-delete column. |
 | `Select(cols...)` / `Omit(cols...)` | Return a Repo view whose writes touch only / never the named columns (PK + auto-times still managed); an unknown name makes the write error. |
 | `Where/Filter/OrderBy/Limit/Offset` | Compose a read scope onto every read (delegates to the query builder). Get/GetByKeys apply only Where/Filter/Scopes; FirstOrCreate/FirstOrInit add OrderBy. |
 | `First/Count/Exists(ctx)` | Read finishers honoring the composed + soft-delete scopes. |

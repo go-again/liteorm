@@ -85,9 +85,9 @@ A gorm tag's read and write permissions mean what they mean to gorm. `->` makes 
 
 ### Timestamp stamping
 
-`autocreatetime` and `autoupdatetime` work with `time.Time`, `sql.NullTime`, and `*time.Time` fields. The `orm` repository stamps them with the current time in UTC; the `query` builder never does.
+`autocreatetime` and `autoupdatetime` work with `time.Time`, `sql.NullTime`, `sql.Null[time.Time]`, and `*time.Time` fields. The `orm` repository stamps them with the current time in UTC; the `query` builder never does.
 
-- An `autocreatetime` field is stamped on every insert — `Create`, `CreateInBatches`, `Upsert`, and the insert path of `Save` and `FirstOrCreate` — but only when it is still zero (a zero `time.Time`, an invalid `sql.NullTime`, a nil pointer), so a value you set yourself is kept.
+- An `autocreatetime` field is stamped on every insert — `Create`, `CreateInBatches`, `Upsert`, and the insert path of `Save` and `FirstOrCreate` — but only when it is still zero (a zero `time.Time`, an invalid `sql.NullTime` or `sql.Null[time.Time]`, a nil pointer), so a value you set yourself is kept.
 - An `autoupdatetime` field is stamped on every insert and every update (`Update`, `Updates`, the update path of `Save`), overwriting its value, and also on a soft `Delete` and on `Restore`, which are `UPDATE`s.
 - Stamping happens after the `Before*` [hooks](hooks.md) run and before the row is encoded, so a `BeforeCreate` hook that sets the created time keeps it, while an updated time a hook sets is overwritten.
 - The field is stamped in memory either way, but under a `Select` [write scope](crud.md#partial-writes-updates-select-omit) its column is written only when you name it.
