@@ -130,13 +130,13 @@ func (d sqliteDialect) ProvisionSearchSQL(spec dialect.SearchSpec) ([]string, er
 		case dialect.SearchSyncHooks:
 			return []string{create}, nil
 		}
-		return nil, fmt.Errorf("sqlite: vector sidecar %q has unknown sync %v", spec.Name, spec.Sync)
+		return nil, fmt.Errorf("liteorm: vector sidecar %q has unknown sync %v", spec.Name, spec.Sync)
 	case dialect.SearchFullText:
 		if spec.Content != dialect.FTSContentExternal {
 			// Only external-content FTS5 is sync-wired (its triggers mirror the base
 			// table). Refuse other content modes rather than create a sidecar that
 			// silently never updates.
-			return nil, fmt.Errorf("sqlite: full-text content=%q is not supported yet — only external content is kept in sync", spec.Content)
+			return nil, fmt.Errorf("liteorm: full-text content=%q is not supported yet — only external content is kept in sync", spec.Content)
 		}
 		create, err := d.fts5CreateSQL(spec)
 		if err != nil {
@@ -144,7 +144,7 @@ func (d sqliteDialect) ProvisionSearchSQL(spec dialect.SearchSpec) ([]string, er
 		}
 		return append([]string{create}, d.ftsTriggerSQL(spec)...), nil
 	}
-	return nil, fmt.Errorf("sqlite: unknown search kind %d", spec.Kind)
+	return nil, fmt.Errorf("liteorm: unknown search kind %d", spec.Kind)
 }
 
 // DropSearchSQL drops a search sidecar and its sync triggers (idempotent).
@@ -170,7 +170,7 @@ func (d sqliteDialect) vecKeyToken(spec dialect.SearchSpec) string {
 // (DELETE then INSERT — vec0's portable replace). DeleteSearchRowSQL removes it.
 func (d sqliteDialect) UpsertSearchRowSQL(spec dialect.SearchSpec, key any, value any) ([]dialect.SearchStmt, error) {
 	if spec.Kind != dialect.SearchVector {
-		return nil, fmt.Errorf("sqlite: hook-mode sync is implemented for vector sidecars only")
+		return nil, fmt.Errorf("liteorm: hook-mode sync is implemented for vector sidecars only")
 	}
 	blob, err := vecBlob(value)
 	if err != nil {
@@ -187,7 +187,7 @@ func (d sqliteDialect) UpsertSearchRowSQL(spec dialect.SearchSpec, key any, valu
 		case dialect.VectorEncodingBit:
 			ph = "vec_quantize_binary(vec_f32(?))"
 		default:
-			return nil, fmt.Errorf("sqlite: vector sidecar %q has unknown encoding %v", spec.Name, spec.Encoding)
+			return nil, fmt.Errorf("liteorm: vector sidecar %q has unknown encoding %v", spec.Name, spec.Encoding)
 		}
 	}
 	name, keyCol := string(d.QuoteIdent(nil, spec.Name)), d.vecKeyToken(spec)
@@ -217,7 +217,7 @@ func vecBlob(value any) ([]byte, error) {
 		}
 		return b, nil
 	}
-	return nil, fmt.Errorf("sqlite: vector embedding must be []float32 or []byte, got %T", value)
+	return nil, fmt.Errorf("liteorm: vector embedding must be []float32 or []byte, got %T", value)
 }
 
 // ftsTriggerSQL builds the standard FTS5 external-content sync triggers: insert
@@ -284,12 +284,12 @@ func (d sqliteDialect) vec0CreateSQL(spec dialect.SearchSpec) (string, error) {
 	case dialect.VectorEncodingBit:
 		colType = "bit"
 	default:
-		return "", fmt.Errorf("sqlite: vector sidecar %q has unknown encoding %v", spec.Name, spec.Encoding)
+		return "", fmt.Errorf("liteorm: vector sidecar %q has unknown encoding %v", spec.Name, spec.Encoding)
 	}
 	switch spec.Metric {
 	case dialect.VectorMetricL2, dialect.VectorMetricCosine, dialect.VectorMetricL1, dialect.VectorMetricHamming:
 	default:
-		return "", fmt.Errorf("sqlite: vector sidecar %q has unknown metric %v", spec.Name, spec.Metric)
+		return "", fmt.Errorf("liteorm: vector sidecar %q has unknown metric %v", spec.Name, spec.Metric)
 	}
 	embed := "embedding " + colType + "[" + strconv.Itoa(spec.Dim) + "]"
 	if spec.Encoding != dialect.VectorEncodingBit { // bit[] ranks by Hamming implicitly and rejects a distance= clause
@@ -340,7 +340,7 @@ func (d sqliteDialect) fts5CreateSQL(spec dialect.SearchSpec) (string, error) {
 	case dialect.FTSDetailColumn, dialect.FTSDetailNone:
 		b.WriteString(", detail=" + spec.Detail.String())
 	default:
-		return "", fmt.Errorf("sqlite: full-text sidecar %q has unknown detail %v", spec.Name, spec.Detail)
+		return "", fmt.Errorf("liteorm: full-text sidecar %q has unknown detail %v", spec.Name, spec.Detail)
 	}
 	b.WriteByte(')')
 	return b.String(), nil

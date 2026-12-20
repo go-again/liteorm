@@ -2,7 +2,6 @@ package liteorm
 
 import (
 	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"slices"
@@ -118,16 +117,18 @@ func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (Resul
 	return res, err
 }
 
-// Begin starts a transaction. Errors if the backend is not a Beginner.
+// Begin starts a transaction. It returns ErrNoTransactions if the backend is
+// not a Beginner.
 func (db *DB) Begin(ctx context.Context) (*BoundTx, error) {
 	return db.BeginTx(ctx, TxOptions{})
 }
 
-// BeginTx starts a transaction with options.
+// BeginTx starts a transaction with options. It returns ErrNoTransactions if
+// the backend is not a Beginner.
 func (db *DB) BeginTx(ctx context.Context, opts TxOptions) (*BoundTx, error) {
 	b, ok := db.q.(Beginner)
 	if !ok {
-		return nil, errors.New("liteorm: backend does not support transactions")
+		return nil, ErrNoTransactions
 	}
 	tx, err := b.BeginTx(ctx, opts)
 	if err != nil {

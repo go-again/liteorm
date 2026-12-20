@@ -12,6 +12,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -125,7 +126,7 @@ func main() {
 	}
 
 	if err := os.WriteFile(*out, encode(g), 0o644); err != nil {
-		fail(err)
+		fail(fmt.Errorf("gormgolden: %w", err))
 	}
 	fmt.Printf("wrote %d names and %d index names to %s\n", len(g.Names), len(g.Indexes), *out)
 }
@@ -151,7 +152,7 @@ func encode(g golden) []byte {
 	line := func(v any) string {
 		j, err := json.Marshal(v)
 		if err != nil {
-			fail(err)
+			fail(fmt.Errorf("gormgolden: encode: %w", err))
 		}
 		return string(j)
 	}
@@ -178,7 +179,7 @@ func encode(g golden) []byte {
 func gormVersion() string {
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
-		fail(fmt.Errorf("no build info"))
+		fail(errors.New("gormgolden: no build info"))
 	}
 	for _, d := range bi.Deps {
 		if d.Path == "gorm.io/gorm" {
@@ -188,11 +189,11 @@ func gormVersion() string {
 			return d.Version
 		}
 	}
-	fail(fmt.Errorf("gorm.io/gorm not found in build info"))
+	fail(errors.New("gormgolden: gorm.io/gorm not found in build info"))
 	return ""
 }
 
 func fail(err error) {
-	fmt.Fprintln(os.Stderr, "gormgolden:", err)
+	fmt.Fprintln(os.Stderr, err)
 	os.Exit(1)
 }

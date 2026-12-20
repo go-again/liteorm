@@ -12,6 +12,7 @@ import (
 	"liteorm.org/dialect/mssql"
 	"liteorm.org/dialect/mysql"
 	"liteorm.org/dialect/postgres"
+	"liteorm.org/dialect/sqlite"
 	"liteorm.org/dialect/sqlite/lob"
 	"liteorm.org/dialect/sqlite/search"
 	"liteorm.org/orm"
@@ -40,7 +41,7 @@ func (c *countStatements) AfterQuery(context.Context, *liteorm.QueryEvent) { c.n
 
 // TestSQLiteOnlyFeaturesRefuseOtherBackends: search and large objects are
 // SQLite-only. On a live Postgres, MySQL or SQL Server session every entry point
-// returns its package's ErrUnsupportedBackend without sending a statement.
+// returns sqlite.ErrUnsupportedBackend without sending a statement.
 func TestSQLiteOnlyFeaturesRefuseOtherBackends(t *testing.T) {
 	ctx := context.Background()
 	type server struct {
@@ -86,8 +87,8 @@ func TestSQLiteOnlyFeaturesRefuseOtherBackends(t *testing.T) {
 				},
 				"search.NewFullText": func() error { _, err := search.NewFullText(ctx, db, "so_fts"); return err },
 			} {
-				if err := call(); !errors.Is(err, search.ErrUnsupportedBackend) {
-					t.Errorf("%s: err = %v, want search.ErrUnsupportedBackend", name, err)
+				if err := call(); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
+					t.Errorf("%s: err = %v, want sqlite.ErrUnsupportedBackend", name, err)
 				}
 			}
 			for name, call := range map[string]func() error{
@@ -101,8 +102,8 @@ func TestSQLiteOnlyFeaturesRefuseOtherBackends(t *testing.T) {
 				"lob.Open":    func() error { _, err := lob.Open(ctx, db, doc, "Content"); return err },
 				"lob.InTx":    func() error { return lob.InTx(ctx, db, func(*lob.Tx) error { return nil }) },
 			} {
-				if err := call(); !errors.Is(err, lob.ErrUnsupportedBackend) {
-					t.Errorf("%s: err = %v, want lob.ErrUnsupportedBackend", name, err)
+				if err := call(); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
+					t.Errorf("%s: err = %v, want sqlite.ErrUnsupportedBackend", name, err)
 				}
 			}
 			if n := counter.n.Load(); n != 0 {

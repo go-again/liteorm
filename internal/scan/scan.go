@@ -129,10 +129,13 @@ func codecFor(name string) codec.Codec {
 
 type errCodec struct{ name string }
 
-func (e errCodec) Encode(any) (any, error) { return nil, e.err() }
-func (e errCodec) Decode(any, any) error   { return e.err() }
-func (e errCodec) err() error {
-	return fmt.Errorf("scan: codec %q is not registered (register it during init, before first use)", e.name)
+func (e errCodec) Encode(any) (any, error) { return nil, e.detail() }
+func (e errCodec) Decode(any, any) error   { return fmt.Errorf("liteorm: decode: %w", e.detail()) }
+
+// detail is the unregistered-codec message without a prefix: EncodeValues wraps
+// an Encode error with the column, and Decode adds the prefix itself.
+func (e errCodec) detail() error {
+	return fmt.Errorf("codec %q is not registered (register it during init, before first use)", e.name)
 }
 
 // All collects every row of rows as a typed T. It closes rows.
@@ -305,7 +308,7 @@ func (b boolScanner) Scan(src any) error {
 	case string:
 		bv = x == "1" || x == "true"
 	default:
-		return fmt.Errorf("scan: cannot convert %T to bool", src)
+		return fmt.Errorf("liteorm: cannot convert %T to bool", src)
 	}
 	if b.v.Kind() == reflect.Pointer {
 		nb := reflect.New(b.v.Type().Elem())
@@ -464,7 +467,7 @@ func EncodeValues[T any](v *T, cols []string) ([]any, error) {
 		}
 		enc, err := f.codec.Encode(fv.Interface())
 		if err != nil {
-			return nil, fmt.Errorf("scan: encode column %q: %w", c, err)
+			return nil, fmt.Errorf("liteorm: encode column %q: %w", c, err)
 		}
 		out[i] = enc
 	}

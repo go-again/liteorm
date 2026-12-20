@@ -513,8 +513,8 @@ func TestAdoptPreviousTableRules(t *testing.T) {
 		db := open(t)
 		seed(t, db, "a")
 		err := orm.AutoMigrateAll(ctx, db, apParent{}, adClaimA{}, adClaimB{})
-		if err == nil || !strings.Contains(err.Error(), "ad_old_items") {
-			t.Fatalf("err = %v, want a conflicting-claim error", err)
+		if err == nil || !strings.HasPrefix(err.Error(), `orm: cannot adopt "ad_old_items": `) {
+			t.Fatalf("err = %v, want a conflicting-claim refusal", err)
 		}
 		assertTables(t, db, map[string]bool{"ad_old_items": true, "ad_claim_a": false, "ad_claim_b": false, "ap_parents": false})
 	})

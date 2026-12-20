@@ -22,14 +22,15 @@ type explainStmt interface {
 // ExplainPlanNative returns the query plan for query using gosqlite's native
 // sqlite3_stmt_explain: it prepares the statement once, flips it to EXPLAIN QUERY
 // PLAN mode, and steps it — no "EXPLAIN QUERY PLAN" SQL text and no second
-// prepare. It requires a local SQLite session opened by this package and SQLite
-// 3.46 or newer. For a remote/quicSQL session, or a portable path that runs the
+// prepare. It requires a local SQLite session opened by this package (any other
+// session returns an error wrapping ErrUnsupportedBackend) and SQLite 3.46 or
+// newer. For a remote/quicSQL session, or a portable path that runs the
 // plan as ordinary SQL on any backend, use [liteorm.ExplainPlan]. args are bound
 // before stepping (they rarely change the plan; an unconvertible arg errors).
 func ExplainPlanNative(ctx context.Context, sess liteorm.Session, query string, args ...any) (*liteorm.Plan, error) {
 	g, ok := Conn(sess)
 	if !ok {
-		return nil, errors.New("liteorm/sqlite: ExplainPlanNative requires a local *liteorm.DB opened by dialect/sqlite; use liteorm.ExplainPlan for remote sessions")
+		return nil, fmt.Errorf("%w: ExplainPlanNative requires a local *liteorm.DB opened by dialect/sqlite; use liteorm.ExplainPlan for remote sessions", ErrUnsupportedBackend)
 	}
 	sc, err := g.Conn(ctx)
 	if err != nil {
@@ -41,7 +42,7 @@ func ExplainPlanNative(ctx context.Context, sess liteorm.Session, query string, 
 	rawErr := sc.Raw(func(dc any) error {
 		c, ok := dc.(*gosqlite.Conn)
 		if !ok {
-			return fmt.Errorf("liteorm/sqlite: unexpected driver conn %T", dc)
+			return fmt.Errorf("sqlite: unexpected driver conn %T", dc)
 		}
 		ds, err := c.Prepare(query)
 		if err != nil {
@@ -50,14 +51,14 @@ func ExplainPlanNative(ctx context.Context, sess liteorm.Session, query string, 
 		defer func() { _ = ds.Close() }()
 		es, ok := ds.(explainStmt)
 		if !ok {
-			return errors.New("liteorm/sqlite: this gosqlite build does not support statement EXPLAIN (needs SQLite 3.46+)")
+			return errors.New("sqlite: this gosqlite build does not support statement EXPLAIN (needs SQLite 3.46+)")
 		}
 		if err := es.Explain(gosqlite.ExplainQueryPlan); err != nil {
 			return err
 		}
 		qs, ok := ds.(driver.StmtQueryContext)
 		if !ok {
-			return errors.New("liteorm/sqlite: gosqlite statement is not a driver.StmtQueryContext")
+			return errors.New("sqlite: gosqlite statement is not a driver.StmtQueryContext")
 		}
 		nvs, err := namedValues(args)
 		if err != nil {
@@ -70,7 +71,7 @@ func ExplainPlanNative(ctx context.Context, sess liteorm.Session, query string, 
 		defer func() { _ = rows.Close() }()
 		cols := rows.Columns()
 		if len(cols) < 3 {
-			return fmt.Errorf("liteorm/sqlite: unexpected EXPLAIN QUERY PLAN columns %v", cols)
+			return fmt.Errorf("sqlite: unexpected EXPLAIN QUERY PLAN columns %v", cols)
 		}
 		dest := make([]driver.Value, len(cols))
 		for {
@@ -102,7 +103,7 @@ func namedValues(args []any) ([]driver.NamedValue, error) {
 	for i, a := range args {
 		v, err := driver.DefaultParameterConverter.ConvertValue(a)
 		if err != nil {
-			return nil, fmt.Errorf("liteorm/sqlite: explain arg %d: %w", i+1, err)
+			return nil, fmt.Errorf("sqlite: explain arg %d: %w", i+1, err)
 		}
 		nvs[i] = driver.NamedValue{Ordinal: i + 1, Value: v}
 	}

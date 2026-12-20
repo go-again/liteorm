@@ -2,6 +2,7 @@ package liteorm
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"liteorm.org/internal/sqlgen"
@@ -64,9 +65,16 @@ func TestDBTransactionsAndClose(t *testing.T) {
 }
 
 func TestDBBeginWithoutBeginner(t *testing.T) {
+	ctx := context.Background()
 	db := New(noTxConn{}, sqlgen.SQLite)
-	if _, err := db.Begin(context.Background()); err == nil {
-		t.Error("Begin on a backend that is not a Beginner must error")
+	if _, err := db.Begin(ctx); !errors.Is(err, ErrNoTransactions) {
+		t.Errorf("Begin on a backend that is not a Beginner = %v, want ErrNoTransactions", err)
+	}
+	if _, err := db.BeginTx(ctx, TxOptions{ReadOnly: true}); !errors.Is(err, ErrNoTransactions) {
+		t.Errorf("BeginTx on a backend that is not a Beginner = %v, want ErrNoTransactions", err)
+	}
+	if err := Transaction(ctx, db, func(*BoundTx) error { return nil }); !errors.Is(err, ErrNoTransactions) {
+		t.Errorf("Transaction on a backend that is not a Beginner = %v, want ErrNoTransactions", err)
 	}
 	// Close on a non-Closer backend is a no-op, not an error.
 	if err := db.Close(); err != nil {

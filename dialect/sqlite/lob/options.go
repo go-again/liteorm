@@ -6,6 +6,7 @@ import (
 
 	"gosqlite.org/blobstore"
 	liteorm "liteorm.org"
+	"liteorm.org/dialect/sqlite"
 	"liteorm.org/orm"
 )
 
@@ -75,7 +76,7 @@ func (o objOptions) createOpts() []blobstore.CreateOption {
 func SetCompression[T any](ctx context.Context, sess liteorm.Session, row *T, field string, c orm.Compression) error {
 	l, ok := localOf(sess)
 	if !ok {
-		return ErrUnsupportedBackend
+		return sqlite.ErrUnsupportedBackend
 	}
 	b, err := bind[T](field)
 	if err != nil {

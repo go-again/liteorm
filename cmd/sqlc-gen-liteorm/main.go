@@ -34,7 +34,7 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "sqlc-gen-liteorm:", err)
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
@@ -42,11 +42,11 @@ func main() {
 func run() error {
 	in, err := io.ReadAll(os.Stdin)
 	if err != nil {
-		return err
+		return fmt.Errorf("sqlc-gen-liteorm: read request: %w", err)
 	}
 	var req plugin.GenerateRequest
 	if err := proto.Unmarshal(in, &req); err != nil {
-		return fmt.Errorf("unmarshal GenerateRequest: %w", err)
+		return fmt.Errorf("sqlc-gen-liteorm: unmarshal GenerateRequest: %w", err)
 	}
 	resp, err := generate(&req)
 	if err != nil {
@@ -54,8 +54,10 @@ func run() error {
 	}
 	out, err := proto.Marshal(resp)
 	if err != nil {
-		return fmt.Errorf("marshal GenerateResponse: %w", err)
+		return fmt.Errorf("sqlc-gen-liteorm: marshal GenerateResponse: %w", err)
 	}
-	_, err = os.Stdout.Write(out)
-	return err
+	if _, err := os.Stdout.Write(out); err != nil {
+		return fmt.Errorf("sqlc-gen-liteorm: write response: %w", err)
+	}
+	return nil
 }

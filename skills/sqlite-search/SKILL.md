@@ -5,7 +5,7 @@ description: Use when adding or querying vector (sqlite-vec), full-text (FTS5), 
 
 # SQLite search
 
-Import `liteorm.org/dialect/sqlite/search`. These features are SQLite-only and capability-gated: `search.For[T]` takes any SQLite session (the DB, a transaction, a pinned connection, a remote quicSQL handle), the low-level constructors need the DB opened in-process by `liteorm.org/dialect/sqlite`, and both return `search.ErrUnsupportedBackend` for any other dialect. Every index is a sidecar table keyed by the model's primary key.
+Import `liteorm.org/dialect/sqlite/search`. These features are SQLite-only and capability-gated: `search.For[T]` takes any SQLite session (the DB, a transaction, a pinned connection, a remote quicSQL handle), the low-level constructors need the DB opened in-process by `liteorm.org/dialect/sqlite`, and both return `sqlite.ErrUnsupportedBackend` for any other dialect. Every index is a sidecar table keyed by the model's primary key.
 
 ## Declarative (recommended)
 
@@ -142,7 +142,7 @@ On an INTEGER PRIMARY KEY table `rowid` is an alias of the PK column, so a Rowid
 - Full-text requires an `int64` primary key (FTS5 is keyed by the integer rowid; a string-PK model errors at migrate). Vector search supports both `int64` and string PKs.
 - `search.OpenVector` attaches to `float32` sidecars only; search an `int8`/`bit` index through `search.For[T]`, which uses the declared encoding. Hook sync quantizes a `[]float32` embedding into an `int8`/`bit` sidecar; a trigger copies the base column unchanged, so a trigger-mode `int8`/`bit` index expects that column to hold already-encoded vectors.
 - A declared vector index defaults to `orm.Cosine`; the low-level `NewVector`/`OpenVector` take the metric explicitly (zero value `search.L2`).
-- A search on a non-SQLite session (Postgres, MySQL, SQL Server) returns `ErrUnsupportedBackend`; the low-level constructors also return it for a transaction or remote session.
+- A search on a non-SQLite session (Postgres, MySQL, SQL Server) returns `sqlite.ErrUnsupportedBackend`; the low-level constructors also return it for a transaction or remote session.
 - **Virtual tables don't honor `ON CONFLICT`.** A vtab's `xUpdate` callback sees an INSERT but not the statement's `ON CONFLICT … DO NOTHING` clause (spellfix1, FTS5, sqlite-vec all ignore it), so an `Upsert(..., OnConflict(...).DoNothing())` against a vtab won't dedup. For idempotent inserts use `Create` and swallow the duplicate — `if err := repo.Create(ctx, &v); err != nil && !errors.Is(err, liteorm.ErrUniqueViolation) { return err }` — or, for a spellfix1 vocabulary, `search.NewSpellfix(...).Add(ctx, words...)`, whose vocabulary is a set — the spellfix1 virtual table drops duplicate words.
 
 ## Deeper

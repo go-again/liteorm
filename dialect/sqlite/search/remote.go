@@ -24,13 +24,13 @@ import (
 // dialect/sqlite uses the native vec/fts handles (false). Any other SQLite
 // session — a remote quicSQL handle, a transaction, a pinned connection — runs the
 // searches as SQL through the session (true). A session on another dialect has no
-// vec0/fts5 sidecars and returns ErrUnsupportedBackend.
+// vec0/fts5 sidecars and returns sqlite.ErrUnsupportedBackend.
 func runsAsSQL(sess liteorm.Session) (bool, error) {
 	if _, ok := sqlite.Conn(sess); ok {
 		return false, nil
 	}
 	if sess.Dialect() != sqlgen.SQLite {
-		return false, ErrUnsupportedBackend
+		return false, sqlite.ErrUnsupportedBackend
 	}
 	return true, nil
 }

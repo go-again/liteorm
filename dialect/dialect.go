@@ -356,7 +356,7 @@ func parseEnum(what string, tokens []string, tok string) (uint8, error) {
 	if i := slices.Index(tokens, tok); i >= 0 {
 		return uint8(i), nil
 	}
-	return 0, fmt.Errorf("unknown %s %q (want %s)", what, tok, strings.Join(tokens, ", "))
+	return 0, fmt.Errorf("dialect: unknown %s %q (want %s)", what, tok, strings.Join(tokens, ", "))
 }
 
 // String returns the sync token: "triggers" or "hooks".

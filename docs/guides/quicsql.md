@@ -46,7 +46,7 @@ db := sqlite.WrapDB(sql.OpenDB(sqldriver.OpenConnectorClient(qc, "app")))
 
 ## Remote feature scope
 
-This is the one statement of what the SQLite subpackages do over a remote handle; the other guides link here. Everything not listed as remote returns the package's `ErrUnsupportedBackend` on a remote session.
+This is the one statement of what the SQLite subpackages do over a remote handle; the other guides link here. Everything not listed as remote returns `sqlite.ErrUnsupportedBackend` on a remote session.
 
 | Package | Works remotely | Local only |
 | --- | --- | --- |

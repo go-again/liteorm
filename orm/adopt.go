@@ -51,7 +51,8 @@ type PreviousTableNamer interface {
 // under it, so concurrent processes adopting the same table serialise and the
 // later one finds nothing left to do, and a failure part way rolls every change
 // back. When the check under table locks needs a table that wasn't locked, the
-// attempt is rolled back and planned again, at most three times before an error.
+// attempt is rolled back and planned again, at most three times before an error
+// matching ErrAdoptionContended.
 // MySQL commits each DDL statement implicitly, so there the drop and rename run
 // unprotected: run AutoMigrate from one process at a time, and expect a failure
 // part way to leave the earlier statements applied (re-running then finishes the
@@ -116,6 +117,13 @@ func adoptPreviousTables(ctx context.Context, sess liteorm.Session, schemas []*S
 // lock change between planning and locking.
 const adoptAttempts = 3
 
+// ErrAdoptionContended is returned by AutoMigrate and AutoMigrateAll when they
+// give up adopting previous tables because other sessions kept creating or
+// dropping the tables the adoption has to lock, so every plan went stale before
+// it could be applied. Every attempt was rolled back, so nothing changed: run
+// AutoMigrate again once the concurrent schema changes have finished.
+var ErrAdoptionContended = errors.New("orm: adopt previous tables: the tables to lock kept changing as other sessions created or dropped them")
+
 // adopt plans the adoptions for targets and applies them. On a dialect with
 // transactional DDL and a lock statement, and a session that can open a
 // transaction (or a savepoint), the apply runs in one: take the write lock, plan
@@ -148,7 +156,7 @@ func adopt(ctx context.Context, sess liteorm.Session, targets []adoptTarget) err
 			return fmt.Errorf("orm: adopt previous tables: %w", le)
 		}
 		if attempt == adoptAttempts {
-			return fmt.Errorf("orm: adopt previous tables: the tables to lock changed between planning and locking %d times in a row, as other sessions created or dropped them (last: %w); run AutoMigrate again once concurrent schema changes have finished", adoptAttempts, stale)
+			return fmt.Errorf("%w (%d attempts, the last: %w); run AutoMigrate again once concurrent schema changes have finished", ErrAdoptionContended, adoptAttempts, stale)
 		}
 		if stale, err = adoptLocked(ctx, b, targets, plans); err != nil || stale == nil {
 			return err
@@ -260,7 +268,7 @@ func planAdoptions(ctx context.Context, sess liteorm.Session, targets []adoptTar
 		return nil, nil
 	}
 	if _, ok := d.(dialect.TableLister); !ok {
-		return nil, fmt.Errorf("orm: previous table names are declared, but dialect %q cannot list tables to adopt one", d.Name())
+		return nil, fmt.Errorf("orm: cannot adopt previous tables: dialect %q cannot list tables", d.Name())
 	}
 	names, err := schemaTables(ctx, sess)
 	if err != nil {
@@ -283,7 +291,7 @@ func planAdoptions(ctx context.Context, sess liteorm.Session, targets []adoptTar
 		}
 		key := tables.key(a.from)
 		if other, dup := claimed[key]; dup {
-			return nil, fmt.Errorf("orm: %q is declared as a previous table of both %q and %q; only one model can adopt it", a.from, other, a.to)
+			return nil, fmt.Errorf("orm: cannot adopt %q: it is declared as a previous table of both %q and %q; only one model can adopt it", a.from, other, a.to)
 		}
 		if current.has(a.from) {
 			return nil, fmt.Errorf("orm: cannot adopt %q as %q: %q is also the current table of another model in this call", a.from, a.to, a.from)
@@ -306,7 +314,7 @@ func previousTableCandidates(s *Schema, extra []string, fold bool) ([]string, er
 	var out []string
 	for _, n := range names {
 		if strings.TrimSpace(n) == "" {
-			return nil, fmt.Errorf("orm: %s: empty previous table name", s.Table)
+			return nil, fmt.Errorf("orm: cannot adopt a previous table for %q: empty previous table name", s.Table)
 		}
 		if seen.has(n) {
 			continue
@@ -494,15 +502,15 @@ func execAdoptions(ctx context.Context, sess liteorm.Session, plans []*adoption)
 				}
 			}
 			if len(still) > 0 {
-				return fmt.Errorf("orm: adopt previous table: drop empty %q: %w; foreign keys in %s still reference it (a table that is not being adopted, or empty current tables that reference each other in a cycle): drop those constraints or tables, then run AutoMigrate again", t, err, strings.Join(still, ", "))
+				return fmt.Errorf("orm: adopt previous tables: drop empty %q: %w; foreign keys in %s still reference it (a table that is not being adopted, or empty current tables that reference each other in a cycle): drop those constraints or tables, then run AutoMigrate again", t, err, strings.Join(still, ", "))
 			}
-			return fmt.Errorf("orm: adopt previous table: drop empty %q: %w", t, err)
+			return fmt.Errorf("orm: adopt previous tables: drop empty %q: %w", t, err)
 		}
 		dropped.names = append(dropped.names, t)
 	}
 	for _, a := range plans {
 		if _, err := sess.ExecContext(ctx, d.(dialect.TableRenamer).RenameTableSQL(a.from, a.to)); err != nil {
-			return fmt.Errorf("orm: adopt %q as %q: %w", a.from, a.to, err)
+			return fmt.Errorf("orm: adopt previous tables: rename %q to %q: %w", a.from, a.to, err)
 		}
 	}
 	return nil

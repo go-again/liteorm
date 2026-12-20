@@ -51,7 +51,7 @@ func TestRemote_WriteFromRejectsOptions(t *testing.T) {
 		{"WithVersioning", lob.WithVersioning(lob.Policy{KeepVersions: 2})},
 	} {
 		_, err := lob.WriteFrom(ctx, db, d, "Content", strings.NewReader("x"), c.opt)
-		if !errors.Is(err, lob.ErrUnsupportedBackend) || !strings.Contains(err.Error(), c.name) {
+		if !errors.Is(err, sqlite.ErrUnsupportedBackend) || !strings.Contains(err.Error(), c.name) {
 			t.Fatalf("%s: err = %v, want ErrUnsupportedBackend naming the option", c.name, err)
 		}
 	}
@@ -82,17 +82,17 @@ func TestRemote_OtherDialectUnsupported(t *testing.T) {
 	db := sqladapter.Open(sdb, sqlgen.MySQL, func(err error) error { return err })
 	defer db.Close()
 	d := &ovdoc{ID: 1}
-	if _, err := lob.WriteFrom(ctx, db, d, "Content", strings.NewReader("x")); !errors.Is(err, lob.ErrUnsupportedBackend) {
+	if _, err := lob.WriteFrom(ctx, db, d, "Content", strings.NewReader("x")); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
 		t.Errorf("WriteFrom: err = %v, want ErrUnsupportedBackend", err)
 	}
 	d.Content = orm.LOB(7)
-	if _, err := lob.ReadAll(ctx, db, d, "Content"); !errors.Is(err, lob.ErrUnsupportedBackend) {
+	if _, err := lob.ReadAll(ctx, db, d, "Content"); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
 		t.Errorf("ReadAll: err = %v, want ErrUnsupportedBackend", err)
 	}
-	if _, err := lob.Size(ctx, db, d, "Content"); !errors.Is(err, lob.ErrUnsupportedBackend) {
+	if _, err := lob.Size(ctx, db, d, "Content"); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
 		t.Errorf("Size: err = %v, want ErrUnsupportedBackend", err)
 	}
-	if err := lob.Drop(ctx, db, d, "Content"); !errors.Is(err, lob.ErrUnsupportedBackend) {
+	if err := lob.Drop(ctx, db, d, "Content"); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
 		t.Errorf("Drop: err = %v, want ErrUnsupportedBackend", err)
 	}
 	if calls := srv.Calls(); len(calls) != 0 {

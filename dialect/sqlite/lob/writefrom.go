@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect/sqlite"
 )
 
 // WriteFrom streams r into the row's content starting at offset 0, allocating the
@@ -19,13 +20,13 @@ import (
 //
 // Over a remote (quicSQL) session, objects take the options the field's store
 // was provisioned with (its lob tag); per-call options cannot be applied there,
-// so passing any returns an error wrapping ErrUnsupportedBackend that names the
-// option, before anything is written.
+// so passing any returns an error wrapping [sqlite.ErrUnsupportedBackend] that
+// names the option, before anything is written.
 func WriteFrom[T any](ctx context.Context, sess liteorm.Session, row *T, field string, r io.Reader, opts ...Option) (int64, error) {
 	if db, ok := remoteOf(sess); ok { // remote quicSQL session
 		if names := collect(opts).names(); len(names) > 0 {
 			return 0, fmt.Errorf("%w: %s not supported by remote WriteFrom; set the default in the field's lob tag",
-				ErrUnsupportedBackend, strings.Join(names, ", "))
+				sqlite.ErrUnsupportedBackend, strings.Join(names, ", "))
 		}
 		b, err := bind[T](field)
 		if err != nil {
@@ -35,7 +36,7 @@ func WriteFrom[T any](ctx context.Context, sess liteorm.Session, row *T, field s
 	}
 	l, ok := localOf(sess)
 	if !ok {
-		return 0, ErrUnsupportedBackend
+		return 0, sqlite.ErrUnsupportedBackend
 	}
 	b, err := bind[T](field)
 	if err != nil {

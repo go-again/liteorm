@@ -160,7 +160,7 @@ func openMemory(cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error
 		}
 	}
 	_ = g.Close()
-	return nil, fmt.Errorf("liteorm/sqlite: open in-memory keeper connection: %w", err)
+	return nil, fmt.Errorf("sqlite: open in-memory keeper connection: %w", err)
 }
 
 // closers closes each in order, returning the first error.
@@ -236,21 +236,36 @@ func Conn(sess liteorm.Session) (*gosqlite.DB, bool) {
 	return c.gdb, true
 }
 
+// ErrUnsupportedBackend is returned, before any statement runs, when a session
+// cannot carry a SQLite-specific operation of this package or of its search, lob
+// and changeset subpackages: a session on another dialect, a transaction or
+// remote handle where the operation needs the database opened in-process by this
+// package, or a remote handle that cannot run the operation over the wire. Each
+// operation's documentation says which sessions it takes; an error that names
+// the operation or option wraps this sentinel.
+var ErrUnsupportedBackend = errors.New("sqlite: session does not support this operation")
+
+var (
+	errNoPin     = fmt.Errorf("%w: Pin requires a *liteorm.DB opened by dialect/sqlite", ErrUnsupportedBackend)
+	errNoPinConn = fmt.Errorf("%w: PinConn requires a *liteorm.DB opened by dialect/sqlite", ErrUnsupportedBackend)
+)
+
 // Pin acquires a single dedicated connection from sess's pool and returns it
 // both as a liteorm.Session (so liteorm repos and raw exec run on exactly this
 // physical connection) and as the gosqlite *Conn — the receiver for connection-
 // scoped features such as the SESSION/changeset extension. Call release when
 // done to return the connection to the pool; until then the *Conn stays valid.
-// sess must be a *liteorm.DB opened by this package (not a transaction). The
-// bound DB inherits sess's logger, WithSQLArgs and observers.
+// sess must be a *liteorm.DB opened by this package (not a transaction); any
+// other session returns an error wrapping ErrUnsupportedBackend. The bound DB
+// inherits sess's logger, WithSQLArgs and observers.
 func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosqlite.Conn, release func() error, err error) {
 	parent, ok := sess.(*liteorm.DB)
 	if !ok {
-		return nil, nil, nil, errors.New("liteorm/sqlite: Pin requires a *liteorm.DB opened by dialect/sqlite")
+		return nil, nil, nil, errNoPin
 	}
 	g, ok := Conn(parent)
 	if !ok {
-		return nil, nil, nil, errors.New("liteorm/sqlite: Pin requires a *liteorm.DB opened by dialect/sqlite")
+		return nil, nil, nil, errNoPin
 	}
 	sc, err := g.Conn(ctx)
 	if err != nil {
@@ -259,7 +274,7 @@ func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosq
 	if err := sc.Raw(func(driverConn any) error {
 		c, ok := driverConn.(*gosqlite.Conn)
 		if !ok {
-			return fmt.Errorf("liteorm/sqlite: unexpected driver conn %T", driverConn)
+			return fmt.Errorf("sqlite: unexpected driver conn %T", driverConn)
 		}
 		gc = c
 		return nil
@@ -288,16 +303,17 @@ func inheritOptions(parent *liteorm.DB) []liteorm.Option {
 // writes can join a transaction the caller drives on this connection (it is how
 // liteorm.org/dialect/sqlite/lob's InTx makes content writes atomic with the row).
 // Call release to return the connection to the pool. sess must be a *liteorm.DB
-// opened by this package; the bound DB inherits sess's logger, WithSQLArgs and
+// opened by this package; any other session returns an error wrapping
+// ErrUnsupportedBackend. The bound DB inherits sess's logger, WithSQLArgs and
 // observers.
 func PinConn(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, sc *sql.Conn, release func() error, err error) {
 	parent, ok := sess.(*liteorm.DB)
 	if !ok {
-		return nil, nil, nil, errors.New("liteorm/sqlite: PinConn requires a *liteorm.DB opened by dialect/sqlite")
+		return nil, nil, nil, errNoPinConn
 	}
 	g, ok := Conn(parent)
 	if !ok {
-		return nil, nil, nil, errors.New("liteorm/sqlite: PinConn requires a *liteorm.DB opened by dialect/sqlite")
+		return nil, nil, nil, errNoPinConn
 	}
 	sc, err = g.Conn(ctx)
 	if err != nil {

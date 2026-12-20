@@ -124,7 +124,7 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
 			return err
 		}
 		if len(update) == 0 {
-			return fmt.Errorf("liteorm: upsert has no columns to update")
+			return fmt.Errorf("query: upsert has no columns to update")
 		}
 	}
 	row, err := scan.EncodeValues(v, cols)
@@ -150,7 +150,7 @@ func checkUpsertUpdate[T any](update, inserted, updatable []string) error {
 			continue
 		}
 		if !slices.Contains(inserted, u) || !slices.Contains(updatable, u) {
-			return fmt.Errorf("liteorm: upsert on %q cannot update column %q: its field is not both creatable and updatable", tableName[T](), u)
+			return fmt.Errorf("query: upsert on %q cannot update column %q: its field is not both creatable and updatable", tableName[T](), u)
 		}
 	}
 	return nil
@@ -328,10 +328,10 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	}
 	pks := scan.PrimaryKeys[T]()
 	if len(pks) == 0 {
-		return zero, fmt.Errorf("liteorm: type %T has no primary key", zero)
+		return zero, fmt.Errorf("query: type %T has no primary key", zero)
 	}
 	if len(keys) != len(pks) {
-		return zero, fmt.Errorf("liteorm: Get on %T needs %d primary-key value(s), got %d", zero, len(pks), len(keys))
+		return zero, fmt.Errorf("query: Get on %T needs %d primary-key value(s), got %d", zero, len(pks), len(keys))
 	}
 	q := Select[T](r.sess)
 	d := r.sess.Dialect()
@@ -358,7 +358,7 @@ func pkWhereExprs[T any](v *T, pks []string, d dialect.Dialect) []sqlgen.Expr {
 func (r *Repo[T]) Update(ctx context.Context, v *T) error {
 	pks := scan.PrimaryKeys[T]()
 	if len(pks) == 0 {
-		return fmt.Errorf("liteorm: type %T has no primary key", *v)
+		return fmt.Errorf("query: type %T has no primary key", *v)
 	}
 	cols := scan.UpdateColumns[T]()
 	vals, err := scan.EncodeValues(v, cols)
@@ -392,10 +392,10 @@ func (r *Repo[T]) Delete(ctx context.Context, keys ...any) error {
 	}
 	pks := scan.PrimaryKeys[T]()
 	if len(pks) == 0 {
-		return fmt.Errorf("liteorm: type %T has no primary key", zero)
+		return fmt.Errorf("query: type %T has no primary key", zero)
 	}
 	if len(keys) != len(pks) {
-		return fmt.Errorf("liteorm: Delete on %T needs %d primary-key value(s), got %d", zero, len(pks), len(keys))
+		return fmt.Errorf("query: Delete on %T needs %d primary-key value(s), got %d", zero, len(pks), len(keys))
 	}
 	d := r.sess.Dialect()
 	where := make([]sqlgen.Expr, len(pks))

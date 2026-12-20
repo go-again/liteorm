@@ -7,6 +7,7 @@ import (
 
 	"gosqlite.org/blobstore"
 	"liteorm.org"
+	"liteorm.org/dialect/sqlite"
 )
 
 // Object is a stored large object as reported by the enumeration functions: its
@@ -22,8 +23,8 @@ type Object struct {
 
 // enumStore resolves the blobstore backing T's LOB field on a local SQLite
 // session opened by liteorm.org/dialect/sqlite; a remote (quicSQL) session
-// yields ErrUnsupportedBackend, since blob enumeration is not exposed over the
-// wire.
+// yields sqlite.ErrUnsupportedBackend, since blob enumeration is not exposed
+// over the wire.
 func enumStore[T any](sess liteorm.Session, field string) (*blobstore.Store, error) {
 	b, err := bind[T](field)
 	if err != nil {
@@ -31,7 +32,7 @@ func enumStore[T any](sess liteorm.Session, field string) (*blobstore.Store, err
 	}
 	l, ok := localOf(sess)
 	if !ok {
-		return nil, ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedBackend
 	}
 	return l.storeForField(b)
 }
