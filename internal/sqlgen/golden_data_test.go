@@ -1,0 +1,128 @@
+package sqlgen_test
+
+// Golden render output, pinned so refactors of the renderers stay byte-identical.
+
+var insertGolden = map[string]map[string]string{
+	"single row": {
+		"sqlite":   `INSERT INTO "t" ("a") VALUES (?)`,
+		"postgres": `INSERT INTO "t" ("a") VALUES ($1)`,
+		"mysql":    "INSERT INTO `t` (`a`) VALUES (?)",
+		"mssql":    `INSERT INTO [t] ([a]) VALUES (@p1)`,
+	},
+	"multi row": {
+		"sqlite":   `INSERT INTO "t" ("a", "b", "c") VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)`,
+		"postgres": `INSERT INTO "t" ("a", "b", "c") VALUES ($1, $2, $3), ($4, $5, $6), ($7, $8, $9)`,
+		"mysql":    "INSERT INTO `t` (`a`, `b`, `c`) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)",
+		"mssql":    `INSERT INTO [t] ([a], [b], [c]) VALUES (@p1, @p2, @p3), (@p4, @p5, @p6), (@p7, @p8, @p9)`,
+	},
+	"multi row returning": {
+		"sqlite":   `INSERT INTO "t" ("a", "b", "c") VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?) RETURNING "id", "a"`,
+		"postgres": `INSERT INTO "t" ("a", "b", "c") VALUES ($1, $2, $3), ($4, $5, $6), ($7, $8, $9) RETURNING "id", "a"`,
+		"mysql":    "INSERT INTO `t` (`a`, `b`, `c`) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)",
+		"mssql":    `DECLARE @inserted TABLE ([id] BIGINT, [a] NVARCHAR(MAX)); INSERT INTO [t] ([a], [b], [c]) OUTPUT INSERTED.[id], INSERTED.[a] INTO @inserted VALUES (@p1, @p2, @p3), (@p4, @p5, @p6), (@p7, @p8, @p9); SELECT [id], [a] FROM @inserted`,
+	},
+	"upsert multi": {
+		"sqlite":   `INSERT INTO "t" ("a", "b", "c") VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?) ON CONFLICT ("a", "b") DO UPDATE SET "b" = EXCLUDED."b", "c" = EXCLUDED."c"`,
+		"postgres": `INSERT INTO "t" ("a", "b", "c") VALUES ($1, $2, $3), ($4, $5, $6), ($7, $8, $9) ON CONFLICT ("a", "b") DO UPDATE SET "b" = EXCLUDED."b", "c" = EXCLUDED."c"`,
+		"mysql":    "INSERT INTO `t` (`a`, `b`, `c`) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?) ON DUPLICATE KEY UPDATE `b` = VALUES(`b`), `c` = VALUES(`c`)",
+		"mssql":    `MERGE INTO [t] WITH (HOLDLOCK) AS tgt USING (VALUES (@p1, @p2, @p3), (@p4, @p5, @p6), (@p7, @p8, @p9)) AS src ([a], [b], [c]) ON tgt.[a] = src.[a] AND tgt.[b] = src.[b] WHEN MATCHED THEN UPDATE SET tgt.[b] = src.[b], tgt.[c] = src.[c] WHEN NOT MATCHED THEN INSERT ([a], [b], [c]) VALUES (src.[a], src.[b], src.[c]);`,
+	},
+	"upsert multi returning": {
+		"sqlite":   `INSERT INTO "t" ("a", "b", "c") VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?) ON CONFLICT ("a", "b") DO UPDATE SET "c" = EXCLUDED."c" RETURNING "id", "a"`,
+		"postgres": `INSERT INTO "t" ("a", "b", "c") VALUES ($1, $2, $3), ($4, $5, $6), ($7, $8, $9) ON CONFLICT ("a", "b") DO UPDATE SET "c" = EXCLUDED."c" RETURNING "id", "a"`,
+		"mysql":    "INSERT INTO `t` (`a`, `b`, `c`) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?) ON DUPLICATE KEY UPDATE `c` = VALUES(`c`)",
+		"mssql":    `DECLARE @inserted TABLE ([id] BIGINT, [a] NVARCHAR(MAX)); MERGE INTO [t] WITH (HOLDLOCK) AS tgt USING (VALUES (@p1, @p2, @p3), (@p4, @p5, @p6), (@p7, @p8, @p9)) AS src ([a], [b], [c]) ON tgt.[a] = src.[a] AND tgt.[b] = src.[b] WHEN MATCHED THEN UPDATE SET tgt.[c] = src.[c] WHEN NOT MATCHED THEN INSERT ([a], [b], [c]) VALUES (src.[a], src.[b], src.[c]) OUTPUT INSERTED.[id], INSERTED.[a] INTO @inserted; SELECT [id], [a] FROM @inserted`,
+	},
+	"nothing multi": {
+		"sqlite":   `INSERT INTO "t" ("a", "b", "c") VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?) ON CONFLICT ("b", "a") DO NOTHING`,
+		"postgres": `INSERT INTO "t" ("a", "b", "c") VALUES ($1, $2, $3), ($4, $5, $6), ($7, $8, $9) ON CONFLICT ("b", "a") DO NOTHING`,
+		"mysql":    "INSERT INTO `t` (`a`, `b`, `c`) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?) ON DUPLICATE KEY UPDATE `b` = `b`",
+		"mssql":    `MERGE INTO [t] WITH (HOLDLOCK) AS tgt USING (VALUES (@p1, @p2, @p3), (@p4, @p5, @p6), (@p7, @p8, @p9)) AS src ([a], [b], [c]) ON tgt.[b] = src.[b] AND tgt.[a] = src.[a] WHEN NOT MATCHED THEN INSERT ([a], [b], [c]) VALUES (src.[a], src.[b], src.[c]);`,
+	},
+	"nothing returning": {
+		"sqlite":   `INSERT INTO "t" ("a", "b", "c") VALUES (?, ?, ?) ON CONFLICT ("a") DO NOTHING RETURNING "id", "a"`,
+		"postgres": `INSERT INTO "t" ("a", "b", "c") VALUES ($1, $2, $3) ON CONFLICT ("a") DO NOTHING RETURNING "id", "a"`,
+		"mysql":    "INSERT INTO `t` (`a`, `b`, `c`) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE `a` = `a`",
+		"mssql":    `DECLARE @inserted TABLE ([id] BIGINT, [a] NVARCHAR(MAX)); MERGE INTO [t] WITH (HOLDLOCK) AS tgt USING (VALUES (@p1, @p2, @p3)) AS src ([a], [b], [c]) ON tgt.[a] = src.[a] WHEN NOT MATCHED THEN INSERT ([a], [b], [c]) VALUES (src.[a], src.[b], src.[c]) OUTPUT INSERTED.[id], INSERTED.[a] INTO @inserted; SELECT [id], [a] FROM @inserted`,
+	},
+	"update no target": {
+		"sqlite":   `INSERT INTO "t" ("a", "b", "c") VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET "b" = EXCLUDED."b"`,
+		"postgres": `INSERT INTO "t" ("a", "b", "c") VALUES ($1, $2, $3) ON CONFLICT DO UPDATE SET "b" = EXCLUDED."b"`,
+		"mysql":    "INSERT INTO `t` (`a`, `b`, `c`) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE `b` = VALUES(`b`)",
+		"mssql":    `error: liteorm: upsert into "t" needs a conflict column on a MERGE dialect`,
+	},
+	"nothing no target": {
+		"sqlite":   `INSERT INTO "t" ("a", "b", "c") VALUES (?, ?, ?) ON CONFLICT DO NOTHING RETURNING "id", "a"`,
+		"postgres": `INSERT INTO "t" ("a", "b", "c") VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING "id", "a"`,
+		"mysql":    `error: liteorm: DO NOTHING upsert on mysql needs a conflict column`,
+		"mssql":    `error: liteorm: upsert into "t" needs a conflict column on a MERGE dialect`,
+	},
+	"quoted identifiers": {
+		"sqlite":   "INSERT INTO \"t\"\"]`x\" (\"a\"\"q\", \"b]q\", \"c`q\") VALUES (?, ?, ?), (?, ?, ?) ON CONFLICT (\"a\"\"q\") DO UPDATE SET \"b]q\" = EXCLUDED.\"b]q\", \"c`q\" = EXCLUDED.\"c`q\" RETURNING \"c`q\"",
+		"postgres": "INSERT INTO \"t\"\"]`x\" (\"a\"\"q\", \"b]q\", \"c`q\") VALUES ($1, $2, $3), ($4, $5, $6) ON CONFLICT (\"a\"\"q\") DO UPDATE SET \"b]q\" = EXCLUDED.\"b]q\", \"c`q\" = EXCLUDED.\"c`q\" RETURNING \"c`q\"",
+		"mysql":    "INSERT INTO `t\"]``x` (`a\"q`, `b]q`, `c``q`) VALUES (?, ?, ?), (?, ?, ?) ON DUPLICATE KEY UPDATE `b]q` = VALUES(`b]q`), `c``q` = VALUES(`c``q`)",
+		"mssql":    "DECLARE @inserted TABLE ([c`q] INT); MERGE INTO [t\"]]`x] WITH (HOLDLOCK) AS tgt USING (VALUES (@p1, @p2, @p3), (@p4, @p5, @p6)) AS src ([a\"q], [b]]q], [c`q]) ON tgt.[a\"q] = src.[a\"q] WHEN MATCHED THEN UPDATE SET tgt.[b]]q] = src.[b]]q], tgt.[c`q] = src.[c`q] WHEN NOT MATCHED THEN INSERT ([a\"q], [b]]q], [c`q]) VALUES (src.[a\"q], src.[b]]q], src.[c`q]) OUTPUT INSERTED.[c`q] INTO @inserted; SELECT [c`q] FROM @inserted",
+	},
+	"returning types missing": {
+		"sqlite":   `INSERT INTO "t" ("a", "b", "c") VALUES (?, ?, ?) RETURNING "id", "a"`,
+		"postgres": `INSERT INTO "t" ("a", "b", "c") VALUES ($1, $2, $3) RETURNING "id", "a"`,
+		"mysql":    "INSERT INTO `t` (`a`, `b`, `c`) VALUES (?, ?, ?)",
+		"mssql":    `error: liteorm: INSERT into "t" returns 2 columns but has 0 returning types`,
+	},
+	"upsert returning types missing": {
+		"sqlite":   `INSERT INTO "t" ("a", "b", "c") VALUES (?, ?, ?) ON CONFLICT ("a") DO UPDATE SET "b" = EXCLUDED."b" RETURNING "id", "a"`,
+		"postgres": `INSERT INTO "t" ("a", "b", "c") VALUES ($1, $2, $3) ON CONFLICT ("a") DO UPDATE SET "b" = EXCLUDED."b" RETURNING "id", "a"`,
+		"mysql":    "INSERT INTO `t` (`a`, `b`, `c`) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE `b` = VALUES(`b`)",
+		"mssql":    `error: liteorm: INSERT into "t" returns 2 columns but has 0 returning types`,
+	},
+}
+
+var columnTypeGolden = map[string][3][4]string{
+	"bool":            {{"INTEGER", "BOOLEAN", "TINYINT(1)", "BIT"}, {"INTEGER", "BIGSERIAL", "TINYINT(1)", "BIT"}, {"INTEGER", "BOOLEAN", "TINYINT(1)", "BIT"}},
+	"int":             {{"INTEGER", "BIGINT", "BIGINT", "BIGINT"}, {"INTEGER", "BIGSERIAL", "BIGINT", "BIGINT"}, {"INTEGER", "BIGINT", "BIGINT", "BIGINT"}},
+	"int8":            {{"INTEGER", "INTEGER", "INT", "INT"}, {"INTEGER", "BIGSERIAL", "INT", "INT"}, {"INTEGER", "INTEGER", "INT", "INT"}},
+	"int16":           {{"INTEGER", "INTEGER", "INT", "INT"}, {"INTEGER", "BIGSERIAL", "INT", "INT"}, {"INTEGER", "INTEGER", "INT", "INT"}},
+	"int32":           {{"INTEGER", "INTEGER", "INT", "INT"}, {"INTEGER", "BIGSERIAL", "INT", "INT"}, {"INTEGER", "INTEGER", "INT", "INT"}},
+	"int64":           {{"INTEGER", "BIGINT", "BIGINT", "BIGINT"}, {"INTEGER", "BIGSERIAL", "BIGINT", "BIGINT"}, {"INTEGER", "BIGINT", "BIGINT", "BIGINT"}},
+	"uint":            {{"INTEGER", "BIGINT", "BIGINT", "BIGINT"}, {"INTEGER", "BIGSERIAL", "BIGINT", "BIGINT"}, {"INTEGER", "BIGINT", "BIGINT", "BIGINT"}},
+	"uint8":           {{"INTEGER", "INTEGER", "INT", "INT"}, {"INTEGER", "BIGSERIAL", "INT", "INT"}, {"INTEGER", "INTEGER", "INT", "INT"}},
+	"uint16":          {{"INTEGER", "INTEGER", "INT", "INT"}, {"INTEGER", "BIGSERIAL", "INT", "INT"}, {"INTEGER", "INTEGER", "INT", "INT"}},
+	"uint32":          {{"INTEGER", "INTEGER", "INT", "INT"}, {"INTEGER", "BIGSERIAL", "INT", "INT"}, {"INTEGER", "INTEGER", "INT", "INT"}},
+	"uint64":          {{"INTEGER", "BIGINT", "BIGINT", "BIGINT"}, {"INTEGER", "BIGSERIAL", "BIGINT", "BIGINT"}, {"INTEGER", "BIGINT", "BIGINT", "BIGINT"}},
+	"float32":         {{"REAL", "DOUBLE PRECISION", "DOUBLE", "FLOAT"}, {"REAL", "BIGSERIAL", "DOUBLE", "FLOAT"}, {"REAL", "DOUBLE PRECISION", "DOUBLE", "FLOAT"}},
+	"float64":         {{"REAL", "DOUBLE PRECISION", "DOUBLE", "FLOAT"}, {"REAL", "BIGSERIAL", "DOUBLE", "FLOAT"}, {"REAL", "DOUBLE PRECISION", "DOUBLE", "FLOAT"}},
+	"[]byte":          {{"BLOB", "BYTEA", "BLOB", "VARBINARY(MAX)"}, {"BLOB", "BIGSERIAL", "BLOB", "VARBINARY(MAX)"}, {"BLOB", "BYTEA", "BLOB", "VARBINARY(MAX)"}},
+	"time.Time":       {{"TIMESTAMP", "TIMESTAMPTZ", "DATETIME", "DATETIME2"}, {"TIMESTAMP", "BIGSERIAL", "DATETIME", "DATETIME2"}, {"TIMESTAMP", "TIMESTAMPTZ", "DATETIME", "DATETIME2"}},
+	"string":          {{"TEXT", "TEXT", "VARCHAR(255)", "NVARCHAR(255)"}, {"TEXT", "BIGSERIAL", "VARCHAR(255)", "NVARCHAR(255)"}, {"TEXT", "TEXT", "VARCHAR(64)", "NVARCHAR(64)"}},
+	"":                {{"TEXT", "TEXT", "VARCHAR(255)", "NVARCHAR(255)"}, {"TEXT", "BIGSERIAL", "VARCHAR(255)", "NVARCHAR(255)"}, {"TEXT", "TEXT", "VARCHAR(64)", "NVARCHAR(64)"}},
+	"json.RawMessage": {{"TEXT", "TEXT", "VARCHAR(255)", "NVARCHAR(255)"}, {"TEXT", "BIGSERIAL", "VARCHAR(255)", "NVARCHAR(255)"}, {"TEXT", "TEXT", "VARCHAR(64)", "NVARCHAR(64)"}},
+	"[]string":        {{"TEXT", "TEXT", "VARCHAR(255)", "NVARCHAR(255)"}, {"TEXT", "BIGSERIAL", "VARCHAR(255)", "NVARCHAR(255)"}, {"TEXT", "TEXT", "VARCHAR(64)", "NVARCHAR(64)"}},
+	"uuid.UUID":       {{"TEXT", "TEXT", "VARCHAR(255)", "NVARCHAR(255)"}, {"TEXT", "BIGSERIAL", "VARCHAR(255)", "NVARCHAR(255)"}, {"TEXT", "TEXT", "VARCHAR(64)", "NVARCHAR(64)"}},
+	"*int64":          {{"TEXT", "TEXT", "VARCHAR(255)", "NVARCHAR(255)"}, {"TEXT", "BIGSERIAL", "VARCHAR(255)", "NVARCHAR(255)"}, {"TEXT", "TEXT", "VARCHAR(64)", "NVARCHAR(64)"}},
+	"Int64":           {{"TEXT", "TEXT", "VARCHAR(255)", "NVARCHAR(255)"}, {"TEXT", "BIGSERIAL", "VARCHAR(255)", "NVARCHAR(255)"}, {"TEXT", "TEXT", "VARCHAR(64)", "NVARCHAR(64)"}},
+}
+
+var outputTypeGolden = map[string]string{
+	"bool":            "BIT",
+	"int":             "BIGINT",
+	"int8":            "INT",
+	"int16":           "INT",
+	"int32":           "INT",
+	"int64":           "BIGINT",
+	"uint":            "BIGINT",
+	"uint8":           "INT",
+	"uint16":          "INT",
+	"uint32":          "INT",
+	"uint64":          "BIGINT",
+	"float32":         "FLOAT",
+	"float64":         "FLOAT",
+	"[]byte":          "VARBINARY(MAX)",
+	"time.Time":       "DATETIME2",
+	"string":          "NVARCHAR(MAX)",
+	"":                "NVARCHAR(MAX)",
+	"json.RawMessage": "NVARCHAR(MAX)",
+	"[]string":        "NVARCHAR(MAX)",
+	"uuid.UUID":       "NVARCHAR(MAX)",
+	"*int64":          "NVARCHAR(MAX)",
+	"Int64":           "NVARCHAR(MAX)",
+}
