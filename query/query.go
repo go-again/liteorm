@@ -14,6 +14,7 @@ package query
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"iter"
 	"reflect"
@@ -329,11 +330,7 @@ func (b *SelectBuilder[T]) ExplainPlan(ctx context.Context) (*liteorm.Plan, erro
 
 // All runs the query and returns all rows as typed T.
 func (b *SelectBuilder[T]) All(ctx context.Context) ([]T, error) {
-	q, args, err := b.buildSQL()
-	if err != nil {
-		return nil, err
-	}
-	rows, err := b.sess.QueryContext(ctx, q, args...)
+	rows, err := b.query(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -342,15 +339,62 @@ func (b *SelectBuilder[T]) All(ctx context.Context) ([]T, error) {
 
 // Iter runs the query and streams rows lazily as iter.Seq2[T, error].
 func (b *SelectBuilder[T]) Iter(ctx context.Context) iter.Seq2[T, error] {
-	q, args, err := b.buildSQL()
-	if err != nil {
-		return errSeq[T](err)
-	}
-	rows, err := b.sess.QueryContext(ctx, q, args...)
+	rows, err := b.query(ctx)
 	if err != nil {
 		return errSeq[T](err)
 	}
 	return scan.Iter[T](rows)
+}
+
+// query resolves and runs the query as built.
+func (b *SelectBuilder[T]) query(ctx context.Context) (liteorm.Rows, error) {
+	sel, err := b.resolved()
+	if err != nil {
+		return nil, err
+	}
+	return b.run(ctx, sel)
+}
+
+// queryProjected resolves the query and runs it with its select list replaced
+// by exprs, keeping its filters, order and paging.
+func (b *SelectBuilder[T]) queryProjected(ctx context.Context, exprs []sqlgen.Expr) (liteorm.Rows, error) {
+	sel, err := b.resolved()
+	if err != nil {
+		return nil, err
+	}
+	sel.Columns = nil
+	sel.ProjectionExprs = exprs
+	return b.run(ctx, sel)
+}
+
+// run builds sel, a resolved copy of the builder's select, for the session's
+// dialect and runs it.
+func (b *SelectBuilder[T]) run(ctx context.Context, sel sqlgen.Select) (liteorm.Rows, error) {
+	q, args, err := sel.Build(b.sess.Dialect())
+	if err != nil {
+		return nil, err
+	}
+	return b.sess.QueryContext(ctx, q, args...)
+}
+
+// wholeSet clears what never changes an aggregate over every matching row:
+// the order, limit, offset and row lock.
+func wholeSet(sel *sqlgen.Select) {
+	sel.OrderBy, sel.HasLimit, sel.HasOffset, sel.Lock = nil, false, false, nil
+}
+
+// scanScalar reads the first column of the first row of rows and closes them.
+// No row, or NULL, yields R's zero value.
+func scanScalar[R any](rows liteorm.Rows) (R, error) {
+	defer func() { _ = rows.Close() }()
+	var v sql.Null[R]
+	if rows.Next() {
+		if err := rows.Scan(&v); err != nil {
+			var zero R
+			return zero, err
+		}
+	}
+	return v.V, rows.Err()
 }
 
 // First returns the first matching row, or liteorm.ErrNoRows. It limits only
@@ -374,39 +418,28 @@ func (b *SelectBuilder[T]) Count(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	d := b.sess.Dialect()
 	// Order/limit/offset and any row lock never affect a count.
-	sel.OrderBy, sel.HasLimit, sel.HasOffset, sel.Lock = nil, false, false, nil
-	var q string
-	var args []any
+	wholeSet(&sel)
+	var rows liteorm.Rows
 	if len(sel.Union) > 0 || len(sel.GroupBy) > 0 || sel.Distinct || len(sel.DistinctOn) > 0 {
 		// A compound (UNION), grouped, or DISTINCT [ON] query can't be counted by
 		// swapping the projection — count over it as a derived table.
-		inner, ia, berr := sel.Build(d)
-		if berr != nil {
-			return 0, berr
-		}
-		q, args = "SELECT count(*) FROM ("+inner+") AS _cnt", ia
-	} else {
-		sel.Projection = []string{"count(*)"}
-		sel.Columns = nil
-		q, args, err = sel.Build(d)
+		inner, args, err := sel.Build(b.sess.Dialect())
 		if err != nil {
 			return 0, err
 		}
-	}
-	rows, err := b.sess.QueryContext(ctx, q, args...)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = rows.Close() }()
-	var n int64
-	if rows.Next() {
-		if err := rows.Scan(&n); err != nil {
+		rows, err = b.sess.QueryContext(ctx, "SELECT count(*) FROM ("+inner+") AS _cnt", args...)
+		if err != nil {
+			return 0, err
+		}
+	} else {
+		sel.Projection = []string{"count(*)"}
+		sel.Columns = nil
+		if rows, err = b.run(ctx, sel); err != nil {
 			return 0, err
 		}
 	}
-	return n, rows.Err()
+	return scanScalar[int64](rows)
 }
 
 // Exists reports whether any row matches.

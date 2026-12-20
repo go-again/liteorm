@@ -2,7 +2,6 @@ package query
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 
 	"liteorm.org/dialect"
@@ -181,22 +180,13 @@ func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], fields ...Fiel
 			return nil, err
 		}
 	}
-	sel, err := b.resolved()
-	if err != nil {
-		return nil, err
-	}
 	d := b.sess.Dialect()
-	sel.Columns = nil
-	sel.ProjectionExprs = make([]sqlgen.Expr, len(fields))
+	exprs := make([]sqlgen.Expr, len(fields))
 	for i, f := range fields {
 		s, a := f.render(d)
-		sel.ProjectionExprs[i] = sqlgen.Expr{SQL: s, Args: a}
+		exprs[i] = sqlgen.Expr{SQL: s, Args: a}
 	}
-	q, args, err := sel.Build(d)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := b.sess.QueryContext(ctx, q, args...)
+	rows, err := b.queryProjected(ctx, exprs)
 	if err != nil {
 		return nil, err
 	}
@@ -215,19 +205,8 @@ func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]
 	if err := unknownCol[T](columnSet[T](), f.cols...); err != nil {
 		return nil, err
 	}
-	sel, err := b.resolved()
-	if err != nil {
-		return nil, err
-	}
-	d := b.sess.Dialect()
-	sel.Columns = nil
-	s, a := f.render(d)
-	sel.ProjectionExprs = []sqlgen.Expr{{SQL: s, Args: a}}
-	q, args, err := sel.Build(d)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := b.sess.QueryContext(ctx, q, args...)
+	s, a := f.render(b.sess.Dialect())
+	rows, err := b.queryProjected(ctx, []sqlgen.Expr{{SQL: s, Args: a}})
 	if err != nil {
 		return nil, err
 	}
@@ -241,18 +220,7 @@ func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]
 // column-validated) and may carry "?" markers bound by args; it honors the
 // builder's filters/order/limit.
 func PluckExpr[T any, V any](ctx context.Context, b *SelectBuilder[T], expr string, args ...any) ([]V, error) {
-	sel, err := b.resolved()
-	if err != nil {
-		return nil, err
-	}
-	d := b.sess.Dialect()
-	sel.Columns = nil
-	sel.ProjectionExprs = []sqlgen.Expr{{SQL: expr, Args: args}}
-	q, qargs, err := sel.Build(d)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := b.sess.QueryContext(ctx, q, qargs...)
+	rows, err := b.queryProjected(ctx, []sqlgen.Expr{{SQL: expr, Args: args}})
 	if err != nil {
 		return nil, err
 	}
@@ -309,24 +277,12 @@ func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], fn string
 	if len(sel.GroupBy) > 0 || len(sel.DistinctOn) > 0 || len(sel.Union) > 0 {
 		return zero, fmt.Errorf("query: %s is a whole-set aggregate and cannot combine with GroupBy/DistinctOn/set operations — use Into for grouped aggregates", fn)
 	}
-	d := b.sess.Dialect()
-	sel.OrderBy, sel.HasLimit, sel.HasOffset, sel.Lock = nil, false, false, nil
+	wholeSet(&sel)
 	sel.Columns = nil
-	sel.Projection = []string{fn + "(" + col.sql(d) + ")"}
-	q, args, err := sel.Build(d)
+	sel.Projection = []string{fn + "(" + col.sql(b.sess.Dialect()) + ")"}
+	rows, err := b.run(ctx, sel)
 	if err != nil {
 		return zero, err
 	}
-	rows, err := b.sess.QueryContext(ctx, q, args...)
-	if err != nil {
-		return zero, err
-	}
-	defer func() { _ = rows.Close() }()
-	var nv sql.Null[R]
-	if rows.Next() {
-		if err := rows.Scan(&nv); err != nil {
-			return zero, err
-		}
-	}
-	return nv.V, rows.Err()
+	return scanScalar[R](rows)
 }
