@@ -212,3 +212,22 @@ func TestGoTypeNameGenericNull(t *testing.T) {
 		}
 	}
 }
+
+type unregisteredCodec struct {
+	ID   int64
+	Data []string `db:"data,codec:no-such-codec"`
+}
+
+// TestUnregisteredCodecError: a field naming an unregistered codec fails on
+// encode with the column and the codec named once, under one prefix, and on
+// decode under the same prefix.
+func TestUnregisteredCodecError(t *testing.T) {
+	_, err := EncodeValues(&unregisteredCodec{}, []string{"data"})
+	want := `liteorm: encode column "data": codec "no-such-codec" is not registered (register it during init, before first use)`
+	if err == nil || err.Error() != want {
+		t.Errorf("EncodeValues = %v, want %q", err, want)
+	}
+	if err := codecFor("no-such-codec").Decode(nil, new([]string)); err == nil || err.Error() != `liteorm: decode: codec "no-such-codec" is not registered (register it during init, before first use)` {
+		t.Errorf("Decode = %v, want the unregistered-codec error under the liteorm prefix", err)
+	}
+}

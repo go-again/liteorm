@@ -280,8 +280,9 @@ func TestHybrid_FieldPicksSoleIndexOfOtherKind(t *testing.T) {
 	if _, err := search.For[twoText](db).Field("Embedding").Hybrid(ctx, []float32{1, 0, 0}, search.Term("zebra"), 5); err == nil {
 		t.Fatal("Field naming the vector field leaves the two full-text indexes ambiguous")
 	}
-	if _, err := search.For[twoText](db).Field("Body").Vector(ctx, []float32{1, 0, 0}, 5); err == nil {
-		t.Fatal("Field(Body).Vector should not fall back to the vector index")
+	_, err = search.For[twoText](db).Field("Body").Vector(ctx, []float32{1, 0, 0}, 5)
+	if want := `search: no matching index: search_test.twoText has no vector index on field "Body"`; err == nil || err.Error() != want {
+		t.Fatalf("Field(Body).Vector = %v, want %q (no fallback to the vector index)", err, want)
 	}
 }
 

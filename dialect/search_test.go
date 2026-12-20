@@ -2,6 +2,7 @@ package dialect_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"liteorm.org/dialect"
@@ -77,8 +78,8 @@ func TestSearchEnumsUnknownToken(t *testing.T) {
 	} {
 		// Parsing is exact: no empty default, no case folding, no aliases.
 		for _, tok := range []string{"", "bogus", "TRIGGERS", "L2", "trigger", "euclidean"} {
-			if err := parse(tok); err == nil {
-				t.Errorf("%s: parse %q succeeded, want an error", name, tok)
+			if err := parse(tok); err == nil || !strings.HasPrefix(err.Error(), "dialect: unknown ") {
+				t.Errorf("%s: parse %q = %v, want a dialect: unknown ... error", name, tok, err)
 			}
 		}
 	}
