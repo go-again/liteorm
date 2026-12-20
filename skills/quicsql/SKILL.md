@@ -35,7 +35,7 @@ db := sqlite.WrapDB(sql.OpenDB(sqldriver.OpenConnectorClient(qc, "app")))
 
 ## What works over the wire
 
-Anything not listed returns the package's `ErrUnsupportedBackend` on a remote session.
+Anything not listed returns `sqlite.ErrUnsupportedBackend` on a remote session.
 
 - **search** — only `search.For[T]` (`.Vector` / `.FullText` / `.Hybrid`), run as SQL against the `vec0`/`fts5` sidecars on the server (server must have `vec0` registered; `fts5` is built in). The low-level `NewVector`/`NewFullText`/`OpenVector`/`OpenFullText`/`NewSpellfix` are local-only.
 - **changeset** — `Capture`/`Invert`/`Concat`, and `Apply` without options (SESSION extension, server-side). `Apply` with `WithConflictHandler`/`WithTableFilter` is an error remotely.

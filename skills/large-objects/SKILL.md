@@ -5,7 +5,7 @@ description: Use when storing large or growing binary content (files, uploads, b
 
 # Large objects (streamed content)
 
-Import `liteorm.org/dialect/sqlite/lob`. A large object is binary content too big to load whole — a file, an upload, a media blob — stored in SQLite and read/written incrementally at O(chunk) memory, never materialized as a `[]byte`. SQLite-only and capability-gated: the helpers take the `*liteorm.DB` opened by `liteorm.org/dialect/sqlite` and return `lob.ErrUnsupportedBackend` for any other dialect and for a transaction handle (use `lob.InTx` for transactional content). The streaming engine is the sibling driver's `gosqlite.org/blobstore`; this package is the typed, model-bound front door over it.
+Import `liteorm.org/dialect/sqlite/lob`. A large object is binary content too big to load whole — a file, an upload, a media blob — stored in SQLite and read/written incrementally at O(chunk) memory, never materialized as a `[]byte`. SQLite-only and capability-gated: the helpers take the `*liteorm.DB` opened by `liteorm.org/dialect/sqlite` and return `sqlite.ErrUnsupportedBackend` for any other dialect and for a transaction handle (use `lob.InTx` for transactional content). The streaming engine is the sibling driver's `gosqlite.org/blobstore`; this package is the typed, model-bound front door over it.
 
 The row stores only an 8-byte object **id** (an INTEGER column); the bytes live in a content sidecar and are addressed out-of-band. Importing the package registers the `AutoMigrate` provisioner, so a LOB field provisions its content store the same way a search index provisions its sidecar.
 
@@ -56,7 +56,7 @@ lob.Drop(ctx, db, f, "Content")             // free the content; resets the fiel
 - **`lob.Clone(ctx, db, dst, src, "Content")`** — O(metadata) copy-on-write copy of a large object.
 - **`lob.WriteFrom(ctx, db, row, "Content", r)`** — stream an `io.Reader` into the object (one txn); `lob.WriteFromTx` for the in-transaction variant.
 - **Versioning:** `lob.NewVersion(…, lob.WithLabel("v1"))`, `lob.ListVersions`, `lob.OpenVersion(…, n)`, `lob.SetRetention(…, lob.Policy{KeepVersions: N})` / `lob.Prune`; default retention at allocate via `lob.WithVersioning(lob.Policy{…})`.
-- **Remote (quicSQL):** only `WriteFrom`/`ReadAll`/`Size`/`Drop` work over the wire; objects take the field's `lob` tag defaults, and a remote `WriteFrom` with `WithCompression`/`WithVersioning` returns `lob.ErrUnsupportedBackend`.
+- **Remote (quicSQL):** only `WriteFrom`/`ReadAll`/`Size`/`Drop` work over the wire; objects take the field's `lob` tag defaults, and a remote `WriteFrom` with `WithCompression`/`WithVersioning` returns `sqlite.ErrUnsupportedBackend`.
 - **Dedup:** tag `lob:"dedup"` (or `orm.WithLOBDedup`) → content-addressed block dedup for the store (store-wide, fixed at first open).
 - **Atomic row+content:** `lob.InTx(ctx, db, func(tx *lob.Tx) error { … })` runs ORM writes via `tx.Session()` and content via `lob.OpenTx`/`lob.WriteFromTx`/`lob.DropTx` on one transaction — they commit/roll back together, and a cancelled `ctx` still rolls back (a connection whose rollback fails is discarded, never reused). AutoMigrate first; pool > 1 conn (default).
 
@@ -66,7 +66,7 @@ lob.Drop(ctx, db, f, "Content")             // free the content; resets the fiel
 - **Free content on hard-delete.** Deleting the row does not delete its content. Call `lob.Drop` when you hard-delete — typically from a `BeforeDelete` hook on the model. Soft-delete keeps the content (so `Restore` still has it); only hard-delete should `Drop`.
 - **Allocation is leak-tolerant.** The id is allocated on first write and persisted by a follow-up update; a crash in that window leaves an orphaned content object (wasted space, never corruption). `Open` best-effort-frees the object if the persist fails.
 - **Import is required.** A model with a LOB field that is migrated without importing `liteorm.org/dialect/sqlite/lob` fails `AutoMigrate` loudly (it names the missing import) rather than silently skipping the content store.
-- A helper on a non-`dialect/sqlite` session returns `lob.ErrUnsupportedBackend`.
+- A helper on a non-`dialect/sqlite` session returns `sqlite.ErrUnsupportedBackend`.
 
 ## Deeper
 

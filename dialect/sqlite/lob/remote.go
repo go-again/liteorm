@@ -62,7 +62,7 @@ func remoteOf(sess liteorm.Session) (*sql.DB, bool) {
 // withBlob runs fn against the blob-capable driver conn of a fresh pooled
 // connection.
 func withBlob(ctx context.Context, db *sql.DB, fn func(blobConn) error) error {
-	return sqlite.WithRemoteConn(ctx, db, ErrUnsupportedBackend, fn)
+	return sqlite.WithRemoteConn(ctx, db, sqlite.ErrUnsupportedBackend, fn)
 }
 
 // ReadAll returns the entire content of the row's large-object field. It is the
@@ -89,7 +89,7 @@ func ReadAll[T any](ctx context.Context, sess liteorm.Session, row *T, field str
 	}
 	l, ok := localOf(sess)
 	if !ok {
-		return nil, ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedBackend
 	}
 	st, err := l.storeForField(b)
 	if err != nil {

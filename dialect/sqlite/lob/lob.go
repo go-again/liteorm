@@ -4,10 +4,11 @@
 // written out-of-band as io.ReaderAt/io.WriterAt, never materialized with the row.
 //
 // It is SQLite-specific: every helper takes the *liteorm.DB opened by
-// liteorm.org/dialect/sqlite and returns ErrUnsupportedBackend for any other
-// dialect and for a transaction handle, because content I/O runs on its own
-// pooled connection. InTx runs row and content writes in one transaction. Importing this package registers the AutoMigrate provisioner for
-// orm.LOB fields, so a model with a LOB field provisions its content store on
+// liteorm.org/dialect/sqlite and returns [sqlite.ErrUnsupportedBackend] for any
+// other dialect and for a transaction handle, because content I/O runs on its
+// own pooled connection. InTx runs row and content writes in one transaction.
+// Importing this package registers the AutoMigrate provisioner for orm.LOB
+// fields, so a model with a LOB field provisions its content store on
 // AutoMigrate just as a search index provisions its sidecar.
 package lob
 
@@ -28,10 +29,6 @@ import (
 	"liteorm.org/query"
 )
 
-// ErrUnsupportedBackend is returned when the session is not a SQLite database
-// opened by dialect/sqlite (large objects are a SQLite-only feature).
-var ErrUnsupportedBackend = errors.New("lob: session is not a SQLite database opened by dialect/sqlite")
-
 // ErrNotAllocated is returned by Read/Size for a LOB field that has never been
 // written, so no content object exists yet. Treat it as empty content.
 var ErrNotAllocated = errors.New("lob: field has no content object yet")
@@ -51,7 +48,7 @@ func provision(ctx context.Context, sess liteorm.Session, store string, opts orm
 	}
 	l, ok := localOf(sess)
 	if !ok {
-		return ErrUnsupportedBackend
+		return sqlite.ErrUnsupportedBackend
 	}
 	_, err := l.store(store, opts.ChunkSize, opts.Compression, opts.Dedup)
 	return err
@@ -230,7 +227,7 @@ func ensure[T any](ctx context.Context, sess liteorm.Session, c creator, rv refl
 func Open[T any](ctx context.Context, sess liteorm.Session, row *T, field string, opts ...Option) (*blobstore.Writer, error) {
 	l, ok := localOf(sess)
 	if !ok {
-		return nil, ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedBackend
 	}
 	b, err := bind[T](field)
 	if err != nil {
@@ -252,7 +249,7 @@ func Open[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 func Read[T any](ctx context.Context, sess liteorm.Session, row *T, field string) (*blobstore.Reader, error) {
 	l, ok := localOf(sess)
 	if !ok {
-		return nil, ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedBackend
 	}
 	b, err := bind[T](field)
 	if err != nil {
@@ -284,7 +281,7 @@ func Size[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	}
 	l, ok := localOf(sess)
 	if !ok {
-		return 0, ErrUnsupportedBackend
+		return 0, sqlite.ErrUnsupportedBackend
 	}
 	st, err := l.storeForField(b)
 	if err != nil {
@@ -299,7 +296,7 @@ func Size[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 func Truncate[T any](ctx context.Context, sess liteorm.Session, row *T, field string, size int64, opts ...Option) error {
 	l, ok := localOf(sess)
 	if !ok {
-		return ErrUnsupportedBackend
+		return sqlite.ErrUnsupportedBackend
 	}
 	b, err := bind[T](field)
 	if err != nil {
@@ -333,7 +330,7 @@ func Drop[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	}
 	l, ok := localOf(sess)
 	if !ok {
-		return ErrUnsupportedBackend
+		return sqlite.ErrUnsupportedBackend
 	}
 	rv := reflect.ValueOf(row).Elem()
 	fv := rv.FieldByIndex(b.lf.Index)

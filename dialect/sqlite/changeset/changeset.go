@@ -6,16 +6,16 @@
 //
 // It is SQLite-specific and capability-gated: every function takes a liteorm
 // session opened by liteorm.org/dialect/sqlite, or a remote SQLite session; a
-// session on another dialect returns ErrUnsupportedBackend. Capture pins a dedicated
-// connection so the recording session and the mutations share one physical
-// connection — the mutations passed to Capture MUST run against the session it
-// hands back, not the original handle.
+// session on another dialect returns [sqlite.ErrUnsupportedBackend]. Capture
+// pins a dedicated connection so the recording session and the mutations share
+// one physical connection — the mutations passed to Capture MUST run against
+// the session it hands back, not the original handle.
 package changeset
 
 import (
 	"context"
 	"database/sql"
-	"errors"
+	"fmt"
 
 	gosqlite "gosqlite.org"
 	liteorm "liteorm.org"
@@ -104,7 +104,8 @@ func WithTableFilter(f func(table string) bool) ApplyOption {
 // Apply applies a changeset to sess's database on a dedicated connection. On a
 // remote (quicSQL) session it applies server-side; conflict handlers and table
 // filters are not supported remotely (they would run client-side against a
-// server connection), so passing opts to a remote Apply is an error.
+// server connection), so passing opts to a remote Apply returns an error
+// wrapping [sqlite.ErrUnsupportedBackend].
 func Apply(ctx context.Context, sess liteorm.Session, cs []byte, opts ...ApplyOption) error {
 	db, remote, err := remoteOf(sess)
 	if err != nil {
@@ -112,7 +113,7 @@ func Apply(ctx context.Context, sess liteorm.Session, cs []byte, opts ...ApplyOp
 	}
 	if remote {
 		if len(opts) > 0 {
-			return errors.New("changeset: remote Apply does not support conflict handlers or table filters")
+			return fmt.Errorf("%w: remote Apply does not support conflict handlers or table filters", sqlite.ErrUnsupportedBackend)
 		}
 		return withRemote(ctx, db, func(rc changesetConn) error { return rc.ApplyChangeset(ctx, cs) })
 	}
@@ -190,20 +191,17 @@ type captureConn interface {
 	EndCapture(ctx context.Context) error
 }
 
-// ErrUnsupportedBackend is returned when the session is not a SQLite database:
-// changesets are a feature of the SQLite SESSION extension, so a session on
-// Postgres, MySQL or SQL Server is refused before any statement runs.
-var ErrUnsupportedBackend = errors.New("changeset: session is not a SQLite database")
-
-var errRemoteUnsupported = errors.New("changeset: the underlying driver does not support changesets over the wire")
+// errRemoteUnsupported reports a remote session whose driver cannot run
+// changesets over the wire.
+var errRemoteUnsupported = fmt.Errorf("%w: the driver does not support changesets over the wire", sqlite.ErrUnsupportedBackend)
 
 // remoteOf selects the path for sess. A database opened in-process by
 // dialect/sqlite is local (false). Any other database/sql-backed SQLite session —
 // a remote quicSQL handle — runs the operation on the server (true). A session on
-// another dialect returns ErrUnsupportedBackend.
+// another dialect returns sqlite.ErrUnsupportedBackend.
 func remoteOf(sess liteorm.Session) (*sql.DB, bool, error) {
 	if sess.Dialect() != sqlgen.SQLite {
-		return nil, false, ErrUnsupportedBackend
+		return nil, false, sqlite.ErrUnsupportedBackend
 	}
 	db, ok := sqlite.RawDB(sess)
 	return db, ok, nil

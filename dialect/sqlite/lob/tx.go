@@ -54,7 +54,7 @@ func (tx *Tx) Session() liteorm.Session { return tx.sess }
 func InTx(ctx context.Context, sess liteorm.Session, fn func(tx *Tx) error) error {
 	l, ok := localOf(sess)
 	if !ok {
-		return ErrUnsupportedBackend
+		return sqlite.ErrUnsupportedBackend
 	}
 	bound, sc, release, err := sqlite.PinConn(ctx, sess)
 	if err != nil {

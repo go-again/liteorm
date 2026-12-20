@@ -151,7 +151,7 @@ func (s *Searcher[T]) Hybrid(ctx context.Context, query []float32, q Query, k in
 func OpenVector(sess liteorm.Session, name string, dim int, metric Metric) (*Vector, error) {
 	g, ok := sqlite.Conn(sess)
 	if !ok {
-		return nil, ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedBackend
 	}
 	tbl, err := vec.Open(g.DB, name, dim, vec.Options{Metric: metric})
 	if err != nil {
@@ -166,7 +166,7 @@ func OpenVector(sess liteorm.Session, name string, dim int, metric Metric) (*Vec
 func openVectorSpec(sess liteorm.Session, spec dialect.SearchSpec) (*Vector, error) {
 	g, ok := sqlite.Conn(sess)
 	if !ok {
-		return nil, ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedBackend
 	}
 	opts, err := vectorOptions(spec)
 	if err != nil {
@@ -217,7 +217,7 @@ func vectorOptions(spec dialect.SearchSpec) (vec.Options, error) {
 func OpenFullText(sess liteorm.Session, name string, cols ...string) (*FullText, error) {
 	g, ok := sqlite.Conn(sess)
 	if !ok {
-		return nil, ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedBackend
 	}
 	idx, err := fts.Open[int64, string](g.DB, name, cols...)
 	if err != nil {
@@ -231,7 +231,7 @@ func OpenFullText(sess liteorm.Session, name string, cols ...string) (*FullText,
 func knnKeyed[T any](ctx context.Context, sess liteorm.Session, spec dialect.SearchSpec, query []float32, k int) ([]Hit[T], error) {
 	g, ok := sqlite.Conn(sess)
 	if !ok {
-		return nil, ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedBackend
 	}
 	// The sidecar's key column is named after the model's PK (not vec0's default
 	// "id"), matching how it was provisioned.

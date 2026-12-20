@@ -185,7 +185,7 @@ func TestSearch_NonSQLiteUnsupported(t *testing.T) {
 			"Vector":   func() error { _, err := s.Vector(ctx, []float32{1, 0, 0}, 3); return err },
 			"Hybrid":   func() error { _, err := s.Hybrid(ctx, []float32{1, 0, 0}, search.Term("fox"), 3); return err },
 		} {
-			if err := call(); !errors.Is(err, search.ErrUnsupportedBackend) {
+			if err := call(); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
 				t.Errorf("%s %s: err = %v, want ErrUnsupportedBackend", d.name, name, err)
 			}
 		}

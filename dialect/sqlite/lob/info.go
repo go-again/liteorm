@@ -7,6 +7,7 @@ import (
 
 	"gosqlite.org/blobstore"
 	liteorm "liteorm.org"
+	"liteorm.org/dialect/sqlite"
 	"liteorm.org/orm"
 	"liteorm.org/query"
 )
@@ -30,7 +31,7 @@ type Info struct {
 func Stat[T any](ctx context.Context, sess liteorm.Session, row *T, field string) (Info, error) {
 	l, ok := localOf(sess)
 	if !ok {
-		return Info{}, ErrUnsupportedBackend
+		return Info{}, sqlite.ErrUnsupportedBackend
 	}
 	b, err := bind[T](field)
 	if err != nil {
@@ -63,7 +64,7 @@ func Stat[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 func Clone[T any](ctx context.Context, sess liteorm.Session, dst, src *T, field string) error {
 	l, ok := localOf(sess)
 	if !ok {
-		return ErrUnsupportedBackend
+		return sqlite.ErrUnsupportedBackend
 	}
 	b, err := bind[T](field)
 	if err != nil {

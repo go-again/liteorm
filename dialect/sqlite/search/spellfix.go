@@ -37,7 +37,7 @@ func WithLimit(n int) CorrectOption { return spellfix1.WithLimit(n) }
 func NewSpellfix(ctx context.Context, sess liteorm.Session, name string) (*Spellfix, error) {
 	g, ok := sqlite.Conn(sess)
 	if !ok {
-		return nil, ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedBackend
 	}
 	v, err := spellfix1.Create(ctx, g.DB, name, spellfix1.WithIfNotExists())
 	if err != nil {
@@ -51,7 +51,7 @@ func NewSpellfix(ctx context.Context, sess liteorm.Session, name string) (*Spell
 func OpenSpellfix(sess liteorm.Session, name string) (*Spellfix, error) {
 	g, ok := sqlite.Conn(sess)
 	if !ok {
-		return nil, ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedBackend
 	}
 	v, err := spellfix1.Open(g.DB, name)
 	if err != nil {

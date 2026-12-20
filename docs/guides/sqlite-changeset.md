@@ -2,7 +2,7 @@
 
 The `liteorm.org/dialect/sqlite/changeset` package exposes SQLite's SESSION extension through LiteORM. A changeset is a compact binary diff of the rows a set of statements touched. You can capture one on a database, invert it, concatenate it with another, and apply it to a different database with a Go conflict handler. The classic uses are audit logs, one-way replication, and undo.
 
-Like the search package, this is SQLite-only and capability-gated: every function takes a `liteorm.Session` opened by `liteorm.org/dialect/sqlite`, or a remote SQLite session. A session on Postgres, MySQL or SQL Server is refused with `changeset.ErrUnsupportedBackend` before any statement runs.
+Like the search package, this is SQLite-only and capability-gated: every function takes a `liteorm.Session` opened by `liteorm.org/dialect/sqlite`, or a remote SQLite session. A session on Postgres, MySQL or SQL Server is refused with `sqlite.ErrUnsupportedBackend` before any statement runs.
 
 ## Capturing changes
 

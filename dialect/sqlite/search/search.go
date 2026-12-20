@@ -4,9 +4,9 @@
 // capability-gated: the typed searches ([For]) take any SQLite session — the
 // database opened by liteorm.org/dialect/sqlite, a transaction or pinned
 // connection on it, or a remote quicSQL handle — and the low-level constructors
-// need the database opened in-process. Both return ErrUnsupportedBackend for a
-// session on any other dialect. Every search takes a result count k, which must
-// be positive.
+// need the database opened in-process. Both return
+// [sqlite.ErrUnsupportedBackend] for a session on any other dialect. Every
+// search takes a result count k, which must be positive.
 //
 // Indexes are keyed by your model's primary key — the canonical recipe is "your
 // table owns the rows, the sidecar index owns the embeddings/terms, the primary
@@ -31,12 +31,6 @@ import (
 	"liteorm.org/dialect/sqlite"
 	"liteorm.org/query"
 )
-
-// ErrUnsupportedBackend is returned for a session on a dialect other than SQLite,
-// and by a low-level constructor for a session that is not the database opened
-// in-process by liteorm.org/dialect/sqlite (the advanced features are
-// SQLite-only).
-var ErrUnsupportedBackend = errors.New("search: session is not a SQLite database opened by dialect/sqlite")
 
 // Metric mirrors gosqlite/vec's distance functions. Cosine is the usual choice
 // for normalized text embeddings; L2 is the default; L1 is Manhattan; Hamming
@@ -69,7 +63,7 @@ type Vector struct {
 func NewVector(ctx context.Context, sess liteorm.Session, name string, dim int, metric Metric) (*Vector, error) {
 	g, ok := sqlite.Conn(sess)
 	if !ok {
-		return nil, ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedBackend
 	}
 	tbl, err := vec.Create(ctx, g.DB, name, dim, vec.Options{Metric: metric})
 	if err != nil {
@@ -121,7 +115,7 @@ type FullText struct {
 func NewFullText(ctx context.Context, sess liteorm.Session, name string) (*FullText, error) {
 	g, ok := sqlite.Conn(sess)
 	if !ok {
-		return nil, ErrUnsupportedBackend
+		return nil, sqlite.ErrUnsupportedBackend
 	}
 	idx, err := fts.New[int64, string](ctx, g.DB, name, fts.Options{})
 	if err != nil {
