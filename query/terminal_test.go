@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -93,5 +94,90 @@ func TestTerminalsLeaveBuilderUnchanged(t *testing.T) {
 				t.Errorf("%s changed the builder:\nbefore %s %v\nafter  %s %v", name, before, beforeArgs, after, afterArgs)
 			}
 		})
+	}
+}
+
+// TestTerminalStatements pins the statement each terminal runs, its args, and
+// the value it scans back: row terminals keep the builder's order and paging,
+// whole-set aggregates and Count drop them, and a grouped Count counts over a
+// derived table.
+func TestTerminalStatements(t *testing.T) {
+	ctx := context.Background()
+	age := Col[int]("age")
+	const where = ` FROM "users" WHERE name <> $1 AND "age" > $2`
+	const tail = ` ORDER BY "age" ASC LIMIT 5 OFFSET 2`
+	scalar := func(v any) func(string, []any) *fakeRows {
+		return func(string, []any) *fakeRows { return &fakeRows{cols: []string{"v"}, data: [][]any{{v}}} }
+	}
+	cases := []struct {
+		name   string
+		rows   func(string, []any) *fakeRows
+		run    func(b *SelectBuilder[tuser]) (any, error)
+		want   string
+		result any
+	}{
+		{"All", nil, func(b *SelectBuilder[tuser]) (any, error) { r, err := b.All(ctx); return len(r), err },
+			`SELECT "users"."id", "users"."name", "users"."age", "users"."email"` + where + tail, 0},
+		{"Iter", nil, func(b *SelectBuilder[tuser]) (any, error) {
+			n := 0
+			for _, err := range b.Iter(ctx) {
+				if err != nil {
+					return n, err
+				}
+				n++
+			}
+			return n, nil
+		}, `SELECT "users"."id", "users"."name", "users"."age", "users"."email"` + where + tail, 0},
+		{"Count", scalar(int64(7)), func(b *SelectBuilder[tuser]) (any, error) { return b.Count(ctx) },
+			`SELECT count(*)` + where, int64(7)},
+		{"Count grouped", scalar(int64(3)), func(b *SelectBuilder[tuser]) (any, error) { return b.GroupBy("age").Count(ctx) },
+			`SELECT count(*) FROM (SELECT "users"."id", "users"."name", "users"."age", "users"."email"` + where + ` GROUP BY age) AS _cnt`, int64(3)},
+		{"Count no rows", func(string, []any) *fakeRows { return &fakeRows{} }, func(b *SelectBuilder[tuser]) (any, error) { return b.Count(ctx) },
+			`SELECT count(*)` + where, int64(0)},
+		{"Exists", scalar(int64(1)), func(b *SelectBuilder[tuser]) (any, error) { return b.Exists(ctx) },
+			`SELECT count(*)` + where, true},
+		{"Pluck", scalar(int64(4)), func(b *SelectBuilder[tuser]) (any, error) { return Pluck(ctx, b, age) },
+			`SELECT "age"` + where + tail, []int{4}},
+		{"PluckExpr", scalar(int64(9)), func(b *SelectBuilder[tuser]) (any, error) {
+			return PluckExpr[tuser, int](ctx, b, "age + ?", 1)
+		}, `SELECT age + $1 FROM "users" WHERE name <> $2 AND "age" > $3` + tail, []int{9}},
+		{"Into", scalar(int64(11)), func(b *SelectBuilder[tuser]) (any, error) {
+			type agg struct{ V int }
+			r, err := Into[tuser, agg](ctx, b, SumAs(age, "v"))
+			if len(r) != 1 {
+				return len(r), err
+			}
+			return r[0].V, err
+		}, `SELECT SUM("age") AS "v"` + where + tail, 11},
+		{"Sum", scalar(int64(12)), func(b *SelectBuilder[tuser]) (any, error) { return Sum(ctx, b, age) },
+			`SELECT SUM("age")` + where, 12},
+		{"Sum null", scalar(nil), func(b *SelectBuilder[tuser]) (any, error) { return Sum(ctx, b, age) },
+			`SELECT SUM("age")` + where, 0},
+		{"Avg", scalar(2.5), func(b *SelectBuilder[tuser]) (any, error) { return Avg(ctx, b, age) },
+			`SELECT AVG("age")` + where, 2.5},
+		{"CountCol", scalar(int64(5)), func(b *SelectBuilder[tuser]) (any, error) { return CountCol(ctx, b, age) },
+			`SELECT COUNT("age")` + where, int64(5)},
+	}
+	for _, c := range cases {
+		fs := &fakeSession{d: sqlgen.Postgres, result: c.rows}
+		b := Select[tuser](fs).Filter(age.Gt(1)).Where("name <> ?", "x").Order(Asc(age)).Limit(5).Offset(2)
+		got, err := c.run(b)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if len(fs.queries) != 1 || fs.queries[0] != c.want {
+			t.Errorf("%s ran %q, want %q", c.name, fs.queries, c.want)
+		}
+		if !reflect.DeepEqual(got, c.result) {
+			t.Errorf("%s = %#v, want %#v", c.name, got, c.result)
+		}
+		wantArgs := []any{"x", 1}
+		if c.name == "PluckExpr" {
+			wantArgs = []any{1, "x", 1}
+		}
+		if len(fs.args) == 1 && !reflect.DeepEqual(fs.args[0], wantArgs) {
+			t.Errorf("%s args = %v, want %v", c.name, fs.args[0], wantArgs)
+		}
 	}
 }
