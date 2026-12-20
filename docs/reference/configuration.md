@@ -66,7 +66,7 @@ db.LogArgs()  // the WithSQLArgs setting (true by default)
 db.Dialect()  // the backend's dialect
 ```
 
-A transaction started from the DB carries the same logger, `LogArgs` setting, and observers, so statements inside a transaction log and are observed identically.
+A transaction started from the DB (a `*liteorm.BoundTx`) carries the same logger, `LogArgs` setting, and observers, so statements inside a transaction log and are observed identically; it reports them through the same `Logger()`, `LogArgs()` and `Dialect()` methods.
 
 ## See also
 

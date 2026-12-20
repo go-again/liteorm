@@ -73,3 +73,23 @@ func TestDerivedHandlesCarrySettings(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestBoundTxLogArgs: a transaction and a savepoint nested in it report the
+// WithSQLArgs setting of the DB they come from, as DB.LogArgs does.
+func TestBoundTxLogArgs(t *testing.T) {
+	ctx := context.Background()
+	for _, v := range []bool{true, false} {
+		db := New(&recConn{}, sqlgen.SQLite, WithSQLArgs(v))
+		tx, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sp, err := tx.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tx.LogArgs() != v || sp.LogArgs() != v {
+			t.Errorf("WithSQLArgs(%v): transaction LogArgs = %v, savepoint LogArgs = %v", v, tx.LogArgs(), sp.LogArgs())
+		}
+	}
+}

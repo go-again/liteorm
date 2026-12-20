@@ -178,6 +178,11 @@ func (t *BoundTx) Dialect() dialect.Dialect { return t.d }
 // Logger returns the transaction's logger.
 func (t *BoundTx) Logger() *slog.Logger { return t.log }
 
+// LogArgs reports whether bind-argument values are included in the
+// transaction's statement logs: the WithSQLArgs setting of the DB it was
+// started from.
+func (t *BoundTx) LogArgs() bool { return t.logArgs }
+
 // QueryContext runs a query inside the transaction, under the same observers and
 // logging as the DB it was started from.
 func (t *BoundTx) QueryContext(ctx context.Context, query string, args ...any) (Rows, error) {
