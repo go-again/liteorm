@@ -137,6 +137,13 @@ type Migrator struct {
 // Option configures a Migrator.
 type Option func(*Migrator)
 
+// The ledger is a one-row table holding the applied version and the dirty flag.
+const (
+	defaultLedgerTable = "schema_migrations"
+	ledgerVersion      = "version" // the applied version column
+	ledgerDirty        = "dirty"   // the dirty flag column
+)
+
 // WithTable overrides the ledger table name (default "schema_migrations").
 func WithTable(name string) Option { return func(m *Migrator) { m.table = name } }
 
@@ -159,7 +166,7 @@ var defaultRetry = liteorm.RetryPolicy{
 
 // New constructs a Migrator bound to sess.
 func New(sess liteorm.Session, opts ...Option) *Migrator {
-	m := &Migrator{sess: sess, table: "schema_migrations", retry: defaultRetry}
+	m := &Migrator{sess: sess, table: defaultLedgerTable, retry: defaultRetry}
 	for _, o := range opts {
 		o(m)
 	}
@@ -187,7 +194,7 @@ func (m *Migrator) Version(ctx context.Context) (uint64, bool, error) {
 // readLedger reads the ledger row through sess. found is false when the table
 // holds no row.
 func (m *Migrator) readLedger(ctx context.Context, sess liteorm.Session) (version uint64, dirty, found bool, err error) {
-	rows, err := sess.QueryContext(ctx, "SELECT version, dirty FROM "+m.qi(m.table))
+	rows, err := sess.QueryContext(ctx, "SELECT "+ledgerVersion+", "+ledgerDirty+" FROM "+m.qi(m.table))
 	if err != nil {
 		return 0, false, false, err
 	}
@@ -223,7 +230,7 @@ func (m *Migrator) UpTo(ctx context.Context, migs []Migration, target uint64) (i
 	// Refuse a step that can't run as asked before any step runs.
 	for _, mig := range migs {
 		if mig.Version > cur && mig.Version <= target {
-			if err := m.checkStep(mig, true); err != nil {
+			if err := m.checkStep(mig, dirUp); err != nil {
 				return 0, err
 			}
 		}
@@ -269,7 +276,7 @@ func (m *Migrator) Down(ctx context.Context, migs []Migration) error {
 		if stmts, err := parseStatements(mig.Down); err == nil && len(stmts) == 0 {
 			return fmt.Errorf("migrate: migration %d (%s) is irreversible (no down)", mig.Version, mig.Name)
 		}
-		if err := m.checkStep(mig, false); err != nil {
+		if err := m.checkStep(mig, dirDown); err != nil {
 			return err
 		}
 		prev := uint64(0)
@@ -389,65 +396,87 @@ func (m *Migrator) stepDB(noTx bool) (*liteorm.DB, bool) {
 }
 
 // checkStep refuses a step that cannot run the way it would be run: a
-// no-transaction step inside a caller-owned transaction, or a step whose
-// statements cannot work inside the transaction it would run in (see txUnsafe).
-func (m *Migrator) checkStep(mig Migration, up bool) error {
-	body, noTx, flag := mig.Down, mig.DownNoTx, "DownNoTx"
-	if up {
-		body, noTx, flag = mig.Up, mig.UpNoTx, "UpNoTx"
+// no-transaction step inside a caller-owned transaction, a connection-scoped
+// statement in a step that runs directly on a pool that cannot pin one
+// connection (see refuseConnScoped), or a statement that cannot work inside the
+// transaction the step would run in (see refuseTxUnsafe).
+func (m *Migrator) checkStep(mig Migration, dir direction) error {
+	checks, err := stepChecks(mig.body(dir))
+	if err != nil {
+		return fmt.Errorf("migrate: %s: %w", stepLabel(mig, dir), err)
 	}
+	noTx := mig.noTx(dir)
+	_, callerTx := m.sess.(*liteorm.BoundTx)
+	if callerTx && noTx {
+		return fmt.Errorf("migrate: %s is marked no-transaction, which a Migrator inside a caller-owned transaction cannot honour; run it with a Migrator on the *liteorm.DB", stepLabel(mig, dir))
+	}
+	if _, ownTx := m.stepDB(noTx); !ownTx && !callerTx {
+		return m.refuseConnScoped(mig, dir, checks)
+	}
+	return refuseTxUnsafe(mig, dir, checks, callerTx)
+}
+
+// stepCheck is one statement the refusal checks look at. inBody marks a
+// statement that may be part of a trigger, procedure or function body, which
+// gets only the checks no body can match.
+type stepCheck struct {
+	sql    string
+	inBody bool
+}
+
+// stepChecks returns the statements of a step body the refusal checks look at.
+// A StatementBegin … StatementEnd block runs as one statement, but the
+// statements inside it are checked; those from its first CREATE TRIGGER,
+// PROCEDURE or FUNCTION with a body the splitter may misread on may be that
+// object's body (see statement). Every statement of a split that ignores
+// BEGIN … END is checked too, as in a body, so a body whose end is misread (a
+// column named begin, say) cannot hide a PRAGMA foreign_keys after it.
+func stepChecks(body string) ([]stepCheck, error) {
 	stmts, err := parseStatements(body)
 	if err != nil {
-		return fmt.Errorf("migrate: %s: %w", stepLabel(mig, up), err)
+		return nil, err
 	}
-	// A StatementBegin … StatementEnd block runs as one statement, but the
-	// statements inside it are checked; those from its first CREATE TRIGGER,
-	// PROCEDURE or FUNCTION with a body the splitter may misread on may be that
-	// object's body (see statement), so they get only the checks no body can
-	// match. Those checks also run over a split that ignores BEGIN … END, so a
-	// body whose end is misread (a column named begin, say) cannot hide a
-	// PRAGMA foreign_keys after it.
-	type check struct {
-		sql    string
-		inBody bool
-	}
-	var checks []check
+	var checks []stepCheck
 	for _, s := range stmts {
 		for i, c := range s.checks {
-			checks = append(checks, check{c, i >= s.body})
+			checks = append(checks, stepCheck{c, i >= s.body})
 		}
 	}
 	for _, f := range splitFlat(body) {
-		checks = append(checks, check{f, true})
+		checks = append(checks, stepCheck{f, true})
 	}
-	_, callerTx := m.sess.(*liteorm.BoundTx)
-	if callerTx && noTx {
-		return fmt.Errorf("migrate: %s is marked no-transaction, which a Migrator inside a caller-owned transaction cannot honour; run it with a Migrator on the *liteorm.DB", stepLabel(mig, up))
-	}
-	if _, ownTx := m.stepDB(noTx); !ownTx && !callerTx {
-		// The step runs directly. On a pooled handle that cannot pin one
-		// connection, a connection-scoped statement could land on a different
-		// connection from the statements it is meant to affect: refuse it.
-		db, isDB := m.sess.(*liteorm.DB)
-		if isDB && canPin(db) {
-			return nil
-		}
-		for _, c := range checks {
-			if connScoped(c.sql, c.inBody) {
-				return fmt.Errorf("migrate: %s: %q is connection-scoped, and a no-transaction step must run all its statements on a single connection, which this backend cannot pin (it does not implement liteorm.ConnPinner); run the Migrator on a session bound to one connection", stepLabel(mig, up), firstLine(c.sql))
-			}
-		}
+	return checks, nil
+}
+
+// refuseConnScoped checks a step that runs directly, outside any transaction.
+// On a pooled handle that cannot pin one connection, a connection-scoped
+// statement could land on a different connection from the statements it is
+// meant to affect, so such a step is refused.
+func (m *Migrator) refuseConnScoped(mig Migration, dir direction, checks []stepCheck) error {
+	if db, isDB := m.sess.(*liteorm.DB); isDB && canPin(db) {
 		return nil
 	}
+	for _, c := range checks {
+		if connScoped(c.sql, c.inBody) {
+			return fmt.Errorf("migrate: %s: %q is connection-scoped, and a no-transaction step must run all its statements on a single connection, which this backend cannot pin (it does not implement liteorm.ConnPinner); run the Migrator on a session bound to one connection", stepLabel(mig, dir), firstLine(c.sql))
+		}
+	}
+	return nil
+}
+
+// refuseTxUnsafe checks a step that runs inside a transaction: its own, or the
+// caller's when callerTx is set. A statement that cannot work there (see
+// txUnsafe) is refused, pointing at the no-transaction directive.
+func refuseTxUnsafe(mig Migration, dir direction, checks []stepCheck, callerTx bool) error {
 	for _, c := range checks {
 		reason := txUnsafe(c.sql, c.inBody)
 		if reason == "" {
 			continue
 		}
 		if callerTx {
-			return fmt.Errorf("migrate: %s: %s, so it cannot run inside the caller-owned transaction; run it with a Migrator on the *liteorm.DB and mark it with the \"-- liteorm:no-transaction\" directive (Migration.%s)", stepLabel(mig, up), reason, flag)
+			return fmt.Errorf("migrate: %s: %s, so it cannot run inside the caller-owned transaction; run it with a Migrator on the *liteorm.DB and mark it with the \"-- liteorm:no-transaction\" directive (Migration.%s)", stepLabel(mig, dir), reason, dir.noTxField())
 		}
-		return fmt.Errorf("migrate: %s: %s; mark the step with the \"-- liteorm:no-transaction\" directive (Migration.%s) to run it outside a transaction, on a single connection", stepLabel(mig, up), reason, flag)
+		return fmt.Errorf("migrate: %s: %s; mark the step with the \"-- liteorm:no-transaction\" directive (Migration.%s) to run it outside a transaction, on a single connection", stepLabel(mig, dir), reason, dir.noTxField())
 	}
 	return nil
 }
@@ -460,16 +489,13 @@ func firstLine(stmt string) string {
 
 // stepLabel names a step for an error: its source file when it came from Load,
 // otherwise its version and name.
-func stepLabel(mig Migration, up bool) string {
-	dir, file := "down", mig.downFile
-	if up {
-		dir, file = "up", mig.upFile
-	}
+func stepLabel(mig Migration, dir direction) string {
+	file := mig.file(dir)
 	switch {
 	case strings.HasSuffix(file, ".up.sql"), strings.HasSuffix(file, ".down.sql"):
 		return file
 	case file != "":
-		return file + " (" + dir + ")"
+		return file + " (" + dir.String() + ")"
 	}
 	return fmt.Sprintf("migration %d %q (%s)", mig.Version, mig.Name, dir)
 }
@@ -621,8 +647,8 @@ func canPin(db *liteorm.DB) bool {
 func (m *Migrator) markDirty(ctx context.Context, sess liteorm.Session) (bool, error) {
 	up := sqlgen.Update{
 		Table: m.table,
-		Set:   []sqlgen.SetClause{{Column: "dirty", Arg: true}},
-		Where: []sqlgen.Expr{{SQL: m.qi("dirty") + " = ?", Args: []any{false}}},
+		Set:   []sqlgen.SetClause{{Column: ledgerDirty, Arg: true}},
+		Where: []sqlgen.Expr{{SQL: m.qi(ledgerDirty) + " = ?", Args: []any{false}}},
 	}
 	q, args, err := up.Build(sess.Dialect())
 	if err != nil {
@@ -639,8 +665,8 @@ func (m *Migrator) setVersion(ctx context.Context, sess liteorm.Session, version
 	up := sqlgen.Update{
 		Table: m.table,
 		Set: []sqlgen.SetClause{
-			{Column: "version", Arg: int64(version)},
-			{Column: "dirty", Arg: dirty},
+			{Column: ledgerVersion, Arg: int64(version)},
+			{Column: ledgerDirty, Arg: dirty},
 		},
 	}
 	q, args, err := up.Build(sess.Dialect())
@@ -706,14 +732,14 @@ func (m *Migrator) createLedger(ctx context.Context, sess liteorm.Session, creat
 		if d.Features().Has(dialect.FeatCreateTableIfNotExists) {
 			ddl += "IF NOT EXISTS "
 		}
-		ddl += m.qi(m.table) + " (version " + versionType + " NOT NULL, dirty " + boolType + " NOT NULL)"
+		ddl += m.qi(m.table) + " (" + ledgerVersion + " " + versionType + " NOT NULL, " + ledgerDirty + " " + boolType + " NOT NULL)"
 		if _, err := sess.ExecContext(ctx, ddl); err != nil {
 			return err
 		}
 	}
 	// INSERT … SELECT from a one-row derived table guarded by NOT EXISTS: portable
 	// across the four dialects (MySQL rejects a FROM-less SELECT with WHERE).
-	seed := []byte("INSERT INTO " + m.qi(m.table) + " (version, dirty) SELECT ")
+	seed := []byte("INSERT INTO " + m.qi(m.table) + " (" + ledgerVersion + ", " + ledgerDirty + ") SELECT ")
 	seed = d.AppendPlaceholder(seed, 1)
 	seed = append(seed, ", "...)
 	seed = d.AppendPlaceholder(seed, 2)

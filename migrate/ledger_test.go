@@ -126,7 +126,7 @@ func TestCheckStepBlockBodies(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			m := New(liteorm.New(&recQuerier{}, sqlgen.MSSQL))
-			err := m.checkStep(Migration{Version: 1, Name: "p", Up: c.body}, true)
+			err := m.checkStep(Migration{Version: 1, Name: "p", Up: c.body}, dirUp)
 			switch {
 			case c.refuse == "" && err != nil:
 				t.Fatalf("checkStep = %v, want nil", err)

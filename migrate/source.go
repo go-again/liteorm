@@ -76,57 +76,23 @@ func Load(fsys fs.FS) ([]Migration, error) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
 			continue
 		}
-		content, err := fs.ReadFile(fsys, e.Name())
+		f, err := readMigrationFile(fsys, e.Name())
 		if err != nil {
 			return nil, err
 		}
-		ver, name, dir, ok := parseName(e.Name())
-		if !ok {
-			return nil, fmt.Errorf("migrate: unrecognized migration filename %q (want NNN_name.sql or NNN_name.up/down.sql)", e.Name())
-		}
-		mig := byV[ver]
+		mig := byV[f.version]
 		if mig == nil {
-			mig = &Migration{Version: ver, Name: name}
-			byV[ver] = mig
+			mig = &Migration{Version: f.version, Name: f.name}
+			byV[f.version] = mig
 		}
-		if err := checkDuplicate(mig, e.Name(), name, dir); err != nil {
+		if err := mig.addFile(f); err != nil {
 			return nil, err
-		}
-		switch dir {
-		case "up", "down":
-			noTx, err := splitFileNoTx(string(content))
-			if err != nil {
-				return nil, fmt.Errorf("migrate: %s: %w", e.Name(), err)
-			}
-			if dir == "up" {
-				mig.Up, mig.UpNoTx, mig.upFile = string(content), noTx, e.Name()
-			} else {
-				mig.Down, mig.DownNoTx, mig.downFile = string(content), noTx, e.Name()
-			}
-		default: // single file
-			sec, err := splitAnnotated(string(content))
-			if err != nil {
-				return nil, fmt.Errorf("migrate: %s: %w", e.Name(), err)
-			}
-			mig.Up, mig.Down = sec.up, sec.down
-			mig.UpNoTx, mig.DownNoTx = sec.upNoTx, sec.downNoTx
-			mig.upFile, mig.downFile = e.Name(), e.Name()
 		}
 	}
 	out := make([]Migration, 0, len(byV))
 	for _, m := range byV {
-		if _, err := parseStatements(m.Up); err != nil {
-			return nil, fmt.Errorf("migrate: %s: %w", m.upFile, err)
-		}
-		down, err := parseStatements(m.Down)
-		if err != nil {
-			return nil, fmt.Errorf("migrate: %s: %w", m.downFile, err)
-		}
-		if len(down) == 0 {
-			// A down body with no statements (empty, or only comments, as
-			// WritePair writes for an irreversible step) has nothing to undo:
-			// the step is irreversible.
-			m.Down, m.DownNoTx = "", false
+		if err := m.validateStatements(); err != nil {
+			return nil, err
 		}
 		out = append(out, *m)
 	}
@@ -134,24 +100,95 @@ func Load(fsys fs.FS) ([]Migration, error) {
 	return out, nil
 }
 
+// migrationFile is one migration file as read from disk, with the version, name
+// and direction its file name gives (dirNone for a single file).
+type migrationFile struct {
+	file    string
+	content string
+	version uint64
+	name    string
+	dir     direction
+}
+
+// readMigrationFile reads the named file and parses its file name.
+func readMigrationFile(fsys fs.FS, file string) (migrationFile, error) {
+	content, err := fs.ReadFile(fsys, file)
+	if err != nil {
+		return migrationFile{}, err
+	}
+	ver, name, dir, ok := parseName(file)
+	if !ok {
+		return migrationFile{}, fmt.Errorf("migrate: unrecognized migration filename %q (want NNN_name.sql or NNN_name.up/down.sql)", file)
+	}
+	return migrationFile{file: file, content: string(content), version: ver, name: name, dir: dir}, nil
+}
+
+// addFile adds f to its version's migration: the direction a split file holds,
+// or both directions of a single file, with their no-transaction flags. A file
+// that clashes with one already added is an error (see checkDuplicate).
+func (m *Migration) addFile(f migrationFile) error {
+	if err := checkDuplicate(m, f.file, f.name, f.dir); err != nil {
+		return err
+	}
+	switch f.dir {
+	case dirUp, dirDown:
+		noTx, err := splitFileNoTx(f.content)
+		if err != nil {
+			return fmt.Errorf("migrate: %s: %w", f.file, err)
+		}
+		if f.dir == dirUp {
+			m.Up, m.UpNoTx, m.upFile = f.content, noTx, f.file
+		} else {
+			m.Down, m.DownNoTx, m.downFile = f.content, noTx, f.file
+		}
+	default: // single file
+		sec, err := splitAnnotated(f.content)
+		if err != nil {
+			return fmt.Errorf("migrate: %s: %w", f.file, err)
+		}
+		m.Up, m.Down = sec.up, sec.down
+		m.UpNoTx, m.DownNoTx = sec.upNoTx, sec.downNoTx
+		m.upFile, m.downFile = f.file, f.file
+	}
+	return nil
+}
+
+// validateStatements checks that both bodies split into statements, and makes
+// a down body with no statements empty: with nothing to undo (empty, or only
+// comments, as WritePair writes for an irreversible step), the step is
+// irreversible.
+func (m *Migration) validateStatements() error {
+	if _, err := parseStatements(m.Up); err != nil {
+		return fmt.Errorf("migrate: %s: %w", m.upFile, err)
+	}
+	down, err := parseStatements(m.Down)
+	if err != nil {
+		return fmt.Errorf("migrate: %s: %w", m.downFile, err)
+	}
+	if len(down) == 0 {
+		m.Down, m.DownNoTx = "", false
+	}
+	return nil
+}
+
 // checkDuplicate reports a migration file whose version another file already
 // claims for the same direction, or that cannot pair with it: two files for one
 // direction (two up files, or two single files such as 001_a.sql and 1_b.sql),
 // a single file and a split file, or an up/down pair whose names differ. mig is
 // the version's entry so far; file, name and dir describe the file being added
-// (dir is "" for a single file).
-func checkDuplicate(mig *Migration, file, name, dir string) error {
+// (dir is dirNone for a single file).
+func checkDuplicate(mig *Migration, file, name string, dir direction) error {
 	dup := func(other, why string) error {
 		return fmt.Errorf("migrate: %s and %s both define version %d (%s)", other, file, mig.Version, why)
 	}
-	if dir == "" {
+	if dir == dirNone {
 		if other := cmp.Or(mig.upFile, mig.downFile); other != "" {
 			return dup(other, "a single-file migration holds both directions of its version")
 		}
 		return nil
 	}
 	same, other := mig.upFile, mig.downFile
-	if dir == "down" {
+	if dir == dirDown {
 		same, other = other, same
 	}
 	switch {
@@ -167,22 +204,28 @@ func checkDuplicate(mig *Migration, file, name, dir string) error {
 	return nil
 }
 
-func parseName(file string) (version uint64, name, dir string, ok bool) {
+// parseName reads a migration file name: NNN_name.up.sql and NNN_name.down.sql
+// give that direction, NNN_name.sql gives dirNone (a single file).
+func parseName(file string) (version uint64, name string, dir direction, ok bool) {
 	if mt := splitRe.FindStringSubmatch(file); mt != nil {
 		v, err := strconv.ParseUint(mt[1], 10, 64)
 		if err != nil {
-			return 0, "", "", false
+			return 0, "", dirNone, false
 		}
-		return v, mt[2], mt[3], true
+		dir = dirUp
+		if mt[3] == "down" {
+			dir = dirDown
+		}
+		return v, mt[2], dir, true
 	}
 	if mt := singleRe.FindStringSubmatch(file); mt != nil {
 		v, err := strconv.ParseUint(mt[1], 10, 64)
 		if err != nil {
-			return 0, "", "", false
+			return 0, "", dirNone, false
 		}
-		return v, mt[2], "", true
+		return v, mt[2], dirNone, true
 	}
-	return 0, "", "", false
+	return 0, "", dirNone, false
 }
 
 // noTxDirective is the liteorm directive that opts a step out of its transaction.
@@ -409,76 +452,107 @@ type annotated struct {
 // covers both directions; one at the top of a section covers that direction.
 // SQL before the first marker is an error (errPreambleSQL).
 func splitAnnotated(content string) (annotated, error) {
-	var out annotated
-	var sc lineScanner
-	var ups, downs []string
-	section := ""
-	seen, fileNoTx, preambleLate := false, false, false
-	sawSQL := map[string]bool{}
+	var p annotatedParser
 	for ln := range strings.SplitSeq(content, "\n") {
-		l := sc.scan(ln)
-		if l.comment {
-			ann, noTx := parseAnnotation(l.body)
-			if ann != annNone {
-				sc.reset()
-			}
-			switch ann {
-			case annUp:
-				section, seen = "up", true
-				out.upNoTx = out.upNoTx || noTx
-				continue
-			case annDown:
-				section, seen = "down", true
-				out.downNoTx = out.downNoTx || noTx
-				continue
-			case annNoTxFile:
-				fileNoTx = true // goose applies it to the whole file
-				continue
-			case annStatementBegin, annStatementEnd:
-				// Kept in the section: the statement splitter treats the lines
-				// between them as one statement.
-			}
-			directive, err := l.directive()
-			if err != nil {
-				return annotated{}, err
-			}
-			if directive {
-				switch {
-				case section == "":
-					preambleLate = preambleLate || sawSQL[""]
-					fileNoTx = true
-				case sawSQL[section]:
-					return annotated{}, errLateNoTx
-				case section == "up":
-					out.upNoTx = true
-				default:
-					out.downNoTx = true
-				}
-			}
-		} else if l.sql {
-			sawSQL[section] = true
-		}
-		switch section {
-		case "up":
-			ups = append(ups, ln)
-		case "down":
-			downs = append(downs, ln)
+		if err := p.line(ln); err != nil {
+			return annotated{}, err
 		}
 	}
-	if seen && sawSQL[""] {
+	return p.result(content)
+}
+
+// annotatedSection is what splitAnnotated gathers for one direction, or, under
+// dirNone, for the preamble before the first section marker.
+type annotatedSection struct {
+	lines []string // the section's lines (not kept for the preamble)
+	sql   bool     // the section holds SQL
+	// noTx marks the direction no-transaction. On the preamble it covers the
+	// whole file: a liteorm directive there, or goose's NO TRANSACTION anywhere.
+	noTx bool
+	// lateNoTx (preamble only) records a directive after SQL. It is an error
+	// only in a plain file: in an annotated one the preamble SQL itself is.
+	lateNoTx bool
+}
+
+// annotatedParser is splitAnnotated's state: the section the next line belongs
+// to, and what each section has gathered so far.
+type annotatedParser struct {
+	sc   lineScanner
+	cur  direction // dirNone until the first section marker
+	secs [3]annotatedSection
+}
+
+// line feeds one line to the parser.
+func (p *annotatedParser) line(ln string) error {
+	l := p.sc.scan(ln)
+	sec := &p.secs[p.cur]
+	if !l.comment {
+		sec.sql = sec.sql || l.sql
+		sec.keep(p.cur, ln)
+		return nil
+	}
+	ann, noTx := parseAnnotation(l.body)
+	if ann != annNone {
+		p.sc.reset()
+	}
+	switch ann {
+	case annUp, annDown:
+		p.cur = dirUp
+		if ann == annDown {
+			p.cur = dirDown
+		}
+		p.secs[p.cur].noTx = p.secs[p.cur].noTx || noTx
+		return nil
+	case annNoTxFile:
+		p.secs[dirNone].noTx = true // goose applies it to the whole file
+		return nil
+	case annStatementBegin, annStatementEnd:
+		// Kept in the section: the statement splitter treats the lines between
+		// them as one statement.
+	}
+	directive, err := l.directive()
+	if err != nil {
+		return err
+	}
+	if directive {
+		if sec.sql {
+			if p.cur != dirNone {
+				return errLateNoTx
+			}
+			sec.lateNoTx = true
+		}
+		sec.noTx = true
+	}
+	sec.keep(p.cur, ln)
+	return nil
+}
+
+// keep appends ln to the section's lines; the preamble keeps none.
+func (s *annotatedSection) keep(dir direction, ln string) {
+	if dir != dirNone {
+		s.lines = append(s.lines, ln)
+	}
+}
+
+// result returns the split file once every line of content has been fed.
+func (p *annotatedParser) result(content string) (annotated, error) {
+	pre := p.secs[dirNone]
+	if p.cur == dirNone { // plain file: up-only, and every line is a real statement
+		if pre.lateNoTx {
+			return annotated{}, errLateNoTx
+		}
+		return annotated{up: content, upNoTx: pre.noTx}, nil
+	}
+	if pre.sql {
 		// goose and sql-migrate don't run SQL placed before the first marker;
 		// rather than drop it silently, report it.
 		return annotated{}, errPreambleSQL
 	}
-	if !seen { // plain file: up-only, and every line is a real statement
-		if preambleLate {
-			return annotated{}, errLateNoTx
-		}
-		return annotated{up: content, upNoTx: fileNoTx}, nil
-	}
-	if fileNoTx {
-		out.upNoTx, out.downNoTx = true, true
-	}
-	out.up, out.down = strings.Join(ups, "\n"), strings.Join(downs, "\n")
-	return out, nil
+	up, down := p.secs[dirUp], p.secs[dirDown]
+	return annotated{
+		up:       strings.Join(up.lines, "\n"),
+		down:     strings.Join(down.lines, "\n"),
+		upNoTx:   up.noTx || pre.noTx,
+		downNoTx: down.noTx || pre.noTx,
+	}, nil
 }

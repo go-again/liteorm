@@ -136,149 +136,55 @@ func splitFlat(sql string) []string {
 // split is splitPlain, with BEGIN … END tracking only when blocks is set.
 func split(sql string, blocks bool) (stmts []string, body int) {
 	var b strings.Builder
+	var st stmtState
 	body = -1
 	r := []rune(sql)
 	n := len(r)
 
-	// Per-statement block tracking for CREATE TRIGGER/PROCEDURE/FUNCTION bodies.
-	words := 0         // words seen in the current statement
-	kind := kindNone   // where the CREATE prefix parse is
-	blockBody := false // the statement creates a trigger, procedure or function
-	depth := 0         // open BEGIN/CASE levels inside such a body
-	afterEnd := false  // the last token was END (comments and whitespace aside)
-	prev := ""         // the previous word of the statement
-	misread := false   // the statement's body is one the split may misread
-	parens := 0        // open parentheses in the current statement
-
 	flush := func() {
 		if s := strings.TrimSpace(b.String()); s != "" {
 			stmts = append(stmts, s)
-			if misread && body < 0 {
+			if st.misread && body < 0 {
 				body = len(stmts) - 1
 			}
 		}
 		b.Reset()
-		words, kind, blockBody, depth, afterEnd, prev, misread, parens = 0, kindNone, false, 0, false, "", false, 0
+		st.reset()
 	}
 
 	for i := 0; i < n; {
 		c := r[i]
 		switch {
 		case c == '-' && i+1 < n && r[i+1] == '-':
-			for i < n && r[i] != '\n' {
-				i++
-			}
+			i = scanLineComment(r, i)
 		case isWordRune(c) && (i == 0 || !isWordRune(r[i-1])):
 			j := i
 			for j < n && isWordRune(r[j]) {
 				j++
 			}
-			w := strings.ToLower(string(r[i:j]))
 			b.WriteString(string(r[i:j]))
+			st.word(strings.ToLower(string(r[i:j])), r, j, blocks)
 			i = j
-			words++
-			endCase := afterEnd && w == "case"
-			afterEnd = w == "end"
-			switch {
-			case words == 1:
-				if blocks && w == "create" {
-					kind = kindStart
-				}
-			case kind != kindNone:
-				kind, blockBody = createPrefix(kind, w, nextRune(r, i))
-			case !blockBody:
-			case w == "as" && depth == 0 && parens == 0 && prev != "table" && prev != "row":
-				// AS starts the body, unless it names a transition table
-				// (REFERENCING NEW TABLE AS n) or its body is quoted. An AS
-				// inside parentheses is a cast or an alias, never a body.
-				if !quotedBody(r, skipSpace(r, i)) {
-					misread = true
-				}
-			case w == "begin":
-				switch nextWord(r, i) {
-				case "tran", "transaction", "distributed", "work", "dialog", "conversation":
-				default:
-					depth, misread = depth+1, true
-				}
-			case w == "case":
-				if !endCase {
-					depth, misread = depth+1, true
-				}
-			case w == "end" && depth > 0:
-				switch nextWord(r, i) {
-				case "if", "loop", "while", "repeat":
-				default:
-					depth--
-				}
-			}
-			prev = w
 		case c == '/' && i+1 < n && r[i+1] == '*':
-			i += 2
-			for i+1 < n && (r[i] != '*' || r[i+1] != '/') {
-				i++
-			}
-			i += 2
+			i = scanBlockComment(r, i)
 			b.WriteRune(' ') // keep a token boundary where the comment was
 		case c == '\'':
-			afterEnd = false
-			escapes := escapeString(r, i)
-			b.WriteRune(c)
-			i++
-			for i < n {
-				b.WriteRune(r[i])
-				if escapes && r[i] == '\\' && i+1 < n {
-					b.WriteRune(r[i+1])
-					i += 2
-					continue
-				}
-				if r[i] == '\'' {
-					if i+1 < n && r[i+1] == '\'' { // escaped ''
-						b.WriteRune(r[i+1])
-						i += 2
-						continue
-					}
-					i++
-					break
-				}
-				i++
-			}
+			st.afterEnd = false
+			i = scanString(r, i, &b)
 		case c == '"' || c == '`' || c == '[':
-			afterEnd = false
-			closer := c
-			if c == '[' {
-				closer = ']'
-			}
-			b.WriteRune(c)
-			i++
-			for i < n {
-				b.WriteRune(r[i])
-				if r[i] == closer {
-					i++
-					break
-				}
-				i++
-			}
+			st.afterEnd = false
+			i = scanQuotedIdent(r, i, &b)
 		case c == '$':
-			afterEnd = false
+			st.afterEnd = false
 			if tag, ok := dollarTag(r, i); ok {
-				b.WriteString(tag)
-				i += len([]rune(tag))
-				for i < n {
-					if r[i] == '$' && hasRunePrefix(r[i:], tag) {
-						b.WriteString(tag)
-						i += len([]rune(tag))
-						break
-					}
-					b.WriteRune(r[i])
-					i++
-				}
+				i = scanDollarQuoted(r, i, tag, &b)
 			} else {
 				b.WriteRune(c)
 				i++
 			}
-		case c == ';' && depth > 0:
+		case c == ';' && st.depth > 0:
 			b.WriteRune(c)
-			afterEnd = false
+			st.afterEnd = false
 			i++
 		case c == ';':
 			i++
@@ -286,17 +192,157 @@ func split(sql string, blocks bool) (stmts []string, body int) {
 		default:
 			switch c {
 			case '(':
-				parens++
+				st.parens++
 			case ')':
-				parens--
+				st.parens--
 			}
 			b.WriteRune(c)
-			afterEnd = afterEnd && (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+			st.afterEnd = st.afterEnd && (c == ' ' || c == '\t' || c == '\n' || c == '\r')
 			i++
 		}
 	}
 	flush()
 	return stmts, body
+}
+
+// stmtState is split's per-statement state: the parse of a CREATE prefix and,
+// in a statement that creates a trigger, procedure or function, the tracking of
+// its BEGIN … END body.
+type stmtState struct {
+	words     int         // words seen in the statement
+	kind      createState // where the CREATE prefix parse is
+	blockBody bool        // the statement creates a trigger, procedure or function
+	depth     int         // open BEGIN/CASE levels inside such a body
+	afterEnd  bool        // the last token was END (comments and whitespace aside)
+	prev      string      // the previous word of the statement
+	misread   bool        // the statement's body is one the split may misread
+	parens    int         // open parentheses in the statement
+}
+
+// reset starts a new statement.
+func (s *stmtState) reset() { *s = stmtState{} }
+
+// word advances the state over the lowercased word w, which ends at r[i]. A
+// CREATE prefix is parsed only when blocks is set.
+func (s *stmtState) word(w string, r []rune, i int, blocks bool) {
+	s.words++
+	endCase := s.afterEnd && w == "case"
+	s.afterEnd = w == "end"
+	switch {
+	case s.words == 1:
+		if blocks && w == "create" {
+			s.kind = kindStart
+		}
+	case s.kind != kindNone:
+		s.kind, s.blockBody = createPrefix(s.kind, w, nextRune(r, i))
+	case !s.blockBody:
+	case w == "as" && s.depth == 0 && s.parens == 0 && s.prev != "table" && s.prev != "row":
+		// AS starts the body, unless it names a transition table (REFERENCING
+		// NEW TABLE AS n) or its body is quoted. An AS inside parentheses is a
+		// cast or an alias, never a body.
+		if !quotedBody(r, skipSpace(r, i)) {
+			s.misread = true
+		}
+	case w == "begin":
+		switch nextWord(r, i) {
+		case "tran", "transaction", "distributed", "work", "dialog", "conversation":
+		default:
+			s.depth, s.misread = s.depth+1, true
+		}
+	case w == "case":
+		if !endCase {
+			s.depth, s.misread = s.depth+1, true
+		}
+	case w == "end" && s.depth > 0:
+		switch nextWord(r, i) {
+		case "if", "loop", "while", "repeat":
+		default:
+			s.depth--
+		}
+	}
+	s.prev = w
+}
+
+// scanLineComment skips the -- comment at r[i] and returns the position of the
+// line break that ends it (or len(r)).
+func scanLineComment(r []rune, i int) int {
+	for i < len(r) && r[i] != '\n' {
+		i++
+	}
+	return i
+}
+
+// scanBlockComment skips the /* … */ comment at r[i] and returns the position
+// after it; an unterminated comment runs past the end of r.
+func scanBlockComment(r []rune, i int) int {
+	i += 2
+	for i+1 < len(r) && (r[i] != '*' || r[i+1] != '/') {
+		i++
+	}
+	return i + 2
+}
+
+// scanString copies the single-quoted string at r[i] to b and returns the
+// position after it. A doubled quote is part of the string, and so is a
+// backslash-escaped character in a Postgres escape string (E'…').
+func scanString(r []rune, i int, b *strings.Builder) int {
+	n := len(r)
+	escapes := escapeString(r, i)
+	b.WriteRune(r[i])
+	i++
+	for i < n {
+		b.WriteRune(r[i])
+		if escapes && r[i] == '\\' && i+1 < n {
+			b.WriteRune(r[i+1])
+			i += 2
+			continue
+		}
+		if r[i] == '\'' {
+			if i+1 < n && r[i+1] == '\'' { // escaped ''
+				b.WriteRune(r[i+1])
+				i += 2
+				continue
+			}
+			return i + 1
+		}
+		i++
+	}
+	return i
+}
+
+// scanQuotedIdent copies the quoted identifier at r[i] ("…", `…` or […]) to b
+// and returns the position after it.
+func scanQuotedIdent(r []rune, i int, b *strings.Builder) int {
+	closer := r[i]
+	if closer == '[' {
+		closer = ']'
+	}
+	b.WriteRune(r[i])
+	i++
+	for i < len(r) {
+		b.WriteRune(r[i])
+		i++
+		if r[i-1] == closer {
+			break
+		}
+	}
+	return i
+}
+
+// scanDollarQuoted copies the dollar-quoted body opened by tag at r[i] to b,
+// through its closing tag, and returns the position after it.
+func scanDollarQuoted(r []rune, i int, tag string, b *strings.Builder) int {
+	b.WriteString(tag)
+	i += len([]rune(tag))
+	for i < len(r) {
+		if r[i] == '$' && hasRunePrefix(r[i:], tag) {
+			b.WriteString(tag)
+			return i + len([]rune(tag))
+		}
+		b.WriteRune(r[i])
+		i++
+	}
+	return i
 }
 
 // createState tracks the words of a CREATE statement before its object kind.

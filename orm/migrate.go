@@ -319,6 +319,10 @@ func searchSpecOf(s *Schema, ix SearchIndex) (dialect.SearchSpec, error) {
 	for _, f := range s.Fields {
 		colOf[f.GoName] = f.Column
 	}
+	opts, err := searchOptionsOf(ix, s.Table)
+	if err != nil {
+		return dialect.SearchSpec{}, err
+	}
 	spec := dialect.SearchSpec{
 		Name:     ix.Name,
 		Table:    s.Table,
@@ -328,7 +332,7 @@ func searchSpecOf(s *Schema, ix SearchIndex) (dialect.SearchSpec, error) {
 	switch ix.Kind {
 	case dialect.SearchVector:
 		spec.Kind = dialect.SearchVector
-		spec.Dim, spec.Metric, spec.Encoding = ix.Dim, ix.Metric.String(), ix.Encoding
+		spec.Dim, spec.Metric, spec.Encoding = ix.Dim, opts.metric, opts.encoding
 		col, stored := colOf[ix.Fields[0]] // stored == the embedding is a real base column
 		if !stored {
 			col = ix.Fields[0]
@@ -342,14 +346,14 @@ func searchSpecOf(s *Schema, ix SearchIndex) (dialect.SearchSpec, error) {
 			if !stored {
 				return dialect.SearchSpec{}, fmt.Errorf("orm: vector index %q is trigger-synced but field %q is not a stored column (remove orm:%q to store it, or use hook sync)", ix.Name, ix.Fields[0], "-")
 			}
-			spec.Sync = "triggers"
+			spec.Sync = dialect.SearchSyncTriggers
 		case SyncHooks:
-			spec.Sync = "hooks"
+			spec.Sync = dialect.SearchSyncHooks
 		default:
 			if stored {
-				spec.Sync = "triggers"
+				spec.Sync = dialect.SearchSyncTriggers
 			} else {
-				spec.Sync = "hooks"
+				spec.Sync = dialect.SearchSyncHooks
 			}
 		}
 	case dialect.SearchFullText:
@@ -360,8 +364,8 @@ func searchSpecOf(s *Schema, ix SearchIndex) (dialect.SearchSpec, error) {
 			return dialect.SearchSpec{}, fmt.Errorf("orm: full-text index %q requires an integer primary key — FTS5 is keyed by integer rowid, but %q has a %q key", ix.Name, s.Table, spec.PKType)
 		}
 		spec.Kind = dialect.SearchFullText
-		spec.Tokenizer, spec.Prefix, spec.Detail, spec.Content = ix.Tokenizer, ix.Prefix, ix.Detail, ix.Content
-		spec.Sync = "triggers" // FTS external-content is kept in sync by triggers
+		spec.Tokenizer, spec.Prefix, spec.Detail, spec.Content = ix.Tokenizer, ix.Prefix, opts.detail, opts.content
+		spec.Sync = dialect.SearchSyncTriggers // FTS external-content is kept in sync by triggers
 		for _, fn := range ix.Fields {
 			c, ok := colOf[fn]
 			if !ok {

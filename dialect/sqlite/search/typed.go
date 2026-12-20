@@ -168,16 +168,47 @@ func openVectorSpec(sess liteorm.Session, spec dialect.SearchSpec) (*Vector, err
 	if !ok {
 		return nil, ErrUnsupportedBackend
 	}
-	tbl, err := vec.Open(g.DB, spec.Name, spec.Dim, vectorOptions(spec))
+	opts, err := vectorOptions(spec)
+	if err != nil {
+		return nil, err
+	}
+	tbl, err := vec.Open(g.DB, spec.Name, spec.Dim, opts)
 	if err != nil {
 		return nil, err
 	}
 	return &Vector{tbl: tbl}, nil
 }
 
-// vectorOptions is the gosqlite/vec configuration of a declared vector index.
-func vectorOptions(spec dialect.SearchSpec) vec.Options {
-	return vec.Options{Metric: metricToken(spec.Metric), Encoding: vecEncoding(spec.Encoding)}
+// vectorOptions is the gosqlite/vec configuration of a declared vector index:
+// its distance metric, and the encoding a query vector is bound in (JSON text
+// for a float column; an int8 or bit column quantizes the JSON vector in SQL).
+// It is the one place a spec's metric and encoding are converted; a value
+// outside its set is an error.
+func vectorOptions(spec dialect.SearchSpec) (vec.Options, error) {
+	var o vec.Options
+	switch spec.Metric {
+	case dialect.VectorMetricL2:
+		o.Metric = L2
+	case dialect.VectorMetricCosine:
+		o.Metric = Cosine
+	case dialect.VectorMetricL1:
+		o.Metric = L1
+	case dialect.VectorMetricHamming:
+		o.Metric = Hamming
+	default:
+		return o, fmt.Errorf("search: vector index %q has unknown metric %v", spec.Name, spec.Metric)
+	}
+	switch spec.Encoding {
+	case dialect.VectorEncodingFloat32:
+		o.Encoding = vec.JSON
+	case dialect.VectorEncodingInt8:
+		o.Encoding = vec.Int8
+	case dialect.VectorEncodingBit:
+		o.Encoding = vec.Bit
+	default:
+		return o, fmt.Errorf("search: vector index %q has unknown encoding %v", spec.Name, spec.Encoding)
+	}
+	return o, nil
 }
 
 // OpenFullText attaches to an existing FTS5 sidecar (no CREATE) given its indexed
@@ -204,8 +235,11 @@ func knnKeyed[T any](ctx context.Context, sess liteorm.Session, spec dialect.Sea
 	}
 	// The sidecar's key column is named after the model's PK (not vec0's default
 	// "id"), matching how it was provisioned.
-	tbl, err := vec.OpenKeyed[string](g.DB, spec.Name, spec.Dim,
-		vectorOptions(spec), vec.WithKeyColumn(spec.PKColumn))
+	opts, err := vectorOptions(spec)
+	if err != nil {
+		return nil, err
+	}
+	tbl, err := vec.OpenKeyed[string](g.DB, spec.Name, spec.Dim, opts, vec.WithKeyColumn(spec.PKColumn))
 	if err != nil {
 		return nil, err
 	}
@@ -342,17 +376,4 @@ func hybridSpecs[T any](field string) (vspec, fspec dialect.SearchSpec, err erro
 		return vspec, fspec, verr
 	}
 	return vspec, fspec, ferr
-}
-
-func metricToken(s string) Metric {
-	switch s {
-	case "cosine":
-		return Cosine
-	case "l1":
-		return L1
-	case "hamming":
-		return Hamming
-	default:
-		return L2
-	}
 }

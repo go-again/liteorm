@@ -115,18 +115,68 @@ func (i SearchIndex) WithMetric(m Metric) SearchIndex { i.Metric = m; return i }
 // WithEncoding sets the vector storage encoding (vector only).
 func (i SearchIndex) WithEncoding(e string) SearchIndex { i.Encoding = e; return i }
 
+// String returns the metric's tag token: "l2", "cosine", "l1" or "hamming".
 func (m Metric) String() string {
-	switch m {
-	case L2:
-		return "l2"
-	case Cosine:
-		return "cosine"
-	case L1:
-		return "l1"
-	case Hamming:
-		return "hamming"
+	if v, err := m.vectorMetric(); err == nil {
+		return v.String()
 	}
 	return "unknown"
+}
+
+// vectorMetric is the dialect form of m.
+func (m Metric) vectorMetric() (dialect.VectorMetric, error) {
+	switch m {
+	case L2:
+		return dialect.VectorMetricL2, nil
+	case Cosine:
+		return dialect.VectorMetricCosine, nil
+	case L1:
+		return dialect.VectorMetricL1, nil
+	case Hamming:
+		return dialect.VectorMetricHamming, nil
+	}
+	return 0, fmt.Errorf("unknown metric %d", int(m))
+}
+
+// searchOptions are an index's option values in their dialect form.
+type searchOptions struct {
+	metric   dialect.VectorMetric
+	encoding dialect.VectorEncoding
+	detail   dialect.FTSDetail
+	content  dialect.FTSContent
+}
+
+// searchOptionsOf converts an index's public option values (the typed Metric
+// and the Detail, Content and Encoding tokens, where empty means the default)
+// to their dialect form. It is the one place those values are converted; an
+// unknown value is an error naming the index's table.
+func searchOptionsOf(ix SearchIndex, table string) (searchOptions, error) {
+	var o searchOptions
+	var err error
+	switch ix.Kind {
+	case dialect.SearchVector:
+		if o.metric, err = ix.Metric.vectorMetric(); err != nil {
+			return o, fmt.Errorf("orm: vector index on %q: %w", table, err)
+		}
+		if ix.Encoding != "" {
+			if o.encoding, err = dialect.ParseVectorEncoding(ix.Encoding); err != nil {
+				return o, fmt.Errorf("orm: vector index on %q: %w", table, err)
+			}
+		}
+	case dialect.SearchFullText:
+		if ix.Content != "" {
+			o.content, err = dialect.ParseFTSContent(ix.Content)
+			if err != nil || o.content != dialect.FTSContentExternal {
+				return o, fmt.Errorf("orm: full-text index on %q has content mode %q; only external content (the base table holds the text) is supported", table, ix.Content)
+			}
+		}
+		if ix.Detail != "" {
+			if o.detail, err = dialect.ParseFTSDetail(ix.Detail); err != nil {
+				return o, fmt.Errorf("orm: full-text index on %q: %w", table, err)
+			}
+		}
+	}
+	return o, nil
 }
 
 func parseMetric(s string) (Metric, error) {
@@ -255,11 +305,6 @@ func validateSearchIndex(ix *SearchIndex, table string, valid map[string]bool) e
 		if ix.Dim <= 0 {
 			return fmt.Errorf("orm: vector index on %q.%s needs a positive dim", table, ix.Fields[0])
 		}
-		switch ix.Encoding {
-		case "", "float32", "int8", "bit":
-		default:
-			return fmt.Errorf("orm: vector index on %q has unknown encoding %q (want float32, int8, or bit)", table, ix.Encoding)
-		}
 		if ix.Name == "" {
 			ix.Name = table + "_vec"
 		}
@@ -271,18 +316,8 @@ func validateSearchIndex(ix *SearchIndex, table string, valid map[string]bool) e
 			}
 			return fmt.Errorf("orm: full-text index on %q %s %s: hook sync is not supported — a full-text index is kept in sync by triggers", table, noun, strings.Join(ix.Fields, ", "))
 		}
-		switch ix.Content {
-		case "", "external":
-		default:
-			return fmt.Errorf("orm: full-text index on %q has content mode %q; only external content (the base table holds the text) is supported", table, ix.Content)
-		}
 		if len(ix.Weights) != 0 && len(ix.Weights) != len(ix.Fields) {
 			return fmt.Errorf("orm: full-text index on %q has %d weights for %d fields", table, len(ix.Weights), len(ix.Fields))
-		}
-		switch ix.Detail {
-		case "", "full", "column", "none":
-		default:
-			return fmt.Errorf("orm: full-text index on %q has unknown detail %q (want full, column, or none)", table, ix.Detail)
 		}
 		if ix.Name == "" {
 			ix.Name = table + "_fts"
@@ -290,7 +325,13 @@ func validateSearchIndex(ix *SearchIndex, table string, valid map[string]bool) e
 	default:
 		return fmt.Errorf("orm: search index on %q has unknown kind %d", table, ix.Kind)
 	}
-	return nil
+	switch ix.Sync {
+	case SyncAuto, SyncTriggers, SyncHooks:
+	default:
+		return fmt.Errorf("orm: search index on %q has unknown sync mode %d", table, int(ix.Sync))
+	}
+	_, err := searchOptionsOf(*ix, table)
+	return err
 }
 
 // structFieldNames returns the set of exported, non-relation Go field names of t,

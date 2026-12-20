@@ -501,8 +501,8 @@ func TestSearchFullTextHookSyncRejected(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if specs[0].Sync != "hooks" {
-			t.Errorf("vector sync = %q, want hooks", specs[0].Sync)
+		if specs[0].Sync != dialect.SearchSyncHooks {
+			t.Errorf("vector sync = %v, want hooks", specs[0].Sync)
 		}
 	})
 }
@@ -521,4 +521,77 @@ func (ftsContentlessMethod) SearchIndexes() []orm.SearchIndex {
 
 func TestSearchMethodUnsupportedContentMode(t *testing.T) {
 	mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[ftsContentlessMethod]() }, `content mode "contentless"`)
+}
+
+// --- dialect option conversion ---
+
+type vecBadMetric struct {
+	ID  int64
+	Emb []float32
+}
+
+func (vecBadMetric) TableName() string { return "vec_bad_metric" }
+func (vecBadMetric) SearchIndexes() []orm.SearchIndex {
+	return []orm.SearchIndex{orm.Vector("Emb", 4).WithMetric(orm.Metric(9))}
+}
+
+type vecBadSync struct {
+	ID  int64
+	Emb []float32
+}
+
+func (vecBadSync) TableName() string { return "vec_bad_sync" }
+func (vecBadSync) SearchIndexes() []orm.SearchIndex {
+	return []orm.SearchIndex{orm.Vector("Emb", 4).WithSync(orm.SyncMode(9))}
+}
+
+// An option value outside its set is a schema error, by tag or by method.
+func TestSearchUnknownOptionValues(t *testing.T) {
+	t.Run("encoding tag", func(t *testing.T) {
+		type m struct {
+			ID  int64
+			Emb []float32 `vec:"dim=4;encoding=int16"`
+		}
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, `unknown vector encoding "int16"`)
+	})
+	t.Run("detail tag", func(t *testing.T) {
+		type m struct {
+			ID    int64
+			Title string `fts:"detail=partial"`
+		}
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, `unknown full-text detail "partial"`)
+	})
+	t.Run("metric method", func(t *testing.T) {
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[vecBadMetric]() }, "unknown metric 9")
+	})
+	t.Run("sync method", func(t *testing.T) {
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[vecBadSync]() }, "unknown sync mode 9")
+	})
+}
+
+// Tag values reach the dialect spec as the matching typed options.
+func TestSearchSpecTypedOptions(t *testing.T) {
+	specs, err := orm.SearchSpecs[vecAllKeys]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := specs[0]; v.Metric != dialect.VectorMetricL1 || v.Encoding != dialect.VectorEncodingInt8 || v.Sync != dialect.SearchSyncHooks {
+		t.Errorf("vector spec = %v %v %v", v.Metric, v.Encoding, v.Sync)
+	}
+	specs, err = orm.SearchSpecs[ftsAllKeys]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := specs[0]; f.Detail != dialect.FTSDetailColumn || f.Content != dialect.FTSContentExternal || f.Sync != dialect.SearchSyncTriggers {
+		t.Errorf("full-text spec = %v %v %v", f.Detail, f.Content, f.Sync)
+	}
+}
+
+// Every orm.Metric renders the dialect token, and an unknown one says so.
+func TestMetricString(t *testing.T) {
+	for m, want := range map[orm.Metric]string{orm.L2: "l2", orm.Cosine: "cosine", orm.L1: "l1", orm.Hamming: "hamming", orm.Metric(9): "unknown"} {
+		if got := m.String(); got != want {
+			t.Errorf("Metric(%d).String() = %q, want %q", int(m), got, want)
+		}
+	}
 }
