@@ -32,101 +32,103 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 		pool.Close()
 		return nil, normalizeError(err)
 	}
-	return liteorm.New(&conn{pool: pool}, sqlgen.Postgres, opts...), nil
+	return liteorm.New(newConn(pool), sqlgen.Postgres, opts...), nil
 }
 
-// conn adapts a native *pgxpool.Pool to liteorm's contracts and capabilities.
-type conn struct {
-	pool *pgxpool.Pool
+// pgxQuerier is the statement surface a pool, an acquired connection and a
+// transaction share.
+type pgxQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
 }
 
-func (c *conn) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
-	rows, err := c.pool.Query(ctx, query, args...)
+// runner runs statements on x and adapts the results to the core contracts,
+// normalizing driver errors.
+type runner struct{ x pgxQuerier }
+
+func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+	rows, err := r.x.Query(ctx, query, args...)
 	if err != nil {
 		return nil, normalizeError(err)
 	}
 	return &rowsAdapter{rows: rows}, nil
 }
 
-func (c *conn) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
-	ct, err := c.pool.Exec(ctx, query, args...)
+func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+	ct, err := r.x.Exec(ctx, query, args...)
 	if err != nil {
 		return nil, normalizeError(err)
 	}
 	return result{ct: ct}, nil
 }
 
-func (c *conn) Begin(ctx context.Context) (liteorm.Tx, error) {
-	return c.BeginTx(ctx, liteorm.TxOptions{})
+// pgxSource is the surface a pool and an acquired connection share: statements,
+// transactions and COPY.
+type pgxSource interface {
+	pgxQuerier
+	BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error)
+	CopyFrom(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error)
 }
 
-func (c *conn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+// source is a runner over a pool or an acquired connection that also begins
+// transactions and bulk-inserts with COPY.
+type source struct {
+	runner
+	src pgxSource
+}
+
+func newSource(src pgxSource) source { return source{runner: runner{x: src}, src: src} }
+
+func (s source) Begin(ctx context.Context) (liteorm.Tx, error) {
+	return s.BeginTx(ctx, liteorm.TxOptions{})
+}
+
+func (s source) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
 	o, err := pgTxOpts(opts)
 	if err != nil {
 		return nil, err
 	}
-	tx, err := c.pool.BeginTx(ctx, o)
+	tx, err := s.src.BeginTx(ctx, o)
 	if err != nil {
 		return nil, normalizeError(err)
 	}
-	return &txAdapter{tx: tx}, nil
+	return newTxAdapter(tx), nil
 }
+
+// CopyFrom is the native bulk-insert fast path (Postgres COPY). The liteorm
+// RowSource is shimmed to pgx.CopyFromSource so the driver type never appears in
+// liteorm's public API. table is treated as a single unqualified identifier; a
+// schema-qualified target is not supported on this path.
+func (s source) CopyFrom(ctx context.Context, table string, columns []string, src liteorm.RowSource) (int64, error) {
+	n, err := s.src.CopyFrom(ctx, pgx.Identifier{table}, columns, &copySource{src: src})
+	return n, normalizeError(err)
+}
+
+// conn adapts a native *pgxpool.Pool to liteorm's contracts and capabilities.
+type conn struct {
+	source
+	pool *pgxpool.Pool
+}
+
+func newConn(pool *pgxpool.Pool) *conn { return &conn{source: newSource(pool), pool: pool} }
 
 // Close closes the pool.
 func (c *conn) Close() error { c.pool.Close(); return nil }
 
 // RunOnConn acquires one connection from the pool, runs fn on it, and releases
-// it, satisfying liteorm.ConnPinner.
+// it, satisfying liteorm.ConnPinner. The pinned connection keeps the COPY fast
+// path, so bulk inserts inside a pinned session use it too.
 func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) error {
 	pc, err := c.pool.Acquire(ctx)
 	if err != nil {
 		return normalizeError(err)
 	}
 	defer pc.Release()
-	return fn(&pinnedConn{pc: pc})
+	return fn(&pinnedConn{source: newSource(pc)})
 }
 
 // pinnedConn adapts one acquired pool connection to the core contracts.
-type pinnedConn struct{ pc *pgxpool.Conn }
-
-func (p *pinnedConn) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
-	rows, err := p.pc.Query(ctx, query, args...)
-	if err != nil {
-		return nil, normalizeError(err)
-	}
-	return &rowsAdapter{rows: rows}, nil
-}
-
-func (p *pinnedConn) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
-	ct, err := p.pc.Exec(ctx, query, args...)
-	if err != nil {
-		return nil, normalizeError(err)
-	}
-	return result{ct: ct}, nil
-}
-
-func (p *pinnedConn) Begin(ctx context.Context) (liteorm.Tx, error) {
-	return p.BeginTx(ctx, liteorm.TxOptions{})
-}
-
-func (p *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
-	o, err := pgTxOpts(opts)
-	if err != nil {
-		return nil, err
-	}
-	tx, err := p.pc.BeginTx(ctx, o)
-	if err != nil {
-		return nil, normalizeError(err)
-	}
-	return &txAdapter{tx: tx}, nil
-}
-
-// CopyFrom is the COPY bulk-insert fast path on the pinned connection, so bulk
-// inserts inside a pinned session keep it (see conn.CopyFrom).
-func (p *pinnedConn) CopyFrom(ctx context.Context, table string, columns []string, src liteorm.RowSource) (int64, error) {
-	n, err := p.pc.CopyFrom(ctx, pgx.Identifier{table}, columns, &copySource{src: src})
-	return n, normalizeError(err)
-}
+type pinnedConn struct{ source }
 
 // RunOnConn runs fn on the pinned connection itself.
 func (p *pinnedConn) RunOnConn(_ context.Context, fn func(q liteorm.Querier) error) error {
@@ -149,15 +151,6 @@ func (c *conn) Stats() liteorm.PoolStats {
 		MaxIdleClosed:      s.MaxIdleDestroyCount(),
 		MaxLifetimeClosed:  s.MaxLifetimeDestroyCount(),
 	}
-}
-
-// CopyFrom is the native bulk-insert fast path (Postgres COPY). The liteorm
-// RowSource is shimmed to pgx.CopyFromSource so the driver type never appears in
-// liteorm's public API. table is treated as a single unqualified identifier; a
-// schema-qualified target is not supported on this path.
-func (c *conn) CopyFrom(ctx context.Context, table string, columns []string, src liteorm.RowSource) (int64, error) {
-	n, err := c.pool.CopyFrom(ctx, pgx.Identifier{table}, columns, &copySource{src: src})
-	return n, normalizeError(err)
 }
 
 // pgTxOpts maps o to pgx options. An unknown isolation level is an error, and
@@ -218,28 +211,19 @@ func (r result) RowsAffected() int64 { return r.ct.RowsAffected() }
 
 // txAdapter wraps pgx.Tx. Nested Begin uses pgx's native savepoint machinery,
 // giving the uniform nested-Begin model the core expects.
-type txAdapter struct{ tx pgx.Tx }
+type txAdapter struct {
+	runner
+	tx pgx.Tx
+}
 
-func (t *txAdapter) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
-	rows, err := t.tx.Query(ctx, query, args...)
-	if err != nil {
-		return nil, normalizeError(err)
-	}
-	return &rowsAdapter{rows: rows}, nil
-}
-func (t *txAdapter) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
-	ct, err := t.tx.Exec(ctx, query, args...)
-	if err != nil {
-		return nil, normalizeError(err)
-	}
-	return result{ct: ct}, nil
-}
+func newTxAdapter(tx pgx.Tx) *txAdapter { return &txAdapter{runner: runner{x: tx}, tx: tx} }
+
 func (t *txAdapter) Begin(ctx context.Context) (liteorm.Tx, error) {
 	inner, err := t.tx.Begin(ctx)
 	if err != nil {
 		return nil, normalizeError(err)
 	}
-	return &txAdapter{tx: inner}, nil
+	return newTxAdapter(inner), nil
 }
 func (t *txAdapter) Commit(ctx context.Context) error   { return normalizeError(t.tx.Commit(ctx)) }
 func (t *txAdapter) Rollback(ctx context.Context) error { return normalizeError(t.tx.Rollback(ctx)) }
@@ -291,15 +275,16 @@ func normalizeError(err error) error {
 
 // Compile-time checks against the core contracts and capabilities.
 var (
-	_ liteorm.Querier      = (*conn)(nil)
-	_ liteorm.Beginner     = (*conn)(nil)
-	_ liteorm.BulkInserter = (*conn)(nil)
-	_ liteorm.ConnPinner   = (*conn)(nil)
-	_ liteorm.Querier      = (*pinnedConn)(nil)
-	_ liteorm.Beginner     = (*pinnedConn)(nil)
-	_ liteorm.ConnPinner   = (*pinnedConn)(nil)
-	_ liteorm.BulkInserter = (*pinnedConn)(nil)
-	_ liteorm.Tx           = (*txAdapter)(nil)
-	_ liteorm.Rows         = (*rowsAdapter)(nil)
-	_ liteorm.Result       = result{}
+	_ liteorm.Querier       = (*conn)(nil)
+	_ liteorm.Beginner      = (*conn)(nil)
+	_ liteorm.BulkInserter  = (*conn)(nil)
+	_ liteorm.ConnPinner    = (*conn)(nil)
+	_ liteorm.Querier       = (*pinnedConn)(nil)
+	_ liteorm.Beginner      = (*pinnedConn)(nil)
+	_ liteorm.ConnPinner    = (*pinnedConn)(nil)
+	_ liteorm.BulkInserter  = (*pinnedConn)(nil)
+	_ liteorm.StatsProvider = (*conn)(nil)
+	_ liteorm.Tx            = (*txAdapter)(nil)
+	_ liteorm.Rows          = (*rowsAdapter)(nil)
+	_ liteorm.Result        = result{}
 )

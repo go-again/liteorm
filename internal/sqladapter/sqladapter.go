@@ -1,9 +1,10 @@
-// Package sqladapter adapts a database/sql *sql.DB to liteorm's core contracts,
-// shared by every database/sql-based backend (SQLite, MySQL, MSSQL). Each backend
-// supplies its dialect and an error-normalization function; this package provides
-// the Querier/Rows/Result/Beginner/Tx adapters and savepoint-based nested
-// transactions. (The native-pgx Postgres backend does NOT use this — it wraps
-// pgx directly.)
+// Package sqladapter adapts database/sql to liteorm's core contracts, shared by
+// every database/sql-based backend (SQLite, MySQL, SQL Server). Each backend
+// supplies a Config — its dialect, an error-normalization function and, where it
+// needs them, transaction hooks; this package provides the adapters for a pool
+// (Pool), a pinned connection (Conn), rows, results and transactions with
+// savepoint-based nesting. (The native-pgx Postgres backend does NOT use this —
+// it wraps pgx directly.)
 package sqladapter
 
 import (
@@ -18,33 +19,52 @@ import (
 // NormalizeFunc maps a driver error to a liteorm sentinel (or returns it as-is).
 type NormalizeFunc func(error) error
 
-// Open wraps db as a liteorm.DB on dialect d, normalizing driver errors via norm.
-func Open(db *sql.DB, d dialect.Dialect, norm NormalizeFunc, opts ...liteorm.Option) *liteorm.DB {
-	return OpenChecked(db, d, norm, nil, opts...)
-}
-
 // TxCheck vets the options of a transaction before it begins. An error it
 // returns is returned from BeginTx as is, and no transaction begins.
 type TxCheck func(liteorm.TxOptions) error
 
-// OpenChecked is Open with check run before every transaction begins, on the
-// returned handle and on any connection pinned from it. A backend uses it to
-// refuse options its driver accepts but does not honour. A nil check accepts
-// every option.
-func OpenChecked(db *sql.DB, d dialect.Dialect, norm NormalizeFunc, check TxCheck, opts ...liteorm.Option) *liteorm.DB {
-	return liteorm.New(&conn{db: db, d: d, norm: norm, check: check}, d, opts...)
+// BeginFunc begins a transaction on src, a *sql.DB or a pinned *sql.Conn, in
+// place of BeginTx. A backend uses it for transactions that need more than
+// database/sql's options, such as connection state held for the transaction.
+type BeginFunc func(ctx context.Context, src TxBeginner, opts liteorm.TxOptions) (liteorm.Tx, error)
+
+// Config is how an adapter talks to its backend: the dialect, how driver errors
+// are normalized, and how transactions begin.
+type Config struct {
+	Dialect   dialect.Dialect
+	Normalize NormalizeFunc // nil: driver errors are returned as they are
+	// Check runs before every transaction begins, on the pool and on any
+	// connection pinned from it. A backend uses it to refuse options its driver
+	// accepts but does not honour. Nil accepts every option.
+	Check TxCheck
+	Begin BeginFunc // nil: BeginTx
 }
 
-// RawDB returns the underlying *sql.DB of a sqladapter-backed session (e.g. a
-// remote quicSQL handle from dialect/sqlite.WrapDB), so a backend can reach a
+func (c Config) normalize() NormalizeFunc {
+	if c.Normalize == nil {
+		return func(e error) error { return e }
+	}
+	return c.Normalize
+}
+
+// Open wraps db as a liteorm.DB on dialect d, normalizing driver errors via norm.
+// A backend that needs transaction hooks passes a NewPool to liteorm.New
+// instead.
+func Open(db *sql.DB, d dialect.Dialect, norm NormalizeFunc, opts ...liteorm.Option) *liteorm.DB {
+	return liteorm.New(NewPool(db, Config{Dialect: d, Normalize: norm}), d, opts...)
+}
+
+// RawDB returns the underlying *sql.DB of a session Querier made by Open (e.g.
+// a remote quicSQL handle from dialect/sqlite.WrapDB), so a backend can reach a
 // driver-specific capability via sql.Conn.Raw. It returns false for any other
-// Querier (e.g. the native gosqlite-backed local conn).
+// Querier, including a backend type that embeds a *Pool (e.g. the native
+// gosqlite-backed local conn).
 func RawDB(q liteorm.Querier) (*sql.DB, bool) {
-	c, ok := q.(*conn)
+	p, ok := q.(*Pool)
 	if !ok {
 		return nil, false
 	}
-	return c.db, true
+	return p.db, true
 }
 
 // TxBeginner is implemented by both *sql.DB and a pinned *sql.Conn.
@@ -52,9 +72,7 @@ type TxBeginner interface {
 	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
 }
 
-// WrapRows adapts a *sql.Rows to liteorm.Rows, normalizing Err via norm. Backends
-// that wrap a driver other than plain *sql.DB (e.g. the gosqlite-backed SQLite
-// adapter) reuse this instead of reimplementing the row adapter.
+// WrapRows adapts a *sql.Rows to liteorm.Rows, normalizing Err via norm.
 func WrapRows(rows *sql.Rows, norm NormalizeFunc) liteorm.Rows {
 	if norm == nil {
 		norm = func(e error) error { return e }
@@ -79,105 +97,105 @@ func BeginTx(ctx context.Context, src TxBeginner, d dialect.Dialect, norm Normal
 	if err != nil {
 		return nil, norm(err)
 	}
-	return &txAdapter{txQuerier: txQuerier{tx: tx, d: d, norm: norm}}, nil
+	return &txAdapter{txQuerier: txQuerier{runner: runner{x: tx, norm: norm}, tx: tx, d: d}}, nil
 }
 
-type conn struct {
-	db    *sql.DB
-	d     dialect.Dialect
-	norm  NormalizeFunc
-	check TxCheck // nil: every option is accepted
+// sqlQuerier is the statement surface *sql.DB, *sql.Conn and *sql.Tx share.
+type sqlQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-func (c *conn) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
-	rows, err := c.db.QueryContext(ctx, query, args...)
+// runner runs statements on x and adapts the results to the core contracts,
+// normalizing driver errors.
+type runner struct {
+	x    sqlQuerier
+	norm NormalizeFunc
+}
+
+func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+	rows, err := r.x.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, c.norm(err)
+		return nil, r.norm(err)
 	}
-	return &rowsAdapter{rows: rows, norm: c.norm}, nil
+	return &rowsAdapter{rows: rows, norm: r.norm}, nil
 }
 
-func (c *conn) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
-	res, err := c.db.ExecContext(ctx, query, args...)
+func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+	res, err := r.x.ExecContext(ctx, query, args...)
 	if err != nil {
-		return nil, c.norm(err)
+		return nil, r.norm(err)
 	}
 	return resultAdapter{res: res}, nil
 }
 
-func (c *conn) Begin(ctx context.Context) (liteorm.Tx, error) {
-	return c.BeginTx(ctx, liteorm.TxOptions{})
+// beginner is a runner over a source that also begins transactions.
+type beginner struct {
+	runner
+	src sqlBeginner
+	cfg Config
 }
 
-func (c *conn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
-	if c.check != nil {
-		if err := c.check(opts); err != nil {
+// sqlBeginner is the surface *sql.DB and *sql.Conn share.
+type sqlBeginner interface {
+	sqlQuerier
+	TxBeginner
+}
+
+func newBeginner(src sqlBeginner, cfg Config) beginner {
+	cfg.Normalize = cfg.normalize()
+	return beginner{runner: runner{x: src, norm: cfg.Normalize}, src: src, cfg: cfg}
+}
+
+func (b beginner) Begin(ctx context.Context) (liteorm.Tx, error) {
+	return b.BeginTx(ctx, liteorm.TxOptions{})
+}
+
+func (b beginner) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+	if b.cfg.Check != nil {
+		if err := b.cfg.Check(opts); err != nil {
 			return nil, err
 		}
 	}
-	return BeginTx(ctx, c.db, c.d, c.norm, opts)
+	if b.cfg.Begin != nil {
+		return b.cfg.Begin(ctx, b.src, opts)
+	}
+	return BeginTx(ctx, b.src, b.cfg.Dialect, b.cfg.Normalize, opts)
 }
 
-func (c *conn) Close() error { return c.db.Close() }
+// Pool adapts a *sql.DB connection pool to the core contracts and the
+// ConnPinner and StatsProvider capabilities. A backend that holds more than the
+// *sql.DB (a driver handle, its own Close) embeds it.
+type Pool struct {
+	beginner
+	db *sql.DB
+}
 
-// RunOnConn takes one connection from the pool, runs fn on it, and returns it
-// to the pool, satisfying liteorm.ConnPinner.
-func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) error {
-	sc, err := c.db.Conn(ctx)
+// NewPool adapts db under cfg.
+func NewPool(db *sql.DB, cfg Config) *Pool {
+	return &Pool{beginner: newBeginner(db, cfg), db: db}
+}
+
+// Close closes the pool.
+func (p *Pool) Close() error { return p.db.Close() }
+
+// RunOnConn takes one connection from the pool, runs fn on a Conn over it, and
+// returns it to the pool, satisfying liteorm.ConnPinner. The Conn carries the
+// pool's Config.
+func (p *Pool) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) error {
+	sc, err := p.db.Conn(ctx)
 	if err != nil {
-		return c.norm(err)
+		return p.norm(err)
 	}
 	defer func() { _ = sc.Close() }()
-	return fn(&pinnedConn{sc: sc, d: c.d, norm: c.norm, check: c.check})
-}
-
-// pinnedConn adapts one *sql.Conn taken from the pool to the core contracts.
-type pinnedConn struct {
-	sc    *sql.Conn
-	d     dialect.Dialect
-	norm  NormalizeFunc
-	check TxCheck // the pool's check; nil accepts every option
-}
-
-func (p *pinnedConn) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
-	rows, err := p.sc.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, p.norm(err)
-	}
-	return &rowsAdapter{rows: rows, norm: p.norm}, nil
-}
-
-func (p *pinnedConn) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
-	res, err := p.sc.ExecContext(ctx, query, args...)
-	if err != nil {
-		return nil, p.norm(err)
-	}
-	return resultAdapter{res: res}, nil
-}
-
-func (p *pinnedConn) Begin(ctx context.Context) (liteorm.Tx, error) {
-	return p.BeginTx(ctx, liteorm.TxOptions{})
-}
-
-func (p *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
-	if p.check != nil {
-		if err := p.check(opts); err != nil {
-			return nil, err
-		}
-	}
-	return BeginTx(ctx, p.sc, p.d, p.norm, opts)
-}
-
-// RunOnConn runs fn on the pinned connection itself.
-func (p *pinnedConn) RunOnConn(_ context.Context, fn func(q liteorm.Querier) error) error {
-	return fn(p)
+	return fn(NewConn(sc, p.cfg))
 }
 
 // Stats reports the database/sql connection-pool statistics, satisfying
-// liteorm.StatsProvider (so every sql-backed dialect — MySQL, SQL Server — exposes
-// pool health to schema browsers and admin tooling).
-func (c *conn) Stats() liteorm.PoolStats {
-	s := c.db.Stats()
+// liteorm.StatsProvider (so every sql-backed dialect exposes pool health to
+// schema browsers and admin tooling).
+func (p *Pool) Stats() liteorm.PoolStats {
+	s := p.db.Stats()
 	return liteorm.PoolStats{
 		MaxOpenConnections: s.MaxOpenConnections,
 		OpenConnections:    s.OpenConnections,
@@ -189,6 +207,22 @@ func (c *conn) Stats() liteorm.PoolStats {
 		MaxIdleTimeClosed:  s.MaxIdleTimeClosed,
 		MaxLifetimeClosed:  s.MaxLifetimeClosed,
 	}
+}
+
+// Conn adapts one *sql.Conn taken from a pool to the core contracts. It has no
+// Close: the connection belongs to whoever took it from the pool.
+type Conn struct {
+	beginner
+}
+
+// NewConn adapts sc under cfg.
+func NewConn(sc *sql.Conn, cfg Config) *Conn {
+	return &Conn{beginner: newBeginner(sc, cfg)}
+}
+
+// RunOnConn runs fn on the pinned connection itself.
+func (c *Conn) RunOnConn(_ context.Context, fn func(q liteorm.Querier) error) error {
+	return fn(c)
 }
 
 // txOpts maps o to database/sql options. An unknown isolation level is an
@@ -264,26 +298,11 @@ func (r resultAdapter) RowsAffected() int64 {
 // not a promise the value is meaningful.
 func (r resultAdapter) LastInsertId() (int64, error) { return r.res.LastInsertId() }
 
+// txQuerier runs statements in tx.
 type txQuerier struct {
-	tx   *sql.Tx
-	d    dialect.Dialect
-	norm NormalizeFunc
-}
-
-func (t txQuerier) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
-	rows, err := t.tx.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, t.norm(err)
-	}
-	return &rowsAdapter{rows: rows, norm: t.norm}, nil
-}
-
-func (t txQuerier) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
-	res, err := t.tx.ExecContext(ctx, query, args...)
-	if err != nil {
-		return nil, t.norm(err)
-	}
-	return resultAdapter{res: res}, nil
+	runner
+	tx *sql.Tx
+	d  dialect.Dialect
 }
 
 type txAdapter struct {
@@ -360,12 +379,13 @@ func releaseSavepointSQL(d dialect.Dialect, name string) string {
 
 // Compile-time checks.
 var (
-	_ liteorm.Querier        = (*conn)(nil)
-	_ liteorm.Beginner       = (*conn)(nil)
-	_ liteorm.ConnPinner     = (*conn)(nil)
-	_ liteorm.Querier        = (*pinnedConn)(nil)
-	_ liteorm.Beginner       = (*pinnedConn)(nil)
-	_ liteorm.ConnPinner     = (*pinnedConn)(nil)
+	_ liteorm.Querier        = (*Pool)(nil)
+	_ liteorm.Beginner       = (*Pool)(nil)
+	_ liteorm.ConnPinner     = (*Pool)(nil)
+	_ liteorm.StatsProvider  = (*Pool)(nil)
+	_ liteorm.Querier        = (*Conn)(nil)
+	_ liteorm.Beginner       = (*Conn)(nil)
+	_ liteorm.ConnPinner     = (*Conn)(nil)
 	_ liteorm.Tx             = (*txAdapter)(nil)
 	_ liteorm.Tx             = (*savepoint)(nil)
 	_ liteorm.Rows           = (*rowsAdapter)(nil)

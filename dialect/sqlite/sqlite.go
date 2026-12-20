@@ -114,7 +114,7 @@ func OpenConfig(cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error
 	if err != nil {
 		return nil, err
 	}
-	return liteorm.New(&conn{gdb: g}, sqlgen.SQLite, opts...), nil
+	return liteorm.New(newConn(g, nil), sqlgen.SQLite, opts...), nil
 }
 
 // isPrivateMemory reports whether cfg asks for SQLite's plain in-memory database,
@@ -157,7 +157,7 @@ func openMemory(cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error
 	if err == nil {
 		var keep driver.Conn
 		if keep, err = kc.Connect(context.Background()); err == nil {
-			return liteorm.New(&conn{gdb: g, keep: keep}, sqlgen.SQLite, opts...), nil
+			return liteorm.New(newConn(g, keep), sqlgen.SQLite, opts...), nil
 		}
 	}
 	_ = g.Close()
@@ -206,7 +206,7 @@ func OpenEncryptedConfig(cfg gosqlite.Config, copts crypto.Options, opts ...lite
 	if err != nil {
 		return nil, err
 	}
-	return liteorm.New(&conn{gdb: g}, sqlgen.SQLite, opts...), nil
+	return liteorm.New(newConn(g, nil), sqlgen.SQLite, opts...), nil
 }
 
 // Wrap adapts a *gosqlite.DB that was opened by an external means — typically a
@@ -216,7 +216,7 @@ func OpenEncryptedConfig(cfg gosqlite.Config, copts crypto.Options, opts ...lite
 // Open / OpenEncrypted / a vault entry point instead. The returned liteorm.DB
 // owns g: its Close drains the pool and runs any VFS teardown g carries.
 func Wrap(g *gosqlite.DB, opts ...liteorm.Option) *liteorm.DB {
-	return liteorm.New(&conn{gdb: g}, sqlgen.SQLite, opts...)
+	return liteorm.New(newConn(g, nil), sqlgen.SQLite, opts...)
 }
 
 // Conn returns the underlying *gosqlite.DB for a liteorm.Session opened by this
@@ -283,7 +283,7 @@ func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosq
 		_ = sc.Close()
 		return nil, nil, nil, err
 	}
-	return liteorm.New(&pinnedConn{sc: sc}, sqlgen.SQLite, inheritOptions(parent)...), gc, sc.Close, nil
+	return liteorm.New(sqladapter.NewConn(sc, localConfig), sqlgen.SQLite, inheritOptions(parent)...), gc, sc.Close, nil
 }
 
 // inheritOptions carries parent's statement observability onto a handle bound to
@@ -320,109 +320,48 @@ func PinConn(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, sc *
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	bound = liteorm.New(&pinnedConn{sc: sc}, sqlgen.SQLite, inheritOptions(parent)...)
+	bound = liteorm.New(sqladapter.NewConn(sc, localConfig), sqlgen.SQLite, inheritOptions(parent)...)
 	return bound, sc, sc.Close, nil
 }
 
-// conn adapts a *gosqlite.DB (which embeds *sql.DB) to liteorm.Querier +
-// liteorm.Beginner + io.Closer.
+// conn adapts a *gosqlite.DB (which embeds *sql.DB) to the core contracts
+// through the shared database/sql adapter, adding the VFS teardown on Close and
+// the gosqlite handle Conn returns. Connections it pins carry localConfig, so a
+// read-only transaction begins the same way on the pool and on a pinned
+// connection.
 type conn struct {
+	*sqladapter.Pool
 	gdb  *gosqlite.DB
 	keep driver.Conn // holds an in-memory database open for the handle's lifetime; nil otherwise
 }
 
-// pinnedConn adapts a single pooled *sql.Conn to the core contracts via the
-// shared sqladapter helpers. It deliberately has no Close: the pinned connection
-// is released via the func Pin returns, not by closing the session.
-type pinnedConn struct {
-	sc     *sql.Conn
-	remote bool // sc is a remote (quicSQL) connection, bound by WrapConn
+func newConn(g *gosqlite.DB, keep driver.Conn) *conn {
+	return &conn{Pool: sqladapter.NewPool(g.DB, localConfig), gdb: g, keep: keep}
 }
 
-func (p *pinnedConn) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
-	rows, err := p.sc.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, normalizeError(err)
+// localConfig adapts a database opened in-process: a ReadOnly transaction
+// begins through beginLocal.
+var localConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Begin: beginLocal}
+
+// beginLocal begins a transaction on src, the pool or a pinned connection. A
+// ReadOnly transaction refuses writes (see beginReadOnly); on the pool it holds
+// one connection until it ends.
+func beginLocal(ctx context.Context, src sqladapter.TxBeginner, opts liteorm.TxOptions) (liteorm.Tx, error) {
+	if !opts.ReadOnly {
+		return sqladapter.BeginTx(ctx, src, sqlgen.SQLite, normalizeError, opts)
 	}
-	return sqladapter.WrapRows(rows, normalizeError), nil
-}
-
-func (p *pinnedConn) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
-	res, err := p.sc.ExecContext(ctx, query, args...)
-	if err != nil {
-		return nil, normalizeError(err)
-	}
-	return sqladapter.WrapResult(res), nil
-}
-
-func (p *pinnedConn) Begin(ctx context.Context) (liteorm.Tx, error) {
-	return p.BeginTx(ctx, liteorm.TxOptions{})
-}
-
-// BeginTx begins a transaction on the pinned connection. A ReadOnly transaction
-// refuses writes (see beginReadOnly) on a local connection and is an error on a
-// remote one.
-func (p *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
-	if p.remote {
-		if err := checkRemoteTx(opts); err != nil {
-			return nil, err
-		}
-		return sqladapter.BeginTx(ctx, p.sc, sqlgen.SQLite, normalizeError, opts)
-	}
-	if opts.ReadOnly {
-		return beginReadOnly(ctx, p.sc, opts, false)
-	}
-	return sqladapter.BeginTx(ctx, p.sc, sqlgen.SQLite, normalizeError, opts)
-}
-
-// RunOnConn runs fn on the pinned connection itself: it is already one
-// connection, satisfying liteorm.ConnPinner.
-func (p *pinnedConn) RunOnConn(_ context.Context, fn func(q liteorm.Querier) error) error {
-	return fn(p)
-}
-
-// RunOnConn takes one connection from the pool, runs fn on it, and returns it
-// to the pool, satisfying liteorm.ConnPinner.
-func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) error {
-	sc, err := c.gdb.Conn(ctx)
-	if err != nil {
-		return normalizeError(err)
-	}
-	defer func() { _ = sc.Close() }()
-	return fn(&pinnedConn{sc: sc})
-}
-
-func (c *conn) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
-	rows, err := c.gdb.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, normalizeError(err)
-	}
-	return sqladapter.WrapRows(rows, normalizeError), nil
-}
-
-func (c *conn) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
-	res, err := c.gdb.ExecContext(ctx, query, args...)
-	if err != nil {
-		return nil, normalizeError(err)
-	}
-	return sqladapter.WrapResult(res), nil
-}
-
-func (c *conn) Begin(ctx context.Context) (liteorm.Tx, error) {
-	return c.BeginTx(ctx, liteorm.TxOptions{})
-}
-
-// BeginTx begins a transaction on a pooled connection. A ReadOnly transaction
-// holds its connection until it ends and refuses writes (see beginReadOnly).
-func (c *conn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
-	if opts.ReadOnly {
-		sc, err := c.gdb.Conn(ctx)
+	switch s := src.(type) {
+	case *sql.Conn:
+		return beginReadOnly(ctx, s, opts, false)
+	case *sql.DB:
+		sc, err := s.Conn(ctx)
 		if err != nil {
 			return nil, normalizeError(err)
 		}
 		return beginReadOnly(ctx, sc, opts, true)
+	default:
+		return nil, fmt.Errorf("sqlite: read-only transaction on %T", src)
 	}
-	return sqladapter.BeginTx(ctx, c.gdb.DB, sqlgen.SQLite, normalizeError, opts)
 }
 
 // Close drains the pool and releases any gosqlite VFS handles. An in-memory
@@ -435,23 +374,6 @@ func (c *conn) Close() error {
 		c.keep = nil
 	}
 	return c.gdb.Close()
-}
-
-// Stats reports the database/sql connection-pool statistics of the underlying
-// gosqlite pool, satisfying liteorm.StatsProvider.
-func (c *conn) Stats() liteorm.PoolStats {
-	s := c.gdb.Stats()
-	return liteorm.PoolStats{
-		MaxOpenConnections: s.MaxOpenConnections,
-		OpenConnections:    s.OpenConnections,
-		InUse:              s.InUse,
-		Idle:               s.Idle,
-		WaitCount:          s.WaitCount,
-		WaitDuration:       s.WaitDuration,
-		MaxIdleClosed:      s.MaxIdleClosed,
-		MaxIdleTimeClosed:  s.MaxIdleTimeClosed,
-		MaxLifetimeClosed:  s.MaxLifetimeClosed,
-	}
 }
 
 // SQLite result codes liteorm classifies: extended codes, matched first, and
@@ -518,13 +440,11 @@ func normalizeError(err error) error {
 	return sqlerr.Classify(sentinelByPrimaryCode, ext&0xff, err)
 }
 
-// Compile-time checks that the adapters satisfy the core contracts.
+// Compile-time checks that the adapter satisfies the core contracts.
 var (
 	_ liteorm.Querier       = (*conn)(nil)
 	_ liteorm.Beginner      = (*conn)(nil)
 	_ liteorm.ConnPinner    = (*conn)(nil)
-	_ liteorm.ConnPinner    = (*pinnedConn)(nil)
 	_ liteorm.StatsProvider = (*conn)(nil)
-	_ liteorm.Querier       = (*pinnedConn)(nil)
-	_ liteorm.Beginner      = (*pinnedConn)(nil)
+	_ io.Closer             = (*conn)(nil)
 )
