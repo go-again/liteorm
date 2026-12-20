@@ -94,6 +94,6 @@ func (db *DB) RunPinned(ctx context.Context, fn func(pinned *DB) error) error {
 		return ErrNoConnPinning
 	}
 	return p.RunOnConn(ctx, func(q Querier) error {
-		return fn(&DB{q: q, d: db.d, log: db.log, logArgs: db.logArgs, observers: db.observers})
+		return fn(&DB{handle: db.handle, q: q})
 	})
 }

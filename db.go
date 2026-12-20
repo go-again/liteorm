@@ -13,11 +13,44 @@ import (
 // logger. Constructed by a backend's Open (e.g. sqlite.Open), never globally —
 // liteorm has no global default DB by design.
 type DB struct {
-	q         Querier
-	d         dialect.Dialect
-	log       *slog.Logger
-	logArgs   bool
-	observers []Observer
+	handle
+	q Querier
+}
+
+// handle is what a DB and every handle derived from it (a transaction, a
+// savepoint, a pinned connection) share: the dialect and the per-statement
+// observability. A derived handle copies it whole.
+type handle struct {
+	d dialect.Dialect
+	stmtObs
+}
+
+// query runs a query on q, invoking the observers around it and logging it
+// when the logger is debug-enabled.
+func (h *handle) query(ctx context.Context, q Querier, query string, args []any) (Rows, error) {
+	if !h.active(ctx) {
+		return q.QueryContext(ctx, query, args...)
+	}
+	ctx, ev := h.begin(ctx, MsgQuery, query, args)
+	rows, err := q.QueryContext(ctx, query, args...)
+	h.end(ctx, ev, err, -1)
+	return rows, err
+}
+
+// exec runs a statement on q, invoking the observers around it and logging it,
+// with the rows it affected, when the logger is debug-enabled.
+func (h *handle) exec(ctx context.Context, q Querier, query string, args []any) (Result, error) {
+	if !h.active(ctx) {
+		return q.ExecContext(ctx, query, args...)
+	}
+	ctx, ev := h.begin(ctx, MsgExec, query, args)
+	res, err := q.ExecContext(ctx, query, args...)
+	rows := int64(-1)
+	if res != nil {
+		rows = res.RowsAffected()
+	}
+	h.end(ctx, ev, err, rows)
+	return res, err
 }
 
 // Option configures a DB at construction.
@@ -54,7 +87,7 @@ func WithObserver(o ...Observer) Option {
 
 // New wraps a backend Querier + Dialect into a DB. Backends call this from Open.
 func New(q Querier, d dialect.Dialect, opts ...Option) *DB {
-	db := &DB{q: q, d: d, log: slog.Default(), logArgs: true}
+	db := &DB{q: q, handle: handle{d: d, stmtObs: stmtObs{log: slog.Default(), logArgs: true}}}
 	for _, o := range opts {
 		o(db)
 	}
@@ -81,40 +114,17 @@ func (db *DB) Observers() []Observer { return slices.Clone(db.observers) }
 // Querier exposes the underlying backend Querier (for capability type-asserts).
 func (db *DB) Querier() Querier { return db.q }
 
-// obs returns the DB's per-statement observability config.
-func (db *DB) obs() stmtObs {
-	return stmtObs{log: db.log, logArgs: db.logArgs, observers: db.observers}
-}
-
 // QueryContext runs a query, invoking any registered observers around it and
 // logging it (with timing + source location) when the logger is debug-enabled.
 func (db *DB) QueryContext(ctx context.Context, query string, args ...any) (Rows, error) {
-	o := db.obs()
-	if !o.active(ctx) {
-		return db.q.QueryContext(ctx, query, args...)
-	}
-	ctx, ev := o.begin(ctx, MsgQuery, query, args)
-	rows, err := db.q.QueryContext(ctx, query, args...)
-	o.end(ctx, ev, err, -1)
-	return rows, err
+	return db.query(ctx, db.q, query, args)
 }
 
 // ExecContext runs a statement, invoking any registered observers around it and
 // logging it (with timing, rows affected, and source location) when the logger
 // is debug-enabled.
 func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (Result, error) {
-	o := db.obs()
-	if !o.active(ctx) {
-		return db.q.ExecContext(ctx, query, args...)
-	}
-	ctx, ev := o.begin(ctx, MsgExec, query, args)
-	res, err := db.q.ExecContext(ctx, query, args...)
-	rows := int64(-1)
-	if res != nil {
-		rows = res.RowsAffected()
-	}
-	o.end(ctx, ev, err, rows)
-	return res, err
+	return db.exec(ctx, db.q, query, args)
 }
 
 // Begin starts a transaction. It returns ErrNoTransactions if the backend is
@@ -134,7 +144,7 @@ func (db *DB) BeginTx(ctx context.Context, opts TxOptions) (*BoundTx, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &BoundTx{tx: tx, d: db.d, log: db.log, logArgs: db.logArgs, observers: db.observers}, nil
+	return &BoundTx{handle: db.handle, tx: tx}, nil
 }
 
 // Stats returns connection-pool statistics if the backend exposes them (a
@@ -158,16 +168,8 @@ func (db *DB) Close() error {
 // BoundTx is a transaction bound to its dialect + logger, so the front-ends
 // (which take a Session) work identically inside a transaction.
 type BoundTx struct {
-	tx        Tx
-	d         dialect.Dialect
-	log       *slog.Logger
-	logArgs   bool
-	observers []Observer
-}
-
-// obs returns the transaction's per-statement observability config.
-func (t *BoundTx) obs() stmtObs {
-	return stmtObs{log: t.log, logArgs: t.logArgs, observers: t.observers}
+	handle
+	tx Tx
 }
 
 // Dialect returns the transaction's dialect.
@@ -179,31 +181,13 @@ func (t *BoundTx) Logger() *slog.Logger { return t.log }
 // QueryContext runs a query inside the transaction, under the same observers and
 // logging as the DB it was started from.
 func (t *BoundTx) QueryContext(ctx context.Context, query string, args ...any) (Rows, error) {
-	o := t.obs()
-	if !o.active(ctx) {
-		return t.tx.QueryContext(ctx, query, args...)
-	}
-	ctx, ev := o.begin(ctx, MsgQuery, query, args)
-	rows, err := t.tx.QueryContext(ctx, query, args...)
-	o.end(ctx, ev, err, -1)
-	return rows, err
+	return t.query(ctx, t.tx, query, args)
 }
 
 // ExecContext runs a statement inside the transaction, under the same observers
 // and logging as the DB it was started from.
 func (t *BoundTx) ExecContext(ctx context.Context, query string, args ...any) (Result, error) {
-	o := t.obs()
-	if !o.active(ctx) {
-		return t.tx.ExecContext(ctx, query, args...)
-	}
-	ctx, ev := o.begin(ctx, MsgExec, query, args)
-	res, err := t.tx.ExecContext(ctx, query, args...)
-	rows := int64(-1)
-	if res != nil {
-		rows = res.RowsAffected()
-	}
-	o.end(ctx, ev, err, rows)
-	return res, err
+	return t.exec(ctx, t.tx, query, args)
 }
 
 // Begin opens a nested transaction (a savepoint), uniform across backends.
@@ -212,7 +196,7 @@ func (t *BoundTx) Begin(ctx context.Context) (*BoundTx, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &BoundTx{tx: inner, d: t.d, log: t.log, logArgs: t.logArgs, observers: t.observers}, nil
+	return &BoundTx{handle: t.handle, tx: inner}, nil
 }
 
 // Commit commits the transaction (or releases the savepoint).
