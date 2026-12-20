@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,5 +124,88 @@ func TestAutoTimesStampNullGeneric(t *testing.T) {
 	}
 	if v.CreatedAt != created {
 		t.Errorf("Update changed CreatedAt to %v", v.CreatedAt)
+	}
+}
+
+type asOwner struct {
+	ID    int64
+	Items []asItem
+	Tags  []asTag `orm:"m2m:as_owner_tags"`
+}
+
+func (asOwner) TableName() string { return "as_owners" }
+
+type asItem struct {
+	ID        int64
+	AsOwnerID *int64
+}
+
+func (asItem) TableName() string { return "as_items" }
+
+type asTag struct {
+	ID   int64
+	Name string
+}
+
+func (asTag) TableName() string { return "as_tags" }
+
+// Linking a target whose key is zero (never created) is an error naming the
+// association and the target's position, and runs nothing, even when other
+// targets in the call are valid.
+func TestAssociationLinkRejectsZeroKeyTarget(t *testing.T) {
+	ctx := context.Background()
+	owner := &asOwner{ID: 1}
+	cases := map[string]struct {
+		run  func(*recordSession) error
+		want string
+	}{
+		"has-many Append": {
+			run: func(rec *recordSession) error {
+				a, err := Assoc[asOwner, asItem](rec, "Items", owner)
+				if err != nil {
+					return err
+				}
+				return a.Append(ctx, &asItem{ID: 5}, &asItem{})
+			},
+			want: "orm: Append on asOwner.Items: target 1 has a zero key",
+		},
+		"has-many Replace": {
+			run: func(rec *recordSession) error {
+				a, err := Assoc[asOwner, asItem](rec, "Items", owner)
+				if err != nil {
+					return err
+				}
+				return a.Replace(ctx, &asItem{})
+			},
+			want: "orm: Replace on asOwner.Items: target 0 has a zero key",
+		},
+		"many-to-many Append": {
+			run: func(rec *recordSession) error {
+				a, err := Assoc[asOwner, asTag](rec, "Tags", owner)
+				if err != nil {
+					return err
+				}
+				return a.Append(ctx, &asTag{ID: 5}, &asTag{})
+			},
+			want: "orm: Append on asOwner.Tags: target 1 has a zero key",
+		},
+		"Attach": {
+			run: func(rec *recordSession) error {
+				return Attach[asOwner, asTag](ctx, rec, "Tags", owner, &asTag{ID: 5}, &asTag{})
+			},
+			want: "orm: Attach on asOwner.Tags: target 1 has a zero key",
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			rec := &recordSession{d: sqlgen.SQLite}
+			err := c.run(rec)
+			if err == nil || !strings.HasPrefix(err.Error(), c.want) {
+				t.Errorf("err = %v, want it to start with %q", err, c.want)
+			}
+			if len(rec.stmts) != 0 {
+				t.Errorf("statements ran: %q", rec.stmts)
+			}
+		})
 	}
 }

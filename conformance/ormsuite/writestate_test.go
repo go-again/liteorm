@@ -29,3 +29,34 @@ func TestSoftDeleteStampsTheStruct(t *testing.T) {
 		t.Errorf("stored DeletedAt = %v, in memory %v", got.DeletedAt, u.DeletedAt)
 	}
 }
+
+// Linking a target that was never created (zero key) is an error, and no target
+// in the call is linked.
+func TestAssociationAppendZeroKeyTarget(t *testing.T) {
+	ctx := context.Background()
+	u := seedUser(t, "assoc-zero", Config{})
+	p := &Pet{Name: "az-p1"}
+	mustCreate(t, p)
+	pets, err := orm.Assoc[User, Pet](DB, "Pets", u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pets.Append(ctx, p, &Pet{Name: "az-unsaved"}); err == nil {
+		t.Error("Append with a zero-key target succeeded")
+	}
+	if n, _ := pets.Count(ctx); n != 0 {
+		t.Errorf("has-many Count after a rejected Append = %d, want 0", n)
+	}
+	en := &Language{Code: "az-en", Name: "en"}
+	mustCreate(t, en)
+	langs, err := orm.Assoc[User, Language](DB, "Languages", u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := langs.Append(ctx, en, &Language{Code: "az-unsaved"}); err == nil {
+		t.Error("many-to-many Append with a zero-key target succeeded")
+	}
+	if n, _ := langs.Count(ctx); n != 0 {
+		t.Errorf("many-to-many Count after a rejected Append = %d, want 0", n)
+	}
+}

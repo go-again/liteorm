@@ -34,7 +34,7 @@ It complements the scenario-style `conformance` suite next door: that one proves
 | `tier2_test.go` | `orm.Repo.Upsert`, `GetByKeys` (batch by PK), `Restore` (un-soft-delete) |
 | `rowsaffected_test.go` | keyed `Update`/`Delete` return `ErrNoRows` on no match |
 | `associations_test.go` | belongs-to, has-one, has-many, many-to-many, self-referential writes + the `Assoc` handle |
-| `writestate_test.go` | a soft `Delete` leaves the struct holding the stored deletion time |
+| `writestate_test.go` | a soft `Delete` leaves the struct holding the stored deletion time; `Append` of a never-created target links nothing |
 | `preload_test.go` | N+1-safe eager loading: dotted `LoadPath`, multi-path `Preloader` |
 | `filteredload_test.go` | filtered and ordered eager load (`LoadWhere`/`LoadOrderBy`), one query |
 | `compositepk_test.go` | composite primary keys (multi-column `Get`/`Update`/`Delete`) |
