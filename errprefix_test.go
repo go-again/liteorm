@@ -35,7 +35,10 @@ func errLiteral(call *ast.CallExpr) (*ast.BasicLit, bool) {
 		return nil, false
 	}
 	x, ok := sel.X.(*ast.Ident)
-	if !ok || !(x.Name == "errors" && sel.Sel.Name == "New" || x.Name == "fmt" && sel.Sel.Name == "Errorf") {
+	if !ok {
+		return nil, false
+	}
+	if fn := x.Name + "." + sel.Sel.Name; fn != "errors.New" && fn != "fmt.Errorf" {
 		return nil, false
 	}
 	arg := call.Args[0]
