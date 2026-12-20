@@ -55,11 +55,11 @@ func Open(db *sql.DB, d dialect.Dialect, norm NormalizeFunc, opts ...liteorm.Opt
 	return liteorm.New(NewPool(db, Config{Dialect: d, Normalize: norm}), d, opts...)
 }
 
-// RawDB returns the underlying *sql.DB of a session Querier made by Open (e.g.
-// a remote quicSQL handle from dialect/sqlite.WrapDB), so a backend can reach a
-// driver-specific capability via sql.Conn.Raw. It returns false for any other
-// Querier, including a backend type that embeds a *Pool (e.g. the native
-// gosqlite-backed local conn).
+// RawDB returns the underlying *sql.DB of a session Querier that is a *Pool
+// (made by Open or NewPool, e.g. a remote quicSQL handle from
+// dialect/sqlite.WrapDB), so a backend can reach a driver-specific capability
+// via sql.Conn.Raw. It returns false for any other Querier, including a backend
+// type that embeds a *Pool (e.g. the native gosqlite-backed local conn).
 func RawDB(q liteorm.Querier) (*sql.DB, bool) {
 	p, ok := q.(*Pool)
 	if !ok {
@@ -72,17 +72,6 @@ func RawDB(q liteorm.Querier) (*sql.DB, bool) {
 type TxBeginner interface {
 	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
 }
-
-// WrapRows adapts a *sql.Rows to liteorm.Rows, normalizing Err via norm.
-func WrapRows(rows *sql.Rows, norm NormalizeFunc) liteorm.Rows {
-	if norm == nil {
-		norm = func(e error) error { return e }
-	}
-	return &rowsAdapter{rows: rows, norm: norm}
-}
-
-// WrapResult adapts a sql.Result to liteorm.Result (also a LastInsertIder).
-func WrapResult(res sql.Result) liteorm.Result { return resultAdapter{res: res} }
 
 // BeginTx starts a transaction on src (a *sql.DB or a pinned *sql.Conn) and
 // adapts it to liteorm.Tx with savepoint-based nested transactions.
@@ -165,7 +154,7 @@ func (b beginner) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.
 }
 
 // Pool adapts a *sql.DB connection pool to the core contracts and the
-// ConnPinner and StatsProvider capabilities. A backend that holds more than the
+// ConnPinner, StatsProvider and PoolSizer capabilities. A backend that holds more than the
 // *sql.DB (a driver handle, its own Close) embeds it.
 type Pool struct {
 	beginner
