@@ -30,6 +30,7 @@ capability.go     LastInsertIder / BulkInserter + RowSource / StatsProvider / Co
 errors.go         normalized error sentinels
 dialect/          Dialect contract + Feature bitset + Field + optional capabilities (Introspector, IndexDefinitionIntrospector, TableRenamer, TableLocker, DatabaseLocker, Savepointer, ColumnTypeAlterer, ColumnTypeCanonicalizer, …)
 internal/sqlgen/  the SQL generator: Select/Insert/Update/Delete + 4 dialect renderers
+internal/goclass/ Go type name → storage class (bool, narrow/wide int, float, bytes, time, text) for column types and rowid keys
 internal/scan/    per-T scan-plan cache (All[T] / Iter[T] / Into[T]) + iter.Seq2 streaming + shared tag resolver
 internal/sqladapter/  shared database/sql → core adapter (sqlite/mysql/mssql)
 query/            Select[T], predicates, subqueries, JSON/array ops, Repo[T], Raw[T]
