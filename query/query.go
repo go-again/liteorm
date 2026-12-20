@@ -122,27 +122,68 @@ func (b *SelectBuilder[T]) Join(clause string, args ...any) *SelectBuilder[T] {
 	return b
 }
 
+// JoinKind is the kind of a join that JoinSub and JoinLateral render. A value
+// other than the constants below is a build error.
+type JoinKind string
+
+// The join kinds.
+const (
+	// InnerJoin keeps the rows that match on both sides.
+	InnerJoin JoinKind = "INNER JOIN"
+	// LeftJoin keeps every row of the left side, matched or not.
+	LeftJoin JoinKind = "LEFT JOIN"
+	// RightJoin keeps every row of the right side, matched or not.
+	RightJoin JoinKind = "RIGHT JOIN"
+	// FullJoin keeps every row of both sides, matched or not. It is gated by
+	// FeatFullJoin: a build error on MySQL.
+	FullJoin JoinKind = "FULL JOIN"
+	// CrossJoin pairs every row of the left side with every row of the right
+	// side. It takes no ON condition.
+	CrossJoin JoinKind = "CROSS JOIN"
+)
+
+// check validates a join of kind k with the ON condition on and nargs bound
+// args, and returns the dialect feature the join needs.
+func (k JoinKind) check(on string, nargs int) (dialect.Feature, error) {
+	switch k {
+	case InnerJoin, LeftJoin, RightJoin, FullJoin:
+		if on == "" {
+			return 0, fmt.Errorf("query: %s needs an ON condition", string(k))
+		}
+		if k == FullJoin {
+			return dialect.FeatFullJoin, nil
+		}
+		return 0, nil
+	case CrossJoin:
+		if on != "" || nargs > 0 {
+			return 0, fmt.Errorf("query: CROSS JOIN takes no ON condition")
+		}
+		return 0, nil
+	}
+	return 0, fmt.Errorf("query: unknown join kind %q", string(k))
+}
+
 // InnerJoin/LeftJoin/RightJoin add a typed join: the table identifier is quoted
 // by the dialect, the ON condition is raw SQL (it spans tables) and may carry
 // "?" markers bound by args.
 func (b *SelectBuilder[T]) InnerJoin(table, on string, args ...any) *SelectBuilder[T] {
-	return b.joinKind("INNER JOIN", table, on, args)
+	return b.joinTable(InnerJoin, table, on, args)
 }
 func (b *SelectBuilder[T]) LeftJoin(table, on string, args ...any) *SelectBuilder[T] {
-	return b.joinKind("LEFT JOIN", table, on, args)
+	return b.joinTable(LeftJoin, table, on, args)
 }
 func (b *SelectBuilder[T]) RightJoin(table, on string, args ...any) *SelectBuilder[T] {
-	return b.joinKind("RIGHT JOIN", table, on, args)
+	return b.joinTable(RightJoin, table, on, args)
 }
 
 // CrossJoin adds a CROSS JOIN of the (quoted) table.
 func (b *SelectBuilder[T]) CrossJoin(table string) *SelectBuilder[T] {
-	return b.Join("CROSS JOIN " + string(b.sess.Dialect().QuoteIdent(nil, table)))
+	return b.Join(string(CrossJoin) + " " + string(b.sess.Dialect().QuoteIdent(nil, table)))
 }
 
-func (b *SelectBuilder[T]) joinKind(kind, table, on string, args []any) *SelectBuilder[T] {
+func (b *SelectBuilder[T]) joinTable(kind JoinKind, table, on string, args []any) *SelectBuilder[T] {
 	q := string(b.sess.Dialect().QuoteIdent(nil, table))
-	return b.Join(kind+" "+q+" ON "+on, args...)
+	return b.Join(string(kind)+" "+q+" ON "+on, args...)
 }
 
 // Project overrides the SELECT list with raw column expressions — used to select

@@ -137,6 +137,9 @@ const (
 	// liteorm.LevelSnapshot (SQL Server, once ALLOW_SNAPSHOT_ISOLATION is on for
 	// the database). Without it, LevelSnapshot is an error from BeginTx.
 	FeatSnapshotIsolation
+	// FeatFullJoin: FULL [OUTER] JOIN, which keeps the unmatched rows of both
+	// sides (SQLite, Postgres, SQL Server; not MySQL).
+	FeatFullJoin
 )
 
 // Has reports whether f includes all of the given feature bits.

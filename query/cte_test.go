@@ -108,7 +108,7 @@ func TestJoinSubRenders(t *testing.T) {
 	sess := mockSession{d: sqlgen.SQLite}
 	sub := Select[tuser](sess).Project("id").Filter(Col[int]("age").Gt(18))
 	q, args, err := Select[tuser](sess).
-		JoinSub("INNER JOIN", "j", sub, "j.id = users.id").
+		JoinSub(InnerJoin, "j", sub, "j.id = users.id").
 		Where("users.name = ?", "x").
 		buildSQL()
 	if err != nil {
@@ -126,7 +126,7 @@ func TestJoinSubRenders(t *testing.T) {
 func TestJoinLateralGated(t *testing.T) {
 	pg := mockSession{d: sqlgen.Postgres}
 	sub := Select[tuser](pg).Project("id").Where("orders.uid = users.id")
-	q, _, err := Select[tuser](pg).JoinLateral("LEFT JOIN", "j", sub, "true").buildSQL()
+	q, _, err := Select[tuser](pg).JoinLateral(LeftJoin, "j", sub, "true").buildSQL()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,8 +136,64 @@ func TestJoinLateralGated(t *testing.T) {
 	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.MySQL, sqlgen.MSSQL} {
 		s := mockSession{d: d}
 		ls := Select[tuser](s).Project("id")
-		if _, _, err := Select[tuser](s).JoinLateral("LEFT JOIN", "j", ls, "true").buildSQL(); err == nil {
+		if _, _, err := Select[tuser](s).JoinLateral(LeftJoin, "j", ls, "true").buildSQL(); err == nil {
 			t.Errorf("%s: LATERAL should error", d.Name())
 		}
+	}
+}
+
+// TestJoinSubKinds: every JoinKind renders its keyword; a cross join takes no
+// ON condition; FULL JOIN is gated by FeatFullJoin; a kind outside the set, an
+// ON condition on a cross join and a missing one on any other kind are build
+// errors rather than SQL.
+func TestJoinSubKinds(t *testing.T) {
+	sess := mockSession{d: sqlgen.Postgres}
+	sub := func(s mockSession) Subquery { return Select[tuser](s).Project("id") }
+	for _, c := range []struct {
+		kind JoinKind
+		on   string
+		want string
+	}{
+		{InnerJoin, "j.id = users.id", `INNER JOIN (SELECT id FROM "users") AS "j" ON j.id = users.id`},
+		{LeftJoin, "j.id = users.id", `LEFT JOIN (SELECT id FROM "users") AS "j" ON j.id = users.id`},
+		{RightJoin, "j.id = users.id", `RIGHT JOIN (SELECT id FROM "users") AS "j" ON j.id = users.id`},
+		{FullJoin, "j.id = users.id", `FULL JOIN (SELECT id FROM "users") AS "j" ON j.id = users.id`},
+		{CrossJoin, "", `CROSS JOIN (SELECT id FROM "users") AS "j"`},
+	} {
+		q, _, err := Select[tuser](sess).JoinSub(c.kind, "j", sub(sess), c.on).buildSQL()
+		if err != nil {
+			t.Errorf("%s: %v", c.kind, err)
+			continue
+		}
+		if !strings.HasSuffix(q, c.want) {
+			t.Errorf("%s: got %q, want suffix %q", c.kind, q, c.want)
+		}
+	}
+	q, _, err := Select[tuser](sess).JoinLateral(CrossJoin, "j", sub(sess), "").buildSQL()
+	if err != nil || !strings.HasSuffix(q, `CROSS JOIN LATERAL (SELECT id FROM "users") AS "j"`) {
+		t.Errorf("cross lateral: %q, %v", q, err)
+	}
+
+	for _, c := range []struct {
+		name string
+		kind JoinKind
+		on   string
+	}{
+		{"unknown kind", JoinKind("NATURAL JOIN"), "true"},
+		{"empty kind", "", "true"},
+		{"cross join with ON", CrossJoin, "j.id = users.id"},
+		{"inner join without ON", InnerJoin, ""},
+	} {
+		if q, _, err := Select[tuser](sess).JoinSub(c.kind, "j", sub(sess), c.on).buildSQL(); err == nil {
+			t.Errorf("%s: rendered %q, want an error", c.name, q)
+		}
+		if q, _, err := Select[tuser](sess).JoinLateral(c.kind, "j", sub(sess), c.on).buildSQL(); err == nil {
+			t.Errorf("%s (lateral): rendered %q, want an error", c.name, q)
+		}
+	}
+
+	my := mockSession{d: sqlgen.MySQL}
+	if q, _, err := Select[tuser](my).JoinSub(FullJoin, "j", sub(my), "true").buildSQL(); err == nil {
+		t.Errorf("FULL JOIN on MySQL rendered %q, want an error", q)
 	}
 }

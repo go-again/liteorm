@@ -76,21 +76,29 @@ func FromSubquery[T any](sess liteorm.Session, alias string, sub inlineSelect) *
 	return b
 }
 
-// JoinSub joins a subquery as a derived table: `<kind> (sub) AS alias ON <on>`,
-// where kind is "INNER JOIN" / "LEFT JOIN" / etc. and `on` is raw SQL (it spans
-// tables) that may carry "?" markers bound by args.
-func (b *SelectBuilder[T]) JoinSub(kind, alias string, sub Subquery, on string, args ...any) *SelectBuilder[T] {
+// JoinSub joins a subquery as a derived table: `<kind> (sub) AS alias ON <on>`.
+// on is raw SQL (it spans tables) that may carry "?" markers bound by args; a
+// CrossJoin takes none and renders no ON. A kind outside the JoinKind
+// constants, or an ON condition that does not fit the kind, is a build error.
+func (b *SelectBuilder[T]) JoinSub(kind JoinKind, alias string, sub Subquery, on string, args ...any) *SelectBuilder[T] {
 	return b.joinSub(kind, alias, sub, on, false, args)
 }
 
 // JoinLateral is JoinSub with the LATERAL keyword, so the subquery may reference
 // columns of earlier FROM items. Postgres only (gated by FeatLateral).
-func (b *SelectBuilder[T]) JoinLateral(kind, alias string, sub Subquery, on string, args ...any) *SelectBuilder[T] {
+func (b *SelectBuilder[T]) JoinLateral(kind JoinKind, alias string, sub Subquery, on string, args ...any) *SelectBuilder[T] {
 	b.requiredFeat |= dialect.FeatLateral
 	return b.joinSub(kind, alias, sub, on, true, args)
 }
 
-func (b *SelectBuilder[T]) joinSub(kind, alias string, sub Subquery, on string, lateral bool, args []any) *SelectBuilder[T] {
+func (b *SelectBuilder[T]) joinSub(kind JoinKind, alias string, sub Subquery, on string, lateral bool, args []any) *SelectBuilder[T] {
+	feat, err := kind.check(on, len(args))
+	if err != nil {
+		if b.buildErr == nil {
+			b.buildErr = err
+		}
+		return b
+	}
 	d := b.sess.Dialect()
 	frag, subArgs, err := sub.fragment(d)
 	if err != nil {
@@ -99,13 +107,15 @@ func (b *SelectBuilder[T]) joinSub(kind, alias string, sub Subquery, on string, 
 		}
 		return b
 	}
-	b.requiredFeat |= sub.featUnion()
-	lat := ""
+	b.requiredFeat |= feat | sub.featUnion()
+	clause := string(kind) + " "
 	if lateral {
-		lat = "LATERAL "
+		clause += "LATERAL "
 	}
-	clause := kind + " " + lat + "(" + frag + ") AS " + string(d.QuoteIdent(nil, alias)) + " ON " + on
-	allArgs := slices.Concat(subArgs, args)
-	b.sel.Joins = append(b.sel.Joins, sqlgen.Expr{SQL: clause, Args: allArgs})
+	clause += "(" + frag + ") AS " + string(d.QuoteIdent(nil, alias))
+	if on != "" {
+		clause += " ON " + on
+	}
+	b.sel.Joins = append(b.sel.Joins, sqlgen.Expr{SQL: clause, Args: slices.Concat(subArgs, args)})
 	return b
 }

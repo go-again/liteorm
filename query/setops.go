@@ -99,7 +99,7 @@ func (b *SelectBuilder[T]) ensureLock() *sqlgen.Lock {
 func gateFeatures(required dialect.Feature, d dialect.Dialect) error {
 	for _, f := range []dialect.Feature{
 		dialect.FeatRowLocking, dialect.FeatDistinctOn, dialect.FeatIntersectExcept,
-		dialect.FeatCTE, dialect.FeatLateral, dialect.FeatUpdateFrom,
+		dialect.FeatCTE, dialect.FeatLateral, dialect.FeatUpdateFrom, dialect.FeatFullJoin,
 	} {
 		if required&f != 0 && !d.Features().Has(f) {
 			return fmt.Errorf("query: %s is not supported by the %s dialect", featLabel(f), d.Name())
@@ -126,6 +126,8 @@ func featLabel(f dialect.Feature) string {
 		return "LATERAL joins"
 	case dialect.FeatUpdateFrom:
 		return "UPDATE … FROM"
+	case dialect.FeatFullJoin:
+		return "FULL JOIN"
 	}
 	return "a SQL feature"
 }
