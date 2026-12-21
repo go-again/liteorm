@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	liteorm "liteorm.org"
@@ -78,5 +79,28 @@ func TestChangeset_RemoteUnsupported(t *testing.T) {
 	}
 	if calls := srv.Calls(); len(calls) != 0 {
 		t.Errorf("wire operations reached the driver: %v", calls)
+	}
+}
+
+// TestChangeset_RemoteDriverWithoutChangesets: a remote driver that cannot run
+// changesets over the wire is reported as unsupported by Apply, Invert and
+// Concat, naming the missing driver support.
+func TestChangeset_RemoteDriverWithoutChangesets(t *testing.T) {
+	ctx := context.Background()
+	sdb, _, err := remotefake.Open(filepath.Join(t.TempDir(), "remote.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := sqladapter.Open(sdb, sqlgen.SQLite, func(err error) error { return err })
+	defer db.Close()
+	for name, call := range map[string]func() error{
+		"Apply":  func() error { return changeset.Apply(ctx, db, []byte("x")) },
+		"Invert": func() error { _, err := changeset.Invert(ctx, db, []byte("x")); return err },
+		"Concat": func() error { _, err := changeset.Concat(ctx, db, []byte("x"), []byte("y")); return err },
+	} {
+		err := call()
+		if !errors.Is(err, sqlite.ErrUnsupportedBackend) || !strings.Contains(err.Error(), "does not support changesets over the wire") {
+			t.Errorf("%s: err = %v, want ErrUnsupportedBackend naming the driver", name, err)
+		}
 	}
 }
