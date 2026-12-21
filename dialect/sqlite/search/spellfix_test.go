@@ -36,7 +36,7 @@ func TestSpellfix_CreateAddCorrect(t *testing.T) {
 		t.Errorf("Size after duplicate = %d, want 3", n)
 	}
 
-	hits, err := sf.Correct(ctx, "kenedy", search.WithLimit(1)) // a misspelling
+	hits, err := sf.Correct(ctx, "kenedy", search.WithCorrectLimit(1)) // a misspelling
 	if err != nil {
 		t.Fatalf("Correct: %v", err)
 	}

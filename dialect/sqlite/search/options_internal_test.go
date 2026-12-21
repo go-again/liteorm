@@ -55,8 +55,8 @@ func TestVectorOptionsUnknown(t *testing.T) {
 			t.Errorf("%s: vectorOptions = %+v, want an error", name, o)
 		}
 		// The remote path converts before it touches the session.
-		if _, err := vectorScoredSQL(context.Background(), nil, spec, []float32{1}, 1); err == nil {
-			t.Errorf("%s: vectorScoredSQL succeeded, want an error", name)
+		if _, err := (sqlScorer{}).vector(context.Background(), spec, []float32{1}, 1); err == nil {
+			t.Errorf("%s: sqlScorer.vector succeeded, want an error", name)
 		}
 	}
 }
