@@ -164,8 +164,8 @@ func IntrospectForeignKeys(ctx context.Context, sess liteorm.Session) (map[strin
 	return out, rows.Err()
 }
 
-// IntrospectColumns lists the existing columns of table via the dialect's
-// Introspector capability. Returns an empty slice if the table does not exist.
+// IntrospectColumns lists the existing columns of table, in table order, via the
+// dialect's Introspector capability. Returns an empty slice if the table does not exist.
 func IntrospectColumns(ctx context.Context, sess liteorm.Session, table string) ([]ColumnMeta, error) {
 	intro, ok := sess.Dialect().(dialect.Introspector)
 	if !ok {

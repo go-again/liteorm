@@ -157,18 +157,21 @@ type Field struct {
 }
 
 // Introspector is implemented by dialects that can describe an existing table's
-// columns. ColumnsQuery returns SQL yielding rows of (name, type). It powers
-// auto-migrate's additive column sync and the diff→migration generator.
+// columns. ColumnsQuery returns SQL yielding rows of (name, type), in table order,
+// for the table an unqualified reference to that name resolves to; a table of the
+// same name in another schema is not read. It powers auto-migrate's additive
+// column sync and the diff→migration generator.
 type Introspector interface {
 	ColumnsQuery(table string) string
 }
 
 // IndexIntrospector is an optional capability (checked separately from
 // Introspector) for listing an existing table's index names. IndexesQuery returns
-// SQL yielding one row per index with a single `name` column. Auto-migrate's
-// additive index sync uses it to match indexes by name when the dialect lacks
-// [IndexDefinitionIntrospector]: a model index whose name is missing is created;
-// dropping one is left to a reviewable migration.
+// SQL yielding one row per index with a single `name` column, for the same table
+// ColumnsQuery reads. Auto-migrate's additive index sync uses it to match indexes
+// by name when the dialect lacks [IndexDefinitionIntrospector]: a model index
+// whose name is missing is created; dropping one is left to a reviewable
+// migration.
 type IndexIntrospector interface {
 	IndexesQuery(table string) string
 }

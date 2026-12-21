@@ -410,8 +410,14 @@ func (postgresDialect) QuoteIdent(b []byte, ident string) []byte {
 func (postgresDialect) ColumnType(f *dialect.Field) string  { return postgresType(f) }
 func (postgresDialect) AutoIncrement(*dialect.Field) string { return "" } // SERIAL/IDENTITY via ColumnType
 func (postgresDialect) DefaultSchema() string               { return "public" }
+
+// ColumnsQuery reads the table an unqualified reference resolves to through the
+// search_path, as IndexDefinitionsQuery does.
 func (postgresDialect) ColumnsQuery(table string) string {
-	return "SELECT column_name AS name, data_type AS type FROM information_schema.columns WHERE table_name = " + sqlLit(table)
+	return `SELECT column_name AS name, data_type AS type FROM information_schema.columns
+WHERE table_name = ` + sqlLit(table) + ` AND table_schema = (SELECT n.nspname FROM pg_class r
+	JOIN pg_namespace n ON n.oid = r.relnamespace WHERE r.oid = to_regclass(quote_ident(` + sqlLit(table) + `)))
+ORDER BY ordinal_position`
 }
 func (postgresDialect) ColumnsFullQuery(table string) string {
 	return pgColumnsFull("c.table_name = " + sqlLit(table))
@@ -458,7 +464,8 @@ func (d postgresDialect) LockTableSQL(table string, mode dialect.LockMode) strin
 }
 
 func (postgresDialect) IndexesQuery(table string) string {
-	return "SELECT indexname AS name FROM pg_indexes WHERE tablename = " + sqlLit(table)
+	return `SELECT i.relname AS name FROM pg_index ix JOIN pg_class i ON i.oid = ix.indexrelid
+WHERE ix.indrelid = to_regclass(quote_ident(` + sqlLit(table) + `))`
 }
 
 // IndexDefinitionsQuery reads pg_index for the table an unqualified reference
@@ -534,7 +541,7 @@ func (mysqlDialect) ColumnType(f *dialect.Field) string       { return mysqlType
 func (mysqlDialect) AutoIncrement(*dialect.Field) string      { return "AUTO_INCREMENT" }
 func (mysqlDialect) DefaultSchema() string                    { return "" }
 func (mysqlDialect) ColumnsQuery(table string) string {
-	return "SELECT column_name AS name, data_type AS type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = " + sqlLit(table)
+	return "SELECT column_name AS name, data_type AS type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = " + sqlLit(table) + " ORDER BY ordinal_position"
 }
 
 // ColumnsFullQuery yields the fixed five-column shape (name, type, notnull, dflt,
@@ -631,8 +638,13 @@ func (mssqlDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith
 func (mssqlDialect) ColumnType(f *dialect.Field) string       { return mssqlTypes.columnType(f) }
 func (mssqlDialect) AutoIncrement(*dialect.Field) string      { return "IDENTITY(1,1)" }
 func (mssqlDialect) DefaultSchema() string                    { return "dbo" }
+
+// ColumnsQuery reads the table an unqualified reference resolves to: the one in
+// the login's default schema, else the one in dbo.
 func (mssqlDialect) ColumnsQuery(table string) string {
-	return "SELECT column_name AS name, data_type AS type FROM information_schema.columns WHERE table_name = " + sqlLit(table)
+	return `SELECT column_name AS name, data_type AS type FROM information_schema.columns
+WHERE table_name = ` + sqlLit(table) + ` AND table_schema = OBJECT_SCHEMA_NAME(OBJECT_ID(QUOTENAME(` + sqlLit(table) + `)))
+ORDER BY ordinal_position`
 }
 func (mssqlDialect) ColumnsFullQuery(table string) string {
 	return mssqlColumnsFull("c.object_id = OBJECT_ID(" + sqlLit(table) + ")")
