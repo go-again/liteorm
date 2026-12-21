@@ -10,6 +10,7 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 )
@@ -128,7 +129,26 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	if err != nil || len(ownerVals) == 0 {
 		return nil, err
 	}
-	d := sess.Dialect()
+	q, args, err := relationQuery(sess.Dialect(), rel, cs, ownerVals, opts)
+	if err != nil {
+		return nil, err
+	}
+	children, err := fetchChildren(ctx, sess, q, args, rel.Target)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]reflect.Value, children.Len())
+	for ci := range keys {
+		keys[ci] = children.Index(ci).FieldByIndex(targetField.Index)
+	}
+	return assignChildren(parents, rel, byKey, keys, children)
+}
+
+// relationQuery builds the batched SELECT of a has-many, has-one, belongs-to or
+// polymorphic relation: the target rows whose TargetKey is one of ownerVals
+// (and whose type column names the owner, for a polymorphic relation), in the
+// soft-delete scope and with the caller's filters and order.
+func relationQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, opts loadOpts) (string, []any, error) {
 	sel := sqlgen.Select{
 		Table: cs.Table,
 		Where: []sqlgen.Expr{{SQL: inClause(d, rel.TargetKey, len(ownerVals)), Args: ownerVals}},
@@ -144,31 +164,44 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	}
 	sel.Where = append(sel.Where, opts.where...) // caller filters (one query, still N+1-safe)
 	sel.OrderBy = opts.order
-	q, args, err := sel.Build(d)
-	if err != nil {
-		return nil, err
-	}
+	return sel.Build(d)
+}
+
+// fetchChildren runs q and scans its rows into a slice of target values.
+func fetchChildren(ctx context.Context, sess liteorm.Session, q string, args []any, target reflect.Type) (reflect.Value, error) {
 	rows, err := sess.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, err
+		return reflect.Value{}, err
 	}
-	children, err := scan.AllReflect(rows, rel.Target)
+	return scan.AllReflect(rows, target)
+}
+
+// assignChildren hands each loaded child to the parents whose owner key
+// (byKey, from groupByOwnerKey) matches the child's key (keys[i] for
+// children.Index(i)), then scatters them onto the parents' relation field. It
+// returns addressable handles to the stored children.
+func assignChildren(parents []reflect.Value, rel *Relation, byKey map[any][]int, keys []reflect.Value, children reflect.Value) ([]reflect.Value, error) {
+	perParent, err := bucketChildren(len(parents), byKey, keys, children)
 	if err != nil {
 		return nil, err
 	}
+	return scatter(parents, rel, perParent), nil
+}
 
-	perParent := make([][]reflect.Value, len(parents))
-	for ci := range children.Len() {
-		cv := children.Index(ci)
-		key, err := relationKey(cv.FieldByIndex(targetField.Index))
+// bucketChildren groups children by parent: child i goes to every parent whose
+// owner key matches keys[i], in child order.
+func bucketChildren(nParents int, byKey map[any][]int, keys []reflect.Value, children reflect.Value) ([][]reflect.Value, error) {
+	perParent := make([][]reflect.Value, nParents)
+	for i := range children.Len() {
+		key, err := relationKey(keys[i])
 		if err != nil {
 			return nil, err
 		}
 		for _, oi := range byKey[key] {
-			perParent[oi] = append(perParent[oi], cv)
+			perParent[oi] = append(perParent[oi], children.Index(i))
 		}
 	}
-	return scatter(parents, rel, perParent), nil
+	return perParent, nil
 }
 
 var (
@@ -255,6 +288,8 @@ func plainKey(v reflect.Value) (any, error) {
 	return v.Interface(), nil
 }
 
+// loadRelationM2M is loadRelation for a many-to-many relation: one query joins
+// the target table to the junction table, keyed by the owner key.
 func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflect.Value, rel *Relation, ps, cs *Schema, scope DeletedScope) ([]reflect.Value, error) {
 	ownerField := ps.fieldByColumn(rel.OwnerKey)
 	if ownerField == nil {
@@ -276,18 +311,7 @@ func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 	if err != nil {
 		return nil, err
 	}
-	perParent := make([][]reflect.Value, len(parents))
-	for i := range items.Len() {
-		cv := items.Index(i)
-		key, err := relationKey(keys[i])
-		if err != nil {
-			return nil, err
-		}
-		for _, oi := range byKey[key] {
-			perParent[oi] = append(perParent[oi], cv)
-		}
-	}
-	return scatter(parents, rel, perParent), nil
+	return assignChildren(parents, rel, byKey, keys, items)
 }
 
 // groupByOwnerKey indexes parents by their normalized owner-key value and returns
