@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"reflect"
 
-	"gosqlite.org/blobstore"
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
 	"liteorm.org/orm"
-	"liteorm.org/query"
 )
 
 // Info is a backend-neutral summary of a large object's storage, returned by Stat.
@@ -87,30 +85,10 @@ func Clone[T any](ctx context.Context, sess liteorm.Session, dst, src *T, field 
 	if old := fv.Int(); old != 0 {
 		_ = st.Delete(ctx, old) // best-effort: don't orphan dst's prior content
 	}
-	pkv := rv.FieldByIndex(b.pkIndex).Interface()
-	pkRef := string(sess.Dialect().QuoteIdent(nil, b.pkCol))
-	if _, err := query.Update[T](sess).Set(b.lf.Column, newID).Where(pkRef+" = ?", pkv).Exec(ctx); err != nil {
+	if err := persistID[T](ctx, sess, rv, b, newID); err != nil {
 		_ = st.Delete(ctx, newID)
 		return fmt.Errorf("lob: persist clone id: %w", err)
 	}
 	fv.SetInt(newID)
 	return nil
-}
-
-// fromBlobstoreCompression is the inverse of toBlobstoreCompression.
-func fromBlobstoreCompression(c blobstore.Compression) orm.Compression {
-	switch c {
-	case blobstore.CompressionFastest:
-		return orm.CompressionFastest
-	case blobstore.CompressionFast:
-		return orm.CompressionFast
-	case blobstore.CompressionDefault:
-		return orm.CompressionDefault
-	case blobstore.CompressionBetter:
-		return orm.CompressionBetter
-	case blobstore.CompressionBest:
-		return orm.CompressionBest
-	default:
-		return orm.CompressionNone
-	}
 }

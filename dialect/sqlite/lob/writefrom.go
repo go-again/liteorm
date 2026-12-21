@@ -2,13 +2,10 @@ package lob
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"reflect"
-	"strings"
 
 	liteorm "liteorm.org"
-	"liteorm.org/dialect/sqlite"
 )
 
 // WriteFrom streams r into the row's content starting at offset 0, allocating the
@@ -17,40 +14,46 @@ import (
 // truncate first, so writing fewer bytes than the object already holds leaves the
 // trailing bytes — Truncate to the written length if you need an exact replace. A
 // WithCompression / WithVersioning option configures the object on first creation.
+// A first write that fails frees the object it allocated and leaves the field
+// unallocated, on the row and the struct; a failed later write keeps the object.
 //
 // Over a remote (quicSQL) session, objects take the options the field's store
 // was provisioned with (its lob tag); per-call options cannot be applied there,
 // so passing any returns an error wrapping [sqlite.ErrUnsupportedBackend] that
 // names the option, before anything is written.
 func WriteFrom[T any](ctx context.Context, sess liteorm.Session, row *T, field string, r io.Reader, opts ...Option) (int64, error) {
-	if db, ok := remoteOf(sess); ok { // remote quicSQL session
-		if names := collect(opts).names(); len(names) > 0 {
-			return 0, fmt.Errorf("%w: %s not supported by remote WriteFrom; set the default in the field's lob tag",
-				sqlite.ErrUnsupportedBackend, strings.Join(names, ", "))
-		}
-		b, err := bind[T](field)
-		if err != nil {
-			return 0, err
-		}
-		return writeFromRemote[T](ctx, sess, db, row, b, r)
-	}
-	l, ok := localOf(sess)
-	if !ok {
-		return 0, sqlite.ErrUnsupportedBackend
-	}
 	b, err := bind[T](field)
 	if err != nil {
 		return 0, err
 	}
-	st, err := l.storeForField(b)
+	st, err := resolveStore(sess, b)
 	if err != nil {
 		return 0, err
 	}
-	id, err := ensure[T](ctx, sess, st, reflect.ValueOf(row).Elem(), b, collect(opts).createOpts()...)
+	createOpts, err := st.createOptions(collect(opts))
 	if err != nil {
 		return 0, err
 	}
-	return st.WriteAtFrom(ctx, id, 0, r)
+	rv := reflect.ValueOf(row).Elem()
+	fv := rv.FieldByIndex(b.lf.Index)
+	fresh := fv.Int() == 0
+	id, err := ensure[T](ctx, sess, st, rv, b, createOpts...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := st.writeFrom(ctx, id, r)
+	if err != nil {
+		// A failed first write would leave the row pointing at an empty object;
+		// undo the allocation and the id write-back so a first write is
+		// all-or-nothing. A failed later write keeps the object.
+		if fresh {
+			_ = st.Delete(ctx, id)
+			_ = persistID[T](ctx, sess, rv, b, 0) // best-effort clear of the persisted id
+			fv.SetInt(0)                          // reset in memory regardless: the object is gone
+		}
+		return 0, err
+	}
+	return n, nil
 }
 
 // WriteFromTx is WriteFrom inside an InTx transaction: the content stream and the

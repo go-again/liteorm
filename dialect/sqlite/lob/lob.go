@@ -16,8 +16,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"runtime"
+	"slices"
 	"sync"
 	"weak"
 
@@ -139,24 +141,46 @@ func (l local) storeForField(b binding) (*blobstore.Store, error) {
 	return l.store(b.store, b.lf.ChunkSize, b.lf.Compression, b.lf.Dedup)
 }
 
+// blobstoreLevels maps each orm.Compression, by index, to the blobstore engine's
+// level. It is the one table the conversions in both directions and the remote
+// wire token (see compressName) read.
+var blobstoreLevels = [...]blobstore.Compression{
+	orm.CompressionNone:    blobstore.CompressionNone,
+	orm.CompressionFastest: blobstore.CompressionFastest,
+	orm.CompressionFast:    blobstore.CompressionFast,
+	orm.CompressionDefault: blobstore.CompressionDefault,
+	orm.CompressionBetter:  blobstore.CompressionBetter,
+	orm.CompressionBest:    blobstore.CompressionBest,
+}
+
+// knownCompression reports whether c is one of the orm levels.
+func knownCompression(c orm.Compression) bool { return c >= 0 && int(c) < len(blobstoreLevels) }
+
 // toBlobstoreCompression maps the backend-neutral orm.Compression onto the
-// blobstore engine's level. The orderings match, but the switch is explicit so a
-// future divergence on either side fails to compile rather than mis-mapping.
+// blobstore engine's level; a value outside the set stores raw.
 func toBlobstoreCompression(c orm.Compression) blobstore.Compression {
-	switch c {
-	case orm.CompressionFastest:
-		return blobstore.CompressionFastest
-	case orm.CompressionFast:
-		return blobstore.CompressionFast
-	case orm.CompressionDefault:
-		return blobstore.CompressionDefault
-	case orm.CompressionBetter:
-		return blobstore.CompressionBetter
-	case orm.CompressionBest:
-		return blobstore.CompressionBest
-	default:
+	if !knownCompression(c) {
 		return blobstore.CompressionNone
 	}
+	return blobstoreLevels[c]
+}
+
+// fromBlobstoreCompression is the inverse of toBlobstoreCompression.
+func fromBlobstoreCompression(c blobstore.Compression) orm.Compression {
+	if i := slices.Index(blobstoreLevels[:], c); i >= 0 {
+		return orm.Compression(i)
+	}
+	return orm.CompressionNone
+}
+
+// compressName is the wire token the server's blob/provision op takes for c:
+// the level's name, or "" (the server default, raw) for none and for a value
+// outside the set.
+func compressName(c orm.Compression) string {
+	if c == orm.CompressionNone || !knownCompression(c) {
+		return ""
+	}
+	return c.String()
 }
 
 // binding is the resolved mapping from a model's LOB field to its store and the
@@ -190,8 +214,9 @@ func bind[T any](field string) (binding, error) {
 	return binding{store: orm.LOBStoreName(s.Table, lf.Column), lf: lf, pkCol: s.PK.Column, pkIndex: s.PK.Index}, nil
 }
 
-// creator is the minimal allocation surface ensure needs, satisfied by both a
-// pooled *blobstore.Store and a transaction-joining *blobstore.ConnStore.
+// creator is the minimal allocation surface ensure needs, satisfied by a pooled
+// *blobstore.Store, a transaction-joining *blobstore.ConnStore and a remote
+// store.
 type creator interface {
 	Create(ctx context.Context, opts ...blobstore.CreateOption) (int64, error)
 	Delete(ctx context.Context, id int64) error
@@ -209,14 +234,131 @@ func ensure[T any](ctx context.Context, sess liteorm.Session, c creator, rv refl
 	if err != nil {
 		return 0, err
 	}
-	pkv := rv.FieldByIndex(b.pkIndex).Interface()
-	pkRef := string(sess.Dialect().QuoteIdent(nil, b.pkCol))
-	if _, err := query.Update[T](sess).Set(b.lf.Column, id).Where(pkRef+" = ?", pkv).Exec(ctx); err != nil {
+	if err := persistID[T](ctx, sess, rv, b, id); err != nil {
 		_ = c.Delete(ctx, id) // best-effort: don't leak the object we just created
 		return 0, fmt.Errorf("lob: persist object id: %w", err)
 	}
 	fv.SetInt(id)
 	return id, nil
+}
+
+// persistID writes id (0 to clear) into the row's LOB id column through sess.
+// Callers mirror the value into the in-memory field on success.
+func persistID[T any](ctx context.Context, sess liteorm.Session, rv reflect.Value, b binding, id int64) error {
+	pkv := rv.FieldByIndex(b.pkIndex).Interface()
+	pkRef := string(sess.Dialect().QuoteIdent(nil, b.pkCol))
+	_, err := query.Update[T](sess).Set(b.lf.Column, id).Where(pkRef+" = ?", pkv).Exec(ctx)
+	return err
+}
+
+// wholeObjectStore is one LOB column's object store for the operations that
+// move whole objects (WriteFrom, ReadAll, Size, Drop): the in-process blobstore
+// of a local database, or the server's over a remote session. resolveStore
+// picks it once per call.
+type wholeObjectStore interface {
+	creator
+	// createOptions converts per-call options to the options the store's Create
+	// takes, or reports the options it cannot honour.
+	createOptions(o objOptions) ([]blobstore.CreateOption, error)
+	writeFrom(ctx context.Context, id int64, r io.Reader) (int64, error)
+	readAll(ctx context.Context, id int64) ([]byte, error)
+	size(ctx context.Context, id int64) (int64, error)
+}
+
+// resolveStore returns the whole-object store backing b on sess: remote for a
+// remote SQLite session, local for a database opened in-process, and
+// sqlite.ErrUnsupportedBackend for anything else (another dialect, or a
+// transaction handle). The local store is opened on first use.
+func resolveStore(sess liteorm.Session, b binding) (wholeObjectStore, error) {
+	if db, ok := remoteOf(sess); ok {
+		return remoteStore{db: db, name: b.store}, nil
+	}
+	l, ok := localOf(sess)
+	if !ok {
+		return nil, sqlite.ErrUnsupportedBackend
+	}
+	return &localStore{l: l, b: b}, nil
+}
+
+// localStore is a column's in-process blobstore, opened (from the cache) on
+// first use.
+type localStore struct {
+	l  local
+	b  binding
+	st *blobstore.Store
+}
+
+func (s *localStore) open() (*blobstore.Store, error) {
+	if s.st == nil {
+		st, err := s.l.storeForField(s.b)
+		if err != nil {
+			return nil, err
+		}
+		s.st = st
+	}
+	return s.st, nil
+}
+
+func (s *localStore) Create(ctx context.Context, opts ...blobstore.CreateOption) (int64, error) {
+	st, err := s.open()
+	if err != nil {
+		return 0, err
+	}
+	return st.Create(ctx, opts...)
+}
+
+// Delete frees the object; one already gone is not an error.
+func (s *localStore) Delete(ctx context.Context, id int64) error {
+	st, err := s.open()
+	if err != nil {
+		return err
+	}
+	if err := st.Delete(ctx, id); err != nil && !errors.Is(err, blobstore.ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
+func (s *localStore) createOptions(o objOptions) ([]blobstore.CreateOption, error) {
+	return o.createOpts(), nil
+}
+
+// writeFrom streams r into the object from offset 0 in one engine transaction.
+func (s *localStore) writeFrom(ctx context.Context, id int64, r io.Reader) (int64, error) {
+	st, err := s.open()
+	if err != nil {
+		return 0, err
+	}
+	return st.WriteAtFrom(ctx, id, 0, r)
+}
+
+func (s *localStore) readAll(ctx context.Context, id int64) ([]byte, error) {
+	st, err := s.open()
+	if err != nil {
+		return nil, err
+	}
+	size, err := st.Size(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	rd, err := st.Reader(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	buf := make([]byte, size)
+	n, err := rd.ReadAt(buf, 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	return buf[:n], nil
+}
+
+func (s *localStore) size(ctx context.Context, id int64) (int64, error) {
+	st, err := s.open()
+	if err != nil {
+		return 0, err
+	}
+	return st.Size(ctx, id)
 }
 
 // Open returns an io.WriterAt+io.Closer over the row's large-object content,
@@ -276,18 +418,11 @@ func Size[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	if id == 0 {
 		return 0, nil
 	}
-	if db, ok := remoteOf(sess); ok { // remote
-		return sizeRemote(ctx, db, b.store, id)
-	}
-	l, ok := localOf(sess)
-	if !ok {
-		return 0, sqlite.ErrUnsupportedBackend
-	}
-	st, err := l.storeForField(b)
+	st, err := resolveStore(sess, b)
 	if err != nil {
 		return 0, err
 	}
-	return st.Size(ctx, id)
+	return st.size(ctx, id)
 }
 
 // Truncate sets the row's content to exactly size bytes (growing sparsely or
@@ -325,12 +460,9 @@ func Drop[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	if err != nil {
 		return err
 	}
-	if db, ok := remoteOf(sess); ok { // remote
-		return dropRemote[T](ctx, sess, db, row, b)
-	}
-	l, ok := localOf(sess)
-	if !ok {
-		return sqlite.ErrUnsupportedBackend
+	st, err := resolveStore(sess, b)
+	if err != nil {
+		return err
 	}
 	rv := reflect.ValueOf(row).Elem()
 	fv := rv.FieldByIndex(b.lf.Index)
@@ -338,16 +470,10 @@ func Drop[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 	if id == 0 {
 		return nil
 	}
-	st, err := l.storeForField(b)
-	if err != nil {
+	if err := st.Delete(ctx, id); err != nil {
 		return err
 	}
-	if err := st.Delete(ctx, id); err != nil && !errors.Is(err, blobstore.ErrNotFound) {
-		return err
-	}
-	pkv := rv.FieldByIndex(b.pkIndex).Interface()
-	pkRef := string(sess.Dialect().QuoteIdent(nil, b.pkCol))
-	if _, err := query.Update[T](sess).Set(b.lf.Column, 0).Where(pkRef+" = ?", pkv).Exec(ctx); err != nil {
+	if err := persistID[T](ctx, sess, rv, b, 0); err != nil {
 		return fmt.Errorf("lob: clear object id: %w", err)
 	}
 	fv.SetInt(0)

@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"strings"
 
+	"gosqlite.org/blobstore"
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
 	"liteorm.org/internal/sqlgen"
-	"liteorm.org/orm"
-	"liteorm.org/query"
 )
 
 // This file gives the whole-object large-object operations a remote (quicSQL)
@@ -29,25 +29,6 @@ type blobConn interface {
 	BlobRead(ctx context.Context, store string, id int64) ([]byte, error)
 	BlobSize(ctx context.Context, store string, id int64) (int64, error)
 	BlobDelete(ctx context.Context, store string, id int64) error
-}
-
-// compressName maps the backend-neutral orm.Compression to the wire token the
-// server's blob/provision op understands ("" = none = server default).
-func compressName(c orm.Compression) string {
-	switch c {
-	case orm.CompressionFastest:
-		return "fastest"
-	case orm.CompressionFast:
-		return "fast"
-	case orm.CompressionDefault:
-		return "default"
-	case orm.CompressionBetter:
-		return "better"
-	case orm.CompressionBest:
-		return "best"
-	default:
-		return ""
-	}
 }
 
 // remoteOf returns the *sql.DB of a remote (quicSQL) SQLite session. Sessions on
@@ -78,116 +59,75 @@ func ReadAll[T any](ctx context.Context, sess liteorm.Session, row *T, field str
 	if id == 0 {
 		return nil, ErrNotAllocated
 	}
-	if db, ok := remoteOf(sess); ok { // remote
-		var data []byte
-		err := withBlob(ctx, db, func(bc blobConn) error {
-			d, e := bc.BlobRead(ctx, b.store, id)
-			data = d
-			return e
-		})
-		return data, err
-	}
-	l, ok := localOf(sess)
-	if !ok {
-		return nil, sqlite.ErrUnsupportedBackend
-	}
-	st, err := l.storeForField(b)
+	st, err := resolveStore(sess, b)
 	if err != nil {
 		return nil, err
 	}
-	size, err := st.Size(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	rd, err := st.Reader(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	buf := make([]byte, size)
-	n, err := rd.ReadAt(buf, 0)
-	if err != nil && err != io.EOF {
-		return nil, err
-	}
-	return buf[:n], nil
+	return st.readAll(ctx, id)
 }
 
-// writeFromRemote streams r as the whole content of the row's field over the
-// wire: it allocates a server-side object on first use, persists its id back into
-// the row (via SQL through sess), then streams the bytes (no whole-object buffer)
-// and returns the number written.
-func writeFromRemote[T any](ctx context.Context, sess liteorm.Session, db *sql.DB, row *T, b binding, r io.Reader) (int64, error) {
-	rv := reflect.ValueOf(row).Elem()
-	fv := rv.FieldByIndex(b.lf.Index)
-	id := fv.Int()
-	newlyAllocated := id == 0
-	if newlyAllocated {
-		if err := withBlob(ctx, db, func(bc blobConn) error {
-			nid, e := bc.BlobCreate(ctx, b.store)
-			id = nid
-			return e
-		}); err != nil {
-			return 0, err
-		}
-		if err := setLOBID[T](ctx, sess, rv, b, id); err != nil {
-			_ = withBlob(ctx, db, func(bc blobConn) error { return bc.BlobDelete(ctx, b.store, id) })
-			return 0, fmt.Errorf("lob: persist object id: %w", err)
-		}
-		fv.SetInt(id)
-	}
-	var n int64
-	if err := withBlob(ctx, db, func(bc blobConn) error {
+// remoteStore is a column's object store on the server of a remote session.
+// Every operation runs on a fresh pooled connection's blob-capable driver conn;
+// objects take the options the store was provisioned with.
+type remoteStore struct {
+	db   *sql.DB
+	name string
+}
+
+// Create allocates an empty object; createOptions has already refused any
+// per-object option, so opts is empty.
+func (s remoteStore) Create(ctx context.Context, _ ...blobstore.CreateOption) (int64, error) {
+	var id int64
+	err := withBlob(ctx, s.db, func(bc blobConn) error {
 		var e error
-		n, e = bc.BlobWrite(ctx, b.store, id, r)
+		id, e = bc.BlobCreate(ctx, s.name)
 		return e
-	}); err != nil {
-		// A write failure on a just-allocated object would leave the row pointing at
-		// an empty object; undo the allocation + id-writeback so first-write stays
-		// all-or-nothing (matching the local WriteFrom's single-transaction write).
-		if newlyAllocated {
-			_ = withBlob(ctx, db, func(bc blobConn) error { return bc.BlobDelete(ctx, b.store, id) })
-			_ = setLOBID[T](ctx, sess, rv, b, 0) // best-effort clear of the persisted id
-			fv.SetInt(0)                         // reset in-memory regardless: the object is gone
-		}
-		return 0, err
-	}
-	return n, nil
+	})
+	return id, err
 }
 
-// sizeRemote reports the byte length of the row's object over the wire.
-func sizeRemote(ctx context.Context, db *sql.DB, store string, id int64) (int64, error) {
+func (s remoteStore) Delete(ctx context.Context, id int64) error {
+	return withBlob(ctx, s.db, func(bc blobConn) error { return bc.BlobDelete(ctx, s.name, id) })
+}
+
+// createOptions refuses every per-call option: the server allocates with the
+// store's provisioned options.
+func (s remoteStore) createOptions(o objOptions) ([]blobstore.CreateOption, error) {
+	if names := o.names(); len(names) > 0 {
+		return nil, fmt.Errorf("%w: %s not supported by remote WriteFrom; set the default in the field's lob tag",
+			sqlite.ErrUnsupportedBackend, strings.Join(names, ", "))
+	}
+	return nil, nil
+}
+
+// writeFrom streams r to the server as the object's content from offset 0, with
+// no whole-object buffer.
+func (s remoteStore) writeFrom(ctx context.Context, id int64, r io.Reader) (int64, error) {
+	var n int64
+	err := withBlob(ctx, s.db, func(bc blobConn) error {
+		var e error
+		n, e = bc.BlobWrite(ctx, s.name, id, r)
+		return e
+	})
+	return n, err
+}
+
+func (s remoteStore) readAll(ctx context.Context, id int64) ([]byte, error) {
+	var data []byte
+	err := withBlob(ctx, s.db, func(bc blobConn) error {
+		var e error
+		data, e = bc.BlobRead(ctx, s.name, id)
+		return e
+	})
+	return data, err
+}
+
+func (s remoteStore) size(ctx context.Context, id int64) (int64, error) {
 	var sz int64
-	err := withBlob(ctx, db, func(bc blobConn) error {
-		s, e := bc.BlobSize(ctx, store, id)
-		sz = s
+	err := withBlob(ctx, s.db, func(bc blobConn) error {
+		var e error
+		sz, e = bc.BlobSize(ctx, s.name, id)
 		return e
 	})
 	return sz, err
-}
-
-// dropRemote frees the row's object over the wire and clears the id column.
-func dropRemote[T any](ctx context.Context, sess liteorm.Session, db *sql.DB, row *T, b binding) error {
-	rv := reflect.ValueOf(row).Elem()
-	fv := rv.FieldByIndex(b.lf.Index)
-	id := fv.Int()
-	if id == 0 {
-		return nil
-	}
-	if err := withBlob(ctx, db, func(bc blobConn) error { return bc.BlobDelete(ctx, b.store, id) }); err != nil {
-		return err
-	}
-	if err := setLOBID[T](ctx, sess, rv, b, 0); err != nil {
-		return fmt.Errorf("lob: clear object id: %w", err)
-	}
-	fv.SetInt(0)
-	return nil
-}
-
-// setLOBID persists id (or 0 to clear) into the row's LOB id column via SQL — the
-// shared id write-back for the remote allocate/drop paths. Callers mirror the value
-// into the in-memory field on success.
-func setLOBID[T any](ctx context.Context, sess liteorm.Session, rv reflect.Value, b binding, id int64) error {
-	pkv := rv.FieldByIndex(b.pkIndex).Interface()
-	pkRef := string(sess.Dialect().QuoteIdent(nil, b.pkCol))
-	_, err := query.Update[T](sess).Set(b.lf.Column, id).Where(pkRef+" = ?", pkv).Exec(ctx)
-	return err
 }
