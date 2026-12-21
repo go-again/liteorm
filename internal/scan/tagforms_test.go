@@ -13,6 +13,8 @@ type tagForms struct {
 	GormCodec   []string `gorm:"column:e;codec:json;codec:gob"`
 	GormSer     []string `gorm:"SERIALIZER:json;codec:gob"`
 	GormEmpty   []string `gorm:"serializer:;codec:gob"`
+	GormBare    []string `gorm:"serializer:json;codec"`
+	GormNoAuto  int64    `gorm:"column:p;primaryKey;noauto"`
 	OrmOverGorm string   `orm:"f" gorm:"column:g;primaryKey"`
 	DBOverOrm   string   `db:"h" orm:"i,pk"`
 	OrmAuto     int64    `orm:"j,pk,auto"`
@@ -35,6 +37,8 @@ func TestResolveColumnTagForms(t *testing.T) {
 		"GormCodec":   {Name: "e", Codec: "gob"},
 		"GormSer":     {Name: "gorm_ser", Codec: "json"},
 		"GormEmpty":   {Name: "gorm_empty", Codec: "gob"},
+		"GormBare":    {Name: "gorm_bare", Codec: "json"},
+		"GormNoAuto":  {Name: "p", PK: true, Auto: true},
 		"OrmOverGorm": {Name: "f"},
 		"DBOverOrm":   {Name: "h"},
 		"OrmAuto":     {Name: "j", PK: true, Auto: true},
@@ -134,6 +138,25 @@ func TestFieldAccessTagForms(t *testing.T) {
 	for i := range rt.NumField() {
 		if sf := rt.Field(i); FieldAccess(sf) != want[sf.Name] {
 			t.Errorf("%s = %+v, want %+v", sf.Name, FieldAccess(sf), want[sf.Name])
+		}
+	}
+}
+
+// TestCodecFieldIsNotAnEmbed: a struct field whose tag names a codec is a
+// column, never flattened or a relation, however the tag spells the codec.
+func TestCodecFieldIsNotAnEmbed(t *testing.T) {
+	type m struct {
+		A TagInner `gorm:"embedded;serializer:json"`
+		B TagInner `gorm:"embedded;serializer:json;codec"`
+		D TagInner `orm:"d,embedded,serializer:json"`
+	}
+	want := map[string]bool{"A": true, "B": true, "D": true}
+	rt := reflect.TypeFor[m]()
+	for i := range rt.NumField() {
+		sf := rt.Field(i)
+		_, emb := EmbeddedInfo(sf)
+		if emb == want[sf.Name] || IsRelationField(sf) {
+			t.Errorf("%s: embedded = %v, relation = %v; want codec column %v", sf.Name, emb, IsRelationField(sf), want[sf.Name])
 		}
 	}
 }

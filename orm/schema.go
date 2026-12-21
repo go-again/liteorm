@@ -269,17 +269,17 @@ func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) erro
 // token of an embed's or relation's tag is an option. Gorm tags are not
 // checked: they carry many options LiteORM does not model.
 func checkOptions(s *Schema, sf reflect.StructField, column bool) error {
-	tag, ok := sf.Tag.Lookup("orm")
-	if !ok {
+	kind, tag := scan.LookupTag(sf)
+	if kind != scan.TagORM {
 		return nil
 	}
-	opts := strings.Split(tag, ",")
+	opts := kind.Split(tag)
 	if column {
 		opts = opts[1:]
 	}
-	for _, o := range opts {
-		k, _, _ := strings.Cut(o, ":")
-		if k = strings.TrimSpace(k); k == "" || scan.IsOption(k) {
+	for _, o := range scan.ParseOptions(opts) {
+		k := o.Raw
+		if scan.IsOption(k) {
 			continue
 		}
 		hint := ""
@@ -427,70 +427,58 @@ type fieldMeta struct {
 	indexErr                                            error
 }
 
-// tagOptions normalizes a field's orm or gorm tag into one lowercased
-// key→value option map, so a single switch lowers both into fieldMeta, and
-// reports whether it came from the gorm tag. Note: the orm tag is
-// comma-separated, so a value containing a comma (e.g. a multi-part
-// `check:`/`default:` expression) is truncated — use the semicolon-separated
-// gorm tag form for such values.
-func tagOptions(sf reflect.StructField) (opts map[string]string, gorm bool) {
-	if tag, ok := sf.Tag.Lookup("orm"); ok {
-		out := map[string]string{}
-		_, opts := scan.ParseList(tag)
-		for _, o := range opts {
-			k, v, _ := strings.Cut(o, ":")
-			out[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
-		}
-		return out, false
+// columnOptions returns the options of a column field's orm tag, else of its
+// gorm tag, and which of the two it read. Note: the orm tag is comma-separated,
+// so a value containing a comma (e.g. a multi-part `check:`/`default:`
+// expression) is truncated — use the semicolon-separated gorm tag form for such
+// values.
+func columnOptions(sf reflect.StructField) (scan.TagKind, []scan.Option) {
+	kind, tag := scan.LookupTag(sf)
+	entries := kind.Split(tag)
+	if kind == scan.TagORM {
+		entries = entries[1:] // the column name
 	}
-	if tag, ok := sf.Tag.Lookup("gorm"); ok {
-		return scan.ParseGormTag(tag), true // already lowercased keys
-	}
-	return nil, false
+	return kind, scan.ParseOptions(entries)
 }
 
+// readFieldMeta lowers a column field's tag options into a fieldMeta; a later
+// repeat of an option overrides an earlier one. A malformed index option is
+// deferred to indexErr.
 func readFieldMeta(sf reflect.StructField) fieldMeta {
 	m := fieldMeta{access: scan.FieldAccess(sf)}
-	opts, gorm := tagOptions(sf)
-	for k, v := range opts {
-		switch scan.OptionKey(k) {
+	kind, opts := columnOptions(sf)
+	for _, o := range opts {
+		switch o.Key {
 		case scan.OptNotNull:
 			m.notNull = true
-		case scan.OptUnique, scan.OptUniqueIndex, scan.OptIndex:
-			// Read from the raw tag below: a gorm tag may repeat these entries.
 		case scan.OptSoftDelete:
 			m.softDelete = true
 		case scan.OptDefault:
-			m.hasDef, m.def = true, v
+			m.hasDef, m.def = true, o.Value
 		case scan.OptType:
-			m.typeOverride = v
+			m.typeOverride = o.Value
 		case scan.OptSize:
-			m.size = atoi(v)
+			m.size, _ = strconv.Atoi(o.Value)
 		case scan.OptAutoCreateTime:
 			m.autoCreate = true
 		case scan.OptAutoUpdateTime:
 			m.autoUpdate = true
 		case scan.OptCheck:
-			m.check = v
-			if gorm {
+			m.check = o.Value
+			if kind == scan.TagGorm {
 				// gorm's check:<name>,<expr>; the CHECK is declared unnamed.
-				_, m.check = scan.GormCheck(v)
+				_, m.check = scan.GormCheck(o.Value)
 			}
 		case scan.OptNoMigrate:
 			m.noMigrate = true
 		case "-": // gorm -:migration
-			if strings.EqualFold(v, "migration") {
+			if strings.EqualFold(o.Value, "migration") {
 				m.noMigrate = true
 			}
 		}
 	}
 	m.indexes, m.indexErr = fieldIndexDecls(sf)
 	return m
-}
-
-func atoi(s string) int {
-	n, _ := strconv.Atoi(strings.TrimSpace(s))
-	return n
 }
 
 // validateCodecs fails schema build (and so AutoMigrate) loudly when a field

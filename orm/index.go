@@ -54,10 +54,11 @@ type indexDecl struct {
 // entries on one field. Unsupported options are an error, never folded into the
 // index name.
 func fieldIndexDecls(sf reflect.StructField) ([]indexDecl, error) {
-	if tag, ok := sf.Tag.Lookup("orm"); ok {
+	kind, tag := scan.LookupTag(sf)
+	switch kind {
+	case scan.TagORM:
 		return ormIndexDecls(sf.Name, tag)
-	}
-	if tag, ok := sf.Tag.Lookup("gorm"); ok {
+	case scan.TagGorm:
 		return gormIndexDecls(sf.Name, tag)
 	}
 	return nil, nil
@@ -77,12 +78,10 @@ func fieldIndexDecls(sf reflect.StructField) ([]indexDecl, error) {
 func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 	_, opts := scan.ParseList(tag)
 	var out []indexDecl
-	for _, o := range opts {
-		k, v, hasV := strings.Cut(strings.TrimSpace(o), ":")
-		v = strings.TrimSpace(v)
-		switch key := scan.OptionKey(k); key {
+	for _, o := range scan.ParseOptions(opts) {
+		switch o.Key {
 		case scan.OptUnique:
-			on, err := uniqueFlag(field, v, hasV)
+			on, err := uniqueFlag(field, o)
 			if err != nil {
 				return nil, err
 			}
@@ -90,8 +89,8 @@ func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 				out = append(out, indexDecl{unique: true, priority: defaultIndexPriority})
 			}
 		case scan.OptIndex, scan.OptUniqueIndex:
-			d := indexDecl{unique: key == scan.OptUniqueIndex, priority: defaultIndexPriority}
-			name, prio, hasPrio := strings.Cut(v, ":")
+			d := indexDecl{unique: o.Key == scan.OptUniqueIndex, priority: defaultIndexPriority}
+			name, prio, hasPrio := strings.Cut(o.Value, ":")
 			d.name = strings.TrimSpace(name)
 			if hasPrio {
 				p, err := indexPriority(field, prio)
@@ -105,7 +104,7 @@ func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 			}
 			out = append(out, d)
 		case "priority", "where", "class", "sort", "length", "expression", "composite", "option", "collate":
-			return nil, fmt.Errorf("orm: field %s: %q is an index sub-option, which the comma-separated orm tag can't attach to an index — give a key position as index:<name>:<priority> (or uniqueindex:<name>:<priority>), and use the gorm tag for other index options", field, strings.TrimSpace(o))
+			return nil, fmt.Errorf("orm: field %s: %q is an index sub-option, which the comma-separated orm tag can't attach to an index — give a key position as index:<name>:<priority> (or uniqueindex:<name>:<priority>), and use the gorm tag for other index options", field, o)
 		}
 	}
 	return out, nil
@@ -117,12 +116,10 @@ func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 // other option is an error.
 func gormIndexDecls(field, tag string) ([]indexDecl, error) {
 	var out []indexDecl
-	for _, part := range scan.SplitGormTag(tag) {
-		k, v, hasV := strings.Cut(strings.TrimSpace(part), ":")
-		v = strings.TrimSpace(v)
-		switch key := scan.OptionKey(k); key {
+	for _, o := range scan.ParseOptions(scan.SplitGormTag(tag)) {
+		switch o.Key {
 		case scan.OptUnique:
-			on, err := uniqueFlag(field, v, hasV)
+			on, err := uniqueFlag(field, o)
 			if err != nil {
 				return nil, err
 			}
@@ -130,11 +127,11 @@ func gormIndexDecls(field, tag string) ([]indexDecl, error) {
 				out = append(out, indexDecl{unique: true, priority: defaultIndexPriority})
 			}
 		case scan.OptIndex, scan.OptUniqueIndex:
-			d, err := parseGormIndexValue(field, v)
+			d, err := parseGormIndexValue(field, o.Value)
 			if err != nil {
 				return nil, err
 			}
-			d.unique = d.unique || key == scan.OptUniqueIndex
+			d.unique = d.unique || o.Key == scan.OptUniqueIndex
 			out = append(out, d)
 		}
 	}
@@ -197,14 +194,14 @@ func splitEscaped(s string, sep byte) []string {
 	return append(out, b.String())
 }
 
-func uniqueFlag(field, v string, hasV bool) (bool, error) {
-	if !hasV || v == "" || strings.EqualFold(v, "true") {
-		return true, nil
+// uniqueFlag reads a unique option, which is a flag: any value but a boolean is
+// an error, since a unique index is named with uniqueIndex.
+func uniqueFlag(field string, o scan.Option) (bool, error) {
+	on, err := scan.ParseFlag(o.Value, o.HasValue)
+	if err != nil {
+		return false, fmt.Errorf("orm: field %s: unique takes no value (got %q); name a unique index with uniqueIndex:<name>", field, o.Value)
 	}
-	if strings.EqualFold(v, "false") {
-		return false, nil
-	}
-	return false, fmt.Errorf("orm: field %s: unique takes no value (got %q); name a unique index with uniqueIndex:<name>", field, v)
+	return on, nil
 }
 
 func indexPriority(field, v string) (int, error) {

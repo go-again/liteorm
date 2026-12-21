@@ -2,7 +2,6 @@ package scan
 
 import (
 	"reflect"
-	"strings"
 
 	"liteorm.org/codec"
 )
@@ -43,17 +42,13 @@ func storageGoType(k codec.StorageKind) reflect.Type {
 // declaredType returns the `type:` option of sf's orm tag, or, when it has no
 // orm tag, of its gorm tag; "" when neither declares one.
 func declaredType(sf reflect.StructField) string {
-	if tag, ok := sf.Tag.Lookup("orm"); ok {
-		_, opts := ParseList(tag)
-		for _, o := range opts {
-			if k, v, _ := strings.Cut(o, ":"); OptionKey(k) == OptType {
-				return strings.TrimSpace(v)
-			}
-		}
-		return ""
-	}
-	if tag, ok := sf.Tag.Lookup("gorm"); ok {
-		return ParseGormTag(tag)[OptType]
+	kind, tag := LookupTag(sf)
+	switch kind {
+	case TagORM:
+		_, rest := ParseList(tag)
+		return firstOptions(rest)[OptType]
+	case TagGorm:
+		return gormOptions(tag)[OptType]
 	}
 	return ""
 }
