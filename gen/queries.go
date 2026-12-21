@@ -2,7 +2,6 @@ package gen
 
 import (
 	"fmt"
-	"go/format"
 	"io"
 	"regexp"
 	"strconv"
@@ -45,9 +44,13 @@ const (
 	CmdExecLastID QueryCmd = "execlastid" // returns (int64 last-insert-id, error)
 )
 
-var validCmd = map[QueryCmd]bool{
-	CmdOne: true, CmdMany: true, CmdExec: true,
-	CmdExecRows: true, CmdExecResult: true, CmdExecLastID: true,
+// valid reports whether c is one of the commands above.
+func (c QueryCmd) valid() bool {
+	switch c {
+	case CmdOne, CmdMany, CmdExec, CmdExecRows, CmdExecResult, CmdExecLastID:
+		return true
+	}
+	return false
 }
 
 // QueryArg is one positional parameter of a query.
@@ -97,7 +100,7 @@ func ParseQueries(src string) ([]Query, error) {
 				return nil, err
 			}
 			cmd := QueryCmd(m[2])
-			if !validCmd[cmd] {
+			if !cmd.valid() {
 				return nil, fmt.Errorf("gen: query %q has unknown command %q", m[1], m[2])
 			}
 			cur = &Query{Name: m[1], Cmd: cmd}
@@ -259,14 +262,10 @@ func isWordByte(c byte) bool {
 // and one function per query (see [EmitQuery] for how parameters are named).
 func WriteQueries(w io.Writer, pkg string, queries []Query) error {
 	var b strings.Builder
-	EmitHeader(&b, "liteorm gen", pkg, ImportsFor(queries))
 	for _, q := range queries {
-		EmitQuery(&b, q)
+		if err := EmitQuery(&b, q); err != nil {
+			return err
+		}
 	}
-	src, err := format.Source([]byte(b.String()))
-	if err != nil {
-		return fmt.Errorf("gen: formatting generated source: %w\n--- source ---\n%s", err, b.String())
-	}
-	_, err = w.Write(src)
-	return err
+	return WriteFile(w, bannerName, pkg, ImportsFor(queries), b.String())
 }

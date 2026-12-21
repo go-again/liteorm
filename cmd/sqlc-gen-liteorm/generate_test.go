@@ -106,7 +106,7 @@ func TestGoTypeMapping(t *testing.T) {
 		{"weirdtype", true, false, "any"},
 	}
 	for _, c := range cases {
-		got, _ := goType(&plugin.Column{Type: &plugin.Identifier{Name: c.typ}, NotNull: c.notNull, IsArray: c.array}, false)
+		got := goType(&plugin.Column{Type: &plugin.Identifier{Name: c.typ}, NotNull: c.notNull, IsArray: c.array})
 		if got != c.want {
 			t.Errorf("goType(%s notNull=%v array=%v) = %q, want %q", c.typ, c.notNull, c.array, got, c.want)
 		}
@@ -181,5 +181,18 @@ func TestGenerateRejectsDuplicateResultColumns(t *testing.T) {
 		Columns: []*plugin.Column{col("id", "bigint", true)}}}
 	if _, err := generate(req); err != nil {
 		t.Errorf("single column: %v", err)
+	}
+}
+
+// A sqlc command with no liteorm form (:batchexec, :copyfrom) fails generation,
+// naming the query and the command.
+func TestGenerateRejectsUnknownCommand(t *testing.T) {
+	for _, cmd := range []string{":batchexec", ":copyfrom", ""} {
+		_, err := generate(&plugin.GenerateRequest{Queries: []*plugin.Query{{Name: "Load", Cmd: cmd, Text: "INSERT INTO a (id) VALUES ($1)",
+			Params: []*plugin.Parameter{{Number: 1, Column: col("id", "bigint", true)}}}}})
+		want := `sqlc-gen-liteorm: gen: query "Load" has unknown command "` + strings.TrimPrefix(cmd, ":") + `"`
+		if err == nil || err.Error() != want {
+			t.Errorf("generate with command %q: err = %v, want %s", cmd, err, want)
+		}
 	}
 }
