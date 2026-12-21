@@ -709,3 +709,37 @@ func TestResolveIndexesOrderAndFieldFlags(t *testing.T) {
 		}
 	}
 }
+
+// canonicalSQL expands a top-level IN or BETWEEN only when its whole shape is
+// recognised, and leaves every other spelling as written.
+func TestCanonicalSQLComparisonEdges(t *testing.T) {
+	cases := map[string]string{
+		`x IN (1, 2)`:                   `x = 1 or x = 2`,
+		`x NOT IN (1, 2)`:               `x <> 1 and x <> 2`,
+		`x BETWEEN 1 AND 5`:             `x >= 1 and x <= 5`,
+		`x NOT BETWEEN 1 AND 5`:         `x < 1 or x > 5`,
+		`lower(x) IN ('a', 'b')`:        `lower(x) = 'a' or lower(x) = 'b'`,
+		`(x + 1) BETWEEN f(1, 2) AND 5`: `(x + 1) >= f(1, 2) and (x + 1) <= 5`,
+		`x IN (SELECT y FROM t)`:        `x in (select y from t)`,
+		`x IN (1, (SELECT 2))`:          `x = 1 or x = (select 2)`,
+		`x IN (1, 2) + 1`:               `x in (1, 2) + 1`,
+		`x IN y`:                        `x in y`,
+		`x IN ()`:                       `x in ()`,
+		`x IN (1, , 2)`:                 `x in (1,, 2)`,
+		`IN (1, 2)`:                     `in (1, 2)`,
+		`NOT x IN (1, 2)`:               `not x in (1, 2)`,
+		`x IS NOT NULL`:                 `x is not null`,
+		`x BETWEEN 1`:                   `x between 1`,
+		`x BETWEEN AND 5`:               `x between and 5`,
+		`x BETWEEN 1 AND`:               `x between 1 and`,
+		`x BETWEEN 'a' AND 'b' + 'c'`:   `x >= 'a' and x <= 'b' + 'c'`,
+		`a LIKE 'x' IN (1)`:             `a like 'x' in 1`,
+		`f(x IN (1, 2))`:                `f(x = 1 or x = 2)`,
+		`x = 1`:                         `x = 1`,
+	}
+	for in, want := range cases {
+		if got := canonicalSQL(in); got != want {
+			t.Errorf("canonicalSQL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

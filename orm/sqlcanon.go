@@ -355,6 +355,26 @@ var predicateWords = []string{"not", "and", "or", "between", "in", "is", "like",
 // x NOT BETWEEN a AND b as (x < a OR x > b). It reports false for any other
 // expression, a subquery list included.
 func expandComparison(t []sqlTok) ([]sqlTok, bool) {
+	i := findTopComparison(t)
+	if i < 0 {
+		return nil, false
+	}
+	lhs, neg := t[:i], false
+	if n := len(lhs); n > 0 && !lhs[n-1].lit && lhs[n-1].s == "not" {
+		lhs, neg = lhs[:n-1], true
+	}
+	if len(lhs) == 0 || slices.ContainsFunc(lhs, func(x sqlTok) bool { return !x.lit && slices.Contains(predicateWords, x.s) }) {
+		return nil, false
+	}
+	if t[i].s == "in" {
+		return expandIn(lhs, t[i+1:], neg)
+	}
+	return expandBetween(lhs, t[i+1:], neg)
+}
+
+// findTopComparison returns the index of the first IN or BETWEEN keyword of t
+// outside parentheses, or -1.
+func findTopComparison(t []sqlTok) int {
 	depth := 0
 	for i, tk := range t {
 		if tk.lit {
@@ -363,66 +383,67 @@ func expandComparison(t []sqlTok) ([]sqlTok, bool) {
 		switch tk.s {
 		case "(":
 			depth++
-			continue
 		case ")":
 			depth--
-			continue
-		}
-		if depth != 0 || (tk.s != "in" && tk.s != "between") {
-			continue
-		}
-		lhs, neg := t[:i], false
-		if n := len(lhs); n > 0 && !lhs[n-1].lit && lhs[n-1].s == "not" {
-			lhs, neg = lhs[:n-1], true
-		}
-		if len(lhs) == 0 || slices.ContainsFunc(lhs, func(x sqlTok) bool { return !x.lit && slices.Contains(predicateWords, x.s) }) {
-			return nil, false
-		}
-		chain := func(join string, terms ...[]sqlTok) []sqlTok {
-			out := []sqlTok{{s: "("}}
-			for k, term := range terms {
-				if k > 0 {
-					out = append(out, sqlTok{s: join})
-				}
-				out = append(out, term...)
+		case "in", "between":
+			if depth == 0 {
+				return i
 			}
-			return append(out, sqlTok{s: ")"})
 		}
-		compare := func(op string, v []sqlTok) []sqlTok {
-			return slices.Concat(lhs, []sqlTok{{s: op}}, v)
-		}
-		if tk.s == "in" {
-			if i+1 >= len(t) || t[i+1].s != "(" || closing(t, i+1) != len(t)-1 {
-				return nil, false
-			}
-			items := splitTopComma(t[i+2 : len(t)-1])
-			terms := make([][]sqlTok, len(items))
-			for k, it := range items {
-				if len(it) == 0 || !it[0].lit && it[0].s == "select" {
-					return nil, false
-				}
-				terms[k] = compare("=", it)
-				if neg {
-					terms[k] = compare("<>", it)
-				}
-			}
-			if neg {
-				return chain("and", terms...), true
-			}
-			return chain("or", terms...), true
-		}
-		rest := t[i+1:]
-		k := slices.IndexFunc(rest, func(x sqlTok) bool { return !x.lit && x.s == "and" })
-		if k <= 0 || k == len(rest)-1 || len(splitTop(rest, "and")) != 2 {
-			return nil, false
-		}
-		lo, hi := rest[:k], rest[k+1:]
-		if neg {
-			return chain("or", compare("<", lo), compare(">", hi)), true
-		}
-		return chain("and", compare(">=", lo), compare("<=", hi)), true
 	}
-	return nil, false
+	return -1
+}
+
+// expandIn expands lhs [NOT] IN rest, where rest must be one parenthesised
+// list of values, none of them empty or a subquery.
+func expandIn(lhs, rest []sqlTok, neg bool) ([]sqlTok, bool) {
+	if len(rest) == 0 || rest[0].s != "(" || closing(rest, 0) != len(rest)-1 {
+		return nil, false
+	}
+	items := splitTopComma(rest[1 : len(rest)-1])
+	op, join := "=", "or"
+	if neg {
+		op, join = "<>", "and"
+	}
+	terms := make([][]sqlTok, len(items))
+	for k, it := range items {
+		if len(it) == 0 || !it[0].lit && it[0].s == "select" {
+			return nil, false
+		}
+		terms[k] = compareTo(lhs, op, it)
+	}
+	return joinTerms(join, terms...), true
+}
+
+// expandBetween expands lhs [NOT] BETWEEN rest, where rest must be
+// "lo AND hi" with exactly one top-level AND.
+func expandBetween(lhs, rest []sqlTok, neg bool) ([]sqlTok, bool) {
+	k := slices.IndexFunc(rest, func(x sqlTok) bool { return !x.lit && x.s == "and" })
+	if k <= 0 || k == len(rest)-1 || len(splitTop(rest, "and")) != 2 {
+		return nil, false
+	}
+	lo, hi := rest[:k], rest[k+1:]
+	if neg {
+		return joinTerms("or", compareTo(lhs, "<", lo), compareTo(lhs, ">", hi)), true
+	}
+	return joinTerms("and", compareTo(lhs, ">=", lo), compareTo(lhs, "<=", hi)), true
+}
+
+// joinTerms joins terms with the keyword join, in parentheses.
+func joinTerms(join string, terms ...[]sqlTok) []sqlTok {
+	out := []sqlTok{{s: "("}}
+	for k, term := range terms {
+		if k > 0 {
+			out = append(out, sqlTok{s: join})
+		}
+		out = append(out, term...)
+	}
+	return append(out, sqlTok{s: ")"})
+}
+
+// compareTo renders lhs op v.
+func compareTo(lhs []sqlTok, op string, v []sqlTok) []sqlTok {
+	return slices.Concat(lhs, []sqlTok{{s: op}}, v)
 }
 
 // canonAtom renders an expression with no top-level AND/OR. A parenthesised
