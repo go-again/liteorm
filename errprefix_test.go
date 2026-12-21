@@ -65,6 +65,7 @@ var wrappedDetails = map[string]bool{
 	"migrate/source.go:parseDirective":      true,
 	"migrate/split.go:errNoStatementEnd":    true,
 	"migrate/split.go:errStrayStatementEnd": true,
+	"orm/association.go:assignKey":          true, // wrapped as "orm: Append on T.Rel: field F: %w"
 	"orm/lob.go:parseByteSize":              true, // wrapped as "orm: LOB field F: bad ... %q: %w"
 	"orm/lob.go:parseCompression":           true,
 	"internal/scan/taglist.go:ParseFlag":    true, // wrapped as "orm: LOB field F: bad dedup value %q: %w" and "orm: field F fts tag k=v: %w"

@@ -190,10 +190,7 @@ func assignKey(dst, key reflect.Value) error {
 	}
 	mismatch := func() error { return fmt.Errorf("a %s cannot hold the %s key %v", dst.Type(), key.Type(), key) }
 	val, err := relationKey(key)
-	if err != nil {
-		return err
-	}
-	if val == nil {
+	if err != nil || val == nil {
 		return mismatch()
 	}
 	if sc, ok := dst.Addr().Interface().(sql.Scanner); ok {
