@@ -187,7 +187,7 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 		m := Model{GoName: modelNames.Unique(GoName(tbl)), Table: tbl}
 		var fieldNames Idents
 		for _, c := range cols {
-			m.Fields = append(m.Fields, Field{GoName: fieldNames.Unique(GoName(c.Name)), Column: c.Name, GoType: sqlToGo(c.Type)})
+			m.Fields = append(m.Fields, Field{GoName: fieldNames.Unique(GoName(c.Name)), Column: c.Name, GoType: SQLToGo(c.Type, CoarseTypes)})
 		}
 		out = append(out, m)
 	}

@@ -34,7 +34,7 @@ models, _ := gen.FromDB(ctx, sess, "users", "orders")
 _ = gen.WriteModels(out, "models", models...)
 ```
 
-Column types map by whole type name, the same on every dialect: any integer width → `int64`, `bit`/`boolean` → `bool`, floats and decimals → `float64`, binary → `[]byte`, date/time → `time.Time`, everything else (text, `uuid`, `json`, `interval`, ranges, arrays) → `string`. Two columns mapping to one Go name (`user_id`, `user.id`) give `UserID` and `UserID2`, each keeping its own `db:` tag; tables likewise.
+Column types map by whole type name, the same on every dialect: any integer width → `int64`, `bit`/`boolean` → `bool`, floats → `float64`, `numeric`/`decimal` → `string` (exact; re-type the field for a decimal type), binary → `[]byte`, date/time → `time.Time`, everything else (text, `uuid`, `json`, `interval`, ranges, arrays) → `string`. Two columns mapping to one Go name (`user_id`, `user.id`) give `UserID` and `UserID2`, each keeping its own `db:` tag; tables likewise.
 
 `FromType` + `WriteColumns` is "struct is the source of truth, emit columns"; `FromDB` + `WriteModels` is "DB is the source of truth, emit the struct too."
 
@@ -82,7 +82,7 @@ sql:
         options: { package: db }
 ```
 
-This path does parse SQL (sqlc does it), so result/arg types are inferred — no `liteorm:` directives needed. Parameter names are de-duplicated the same way (`id`, `id2`), and row-struct fields too when distinct columns map to one Go name (`UserID`, `UserID2`). Rows scan by column name, so a query returning two columns of the same name fails generation, naming the query and column: alias them (`a.id AS a_id, b.id AS b_id`).
+This path does parse SQL (sqlc does it), so result/arg types are inferred — no `liteorm:` directives needed. Types keep the catalog's width (`integer` → `int32`, `real` → `float32`), nullable columns are pointers, `numeric`/`decimal` are `string`, `json` is `[]byte`, unknown types are `any`. A command with no liteorm form (`:batchexec`, `:copyfrom`) is an error. Parameter names are de-duplicated the same way (`id`, `id2`), and row-struct fields too when distinct columns map to one Go name (`UserID`, `UserID2`). Rows scan by column name, so a query returning two columns of the same name fails generation, naming the query and column: alias them (`a.id AS a_id, b.id AS b_id`).
 
 ## Gorm tag porter (PortSource / PortPackage)
 
