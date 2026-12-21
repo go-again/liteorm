@@ -447,7 +447,49 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 		return "", "", err
 	}
 	d := sess.Dialect()
-	var ups, downs []string
+	idx, err := indexSteps(d, s.Table, plan, ch.RemovedIndexes)
+	if err != nil {
+		return "", "", err
+	}
+	up, down = renderMigration(slices.Concat(columnSteps(d, s, ch), idx))
+	return up, down, nil
+}
+
+// Lines of a generated migration that are notes, not statements to run, start
+// with sqlComment; a statement that loses data is commented out behind
+// destructiveNote, for review.
+const (
+	sqlComment      = "-- "
+	destructiveNote = sqlComment + "destructive (review before applying): "
+)
+
+// migrationStep is one line of a generated migration's up script and the line
+// of its down script that undoes it; down is empty when there is nothing to
+// undo.
+type migrationStep struct {
+	up, down string
+}
+
+// renderMigration joins the steps' up lines in order and their down lines in
+// reverse order, so the down script undoes the up script from its end.
+func renderMigration(steps []migrationStep) (up, down string) {
+	ups := make([]string, 0, len(steps))
+	var downs []string
+	for _, st := range steps {
+		ups = append(ups, st.up)
+		if st.down != "" {
+			downs = append(downs, st.down)
+		}
+	}
+	slices.Reverse(downs)
+	return strings.Join(ups, "\n"), strings.Join(downs, "\n")
+}
+
+// columnSteps renders the column changes of ch: added columns (or a note when
+// one would duplicate a live column under its other naming), then removed
+// columns, then type changes.
+func columnSteps(d dialect.Dialect, s *Schema, ch Changes) []migrationStep {
+	var steps []migrationStep
 	claimed := modelColumns(s)
 	live := maps.Clone(claimed) // the table's columns: the model's minus Added, plus Removed
 	for _, f := range ch.Added {
@@ -458,53 +500,65 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 	}
 	for _, f := range ch.Added {
 		if v, ok := namingVariant(f, live, claimed); ok {
-			ups = append(ups, "-- naming collision (not added): "+namingCollisionError(s.Table, f, v).Error())
+			steps = append(steps, migrationStep{up: sqlComment + "naming collision (not added): " + namingCollisionError(s.Table, f, v).Error()})
 			continue
 		}
-		ups = append(ups, addColumnSQL(s.Table, f, d)+";")
-		downs = append(downs, dropColumnSQL(s.Table, f.Column, d)+";")
+		steps = append(steps, migrationStep{
+			up:   addColumnSQL(s.Table, f, d) + ";",
+			down: dropColumnSQL(s.Table, f.Column, d) + ";",
+		})
 	}
 	for _, c := range ch.Removed {
-		ups = append(ups, "-- destructive (review before applying): "+dropColumnSQL(s.Table, c.Name, d)+";")
-		downs = append(downs, "-- restore column "+c.Name+" ("+c.Type+") manually")
+		steps = append(steps, migrationStep{
+			up:   destructiveNote + dropColumnSQL(s.Table, c.Name, d) + ";",
+			down: sqlComment + "restore column " + c.Name + " (" + c.Type + ") manually",
+		})
 	}
 	for _, cc := range ch.Changed {
-		ups = append(ups, "-- reviewable type change ("+cc.From+" -> "+cc.To+"): "+alterColumnTypeSQL(d, s.Table, cc.Column, cc.To)+";")
-		downs = append(downs, "-- revert "+cc.Column+" to "+cc.From+" manually")
+		steps = append(steps, migrationStep{
+			up:   sqlComment + "reviewable type change (" + cc.From + " -> " + cc.To + "): " + alterColumnTypeSQL(d, s.Table, cc.Column, cc.To) + ";",
+			down: sqlComment + "revert " + cc.Column + " to " + cc.From + " manually",
+		})
 	}
+	return steps
+}
+
+// indexSteps renders the index changes of plan: each superseded live index
+// dropped and the model's created in its place, then the model indexes to
+// create, then the live indexes the model drops (removed), commented out.
+func indexSteps(d dialect.Dialect, table string, plan indexPlan, removed []IndexInfo) ([]migrationStep, error) {
+	var steps []migrationStep
 	for _, c := range plan.changed {
 		create, err := createIndexSQL(d, c.spec)
 		if err != nil {
-			return "", "", err
+			return nil, err
 		}
-		ups = append(ups, dropIndexSQL(d, c.live), create+";")
-		downs = append(downs, recreateIndexSQL(d, c.live), dropIndexSQL(d, c.spec))
+		steps = append(steps,
+			migrationStep{up: dropIndexSQL(d, c.live), down: recreateIndexSQL(d, c.live)},
+			migrationStep{up: create + ";", down: dropIndexSQL(d, c.spec)})
 	}
 	for _, c := range plan.create {
 		create, err := createIndexSQL(d, c.spec)
 		if err != nil {
-			return "", "", err
+			return nil, err
 		}
-		ups = append(ups, create+";")
-		downs = append(downs, dropIndexSQL(d, c.spec))
+		steps = append(steps, migrationStep{up: create + ";", down: dropIndexSQL(d, c.spec)})
 	}
-	for _, l := range ch.RemovedIndexes {
-		spec := liveIndexSpec(s.Table, l)
+	for _, l := range removed {
+		spec := liveIndexSpec(table, l)
 		drop := dropIndexSQL(d, spec)
-		if !strings.HasPrefix(drop, "--") {
-			drop = "-- destructive (review before applying): " + drop
+		if !strings.HasPrefix(drop, sqlComment) {
+			drop = destructiveNote + drop
 		}
-		ups = append(ups, drop)
 		restore := recreateIndexSQL(d, spec)
-		if note, ok := strings.CutPrefix(restore, "-- "); ok { // no statement restores it
-			restore = "-- if dropped: " + note
+		if note, ok := strings.CutPrefix(restore, sqlComment); ok { // no statement restores it
+			restore = sqlComment + "if dropped: " + note
 		} else {
-			restore = "-- if dropped, restore with: " + restore
+			restore = sqlComment + "if dropped, restore with: " + restore
 		}
-		downs = append(downs, restore)
+		steps = append(steps, migrationStep{up: drop, down: restore})
 	}
-	slices.Reverse(downs)
-	return strings.Join(ups, "\n"), strings.Join(downs, "\n"), nil
+	return steps, nil
 }
 
 // alterColumnTypeSQL renders the dialect's column-type ALTER

@@ -417,7 +417,7 @@ func dropIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
 	if spec.Constraint {
 		if !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
-			return "-- the UNIQUE table constraint behind " + spec.Name + " cannot be dropped in place — rebuild " + spec.Table + " without it"
+			return sqlComment + "the UNIQUE table constraint behind " + spec.Name + " cannot be dropped in place — rebuild " + spec.Table + " without it"
 		}
 		return "ALTER TABLE " + q(spec.Table) + " DROP CONSTRAINT " + q(spec.Name) + ";"
 	}
@@ -432,11 +432,11 @@ func dropIndexSQL(d dialect.Dialect, spec indexSpec) string {
 func recreateIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
 	if spec.Opaque {
-		return "-- restore expression index " + spec.Name + " on " + spec.Table + " manually"
+		return sqlComment + "restore expression index " + spec.Name + " on " + spec.Table + " manually"
 	}
 	if spec.Constraint {
 		if !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
-			return "-- restore the UNIQUE table constraint behind " + spec.Name + " by rebuilding " + spec.Table
+			return sqlComment + "restore the UNIQUE table constraint behind " + spec.Name + " by rebuilding " + spec.Table
 		}
 		cols := make([]string, len(spec.Columns))
 		for i, c := range spec.Columns {
@@ -446,7 +446,7 @@ func recreateIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	}
 	stmt, err := createIndexSQL(d, spec)
 	if err != nil {
-		return "-- restore index " + spec.Name + " on " + spec.Table + " manually: " + err.Error()
+		return sqlComment + "restore index " + spec.Name + " on " + spec.Table + " manually: " + err.Error()
 	}
 	return stmt + ";"
 }
