@@ -89,3 +89,30 @@ func TestAssociationAppendZeroKeyOwner(t *testing.T) {
 		t.Errorf("Count on the original owner = %d, %v; want 1", n, err)
 	}
 }
+
+// Append leaves the target's nullable foreign key set in memory, so a later
+// Update of the same struct keeps the link.
+func TestAssociationAppendThenUpdateKeepsLink(t *testing.T) {
+	ctx := context.Background()
+	p := &Pet{Name: "atu-pet"}
+	mustCreate(t, p)
+	toy := &Toy{Name: "atu-toy"}
+	mustCreate(t, toy)
+	toys, err := orm.Assoc[Pet, Toy](DB, "Toys", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := toys.Append(ctx, toy); err != nil {
+		t.Fatal(err)
+	}
+	if toy.OwnerID.Int64 != p.ID || !toy.OwnerID.Valid {
+		t.Errorf("OwnerID after Append = %+v, want %d", toy.OwnerID, p.ID)
+	}
+	toy.Name = "atu-renamed"
+	if err := orm.NewRepo[Toy](DB).Update(ctx, toy); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := toys.Count(ctx); err != nil || n != 1 {
+		t.Errorf("Count after Update = %d, %v; want 1", n, err)
+	}
+}

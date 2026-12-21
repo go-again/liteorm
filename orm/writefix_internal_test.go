@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"database/sql"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -263,5 +264,139 @@ func TestAssociationLinkRejectsZeroKeyOwner(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+type (
+	fkKey    int64
+	fkString string
+)
+
+// assignKey stores a key in a field of another type that can hold it, and
+// reports one that cannot.
+func TestAssignKey(t *testing.T) {
+	seven := int64(7)
+	for _, c := range []struct {
+		key  any
+		dst  any // pointer to the field
+		want any
+	}{
+		{seven, new(int64), seven},
+		{seven, new(*int64), &seven},
+		{seven, new(sql.NullInt64), sql.NullInt64{Int64: 7, Valid: true}},
+		{seven, new(*sql.NullInt64), &sql.NullInt64{Int64: 7, Valid: true}},
+		{seven, new(sql.Null[int64]), sql.Null[int64]{V: 7, Valid: true}},
+		{seven, new(sql.Null[int32]), sql.Null[int32]{V: 7, Valid: true}},
+		{seven, new(int32), int32(7)},
+		{seven, new(uint), uint(7)},
+		{seven, new(fkKey), fkKey(7)},
+		{seven, new(any), any(seven)},
+		{uint(7), new(int64), seven},
+		{fkKey(7), new(*int64), &seven},
+		{sql.NullInt64{Int64: 7, Valid: true}, new(int64), seven},
+		{"u", new(sql.NullString), sql.NullString{String: "u", Valid: true}},
+		{"u", new(fkString), fkString("u")},
+		{fkString("u"), new(string), "u"},
+	} {
+		dst := reflect.ValueOf(c.dst).Elem()
+		if err := assignKey(dst, reflect.ValueOf(c.key)); err != nil {
+			t.Errorf("%T into %s: %v", c.key, dst.Type(), err)
+		} else if !reflect.DeepEqual(dst.Interface(), c.want) {
+			t.Errorf("%T into %s = %#v, want %#v", c.key, dst.Type(), dst.Interface(), c.want)
+		}
+	}
+	for _, c := range []struct{ key, dst any }{
+		{int64(300), new(int8)},
+		{int64(-1), new(uint)},
+		{int64(300), new(uint8)},
+		{seven, new(string)},
+		{"u", new(int64)},
+		{"u", new(sql.NullInt64)},
+		{seven, new(struct{ A int })},
+	} {
+		dst := reflect.ValueOf(c.dst).Elem()
+		if err := assignKey(dst, reflect.ValueOf(c.key)); err == nil {
+			t.Errorf("%v into %s: no error, stored %v", c.key, dst.Type(), dst.Interface())
+		}
+	}
+}
+
+type fkOwner struct {
+	ID      int64
+	Pointer []fkPointer
+	Text    []fkText
+	Poly    []fkPoly `orm:"polymorphic:Owner"`
+}
+
+type fkPointer struct {
+	ID        int64
+	FkOwnerID *int64
+}
+
+type fkText struct {
+	ID        int64
+	FkOwnerID string
+}
+
+type fkPoly struct {
+	ID        int64
+	OwnerID   sql.NullInt64
+	OwnerType sql.NullString
+}
+
+// Append leaves each target holding the key it wrote, whatever type the
+// foreign-key field has; a field that cannot hold it is an error, and nothing
+// is written.
+func TestAssociationAppendSetsForeignKey(t *testing.T) {
+	ctx := context.Background()
+	rec := &recordSession{d: sqlgen.SQLite}
+	owner := &fkOwner{ID: 7}
+
+	pointers, err := Assoc[fkOwner, fkPointer](rec, "Pointer", owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := &fkPointer{ID: 1}, &fkPointer{ID: 2}
+	if err := pointers.Append(ctx, a, b); err != nil {
+		t.Fatal(err)
+	}
+	if a.FkOwnerID == nil || *a.FkOwnerID != 7 || b.FkOwnerID == nil || *b.FkOwnerID != 7 {
+		t.Errorf("after Append: %v and %v, want 7 in both", a.FkOwnerID, b.FkOwnerID)
+	}
+	if a.FkOwnerID == b.FkOwnerID {
+		t.Error("the foreign-key pointer is shared")
+	}
+	if err := pointers.Delete(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if a.FkOwnerID != nil {
+		t.Errorf("after Delete: %v, want nil", *a.FkOwnerID)
+	}
+
+	polys, err := Assoc[fkOwner, fkPoly](rec, "Poly", owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &fkPoly{ID: 1}
+	if err := polys.Append(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if p.OwnerID.Int64 != 7 || !p.OwnerID.Valid || p.OwnerType.String == "" || !p.OwnerType.Valid {
+		t.Errorf("after a polymorphic Append: %+v", p)
+	}
+
+	rec.stmts = nil
+	texts, err := Assoc[fkOwner, fkText](rec, "Text", owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, run := range map[string]func(context.Context, ...*fkText) error{"Append": texts.Append, "Replace": texts.Replace} {
+		err := run(ctx, &fkText{ID: 1})
+		if err == nil || !strings.HasPrefix(err.Error(), "orm: "+name+" on fkOwner.Text: ") || !strings.Contains(err.Error(), "FkOwnerID") {
+			t.Errorf("%s: err = %v, want an error naming the association and field FkOwnerID", name, err)
+		}
+	}
+	if len(rec.stmts) != 0 {
+		t.Errorf("statements ran: %q", rec.stmts)
 	}
 }

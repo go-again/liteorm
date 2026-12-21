@@ -203,7 +203,7 @@ The relation kinds behave as you'd expect:
 
 `Replace` is atomic: on a `*liteorm.DB` it clears and appends in one transaction, so if the append fails the original links stay in place. Inside your own transaction it runs on that transaction, and your commit or rollback decides.
 
-`Append` writes the foreign key back into the in-memory target structs for has-many and has-one. To refresh the owner's field after any write, call `orm.Load` with the same field name. `Count` does not count soft-deleted targets, but `Clear`, `Delete` and `Replace` detach soft-deleted targets too, since they act on links rather than on live rows. Belongs-to is a single foreign key on the owner, not managed here — set that field and `Update` the owner instead; `Assoc` returns an error for it.
+`Append` writes the foreign key back into the in-memory target structs for has-many and has-one, whether the field is a plain key, a pointer or a `sql.Null` type, so a later `Update` of the same struct keeps the link. A foreign-key field whose type cannot hold the owner's key is an error before anything is written. To refresh the owner's field after any write, call `orm.Load` with the same field name. `Count` does not count soft-deleted targets, but `Clear`, `Delete` and `Replace` detach soft-deleted targets too, since they act on links rather than on live rows. Belongs-to is a single foreign key on the owner, not managed here — set that field and `Update` the owner instead; `Assoc` returns an error for it.
 
 `orm.Attach` / `orm.Detach` remain as the lower-level many-to-many link/unlink primitives (`Append` / `Delete` are built on them); reach for `Assoc` for the full surface.
 

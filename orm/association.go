@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"reflect"
 
@@ -86,7 +87,8 @@ func (a *Association[P, C]) targetPKValues(op string, targets []*C) ([]any, erro
 // linkTargets returns the owner's key and the key value that links each target to
 // it — the junction table's target key for many-to-many, the primary key
 // otherwise — and rejects the call before anything is written when the owner or
-// a target is nil or has a zero key (it was never created).
+// a target is nil or has a zero key (it was never created), or when the target's
+// foreign-key field cannot hold the owner's key.
 func (a *Association[P, C]) linkTargets(op string, targets []*C) (ownerKey any, keys []any, err error) {
 	kf := a.cs.fieldByColumn(a.rel.TargetKey)
 	if a.rel.Kind != RelManyToMany {
@@ -99,8 +101,15 @@ func (a *Association[P, C]) linkTargets(op string, targets []*C) (ownerKey any, 
 	if err != nil {
 		return nil, nil, err
 	}
-	keys, err = linkKeys(a.on(op), kf, targets)
-	return ownerKey, keys, err
+	if keys, err = linkKeys(a.on(op), kf, targets); err != nil {
+		return nil, nil, err
+	}
+	if a.rel.Kind != RelManyToMany {
+		if err := a.setTargets(op, reflect.New(a.cs.Type).Elem(), a.linkColumns(ownerKey)); err != nil {
+			return nil, nil, err
+		}
+	}
+	return ownerKey, keys, nil
 }
 
 // linkOwnerKey returns the owner's value of the key field kf. A nil owner, or one
@@ -135,35 +144,84 @@ func linkKeys[C any](op string, kf *Field, targets []*C) ([]any, error) {
 	return vals, nil
 }
 
-// setTargetFK writes val into each target's foreign-key field in memory (nil → zero).
-func (a *Association[P, C]) setTargetFK(targets []*C, val any) {
-	a.setTargetCol(a.rel.TargetKey, targets, val)
+// linkColumns are the columns of a target's row that point it at the owner: the
+// foreign key and, for a polymorphic relation, the owner type.
+func (a *Association[P, C]) linkColumns(ownerKey any) []sqlgen.SetClause {
+	set := []sqlgen.SetClause{{Column: a.rel.TargetKey, Arg: ownerKey}}
+	if a.rel.PolymorphicType != "" {
+		set = append(set, sqlgen.SetClause{Column: a.rel.PolymorphicType, Arg: a.rel.PolymorphicValue})
+	}
+	return set
 }
 
-// setTargetType writes the polymorphic type value into each target's type field in
-// memory; a no-op for a non-polymorphic relation.
-func (a *Association[P, C]) setTargetType(targets []*C, val any) {
-	if a.rel.PolymorphicType == "" {
-		return
-	}
-	a.setTargetCol(a.rel.PolymorphicType, targets, val)
-}
-
-// setTargetCol writes val into the named column's field on each target (nil → zero).
-func (a *Association[P, C]) setTargetCol(col string, targets []*C, val any) {
-	f := a.cs.fieldByColumn(col)
-	if f == nil {
-		return
-	}
-	rv := reflect.ValueOf(val)
-	for _, t := range targets {
-		fv := reflect.ValueOf(t).Elem().FieldByIndex(f.Index)
-		if rv.IsValid() && rv.Type().AssignableTo(fv.Type()) {
-			fv.Set(rv)
-		} else {
-			fv.Set(reflect.Zero(fv.Type()))
+// setTargets stores each link column's value in the target's field.
+func (a *Association[P, C]) setTargets(op string, target reflect.Value, cols []sqlgen.SetClause) error {
+	for _, c := range cols {
+		f := a.cs.fieldByColumn(c.Column)
+		if f == nil {
+			continue
+		}
+		if err := assignKey(target.FieldByIndex(f.Index), reflect.ValueOf(c.Arg)); err != nil {
+			return fmt.Errorf("orm: %s: field %s: %w", a.on(op), f.GoName, err)
 		}
 	}
+	return nil
+}
+
+// clearTargets zeroes the link columns' fields on each target.
+func (a *Association[P, C]) clearTargets(targets []*C) {
+	for _, c := range a.linkColumns(nil) {
+		if f := a.cs.fieldByColumn(c.Column); f != nil {
+			for _, t := range targets {
+				reflect.ValueOf(t).Elem().FieldByIndex(f.Index).SetZero()
+			}
+		}
+	}
+}
+
+// assignKey stores key in dst, converting it to dst's type: a pointer gets its
+// own copy, a [sql.Scanner] scans the key's driver value, and a named or
+// other-width integer or string type takes it when it fits. Any other type is
+// an error.
+func assignKey(dst, key reflect.Value) error {
+	if key.Type().AssignableTo(dst.Type()) {
+		dst.Set(key)
+		return nil
+	}
+	mismatch := func() error { return fmt.Errorf("a %s cannot hold the %s key %v", dst.Type(), key.Type(), key) }
+	val, err := relationKey(key)
+	if err != nil {
+		return err
+	}
+	if val == nil {
+		return mismatch()
+	}
+	if sc, ok := dst.Addr().Interface().(sql.Scanner); ok {
+		if err := sc.Scan(val); err != nil {
+			return fmt.Errorf("%w: %w", mismatch(), err)
+		}
+		return nil
+	}
+	v := reflect.ValueOf(val)
+	switch {
+	case dst.Kind() == reflect.Pointer:
+		p := reflect.New(dst.Type().Elem())
+		if err := assignKey(p.Elem(), key); err != nil {
+			return err
+		}
+		dst.Set(p)
+	case v.CanInt() && dst.CanInt() && !dst.OverflowInt(v.Int()):
+		dst.SetInt(v.Int())
+	case v.CanInt() && dst.CanUint() && v.Int() >= 0 && !dst.OverflowUint(uint64(v.Int())):
+		dst.SetUint(uint64(v.Int()))
+	case v.Kind() == dst.Kind() && !v.CanInt() && v.CanConvert(dst.Type()):
+		dst.Set(v.Convert(dst.Type()))
+	case v.Kind() == reflect.String && dst.Kind() == reflect.Slice && dst.Type().Elem().Kind() == reflect.Uint8:
+		dst.SetBytes([]byte(v.String()))
+	default:
+		return mismatch()
+	}
+	return nil
 }
 
 // detachSet is the SET list that breaks the owner link: null the foreign key. For
@@ -191,7 +249,9 @@ func (a *Association[P, C]) polymorphicWhere(where string, args []any) (string, 
 // (idempotent, like Attach); for has-many and has-one it points each target's
 // foreign key at the owner. Both sides must already exist: a nil or zero-key
 // owner, or a nil or zero-key target (named by its position), is an error
-// returned before anything is written.
+// returned before anything is written. For has-many and has-one it also sets the
+// foreign key on the target structs; a foreign-key field whose type cannot hold
+// the owner's key is an error, again before anything is written.
 func (a *Association[P, C]) Append(ctx context.Context, targets ...*C) error {
 	return a.link(ctx, "Append", targets)
 }
@@ -208,10 +268,7 @@ func (a *Association[P, C]) link(ctx context.Context, op string, targets []*C) e
 		return Attach[P, C](ctx, a.sess, a.rel.GoName, a.owner, targets...)
 	}
 	d := a.sess.Dialect()
-	set := []sqlgen.SetClause{{Column: a.rel.TargetKey, Arg: ownerKey}}
-	if a.rel.PolymorphicType != "" { // stamp the owner type alongside the owner id
-		set = append(set, sqlgen.SetClause{Column: a.rel.PolymorphicType, Arg: a.rel.PolymorphicValue})
-	}
+	set := a.linkColumns(ownerKey)
 	up := sqlgen.Update{
 		Table: a.cs.Table,
 		Set:   set,
@@ -224,8 +281,11 @@ func (a *Association[P, C]) link(ctx context.Context, op string, targets []*C) e
 	if _, err := a.sess.ExecContext(ctx, q, args...); err != nil {
 		return err
 	}
-	a.setTargetFK(targets, ownerKey)
-	a.setTargetType(targets, a.rel.PolymorphicValue)
+	for _, t := range targets {
+		if err := a.setTargets(op, reflect.ValueOf(t).Elem(), set); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -260,8 +320,7 @@ func (a *Association[P, C]) Delete(ctx context.Context, targets ...*C) error {
 	if _, err := a.sess.ExecContext(ctx, q, qargs...); err != nil {
 		return err
 	}
-	a.setTargetFK(targets, nil)
-	a.setTargetType(targets, nil)
+	a.clearTargets(targets)
 	return nil
 }
 
