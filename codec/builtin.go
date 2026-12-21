@@ -41,7 +41,7 @@ func (jsonCodec) Decode(src any, dst any) error {
 	return json.Unmarshal(b, dst)
 }
 
-func (jsonCodec) StorageKind() StorageKind { return Text }
+func (jsonCodec) StorageKind() StorageKind { return StoreText }
 
 // gobCodec stores a field as gob-encoded bytes.
 type gobCodec struct{}
@@ -62,7 +62,7 @@ func (gobCodec) Decode(src any, dst any) error {
 	return gob.NewDecoder(bytes.NewReader(b)).Decode(dst)
 }
 
-func (gobCodec) StorageKind() StorageKind { return Blob }
+func (gobCodec) StorageKind() StorageKind { return StoreBlob }
 
 // unixTimeCodec stores a time.Time as a Unix-seconds integer.
 type unixTimeCodec struct{}
@@ -103,4 +103,4 @@ func (unixTimeCodec) Decode(src any, dst any) error {
 	return nil
 }
 
-func (unixTimeCodec) StorageKind() StorageKind { return Integer }
+func (unixTimeCodec) StorageKind() StorageKind { return StoreInteger }

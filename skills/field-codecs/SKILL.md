@@ -30,7 +30,7 @@ The migrated column type follows the codec's storage (TEXT/BLOB/INTEGER), not th
 
 ## Custom codec (e.g. field encryption)
 
-`codec.Func` builds a codec from two typed functions; register it once during `init`, before first query/migration. The stored type sets the column kind (`string`→TEXT, `[]byte`→BLOB).
+`codec.Func` builds a codec from two typed functions; register it once during `init`, before first query/migration. The stored type sets the column kind (`string`→TEXT, `[]byte`→BLOB, an integer type→INTEGER). A hand-written `codec.Codec` picks it by implementing `codec.StorageTyper` (`codec.StoreText`, `codec.StoreBlob`, `codec.StoreInteger`); without it the column is TEXT.
 
 ```go
 func init() {

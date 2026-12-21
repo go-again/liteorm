@@ -31,14 +31,15 @@ import (
 type StorageKind int
 
 const (
-	Text    StorageKind = iota // a text column (TEXT) — the default
-	Blob                       // a binary column (BLOB)
-	Integer                    // an integer column (INTEGER)
+	StoreText    StorageKind = iota // a text column (TEXT) — the default
+	StoreBlob                       // a binary column (BLOB)
+	StoreInteger                    // an integer column (INTEGER)
 )
 
 // Codec encodes a Go field value to its stored column representation and back.
-// The built-ins return a string ([Text]), []byte ([Blob]), or int64 ([Integer]);
-// a custom codec may return any value its driver accepts as a bind argument.
+// The built-ins return a string ([StoreText]), []byte ([StoreBlob]), or int64
+// ([StoreInteger]); a custom codec may return any value its driver accepts as a
+// bind argument.
 type Codec interface {
 	// Encode converts a Go field value to the value stored in the column.
 	Encode(v any) (any, error)
@@ -49,17 +50,17 @@ type Codec interface {
 }
 
 // StorageTyper is an optional Codec extension controlling the migrated column
-// type. A codec that does not implement it stores as Text.
+// type. A codec that does not implement it stores as StoreText.
 type StorageTyper interface {
 	StorageKind() StorageKind
 }
 
-// StorageKindOf reports c's storage kind (Text unless c is a StorageTyper).
+// StorageKindOf reports c's storage kind (StoreText unless c is a StorageTyper).
 func StorageKindOf(c Codec) StorageKind {
 	if st, ok := c.(StorageTyper); ok {
 		return st.StorageKind()
 	}
-	return Text
+	return StoreText
 }
 
 var registry sync.Map // name -> Codec
@@ -129,11 +130,11 @@ func (c funcCodec[Go, Stored]) StorageKind() StorageKind { return c.kind }
 func storageKindFor[Stored any]() StorageKind {
 	switch any(*new(Stored)).(type) {
 	case []byte:
-		return Blob
+		return StoreBlob
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-		return Integer
+		return StoreInteger
 	default:
-		return Text
+		return StoreText
 	}
 }
 

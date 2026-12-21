@@ -61,6 +61,8 @@ type Secret struct {
 
 Now application code reads and writes `Secret.Value` as plaintext bytes, the encryption boundary lives entirely in the persistence layer, and a read through *either* front-end returns plaintext — there is no path that hands back ciphertext by mistake. The same shape fits compression, a domain encoding, or any reversible transform.
 
+A codec written as its own type implements `codec.Codec`, and `codec.StorageTyper` to choose its column type: `StorageKind()` returns `codec.StoreText` (the default), `codec.StoreBlob` or `codec.StoreInteger`.
+
 ## Coming from gorm
 
 LiteORM reads gorm's `serializer:` tag key as an alias for `codec:`, and the built-in names (`json`, `gob`, `unixtime`) match gorm's serializers — so a `gorm:"serializer:json"` field works unchanged, no tag rewrite required.
