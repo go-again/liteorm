@@ -87,9 +87,13 @@ search.And(search.Term("software"), search.Term("flight"))
 search.Or(search.Term("jazz"), search.Term("blues"))
 search.Not(search.Term("space"), search.Term("opera"))  // "space" but not "opera"
 search.Near(3, "rocket", "engine")                      // terms within 3 of each other
+search.Column("title", search.Term("rocket"))           // restrict to one indexed column
+search.RawQuery(`title:rocket NOT opera`)               // FTS5 query syntax, passed through
 ```
 
-The vector metrics are `orm.Cosine` (the usual choice for normalized embeddings), `orm.L2` (Euclidean), `orm.L1` (Manhattan), and `orm.Hamming` (bit vectors). A declared index (`orm.Vector`, or a `vec:` tag without `metric`) defaults to `orm.Cosine`. The low-level `search.NewVector` and `search.OpenVector` take the metric as an argument, where the zero value is `search.L2`.
+The vector metrics are `orm.Cosine` (the usual choice for normalized embeddings), `orm.L2` (Euclidean), `orm.L1` (Manhattan), and `orm.Hamming` (bit vectors). `orm.Metric`, `search.Metric` and `dialect.VectorMetric` are one type, so `search.Cosine` and `orm.Cosine` are the same value. A declared index (`orm.Vector`, or a `vec:` tag without `metric`) defaults to `orm.Cosine`. The low-level `search.NewVector` and `search.OpenVector` take the metric as an argument, where the zero value is `search.L2`.
+
+The other index options are typed too: `WithDetail` takes `orm.FTSDetailFull` (the default), `orm.FTSDetailColumn` or `orm.FTSDetailNone`; `WithEncoding` takes `orm.VectorEncodingFloat32` (the default), `orm.VectorEncodingInt8` or `orm.VectorEncodingBit`; the `Content` field holds an `orm.FTSContent`, and a declared index supports only `orm.FTSContentExternal`, its zero value. A tag's `detail` and `encoding` values parse into the same constants.
 
 ## Low-level building blocks
 
@@ -106,7 +110,7 @@ f.Add(ctx, doc.ID, doc.Title+" "+doc.Body)
 keys, _ = f.Search(ctx, search.Term("rocket"), 5)
 ```
 
-`SearchScored` reports each vector neighbour's raw distance (smaller is nearer), and `search.Hybrid` fuses an explicit `Vector` and `FullText` with reciprocal rank fusion — the same fusion the searcher's `.Hybrid` runs, on handles you hold yourself. `Hybrid` takes optional knobs: `search.WithK` (the RRF damping constant) and `search.WithWeights` (weighting the vector and full-text rankings, in that order).
+`SearchScored` reports each vector neighbour's raw distance (smaller is nearer), and `search.Hybrid` fuses an explicit `Vector` and `FullText` with reciprocal rank fusion — the same fusion the searcher's `.Hybrid` runs, on handles you hold yourself. `Hybrid` takes optional `search.FusionOption` knobs: `search.WithK` (the RRF damping constant) and `search.WithWeights` (weighting the vector and full-text rankings, in that order).
 
 `OpenVector` and `OpenFullText` attach to an already-provisioned sidecar (the shape `AutoMigrate` creates) without re-creating it — the read-path counterparts to the `New*` constructors. `OpenVector` reads `float32` sidecars only; search an `int8` or `bit` index through `search.For[T]`, which uses each declared index's own encoding.
 
@@ -189,11 +193,11 @@ import "liteorm.org/dialect/sqlite/search"
 sf, _ := search.NewSpellfix(ctx, db, "vocab")       // creates the vtab (idempotent)
 _ = sf.Add(ctx, "kennedy", "jefferson", "lincoln")  // one transaction; duplicates ignored
 
-hits, _ := sf.Correct(ctx, "kenedy", search.WithLimit(3)) // nearest first, by edit distance
+hits, _ := sf.Correct(ctx, "kenedy", search.WithCorrectLimit(3)) // nearest first, by edit distance
 // hits[0].Word == "kennedy", hits[0].Distance > 0
 ```
 
-`Correct` returns `[]Correction{Word, Distance, Score, MatchLen}`, bounded by `WithMaxDistance(n)` / `WithLimit(n)`; `Size` reports the distinct word count, `Drop` removes the vocabulary, and `OpenSpellfix` attaches to an existing one. Importing the `search` package registers the spellfix1 module, so the handle works with no extra wiring.
+`Correct` returns `[]Correction{Word, Distance, Score, MatchLen}`, bounded by `WithCorrectDistance(n)` / `WithCorrectLimit(n)`; `Size` reports the distinct word count, `Drop` removes the vocabulary, and `OpenSpellfix` attaches to an existing one. Importing the `search` package registers the spellfix1 module, so the handle works with no extra wiring.
 
 To instead fold a vocabulary match into a *larger* query — joining it against other tables, or adding filters — `query.Match("word", term)` works against the vtab directly (bind a model to the vocab table and `OrderBy("distance ASC")`), the same way you'd use any other predicate.
 

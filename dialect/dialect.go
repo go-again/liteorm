@@ -290,7 +290,7 @@ const (
 )
 
 // FTSDetail is a full-text index's FTS5 detail level: how much position
-// information the index stores.
+// information the index stores. The orm package names it orm.FTSDetail.
 type FTSDetail uint8
 
 const (
@@ -303,7 +303,7 @@ const (
 )
 
 // FTSContent is a full-text index's FTS5 content mode: where the indexed text
-// lives.
+// lives. The orm package names it orm.FTSContent.
 type FTSContent uint8
 
 const (
@@ -316,7 +316,8 @@ const (
 	FTSContentless
 )
 
-// VectorMetric is a vector index's distance function.
+// VectorMetric is a vector index's distance function. It is the one metric
+// type: orm.Metric and the SQLite search package's Metric are aliases of it.
 type VectorMetric uint8
 
 const (
@@ -331,7 +332,7 @@ const (
 )
 
 // VectorEncoding is a vector index's storage encoding: the element type of the
-// embedding column.
+// embedding column. The orm package names it orm.VectorEncoding.
 type VectorEncoding uint8
 
 const (
