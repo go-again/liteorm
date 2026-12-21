@@ -31,18 +31,58 @@ const (
 	SyncHooks
 )
 
-// Metric is a vector distance function.
-type Metric int
+// Metric is a vector index's distance function; it is [dialect.VectorMetric],
+// so a value passes to the dialect layer unchanged.
+type Metric = dialect.VectorMetric
 
 const (
 	// L2 is Euclidean distance (the vec0 default).
-	L2 Metric = iota
+	L2 = dialect.VectorMetricL2
 	// Cosine is cosine distance — the usual choice for normalized embeddings.
-	Cosine
+	Cosine = dialect.VectorMetricCosine
 	// L1 is Manhattan distance.
-	L1
+	L1 = dialect.VectorMetricL1
 	// Hamming is bit-vector Hamming distance.
-	Hamming
+	Hamming = dialect.VectorMetricHamming
+)
+
+// FTSDetail is a full-text index's FTS5 detail level; it is [dialect.FTSDetail].
+type FTSDetail = dialect.FTSDetail
+
+const (
+	// FTSDetailFull stores every token position (the default).
+	FTSDetailFull = dialect.FTSDetailFull
+	// FTSDetailColumn stores which columns hold each token, not positions.
+	FTSDetailColumn = dialect.FTSDetailColumn
+	// FTSDetailNone stores only which rows hold each token.
+	FTSDetailNone = dialect.FTSDetailNone
+)
+
+// FTSContent is a full-text index's FTS5 content mode; it is
+// [dialect.FTSContent]. A declared index supports external content only.
+type FTSContent = dialect.FTSContent
+
+const (
+	// FTSContentExternal reads the text from the base table by rowid (the default
+	// and the only mode a declared index supports).
+	FTSContentExternal = dialect.FTSContentExternal
+	// FTSContentInTable stores a copy of the text in the sidecar itself.
+	FTSContentInTable = dialect.FTSContentInTable
+	// FTSContentless stores no text at all, only the index.
+	FTSContentless = dialect.FTSContentless
+)
+
+// VectorEncoding is a vector index's storage encoding; it is
+// [dialect.VectorEncoding].
+type VectorEncoding = dialect.VectorEncoding
+
+const (
+	// VectorEncodingFloat32 stores 32-bit floats (the default).
+	VectorEncodingFloat32 = dialect.VectorEncodingFloat32
+	// VectorEncodingInt8 stores each component quantized to an 8-bit integer.
+	VectorEncodingInt8 = dialect.VectorEncodingInt8
+	// VectorEncodingBit stores one bit per component (its sign).
+	VectorEncodingBit = dialect.VectorEncodingBit
 )
 
 // SearchIndex declares a search sidecar (full-text or vector) attached to a
@@ -63,16 +103,16 @@ type SearchIndex struct {
 	Sync SyncMode
 
 	// Full-text options.
-	Tokenizer string    // FTS5 tokenizer, e.g. "porter unicode61" (default "unicode61")
-	Prefix    []int     // FTS5 prefix-index lengths
-	Detail    string    // FTS5 detail level: "full" (default), "column", or "none"
-	Content   string    // FTS5 content mode: only external ("" or "external") is supported; any other mode is an error
-	Weights   []float64 // per-column BM25 weights; len must equal len(Fields) when set
+	Tokenizer string     // FTS5 tokenizer, e.g. "porter unicode61" (default "unicode61")
+	Prefix    []int      // FTS5 prefix-index lengths
+	Detail    FTSDetail  // FTS5 detail level (default FTSDetailFull)
+	Content   FTSContent // FTS5 content mode: only FTSContentExternal (the default) is supported; any other mode is an error
+	Weights   []float64  // per-column BM25 weights; len must equal len(Fields) when set
 
 	// Vector options.
-	Dim      int    // embedding dimension (required, > 0)
-	Metric   Metric // distance function (default Cosine)
-	Encoding string // "float32" (default), "int8", or "bit"
+	Dim      int            // embedding dimension (required, > 0)
+	Metric   Metric         // distance function (default Cosine)
+	Encoding VectorEncoding // storage encoding (default VectorEncodingFloat32)
 }
 
 // FullText declares a full-text (FTS5) index over the named model fields. Refine
@@ -103,7 +143,7 @@ func (i SearchIndex) WithTokenizer(t string) SearchIndex { i.Tokenizer = t; retu
 func (i SearchIndex) WithPrefix(lengths ...int) SearchIndex { i.Prefix = lengths; return i }
 
 // WithDetail sets the FTS5 detail level (full-text only).
-func (i SearchIndex) WithDetail(d string) SearchIndex { i.Detail = d; return i }
+func (i SearchIndex) WithDetail(d FTSDetail) SearchIndex { i.Detail = d; return i }
 
 // WithWeights sets per-column BM25 weights; the count must match the field count
 // (full-text only).
@@ -113,70 +153,29 @@ func (i SearchIndex) WithWeights(w ...float64) SearchIndex { i.Weights = w; retu
 func (i SearchIndex) WithMetric(m Metric) SearchIndex { i.Metric = m; return i }
 
 // WithEncoding sets the vector storage encoding (vector only).
-func (i SearchIndex) WithEncoding(e string) SearchIndex { i.Encoding = e; return i }
+func (i SearchIndex) WithEncoding(e VectorEncoding) SearchIndex { i.Encoding = e; return i }
 
-// String returns the metric's tag token: "l2", "cosine", "l1" or "hamming".
-func (m Metric) String() string {
-	if v, err := m.vectorMetric(); err == nil {
-		return v.String()
-	}
-	return "unknown"
-}
-
-// vectorMetric is the dialect form of m.
-func (m Metric) vectorMetric() (dialect.VectorMetric, error) {
-	switch m {
-	case L2:
-		return dialect.VectorMetricL2, nil
-	case Cosine:
-		return dialect.VectorMetricCosine, nil
-	case L1:
-		return dialect.VectorMetricL1, nil
-	case Hamming:
-		return dialect.VectorMetricHamming, nil
-	}
-	return 0, fmt.Errorf("unknown metric %d", int(m))
-}
-
-// searchOptions are an index's option values in their dialect form.
-type searchOptions struct {
-	metric   dialect.VectorMetric
-	encoding dialect.VectorEncoding
-	detail   dialect.FTSDetail
-	content  dialect.FTSContent
-}
-
-// searchOptionsOf converts an index's public option values (the typed Metric
-// and the Detail, Content and Encoding tokens, where empty means the default)
-// to their dialect form. It is the one place those values are converted; an
-// unknown value is an error naming the index's table.
-func searchOptionsOf(ix SearchIndex, table string) (searchOptions, error) {
-	var o searchOptions
-	var err error
+// validateSearchOptions checks that an index's typed options are inside their
+// sets; an unknown value is an error naming the index's table. A full-text
+// index supports external content only.
+func validateSearchOptions(ix SearchIndex, table string) error {
 	switch ix.Kind {
 	case dialect.SearchVector:
-		if o.metric, err = ix.Metric.vectorMetric(); err != nil {
-			return o, fmt.Errorf("orm: vector index on %q: %w", table, err)
+		if _, err := dialect.ParseVectorMetric(ix.Metric.String()); err != nil {
+			return fmt.Errorf("orm: vector index on %q: %w", table, err)
 		}
-		if ix.Encoding != "" {
-			if o.encoding, err = dialect.ParseVectorEncoding(ix.Encoding); err != nil {
-				return o, fmt.Errorf("orm: vector index on %q: %w", table, err)
-			}
+		if _, err := dialect.ParseVectorEncoding(ix.Encoding.String()); err != nil {
+			return fmt.Errorf("orm: vector index on %q: %w", table, err)
 		}
 	case dialect.SearchFullText:
-		if ix.Content != "" {
-			o.content, err = dialect.ParseFTSContent(ix.Content)
-			if err != nil || o.content != dialect.FTSContentExternal {
-				return o, fmt.Errorf("orm: full-text index on %q has content mode %q; only external content (the base table holds the text) is supported", table, ix.Content)
-			}
+		if ix.Content != FTSContentExternal {
+			return fmt.Errorf("orm: full-text index on %q has content mode %q; only external content (the base table holds the text) is supported", table, ix.Content)
 		}
-		if ix.Detail != "" {
-			if o.detail, err = dialect.ParseFTSDetail(ix.Detail); err != nil {
-				return o, fmt.Errorf("orm: full-text index on %q: %w", table, err)
-			}
+		if _, err := dialect.ParseFTSDetail(ix.Detail.String()); err != nil {
+			return fmt.Errorf("orm: full-text index on %q: %w", table, err)
 		}
 	}
-	return o, nil
+	return nil
 }
 
 func parseMetric(s string) (Metric, error) {
@@ -222,7 +221,7 @@ type SearchIndexer interface {
 func resolveSearchIndexes(t reflect.Type, s *Schema) ([]SearchIndex, error) {
 	valid := structFieldNames(t)
 
-	tagged, err := searchIndexesFromTags(t)
+	tagged, err := searchIndexesFromTags(t, s.Table)
 	if err != nil {
 		return nil, err
 	}
@@ -330,8 +329,7 @@ func validateSearchIndex(ix *SearchIndex, table string, valid map[string]bool) e
 	default:
 		return fmt.Errorf("orm: search index on %q has unknown sync mode %d", table, int(ix.Sync))
 	}
-	_, err := searchOptionsOf(*ix, table)
-	return err
+	return validateSearchOptions(*ix, table)
 }
 
 // structFieldNames returns the set of exported, non-relation Go field names of t,
@@ -365,7 +363,8 @@ func structFieldNames(t reflect.Type) map[string]bool {
 // searchIndexesFromTags walks a struct's fields and builds one SearchIndex per
 // field tagged with a `vector` or `fts` marker. Tags express the common
 // single-field case; combined multi-field indexes use the SearchIndexes method.
-func searchIndexesFromTags(t reflect.Type) ([]SearchIndex, error) {
+// table is the model's table, named by an error for an unknown option value.
+func searchIndexesFromTags(t reflect.Type, table string) ([]SearchIndex, error) {
 	var out []SearchIndex
 	var walk func(reflect.Type) error
 	walk = func(t reflect.Type) error {
@@ -386,7 +385,7 @@ func searchIndexesFromTags(t reflect.Type) ([]SearchIndex, error) {
 				}
 				continue
 			}
-			ix, ok, err := searchTagOf(sf)
+			ix, ok, err := searchTagOf(sf, table)
 			if err != nil {
 				return err
 			}
@@ -406,8 +405,8 @@ func searchIndexesFromTags(t reflect.Type) ([]SearchIndex, error) {
 // value is a ;-separated list of key=value options (see vecTagKeys and
 // ftsTagKeys; any other key is an error). ok is false when the field carries no
 // search tag. A combined multi-column index uses the SearchIndexes method
-// instead.
-func searchTagOf(sf reflect.StructField) (SearchIndex, bool, error) {
+// instead. Option values are parsed into their typed form here, once.
+func searchTagOf(sf reflect.StructField, table string) (SearchIndex, bool, error) {
 	vecTag, hasVec := sf.Tag.Lookup("vec")
 	ftsTag, hasFTS := sf.Tag.Lookup("fts")
 	if !hasFTS {
@@ -417,9 +416,9 @@ func searchTagOf(sf reflect.StructField) (SearchIndex, bool, error) {
 	case hasVec && hasFTS:
 		return SearchIndex{}, false, fmt.Errorf("orm: field %q is tagged both vec and fts", sf.Name)
 	case hasVec:
-		return parseVecTag(sf.Name, vecTag)
+		return parseVecTag(sf.Name, vecTag, table)
 	case hasFTS:
-		return parseFTSTag(sf.Name, ftsTag)
+		return parseFTSTag(sf.Name, ftsTag, table)
 	}
 	return SearchIndex{}, false, nil
 }
@@ -430,7 +429,7 @@ var (
 	ftsTagKeys = []string{"tokenize", "detail", "prefix", "weights", "table", "sync", "external", "contentless"}
 )
 
-func parseVecTag(field, tag string) (SearchIndex, bool, error) {
+func parseVecTag(field, tag, table string) (SearchIndex, bool, error) {
 	opts, err := parseSubOpts(field, "vec", tag, vecTagKeys)
 	if err != nil {
 		return SearchIndex{}, false, err
@@ -446,7 +445,9 @@ func parseVecTag(field, tag string) (SearchIndex, bool, error) {
 		}
 	}
 	if e := opts["encoding"]; e != "" {
-		ix.Encoding = e
+		if ix.Encoding, err = dialect.ParseVectorEncoding(e); err != nil {
+			return SearchIndex{}, false, fmt.Errorf("orm: vector index on %q: %w", table, err)
+		}
 	}
 	if err := applyCommonSearchOpts(&ix, opts); err != nil {
 		return SearchIndex{}, false, fmt.Errorf("orm: field %q: %w", field, err)
@@ -454,15 +455,19 @@ func parseVecTag(field, tag string) (SearchIndex, bool, error) {
 	return ix, true, nil
 }
 
-func parseFTSTag(field, tag string) (SearchIndex, bool, error) {
+func parseFTSTag(field, tag, table string) (SearchIndex, bool, error) {
 	opts, err := parseSubOpts(field, "fts", tag, ftsTagKeys)
 	if err != nil {
 		return SearchIndex{}, false, err
 	}
 	ix := FullText(field)
-	// external and contentless select the content mode; validateSearchIndex
-	// accepts only external content.
-	for _, m := range []struct{ key, on, off string }{{"external", "", "intable"}, {"contentless", "contentless", ""}} {
+	// external=false selects in-table content and contentless=true contentless
+	// content; validateSearchIndex accepts only external content.
+	for _, m := range []struct {
+		key  string
+		when bool
+		mode FTSContent
+	}{{"external", false, FTSContentInTable}, {"contentless", true, FTSContentless}} {
 		v, ok := opts[m.key]
 		if !ok {
 			continue
@@ -471,19 +476,17 @@ func parseFTSTag(field, tag string) (SearchIndex, bool, error) {
 		if err != nil {
 			return SearchIndex{}, false, fmt.Errorf("orm: field %q fts tag %s=%q: %w", field, m.key, v, err)
 		}
-		mode := m.off
-		if on {
-			mode = m.on
-		}
-		if mode != "" {
-			ix.Content = mode
+		if on == m.when {
+			ix.Content = m.mode
 		}
 	}
 	if tk := opts["tokenize"]; tk != "" {
 		ix.Tokenizer = strings.ReplaceAll(tk, "+", " ") // gosqlite "porter+unicode61" -> "porter unicode61"
 	}
 	if d := opts["detail"]; d != "" {
-		ix.Detail = d
+		if ix.Detail, err = dialect.ParseFTSDetail(d); err != nil {
+			return SearchIndex{}, false, fmt.Errorf("orm: full-text index on %q: %w", table, err)
+		}
 	}
 	if p := opts["prefix"]; p != "" {
 		lengths, err := parseIntList(p)
