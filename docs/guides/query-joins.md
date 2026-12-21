@@ -17,7 +17,7 @@ top, err := query.Select[Product](db).
 	All(ctx)
 ```
 
-The full set: `InnerJoin(table, on, args...)`, `LeftJoin`, `RightJoin`, `CrossJoin(table)`, and a fully raw `Join(clause, args...)` escape hatch when you want to write the whole join clause yourself.
+The full set: `InnerJoin(table, on, args...)`, `LeftJoin`, `RightJoin`, `FullJoin` (a build error on MySQL, which has no `FULL JOIN`), `CrossJoin(table)`, and a fully raw `Join(clause, args...)` escape hatch when you want to write the whole join clause yourself.
 
 `Where(frag, args...)` seen above is the raw, `AND`-joined predicate escape hatch — reach for it when a condition spans joined tables or needs SQL the typed predicates don't cover; prefer `Filter` for conditions on your own model's columns.
 

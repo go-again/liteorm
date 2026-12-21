@@ -81,7 +81,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `DISTINCT ON` | `FeatDistinctOn` | — | yes | — | — |
 | `INTERSECT` / `EXCEPT` | `FeatIntersectExcept` | yes | yes | — | yes |
 | `LATERAL` join | `FeatLateral` | — | yes | — | — |
-| `FULL JOIN` (`query.FullJoin`) | `FeatFullJoin` | yes | yes | — | yes |
+| `FULL JOIN` (`FullJoin`, `query.FullJoin`) | `FeatFullJoin` | yes | yes | — | yes |
 | `UPDATE … FROM` | `FeatUpdateFrom` | yes | yes | — | yes |
 | `MATCH` (FTS5 and other virtual tables) | `FeatMatch` | yes | — | — | — |
 | Partial index (`WHERE`) | `FeatPartialIndex` | yes | yes | — | yes |

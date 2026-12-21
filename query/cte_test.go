@@ -197,3 +197,41 @@ func TestJoinSubKinds(t *testing.T) {
 		t.Errorf("FULL JOIN on MySQL rendered %q, want an error", q)
 	}
 }
+
+// TestTableJoinKinds: the table join methods render each kind, and reject a join
+// without the ON condition its kind needs or the dialect feature it needs.
+func TestTableJoinKinds(t *testing.T) {
+	const on = "orders.user_id = users.id AND orders.total > ?"
+	join := func(d dialect.Dialect, kind JoinKind, on string, args ...any) (string, []any, error) {
+		b := Select[tuser](mockSession{d: d})
+		switch kind {
+		case InnerJoin:
+			b.InnerJoin("orders", on, args...)
+		case LeftJoin:
+			b.LeftJoin("orders", on, args...)
+		case RightJoin:
+			b.RightJoin("orders", on, args...)
+		case FullJoin:
+			b.FullJoin("orders", on, args...)
+		case CrossJoin:
+			b.CrossJoin("orders")
+		}
+		return b.buildSQL()
+	}
+	for _, kind := range []JoinKind{InnerJoin, LeftJoin, RightJoin, FullJoin} {
+		q, args, err := join(sqlgen.Postgres, kind, on, 5)
+		want := string(kind) + ` "orders" ON orders.user_id = users.id AND orders.total > $1`
+		if err != nil || !strings.HasSuffix(q, want) || len(args) != 1 {
+			t.Errorf("%s: got %q %v, %v; want suffix %q", kind, q, args, err, want)
+		}
+		if q, _, err := join(sqlgen.Postgres, kind, ""); err == nil {
+			t.Errorf("%s without ON rendered %q, want an error", kind, q)
+		}
+	}
+	if q, _, err := join(sqlgen.Postgres, CrossJoin, ""); err != nil || !strings.HasSuffix(q, `CROSS JOIN "orders"`) {
+		t.Errorf("cross join: %q, %v", q, err)
+	}
+	if q, _, err := join(sqlgen.MySQL, FullJoin, on, 5); err == nil {
+		t.Errorf("FULL JOIN on MySQL rendered %q, want an error", q)
+	}
+}

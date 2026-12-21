@@ -56,7 +56,7 @@ Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedInd
 | --- | --- |
 | Terminals | `All` · `First` · `Count` · `Exists` · `Iter` (stream, `iter.Seq2`) |
 | Filter / order / page | `Where(frag, args...)` · `Filter(preds...)` · `OrderBy` / `Order(Asc/Desc/OrderExpr)` · `Limit` · `Offset` · `Distinct` / `DistinctOn` |
-| Joins | `InnerJoin` · `LeftJoin` · `RightJoin` · `CrossJoin` · `Join` · `JoinSub` · `JoinLateral` |
+| Joins | `InnerJoin` · `LeftJoin` · `RightJoin` · `FullJoin` · `CrossJoin` · `Join` · `JoinSub` · `JoinLateral` |
 | Group | `GroupBy` / `GroupByCols` · `Having` |
 | Set ops | `Union` / `UnionAll` · `Intersect`(`All`) · `Except`(`All`) |
 | Locking | `ForUpdate` · `ForShare` · `SkipLocked` · `NoWait` |

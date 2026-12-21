@@ -22,7 +22,7 @@ users, err := query.Select[User](sess).
 | Typed predicates (AND-joined) | `.Filter(preds...)` |
 | Raw predicate (escape hatch) | `.Where("col > ?", v)` |
 | Distinct | `.Distinct()` |
-| Join (raw / typed) | `.Join(clause, args...)`, `.InnerJoin(table, on, args...)`, `.LeftJoin`, `.RightJoin`, `.CrossJoin(table)` |
+| Join (raw / typed) | `.Join(clause, args...)`, `.InnerJoin(table, on, args...)`, `.LeftJoin`, `.RightJoin`, `.FullJoin` (not MySQL), `.CrossJoin(table)` |
 | Group / having | `.GroupByCols(cols...)` (typed) or `.GroupBy(cols...)` (raw), `.Having("frag", args...)` |
 | Override SELECT list | `.Project(cols...)` (raw) |
 | Order / paginate | `.Order(query.Asc(col), query.Desc(col))` (typed) or `.OrderBy(terms...)` (raw), `.Limit(n)`, `.Offset(n)` |

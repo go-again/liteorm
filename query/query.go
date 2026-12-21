@@ -163,9 +163,10 @@ func (k JoinKind) check(on string, nargs int) (dialect.Feature, error) {
 	return 0, fmt.Errorf("query: unknown join kind %q", string(k))
 }
 
-// InnerJoin/LeftJoin/RightJoin add a typed join: the table identifier is quoted
-// by the dialect, the ON condition is raw SQL (it spans tables) and may carry
-// "?" markers bound by args.
+// InnerJoin/LeftJoin/RightJoin/FullJoin add a typed join: the table identifier is
+// quoted by the dialect, the ON condition is raw SQL (it spans tables) and may
+// carry "?" markers bound by args. An empty ON condition is a build error, and so
+// is FullJoin on a dialect without [dialect.FeatFullJoin].
 func (b *SelectBuilder[T]) InnerJoin(table, on string, args ...any) *SelectBuilder[T] {
 	return b.joinTable(InnerJoin, table, on, args)
 }
@@ -175,6 +176,9 @@ func (b *SelectBuilder[T]) LeftJoin(table, on string, args ...any) *SelectBuilde
 func (b *SelectBuilder[T]) RightJoin(table, on string, args ...any) *SelectBuilder[T] {
 	return b.joinTable(RightJoin, table, on, args)
 }
+func (b *SelectBuilder[T]) FullJoin(table, on string, args ...any) *SelectBuilder[T] {
+	return b.joinTable(FullJoin, table, on, args)
+}
 
 // CrossJoin adds a CROSS JOIN of the (quoted) table.
 func (b *SelectBuilder[T]) CrossJoin(table string) *SelectBuilder[T] {
@@ -182,6 +186,14 @@ func (b *SelectBuilder[T]) CrossJoin(table string) *SelectBuilder[T] {
 }
 
 func (b *SelectBuilder[T]) joinTable(kind JoinKind, table, on string, args []any) *SelectBuilder[T] {
+	feat, err := kind.check(on, len(args))
+	if err != nil {
+		if b.buildErr == nil {
+			b.buildErr = err
+		}
+		return b
+	}
+	b.requiredFeat |= feat
 	q := string(b.sess.Dialect().QuoteIdent(nil, table))
 	return b.Join(string(kind)+" "+q+" ON "+on, args...)
 }

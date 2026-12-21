@@ -66,6 +66,15 @@ func TestJoinSubKindsAllBackends(t *testing.T) {
 				}
 			}
 
+			n, err := query.Select[qjLeft](b.db).FullJoin("qj_right", "qj_right.id = qj_left.id").Count(ctx)
+			if b.db.Dialect().Features().Has(dialect.FeatFullJoin) {
+				if err != nil || n != 4 {
+					t.Errorf("FullJoin of a table: %d rows, %v; want 4", n, err)
+				}
+			} else if err == nil {
+				t.Error("FullJoin of a table: want a build error on a dialect without FeatFullJoin")
+			}
+
 			got, err := query.Select[qjLeft](b.db).JoinSub(query.InnerJoin, "r", right(), on).
 				Order(query.Asc(query.Col[int64]("id").Of("qj_left"))).All(ctx)
 			if err != nil {
