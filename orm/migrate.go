@@ -530,11 +530,45 @@ func planIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect
 // renders models one for one. The plan lists model indexes in models' order and
 // unclaimed live indexes in live's order.
 func claimIndexes(table string, models []Index, specs []indexSpec, live []IndexInfo) indexPlan {
-	modelOrder := make([]int, len(specs))
-	for i := range modelOrder {
-		modelOrder[i] = i
+	c := newIndexClaimer(table, models, specs, live)
+	c.claimByName()
+	c.claimByDefinition()
+	c.claimSuperseded()
+	return c.plan()
+}
+
+// indexClaimer holds the state planIndexes' claiming steps share: which live
+// index each model index claimed, and how.
+type indexClaimer struct {
+	table  string
+	models []Index
+	specs  []indexSpec // models, rendered
+	live   []IndexInfo
+	// modelOrder visits model indexes with a generated name first, the rest by
+	// name; liveOrder visits live indexes by name.
+	modelOrder, liveOrder []int
+	claimedBy             []int  // model index claiming each live index, or -1
+	matched               []bool // model indexes that claimed a live index
+	superseded            []int  // live index each model index supersedes, or -1
+	// settled marks the model indexes matched before the current sweep of
+	// claimByDefinition; nil during the first sweep.
+	settled []bool
+}
+
+func newIndexClaimer(table string, models []Index, specs []indexSpec, live []IndexInfo) *indexClaimer {
+	c := &indexClaimer{
+		table: table, models: models, specs: specs, live: live,
+		modelOrder: make([]int, len(specs)),
+		liveOrder:  make([]int, len(live)),
+		claimedBy:  make([]int, len(live)),
+		matched:    make([]bool, len(specs)),
+		superseded: make([]int, len(specs)),
 	}
-	slices.SortStableFunc(modelOrder, func(a, b int) int {
+	for i := range c.modelOrder {
+		c.modelOrder[i] = i
+		c.superseded[i] = -1
+	}
+	slices.SortStableFunc(c.modelOrder, func(a, b int) int {
 		ga, gb := generatedIndexName(table, models[a]), generatedIndexName(table, models[b])
 		if ga != gb {
 			if ga {
@@ -544,105 +578,125 @@ func claimIndexes(table string, models []Index, specs []indexSpec, live []IndexI
 		}
 		return strings.Compare(strings.ToLower(specs[a].Name), strings.ToLower(specs[b].Name))
 	})
-	liveOrder := make([]int, len(live))
-	for j := range liveOrder {
-		liveOrder[j] = j
+	for j := range c.liveOrder {
+		c.liveOrder[j] = j
+		c.claimedBy[j] = -1
 	}
-	slices.SortStableFunc(liveOrder, func(a, b int) int {
+	slices.SortStableFunc(c.liveOrder, func(a, b int) int {
 		return strings.Compare(strings.ToLower(live[a].Name), strings.ToLower(live[b].Name))
 	})
+	return c
+}
 
-	claimedBy := make([]int, len(live)) // model index claiming each live index, or -1
-	for j := range claimedBy {
-		claimedBy[j] = -1
-	}
-	matched := make([]bool, len(specs))
-	superseded := make([]int, len(specs)) // live index each model index supersedes, or -1
-	for i := range superseded {
-		superseded[i] = -1
-	}
-	// settled marks the model indexes matched before the current sweep of
-	// step 2; nil during the first sweep.
-	var settled []bool
-	// reserved reports whether live index j is reserved for a model index
-	// other than i: it carries that index's name, and that index has not
-	// settled.
-	reserved := func(i, j int) bool {
-		for k, spec := range specs {
-			if k != i && strings.EqualFold(spec.Name, live[j].Name) && (settled == nil || !settled[k]) {
-				return true
-			}
-		}
-		return false
-	}
-	sameName := func(i, j int) bool { return strings.EqualFold(live[j].Name, specs[i].Name) }
-	sameShape := func(i, j int) bool {
-		l := live[j]
-		return !l.Expression && l.Unique == specs[i].Unique && sameColumns(l.Columns, specs[i].Columns)
-	}
-	exact := func(i, j int) bool { return sameShape(i, j) && samePredicate(live[j].Where, specs[i].Where) }
-	// claim gives model index i the first unclaimed live index (in live order)
-	// that ok accepts, and returns it, or -1.
-	claim := func(i int, ok func(i, j int) bool) int {
-		for _, j := range liveOrder {
-			if claimedBy[j] < 0 && ok(i, j) {
-				claimedBy[j] = i
-				return j
-			}
-		}
-		return -1
-	}
-	// step runs one claiming step over every model index still unmatched.
-	step := func(ok func(i, j int) bool, onClaim func(i, j int)) {
-		for _, i := range modelOrder {
-			if matched[i] {
-				continue
-			}
-			if j := claim(i, ok); j >= 0 {
-				matched[i] = true
-				onClaim(i, j)
-			}
-		}
-	}
-	match := func(int, int) {}
-	// 1. Same-name exact match.
-	step(func(i, j int) bool { return sameName(i, j) && exact(i, j) }, match)
-	// 2. Any-name exact match, never taking a live index reserved for another
-	// model index: first while every namesake is still open, then again, with
-	// the namesakes matched so far settled, until a sweep matches nothing new.
+// claimByName is step 1: a model index claims the live index with its name
+// and definition.
+func (c *indexClaimer) claimByName() {
+	c.step(func(i, j int) bool { return c.sameName(i, j) && c.exact(i, j) }, c.match)
+}
+
+// claimByDefinition is step 2: a model index claims a live index with its
+// definition under any name, never one reserved for another model index:
+// first while every namesake is still open, then again, with the namesakes
+// matched so far settled, until a sweep matches nothing new.
+func (c *indexClaimer) claimByDefinition() {
 	for {
-		step(func(i, j int) bool { return exact(i, j) && !reserved(i, j) }, match)
-		if slices.Equal(settled, matched) {
-			break
+		c.step(func(i, j int) bool { return c.exact(i, j) && !c.reserved(i, j) }, c.match)
+		if slices.Equal(c.settled, c.matched) {
+			return
 		}
-		settled = slices.Clone(matched)
+		c.settled = slices.Clone(c.matched)
 	}
-	// 3. Supersede: the live index with its name (an expression index there
-	// counts as a match), else one with its shape.
-	step(sameName, func(i, j int) {
-		if !live[j].Expression {
-			superseded[i] = j
+}
+
+// claimSuperseded is step 3: a model index claims the live index with its name
+// (an expression index there counts as a match), else one with its shape that
+// is not reserved for another model index, and supersedes it.
+func (c *indexClaimer) claimSuperseded() {
+	c.step(c.sameName, func(i, j int) {
+		if !c.live[j].Expression {
+			c.superseded[i] = j
 		}
 	})
-	step(func(i, j int) bool { return sameShape(i, j) && !reserved(i, j) }, func(i, j int) { superseded[i] = j })
+	c.step(func(i, j int) bool { return c.sameShape(i, j) && !c.reserved(i, j) }, func(i, j int) { c.superseded[i] = j })
+}
 
+// plan is step 4: it lists the superseded pairs, the model indexes left
+// without a claim (to create) and the live indexes left unclaimed.
+func (c *indexClaimer) plan() indexPlan {
 	var plan indexPlan
-	for i, spec := range specs {
-		p := plannedIndex{model: models[i], spec: spec}
-		switch j := superseded[i]; {
+	for i, spec := range c.specs {
+		p := plannedIndex{model: c.models[i], spec: spec}
+		switch j := c.superseded[i]; {
 		case j >= 0:
-			p.info, p.live = live[j], liveIndexSpec(table, live[j])
+			p.info, p.live = c.live[j], liveIndexSpec(c.table, c.live[j])
 			plan.changed = append(plan.changed, p)
-		case !matched[i]: // 4. create
+		case !c.matched[i]:
 			plan.create = append(plan.create, p)
 		}
 	}
-	for j, l := range live {
-		if claimedBy[j] < 0 {
+	for j, l := range c.live {
+		if c.claimedBy[j] < 0 {
 			plan.unclaimed = append(plan.unclaimed, l)
 		}
 	}
 	return plan
+}
+
+// step runs one claiming step over every model index still unmatched: each
+// claims the first unclaimed live index ok accepts, and onClaim records it.
+func (c *indexClaimer) step(ok func(i, j int) bool, onClaim func(i, j int)) {
+	for _, i := range c.modelOrder {
+		if c.matched[i] {
+			continue
+		}
+		if j := c.claim(i, ok); j >= 0 {
+			c.matched[i] = true
+			onClaim(i, j)
+		}
+	}
+}
+
+// claim gives model index i the first unclaimed live index (in live order)
+// that ok accepts, and returns it, or -1.
+func (c *indexClaimer) claim(i int, ok func(i, j int) bool) int {
+	for _, j := range c.liveOrder {
+		if c.claimedBy[j] < 0 && ok(i, j) {
+			c.claimedBy[j] = i
+			return j
+		}
+	}
+	return -1
+}
+
+// match is the onClaim of an exact match, which records nothing beyond the
+// claim itself.
+func (c *indexClaimer) match(int, int) {}
+
+// reserved reports whether live index j is reserved for a model index other
+// than i: it carries that index's name, and that index has not settled.
+func (c *indexClaimer) reserved(i, j int) bool {
+	for k, spec := range c.specs {
+		if k != i && strings.EqualFold(spec.Name, c.live[j].Name) && (c.settled == nil || !c.settled[k]) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *indexClaimer) sameName(i, j int) bool {
+	return strings.EqualFold(c.live[j].Name, c.specs[i].Name)
+}
+
+// sameShape reports whether live index j has model index i's ordered columns
+// and uniqueness, whatever its predicate.
+func (c *indexClaimer) sameShape(i, j int) bool {
+	l := c.live[j]
+	return !l.Expression && l.Unique == c.specs[i].Unique && sameColumns(l.Columns, c.specs[i].Columns)
+}
+
+// exact reports whether live index j has model index i's definition.
+func (c *indexClaimer) exact(i, j int) bool {
+	return c.sameShape(i, j) && samePredicate(c.live[j].Where, c.specs[i].Where)
 }
 
 // generatedIndexName reports whether ix carries a name LiteORM gives an unnamed
