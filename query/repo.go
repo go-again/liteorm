@@ -173,7 +173,7 @@ func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sql
 	}
 	d := sess.Dialect()
 	pk, hasPK := scan.AutoPrimaryKey[T]()
-	if hasPK && returnsRows(d) {
+	if hasPK && returnsWrittenRows(d) {
 		_, err := captureReturning[T](ctx, sess, ins, pk, func(rows liteorm.Rows, i int) error {
 			if i > 0 {
 				return nil
@@ -221,7 +221,7 @@ func InsertManyCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins
 	}
 	d := sess.Dialect()
 	pk, hasPK := scan.AutoPrimaryKey[T]()
-	if hasPK && returnsRows(d) {
+	if hasPK && returnsWrittenRows(d) {
 		intKey := integerKey[T]()
 		if !intKey && len(vs) > 1 {
 			return fmt.Errorf("query: cannot match %d generated %q keys of a non-integer type to the rows of one INSERT into %q; insert one row at a time", len(vs), pk, ins.Table)
@@ -258,13 +258,6 @@ func InsertManyCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins
 	}
 	_, err = sess.ExecContext(ctx, q, args...)
 	return err
-}
-
-// returnsRows reports whether d can return rows from an INSERT, through
-// RETURNING or OUTPUT.
-func returnsRows(d dialect.Dialect) bool {
-	f := d.Features()
-	return f.Has(dialect.FeatReturning) || f.Has(dialect.FeatOutput)
 }
 
 // captureReturning runs ins as a query that returns T's generated key column
