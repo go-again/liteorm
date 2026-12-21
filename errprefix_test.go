@@ -68,6 +68,7 @@ var wrappedDetails = map[string]bool{
 	"orm/lob.go:parseByteSize":              true, // wrapped as "orm: LOB field F: bad ... %q: %w"
 	"orm/lob.go:parseCompression":           true,
 	"internal/scan/taglist.go:ParseFlag":    true, // wrapped as "orm: LOB field F: bad dedup value %q: %w" and "orm: field F fts tag k=v: %w"
+	"orm/schema.go:readFieldMeta":           true, // wrapped as "orm: model M: %w"
 	"orm/search.go:Metric.vectorMetric":     true, // wrapped as "orm: vector index on T: %w"
 	"orm/search.go:parseMetric":             true, // wrapped as "orm: field F: %w"
 	"orm/search.go:parseSyncMode":           true,

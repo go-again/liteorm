@@ -292,7 +292,10 @@ func checkOptions(s *Schema, sf reflect.StructField, column bool) error {
 }
 
 func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.ColumnInfo, s *Schema) error {
-	m := readFieldMeta(sf)
+	m, err := readFieldMeta(sf)
+	if err != nil {
+		return fmt.Errorf("orm: model %s: %w", s.Type.Name(), err)
+	}
 	if m.indexErr == nil {
 		if err := checkOptions(s, sf, true); err != nil {
 			return err
@@ -442,9 +445,10 @@ func columnOptions(sf reflect.StructField) (scan.TagKind, []scan.Option) {
 }
 
 // readFieldMeta lowers a column field's tag options into a fieldMeta; a later
-// repeat of an option overrides an earlier one. A malformed index option is
+// repeat of an option overrides an earlier one. A malformed value is an error
+// without the model, which the caller adds; a malformed index option is
 // deferred to indexErr.
-func readFieldMeta(sf reflect.StructField) fieldMeta {
+func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 	m := fieldMeta{access: scan.FieldAccess(sf)}
 	kind, opts := columnOptions(sf)
 	for _, o := range opts {
@@ -458,7 +462,11 @@ func readFieldMeta(sf reflect.StructField) fieldMeta {
 		case scan.OptType:
 			m.typeOverride = o.Value
 		case scan.OptSize:
-			m.size, _ = strconv.Atoi(o.Value)
+			n, err := strconv.Atoi(o.Value)
+			if err != nil {
+				return m, fmt.Errorf("field %s: size %q is not an integer", sf.Name, o.Value)
+			}
+			m.size = n
 		case scan.OptAutoCreateTime:
 			m.autoCreate = true
 		case scan.OptAutoUpdateTime:
@@ -478,7 +486,7 @@ func readFieldMeta(sf reflect.StructField) fieldMeta {
 		}
 	}
 	m.indexes, m.indexErr = fieldIndexDecls(sf)
-	return m
+	return m, nil
 }
 
 // validateCodecs fails schema build (and so AutoMigrate) loudly when a field
