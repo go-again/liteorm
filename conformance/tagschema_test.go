@@ -65,7 +65,19 @@ type TsNull struct {
 
 func (TsNull) TableName() string { return "ts_null" }
 
-var tagSchemaTables = []string{"ts_nomig", "ts_codec", "ts_null"}
+// TsCodecNum stores encoded numbers in columns of a declared type: JSON, which
+// SQLite keeps as a number, and a 32-bit integer.
+type TsCodecNum struct {
+	ID    int64
+	Count int       `orm:"cnt,type:json,codec:json"`
+	Ratio float64   `orm:"ratio,type:json,codec:json"`
+	Any   any       `orm:"anyval,type:json,codec:json"`
+	Seen  time.Time `orm:"seen,type:int,codec:unixtime"`
+}
+
+func (TsCodecNum) TableName() string { return "ts_codec_num" }
+
+var tagSchemaTables = []string{"ts_nomig", "ts_codec", "ts_codec_num", "ts_null"}
 
 func TestTagSchemaSQLite(t *testing.T) {
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "tags.db"))
@@ -124,6 +136,7 @@ func tagSchemaScenarios(t *testing.T, db *liteorm.DB) {
 	}
 	t.Run("NoMigrateColumns", func(t *testing.T) { noMigrateColumns(t, db) })
 	t.Run("CodecStructColumns", func(t *testing.T) { codecStructColumns(t, db) })
+	t.Run("CodecNumbers", func(t *testing.T) { codecNumbers(t, db) })
 	t.Run("GenericNullColumns", func(t *testing.T) { genericNullColumns(t, db) })
 }
 
@@ -234,6 +247,35 @@ func codecStructColumns(t *testing.T, db *liteorm.DB) {
 		t.Errorf("orm read = %+v, want %+v", got, in)
 	}
 	rows, err := query.Select[TsCodec](db).All(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || !reflect.DeepEqual(rows[0], in) {
+		t.Errorf("query read = %+v, want %+v", rows, in)
+	}
+}
+
+func codecNumbers(t *testing.T, db *liteorm.DB) {
+	if db.Dialect().Name() == "mssql" {
+		t.Skip("SQL Server has no JSON column type")
+	}
+	ctx := context.Background()
+	if err := orm.AutoMigrate[TsCodecNum](ctx, db); err != nil {
+		t.Fatalf("automigrate: %v", err)
+	}
+	in := TsCodecNum{Count: 5, Ratio: 2.5, Any: float64(-7), Seen: time.Date(2024, 3, 9, 10, 11, 12, 0, time.UTC)}
+	repo := orm.NewRepo[TsCodecNum](db)
+	if err := repo.Create(ctx, &in); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got, err := repo.Get(ctx, in.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, in) {
+		t.Errorf("orm read = %+v, want %+v", got, in)
+	}
+	rows, err := query.Select[TsCodecNum](db).All(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

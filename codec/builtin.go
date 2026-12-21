@@ -28,9 +28,15 @@ func (jsonCodec) Encode(v any) (any, error) {
 }
 
 func (jsonCodec) Decode(src any, dst any) error {
-	b := toBytes(src)
-	if len(b) == 0 {
-		return nil
+	switch n := src.(type) {
+	case int64, float64:
+		// SQLite gives a column declared JSON numeric affinity, so an encoded
+		// number comes back as a number.
+		src = fmt.Sprint(n)
+	}
+	b, err := coerce[[]byte](src)
+	if err != nil || len(b) == 0 {
+		return err
 	}
 	return json.Unmarshal(b, dst)
 }
@@ -49,9 +55,9 @@ func (gobCodec) Encode(v any) (any, error) {
 }
 
 func (gobCodec) Decode(src any, dst any) error {
-	b := toBytes(src)
-	if len(b) == 0 {
-		return nil
+	b, err := coerce[[]byte](src)
+	if err != nil || len(b) == 0 {
+		return err
 	}
 	return gob.NewDecoder(bytes.NewReader(b)).Decode(dst)
 }
@@ -78,15 +84,11 @@ func (unixTimeCodec) Encode(v any) (any, error) {
 }
 
 func (unixTimeCodec) Decode(src any, dst any) error {
-	var sec int64
-	switch x := src.(type) {
-	case nil:
+	if src == nil {
 		return nil
-	case int64:
-		sec = x
-	case float64:
-		sec = int64(x)
-	default:
+	}
+	sec, err := coerce[int64](src)
+	if err != nil {
 		return fmt.Errorf("codec: unixtime needs an integer, got %T", src)
 	}
 	t := time.Unix(sec, 0).UTC()
@@ -102,13 +104,3 @@ func (unixTimeCodec) Decode(src any, dst any) error {
 }
 
 func (unixTimeCodec) StorageKind() StorageKind { return Integer }
-
-func toBytes(src any) []byte {
-	switch x := src.(type) {
-	case []byte:
-		return x
-	case string:
-		return []byte(x)
-	}
-	return nil
-}

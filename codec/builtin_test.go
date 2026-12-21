@@ -49,12 +49,38 @@ func TestBuiltinDecodeForms(t *testing.T) {
 	}
 }
 
+// TestJSONDecodesNumbers: a JSON number that the column stores as a number
+// decodes like its text form.
+func TestJSONDecodesNumbers(t *testing.T) {
+	c := builtin(t, "json")
+	for _, tc := range []struct {
+		src  any
+		want float64
+	}{{int64(5), 5}, {int64(-3), -3}, {2.5, 2.5}, {float64(1e21), 1e21}} {
+		var got float64
+		if err := c.Decode(tc.src, &got); err != nil || got != tc.want {
+			t.Errorf("Decode(%v) = %v, %v; want %v", tc.src, got, err, tc.want)
+		}
+	}
+}
+
+// TestBuiltinDecodeWrongType: a column value the codec can't have stored is an
+// error, and the field keeps its value.
+func TestBuiltinDecodeWrongType(t *testing.T) {
+	for name, src := range map[string]any{"json": true, "gob": int64(1)} {
+		got := []string{"kept"}
+		if err := builtin(t, name).Decode(src, &got); err == nil || !strings.HasPrefix(err.Error(), "codec: cannot use ") || got[0] != "kept" {
+			t.Errorf("%s from %T = %v, %v; want an error", name, src, got, err)
+		}
+	}
+}
+
 // TestUnixTimeDecodeForms: unixtime reads integer and float columns, leaves
 // the field alone on NULL, and rejects text.
 func TestUnixTimeDecodeForms(t *testing.T) {
 	c := builtin(t, "unixtime")
 	want := time.Unix(1700000000, 0).UTC()
-	for _, src := range []any{int64(1700000000), float64(1700000000.9)} {
+	for _, src := range []any{int64(1700000000), float64(1700000000.9), int32(1700000000), uint32(1700000000)} {
 		var got time.Time
 		if err := c.Decode(src, &got); err != nil || !got.Equal(want) {
 			t.Errorf("Decode(%T) = %v, %v; want %v", src, got, err, want)
