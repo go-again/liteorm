@@ -21,24 +21,24 @@ import (
 // (annotations vs sqlc's typed catalog) — the emitted shape is identical, so it
 // lives here once.
 
-// scalarTypes are result types scanned directly from a single column rather than
-// mapped into a struct (which is what query.Raw expects).
-var scalarTypes = map[string]bool{
+// basicTypes are the predeclared Go types that map to a single column.
+var basicTypes = map[string]bool{
 	"int": true, "int8": true, "int16": true, "int32": true, "int64": true,
 	"uint": true, "uint8": true, "uint16": true, "uint32": true, "uint64": true,
-	"uintptr": true, "byte": true, "rune": true,
-	"float32": true, "float64": true, "string": true, "bool": true,
-	"[]byte": true, "time.Time": true, "any": true,
+	"byte": true, "rune": true, "float32": true, "float64": true,
+	"string": true, "bool": true,
 }
 
-// IsScalar reports whether result is a single-column scalar (or slice) rather
-// than a generated/named row struct.
+// IsScalar reports whether result is scanned directly from a single column (a
+// basic type, time.Time, any, a slice, or a pointer to one) rather than mapped
+// into a row struct, which is what query.Raw expects.
 func IsScalar(result string) bool {
 	t := strings.TrimPrefix(result, "*")
-	if strings.HasPrefix(t, "[]") && t != "[]byte" {
+	switch t {
+	case "time.Time", "any", "uintptr":
 		return true
 	}
-	return scalarTypes[t]
+	return basicTypes[t] || strings.HasPrefix(t, "[]")
 }
 
 // NeedsQueryImport reports whether a query needs the liteorm.org/query import:
