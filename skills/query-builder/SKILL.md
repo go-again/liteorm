@@ -151,10 +151,10 @@ tree, _ := query.Select[Cat](sess).WithRecursive("subtree", anchor.UnionAll(recu
 
 // Derived table (FROM subquery) / join-on-subquery:
 big, _ := query.FromSubquery[Order](sess, "r", recent).Filter(query.Col[int64]("total").Gt(1000)).All(ctx)
-joined, _ := query.Select[Customer](sess).JoinSub("INNER JOIN", "o", recent, "o.customer_id = customers.id").All(ctx)
+joined, _ := query.Select[Customer](sess).JoinSub(query.InnerJoin, "o", recent, "o.customer_id = customers.id").All(ctx)
 ```
 
-`With`/`WithRecursive` are gated by `FeatCTE` (all backends); `WithRecursive` renders `WITH RECURSIVE` where the dialect has `FeatRecursiveKeyword` and plain `WITH` on SQL Server, so the same code is portable. `JoinLateral` (subquery references earlier FROM items) is Postgres-only. The subquery's placeholders renumber into the outer statement automatically.
+`With`/`WithRecursive` are gated by `FeatCTE` (all backends); `WithRecursive` renders `WITH RECURSIVE` where the dialect has `FeatRecursiveKeyword` and plain `WITH` on SQL Server, so the same code is portable. `JoinSub`/`JoinLateral` take a typed `query.JoinKind` (`InnerJoin`, `LeftJoin`, `RightJoin`, `FullJoin`, `CrossJoin`); `CrossJoin` takes `on == ""`, the others need an ON condition, `FullJoin` is gated by `FeatFullJoin` (not MySQL), and any other value is a build error. `JoinLateral` (subquery references earlier FROM items) is Postgres-only. The subquery's placeholders renumber into the outer statement automatically.
 
 ## Window functions & scalar subqueries (projection items → Into)
 

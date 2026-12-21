@@ -2,7 +2,6 @@ package query
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 
 	"liteorm.org/dialect"
@@ -14,18 +13,37 @@ import (
 // Asc/Desc (the column is quoted by the dialect), or a raw fragment with
 // OrderExpr (the escape hatch). Pass terms to SelectBuilder.Order.
 type OrderTerm struct {
-	col colRef // the typed column; unused when raw is set
-	dir string // "ASC" / "DESC" / ""
-	raw string // a raw ORDER BY fragment, emitted verbatim
+	col colRef   // the typed column; unused when raw is set
+	dir orderDir // the direction of a typed term
+	raw string   // a raw ORDER BY fragment, emitted verbatim
+}
+
+// orderDir is the direction of a typed ORDER BY term.
+type orderDir uint8
+
+const (
+	ascending orderDir = iota + 1
+	descending
+)
+
+// keyword returns the SQL keyword for dir, empty for the zero value.
+func (dir orderDir) keyword() string {
+	switch dir {
+	case ascending:
+		return "ASC"
+	case descending:
+		return "DESC"
+	}
+	return ""
 }
 
 // Asc orders by a typed column ascending; the column is validated against the
 // model (unless it is Unvalidated) and quoted by the dialect (qualified when the
 // column carries Of).
-func Asc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.colRef, dir: "ASC"} }
+func Asc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.colRef, dir: ascending} }
 
 // Desc orders by a typed column descending.
-func Desc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.colRef, dir: "DESC"} }
+func Desc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.colRef, dir: descending} }
 
 // OrderExpr is the raw escape hatch for an ORDER BY term the typed helpers can't
 // express (a function, a collation, NULLS FIRST). It is emitted verbatim.
@@ -36,8 +54,8 @@ func (t OrderTerm) renderInto(d dialect.Dialect) string {
 		return t.raw
 	}
 	s := t.col.sql(d)
-	if t.dir != "" {
-		s += " " + t.dir
+	if kw := t.dir.keyword(); kw != "" {
+		s += " " + kw
 	}
 	return s
 }
@@ -85,20 +103,31 @@ func Expr(raw string) Field {
 	return plainField(nil, func(dialect.Dialect) string { return raw })
 }
 
-func aggField[V any](fn string, c Column[V], alias string) Field {
+// aggFunc is an SQL aggregate function name.
+type aggFunc string
+
+const (
+	aggSum   aggFunc = "SUM"
+	aggAvg   aggFunc = "AVG"
+	aggMin   aggFunc = "MIN"
+	aggMax   aggFunc = "MAX"
+	aggCount aggFunc = "COUNT"
+)
+
+func aggField[V any](fn aggFunc, c Column[V], alias string) Field {
 	return plainField(c.validated(), func(d dialect.Dialect) string {
-		return fn + "(" + c.sql(d) + ") AS " + quoteCol(d, alias)
+		return string(fn) + "(" + c.sql(d) + ") AS " + quoteCol(d, alias)
 	})
 }
 
 // SumAs/AvgAs/MinAs/MaxAs/CountAs are aggregate projection items (e.g. for a
 // grouped query): each renders AGG(col) AS alias and validates col (unless it is
 // Unvalidated). Use them in Into alongside the grouped columns.
-func SumAs[V any](c Column[V], alias string) Field   { return aggField("SUM", c, alias) }
-func AvgAs[V any](c Column[V], alias string) Field   { return aggField("AVG", c, alias) }
-func MinAs[V any](c Column[V], alias string) Field   { return aggField("MIN", c, alias) }
-func MaxAs[V any](c Column[V], alias string) Field   { return aggField("MAX", c, alias) }
-func CountAs[V any](c Column[V], alias string) Field { return aggField("COUNT", c, alias) }
+func SumAs[V any](c Column[V], alias string) Field   { return aggField(aggSum, c, alias) }
+func AvgAs[V any](c Column[V], alias string) Field   { return aggField(aggAvg, c, alias) }
+func MinAs[V any](c Column[V], alias string) Field   { return aggField(aggMin, c, alias) }
+func MaxAs[V any](c Column[V], alias string) Field   { return aggField(aggMax, c, alias) }
+func CountAs[V any](c Column[V], alias string) Field { return aggField(aggCount, c, alias) }
 
 // GroupByCols adds typed GROUP BY terms (validated + quoted), the typed
 // counterpart of the raw GroupBy(...string). Both append to the same list.
@@ -107,8 +136,6 @@ func (b *SelectBuilder[T]) GroupByCols(fields ...Field) *SelectBuilder[T] {
 	return b
 }
 
-// renderClauses validates and renders the typed ORDER BY / GROUP BY terms into the
-// sel, against T's columns. It is called from resolved after predicates.
 // unknownCol returns an error naming the first of cols not present in known.
 func unknownCol[T any](known map[string]bool, cols ...string) error {
 	for _, c := range cols {
@@ -137,6 +164,9 @@ func clauseField[T any](f Field, what string, cols map[string]bool, d dialect.Di
 	return s, nil
 }
 
+// renderClauses validates and renders the typed DISTINCT ON / GROUP BY / ORDER BY
+// terms into sel, against T's columns. It is called from resolved after
+// predicates.
 func (b *SelectBuilder[T]) renderClauses(sel *sqlgen.Select, cols map[string]bool, d dialect.Dialect) error {
 	for _, f := range b.distinctOn {
 		s, err := clauseField[T](f, "DISTINCT ON", cols, d)
@@ -181,22 +211,13 @@ func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], fields ...Fiel
 			return nil, err
 		}
 	}
-	sel, err := b.resolved()
-	if err != nil {
-		return nil, err
-	}
 	d := b.sess.Dialect()
-	sel.Columns = nil
-	sel.ProjectionExprs = make([]sqlgen.Expr, len(fields))
+	exprs := make([]sqlgen.Expr, len(fields))
 	for i, f := range fields {
 		s, a := f.render(d)
-		sel.ProjectionExprs[i] = sqlgen.Expr{SQL: s, Args: a}
+		exprs[i] = sqlgen.Expr{SQL: s, Args: a}
 	}
-	q, args, err := sel.Build(d)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := b.sess.QueryContext(ctx, q, args...)
+	rows, err := b.queryProjected(ctx, exprs)
 	if err != nil {
 		return nil, err
 	}
@@ -215,19 +236,8 @@ func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]
 	if err := unknownCol[T](columnSet[T](), f.cols...); err != nil {
 		return nil, err
 	}
-	sel, err := b.resolved()
-	if err != nil {
-		return nil, err
-	}
-	d := b.sess.Dialect()
-	sel.Columns = nil
-	s, a := f.render(d)
-	sel.ProjectionExprs = []sqlgen.Expr{{SQL: s, Args: a}}
-	q, args, err := sel.Build(d)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := b.sess.QueryContext(ctx, q, args...)
+	s, a := f.render(b.sess.Dialect())
+	rows, err := b.queryProjected(ctx, []sqlgen.Expr{{SQL: s, Args: a}})
 	if err != nil {
 		return nil, err
 	}
@@ -241,18 +251,7 @@ func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]
 // column-validated) and may carry "?" markers bound by args; it honors the
 // builder's filters/order/limit.
 func PluckExpr[T any, V any](ctx context.Context, b *SelectBuilder[T], expr string, args ...any) ([]V, error) {
-	sel, err := b.resolved()
-	if err != nil {
-		return nil, err
-	}
-	d := b.sess.Dialect()
-	sel.Columns = nil
-	sel.ProjectionExprs = []sqlgen.Expr{{SQL: expr, Args: args}}
-	q, qargs, err := sel.Build(d)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := b.sess.QueryContext(ctx, q, qargs...)
+	rows, err := b.queryProjected(ctx, []sqlgen.Expr{{SQL: expr, Args: args}})
 	if err != nil {
 		return nil, err
 	}
@@ -280,22 +279,22 @@ func PluckExprFirst[T any, V any](ctx context.Context, b *SelectBuilder[T], expr
 // column is validated against T unless it is Unvalidated, and qualified when it
 // carries Of. For grouped aggregates use Into with the AggAs helpers.
 func Sum[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
-	return scalarAgg[T, V](ctx, b, "SUM", col.colRef)
+	return scalarAgg[T, V](ctx, b, aggSum, col.colRef)
 }
 func Avg[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (float64, error) {
-	return scalarAgg[T, float64](ctx, b, "AVG", col.colRef)
+	return scalarAgg[T, float64](ctx, b, aggAvg, col.colRef)
 }
 func Min[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
-	return scalarAgg[T, V](ctx, b, "MIN", col.colRef)
+	return scalarAgg[T, V](ctx, b, aggMin, col.colRef)
 }
 func Max[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
-	return scalarAgg[T, V](ctx, b, "MAX", col.colRef)
+	return scalarAgg[T, V](ctx, b, aggMax, col.colRef)
 }
 func CountCol[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (int64, error) {
-	return scalarAgg[T, int64](ctx, b, "COUNT", col.colRef)
+	return scalarAgg[T, int64](ctx, b, aggCount, col.colRef)
 }
 
-func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], fn string, col colRef) (R, error) {
+func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], fn aggFunc, col colRef) (R, error) {
 	var zero R
 	if err := unknownCol[T](columnSet[T](), col.validated()...); err != nil {
 		return zero, err
@@ -309,24 +308,12 @@ func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], fn string
 	if len(sel.GroupBy) > 0 || len(sel.DistinctOn) > 0 || len(sel.Union) > 0 {
 		return zero, fmt.Errorf("query: %s is a whole-set aggregate and cannot combine with GroupBy/DistinctOn/set operations — use Into for grouped aggregates", fn)
 	}
-	d := b.sess.Dialect()
-	sel.OrderBy, sel.HasLimit, sel.HasOffset, sel.Lock = nil, false, false, nil
+	wholeSet(&sel)
 	sel.Columns = nil
-	sel.Projection = []string{fn + "(" + col.sql(d) + ")"}
-	q, args, err := sel.Build(d)
+	sel.Projection = []string{string(fn) + "(" + col.sql(b.sess.Dialect()) + ")"}
+	rows, err := b.run(ctx, sel)
 	if err != nil {
 		return zero, err
 	}
-	rows, err := b.sess.QueryContext(ctx, q, args...)
-	if err != nil {
-		return zero, err
-	}
-	defer func() { _ = rows.Close() }()
-	var nv sql.Null[R]
-	if rows.Next() {
-		if err := rows.Scan(&nv); err != nil {
-			return zero, err
-		}
-	}
-	return nv.V, rows.Err()
+	return scanScalar[R](rows)
 }

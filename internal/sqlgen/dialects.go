@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"liteorm.org/dialect"
+	"liteorm.org/internal/goclass"
 )
 
 // sqlLit returns a single-quoted SQL string literal (single quotes doubled).
@@ -45,6 +46,27 @@ func quoteWith(b []byte, openCh, closeCh byte, ident string) []byte {
 	return b
 }
 
+// typeTable is a dialect's column type for each Go storage class. When
+// sizedText is set, a text column renders as sizedText(n) with the field's Size,
+// 255 when it has none; otherwise it takes classes[goclass.Text].
+type typeTable struct {
+	classes   [goclass.Count]string
+	sizedText string
+}
+
+// columnType returns the column type for f's Go type.
+func (t *typeTable) columnType(f *dialect.Field) string {
+	c := goclass.Of(f.GoType)
+	if c == goclass.Text && t.sizedText != "" {
+		size := f.Size
+		if size <= 0 {
+			size = 255
+		}
+		return t.sizedText + "(" + strconv.Itoa(size) + ")"
+	}
+	return t.classes[c]
+}
+
 // --- SQLite ---------------------------------------------------------------
 
 type sqliteDialect struct{}
@@ -56,11 +78,11 @@ func (sqliteDialect) Features() dialect.Feature {
 		dialect.FeatUpdateFrom | dialect.FeatMatch | dialect.FeatTransactionalDDL |
 		dialect.FeatCreateTableIfNotExists | dialect.FeatFunctionalIndex | dialect.FeatPartialIndex |
 		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAddColumnKeyword |
-		dialect.FeatAutoIncrementAfterPrimaryKey | dialect.FeatCaseInsensitiveTableNames
+		dialect.FeatAutoIncrementAfterPrimaryKey | dialect.FeatCaseInsensitiveTableNames | dialect.FeatFullJoin
 }
 func (sqliteDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (sqliteDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '"', '"', ident) }
-func (sqliteDialect) ColumnType(f *dialect.Field) string       { return sqliteType(f.GoType) }
+func (sqliteDialect) ColumnType(f *dialect.Field) string       { return sqliteTypes.columnType(f) }
 func (sqliteDialect) AutoIncrement(*dialect.Field) string      { return "AUTOINCREMENT" }
 func (sqliteDialect) DefaultSchema() string                    { return "main" }
 func (sqliteDialect) ColumnsQuery(table string) string {
@@ -346,22 +368,18 @@ func (d sqliteDialect) fts5CreateSQL(spec dialect.SearchSpec) (string, error) {
 	return b.String(), nil
 }
 
-func sqliteType(goType string) string {
-	switch goType {
-	case "bool", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64":
-		return "INTEGER"
-	case "float32", "float64":
-		return "REAL"
-	case "[]byte":
-		return "BLOB"
-	case "time.Time":
-		// A TIMESTAMP-affinity declared type makes modernc/sqlite round-trip
-		// time.Time (and sql.NullTime) instead of returning a bare string.
-		return "TIMESTAMP"
-	default:
-		return "TEXT"
-	}
-}
+// sqliteTypes maps each Go storage class to its SQLite column type. Time takes
+// a TIMESTAMP-affinity declared type, so the driver round-trips time.Time (and
+// sql.NullTime) instead of returning a bare string.
+var sqliteTypes = typeTable{classes: [goclass.Count]string{
+	goclass.Text:      "TEXT",
+	goclass.Bool:      "INTEGER",
+	goclass.NarrowInt: "INTEGER",
+	goclass.WideInt:   "INTEGER",
+	goclass.Float:     "REAL",
+	goclass.Bytes:     "BLOB",
+	goclass.Time:      "TIMESTAMP",
+}}
 
 // --- Postgres -------------------------------------------------------------
 
@@ -375,7 +393,7 @@ func (postgresDialect) Features() dialect.Feature {
 		dialect.FeatLateral | dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL |
 		dialect.FeatCreateTableIfNotExists | dialect.FeatFunctionalIndex | dialect.FeatPartialIndex |
 		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAlterUniqueConstraint |
-		dialect.FeatAddColumnKeyword
+		dialect.FeatAddColumnKeyword | dialect.FeatFullJoin
 }
 func (postgresDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, '$')
@@ -468,26 +486,24 @@ func (postgresDialect) TablesQuery() string {
 	return "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"
 }
 
+// postgresTypes maps each Go storage class to its Postgres column type.
+var postgresTypes = typeTable{classes: [goclass.Count]string{
+	goclass.Text:      "TEXT",
+	goclass.Bool:      "BOOLEAN",
+	goclass.NarrowInt: "INTEGER",
+	goclass.WideInt:   "BIGINT",
+	goclass.Float:     "DOUBLE PRECISION",
+	goclass.Bytes:     "BYTEA",
+	goclass.Time:      "TIMESTAMPTZ",
+}}
+
+// postgresType renders an auto-increment column as BIGSERIAL, whatever its Go
+// type, and any other column from postgresTypes.
 func postgresType(f *dialect.Field) string {
 	if f.AutoIncrement {
 		return "BIGSERIAL"
 	}
-	switch f.GoType {
-	case "bool":
-		return "BOOLEAN"
-	case "int", "int64", "uint", "uint64":
-		return "BIGINT"
-	case "int8", "int16", "int32", "uint8", "uint16", "uint32":
-		return "INTEGER"
-	case "float32", "float64":
-		return "DOUBLE PRECISION"
-	case "[]byte":
-		return "BYTEA"
-	case "time.Time":
-		return "TIMESTAMPTZ"
-	default:
-		return "TEXT"
-	}
+	return postgresTypes.columnType(f)
 }
 
 // --- MySQL ----------------------------------------------------------------
@@ -509,7 +525,7 @@ func (d mysqlDialect) Features() dialect.Feature {
 }
 func (mysqlDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (mysqlDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '`', '`', ident) }
-func (mysqlDialect) ColumnType(f *dialect.Field) string       { return mysqlType(f) }
+func (mysqlDialect) ColumnType(f *dialect.Field) string       { return mysqlTypes.columnType(f) }
 func (mysqlDialect) AutoIncrement(*dialect.Field) string      { return "AUTO_INCREMENT" }
 func (mysqlDialect) DefaultSchema() string                    { return "" }
 func (mysqlDialect) ColumnsQuery(table string) string {
@@ -579,27 +595,16 @@ func (mysqlDialect) TablesQuery() string {
 	return "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name"
 }
 
-func mysqlType(f *dialect.Field) string {
-	switch f.GoType {
-	case "bool":
-		return "TINYINT(1)"
-	case "int", "int64", "uint", "uint64":
-		return "BIGINT"
-	case "int8", "int16", "int32", "uint8", "uint16", "uint32":
-		return "INT"
-	case "float32", "float64":
-		return "DOUBLE"
-	case "[]byte":
-		return "BLOB"
-	case "time.Time":
-		return "DATETIME"
-	default:
-		if f.Size > 0 {
-			return "VARCHAR(" + strconv.Itoa(f.Size) + ")"
-		}
-		return "VARCHAR(255)"
-	}
-}
+// mysqlTypes maps each Go storage class to its MySQL column type; text is a
+// VARCHAR of the field's size.
+var mysqlTypes = typeTable{sizedText: "VARCHAR", classes: [goclass.Count]string{
+	goclass.Bool:      "TINYINT(1)",
+	goclass.NarrowInt: "INT",
+	goclass.WideInt:   "BIGINT",
+	goclass.Float:     "DOUBLE",
+	goclass.Bytes:     "BLOB",
+	goclass.Time:      "DATETIME",
+}}
 
 // --- MSSQL ----------------------------------------------------------------
 
@@ -611,14 +616,14 @@ func (mssqlDialect) Features() dialect.Feature {
 		dialect.FeatIdentity | dialect.FeatIntersectExcept | dialect.FeatCTE |
 		dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL | dialect.FeatPartialIndex |
 		dialect.FeatDropIndexOnTable | dialect.FeatAlterUniqueConstraint | dialect.FeatCaseInsensitiveTableNames |
-		dialect.FeatSnapshotIsolation
+		dialect.FeatSnapshotIsolation | dialect.FeatFullJoin
 }
 func (mssqlDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, "@p"...)
 	return strconv.AppendInt(b, int64(n), 10)
 }
 func (mssqlDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '[', ']', ident) }
-func (mssqlDialect) ColumnType(f *dialect.Field) string       { return mssqlType(f) }
+func (mssqlDialect) ColumnType(f *dialect.Field) string       { return mssqlTypes.columnType(f) }
 func (mssqlDialect) AutoIncrement(*dialect.Field) string      { return "IDENTITY(1,1)" }
 func (mssqlDialect) DefaultSchema() string                    { return "dbo" }
 func (mssqlDialect) ColumnsQuery(table string) string {
@@ -695,27 +700,16 @@ func (mssqlDialect) TablesQuery() string {
 	return "SELECT name FROM sys.tables ORDER BY name"
 }
 
-func mssqlType(f *dialect.Field) string {
-	switch f.GoType {
-	case "bool":
-		return "BIT"
-	case "int", "int64", "uint", "uint64":
-		return "BIGINT"
-	case "int8", "int16", "int32", "uint8", "uint16", "uint32":
-		return "INT"
-	case "float32", "float64":
-		return "FLOAT"
-	case "[]byte":
-		return "VARBINARY(MAX)"
-	case "time.Time":
-		return "DATETIME2"
-	default:
-		if f.Size > 0 {
-			return "NVARCHAR(" + strconv.Itoa(f.Size) + ")"
-		}
-		return "NVARCHAR(255)"
-	}
-}
+// mssqlTypes maps each Go storage class to its SQL Server column type; text is
+// an NVARCHAR of the field's size.
+var mssqlTypes = typeTable{sizedText: "NVARCHAR", classes: [goclass.Count]string{
+	goclass.Bool:      "BIT",
+	goclass.NarrowInt: "INT",
+	goclass.WideInt:   "BIGINT",
+	goclass.Float:     "FLOAT",
+	goclass.Bytes:     "VARBINARY(MAX)",
+	goclass.Time:      "DATETIME2",
+}}
 
 // --- Table rename (dialect.TableRenamer) ----------------------------------
 

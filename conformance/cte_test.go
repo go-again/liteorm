@@ -76,7 +76,7 @@ func TestCTEAndSubqueryFromLive(t *testing.T) {
 	t.Run("join on a subquery (cats that are a parent)", func(t *testing.T) {
 		kids := query.Select[Cat](db).Project("DISTINCT parent_id").Where("parent_id > ?", 0)
 		got, err := query.Select[Cat](db).
-			JoinSub("INNER JOIN", "k", kids, "k.parent_id = cats.id").
+			JoinSub(query.InnerJoin, "k", kids, "k.parent_id = cats.id").
 			OrderBy("cats.id").
 			All(ctx)
 		if err != nil {

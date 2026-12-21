@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"liteorm.org/dialect"
+	"liteorm.org/internal/goclass"
 )
 
 // Conflict is the upsert spec for an INSERT. Columns are the conflict-target
@@ -42,57 +43,78 @@ type Insert struct {
 // shape are selected from the dialect's Feature bits, then the clause is
 // assembled here.
 func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
-	if len(ins.Rows) == 0 {
-		return "", nil, fmt.Errorf("liteorm: INSERT into %q has no rows", ins.Table)
+	if err := ins.validate(); err != nil {
+		return "", nil, err
 	}
-	if len(ins.Columns) == 0 {
-		return "", nil, fmt.Errorf("liteorm: INSERT into %q has no columns", ins.Table)
-	}
-	for ri, row := range ins.Rows {
-		if len(row) != len(ins.Columns) {
-			return "", nil, fmt.Errorf("liteorm: INSERT into %q row %d has %d values, want %d columns", ins.Table, ri, len(row), len(ins.Columns))
-		}
-	}
-	if c := ins.OnConflict; c != nil && !c.Nothing && len(c.Update) == 0 {
-		return "", nil, fmt.Errorf("liteorm: upsert into %q has no columns to update", ins.Table)
-	}
-	// MSSQL has no INSERT…ON CONFLICT; an upsert is a MERGE.
+	// SQL Server has no INSERT…ON CONFLICT; an upsert is a MERGE.
 	if ins.OnConflict != nil && d.Features().Has(dialect.FeatMerge) {
 		if err := ins.checkMerge(); err != nil {
 			return "", nil, err
 		}
 		return ins.buildMerge(d)
 	}
-	feat := d.Features()
-	output := len(ins.Returning) > 0 && feat.Has(dialect.FeatOutput)
-	var b []byte
-	var args []any
+	output := len(ins.Returning) > 0 && d.Features().Has(dialect.FeatOutput)
+	b, err := ins.appendHead(nil, d, output)
+	if err != nil {
+		return "", nil, err
+	}
 	n := 1
+	b = append(b, " VALUES "...)
+	b, args := appendValues(b, d, ins.Rows, &n, nil)
+	if ins.OnConflict != nil {
+		if b, err = appendUpsert(b, d, ins.OnConflict); err != nil {
+			return "", nil, err
+		}
+	}
+	return string(appendReturningTail(b, d, ins.Returning, output, insertedTable)), args, nil
+}
 
+// validate rejects an INSERT with no rows or columns, a row whose arity differs
+// from the column list, and an upsert that neither updates nor ignores.
+func (ins Insert) validate() error {
+	if len(ins.Rows) == 0 {
+		return fmt.Errorf("liteorm: INSERT into %q has no rows", ins.Table)
+	}
+	if len(ins.Columns) == 0 {
+		return fmt.Errorf("liteorm: INSERT into %q has no columns", ins.Table)
+	}
+	for ri, row := range ins.Rows {
+		if len(row) != len(ins.Columns) {
+			return fmt.Errorf("liteorm: INSERT into %q row %d has %d values, want %d columns", ins.Table, ri, len(row), len(ins.Columns))
+		}
+	}
+	if c := ins.OnConflict; c != nil && !c.Nothing && len(c.Update) == 0 {
+		return fmt.Errorf("liteorm: upsert into %q has no columns to update", ins.Table)
+	}
+	return nil
+}
+
+// appendHead renders `INSERT INTO t (cols)`. With output it is preceded by the
+// table-variable declaration and followed by the OUTPUT … INTO clause, which
+// T-SQL places between the column list and VALUES.
+func (ins Insert) appendHead(b []byte, d dialect.Dialect, output bool) ([]byte, error) {
 	if output {
 		var err error
 		if b, err = appendOutputTable(b, d, "INSERT into", ins.Table, insertedTable, ins.Returning, ins.ReturningTypes); err != nil {
-			return "", nil, err
+			return nil, err
 		}
 	}
 	b = append(b, "INSERT INTO "...)
 	b = d.QuoteIdent(b, ins.Table)
 	b = append(b, " ("...)
-	for i, c := range ins.Columns {
-		if i > 0 {
-			b = append(b, ", "...)
-		}
-		b = d.QuoteIdent(b, c)
-	}
+	b = appendCols(b, d, ins.Columns)
 	b = append(b, ')')
-
-	// MSSQL OUTPUT goes between the column list and VALUES.
 	if output {
 		b = appendOutputInto(b, d, ins.Returning, "INSERTED.", insertedTable)
 	}
+	return b, nil
+}
 
-	b = append(b, " VALUES "...)
-	for ri, row := range ins.Rows {
+// appendValues renders the row tuples of a VALUES list, `(?, ?), (?, ?)`, one
+// placeholder per value numbered from *n, and appends the values to args row by
+// row.
+func appendValues(b []byte, d dialect.Dialect, rows [][]any, n *int, args []any) ([]byte, []any) {
+	for ri, row := range rows {
 		if ri > 0 {
 			b = append(b, ", "...)
 		}
@@ -101,30 +123,28 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 			if ci > 0 {
 				b = append(b, ", "...)
 			}
-			b = d.AppendPlaceholder(b, n)
-			n++
+			b = d.AppendPlaceholder(b, *n)
+			*n++
 		}
 		b = append(b, ')')
 		args = append(args, row...)
 	}
+	return b, args
+}
 
-	if ins.OnConflict != nil {
-		var err error
-		if b, err = appendUpsert(b, d, ins.OnConflict); err != nil {
-			return "", nil, err
-		}
-	}
-
-	// RETURNING at statement end (pg/sqlite). OUTPUT was already emitted above;
-	// its rows are read back from the table variable.
-	if len(ins.Returning) > 0 && feat.Has(dialect.FeatReturning) {
-		b = appendReturning(b, d, ins.Returning)
+// appendReturningTail ends a write statement: RETURNING cols on a RETURNING
+// dialect, or, with output, the SELECT of the table variable the OUTPUT rows
+// were collected in.
+func appendReturningTail(b []byte, d dialect.Dialect, cols []string, output bool, table string) []byte {
+	if len(cols) > 0 && d.Features().Has(dialect.FeatReturning) {
+		b = append(b, " RETURNING "...)
+		b = appendCols(b, d, cols)
 	}
 	if output {
 		b = append(b, "; "...)
-		b = appendOutputSelect(b, d, ins.Returning, insertedTable)
+		b = appendOutputSelect(b, d, cols, table)
 	}
-	return string(b), args, nil
+	return b
 }
 
 // checkMerge rejects conflict shapes a MERGE cannot express. The MERGE matches
@@ -155,17 +175,16 @@ func (ins Insert) checkMerge() error {
 	return nil
 }
 
-// buildMerge renders an upsert as a T-SQL MERGE (MSSQL), with OUTPUT … INTO a
-// table variable for the returning columns. The target carries a HOLDLOCK
-// (serializable) hint, so the MERGE holds a key-range lock from its match to its
-// insert: concurrent upserts of one key queue on that lock instead of both
-// finding no row and one failing with a unique violation.
+// buildMerge renders an upsert as a T-SQL MERGE (SQL Server), with OUTPUT …
+// INTO a table variable for the returning columns. The target carries a
+// HOLDLOCK (serializable) hint, so the MERGE holds a key-range lock from its
+// match to its insert: concurrent upserts of one key queue on that lock instead
+// of both finding no row and one failing with a unique violation.
 func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 	c := ins.OnConflict
+	returning := len(ins.Returning) > 0
 	var b []byte
-	var args []any
-	n := 1
-	if len(ins.Returning) > 0 {
+	if returning {
 		var err error
 		if b, err = appendOutputTable(b, d, "INSERT into", ins.Table, insertedTable, ins.Returning, ins.ReturningTypes); err != nil {
 			return "", nil, err
@@ -173,66 +192,45 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 	}
 	b = append(b, "MERGE INTO "...)
 	b = d.QuoteIdent(b, ins.Table)
-	b = append(b, " WITH (HOLDLOCK) AS tgt USING (VALUES "...)
-	for ri, row := range ins.Rows {
-		if ri > 0 {
-			b = append(b, ", "...)
-		}
-		b = append(b, '(')
-		for ci := range row {
-			if ci > 0 {
-				b = append(b, ", "...)
-			}
-			b = d.AppendPlaceholder(b, n)
-			n++
-		}
-		b = append(b, ')')
-		args = append(args, row...)
-	}
-	b = append(b, ") AS src ("...)
-	b = appendCols(b, d, ins.Columns)
-	b = append(b, ") ON "...)
-	for i, col := range c.Columns {
-		if i > 0 {
-			b = append(b, " AND "...)
-		}
-		b = append(b, "tgt."...)
-		b = d.QuoteIdent(b, col)
-		b = append(b, " = src."...)
-		b = d.QuoteIdent(b, col)
-	}
+	b = append(b, " WITH (HOLDLOCK) AS tgt"...)
+	b, args := ins.appendMergeSource(b, d)
+	b = append(b, " ON "...)
+	b = mergeOn.append(b, d, c.Columns)
 	if !c.Nothing {
 		b = append(b, " WHEN MATCHED THEN UPDATE SET "...)
-		for i, col := range c.Update {
-			if i > 0 {
-				b = append(b, ", "...)
-			}
-			b = append(b, "tgt."...)
-			b = d.QuoteIdent(b, col)
-			b = append(b, " = src."...)
-			b = d.QuoteIdent(b, col)
-		}
+		b = mergeSet.append(b, d, c.Update)
 	}
-	b = append(b, " WHEN NOT MATCHED THEN INSERT ("...)
-	b = appendCols(b, d, ins.Columns)
-	b = append(b, ") VALUES ("...)
-	for i, col := range ins.Columns {
-		if i > 0 {
-			b = append(b, ", "...)
-		}
-		b = append(b, "src."...)
-		b = d.QuoteIdent(b, col)
-	}
-	b = append(b, ')')
-	if len(ins.Returning) > 0 {
+	b = ins.appendMergeInsert(b, d)
+	if returning {
 		b = appendOutputInto(b, d, ins.Returning, "INSERTED.", insertedTable)
 	}
 	b = append(b, ';')
-	if len(ins.Returning) > 0 {
+	if returning {
 		b = append(b, ' ')
 		b = appendOutputSelect(b, d, ins.Returning, insertedTable)
 	}
 	return string(b), args, nil
+}
+
+// appendMergeSource renders the MERGE source, `USING (VALUES …) AS src (cols)`:
+// the inserted rows as a derived table named src.
+func (ins Insert) appendMergeSource(b []byte, d dialect.Dialect) ([]byte, []any) {
+	n := 1
+	b = append(b, " USING (VALUES "...)
+	b, args := appendValues(b, d, ins.Rows, &n, nil)
+	b = append(b, ") AS src ("...)
+	b = appendCols(b, d, ins.Columns)
+	return append(b, ')'), args
+}
+
+// appendMergeInsert renders the WHEN NOT MATCHED arm, which inserts the source
+// row: `INSERT (cols) VALUES (src.cols)`.
+func (ins Insert) appendMergeInsert(b []byte, d dialect.Dialect) []byte {
+	b = append(b, " WHEN NOT MATCHED THEN INSERT ("...)
+	b = appendCols(b, d, ins.Columns)
+	b = append(b, ") VALUES ("...)
+	b = appendPrefixedCols(b, d, ins.Columns, "src.")
+	return append(b, ')')
 }
 
 // The table variables a statement on an OUTPUT dialect collects its OUTPUT rows
@@ -290,9 +288,7 @@ func appendOutputSelect(b []byte, d dialect.Dialect, cols []string, name string)
 // NVARCHAR(MAX), so a returned value is never cut to a default string length
 // whatever the declared size of its column.
 func OutputColumnType(d dialect.Dialect, goType string) string {
-	switch goType {
-	case "bool", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64",
-		"float32", "float64", "[]byte", "time.Time":
+	if goclass.Of(goType) != goclass.Text {
 		return d.ColumnType(&dialect.Field{GoType: goType})
 	}
 	return "NVARCHAR(MAX)"
@@ -302,95 +298,106 @@ func OutputColumnType(d dialect.Dialect, goType string) string {
 // prefix selects the pseudo-table ("INSERTED." or "DELETED.").
 func appendOutput(b []byte, d dialect.Dialect, cols []string, prefix string) []byte {
 	b = append(b, " OUTPUT "...)
-	for i, c := range cols {
-		if i > 0 {
-			b = append(b, ", "...)
-		}
-		b = append(b, prefix...)
-		b = d.QuoteIdent(b, c)
-	}
-	return b
+	return appendPrefixedCols(b, d, cols, prefix)
 }
 
+// appendCols renders a comma-separated list of quoted column names.
 func appendCols(b []byte, d dialect.Dialect, cols []string) []byte {
+	return appendPrefixedCols(b, d, cols, "")
+}
+
+// appendPrefixedCols renders a comma-separated list of quoted column names, each
+// qualified by prefix (e.g. "src." or "INSERTED.").
+func appendPrefixedCols(b []byte, d dialect.Dialect, cols []string, prefix string) []byte {
 	for i, col := range cols {
 		if i > 0 {
 			b = append(b, ", "...)
 		}
+		b = append(b, prefix...)
 		b = d.QuoteIdent(b, col)
 	}
 	return b
 }
 
-func appendUpsert(b []byte, d dialect.Dialect, c *Conflict) ([]byte, error) {
-	feat := d.Features()
-	switch {
-	case feat.Has(dialect.FeatInsertOnConflict):
-		b = append(b, " ON CONFLICT"...)
-		if len(c.Columns) > 0 {
-			b = append(b, " ("...)
-			for i, col := range c.Columns {
-				if i > 0 {
-					b = append(b, ", "...)
-				}
-				b = d.QuoteIdent(b, col)
-			}
-			b = append(b, ')')
-		}
-		if c.Nothing {
-			return append(b, " DO NOTHING"...), nil
-		}
-		b = append(b, " DO UPDATE SET "...)
-		for i, col := range c.Update {
-			if i > 0 {
-				b = append(b, ", "...)
-			}
-			b = d.QuoteIdent(b, col)
-			b = append(b, " = EXCLUDED."...)
-			b = d.QuoteIdent(b, col)
-		}
-		return b, nil
-	case feat.Has(dialect.FeatOnDuplicateKey):
-		b = append(b, " ON DUPLICATE KEY UPDATE "...)
-		if c.Nothing {
-			// MySQL has no DO NOTHING; assign a conflict column to itself as a no-op.
-			if len(c.Columns) == 0 {
-				return nil, fmt.Errorf("liteorm: DO NOTHING upsert on %s needs a conflict column", d.Name())
-			}
-			b = d.QuoteIdent(b, c.Columns[0])
-			b = append(b, " = "...)
-			b = d.QuoteIdent(b, c.Columns[0])
-			return b, nil
-		}
-		for i, col := range c.Update {
-			if i > 0 {
-				b = append(b, ", "...)
-			}
-			b = d.QuoteIdent(b, col)
-			b = append(b, " = VALUES("...)
-			b = d.QuoteIdent(b, col)
-			b = append(b, ')')
-		}
-		return b, nil
-	default:
-		// MSSQL MERGE-based upsert is handled separately via buildMerge.
-		return nil, fmt.Errorf("liteorm: dialect %q has no upsert support", d.Name())
-	}
+// assignForm is the shape of a list of per-column assignments or comparisons,
+// `lhs"col" = rhsOpen"col"rhsClose`, each naming the same column on both sides,
+// joined by sep.
+type assignForm struct {
+	sep, lhs, rhsOpen, rhsClose string
 }
 
-func appendReturning(b []byte, d dialect.Dialect, cols []string) []byte {
-	b = append(b, " RETURNING "...)
-	for i, c := range cols {
+var (
+	// excludedSet assigns each column its proposed value (ON CONFLICT DO UPDATE).
+	excludedSet = assignForm{sep: ", ", rhsOpen: "EXCLUDED."}
+	// valuesSet assigns each column its proposed value (ON DUPLICATE KEY UPDATE).
+	valuesSet = assignForm{sep: ", ", rhsOpen: "VALUES(", rhsClose: ")"}
+	// selfSet assigns each column to itself, a no-op update.
+	selfSet = assignForm{sep: ", "}
+	// mergeSet copies each column from the MERGE source row to the target.
+	mergeSet = assignForm{sep: ", ", lhs: "tgt.", rhsOpen: "src."}
+	// mergeOn matches the MERGE target and source rows on every column.
+	mergeOn = assignForm{sep: " AND ", lhs: "tgt.", rhsOpen: "src."}
+)
+
+func (f assignForm) append(b []byte, d dialect.Dialect, cols []string) []byte {
+	for i, col := range cols {
 		if i > 0 {
-			b = append(b, ", "...)
+			b = append(b, f.sep...)
 		}
-		b = d.QuoteIdent(b, c)
+		b = append(b, f.lhs...)
+		b = d.QuoteIdent(b, col)
+		b = append(b, " = "...)
+		b = append(b, f.rhsOpen...)
+		b = d.QuoteIdent(b, col)
+		b = append(b, f.rhsClose...)
 	}
 	return b
 }
 
-// SetClause is one column assignment in an UPDATE.
-// SetClause assigns a column. By default it binds Arg as a placeholder
+// appendUpsert renders the conflict clause of an INSERT in the dialect's upsert
+// syntax. A MERGE dialect is rendered by buildMerge instead.
+func appendUpsert(b []byte, d dialect.Dialect, c *Conflict) ([]byte, error) {
+	feat := d.Features()
+	switch {
+	case feat.Has(dialect.FeatInsertOnConflict):
+		return appendOnConflict(b, d, c), nil
+	case feat.Has(dialect.FeatOnDuplicateKey):
+		return appendOnDuplicateKey(b, d, c)
+	default:
+		return nil, fmt.Errorf("liteorm: dialect %q has no upsert support", d.Name())
+	}
+}
+
+// appendOnConflict renders `ON CONFLICT [(cols)] DO NOTHING | DO UPDATE SET …`.
+func appendOnConflict(b []byte, d dialect.Dialect, c *Conflict) []byte {
+	b = append(b, " ON CONFLICT"...)
+	if len(c.Columns) > 0 {
+		b = append(b, " ("...)
+		b = appendCols(b, d, c.Columns)
+		b = append(b, ')')
+	}
+	if c.Nothing {
+		return append(b, " DO NOTHING"...)
+	}
+	b = append(b, " DO UPDATE SET "...)
+	return excludedSet.append(b, d, c.Update)
+}
+
+// appendOnDuplicateKey renders `ON DUPLICATE KEY UPDATE …`. That syntax has no
+// DO NOTHING, so Nothing assigns the first conflict column to itself, a no-op
+// that needs a conflict column.
+func appendOnDuplicateKey(b []byte, d dialect.Dialect, c *Conflict) ([]byte, error) {
+	b = append(b, " ON DUPLICATE KEY UPDATE "...)
+	if c.Nothing {
+		if len(c.Columns) == 0 {
+			return nil, fmt.Errorf("liteorm: DO NOTHING upsert on %s needs a conflict column", d.Name())
+		}
+		return selfSet.append(b, d, c.Columns[:1]), nil
+	}
+	return valuesSet.append(b, d, c.Update), nil
+}
+
+// SetClause is one column assignment in an UPDATE. By default it binds Arg as a placeholder
 // (col = ?); when SQL is non-empty it is a raw assignment expression (col = SQL,
 // which may carry "?" markers bound by Args) — used for correlated UPDATE … FROM
 // where the value comes from the FROM source.
@@ -462,14 +469,7 @@ func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 		args = append(args, u.From.Args...)
 	}
 	b, args = appendWhere(b, d, u.Where, &n, args)
-	if len(u.Returning) > 0 && d.Features().Has(dialect.FeatReturning) {
-		b = appendReturning(b, d, u.Returning)
-	}
-	if output {
-		b = append(b, "; "...)
-		b = appendOutputSelect(b, d, u.Returning, insertedTable)
-	}
-	return string(b), args, nil
+	return string(appendReturningTail(b, d, u.Returning, output, insertedTable)), args, nil
 }
 
 // Delete is a DELETE statement model. With Returning on a dialect with OUTPUT
@@ -501,14 +501,7 @@ func (del Delete) Build(d dialect.Dialect) (string, []any, error) {
 		b = appendOutputInto(b, d, del.Returning, "DELETED.", deletedTable)
 	}
 	b, args = appendWhere(b, d, del.Where, &n, args)
-	if len(del.Returning) > 0 && d.Features().Has(dialect.FeatReturning) {
-		b = appendReturning(b, d, del.Returning)
-	}
-	if output {
-		b = append(b, "; "...)
-		b = appendOutputSelect(b, d, del.Returning, deletedTable)
-	}
-	return string(b), args, nil
+	return string(appendReturningTail(b, d, del.Returning, output, deletedTable)), args, nil
 }
 
 func appendWhere(b []byte, d dialect.Dialect, where []Expr, n *int, args []any) ([]byte, []any) {

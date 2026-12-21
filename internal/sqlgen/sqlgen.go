@@ -77,18 +77,37 @@ type CTE struct {
 	Select    Select
 }
 
-// CompoundTerm is one arm of a compound select. Op is the set operator
-// ("UNION", "INTERSECT", "EXCEPT"; empty means UNION); All keeps duplicates.
+// SetOp is the set operator of a compound select arm; the zero value is UNION.
+type SetOp string
+
+// The set operators.
+const (
+	SetUnion     SetOp = "UNION"
+	SetIntersect SetOp = "INTERSECT"
+	SetExcept    SetOp = "EXCEPT"
+)
+
+// CompoundTerm is one arm of a compound select. Op is the set operator (the zero
+// value means UNION); All keeps duplicates.
 type CompoundTerm struct {
-	Op     string
+	Op     SetOp
 	All    bool
 	Select Select
 }
 
-// Lock models SELECT row locking. Strength is "UPDATE" or "SHARE"; at most one of
-// SkipLocked / NoWait applies (NoWait wins if both are set).
+// LockStrength is the strength of a row lock, the keyword after FOR.
+type LockStrength string
+
+// The row-lock strengths.
+const (
+	LockUpdate LockStrength = "UPDATE"
+	LockShare  LockStrength = "SHARE"
+)
+
+// Lock models SELECT row locking. At most one of SkipLocked / NoWait applies
+// (NoWait wins if both are set).
 type Lock struct {
-	Strength   string
+	Strength   LockStrength
 	SkipLocked bool
 	NoWait     bool
 }
@@ -166,7 +185,7 @@ func (s Select) appendSelect(b []byte, args []any, d dialect.Dialect, n *int) ([
 	for _, u := range s.Union {
 		op := u.Op
 		if op == "" {
-			op = "UNION"
+			op = SetUnion
 		}
 		b = append(b, ' ')
 		b = append(b, op...)

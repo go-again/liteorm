@@ -102,38 +102,30 @@ func (u *UpdateBuilder[T]) resolved() (sqlgen.Update, error) {
 	return up, nil
 }
 
-// Exec runs the UPDATE and returns the number of rows affected.
-func (u *UpdateBuilder[T]) Exec(ctx context.Context) (int64, error) {
+// statement resolves the UPDATE; with returning it reads back the columns a
+// SELECT of T reads.
+func (u *UpdateBuilder[T]) statement(d dialect.Dialect, returning bool) (stmt, error) {
 	up, err := u.resolved()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	q, args, err := up.Build(u.sess.Dialect())
-	if err != nil {
-		return 0, err
+	if returning {
+		up.Returning = scan.ReadColumns[T]()
+		up.ReturningTypes = outputTypes[T](d, up.Returning)
 	}
-	return execAffected(ctx, u.sess, q, args)
+	return up, nil
+}
+
+// Exec runs the UPDATE and returns the number of rows affected.
+func (u *UpdateBuilder[T]) Exec(ctx context.Context) (int64, error) {
+	return execBuilt(ctx, u.sess, u)
 }
 
 // Returning runs the UPDATE and returns the changed rows as []T via RETURNING
 // (Postgres/SQLite) or OUTPUT (SQL Server), reading back the columns a SELECT of
 // T reads. It errors on a dialect with neither (MySQL).
 func (u *UpdateBuilder[T]) Returning(ctx context.Context) ([]T, error) {
-	d := u.sess.Dialect()
-	if err := checkReturning(d); err != nil {
-		return nil, err
-	}
-	up, err := u.resolved()
-	if err != nil {
-		return nil, err
-	}
-	up.Returning = scan.ReadColumns[T]()
-	up.ReturningTypes = outputTypes[T](d, up.Returning)
-	q, args, err := up.Build(d)
-	if err != nil {
-		return nil, err
-	}
-	return Raw[T](ctx, u.sess, q, args...)
+	return returningRows[T](ctx, u.sess, u)
 }
 
 // DeleteBuilder builds a multi-row DELETE over T's table — the WHERE-based
@@ -181,38 +173,75 @@ func (b *DeleteBuilder[T]) resolved() (sqlgen.Delete, error) {
 	return del, nil
 }
 
-// Exec runs the DELETE and returns the number of rows affected.
-func (b *DeleteBuilder[T]) Exec(ctx context.Context) (int64, error) {
+// statement resolves the DELETE; with returning it reads back the columns a
+// SELECT of T reads.
+func (b *DeleteBuilder[T]) statement(d dialect.Dialect, returning bool) (stmt, error) {
 	del, err := b.resolved()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	q, args, err := del.Build(b.sess.Dialect())
-	if err != nil {
-		return 0, err
+	if returning {
+		del.Returning = scan.ReadColumns[T]()
+		del.ReturningTypes = outputTypes[T](d, del.Returning)
 	}
-	return execAffected(ctx, b.sess, q, args)
+	return del, nil
+}
+
+// Exec runs the DELETE and returns the number of rows affected.
+func (b *DeleteBuilder[T]) Exec(ctx context.Context) (int64, error) {
+	return execBuilt(ctx, b.sess, b)
 }
 
 // Returning runs the DELETE and returns the deleted rows as []T via RETURNING
 // (Postgres/SQLite) or OUTPUT (SQL Server), reading back the columns a SELECT of
 // T reads. It errors on a dialect with neither.
 func (b *DeleteBuilder[T]) Returning(ctx context.Context) ([]T, error) {
-	d := b.sess.Dialect()
+	return returningRows[T](ctx, b.sess, b)
+}
+
+// stmt is a statement model that renders for a dialect (sqlgen.Update,
+// sqlgen.Delete).
+type stmt interface {
+	Build(d dialect.Dialect) (string, []any, error)
+}
+
+// writeBuilder is a WHERE-scoped write builder (UpdateBuilder, DeleteBuilder):
+// it resolves to a statement, reading back the written rows when returning.
+type writeBuilder interface {
+	statement(d dialect.Dialect, returning bool) (stmt, error)
+}
+
+// execBuilt resolves and runs w, returning the number of rows affected.
+func execBuilt(ctx context.Context, sess liteorm.Session, w writeBuilder) (int64, error) {
+	d := sess.Dialect()
+	st, err := w.statement(d, false)
+	if err != nil {
+		return 0, err
+	}
+	q, args, err := st.Build(d)
+	if err != nil {
+		return 0, err
+	}
+	return execAffected(ctx, sess, q, args)
+}
+
+// returningRows resolves w with its written rows read back, runs it, and scans
+// the rows into []T. It errors on a dialect that cannot return rows from a
+// write.
+func returningRows[T any](ctx context.Context, sess liteorm.Session, w writeBuilder) ([]T, error) {
+	d := sess.Dialect()
 	if err := checkReturning(d); err != nil {
 		return nil, err
 	}
-	del, err := b.resolved()
+	st, err := w.statement(d, true)
 	if err != nil {
 		return nil, err
 	}
-	del.Returning = scan.ReadColumns[T]()
-	del.ReturningTypes = outputTypes[T](d, del.Returning)
-	q, args, err := del.Build(d)
+	q, args, err := st.Build(d)
 	if err != nil {
 		return nil, err
 	}
-	return Raw[T](ctx, b.sess, q, args...)
+	return Raw[T](ctx, sess, q, args...)
 }
 
 // requireWhere refuses a WHERE-less UPDATE/DELETE — a guard against an accidental
@@ -252,10 +281,16 @@ func outputTypes[T any](d dialect.Dialect, cols []string) []string {
 // checkReturning rejects a RETURNING request on a dialect that has neither
 // RETURNING nor OUTPUT (MySQL).
 func checkReturning(d dialect.Dialect) error {
-	if !d.Features().Has(dialect.FeatReturning) && !d.Features().Has(dialect.FeatOutput) {
+	if !returnsWrittenRows(d) {
 		return fmt.Errorf("query: RETURNING is not supported by the %s dialect", d.Name())
 	}
 	return nil
+}
+
+// returnsWrittenRows reports whether d can return the rows a write statement
+// touched, through RETURNING or OUTPUT.
+func returnsWrittenRows(d dialect.Dialect) bool {
+	return d.Features().Has(dialect.FeatReturning) || d.Features().Has(dialect.FeatOutput)
 }
 
 // execAffected runs a write statement and returns the rows affected.

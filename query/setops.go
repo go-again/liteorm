@@ -12,22 +12,22 @@ import (
 // shape; the receiver's ORDER BY/LIMIT apply to the whole compound. INTERSECT is
 // gated by FeatIntersectExcept (unsupported on MySQL — a clear build error there).
 func (b *SelectBuilder[T]) Intersect(other *SelectBuilder[T]) *SelectBuilder[T] {
-	return b.compound(other, "INTERSECT", false)
+	return b.compound(other, sqlgen.SetIntersect, false)
 }
 func (b *SelectBuilder[T]) IntersectAll(other *SelectBuilder[T]) *SelectBuilder[T] {
-	return b.compound(other, "INTERSECT", true)
+	return b.compound(other, sqlgen.SetIntersect, true)
 }
 
 // Except appends other as an EXCEPT arm (rows in the receiver but not other).
 // ExceptAll keeps duplicates. Gated by FeatIntersectExcept.
 func (b *SelectBuilder[T]) Except(other *SelectBuilder[T]) *SelectBuilder[T] {
-	return b.compound(other, "EXCEPT", false)
+	return b.compound(other, sqlgen.SetExcept, false)
 }
 func (b *SelectBuilder[T]) ExceptAll(other *SelectBuilder[T]) *SelectBuilder[T] {
-	return b.compound(other, "EXCEPT", true)
+	return b.compound(other, sqlgen.SetExcept, true)
 }
 
-func (b *SelectBuilder[T]) compound(other *SelectBuilder[T], op string, all bool) *SelectBuilder[T] {
+func (b *SelectBuilder[T]) compound(other *SelectBuilder[T], op sqlgen.SetOp, all bool) *SelectBuilder[T] {
 	sel, err := other.resolved()
 	if err != nil {
 		if b.buildErr == nil {
@@ -42,7 +42,7 @@ func (b *SelectBuilder[T]) compound(other *SelectBuilder[T], op string, all bool
 		b.buildErr = fmt.Errorf("query: a row lock cannot be set on a %s arm — apply it to the whole compound", op)
 		return b
 	}
-	if op != "UNION" {
+	if op != sqlgen.SetUnion {
 		b.requiredFeat |= dialect.FeatIntersectExcept
 	}
 	b.requiredFeat |= other.requiredFeat
@@ -62,10 +62,10 @@ func (b *SelectBuilder[T]) DistinctOn(cols ...Field) *SelectBuilder[T] {
 // ForUpdate locks the selected rows for update (FOR UPDATE). ForShare takes a
 // weaker shared lock (FOR SHARE). Postgres and MySQL only (gated by
 // FeatRowLocking — a clear build error on SQLite/MSSQL).
-func (b *SelectBuilder[T]) ForUpdate() *SelectBuilder[T] { return b.lock("UPDATE") }
-func (b *SelectBuilder[T]) ForShare() *SelectBuilder[T]  { return b.lock("SHARE") }
+func (b *SelectBuilder[T]) ForUpdate() *SelectBuilder[T] { return b.lock(sqlgen.LockUpdate) }
+func (b *SelectBuilder[T]) ForShare() *SelectBuilder[T]  { return b.lock(sqlgen.LockShare) }
 
-func (b *SelectBuilder[T]) lock(strength string) *SelectBuilder[T] {
+func (b *SelectBuilder[T]) lock(strength sqlgen.LockStrength) *SelectBuilder[T] {
 	if b.sel.Lock == nil {
 		b.sel.Lock = &sqlgen.Lock{}
 	}
@@ -88,7 +88,7 @@ func (b *SelectBuilder[T]) NoWait() *SelectBuilder[T] {
 
 func (b *SelectBuilder[T]) ensureLock() *sqlgen.Lock {
 	if b.sel.Lock == nil {
-		b.lock("UPDATE")
+		b.lock(sqlgen.LockUpdate)
 	}
 	return b.sel.Lock
 }
@@ -99,7 +99,7 @@ func (b *SelectBuilder[T]) ensureLock() *sqlgen.Lock {
 func gateFeatures(required dialect.Feature, d dialect.Dialect) error {
 	for _, f := range []dialect.Feature{
 		dialect.FeatRowLocking, dialect.FeatDistinctOn, dialect.FeatIntersectExcept,
-		dialect.FeatCTE, dialect.FeatLateral, dialect.FeatUpdateFrom,
+		dialect.FeatCTE, dialect.FeatLateral, dialect.FeatUpdateFrom, dialect.FeatFullJoin,
 	} {
 		if required&f != 0 && !d.Features().Has(f) {
 			return fmt.Errorf("query: %s is not supported by the %s dialect", featLabel(f), d.Name())
@@ -126,6 +126,8 @@ func featLabel(f dialect.Feature) string {
 		return "LATERAL joins"
 	case dialect.FeatUpdateFrom:
 		return "UPDATE … FROM"
+	case dialect.FeatFullJoin:
+		return "FULL JOIN"
 	}
 	return "a SQL feature"
 }
