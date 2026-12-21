@@ -47,7 +47,7 @@ A field named `ID` (column `id`) is the primary key by convention. Every single-
 | --- | --- |
 | a different field as the key | tag it `orm:",pk"` (or `orm:"code,pk"` to name its column too); an integer key is still auto-increment |
 | auto-increment on a key that isn't an integer type | tag it `orm:",pk,autoincrement"` |
-| a caller-assigned integer key (no auto-increment) | tag it `orm:",pk,noauto"` |
+| a caller-assigned integer key (no auto-increment) | tag it `orm:",pk,noauto"` (gorm's `primaryKey;autoIncrement:false` means the same) |
 | a key spanning several columns | tag each field `orm:",pk"` — see [composite keys](composite-keys.md) |
 
 The leading comma matters: the first token of an `orm` tag is always the column name, and a misplaced option such as `orm:"pk,autoincrement"` is rejected (see [the tag grammar](declaring-models.md#the-tag-grammar)).

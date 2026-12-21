@@ -68,6 +68,14 @@ func (o Option) String() string {
 	return o.Raw
 }
 
+// On reports whether the option, read as a flag, is set: a boolean false (see
+// ParseFlag) turns it off, and any other value, such as gorm's
+// autoCreateTime:milli, leaves it on.
+func (o Option) On() bool {
+	on, err := ParseFlag(o.Value, o.HasValue)
+	return on || err != nil
+}
+
 // ParseOptions parses the entries of a split tag (see ParseList and
 // SplitGormTag), in order and with repeats kept. An entry without a key, such as
 // the one a trailing separator leaves, is dropped.
@@ -107,6 +115,12 @@ func lastOptions(entries []string) map[string]string {
 func has(opts map[string]string, key string) bool {
 	_, ok := opts[key]
 	return ok
+}
+
+// flagOn reports whether opts holds the flag key and it is set (see Option.On).
+func flagOn(opts map[string]string, key string) bool {
+	v, ok := opts[key]
+	return ok && Option{Value: v, HasValue: true}.On()
 }
 
 // ParseList splits a comma-separated tag into its first token (the column name)

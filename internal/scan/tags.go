@@ -140,13 +140,20 @@ func ormColumnName(sf reflect.StructField, n Naming, tag, first string, opts map
 }
 
 // finalize completes a column's identity from its explicit name (empty for the
-// default under n) and its tag's options.
+// default under n) and its tag's options. A column named id is a primary key,
+// and an integer key is auto-increment, unless a flag says otherwise.
 func finalize(sf reflect.StructField, n Naming, name string, opts map[string]string) ColumnInfo {
 	if name == "" {
 		name = n.Column(sf.Name)
 	}
-	pk := has(opts, OptPK) || name == "id"
-	auto := has(opts, OptAutoIncrement) || (pk && !has(opts, OptNoAuto) && isIntKind(derefType(sf.Type).Kind()))
+	pk := name == "id"
+	if has(opts, OptPK) {
+		pk = flagOn(opts, OptPK)
+	}
+	auto := pk && !flagOn(opts, OptNoAuto) && isIntKind(derefType(sf.Type).Kind())
+	if has(opts, OptAutoIncrement) {
+		auto = flagOn(opts, OptAutoIncrement)
+	}
 	return ColumnInfo{Name: name, PK: pk, Auto: auto, Codec: opts[OptCodec]}
 }
 
@@ -192,10 +199,10 @@ func FieldAccess(sf reflect.StructField) Access {
 		_, rest := ParseList(tag)
 		a := gormAccess(rest)
 		opts := firstOptions(rest)
-		if has(opts, OptReadOnly) {
+		if flagOn(opts, OptReadOnly) {
 			a.Create, a.Update = false, false
 		}
-		if has(opts, OptWriteOnly) {
+		if flagOn(opts, OptWriteOnly) {
 			a.Read = false
 		}
 		return a

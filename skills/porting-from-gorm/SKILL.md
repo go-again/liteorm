@@ -57,6 +57,8 @@ Tag translation (a sample):
 | gorm | orm |
 | --- | --- |
 | `primaryKey` | `pk` |
+| `autoIncrement:false` on a key | `noauto` (caller-assigned) |
+| any other flag set to `false` (`not null:false`) | dropped: it is off, in a gorm tag read natively too |
 | `column:x` | `x` (the column name, always the first token) |
 | (no `column:`) | gorm's column name, e.g. `tls_mode` for `TLSMode` |
 | `unique` / `uniqueIndex` (unnamed) | `unique` |

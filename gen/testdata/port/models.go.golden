@@ -57,7 +57,7 @@ type Rule struct {
 	NoMig   string    `orm:"no_mig,nomigrate"`
 	Odd     string
 	Codec   []string `orm:"codec,codec:json" yaml:"codec"`
-	Off     int      `orm:"off,autoincrement,size:max"`
+	Off     int      `orm:"off,size:max"`
 	Esc     string   `orm:"esc,default:'a;b'"`
 	Title   string
 	Both    string `orm:"both,size:8" orm:"both"`

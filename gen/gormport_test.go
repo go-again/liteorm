@@ -23,6 +23,14 @@ func TestPortGormContent(t *testing.T) {
 	}{
 		{"Email", "column:email;unique", false, "email,unique"},
 		{"ID", "primaryKey;autoIncrement", false, "id,pk,autoincrement"},
+		{"ID", "primaryKey;autoIncrement:false", false, "id,pk,noauto"},
+		{"ID", "autoIncrement:false;primaryKey", false, "id,pk,noauto"},
+		{"ID", "autoIncrement:FALSE", false, "id,noauto"},
+		{"ID", "primaryKey:false", false, "id,pk:false"},
+		{"Ref", "column:id;autoIncrement:false", false, "id,noauto"},
+		{"Num", "primaryKey:false;autoIncrement:false;not null:false;unique:false", false, ""},
+		{"Made", "autoCreateTime:false;autoUpdateTime:milli", false, "made,autoupdatetime"},
+		{"Part", "embedded:false", false, "part,embedded"},
 		{"Name", "not null;size:255;default:anon", false, "name,notnull,size:255,default:anon"},
 		{"Secret", "->:false;<-", false, "secret,writeonly"},
 		{"Token", "->:false;<-:create", false, "token,writeonly"},
@@ -61,13 +69,15 @@ func TestPortGormContent(t *testing.T) {
 }
 
 // A ported model resolves like the gorm-tagged original: an escaped ';' in a
-// value, -:migration as nomigrate, and a named check's expression.
+// value, -:migration as nomigrate, a named check's expression, and flags turned
+// off.
 func TestPortSourceResolvesLikeOriginal(t *testing.T) {
 	src := []byte("package m\n\ntype Account struct {\n" +
-		"\tID    int64\n" +
+		"\tID    int64 `gorm:\"primaryKey;autoIncrement:false\"`\n" +
 		"\tSep   string `gorm:\"default:'a\\\\;b';not null\"`\n" +
 		"\tCache string `gorm:\"-:migration\"`\n" +
 		"\tPrice int64  `gorm:\"check:positive_price,price > 0\"`\n" +
+		"\tNum   int64  `gorm:\"primaryKey:false;not null:false\"`\n" +
 		"}\n")
 	out, _, err := PortSource(src)
 	if err != nil {
@@ -86,11 +96,13 @@ func TestPortSourceResolvesLikeOriginal(t *testing.T) {
 	orig, ported := resolve(src), resolve(out)
 	for i, o := range orig.Fields {
 		p := ported.Fields[i]
-		if o.Column != p.Column || o.Default != p.Default || o.NotNull != p.NotNull || o.NoMigrate != p.NoMigrate || o.Check != p.Check {
+		if o.PK != p.PK || o.Auto != p.Auto || o.Column != p.Column || o.Default != p.Default || o.NotNull != p.NotNull || o.NoMigrate != p.NoMigrate || o.Check != p.Check {
 			t.Errorf("field %s: original %+v, ported %+v\n%s", o.GoName, *o, *p, out)
 		}
 	}
 	for name, ok := range map[string]bool{
+		"ID":    ported.Fields[0].PK && !ported.Fields[0].Auto,
+		"Num":   !ported.Fields[4].PK && !ported.Fields[4].NotNull,
 		"Sep":   ported.Fields[1].Default == "'a;b'",
 		"Cache": ported.Fields[2].NoMigrate,
 		"Price": ported.Fields[3].Check == "price > 0",

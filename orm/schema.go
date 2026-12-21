@@ -454,9 +454,9 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 	for _, o := range opts {
 		switch o.Key {
 		case scan.OptNotNull:
-			m.notNull = true
+			m.notNull = o.On()
 		case scan.OptSoftDelete:
-			m.softDelete = true
+			m.softDelete = o.On()
 		case scan.OptDefault:
 			m.hasDef, m.def = true, o.Value
 		case scan.OptType:
@@ -468,9 +468,9 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 			}
 			m.size = n
 		case scan.OptAutoCreateTime:
-			m.autoCreate = true
+			m.autoCreate = o.On()
 		case scan.OptAutoUpdateTime:
-			m.autoUpdate = true
+			m.autoUpdate = o.On()
 		case scan.OptCheck:
 			m.check = o.Value
 			if kind == scan.TagGorm {
@@ -478,7 +478,7 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 				_, m.check = scan.GormCheck(o.Value)
 			}
 		case scan.OptNoMigrate:
-			m.noMigrate = true
+			m.noMigrate = o.On()
 		case "-": // gorm -:migration
 			if strings.EqualFold(o.Value, "migration") {
 				m.noMigrate = true

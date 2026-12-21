@@ -370,7 +370,7 @@ type portKind uint8
 
 const (
 	notPorted portKind = iota // no orm-tag form, or one portGormContent builds itself
-	portFlag                  // the bare orm key, whatever the gorm value
+	portFlag                  // the bare orm key, or nothing when the gorm value turns it off
 	portValue                 // the orm key with the gorm value copied as is
 )
 
@@ -386,7 +386,6 @@ var portKinds = map[string]portKind{
 	scan.OptNotNull:        portFlag,
 	scan.OptAutoCreateTime: portFlag,
 	scan.OptAutoUpdateTime: portFlag,
-	scan.OptEmbedded:       portFlag,
 
 	scan.OptColumn:         portValue, // becomes the tag's first token
 	scan.OptDefault:        portValue,
@@ -410,6 +409,7 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 	var opts []string
 	var notes []string
 	var hasPerm bool
+	off := map[string]bool{} // the flags the tag turns off
 	add := func(o string) { opts = append(opts, o) }
 
 	for _, e := range gormEntries(gormContent) {
@@ -445,16 +445,31 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 			}
 		case scan.OptReadPerm, scan.OptWritePerm:
 			hasPerm = true
+		case scan.OptEmbedded: // GORM embeds the field whatever the value
+			add(e.key)
 		default:
 			switch kind {
 			case portFlag:
-				add(e.key)
+				if (scan.Option{Value: e.value, HasValue: e.hasValue}).On() {
+					add(e.key)
+				} else {
+					off[e.key] = true
+				}
 			case portValue:
 				add(e.key + ":" + e.value)
 			default:
 				notes = append(notes, fmt.Sprintf("dropped unsupported gorm tag key %q", e))
 			}
 		}
+	}
+	// A flag turned off is the orm tag's default, apart from the two an orm model
+	// infers: an id column is a primary key, and an integer key is auto-increment.
+	isID := cmp.Or(column, scan.GormNaming.Column(fieldName)) == "id"
+	switch {
+	case off[scan.OptPK] && isID:
+		add(scan.OptPK + ":false")
+	case off[scan.OptAutoIncrement] && (isID || slices.Contains(opts, scan.OptPK)):
+		add(scan.OptNoAuto)
 	}
 	if hasPerm {
 		permOpts, permNote := portPermissions(gormContent)

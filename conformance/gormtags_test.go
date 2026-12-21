@@ -53,6 +53,14 @@ type GtCheck struct {
 
 func (GtCheck) TableName() string { return "gt_checks" }
 
+// GtAssigned has an integer key the caller assigns.
+type GtAssigned struct {
+	ID   int64  `gorm:"primaryKey;autoIncrement:false"`
+	Name string `gorm:"size:32;not null:false"`
+}
+
+func (GtAssigned) TableName() string { return "gt_assigned" }
+
 type gtBase struct {
 	ID        int64
 	CreatedAt time.Time
@@ -66,7 +74,7 @@ type GtEmbed struct {
 
 func (GtEmbed) TableName() string { return "gt_embeds" }
 
-var gormTagTables = []string{"gt_perms", "gt_checks", "gt_embeds"}
+var gormTagTables = []string{"gt_perms", "gt_checks", "gt_embeds", "gt_assigned"}
 
 func TestGormTagsSQLite(t *testing.T) {
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "gormtags.db"))
@@ -123,12 +131,13 @@ func gormTagScenarios(t *testing.T, db *liteorm.DB) {
 			t.Fatal(err)
 		}
 	}
-	if err := orm.AutoMigrateAll(ctx, db, GtPerm{}, GtCheck{}, GtEmbed{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, GtPerm{}, GtCheck{}, GtEmbed{}, GtAssigned{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 	t.Run("Permissions", func(t *testing.T) { gormPermissions(t, db) })
 	t.Run("NamedCheck", func(t *testing.T) { gormNamedCheck(t, db) })
 	t.Run("UnexportedEmbed", func(t *testing.T) { gormUnexportedEmbed(t, db) })
+	t.Run("AssignedKey", func(t *testing.T) { gormAssignedKey(t, db) })
 }
 
 func rawPerm(t *testing.T, db *liteorm.DB, code string) GtPermRaw {
@@ -207,5 +216,21 @@ func gormUnexportedEmbed(t *testing.T, db *liteorm.DB) {
 	}
 	if got.ID != v.ID || got.Name != "e" || !got.CreatedAt.Equal(when) {
 		t.Errorf("First = %+v, want %+v", got, *v)
+	}
+}
+
+// gormAssignedKey: autoIncrement:false keeps the key the caller set.
+func gormAssignedKey(t *testing.T, db *liteorm.DB) {
+	ctx := context.Background()
+	repo := orm.NewRepo[GtAssigned](db)
+	v := &GtAssigned{ID: 42, Name: "x"}
+	if err := repo.Create(ctx, v); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if v.ID != 42 {
+		t.Errorf("Create set ID to %d, want it left at 42", v.ID)
+	}
+	if got, err := repo.Get(ctx, 42); err != nil || got.Name != "x" {
+		t.Errorf("Get(42) = %+v, %v", got, err)
 	}
 }

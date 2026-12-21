@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // taggedModel returns a struct type with a key and one string field T that
@@ -80,6 +81,80 @@ func TestRelationOptions(t *testing.T) {
 		got := relationOptions(reflect.StructField{Name: "R", Tag: reflect.StructTag(tag)})
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %v, want %v", tag, got, want)
+		}
+	}
+}
+
+// TestFlagOptionValues: a flag option set to a boolean false is off in either
+// tag, as if the option were absent, and any other value turns it on.
+func TestFlagOptionValues(t *testing.T) {
+	flags := []struct {
+		orm, gorm string
+		typ       reflect.Type
+		on        func(*Field) bool
+	}{
+		{"pk", "primaryKey", reflect.TypeFor[string](), func(f *Field) bool { return f.PK }},
+		{"notnull", "not null", reflect.TypeFor[string](), func(f *Field) bool { return f.NotNull }},
+		{"autocreatetime", "autoCreateTime", reflect.TypeFor[time.Time](), func(f *Field) bool { return f.AutoCreate }},
+		{"autoupdatetime", "autoUpdateTime", reflect.TypeFor[time.Time](), func(f *Field) bool { return f.AutoUpdate }},
+		{"readonly", "", reflect.TypeFor[string](), func(f *Field) bool { return !f.Writable }},
+		{"writeonly", "", reflect.TypeFor[string](), func(f *Field) bool { return !f.Readable }},
+		{"nomigrate", "", reflect.TypeFor[string](), func(f *Field) bool { return f.NoMigrate }},
+		{"soft_delete", "", reflect.TypeFor[*time.Time](), func(f *Field) bool { return f.SoftDelete }},
+	}
+	for _, fl := range flags {
+		for suffix, want := range map[string]bool{"": true, ":true": true, ":1": true, ":false": false, ":FALSE": false, ": false ": false, ":0": false} {
+			tags := []string{`orm:"t,` + fl.orm + suffix + `"`}
+			if fl.gorm != "" {
+				tags = append(tags, `gorm:"`+fl.gorm+suffix+`"`)
+			}
+			for _, tag := range tags {
+				s, err := buildSchema(reflect.StructOf([]reflect.StructField{
+					{Name: "ID", Type: reflect.TypeFor[int64]()},
+					{Name: "T", Type: fl.typ, Tag: reflect.StructTag(tag)},
+				}))
+				if err != nil {
+					t.Errorf("%s: %v", tag, err)
+				} else if got := fl.on(s.Fields[1]); got != want {
+					t.Errorf("%s: on = %v, want %v", tag, got, want)
+				}
+			}
+		}
+	}
+	s, err := buildSchema(reflect.StructOf([]reflect.StructField{
+		{Name: "ID", Type: reflect.TypeFor[int64]()},
+		{Name: "T", Type: reflect.TypeFor[int64](), Tag: `gorm:"autoCreateTime:milli"`},
+	}))
+	if err != nil || !s.Fields[1].AutoCreate {
+		t.Errorf("autoCreateTime:milli is off (%v), want on", err)
+	}
+}
+
+// TestAutoIncrementFlagValues: autoincrement:false (and noauto) makes an
+// integer key caller-assigned; noauto:false keeps the default.
+func TestAutoIncrementFlagValues(t *testing.T) {
+	for tag, want := range map[string]bool{
+		`gorm:"primaryKey"`:                            true,
+		`gorm:"primaryKey;autoIncrement"`:              true,
+		`gorm:"primaryKey;autoIncrement:true"`:         true,
+		`gorm:"primaryKey;autoIncrement:false"`:        false,
+		`gorm:"autoIncrement:false"`:                   false,
+		`orm:"id,pk,autoincrement:false"`:              false,
+		`db:"id,pk,autoincrement:false"`:               false,
+		`orm:"id,pk,noauto"`:                           false,
+		`orm:"id,pk,noauto:false"`:                     true,
+		`orm:"id,pk,autoincrement:false,noauto:false"`: false,
+	} {
+		s, err := buildSchema(reflect.StructOf([]reflect.StructField{
+			{Name: "ID", Type: reflect.TypeFor[int64](), Tag: reflect.StructTag(tag)},
+			{Name: "T", Type: reflect.TypeFor[string]()},
+		}))
+		if err != nil || !s.Fields[0].PK {
+			t.Errorf("%s: %v, want a primary key", tag, err)
+			continue
+		}
+		if f := s.Fields[0]; f.Auto != want || f.dialField.AutoIncrement != want {
+			t.Errorf("%s: Auto = %v, want %v", tag, f.Auto, want)
 		}
 	}
 }
