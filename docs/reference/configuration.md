@@ -4,13 +4,14 @@ LiteORM is configured at `Open` time — there is no global default DB and no co
 
 ## Open-time options
 
-The options are functions of type `liteorm.Option`. They are portable — the same three work on every backend, because each backend's `Open` forwards them to `liteorm.New`.
+The options are functions of type `liteorm.Option`. They are portable — the same four work on every backend, because each backend's `Open` forwards them to `liteorm.New`.
 
 | Option | Signature | Effect | Default |
 | --- | --- | --- | --- |
 | `WithLogger` | `WithLogger(l *slog.Logger) Option` | Sets the `slog.Logger` for statement logging. Every statement logs at debug level, so logging is silent unless `l` is enabled for `slog.LevelDebug`. A `nil` logger is replaced with a discard handler. | `slog.Default()` |
 | `WithSQLArgs` | `WithSQLArgs(v bool) Option` | Controls whether bind-argument values appear in statement logs. Pass `false` to log only the argument count when values may be sensitive. Redacts the log only — not observers. | `true` |
 | `WithObserver` | `WithObserver(o ...Observer) Option` | Registers observers invoked around every statement on the DB and on any transaction started from it — the seam for tracing, metrics, or audit. Multiple `WithObserver` options accumulate in registration order. Observers run independently of the log level. | none |
+| `WithPool` | `WithPool(maxOpen, maxIdle int, maxLifetime time.Duration) Option` | Sizes the connection pool: at most `maxOpen` open connections, at most `maxIdle` idle ones, each closed after `maxLifetime`. A zero or negative value leaves that setting as it was. `maxIdle` has no effect on Postgres, whose pgx pool has no idle cap. The last `WithPool` wins. | the driver's pool settings |
 
 ### WithLogger
 
@@ -52,9 +53,19 @@ db, err := sqlite.Open("app.db", liteorm.WithObserver(metrics, tracing))
 
 See [Observability](../guides/observability.md) for full metrics and tracing recipes.
 
+### WithPool
+
+`WithPool` sizes the backend's connection pool the same way on every backend, so pool limits need no driver-specific code:
+
+```go
+db, err := postgres.Open(ctx, dsn, liteorm.WithPool(20, 5, 30*time.Minute))
+```
+
+On the `database/sql` backends (SQLite, MySQL, SQL Server) the three values become `SetMaxOpenConns`, `SetMaxIdleConns` and `SetConnMaxLifetime`. On Postgres, `maxOpen` and `maxLifetime` become the pgx pool's `MaxConns` and `MaxConnLifetime`, overriding the DSN's `pool_max_conns` and `pool_max_conn_lifetime`; pgx keeps released connections idle up to the maximum and closes them after `pool_max_conn_idle_time`, so `maxIdle` does not apply. On SQLite the values override the pool fields of a `gosqlite.Config` passed to `OpenConfig`. A zero value keeps the setting the driver, the DSN or the config already has. Read the result back with `db.Stats()`. A backend that cannot size its pool logs a warning and keeps its default pool.
+
 ## Backend connection arguments
 
-Each backend's `Open` takes the portable options above plus a connection argument that carries the backend's own configuration: a path or a `gosqlite.Config` for SQLite, a DSN for the server backends (TLS, timeouts, driver flags and Postgres pool sizing are DSN parameters). [Connecting to a database](../guides/connecting.md) lists every entry point, including the encrypted, vault and wrapped SQLite variants, and [Backends](backends.md#opening-each-backend) the DSN shapes.
+Each backend's `Open` takes the portable options above plus a connection argument that carries the backend's own configuration: a path or a `gosqlite.Config` for SQLite, a DSN for the server backends (TLS, timeouts, driver flags and Postgres pool sizing are DSN parameters; `WithPool` sizes the pool on every backend). [Connecting to a database](../guides/connecting.md) lists every entry point, including the encrypted, vault and wrapped SQLite variants, and [Backends](backends.md#opening-each-backend) the DSN shapes.
 
 ## Reading configuration back
 
@@ -66,7 +77,7 @@ db.LogArgs()  // the WithSQLArgs setting (true by default)
 db.Dialect()  // the backend's dialect
 ```
 
-A transaction started from the DB carries the same logger, `LogArgs` setting, and observers, so statements inside a transaction log and are observed identically.
+A transaction started from the DB (a `*liteorm.BoundTx`) carries the same logger, `LogArgs` setting, and observers, so statements inside a transaction log and are observed identically; it reports them through the same `Logger()`, `LogArgs()` and `Dialect()` methods.
 
 ## See also
 

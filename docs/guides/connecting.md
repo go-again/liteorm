@@ -120,7 +120,15 @@ These options apply to the connection and to every transaction opened from it. T
 
 ## Driver settings and pools
 
-The server backends take their driver configuration inside the DSN — TLS, timeouts and driver flags are DSN parameters, so there is no separate config struct to pass. Postgres also reads its pgxpool sizing from the DSN (`pool_max_conns`, `pool_min_conns`, …), and `postgres.Pool` returns the pool. The MySQL and SQL Server backends keep `database/sql`'s default pool settings and expose no pool setters. On SQLite, `OpenConfig` takes a `gosqlite.Config` for a custom VFS or explicit pragma and pool control:
+The server backends take their driver configuration inside the DSN — TLS, timeouts and driver flags are DSN parameters, so there is no separate config struct to pass. Size the connection pool of any backend with the portable `liteorm.WithPool(maxOpen, maxIdle, maxLifetime)` option: at most `maxOpen` connections open at once, at most `maxIdle` kept idle, and each closed once it has been open for `maxLifetime`. A zero value leaves that setting as it was:
+
+```go
+db, err := mysql.Open(ctx, dsn,
+	liteorm.WithPool(20, 5, 30*time.Minute), // 20 open, 5 idle, recycled after 30 minutes
+)
+```
+
+Without it, the MySQL and SQL Server backends keep `database/sql`'s default pool settings. Postgres also reads its pgxpool sizing from the DSN (`pool_max_conns`, `pool_min_conns`, …), which `WithPool` overrides where its values are non-zero, and `postgres.Pool` returns the pool. pgx has no idle cap — it keeps released connections idle up to the maximum and closes them after their idle time (`pool_max_conn_idle_time`) — so `maxIdle` has no effect on Postgres. `db.Stats()` reports the resulting pool on every backend. On SQLite, `OpenConfig` takes a `gosqlite.Config` for a custom VFS or explicit pragma and pool control; `WithPool` overrides its pool fields where its values are non-zero:
 
 ```go
 db, err := sqlite.OpenConfig(gosqlite.Config{

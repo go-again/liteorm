@@ -37,7 +37,7 @@ import (
 // WrapDB does not connect: the first statement reaches the server. The
 // returned liteorm.DB owns db: its Close closes the connection pool.
 func WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB {
-	return sqladapter.OpenChecked(db, sqlgen.SQLite, normalizeError, checkRemoteTx, opts...)
+	return liteorm.New(sqladapter.NewPool(db, remoteConfig), sqlgen.SQLite, opts...)
 }
 
 // errRemoteReadOnly refuses a read-only transaction on a remote session. The
@@ -46,6 +46,10 @@ func WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB {
 // transaction — would change a pooled connection on the server that a session
 // ending abnormally leaves query-only for its next user.
 var errRemoteReadOnly = errors.New("sqlite: read-only transactions are not supported on a remote session")
+
+// remoteConfig adapts a remote session: its transactions begin as database/sql
+// ones, after checkRemoteTx.
+var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Check: checkRemoteTx}
 
 // checkRemoteTx refuses transaction options a remote session cannot honour.
 func checkRemoteTx(o liteorm.TxOptions) error {
@@ -95,5 +99,5 @@ func WithRemoteConn[C any](ctx context.Context, db *sql.DB, notSupported error, 
 // yourself. opts (e.g. WithLogger / WithSQLArgs) configure the bound handle, so the
 // caller can inherit the source DB's logging on the pinned connection.
 func WrapConn(sc *sql.Conn, opts ...liteorm.Option) *liteorm.DB {
-	return liteorm.New(&pinnedConn{sc: sc, remote: true}, sqlgen.SQLite, opts...)
+	return liteorm.New(sqladapter.NewConn(sc, remoteConfig), sqlgen.SQLite, opts...)
 }

@@ -31,9 +31,13 @@ func TestNormalizeError(t *testing.T) {
 		t.Error("1205 (lock wait timeout) must not map to ErrDeadlock")
 	}
 	for _, c := range cases {
-		got := normalizeError(&mysqldriver.MySQLError{Number: c.num, Message: "x"})
+		drv := &mysqldriver.MySQLError{Number: c.num, Message: "x"}
+		got := normalizeError(drv)
 		if !errors.Is(got, c.want) {
 			t.Errorf("number %d → %v, want errors.Is %v", c.num, got, c.want)
+		}
+		if want := c.want.Error() + ": " + drv.Error(); got.Error() != want {
+			t.Errorf("number %d: message %q, want %q", c.num, got.Error(), want)
 		}
 	}
 	// 1290 names the server option that refused the statement; only the

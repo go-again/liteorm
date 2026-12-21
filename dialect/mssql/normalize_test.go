@@ -11,9 +11,13 @@ import (
 func TestNormalizeError(t *testing.T) {
 	check := func(num int32, msg string, want error) {
 		t.Helper()
-		got := normalizeError(mssqldriver.Error{Number: num, Message: msg})
+		drv := mssqldriver.Error{Number: num, Message: msg}
+		got := normalizeError(drv)
 		if !errors.Is(got, want) {
 			t.Errorf("number %d (%q) → %v, want errors.Is %v", num, msg, got, want)
+		}
+		if w := want.Error() + ": " + drv.Error(); got.Error() != w {
+			t.Errorf("number %d: message %q, want %q", num, got.Error(), w)
 		}
 	}
 	check(2627, "", liteorm.ErrUniqueViolation)

@@ -10,7 +10,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"strings"
 
 	driver "github.com/go-sql-driver/mysql"
@@ -18,6 +17,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/sqladapter"
+	"liteorm.org/internal/sqlerr"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -98,32 +98,57 @@ func dialectFor(hasExpression bool, version string) dialect.Dialect {
 	return sqlgen.MySQLWithoutFunctionalIndexes
 }
 
+// MySQL and MariaDB server error numbers liteorm classifies.
+const (
+	erDupEntry             = 1062
+	erNoReferencedRow      = 1452 // child row with no parent
+	erRowIsReferenced      = 1451 // parent row still referenced
+	erBadNull              = 1048
+	erCheckViolated        = 3819 // MySQL 8
+	erMariaDBCheckViolated = 4025
+	erLockDeadlock         = 1213 // InnoDB rolled the transaction back
+	erLockWaitTimeout      = 1205 // only the statement failed
+	erLockNowait           = 3572 // NOWAIT lock not acquired; only the statement failed
+	erReadOnlyTransaction  = 1792 // a write in a read-only transaction
+	erReadOnlyMode         = 1836 // the server is in read-only mode
+	erInnoDBReadOnly       = 1874
+	erOptionPreventsStmt   = 1290 // a server option refused the statement (see isReadOnlyOption)
+)
+
+// sentinelByNumber maps a server error number to its liteorm sentinel.
+var sentinelByNumber = map[uint16]error{
+	erDupEntry:             liteorm.ErrUniqueViolation,
+	erNoReferencedRow:      liteorm.ErrForeignKey,
+	erRowIsReferenced:      liteorm.ErrForeignKey,
+	erBadNull:              liteorm.ErrNotNull,
+	erCheckViolated:        liteorm.ErrCheck,
+	erMariaDBCheckViolated: liteorm.ErrCheck,
+	erLockDeadlock:         liteorm.ErrDeadlock,
+	erLockWaitTimeout:      liteorm.ErrLockTimeout,
+	erLockNowait:           liteorm.ErrLockTimeout,
+	erReadOnlyTransaction:  liteorm.ErrReadOnly,
+	erReadOnlyMode:         liteorm.ErrReadOnly,
+	erInnoDBReadOnly:       liteorm.ErrReadOnly,
+}
+
+// isReadOnlyOption reports whether a 1290 error names --read-only or
+// --super-read-only, the only server options that make it a read-only refusal.
+func isReadOnlyOption(my *driver.MySQLError) bool {
+	return my.Number == erOptionPreventsStmt && strings.Contains(my.Message, "read-only option")
+}
+
+// normalizeError maps MySQLError numbers to liteorm sentinels, dual-wrapping so
+// both errors.Is (sentinel) and errors.As (driver error) stay reachable.
 func normalizeError(err error) error {
 	if err == nil {
 		return nil
 	}
 	var my *driver.MySQLError
-	if errors.As(err, &my) {
-		switch my.Number {
-		case 1062:
-			return fmt.Errorf("%w: %w", liteorm.ErrUniqueViolation, err)
-		case 1452, 1451: // child row with no parent / parent row still referenced
-			return fmt.Errorf("%w: %w", liteorm.ErrForeignKey, err)
-		case 1048:
-			return fmt.Errorf("%w: %w", liteorm.ErrNotNull, err)
-		case 3819, 4025: // MySQL 8 / MariaDB CHECK
-			return fmt.Errorf("%w: %w", liteorm.ErrCheck, err)
-		case 1213: // deadlock; InnoDB rolled the transaction back
-			return fmt.Errorf("%w: %w", liteorm.ErrDeadlock, err)
-		case 1205, 3572: // lock wait timeout / NOWAIT lock not acquired; only the statement failed
-			return fmt.Errorf("%w: %w", liteorm.ErrLockTimeout, err)
-		case 1792, 1836, 1874: // write in a read-only transaction / server in read-only mode / InnoDB read-only
-			return fmt.Errorf("%w: %w", liteorm.ErrReadOnly, err)
-		case 1290: // a server option refused the statement; only --read-only and --super-read-only mean read-only
-			if strings.Contains(my.Message, "read-only option") {
-				return fmt.Errorf("%w: %w", liteorm.ErrReadOnly, err)
-			}
-		}
+	if !errors.As(err, &my) {
+		return err
 	}
-	return err
+	if isReadOnlyOption(my) {
+		return sqlerr.Wrap(liteorm.ErrReadOnly, err)
+	}
+	return sqlerr.Classify(sentinelByNumber, my.Number, err)
 }

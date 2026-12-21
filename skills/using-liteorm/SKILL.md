@@ -39,6 +39,8 @@ defer db.Close()
 | MySQL | `mysql.Open(ctx, dsn, ...opts)` |
 | SQL Server | `mssql.Open(ctx, dsn, ...opts)` |
 
+`opts` are portable `liteorm.Option`s: `WithLogger`, `WithSQLArgs`, `WithObserver`, and `WithPool(maxOpen, maxIdle, maxLifetime)` to size the connection pool on every backend (a zero value keeps the driver's or the DSN's setting; Postgres has no idle cap, so `maxIdle` has no effect there).
+
 ## First CRUD
 
 `query` front-end:

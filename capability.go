@@ -10,7 +10,7 @@ import (
 // can, and the front-ends type-assert for it and fall back otherwise. SQLite and
 // MySQL results carry a usable LastInsertIder; the Postgres backend implements BulkInserter
 // (native COPY) and adds LISTEN/NOTIFY; every bundled backend implements
-// ConnPinner. RETURNING/OUTPUT is reached directly via
+// StatsProvider, PoolSizer and ConnPinner. RETURNING/OUTPUT is reached directly via
 // QueryContext, gated by the dialect's Feature bits, so it needs no interface.
 
 // LastInsertIder is the last-insert id of a write's Result. It is meaningful
@@ -61,6 +61,16 @@ type StatsProvider interface {
 	Stats() PoolStats
 }
 
+// PoolSizer is implemented by backends whose connection pool can be sized: the
+// SQLite, MySQL and SQL Server backends size their database/sql pool, and the
+// Postgres backend the configuration it builds its pgx pool from. New calls
+// SizePool with the values of a WithPool option, each zero where the setting is
+// to stay as it is, and a backend whose pool is built after New returns applies
+// them when it builds it.
+type PoolSizer interface {
+	SizePool(maxOpen, maxIdle int, maxLifetime time.Duration)
+}
+
 // ConnPinner is implemented by backends that can run work on one dedicated
 // connection of their pool. RunOnConn takes a connection, calls fn with a
 // Querier bound to exactly that connection (a Beginner too, so transactions
@@ -94,6 +104,6 @@ func (db *DB) RunPinned(ctx context.Context, fn func(pinned *DB) error) error {
 		return ErrNoConnPinning
 	}
 	return p.RunOnConn(ctx, func(q Querier) error {
-		return fn(&DB{q: q, d: db.d, log: db.log, logArgs: db.logArgs, observers: db.observers})
+		return fn(&DB{handle: db.handle, q: q})
 	})
 }

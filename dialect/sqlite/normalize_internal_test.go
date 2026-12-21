@@ -50,6 +50,9 @@ func TestNormalizeError_Codes(t *testing.T) {
 			if !errors.Is(err, c.want) {
 				t.Fatalf("code %d: err = %v, want %v", c.code, err, c.want)
 			}
+			if want := c.want.Error() + ": " + codeErr(c.code).Error(); err.Error() != want {
+				t.Fatalf("code %d: message %q, want %q", c.code, err.Error(), want)
+			}
 			var ce codeErr
 			if !errors.As(err, &ce) {
 				t.Fatalf("code %d: driver error not reachable via errors.As", c.code)
