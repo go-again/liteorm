@@ -1,0 +1,83 @@
+package orm
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// taggedModel returns a struct type with a key and one string field T that
+// carries tag.
+func taggedModel(tag string) reflect.Type {
+	return reflect.StructOf([]reflect.StructField{
+		{Name: "ID", Type: reflect.TypeFor[int64]()},
+		{Name: "T", Type: reflect.TypeFor[string](), Tag: reflect.StructTag(tag)},
+	})
+}
+
+// TestUniqueFlagValues: unique is a flag in both tags; a value that is not a
+// boolean is an error that points at uniqueIndex.
+func TestUniqueFlagValues(t *testing.T) {
+	for value, want := range map[string]bool{
+		"unique": true, "unique:": true, "unique:true": true, "UNIQUE:True": true,
+		"unique:false": false, "unique:FALSE": false,
+	} {
+		for _, tag := range []string{`orm:"t,` + value + `"`, `gorm:"` + value + `"`} {
+			s, err := buildSchema(taggedModel(tag))
+			if err != nil || s.Fields[1].Unique != want {
+				t.Errorf("%s: Unique = %v, %v; want %v", tag, err == nil && s.Fields[1].Unique, err, want)
+			}
+		}
+	}
+	for _, tag := range []string{`orm:"t,unique:idx_t"`, `gorm:"unique:idx_t"`} {
+		_, err := buildSchema(taggedModel(tag))
+		const want = `orm: field T: unique takes no value (got "idx_t"); name a unique index with uniqueIndex:<name>`
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %s", tag, err, want)
+		}
+	}
+}
+
+// TestDedupFlagValues: the lob tag's dedup flag takes every boolean spelling.
+func TestDedupFlagValues(t *testing.T) {
+	field := func(tag string) reflect.StructField {
+		return reflect.StructField{Name: "Blob", Type: lobType, Tag: reflect.StructTag(tag)}
+	}
+	for value, want := range map[string]bool{
+		"dedup": true, "dedup=": true, "dedup=on": true, "dedup=TRUE": true, "dedup=yes": true, "dedup=1": true,
+		"dedup=off": false, "dedup=false": false, "dedup=No": false, "dedup=0": false,
+	} {
+		lf, err := lobOptions(field(`lob:"` + value + `"`))
+		if err != nil || lf.Dedup != want {
+			t.Errorf("%s: Dedup = %v, %v; want %v", value, lf.Dedup, err, want)
+		}
+	}
+	_, err := lobOptions(field(`lob:"dedup=maybe"`))
+	if want := `orm: LOB field "Blob": bad dedup value "maybe": want on|off`; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %s", err, want)
+	}
+}
+
+// TestRelationOptions: a relation reads its orm tag when it has one, else its
+// gorm tag; a value beats an empty option, and in an orm tag the canonical
+// spelling beats an alias.
+func TestRelationOptions(t *testing.T) {
+	for tag, want := range map[string]map[string]string{
+		`orm:"m2m"`:                                  {"m2m": ""},
+		`orm:"m2m,m2m:user_roles"`:                   {"m2m": "user_roles"},
+		`orm:"fk:a,foreignkey:b"`:                    {"fk": "a"},
+		`orm:"foreignkey:b,fk:a"`:                    {"fk": "a"},
+		`orm:"fk:a,fk:b"`:                            {"fk": "b"},
+		`orm:"fk:,foreignkey:b"`:                     {"fk": "b"},
+		`orm:"fk:a" gorm:"foreignKey:b;many2many:x"`: {"fk": "a"},
+		`gorm:"foreignKey:a;fk:b"`:                   {"fk": "b"},
+		`gorm:"many2many:ur; joinForeignKey : u ;joinReferences:r"`: {"m2m": "ur", "joinfk": "u", "joinref": "r"},
+		`gorm:"constraint:OnDelete:CASCADE;;"`:                      {"constraint": "OnDelete:CASCADE"},
+		`db:"x"`:                                                    {},
+	} {
+		got := relationOptions(reflect.StructField{Name: "R", Tag: reflect.StructTag(tag)})
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %v, want %v", tag, got, want)
+		}
+	}
+}
