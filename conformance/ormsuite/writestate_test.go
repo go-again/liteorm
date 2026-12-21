@@ -60,3 +60,32 @@ func TestAssociationAppendZeroKeyTarget(t *testing.T) {
 		t.Errorf("many-to-many Count after a rejected Append = %d, want 0", n)
 	}
 }
+
+// Linking to an owner that was never created is an error, and the target keeps
+// the owner it has.
+func TestAssociationAppendZeroKeyOwner(t *testing.T) {
+	ctx := context.Background()
+	u := seedUser(t, "assoc-zero-owner", Config{})
+	p := &Pet{Name: "azo-p1"}
+	mustCreate(t, p)
+	pets, err := orm.Assoc[User, Pet](DB, "Pets", u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pets.Append(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	unsaved, err := orm.Assoc[User, Pet](DB, "Pets", &User{Name: "azo-unsaved"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unsaved.Append(ctx, p); err == nil {
+		t.Error("Append to an unsaved owner succeeded")
+	}
+	if err := unsaved.Replace(ctx, p); err == nil {
+		t.Error("Replace on an unsaved owner succeeded")
+	}
+	if n, err := pets.Count(ctx); err != nil || n != 1 {
+		t.Errorf("Count on the original owner = %d, %v; want 1", n, err)
+	}
+}

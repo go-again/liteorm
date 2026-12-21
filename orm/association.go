@@ -83,19 +83,38 @@ func (a *Association[P, C]) targetPKValues(op string, targets []*C) ([]any, erro
 	return vals, nil
 }
 
-// linkTargets returns the key value that links each target to the owner — the
-// junction table's target key for many-to-many, the primary key otherwise — and
-// rejects the call before anything is written when a target is nil or its key is
-// zero (a target that was never created).
-func (a *Association[P, C]) linkTargets(op string, targets []*C) ([]any, error) {
+// linkTargets returns the owner's key and the key value that links each target to
+// it — the junction table's target key for many-to-many, the primary key
+// otherwise — and rejects the call before anything is written when the owner or
+// a target is nil or has a zero key (it was never created).
+func (a *Association[P, C]) linkTargets(op string, targets []*C) (ownerKey any, keys []any, err error) {
 	kf := a.cs.fieldByColumn(a.rel.TargetKey)
 	if a.rel.Kind != RelManyToMany {
 		if err := a.cs.requireSinglePK(a.on(op)); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		kf = a.cs.PK
 	}
-	return linkKeys(a.on(op), kf, targets)
+	ownerKey, err = linkOwnerKey(a.on(op), a.ps.fieldByColumn(a.rel.OwnerKey), a.owner)
+	if err != nil {
+		return nil, nil, err
+	}
+	keys, err = linkKeys(a.on(op), kf, targets)
+	return ownerKey, keys, err
+}
+
+// linkOwnerKey returns the owner's value of the key field kf. A nil owner, or one
+// whose key is zero, is an error naming op: linking to it would take the targets
+// from the owner they have.
+func linkOwnerKey[P any](op string, kf *Field, owner *P) (any, error) {
+	if owner == nil {
+		return nil, fmt.Errorf("orm: %s: the owner is a nil *%s", op, reflect.TypeFor[P]())
+	}
+	fv := reflect.ValueOf(owner).Elem().FieldByIndex(kf.Index)
+	if fv.IsZero() {
+		return nil, fmt.Errorf("orm: %s: the owner has a zero key %q; create it before linking to it", op, kf.Column)
+	}
+	return fv.Interface(), nil
 }
 
 // linkKeys returns each target's value of the key field kf. A nil target, or
@@ -170,9 +189,9 @@ func (a *Association[P, C]) polymorphicWhere(where string, args []any) (string, 
 
 // Append links targets to the owner. For many-to-many it inserts junction rows
 // (idempotent, like Attach); for has-many and has-one it points each target's
-// foreign key at the owner. Targets must already exist: a nil target, or one
-// whose key is zero, is an error naming its position, returned before anything
-// is written.
+// foreign key at the owner. Both sides must already exist: a nil or zero-key
+// owner, or a nil or zero-key target (named by its position), is an error
+// returned before anything is written.
 func (a *Association[P, C]) Append(ctx context.Context, targets ...*C) error {
 	return a.link(ctx, "Append", targets)
 }
@@ -181,14 +200,13 @@ func (a *Association[P, C]) link(ctx context.Context, op string, targets []*C) e
 	if len(targets) == 0 {
 		return nil
 	}
-	pkVals, err := a.linkTargets(op, targets)
+	ownerKey, pkVals, err := a.linkTargets(op, targets)
 	if err != nil {
 		return err
 	}
 	if a.rel.Kind == RelManyToMany {
 		return Attach[P, C](ctx, a.sess, a.rel.GoName, a.owner, targets...)
 	}
-	ownerKey := a.ownerKeyVal()
 	d := a.sess.Dialect()
 	set := []sqlgen.SetClause{{Column: a.rel.TargetKey, Arg: ownerKey}}
 	if a.rel.PolymorphicType != "" { // stamp the owner type alongside the owner id
@@ -279,7 +297,7 @@ func (a *Association[P, C]) Clear(ctx context.Context) error {
 }
 
 // Replace clears the association and then appends targets — the set becomes
-// exactly targets. A nil or zero-key target is an error returned before the
+// exactly targets. A nil or zero-key owner or target is an error returned before the
 // association is cleared. On a *liteorm.DB session it runs the clear and the
 // append in one transaction, so a failed append leaves the original links in
 // place. On any other session, such as a transaction, it runs on that session as
@@ -297,7 +315,7 @@ func (a *Association[P, C]) Replace(ctx context.Context, targets ...*C) error {
 }
 
 func (a *Association[P, C]) replace(ctx context.Context, targets []*C) error {
-	if _, err := a.linkTargets("Replace", targets); err != nil {
+	if _, _, err := a.linkTargets("Replace", targets); err != nil {
 		return err
 	}
 	if err := a.Clear(ctx); err != nil {

@@ -195,8 +195,8 @@ func (r *typedKeyRows) Scan(dest ...any) error {
 }
 
 // m2mLink resolves the join-table context for a many-to-many relation: the
-// relation, the owner's key value, the target key field, and the dialect.
-func m2mLink[P any, C any](sess liteorm.Session, field string, owner *P) (*Relation, any, *Field, dialect.Dialect, error) {
+// relation, each side's key field, and the dialect.
+func m2mLink[P any, C any](sess liteorm.Session, field string) (rel *Relation, ownerField, targetField *Field, d dialect.Dialect, err error) {
 	ps, err := SchemaOf[P]()
 	if err != nil {
 		return nil, nil, nil, nil, err
@@ -209,8 +209,7 @@ func m2mLink[P any, C any](sess liteorm.Session, field string, owner *P) (*Relat
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	ownerKey := reflect.ValueOf(owner).Elem().FieldByIndex(ps.fieldByColumn(rel.OwnerKey).Index).Interface()
-	return rel, ownerKey, cs.fieldByColumn(rel.TargetKey), sess.Dialect(), nil
+	return rel, ps.fieldByColumn(rel.OwnerKey), cs.fieldByColumn(rel.TargetKey), sess.Dialect(), nil
 }
 
 // Attach inserts many-to-many links from owner to each target in the relation's
@@ -218,15 +217,23 @@ func m2mLink[P any, C any](sess liteorm.Session, field string, owner *P) (*Relat
 // clause on the (owner, target) key columns, so re-attaching an existing pair is a
 // no-op that raises no error and leaves an enclosing transaction usable. The join
 // table needs a primary key or unique constraint over those two columns, which
-// AutoMigrate creates. Targets must already exist: a nil target, or one whose key
-// is zero, is an error naming its position, returned before any link is
-// inserted.
+// AutoMigrate creates. Both sides must already exist: a nil or zero-key owner, or
+// a nil or zero-key target (named by its position), is an error returned before
+// any link is inserted.
 func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field string, owner *P, targets ...*C) error {
-	rel, ownerKey, tkField, d, err := m2mLink[P, C](sess, field, owner)
+	rel, okField, tkField, d, err := m2mLink[P, C](sess, field)
 	if err != nil {
 		return err
 	}
-	keys, err := linkKeys("Attach on "+reflect.TypeFor[P]().Name()+"."+field, tkField, targets)
+	if len(targets) == 0 {
+		return nil
+	}
+	op := "Attach on " + reflect.TypeFor[P]().Name() + "." + field
+	ownerKey, err := linkOwnerKey(op, okField, owner)
+	if err != nil {
+		return err
+	}
+	keys, err := linkKeys(op, tkField, targets)
 	if err != nil {
 		return err
 	}
@@ -252,10 +259,11 @@ func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 // Detach removes many-to-many links from owner to each target. Removing a link
 // that does not exist is a no-op.
 func Detach[P any, C any](ctx context.Context, sess liteorm.Session, field string, owner *P, targets ...*C) error {
-	rel, ownerKey, tkField, d, err := m2mLink[P, C](sess, field, owner)
+	rel, okField, tkField, d, err := m2mLink[P, C](sess, field)
 	if err != nil {
 		return err
 	}
+	ownerKey := reflect.ValueOf(owner).Elem().FieldByIndex(okField.Index).Interface()
 	ofk := string(d.QuoteIdent(nil, rel.OwnerFK))
 	tfk := string(d.QuoteIdent(nil, rel.TargetFK))
 	for _, tgt := range targets {

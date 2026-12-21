@@ -209,3 +209,59 @@ func TestAssociationLinkRejectsZeroKeyTarget(t *testing.T) {
 		})
 	}
 }
+
+// Linking to an owner that was never created, or to a nil owner, is an error
+// that runs nothing: it would take the targets away from the owner they have.
+func TestAssociationLinkRejectsZeroKeyOwner(t *testing.T) {
+	ctx := context.Background()
+	link := map[string]func(*recordSession, *asOwner) error{
+		"Append on asOwner.Items": func(rec *recordSession, o *asOwner) error {
+			a, err := Assoc[asOwner, asItem](rec, "Items", o)
+			if err != nil {
+				return err
+			}
+			return a.Append(ctx, &asItem{ID: 5})
+		},
+		"Replace on asOwner.Items": func(rec *recordSession, o *asOwner) error {
+			a, err := Assoc[asOwner, asItem](rec, "Items", o)
+			if err != nil {
+				return err
+			}
+			return a.Replace(ctx, &asItem{ID: 5})
+		},
+		"Append on asOwner.Tags": func(rec *recordSession, o *asOwner) error {
+			a, err := Assoc[asOwner, asTag](rec, "Tags", o)
+			if err != nil {
+				return err
+			}
+			return a.Append(ctx, &asTag{ID: 5})
+		},
+		"Replace on asOwner.Tags": func(rec *recordSession, o *asOwner) error {
+			a, err := Assoc[asOwner, asTag](rec, "Tags", o)
+			if err != nil {
+				return err
+			}
+			return a.Replace(ctx, &asTag{ID: 5})
+		},
+		"Attach on asOwner.Tags": func(rec *recordSession, o *asOwner) error {
+			return Attach[asOwner, asTag](ctx, rec, "Tags", o, &asTag{ID: 5})
+		},
+	}
+	for name, run := range link {
+		for want, owner := range map[string]*asOwner{
+			`the owner has a zero key "id"`:   {},
+			"the owner is a nil *orm.asOwner": nil,
+		} {
+			t.Run(name+"/"+want, func(t *testing.T) {
+				rec := &recordSession{d: sqlgen.SQLite}
+				err := run(rec, owner)
+				if err == nil || !strings.HasPrefix(err.Error(), "orm: "+name+": "+want) {
+					t.Errorf("err = %v, want it to start with %q", err, "orm: "+name+": "+want)
+				}
+				if len(rec.stmts) != 0 {
+					t.Errorf("statements ran: %q", rec.stmts)
+				}
+			})
+		}
+	}
+}
