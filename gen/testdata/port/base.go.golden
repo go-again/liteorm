@@ -1,0 +1,60 @@
+package models
+
+import (
+	"net/http"
+	"sync"
+
+	"example.com/shared"
+	"gorm.io/gorm"
+)
+
+// Base carries the key of several models.
+type Base struct {
+	ID        uint         `orm:"id,pk,autoincrement"`
+	TLSMode   string       `orm:"tls_mode"`
+	DeletedAt sql.NullTime `orm:"deleted_at,index,soft_delete" json:"deleted_at"`
+}
+
+type Alias = Base
+
+type Soft = gorm.DeletedAt
+
+type (
+	Kind  string
+	Audit struct {
+		IPAddr string `json:"ip" orm:"ip_addr"`
+		By     string `orm:"by,size:64"`
+	}
+	APIToken struct {
+		ID    uint
+		Value string `orm:"value,uniqueindex:idx_tok:2,notnull"`
+	}
+)
+
+// TableName returns the table GORM created for Audit.
+func (Audit) TableName() string { return "audits" }
+
+// TableName returns the table GORM created for APIToken.
+func (APIToken) TableName() string { return "api_tokens" }
+
+type Remote struct {
+	shared.Model
+	HTTPHost string
+	APIKey   string
+}
+
+type Plain struct {
+	http.Client
+	mu       sync.Mutex
+	HTTPHost string
+}
+
+type Variant struct {
+	ID      uint
+	TLSMode string
+}
+
+type Payload struct {
+	TLSMode string
+	Note    string `orm:"note,type:text"`
+}

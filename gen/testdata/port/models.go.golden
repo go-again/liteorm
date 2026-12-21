@@ -1,0 +1,103 @@
+package models
+
+import (
+	"time"
+
+	"example.com/geo"
+	"gorm.io/gorm"
+)
+
+type APIUser struct {
+	Alias
+	APIKey     string `orm:"api_key"`
+	URLA, URL  string
+	OwnerID    uint
+	ALBOwner   *APIToken  `orm:"fk:alb_owner_id"`
+	ALBOwnerID uint       `orm:"alb_owner_id"`
+	Tokens     []APIToken `orm:"tokens,fk:OwnerID,references:ID"`
+	Roles      []Role     `orm:"roles,m2m:user_roles,joinfk:UserID,joinref:RoleID"`
+	Place      geo.Point
+	HTTPPlace  geo.Point
+	Home       Audit        `orm:"home,embedded,embeddedprefix:home_,fk:api_user_id"`
+	Extra      Payload      `orm:"extra,codec:json,fk:api_user_id"`
+	Meta       Payload      `orm:"meta,codec:json"`
+	Gone       sql.NullTime `orm:"gone,soft_delete"`
+	RemovedAt  sql.NullTime `orm:"removed_at,soft_delete"`
+}
+
+// TableName returns the table GORM created for APIUser.
+func (APIUser) TableName() string { return "api_users" }
+
+type Role struct {
+	ID       uint   `orm:"id,pk"`
+	Name     string `orm:"name,unique"`
+	OwnerTLS []Rule
+}
+
+// TableName returns the table GORM created for Role.
+func (Role) TableName() string { return "roles" }
+
+type Rule struct {
+	gorm.Model
+	Price   float64   `gorm:"type:decimal(10,2);default:'a,b'"`
+	Total   float64   `orm:"total,index:idx_total"`
+	Kind    Kind      `gorm:"check:kind_ok,kind IN ('a','b')"`
+	Age     int       `orm:"age,check:age > 0,default:1,notnull"`
+	Live    string    `gorm:"uniqueIndex:idx_live,where:gone IS NULL"`
+	Sort    string    `orm:"sort,index:idx_sort,unique"`
+	Made    time.Time `orm:"made,autocreatetime"`
+	Edited  time.Time `orm:"edited,autoupdatetime"`
+	Once    string    `gorm:"<-:create"`
+	OnceIdx string    `orm:"once_idx,index:idx_once"`
+	Read    string    `orm:"read,readonly"`
+	Hidden  string    `orm:"hidden,readonly,writeonly"`
+	Write   string    `orm:"write,writeonly"`
+	Skip    string    `orm:"-"`
+	SkipAll string    `orm:"-"`
+	NoMig   string    `orm:"no_mig,nomigrate"`
+	Odd     string
+	Codec   []string `orm:"codec,codec:json" yaml:"codec"`
+	Off     int      `orm:"off,autoincrement,size:max"`
+	Esc     string   `orm:"esc,default:'a;b'"`
+	Title   string
+	Both    string `orm:"both,size:8" orm:"both"`
+}
+
+// TableName returns the table GORM created for Rule.
+func (Rule) TableName() string { return "rules" }
+
+type Legacy struct {
+	ID uint
+}
+
+func (Legacy) TableName() string { return "old" }
+
+type LegacyWithRole struct {
+	Legacy
+	Role string
+}
+
+type Tagged struct {
+	APIToken
+	SSHPort int `orm:"ssh_port"`
+	Named   struct {
+		Inner string `orm:"inner,size:3"`
+	}
+	Bad string `gorm:broken`
+}
+
+// TableName returns the table GORM created for Tagged.
+func (Tagged) TableName() string { return "taggeds" }
+
+type Generic[T any] struct {
+	ID   uint
+	URLs T
+}
+
+type Variant struct {
+	ID      uint
+	TLSMode string `orm:"tls_mode"`
+}
+
+// TableName returns the table GORM created for Variant.
+func (Variant) TableName() string { return "variants" }

@@ -1,6 +1,7 @@
 package gen
 
 import (
+	"bytes"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -279,4 +280,27 @@ func constValue(t *testing.T, f *ast.File, name string) string {
 	}
 	t.Fatalf("no constant %s", name)
 	return ""
+}
+
+// Every command constant emits a function; any other value is an error rather
+// than an exec.
+func TestWriteQueriesUnknownCommand(t *testing.T) {
+	for _, cmd := range []QueryCmd{CmdOne, CmdMany, CmdExec, CmdExecRows, CmdExecResult, CmdExecLastID} {
+		var buf bytes.Buffer
+		if err := WriteQueries(&buf, "db", []Query{{Name: "Q", Cmd: cmd, SQL: "SELECT 1", Result: "int64"}}); err != nil {
+			t.Errorf("WriteQueries(:%s): %v", cmd, err)
+		} else if !strings.Contains(buf.String(), "func Q(") {
+			t.Errorf("WriteQueries(:%s) emitted no function:\n%s", cmd, buf.String())
+		}
+	}
+	for _, cmd := range []QueryCmd{"batchexec", ""} {
+		var buf bytes.Buffer
+		err := WriteQueries(&buf, "db", []Query{{Name: "Q", Cmd: cmd, SQL: "SELECT 1"}})
+		if err == nil || !strings.Contains(err.Error(), `gen: query "Q" has unknown command "`+string(cmd)+`"`) {
+			t.Errorf("WriteQueries with command %q: err = %v, want an unknown-command error", cmd, err)
+		}
+		if buf.Len() > 0 {
+			t.Errorf("WriteQueries with command %q wrote:\n%s", cmd, buf.String())
+		}
+	}
 }

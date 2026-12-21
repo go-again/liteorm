@@ -1,9 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
-	"go/format"
+	"io"
 	"strings"
 
 	"liteorm.org/cmd/sqlc-gen-liteorm/plugin"
@@ -36,64 +37,79 @@ func generate(req *plugin.GenerateRequest) (*plugin.GenerateResponse, error) {
 		name = "query.liteorm.go"
 	}
 
-	src, err := emit(pkg, req.GetQueries())
-	if err != nil {
+	var out bytes.Buffer
+	if err := emit(&out, pkg, req.GetQueries()); err != nil {
 		return nil, err
 	}
-	formatted, err := format.Source([]byte(src))
-	if err != nil {
-		return nil, fmt.Errorf("sqlc-gen-liteorm: formatting output: %w\n%s", err, src)
-	}
 	return &plugin.GenerateResponse{
-		Files: []*plugin.File{{Name: name, Contents: formatted}},
+		Files: []*plugin.File{{Name: name, Contents: out.Bytes()}},
 	}, nil
 }
 
-func emit(pkg string, queries []*plugin.Query) (string, error) {
+// emit writes the file for queries to w: each query's row struct, if it needs
+// one, its SQL constant and its function.
+func emit(w io.Writer, pkg string, queries []*plugin.Query) error {
 	var body strings.Builder
-	needTime := false
-	var emitted []gen.Query
-
+	out := make([]gen.Query, 0, len(queries))
+	var rowTypes []string // Go types of the row struct fields
 	for _, q := range queries {
-		cmd := gen.QueryCmd(strings.TrimPrefix(q.GetCmd(), ":")) // sqlc cmds are ":one"/":many"/…
-
-		// Result type: a generated row struct for multi-column reads, a scalar
-		// for one. A zero-column :one/:many is degenerate — treat it as :exec.
-		result := ""
-		if cmd == gen.CmdOne || cmd == gen.CmdMany {
-			cols := q.GetColumns()
-			switch len(cols) {
-			case 0:
-				cmd = gen.CmdExec
-			case 1:
-				result, needTime = goType(cols[0], needTime)
-			default:
-				if dup := duplicateColumn(cols); dup != "" {
-					return "", fmt.Errorf("sqlc-gen-liteorm: query %s returns more than one column named %q; rows are read into the row struct by column name, so give each its own name with an alias (a.%s AS a_%s)", q.GetName(), dup, dup, dup)
-				}
-				rowName := q.GetName() + "Row"
-				emitRowStruct(&body, rowName, cols, &needTime)
-				result = rowName
+		cmd, result, fields, err := resultFor(q)
+		if err != nil {
+			return err
+		}
+		if len(fields) > 0 {
+			emitRowStruct(&body, result, fields)
+			for _, f := range fields {
+				rowTypes = append(rowTypes, f.GoType)
 			}
 		}
-
-		// Parameters → typed args; gen.EmitQuery makes their names unique.
-		gq := gen.Query{Name: q.GetName(), Cmd: cmd, SQL: strings.TrimSpace(q.GetText()), Result: result}
-		for i, p := range q.GetParams() {
-			at, nt := goType(p.GetColumn(), needTime)
-			needTime = nt
-			gq.Args = append(gq.Args, gen.QueryArg{Name: argName(p, i), Type: at})
+		gq := gen.Query{Name: q.GetName(), Cmd: cmd, SQL: strings.TrimSpace(q.GetText()), Result: result, Args: argsFor(q)}
+		if err := gen.EmitQuery(&body, gq); err != nil {
+			return fmt.Errorf("sqlc-gen-liteorm: %w", err)
 		}
-		gen.EmitQuery(&body, gq)
-		emitted = append(emitted, gq)
+		out = append(out, gq)
 	}
 
-	im := gen.ImportsFor(emitted)
-	im.Time = im.Time || needTime // a row struct field may need it too
-	var h strings.Builder
-	gen.EmitHeader(&h, "sqlc-gen-liteorm", pkg, im)
-	h.WriteString(body.String())
-	return h.String(), nil
+	im := gen.ImportsFor(out)
+	for _, t := range rowTypes {
+		im.AddType(t)
+	}
+	if err := gen.WriteFile(w, "sqlc-gen-liteorm", pkg, im, body.String()); err != nil {
+		return fmt.Errorf("sqlc-gen-liteorm: %w", err)
+	}
+	return nil
+}
+
+// resultFor returns the command and Go result type of q, whose sqlc command is
+// ":one", ":many", …. A read of one column returns a scalar; one of several
+// returns the row struct <Name>Row, whose fields are returned with it. A read of
+// no columns is an exec.
+func resultFor(q *plugin.Query) (cmd gen.QueryCmd, result string, fields []gen.Field, err error) {
+	cmd = gen.QueryCmd(strings.TrimPrefix(q.GetCmd(), ":"))
+	if cmd != gen.CmdOne && cmd != gen.CmdMany {
+		return cmd, "", nil, nil
+	}
+	cols := q.GetColumns()
+	switch len(cols) {
+	case 0:
+		return gen.CmdExec, "", nil, nil
+	case 1:
+		return cmd, goType(cols[0]), nil, nil
+	}
+	if dup := duplicateColumn(cols); dup != "" {
+		return "", "", nil, fmt.Errorf("sqlc-gen-liteorm: query %s returns more than one column named %q; rows are read into the row struct by column name, so give each its own name with an alias (a.%s AS a_%s)", q.GetName(), dup, dup, dup)
+	}
+	return cmd, q.GetName() + "Row", rowFields(cols), nil
+}
+
+// argsFor returns the typed parameters of q, named after their columns;
+// gen.EmitQuery makes the names unique.
+func argsFor(q *plugin.Query) []gen.QueryArg {
+	var args []gen.QueryArg
+	for i, p := range q.GetParams() {
+		args = append(args, gen.QueryArg{Name: argName(p, i), Type: goType(p.GetColumn())})
+	}
+	return args
 }
 
 // duplicateColumn returns the first column name that occurs more than once in
@@ -109,17 +125,24 @@ func duplicateColumn(cols []*plugin.Column) string {
 	return ""
 }
 
-// emitRowStruct writes the row struct for a multi-column read, whose column
+// rowFields returns the fields of the row struct for a read of cols, whose
 // names are distinct. Each field is named after its column, made unique within
-// the struct (UserID, UserID2, …) when two columns map to one Go name
-// (user_id, "User_ID"), and tagged with the column name.
-func emitRowStruct(b *strings.Builder, name string, cols []*plugin.Column, needTime *bool) {
+// the struct (UserID, UserID2, …) when two columns map to one Go name (user_id,
+// "User_ID").
+func rowFields(cols []*plugin.Column) []gen.Field {
+	fields := make([]gen.Field, len(cols))
+	var names gen.Idents
+	for i, c := range cols {
+		fields[i] = gen.Field{GoName: names.Unique(gen.GoName(c.GetName())), Column: c.GetName(), GoType: goType(c)}
+	}
+	return fields
+}
+
+// emitRowStruct writes the row struct name, each field tagged with its column.
+func emitRowStruct(b *strings.Builder, name string, fields []gen.Field) {
 	fmt.Fprintf(b, "type %s struct {\n", name)
-	var fields gen.Idents
-	for _, c := range cols {
-		gt, nt := goType(c, *needTime)
-		*needTime = nt
-		fmt.Fprintf(b, "\t%s %s `db:%q`\n", fields.Unique(gen.GoName(c.GetName())), gt, c.GetName())
+	for _, f := range fields {
+		fmt.Fprintf(b, "\t%s %s `db:%q`\n", f.GoName, f.GoType, f.Column)
 	}
 	b.WriteString("}\n\n")
 }

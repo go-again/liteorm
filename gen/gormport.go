@@ -1,6 +1,7 @@
 package gen
 
 import (
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/format"
@@ -10,7 +11,6 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -117,150 +117,289 @@ func PortPackage(files map[string][]byte) (map[string][]byte, []Note, error) {
 		parsed = append(parsed, f)
 	}
 
-	var notes []Note
-	edits := map[string][]edit{}
-	var rewroteType []string // files whose gorm.DeletedAt fields became sql.NullTime
-	pos := func(p token.Pos) string {
-		pp := fset.Position(p)
-		if pp.Filename == "" {
-			return fmt.Sprintf("%d:%d", pp.Line, pp.Column)
-		}
-		return fmt.Sprintf("%s:%d:%d", pp.Filename, pp.Line, pp.Column)
-	}
-	// addEdit records an edit of the file holding position at.
-	addEdit := func(at token.Pos, start, end int, text string) {
-		file := fset.Position(at).Filename
-		edits[file] = append(edits[file], edit{start, end, text})
-	}
-	off := func(p token.Pos) int { return fset.Position(p).Offset }
-	decls := collectTypes(parsed)
-
+	p := &porter{fset: fset, decls: collectTypes(parsed), edits: map[string][]edit{}}
 	for _, f := range parsed {
 		ast.Inspect(f, func(n ast.Node) bool {
-			st, ok := n.(*ast.StructType)
-			if !ok || st.Fields == nil {
-				return true
-			}
-			model, isModel := decls.models[st]
-			_, isMixin := decls.mixins[st]
-			for _, field := range st.Fields.List {
-				if len(field.Names) == 0 { // embedded
-					if decls.isGormType(field.Type, "Model") {
-						notes = append(notes, Note{pos(field.Pos()),
-							`replace embedded gorm.Model with explicit fields: ID int64; ` +
-								`CreatedAt time.Time ` + "`" + `orm:"created_at,autocreatetime"` + "`" + `; ` +
-								`UpdatedAt time.Time ` + "`" + `orm:"updated_at,autoupdatetime"` + "`" + `; ` +
-								`DeletedAt sql.NullTime ` + "`" + `orm:"deleted_at,soft_delete"` + "`"})
-					}
-					continue
-				}
-				fieldName := field.Names[0].Name
-
-				softDelete := false
-				if decls.isGormType(field.Type, "DeletedAt") {
-					addEdit(field.Pos(), off(field.Type.Pos()), off(field.Type.End()), "sql.NullTime")
-					softDelete = true
-					if file := fset.Position(field.Pos()).Filename; !slices.Contains(rewroteType, file) {
-						rewroteType = append(rewroteType, file)
-					}
-					msg := `field type gorm.DeletedAt rewritten to sql.NullTime (ensure the "database/sql" import is present)`
-					if id, ok := field.Type.(*ast.Ident); ok {
-						msg = fmt.Sprintf(`field type %s (= gorm.DeletedAt) rewritten to sql.NullTime (ensure the "database/sql" import is present; remove the alias %s once nothing else uses it)`, id.Name, id.Name)
-					}
-					notes = append(notes, Note{pos(field.Type.Pos()), msg})
-				}
-
-				gormContent, hasGorm := "", false
-				if field.Tag != nil {
-					if raw, uerr := strconv.Unquote(field.Tag.Value); uerr == nil {
-						gormContent, hasGorm = reflect.StructTag(raw).Lookup("gorm")
-					}
-				}
-				if !hasGorm && !softDelete {
-					if isModel || isMixin {
-						e, ns := nameUntagged(model, st, field, decls)
-						if e != "" {
-							addEdit(field.Pos(), off(field.Type.End()), off(field.End()), " "+rewriteTag(field.Tag, e))
-						}
-						for _, m := range ns {
-							notes = append(notes, Note{pos(field.Pos()), m})
-						}
-					}
-					continue
-				}
-				// Some gorm settings have no orm-tag form, and dropping them would
-				// change the schema; such a field keeps its gorm tag, which the orm
-				// package reads natively (see gormTagKept).
-				if reason := gormTagKept(gormContent); reason != "" && !softDelete {
-					notes = append(notes, Note{pos(field.Pos()), fmt.Sprintf("kept the gorm tag on %s: %s", fieldName, reason)})
-					continue
-				}
-
-				ormContent, ns := portGormContent(fieldName, gormContent, softDelete)
-				if isModel && ormContent != "-" && !explicitRelationKeys(gormContent) {
-					if fk := relationFK(model, st, field, decls); fk != "" {
-						ormContent += ",fk:" + fk
-					}
-				}
-				for _, m := range ns {
-					notes = append(notes, Note{pos(field.Pos()), m})
-				}
-				newTag := rewriteTag(field.Tag, ormContent)
-				switch {
-				case field.Tag != nil:
-					addEdit(field.Pos(), off(field.Tag.Pos()), off(field.Tag.End()), newTag)
-				case newTag != "": // soft_delete from type, no prior tag
-					addEdit(field.Pos(), off(field.Type.End()), off(field.Type.End()), " "+newTag)
-				}
+			if st, ok := n.(*ast.StructType); ok && st.Fields != nil {
+				p.portStruct(st)
 			}
 			return true
 		})
 	}
+	p.tableNameEdits()
+	p.declDupNotes()
+	p.importsNote()
 
-	for _, m := range decls.tableNameMethods() {
-		addEdit(m.after, off(m.after), off(m.after), m.text)
-		notes = append(notes, Note{pos(m.after), m.note})
+	outs := make(map[string][]byte, len(files))
+	for _, name := range names {
+		outs[name] = applyEdits(files[name], p.edits[name])
 	}
-	for _, n := range slices.Concat(decls.tableNameNotes(), decls.unseenEmbedNotes()) {
-		notes = append(notes, Note{pos(n.at), n.msg})
+	return outs, p.notes, nil
+}
+
+// porter collects the edits and notes of one PortPackage call.
+type porter struct {
+	fset      *token.FileSet
+	decls     *typeDecls
+	edits     map[string][]edit // by file name
+	notes     []Note
+	retypedIn []string // files whose gorm.DeletedAt fields became sql.NullTime
+}
+
+// note records an observation at position at.
+func (p *porter) note(at token.Pos, msg string) {
+	pp := p.fset.Position(at)
+	pos := fmt.Sprintf("%d:%d", pp.Line, pp.Column)
+	if pp.Filename != "" {
+		pos = pp.Filename + ":" + pos
 	}
-	// A type declared in two files (build-tagged variants) can only be ported
-	// as one of them: the later declaration wins and the earlier is left alone.
-	for _, dup := range decls.dups {
-		first, second := fset.Position(dup.earlier), fset.Position(dup.later)
+	p.notes = append(p.notes, Note{pos, msg})
+}
+
+// replace records an edit of the source between start and end (an insertion
+// when they are equal).
+func (p *porter) replace(start, end token.Pos, text string) {
+	from := p.fset.Position(start)
+	p.edits[from.Filename] = append(p.edits[from.Filename], edit{from.Offset, p.fset.Position(end).Offset, text})
+}
+
+// fieldPlan is how one struct field ports. The zero value leaves it alone.
+type fieldPlan struct {
+	softDelete bool   // the type is gorm.DeletedAt and becomes sql.NullTime
+	retag      bool   // the tag is replaced by tag
+	tag        string // the new tag literal, "" for none
+	notes      []string
+}
+
+// portStruct ports the fields of one struct type.
+func (p *porter) portStruct(st *ast.StructType) {
+	for _, field := range st.Fields.List {
+		if len(field.Names) == 0 { // embedded
+			if p.decls.isGormType(field.Type, "Model") {
+				p.note(field.Pos(), "replace embedded gorm.Model with explicit fields: ID int64; "+
+					"CreatedAt time.Time `orm:\"created_at,autocreatetime\"`; "+
+					"UpdatedAt time.Time `orm:\"updated_at,autoupdatetime\"`; "+
+					"DeletedAt sql.NullTime `orm:\"deleted_at,soft_delete\"`")
+			}
+			continue
+		}
+		p.applyField(field, p.portField(st, field))
+	}
+}
+
+// portField decides how a named field of st ports.
+func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
+	model, isModel := p.decls.models[st]
+	plan := fieldPlan{softDelete: p.decls.isGormType(field.Type, "DeletedAt")}
+	gormContent, hasGorm := tagLookup(field, "gorm")
+	if !hasGorm && !plan.softDelete {
+		if _, isMixin := p.decls.mixins[st]; !isModel && !isMixin {
+			return plan
+		}
+		var content string
+		if content, plan.notes = nameUntagged(model, st, field, p.decls); content != "" {
+			plan.retag, plan.tag = true, rewriteTag(field.Tag, content)
+		}
+		return plan
+	}
+
+	// Some gorm settings have no orm-tag form, and dropping them would change
+	// the schema; such a field keeps its gorm tag, which the orm package reads
+	// natively (see gormTagKept).
+	fieldName := field.Names[0].Name
+	if reason := gormTagKept(gormContent); reason != "" && !plan.softDelete {
+		plan.notes = []string{fmt.Sprintf("kept the gorm tag on %s: %s", fieldName, reason)}
+		return plan
+	}
+
+	content, notes := portGormContent(fieldName, gormContent, plan.softDelete)
+	if isModel && content != "-" && !explicitRelationKeys(gormContent) {
+		if fk := relationFK(model, st, field, p.decls); fk != "" {
+			content += "," + scan.OptFK + ":" + fk
+		}
+	}
+	plan.retag, plan.tag, plan.notes = true, rewriteTag(field.Tag, content), notes
+	return plan
+}
+
+// applyField records the edits and notes of a field's plan.
+func (p *porter) applyField(field *ast.Field, plan fieldPlan) {
+	if plan.softDelete {
+		p.retypeDeletedAt(field)
+	}
+	for _, m := range plan.notes {
+		p.note(field.Pos(), m)
+	}
+	switch {
+	case !plan.retag:
+	case field.Tag != nil:
+		p.replace(field.Tag.Pos(), field.Tag.End(), plan.tag)
+	case plan.tag != "":
+		p.replace(field.Type.End(), field.Type.End(), " "+plan.tag)
+	}
+}
+
+// retypeDeletedAt rewrites a gorm.DeletedAt field's type to sql.NullTime.
+func (p *porter) retypeDeletedAt(field *ast.Field) {
+	p.replace(field.Type.Pos(), field.Type.End(), "sql.NullTime")
+	if file := p.fset.Position(field.Pos()).Filename; !slices.Contains(p.retypedIn, file) {
+		p.retypedIn = append(p.retypedIn, file)
+	}
+	msg := `field type gorm.DeletedAt rewritten to sql.NullTime (ensure the "database/sql" import is present)`
+	if id, ok := field.Type.(*ast.Ident); ok {
+		msg = fmt.Sprintf(`field type %s (= gorm.DeletedAt) rewritten to sql.NullTime (ensure the "database/sql" import is present; remove the alias %s once nothing else uses it)`, id.Name, id.Name)
+	}
+	p.note(field.Type.Pos(), msg)
+}
+
+// tableNameEdits adds the TableName methods the ported models need, and notes
+// them, the models that get none and the embeds that can't be resolved.
+func (p *porter) tableNameEdits() {
+	for _, m := range p.decls.tableNameMethods() {
+		p.replace(m.after, m.after, m.text)
+		p.note(m.after, m.note)
+	}
+	for _, n := range slices.Concat(p.decls.tableNameNotes(), p.decls.unseenEmbedNotes()) {
+		p.note(n.at, n.msg)
+	}
+}
+
+// declDupNotes reports each type declared twice (build-tagged variants). It can
+// only be ported as one of them: the later declaration wins and the earlier is
+// left alone.
+func (p *porter) declDupNotes() {
+	for _, dup := range p.decls.dups {
+		first, second := p.fset.Position(dup.earlier), p.fset.Position(dup.later)
 		msg := fmt.Sprintf("type %s is declared twice; the porter classified it by the later declaration and left the earlier one unported", dup.name)
 		if first.Filename != second.Filename {
 			msg = fmt.Sprintf("type %s is declared in both %s and %s (build-tagged variants?); the porter classified it by the declaration in %s and left the one in %s unported: port each variant on its own",
 				dup.name, first.Filename, second.Filename, second.Filename, first.Filename)
 		}
-		notes = append(notes, Note{pos(dup.earlier), msg})
+		p.note(dup.earlier, msg)
 	}
+}
 
-	if len(rewroteType) > 0 {
-		target := "the result"
-		if rewroteType[0] != "" {
-			target = strings.Join(rewroteType, ", ")
-		}
-		notes = append(notes, Note{"imports",
-			"run `goimports -w` on " + target + ": gorm.io/gorm is likely now unused and database/sql is required"})
+// importsNote reminds the caller to fix the imports of the files whose
+// gorm.DeletedAt fields were retyped.
+func (p *porter) importsNote() {
+	if len(p.retypedIn) == 0 {
+		return
 	}
+	target := "the result"
+	if p.retypedIn[0] != "" {
+		target = strings.Join(p.retypedIn, ", ")
+	}
+	p.notes = append(p.notes, Note{"imports",
+		"run `goimports -w` on " + target + ": gorm.io/gorm is likely now unused and database/sql is required"})
+}
 
-	outs := make(map[string][]byte, len(files))
-	for _, name := range names {
-		out := append([]byte(nil), files[name]...)
-		fe := edits[name]
-		sort.Slice(fe, func(i, j int) bool { return fe[i].start > fe[j].start })
-		for _, e := range fe {
-			out = append(out[:e.start:e.start], append([]byte(e.text), out[e.end:]...)...)
-		}
-		// Re-gofmt so the rewritten tags realign; fall back to the raw bytes if
-		// the edits somehow produced unformattable source (they shouldn't).
-		if formatted, ferr := format.Source(out); ferr == nil {
-			out = formatted
-		}
-		outs[name] = out
+// applyEdits returns src with edits, which must not overlap, applied and the
+// result gofmt'ed so rewritten tags realign. Source that doesn't format is
+// returned as edited.
+func applyEdits(src []byte, edits []edit) []byte {
+	var out []byte
+	last := 0
+	for _, e := range slices.SortedStableFunc(slices.Values(edits), func(a, b edit) int { return cmp.Compare(a.start, b.start) }) {
+		out = append(append(out, src[last:e.start]...), e.text...)
+		last = e.end
 	}
-	return outs, notes, nil
+	out = append(out, src[last:]...)
+	if formatted, err := format.Source(out); err == nil {
+		return formatted
+	}
+	return out
+}
+
+// tagLookup returns the value of key in a field's struct tag.
+func tagLookup(field *ast.Field, key string) (string, bool) {
+	if field.Tag == nil {
+		return "", false
+	}
+	raw, err := strconv.Unquote(field.Tag.Value)
+	if err != nil {
+		return "", false
+	}
+	return reflect.StructTag(raw).Lookup(key)
+}
+
+// gormEntry is one entry of a gorm tag.
+type gormEntry struct {
+	key      string // canonical option key (scan.OptionKey), or "" for a spelling only the orm tag has
+	raw      string // the key as written, trimmed and lower-cased
+	value    string
+	hasValue bool
+}
+
+// String returns the entry as key or key:value, with the key as written.
+func (e gormEntry) String() string {
+	if e.hasValue {
+		return e.raw + ":" + e.value
+	}
+	return e.raw
+}
+
+// ormSpellings are the option spellings that belong to the orm tag alone. GORM
+// ignores them in a gorm tag, so the port drops them with a note like any other
+// key GORM doesn't know.
+var ormSpellings = map[string]bool{
+	scan.OptPK: true, "auto": true, "embed": true, "prefix": true,
+	scan.OptFK: true, "ref": true, scan.OptM2M: true, scan.OptJoinFK: true,
+	scan.OptJoinRef: true, "poly": true,
+}
+
+// gormEntries splits a gorm tag's content into its entries, in order, leaving
+// out those with no key.
+func gormEntries(gormContent string) []gormEntry {
+	var out []gormEntry
+	for _, part := range scan.SplitGormTag(gormContent) {
+		k, v, hasV := strings.Cut(part, ":")
+		e := gormEntry{raw: strings.ToLower(strings.TrimSpace(k)), value: strings.TrimSpace(v), hasValue: hasV}
+		if e.raw == "" {
+			continue
+		}
+		if !ormSpellings[e.raw] {
+			e.key = scan.OptionKey(e.raw)
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// portKind is how a gorm option carries over to the orm tag.
+type portKind uint8
+
+const (
+	notPorted portKind = iota // no orm-tag form, or one portGormContent builds itself
+	portFlag                  // the bare orm key, whatever the gorm value
+	portValue                 // the orm key with the gorm value copied as is
+)
+
+// portKinds gives the kind of each gorm option by canonical key, which is also
+// the key the orm tag uses. The orm tag separates its options with commas, so a
+// portValue option whose value contains one can't be ported. Index values are
+// absent: their commas separate gorm's own index options, which portGormIndex
+// translates one by one.
+var portKinds = map[string]portKind{
+	scan.OptPK:             portFlag,
+	scan.OptAutoIncrement:  portFlag,
+	scan.OptUnique:         portFlag,
+	scan.OptNotNull:        portFlag,
+	scan.OptAutoCreateTime: portFlag,
+	scan.OptAutoUpdateTime: portFlag,
+	scan.OptEmbedded:       portFlag,
+
+	scan.OptColumn:         portValue, // becomes the tag's first token
+	scan.OptDefault:        portValue,
+	scan.OptType:           portValue,
+	scan.OptSize:           portValue,
+	scan.OptCheck:          portValue,
+	scan.OptCodec:          portValue,
+	scan.OptEmbeddedPrefix: portValue,
+	scan.OptM2M:            portValue,
+	scan.OptFK:             portValue,
+	scan.OptReferences:     portValue,
+	scan.OptJoinFK:         portValue,
+	scan.OptJoinRef:        portValue,
 }
 
 // portGormContent translates one gorm tag's content into orm tag content,
@@ -273,84 +412,48 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 	var hasPerm bool
 	add := func(o string) { opts = append(opts, o) }
 
-	for _, part := range scan.SplitGormTag(gormContent) {
-		k, v, hasV := strings.Cut(strings.TrimSpace(part), ":")
-		v = strings.TrimSpace(v)
-		key := strings.ToLower(strings.TrimSpace(k))
-		if key == "check" {
-			name, expr := scan.GormCheck(v)
+	for _, e := range gormEntries(gormContent) {
+		if e.key == scan.OptCheck {
+			name, expr := scan.GormCheck(e.value)
 			if name != "" {
 				notes = append(notes, fmt.Sprintf("dropped the check constraint name %q: the orm tag declares an unnamed CHECK", name))
 			}
-			v = expr
+			e.value = expr
 		}
-		if verbatimKeys[key] && strings.Contains(v, ",") {
-			notes = append(notes, fmt.Sprintf("dropped gorm tag key %q: its value contains a comma, which the comma-separated orm tag can't carry (declare it in a migration)", key+":"+v))
+		kind := portKinds[e.key]
+		if kind == portValue && strings.Contains(e.value, ",") {
+			notes = append(notes, fmt.Sprintf("dropped gorm tag key %q: its value contains a comma, which the comma-separated orm tag can't carry (declare it in a migration)", e))
 			continue
 		}
-		switch key {
-		case "":
+		switch e.key {
 		case "-":
-			switch strings.ToLower(v) {
+			switch strings.ToLower(e.value) {
 			case "", "-", "all":
 				return "-", notes
 			case "migration":
-				add("nomigrate")
+				add(scan.OptNoMigrate)
 			default:
-				notes = append(notes, fmt.Sprintf("dropped unsupported gorm tag key %q", "-:"+v))
+				notes = append(notes, fmt.Sprintf("dropped unsupported gorm tag key %q", e))
 			}
-		case "column":
-			column = v
-		case "primarykey", "primary_key":
-			add("pk")
-		case "autoincrement":
-			add("autoincrement")
-		case "unique":
-			add("unique")
-		case "uniqueindex", "index":
-			o, dropped := portGormIndex(strings.ToLower(strings.TrimSpace(k)) == "uniqueindex", v)
+		case scan.OptColumn:
+			column = e.value
+		case scan.OptUniqueIndex, scan.OptIndex:
+			o, dropped := portGormIndex(e.key == scan.OptUniqueIndex, e.value)
 			add(o)
 			for _, d := range dropped {
 				notes = append(notes, fmt.Sprintf("dropped unsupported gorm index option %q (declare that index in a migration)", d))
 			}
-		case "not null", "notnull":
-			add("notnull")
-		case "default":
-			add("default:" + v)
-		case "type":
-			add("type:" + v)
-		case "size":
-			add("size:" + v)
-		case "check":
-			add("check:" + v)
-		case "serializer", "codec":
-			add("codec:" + v)
-		case "autocreatetime":
-			add("autocreatetime")
-		case "autoupdatetime":
-			add("autoupdatetime")
-		case "embedded":
-			add("embedded")
-		case "embeddedprefix":
-			add("embeddedprefix:" + v)
-		case "many2many":
-			add("m2m:" + v)
-		case "foreignkey":
-			add("fk:" + v)
-		case "references":
-			add("references:" + v)
-		case "joinforeignkey":
-			add("joinfk:" + v)
-		case "joinreferences":
-			add("joinref:" + v)
-		case "->", "<-":
+		case scan.OptReadPerm, scan.OptWritePerm:
 			hasPerm = true
 		default:
-			kept := strings.ToLower(strings.TrimSpace(k))
-			if hasV {
-				kept += ":" + v
+			switch kind {
+			case portFlag:
+				add(e.key)
+			case portValue:
+				add(e.key + ":" + e.value)
+			default:
+				notes = append(notes, fmt.Sprintf("dropped unsupported gorm tag key %q", e))
 			}
-			notes = append(notes, fmt.Sprintf("dropped unsupported gorm tag key %q", kept))
 		}
 	}
 	if hasPerm {
@@ -361,7 +464,7 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 		}
 	}
 	if softDelete {
-		add("soft_delete")
+		add(scan.OptSoftDelete)
 	}
 	if column == "" {
 		column = scan.GormNaming.Column(fieldName)
@@ -370,16 +473,6 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 		}
 	}
 	return strings.Join(append([]string{column}, opts...), ","), notes
-}
-
-// verbatimKeys are the gorm tag keys whose value the port copies into the orm
-// tag as is. The orm tag separates its options with commas, so such a value
-// containing a comma can't be ported. Index values are absent: their commas
-// separate gorm's own index options, which the port translates one by one.
-var verbatimKeys = map[string]bool{
-	"column": true, "default": true, "type": true, "size": true, "check": true,
-	"serializer": true, "codec": true, "embeddedprefix": true, "many2many": true,
-	"foreignkey": true, "references": true, "joinforeignkey": true, "joinreferences": true,
 }
 
 // gormTagKept reports why a field keeps its gorm tag instead of being ported,
@@ -395,20 +488,18 @@ var verbatimKeys = map[string]bool{
 // update-only field on both.
 func gormTagKept(gormContent string) string {
 	var dropped, commas []string
-	for _, part := range scan.SplitGormTag(gormContent) {
-		k, v, _ := strings.Cut(strings.TrimSpace(part), ":")
-		k, v = strings.ToLower(strings.TrimSpace(k)), strings.TrimSpace(v)
+	for _, e := range gormEntries(gormContent) {
 		switch {
-		case k == "index" || k == "uniqueindex":
-			_, d := portGormIndex(false, v)
+		case e.key == scan.OptIndex || e.key == scan.OptUniqueIndex:
+			_, d := portGormIndex(false, e.value)
 			dropped = append(dropped, d...)
-		case k == "check":
+		case e.key == scan.OptCheck:
 			// A named check ports its expression, which must be comma-free.
-			if _, expr := scan.GormCheck(v); strings.Contains(expr, ",") {
-				commas = append(commas, k)
+			if _, expr := scan.GormCheck(e.value); strings.Contains(expr, ",") {
+				commas = append(commas, e.raw)
 			}
-		case verbatimKeys[k] && strings.Contains(v, ","):
-			commas = append(commas, k)
+		case portKinds[e.key] == portValue && strings.Contains(e.value, ","):
+			commas = append(commas, e.raw)
 		}
 	}
 	if slices.ContainsFunc(dropped, func(opt string) bool {
@@ -446,10 +537,10 @@ func gormTagKept(gormContent string) string {
 func portPermissions(gormContent string) (opts []string, note string) {
 	a := scan.GormAccess(gormContent)
 	if !a.Create && !a.Update {
-		opts = append(opts, "readonly")
+		opts = append(opts, scan.OptReadOnly)
 	}
 	if !a.Read {
-		opts = append(opts, "writeonly")
+		opts = append(opts, scan.OptWriteOnly)
 	}
 	switch {
 	case a.Create && !a.Update:
@@ -495,13 +586,13 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 	}
 	switch {
 	case name == "" && unique:
-		return "unique", dropped
+		return scan.OptUnique, dropped
 	case name == "":
-		return "index", dropped
+		return scan.OptIndex, dropped
 	}
-	opt = "index:" + name
+	opt = scan.OptIndex + ":" + name
 	if unique {
-		opt = "uniqueindex:" + name
+		opt = scan.OptUniqueIndex + ":" + name
 	}
 	if priority != "" {
 		opt += ":" + priority
@@ -622,6 +713,7 @@ type typeDecls struct {
 	aliases   map[string]ast.Expr          // type aliases (type A = B), by name -> target type
 	declared  map[string]token.Pos         // every top-level type, by name -> its (last) declaration
 	dups      []dupType                    // type names declared more than once
+	traits    map[string]bool              // memo for hasTraits
 }
 
 // dupType is a type name declared twice: the earlier and the later declaration.
@@ -630,6 +722,8 @@ type dupType struct {
 	earlier, later token.Pos
 }
 
+// collectTypes indexes the types declared in files and classifies the structs
+// among them.
 func collectTypes(files []*ast.File) *typeDecls {
 	d := &typeDecls{
 		structs: map[string]*ast.TypeSpec{}, others: map[string]bool{},
@@ -637,9 +731,20 @@ func collectTypes(files []*ast.File) *typeDecls {
 		mixins: map[*ast.StructType]string{}, embedders: map[string][]string{},
 		hasMethod: map[string]bool{}, adds: map[string]bool{},
 		imports: map[string]map[string]string{}, aliases: map[string]ast.Expr{},
-		declared: map[string]token.Pos{},
+		declared: map[string]token.Pos{}, traits: map[string]bool{},
 	}
-	var receivers []string // types declaring TableName, possibly through an alias
+	receivers := d.indexDecls(files)
+	d.resolveAliases(receivers)
+	serialized := d.classifyFields()
+	d.seedModels(serialized)
+	d.closeOverRelations()
+	d.markBlocked()
+	return d
+}
+
+// indexDecls records every top-level type declaration, and returns the types
+// declaring a TableName method, possibly through an alias.
+func (d *typeDecls) indexDecls(files []*ast.File) (receivers []string) {
 	for _, f := range files {
 		imports := fileImports(f)
 		for _, decl := range f.Decls {
@@ -649,22 +754,7 @@ func collectTypes(files []*ast.File) *typeDecls {
 					continue
 				}
 				for _, spec := range decl.Specs {
-					ts := spec.(*ast.TypeSpec)
-					if prev, ok := d.declared[ts.Name.Name]; ok {
-						d.dups = append(d.dups, dupType{ts.Name.Name, prev, ts.Pos()})
-					}
-					d.declared[ts.Name.Name] = ts.Pos()
-					if ts.Assign.IsValid() {
-						d.aliases[ts.Name.Name] = ts.Type
-						continue
-					}
-					if _, ok := ts.Type.(*ast.StructType); ok {
-						d.structs[ts.Name.Name] = ts
-						d.declEnd[ts.Name.Name] = decl.End()
-						d.imports[ts.Name.Name] = imports
-					} else {
-						d.others[ts.Name.Name] = true
-					}
+					d.indexType(spec.(*ast.TypeSpec), decl.End(), imports)
 				}
 			case *ast.FuncDecl:
 				if decl.Name.Name == "TableName" && decl.Recv != nil && len(decl.Recv.List) == 1 {
@@ -675,9 +765,34 @@ func collectTypes(files []*ast.File) *typeDecls {
 			}
 		}
 	}
-	// Drop alias chains that never end (invalid Go, but parseable), so following
-	// an alias always terminates; then credit a method declared through an
-	// alias (func (A) TableName() with type A = Base) to the aliased type.
+	return receivers
+}
+
+// indexType records one type spec of a declaration ending at declEnd, in a file
+// with the given imports.
+func (d *typeDecls) indexType(ts *ast.TypeSpec, declEnd token.Pos, imports map[string]string) {
+	name := ts.Name.Name
+	if prev, ok := d.declared[name]; ok {
+		d.dups = append(d.dups, dupType{name, prev, ts.Pos()})
+	}
+	d.declared[name] = ts.Pos()
+	if ts.Assign.IsValid() {
+		d.aliases[name] = ts.Type
+		return
+	}
+	if _, ok := ts.Type.(*ast.StructType); !ok {
+		d.others[name] = true
+		return
+	}
+	d.structs[name] = ts
+	d.declEnd[name] = declEnd
+	d.imports[name] = imports
+}
+
+// resolveAliases drops alias chains that never end (invalid Go, but parseable),
+// so following an alias always terminates, then credits each TableName receiver
+// (func (A) TableName() with type A = Base) to the type it stands for.
+func (d *typeDecls) resolveAliases(receivers []string) {
 	for name := range d.aliases {
 		if d.aliasLoops(name) {
 			delete(d.aliases, name)
@@ -686,22 +801,25 @@ func collectTypes(files []*ast.File) *typeDecls {
 	for _, r := range receivers {
 		d.hasMethod[d.typeName(&ast.Ident{Name: r})] = true
 	}
-	// A struct flattened into another (an anonymous embed or an `embedded`
-	// field) is a mixin: its fields are columns of the outer struct. Only an
-	// anonymous embed promotes methods, so only a struct embedded anonymously
-	// can't carry a TableName — it would rename every struct embedding it. A
-	// struct stored only through a serializer or codec is a value, not a model.
-	serialized := map[string]bool{}
-	for _, outer := range sortedStructNames(d) {
-		for _, field := range d.structs[outer].Type.(*ast.StructType).Fields.List {
+}
+
+// classifyFields finds the mixins: a struct flattened into another (an
+// anonymous embed or an `embedded` field) has its fields as columns of the
+// outer struct. Only an anonymous embed promotes methods, so only a struct
+// embedded anonymously can't carry a TableName — it would rename every struct
+// embedding it. The structs stored through a serializer or codec are returned:
+// each is a value, not a model.
+func (d *typeDecls) classifyFields() (serialized map[string]bool) {
+	serialized = map[string]bool{}
+	for _, outer := range d.structNames() {
+		for _, field := range d.structType(outer).Fields.List {
 			name := d.typeName(field.Type)
-			ref, ok := d.structs[name]
-			if !ok {
+			if d.structs[name] == nil {
 				continue
 			}
 			switch fieldUse(field) {
 			case useEmbedded:
-				d.mixins[ref.Type.(*ast.StructType)] = name
+				d.mixins[d.structType(name)] = name
 				if len(field.Names) == 0 && !slices.Contains(d.embedders[name], outer) {
 					d.embedders[name] = append(d.embedders[name], outer)
 				}
@@ -710,68 +828,85 @@ func collectTypes(files []*ast.File) *typeDecls {
 			}
 		}
 	}
-	// Seed with structs that look like GORM models — directly or through a struct
-	// they embed anonymously (type APIUser struct{ Base; … } with Base holding
-	// the ID) — leaving out structs that are themselves embedded anonymously or
-	// only serialized. Then add every struct a model references through a
-	// relation field, until nothing changes; a relation target is a table even
-	// when it is also embedded somewhere.
-	traits := map[string]bool{}
-	var hasTraits func(name string, seen map[string]bool) bool
-	hasTraits = func(name string, seen map[string]bool) bool {
-		if v, ok := traits[name]; ok {
-			return v
+	return serialized
+}
+
+// seedModels marks the structs that look like GORM models, directly or through
+// a struct they embed (see hasTraits), leaving out structs that are themselves
+// embedded anonymously or only serialized.
+func (d *typeDecls) seedModels(serialized map[string]bool) {
+	for _, name := range d.structNames() {
+		if len(d.embedders[name]) == 0 && !serialized[name] && d.hasTraits(name) {
+			d.models[d.structType(name)] = name
 		}
-		if seen[name] {
-			return false
-		}
-		seen[name] = true
-		st := d.structs[name].Type.(*ast.StructType)
-		v := d.looksLikeGormModel(st)
-		for _, field := range st.Fields.List {
-			if v {
-				break
-			}
-			if emb := d.typeName(field.Type); len(field.Names) == 0 && d.structs[emb] != nil {
-				v = hasTraits(emb, seen)
-			}
-		}
-		traits[name] = v
+	}
+}
+
+// hasTraits reports whether the struct name looks like a GORM model, directly
+// or through a struct it embeds anonymously (type APIUser struct{ Base; … }
+// with Base holding the ID).
+func (d *typeDecls) hasTraits(name string) bool {
+	return d.findTraits(name, map[string]bool{})
+}
+
+// findTraits is hasTraits, with the structs being visited in seen to end
+// embedding cycles through pointers.
+func (d *typeDecls) findTraits(name string, seen map[string]bool) bool {
+	if v, ok := d.traits[name]; ok {
 		return v
 	}
-	for name, ts := range d.structs {
-		if len(d.embedders[name]) == 0 && !serialized[name] && hasTraits(name, map[string]bool{}) {
-			d.models[ts.Type.(*ast.StructType)] = name
-		}
+	if seen[name] {
+		return false
 	}
-	for changed := true; changed; {
-		changed = false
-		for st := range d.models {
-			for _, field := range st.Fields.List {
-				name := d.typeName(field.Type)
-				ref, ok := d.structs[name]
-				if !ok || fieldUse(field) != useRelation {
-					continue
-				}
-				rst := ref.Type.(*ast.StructType)
-				if _, seen := d.models[rst]; !seen {
-					d.models[rst] = name
-					changed = true
-				}
+	seen[name] = true
+	st := d.structType(name)
+	v := d.looksLikeGormModel(st) || slices.ContainsFunc(st.Fields.List, func(field *ast.Field) bool {
+		emb := d.typeName(field.Type)
+		return len(field.Names) == 0 && d.structs[emb] != nil && d.findTraits(emb, seen)
+	})
+	d.traits[name] = v
+	return v
+}
+
+// closeOverRelations adds every struct a model references through a relation
+// field, transitively. A relation target is a table even when it is also
+// embedded somewhere.
+func (d *typeDecls) closeOverRelations() {
+	queue := d.modelNames()
+	for len(queue) > 0 {
+		st := d.structType(queue[0])
+		queue = queue[1:]
+		for _, field := range st.Fields.List {
+			name := d.typeName(field.Type)
+			if d.structs[name] == nil || fieldUse(field) != useRelation || d.isModel(name) {
+				continue
 			}
+			d.models[d.structType(name)] = name
+			queue = append(queue, name)
 		}
 	}
-	// A struct embedded anonymously that is also a table (a relation target) or
-	// looks like one gets no TableName; tableNameMethods reports it instead.
-	for _, name := range sortedStructNames(d) {
-		if len(d.embedders[name]) == 0 {
-			continue
-		}
-		if _, isModel := d.models[d.structs[name].Type.(*ast.StructType)]; isModel || hasTraits(name, map[string]bool{}) {
+}
+
+// markBlocked records the structs embedded anonymously that are also tables (a
+// relation target) or look like models. Each gets no TableName unless every
+// struct embedding it has one; tableNameNotes reports the rest.
+func (d *typeDecls) markBlocked() {
+	for _, name := range d.structNames() {
+		if len(d.embedders[name]) > 0 && (d.isModel(name) || d.hasTraits(name)) {
 			d.blocked = append(d.blocked, name)
 		}
 	}
-	return d
+}
+
+// structType returns the declaration of the indexed struct name.
+func (d *typeDecls) structType(name string) *ast.StructType {
+	return d.structs[name].Type.(*ast.StructType)
+}
+
+// isModel reports whether the indexed struct name is a model.
+func (d *typeDecls) isModel(name string) bool {
+	_, ok := d.models[d.structType(name)]
+	return ok
 }
 
 type fieldUseKind int
@@ -789,27 +924,21 @@ func fieldUse(field *ast.Field) fieldUseKind {
 	if len(field.Names) == 0 {
 		return useEmbedded
 	}
-	if field.Tag == nil {
-		return useRelation
-	}
-	raw, err := strconv.Unquote(field.Tag.Value)
-	if err != nil {
-		return useRelation
-	}
-	tag := reflect.StructTag(raw)
-	if g, ok := tag.Lookup("gorm"); ok {
-		m := scan.ParseGormTag(g)
-		if _, ok := m["embedded"]; ok {
-			return useEmbedded
+	if g, ok := tagLookup(field, "gorm"); ok {
+		use := useRelation
+		for _, e := range gormEntries(g) {
+			switch e.key {
+			case scan.OptEmbedded:
+				return useEmbedded
+			case scan.OptCodec:
+				use = useSerialized
+			}
 		}
-		if _, ok := m["serializer"]; ok {
-			return useSerialized
-		}
-		if _, ok := m["codec"]; ok {
-			return useSerialized
+		if use != useRelation {
+			return use
 		}
 	}
-	if o, ok := tag.Lookup("orm"); ok {
+	if o, ok := tagLookup(field, "orm"); ok {
 		for opt := range strings.SplitSeq(o, ",") {
 			k, _, _ := strings.Cut(opt, ":")
 			switch scan.OptionKey(k) {
@@ -838,7 +967,7 @@ type tableNameMethod struct {
 func (d *typeDecls) tableNameMethods() []tableNameMethod {
 	byEnd := map[token.Pos]*tableNameMethod{}
 	var out []*tableNameMethod
-	for _, name := range sortedModelNames(d) {
+	for _, name := range d.modelNames() {
 		if !d.addsTableName(name) {
 			continue
 		}
@@ -882,8 +1011,7 @@ func (d *typeDecls) addsTableName(name string) bool {
 		return v
 	}
 	d.adds[name] = false // breaks embedding cycles through pointers
-	_, isModel := d.models[d.structs[name].Type.(*ast.StructType)]
-	v := isModel && d.needsTableName(name) && d.inheritedTableName(name) == ""
+	v := d.isModel(name) && d.needsTableName(name) && d.inheritedTableName(name) == ""
 	for _, e := range d.embedders[name] {
 		if v && !d.hasMethod[e] && !d.addsTableName(e) {
 			v = false
@@ -902,7 +1030,7 @@ func (d *typeDecls) inheritedTableName(name string) string {
 	for range len(d.structs) { // deeper than the number of structs only repeats a pointer cycle
 		var next, found []string
 		for _, n := range level {
-			for _, field := range d.structs[n].Type.(*ast.StructType).Fields.List {
+			for _, field := range d.structType(n).Fields.List {
 				emb := d.typeName(field.Type)
 				if len(field.Names) != 0 || d.structs[emb] == nil {
 					continue
@@ -931,7 +1059,7 @@ func (d *typeDecls) inheritedTableName(name string) string {
 // would be promoted into a struct embedding it.
 func (d *typeDecls) tableNameNotes() []posNote {
 	var notes []posNote
-	for _, name := range sortedModelNames(d) {
+	for _, name := range d.modelNames() {
 		if !d.needsTableName(name) {
 			continue
 		}
@@ -947,7 +1075,7 @@ func (d *typeDecls) tableNameNotes() []posNote {
 		}
 		in := strings.Join(d.embedders[name], ", ")
 		msg := fmt.Sprintf("%s is embedded anonymously in %s, so no TableName() was added for it (%s would inherit the method); if %s is also used as a table on its own, GORM named it %q", name, in, in, name, gormTable)
-		if _, isModel := d.models[d.structs[name].Type.(*ast.StructType)]; isModel {
+		if d.isModel(name) {
 			msg = fmt.Sprintf("%s is a table (a relation target) and is also embedded anonymously in %s, so no TableName() was added for it (a struct embedding it without a TableName() of its own would inherit the method); GORM named its table %q: use orm.UseNamingStrategy(orm.GormNaming), or add %s.TableName() by hand once every struct embedding it declares its own", name, in, gormTable, name)
 		}
 		notes = append(notes, posNote{d.structs[name].Pos(), msg})
@@ -961,15 +1089,12 @@ func (d *typeDecls) tableNameNotes() []posNote {
 // which changes how the embedding struct ports.
 func (d *typeDecls) unseenEmbedNotes() []posNote {
 	var notes []posNote
-	for _, name := range sortedStructNames(d) {
-		for _, field := range d.structs[name].Type.(*ast.StructType).Fields.List {
-			if len(field.Names) != 0 {
+	for _, name := range d.structNames() {
+		for _, field := range d.structType(name).Fields.List {
+			if len(field.Names) != 0 || d.isGormType(field.Type, "Model") {
 				continue
 			}
-			if d.isGormType(field.Type, "Model") {
-				continue
-			}
-			if id := d.typeName(field.Type); id != "" && (d.structs[id] != nil || d.others[id] || isBasicType(id)) {
+			if id := d.typeName(field.Type); id != "" && (d.structs[id] != nil || d.others[id] || basicTypes[id]) {
 				continue
 			}
 			if d.fromStdlib(name, field.Type) {
@@ -979,22 +1104,27 @@ func (d *typeDecls) unseenEmbedNotes() []posNote {
 			if target := d.unalias(field.Type); target != field.Type {
 				emb += " (= " + types.ExprString(target) + ")"
 			}
-			var msg string
-			switch _, isModel := d.models[d.structs[name].Type.(*ast.StructType)]; {
-			case d.addsTableName(name):
-				msg = fmt.Sprintf("%s embeds %s, which is not among the ported files: if %s declared TableName() under GORM, %s inherited it, so remove the TableName() added for %s; port its file too (PortPackage) to have its fields named", name, emb, emb, name, name)
-			case isModel:
-				msg = fmt.Sprintf("%s embeds %s, which is not among the ported files: port its file too (PortPackage) to have its fields named, and check whether it declared TableName() under GORM", name, emb)
-			default:
-				msg = fmt.Sprintf("%s embeds %s, which is not among the ported files: if %s carries a primary key or gorm tags, %s is a model; port its file too (PortPackage), or check %s's untagged column fields by hand", name, emb, emb, name, name)
-				if !d.hasMethod[name] && d.structs[name].TypeParams == nil && scan.GormNaming.Table(name) != scan.NativeNaming.Column(name) {
-					msg += fmt.Sprintf(" and add TableName() returning %q unless %s declared one under GORM", scan.GormNaming.Table(name), emb)
-				}
-			}
-			notes = append(notes, posNote{field.Pos(), msg})
+			notes = append(notes, posNote{field.Pos(), d.unseenEmbedMsg(name, emb)})
 		}
 	}
 	return notes
+}
+
+// unseenEmbedMsg words the note for the struct name embedding emb, a type
+// outside the ported files, by how name itself ports.
+func (d *typeDecls) unseenEmbedMsg(name, emb string) string {
+	msg := fmt.Sprintf("%s embeds %s, which is not among the ported files: ", name, emb)
+	switch {
+	case d.addsTableName(name):
+		return msg + fmt.Sprintf("if %s declared TableName() under GORM, %s inherited it, so remove the TableName() added for %s; port its file too (PortPackage) to have its fields named", emb, name, name)
+	case d.isModel(name):
+		return msg + "port its file too (PortPackage) to have its fields named, and check whether it declared TableName() under GORM"
+	}
+	msg += fmt.Sprintf("if %s carries a primary key or gorm tags, %s is a model; port its file too (PortPackage), or check %s's untagged column fields by hand", emb, name, name)
+	if d.needsTableName(name) {
+		msg += fmt.Sprintf(" and add TableName() returning %q unless %s declared one under GORM", scan.GormNaming.Table(name), emb)
+	}
+	return msg
 }
 
 // stdlibRoots are the first path elements of the standard library's importable
@@ -1057,19 +1187,19 @@ func fileImports(f *ast.File) map[string]string {
 	return m
 }
 
-func sortedStructNames(d *typeDecls) []string {
-	names := slices.Collect(maps.Keys(d.structs))
-	sort.Slice(names, func(i, j int) bool { return d.structs[names[i]].Pos() < d.structs[names[j]].Pos() })
-	return names
+// structNames returns the indexed structs in declaration order.
+func (d *typeDecls) structNames() []string {
+	return slices.SortedFunc(maps.Keys(d.structs), d.byDeclPos)
 }
 
-func sortedModelNames(d *typeDecls) []string {
-	names := make([]string, 0, len(d.models))
-	for _, name := range d.models {
-		names = append(names, name)
-	}
-	sort.Slice(names, func(i, j int) bool { return d.structs[names[i]].Pos() < d.structs[names[j]].Pos() })
-	return names
+// modelNames returns the models in declaration order.
+func (d *typeDecls) modelNames() []string {
+	return slices.SortedFunc(maps.Values(d.models), d.byDeclPos)
+}
+
+// byDeclPos compares two indexed structs by the position of their declaration.
+func (d *typeDecls) byDeclPos(a, b string) int {
+	return cmp.Compare(d.structs[a].Pos(), d.structs[b].Pos())
 }
 
 // looksLikeGormModel reports whether a struct carries a gorm tag, embeds
@@ -1079,12 +1209,8 @@ func (d *typeDecls) looksLikeGormModel(st *ast.StructType) bool {
 		if d.isGormType(field.Type, "Model") || d.isGormType(field.Type, "DeletedAt") {
 			return true
 		}
-		if field.Tag != nil {
-			if raw, err := strconv.Unquote(field.Tag.Value); err == nil {
-				if _, ok := reflect.StructTag(raw).Lookup("gorm"); ok {
-					return true
-				}
-			}
+		if _, ok := tagLookup(field, "gorm"); ok {
+			return true
 		}
 		for _, n := range field.Names {
 			if n.Name == "ID" {
@@ -1105,20 +1231,14 @@ func nameUntagged(model string, st *ast.StructType, field *ast.Field, d *typeDec
 	if len(field.Names) == 0 {
 		return "", nil
 	}
-	if field.Tag != nil {
-		if raw, err := strconv.Unquote(field.Tag.Value); err == nil {
-			tag := reflect.StructTag(raw)
-			if _, ok := tag.Lookup("orm"); ok {
-				return "", nil
-			}
-			if _, ok := tag.Lookup("db"); ok {
-				return "", nil
-			}
+	for _, key := range []string{"orm", "db"} {
+		if _, ok := tagLookup(field, key); ok {
+			return "", nil
 		}
 	}
 	if model != "" { // a mixin has no relations of its own to key
 		if fk := relationFK(model, st, field, d); fk != "" {
-			return "fk:" + fk, nil
+			return scan.OptFK + ":" + fk, nil
 		}
 	}
 	var differs []string
@@ -1180,13 +1300,9 @@ func relationFK(model string, st *ast.StructType, field *ast.Field, d *typeDecls
 // explicitRelationKeys reports whether a gorm tag already decides a relation's
 // keys (foreignKey, many2many, polymorphic), so no inferred key is added.
 func explicitRelationKeys(gormContent string) bool {
-	g := scan.ParseGormTag(gormContent)
-	for _, k := range []string{"foreignkey", "many2many", "polymorphic"} {
-		if _, ok := g[k]; ok {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(gormEntries(gormContent), func(e gormEntry) bool {
+		return e.key == scan.OptFK || e.key == scan.OptM2M || e.key == scan.OptPolymorphic
+	})
 }
 
 func hasField(st *ast.StructType, name string) bool {
@@ -1227,7 +1343,7 @@ func columnKind(t ast.Expr, d *typeDecls) fieldKind {
 			return columnKind(target, d)
 		}
 		switch {
-		case isBasicType(t.Name), d.others[t.Name]:
+		case basicTypes[t.Name], d.others[t.Name]:
 			return scalarColumn
 		case d.structs[t.Name] != nil:
 			return notColumn
@@ -1245,15 +1361,6 @@ func columnKind(t ast.Expr, d *typeDecls) fieldKind {
 		return unknownKind
 	}
 	return notColumn
-}
-
-func isBasicType(name string) bool {
-	switch name {
-	case "string", "bool", "byte", "rune", "int", "int8", "int16", "int32", "int64",
-		"uint", "uint8", "uint16", "uint32", "uint64", "float32", "float64":
-		return true
-	}
-	return false
 }
 
 // typeName returns the name of the local type t refers to through pointers,

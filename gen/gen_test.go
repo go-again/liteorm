@@ -102,8 +102,8 @@ func TestSQLToGo(t *testing.T) {
 		{"bit", "bool"}, {"boolean", "bool"}, {"double precision", "float64"}, {"bytea", "[]byte"},
 	}
 	for _, c := range cases {
-		if got := sqlToGo(c.sqlType); got != c.want {
-			t.Errorf("sqlToGo(%q) = %q, want %q", c.sqlType, got, c.want)
+		if got := SQLToGo(c.sqlType, CoarseTypes); got != c.want {
+			t.Errorf("SQLToGo(%q, CoarseTypes) = %q, want %q", c.sqlType, got, c.want)
 		}
 	}
 }

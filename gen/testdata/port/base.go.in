@@ -1,0 +1,54 @@
+package models
+
+import (
+	"net/http"
+	"sync"
+
+	"example.com/shared"
+	"gorm.io/gorm"
+)
+
+// Base carries the key of several models.
+type Base struct {
+	ID        uint `gorm:"primaryKey;autoIncrement"`
+	TLSMode   string
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"deleted_at"`
+}
+
+type Alias = Base
+
+type Soft = gorm.DeletedAt
+
+type (
+	Kind  string
+	Audit struct {
+		IPAddr string `json:"ip"`
+		By     string `gorm:"size:64;comment:who"`
+	}
+	APIToken struct {
+		ID    uint
+		Value string `gorm:"uniqueIndex:idx_tok,priority:2;not null"`
+	}
+)
+
+type Remote struct {
+	shared.Model
+	HTTPHost string
+	APIKey   string
+}
+
+type Plain struct {
+	http.Client
+	mu sync.Mutex
+	HTTPHost string
+}
+
+type Variant struct {
+	ID      uint
+	TLSMode string
+}
+
+type Payload struct {
+	TLSMode string
+	Note    string `gorm:"type:text"`
+}
