@@ -153,7 +153,7 @@ type Field struct {
 	Nullable      bool
 	PrimaryKey    bool
 	AutoIncrement bool
-	Size          int
+	Size          int // text length; 0 is the dialect's default, negative is no limit
 }
 
 // Introspector is implemented by dialects that can describe an existing table's

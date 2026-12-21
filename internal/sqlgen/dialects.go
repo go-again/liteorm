@@ -48,18 +48,23 @@ func quoteWith(b []byte, openCh, closeCh byte, ident string) []byte {
 
 // typeTable is a dialect's column type for each Go storage class. When
 // sizedText is set, a text column renders as sizedText(n) with the field's Size,
-// 255 when it has none; otherwise it takes classes[goclass.Text].
+// 255 when it has none, or as unboundedText when the Size is negative; otherwise
+// it takes classes[goclass.Text].
 type typeTable struct {
-	classes   [goclass.Count]string
-	sizedText string
+	classes       [goclass.Count]string
+	sizedText     string
+	unboundedText string
 }
 
 // columnType returns the column type for f's Go type.
 func (t *typeTable) columnType(f *dialect.Field) string {
 	c := goclass.Of(f.GoType)
 	if c == goclass.Text && t.sizedText != "" {
+		if f.Size < 0 {
+			return t.unboundedText
+		}
 		size := f.Size
-		if size <= 0 {
+		if size == 0 {
 			size = 255
 		}
 		return t.sizedText + "(" + strconv.Itoa(size) + ")"
@@ -596,8 +601,8 @@ func (mysqlDialect) TablesQuery() string {
 }
 
 // mysqlTypes maps each Go storage class to its MySQL column type; text is a
-// VARCHAR of the field's size.
-var mysqlTypes = typeTable{sizedText: "VARCHAR", classes: [goclass.Count]string{
+// VARCHAR of the field's size, LONGTEXT without a limit.
+var mysqlTypes = typeTable{sizedText: "VARCHAR", unboundedText: "LONGTEXT", classes: [goclass.Count]string{
 	goclass.Bool:      "TINYINT(1)",
 	goclass.NarrowInt: "INT",
 	goclass.WideInt:   "BIGINT",
@@ -701,8 +706,8 @@ func (mssqlDialect) TablesQuery() string {
 }
 
 // mssqlTypes maps each Go storage class to its SQL Server column type; text is
-// an NVARCHAR of the field's size.
-var mssqlTypes = typeTable{sizedText: "NVARCHAR", classes: [goclass.Count]string{
+// an NVARCHAR of the field's size, NVARCHAR(MAX) without a limit.
+var mssqlTypes = typeTable{sizedText: "NVARCHAR", unboundedText: "NVARCHAR(MAX)", classes: [goclass.Count]string{
 	goclass.Bool:      "BIT",
 	goclass.NarrowInt: "INT",
 	goclass.WideInt:   "BIGINT",

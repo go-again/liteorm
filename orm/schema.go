@@ -68,7 +68,7 @@ type Field struct {
 	Creatable  bool
 	Updatable  bool
 	Writable   bool
-	Size       int
+	Size       int    // text length ("size:"); 0 is the dialect's default, negative ("size:max") is no limit
 	NoMigrate  bool   // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
 	Codec      string // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
 	sqlType    string // explicit type override (orm/gorm "type:"), else dialect-derived
@@ -444,6 +444,9 @@ func columnOptions(sf reflect.StructField) (scan.TagKind, []scan.Option) {
 	return kind, scan.ParseOptions(entries)
 }
 
+// sizeMax is the size option value, in any letter case, for text with no length limit.
+const sizeMax = "max"
+
 // readFieldMeta lowers a column field's tag options into a fieldMeta; a later
 // repeat of an option overrides an earlier one. A malformed value is an error
 // without the model, which the caller adds; a malformed index option is
@@ -462,9 +465,13 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 		case scan.OptType:
 			m.typeOverride = o.Value
 		case scan.OptSize:
+			if strings.EqualFold(o.Value, sizeMax) {
+				m.size = -1
+				continue
+			}
 			n, err := strconv.Atoi(o.Value)
 			if err != nil {
-				return m, fmt.Errorf("field %s: size %q is not an integer", sf.Name, o.Value)
+				return m, fmt.Errorf("field %s: size %q is not an integer or max", sf.Name, o.Value)
 			}
 			m.size = n
 		case scan.OptAutoCreateTime:

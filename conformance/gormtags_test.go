@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,6 +62,15 @@ type GtAssigned struct {
 
 func (GtAssigned) TableName() string { return "gt_assigned" }
 
+// GtText has text columns with no length limit, in each tag.
+type GtText struct {
+	ID   int64
+	Body string `gorm:"size:max"`
+	Note string `orm:"note,size:max"`
+}
+
+func (GtText) TableName() string { return "gt_texts" }
+
 type gtBase struct {
 	ID        int64
 	CreatedAt time.Time
@@ -74,7 +84,7 @@ type GtEmbed struct {
 
 func (GtEmbed) TableName() string { return "gt_embeds" }
 
-var gormTagTables = []string{"gt_perms", "gt_checks", "gt_embeds", "gt_assigned"}
+var gormTagTables = []string{"gt_perms", "gt_checks", "gt_embeds", "gt_assigned", "gt_texts"}
 
 func TestGormTagsSQLite(t *testing.T) {
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "gormtags.db"))
@@ -131,13 +141,14 @@ func gormTagScenarios(t *testing.T, db *liteorm.DB) {
 			t.Fatal(err)
 		}
 	}
-	if err := orm.AutoMigrateAll(ctx, db, GtPerm{}, GtCheck{}, GtEmbed{}, GtAssigned{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, GtPerm{}, GtCheck{}, GtEmbed{}, GtAssigned{}, GtText{}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 	t.Run("Permissions", func(t *testing.T) { gormPermissions(t, db) })
 	t.Run("NamedCheck", func(t *testing.T) { gormNamedCheck(t, db) })
 	t.Run("UnexportedEmbed", func(t *testing.T) { gormUnexportedEmbed(t, db) })
 	t.Run("AssignedKey", func(t *testing.T) { gormAssignedKey(t, db) })
+	t.Run("UnboundedText", func(t *testing.T) { gormUnboundedText(t, db) })
 }
 
 func rawPerm(t *testing.T, db *liteorm.DB, code string) GtPermRaw {
@@ -232,5 +243,27 @@ func gormAssignedKey(t *testing.T, db *liteorm.DB) {
 	}
 	if got, err := repo.Get(ctx, 42); err != nil || got.Name != "x" {
 		t.Errorf("Get(42) = %+v, %v", got, err)
+	}
+}
+
+// gormUnboundedText: size:max holds text longer than any sized column, and the
+// migrated table shows no difference from the model.
+func gormUnboundedText(t *testing.T, db *liteorm.DB) {
+	ctx := context.Background()
+	repo := orm.NewRepo[GtText](db)
+	long := strings.Repeat("x", 100_000)
+	v := &GtText{Body: long, Note: long}
+	if err := repo.Create(ctx, v); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if got, err := repo.Get(ctx, v.ID); err != nil || got.Body != long || got.Note != long {
+		t.Errorf("Get = %d and %d bytes, %v; want %d in both", len(got.Body), len(got.Note), err, len(long))
+	}
+	diff, err := orm.Diff[GtText](ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !diff.Empty() {
+		t.Errorf("Diff = %+v, want no changes", diff)
 	}
 }

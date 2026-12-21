@@ -70,7 +70,7 @@ Tag translation (a sample):
 | `\;` inside a value (`default:'a\;b'`) | a literal `;` (`default:'a;b'`) |
 | other index options (`length:`, `type:`, `sort:desc`, `expression:`, `class:` other than `UNIQUE`) | dropped with a note — orm rejects them in either tag; declare that index in a migration |
 | `not null` | `notnull` |
-| `default:v` / `size:n` / `type:t` / `check:e` | `default:v` / `size:n` / `type:t` / `check:e` (a non-integer `size:` such as `size:max` is a schema error in either tag; use `type:`) |
+| `default:v` / `size:n` / `type:t` / `check:e` | `default:v` / `size:n` / `type:t` / `check:e` (`size:max` or a negative size = no limit, any other non-integer is a schema error, in either tag; no `size:` = 255 characters on MySQL and SQL Server, where gorm has no limit) |
 | `<-:false` / `->` (read-only) | `readonly` |
 | `->:false;<-` (not read) | `writeonly` |
 | `->:false` alone (gorm neither reads nor writes it) | `readonly,writeonly`, with a note |
