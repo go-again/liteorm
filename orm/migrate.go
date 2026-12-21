@@ -202,7 +202,9 @@ func buildMigrateConfig(opts []MigrateOption) migrateConfig {
 }
 
 // migrateSchema is the additive, introspection-gated migration for one resolved
-// schema — the shared core of AutoMigrate[T] and AutoMigrateAll.
+// schema — the shared core of AutoMigrate[T] and AutoMigrateAll: it creates
+// the table or brings an existing one up to the model, creates the absent
+// junction tables, then provisions the search sidecars and large-object stores.
 func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig) error {
 	d := sess.Dialect()
 	// Render every index first: one the dialect can't build fails here, before
@@ -216,54 +218,15 @@ func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg mig
 		return err
 	}
 	if len(existing) == 0 {
-		if _, err := sess.ExecContext(ctx, createTableSQL(s, d, foreignKeysFor(s, cfg))); err != nil {
-			return err
-		}
-		for _, stmt := range creates {
-			if _, err := sess.ExecContext(ctx, stmt); err != nil {
-				return err
-			}
-		}
+		err = createTable(ctx, sess, s, cfg, creates)
 	} else {
-		have := map[string]bool{}
-		for _, c := range existing {
-			have[strings.ToLower(c.Name)] = true
-		}
-		// Refuse the whole table before any ADD COLUMN if one would duplicate a
-		// column under its other naming.
-		claimed := modelColumns(s)
-		for _, f := range s.Fields {
-			if live, ok := namingVariant(f, have, claimed); ok {
-				return namingCollisionError(s.Table, f, live)
-			}
-		}
-		for _, f := range s.Fields {
-			if !f.NoMigrate && !have[strings.ToLower(f.Column)] {
-				if _, err := sess.ExecContext(ctx, addColumnSQL(s.Table, f, d)); err != nil {
-					return err
-				}
-			}
-		}
-		// Additively sync indexes: create any model-declared index the live table
-		// lacks (dropping a removed one is a reviewable migration, never automatic).
-		if err := syncIndexes(ctx, sess, s, d); err != nil {
-			return err
-		}
+		err = syncExistingTable(ctx, sess, s, existing)
 	}
-	// Create any many-to-many junction tables that don't yet exist.
-	for _, rel := range s.Relations {
-		if rel.Kind != RelManyToMany {
-			continue
-		}
-		jcols, err := tryIntrospect(ctx, sess, rel.JoinTable)
-		if err != nil {
-			return err
-		}
-		if len(jcols) == 0 {
-			if _, err := sess.ExecContext(ctx, createJoinTableSQL(rel, s.PK, d)); err != nil {
-				return err
-			}
-		}
+	if err != nil {
+		return err
+	}
+	if err := createJunctionTables(ctx, sess, s); err != nil {
+		return err
 	}
 	// Provision any declared search sidecars (full-text / vector). No-op on a
 	// backend without dialect.SearchProvisioner — the capability is optional, like
@@ -274,8 +237,66 @@ func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg mig
 	// Provision any declared large-object stores. Loud error if a LOB field is
 	// present but no provisioner is registered (the dialect/sqlite/lob import is
 	// missing); a no-op for a model with no LOB fields.
-	if err := provisionLOBs(ctx, sess, s, cfg); err != nil {
+	return provisionLOBs(ctx, sess, s, cfg)
+}
+
+// createTable creates s's table, then its indexes (creates, rendered by
+// indexSQL).
+func createTable(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig, creates []string) error {
+	if _, err := sess.ExecContext(ctx, createTableSQL(s, sess.Dialect(), foreignKeysFor(s, cfg))); err != nil {
 		return err
+	}
+	for _, stmt := range creates {
+		if _, err := sess.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// syncExistingTable adds the model columns the live table (existing) lacks and
+// creates the model indexes it has no equivalent of. It refuses the whole table
+// before any ADD COLUMN if one would duplicate a column under its other naming.
+func syncExistingTable(ctx context.Context, sess liteorm.Session, s *Schema, existing []ColumnMeta) error {
+	d := sess.Dialect()
+	have := map[string]bool{}
+	for _, c := range existing {
+		have[strings.ToLower(c.Name)] = true
+	}
+	claimed := modelColumns(s)
+	for _, f := range s.Fields {
+		if live, ok := namingVariant(f, have, claimed); ok {
+			return namingCollisionError(s.Table, f, live)
+		}
+	}
+	for _, f := range s.Fields {
+		if !f.NoMigrate && !have[strings.ToLower(f.Column)] {
+			if _, err := sess.ExecContext(ctx, addColumnSQL(s.Table, f, d)); err != nil {
+				return err
+			}
+		}
+	}
+	// Additively sync indexes: create any model-declared index the live table
+	// lacks (dropping a removed one is a reviewable migration, never automatic).
+	return syncIndexes(ctx, sess, s, d)
+}
+
+// createJunctionTables creates the junction table of each many-to-many
+// relation of s that does not yet exist.
+func createJunctionTables(ctx context.Context, sess liteorm.Session, s *Schema) error {
+	for _, rel := range s.Relations {
+		if rel.Kind != RelManyToMany {
+			continue
+		}
+		jcols, err := tryIntrospect(ctx, sess, rel.JoinTable)
+		if err != nil {
+			return err
+		}
+		if len(jcols) == 0 {
+			if _, err := sess.ExecContext(ctx, createJoinTableSQL(rel, s.PK, sess.Dialect())); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

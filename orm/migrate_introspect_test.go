@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -128,6 +129,71 @@ func TestAutoMigrateIntrospectionError(t *testing.T) {
 		}
 		if len(created) != 2 {
 			t.Errorf("CREATE TABLE statements = %q, want the model table and the join table", created)
+		}
+	})
+}
+
+type catalogNote struct {
+	ID      int64
+	Body    string       `orm:"body,index"`
+	TLSMode string       `orm:"tls_mode"`
+	Tags    []catalogTag `orm:"many2many:catalog_note_tags"`
+}
+
+func (catalogNote) TableName() string { return "catalog_notes" }
+
+type catalogNoteNative struct {
+	ID      int64
+	TLSMode string
+}
+
+func (catalogNoteNative) TableName() string { return "catalog_notes" }
+
+// AutoMigrate creates an absent table with its indexes, or adds the missing
+// columns and indexes to an existing one, and then creates absent junction
+// tables, in that order. A column the table holds under its other naming stops
+// it before any statement runs.
+func TestAutoMigrateStatementOrder(t *testing.T) {
+	ctx := context.Background()
+	t.Run("absent table", func(t *testing.T) {
+		sess := &catalogSession{d: sqlgen.SQLite}
+		if err := AutoMigrate[catalogNote](ctx, sess); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{
+			"CREATE TABLE \"catalog_notes\" (\n  \"id\" INTEGER PRIMARY KEY AUTOINCREMENT,\n  \"body\" TEXT,\n  \"tls_mode\" TEXT\n)",
+			`CREATE INDEX "ix_catalog_notes_body" ON "catalog_notes" ("body")`,
+			"CREATE TABLE \"catalog_note_tags\" (\n  \"catalog_note_id\" INTEGER NOT NULL,\n  \"catalog_tag_id\" INTEGER NOT NULL,\n  PRIMARY KEY (\"catalog_note_id\", \"catalog_tag_id\")\n)",
+		}
+		if !slices.Equal(sess.execs, want) {
+			t.Errorf("statements:\n%s\nwant\n%s", strings.Join(sess.execs, "\n"), strings.Join(want, "\n"))
+		}
+	})
+	t.Run("existing table", func(t *testing.T) {
+		sess := &catalogSession{d: sqlgen.SQLite, tables: map[string][]string{
+			"catalog_notes":     {"id"},
+			"catalog_note_tags": {"catalog_note_id", "catalog_tag_id"},
+		}}
+		if err := AutoMigrate[catalogNote](ctx, sess); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{
+			`ALTER TABLE "catalog_notes" ADD COLUMN "body" TEXT`,
+			`ALTER TABLE "catalog_notes" ADD COLUMN "tls_mode" TEXT`,
+			`CREATE INDEX "ix_catalog_notes_body" ON "catalog_notes" ("body")`,
+		}
+		if !slices.Equal(sess.execs, want) {
+			t.Errorf("statements:\n%s\nwant\n%s", strings.Join(sess.execs, "\n"), strings.Join(want, "\n"))
+		}
+	})
+	t.Run("naming collision", func(t *testing.T) {
+		sess := &catalogSession{d: sqlgen.SQLite, tables: map[string][]string{"catalog_notes": {"id", "tls_mode"}}}
+		err := AutoMigrate[catalogNoteNative](ctx, sess)
+		if err == nil || !strings.Contains(err.Error(), `the table has "tls_mode"`) {
+			t.Fatalf("AutoMigrate = %v, want a naming collision", err)
+		}
+		if len(sess.execs) != 0 {
+			t.Errorf("statements run before the collision error: %q", sess.execs)
 		}
 	})
 }
