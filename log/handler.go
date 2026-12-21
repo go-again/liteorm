@@ -48,6 +48,9 @@ type Options struct {
 // defaultSlowThreshold is the SlowThreshold a zero Options uses.
 const defaultSlowThreshold = 200 * time.Millisecond
 
+// timeLayout is the time of day that starts every line.
+const timeLayout = "15:04:05.000"
+
 // New returns an *slog.Logger backed by the colored statement handler.
 func New(w io.Writer, opts *Options) *slog.Logger { return slog.New(NewHandler(w, opts)) }
 
@@ -146,78 +149,89 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 	return h.writeLine(h.plainLine(r))
 }
 
-// statementLine renders a liteorm.query / liteorm.exec event as one colored line.
-func (h *handler) statementLine(r slog.Record) string {
-	var sql, callerStr, errStr string
-	var dur time.Duration
-	var rows int64 = -1
-	var argsList []any
-	var argsCount int
-	var argsRedacted bool
-	var extra []slog.Attr
+// statement is one liteorm.query or liteorm.exec event, read from its record.
+type statement struct {
+	sql, caller, err string
+	dur              time.Duration
+	rows             int64 // -1 when not reported
+	args             []any // the bind values, nil when redacted
+	hidden           int   // the number of redacted bind values
+	extra            []slog.Attr
+}
+
+// parseStatement reads the statement attributes of r; any other attribute goes
+// to extra.
+func (h *handler) parseStatement(r slog.Record) statement {
+	st := statement{rows: -1}
 	r.Attrs(func(a slog.Attr) bool {
 		switch a.Key {
 		case liteorm.AttrSQL:
-			sql = a.Value.String()
+			st.sql = a.Value.String()
 		case liteorm.AttrDur:
-			dur = a.Value.Duration()
+			st.dur = a.Value.Duration()
 		case liteorm.AttrCaller:
-			callerStr = a.Value.String()
+			st.caller = a.Value.String()
 		case liteorm.AttrError:
-			errStr = a.Value.String()
+			st.err = a.Value.String()
 		case liteorm.AttrRows:
-			rows = a.Value.Int64()
+			st.rows = a.Value.Int64()
 		case liteorm.AttrArgs:
 			// args are the bind values ([]any) or, when redacted, their count (int).
 			if a.Value.Kind() == slog.KindInt64 {
-				argsCount, argsRedacted = int(a.Value.Int64()), true
+				st.hidden = int(a.Value.Int64())
 			} else if as, ok := a.Value.Any().([]any); ok {
-				argsList = as
+				st.args = as
 			}
 		default:
-			extra = appendFlat(extra, h.prefix, a)
+			st.extra = appendFlat(st.extra, h.prefix, a)
 		}
 		return true
 	})
+	return st
+}
 
+// statementLine renders a statement event as one colored line, with an error on
+// a second.
+func (h *handler) statementLine(r slog.Record) string {
+	st := h.parseStatement(r)
 	c := colors{enabled: !h.opt.NoColor}
 	var b strings.Builder
-	b.WriteString(c.dim(r.Time.Format("15:04:05.000")))
+	b.WriteString(c.dim(r.Time.Format(timeLayout)))
 	b.WriteByte(' ')
 	b.WriteString(c.cyan("[liteorm]"))
 	b.WriteByte(' ')
 
 	durFn := c.green
 	switch {
-	case errStr != "":
+	case st.err != "":
 		durFn = c.red
-	case h.opt.SlowThreshold > 0 && dur >= h.opt.SlowThreshold:
+	case h.opt.SlowThreshold > 0 && st.dur >= h.opt.SlowThreshold:
 		durFn = c.yellow
 	}
-	b.WriteString(durFn(fmtDur(dur)))
+	b.WriteString(durFn(fmtDur(st.dur)))
 	b.WriteString("  ")
-	b.WriteString(collapseWS(sql))
+	b.WriteString(collapseWS(st.sql))
 
+	detail := func(s string) {
+		b.WriteByte(' ')
+		b.WriteString(c.dim(s))
+	}
 	switch {
-	case argsRedacted && argsCount > 0:
-		b.WriteByte(' ')
-		b.WriteString(c.dim("args=<" + strconv.Itoa(argsCount) + " hidden>"))
-	case len(argsList) > 0:
-		b.WriteByte(' ')
-		b.WriteString(c.dim("args=" + formatArgs(argsList)))
+	case st.hidden > 0:
+		detail("args=<" + strconv.Itoa(st.hidden) + " hidden>")
+	case len(st.args) > 0:
+		detail("args=" + formatArgs(st.args))
 	}
-	if rows >= 0 {
-		b.WriteByte(' ')
-		b.WriteString(c.dim("rows=" + strconv.FormatInt(rows, 10)))
+	if st.rows >= 0 {
+		detail("rows=" + strconv.FormatInt(st.rows, 10))
 	}
-	h.writeAttrs(&b, c, extra)
-	if callerStr != "" {
-		b.WriteByte(' ')
-		b.WriteString(c.dim("(" + h.callerPath(callerStr) + ")"))
+	h.writeAttrs(&b, c, st.extra)
+	if st.caller != "" {
+		detail("(" + h.callerPath(st.caller) + ")")
 	}
-	if errStr != "" {
+	if st.err != "" {
 		b.WriteString("\n  ")
-		b.WriteString(c.red("ERROR: " + errStr))
+		b.WriteString(c.red("ERROR: " + st.err))
 	}
 	return b.String()
 }
@@ -225,7 +239,7 @@ func (h *handler) statementLine(r slog.Record) string {
 func (h *handler) plainLine(r slog.Record) string {
 	c := colors{enabled: !h.opt.NoColor}
 	var b strings.Builder
-	b.WriteString(c.dim(r.Time.Format("15:04:05.000")))
+	b.WriteString(c.dim(r.Time.Format(timeLayout)))
 	b.WriteByte(' ')
 	b.WriteString(levelTag(c, r.Level))
 	b.WriteByte(' ')
@@ -338,6 +352,16 @@ func fmtDur(d time.Duration) string {
 	}
 }
 
+// ANSI escape sequences (SGR).
+const (
+	ansiReset  = "\033[0m"
+	ansiDim    = "\033[2m"
+	ansiRed    = "\033[31m"
+	ansiGreen  = "\033[32m"
+	ansiYellow = "\033[33m"
+	ansiCyan   = "\033[36m"
+)
+
 // colors renders ANSI-colored text when enabled, plain text otherwise.
 type colors struct{ enabled bool }
 
@@ -345,12 +369,12 @@ func (c colors) wrap(code, s string) string {
 	if !c.enabled {
 		return s
 	}
-	return "\033[" + code + "m" + s + "\033[0m"
+	return code + s + ansiReset
 }
-func (c colors) dim(s string) string    { return c.wrap("2", s) }
-func (c colors) red(s string) string    { return c.wrap("31", s) }
-func (c colors) green(s string) string  { return c.wrap("32", s) }
-func (c colors) yellow(s string) string { return c.wrap("33", s) }
-func (c colors) cyan(s string) string   { return c.wrap("36", s) }
+func (c colors) dim(s string) string    { return c.wrap(ansiDim, s) }
+func (c colors) red(s string) string    { return c.wrap(ansiRed, s) }
+func (c colors) green(s string) string  { return c.wrap(ansiGreen, s) }
+func (c colors) yellow(s string) string { return c.wrap(ansiYellow, s) }
+func (c colors) cyan(s string) string   { return c.wrap(ansiCyan, s) }
 
 var _ slog.Handler = (*handler)(nil)

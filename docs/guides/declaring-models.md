@@ -58,7 +58,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `unique` | unique constraint / index on the column |
 | `notnull` | `NOT NULL` |
 | `default:X` | column default `X` |
-| `size:N` | column size hint (e.g. varchar length) |
+| `size:N` | column size hint (e.g. varchar length); a value that is not an integer is a schema error, in a gorm tag too |
 | `type:T` | explicit SQL column type, overriding the dialect default |
 | `check:EXPR` | a `CHECK` constraint |
 | `index` | index the column (`index:name` for an explicit index name; fields sharing a name form one composite index, ordered by `index:name:priority`) |
@@ -70,7 +70,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `readonly` | included in reads, excluded from INSERT/UPDATE |
 | `writeonly` | written but never read: the column is left out of the SELECT list, so a read leaves the field at its zero value (the column can still be filtered on) |
 | `nomigrate` | a column `AutoMigrate` never creates — read and written as usual, for a column managed outside it (a generated column, one owned by another tool); `Diff` and `GenerateMigration` never add, drop or retype it. gorm's `-:migration` means the same. It can't be the primary key or the soft-delete column, or carry an index; a [large-object](large-objects.md) field or a [search index](sqlite-search.md) over it works once the column exists |
-| `embedded` | flatten an embedded struct's columns into this table |
+| `embedded` | flatten an embedded struct's columns into this table (alias `embed`) |
 | `embeddedprefix:p` | prefix the flattened columns of an embed, anonymous or named (alias `prefix:p`) |
 | `m2m:join_table` | many-to-many through the named junction (see [associations](associations.md)) |
 | `joinfk:col` | on an `m2m` field, the junction column that references this model (default `<owner_type>_id`; gorm `joinForeignKey`) |
@@ -97,7 +97,7 @@ The index and constraint options (`unique`, `index`, `notnull`, `check`, foreign
 
 ## Embedded structs
 
-An anonymous embed, or a named field tagged `embedded`, flattens the inner struct's columns into the outer table rather than becoming a relation. Use `embeddedprefix:` (alias `prefix:`, gorm `embeddedPrefix:`) to prefix the flattened columns — on an anonymous embed too, as in ``Timestamps `orm:",prefix:row_"` `` — and to disambiguate columns when you embed the same shape twice:
+An anonymous embed, or a named field tagged `embedded`, flattens the inner struct's columns into the outer table rather than becoming a relation. Use `embeddedprefix:` (alias `prefix:`, gorm `embeddedPrefix:`; every spelling works in either tag) to prefix the flattened columns — on an anonymous embed too, as in ``Timestamps `orm:",prefix:row_"` `` — and to disambiguate columns when you embed the same shape twice:
 
 ```go
 type Timestamps struct {

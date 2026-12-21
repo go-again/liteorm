@@ -38,8 +38,8 @@ func TestJSON_RoundTrip(t *testing.T) {
 	if got != (pt{1, 2}) {
 		t.Fatalf("json round-trip = %+v, want {1 2}", got)
 	}
-	if codec.StorageKindOf(c) != codec.Text {
-		t.Error("json should store as Text")
+	if codec.StorageKindOf(c) != codec.StoreText {
+		t.Error("json should store as StoreText")
 	}
 }
 
@@ -59,8 +59,8 @@ func TestGob_RoundTrip(t *testing.T) {
 	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
 		t.Fatalf("gob round-trip = %v", got)
 	}
-	if codec.StorageKindOf(c) != codec.Blob {
-		t.Error("gob should store as Blob")
+	if codec.StorageKindOf(c) != codec.StoreBlob {
+		t.Error("gob should store as StoreBlob")
 	}
 }
 
@@ -81,8 +81,8 @@ func TestUnixTime_RoundTrip(t *testing.T) {
 	if !got.Equal(now) {
 		t.Fatalf("unixtime round-trip = %v, want %v", got, now)
 	}
-	if codec.StorageKindOf(c) != codec.Integer {
-		t.Error("unixtime should store as Integer")
+	if codec.StorageKindOf(c) != codec.StoreInteger {
+		t.Error("unixtime should store as StoreInteger")
 	}
 }
 
@@ -98,8 +98,8 @@ func TestFunc_TypedEncryption(t *testing.T) {
 		return out, nil
 	}
 	c := codec.Func(xor, xor) // self-inverse
-	if codec.StorageKindOf(c) != codec.Blob {
-		t.Fatal("a []byte-stored Func codec should be Blob")
+	if codec.StorageKindOf(c) != codec.StoreBlob {
+		t.Fatal("a []byte-stored Func codec should be StoreBlob")
 	}
 	plain := []byte("secret value")
 	enc, err := c.Encode(plain)
@@ -135,8 +135,8 @@ func TestFunc_IntegerStored(t *testing.T) {
 		func(v int) (int32, error) { return int32(v), nil },
 		func(n int32) (int, error) { return int(n), nil },
 	)
-	if codec.StorageKindOf(c) != codec.Integer {
-		t.Fatalf("int32-stored codec should be Integer, got %v", codec.StorageKindOf(c))
+	if codec.StorageKindOf(c) != codec.StoreInteger {
+		t.Fatalf("int32-stored codec should be StoreInteger, got %v", codec.StorageKindOf(c))
 	}
 	if enc, err := c.Encode(7); err != nil || enc.(int32) != 7 {
 		t.Fatalf("encode = %v, %v", enc, err)

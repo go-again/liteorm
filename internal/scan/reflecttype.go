@@ -1,34 +1,51 @@
 package scan
 
 import (
+	"database/sql"
 	"reflect"
 	"strings"
+	"time"
 )
+
+var timeType = reflect.TypeFor[time.Time]()
+
+// nullGoTypes are the canonical names of the database/sql.Null* wrappers.
+var nullGoTypes = map[reflect.Type]string{
+	reflect.TypeFor[sql.NullTime]():    "time.Time",
+	reflect.TypeFor[sql.NullString]():  "string",
+	reflect.TypeFor[sql.NullInt64]():   "int64",
+	reflect.TypeFor[sql.NullInt32]():   "int64",
+	reflect.TypeFor[sql.NullInt16]():   "int64",
+	reflect.TypeFor[sql.NullByte]():    "int64",
+	reflect.TypeFor[sql.NullBool]():    "bool",
+	reflect.TypeFor[sql.NullFloat64](): "float64",
+}
+
+// derefType returns the type t points to through any number of pointers, or t
+// itself.
+func derefType(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t
+}
 
 // GoTypeName maps a struct field's reflect.Type to a canonical Go type name,
 // collapsing the database/sql.Null* wrappers and []byte. A generic sql.Null[T]
 // takes the name of T. Shared by the orm schema builder and the gen codegen so
 // the two agree on type names.
 func GoTypeName(t reflect.Type) string {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	t = derefType(t)
 	if t.PkgPath() == "database/sql" && strings.HasPrefix(t.Name(), "Null[") {
 		return GoTypeName(t.Field(0).Type)
 	}
-	switch t.String() {
-	case "time.Time", "sql.NullTime":
-		return "time.Time"
-	case "sql.NullString":
-		return "string"
-	case "sql.NullInt64", "sql.NullInt32", "sql.NullInt16", "sql.NullByte":
-		return "int64"
-	case "sql.NullBool":
-		return "bool"
-	case "sql.NullFloat64":
-		return "float64"
+	if name, ok := nullGoTypes[t]; ok {
+		return name
 	}
-	if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
+	switch {
+	case t == timeType:
+		return "time.Time"
+	case t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8:
 		return "[]byte"
 	}
 	return t.Kind().String()

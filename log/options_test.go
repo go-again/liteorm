@@ -139,3 +139,63 @@ func TestAttrsOutputShape(t *testing.T) {
 		t.Errorf("line = %q, want suffix %q", line, want)
 	}
 }
+
+// TestLineLayout pins the whole line, colors included, of each kind of record.
+func TestLineLayout(t *testing.T) {
+	unsetNoColor(t)
+	at := time.Date(2020, 1, 2, 3, 4, 5, 6_000_000, time.UTC)
+	stmt := func(as ...slog.Attr) slog.Record {
+		r := slog.NewRecord(at, slog.LevelDebug, liteorm.MsgExec, 0)
+		r.AddAttrs(slog.String(liteorm.AttrSQL, "UPDATE t\n  SET a = ?"))
+		r.AddAttrs(as...)
+		return r
+	}
+	plain := func(l slog.Level, as ...slog.Attr) slog.Record {
+		r := slog.NewRecord(at, l, "ready", 0)
+		r.AddAttrs(as...)
+		return r
+	}
+	const head = "\033[2m03:04:05.006\033[0m "
+	const tag = head + "\033[36m[liteorm]\033[0m "
+	ms := slog.Duration(liteorm.AttrDur, time.Millisecond)
+	cases := []struct {
+		name string
+		rec  slog.Record
+		want string
+	}{
+		{
+			"statement", stmt(ms, slog.Any(liteorm.AttrArgs, []any{1}), slog.Int64(liteorm.AttrRows, 2), slog.String("k", "v"), slog.String(liteorm.AttrCaller, "/x.go:1")),
+			tag + "\033[32m1.00ms\033[0m  UPDATE t SET a = ? \033[2margs=[1]\033[0m \033[2mrows=2\033[0m \033[2mreq=7\033[0m \033[2mk=v\033[0m \033[2m(/x.go:1)\033[0m\n",
+		},
+		{
+			"redacted", stmt(ms, slog.Int(liteorm.AttrArgs, 3)),
+			tag + "\033[32m1.00ms\033[0m  UPDATE t SET a = ? \033[2margs=<3 hidden>\033[0m \033[2mreq=7\033[0m\n",
+		},
+		{
+			"no args", stmt(ms, slog.Int(liteorm.AttrArgs, 0)),
+			tag + "\033[32m1.00ms\033[0m  UPDATE t SET a = ? \033[2mreq=7\033[0m\n",
+		},
+		{
+			"slow", stmt(slog.Duration(liteorm.AttrDur, time.Second)),
+			tag + "\033[33m1.00s\033[0m  UPDATE t SET a = ? \033[2mreq=7\033[0m\n",
+		},
+		{
+			"error", stmt(slog.Duration(liteorm.AttrDur, time.Second), slog.String(liteorm.AttrError, "boom")),
+			tag + "\033[31m1.00s\033[0m  UPDATE t SET a = ? \033[2mreq=7\033[0m\n  \033[31mERROR: boom\033[0m\n",
+		},
+		{"debug", plain(slog.LevelDebug), head + "\033[2mDEBUG\033[0m ready \033[2mreq=7\033[0m\n"},
+		{"info", plain(slog.LevelInfo, slog.Int("n", 1)), head + "\033[32mINFO\033[0m ready \033[2mreq=7\033[0m \033[2mn=1\033[0m\n"},
+		{"warn", plain(slog.LevelWarn), head + "\033[33mWARN\033[0m ready \033[2mreq=7\033[0m\n"},
+		{"plain error", plain(slog.LevelError), head + "\033[31mERROR\033[0m ready \033[2mreq=7\033[0m\n"},
+	}
+	for _, c := range cases {
+		var buf bytes.Buffer
+		h := NewHandler(&buf, &Options{AbsPath: true}).WithAttrs([]slog.Attr{slog.String("req", "7")})
+		if err := h.Handle(context.Background(), c.rec); err != nil {
+			t.Fatal(err)
+		}
+		if got := buf.String(); got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
+	}
+}

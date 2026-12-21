@@ -257,7 +257,7 @@ func inferM2M(owner, target reflect.Type, sf reflect.StructField, idx []int, s *
 	// names follow the relation field: GORM's when the field carries a gorm tag
 	// or GormNaming is active, else native.
 	n := scan.ActiveNaming()
-	if _, ok := sf.Tag.Lookup("gorm"); ok {
+	if _, ok := scan.TagGorm.Lookup(sf); ok {
 		n = scan.GormNaming
 	}
 	if ownerFK == "" {
@@ -286,29 +286,14 @@ func relationOptions(sf reflect.StructField) map[string]string {
 		canon bool
 	}
 	opts := map[string]opt{}
-	add := func(raw, v string, aliasLoses bool) {
-		k := scan.OptionKey(raw)
-		o := opt{strings.TrimSpace(v), !aliasLoses || strings.ToLower(strings.TrimSpace(raw)) == k}
-		cur, ok := opts[k]
-		switch {
-		case !ok, cur.v == "":
-		case o.v == "", cur.canon && !o.canon:
-			return
+	kind, tag := scan.LookupTag(sf)
+	for _, e := range scan.ParseOptions(kind.Split(tag)) {
+		o := opt{e.Value, kind == scan.TagGorm || strings.ToLower(e.Raw) == e.Key}
+		cur, ok := opts[e.Key]
+		if ok && cur.v != "" && (o.v == "" || cur.canon && !o.canon) {
+			continue
 		}
-		opts[k] = o
-	}
-	if tag, ok := sf.Tag.Lookup("orm"); ok {
-		for o := range strings.SplitSeq(tag, ",") {
-			if k, v, _ := strings.Cut(o, ":"); strings.TrimSpace(k) != "" {
-				add(k, v, true)
-			}
-		}
-	} else if tag, ok := sf.Tag.Lookup("gorm"); ok {
-		for _, part := range scan.SplitGormTag(tag) {
-			if k, v, _ := strings.Cut(part, ":"); strings.TrimSpace(k) != "" {
-				add(k, v, false)
-			}
-		}
+		opts[e.Key] = o
 	}
 	out := make(map[string]string, len(opts))
 	for k, o := range opts {

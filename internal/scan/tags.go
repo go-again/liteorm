@@ -38,50 +38,39 @@ type ColumnInfo struct {
 // `orm:"column:pk"`.
 func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
 	n := ActiveNaming()
-	if tag, ok := sf.Tag.Lookup("db"); ok {
-		name, rest := ParseList(tag)
-		if name == "-" {
-			return ColumnInfo{Skip: true}, nil
-		}
-		if err := checkDBOptions(sf, rest); err != nil {
-			return ColumnInfo{}, err
-		}
-		opts := optionMap(rest)
-		nn, name := gormFallback(sf, n, name)
-		ci := finalize(sf, nn, name, has(opts, OptPK), has(opts, OptAutoIncrement), has(opts, OptNoAuto))
-		ci.Codec = opts[OptCodec]
-		return ci, nil
-	}
-	if tag, ok := sf.Tag.Lookup("orm"); ok {
-		first, rest := ParseList(tag)
-		if first == "-" {
-			return ColumnInfo{Skip: true}, nil
-		}
-		opts := optionMap(rest)
-		name, err := ormColumnName(sf, n, tag, first, opts)
-		if err != nil {
-			return ColumnInfo{}, err
-		}
-		nn, name := gormFallback(sf, n, name)
-		ci := finalize(sf, nn, name, has(opts, OptPK), has(opts, OptAutoIncrement), has(opts, OptNoAuto))
-		ci.Codec = opts[OptCodec]
-		return ci, nil
-	}
-	if tag, ok := sf.Tag.Lookup("gorm"); ok {
+	kind, tag := columnTag(sf)
+	switch kind {
+	case TagDB, TagORM:
+		return listColumn(sf, n, kind, tag)
+	case TagGorm:
 		g := gormOptions(tag)
 		if gormSkip(g) {
 			return ColumnInfo{Skip: true}, nil
 		}
-		ci := finalize(sf, GormNaming, g[OptColumn], has(g, OptPK), has(g, OptAutoIncrement), false)
-		// serializer: is GORM's own key, so it wins over codec: in one tag.
-		if s := ParseGormTag(tag)["serializer"]; s != "" {
-			ci.Codec = s
-		} else {
-			ci.Codec = g[OptCodec]
-		}
-		return ci, nil
+		delete(g, OptNoAuto) // an orm and db option; in a gorm tag it means nothing
+		return finalize(sf, GormNaming, g[OptColumn], g), nil
 	}
-	return finalize(sf, n, "", false, false, false), nil
+	return finalize(sf, n, "", nil), nil
+}
+
+// listColumn resolves the comma-separated db or orm tag of sf.
+func listColumn(sf reflect.StructField, n Naming, kind TagKind, tag string) (ColumnInfo, error) {
+	name, rest := ParseList(tag)
+	if name == "-" {
+		return ColumnInfo{Skip: true}, nil
+	}
+	opts := firstOptions(rest)
+	var err error
+	if kind == TagDB {
+		err = checkDBOptions(sf, rest)
+	} else {
+		name, err = ormColumnName(sf, n, tag, name, opts)
+	}
+	if err != nil {
+		return ColumnInfo{}, err
+	}
+	n, name = gormFallback(sf, n, name)
+	return finalize(sf, n, name, opts), nil
 }
 
 // dbOptions are the canonical keys the db tag takes after the column name.
@@ -91,12 +80,10 @@ var dbOptions = map[string]bool{OptPK: true, OptAutoIncrement: true, OptNoAuto: 
 // and codec: (in any accepted spelling), naming the field and the option. An
 // empty option, as from a trailing comma, is ignored.
 func checkDBOptions(sf reflect.StructField, opts []string) error {
-	for _, o := range opts {
-		k, _, _ := strings.Cut(o, ":")
-		if k = strings.TrimSpace(k); k == "" || dbOptions[OptionKey(k)] {
-			continue
+	for _, o := range ParseOptions(opts) {
+		if !dbOptions[o.Key] {
+			return fmt.Errorf("field %s: unknown db tag option %q (the db tag takes pk, autoincrement, noauto and codec:; schema options go in an orm tag)", sf.Name, o.Raw)
 		}
-		return fmt.Errorf("field %s: unknown db tag option %q (the db tag takes pk, autoincrement, noauto and codec:; schema options go in an orm tag)", sf.Name, k)
 	}
 	return nil
 }
@@ -117,25 +104,11 @@ func gormFallback(sf reflect.StructField, n Naming, name string) (Naming, string
 	if name != "" {
 		return n, name
 	}
-	tag, ok := sf.Tag.Lookup("gorm")
+	tag, ok := TagGorm.Lookup(sf)
 	if !ok {
 		return n, name
 	}
 	return GormNaming, gormOptions(tag)[OptColumn]
-}
-
-// gormOptions parses a gorm tag into options keyed by canonical option key (see
-// OptionKey), so every accepted spelling — primaryKey, primary_key, serializer —
-// reads the same. A later duplicate overrides an earlier one, as in GORM.
-func gormOptions(tag string) map[string]string {
-	out := map[string]string{}
-	for _, part := range SplitGormTag(tag) {
-		k, v, _ := strings.Cut(part, ":")
-		if k = strings.TrimSpace(k); k != "" {
-			out[OptionKey(k)] = strings.TrimSpace(v)
-		}
-	}
-	return out
 }
 
 // ormColumnName returns the explicit column name an orm tag gives (empty for
@@ -166,82 +139,15 @@ func ormColumnName(sf reflect.StructField, n Naming, tag, first string, opts map
 	return first, nil
 }
 
-// optionMap indexes tag options by canonical key (see OptionKey); a bare option
-// maps to "". The first occurrence of a key wins.
-func optionMap(opts []string) map[string]string {
-	m := make(map[string]string, len(opts))
-	for _, o := range opts {
-		k, v, _ := strings.Cut(o, ":")
-		k = OptionKey(k)
-		if _, dup := m[k]; !dup {
-			m[k] = strings.TrimSpace(v)
-		}
-	}
-	return m
-}
-
-func has(opts map[string]string, key string) bool {
-	_, ok := opts[key]
-	return ok
-}
-
-func finalize(sf reflect.StructField, n Naming, name string, pk, explicitAuto, noAuto bool) ColumnInfo {
+// finalize completes a column's identity from its explicit name (empty for the
+// default under n) and its tag's options.
+func finalize(sf reflect.StructField, n Naming, name string, opts map[string]string) ColumnInfo {
 	if name == "" {
 		name = n.Column(sf.Name)
 	}
-	if !pk && name == "id" {
-		pk = true
-	}
-	auto := explicitAuto || (pk && !noAuto && isIntKind(baseKind(sf.Type)))
-	return ColumnInfo{Name: name, PK: pk, Auto: auto}
-}
-
-// ParseList splits a comma-separated tag into its first token (the column name)
-// and the remaining options.
-func ParseList(tag string) (name string, opts []string) {
-	if tag == "" {
-		return "", nil
-	}
-	parts := strings.Split(tag, ",")
-	return strings.TrimSpace(parts[0]), parts[1:]
-}
-
-// SplitGormTag splits a gorm struct tag into its `;`-separated entries. A `\;`
-// is a literal ';' inside an entry, not a separator; a trailing backslash with
-// nothing after it is kept.
-func SplitGormTag(tag string) []string {
-	parts := strings.Split(tag, ";")
-	out := parts[:0]
-	for i := 0; i < len(parts); i++ {
-		p := parts[i]
-		for strings.HasSuffix(p, `\`) && i+1 < len(parts) {
-			i++
-			p = p[:len(p)-1] + ";" + parts[i]
-		}
-		out = append(out, p)
-	}
-	return out
-}
-
-// ParseGormTag parses a gorm struct tag (`;`-separated KEY or KEY:VALUE, keys
-// case-insensitive, `\;` a literal ';') into a lowercased-key map. Bare keys
-// map to "".
-func ParseGormTag(tag string) map[string]string {
-	out := map[string]string{}
-	for _, part := range SplitGormTag(tag) {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		k, v, hasV := strings.Cut(part, ":")
-		key := strings.ToLower(strings.TrimSpace(k))
-		if hasV {
-			out[key] = strings.TrimSpace(v)
-		} else {
-			out[key] = ""
-		}
-	}
-	return out
+	pk := has(opts, OptPK) || name == "id"
+	auto := has(opts, OptAutoIncrement) || (pk && !has(opts, OptNoAuto) && isIntKind(derefType(sf.Type).Kind()))
+	return ColumnInfo{Name: name, PK: pk, Auto: auto, Codec: opts[OptCodec]}
 }
 
 // GormCheck splits a gorm check: value into its constraint name and
@@ -280,10 +186,12 @@ type Access struct {
 // whose name v contains (<-:false grants neither). The orm tag's readonly
 // drops both writes and writeonly drops reads; it reads -> and <- as gorm does.
 func FieldAccess(sf reflect.StructField) Access {
-	if tag, ok := sf.Tag.Lookup("orm"); ok {
+	kind, tag := LookupTag(sf)
+	switch kind {
+	case TagORM:
 		_, rest := ParseList(tag)
 		a := gormAccess(rest)
-		opts := optionMap(rest)
+		opts := firstOptions(rest)
 		if has(opts, OptReadOnly) {
 			a.Create, a.Update = false, false
 		}
@@ -291,8 +199,7 @@ func FieldAccess(sf reflect.StructField) Access {
 			a.Read = false
 		}
 		return a
-	}
-	if tag, ok := sf.Tag.Lookup("gorm"); ok {
+	case TagGorm:
 		return GormAccess(tag)
 	}
 	return Access{Read: true, Create: true, Update: true}
@@ -303,31 +210,26 @@ func GormAccess(tag string) Access {
 	return gormAccess(SplitGormTag(tag))
 }
 
-// gormAccess applies the -> and <- entries among parts, in gorm's order: ->
+// gormAccess applies the -> and <- entries among entries, in gorm's order: ->
 // first, then <-. A bare <- grants both writes.
-func gormAccess(parts []string) Access {
-	a := Access{Read: true, Create: true, Update: true}
-	var read, write string
-	var hasRead, hasWrite, bareWrite bool
-	for _, p := range parts {
-		k, v, hasV := strings.Cut(p, ":")
-		switch strings.TrimSpace(k) {
+func gormAccess(entries []string) Access {
+	var read, write *Option
+	for _, o := range ParseOptions(entries) {
+		switch o.Key {
 		case OptReadPerm:
-			read, hasRead = strings.TrimSpace(v), true
+			read = &o
 		case OptWritePerm:
-			write, hasWrite, bareWrite = v, true, !hasV
+			write = &o
 		}
 	}
-	if hasRead {
+	a := Access{Read: true, Create: true, Update: true}
+	if read != nil {
 		a.Create, a.Update = false, false
-		a.Read = !strings.EqualFold(read, "false")
+		a.Read = !strings.EqualFold(read.Value, "false")
 	}
-	if hasWrite {
-		a.Create, a.Update = true, true
-		if !bareWrite {
-			a.Create = strings.Contains(write, "create")
-			a.Update = strings.Contains(write, "update")
-		}
+	if write != nil {
+		a.Create = !write.HasValue || strings.Contains(write.Value, "create")
+		a.Update = !write.HasValue || strings.Contains(write.Value, "update")
 	}
 	return a
 }
@@ -348,13 +250,6 @@ func Flattened(sf reflect.StructField) bool {
 	return emb
 }
 
-func baseKind(t reflect.Type) reflect.Kind {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	return t.Kind()
-}
-
 var (
 	scannerType = reflect.TypeFor[sql.Scanner]()
 	valuerType  = reflect.TypeFor[driver.Valuer]()
@@ -363,15 +258,12 @@ var (
 // skipped reports whether sf's tags skip it entirely, under the precedence
 // ResolveColumn uses: `db:"-"`, `orm:"-"`, gorm `-` or `-:all`.
 func skipped(sf reflect.StructField) bool {
-	if tag, ok := sf.Tag.Lookup("db"); ok {
-		name, _ := ParseList(tag)
-		return name == "-"
-	}
-	if tag, ok := sf.Tag.Lookup("orm"); ok {
+	kind, tag := columnTag(sf)
+	switch kind {
+	case TagDB, TagORM:
 		first, _ := ParseList(tag)
 		return first == "-"
-	}
-	if tag, ok := sf.Tag.Lookup("gorm"); ok {
+	case TagGorm:
 		return gormSkip(gormOptions(tag))
 	}
 	return false
@@ -382,14 +274,14 @@ func skipped(sf reflect.StructField) bool {
 // column-name position still makes the field a column, whose tag
 // ResolveColumn then rejects.
 func hasCodec(sf reflect.StructField) bool {
-	if tag, ok := sf.Tag.Lookup("db"); ok {
+	kind, tag := columnTag(sf)
+	switch kind {
+	case TagDB:
 		_, rest := ParseList(tag)
-		return optionMap(rest)[OptCodec] != ""
-	}
-	if tag, ok := sf.Tag.Lookup("orm"); ok {
-		return optionMap(strings.Split(tag, ","))[OptCodec] != ""
-	}
-	if tag, ok := sf.Tag.Lookup("gorm"); ok {
+		return firstOptions(rest)[OptCodec] != ""
+	case TagORM:
+		return firstOptions(kind.Split(tag))[OptCodec] != ""
+	case TagGorm:
 		return gormOptions(tag)[OptCodec] != ""
 	}
 	return false
@@ -406,7 +298,7 @@ func structBase(ft reflect.Type, throughSlices bool) reflect.Type {
 	for base.Kind() == reflect.Pointer || (throughSlices && base.Kind() == reflect.Slice) {
 		base = base.Elem()
 	}
-	if base.Kind() != reflect.Struct || base.String() == "time.Time" {
+	if base.Kind() != reflect.Struct || base == timeType {
 		return nil
 	}
 	return base
@@ -432,30 +324,19 @@ func EmbeddedInfo(sf reflect.StructField) (prefix string, embedded bool) {
 	if structBase(sf.Type, false) == nil || skipped(sf) || hasCodec(sf) {
 		return "", false
 	}
-	embedded = sf.Anonymous
-	hasPrefix := false
-	if tag, ok := sf.Tag.Lookup("orm"); ok {
-		for o := range strings.SplitSeq(tag, ",") {
-			k, v, _ := strings.Cut(o, ":")
-			switch OptionKey(k) {
-			case OptEmbedded:
-				embedded = true
-			case OptEmbeddedPrefix:
-				prefix, hasPrefix = strings.TrimSpace(v), true
-			}
-		}
+	var orm, gorm map[string]string
+	if tag, ok := TagORM.Lookup(sf); ok {
+		orm = lastOptions(TagORM.Split(tag))
 	}
-	if tag, ok := sf.Tag.Lookup("gorm"); ok {
-		g := gormOptions(tag)
-		if _, ok := g[OptEmbedded]; ok {
-			embedded = true
-		}
-		if p, ok := g[OptEmbeddedPrefix]; ok && !hasPrefix {
-			prefix = p
-		}
+	if tag, ok := TagGorm.Lookup(sf); ok {
+		gorm = gormOptions(tag)
 	}
-	if !embedded {
+	if !sf.Anonymous && !has(orm, OptEmbedded) && !has(gorm, OptEmbedded) {
 		return "", false
+	}
+	prefix, ok := orm[OptEmbeddedPrefix]
+	if !ok {
+		prefix = gorm[OptEmbeddedPrefix]
 	}
 	return prefix, true
 }

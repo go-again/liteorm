@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	liteorm "liteorm.org"
+	"liteorm.org/internal/scan"
 )
 
 // LOB is a large-object column: an INTEGER column that holds a content object's
@@ -185,7 +186,7 @@ func lobOptions(sf reflect.StructField) (LOBField, error) {
 			}
 			lf.Compression = c
 		case "dedup":
-			b, err := parseBool(strings.TrimSpace(v), hasVal)
+			b, err := scan.ParseFlag(strings.TrimSpace(v), hasVal)
 			if err != nil {
 				return lf, fmt.Errorf("orm: LOB field %q: bad dedup value %q: %w", sf.Name, v, err)
 			}
@@ -252,21 +253,5 @@ func parseCompression(v string, hasVal bool) (Compression, error) {
 		return CompressionBest, nil
 	default:
 		return CompressionNone, fmt.Errorf("want none|fastest|fast|default|better|best")
-	}
-}
-
-// parseBool reads a boolean tag value. A bare flag (no '=') is true; otherwise
-// on|true|yes|1 → true and off|false|no|0 → false.
-func parseBool(v string, hasVal bool) (bool, error) {
-	if !hasVal {
-		return true, nil
-	}
-	switch strings.ToLower(v) {
-	case "", "on", "true", "yes", "1":
-		return true, nil
-	case "off", "false", "no", "0":
-		return false, nil
-	default:
-		return false, fmt.Errorf("want on|off")
 	}
 }

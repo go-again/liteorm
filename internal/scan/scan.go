@@ -78,11 +78,7 @@ func buildPlan(t reflect.Type) *plan {
 			idx := append(slices.Clone(prefix), i)
 			// Flatten embedded structs (anonymous, or named+`embedded`) with prefix.
 			if ep, emb := EmbeddedInfo(sf); emb {
-				et := ft
-				for et.Kind() == reflect.Pointer {
-					et = et.Elem()
-				}
-				walk(et, idx, colPrefix+ep)
+				walk(derefType(ft), idx, colPrefix+ep)
 				continue
 			}
 			// Association fields are not scalar columns; the orm handles them.
@@ -138,10 +134,24 @@ func (e errCodec) detail() error {
 	return fmt.Errorf("codec %q is not registered (register it during init, before first use)", e.name)
 }
 
-// All collects every row of rows as a typed T. It closes rows.
-func All[T any](rows Rows) ([]T, error) {
-	defer func() { _ = rows.Close() }()
-	p := planFor[T]()
+// cursor reads the rows of one result set into values of a plan's type. Its
+// binding slice and its skip target are reused across rows, so a multi-row read
+// allocates them once, not per row.
+type cursor struct {
+	p    *plan
+	rows Rows
+	cols []string
+	dest []any // one scan target per column, rebound for each row
+	skip any   // receives, and discards, the columns no readable field maps to
+
+	keyed  bool // the column keyCol goes to key instead of a field
+	keyCol string
+	key    any
+}
+
+// cursor returns a cursor over rows, or the plan's own error, or the error of
+// reading the columns.
+func (p *plan) cursor(rows Rows) (*cursor, error) {
 	if p.err != nil {
 		return nil, p.err
 	}
@@ -149,12 +159,32 @@ func All[T any](rows Rows) ([]T, error) {
 	if err != nil {
 		return nil, err
 	}
-	dest := make([]any, len(cols))
-	var skip any
+	return &cursor{p: p, rows: rows, cols: cols, dest: make([]any, len(cols))}, nil
+}
+
+// scan reads the current row into rv, a value of the plan's type.
+func (c *cursor) scan(rv reflect.Value) error {
+	for i, col := range c.cols {
+		if c.keyed && col == c.keyCol {
+			c.dest[i] = &c.key
+		} else {
+			c.dest[i] = c.p.dest(rv, col, &c.skip)
+		}
+	}
+	return c.rows.Scan(c.dest...)
+}
+
+// All collects every row of rows as a typed T. It closes rows.
+func All[T any](rows Rows) ([]T, error) {
+	defer func() { _ = rows.Close() }()
+	c, err := planFor[T]().cursor(rows)
+	if err != nil {
+		return nil, err
+	}
 	var out []T
 	for rows.Next() {
 		var v T
-		if err := scanRow(p, rows, reflect.ValueOf(&v).Elem(), cols, dest, &skip); err != nil {
+		if err := c.scan(reflect.ValueOf(&v).Elem()); err != nil {
 			return out, err
 		}
 		out = append(out, v)
@@ -167,27 +197,16 @@ func All[T any](rows Rows) ([]T, error) {
 func Iter[T any](rows Rows) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		defer func() { _ = rows.Close() }()
-		p := planFor[T]()
-		cols, err := rows.Columns()
-		if err == nil {
-			err = p.err
-		}
+		c, err := planFor[T]().cursor(rows)
 		if err != nil {
 			var z T
 			yield(z, err)
 			return
 		}
-		dest := make([]any, len(cols))
-		var skip any
 		for rows.Next() {
 			var v T
-			if err := scanRow(p, rows, reflect.ValueOf(&v).Elem(), cols, dest, &skip); err != nil {
-				if !yield(v, err) {
-					return
-				}
-				continue
-			}
-			if !yield(v, nil) {
+			err := c.scan(reflect.ValueOf(&v).Elem())
+			if !yield(v, err) {
 				return
 			}
 		}
@@ -217,28 +236,11 @@ func Scalars[V any](rows Rows) ([]V, error) {
 // Into scans the current row of rows into *v. The caller controls Next/Close.
 // Used to read an INSERT ... RETURNING row back into the model.
 func Into[T any](rows Rows, v *T) error {
-	p := planFor[T]()
-	if p.err != nil {
-		return p.err
-	}
-	cols, err := rows.Columns()
+	c, err := planFor[T]().cursor(rows)
 	if err != nil {
 		return err
 	}
-	var skip any
-	return scanRow(p, rows, reflect.ValueOf(v).Elem(), cols, make([]any, len(cols)), &skip)
-}
-
-// scanRow binds each column of the current row to a field of rv and scans. The
-// caller owns dest (len == len(cols)) and a single skip target, both reused across
-// rows so a multi-row read allocates the binding slice once, not per row. dest is
-// fully overwritten each call; an unmapped column points at the shared skip (its
-// scanned value is discarded, so sharing one target across columns/rows is safe).
-func scanRow(p *plan, rows Rows, rv reflect.Value, cols []string, dest []any, skip *any) error {
-	for i, c := range cols {
-		dest[i] = p.dest(rv, c, skip)
-	}
-	return rows.Scan(dest...)
+	return c.scan(reflect.ValueOf(v).Elem())
 }
 
 // dest returns the scan target for column c of a row read into rv: the field's
@@ -326,60 +328,40 @@ func (b boolScanner) Scan(src any) error {
 // closes rows.
 func AllReflect(rows Rows, elem reflect.Type) (reflect.Value, error) {
 	defer func() { _ = rows.Close() }()
-	p := planForType(elem)
 	out := reflect.MakeSlice(reflect.SliceOf(elem), 0, 0)
-	if p.err != nil {
-		return out, p.err
-	}
-	cols, err := rows.Columns()
+	c, err := planForType(elem).cursor(rows)
 	if err != nil {
 		return out, err
 	}
-	dest := make([]any, len(cols))
-	var skip any
 	for rows.Next() {
-		v := reflect.New(elem)
-		if err := scanRow(p, rows, v.Elem(), cols, dest, &skip); err != nil {
+		v := reflect.New(elem).Elem()
+		if err := c.scan(v); err != nil {
 			return out, err
 		}
-		out = reflect.Append(out, v.Elem())
+		out = reflect.Append(out, v)
 	}
 	return out, rows.Err()
 }
 
-// AllKeyedReflect is the reflection twin of AllKeyed: it scans rows where keyCol
-// carries an association key and the rest map to struct type elem, returning the
-// keys aligned with a slice ([]elem) reflect.Value. Used by nested many-to-many
-// eager loading. It closes rows.
+// AllKeyedReflect is AllReflect for rows that carry an association key in
+// keyCol beside the columns of elem: it returns the keys aligned with the
+// slice ([]elem) reflect.Value. Used by nested many-to-many eager loading. It
+// closes rows.
 func AllKeyedReflect(rows Rows, keyCol string, elem reflect.Type) (keys []any, items reflect.Value, err error) {
 	defer func() { _ = rows.Close() }()
-	p := planForType(elem)
 	items = reflect.MakeSlice(reflect.SliceOf(elem), 0, 0)
-	if p.err != nil {
-		return nil, items, p.err
-	}
-	cols, err := rows.Columns()
+	c, err := planForType(elem).cursor(rows)
 	if err != nil {
 		return nil, items, err
 	}
-	dest := make([]any, len(cols))
-	var skip, key any
+	c.keyed, c.keyCol = true, keyCol
 	for rows.Next() {
-		v := reflect.New(elem)
-		rv := v.Elem()
-		for i, c := range cols {
-			switch c {
-			case keyCol:
-				dest[i] = &key
-			default:
-				dest[i] = p.dest(rv, c, &skip)
-			}
-		}
-		if err := rows.Scan(dest...); err != nil {
+		v := reflect.New(elem).Elem()
+		if err := c.scan(v); err != nil {
 			return keys, items, err
 		}
-		keys = append(keys, key) // append copies the interface value; key is reused next row
-		items = reflect.Append(items, rv)
+		keys = append(keys, c.key) // append copies the interface value; c.key is reused next row
+		items = reflect.Append(items, v)
 	}
 	return keys, items, rows.Err()
 }

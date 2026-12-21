@@ -2,15 +2,14 @@ package scan
 
 import (
 	"reflect"
-	"strings"
 
 	"liteorm.org/codec"
 )
 
 // StorageType reports how column col of T is stored. goType is the Go type of
 // the value bound into the column: the field's own type, or, for a field with a
-// codec, the type the codec's storage kind holds (string for Text, []byte for
-// Blob, int64 for Integer). sqlType is the column type the field's orm or gorm
+// codec, the type the codec's storage kind holds (string for StoreText, []byte
+// for StoreBlob, int64 for StoreInteger). sqlType is the column type the field's orm or gorm
 // tag declares with `type:`, as written, or "" when it declares none. ok is
 // false when T has no column col.
 func StorageType[T any](col string) (goType reflect.Type, sqlType string, ok bool) {
@@ -31,9 +30,9 @@ func StorageType[T any](col string) (goType reflect.Type, sqlType string, ok boo
 // storageGoType maps a codec storage kind to the Go type of its stored values.
 func storageGoType(k codec.StorageKind) reflect.Type {
 	switch k {
-	case codec.Blob:
+	case codec.StoreBlob:
 		return reflect.TypeFor[[]byte]()
-	case codec.Integer:
+	case codec.StoreInteger:
 		return reflect.TypeFor[int64]()
 	default:
 		return reflect.TypeFor[string]()
@@ -43,17 +42,13 @@ func storageGoType(k codec.StorageKind) reflect.Type {
 // declaredType returns the `type:` option of sf's orm tag, or, when it has no
 // orm tag, of its gorm tag; "" when neither declares one.
 func declaredType(sf reflect.StructField) string {
-	if tag, ok := sf.Tag.Lookup("orm"); ok {
-		_, opts := ParseList(tag)
-		for _, o := range opts {
-			if k, v, _ := strings.Cut(o, ":"); OptionKey(k) == OptType {
-				return strings.TrimSpace(v)
-			}
-		}
-		return ""
-	}
-	if tag, ok := sf.Tag.Lookup("gorm"); ok {
-		return ParseGormTag(tag)[OptType]
+	kind, tag := LookupTag(sf)
+	switch kind {
+	case TagORM:
+		_, rest := ParseList(tag)
+		return firstOptions(rest)[OptType]
+	case TagGorm:
+		return gormOptions(tag)[OptType]
 	}
 	return ""
 }

@@ -467,7 +467,7 @@ func parseFTSTag(field, tag string) (SearchIndex, bool, error) {
 		if !ok {
 			continue
 		}
-		on, err := parseBool(v, true)
+		on, err := scan.ParseFlag(v, true)
 		if err != nil {
 			return SearchIndex{}, false, fmt.Errorf("orm: field %q fts tag %s=%q: %w", field, m.key, v, err)
 		}
