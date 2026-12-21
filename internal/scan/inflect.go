@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -128,6 +129,75 @@ var gormIrregular = []pluralPair{
 	{"sex", "sexes"}, {"move", "moves"}, {"mombie", "mombies"},
 }
 
+// gormIrregularPlural returns the plural of the first irregular that s ends in:
+// GORM's built-ins, then the RegisterPlural entries.
+func gormIrregularPlural(s string) (string, bool) {
+	registeredMu.Lock()
+	defer registeredMu.Unlock()
+	for _, pairs := range [][]pluralPair{gormIrregular, registeredPlurals} {
+		for _, p := range pairs {
+			if base, ok := strings.CutSuffix(s, p.singular); ok {
+				return base + p.plural, true
+			}
+		}
+	}
+	return "", false
+}
+
+// pluralRule replaces the last cut bytes of a name it matches with add.
+type pluralRule struct {
+	match func(string) bool
+	cut   int
+	add   string
+}
+
+// gormPluralRules are GORM's suffix rules; the first match decides, so the
+// order is part of the rules.
+var gormPluralRules = []pluralRule{
+	{suffix("quiz"), 0, "zes"},
+	{whole("oxen"), 0, ""},
+	{whole("ox"), 0, "en"},
+	{whole("mice", "lice"), 0, ""},
+	{whole("mouse", "louse"), 4, "ice"},
+	{suffix("matrix", "matrex", "vertix", "vertex", "indix", "index"), 2, "ices"},
+	{suffix("x", "ch", "ss", "sh"), 0, "es"},
+	{suffix("quy"), 1, "ies"},
+	{suffixAfter("y", func(b byte) bool { return !isVowel(b) && b != 'y' }), 1, "ies"},
+	{suffix("hive"), 0, "s"},
+	{suffixAfter("fe", func(b byte) bool { return b != 'f' }), 2, "ves"},
+	{suffix("lf", "rf"), 1, "ves"},
+	{suffix("sis"), 2, "es"},
+	{suffix("ta", "ia"), 0, ""},
+	{suffix("tum", "ium"), 2, "a"},
+	{suffix("buffalo", "tomato"), 0, "es"},
+	{suffix("bus"), 0, "es"},
+	{suffix("alias", "status"), 0, "es"},
+	{suffix("octopi", "viri"), 0, ""},
+	{suffix("octopus", "virus"), 2, "i"},
+	{whole("axis", "testis"), 2, "es"},
+	{suffix("s"), 0, ""},
+	{suffixAfter("", func(b byte) bool { return b >= 'a' && b <= 'z' }), 0, "s"},
+}
+
+// whole matches exactly one of names.
+func whole(names ...string) func(string) bool {
+	return func(s string) bool { return slices.Contains(names, s) }
+}
+
+// suffix matches a name ending in one of suffixes.
+func suffix(suffixes ...string) func(string) bool {
+	return func(s string) bool { return hasAnySuffix(s, suffixes...) }
+}
+
+// suffixAfter matches a name ending in end whose byte before end exists and
+// satisfies ok.
+func suffixAfter(end string, ok func(byte) bool) func(string) bool {
+	return func(s string) bool {
+		base, found := strings.CutSuffix(s, end)
+		return found && base != "" && ok(base[len(base)-1])
+	}
+}
+
 // gormPlural pluralizes a lower-case snake_case name the way GORM's default
 // naming strategy does: the whole name is inflected (not just its last segment)
 // by the first matching rule among uncountables, irregulars (built-in, then
@@ -136,71 +206,13 @@ func gormPlural(s string) string {
 	if gormUncountable[s] {
 		return s
 	}
-	for _, p := range gormIrregular {
-		if base, ok := strings.CutSuffix(s, p.singular); ok {
-			return base + p.plural
-		}
+	if p, ok := gormIrregularPlural(s); ok {
+		return p
 	}
-	registeredMu.Lock()
-	for _, p := range registeredPlurals {
-		if base, ok := strings.CutSuffix(s, p.singular); ok {
-			registeredMu.Unlock()
-			return base + p.plural
+	for _, r := range gormPluralRules {
+		if r.match(s) {
+			return s[:len(s)-r.cut] + r.add
 		}
-	}
-	registeredMu.Unlock()
-	n := len(s)
-	at := func(i int) byte { // s[i] counted from the end (1 = last byte), 0 when out of range
-		if i > n {
-			return 0
-		}
-		return s[n-i]
-	}
-	switch {
-	case strings.HasSuffix(s, "quiz"):
-		return s + "zes"
-	case s == "oxen":
-		return s
-	case s == "ox":
-		return "oxen"
-	case s == "mice" || s == "lice":
-		return s
-	case s == "mouse" || s == "louse":
-		return s[:1] + "ice"
-	case hasAnySuffix(s, "matrix", "matrex", "vertix", "vertex", "indix", "index"):
-		return s[:n-2] + "ices"
-	case hasAnySuffix(s, "x", "ch", "ss", "sh"):
-		return s + "es"
-	case n >= 2 && at(1) == 'y' && (!isVowel(at(2)) && at(2) != 'y' || strings.HasSuffix(s, "quy")):
-		return s[:n-1] + "ies"
-	case strings.HasSuffix(s, "hive"):
-		return s + "s"
-	case n >= 3 && strings.HasSuffix(s, "fe") && at(3) != 'f':
-		return s[:n-2] + "ves"
-	case n >= 2 && at(1) == 'f' && (at(2) == 'l' || at(2) == 'r'):
-		return s[:n-1] + "ves"
-	case strings.HasSuffix(s, "sis"):
-		return s[:n-2] + "es"
-	case n >= 2 && at(1) == 'a' && (at(2) == 't' || at(2) == 'i'):
-		return s
-	case n >= 3 && strings.HasSuffix(s, "um") && (at(3) == 't' || at(3) == 'i'):
-		return s[:n-2] + "a"
-	case hasAnySuffix(s, "buffalo", "tomato"):
-		return s + "es"
-	case strings.HasSuffix(s, "bus"):
-		return s + "es"
-	case hasAnySuffix(s, "alias", "status"):
-		return s + "es"
-	case hasAnySuffix(s, "octopi", "viri"):
-		return s
-	case hasAnySuffix(s, "octopus", "virus"):
-		return s[:n-2] + "i"
-	case s == "axis" || s == "testis":
-		return s[:n-2] + "es"
-	case strings.HasSuffix(s, "s"):
-		return s
-	case n >= 1 && at(1) >= 'a' && at(1) <= 'z':
-		return s + "s"
 	}
 	return s
 }
