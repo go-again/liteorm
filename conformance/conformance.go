@@ -213,18 +213,129 @@ func migrateRunner(t *testing.T, b Backend) {
 // migrateStepRollback checks what a failing step leaves behind. On a dialect
 // with transactional DDL the step rolls back whole — up or down — and the ledger
 // stays clean at the previous version; a caller-owned transaction rolled back by
-// the caller leaves no trace. MySQL, which commits DDL implicitly, keeps the
-// dirty-flag protocol: the earlier statements stay applied and the ledger is dirty.
+// the caller leaves no trace; a step issuing its own transaction control is
+// refused before it runs. MySQL, which commits DDL implicitly, keeps the
+// dirty-flag protocol: the earlier statements stay applied and the ledger is
+// dirty. Each subtest starts from an empty database.
 func migrateStepRollback(t *testing.T, b Backend) {
+	t.Run("CallerTxRollback", func(t *testing.T) {
+		f := newMigFixture(t, b)
+		if !f.transactional {
+			t.Skip("DDL is not transactional: a caller's rollback cannot undo it")
+		}
+		tx, err := f.db.Begin(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := migrate.New(tx, migrate.WithTable(migLedger)).UpTo(f.ctx, migSteps, 1); err != nil || n != 1 {
+			t.Fatalf("UpTo in caller tx = %d, %v; want 1", n, err)
+		}
+		if err := tx.Rollback(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if f.exists(t, migLedger) || f.exists(t, "cf_mig_base") {
+			t.Fatal("caller rollback left the ledger or the schema change behind")
+		}
+	})
+	t.Run("FailedUpStep", func(t *testing.T) {
+		f := newMigFixture(t, b)
+		n, err := f.m.Up(f.ctx, migSteps)
+		if err == nil || n != 1 {
+			t.Fatalf("Up = %d, %v; want 1 applied and an error", n, err)
+		}
+		v, dirty, err := f.m.Version(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !f.transactional {
+			if v != 2 || !dirty || !f.exists(t, "cf_mig_partial") {
+				t.Fatalf("Version = %d dirty=%v partial=%v; want the dirty-flag protocol (2, dirty, applied)", v, dirty, f.exists(t, "cf_mig_partial"))
+			}
+			return
+		}
+		if v != 1 || dirty {
+			t.Fatalf("after a failed step, Version = %d dirty=%v; want 1 clean", v, dirty)
+		}
+		if f.exists(t, "cf_mig_partial") {
+			t.Fatal("the failed step's first statement was not rolled back")
+		}
+	})
+	t.Run("RefusedTxControl", func(t *testing.T) {
+		f := newMigFixture(t, b)
+		if !f.transactional {
+			t.Skip("DDL is not transactional: steps run outside a transaction, so their transaction control is not refused")
+		}
+		f.upToBase(t)
+		ctl := []migrate.Migration{migSteps[0], {Version: 2, Name: "ctl", Up: "CREATE TABLE cf_mig_partial (id BIGINT NOT NULL); COMMIT"}}
+		if _, err := f.m.Up(f.ctx, ctl); err == nil || !strings.Contains(err.Error(), "-- liteorm:no-transaction") {
+			t.Fatalf("Up with a COMMIT step = %v; want a refusal naming the directive", err)
+		}
+		if f.exists(t, "cf_mig_partial") {
+			t.Fatal("a refused step ran")
+		}
+	})
+	t.Run("FailedDownStep", func(t *testing.T) {
+		f := newMigFixture(t, b)
+		f.upToBase(t)
+		down := []migrate.Migration{{
+			Version: 1, Name: "base",
+			Up:   migSteps[0].Up,
+			Down: "CREATE TABLE cf_mig_down (id BIGINT NOT NULL); DROP TABLE cf_mig_missing",
+		}}
+		if err := f.m.Down(f.ctx, down); err == nil {
+			t.Fatal("a broken down step should fail")
+		}
+		v, dirty, err := f.m.Version(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !f.transactional {
+			if v != 1 || !dirty || !f.exists(t, "cf_mig_down") {
+				t.Fatalf("Version = %d dirty=%v down=%v; want the dirty-flag protocol (1, dirty, applied)", v, dirty, f.exists(t, "cf_mig_down"))
+			}
+			return
+		}
+		if v != 1 || dirty {
+			t.Fatalf("after a failed down step, Version = %d dirty=%v; want 1 clean", v, dirty)
+		}
+		if f.exists(t, "cf_mig_down") || !f.exists(t, "cf_mig_base") {
+			t.Fatal("the failed down step was not rolled back")
+		}
+	})
+}
+
+// migLedger is the ledger table of the step-rollback scenarios.
+const migLedger = "cf_mig_ledger"
+
+// migSteps is a good step followed by one whose second statement fails.
+var migSteps = []migrate.Migration{
+	{Version: 1, Name: "base", Up: "CREATE TABLE cf_mig_base (id BIGINT NOT NULL)", Down: "DROP TABLE cf_mig_base"},
+	{
+		Version: 2, Name: "partial",
+		Up:   "CREATE TABLE cf_mig_partial (id BIGINT NOT NULL); INSERT INTO cf_mig_missing (id) VALUES (1)",
+		Down: "DROP TABLE cf_mig_partial",
+	},
+}
+
+// migFixture is one step-rollback scenario's database: emptied of the
+// scenario's tables before it runs and after, with a Migrator on its ledger.
+type migFixture struct {
+	ctx           context.Context
+	db            *liteorm.DB
+	m             *migrate.Migrator
+	transactional bool
+}
+
+func newMigFixture(t *testing.T, b Backend) *migFixture {
+	t.Helper()
 	ctx := context.Background()
 	db, err := b.Open()
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	const ledger = "cf_mig_ledger"
 	drop := func() {
-		for _, tbl := range []string{"cf_mig_base", "cf_mig_partial", "cf_mig_down", ledger} {
+		for _, tbl := range []string{"cf_mig_base", "cf_mig_partial", "cf_mig_down", migLedger} {
 			if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {
 				t.Fatal(err)
 			}
@@ -232,88 +343,29 @@ func migrateStepRollback(t *testing.T, b Backend) {
 	}
 	drop()
 	t.Cleanup(drop)
-	exists := func(tbl string) bool {
-		t.Helper()
-		cols, err := orm.IntrospectColumns(ctx, db, tbl)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return len(cols) > 0
+	return &migFixture{
+		ctx:           ctx,
+		db:            db,
+		m:             migrate.New(db, migrate.WithTable(migLedger)),
+		transactional: db.Dialect().Features().Has(dialect.FeatTransactionalDDL),
 	}
-	transactional := db.Dialect().Features().Has(dialect.FeatTransactionalDDL)
+}
 
-	migs := []migrate.Migration{
-		{Version: 1, Name: "base", Up: "CREATE TABLE cf_mig_base (id BIGINT NOT NULL)", Down: "DROP TABLE cf_mig_base"},
-		{
-			Version: 2, Name: "partial",
-			Up:   "CREATE TABLE cf_mig_partial (id BIGINT NOT NULL); INSERT INTO cf_mig_missing (id) VALUES (1)",
-			Down: "DROP TABLE cf_mig_partial",
-		},
-	}
-
-	if transactional {
-		// A caller-owned transaction: the caller's rollback undoes the whole run,
-		// ledger creation included.
-		tx, err := db.Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n, err := migrate.New(tx, migrate.WithTable(ledger)).UpTo(ctx, migs, 1); err != nil || n != 1 {
-			t.Fatalf("UpTo in caller tx = %d, %v; want 1", n, err)
-		}
-		if err := tx.Rollback(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if exists(ledger) || exists("cf_mig_base") {
-			t.Fatal("caller rollback left the ledger or the schema change behind")
-		}
-	}
-
-	m := migrate.New(db, migrate.WithTable(ledger))
-	n, err := m.Up(ctx, migs)
-	if err == nil || n != 1 {
-		t.Fatalf("Up = %d, %v; want 1 applied and an error", n, err)
-	}
-	v, dirty, err := m.Version(ctx)
+// exists reports whether tbl exists.
+func (f *migFixture) exists(t *testing.T, tbl string) bool {
+	t.Helper()
+	cols, err := orm.IntrospectColumns(f.ctx, f.db, tbl)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !transactional {
-		if v != 2 || !dirty || !exists("cf_mig_partial") {
-			t.Fatalf("Version = %d dirty=%v partial=%v; want the dirty-flag protocol (2, dirty, applied)", v, dirty, exists("cf_mig_partial"))
-		}
-		return
-	}
-	if v != 1 || dirty {
-		t.Fatalf("after a failed step, Version = %d dirty=%v; want 1 clean", v, dirty)
-	}
-	if exists("cf_mig_partial") {
-		t.Fatal("the failed step's first statement was not rolled back")
-	}
+	return len(cols) > 0
+}
 
-	// A step that issues its own transaction control is refused before it runs.
-	ctl := []migrate.Migration{migs[0], {Version: 2, Name: "ctl", Up: "CREATE TABLE cf_mig_partial (id BIGINT NOT NULL); COMMIT"}}
-	if _, err := m.Up(ctx, ctl); err == nil || !strings.Contains(err.Error(), "-- liteorm:no-transaction") {
-		t.Fatalf("Up with a COMMIT step = %v; want a refusal naming the directive", err)
-	}
-	if exists("cf_mig_partial") {
-		t.Fatal("a refused step ran")
-	}
-
-	// The down path rolls back the same way.
-	down := []migrate.Migration{{
-		Version: 1, Name: "base",
-		Up:   migs[0].Up,
-		Down: "CREATE TABLE cf_mig_down (id BIGINT NOT NULL); DROP TABLE cf_mig_missing",
-	}}
-	if err := m.Down(ctx, down); err == nil {
-		t.Fatal("a broken down step should fail")
-	}
-	if v, dirty, _ := m.Version(ctx); v != 1 || dirty {
-		t.Fatalf("after a failed down step, Version = %d dirty=%v; want 1 clean", v, dirty)
-	}
-	if exists("cf_mig_down") || !exists("cf_mig_base") {
-		t.Fatal("the failed down step was not rolled back")
+// upToBase applies the first step, leaving the ledger clean at version 1.
+func (f *migFixture) upToBase(t *testing.T) {
+	t.Helper()
+	if n, err := f.m.UpTo(f.ctx, migSteps, 1); err != nil || n != 1 {
+		t.Fatalf("UpTo(1) = %d, %v; want 1", n, err)
 	}
 }
 
