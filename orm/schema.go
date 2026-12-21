@@ -79,8 +79,9 @@ type Field struct {
 
 // Relation is an association. For has-many/belongs-to, OwnerKey/TargetKey are the
 // join columns and eager loading runs one batched
-// "SELECT * FROM target WHERE TargetKey IN (ownerKeys)". For many-to-many, JoinTable
-// links OwnerKey<-OwnerFK and TargetFK->TargetKey, loaded in one JOIN query.
+// "SELECT <read columns> FROM target WHERE TargetKey IN (ownerKeys)", selecting
+// the target's columns as its Repo reads do. For many-to-many, JoinTable links
+// OwnerKey<-OwnerFK and TargetFK->TargetKey, loaded in one JOIN query.
 type Relation struct {
 	GoName     string
 	Kind       RelKind

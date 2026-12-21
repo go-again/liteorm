@@ -145,13 +145,15 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 }
 
 // relationQuery builds the batched SELECT of a has-many, has-one, belongs-to or
-// polymorphic relation: the target rows whose TargetKey is one of ownerVals
-// (and whose type column names the owner, for a polymorphic relation), in the
+// polymorphic relation: the columns a read of the target fills (as Repo reads
+// select them), of the target rows whose TargetKey is one of ownerVals (and
+// whose type column names the owner, for a polymorphic relation), in the
 // soft-delete scope and with the caller's filters and order.
 func relationQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, opts loadOpts) (string, []any, error) {
 	sel := sqlgen.Select{
-		Table: cs.Table,
-		Where: []sqlgen.Expr{{SQL: inClause(d, rel.TargetKey, len(ownerVals)), Args: ownerVals}},
+		Table:   cs.Table,
+		Columns: readColumnsOf(rel.Target, cs.Table),
+		Where:   []sqlgen.Expr{{SQL: inClause(d, rel.TargetKey, len(ownerVals)), Args: ownerVals}},
 	}
 	if rel.PolymorphicType != "" { // constrain to this owner type — the table is shared
 		sel.Where = append(sel.Where, sqlgen.Expr{
@@ -165,6 +167,18 @@ func relationQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any
 	sel.Where = append(sel.Where, opts.where...) // caller filters (one query, still N+1-safe)
 	sel.OrderBy = opts.order
 	return sel.Build(d)
+}
+
+// readColumnsOf returns the columns a read of t fills, qualified by table:
+// a field that is not readable is left out, and so is any column of the
+// table that t does not map.
+func readColumnsOf(t reflect.Type, table string) []sqlgen.Column {
+	cols := scan.ReadColumnsOf(t)
+	out := make([]sqlgen.Column, len(cols))
+	for i, c := range cols {
+		out[i] = sqlgen.Column{Table: table, Name: c}
+	}
+	return out
 }
 
 // fetchChildren runs q and scans its rows into a slice of target values.

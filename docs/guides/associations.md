@@ -90,7 +90,7 @@ A relation declared on an embedded struct (a shared base struct, exported or not
 
 ## Loading a relation
 
-`orm.Load[Parent, Child](ctx, sess, parents, fieldName)` eager-loads one relation for a slice of parents in a single batched query, then assigns the results back onto each parent's field. It's N+1-safe by construction: one `Load` call is one query regardless of how many parents you pass.
+`orm.Load[Parent, Child](ctx, sess, parents, fieldName)` eager-loads one relation for a slice of parents in a single batched query, then assigns the results back onto each parent's field. It's N+1-safe by construction: one `Load` call is one query regardless of how many parents you pass. The query selects the child model's columns the way its repository reads do: a `writeonly` field is not read and stays at its zero value, and a column of the table the model doesn't map is not fetched.
 
 ```go
 posts := orm.NewRepo[Post](db)
