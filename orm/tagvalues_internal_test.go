@@ -21,6 +21,8 @@ func TestUniqueFlagValues(t *testing.T) {
 	for value, want := range map[string]bool{
 		"unique": true, "unique:": true, "unique:true": true, "UNIQUE:True": true,
 		"unique:false": false, "unique:FALSE": false,
+		"unique:on": true, "unique:yes": true, "unique:1": true,
+		"unique:off": false, "unique:no": false, "unique:0": false,
 	} {
 		for _, tag := range []string{`orm:"t,` + value + `"`, `gorm:"` + value + `"`} {
 			s, err := buildSchema(taggedModel(tag))
