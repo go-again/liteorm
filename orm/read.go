@@ -2,7 +2,6 @@ package orm
 
 import (
 	"context"
-	"fmt"
 	"slices"
 
 	"liteorm.org/internal/scan"
@@ -166,8 +165,8 @@ func (r *Repo[T]) FindInBatches(ctx context.Context, batchSize int, fn func(batc
 	if err != nil {
 		return err
 	}
-	if len(s.PKs) != 1 {
-		return fmt.Errorf("orm: FindInBatches requires a single-column primary key on %T", *new(T))
+	if err := s.requireSinglePK("FindInBatches"); err != nil {
+		return err
 	}
 	if batchSize <= 0 {
 		batchSize = 100

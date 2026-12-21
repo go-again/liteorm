@@ -38,14 +38,6 @@ func columnSet(t reflect.Type) map[string]bool {
 	})
 }
 
-func pkColumn(t reflect.Type) (string, bool) {
-	tmp := columnsOnly(t)
-	if tmp.PK != nil {
-		return tmp.PK.Column, true
-	}
-	return "", false
-}
-
 func pkField(t reflect.Type) *Field {
 	tmp := columnsOnly(t)
 	return tmp.PK
@@ -99,8 +91,8 @@ func inferRelation(owner reflect.Type, sf reflect.StructField, idx []int, s *Sch
 			return inferM2M(owner, target, sf, idx, s, jt)
 		}
 		// has-many: the FK lives on the target, referencing the owner's PK.
-		if s.PK == nil {
-			return nil, fmt.Errorf("orm: %s.%s (has-many) needs a primary key on %s", owner.Name(), sf.Name, owner.Name())
+		if err := s.requireSinglePK(fmt.Sprintf("%s.%s (has-many)", owner.Name(), sf.Name)); err != nil {
+			return nil, err
 		}
 		ownerKey := s.PK.Column
 		if refOverride != "" {
@@ -147,18 +139,18 @@ func inferSingular(owner, target reflect.Type, sf reflect.StructField, idx []int
 	if ownerFK != "" {
 		targetKey := resolveCol(target, refOverride)
 		if targetKey == "" {
-			pk, ok := pkColumn(target)
-			if !ok {
-				return nil, fmt.Errorf("orm: %s.%s (belongs-to %s) which has no primary key", owner.Name(), sf.Name, target.Name())
+			ts := columnsOnly(target)
+			if err := ts.requireSinglePK(fmt.Sprintf("%s.%s (belongs-to %s)", owner.Name(), sf.Name, target.Name())); err != nil {
+				return nil, err
 			}
-			targetKey = pk
+			targetKey = ts.PK.Column
 		}
 		return &Relation{GoName: sf.Name, Kind: RelBelongsTo, Target: target, OwnerKey: ownerFK, TargetKey: targetKey, Index: idx, IsSlice: false, Constraint: relWantsConstraint(sf)}, nil
 	}
 
 	// has-one: the FK lives on the target, referencing the owner's PK.
-	if s.PK == nil {
-		return nil, fmt.Errorf("orm: %s.%s (has-one %s) needs a primary key on %s", owner.Name(), sf.Name, target.Name(), owner.Name())
+	if err := s.requireSinglePK(fmt.Sprintf("%s.%s (has-one %s)", owner.Name(), sf.Name, target.Name())); err != nil {
+		return nil, err
 	}
 	ownerKey := s.PK.Column
 	if refOverride != "" {
@@ -189,8 +181,8 @@ func inferSingular(owner, target reflect.Type, sf reflect.StructField, idx []int
 // naming both. The inverse direction (target.Owner resolving back to one of
 // several owner types) is out of scope — see the associations guide.
 func inferPolymorphic(owner, target reflect.Type, sf reflect.StructField, idx []int, s *Schema, isSlice bool, name, idCol, typeCol, value, refOverride string) (*Relation, error) {
-	if s.PK == nil {
-		return nil, fmt.Errorf("orm: %s.%s (polymorphic) needs a single primary key on %s", owner.Name(), sf.Name, owner.Name())
+	if err := s.requireSinglePK(fmt.Sprintf("%s.%s (polymorphic)", owner.Name(), sf.Name)); err != nil {
+		return nil, err
 	}
 	idCands, typeCands := keyCandidates(name, "ID"), keyCandidates(name, "Type")
 	if idCol != "" {
@@ -245,13 +237,14 @@ func inferPolymorphic(owner, target reflect.Type, sf reflect.StructField, idx []
 }
 
 func inferM2M(owner, target reflect.Type, sf reflect.StructField, idx []int, s *Schema, jt string) (*Relation, error) {
-	if s.PK == nil {
-		return nil, fmt.Errorf("orm: %s.%s (many-to-many) needs a primary key on %s", owner.Name(), sf.Name, owner.Name())
+	if err := s.requireSinglePK(fmt.Sprintf("%s.%s (many-to-many)", owner.Name(), sf.Name)); err != nil {
+		return nil, err
 	}
-	tpk, ok := pkColumn(target)
-	if !ok {
-		return nil, fmt.Errorf("orm: %s.%s (many-to-many %s) which has no primary key", owner.Name(), sf.Name, target.Name())
+	ts := columnsOnly(target)
+	if err := ts.requireSinglePK(fmt.Sprintf("%s.%s (many-to-many %s)", owner.Name(), sf.Name, target.Name())); err != nil {
+		return nil, err
 	}
+	tpk := ts.PK.Column
 	ownerFK, targetFK := joinKeys(sf)
 	// The join table has no model whose columns could be checked, so its key
 	// names follow the relation field: GORM's when the field carries a gorm tag

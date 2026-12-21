@@ -172,25 +172,15 @@ func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sql
 		return err
 	}
 	d := sess.Dialect()
-	feat := d.Features()
 	pk, hasPK := scan.AutoPrimaryKey[T]()
-	if hasPK && (feat.Has(dialect.FeatReturning) || feat.Has(dialect.FeatOutput)) {
-		setReturning[T](&ins, d, pk)
-		q, args, err := ins.Build(d)
-		if err != nil {
-			return err
-		}
-		rows, err := sess.QueryContext(ctx, q, args...)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
-		if rows.Next() {
-			if err := scan.Into(rows, v); err != nil {
-				return err
+	if hasPK && returnsRows(d) {
+		_, err := captureReturning[T](ctx, sess, ins, pk, func(rows liteorm.Rows, i int) error {
+			if i > 0 {
+				return nil
 			}
-		}
-		return rows.Err()
+			return scan.Into(rows, v)
+		})
+		return err
 	}
 	q, args, err := ins.Build(d)
 	if err != nil {
@@ -200,7 +190,7 @@ func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sql
 	if err != nil {
 		return err
 	}
-	if hasPK && feat.Has(dialect.FeatLastInsertID) {
+	if hasPK && d.Features().Has(dialect.FeatLastInsertID) {
 		if li, ok := res.(liteorm.LastInsertIder); ok {
 			if id, err := li.LastInsertId(); err == nil {
 				scan.SetPrimaryKey(v, id)
@@ -230,27 +220,14 @@ func InsertManyCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins
 		return err
 	}
 	d := sess.Dialect()
-	feat := d.Features()
 	pk, hasPK := scan.AutoPrimaryKey[T]()
-	if hasPK && (feat.Has(dialect.FeatReturning) || feat.Has(dialect.FeatOutput)) {
+	if hasPK && returnsRows(d) {
 		intKey := integerKey[T]()
 		if !intKey && len(vs) > 1 {
 			return fmt.Errorf("query: cannot match %d generated %q keys of a non-integer type to the rows of one INSERT into %q; insert one row at a time", len(vs), pk, ins.Table)
 		}
-		setReturning[T](&ins, d, pk)
-		q, args, err := ins.Build(d)
-		if err != nil {
-			return err
-		}
-		rows, err := sess.QueryContext(ctx, q, args...)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
 		var keys []int64
-		n := 0
-		for rows.Next() {
-			n++
+		n, err := captureReturning[T](ctx, sess, ins, pk, func(rows liteorm.Rows, i int) error {
 			switch {
 			case intKey:
 				var k int64
@@ -258,13 +235,12 @@ func InsertManyCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins
 					return err
 				}
 				keys = append(keys, k)
-			case n == 1:
-				if err := scan.Into(rows, vs[0]); err != nil {
-					return err
-				}
+			case i == 0:
+				return scan.Into(rows, vs[0])
 			}
-		}
-		if err := rows.Err(); err != nil {
+			return nil
+		})
+		if err != nil {
 			return err
 		}
 		if n != len(vs) {
@@ -282,6 +258,38 @@ func InsertManyCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins
 	}
 	_, err = sess.ExecContext(ctx, q, args...)
 	return err
+}
+
+// returnsRows reports whether d can return rows from an INSERT, through
+// RETURNING or OUTPUT.
+func returnsRows(d dialect.Dialect) bool {
+	f := d.Features()
+	return f.Has(dialect.FeatReturning) || f.Has(dialect.FeatOutput)
+}
+
+// captureReturning runs ins as a query that returns T's generated key column
+// pk, handing each returned row and its 0-based position to scanRow. It reports
+// how many rows came back; a scanRow error stops the read and is returned.
+func captureReturning[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, pk string, scanRow func(rows liteorm.Rows, i int) error) (int, error) {
+	d := sess.Dialect()
+	setReturning[T](&ins, d, pk)
+	q, args, err := ins.Build(d)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := sess.QueryContext(ctx, q, args...)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	n := 0
+	for rows.Next() {
+		if err := scanRow(rows, n); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, rows.Err()
 }
 
 // setReturning makes ins return the generated key column pk. On an OUTPUT
@@ -326,39 +334,27 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	if err := scan.ModelError[T](); err != nil {
 		return zero, err
 	}
-	pks := scan.PrimaryKeys[T]()
-	if len(pks) == 0 {
-		return zero, fmt.Errorf("query: type %T has no primary key", zero)
+	pks, err := scan.RequirePK[T]("Get")
+	if err != nil {
+		return zero, fmt.Errorf("query: %w", err)
 	}
 	if len(keys) != len(pks) {
 		return zero, fmt.Errorf("query: Get on %T needs %d primary-key value(s), got %d", zero, len(pks), len(keys))
 	}
 	q := Select[T](r.sess)
-	d := r.sess.Dialect()
-	for i, pk := range pks {
-		q = q.Where(string(d.QuoteIdent(nil, pk))+" = ?", keys[i])
+	for _, e := range sqlgen.EqExprs(r.sess.Dialect(), pks, keys) {
+		q = q.Where(e.SQL, e.Args...)
 	}
 	return q.First(ctx)
-}
-
-// pkWhereExprs builds the WHERE expressions matching v's primary key (every
-// column of a composite key).
-func pkWhereExprs[T any](v *T, pks []string, d dialect.Dialect) []sqlgen.Expr {
-	vals := scan.Values(v, pks)
-	out := make([]sqlgen.Expr, len(pks))
-	for i, pk := range pks {
-		out[i] = sqlgen.Expr{SQL: string(d.QuoteIdent(nil, pk)) + " = ?", Args: []any{vals[i]}}
-	}
-	return out
 }
 
 // Update writes v's updatable columns to the row identified by its primary key:
 // not the auto-increment key, and not a field whose permissions exclude updates
 // (orm readonly, gorm -> or <-:false, create-only <-:create).
 func (r *Repo[T]) Update(ctx context.Context, v *T) error {
-	pks := scan.PrimaryKeys[T]()
-	if len(pks) == 0 {
-		return fmt.Errorf("query: type %T has no primary key", *v)
+	pks, err := scan.RequirePK[T]("Update")
+	if err != nil {
+		return fmt.Errorf("query: %w", err)
 	}
 	cols := scan.UpdateColumns[T]()
 	vals, err := scan.EncodeValues(v, cols)
@@ -373,7 +369,7 @@ func (r *Repo[T]) Update(ctx context.Context, v *T) error {
 	up := sqlgen.Update{
 		Table: tableName[T](),
 		Set:   set,
-		Where: pkWhereExprs(v, pks, d),
+		Where: sqlgen.EqExprs(d, pks, scan.Values(v, pks)),
 	}
 	q, args, err := up.Build(d)
 	if err != nil {
@@ -390,19 +386,15 @@ func (r *Repo[T]) Delete(ctx context.Context, keys ...any) error {
 	if err := scan.ModelError[T](); err != nil {
 		return err
 	}
-	pks := scan.PrimaryKeys[T]()
-	if len(pks) == 0 {
-		return fmt.Errorf("query: type %T has no primary key", zero)
+	pks, err := scan.RequirePK[T]("Delete")
+	if err != nil {
+		return fmt.Errorf("query: %w", err)
 	}
 	if len(keys) != len(pks) {
 		return fmt.Errorf("query: Delete on %T needs %d primary-key value(s), got %d", zero, len(pks), len(keys))
 	}
 	d := r.sess.Dialect()
-	where := make([]sqlgen.Expr, len(pks))
-	for i, pk := range pks {
-		where[i] = sqlgen.Expr{SQL: string(d.QuoteIdent(nil, pk)) + " = ?", Args: []any{keys[i]}}
-	}
-	del := sqlgen.Delete{Table: tableName[T](), Where: where}
+	del := sqlgen.Delete{Table: tableName[T](), Where: sqlgen.EqExprs(d, pks, keys)}
 	q, args, err := del.Build(d)
 	if err != nil {
 		return err

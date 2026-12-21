@@ -65,14 +65,53 @@ func (a *Association[P, C]) ownerKeyVal() any {
 	return reflect.ValueOf(a.owner).Elem().FieldByIndex(f.Index).Interface()
 }
 
-// targetPKValues collects each target's primary-key value, requiring a PK.
-func (a *Association[P, C]) targetPKValues(targets []*C) ([]any, error) {
-	if a.cs.PK == nil {
-		return nil, fmt.Errorf("orm: association target %s has no primary key", a.rel.Target.Name())
+// on names op on this association for an error: "Append on User.Posts".
+func (a *Association[P, C]) on(op string) string {
+	return op + " on " + a.ps.Type.Name() + "." + a.rel.GoName
+}
+
+// targetPKValues collects each target's primary-key value, requiring a
+// single-column primary key on the target type.
+func (a *Association[P, C]) targetPKValues(op string, targets []*C) ([]any, error) {
+	if err := a.cs.requireSinglePK(a.on(op)); err != nil {
+		return nil, err
 	}
 	vals := make([]any, len(targets))
 	for i, t := range targets {
 		vals[i] = reflect.ValueOf(t).Elem().FieldByIndex(a.cs.PK.Index).Interface()
+	}
+	return vals, nil
+}
+
+// linkTargets returns the key value that links each target to the owner — the
+// junction table's target key for many-to-many, the primary key otherwise — and
+// rejects the call before anything is written when a target is nil or its key is
+// zero (a target that was never created).
+func (a *Association[P, C]) linkTargets(op string, targets []*C) ([]any, error) {
+	kf := a.cs.fieldByColumn(a.rel.TargetKey)
+	if a.rel.Kind != RelManyToMany {
+		if err := a.cs.requireSinglePK(a.on(op)); err != nil {
+			return nil, err
+		}
+		kf = a.cs.PK
+	}
+	return linkKeys(a.on(op), kf, targets)
+}
+
+// linkKeys returns each target's value of the key field kf. A nil target, or
+// one whose key is zero, is an error naming op and the target's position, so a
+// call that would link a target that does not exist links none of them.
+func linkKeys[C any](op string, kf *Field, targets []*C) ([]any, error) {
+	vals := make([]any, len(targets))
+	for i, t := range targets {
+		if t == nil {
+			return nil, fmt.Errorf("orm: %s: target %d is a nil *%s", op, i, reflect.TypeFor[C]())
+		}
+		fv := reflect.ValueOf(t).Elem().FieldByIndex(kf.Index)
+		if fv.IsZero() {
+			return nil, fmt.Errorf("orm: %s: target %d has a zero key %q; create it before linking it", op, i, kf.Column)
+		}
+		vals[i] = fv.Interface()
 	}
 	return vals, nil
 }
@@ -130,18 +169,24 @@ func (a *Association[P, C]) polymorphicWhere(where string, args []any) (string, 
 }
 
 // Append links targets to the owner. For many-to-many it inserts junction rows
-// (idempotent, like Attach); for has-many it points each target's foreign key at
-// the owner. Targets must already exist (have primary keys).
+// (idempotent, like Attach); for has-many and has-one it points each target's
+// foreign key at the owner. Targets must already exist: a nil target, or one
+// whose key is zero, is an error naming its position, returned before anything
+// is written.
 func (a *Association[P, C]) Append(ctx context.Context, targets ...*C) error {
+	return a.link(ctx, "Append", targets)
+}
+
+func (a *Association[P, C]) link(ctx context.Context, op string, targets []*C) error {
 	if len(targets) == 0 {
 		return nil
 	}
-	if a.rel.Kind == RelManyToMany {
-		return Attach[P, C](ctx, a.sess, a.rel.GoName, a.owner, targets...)
-	}
-	pkVals, err := a.targetPKValues(targets)
+	pkVals, err := a.linkTargets(op, targets)
 	if err != nil {
 		return err
+	}
+	if a.rel.Kind == RelManyToMany {
+		return Attach[P, C](ctx, a.sess, a.rel.GoName, a.owner, targets...)
 	}
 	ownerKey := a.ownerKeyVal()
 	d := a.sess.Dialect()
@@ -176,7 +221,7 @@ func (a *Association[P, C]) Delete(ctx context.Context, targets ...*C) error {
 	if a.rel.Kind == RelManyToMany {
 		return Detach[P, C](ctx, a.sess, a.rel.GoName, a.owner, targets...)
 	}
-	pkVals, err := a.targetPKValues(targets)
+	pkVals, err := a.targetPKValues("Delete", targets)
 	if err != nil {
 		return err
 	}
@@ -234,10 +279,11 @@ func (a *Association[P, C]) Clear(ctx context.Context) error {
 }
 
 // Replace clears the association and then appends targets — the set becomes
-// exactly targets. On a *liteorm.DB session it runs the clear and the append in
-// one transaction, so a failed append leaves the original links in place. On any
-// other session, such as a transaction, it runs on that session as is, and the
-// enclosing transaction decides what a failure undoes.
+// exactly targets. A nil or zero-key target is an error returned before the
+// association is cleared. On a *liteorm.DB session it runs the clear and the
+// append in one transaction, so a failed append leaves the original links in
+// place. On any other session, such as a transaction, it runs on that session as
+// is, and the enclosing transaction decides what a failure undoes.
 func (a *Association[P, C]) Replace(ctx context.Context, targets ...*C) error {
 	db, ok := a.sess.(*liteorm.DB)
 	if !ok {
@@ -251,10 +297,13 @@ func (a *Association[P, C]) Replace(ctx context.Context, targets ...*C) error {
 }
 
 func (a *Association[P, C]) replace(ctx context.Context, targets []*C) error {
+	if _, err := a.linkTargets("Replace", targets); err != nil {
+		return err
+	}
 	if err := a.Clear(ctx); err != nil {
 		return err
 	}
-	return a.Append(ctx, targets...)
+	return a.link(ctx, "Replace", targets)
 }
 
 // Count returns how many targets are currently linked to the owner. When the

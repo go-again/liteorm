@@ -218,15 +218,20 @@ func m2mLink[P any, C any](sess liteorm.Session, field string, owner *P) (*Relat
 // clause on the (owner, target) key columns, so re-attaching an existing pair is a
 // no-op that raises no error and leaves an enclosing transaction usable. The join
 // table needs a primary key or unique constraint over those two columns, which
-// AutoMigrate creates.
+// AutoMigrate creates. Targets must already exist: a nil target, or one whose key
+// is zero, is an error naming its position, returned before any link is
+// inserted.
 func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field string, owner *P, targets ...*C) error {
 	rel, ownerKey, tkField, d, err := m2mLink[P, C](sess, field, owner)
 	if err != nil {
 		return err
 	}
+	keys, err := linkKeys("Attach on "+reflect.TypeFor[P]().Name()+"."+field, tkField, targets)
+	if err != nil {
+		return err
+	}
 	cols := []string{rel.OwnerFK, rel.TargetFK}
-	for _, tgt := range targets {
-		tk := reflect.ValueOf(tgt).Elem().FieldByIndex(tkField.Index).Interface()
+	for _, tk := range keys {
 		ins := sqlgen.Insert{
 			Table:      rel.JoinTable,
 			Columns:    cols,

@@ -118,9 +118,33 @@ func nilModel[T any](verb string, v *T) error {
 	return fmt.Errorf("orm: %s: nil *%T", verb, *new(T))
 }
 
-// noPrimaryKey is the error for a keyed verb on a model without a primary key.
-func noPrimaryKey[T any]() error {
-	return fmt.Errorf("orm: type %T has no primary key", *new(T))
+// requirePK returns an error naming op and s's type when s has no primary key.
+func (s *Schema) requirePK(op string) error {
+	if len(s.PKs) == 0 {
+		return fmt.Errorf("orm: %s: type %s has no primary key", op, s.Type)
+	}
+	return nil
+}
+
+// requireSinglePK returns an error naming op and s's type unless s has exactly
+// one primary-key column.
+func (s *Schema) requireSinglePK(op string) error {
+	if err := s.requirePK(op); err != nil {
+		return err
+	}
+	if len(s.PKs) > 1 {
+		return fmt.Errorf("orm: %s: type %s has a composite primary key; a single-column one is required", op, s.Type)
+	}
+	return nil
+}
+
+// pkColumns returns the column names of s's primary key, in declaration order.
+func (s *Schema) pkColumns() []string {
+	cols := make([]string, len(s.PKs))
+	for i, pk := range s.PKs {
+		cols[i] = pk.Column
+	}
+	return cols
 }
 
 func filterCols(cols []string, keep func(string) bool) []string {
@@ -161,6 +185,8 @@ func isZeroTimeField(fv reflect.Value) bool {
 		return x.IsZero()
 	case sql.NullTime:
 		return !x.Valid
+	case sql.Null[time.Time]:
+		return !x.Valid
 	}
 	return fv.Kind() == reflect.Pointer && fv.IsNil()
 }
@@ -171,6 +197,8 @@ func setTimeField(fv reflect.Value, now time.Time) {
 		fv.Set(reflect.ValueOf(now))
 	case sql.NullTime:
 		fv.Set(reflect.ValueOf(sql.NullTime{Time: now, Valid: true}))
+	case sql.Null[time.Time]:
+		fv.Set(reflect.ValueOf(sql.Null[time.Time]{V: now, Valid: true}))
 	default:
 		if fv.Kind() == reflect.Pointer && fv.Type().Elem() == reflect.TypeFor[time.Time]() {
 			t := now
@@ -206,6 +234,17 @@ func softDeleteSet[T any](s *Schema, v *T, deletedAt any) ([]sqlgen.SetClause, e
 		set = append(set, sqlgen.SetClause{Column: c, Arg: vals[i]})
 	}
 	return set, nil
+}
+
+// setSoftDeleted writes v's soft-delete state in memory: deletedAt marks it
+// deleted, and a zero deletedAt clears the field, marking it live.
+func setSoftDeleted[T any](s *Schema, v *T, deletedAt time.Time) {
+	fv := reflect.ValueOf(v).Elem().FieldByIndex(s.SoftDelete.Index)
+	if deletedAt.IsZero() {
+		fv.SetZero()
+		return
+	}
+	setTimeField(fv, deletedAt)
 }
 
 // qi quotes an identifier via the session's dialect.
@@ -276,8 +315,8 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	if err != nil {
 		return zero, err
 	}
-	if len(s.PKs) == 0 {
-		return zero, noPrimaryKey[T]()
+	if err := s.requirePK("Get"); err != nil {
+		return zero, err
 	}
 	if len(keys) != len(s.PKs) {
 		return zero, fmt.Errorf("orm: Get on %T needs %d primary-key value(s), got %d", zero, len(s.PKs), len(keys))
@@ -286,8 +325,8 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	if err != nil {
 		return zero, err
 	}
-	for i, pk := range s.PKs {
-		q = q.Where(r.qi(pk.Column)+" = ?", keys[i])
+	for _, e := range sqlgen.EqExprs(r.sess.Dialect(), s.pkColumns(), keys) {
+		q = q.Where(e.SQL, e.Args...)
 	}
 	out, err := q.Limit(1).All(ctx)
 	if err != nil {
@@ -309,13 +348,12 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 // come back in no particular order, and a key with no row in the view is simply
 // absent.
 func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
-	var zero T
 	s, err := SchemaOf[T]()
 	if err != nil {
 		return nil, err
 	}
-	if len(s.PKs) != 1 {
-		return nil, fmt.Errorf("orm: GetByKeys requires a single-column primary key on %T", zero)
+	if err := s.requireSinglePK("GetByKeys"); err != nil {
+		return nil, err
 	}
 	if len(keys) == 0 {
 		return nil, nil
@@ -335,18 +373,10 @@ func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
 }
 
 // pkWhere builds the WHERE expressions matching v's primary key — every column of
-// a composite key. The caller has already checked len(s.PKs) > 0.
-func (r *Repo[T]) pkWhere(s *Schema, v *T) []sqlgen.Expr {
-	cols := make([]string, len(s.PKs))
-	for i, pk := range s.PKs {
-		cols[i] = pk.Column
-	}
-	vals := scan.Values(v, cols)
-	out := make([]sqlgen.Expr, len(s.PKs))
-	for i, pk := range s.PKs {
-		out[i] = sqlgen.Expr{SQL: r.qi(pk.Column) + " = ?", Args: []any{vals[i]}}
-	}
-	return out
+// a composite key. The caller has already checked that s has a primary key.
+func pkWhere[T any](d dialect.Dialect, s *Schema, v *T) []sqlgen.Expr {
+	cols := s.pkColumns()
+	return sqlgen.EqExprs(d, cols, scan.Values(v, cols))
 }
 
 // Find returns all rows matching the soft-delete scope and any read scopes
@@ -381,8 +411,8 @@ func (r *Repo[T]) update(ctx context.Context, verb string, v *T) error {
 	if err != nil {
 		return err
 	}
-	if len(s.PKs) == 0 {
-		return noPrimaryKey[T]()
+	if err := s.requirePK(verb); err != nil {
+		return err
 	}
 	cols, err := r.writeColumns(s, true)
 	if err != nil {
@@ -401,7 +431,7 @@ func (r *Repo[T]) update(ctx context.Context, verb string, v *T) error {
 	for i, c := range cols {
 		set[i] = sqlgen.SetClause{Column: c, Arg: vals[i]}
 	}
-	where := r.pkWhere(s, v)
+	where := pkWhere(r.sess.Dialect(), s, v)
 	if pred, ok := r.scopePredicate(s); ok { // don't update an out-of-scope (e.g. soft-deleted) row
 		where = append(where, sqlgen.Expr{SQL: pred})
 	}
@@ -423,8 +453,10 @@ func (r *Repo[T]) update(ctx context.Context, verb string, v *T) error {
 }
 
 // Delete removes v: a soft delete (UPDATE deleted_at = now) when the model has a
-// soft-delete column, else a hard DELETE. Always scoped by PK (no WHERE-less
-// delete). Fires Before/AfterDelete hooks. A nil v is an error.
+// soft-delete column, else a hard DELETE. A soft delete also sets v's
+// soft-delete field to the deletion time it wrote, before the AfterDelete hook
+// runs. Always scoped by PK (no WHERE-less delete). Fires Before/AfterDelete
+// hooks. A nil v is an error.
 func (r *Repo[T]) Delete(ctx context.Context, v *T) error {
 	return r.delete(ctx, "Delete", v, false)
 }
@@ -443,26 +475,28 @@ func (r *Repo[T]) delete(ctx context.Context, verb string, v *T, force bool) err
 	if err != nil {
 		return err
 	}
-	if len(s.PKs) == 0 {
-		return noPrimaryKey[T]()
+	if err := s.requirePK(verb); err != nil {
+		return err
 	}
 	ev := &Event[T]{Sess: r.sess, Model: v}
 	if err := fireBeforeDelete(ctx, ev); err != nil {
 		return err
 	}
-	where := r.pkWhere(s, v)
+	d := r.sess.Dialect()
+	where := pkWhere(d, s, v)
 	if !force { // a force delete purges regardless of scope; a normal delete respects it
 		if pred, ok := r.scopePredicate(s); ok {
 			where = append(where, sqlgen.Expr{SQL: pred})
 		}
 	}
-	d := r.sess.Dialect()
 
+	soft := s.SoftDelete != nil && !force
+	deletedAt := time.Now().UTC()
 	var stmt string
 	var args []any
-	if s.SoftDelete != nil && !force {
+	if soft {
 		// A soft delete is an UPDATE, so it also bumps any autoUpdateTime column.
-		set, setErr := softDeleteSet(s, v, time.Now().UTC())
+		set, setErr := softDeleteSet(s, v, deletedAt)
 		if setErr != nil {
 			return setErr
 		}
@@ -484,7 +518,9 @@ func (r *Repo[T]) delete(ctx context.Context, verb string, v *T, force bool) err
 	if res.RowsAffected() == 0 {
 		return liteorm.ErrNoRows
 	}
-	if force || s.SoftDelete == nil { // a hard delete removes the row from hook-synced sidecars too
+	if soft {
+		setSoftDeleted(s, v, deletedAt)
+	} else { // a hard delete removes the row from hook-synced sidecars too
 		if err := syncSearchDelete(ctx, r.sess, s, v); err != nil {
 			return err
 		}
