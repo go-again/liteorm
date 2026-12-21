@@ -1,0 +1,88 @@
+package models
+
+import (
+	"time"
+
+	"example.com/geo"
+	"gorm.io/gorm"
+)
+
+type APIUser struct {
+	Alias
+	APIKey    string
+	URLA, URL string
+	OwnerID   uint
+	ALBOwner  *APIToken
+	ALBOwnerID uint
+	Tokens    []APIToken `gorm:"foreignKey:OwnerID;references:ID"`
+	Roles     []Role     `gorm:"many2many:user_roles;joinForeignKey:UserID;joinReferences:RoleID"`
+	Place     geo.Point
+	HTTPPlace geo.Point
+	Home      Audit   `gorm:"embedded;embeddedPrefix:home_"`
+	Extra     Payload `gorm:"serializer:json"`
+	Meta      Payload `orm:"meta,codec:json"`
+	Gone      Soft
+	RemovedAt gorm.DeletedAt
+}
+
+type Role struct {
+	ID    uint   `gorm:"primary_key"`
+	Name  string `gorm:"column:name;unique"`
+	OwnerTLS []Rule
+}
+
+type Rule struct {
+	gorm.Model
+	Price   float64   `gorm:"type:decimal(10,2);default:'a,b'"`
+	Total   float64   `gorm:"type:decimal(10,2);index:idx_total,length:3"`
+	Kind    Kind      `gorm:"check:kind_ok,kind IN ('a','b')"`
+	Age     int       `gorm:"check:age_ok,age > 0;default:1;notNull"`
+	Live    string    `gorm:"uniqueIndex:idx_live,where:gone IS NULL"`
+	Sort    string    `gorm:"index:idx_sort,sort:desc,class:FULLTEXT;index:,unique"`
+	Made    time.Time `gorm:"autoCreateTime:milli"`
+	Edited  time.Time `gorm:"autoUpdateTime"`
+	Once    string    `gorm:"<-:create"`
+	OnceIdx string    `gorm:"<-:create;index:idx_once,length:3"`
+	Read    string    `gorm:"->"`
+	Hidden  string    `gorm:"->:false"`
+	Write   string    `gorm:"->:false;<-"`
+	Skip    string    `gorm:"-"`
+	SkipAll string    `gorm:"-:all"`
+	NoMig   string    `gorm:"-:migration"`
+	Odd     string    `gorm:"-:sometimes;pk;auto;prefix:x_;ref:ID;polymorphic:Owner;constraint:OnDelete:CASCADE"`
+	Codec   []string  `gorm:"codec:json" yaml:"codec"`
+	Off     int       `gorm:"autoIncrement:false;size:max"`
+	Esc     string    `gorm:"default:'a\\;b'"`
+	Title   string    `gorm:""`
+	Both    string    `gorm:"size:8" orm:"both"`
+}
+
+type Legacy struct {
+	ID uint
+}
+
+func (Legacy) TableName() string { return "old" }
+
+type LegacyWithRole struct {
+	Legacy
+	Role string
+}
+
+type Tagged struct {
+	APIToken
+	SSHPort int
+	Named   struct {
+		Inner string `gorm:"size:3"`
+	}
+	Bad string `gorm:broken`
+}
+
+type Generic[T any] struct {
+	ID   uint
+	URLs T
+}
+
+type Variant struct {
+	ID      uint
+	TLSMode string
+}

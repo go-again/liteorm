@@ -1,0 +1,37 @@
+base.go:15:12: field type gorm.DeletedAt rewritten to sql.NullTime (ensure the "database/sql" import is present)
+base.go:26:3: dropped unsupported gorm tag key "comment:who"
+models.go:13:2: fields URLA share a declaration but need different GORM column names; split them and add orm:"<column>" to each
+models.go:20:2: field HTTPPlace: if it is a column, GORM named it "http_place"; add orm:"http_place" to keep that name
+models.go:24:12: field type Soft (= gorm.DeletedAt) rewritten to sql.NullTime (ensure the "database/sql" import is present; remove the alias Soft once nothing else uses it)
+models.go:25:12: field type gorm.DeletedAt rewritten to sql.NullTime (ensure the "database/sql" import is present)
+models.go:35:2: replace embedded gorm.Model with explicit fields: ID int64; CreatedAt time.Time `orm:"created_at,autocreatetime"`; UpdatedAt time.Time `orm:"updated_at,autoupdatetime"`; DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+models.go:36:2: kept the gorm tag on Price: its type:, default: values contain commas, which the comma-separated orm tag can't carry
+models.go:37:2: dropped gorm tag key "type:decimal(10,2)": its value contains a comma, which the comma-separated orm tag can't carry (declare it in a migration)
+models.go:37:2: dropped unsupported gorm index option "length:3" (declare that index in a migration)
+models.go:38:2: kept the gorm tag on Kind: its check: value contains a comma, which the comma-separated orm tag can't carry
+models.go:39:2: dropped the check constraint name "age_ok": the orm tag declares an unnamed CHECK
+models.go:40:2: kept the gorm tag on Live: its where: index predicate has no orm-tag form
+models.go:41:2: dropped unsupported gorm index option "sort:desc" (declare that index in a migration)
+models.go:41:2: dropped unsupported gorm index option "class:FULLTEXT" (declare that index in a migration)
+models.go:44:2: kept the gorm tag on Once: its create-only write permission has no orm-tag form
+models.go:45:2: dropped unsupported gorm index option "length:3" (declare that index in a migration)
+models.go:45:2: gorm's <-:create is written on create only; the orm tag has no create-only form, so the ported field is written on create and update
+models.go:47:2: gorm neither reads nor writes a field tagged ->:false that no <- makes writable; ported as readonly,writeonly (add <- to the gorm tag before porting to have it written)
+models.go:52:2: dropped unsupported gorm tag key "-:sometimes"
+models.go:52:2: dropped unsupported gorm tag key "pk"
+models.go:52:2: dropped unsupported gorm tag key "auto"
+models.go:52:2: dropped unsupported gorm tag key "prefix:x_"
+models.go:52:2: dropped unsupported gorm tag key "ref:ID"
+models.go:52:2: dropped unsupported gorm tag key "polymorphic:Owner"
+models.go:52:2: dropped unsupported gorm tag key "constraint:OnDelete:CASCADE"
+base.go:32:2: added Audit.TableName() returning GORM's table name "audits" (a struct embedding Audit anonymously outside the ported files inherits this method, so give each such struct its own TableName()); added APIToken.TableName() returning GORM's table name "api_tokens" (a struct embedding APIToken anonymously outside the ported files inherits this method, so give each such struct its own TableName())
+models.go:26:2: added APIUser.TableName() returning GORM's table name "api_users" (a struct embedding APIUser anonymously outside the ported files inherits this method, so give each such struct its own TableName())
+models.go:32:2: added Role.TableName() returning GORM's table name "roles" (a struct embedding Role anonymously outside the ported files inherits this method, so give each such struct its own TableName())
+models.go:58:2: added Rule.TableName() returning GORM's table name "rules" (a struct embedding Rule anonymously outside the ported files inherits this method, so give each such struct its own TableName())
+models.go:78:2: added Tagged.TableName() returning GORM's table name "taggeds" (a struct embedding Tagged anonymously outside the ported files inherits this method, so give each such struct its own TableName())
+models.go:88:2: added Variant.TableName() returning GORM's table name "variants" (a struct embedding Variant anonymously outside the ported files inherits this method, so give each such struct its own TableName())
+models.go:66:6: LegacyWithRole inherits TableName() from the embedded Legacy, as it did under GORM, so no TableName() was added for it; its table name comes from Legacy
+base.go:12:6: Base is embedded anonymously in APIUser, so no TableName() was added for it (APIUser would inherit the method); if Base is also used as a table on its own, GORM named it "bases"
+base.go:35:2: Remote embeds shared.Model, which is not among the ported files: if shared.Model carries a primary key or gorm tags, Remote is a model; port its file too (PortPackage), or check Remote's untagged column fields by hand and add TableName() returning "remotes" unless shared.Model declared one under GORM
+base.go:46:6: type Variant is declared in both base.go and models.go (build-tagged variants?); the porter classified it by the declaration in models.go and left the one in base.go unported: port each variant on its own
+imports: run `goimports -w` on base.go, models.go: gorm.io/gorm is likely now unused and database/sql is required
