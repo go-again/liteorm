@@ -151,6 +151,12 @@ func TestSearch_RemoteRuns(t *testing.T) {
 	if hits, err := s.Hybrid(ctx, []float32{0, 1, 0}, search.Term("dog"), 5); err != nil || !slices.Contains(ids(hits), 2) {
 		t.Fatalf("remote Hybrid = %v, %v; want to include 2", hits, err)
 	}
+	if err := search.Rebuild[article](ctx, db); err != nil {
+		t.Fatalf("remote Rebuild: %v", err)
+	}
+	if hits, err := s.FullText(ctx, search.Term("lazy"), 5); err != nil || len(hits) != 1 || hits[0].Model.ID != 2 {
+		t.Fatalf("remote FullText after Rebuild = %v, %v; want [2]", hits, err)
+	}
 }
 
 // fakeQuerier is a backend that records statements and fails them.
@@ -184,6 +190,7 @@ func TestSearch_NonSQLiteUnsupported(t *testing.T) {
 			"FullText": func() error { _, err := s.FullText(ctx, search.Term("fox"), 3); return err },
 			"Vector":   func() error { _, err := s.Vector(ctx, []float32{1, 0, 0}, 3); return err },
 			"Hybrid":   func() error { _, err := s.Hybrid(ctx, []float32{1, 0, 0}, search.Term("fox"), 3); return err },
+			"Rebuild":  func() error { return search.Rebuild[article](ctx, d.db) },
 		} {
 			if err := call(); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
 				t.Errorf("%s %s: err = %v, want ErrUnsupportedBackend", d.name, name, err)

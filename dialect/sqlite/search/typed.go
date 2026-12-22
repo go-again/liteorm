@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 
 	"gosqlite.org/fts"
@@ -44,7 +45,12 @@ func For[T any](sess liteorm.Session) *Searcher[T] { return &Searcher[T]{sess: s
 func (s *Searcher[T]) Field(name string) *Searcher[T] { c := *s; c.field = name; return &c }
 
 // Vector runs a nearest-neighbour search over T's vector index, nearest first.
-// Soft-deleted models are excluded.
+//
+// It returns up to k hits, each a live model. An index entry whose model is
+// soft-deleted, missing or out of scope is dropped after ranking, and the search
+// then reads further down the index, so it returns k hits whenever the index
+// ranks at least k live models within its first 4096 entries (the deepest a
+// vec0 KNN query reads; a k above that is an error from vec0).
 func (s *Searcher[T]) Vector(ctx context.Context, query []float32, k int) ([]Hit[T], error) {
 	if err := checkK(k); err != nil {
 		return nil, err
@@ -57,15 +63,14 @@ func (s *Searcher[T]) Vector(ctx context.Context, query []float32, k int) ([]Hit
 	if err != nil {
 		return nil, err
 	}
-	items, err := sc.vector(ctx, spec, query, k)
-	if err != nil {
-		return nil, err
-	}
-	return loadHits[T](ctx, s.sess, items)
+	return liveHits[T](ctx, s.sess, k, func(n int) ([]scoredKey, bool, error) {
+		return vectorDepth(ctx, sc, spec, query, n, k)
+	})
 }
 
 // FullText runs a full-text search over T's FTS index, best (BM25) rank first.
-// Soft-deleted models are excluded.
+// It returns up to k live models, reading further down the index when entries
+// are dropped after ranking, as Vector does.
 func (s *Searcher[T]) FullText(ctx context.Context, q Query, k int) ([]Hit[T], error) {
 	if err := checkK(k); err != nil {
 		return nil, err
@@ -78,16 +83,17 @@ func (s *Searcher[T]) FullText(ctx context.Context, q Query, k int) ([]Hit[T], e
 	if err != nil {
 		return nil, err
 	}
-	items, err := sc.fullText(ctx, spec, q, k)
-	if err != nil {
-		return nil, err
-	}
-	return loadHits[T](ctx, s.sess, items)
+	return liveHits[T](ctx, s.sess, k, func(n int) ([]scoredKey, bool, error) {
+		items, err := sc.fullText(ctx, spec, q, n)
+		return items, len(items) == n, err
+	})
 }
 
 // Hybrid runs a vector and a full-text search over T's indexes and fuses the
-// rankings with reciprocal rank fusion (larger score is better). Soft-deleted
-// models are excluded. The RRF tuning options (WithK, WithWeights) pass via fuse.
+// rankings with reciprocal rank fusion (larger score is better). It returns up
+// to k live models as Vector does: when entries are dropped after fusion, both
+// rankings are read deeper and fused again.
+// The RRF tuning options (WithK, WithWeights) pass via fuse.
 //
 // Field picks the index of each kind that covers the named field. When the field
 // is covered by an index of one kind only, the other kind uses its index if T
@@ -104,19 +110,55 @@ func (s *Searcher[T]) Hybrid(ctx context.Context, query []float32, q Query, k in
 	if err != nil {
 		return nil, err
 	}
-	vItems, err := sc.vector(ctx, vspec, query, k)
-	if err != nil {
-		return nil, err
+	return liveHits[T](ctx, s.sess, k, func(n int) ([]scoredKey, bool, error) {
+		vItems, vMore, err := vectorDepth(ctx, sc, vspec, query, n, k)
+		if err != nil {
+			return nil, false, err
+		}
+		fItems, err := sc.fullText(ctx, fspec, q, n)
+		if err != nil {
+			return nil, false, err
+		}
+		// Fuse every candidate: the k best live ones are taken after loading.
+		fused, err := fuseRRF(vItems, fItems, max(len(vItems)+len(fItems), 1), fuse)
+		return fused, vMore || len(fItems) == n, err
+	})
+}
+
+// vecKNNLimit is the largest k a vec0 KNN query accepts.
+const vecKNNLimit = 4096
+
+// vectorDepth reads the n nearest entries of a vector index for a search of k
+// hits, and reports whether a deeper read could return more. A read deeper than
+// k stops at vecKNNLimit; the first read, n = k, is passed through as asked.
+func vectorDepth(ctx context.Context, sc scorer, spec dialect.SearchSpec, query []float32, n, k int) ([]scoredKey, bool, error) {
+	limit := max(k, vecKNNLimit)
+	n = min(n, limit)
+	items, err := sc.vector(ctx, spec, query, n)
+	return items, len(items) == n && n < limit, err
+}
+
+// liveHits loads the models of a ranking read n entries deep, starting at
+// n = k, and returns the first k that load. When fewer than k load (the rest
+// were soft-deleted, missing or out of scope) and fetch reports that a deeper
+// read could return more entries, it reads four times deeper and loads again.
+func liveHits[T any](ctx context.Context, sess liteorm.Session, k int, fetch func(n int) (items []scoredKey, more bool, err error)) ([]Hit[T], error) {
+	for n := k; ; n *= 4 {
+		items, more, err := fetch(n)
+		if err != nil {
+			return nil, err
+		}
+		hits, err := loadHits[T](ctx, sess, items)
+		if err != nil {
+			return nil, err
+		}
+		if len(hits) >= k {
+			return hits[:k], nil
+		}
+		if !more || n > math.MaxInt/4 {
+			return hits, nil
+		}
 	}
-	fItems, err := sc.fullText(ctx, fspec, q, k)
-	if err != nil {
-		return nil, err
-	}
-	fused, err := fuseRRF(vItems, fItems, k, fuse)
-	if err != nil {
-		return nil, err
-	}
-	return loadHits[T](ctx, s.sess, fused)
 }
 
 // scorer runs the ranked lookup of a declared index and returns its (key, score)
