@@ -241,7 +241,7 @@ func (c *Conn) EndCapture(ctx context.Context) error {
 	defer c.srv.mu.Unlock()
 	c.srv.record("EndCapture")
 	if c.srv.failEndCapture {
-		return errors.New("remotefake: end capture failed")
+		return errors.New("liteorm: end capture failed")
 	}
 	c.capture = false
 	delete(c.srv.capturing, c)
