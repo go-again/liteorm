@@ -31,8 +31,8 @@ Not every backend can produce every sentinel. Test for the ones relevant to your
 | Sentinel | SQLite | Postgres | MySQL | SQL Server |
 |---|---|---|---|---|
 | `ErrUniqueViolation` | `SQLITE_CONSTRAINT_UNIQUE`, `_PRIMARYKEY`, `_ROWID` | `23505` | `1062` | `2627`, `2601` |
-| `ErrForeignKey` | `SQLITE_CONSTRAINT_FOREIGNKEY` | `23503` | `1452`, `1451` | `547` (a FOREIGN KEY conflict) |
-| `ErrNotNull` | `SQLITE_CONSTRAINT_NOTNULL` | `23502` | `1048` | `515` |
+| `ErrForeignKey` | `SQLITE_CONSTRAINT_FOREIGNKEY` | `23503` | `1452`, `1451` | `547` (a FOREIGN KEY or REFERENCE conflict) |
+| `ErrNotNull` | `SQLITE_CONSTRAINT_NOTNULL` | `23502` | `1048`, `1364` | `515` |
 | `ErrCheck` | `SQLITE_CONSTRAINT_CHECK` | `23514` | `3819`, MariaDB `4025` | `547` (a CHECK conflict) |
 | `ErrDeadlock` | — | `40P01` | `1213` | `1205` |
 | `ErrSerialization` | `SQLITE_BUSY_SNAPSHOT` | `40001` | — | `3960`, `3961` |
@@ -40,6 +40,8 @@ Not every backend can produce every sentinel. Test for the ones relevant to your
 | `ErrReadOnly` | `SQLITE_READONLY` and its extended codes | `25006` | `1792`, `1836`, `1874`, `1290` (`--read-only`, `--super-read-only`) | `3906` |
 
 SQLite reports a busy database in two ways. `SQLITE_BUSY_SNAPSHOT` means a transaction that started by reading in WAL mode tried to write after another connection committed; only re-running the whole transaction resolves it, so it is `ErrSerialization`. Any other `SQLITE_BUSY` or `SQLITE_LOCKED` means a lock was still held when the busy timeout ran out, so it is `ErrLockTimeout`.
+
+MySQL reports a NOT NULL column left out of an INSERT, when it has no default, as `1364` in strict mode (the default) and a NULL written to one as `1048`; both are `ErrNotNull`. SQL Server reports a foreign-key and a check conflict with the same number, `547`, and tells them apart only in the message: LiteORM reads the constraint kind from the T-SQL keyword the message names it by (`FOREIGN KEY` or `REFERENCE`, `CHECK`), which stays untranslated in every server language, ignoring the quoted constraint, table and column names.
 
 On SQL Server, `ErrSerialization` comes from a transaction under `SNAPSHOT` isolation: `3960` means it tried to update a row that another transaction changed and committed after the snapshot began, and `3961` means another transaction changed the definition of a table it reads. SQL Server rolls the transaction back in both cases; run the whole transaction again.
 

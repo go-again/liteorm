@@ -26,6 +26,30 @@ Identifiers are quoted in the dialect's native style, with embedded quote charac
 | MySQL | `` `name` `` | (none) |
 | SQL Server | `[name]` | `dbo` |
 
+A table name is quoted as one identifier, so schema-qualified table names (`audit.events` from `TableName()` or passed to `From`) are not supported: `audit.events` names a table called `audit.events` in the connection's default schema. To work in another schema, make it the connection's default (Postgres `search_path`, the SQL Server login's default schema, the MySQL database in the DSN).
+
+## Column types
+
+`AutoMigrate` gives each Go field type the column type below; a pointer, `sql.Null[T]` or `sql.NullX` field takes the type of what it holds, and a `type:` tag replaces it. Any other type (a named string type, a struct or slice without a codec) is text.
+
+| Go type | SQLite | Postgres | MySQL | SQL Server |
+| --- | --- | --- | --- | --- |
+| `string` | `TEXT` | `TEXT` | `VARCHAR(255)` | `NVARCHAR(255)` |
+| `bool` | `INTEGER` | `BOOLEAN` | `TINYINT(1)` | `BIT` |
+| `int8` … `int32`, `uint8` … `uint32` | `INTEGER` | `INTEGER` | `INT` | `INT` |
+| `int`, `int64`, `uint`, `uint64` | `INTEGER` | `BIGINT` | `BIGINT` | `BIGINT` |
+| `float32`, `float64` | `REAL` | `DOUBLE PRECISION` | `DOUBLE` | `FLOAT` |
+| `[]byte` | `BLOB` | `BYTEA` | `LONGBLOB` | `VARBINARY(MAX)` |
+| `time.Time` | `TIMESTAMP` | `TIMESTAMPTZ` | `DATETIME(6)` | `DATETIME2` |
+
+A `size:` tag sets the length of a MySQL or SQL Server text column (see [declaring models](../guides/declaring-models.md#the-tag-grammar)). An auto-increment key is `BIGSERIAL` on Postgres.
+
+### Times
+
+Postgres, MySQL and SQL Server store a `time.Time` as an instant with at least microsecond precision, and read it back as that instant: Postgres in the process's local zone (`time.Local`), MySQL and SQL Server in UTC. Postgres's `TIMESTAMPTZ` stores the instant itself. MySQL's `DATETIME(6)` and SQL Server's `DATETIME2` have no zone, so the stored wall clock is the instant in UTC: on MySQL because the driver converts every time to its `loc` option, UTC unless the DSN sets another (see [connecting](../guides/connecting.md#mysql)); on SQL Server because LiteORM binds every `time.Time` argument in UTC, which also gives a hand-made `DATETIMEOFFSET` column the offset `+00:00`. A filter on a time matches the same instant in any zone. LiteORM's own `autocreatetime` and `autoupdatetime` stamps are UTC on every backend.
+
+A MySQL table created with `DATETIME` (whole seconds, rounded) or `BLOB` (64 KiB) columns for these fields keeps them: `AutoMigrate` never changes a column's type, and `Diff` reports each such column in `Changed`, from `datetime` to `DATETIME(6)` or from `blob` to `LONGBLOB`, so `GenerateMigration` writes the commented `MODIFY COLUMN` to review.
+
 ## Feature flags
 
 A dialect advertises a bitset of optional capabilities. The query builder consults these to choose a code path — and predicates gated to a feature (JSON key extraction, Postgres JSONB containment, array operators) refuse to build against a dialect that lacks it, so a mistake is a build-time failure rather than opaque SQL. The flags are:

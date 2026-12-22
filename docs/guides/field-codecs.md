@@ -30,7 +30,7 @@ The column type follows the codec's storage, not the Go field's type: `json` sto
 | --- | --- | --- |
 | `json` | TEXT | a struct, map, or slice field as JSON |
 | `gob` | BLOB | any gob-encodable Go value |
-| `unixtime` | INTEGER | a `time.Time` as Unix seconds |
+| `unixtime` | INTEGER | a `time.Time` as Unix seconds; the zero `time.Time` is stored as `0` and `0` reads back as the zero time, and a nil or zero `*time.Time` is NULL |
 
 A field with a codec is one column whatever its Go type: a struct, `*struct` or `[]struct` field tagged `codec:json` (or gorm `serializer:json`) is stored as JSON in its own column, never taken for an association.
 

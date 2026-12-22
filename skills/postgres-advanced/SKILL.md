@@ -62,7 +62,7 @@ query.Select[Doc](db).Filter(query.Array[string]("tags").Has("go")).All(ctx)
 ## Pitfalls
 
 - `Listen` needs a `*liteorm.DB` opened by `dialect/postgres` — it returns an error otherwise.
-- Always `Close` a `Listener` to UNLISTEN and release the dedicated connection.
+- Always `Close` a `Listener`: it runs `UNLISTEN *`, discards buffered notifications and returns the dedicated connection to the pool (or drops the connection if UNLISTEN fails).
 - JSONB `Contains` and all array operators are Postgres-only; the query builder rejects them at BUILD time on other dialects (a clear error, not bad SQL). Plain JSON path extraction is the exception and works on SQLite.
 
 ## Deeper

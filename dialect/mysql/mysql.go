@@ -34,6 +34,12 @@ import (
 // it matched, including rows it rewrote with their current values, as on every
 // other backend. LiteORM depends on this: an orm Update of an unchanged row
 // succeeds instead of reporting liteorm.ErrNoRows.
+//
+// Open also always enables parseTime, overriding parseTime=false in dsn, so
+// DATETIME and TIMESTAMP columns scan into time.Time. The driver's loc option
+// (UTC unless dsn sets it) is the zone a time.Time is converted to when written
+// and the zone a stored value is read back in; keep the UTC default so the
+// stored wall clock is the instant, whatever the process's local zone.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 	cfg, err := parseDSN(dsn)
 	if err != nil {
@@ -58,13 +64,15 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 	return out, nil
 }
 
-// parseDSN parses dsn into a driver config with clientFoundRows forced on.
+// parseDSN parses dsn into a driver config with clientFoundRows and parseTime
+// forced on.
 func parseDSN(dsn string) (*driver.Config, error) {
 	cfg, err := driver.ParseDSN(dsn)
 	if err != nil {
 		return nil, err
 	}
 	cfg.ClientFoundRows = true
+	cfg.ParseTime = true
 	return cfg, nil
 }
 
@@ -104,6 +112,7 @@ const (
 	erNoReferencedRow      = 1452 // child row with no parent
 	erRowIsReferenced      = 1451 // parent row still referenced
 	erBadNull              = 1048
+	erNoDefaultForField    = 1364 // an INSERT omits a NOT NULL column that has no default (strict mode)
 	erCheckViolated        = 3819 // MySQL 8
 	erMariaDBCheckViolated = 4025
 	erLockDeadlock         = 1213 // InnoDB rolled the transaction back
@@ -121,6 +130,7 @@ var sentinelByNumber = map[uint16]error{
 	erNoReferencedRow:      liteorm.ErrForeignKey,
 	erRowIsReferenced:      liteorm.ErrForeignKey,
 	erBadNull:              liteorm.ErrNotNull,
+	erNoDefaultForField:    liteorm.ErrNotNull,
 	erCheckViolated:        liteorm.ErrCheck,
 	erMariaDBCheckViolated: liteorm.ErrCheck,
 	erLockDeadlock:         liteorm.ErrDeadlock,

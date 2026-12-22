@@ -39,6 +39,11 @@ type Config struct {
 	// accepts but does not honour. Nil accepts every option.
 	Check TxCheck
 	Begin BeginFunc // nil: BeginTx
+	// Args, when set, rewrites the arguments of every statement run on the
+	// pool, a pinned connection or a transaction before the driver sees them;
+	// a backend uses it to bind a Go type the way its column types need. It
+	// must not modify the slice it is given.
+	Args func(args []any) []any
 }
 
 func (c Config) normalize() NormalizeFunc {
@@ -76,10 +81,13 @@ type TxBeginner interface {
 // BeginTx starts a transaction on src (a *sql.DB or a pinned *sql.Conn) and
 // adapts it to liteorm.Tx with savepoint-based nested transactions.
 func BeginTx(ctx context.Context, src TxBeginner, d dialect.Dialect, norm NormalizeFunc, opts liteorm.TxOptions) (liteorm.Tx, error) {
-	if norm == nil {
-		norm = func(e error) error { return e }
-	}
-	o, err := txOpts(d, opts)
+	return beginTx(ctx, src, Config{Dialect: d, Normalize: norm}, opts)
+}
+
+// beginTx is BeginTx under cfg, whose Args the transaction's statements use.
+func beginTx(ctx context.Context, src TxBeginner, cfg Config, opts liteorm.TxOptions) (liteorm.Tx, error) {
+	norm := cfg.normalize()
+	o, err := txOpts(cfg.Dialect, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +95,7 @@ func BeginTx(ctx context.Context, src TxBeginner, d dialect.Dialect, norm Normal
 	if err != nil {
 		return nil, norm(err)
 	}
-	return &txAdapter{txQuerier: txQuerier{runner: runner{x: tx, norm: norm}, tx: tx, d: d}}, nil
+	return &txAdapter{txQuerier: txQuerier{runner: runner{x: tx, norm: norm, args: cfg.Args}, tx: tx, d: cfg.Dialect}}, nil
 }
 
 // sqlQuerier is the statement surface *sql.DB, *sql.Conn and *sql.Tx share.
@@ -97,14 +105,22 @@ type sqlQuerier interface {
 }
 
 // runner runs statements on x and adapts the results to the core contracts,
-// normalizing driver errors.
+// normalizing driver errors and rewriting arguments through args when set.
 type runner struct {
 	x    sqlQuerier
 	norm NormalizeFunc
+	args func([]any) []any
+}
+
+func (r runner) bind(args []any) []any {
+	if r.args == nil || len(args) == 0 {
+		return args
+	}
+	return r.args(args)
 }
 
 func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
-	rows, err := r.x.QueryContext(ctx, query, args...)
+	rows, err := r.x.QueryContext(ctx, query, r.bind(args)...)
 	if err != nil {
 		return nil, r.norm(err)
 	}
@@ -112,7 +128,7 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
-	res, err := r.x.ExecContext(ctx, query, args...)
+	res, err := r.x.ExecContext(ctx, query, r.bind(args)...)
 	if err != nil {
 		return nil, r.norm(err)
 	}
@@ -134,7 +150,7 @@ type sqlBeginner interface {
 
 func newBeginner(src sqlBeginner, cfg Config) beginner {
 	cfg.Normalize = cfg.normalize()
-	return beginner{runner: runner{x: src, norm: cfg.Normalize}, src: src, cfg: cfg}
+	return beginner{runner: runner{x: src, norm: cfg.Normalize, args: cfg.Args}, src: src, cfg: cfg}
 }
 
 func (b beginner) Begin(ctx context.Context) (liteorm.Tx, error) {
@@ -150,7 +166,7 @@ func (b beginner) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.
 	if b.cfg.Begin != nil {
 		return b.cfg.Begin(ctx, b.src, opts)
 	}
-	return BeginTx(ctx, b.src, b.cfg.Dialect, b.cfg.Normalize, opts)
+	return beginTx(ctx, b.src, b.cfg, opts)
 }
 
 // Pool adapts a *sql.DB connection pool to the core contracts and the

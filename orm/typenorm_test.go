@@ -30,6 +30,10 @@ func TestTypeNormalizerEquivalences(t *testing.T) {
 		{"mysql", "VARCHAR(255)", "varchar"},
 		{"mysql", "TINYINT(1)", "tinyint"},
 		{"mysql", "DATETIME", "datetime"},
+		{"mysql", "DATETIME(6)", "datetime(6)"},
+		{"mysql", "DATETIME(0)", "datetime"},
+		{"mysql", "LONGBLOB", "longblob"},
+		{"mysql", "MEDIUMTEXT", "longtext"},
 		// MSSQL: (max)/width dropped.
 		{"mssql", "NVARCHAR(255)", "nvarchar"},
 		{"mssql", "VARBINARY(MAX)", "varbinary"},
@@ -53,6 +57,10 @@ func TestTypeNormalizerRealChanges(t *testing.T) {
 		{"postgres", "bigint", "TEXT"},
 		{"postgres", "text", "BIGINT"},
 		{"mysql", "bigint", "VARCHAR(255)"},
+		{"mysql", "datetime", "DATETIME(6)"},
+		{"mysql", "timestamp(3)", "TIMESTAMP(6)"},
+		{"mysql", "blob", "LONGBLOB"},
+		{"mysql", "mediumblob", "LONGBLOB"},
 		{"mssql", "int", "NVARCHAR(255)"},
 		{"sqlite", "INTEGER", "TEXT"},
 	}

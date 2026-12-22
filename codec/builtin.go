@@ -64,7 +64,10 @@ func (gobCodec) Decode(src any, dst any) error {
 
 func (gobCodec) StorageKind() StorageKind { return StoreBlob }
 
-// unixTimeCodec stores a time.Time as a Unix-seconds integer.
+// unixTimeCodec stores a time.Time as a Unix-seconds integer. The zero
+// time.Time is stored as 0 and 0 reads back as the zero time.Time, so a zero
+// field round-trips (the instant 1970-01-01T00:00:00Z reads back as zero too);
+// a nil or zero *time.Time is stored as NULL.
 type unixTimeCodec struct{}
 
 func (unixTimeCodec) Encode(v any) (any, error) {
@@ -91,7 +94,10 @@ func (unixTimeCodec) Decode(src any, dst any) error {
 	if err != nil {
 		return fmt.Errorf("codec: unixtime needs an integer, got %T", src)
 	}
-	t := time.Unix(sec, 0).UTC()
+	var t time.Time
+	if sec != 0 {
+		t = time.Unix(sec, 0).UTC()
+	}
 	switch p := dst.(type) {
 	case *time.Time:
 		*p = t

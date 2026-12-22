@@ -9,7 +9,9 @@ import "liteorm.org/dialect"
 // canonicalize types, yields false (no change), because a missed change is a
 // safe reviewable no-op while a false positive churns migrations. Size and
 // precision are ignored, so it detects type changes (int → text), not width
-// changes (varchar(100) → varchar(255)).
+// changes (varchar(100) → varchar(255)), except where the dialect's canonical
+// form keeps them (MySQL keeps fractional-seconds precision, so datetime →
+// datetime(6) is a change, and tells the BLOB sizes apart).
 func typeChanged(d dialect.Dialect, dbType, modelType string) bool {
 	c, ok := d.(dialect.ColumnTypeCanonicalizer)
 	if !ok {

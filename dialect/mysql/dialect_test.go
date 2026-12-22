@@ -51,10 +51,11 @@ func TestProbeDialectFallsBack(t *testing.T) {
 	}
 }
 
-func TestParseDSNForcesClientFoundRows(t *testing.T) {
+func TestParseDSNForcesClientFoundRowsAndParseTime(t *testing.T) {
 	for _, dsn := range []string{
 		"root:pw@tcp(localhost:3306)/app",
 		"root:pw@tcp(localhost:3306)/app?clientFoundRows=false",
+		"root:pw@tcp(localhost:3306)/app?parseTime=false",
 		"root:pw@tcp(localhost:3306)/app?parseTime=true&clientFoundRows=true",
 	} {
 		cfg, err := parseDSN(dsn)
@@ -63,6 +64,9 @@ func TestParseDSNForcesClientFoundRows(t *testing.T) {
 		}
 		if !cfg.ClientFoundRows {
 			t.Errorf("parseDSN(%q): ClientFoundRows = false, want true", dsn)
+		}
+		if !cfg.ParseTime {
+			t.Errorf("parseDSN(%q): ParseTime = false, want true", dsn)
 		}
 	}
 	if _, err := parseDSN("root:pw@tcp(localhost:3306)/app?parseTime=maybe"); err == nil {

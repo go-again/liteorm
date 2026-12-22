@@ -17,6 +17,7 @@ func TestNormalizeError(t *testing.T) {
 		{1452, liteorm.ErrForeignKey},
 		{1451, liteorm.ErrForeignKey},
 		{1048, liteorm.ErrNotNull},
+		{1364, liteorm.ErrNotNull},
 		{3819, liteorm.ErrCheck},
 		{4025, liteorm.ErrCheck},
 		{1213, liteorm.ErrDeadlock},

@@ -36,8 +36,8 @@ defer db.Close()
 | --- | --- |
 | SQLite | `sqlite.Open(path, ...opts)` — also `sqlite.OpenEncrypted(path, key)`, `sqlite.OpenConfig(cfg)` |
 | Postgres | `postgres.Open(ctx, dsn, ...opts)` |
-| MySQL | `mysql.Open(ctx, dsn, ...opts)` |
-| SQL Server | `mssql.Open(ctx, dsn, ...opts)` |
+| MySQL | `mysql.Open(ctx, dsn, ...opts)` — forces `clientFoundRows` and `parseTime`; keep the driver's `loc` at its UTC default |
+| SQL Server | `mssql.Open(ctx, dsn, ...opts)` — binds every `time.Time` argument in UTC |
 
 `opts` are portable `liteorm.Option`s: `WithLogger`, `WithSQLArgs`, `WithObserver`, and `WithPool(maxOpen, maxIdle, maxLifetime)` to size the connection pool on every backend (a zero value keeps the driver's or the DSN's setting; Postgres has no idle cap, so `maxIdle` has no effect there).
 

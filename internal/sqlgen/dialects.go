@@ -14,6 +14,14 @@ import (
 // sqlLit returns a single-quoted SQL string literal (single quotes doubled).
 func sqlLit(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
+// mysqlLit is sqlLit for MySQL, which also treats a backslash in a string
+// literal as an escape character unless sql_mode has NO_BACKSLASH_ESCAPES, so
+// backslashes are doubled too. The literal can't end early under either mode;
+// under NO_BACKSLASH_ESCAPES a value with a backslash matches nothing.
+func mysqlLit(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, "'", "''").Replace(s) + "'"
+}
+
 // The four render-only dialects. Each implements dialect.Dialect. SQLite is the
 // dialect wired to a live DB; the other three exist so the builder's correctness
 // is proven across placeholder/quote/limit/upsert/returning divergences in
@@ -560,8 +568,16 @@ func (mysqlDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith
 func (mysqlDialect) ColumnType(f *dialect.Field) string       { return mysqlTypes.columnType(f) }
 func (mysqlDialect) AutoIncrement(*dialect.Field) string      { return "AUTO_INCREMENT" }
 func (mysqlDialect) DefaultSchema() string                    { return "" }
+
+// ColumnsQuery reports each column's data_type, with the fractional-seconds
+// precision appended to a DATETIME, TIMESTAMP or TIME that has one
+// ("datetime(6)"), so a DATETIME column and the DATETIME(6) a time.Time field
+// declares compare as different types.
 func (mysqlDialect) ColumnsQuery(table string) string {
-	return "SELECT column_name AS name, data_type AS type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = " + sqlLit(table) + " ORDER BY ordinal_position"
+	return `SELECT column_name AS name,
+	CASE WHEN data_type IN ('datetime', 'timestamp', 'time') AND datetime_precision > 0
+		THEN CONCAT(data_type, '(', datetime_precision, ')') ELSE data_type END AS type
+FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ` + mysqlLit(table) + ` ORDER BY ordinal_position`
 }
 
 // ColumnsFullQuery yields the fixed five-column shape (name, type, notnull, dflt,
@@ -577,7 +593,7 @@ FROM information_schema.columns c
 LEFT JOIN information_schema.key_column_usage k
 	ON k.table_schema = c.table_schema AND k.table_name = c.table_name
 	AND k.column_name = c.column_name AND k.constraint_name = 'PRIMARY'
-WHERE c.table_schema = DATABASE() AND c.table_name = ` + sqlLit(table) + `
+WHERE c.table_schema = DATABASE() AND c.table_name = ` + mysqlLit(table) + `
 ORDER BY c.ordinal_position`
 }
 
@@ -600,7 +616,7 @@ FROM information_schema.key_column_usage
 WHERE table_schema = DATABASE() AND referenced_table_name IS NOT NULL`
 }
 func (mysqlDialect) IndexesQuery(table string) string {
-	return "SELECT DISTINCT index_name AS name FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = " + sqlLit(table)
+	return "SELECT DISTINCT index_name AS name FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = " + mysqlLit(table)
 }
 
 // IndexDefinitionsQuery reads information_schema.statistics. MySQL has no
@@ -616,12 +632,12 @@ func (d mysqlDialect) IndexDefinitionsQuery(table string) string {
 	return `SELECT index_name AS name, seq_in_index AS seq, column_name AS col, ` + expr + ` AS expr,
 	CASE WHEN non_unique = 0 THEN 1 ELSE 0 END AS uniq, 0 AS cons, NULL AS pred
 FROM information_schema.statistics
-WHERE table_schema = DATABASE() AND table_name = ` + sqlLit(table) + ` AND index_name <> 'PRIMARY'
+WHERE table_schema = DATABASE() AND table_name = ` + mysqlLit(table) + ` AND index_name <> 'PRIMARY'
 ORDER BY index_name, seq_in_index`
 }
 func (mysqlDialect) ForeignKeyColumnsQuery(table string) string {
 	return `SELECT column_name AS col FROM information_schema.key_column_usage
-WHERE table_schema = DATABASE() AND table_name = ` + sqlLit(table) + ` AND referenced_table_name IS NOT NULL`
+WHERE table_schema = DATABASE() AND table_name = ` + mysqlLit(table) + ` AND referenced_table_name IS NOT NULL`
 }
 func (mysqlDialect) TablesQuery() string {
 	return "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name"
@@ -631,13 +647,15 @@ func (mysqlDialect) TablesQuery() string {
 // VARCHAR of the field's size up to 16383 characters, the most a utf8mb4 VARCHAR
 // holds (65,535 bytes at 4 bytes a character), then MEDIUMTEXT up to 4194303
 // characters (16 MiB of utf8mb4), and LONGTEXT beyond or without a limit.
+// Bytes are a LONGBLOB (BLOB holds only 64 KiB) and times a DATETIME(6), which
+// keeps microseconds where DATETIME rounds to the second.
 var mysqlTypes = typeTable{sizedText: "VARCHAR", maxSized: 16383, largeText: []textTier{{4194303, "MEDIUMTEXT"}}, unboundedText: "LONGTEXT", classes: [goclass.Count]string{
 	goclass.Bool:      "TINYINT(1)",
 	goclass.NarrowInt: "INT",
 	goclass.WideInt:   "BIGINT",
 	goclass.Float:     "DOUBLE",
-	goclass.Bytes:     "BLOB",
-	goclass.Time:      "DATETIME",
+	goclass.Bytes:     "LONGBLOB",
+	goclass.Time:      "DATETIME(6)",
 }}
 
 // --- MSSQL ----------------------------------------------------------------
@@ -662,15 +680,20 @@ func (mssqlDialect) ColumnType(f *dialect.Field) string       { return mssqlType
 func (mssqlDialect) AutoIncrement(*dialect.Field) string      { return "IDENTITY(1,1)" }
 func (mssqlDialect) DefaultSchema() string                    { return "dbo" }
 
+// mssqlObject is the OBJECT_ID argument that resolves table, a one-part name in
+// the default schema: QUOTENAME brackets it, so a dot, hyphen or space in the
+// name is part of the name rather than a multi-part separator.
+func mssqlObject(table string) string { return "QUOTENAME(N" + sqlLit(table) + ")" }
+
 // ColumnsQuery reads the table an unqualified reference resolves to: the one in
 // the login's default schema, else the one in dbo.
 func (mssqlDialect) ColumnsQuery(table string) string {
 	return `SELECT column_name AS name, data_type AS type FROM information_schema.columns
-WHERE table_name = ` + sqlLit(table) + ` AND table_schema = OBJECT_SCHEMA_NAME(OBJECT_ID(QUOTENAME(` + sqlLit(table) + `)))
+WHERE table_name = ` + sqlLit(table) + ` AND table_schema = OBJECT_SCHEMA_NAME(OBJECT_ID(` + mssqlObject(table) + `))
 ORDER BY ordinal_position`
 }
 func (mssqlDialect) ColumnsFullQuery(table string) string {
-	return mssqlColumnsFull("c.object_id = OBJECT_ID(" + sqlLit(table) + ")")
+	return mssqlColumnsFull("c.object_id = OBJECT_ID(" + mssqlObject(table) + ")")
 }
 func (mssqlDialect) AllColumnsFullQuery() string { return mssqlColumnsFull("") }
 
@@ -716,7 +739,7 @@ func (d mssqlDialect) LockTableSQL(table string, _ dialect.LockMode) string {
 }
 
 func (mssqlDialect) IndexesQuery(table string) string {
-	return "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(" + sqlLit(table) + ") AND name IS NOT NULL"
+	return "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(" + mssqlObject(table) + ") AND name IS NOT NULL"
 }
 
 // IndexDefinitionsQuery reads sys.indexes / sys.index_columns (key columns only,
@@ -727,14 +750,14 @@ func (mssqlDialect) IndexDefinitionsQuery(table string) string {
 FROM sys.indexes i
 JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
 JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-WHERE i.object_id = OBJECT_ID(` + sqlLit(table) + `) AND i.is_primary_key = 0 AND i.name IS NOT NULL
+WHERE i.object_id = OBJECT_ID(` + mssqlObject(table) + `) AND i.is_primary_key = 0 AND i.name IS NOT NULL
 ORDER BY i.name, ic.key_ordinal`
 }
 func (mssqlDialect) ForeignKeyColumnsQuery(table string) string {
 	return `SELECT c.name AS col
 FROM sys.foreign_key_columns fkc
 JOIN sys.columns c ON c.object_id = fkc.parent_object_id AND c.column_id = fkc.parent_column_id
-WHERE fkc.parent_object_id = OBJECT_ID(` + sqlLit(table) + `)`
+WHERE fkc.parent_object_id = OBJECT_ID(` + mssqlObject(table) + `)`
 }
 func (mssqlDialect) TablesQuery() string {
 	return "SELECT name FROM sys.tables ORDER BY name"
