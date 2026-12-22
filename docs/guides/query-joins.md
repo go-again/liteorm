@@ -23,7 +23,7 @@ The full set: `InnerJoin(table, on, args...)`, `LeftJoin`, `RightJoin`, `FullJoi
 
 ## Projecting columns
 
-By default the full model column set is selected. `Project(cols...)` overrides the SELECT list with raw column expressions — most often to select a single column for an `IN`-subquery, or to pull specific columns or aggregates. For a custom result shape, `Into[T, R]` projects typed `Field`s into a result struct `R` — see [streaming & aggregates](query-streaming.md).
+By default the full model column set is selected. `Project(cols...)` overrides the SELECT list with raw column expressions — most often to select a single column for an `IN`-subquery, or to pull specific columns or aggregates. For a custom result shape, `Into[T, R]` projects typed `Expr`s into a result struct `R` — see [streaming & aggregates](query-streaming.md).
 
 ## Subqueries: IN and EXISTS
 
@@ -97,5 +97,5 @@ The `kind` is a `query.JoinKind`: `InnerJoin`, `LeftJoin`, `RightJoin`, `FullJoi
 
 - [Reading data](query-reading.md) — the predicates and terminals these joins build on.
 - [Advanced SQL](query-advanced.md) — CTEs, recursive CTEs, and scalar subqueries.
-- [Streaming & aggregates](query-streaming.md) — `Into` and the projection `Field`s used above.
+- [Streaming & aggregates](query-streaming.md) — `Into` and the projection `Expr`s used above.
 - [Postgres features](postgres.md) — LATERAL joins and dialect-specific predicates.

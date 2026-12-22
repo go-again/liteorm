@@ -66,9 +66,9 @@ type catCount struct {
 // categories with more than two products
 busy, err := query.Into[Product, catCount](ctx,
 	query.Select[Product](db).
-		GroupByCols(query.Col[string]("category").Field()).
+		GroupByCols(query.Col[string]("category").Expr()).
 		Having("count(*) > ?", 2),
-	query.Col[string]("category").Field(),
+	query.Col[string]("category").Expr(),
 	query.CountAs(query.Col[int64]("id"), "items"))
 ```
 
@@ -94,12 +94,12 @@ type byCategory struct {
 	Revenue  int64  `db:"revenue"`
 }
 stats, err := query.Into[Product, byCategory](ctx,
-	query.Select[Product](db).GroupByCols(query.Col[string]("category").Field()),
-	query.Col[string]("category").Field(),
+	query.Select[Product](db).GroupByCols(query.Col[string]("category").Expr()),
+	query.Col[string]("category").Expr(),
 	query.SumAs(query.Col[float64]("price"), "revenue"))
 ```
 
-The aggregate projection helpers are `SumAs`/`AvgAs`/`MinAs`/`MaxAs`/`CountAs(col, alias)`; `Name("col")` projects a plain column and `Expr("…")` is the raw escape hatch within a projection. The result struct's columns must match the projection's names and aliases. `Into` is also how you select window functions, scalar subqueries, and `ExistsField` — see [advanced SQL](query-advanced.md) and [joins & subqueries](query-joins.md). For a fully custom shape, [`Raw`](query-raw.md) stays available.
+The aggregate projection helpers are `SumAs`/`AvgAs`/`MinAs`/`MaxAs`/`CountAs(col, alias)`; `Name("col")` projects a plain column and `RawExpr("…")` is the raw escape hatch within a projection. The result struct's columns must match the projection's names and aliases. `Into` is also how you select window functions, scalar subqueries, and `ExistsField` — see [advanced SQL](query-advanced.md) and [joins & subqueries](query-joins.md). For a fully custom shape, [`Raw`](query-raw.md) stays available.
 
 ## See also
 

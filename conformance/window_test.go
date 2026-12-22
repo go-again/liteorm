@@ -44,11 +44,11 @@ func TestWindowAndScalarSubqueryLive(t *testing.T) {
 		}
 		got, err := query.Into[Sale, ranked](ctx,
 			query.Select[Sale](db).Order(query.Asc(query.Col[string]("region")), query.Desc(query.Col[int64]("amount"))),
-			query.Col[string]("region").Field(),
-			query.Col[int64]("amount").Field(),
+			query.Col[string]("region").Expr(),
+			query.Col[int64]("amount").Expr(),
 			query.RowNumber().Over(
-				query.Over().
-					PartitionBy(query.Col[string]("region").Field()).
+				query.NewWindow().
+					PartitionBy(query.Col[string]("region").Expr()).
 					OrderBy(query.Desc(query.Col[int64]("amount"))),
 				"rn"))
 		if err != nil {
@@ -76,7 +76,7 @@ func TestWindowAndScalarSubqueryLive(t *testing.T) {
 		over100 := query.Select[Sale](db).Project("count(*)").Where("amount > ?", 100)
 		got, err := query.Into[Sale, row](ctx,
 			query.Select[Sale](db).Where("amount < ?", 250).Order(query.Asc(query.Col[int64]("amount"))),
-			query.Col[int64]("amount").Field(),
+			query.Col[int64]("amount").Expr(),
 			query.ScalarSubquery("over100", over100))
 		if err != nil {
 			t.Fatal(err)

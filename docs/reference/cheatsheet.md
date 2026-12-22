@@ -63,7 +63,7 @@ Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedInd
 | CTE / subquery source | `With` · `WithRecursive` · `From` · `query.FromSubquery` |
 | Project / scalar | `Project` · `query.Pluck(ctx, b, col)` → `[]V` · `query.Into[T,R](ctx, b, fields...)` |
 | Aggregates | `query.Sum/Avg/Min/Max/CountCol(ctx, b, col)` · `SumAs`/`AvgAs`/... in `Into` |
-| Window / scalar subq | `RowNumber`/`Rank`/`DenseRank`/`Lag`/`Lead`/`WindowSum`...`.Over(...)` · `ScalarSubquery` |
+| Window / scalar subq | `RowNumber`/`Rank`/`DenseRank`/`Lag`/`Lead`/`WindowSum`...`.Over(query.NewWindow()..., alias)` · `ScalarSubquery` |
 
 Predicates: `query.Col[V]("col").Eq/Ne/Gt/Ge/Lt/Le/In/NotIn/Like/IsNull/IsNotNull` · `query.And/Or/Not` · `Exists`/`NotExists` · `query.JSON(...).Key(...)` (key extraction on SQLite and Postgres; `.Contains` on Postgres) / Postgres `query.Array[E](...)`.
 

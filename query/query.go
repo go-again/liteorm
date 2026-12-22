@@ -65,8 +65,8 @@ type SelectBuilder[T any] struct {
 	sel          sqlgen.Select
 	preds        []Predicate
 	orderTerms   []OrderTerm     // typed + raw ORDER BY terms, in call order
-	groupFields  []Field         // typed + raw GROUP BY terms, in call order
-	distinctOn   []Field         // DISTINCT ON (cols) — Postgres
+	groupExprs   []Expr          // typed + raw GROUP BY terms, in call order
+	distinctOn   []Expr          // DISTINCT ON (cols) — Postgres
 	requiredFeat dialect.Feature // dialect features the requested clauses need (gated at build)
 	buildErr     error           // a deferred construction error (e.g. an invalid UNION arm)
 }
@@ -104,7 +104,7 @@ func (b *SelectBuilder[T]) Distinct() *SelectBuilder[T] {
 // dialect-quoted columns use GroupByCols; both compose in call order.
 func (b *SelectBuilder[T]) GroupBy(cols ...string) *SelectBuilder[T] {
 	for _, c := range cols {
-		b.groupFields = append(b.groupFields, Expr(c))
+		b.groupExprs = append(b.groupExprs, RawExpr(c))
 	}
 	return b
 }
@@ -274,7 +274,7 @@ func (b *SelectBuilder[T]) resolved() (sqlgen.Select, error) {
 	}
 	sel.OrderBy = append([]string{}, b.sel.OrderBy...)
 	sel.GroupBy = append([]string{}, b.sel.GroupBy...)
-	if len(b.preds) == 0 && len(b.orderTerms) == 0 && len(b.groupFields) == 0 && len(b.distinctOn) == 0 {
+	if len(b.preds) == 0 && len(b.orderTerms) == 0 && len(b.groupExprs) == 0 && len(b.distinctOn) == 0 {
 		sel.Where = append([]sqlgen.Expr{}, b.sel.Where...)
 		return sel, nil
 	}

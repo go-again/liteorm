@@ -31,15 +31,15 @@ type Column[V any] struct{ colRef }
 
 // colRef is the value-type-erased identity of a Column: its name, optional
 // table/alias qualifier, and whether model-schema validation is waived. Every
-// position that renders a column (predicates, fields, aggregates, order terms,
-// window functions, subquery membership) goes through sql and validated, so Of
-// and Unvalidated compose everywhere.
+// position that renders a column (predicates, expressions, aggregates, order
+// terms, window functions, subquery membership) goes through sql and validated,
+// so Of and Unvalidated compose everywhere.
 type colRef struct {
 	name string
 	tbl  string // optional table/alias qualifier; "" = unqualified
 	// unvalidated skips the model-schema column validation (see Unvalidated). The
 	// column is still dialect-quoted; only the "is this a declared column?" check
-	// is waived, so its predicates/fields/order terms emit no cols for validation.
+	// is waived, so its predicates/expressions/order terms emit no cols for validation.
 	unvalidated bool
 }
 
@@ -47,7 +47,7 @@ type colRef struct {
 func Col[V any](name string) Column[V] { return Column[V]{colRef{name: name}} }
 
 // Of qualifies the column with a table name or alias, so every rendering of it
-// (predicates, Field, Asc/Desc, aggregates, window functions, InQuery) is
+// (predicates, Expr, Asc/Desc, aggregates, window functions, InQuery) is
 // "table"."col" — for a joined table or to correlate a subquery to its outer
 // query (see EqCol). Validation still checks the bare column name against the
 // query's model.
@@ -62,13 +62,13 @@ func (c Column[V]) Of(table string) Column[V] { c.tbl = table; return c }
 //
 //	Filter(query.Col[int]("scope").Unvalidated().Le(2)) // renders "scope" <= ?
 //
-// Everything else composes as usual: operators, Of, Field, Asc/Desc, Pluck, the
+// Everything else composes as usual: operators, Of, Expr, Asc/Desc, Pluck, the
 // aggregates (SumAs…, Sum…), window functions and window ordering, and InQuery.
 func (c Column[V]) Unvalidated() Column[V] { c.unvalidated = true; return c }
 
-// validated is the column list a predicate/field carries for model-schema
+// validated is the column list a predicate/expression carries for model-schema
 // validation: the column name normally, or nil when unvalidated (skips the check,
-// the same way Expr does).
+// the same way RawExpr does).
 func (r colRef) validated() []string {
 	if r.unvalidated {
 		return nil

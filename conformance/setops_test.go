@@ -83,7 +83,7 @@ func TestLockingAndDistinctOnLivePG(t *testing.T) {
 
 	// DISTINCT ON (kind) ORDER BY kind, seq DESC → the highest-seq row per kind.
 	latest, err := query.Select[Event](db).
-		DistinctOn(query.Col[string]("kind").Field()).
+		DistinctOn(query.Col[string]("kind").Expr()).
 		Order(query.Asc(query.Col[string]("kind")), query.Desc(query.Col[int64]("seq"))).
 		All(ctx)
 	if err != nil {
@@ -94,7 +94,7 @@ func TestLockingAndDistinctOnLivePG(t *testing.T) {
 	}
 	// Count over a DISTINCT ON query counts distinct groups (as a derived table),
 	// not count(*) over the DISTINCT ON projection.
-	if n, err := query.Select[Event](db).DistinctOn(query.Col[string]("kind").Field()).Count(ctx); err != nil || n != 2 {
+	if n, err := query.Select[Event](db).DistinctOn(query.Col[string]("kind").Expr()).Count(ctx); err != nil || n != 2 {
 		t.Errorf("Count(DistinctOn kind) = %d err=%v, want 2", n, err)
 	}
 

@@ -168,9 +168,9 @@ func run() error {
 	catCol := query.Col[string]("category")
 	stats, err := query.Into[Product, catStat](ctx,
 		query.Select[Product](db).
-			GroupByCols(catCol.Field()).
+			GroupByCols(catCol.Expr()).
 			Order(query.Asc(catCol)), // order by the grouped column
-		catCol.Field(),
+		catCol.Expr(),
 		query.CountAs(query.Col[int64]("id"), "items"),
 		query.SumAs(query.Col[int64]("stock"), "total"))
 	if err != nil {
@@ -322,11 +322,11 @@ func run() error {
 	}
 	ranks, err := query.Into[Product, ranked](ctx,
 		query.Select[Product](db).Order(query.Asc(query.Col[string]("category")), query.Desc(query.Col[float64]("price"))),
-		query.Col[string]("name").Field(),
-		query.Col[string]("category").Field(),
+		query.Col[string]("name").Expr(),
+		query.Col[string]("category").Expr(),
 		query.RowNumber().Over(
-			query.Over().
-				PartitionBy(query.Col[string]("category").Field()).
+			query.NewWindow().
+				PartitionBy(query.Col[string]("category").Expr()).
 				OrderBy(query.Desc(query.Col[float64]("price"))),
 			"rank"))
 	if err != nil {

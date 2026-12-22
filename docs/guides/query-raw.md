@@ -38,7 +38,7 @@ You rarely need a fully raw statement. Most one-off SQL fits *inside* a typed bu
 
 - `Where("frag", args...)` adds a raw, `AND`-joined predicate — for a condition that spans joined tables or uses SQL the typed predicates don't cover.
 - `OrderBy("...")` / `GroupBy("...")` take raw terms (a collation, `NULLS FIRST`, a function).
-- `Project("...")` overrides the SELECT list; `Expr("...")` is the raw item inside an [`Into`](query-streaming.md) projection.
+- `Project("...")` overrides the SELECT list; `RawExpr("...")` is the raw item inside an [`Into`](query-streaming.md) projection.
 - `Having("frag", args...)` and a raw `Join("clause", args...)` cover the remaining clauses.
 
 ```go

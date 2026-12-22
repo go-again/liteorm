@@ -42,7 +42,7 @@ func TestTypedGroupBy(t *testing.T) {
 	}
 	for _, c := range cases {
 		q, _, err := Select[tuser](mockSession{d: c.d}).
-			GroupByCols(Col[int]("age").Field()).buildSQL()
+			GroupByCols(Col[int]("age").Expr()).buildSQL()
 		if err != nil {
 			t.Fatalf("%s: %v", c.d.Name(), err)
 		}
@@ -52,7 +52,7 @@ func TestTypedGroupBy(t *testing.T) {
 	}
 	// GROUP BY composes with a raw HAVING.
 	q, _, err := Select[tuser](mockSession{d: sqlgen.SQLite}).
-		GroupByCols(Col[int]("age").Field()).Having("count(*) > ?", 1).buildSQL()
+		GroupByCols(Col[int]("age").Expr()).Having("count(*) > ?", 1).buildSQL()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,8 +97,8 @@ func TestAggFieldRender(t *testing.T) {
 			t.Errorf("%s: SumAs = %q, want %q", c.d.Name(), got, c.want)
 		}
 	}
-	// Raw Expr passes through verbatim and is not validated.
-	if got, _ := Expr("count(*) AS n").render(sqlgen.SQLite); got != "count(*) AS n" {
-		t.Errorf("Expr render = %q", got)
+	// RawExpr passes through verbatim and is not validated.
+	if got, _ := RawExpr("count(*) AS n").render(sqlgen.SQLite); got != "count(*) AS n" {
+		t.Errorf("RawExpr render = %q", got)
 	}
 }

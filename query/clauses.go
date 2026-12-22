@@ -68,39 +68,40 @@ func (b *SelectBuilder[T]) Order(terms ...OrderTerm) *SelectBuilder[T] {
 	return b
 }
 
-// Field is a value-type-erased reference to something selectable or groupable —
-// a column whose Go type is irrelevant in this position (GROUP BY, a typed
-// projection). Build one from a typed column with Column.Field, by name with
-// Name, a raw expression with Expr, or an aggregate with SumAs/AvgAs/MinAs/MaxAs/
+// Expr is a value-type-erased reference to something selectable or groupable —
+// a column whose Go type is irrelevant in this position (a typed projection,
+// GROUP BY, DISTINCT ON, PARTITION BY), an aggregate, a window function or a
+// subquery. Build one from a typed column with Column.Expr, by name with Name,
+// from raw SQL with RawExpr, or as an aggregate with SumAs/AvgAs/MinAs/MaxAs/
 // CountAs. The referenced columns are validated against the model.
-type Field struct {
+type Expr struct {
 	cols   []string
 	err    error // a construction error (e.g. an invalid scalar subquery), surfaced by Into
 	render func(d dialect.Dialect) (string, []any)
 }
 
-// plainField makes a Field that renders s with no binds.
-func plainField(cols []string, render func(d dialect.Dialect) string) Field {
-	return Field{cols: cols, render: func(d dialect.Dialect) (string, []any) { return render(d), nil }}
+// plainExpr makes an Expr that renders s with no binds.
+func plainExpr(cols []string, render func(d dialect.Dialect) string) Expr {
+	return Expr{cols: cols, render: func(d dialect.Dialect) (string, []any) { return render(d), nil }}
 }
 
-// Field erases a typed column for a clause position; it is quoted by the dialect
+// Expr erases a typed column's value type for a clause position; it is quoted by the dialect
 // (qualified when the column carries Of) and validated against the model unless
 // the column is Unvalidated.
-func (c Column[V]) Field() Field {
-	return plainField(c.validated(), c.sql)
+func (c Column[V]) Expr() Expr {
+	return plainExpr(c.validated(), c.sql)
 }
 
 // Name references a column by name (quoted by the dialect, validated against the
 // model) for a clause position.
-func Name(col string) Field {
-	return plainField([]string{col}, func(d dialect.Dialect) string { return quoteCol(d, col) })
+func Name(col string) Expr {
+	return plainExpr([]string{col}, func(d dialect.Dialect) string { return quoteCol(d, col) })
 }
 
-// Expr is the raw escape hatch for a selectable/groupable expression; it is
+// RawExpr is the raw escape hatch for a selectable/groupable expression; it is
 // emitted verbatim and not column-validated.
-func Expr(raw string) Field {
-	return plainField(nil, func(dialect.Dialect) string { return raw })
+func RawExpr(raw string) Expr {
+	return plainExpr(nil, func(dialect.Dialect) string { return raw })
 }
 
 // aggFunc is an SQL aggregate function name.
@@ -114,8 +115,8 @@ const (
 	aggCount aggFunc = "COUNT"
 )
 
-func aggField[V any](fn aggFunc, c Column[V], alias string) Field {
-	return plainField(c.validated(), func(d dialect.Dialect) string {
+func aggExpr[V any](fn aggFunc, c Column[V], alias string) Expr {
+	return plainExpr(c.validated(), func(d dialect.Dialect) string {
 		return string(fn) + "(" + c.sql(d) + ") AS " + quoteCol(d, alias)
 	})
 }
@@ -123,16 +124,16 @@ func aggField[V any](fn aggFunc, c Column[V], alias string) Field {
 // SumAs/AvgAs/MinAs/MaxAs/CountAs are aggregate projection items (e.g. for a
 // grouped query): each renders AGG(col) AS alias and validates col (unless it is
 // Unvalidated). Use them in Into alongside the grouped columns.
-func SumAs[V any](c Column[V], alias string) Field   { return aggField(aggSum, c, alias) }
-func AvgAs[V any](c Column[V], alias string) Field   { return aggField(aggAvg, c, alias) }
-func MinAs[V any](c Column[V], alias string) Field   { return aggField(aggMin, c, alias) }
-func MaxAs[V any](c Column[V], alias string) Field   { return aggField(aggMax, c, alias) }
-func CountAs[V any](c Column[V], alias string) Field { return aggField(aggCount, c, alias) }
+func SumAs[V any](c Column[V], alias string) Expr   { return aggExpr(aggSum, c, alias) }
+func AvgAs[V any](c Column[V], alias string) Expr   { return aggExpr(aggAvg, c, alias) }
+func MinAs[V any](c Column[V], alias string) Expr   { return aggExpr(aggMin, c, alias) }
+func MaxAs[V any](c Column[V], alias string) Expr   { return aggExpr(aggMax, c, alias) }
+func CountAs[V any](c Column[V], alias string) Expr { return aggExpr(aggCount, c, alias) }
 
 // GroupByCols adds typed GROUP BY terms (validated + quoted), the typed
 // counterpart of the raw GroupBy(...string). Both append to the same list.
-func (b *SelectBuilder[T]) GroupByCols(fields ...Field) *SelectBuilder[T] {
-	b.groupFields = append(b.groupFields, fields...)
+func (b *SelectBuilder[T]) GroupByCols(exprs ...Expr) *SelectBuilder[T] {
+	b.groupExprs = append(b.groupExprs, exprs...)
 	return b
 }
 
@@ -146,11 +147,11 @@ func unknownCol[T any](known map[string]bool, cols ...string) error {
 	return nil
 }
 
-// clauseField renders a Field used in a GROUP BY / DISTINCT ON position (a
-// []string clause that can't carry binds): it surfaces the field's construction
-// error and rejects a parameterized expression (e.g. a scalar subquery) rather
-// than silently emitting a placeholder with no argument.
-func clauseField[T any](f Field, what string, cols map[string]bool, d dialect.Dialect) (string, error) {
+// clauseExpr renders an Expr used in a GROUP BY / DISTINCT ON position (a
+// []string clause that can't carry binds): it surfaces the expression's
+// construction error and rejects a parameterized expression (e.g. a scalar
+// subquery) rather than silently emitting a placeholder with no argument.
+func clauseExpr[T any](f Expr, what string, cols map[string]bool, d dialect.Dialect) (string, error) {
 	if f.err != nil {
 		return "", f.err
 	}
@@ -169,14 +170,14 @@ func clauseField[T any](f Field, what string, cols map[string]bool, d dialect.Di
 // predicates.
 func (b *SelectBuilder[T]) renderClauses(sel *sqlgen.Select, cols map[string]bool, d dialect.Dialect) error {
 	for _, f := range b.distinctOn {
-		s, err := clauseField[T](f, "DISTINCT ON", cols, d)
+		s, err := clauseExpr[T](f, "DISTINCT ON", cols, d)
 		if err != nil {
 			return err
 		}
 		sel.DistinctOn = append(sel.DistinctOn, s)
 	}
-	for _, f := range b.groupFields {
-		s, err := clauseField[T](f, "GROUP BY", cols, d)
+	for _, f := range b.groupExprs {
+		s, err := clauseExpr[T](f, "GROUP BY", cols, d)
 		if err != nil {
 			return err
 		}
@@ -193,17 +194,17 @@ func (b *SelectBuilder[T]) renderClauses(sel *sqlgen.Select, cols map[string]boo
 	return nil
 }
 
-// Into runs b projected onto the given fields and scans each row into R (a result
-// struct whose columns match the projection's names/aliases). It is the typed
-// projection terminal — column-validated, dialect-quoted — and pairs with
+// Into runs b projected onto the given expressions and scans each row into R (a
+// result struct whose columns match the projection's names/aliases). It is the
+// typed projection terminal — column-validated, dialect-quoted — and pairs with
 // GroupByCols + the AggAs helpers for grouped aggregates. For a fully custom shape,
 // Raw[R] remains the escape hatch.
-func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], fields ...Field) ([]R, error) {
-	if len(fields) == 0 {
+func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) ([]R, error) {
+	if len(proj) == 0 {
 		return nil, fmt.Errorf("query: Into requires at least one projection field")
 	}
 	cols := columnSet[T]()
-	for _, f := range fields {
+	for _, f := range proj {
 		if f.err != nil {
 			return nil, f.err
 		}
@@ -212,8 +213,8 @@ func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], fields ...Fiel
 		}
 	}
 	d := b.sess.Dialect()
-	exprs := make([]sqlgen.Expr, len(fields))
-	for i, f := range fields {
+	exprs := make([]sqlgen.Expr, len(proj))
+	for i, f := range proj {
 		s, a := f.render(d)
 		exprs[i] = sqlgen.Expr{SQL: s, Args: a}
 	}
@@ -229,7 +230,7 @@ func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], fields ...Fiel
 // ids" read without allocating full rows.
 // It honors the builder's filters/order/limit.
 func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) ([]V, error) {
-	f := col.Field()
+	f := col.Expr()
 	if f.err != nil {
 		return nil, f.err
 	}

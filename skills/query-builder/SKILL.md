@@ -28,17 +28,17 @@ users, err := query.Select[User](sess).
 | Order / paginate | `.Order(query.Asc(col), query.Desc(col))` (typed) or `.OrderBy(terms...)` (raw), `.Limit(n)`, `.Offset(n)` |
 | Compound | `.Union(other)`, `.UnionAll(other)` |
 
-Typed `Order`/`GroupByCols` take column tokens (`query.Col[V]("x")` → `.Field()` for group; `query.Asc/Desc(col)` for order), validated against the model and dialect-quoted; the raw `OrderBy`/`GroupBy` string forms stay as the escape hatch and compose in call order.
+Typed `Order`/`GroupByCols` take column tokens (`query.Col[V]("x")` → `.Expr()` for group; `query.Asc/Desc(col)` for order), validated against the model and dialect-quoted; the raw `OrderBy`/`GroupBy` string forms stay as the escape hatch and compose in call order.
 
 Terminals: `.All(ctx) ([]T, error)`, `.First(ctx) (T, error)` (`ErrNoRows` if empty), `.Count(ctx) (int64, error)` (row count), `.Exists(ctx) (bool, error)`, `.Iter(ctx) iter.Seq2[T, error]`.
 
-Typed aggregates (free functions over a builder): `query.Sum/Min/Max(ctx, b, col)` return the column's type, `query.Avg(ctx, b, col)` returns `float64`, `query.CountCol(ctx, b, col)` returns `int64` — whole-set, NULL → zero. Pluck one column to a slice: `query.Pluck(ctx, b, col)` → `[]V`. For a **grouped** aggregate, project into a result struct with `query.Into[T, R](ctx, b, fields...)` using `col.Field()` and `query.SumAs/AvgAs/MinAs/MaxAs/CountAs(col, alias)` (plus `query.Name`/`query.Expr` for plain/raw items).
+Typed aggregates (free functions over a builder): `query.Sum/Min/Max(ctx, b, col)` return the column's type, `query.Avg(ctx, b, col)` returns `float64`, `query.CountCol(ctx, b, col)` returns `int64` — whole-set, NULL → zero. Pluck one column to a slice: `query.Pluck(ctx, b, col)` → `[]V`. For a **grouped** aggregate, project into a result struct with `query.Into[T, R](ctx, b, fields...)` using `col.Expr()` and `query.SumAs/AvgAs/MinAs/MaxAs/CountAs(col, alias)` (plus `query.Name`/`query.RawExpr` for plain/raw items).
 
 ```go
 total, _ := query.Sum(ctx, query.Select[Order](sess).Filter(paid), query.Col[int64]("total"))
 rows, _ := query.Into[Order, Stat](ctx,
-    query.Select[Order](sess).GroupByCols(query.Col[int64]("customer_id").Field()),
-    query.Col[int64]("customer_id").Field(), query.SumAs(query.Col[int64]("total"), "revenue"))
+    query.Select[Order](sess).GroupByCols(query.Col[int64]("customer_id").Expr()),
+    query.Col[int64]("customer_id").Expr(), query.SumAs(query.Col[int64]("total"), "revenue"))
 ```
 
 ## Typed predicates
@@ -58,7 +58,7 @@ query.Match("body", "rocket")                       // SQLite MATCH (FTS5/spellf
 
 `HasPrefix`/`HasSuffix`/`Contains` escape `%`/`_` so user input matches literally (the safe substring search). `query.Match` is SQLite-only and feature-gated.
 
-A predicate's column is validated against the model's schema — an undeclared name is a build-time error (catches typos). For a column that exists on the underlying table but isn't a model field — a virtual table's HIDDEN constraint columns (spellfix1's `scope`, FTS5/vec hidden cols) or the implicit `rowid`/`oid` — chain `.Unvalidated()` to waive that check; the column stays typed and dialect-quoted, only the "is it declared?" guard is skipped. It composes everywhere a `Column[V]` is accepted (`Filter`, `Asc`/`Desc`, `Pluck`, `Field`, the aggregates, window functions and window ordering, `InQuery`). `.Of("t")` composes the same way, rendering `"t"."col"` in every one of those positions; validation still checks the bare name against the model, so a joined table's column that isn't on the model needs `.Of("t").Unvalidated()`:
+A predicate's column is validated against the model's schema — an undeclared name is a build-time error (catches typos). For a column that exists on the underlying table but isn't a model field — a virtual table's HIDDEN constraint columns (spellfix1's `scope`, FTS5/vec hidden cols) or the implicit `rowid`/`oid` — chain `.Unvalidated()` to waive that check; the column stays typed and dialect-quoted, only the "is it declared?" guard is skipped. It composes everywhere a `Column[V]` is accepted (`Filter`, `Asc`/`Desc`, `Pluck`, `Expr`, the aggregates, window functions and window ordering, `InQuery`). `.Of("t")` composes the same way, rendering `"t"."col"` in every one of those positions; validation still checks the bare name against the model, so a joined table's column that isn't on the model needs `.Of("t").Unvalidated()`:
 
 ```go
 query.Col[int]("scope").Unvalidated().Le(2)   // vtab HIDDEN column — renders "scope" <= ?
@@ -163,18 +163,18 @@ Window functions and per-row scalar subqueries are projection expressions; selec
 ```go
 // window: rank rows within a partition
 query.Into[Sale, Ranked](ctx, query.Select[Sale](sess),
-    query.Col[string]("region").Field(),
-    query.RowNumber().Over(query.Over().
-        PartitionBy(query.Col[string]("region").Field()).
+    query.Col[string]("region").Expr(),
+    query.RowNumber().Over(query.NewWindow().
+        PartitionBy(query.Col[string]("region").Expr()).
         OrderBy(query.Desc(query.Col[int64]("amount"))), "rank"))
 
 // scalar subquery in SELECT (beyond IN/EXISTS), correlated via a raw Where
 sub := query.Select[Order](sess).Project("count(*)").Where("orders.user_id = users.id")
 query.Into[User, WithCount](ctx, query.Select[User](sess),
-    query.Col[string]("name").Field(), query.ScalarSubquery("orders", sub))
+    query.Col[string]("name").Expr(), query.ScalarSubquery("orders", sub))
 ```
 
-Window funcs: `RowNumber`/`Rank`/`DenseRank`, `Lag`/`Lead(col, n)`, running `WindowSum`/`WindowAvg`/`WindowCount`/`WindowMin`/`WindowMax(col)`, each finished with `.Over(window, alias)`. Build the window with `query.Over().PartitionBy(...Field).OrderBy(...OrderTerm)`. Scalar subquery binds renumber into the outer statement automatically.
+Window funcs: `RowNumber`/`Rank`/`DenseRank`, `Lag`/`Lead(col, n)`, running `WindowSum`/`WindowAvg`/`WindowCount`/`WindowMin`/`WindowMax(col)`, each finished with `.Over(window, alias)`. Build the window with `query.NewWindow().PartitionBy(...Expr).OrderBy(...OrderTerm)`. Scalar subquery binds renumber into the outer statement automatically.
 
 ## Stream with Iter (early-stop closes rows)
 

@@ -82,7 +82,7 @@ func TestCompoundArmLockRejected(t *testing.T) {
 func TestScalarAggRejectsGrouping(t *testing.T) {
 	sess := mockSession{d: sqlgen.SQLite}
 	// A whole-set aggregate can't combine with GROUP BY (use Into instead).
-	if _, err := Sum(t.Context(), Select[tuser](sess).GroupByCols(Col[int]("age").Field()), Col[int]("age")); err == nil {
+	if _, err := Sum(t.Context(), Select[tuser](sess).GroupByCols(Col[int]("age").Expr()), Col[int]("age")); err == nil {
 		t.Error("Sum over a GroupBy query should error")
 	}
 	// A plain whole-set aggregate path doesn't trip the guard (it reaches exec).
@@ -93,7 +93,7 @@ func TestScalarAggRejectsGrouping(t *testing.T) {
 
 func TestDistinctOn(t *testing.T) {
 	q, _, err := Select[tuser](mockSession{d: sqlgen.Postgres}).
-		DistinctOn(Col[int]("age").Field()).
+		DistinctOn(Col[int]("age").Expr()).
 		Order(Asc(Col[int]("age"))).buildSQL()
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +102,7 @@ func TestDistinctOn(t *testing.T) {
 		t.Errorf("distinct on: %q", q)
 	}
 	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.MySQL, sqlgen.MSSQL} {
-		if _, _, err := Select[tuser](mockSession{d: d}).DistinctOn(Col[int]("age").Field()).buildSQL(); err == nil {
+		if _, _, err := Select[tuser](mockSession{d: d}).DistinctOn(Col[int]("age").Expr()).buildSQL(); err == nil {
 			t.Errorf("%s: DISTINCT ON should error", d.Name())
 		}
 	}
