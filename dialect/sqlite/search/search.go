@@ -318,8 +318,21 @@ func Term(s string) Query { return fts.Term(s) }
 // Phrase matches the tokens adjacent and in order.
 func Phrase(tokens ...string) Query { return fts.Phrase(tokens...) }
 
-// Prefix matches any token that begins with s.
-func Prefix(s string) Query { return fts.Prefix(s) }
+// Prefix matches any token that begins with s; FTS5 syntax characters in s are
+// matched literally. When s holds several words they must be adjacent and in
+// order, and the last is the prefix: "quick br" matches "quick brown". An s
+// with no word in it matches nothing.
+func Prefix(s string) Query { return prefix(s) }
+
+// prefix renders FTS5's quoted prefix form, "s"*.
+type prefix string
+
+func (p prefix) Build() string {
+	if p == "" {
+		return `""` // FTS5 has no empty prefix; an empty string matches nothing
+	}
+	return fts.Term(string(p)).Build() + "*"
+}
 
 // And matches the documents every query matches.
 func And(qs ...Query) Query { return fts.And(qs...) }

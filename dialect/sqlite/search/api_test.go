@@ -2,6 +2,7 @@ package search_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -80,5 +81,56 @@ func TestSpellfix_CorrectBounds(t *testing.T) {
 	one, err := sf.Correct(ctx, "kenedy", search.WithCorrectDistance(4), search.WithCorrectLimit(1))
 	if err != nil || len(one) != 1 || one[0].Word != "kennedy" {
 		t.Fatalf("Correct with limit 1 = %+v, %v", one, err)
+	}
+}
+
+// TestPrefix_MatchesLiterally: Prefix escapes FTS5 syntax in its input, like
+// the other builders: a column filter, an operator, a quote or punctuation in
+// it is text to find, and only the last word is a prefix.
+func TestPrefix_MatchesLiterally(t *testing.T) {
+	ctx := context.Background()
+	db := openLocal(t)
+	f, err := search.NewFullText(ctx, db, "prefix_fts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, body := range []string{"public note", "secret plan", "pub or section", "c++ rocks", `say "hello" world`} {
+		if err := f.Add(ctx, int64(i+1), body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		in   string
+		want []int64
+	}{
+		{"sec", []int64{2, 3}},
+		{"SEC", []int64{2, 3}},
+		{"public no", []int64{1}},
+		{"no public", nil},
+		{"body:sec", nil},
+		{"pub OR sec", []int64{3}},
+		{`pub" OR "sec`, []int64{3}},
+		{"pub* sec", nil},
+		{"^sec", []int64{2, 3}},
+		{"NOT", []int64{1}}, // "note"
+		{"NEAR(pub sec)", nil},
+		{"c++", []int64{4}},
+		{`"hel`, []int64{5}},
+		{"(", nil},
+		{"", nil},
+	} {
+		got, err := f.Search(ctx, search.Prefix(c.in), 10)
+		if err != nil {
+			t.Errorf("Prefix(%q): %v", c.in, err)
+			continue
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("Prefix(%q) = %v, want %v", c.in, got, c.want)
+		}
+	}
+	both, err := f.Search(ctx, search.And(search.Prefix("sec"), search.Not(search.Prefix("pl"), search.Prefix("zz"))), 10)
+	if err != nil || !slices.Equal(both, []int64{2}) {
+		t.Errorf("Prefix inside And and Not = %v, %v; want [2]", both, err)
 	}
 }
