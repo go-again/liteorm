@@ -27,6 +27,7 @@ import (
 	"gosqlite.org/blobstore"
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
+	"liteorm.org/dialect/sqlite/internal/remote"
 	"liteorm.org/orm"
 	"liteorm.org/query"
 )
@@ -40,7 +41,7 @@ func init() { orm.RegisterLOBProvisioner(provision) }
 // provision creates (idempotently) the object store backing one LOB column. It is
 // the AutoMigrate hook registered with orm; applications do not call it.
 func provision(ctx context.Context, sess liteorm.Session, store string, opts orm.LOBProvisionOptions) error {
-	if db, ok := remoteOf(sess); ok {
+	if db, ok := remote.DB(sess); ok {
 		// Remote: provision the server-side store WITH the field's options (chunk
 		// size, compression, dedup), so objects created in it honor them — the
 		// server opens the store per those options and caches it.
@@ -270,7 +271,7 @@ type wholeObjectStore interface {
 // sqlite.ErrUnsupportedBackend for anything else (another dialect, or a
 // transaction handle). The local store is opened on first use.
 func resolveStore(sess liteorm.Session, b binding) (wholeObjectStore, error) {
-	if db, ok := remoteOf(sess); ok {
+	if db, ok := remote.DB(sess); ok {
 		return remoteStore{db: db, name: b.store}, nil
 	}
 	l, ok := localOf(sess)

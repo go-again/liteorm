@@ -60,7 +60,7 @@ func TestRemote_ReadOnlyTxRefused(t *testing.T) {
 	}
 	raw, ok := sqlite.SQLDB(db)
 	if !ok {
-		t.Fatal("RawDB: not a remote session")
+		t.Fatal("SQLDB: no *sql.DB for the remote session")
 	}
 	sc, err := raw.Conn(ctx)
 	if err != nil {
@@ -123,8 +123,8 @@ func TestOpen_RemoteConnects(t *testing.T) {
 		t.Fatalf("Open of a reachable remote DSN: %v", err)
 	}
 	defer func() { _ = db.Close() }()
-	if _, ok := sqlite.SQLDB(db); !ok {
-		t.Error("a remote DSN did not open a remote session")
+	if _, ok := sqlite.Native(db); ok {
+		t.Error("a remote DSN opened a local session")
 	}
 	if _, err := db.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS up (id INTEGER PRIMARY KEY)"); err != nil {
 		t.Errorf("query on the remote session: %v", err)

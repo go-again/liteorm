@@ -11,7 +11,7 @@ import (
 	"gosqlite.org/blobstore"
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
-	"liteorm.org/internal/sqlgen"
+	"liteorm.org/dialect/sqlite/internal/remote"
 )
 
 // This file gives the whole-object large-object operations a remote (quicSQL)
@@ -31,19 +31,10 @@ type blobConn interface {
 	BlobDelete(ctx context.Context, store string, id int64) error
 }
 
-// remoteOf returns the *sql.DB of a remote (quicSQL) SQLite session. Sessions on
-// other dialects are not remote SQLite even when database/sql backs them.
-func remoteOf(sess liteorm.Session) (*sql.DB, bool) {
-	if sess.Dialect() != sqlgen.SQLite {
-		return nil, false
-	}
-	return sqlite.SQLDB(sess)
-}
-
 // withBlob runs fn against the blob-capable driver conn of a fresh pooled
 // connection.
 func withBlob(ctx context.Context, db *sql.DB, fn func(blobConn) error) error {
-	return sqlite.WithRemoteConn(ctx, db, sqlite.ErrUnsupportedBackend, fn)
+	return remote.WithConn(ctx, db, sqlite.ErrUnsupportedBackend, fn)
 }
 
 // ReadAll returns the entire content of the row's large-object field. It is the

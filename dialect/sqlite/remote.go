@@ -1,11 +1,11 @@
 package sqlite
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect/sqlite/internal/remote"
 	"liteorm.org/internal/sqladapter"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/internal/unsupported"
@@ -61,36 +61,17 @@ func checkRemoteTx(o liteorm.TxOptions) error {
 	return nil
 }
 
-// SQLDB returns the underlying *sql.DB of a session opened by WrapDB (or Open
-// with a remote DSN) — a remote quicSQL handle — so the SQLite subpackages can reach driver-specific
-// capabilities (changeset, blob) via sql.Conn.Raw. It returns false for a local
-// gosqlite-backed session (use sqlite.Native for that).
+// SQLDB returns the *sql.DB behind a liteorm.Session opened by this package,
+// local or remote (quicSQL), for what LiteORM does not wrap: database/sql's own
+// API, or the driver through sql.Conn.Raw. The second result is false for a
+// session of any other backend, a transaction and a pinned connection. The
+// *sql.DB belongs to the liteorm.DB: close the liteorm.DB, not the *sql.DB.
+// For a local session, [Native] returns the gosqlite handle around it.
 func SQLDB(sess liteorm.Session) (*sql.DB, bool) {
-	qp, ok := sess.(interface{ Querier() liteorm.Querier })
-	if !ok {
-		return nil, false
+	if gdb, ok := Native(sess); ok {
+		return gdb.DB, true
 	}
-	return sqladapter.RawDB(qp.Querier())
-}
-
-// WithRemoteConn runs fn against the driver conn of a fresh pooled connection from
-// a remote (quicSQL) *sql.DB, type-asserting it to the capability interface C. It
-// returns notSupported if the driver conn does not implement C. It is the shared
-// plumbing the changeset and lob remote backends use to reach the driver's wire
-// ops via sql.Conn.Raw, without importing the driver.
-func WithRemoteConn[C any](ctx context.Context, db *sql.DB, notSupported error, fn func(C) error) error {
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	return conn.Raw(func(dc any) error {
-		c, ok := dc.(C)
-		if !ok {
-			return notSupported
-		}
-		return fn(c)
-	})
+	return remote.DB(sess)
 }
 
 // WrapConn adapts a single *sql.Conn as a liteorm.DB pinned to that connection,

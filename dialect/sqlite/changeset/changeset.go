@@ -23,6 +23,7 @@ import (
 	gosqlite "gosqlite.org"
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
+	"liteorm.org/dialect/sqlite/internal/remote"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -262,14 +263,14 @@ func remoteOf(sess liteorm.Session) (*sql.DB, bool, error) {
 	if sess.Dialect() != sqlgen.SQLite {
 		return nil, false, sqlite.ErrUnsupportedBackend
 	}
-	db, ok := sqlite.SQLDB(sess)
+	db, ok := remote.DB(sess)
 	return db, ok, nil
 }
 
 // withRemote runs fn against the changeset-capable driver conn of a fresh pooled
 // connection.
 func withRemote(ctx context.Context, db *sql.DB, fn func(changesetConn) error) error {
-	return sqlite.WithRemoteConn(ctx, db, errRemoteUnsupported, fn)
+	return remote.WithConn(ctx, db, errRemoteUnsupported, fn)
 }
 
 // observeOptions carries the session's logger, WithLogArgs setting and observers

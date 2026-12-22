@@ -9,9 +9,10 @@ import (
 	"liteorm.org/dialect/sqlite"
 )
 
-// TestAccessors_SessionKinds: Conn reaches the gosqlite database only through
-// a handle opened in-process, RawDB reaches the *sql.DB only through a remote
-// handle, and neither reaches through a transaction or a pinned connection.
+// TestAccessors_SessionKinds: Native reaches the gosqlite database only through
+// a handle opened in-process, SQLDB reaches the *sql.DB through a local or a
+// remote handle, and neither reaches through a transaction or a pinned
+// connection.
 // Both kinds of handle report pool statistics; a pinned one does not.
 func TestAccessors_SessionKinds(t *testing.T) {
 	ctx := context.Background()
@@ -21,13 +22,13 @@ func TestAccessors_SessionKinds(t *testing.T) {
 	check := func(name string, sess liteorm.Session, wantConn, wantRaw bool) {
 		t.Helper()
 		if _, ok := sqlite.Native(sess); ok != wantConn {
-			t.Errorf("%s: Conn ok = %v, want %v", name, ok, wantConn)
+			t.Errorf("%s: Native ok = %v, want %v", name, ok, wantConn)
 		}
 		if _, ok := sqlite.SQLDB(sess); ok != wantRaw {
-			t.Errorf("%s: RawDB ok = %v, want %v", name, ok, wantRaw)
+			t.Errorf("%s: SQLDB ok = %v, want %v", name, ok, wantRaw)
 		}
 	}
-	check("local", local, true, false)
+	check("local", local, true, true)
 	check("remote", remote, false, true)
 
 	for name, db := range map[string]*liteorm.DB{"local": local, "remote": remote} {

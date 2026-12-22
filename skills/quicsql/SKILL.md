@@ -31,7 +31,7 @@ A DSN can't carry an mTLS cert or ed25519 keyring. Build the `*sql.DB` with the 
 db := sqlite.WrapDB(sql.OpenDB(sqldriver.OpenConnectorClient(qc, "app")))
 ```
 
-`sqlite.WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB` is the seam `Open` uses internally; unlike `Open`, it does not connect. `sqlite.SQLDB(sess)` returns the underlying `*sql.DB` of a remote session.
+`sqlite.WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB` is the seam `Open` uses internally; unlike `Open`, it does not connect. `sqlite.SQLDB(sess)` returns the underlying `*sql.DB` (of a local or a remote session; `sqlite.Native` reaches only a local one).
 
 ## What works over the wire
 

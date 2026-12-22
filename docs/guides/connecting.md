@@ -147,7 +147,7 @@ db, err := sqlite.OpenConfig(gosqlite.Config{
 
 ## Reaching the driver
 
-Each server backend hands back the driver handle behind a `*liteorm.DB` it opened, for what LiteORM does not wrap: `postgres.Pool(db)` returns the `*pgxpool.Pool`, and `mysql.SQLDB(db)` and `mssql.SQLDB(db)` return the `*sql.DB` (reach the driver itself through `sql.Conn.Raw`). The second result is false for a session of another backend, a transaction or a pinned connection. The handle belongs to the `*liteorm.DB`, so close the `*liteorm.DB`, not the handle:
+Each backend hands back the driver handle behind a `*liteorm.DB` it opened, for what LiteORM does not wrap: `postgres.Pool(db)` returns the `*pgxpool.Pool`; `mysql.SQLDB(db)`, `mssql.SQLDB(db)` and `sqlite.SQLDB(db)` return the `*sql.DB` (reach the driver itself through `sql.Conn.Raw`); and `sqlite.Native(db)` returns the `*gosqlite.DB` of a database opened in-process, for the driver's own API. The second result is false for a session of another backend, a transaction or a pinned connection. The handle belongs to the `*liteorm.DB`, so close the `*liteorm.DB`, not the handle:
 
 ```go
 if sqlDB, ok := mysql.SQLDB(db); ok {
