@@ -558,8 +558,16 @@ func (mysqlDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith
 func (mysqlDialect) ColumnType(f *dialect.Field) string       { return mysqlTypes.columnType(f) }
 func (mysqlDialect) AutoIncrement(*dialect.Field) string      { return "AUTO_INCREMENT" }
 func (mysqlDialect) DefaultSchema() string                    { return "" }
+
+// ColumnsQuery reports each column's data_type, with the fractional-seconds
+// precision appended to a DATETIME, TIMESTAMP or TIME that has one
+// ("datetime(6)"), so a DATETIME column and the DATETIME(6) a time.Time field
+// declares compare as different types.
 func (mysqlDialect) ColumnsQuery(table string) string {
-	return "SELECT column_name AS name, data_type AS type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = " + sqlLit(table) + " ORDER BY ordinal_position"
+	return `SELECT column_name AS name,
+	CASE WHEN data_type IN ('datetime', 'timestamp', 'time') AND datetime_precision > 0
+		THEN CONCAT(data_type, '(', datetime_precision, ')') ELSE data_type END AS type
+FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ` + sqlLit(table) + ` ORDER BY ordinal_position`
 }
 
 // ColumnsFullQuery yields the fixed five-column shape (name, type, notnull, dflt,
@@ -629,13 +637,15 @@ func (mysqlDialect) TablesQuery() string {
 // VARCHAR of the field's size up to 16383 characters, the most a utf8mb4 VARCHAR
 // holds (65,535 bytes at 4 bytes a character), then MEDIUMTEXT up to 4194303
 // characters (16 MiB of utf8mb4), and LONGTEXT beyond or without a limit.
+// Bytes are a LONGBLOB (BLOB holds only 64 KiB) and times a DATETIME(6), which
+// keeps microseconds where DATETIME rounds to the second.
 var mysqlTypes = typeTable{sizedText: "VARCHAR", maxSized: 16383, largeText: []textTier{{4194303, "MEDIUMTEXT"}}, unboundedText: "LONGTEXT", classes: [goclass.Count]string{
 	goclass.Bool:      "TINYINT(1)",
 	goclass.NarrowInt: "INT",
 	goclass.WideInt:   "BIGINT",
 	goclass.Float:     "DOUBLE",
-	goclass.Bytes:     "BLOB",
-	goclass.Time:      "DATETIME",
+	goclass.Bytes:     "LONGBLOB",
+	goclass.Time:      "DATETIME(6)",
 }}
 
 // --- MSSQL ----------------------------------------------------------------

@@ -12,9 +12,29 @@ func (sqliteDialect) CanonicalColumnType(raw string) (string, bool) {
 func (postgresDialect) CanonicalColumnType(raw string) (string, bool) {
 	return canonicalColumnType(postgresTypeCanon, raw)
 }
+
+// CanonicalColumnType folds MySQL spellings like the other dialects, except
+// that a DATETIME, TIMESTAMP or TIME keeps its fractional-seconds precision
+// ("datetime" and "datetime(0)" are one type, "datetime(6)" another) and each
+// BLOB size is its own type, so a column too narrow for what liteorm declares
+// is reported as a change.
 func (mysqlDialect) CanonicalColumnType(raw string) (string, bool) {
-	return canonicalColumnType(mysqlTypeCanon, raw)
+	c, ok := canonicalColumnType(mysqlTypeCanon, raw)
+	if !ok || !mysqlTemporal[c] {
+		return c, ok
+	}
+	precision := "0"
+	t := strings.ToLower(raw)
+	if i, j := strings.IndexByte(t, '('), strings.IndexByte(t, ')'); i >= 0 && j > i {
+		precision = strings.TrimSpace(t[i+1 : j])
+	}
+	return c + "(" + precision + ")", true
 }
+
+// mysqlTemporal is the set of canonical MySQL types with a fractional-seconds
+// precision.
+var mysqlTemporal = map[string]bool{"datetime": true, "timestamp": true, "time": true}
+
 func (mssqlDialect) CanonicalColumnType(raw string) (string, bool) {
 	return canonicalColumnType(mssqlTypeCanon, raw)
 }
@@ -56,7 +76,7 @@ var (
 		"decimal": "decimal", "numeric": "decimal",
 		"varchar": "varchar", "char": "char",
 		"text": "text", "tinytext": "text", "mediumtext": "text", "longtext": "text",
-		"blob": "blob", "tinyblob": "blob", "mediumblob": "blob", "longblob": "blob",
+		"blob": "blob", "tinyblob": "tinyblob", "mediumblob": "mediumblob", "longblob": "longblob",
 		"datetime": "datetime", "timestamp": "timestamp", "date": "date", "time": "time",
 		"json": "json",
 	}
