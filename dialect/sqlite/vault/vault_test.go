@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	gosqlite "gosqlite.org"
 	liteorm "liteorm.org"
@@ -150,5 +151,49 @@ func TestVault_Snapshot(t *testing.T) {
 	defer db2.Close()
 	if got := count(t, db2); got != 500 {
 		t.Fatalf("snapshot count = %d, want 500", got)
+	}
+}
+
+// TestVault_ReadWriteTransactionTakesWriteLock: a read-write transaction on a
+// vault database begins with the write lock, as on sqlite.Open, so a second
+// one waits for the first; a read-only transaction does not wait.
+func TestVault_ReadWriteTransactionTakesWriteLock(t *testing.T) {
+	ctx := context.Background()
+	for name, open := range map[string]func(string) (*liteorm.DB, error){
+		"live":     func(p string) (*liteorm.DB, error) { return vault.Open(p) },
+		"snapshot": func(p string) (*liteorm.DB, error) { return vault.OpenSnapshot(p) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, err := open(filepath.Join(t.TempDir(), "app.db.vault"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = db.Close() }()
+			write(t, db, "x", 1)
+			w, err := db.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = w.Rollback(ctx) }()
+			if _, err := w.ExecContext(ctx, `INSERT INTO t (body) VALUES ('y')`); err != nil {
+				t.Fatal(err)
+			}
+			begin := func(opts liteorm.TxOptions) bool {
+				bctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+				defer cancel()
+				tx, err := db.BeginTx(bctx, opts)
+				if err != nil {
+					return false
+				}
+				_ = tx.Rollback(ctx)
+				return true
+			}
+			if begin(liteorm.TxOptions{}) {
+				t.Fatal("a read-write transaction began while another held the write lock")
+			}
+			if !begin(liteorm.TxOptions{ReadOnly: true}) {
+				t.Fatal("a read-only transaction waited for the writer")
+			}
+		})
 	}
 }
