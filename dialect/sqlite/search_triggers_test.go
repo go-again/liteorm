@@ -116,8 +116,8 @@ func TestSearchTriggers_AutoSyncOnRawWrites(t *testing.T) {
 		t.Errorf("after delete, vec rows = %d, want 2", n)
 	}
 
-	// Multi-row INSERT fires the row triggers per row (the bulk/raw case gorm
-	// callbacks can't cover).
+	// Multi-row INSERT fires the row triggers per row (a raw bulk write no
+	// ORM hook sees).
 	exec(`INSERT INTO trig_docs(id, title, embedding) VALUES (10, 'alpha', ?), (11, 'beta', ?)`,
 		vblob(1, 1, 1), vblob(0.2, 0.2, 0.2))
 	if n := count("trig_docs_vec"); n != 4 {

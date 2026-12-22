@@ -54,14 +54,15 @@ type Options = gvault.Options
 // gosqlite.org/vfs/vault. CompressionNone (the zero value) stores pages raw.
 type Compression = gvault.Compression
 
-// Compression levels, re-exported from gosqlite.org/vfs/vault.
+// Compression levels, re-exported from gosqlite.org/vfs/vault, from no
+// compression to the most reduction.
 const (
-	CompressionNone    = gvault.CompressionNone
-	CompressionFastest = gvault.CompressionFastest
-	CompressionFast    = gvault.CompressionFast
-	CompressionDefault = gvault.CompressionDefault
-	CompressionBetter  = gvault.CompressionBetter
-	CompressionBest    = gvault.CompressionBest
+	CompressionNone    = gvault.CompressionNone    // pages stored raw (the zero value)
+	CompressionFastest = gvault.CompressionFastest // lowest latency, least reduction
+	CompressionFast    = gvault.CompressionFast    // faster than the default, less reduction
+	CompressionDefault = gvault.CompressionDefault // balanced; what Open uses
+	CompressionBetter  = gvault.CompressionBetter  // more reduction than the default, slower
+	CompressionBest    = gvault.CompressionBest    // most reduction, slowest
 )
 
 // Open opens a live vault database at path, compressed at the default level, with

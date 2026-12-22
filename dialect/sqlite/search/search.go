@@ -306,15 +306,37 @@ func keys(s []Scored) []int64 {
 	return out
 }
 
-// Full-text query builders, re-exported so callers need not import gosqlite/fts.
+// Query is a full-text query for FullText and Hybrid, built with Term, Phrase,
+// Prefix, And, Or, Not, Near, InColumn and RawQuery. Each builder escapes what
+// it is given except RawQuery; the query is bound as a parameter, never
+// spliced into SQL.
 type Query = fts.Query
 
-func Term(s string) Query                          { return fts.Term(s) }
-func Phrase(tokens ...string) Query                { return fts.Phrase(tokens...) }
-func Prefix(s string) Query                        { return fts.Prefix(s) }
-func And(qs ...Query) Query                        { return fts.And(qs...) }
-func Or(qs ...Query) Query                         { return fts.Or(qs...) }
+// Term matches one token; FTS5 syntax characters in s are matched literally.
+func Term(s string) Query { return fts.Term(s) }
+
+// Phrase matches the tokens adjacent and in order.
+func Phrase(tokens ...string) Query { return fts.Phrase(tokens...) }
+
+// Prefix matches any token that begins with s.
+func Prefix(s string) Query { return fts.Prefix(s) }
+
+// And matches the documents every query matches.
+func And(qs ...Query) Query { return fts.And(qs...) }
+
+// Or matches the documents any query matches.
+func Or(qs ...Query) Query { return fts.Or(qs...) }
+
+// Not matches the documents positive matches and no negative matches.
 func Not(positive Query, negatives ...Query) Query { return fts.Not(positive, negatives...) }
-func Near(distance int, terms ...string) Query     { return fts.Near(distance, terms...) }
-func InColumn(name string, q Query) Query          { return fts.Column(name, q) }
-func RawQuery(s string) Query                      { return fts.Raw(s) }
+
+// Near matches the terms within distance tokens of each other, in any order; a
+// distance of 0 or less is FTS5's default of 10.
+func Near(distance int, terms ...string) Query { return fts.Near(distance, terms...) }
+
+// InColumn limits q to one indexed column. name is written into the FTS5
+// expression unquoted, so it must be a plain column name, never input.
+func InColumn(name string, q Query) Query { return fts.Column(name, q) }
+
+// RawQuery passes s through as FTS5 query syntax, unescaped.
+func RawQuery(s string) Query { return fts.Raw(s) }
