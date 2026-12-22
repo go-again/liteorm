@@ -38,6 +38,8 @@ An `orm` tag is a comma-separated list: the first token is the column name (leav
 
 A field can carry more than one of the `db`, `orm` and `gorm` tags. Its column name and key come from the first of them present, in that order: a `db` tag names the column, takes only `pk`, `autoincrement`, `noauto` and `codec:` (any other option is a model error naming the model, field and option, reported before anything runs), and wins over the others. The schema options — `notnull`, indexes, defaults, `nomigrate` and the rest below — come from the `orm` tag, or from the `gorm` tag when the field has no `orm` tag. A `db` or `orm` tag that names no column falls back to the `gorm` tag's name, as [conventions](conventions.md#column-naming) describes.
 
+An option given twice in one tag takes its last value, in any of its spellings (`codec:` and `serializer:` are one option, as are `pk` and `primarykey`): `orm:"c,size:10,size:20"` is 20 characters, and `orm:"c,pk,pk:false"` is no key. The same holds in a `db` tag and, as in gorm, in a `gorm` tag; index options are the exception, since each `unique`, `index` or `uniqueindex` entry declares an index of its own.
+
 An option LiteORM doesn't know is an error naming the model, the field and the option, so `orm:"name,uniq"` fails schema resolution instead of being ignored. That holds for the `orm` tag of a column, an embed and a relation alike; a `gorm` tag stays lenient, since gorm has many options LiteORM doesn't model.
 
 Because the first token is always the name, an option in that position is a mistake that would silently name the column after it, so resolving the model fails instead — in `AutoMigrate`, the `orm` repository and the `query` builder alike, before any SQL runs:

@@ -68,6 +68,7 @@ Tag translation (a sample):
 | a value containing a comma (`type:decimal(10,2)`, `default:'a,b'`, `check:a IN (1,2)`) | the field keeps its gorm tag (read natively), with a note; orm tag options are comma-separated |
 | `check:<name>,<expr>` (gorm's named check) | `check:<expr>`, with a note: the CHECK is declared unnamed (the orm package does the same for the gorm tag) |
 | `\;` inside a value (`default:'a\;b'`) | a literal `;` (`default:'a;b'`) |
+| an option given twice (`size:10;size:20`, `primaryKey;primaryKey:false`) | its last value, as gorm reads it (`size:20`; no key); a `serializer:` beats a `codec:`; each `index`/`uniqueIndex` entry stays an index |
 | other index options (`length:`, `type:`, `sort:desc`, `expression:`, `class:` other than `UNIQUE`) | dropped with a note — orm rejects them in either tag; declare that index in a migration |
 | `not null` | `notnull` |
 | `default:v` / `size:n` / `type:t` / `check:e` | `default:v` / `size:n` / `type:t` / `check:e` (`size:max` or a negative size = no limit, any other non-integer is a schema error, in either tag; no `size:` = 255 characters on MySQL and SQL Server, where gorm has no limit) |

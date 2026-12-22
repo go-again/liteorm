@@ -61,6 +61,14 @@ func TestPortGormContent(t *testing.T) {
 		{"Seen", "serializer:unixtime", false, "seen,codec:unixtime"},
 		{"Sep", `default:'a\;b'`, false, "sep,default:'a;b'"},
 		{"Rule", `column:rule;check:rule <> 'x\;y';not null`, false, "rule,check:rule <> 'x;y',notnull"},
+		// A repeated option takes its last value, as gorm reads it; a serializer
+		// beats a codec; every index entry is an index of its own.
+		{"Num", "primaryKey;primaryKey:false", false, ""},
+		{"Num", "not null;not null:false;unique;unique:false", false, ""},
+		{"Name", "size:10;size:20;default:a;default:b", false, "name,size:20,default:b"},
+		{"Tags", "serializer:json;codec:gob", false, "tags,codec:json"},
+		{"Tags", "codec:gob;serializer:json;serializer:gob", false, "tags,codec:gob"},
+		{"Idx", "index:a;index:b", false, "idx,index:a,index:b"},
 	}
 	for _, c := range cases {
 		got, _ := portGormContent(c.field, c.gorm, c.soft)

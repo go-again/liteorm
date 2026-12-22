@@ -420,9 +420,14 @@ var ormSpellings = map[string]bool{
 }
 
 // gormEntries splits a gorm tag's content into its entries, in order, leaving
-// out those with no key.
+// out those with no key and those a later entry overrides. As gorm reads its
+// tag, a repeated option takes its last value, whatever its spelling
+// (primaryKey, primary_key), and a serializer: value wins over a codec: one
+// wherever it appears; every index or uniqueIndex entry declares an index of
+// its own, so each is kept.
 func gormEntries(gormContent string) []gormEntry {
-	var out []gormEntry
+	var all []gormEntry
+	serializer := false
 	for _, part := range scan.SplitGormTag(gormContent) {
 		k, v, hasV := strings.Cut(part, ":")
 		e := gormEntry{raw: strings.ToLower(strings.TrimSpace(k)), value: strings.TrimSpace(v), hasValue: hasV}
@@ -432,7 +437,21 @@ func gormEntries(gormContent string) []gormEntry {
 		if !ormSpellings[e.raw] {
 			e.key = scan.OptionKey(e.raw)
 		}
-		out = append(out, e)
+		serializer = serializer || e.raw == "serializer" && e.value != ""
+		all = append(all, e)
+	}
+	last := map[string]int{}
+	for i, e := range all {
+		if serializer && e.key == scan.OptCodec && e.raw != "serializer" {
+			continue
+		}
+		last[cmp.Or(e.key, e.raw)] = i
+	}
+	var out []gormEntry
+	for i, e := range all {
+		if k := cmp.Or(e.key, e.raw); last[k] == i || k == scan.OptIndex || k == scan.OptUniqueIndex {
+			out = append(out, e)
+		}
 	}
 	return out
 }

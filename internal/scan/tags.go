@@ -59,7 +59,7 @@ func listColumn(sf reflect.StructField, n Naming, kind TagKind, tag string) (Col
 	if name == "-" {
 		return ColumnInfo{Skip: true}, nil
 	}
-	opts := firstOptions(rest)
+	opts := lastOptions(rest)
 	var err error
 	if kind == TagDB {
 		err = checkDBOptions(sf, rest)
@@ -198,7 +198,7 @@ func FieldAccess(sf reflect.StructField) Access {
 	case TagORM:
 		_, rest := ParseList(tag)
 		a := gormAccess(rest)
-		opts := firstOptions(rest)
+		opts := lastOptions(rest)
 		if flagOn(opts, OptReadOnly) {
 			a.Create, a.Update = false, false
 		}
@@ -285,9 +285,9 @@ func hasCodec(sf reflect.StructField) bool {
 	switch kind {
 	case TagDB:
 		_, rest := ParseList(tag)
-		return firstOptions(rest)[OptCodec] != ""
+		return lastOptions(rest)[OptCodec] != ""
 	case TagORM:
-		return firstOptions(kind.Split(tag))[OptCodec] != ""
+		return lastOptions(kind.Split(tag))[OptCodec] != ""
 	case TagGorm:
 		return gormOptions(tag)[OptCodec] != ""
 	}
