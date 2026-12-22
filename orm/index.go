@@ -219,24 +219,43 @@ func indexPriority(field, v string) (int, error) {
 // different priorities is an error — reported before any DDL runs; an identical
 // repeated declaration is the same index.
 func resolveIndexes(s *Schema) error {
-	type member struct {
-		col      string
-		priority int
-		order    int
-	}
-	type group struct {
-		Index
-		key      string
-		members  []member
-		declared string // first field naming the group, for error messages
-	}
 	naming := scan.ActiveNaming()
-	var groups []*group
-	byName := map[string]*group{}
+	groups, err := groupIndexDecls(s, naming)
+	if err != nil {
+		return err
+	}
+	unique, plain := buildIndexes(s, groups)
+	s.Indexes = append(unique, dropRedundantPlain(unique, plain)...)
+	addSoftDeleteIndex(s, naming)
+	markFieldIndexFlags(s)
+	return nil
+}
+
+// indexGroup collects the fields' declarations of one index name.
+type indexGroup struct {
+	Index
+	members  []indexMember
+	declared string // first field naming the group, for error messages
+}
+
+// indexMember is one column of an indexGroup: its priority, and its place in
+// field order for ties.
+type indexMember struct {
+	col      string
+	priority int
+	order    int
+}
+
+// groupIndexDecls groups the fields' index declarations by index name (case
+// folded), in first-declaration order, checking that each group's declarations
+// agree.
+func groupIndexDecls(s *Schema, naming scan.Naming) ([]*indexGroup, error) {
+	var groups []*indexGroup
+	byName := map[string]*indexGroup{}
 	order := 0
 	for _, f := range s.Fields {
 		if f.idxErr != nil {
-			return fmt.Errorf("%w (model %s)", f.idxErr, s.Table)
+			return nil, fmt.Errorf("%w (model %s)", f.idxErr, s.Table)
 		}
 		for _, d := range f.indexDecls {
 			name := d.name
@@ -246,32 +265,38 @@ func resolveIndexes(s *Schema) error {
 			key := strings.ToLower(name)
 			g := byName[key]
 			if g == nil {
-				g = &group{Index: Index{Name: name, Unique: d.unique}, key: key, declared: f.GoName}
+				g = &indexGroup{Index: Index{Name: name, Unique: d.unique}, declared: f.GoName}
 				byName[key] = g
 				groups = append(groups, g)
 			}
 			if g.Unique != d.unique {
-				return fmt.Errorf("orm: model %s: index %q is declared unique on one field and non-unique on another (%s, %s)", s.Table, name, g.declared, f.GoName)
+				return nil, fmt.Errorf("orm: model %s: index %q is declared unique on one field and non-unique on another (%s, %s)", s.Table, name, g.declared, f.GoName)
 			}
 			if d.where != "" {
 				if g.Where != "" && !samePredicate(g.Where, d.where) {
-					return fmt.Errorf("orm: model %s: index %q has conflicting where predicates %q and %q", s.Table, name, g.Where, d.where)
+					return nil, fmt.Errorf("orm: model %s: index %q has conflicting where predicates %q and %q", s.Table, name, g.Where, d.where)
 				}
 				g.Where = d.where
 			}
-			if j := slices.IndexFunc(g.members, func(m member) bool { return strings.EqualFold(m.col, f.Column) }); j >= 0 {
+			if j := slices.IndexFunc(g.members, func(m indexMember) bool { return strings.EqualFold(m.col, f.Column) }); j >= 0 {
 				if g.members[j].priority != d.priority {
-					return fmt.Errorf("orm: model %s: field %s is listed twice in index %q with different priorities", s.Table, f.GoName, name)
+					return nil, fmt.Errorf("orm: model %s: field %s is listed twice in index %q with different priorities", s.Table, f.GoName, name)
 				}
 				continue // a repeated identical declaration (e.g. gorm unique;uniqueIndex)
 			}
-			g.members = append(g.members, member{col: f.Column, priority: d.priority, order: order})
+			g.members = append(g.members, indexMember{col: f.Column, priority: d.priority, order: order})
 			order++
 		}
 	}
-	var unique, plain []Index
+	return groups, nil
+}
+
+// buildIndexes orders each group's columns by priority, ties in field order,
+// and splits the indexes into unique and plain ones, each in group order. A
+// unique index of a soft-delete model constrains only the live rows.
+func buildIndexes(s *Schema, groups []*indexGroup) (unique, plain []Index) {
 	for _, g := range groups {
-		slices.SortStableFunc(g.members, func(a, b member) int {
+		slices.SortStableFunc(g.members, func(a, b indexMember) int {
 			return cmp.Or(cmp.Compare(a.priority, b.priority), cmp.Compare(a.order, b.order))
 		})
 		for _, m := range g.members {
@@ -284,28 +309,43 @@ func resolveIndexes(s *Schema) error {
 			plain = append(plain, g.Index)
 		}
 	}
-	// A single-column index on a column that already carries a single-column
-	// unique index over every row is redundant and is not emitted. A unique
-	// index that constrains only some rows — one with a predicate, or one scoped
-	// to live rows under soft delete — can't serve lookups over all rows, so the
-	// plain index is kept beside it.
+	return unique, plain
+}
+
+// dropRedundantPlain removes from plain each single-column index on a column
+// that already carries a single-column unique index over every row. A unique
+// index that constrains only some rows — one with a predicate, or one scoped to
+// live rows under soft delete — can't serve lookups over all rows, so the plain
+// index is kept beside it.
+func dropRedundantPlain(unique, plain []Index) []Index {
 	soleUnique := map[string]bool{}
 	for _, ix := range unique {
 		if len(ix.Columns) == 1 && ix.Where == "" && !ix.LiveRowsOnly {
 			soleUnique[strings.ToLower(ix.Columns[0])] = true
 		}
 	}
-	plain = slices.DeleteFunc(plain, func(ix Index) bool {
+	return slices.DeleteFunc(plain, func(ix Index) bool {
 		return len(ix.Columns) == 1 && soleUnique[strings.ToLower(ix.Columns[0])]
 	})
-	s.Indexes = append(unique, plain...)
-	// Soft delete implies a plain index on its column, since every default read
-	// filters on it — unless the model already declares one.
-	if sd := s.SoftDelete; sd != nil && !slices.ContainsFunc(s.Indexes, func(ix Index) bool {
+}
+
+// addSoftDeleteIndex appends the plain index soft delete implies on its column,
+// since every default read filters on it — unless the model already declares
+// one.
+func addSoftDeleteIndex(s *Schema, naming scan.Naming) {
+	sd := s.SoftDelete
+	if sd == nil || slices.ContainsFunc(s.Indexes, func(ix Index) bool {
 		return !ix.Unique && ix.Where == "" && len(ix.Columns) == 1 && strings.EqualFold(ix.Columns[0], sd.Column)
 	}) {
-		s.Indexes = append(s.Indexes, Index{Name: naming.IndexName(s.Table, sd.GoName, sd.Column, false), Columns: []string{sd.Column}, Implied: true})
+		return
 	}
+	s.Indexes = append(s.Indexes, Index{Name: naming.IndexName(s.Table, sd.GoName, sd.Column, false), Columns: []string{sd.Column}, Implied: true})
+}
+
+// markFieldIndexFlags sets each field's Unique (it alone carries a unique
+// index) and HasIndex/IndexName (the first declared plain index it is part
+// of) from s.Indexes.
+func markFieldIndexFlags(s *Schema) {
 	for _, f := range s.Fields {
 		for _, ix := range s.Indexes {
 			if ix.Implied || !slices.ContainsFunc(ix.Columns, func(c string) bool { return strings.EqualFold(c, f.Column) }) {
@@ -319,7 +359,6 @@ func resolveIndexes(s *Schema) error {
 			}
 		}
 	}
-	return nil
 }
 
 // indexSpec is an index rendered for one dialect: its predicate is the full SQL
@@ -417,7 +456,7 @@ func dropIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
 	if spec.Constraint {
 		if !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
-			return "-- the UNIQUE table constraint behind " + spec.Name + " cannot be dropped in place — rebuild " + spec.Table + " without it"
+			return sqlComment + "the UNIQUE table constraint behind " + spec.Name + " cannot be dropped in place — rebuild " + spec.Table + " without it"
 		}
 		return "ALTER TABLE " + q(spec.Table) + " DROP CONSTRAINT " + q(spec.Name) + ";"
 	}
@@ -432,11 +471,11 @@ func dropIndexSQL(d dialect.Dialect, spec indexSpec) string {
 func recreateIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
 	if spec.Opaque {
-		return "-- restore expression index " + spec.Name + " on " + spec.Table + " manually"
+		return sqlComment + "restore expression index " + spec.Name + " on " + spec.Table + " manually"
 	}
 	if spec.Constraint {
 		if !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
-			return "-- restore the UNIQUE table constraint behind " + spec.Name + " by rebuilding " + spec.Table
+			return sqlComment + "restore the UNIQUE table constraint behind " + spec.Name + " by rebuilding " + spec.Table
 		}
 		cols := make([]string, len(spec.Columns))
 		for i, c := range spec.Columns {
@@ -446,7 +485,7 @@ func recreateIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	}
 	stmt, err := createIndexSQL(d, spec)
 	if err != nil {
-		return "-- restore index " + spec.Name + " on " + spec.Table + " manually: " + err.Error()
+		return sqlComment + "restore index " + spec.Name + " on " + spec.Table + " manually: " + err.Error()
 	}
 	return stmt + ";"
 }

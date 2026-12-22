@@ -625,3 +625,121 @@ func TestCanonicalSQLEmptyQuotedIdentifier(t *testing.T) {
 		t.Error(`an empty quoted identifier compares equal to a column`)
 	}
 }
+
+type ixMixed struct {
+	ID        int64
+	Code      string       `orm:"code,unique,index"`
+	Owner     string       `gorm:"index:idx_owner_kind,priority:2;uniqueIndex:ux_owner_slug"`
+	Kind      string       `gorm:"index:idx_owner_kind,priority:1"`
+	Slug      string       `gorm:"uniqueIndex:ux_owner_slug;index"`
+	Region    string       `gorm:"index:idx_live,class:UNIQUE,where:region <> ''"`
+	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+}
+
+func (ixMixed) TableName() string { return "ix_mixed" }
+
+// The resolved index list is unique indexes first, then plain ones, then the
+// index soft delete implies, each group in declaration order; the field flags
+// follow from it.
+func TestResolveIndexesOrderAndFieldFlags(t *testing.T) {
+	cases := []struct {
+		typ          reflect.Type
+		want, fields string
+	}{
+		{
+			typ:    reflect.TypeFor[ixMixed](),
+			want:   "ux_ix_mixed_code(code) unique live; ux_owner_slug(owner,slug) unique live; idx_live(region) unique where[region <> ''] live; ix_ix_mixed_code(code); idx_owner_kind(kind,owner); ix_ix_mixed_slug(slug); ix_ix_mixed_deleted_at(deleted_at) implied",
+			fields: "code:unique,ix_ix_mixed_code owner:idx_owner_kind kind:idx_owner_kind slug:ix_ix_mixed_slug region:unique",
+		},
+		{
+			typ:    reflect.TypeFor[ixUniqueAndIndex](),
+			want:   "ux_ix_unique_and_index_name(name) unique",
+			fields: "name:unique",
+		},
+		{
+			typ:    reflect.TypeFor[ixTwoIndexes](),
+			want:   "idx_a(owner); idx_b(owner,kind)",
+			fields: "owner:idx_a kind:idx_b",
+		},
+		{
+			typ:    reflect.TypeFor[ixSoftDeleteIndexed](),
+			want:   "ix_ix_soft_indexed_deleted_at(deleted_at)",
+			fields: "deleted_at:ix_ix_soft_indexed_deleted_at",
+		},
+	}
+	for _, c := range cases {
+		s, err := SchemaOfType(c.typ)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ixs, fields []string
+		for _, ix := range s.Indexes {
+			d := ix.Name + "(" + strings.Join(ix.Columns, ",") + ")"
+			if ix.Unique {
+				d += " unique"
+			}
+			if ix.Where != "" {
+				d += " where[" + ix.Where + "]"
+			}
+			if ix.LiveRowsOnly {
+				d += " live"
+			}
+			if ix.Implied {
+				d += " implied"
+			}
+			ixs = append(ixs, d)
+		}
+		for _, f := range s.Fields {
+			var flags []string
+			if f.Unique {
+				flags = append(flags, "unique")
+			}
+			if f.HasIndex {
+				flags = append(flags, f.IndexName)
+			}
+			if len(flags) > 0 {
+				fields = append(fields, f.Column+":"+strings.Join(flags, ","))
+			}
+		}
+		if got := strings.Join(ixs, "; "); got != c.want {
+			t.Errorf("%s indexes:\n got %s\nwant %s", c.typ, got, c.want)
+		}
+		if got := strings.Join(fields, " "); got != c.fields {
+			t.Errorf("%s fields:\n got %s\nwant %s", c.typ, got, c.fields)
+		}
+	}
+}
+
+// canonicalSQL expands a top-level IN or BETWEEN only when its whole shape is
+// recognised, and leaves every other spelling as written.
+func TestCanonicalSQLComparisonEdges(t *testing.T) {
+	cases := map[string]string{
+		`x IN (1, 2)`:                   `x = 1 or x = 2`,
+		`x NOT IN (1, 2)`:               `x <> 1 and x <> 2`,
+		`x BETWEEN 1 AND 5`:             `x >= 1 and x <= 5`,
+		`x NOT BETWEEN 1 AND 5`:         `x < 1 or x > 5`,
+		`lower(x) IN ('a', 'b')`:        `lower(x) = 'a' or lower(x) = 'b'`,
+		`(x + 1) BETWEEN f(1, 2) AND 5`: `(x + 1) >= f(1, 2) and (x + 1) <= 5`,
+		`x IN (SELECT y FROM t)`:        `x in (select y from t)`,
+		`x IN (1, (SELECT 2))`:          `x = 1 or x = (select 2)`,
+		`x IN (1, 2) + 1`:               `x in (1, 2) + 1`,
+		`x IN y`:                        `x in y`,
+		`x IN ()`:                       `x in ()`,
+		`x IN (1, , 2)`:                 `x in (1,, 2)`,
+		`IN (1, 2)`:                     `in (1, 2)`,
+		`NOT x IN (1, 2)`:               `not x in (1, 2)`,
+		`x IS NOT NULL`:                 `x is not null`,
+		`x BETWEEN 1`:                   `x between 1`,
+		`x BETWEEN AND 5`:               `x between and 5`,
+		`x BETWEEN 1 AND`:               `x between 1 and`,
+		`x BETWEEN 'a' AND 'b' + 'c'`:   `x >= 'a' and x <= 'b' + 'c'`,
+		`a LIKE 'x' IN (1)`:             `a like 'x' in 1`,
+		`f(x IN (1, 2))`:                `f(x = 1 or x = 2)`,
+		`x = 1`:                         `x = 1`,
+	}
+	for in, want := range cases {
+		if got := canonicalSQL(in); got != want {
+			t.Errorf("canonicalSQL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

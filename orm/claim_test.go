@@ -191,3 +191,43 @@ func TestClaimIndexesOrderIndependent(t *testing.T) {
 		})
 	}
 }
+
+// The plan lists model indexes in the models' order and unclaimed live indexes
+// in the live order. A same-named expression index counts as the model index's
+// match: nothing is created or reported for it.
+func TestClaimIndexesPlanOrder(t *testing.T) {
+	models := []Index{
+		{Name: "idx_z", Columns: []string{"z"}},
+		{Name: "idx_expr", Columns: []string{"e"}},
+		{Name: "idx_c", Columns: []string{"c"}, Where: "c > 0"},
+		{Name: "idx_a", Columns: []string{"a"}},
+		{Name: "idx_b", Columns: []string{"b"}, Unique: true, Where: "b > 0"},
+	}
+	specs := make([]indexSpec, len(models))
+	for i, ix := range models {
+		specs[i] = indexSpec{Name: ix.Name, Table: "t", Columns: ix.Columns, Unique: ix.Unique, Where: ix.Where}
+	}
+	live := []IndexInfo{
+		{Name: "old_y", Columns: []string{"y"}},
+		{Name: "idx_c", Columns: []string{"c"}},
+		{Name: "idx_expr", Columns: []string{"lower(e)"}, Expression: true},
+		{Name: "full_b", Columns: []string{"b"}, Unique: true},
+		{Name: "old_x", Columns: []string{"x"}},
+	}
+	plan := claimIndexes("t", models, specs, live)
+	var created, changed, unclaimed []string
+	for _, c := range plan.create {
+		created = append(created, c.model.Name)
+	}
+	for _, c := range plan.changed {
+		changed = append(changed, c.model.Name+"<-"+c.info.Name+":"+c.live.Name)
+	}
+	for _, l := range plan.unclaimed {
+		unclaimed = append(unclaimed, l.Name)
+	}
+	got := fmt.Sprintf("create=%v changed=%v unclaimed=%v", created, changed, unclaimed)
+	want := "create=[idx_z idx_a] changed=[idx_c<-idx_c:idx_c idx_b<-full_b:full_b] unclaimed=[old_y old_x]"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

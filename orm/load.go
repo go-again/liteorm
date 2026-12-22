@@ -100,10 +100,12 @@ func Load[P any, C any](ctx context.Context, sess liteorm.Session, parents []P, 
 	return err
 }
 
-// m2mQuery builds "SELECT j.<ownerFK> AS __k, t.* FROM <target> t JOIN <join> j
-// ON j.<targetFK> = t.<targetKey> WHERE j.<ownerFK> IN (...) [AND <targetPred>]"
-// with dialect-correct placeholders. targetPred, when non-empty, is an arg-free
-// predicate over the target alias "t" (the soft-delete scope).
+// m2mQuery builds "SELECT j.<ownerFK> AS __k, t.<col>, … FROM <target> t JOIN
+// <join> j ON j.<targetFK> = t.<targetKey> WHERE j.<ownerFK> IN (...)
+// [AND <targetPred>]" with dialect-correct placeholders. The target columns are
+// those a read of the target fills (as Repo reads select them), qualified by
+// the alias "t". targetPred, when non-empty, is an arg-free predicate over "t"
+// (the soft-delete scope).
 func m2mQuery(rel *Relation, cs *Schema, d dialect.Dialect, ownerVals []any, targetPred string) (string, []any) {
 	var b []byte
 	b = append(b, "SELECT "...)
@@ -112,9 +114,18 @@ func m2mQuery(rel *Relation, cs *Schema, d dialect.Dialect, ownerVals []any, tar
 	b = d.QuoteIdent(b, rel.OwnerFK)
 	b = append(b, " AS "...)
 	b = d.QuoteIdent(b, m2mKeyColumn)
-	b = append(b, ", "...)
-	b = d.QuoteIdent(b, "t")
-	b = append(b, ".*"...)
+	cols := scan.ReadColumnsOf(rel.Target)
+	for _, c := range cols {
+		b = append(b, ", "...)
+		b = d.QuoteIdent(b, "t")
+		b = append(b, '.')
+		b = d.QuoteIdent(b, c)
+	}
+	if len(cols) == 0 {
+		b = append(b, ", "...)
+		b = d.QuoteIdent(b, "t")
+		b = append(b, ".*"...)
+	}
 	b = append(b, " FROM "...)
 	b = d.QuoteIdent(b, cs.Table)
 	b = append(b, " AS "...)
