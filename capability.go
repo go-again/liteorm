@@ -25,11 +25,14 @@ type LastInsertIder interface {
 	LastInsertId() (int64, error)
 }
 
-// RowSource is liteorm's driver-neutral mirror of a bulk row stream (pgx's
-// CopyFromSource shape, owned by liteorm so the driver type never leaks).
+// RowSource is a stream of rows for a bulk insert, with no driver type in its
+// signature.
 type RowSource interface {
+	// Next advances to the next row, reporting false when the rows run out.
 	Next() bool
+	// Values returns the current row's values, in the insert's column order.
 	Values() ([]any, error)
+	// Err returns the error that ended the stream, if any.
 	Err() error
 }
 
@@ -37,6 +40,8 @@ type RowSource interface {
 // with native COPY. Where a backend does not, the query layer falls back to
 // chunked multi-row VALUES.
 type BulkInserter interface {
+	// CopyFrom inserts every row of src into columns of table and returns how
+	// many it inserted.
 	CopyFrom(ctx context.Context, table string, columns []string, src RowSource) (int64, error)
 }
 
