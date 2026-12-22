@@ -88,7 +88,7 @@ func TestObserver_ExecCapturesEvent(t *testing.T) {
 		t.Fatalf("AfterQuery fired %d times, want 1", len(o.aftr))
 	}
 	ev := o.aftr[0]
-	if ev.Op != MsgExec || ev.SQL != "UPDATE t SET x=?" || len(ev.Args) != 1 || ev.Rows != 7 || ev.Err != nil {
+	if ev.Op != OpExec || ev.SQL != "UPDATE t SET x=?" || len(ev.Args) != 1 || ev.Rows != 7 || ev.Err != nil {
 		t.Fatalf("event = %+v", ev)
 	}
 }
@@ -100,7 +100,7 @@ func TestObserver_QueryEventRowsUnset(t *testing.T) {
 	if _, err := db.QueryContext(context.Background(), "SELECT 1"); err != nil {
 		t.Fatal(err)
 	}
-	if o.aftr[0].Op != MsgQuery || o.aftr[0].Rows != -1 {
+	if o.aftr[0].Op != OpQuery || o.aftr[0].Rows != -1 {
 		t.Fatalf("query event = %+v; want Op=query Rows=-1", o.aftr[0])
 	}
 }
@@ -180,5 +180,24 @@ func TestObserver_Accessor(t *testing.T) {
 	}
 	if New(&recConn{}, sqlgen.SQLite).Observers() != nil {
 		t.Fatal("Observers() on a DB without observers should be nil")
+	}
+}
+
+func TestQueryOp_StringAndMessage(t *testing.T) {
+	cases := []struct {
+		op       QueryOp
+		str, msg string
+	}{
+		{OpQuery, "query", MsgQuery},
+		{OpExec, "exec", MsgExec},
+		{QueryOp(99), "QueryOp(99)", "liteorm.QueryOp(99)"},
+	}
+	for _, c := range cases {
+		if got := c.op.String(); got != c.str {
+			t.Errorf("%d.String() = %q, want %q", c.op, got, c.str)
+		}
+		if got := c.op.Message(); got != c.msg {
+			t.Errorf("%d.Message() = %q, want %q", c.op, got, c.msg)
+		}
 	}
 }

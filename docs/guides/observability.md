@@ -17,7 +17,7 @@ type Observer interface {
 db, _ := sqlite.Open("app.db", liteorm.WithObserver(metrics, tracing))
 ```
 
-The `QueryEvent` carries `Op` (`liteorm.MsgQuery` for a query, `liteorm.MsgExec` for a statement), `SQL`, `Args`, `Start`, `Duration`, `Rows` (rows affected for an Exec; `-1` for a query), and `Err`.
+The `QueryEvent` carries `Op`, a `liteorm.QueryOp` (`liteorm.OpQuery` for a query, `liteorm.OpExec` for a statement), `SQL`, `Args`, `Start`, `Duration`, `Rows` (rows affected for an Exec; `-1` for a query), and `Err`.
 
 ## A Prometheus-style metrics recipe
 
@@ -58,12 +58,12 @@ func (m metrics) AfterQuery(_ context.Context, ev *liteorm.QueryEvent) {
 	if ev.Err != nil {
 		status = "error"
 	}
-	m.count.WithLabelValues(ev.Op, status).Inc()
-	m.latency.WithLabelValues(ev.Op).Observe(ev.Duration.Seconds())
+	m.count.WithLabelValues(ev.Op.String(), status).Inc()
+	m.latency.WithLabelValues(ev.Op.String()).Observe(ev.Duration.Seconds())
 }
 ```
 
-`ev.Op` is one of two low-cardinality constants — `liteorm.MsgQuery` (a `SELECT`, or a `RETURNING` write read back) or `liteorm.MsgExec` (an `INSERT`/`UPDATE`/`DELETE`/DDL) — so it is safe as a label; **never** label by `ev.SQL` or `ev.Args`, which are unbounded. Register it at open time:
+`ev.Op` is one of two constants — `liteorm.OpQuery` (a `SELECT`, or a `RETURNING` write read back) or `liteorm.OpExec` (an `INSERT`/`UPDATE`/`DELETE`/DDL) — and its `String()` form (`query` or `exec`) is safe as a low-cardinality label; **never** label by `ev.SQL` or `ev.Args`, which are unbounded. Register it at open time:
 
 ```go
 db, _ := sqlite.Open("app.db", liteorm.WithObserver(newMetrics(prometheus.DefaultRegisterer)))
@@ -79,7 +79,7 @@ Tracing is what the threaded context is *for*. Open a span in `BeforeQuery`, ret
 type tracing struct{ tracer trace.Tracer }
 
 func (t tracing) BeforeQuery(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
-	ctx, _ = t.tracer.Start(ctx, "db."+ev.Op,
+	ctx, _ = t.tracer.Start(ctx, "db."+ev.Op.String(),
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(
 			semconv.DBSystemKey.String("sql"),

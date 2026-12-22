@@ -55,7 +55,7 @@ func (a auditor) BeforeQuery(ctx context.Context, ev *liteorm.QueryEvent) contex
 	return ctx
 }
 func (a auditor) AfterQuery(ctx context.Context, ev *liteorm.QueryEvent) {
-	if ev.Op == liteorm.MsgExec { // an INSERT/UPDATE/DELETE/DDL
+	if ev.Op == liteorm.OpExec { // an INSERT/UPDATE/DELETE/DDL
 		a.sink.Record(ctx, ev.SQL, ev.Rows, ev.Err)
 	}
 }

@@ -34,7 +34,7 @@ func (h *handle) query(ctx context.Context, q Querier, query string, args []any)
 	if !h.active(ctx) {
 		return q.QueryContext(ctx, query, args...)
 	}
-	ctx, ev := h.begin(ctx, MsgQuery, query, args)
+	ctx, ev := h.begin(ctx, OpQuery, query, args)
 	rows, err := q.QueryContext(ctx, query, args...)
 	h.end(ctx, ev, err, -1)
 	return rows, err
@@ -46,7 +46,7 @@ func (h *handle) exec(ctx context.Context, q Querier, query string, args []any) 
 	if !h.active(ctx) {
 		return q.ExecContext(ctx, query, args...)
 	}
-	ctx, ev := h.begin(ctx, MsgExec, query, args)
+	ctx, ev := h.begin(ctx, OpExec, query, args)
 	res, err := q.ExecContext(ctx, query, args...)
 	rows := int64(-1)
 	if res != nil {
