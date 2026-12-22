@@ -14,7 +14,7 @@ import (
 func TestForeignKeyBothDirectionsAllBackends(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
-		t.Run(b.name, func(t *testing.T) {
+		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS fk_children", "DROP TABLE IF EXISTS fk_parents",
 				"CREATE TABLE fk_parents (id INT PRIMARY KEY)",
 				"CREATE TABLE fk_children (id INT PRIMARY KEY, parent_id INT NOT NULL, FOREIGN KEY (parent_id) REFERENCES fk_parents (id))",

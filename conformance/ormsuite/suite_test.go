@@ -10,6 +10,7 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
+	"liteorm.org/conformance"
 	"liteorm.org/dialect/mssql"
 	"liteorm.org/dialect/mysql"
 	"liteorm.org/dialect/postgres"
@@ -23,13 +24,16 @@ import (
 // suite against a server database instead.
 var DB *liteorm.DB
 
+// backend is the backend DB runs on.
+var backend conformance.BackendID
+
 func TestMain(m *testing.M) {
-	db, cleanup, err := openDB()
+	db, id, cleanup, err := openDB()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ormsuite: open:", err)
 		os.Exit(1)
 	}
-	DB = db
+	DB, backend = db, id
 	if err := migrateAll(context.Background(), db); err != nil {
 		fmt.Fprintln(os.Stderr, "ormsuite: migrate:", err)
 		cleanup()
@@ -40,25 +44,26 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func openDB() (*liteorm.DB, func() error, error) {
+// openDB opens the backend LITEORM_DIALECT names, SQLite for any other value.
+func openDB() (*liteorm.DB, conformance.BackendID, func() error, error) {
 	ctx := context.Background()
-	switch os.Getenv("LITEORM_DIALECT") {
-	case "postgres":
+	switch id := conformance.BackendID(os.Getenv("LITEORM_DIALECT")); id {
+	case conformance.BackendPostgres:
 		db, err := postgres.Open(ctx, mustDSN("LITEORM_PG_DSN"))
-		return db, db.Close, err
-	case "mysql":
+		return db, id, db.Close, err
+	case conformance.BackendMySQL:
 		db, err := mysql.Open(ctx, mustDSN("LITEORM_MYSQL_DSN"))
-		return db, db.Close, err
-	case "mssql":
+		return db, id, db.Close, err
+	case conformance.BackendMSSQL:
 		db, err := mssql.Open(ctx, mustDSN("LITEORM_MSSQL_DSN"))
-		return db, db.Close, err
+		return db, id, db.Close, err
 	default:
 		dir, err := os.MkdirTemp("", "liteorm-ormsuite-*")
 		if err != nil {
-			return nil, func() error { return nil }, err
+			return nil, conformance.BackendSQLite, func() error { return nil }, err
 		}
 		db, err := sqlite.Open(filepath.Join(dir, "suite.db"))
-		return db, func() error { _ = db.Close(); return os.RemoveAll(dir) }, err
+		return db, conformance.BackendSQLite, func() error { _ = db.Close(); return os.RemoveAll(dir) }, err
 	}
 }
 

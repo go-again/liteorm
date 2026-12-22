@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"liteorm.org/conformance"
 	"liteorm.org/gen"
 	"liteorm.org/orm"
 )
@@ -24,10 +25,10 @@ func (ssItem) TableName() string { return "ss_items" }
 func TestIntrospectionScope(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
-		if b.name == "sqlite" {
+		if b.id == conformance.BackendSQLite {
 			continue // one schema
 		}
-		t.Run(b.name, func(t *testing.T) {
+		t.Run(string(b.id), func(t *testing.T) {
 			reset := func() {
 				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS ss_items")
 				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS ss_other.ss_items")

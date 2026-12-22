@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	liteorm "liteorm.org"
+	"liteorm.org/conformance"
 	"liteorm.org/dialect/mssql"
 	"liteorm.org/dialect/mysql"
 	"liteorm.org/dialect/postgres"
@@ -45,17 +46,18 @@ func (c *countStatements) AfterQuery(context.Context, *liteorm.QueryEvent) { c.n
 func TestSQLiteOnlyFeaturesRefuseOtherBackends(t *testing.T) {
 	ctx := context.Background()
 	type server struct {
-		name, env string
-		open      func(dsn string, opts ...liteorm.Option) (*liteorm.DB, error)
+		id   conformance.BackendID
+		env  string
+		open func(dsn string, opts ...liteorm.Option) (*liteorm.DB, error)
 	}
 	servers := []server{
-		{"postgres", "LITEORM_PG_DSN", func(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
+		{conformance.BackendPostgres, "LITEORM_PG_DSN", func(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 			return postgres.Open(ctx, dsn, opts...)
 		}},
-		{"mysql", "LITEORM_MYSQL_DSN", func(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
+		{conformance.BackendMySQL, "LITEORM_MYSQL_DSN", func(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 			return mysql.Open(ctx, dsn, opts...)
 		}},
-		{"mssql", "LITEORM_MSSQL_DSN", func(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
+		{conformance.BackendMSSQL, "LITEORM_MSSQL_DSN", func(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 			return mssql.Open(ctx, dsn, opts...)
 		}},
 	}
@@ -66,7 +68,7 @@ func TestSQLiteOnlyFeaturesRefuseOtherBackends(t *testing.T) {
 			continue
 		}
 		ran = true
-		t.Run(s.name, func(t *testing.T) {
+		t.Run(string(s.id), func(t *testing.T) {
 			counter := &countStatements{}
 			db, err := s.open(dsn, liteorm.WithObserver(counter))
 			if err != nil {
@@ -107,7 +109,7 @@ func TestSQLiteOnlyFeaturesRefuseOtherBackends(t *testing.T) {
 				}
 			}
 			if n := counter.n.Load(); n != 0 {
-				t.Errorf("%d statements were sent to %s", n, s.name)
+				t.Errorf("%d statements were sent to %s", n, s.id)
 			}
 		})
 	}

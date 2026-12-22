@@ -22,7 +22,7 @@ func (qjRight) TableName() string { return "qj_right" }
 func TestJoinSubKindsAllBackends(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
-		t.Run(b.name, func(t *testing.T) {
+		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db,
 				"DROP TABLE IF EXISTS qj_left",
 				"DROP TABLE IF EXISTS qj_right",

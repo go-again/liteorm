@@ -5,24 +5,26 @@ import (
 	"testing"
 
 	liteorm "liteorm.org"
+	"liteorm.org/conformance"
+	"liteorm.org/dialect"
 )
 
 // TestTxOptionsAllBackends: every standard isolation level begins a
 // transaction on every backend; an unknown level is an error from BeginTx;
-// LevelSnapshot begins a snapshot transaction on SQL Server and is an error
-// elsewhere; a deferrable transaction runs on Postgres and is an error
-// elsewhere.
+// LevelSnapshot begins a snapshot transaction on a backend with a SNAPSHOT
+// level (SQL Server) and is an error elsewhere; a deferrable transaction runs on
+// Postgres and is an error elsewhere.
 func TestTxOptionsAllBackends(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
-		t.Run(b.name, func(t *testing.T) {
+		t.Run(string(b.id), func(t *testing.T) {
 			for _, lvl := range []liteorm.IsoLevel{"", liteorm.LevelReadUncommitted, liteorm.LevelReadCommitted, liteorm.LevelRepeatableRead, liteorm.LevelSerializable} {
 				tx, err := b.db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: lvl})
 				if err != nil {
 					t.Errorf("BeginTx(%q): %v", lvl, err)
 					continue
 				}
-				if b.name == "postgres" && lvl != "" {
+				if b.id == conformance.BackendPostgres && lvl != "" {
 					if got := showSetting(t, tx, "transaction_isolation"); got != string(lvl) {
 						t.Errorf("BeginTx(%q): transaction_isolation = %q", lvl, got)
 					}
@@ -44,7 +46,7 @@ func TestTxOptionsAllBackends(t *testing.T) {
 
 			tx, err := b.db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSnapshot})
 			switch {
-			case b.name != "mssql":
+			case !b.db.Dialect().Features().Has(dialect.FeatSnapshotIsolation):
 				if err == nil {
 					_ = tx.Rollback(ctx)
 					t.Error("BeginTx(LevelSnapshot) succeeded, want an error")
@@ -55,7 +57,7 @@ func TestTxOptionsAllBackends(t *testing.T) {
 				// 5 is SNAPSHOT in sys.dm_exec_sessions.transaction_isolation_level.
 				// A database that does not allow snapshot isolation fails the
 				// first statement instead, so only the begin is checked there.
-				if queryInt(t, b.db, "SELECT snapshot_isolation_state FROM sys.databases WHERE name = DB_NAME()") == 1 {
+				if b.id == conformance.BackendMSSQL && queryInt(t, b.db, "SELECT snapshot_isolation_state FROM sys.databases WHERE name = DB_NAME()") == 1 {
 					if got := queryInt(t, tx, "SELECT transaction_isolation_level FROM sys.dm_exec_sessions WHERE session_id = @@SPID"); got != 5 {
 						t.Errorf("BeginTx(LevelSnapshot): transaction_isolation_level = %d, want 5 (snapshot)", got)
 					}
@@ -65,7 +67,7 @@ func TestTxOptionsAllBackends(t *testing.T) {
 				}
 			}
 
-			if b.name != "postgres" {
+			if b.id != conformance.BackendPostgres {
 				if tx, err := b.db.BeginTx(ctx, liteorm.TxOptions{Deferrable: true}); err == nil {
 					_ = tx.Rollback(ctx)
 					t.Error("a deferrable transaction began, want an error")

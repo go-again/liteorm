@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"liteorm.org/conformance"
 	"liteorm.org/gen"
 	"liteorm.org/query"
 )
@@ -24,7 +25,7 @@ func (gdPrice) TableName() string { return "gd_prices" }
 func TestGeneratedDecimalColumn(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
-		t.Run(b.name, func(t *testing.T) {
+		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS gd_prices",
 				"CREATE TABLE gd_prices (id BIGINT NOT NULL PRIMARY KEY, amount NUMERIC(24,4) NOT NULL)")
 			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS gd_prices") })
@@ -40,7 +41,7 @@ func TestGeneratedDecimalColumn(t *testing.T) {
 			}
 
 			amount := "12345678901234567890.1234"
-			if b.name == "sqlite" {
+			if b.id == conformance.BackendSQLite {
 				amount = "19.75"
 			}
 			if err := query.NewRepo[gdPrice](b.db).Insert(ctx, &gdPrice{ID: 1, Amount: amount}); err != nil {
