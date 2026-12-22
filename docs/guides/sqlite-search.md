@@ -106,7 +106,7 @@ search.InColumn("title", search.Term("rocket"))         // restrict to one index
 search.RawQuery(`title:rocket NOT opera`)               // FTS5 query syntax, passed through
 ```
 
-The vector metrics are `orm.Cosine` (the usual choice for normalized embeddings), `orm.L2` (Euclidean), `orm.L1` (Manhattan), and `orm.Hamming` (bit vectors). `orm.Metric`, `search.Metric` and `dialect.VectorMetric` are one type, so `search.Cosine` and `orm.Cosine` are the same value. A declared index (`orm.Vector`, or a `vec:` tag without `metric`) defaults to `orm.Cosine`. The low-level `search.NewVector` and `search.OpenVector` take the metric as an argument, where the zero value is `search.L2`.
+The vector metrics are `orm.Cosine` (the usual choice for normalized embeddings), `orm.L2` (Euclidean), `orm.L1` (Manhattan), and `orm.Hamming` (bit vectors). `orm.Metric`, `search.Metric` and `dialect.VectorMetric` are one type, so `search.Cosine` and `orm.Cosine` are the same value. A declared index (`orm.VectorIndex`, or a `vec:` tag without `metric`) defaults to `orm.Cosine`. The low-level `search.NewVector` and `search.OpenVector` take the metric as an argument, where the zero value is `search.L2`.
 
 The other index options are typed too: `WithDetail` takes `orm.FTSDetailFull` (the default), `orm.FTSDetailColumn` or `orm.FTSDetailNone`; `WithEncoding` takes `orm.VectorEncodingFloat32` (the default), `orm.VectorEncodingInt8` or `orm.VectorEncodingBit`; the `Content` field holds an `orm.FTSContent`, and a declared index supports only `orm.FTSContentExternal`, its zero value. A tag's `detail` and `encoding` values parse into the same constants.
 

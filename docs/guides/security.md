@@ -37,7 +37,7 @@ The server backends take TLS settings in the DSN, and none of their drivers veri
 | Backend | DSN setting | Driver default |
 |---|---|---|
 | Postgres (pgx) | `sslmode=verify-full`: TLS, with the certificate chain and host name checked. Add `sslrootcert=/path/ca.pem` for a private CA. | `prefer`: tries TLS without checking the certificate, and falls back to plaintext if the server refuses it. `require` also skips the certificate check. |
-| MySQL (go-sql-driver) | `tls=true`: TLS, verified against the system roots. For a private CA, register a `*tls.Config` with `mysql.RegisterTLSConfig` and name it in `tls=`. | `false`: no TLS. `skip-verify` and `preferred` encrypt without verifying, and `preferred` falls back to plaintext. |
+| MySQL (go-sql-driver) | `tls=true`: TLS, verified against the system roots. For a private CA, register a `*tls.Config` with the driver's `RegisterTLSConfig` (`github.com/go-sql-driver/mysql`) and name it in `tls=`. | `false`: no TLS. `skip-verify` and `preferred` encrypt without verifying, and `preferred` falls back to plaintext. |
 | SQL Server (go-mssqldb) | `encrypt=true`: the whole session is encrypted and, because `encrypt` is set, the certificate is verified (`TrustServerCertificate` defaults to `false`). `encrypt=strict` uses TDS 8.0. Add `certificate=/path/ca.pem` for a private CA. | No `encrypt`: only the login packet is encrypted, and the certificate is not checked. |
 
 ```go
