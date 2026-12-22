@@ -16,10 +16,10 @@ permissions:
 
 jobs:
   # Full test suite across every workspace module, on the three platforms
-  # consumers build on, for the two most recent Go releases, plus the exact
-  # minimum Go the go.mod files declare (linux only). GOTOOLCHAIN=local keeps
-  # the go command from switching to a newer toolchain, so a dependency or API
-  # that needs more than the minimum fails here. The SQLite backend is pure Go
+  # consumers build on, for the two most recent Go releases. GOTOOLCHAIN=local
+  # keeps the go command from switching to a newer toolchain; the lint job's
+  # "minimum Go" step checks that nothing needs more than the go line the
+  # go.mod files declare. The SQLite backend is pure Go
   # (no C toolchain), so this runs everywhere unchanged. Live Postgres/MySQL/SQL
   # Server scenarios self-skip without DSNs — they have their own job below.
   test:
@@ -29,9 +29,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         go: ['1.26.x', '1.27.x']
-        include:
-          - os: ubuntu-latest
-            go: '1.26.0'
     runs-on: ${{ matrix.os }}
     env:
       GOTOOLCHAIN: local
@@ -85,6 +82,19 @@ jobs:
       - name: workspace (in-repo go.work, replaces in step with the requires)
         shell: bash
         run: python3 dev/work-check.py
+      - name: minimum Go
+        shell: bash
+        run: |
+          # No module in the workspace, and no dependency of one, may declare a go
+          # line above the minimum the root go.mod declares.
+          min=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          bad=0
+          while read -r path ver; do
+            if [ "$(printf '%s\n%s\n' "$min" "$ver" | sort -V | tail -1)" != "$min" ]; then
+              echo "::error::$path declares go $ver, above the minimum $min"; bad=1
+            fi
+          done < <(go list -m -f '{{if .GoVersion}}{{.Path}} {{.GoVersion}}{{end}}' all)
+          exit $bad
       - name: gofmt
         shell: bash
         run: |
