@@ -189,6 +189,7 @@ func ormWriteScenarios(t *testing.T, db *liteorm.DB) {
 	t.Run("UpsertWritesRepoColumns", func(t *testing.T) { upsertWritesRepoColumns(t, db) })
 	t.Run("AttachExistingLinkInTransaction", func(t *testing.T) { attachExistingLinkInTransaction(t, db) })
 	t.Run("ReplaceIsAtomic", func(t *testing.T) { replaceIsAtomic(t, db) })
+	t.Run("ManyToManyLinkIsAtomic", func(t *testing.T) { manyToManyLinkIsAtomic(t, db) })
 	t.Run("CreateInBatchesBindLimit", func(t *testing.T) { createInBatchesBindLimit(t, db) })
 	t.Run("SaveAssignedKeys", func(t *testing.T) { saveAssignedKeys(t, db) })
 	t.Run("KeyLookupsIgnorePaging", func(t *testing.T) { keyLookupsIgnorePaging(t, db) })
@@ -299,6 +300,36 @@ func replaceIsAtomic(t *testing.T, db *liteorm.DB) {
 	}
 	if n, err := a.Count(ctx); err != nil || n != 1 {
 		t.Errorf("links after Replace(three) = %d, %v; want 1", n, err)
+	}
+}
+
+// manyToManyLinkIsAtomic links two labels to a post where the join table rejects
+// the second: on a *liteorm.DB, Attach and Association.Append leave no link
+// behind, not the first one.
+func manyToManyLinkIsAtomic(t *testing.T, db *liteorm.DB) {
+	ctx := context.Background()
+	p := &WrPost{Title: "atomic links"}
+	create(t, db, p)
+	ok := &WrLabel{Name: "accepted"}
+	create(t, db, ok)
+	rejected := &WrLabel{ID: wrLabelLimit + 1}
+	a, err := orm.Assoc[WrPost, WrLabel](db, "Labels", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		link func() error
+	}{
+		{"Attach", func() error { return orm.Attach[WrPost, WrLabel](ctx, db, "Labels", p, ok, rejected) }},
+		{"Append", func() error { return a.Append(ctx, ok, rejected) }},
+	} {
+		if err := c.link(); err == nil {
+			t.Fatalf("%s with a rejected link succeeded, want an error", c.name)
+		}
+		if n, err := a.Count(ctx); err != nil || n != 0 {
+			t.Errorf("links after a failed %s = %d, %v; want 0", c.name, n, err)
+		}
 	}
 }
 
