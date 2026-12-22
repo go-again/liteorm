@@ -20,7 +20,7 @@ import (
 db, err := sqlite.Open("quicsql://host:7777/app?transport=h2&token=…")
 ```
 
-`Open` runs a first statement on the server, so an unreachable server or a bad token fails `Open`. Then everything is the normal SQLite backend: `orm.AutoMigrateAll`, `orm.Repo`, the `query` builder, transactions (SAVEPOINT-nested `Begin`), introspection, and migrations run server-side; constraint errors normalize to `liteorm.ErrUniqueViolation` etc.
+`Open` runs a first statement on the server, so an unreachable server or a bad token fails `Open`. Then everything is the normal SQLite backend: `orm.AutoMigrateAll`, `orm.Repo`, the `query` builder, transactions (SAVEPOINT-nested `Begin`), introspection, and migrations run server-side; constraint errors normalize to `liteorm.ErrUnique` etc.
 
 ## mTLS / keyring: WrapDB
 

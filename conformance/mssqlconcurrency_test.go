@@ -28,7 +28,7 @@ func openMSSQL(t *testing.T) *liteorm.DB {
 	return db
 }
 
-// TestMSSQLSnapshotUpdateConflict: under LevelSnapshot, a transaction that
+// TestMSSQLSnapshotUpdateConflict: under IsoSnapshot, a transaction that
 // updates a row another transaction changed and committed after its snapshot
 // began fails with ErrSerialization, which is retryable. It is skipped when the
 // database does not allow snapshot isolation (ALTER DATABASE … SET
@@ -45,7 +45,7 @@ func TestMSSQLSnapshotUpdateConflict(t *testing.T) {
 	// snapshotTx runs fn in a transaction at SNAPSHOT isolation, committing
 	// when fn succeeds.
 	snapshotTx := func(fn func(tx *liteorm.BoundTx) error) error {
-		tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSnapshot})
+		tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.IsoSnapshot})
 		if err != nil {
 			return err
 		}

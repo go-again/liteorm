@@ -111,8 +111,8 @@ const (
 
 // sentinelByNumber maps a server error number to its liteorm sentinel.
 var sentinelByNumber = map[int32]error{
-	errUniqueConstraint: liteorm.ErrUniqueViolation,
-	errUniqueIndex:      liteorm.ErrUniqueViolation,
+	errUniqueConstraint: liteorm.ErrUnique,
+	errUniqueIndex:      liteorm.ErrUnique,
 	errNotNull:          liteorm.ErrNotNull,
 	errDeadlockVictim:   liteorm.ErrDeadlock,
 	errSnapshotUpdate:   liteorm.ErrSerialization,

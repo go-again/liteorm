@@ -96,7 +96,7 @@ func WithRemoteConn[C any](ctx context.Context, db *sql.DB, notSupported error, 
 // counterpart of PinConn's binding, used to run a caller's function on one
 // connection (e.g. changeset capture, where the SESSION and the writes must share
 // a connection). The returned DB does not own the *sql.Conn: close the conn
-// yourself. opts (e.g. WithLogger / WithSQLArgs) configure the bound handle, so the
+// yourself. opts (e.g. WithLogger / WithLogArgs) configure the bound handle, so the
 // caller can inherit the source DB's logging on the pinned connection.
 func WrapConn(sc *sql.Conn, opts ...liteorm.Option) *liteorm.DB {
 	return liteorm.New(sqladapter.NewConn(sc, remoteConfig), sqlgen.SQLite, opts...)

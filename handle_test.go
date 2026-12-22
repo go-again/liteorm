@@ -11,7 +11,7 @@ import (
 )
 
 // TestDerivedHandlesCarrySettings: a transaction, a savepoint nested in it and a
-// pinned handle carry the dialect, the logger, the WithSQLArgs setting and the
+// pinned handle carry the dialect, the logger, the WithLogArgs setting and the
 // observers of the DB they come from, and log and observe their statements the
 // same way.
 func TestDerivedHandlesCarrySettings(t *testing.T) {
@@ -20,8 +20,8 @@ func TestDerivedHandlesCarrySettings(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	o := &recObserver{seen: new([]string)}
 	pc := &pinConn{}
-	db := New(&recConn{rows: 1}, sqlgen.MySQL, WithLogger(log), WithSQLArgs(false), WithObserver(o))
-	pinnedDB := New(pc, sqlgen.MySQL, WithLogger(log), WithSQLArgs(false), WithObserver(o))
+	db := New(&recConn{rows: 1}, sqlgen.MySQL, WithLogger(log), WithLogArgs(false), WithObserver(o))
+	pinnedDB := New(pc, sqlgen.MySQL, WithLogger(log), WithLogArgs(false), WithObserver(o))
 
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -55,14 +55,14 @@ func TestDerivedHandlesCarrySettings(t *testing.T) {
 			t.Errorf("%s: statement not logged: %q", name, buf.String())
 		}
 		if strings.Contains(buf.String(), "secret-value") {
-			t.Errorf("%s: argument value logged despite WithSQLArgs(false): %q", name, buf.String())
+			t.Errorf("%s: argument value logged despite WithLogArgs(false): %q", name, buf.String())
 		}
 	}
 	run("transaction", tx)
 	run("savepoint", sp)
 	if err := pinnedDB.RunPinned(ctx, func(p *DB) error {
 		if p.LogArgs() {
-			t.Error("pinned: WithSQLArgs(false) not carried")
+			t.Error("pinned: WithLogArgs(false) not carried")
 		}
 		if got := len(p.Observers()); got != 1 {
 			t.Errorf("pinned: %d observers, want 1", got)
@@ -75,11 +75,11 @@ func TestDerivedHandlesCarrySettings(t *testing.T) {
 }
 
 // TestBoundTxLogArgs: a transaction and a savepoint nested in it report the
-// WithSQLArgs setting of the DB they come from, as DB.LogArgs does.
+// WithLogArgs setting of the DB they come from, as DB.LogArgs does.
 func TestBoundTxLogArgs(t *testing.T) {
 	ctx := context.Background()
 	for _, v := range []bool{true, false} {
-		db := New(&recConn{}, sqlgen.SQLite, WithSQLArgs(v))
+		db := New(&recConn{}, sqlgen.SQLite, WithLogArgs(v))
 		tx, err := db.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -89,7 +89,7 @@ func TestBoundTxLogArgs(t *testing.T) {
 			t.Fatal(err)
 		}
 		if tx.LogArgs() != v || sp.LogArgs() != v {
-			t.Errorf("WithSQLArgs(%v): transaction LogArgs = %v, savepoint LogArgs = %v", v, tx.LogArgs(), sp.LogArgs())
+			t.Errorf("WithLogArgs(%v): transaction LogArgs = %v, savepoint LogArgs = %v", v, tx.LogArgs(), sp.LogArgs())
 		}
 	}
 }

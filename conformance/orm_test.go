@@ -307,8 +307,8 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 			// A live duplicate still violates the unique index. The classifier helper
 			// is exercised alongside the errors.Is form it wraps.
 			dup := Account{Name: "bob3", Email: "bob@x.io"}
-			if err := repo.Create(ctx, &dup); !errors.Is(err, liteorm.ErrUniqueViolation) || !liteorm.IsUniqueViolation(err) {
-				t.Fatalf("live duplicate: got %v, want ErrUniqueViolation", err)
+			if err := repo.Create(ctx, &dup); !errors.Is(err, liteorm.ErrUnique) || !liteorm.IsUniqueViolation(err) {
+				t.Fatalf("live duplicate: got %v, want ErrUnique", err)
 			}
 			// ForceDelete removes the row for real.
 			if err := repo.ForceDelete(ctx, &a2); err != nil {
@@ -320,8 +320,8 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 			return
 		}
 		a2 := Account{Name: "bob2", Email: "bob@x.io"}
-		if err := repo.Create(ctx, &a2); !errors.Is(err, liteorm.ErrUniqueViolation) || !liteorm.IsUniqueViolation(err) {
-			t.Fatalf("re-insert of a soft-deleted value: got %v, want ErrUniqueViolation (the unique index covers every row)", err)
+		if err := repo.Create(ctx, &a2); !errors.Is(err, liteorm.ErrUnique) || !liteorm.IsUniqueViolation(err) {
+			t.Fatalf("re-insert of a soft-deleted value: got %v, want ErrUnique (the unique index covers every row)", err)
 		}
 		// Hard-deleting the soft-deleted row frees the value.
 		if err := repo.ForceDelete(ctx, &a); err != nil {

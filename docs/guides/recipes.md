@@ -156,7 +156,7 @@ err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{
 
 ```go
 switch {
-case liteorm.IsNotFound(err):        return c.JSON(404, ...)
+case liteorm.IsNoRows(err):        return c.JSON(404, ...)
 case liteorm.IsUniqueViolation(err): return c.JSON(409, ...) // duplicate
 case liteorm.IsForeignKeyViolation(err): return c.JSON(409, ...)
 case err != nil:                     return c.JSON(500, ...)

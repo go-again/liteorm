@@ -108,7 +108,7 @@ Because the span lives on the context and that context is threaded into the stat
 
 - **Zero overhead when idle.** With no observer registered and statement logging off, the statement runs straight through with no event allocated.
 - **Observers run regardless of log level.** They are independent of the `slog` logger — registering one does not require enabling debug logging, and logging does not require an observer.
-- **Bind arguments are never redacted for observers.** An observer always sees the real `ev.Args`, whatever `WithSQLArgs` says; redact in the observer before forwarding them (see [argument values and secrets](logging.md#argument-values-and-secrets)).
+- **Bind arguments are never redacted for observers.** An observer always sees the real `ev.Args`, whatever `WithLogArgs` says; redact in the observer before forwarding them (see [argument values and secrets](logging.md#argument-values-and-secrets)).
 - **Transactions inherit the DB's observers**, so a unit of work traces as one tree across its statements.
 
 ## See also

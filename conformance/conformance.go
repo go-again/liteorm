@@ -602,8 +602,8 @@ func upsertAndUniqueViolation(t *testing.T, b Backend) {
 	}
 
 	dup := User{Name: "other", Email: "alice@x.io", CreatedAt: now()}
-	if err := repo.Insert(ctx, &dup); !errors.Is(err, liteorm.ErrUniqueViolation) {
-		t.Fatalf("duplicate insert: got %v, want ErrUniqueViolation", err)
+	if err := repo.Insert(ctx, &dup); !errors.Is(err, liteorm.ErrUnique) {
+		t.Fatalf("duplicate insert: got %v, want ErrUnique", err)
 	}
 
 	up := User{Name: "alice-updated", Email: "alice@x.io", CreatedAt: now()}

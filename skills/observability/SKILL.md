@@ -55,7 +55,7 @@ func (t tracing) AfterQuery(ctx context.Context, ev *liteorm.QueryEvent) {
 
 ## Pitfalls
 
-- **`ev.Args` is NEVER redacted for observers.** `WithSQLArgs(false)` redacts the *log* only; an observer always gets the real bind values. Redact in the observer before forwarding to a metrics/trace/audit sink. See the security guide.
+- **`ev.Args` is NEVER redacted for observers.** `WithLogArgs(false)` redacts the *log* only; an observer always gets the real bind values. Redact in the observer before forwarding to a metrics/trace/audit sink. See the security guide.
 - **Never label a metric (or tag a span) by `ev.SQL` or `ev.Args`** — unbounded cardinality. `ev.Op` is the only safe label.
 - Observers are independent of the slog log level — registering one does not require enabling debug logging, and vice-versa.
 - Transactions inherit the DB's observers, so a unit of work traces as one tree.

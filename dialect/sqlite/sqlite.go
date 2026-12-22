@@ -285,7 +285,7 @@ var (
 // done to return the connection to the pool; until then the *Conn stays valid.
 // sess must be a *liteorm.DB opened by this package (not a transaction); any
 // other session returns an error wrapping ErrUnsupportedBackend. The bound DB
-// inherits sess's logger, WithSQLArgs and observers.
+// inherits sess's logger, WithLogArgs and observers.
 func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosqlite.Conn, release func() error, err error) {
 	parent, ok := sess.(*liteorm.DB)
 	if !ok {
@@ -314,13 +314,13 @@ func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosq
 }
 
 // inheritOptions carries parent's statement observability onto a handle bound to
-// one of its connections: the logger, the WithSQLArgs setting and the observers.
+// one of its connections: the logger, the WithLogArgs setting and the observers.
 // Statements on the bound handle (e.g. SESSION/changeset capture) are then logged
 // and observed exactly as on parent.
 func inheritOptions(parent *liteorm.DB) []liteorm.Option {
 	return []liteorm.Option{
 		liteorm.WithLogger(parent.Logger()),
-		liteorm.WithSQLArgs(parent.LogArgs()),
+		liteorm.WithLogArgs(parent.LogArgs()),
 		liteorm.WithObserver(parent.Observers()...),
 	}
 }
@@ -332,7 +332,7 @@ func inheritOptions(parent *liteorm.DB) []liteorm.Option {
 // liteorm.org/dialect/sqlite/lob's InTx makes content writes atomic with the row).
 // Call release to return the connection to the pool. sess must be a *liteorm.DB
 // opened by this package; any other session returns an error wrapping
-// ErrUnsupportedBackend. The bound DB inherits sess's logger, WithSQLArgs and
+// ErrUnsupportedBackend. The bound DB inherits sess's logger, WithLogArgs and
 // observers.
 func PinConn(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, sc *sql.Conn, release func() error, err error) {
 	parent, ok := sess.(*liteorm.DB)
@@ -424,9 +424,9 @@ const (
 // reports a snapshot conflict that only a retry of the whole transaction
 // resolves, not a lock wait.
 var sentinelByExtendedCode = map[int]error{
-	sqliteConstraintUnique:     liteorm.ErrUniqueViolation,
-	sqliteConstraintPrimaryKey: liteorm.ErrUniqueViolation,
-	sqliteConstraintRowid:      liteorm.ErrUniqueViolation,
+	sqliteConstraintUnique:     liteorm.ErrUnique,
+	sqliteConstraintPrimaryKey: liteorm.ErrUnique,
+	sqliteConstraintRowid:      liteorm.ErrUnique,
 	sqliteConstraintForeignKey: liteorm.ErrForeignKey,
 	sqliteConstraintNotNull:    liteorm.ErrNotNull,
 	sqliteConstraintCheck:      liteorm.ErrCheck,

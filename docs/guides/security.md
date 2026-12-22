@@ -69,7 +69,7 @@ For a row-level, replayable trail on SQLite specifically, [changesets](sqlite-ch
 
 ## Keep secrets out of logs
 
-Statement logging records bind argument values by default. In a sensitive environment, open the database with `liteorm.WithSQLArgs(false)` so only their count is logged, and redact in any query observer that forwards arguments, which always sees the real values; see [argument values and secrets](logging.md#argument-values-and-secrets).
+Statement logging records bind argument values by default. In a sensitive environment, open the database with `liteorm.WithLogArgs(false)` so only their count is logged, and redact in any query observer that forwards arguments, which always sees the real values; see [argument values and secrets](logging.md#argument-values-and-secrets).
 
 ## See also
 

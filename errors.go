@@ -6,14 +6,14 @@ import (
 )
 
 // Typed sentinels for normalized constraint/transaction errors. Callers test
-// with errors.Is(err, liteorm.ErrUniqueViolation); each backend's normalizeError
+// with errors.Is(err, liteorm.ErrUnique); each backend's normalizeError
 // dual-wraps the sentinel and the original driver error so both errors.Is and
 // errors.As stay reachable.
 var (
-	ErrUniqueViolation = errors.New("liteorm: unique constraint violation")
-	ErrForeignKey      = errors.New("liteorm: foreign key constraint violation")
-	ErrNotNull         = errors.New("liteorm: not-null constraint violation")
-	ErrCheck           = errors.New("liteorm: check constraint violation")
+	ErrUnique     = errors.New("liteorm: unique constraint violation")
+	ErrForeignKey = errors.New("liteorm: foreign key constraint violation")
+	ErrNotNull    = errors.New("liteorm: not-null constraint violation")
+	ErrCheck      = errors.New("liteorm: check constraint violation")
 	// ErrDeadlock: the database broke a deadlock by aborting this transaction
 	// (Postgres 40P01, MySQL 1213, SQL Server 1205). Retryable.
 	ErrDeadlock = errors.New("liteorm: deadlock detected")
@@ -48,11 +48,11 @@ var ErrNoRows = sql.ErrNoRows
 
 // Classification helpers over the sentinels above — small conveniences so callers
 // can write `if liteorm.IsUniqueViolation(err)` instead of spelling out
-// errors.Is(err, liteorm.ErrUniqueViolation). Each matches anywhere in the error
+// errors.Is(err, liteorm.ErrUnique). Each matches anywhere in the error
 // chain (the normalized error dual-wraps both sentinel and driver error).
 
 // IsUniqueViolation reports whether err is a unique/primary-key constraint violation.
-func IsUniqueViolation(err error) bool { return errors.Is(err, ErrUniqueViolation) }
+func IsUniqueViolation(err error) bool { return errors.Is(err, ErrUnique) }
 
 // IsForeignKeyViolation reports whether err is a foreign-key constraint violation.
 func IsForeignKeyViolation(err error) bool { return errors.Is(err, ErrForeignKey) }
@@ -63,9 +63,9 @@ func IsNotNullViolation(err error) bool { return errors.Is(err, ErrNotNull) }
 // IsCheckViolation reports whether err is a CHECK constraint violation.
 func IsCheckViolation(err error) bool { return errors.Is(err, ErrCheck) }
 
-// IsNotFound reports whether err is the no-rows sentinel (a single-row read that
+// IsNoRows reports whether err is the no-rows sentinel (a single-row read that
 // matched nothing).
-func IsNotFound(err error) bool { return errors.Is(err, ErrNoRows) }
+func IsNoRows(err error) bool { return errors.Is(err, ErrNoRows) }
 
 // IsRetryable reports whether err is a transient transaction failure — a
 // deadlock, a serialization failure or a lock wait timeout — that is safe to

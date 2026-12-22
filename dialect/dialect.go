@@ -134,8 +134,8 @@ const (
 	FeatCaseInsensitiveTableNames
 	// FeatSnapshotIsolation: the database has a SNAPSHOT isolation level apart
 	// from the four standard ones, so a transaction can begin at
-	// liteorm.LevelSnapshot (SQL Server, once ALLOW_SNAPSHOT_ISOLATION is on for
-	// the database). Without it, LevelSnapshot is an error from BeginTx.
+	// liteorm.IsoSnapshot (SQL Server, once ALLOW_SNAPSHOT_ISOLATION is on for
+	// the database). Without it, IsoSnapshot is an error from BeginTx.
 	FeatSnapshotIsolation
 	// FeatFullJoin: FULL [OUTER] JOIN, which keeps the unmatched rows of both
 	// sides (SQLite, Postgres, SQL Server; not MySQL).

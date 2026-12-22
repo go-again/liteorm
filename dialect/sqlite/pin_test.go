@@ -29,7 +29,7 @@ func (h *recHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *recHandler) WithGroup(string) slog.Handler      { return h }
 
 // TestPin_InheritsLogging proves a pinned session logs through the source DB's
-// configured logger and honors its WithSQLArgs setting — not slog.Default() with
+// configured logger and honors its WithLogArgs setting — not slog.Default() with
 // values exposed (the bug where Pin built its handle without the DB's options).
 func TestPin_InheritsLogging(t *testing.T) {
 	ctx := context.Background()
@@ -37,7 +37,7 @@ func TestPin_InheritsLogging(t *testing.T) {
 	db, err := sqlite.Open(
 		filepath.Join(t.TempDir(), "pin.db"),
 		liteorm.WithLogger(slog.New(rec)),
-		liteorm.WithSQLArgs(false), // redact arg values
+		liteorm.WithLogArgs(false), // redact arg values
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestPin_InheritsLogging(t *testing.T) {
 	if len(rec.recs) == 0 {
 		t.Fatal("pinned session did not log through the configured logger")
 	}
-	// The INSERT's args must be redacted to a count (WithSQLArgs(false) inherited),
+	// The INSERT's args must be redacted to a count (WithLogArgs(false) inherited),
 	// so the value "secret" never reaches the log.
 	redacted := false
 	for _, r := range rec.recs {
@@ -84,11 +84,11 @@ func TestPin_InheritsLogging(t *testing.T) {
 		})
 	}
 	if !redacted {
-		t.Fatal("pinned session did not honor the inherited WithSQLArgs(false)")
+		t.Fatal("pinned session did not honor the inherited WithLogArgs(false)")
 	}
 }
 
-// TestPin_InheritsLogArgValues is the positive counterpart: with WithSQLArgs(true)
+// TestPin_InheritsLogArgValues is the positive counterpart: with WithLogArgs(true)
 // the pinned session must log the actual arg value, proving the setting is
 // inherited rather than hard-coded.
 func TestPin_InheritsLogArgValues(t *testing.T) {
@@ -97,7 +97,7 @@ func TestPin_InheritsLogArgValues(t *testing.T) {
 	db, err := sqlite.Open(
 		filepath.Join(t.TempDir(), "pin2.db"),
 		liteorm.WithLogger(slog.New(rec)),
-		liteorm.WithSQLArgs(true),
+		liteorm.WithLogArgs(true),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestPin_InheritsLogArgValues(t *testing.T) {
 		})
 	}
 	if !found {
-		t.Fatal("pinned session with WithSQLArgs(true) did not log the arg value")
+		t.Fatal("pinned session with WithLogArgs(true) did not log the arg value")
 	}
 }
 

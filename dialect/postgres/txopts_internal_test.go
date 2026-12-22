@@ -15,13 +15,13 @@ func TestPgTxOpts(t *testing.T) {
 		want pgx.TxOptions
 	}{
 		{liteorm.TxOptions{}, pgx.TxOptions{}},
-		{liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable}, pgx.TxOptions{IsoLevel: pgx.Serializable}},
-		{liteorm.TxOptions{IsoLevel: liteorm.LevelRepeatableRead}, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}},
-		{liteorm.TxOptions{IsoLevel: liteorm.LevelReadCommitted}, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}},
-		{liteorm.TxOptions{IsoLevel: liteorm.LevelReadUncommitted}, pgx.TxOptions{IsoLevel: pgx.ReadUncommitted}},
+		{liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable}, pgx.TxOptions{IsoLevel: pgx.Serializable}},
+		{liteorm.TxOptions{IsoLevel: liteorm.IsoRepeatableRead}, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}},
+		{liteorm.TxOptions{IsoLevel: liteorm.IsoReadCommitted}, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}},
+		{liteorm.TxOptions{IsoLevel: liteorm.IsoReadUncommitted}, pgx.TxOptions{IsoLevel: pgx.ReadUncommitted}},
 		{liteorm.TxOptions{ReadOnly: true}, pgx.TxOptions{AccessMode: pgx.ReadOnly}},
 		{
-			liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable, ReadOnly: true, Deferrable: true},
+			liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable, ReadOnly: true, Deferrable: true},
 			pgx.TxOptions{IsoLevel: pgx.Serializable, AccessMode: pgx.ReadOnly, DeferrableMode: pgx.Deferrable},
 		},
 	} {
@@ -45,9 +45,9 @@ func TestPgTxOpts_UnknownLevel(t *testing.T) {
 }
 
 // TestPgTxOpts_Snapshot: Postgres has no SNAPSHOT level apart from the
-// standard ones, so LevelSnapshot is a "not supported" error.
+// standard ones, so IsoSnapshot is a "not supported" error.
 func TestPgTxOpts_Snapshot(t *testing.T) {
-	_, err := pgTxOpts(liteorm.TxOptions{IsoLevel: liteorm.LevelSnapshot})
+	_, err := pgTxOpts(liteorm.TxOptions{IsoLevel: liteorm.IsoSnapshot})
 	if err == nil || !strings.Contains(err.Error(), "postgres: snapshot isolation is not supported") {
 		t.Fatalf("err = %v, want postgres: snapshot isolation is not supported", err)
 	}

@@ -246,23 +246,23 @@ func (c *Conn) RunOnConn(_ context.Context, fn func(q liteorm.Querier) error) er
 }
 
 // txOpts maps o to database/sql options. An unknown isolation level is an
-// error, and so is LevelSnapshot on a dialect without
+// error, and so is IsoSnapshot on a dialect without
 // dialect.FeatSnapshotIsolation, and Deferrable: no database/sql backend has
 // deferrable transactions.
 func txOpts(d dialect.Dialect, o liteorm.TxOptions) (*sql.TxOptions, error) {
 	var lvl sql.IsolationLevel
 	switch o.IsoLevel {
-	case liteorm.LevelDefault:
+	case liteorm.IsoDefault:
 		lvl = sql.LevelDefault
-	case liteorm.LevelSerializable:
+	case liteorm.IsoSerializable:
 		lvl = sql.LevelSerializable
-	case liteorm.LevelRepeatableRead:
+	case liteorm.IsoRepeatableRead:
 		lvl = sql.LevelRepeatableRead
-	case liteorm.LevelReadCommitted:
+	case liteorm.IsoReadCommitted:
 		lvl = sql.LevelReadCommitted
-	case liteorm.LevelReadUncommitted:
+	case liteorm.IsoReadUncommitted:
 		lvl = sql.LevelReadUncommitted
-	case liteorm.LevelSnapshot:
+	case liteorm.IsoSnapshot:
 		if !d.Features().Has(dialect.FeatSnapshotIsolation) {
 			return nil, fmt.Errorf("liteorm: snapshot isolation is not supported on %s", d.Name())
 		}

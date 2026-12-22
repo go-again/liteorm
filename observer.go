@@ -52,7 +52,7 @@ func (op QueryOp) Message() string {
 type QueryEvent struct {
 	Op  QueryOp // OpQuery or OpExec
 	SQL string  // the SQL text, with the dialect's placeholders
-	// Args is the bind arguments, always the real values — WithSQLArgs(false)
+	// Args is the bind arguments, always the real values — WithLogArgs(false)
 	// redacts arguments in the statement LOG only, not here. An observer that
 	// forwards Args to a tracing/metrics/audit sink must redact sensitive values
 	// itself.

@@ -25,7 +25,7 @@ _ = orm.AutoMigrateAll(ctx, db, User{}, Post{})
 
 `Open` runs a first statement on the server before it returns, so an unreachable server or a rejected credential is an error from `Open`, not from the first query.
 
-`orm.AutoMigrateAll`, the `orm.Repo`, the `query` builder, transactions (with `SAVEPOINT`-nested `Begin`), schema introspection, and migrations all run as SQL on the server, and SQLite constraint violations normalize to the same `liteorm.ErrUniqueViolation` / `ErrForeignKey` / … sentinels you get locally.
+`orm.AutoMigrateAll`, the `orm.Repo`, the `query` builder, transactions (with `SAVEPOINT`-nested `Begin`), schema introspection, and migrations all run as SQL on the server, and SQLite constraint violations normalize to the same `liteorm.ErrUnique` / `ErrForeignKey` / … sentinels you get locally.
 
 **No read-only transactions.** The quicSQL driver begins every transaction read-write, so `BeginTx` with `liteorm.TxOptions{ReadOnly: true}` returns an error on a remote session instead of beginning a transaction that would accept writes. To keep a client from writing, give it a read-only grant on the server.
 

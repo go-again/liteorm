@@ -2,7 +2,7 @@
 
 Every backend reports constraint violations and transaction failures in its own dialect — a SQLite extended result code, a Postgres SQLSTATE, a MySQL error number. LiteORM normalizes these into a small set of typed sentinel errors you can test with `errors.Is`, so the same code recognizes a unique-constraint violation whether it ran against SQLite or Postgres.
 
-The normalization is non-destructive: each backend dual-wraps the sentinel *and* the original driver error, so `errors.Is(err, liteorm.ErrUniqueViolation)` and `errors.As(err, &driverErr)` both keep working. You lose nothing by getting the portable sentinel.
+The normalization is non-destructive: each backend dual-wraps the sentinel *and* the original driver error, so `errors.Is(err, liteorm.ErrUnique)` and `errors.As(err, &driverErr)` both keep working. You lose nothing by getting the portable sentinel.
 
 ## The sentinels
 
@@ -11,7 +11,7 @@ All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 | Sentinel | Meaning |
 |---|---|
 | `liteorm.ErrNoRows` | a single-row read found nothing |
-| `liteorm.ErrUniqueViolation` | a unique or primary-key constraint |
+| `liteorm.ErrUnique` | a unique or primary-key constraint |
 | `liteorm.ErrForeignKey` | a foreign-key constraint |
 | `liteorm.ErrNotNull` | a not-null constraint |
 | `liteorm.ErrCheck` | a check constraint |
@@ -30,7 +30,7 @@ Not every backend can produce every sentinel. Test for the ones relevant to your
 
 | Sentinel | SQLite | Postgres | MySQL | SQL Server |
 |---|---|---|---|---|
-| `ErrUniqueViolation` | `SQLITE_CONSTRAINT_UNIQUE`, `_PRIMARYKEY`, `_ROWID` | `23505` | `1062` | `2627`, `2601` |
+| `ErrUnique` | `SQLITE_CONSTRAINT_UNIQUE`, `_PRIMARYKEY`, `_ROWID` | `23505` | `1062` | `2627`, `2601` |
 | `ErrForeignKey` | `SQLITE_CONSTRAINT_FOREIGNKEY` | `23503` | `1452`, `1451` | `547` (a FOREIGN KEY or REFERENCE conflict) |
 | `ErrNotNull` | `SQLITE_CONSTRAINT_NOTNULL` | `23502` | `1048`, `1364` | `515` |
 | `ErrCheck` | `SQLITE_CONSTRAINT_CHECK` | `23514` | `3819`, MariaDB `4025` | `547` (a CHECK conflict) |
@@ -51,7 +51,7 @@ On SQL Server, `ErrSerialization` comes from a transaction under `SNAPSHOT` isol
 
 ## Classifier helpers
 
-For the common checks there are one-line predicates over the sentinels, so you can skip spelling out `errors.Is`: `liteorm.IsUniqueViolation(err)`, `IsForeignKeyViolation`, `IsNotNullViolation`, `IsCheckViolation`, `IsNotFound`, and `IsRetryable` (true for a deadlock, a serialization failure or a lock timeout). Each matches anywhere in the wrapped error chain and is exactly equivalent to the corresponding `errors.Is`.
+For the common checks there are one-line predicates over the sentinels, so you can skip spelling out `errors.Is`: `liteorm.IsUniqueViolation(err)`, `IsForeignKeyViolation`, `IsNotNullViolation`, `IsCheckViolation`, `IsNoRows`, and `IsRetryable` (true for a deadlock, a serialization failure or a lock timeout). Each matches anywhere in the wrapped error chain and is exactly equivalent to the corresponding `errors.Is`.
 
 ## Detecting a unique-violation
 
@@ -110,6 +110,6 @@ See [Transactions](transactions.md#retrying-on-contention) for the policy and th
 
 ## See also
 
-- [Migrations](migrations.md) — `ErrUniqueViolation` and friends show up while syncing schema.
+- [Migrations](migrations.md) — `ErrUnique` and friends show up while syncing schema.
 - [Backends reference](../reference/backends.md) — which sentinels each backend can produce.
 - Full API: [`liteorm.org`](https://pkg.go.dev/liteorm.org).

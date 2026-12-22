@@ -201,7 +201,7 @@ func TestIDBesideGormPrimaryKeyAllBackends(t *testing.T) {
 			if err != nil || got.ID != 7 || got.Name != "second" {
 				t.Errorf("Get(b) = %+v, %v; want id 7, name second", got, err)
 			}
-			if err := query.NewRepo[gkItem](b.db).Insert(ctx, &gkItem{ID: 8, Code: "a"}); !errors.Is(err, liteorm.ErrUniqueViolation) {
+			if err := query.NewRepo[gkItem](b.db).Insert(ctx, &gkItem{ID: 8, Code: "a"}); !errors.Is(err, liteorm.ErrUnique) {
 				t.Errorf("a second row with code a: err = %v, want a unique violation", err)
 			}
 		})

@@ -138,13 +138,13 @@ func TestDuplicateEmailRejected(t *testing.T) {
 	_ = users.Create(ctx, &User{Email: "ada@example.com"})
 	err := users.Create(ctx, &User{Email: "ada@example.com"})
 
-	if !errors.Is(err, liteorm.ErrUniqueViolation) {
-		t.Fatalf("want ErrUniqueViolation, got %v", err)
+	if !errors.Is(err, liteorm.ErrUnique) {
+		t.Fatalf("want ErrUnique, got %v", err)
 	}
 }
 ```
 
-The one-line [classifiers](errors.md#classifier-helpers) (`liteorm.IsUniqueViolation(err)`, `IsNotFound(err)`, …) read well in assertions too. Because these sentinels are identical across backends, a suite you run against in-memory SQLite asserts the same conditions your Postgres or MySQL deployment will hit.
+The one-line [classifiers](errors.md#classifier-helpers) (`liteorm.IsUniqueViolation(err)`, `IsNoRows(err)`, …) read well in assertions too. Because these sentinels are identical across backends, a suite you run against in-memory SQLite asserts the same conditions your Postgres or MySQL deployment will hit.
 
 ## See also
 

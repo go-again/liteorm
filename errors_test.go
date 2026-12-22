@@ -14,11 +14,11 @@ func TestErrorClassifiers(t *testing.T) {
 		match,
 		other error
 	}{
-		{"unique", IsUniqueViolation, ErrUniqueViolation, ErrForeignKey},
-		{"fk", IsForeignKeyViolation, ErrForeignKey, ErrUniqueViolation},
+		{"unique", IsUniqueViolation, ErrUnique, ErrForeignKey},
+		{"fk", IsForeignKeyViolation, ErrForeignKey, ErrUnique},
 		{"notnull", IsNotNullViolation, ErrNotNull, ErrCheck},
 		{"check", IsCheckViolation, ErrCheck, ErrNotNull},
-		{"notfound", IsNotFound, ErrNoRows, ErrUniqueViolation},
+		{"notfound", IsNoRows, ErrNoRows, ErrUnique},
 	}
 	for _, c := range cases {
 		wrapped := fmt.Errorf("create: %w: driver said no", c.match)
@@ -44,7 +44,7 @@ func TestIsRetryable(t *testing.T) {
 	if IsRetryable(ErrReadOnly) || IsRetryable(fmt.Errorf("tx: %w", ErrReadOnly)) {
 		t.Error("IsRetryable should not match a read-only refusal: the write fails again")
 	}
-	if IsRetryable(ErrUniqueViolation) || IsRetryable(nil) {
+	if IsRetryable(ErrUnique) || IsRetryable(nil) {
 		t.Error("IsRetryable should not match a non-transient error or nil")
 	}
 }

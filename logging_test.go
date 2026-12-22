@@ -70,11 +70,11 @@ func TestLogArgsCapped(t *testing.T) {
 	}
 }
 
-// TestLogArgsRedactedSkipsValues confirms WithSQLArgs(false) logs only the count,
+// TestLogArgsRedactedSkipsValues confirms WithLogArgs(false) logs only the count,
 // so no value (large or small) is rendered.
 func TestLogArgsRedactedSkipsValues(t *testing.T) {
 	h := &capHandler{}
-	db := New(&fakeConn{}, sqlgen.SQLite, WithLogger(slog.New(h)), WithSQLArgs(false))
+	db := New(&fakeConn{}, sqlgen.SQLite, WithLogger(slog.New(h)), WithLogArgs(false))
 	if _, err := db.ExecContext(context.Background(), "INSERT INTO t VALUES (?,?)", "a", "b"); err != nil {
 		t.Fatal(err)
 	}

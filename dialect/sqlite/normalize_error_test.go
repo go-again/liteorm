@@ -10,7 +10,7 @@ import (
 
 // TestNormalizeError_DuplicateRowid: inserting an explicit rowid twice into a
 // table without an INTEGER PRIMARY KEY alias violates the rowid's uniqueness and
-// surfaces as ErrUniqueViolation, the same sentinel as a duplicate primary key.
+// surfaces as ErrUnique, the same sentinel as a duplicate primary key.
 func TestNormalizeError_DuplicateRowid(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
@@ -21,7 +21,7 @@ func TestNormalizeError_DuplicateRowid(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := db.ExecContext(ctx, `INSERT INTO t (rowid, x) VALUES (1, 'b')`)
-	if !errors.Is(err, liteorm.ErrUniqueViolation) {
-		t.Fatalf("duplicate rowid: err = %v, want ErrUniqueViolation", err)
+	if !errors.Is(err, liteorm.ErrUnique) {
+		t.Fatalf("duplicate rowid: err = %v, want ErrUnique", err)
 	}
 }

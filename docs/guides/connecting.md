@@ -114,7 +114,7 @@ Every `Open` variant takes a trailing `...liteorm.Option`, so cross-cutting conc
 db, err := sqlite.Open("app.db",
 	liteorm.WithLogger(slog.Default()), // slog statement logging
 	liteorm.WithObserver(metrics),      // one seam around every statement
-	liteorm.WithSQLArgs(false),         // log the argument count, not the values
+	liteorm.WithLogArgs(false),         // log the argument count, not the values
 )
 ```
 

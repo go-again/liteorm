@@ -73,7 +73,7 @@ A dialect advertises a bitset of optional capabilities. The query builder consul
 - **AddColumnKeyword** — `ALTER TABLE … ADD COLUMN` spells the `COLUMN` keyword (SQLite, Postgres, MySQL); T-SQL's `ALTER TABLE … ADD` takes none.
 - **AutoIncrementAfterPrimaryKey** — the autoincrement keyword follows `PRIMARY KEY` in a column definition (SQLite's `INTEGER PRIMARY KEY AUTOINCREMENT`); elsewhere it precedes it (`BIGINT IDENTITY(1,1) PRIMARY KEY`).
 - **CaseInsensitiveTableNames** — a table name matches an existing table whatever its letter case (SQLite; SQL Server under its default collation). Table adoption compares previous table names case-insensitively where this is set.
-- **SnapshotIsolation** — a `SNAPSHOT` isolation level apart from the standard four (SQL Server). `BeginTx` with `liteorm.LevelSnapshot` is an error on a dialect without it.
+- **SnapshotIsolation** — a `SNAPSHOT` isolation level apart from the standard four (SQL Server). `BeginTx` with `liteorm.IsoSnapshot` is an error on a dialect without it.
 
 - **HashComment / ExecutableComment / NestedComment / BracketQuote / BatchSeparator** — how the migration runner reads a script in the dialect's syntax: `#` starts a line comment (MySQL); `/*! … */` is SQL the server runs (MySQL); block comments nest (Postgres, SQL Server); `[name]` quotes an identifier (SQLite, SQL Server); a line holding only `GO` ends a batch that runs whole (SQL Server). See [how a step is split](../guides/migrations.md#how-a-step-is-split-into-statements).
 

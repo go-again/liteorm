@@ -39,36 +39,36 @@ type Result interface {
 	RowsAffected() int64
 }
 
-// IsoLevel is a transaction isolation level. The zero value, LevelDefault,
+// IsoLevel is a transaction isolation level. The zero value, IsoDefault,
 // begins the transaction at the backend's default level. Any value other than
 // the constants below is an error from BeginTx.
 type IsoLevel string
 
-// LevelDefault, the zero value, begins the transaction at the backend's default
+// IsoDefault, the zero value, begins the transaction at the backend's default
 // isolation level.
-const LevelDefault IsoLevel = ""
+const IsoDefault IsoLevel = ""
 
 // The standard SQL isolation levels. A backend runs a level it does not
 // implement at the next stricter one it does: Postgres runs read uncommitted as
 // read committed, and a SQLite transaction is always serializable.
 const (
-	LevelReadUncommitted IsoLevel = "read uncommitted"
-	LevelReadCommitted   IsoLevel = "read committed"
-	LevelRepeatableRead  IsoLevel = "repeatable read"
-	LevelSerializable    IsoLevel = "serializable"
+	IsoReadUncommitted IsoLevel = "read uncommitted"
+	IsoReadCommitted   IsoLevel = "read committed"
+	IsoRepeatableRead  IsoLevel = "repeatable read"
+	IsoSerializable    IsoLevel = "serializable"
 )
 
-// LevelSnapshot is SQL Server's SNAPSHOT isolation: the transaction reads the
+// IsoSnapshot is SQL Server's SNAPSHOT isolation: the transaction reads the
 // data as committed when it began, and an update of a row another transaction
 // changed since then fails with ErrSerialization. The database must allow it
 // (ALTER DATABASE … SET ALLOW_SNAPSHOT_ISOLATION ON); otherwise the first
 // statement fails. It is an error from BeginTx on a backend whose dialect lacks
 // dialect.FeatSnapshotIsolation (SQLite, Postgres, MySQL).
-const LevelSnapshot IsoLevel = "snapshot"
+const IsoSnapshot IsoLevel = "snapshot"
 
 // TxOptions configures a transaction.
 type TxOptions struct {
-	// IsoLevel is the isolation level; the zero value, LevelDefault, is the
+	// IsoLevel is the isolation level; the zero value, IsoDefault, is the
 	// backend default.
 	IsoLevel IsoLevel
 	// ReadOnly begins a transaction that refuses writes on Postgres, MySQL and
@@ -79,7 +79,7 @@ type TxOptions struct {
 	// BeginTx returns an error there too.
 	ReadOnly bool
 	// Deferrable begins a DEFERRABLE transaction on Postgres: combined with
-	// LevelSerializable and ReadOnly, the transaction waits for a snapshot that
+	// IsoSerializable and ReadOnly, the transaction waits for a snapshot that
 	// cannot fail with a serialization error. The other backends have no
 	// deferrable transactions and return an error from BeginTx.
 	Deferrable bool

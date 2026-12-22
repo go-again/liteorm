@@ -49,7 +49,7 @@ Slug string `orm:"slug,unique"`
 
 `uniqueindex:name` does the same under the name you give; in the gorm tag that is `uniqueIndex:name`. A named unique index keeps its name, and when several fields share it they form one composite unique index (see [composite indexes](#composite-indexes)) — never one stricter single-column index per field.
 
-A violation surfaces as a normalized `liteorm.ErrUniqueViolation` regardless of backend — see [errors](errors.md).
+A violation surfaces as a normalized `liteorm.ErrUnique` regardless of backend — see [errors](errors.md).
 
 ### Unique columns on soft-delete models
 
@@ -179,5 +179,5 @@ See [migrations](migrations.md) for the diff and reviewable-migration half of th
 - [Migrations](migrations.md) — additive sync, diffing, and reviewable migrations.
 - [Composite keys](composite-keys.md) — multiple `pk` fields and keyed access.
 - [Soft delete](soft-delete.md) — the partial unique index and the soft-delete column index in context.
-- [Errors](errors.md) — the normalized `ErrUniqueViolation` / constraint errors you'll hit.
+- [Errors](errors.md) — the normalized `ErrUnique` / constraint errors you'll hit.
 - [Declaring models](declaring-models.md) — the full tag grammar.
