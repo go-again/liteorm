@@ -85,7 +85,7 @@ Don't read the same model type through the repository inside its own `AfterFind`
 
 ## Errors abort the operation
 
-A hook that returns a non-nil error stops the write. A `Before*` error aborts before any SQL runs; an `After*` error surfaces from the repository call after the row was written — inside a transaction you'd roll back. Errors are never swallowed, so a failed validation in `BeforeCreate` reliably prevents the insert:
+A hook that returns a non-nil error stops the write. A `Before*` error aborts before any SQL runs; an `After*` error surfaces from the repository call after the row was written — inside a transaction you'd roll back. (A model with a hook-synced [vector index](sqlite-search.md#how-writes-stay-in-sync) is written in a transaction of its own, so there an `After*` error undoes the row too.) Errors are never swallowed, so a failed validation in `BeforeCreate` reliably prevents the insert:
 
 ```go
 func (u *User) BeforeCreate(ctx context.Context, ev *orm.Event[User]) error {

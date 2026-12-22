@@ -328,6 +328,12 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope deletedScope, alias
 
 // Create inserts v, firing Before/AfterCreate hooks; the generated PK is read
 // back via RETURNING where supported. A nil v is an error.
+//
+// When T has a hook-synced vector index (see SyncHooks), Create, Upsert, Update,
+// Updates, Save, Restore, ForceDelete and a hard Delete on a *liteorm.DB run the
+// hooks, the row's write and the sidecar's in one transaction, which Event.Sess
+// is: a failure in any of them leaves neither written. On a transaction session
+// they run in the caller's transaction.
 func (r *Repo[T]) Create(ctx context.Context, v *T) error {
 	if err := nilModel("Create", v); err != nil {
 		return err
@@ -340,6 +346,14 @@ func (r *Repo[T]) Create(ctx context.Context, v *T) error {
 	if err != nil {
 		return err
 	}
+	return r.withSidecars(ctx, s, []*T{v}, false, func(r *Repo[T]) error {
+		return r.insert(ctx, s, v, cols, nil)
+	})
+}
+
+// insert writes v's columns cols as one row, updating the row it conflicts with
+// when conflict is set, between the create hooks.
+func (r *Repo[T]) insert(ctx context.Context, s *Schema, v *T, cols []string, conflict *sqlgen.Conflict) error {
 	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
 	if err := fireBeforeCreate(ctx, ev); err != nil {
 		return err
@@ -349,7 +363,7 @@ func (r *Repo[T]) Create(ctx context.Context, v *T) error {
 	if err != nil {
 		return err
 	}
-	ins := sqlgen.Insert{Table: s.Table, Columns: cols, Rows: [][]any{row}}
+	ins := sqlgen.Insert{Table: s.Table, Columns: cols, Rows: [][]any{row}, OnConflict: conflict}
 	if err := capture.Insert(ctx, r.sess, ins, v); err != nil {
 		return err
 	}
@@ -478,6 +492,13 @@ func (r *Repo[T]) update(ctx context.Context, verb string, v *T) error {
 	if err != nil {
 		return err
 	}
+	return r.withSidecars(ctx, s, nil, false, func(r *Repo[T]) error {
+		return r.updateRow(ctx, s, v, cols)
+	})
+}
+
+// updateRow writes v's columns cols to its row, between the update hooks.
+func (r *Repo[T]) updateRow(ctx context.Context, s *Schema, v *T, cols []string) error {
 	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
 	if err := fireBeforeUpdate(ctx, ev); err != nil {
 		return err
@@ -554,6 +575,18 @@ func (r *Repo[T]) delete(ctx context.Context, verb string, v *T, force bool) err
 	if err := s.requirePK(verb); err != nil {
 		return err
 	}
+	soft := s.SoftDelete != nil && !force
+	if soft { // the sidecar entry stays: one statement
+		return r.deleteRow(ctx, s, v, soft, force)
+	}
+	return r.withSidecars(ctx, s, nil, false, func(r *Repo[T]) error {
+		return r.deleteRow(ctx, s, v, soft, force)
+	})
+}
+
+// deleteRow deletes v's row, softly or not, between the delete hooks. force
+// ignores the view's soft-delete scope.
+func (r *Repo[T]) deleteRow(ctx context.Context, s *Schema, v *T, soft, force bool) error {
 	ev := &Event[T]{Sess: r.sess, Model: v}
 	if err := fireBeforeDelete(ctx, ev); err != nil {
 		return err
@@ -566,10 +599,10 @@ func (r *Repo[T]) delete(ctx context.Context, verb string, v *T, force bool) err
 		}
 	}
 
-	soft := s.SoftDelete != nil && !force
 	deletedAt := time.Now().UTC()
 	var stmt string
 	var args []any
+	var err error
 	if soft {
 		// A soft delete is an UPDATE, so it also bumps any autoUpdateTime column.
 		set, setErr := softDeleteSet(s, v, deletedAt)

@@ -150,20 +150,9 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 		return err
 	}
 	conflict.SoftDeleteColumn = liveRowsConflictColumn(s, oc.Columns)
-	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
-	if err := fireBeforeCreate(ctx, ev); err != nil {
-		return err
-	}
-	setAutoTimes(s, v, true)
-	row, err := scan.EncodeValues(v, cols)
-	if err != nil {
-		return err
-	}
-	ins := sqlgen.Insert{Table: s.Table, Columns: cols, Rows: [][]any{row}, OnConflict: conflict}
-	if err := capture.Insert(ctx, r.sess, ins, v); err != nil {
-		return err
-	}
-	return fireAfterCreate(ctx, ev)
+	return r.withSidecars(ctx, s, []*T{v}, false, func(r *Repo[T]) error {
+		return r.insert(ctx, s, v, cols, conflict)
+	})
 }
 
 func init() {
@@ -267,6 +256,28 @@ func (r *Repo[T]) Restore(ctx context.Context, v *T) error {
 	if err := s.requirePK("Restore"); err != nil {
 		return err
 	}
+	undo := func() {}
+	if _, onDB := r.sess.(*liteorm.DB); onDB && hookSynced(s, r.sess.Dialect()) {
+		undo = snapshotSoftDelete(s, v) // the write below rolls back as a whole
+	}
+	err = r.withSidecars(ctx, s, nil, false, func(r *Repo[T]) error { return r.restoreRow(ctx, s, v) })
+	if err != nil {
+		undo()
+	}
+	return err
+}
+
+// snapshotSoftDelete records v's soft-delete field and returns a function that
+// puts the recorded value back.
+func snapshotSoftDelete[T any](s *Schema, v *T) func() {
+	field := allocFieldByIndex(reflect.ValueOf(v).Elem(), s.SoftDelete.Index)
+	saved := reflect.New(field.Type()).Elem()
+	saved.Set(field)
+	return func() { field.Set(saved) }
+}
+
+// restoreRow clears the soft-delete column of v's row, between the update hooks.
+func (r *Repo[T]) restoreRow(ctx context.Context, s *Schema, v *T) error {
 	cols := append([]string{s.SoftDelete.Column}, autoUpdateColumns(s)...)
 	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
 	if err := fireBeforeUpdate(ctx, ev); err != nil {
@@ -326,7 +337,8 @@ func (r *Repo[T]) Updates(ctx context.Context, v *T, cols ...string) error {
 // reported before anything is written.
 //
 // The call is all or nothing. On a *liteorm.DB, when vs takes more than one
-// statement, every batch runs in one transaction: an error from a hook or from
+// statement (a hook-synced search sidecar's included), every batch runs in one
+// transaction: an error from a hook or from
 // the database rolls back the batches already inserted, so no row of vs is
 // written, and each element's generated key is reset to its value before the
 // call. The hooks run per row inside that transaction, and Event.Sess is the
@@ -354,20 +366,9 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 	batchSize = sqlgen.RowsPerInsert(batchSize, len(vs), len(cols))
 	// A row with no written column is inserted one statement at a time.
 	multi := len(vs) > batchSize || (len(cols) == 0 && len(vs) > 1)
-	_, onDB := r.sess.(*liteorm.DB)
-	var restore func()
-	if multi && onDB {
-		restore = snapshotAutoKeys(s, vs)
-	}
-	err = atomically(ctx, r.sess, multi, func(sess liteorm.Session) error {
-		in := *r
-		in.sess = sess
-		return in.createBatches(ctx, s, cols, vs, batchSize)
+	return r.withSidecars(ctx, s, vs, multi, func(r *Repo[T]) error {
+		return r.createBatches(ctx, s, cols, vs, batchSize)
 	})
-	if err != nil && restore != nil {
-		restore()
-	}
-	return err
 }
 
 // createBatches inserts vs in batches of batchSize rows on r's session.

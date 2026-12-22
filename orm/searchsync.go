@@ -3,10 +3,50 @@ package orm
 import (
 	"context"
 	"reflect"
+	"slices"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 )
+
+// withSidecars runs write, a write of vs through r that hooks and search sidecar
+// writes follow. When T has a hook-synced sidecar on this backend and r's session
+// is a *liteorm.DB, write gets a view of r on a transaction instead, so the row
+// and its sidecar entry are written together or not at all, and a failure puts
+// each generated key back to its value before the call. multi asks for that
+// transaction whatever T declares.
+func (r *Repo[T]) withSidecars(ctx context.Context, s *Schema, vs []*T, multi bool, write func(r *Repo[T]) error) error {
+	multi = multi || hookSynced(s, r.sess.Dialect())
+	var restore func()
+	if _, onDB := r.sess.(*liteorm.DB); onDB && multi {
+		restore = snapshotAutoKeys(s, vs)
+	}
+	err := atomically(ctx, r.sess, multi, func(sess liteorm.Session) error {
+		in := *r
+		in.sess = sess
+		return write(&in)
+	})
+	if err != nil && restore != nil {
+		restore()
+	}
+	return err
+}
+
+// hookSynced reports whether the ORM write path keeps one of s's search sidecars
+// current on d: syncSearchUpsert and syncSearchDelete have work to do. An index
+// that doesn't resolve counts, since they then fail after the row's write.
+func hookSynced(s *Schema, d dialect.Dialect) bool {
+	if len(s.SearchIndexes) == 0 || s.PK == nil {
+		return false
+	}
+	if _, ok := d.(dialect.SearchRowSyncer); !ok {
+		return false
+	}
+	return slices.ContainsFunc(s.SearchIndexes, func(ix SearchIndex) bool {
+		spec, err := searchSpecOf(s, ix)
+		return err != nil || spec.Kind == dialect.SearchVector && spec.Sync == dialect.SearchSyncHooks
+	})
+}
 
 // syncSearchUpsert keeps hook-synced vector sidecars current after an ORM create
 // or update, upserting the model's embedding into each hook-mode vector sidecar.
