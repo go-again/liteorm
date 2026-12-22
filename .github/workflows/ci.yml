@@ -165,13 +165,14 @@ jobs:
             echo "::group::$ex"; (cd "$ex" && go run .); echo "::endgroup::"
           done
 
-  # Live cross-dialect conformance: the same suite, run against real Postgres,
-  # MySQL, and SQL Server. The suite picks each dialect up from its DSN env var
-  # (skipping any that's unset); the orm suite picks one backend from
+  # Live tests: the Postgres package's own (LISTEN/NOTIFY, result formats), then
+  # the conformance suite, run against real Postgres, MySQL, MariaDB (which has no
+  # functional indexes) and SQL Server. The suite picks each dialect up from its
+  # DSN env var (skipping any that's unset); the orm suite picks one backend from
   # LITEORM_DIALECT, so it runs once per server. Mirrors `just db-up &&
   # just test-live test-ormsuite`.
   conformance-live:
-    name: conformance (live PG / MySQL / MSSQL)
+    name: conformance (live PG / MySQL / MariaDB / MSSQL)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -192,6 +193,15 @@ jobs:
         options: >-
           --health-cmd "mysqladmin ping -h localhost -ppw"
           --health-interval 5s --health-timeout 5s --health-retries 30
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: pw
+          MARIADB_DATABASE: liteorm
+        ports: ['3307:3306']
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 30
       mssql:
         # The supported SQL Server image (amd64, like the runner). It accepts TCP
         # before logins work, so the health check runs a real query.
@@ -206,10 +216,13 @@ jobs:
     env:
       LITEORM_PG_DSN: postgres://postgres:pw@localhost:5432/liteorm?sslmode=disable
       LITEORM_MYSQL_DSN: root:pw@tcp(localhost:3306)/liteorm?parseTime=true
+      LITEORM_MARIADB_DSN: root:pw@tcp(localhost:3307)/liteorm?parseTime=true
       LITEORM_MSSQL_DSN: sqlserver://sa:Password123!@localhost:1433?database=master&encrypt=disable
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
+      - name: live Postgres package
+        run: cd dialect/postgres && go test -race -count=1 -timeout 5m ./...
       - name: live conformance
         run: cd conformance && go test -count=1 -timeout 12m ./...
       - name: orm suite (Postgres)
