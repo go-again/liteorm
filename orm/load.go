@@ -60,9 +60,15 @@ func buildLoadOpts(opts []LoadOption) loadOpts {
 // Load eager-loads the relation `field` (has-many, has-one, belongs-to, or
 // many-to-many; its target type is C) for the given parents in ONE batched query
 // (SELECT ... WHERE TargetKey IN (ownerKeys...)), then assigns the results into
-// each parent's field. N+1-safe by construction: the query count is exactly 1
-// per Load call, never O(len(parents)). There is no lazy load — you eager-load
-// explicitly or you don't have the data.
+// each parent's field. N+1-safe by construction: the query count is 1 per Load
+// call, never O(len(parents)), except that more distinct keys than one
+// statement can bind (sqlgen's 900-value cap) are split into one query per
+// chunk of keys. There is no lazy load — you eager-load explicitly or you don't
+// have the data.
+//
+// Every parent's field is replaced: a parent with no matching row gets the
+// field's zero value (a nil slice or pointer), so loading again after rows
+// changed drops children, or a belongs-to row, that no longer match.
 //
 // When C has a soft-delete column, soft-deleted related rows are excluded unless
 // LoadIncludeDeleted is passed. Owner and related keys are matched by value, not
@@ -71,7 +77,8 @@ func buildLoadOpts(opts []LoadOption) loadOpts {
 // location, and a nil or NULL key matches nothing.
 //
 // Optional LoadWhere/LoadOrderBy options filter and order the loaded children
-// (still one query); they are not supported for many-to-many (a clear error).
+// (still one query per chunk); they are not supported for many-to-many (a clear
+// error).
 // Nested relations are loaded with LoadPath, or by chaining Load calls one level
 // at a time. A belongs-to into a non-pointer struct field cannot represent "no
 // matching row" (the field stays its zero value); use a pointer field if that

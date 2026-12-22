@@ -16,8 +16,10 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// LoadPath eager-loads a dotted relation path off roots, running exactly ONE
-// batched query per path segment — N+1-safe at every level, with no lazy loading.
+// LoadPath eager-loads a dotted relation path off roots, running ONE batched
+// query per path segment (one per chunk of keys past the bind-argument cap, as
+// in Load) — N+1-safe at every level, with no lazy loading. Each segment
+// replaces its field on every parent, as Load does.
 // Each segment is a Go relation field name on the type the previous segment
 // produced, so "Author.Company" loads each root's Author, then each of those
 // authors' Company. A self-referential relation may repeat ("Children.Children")
@@ -96,8 +98,8 @@ func (p *Preloader[Root]) Load(ctx context.Context, roots []Root) error {
 	return nil
 }
 
-// loadRelation runs ONE batched query for rel over the addressable parent struct
-// values, assigns the loaded children onto each parent's relation field, and
+// loadRelation runs ONE batched query (one per chunk of keys) for rel over the
+// addressable parent struct values, assigns the loaded children onto each parent's relation field, and
 // returns addressable handles to those stored children — the parents for the next
 // path segment. It is the single, reflection-based implementation of eager
 // loading that both the generic Load and the path-walking LoadPath delegate to.

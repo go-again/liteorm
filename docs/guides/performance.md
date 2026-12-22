@@ -37,10 +37,10 @@ Inserting rows one at a time is a round trip per row. `query`'s `InsertMany` and
 
 ```go
 err := query.NewRepo[Product](db).InsertMany(ctx, products)     // COPY on Postgres, else chunked VALUES
-err = orm.NewRepo[Product](db).CreateInBatches(ctx, ptrs, 1000) // hooks and timestamps per row
+err = orm.NewRepo[Product](db).CreateInBatches(ctx, ptrs, 1000) // hooks and timestamps per row, all or nothing
 ```
 
-See [bulk insert](query-writing.md#bulk-insert) and [batches](crud.md#batches-createinbatches-and-findinbatches) for the chunking and key read-back rules.
+See [bulk insert](query-writing.md#bulk-insert) and [batches](crud.md#batches-createinbatches-and-findinbatches) for the chunking, atomicity and key read-back rules.
 
 ## Connection-pool visibility
 

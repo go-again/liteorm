@@ -42,7 +42,7 @@ err = posts.Update(ctx, &p)
 err = posts.Delete(ctx, &p)
 ```
 
-A keyed `Update` or `Delete` that matches no row — a primary key that isn't there, or a soft-deleted row that's out of the current scope — returns `liteorm.ErrNoRows` rather than silently succeeding, so a no-op write is something you can detect (and the After hook does not fire). To reach a soft-deleted row on purpose, scope in with `IncludeDeleted()` first.
+A keyed `Update` or `Delete` that matches no row — a primary key that isn't there, or a soft-deleted row that's out of the current scope — returns `liteorm.ErrNoRows` rather than silently succeeding, so a no-op write is something you can detect (and the After hook does not fire). To reach a soft-deleted row on purpose, scope in with `IncludeDeleted()` first. An `Update` with no column to write — a model made only of primary-key columns, such as a hand-written junction row, or a `Select`/`Omit` that leaves no updatable column — writes nothing: it succeeds, firing both hooks, when the row exists, and returns `liteorm.ErrNoRows` when it doesn't, so saving such a row a second time is a no-op.
 
 ## Save, Upsert, and find-or-create
 
@@ -97,7 +97,9 @@ For bulk writes, `CreateInBatches` inserts many rows in chunks of `N` — one mu
 err := posts.CreateInBatches(ctx, []*Post{&p1, &p2, &p3}, 100)
 ```
 
-For a large result set you don't want to hold in memory, `FindInBatches` walks the table in keyset-ordered chunks, calling your function once per batch. It honors the current scopes and the soft-delete filter, requires a single-column primary key (it imposes its own primary-key ordering, so don't combine it with `OrderBy`), and stops when a batch is short or your function returns an error:
+`CreateInBatches` is all or nothing. On a `*liteorm.DB`, when the slice takes more than one statement, every chunk runs in one transaction: an error from a hook or from the database rolls back the chunks already inserted, so none of the rows is written, and each element's generated key is reset to what it was before the call. The hooks still run per row, inside that transaction, with `ev.Sess` set to it, so a hook's own writes roll back too. A single chunk is one statement, atomic by itself; as with `Create`, an `After*` hook error is returned after its rows are written. Inside your own transaction the chunks run on that transaction, and your commit or rollback decides.
+
+For a large result set you don't want to hold in memory, `FindInBatches` walks the table in keyset-ordered chunks, calling your function once per batch. It honors the current scopes and the soft-delete filter and requires a single-column primary key. It imposes its own primary-key order, so a view's `OrderBy` does not apply, and it pages the scan as a whole: a view's `Offset(n)` skips the first `n` matching rows once, and its `Limit(n)` caps the total number of rows handed to your function across all batches (`Limit(0)` hands none). It stops when the rows or the limit run out, or your function returns an error:
 
 ```go
 err := posts.Where("views > ?", 0).FindInBatches(ctx, 500, func(batch []Post) error {

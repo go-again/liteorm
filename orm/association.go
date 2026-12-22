@@ -266,7 +266,9 @@ func (a *Association[P, C]) polymorphicWhere(where string, args []any) (string, 
 // owner, or a nil or zero-key target (named by its position), is an error
 // returned before anything is written. For has-many and has-one it also sets the
 // foreign key on the target structs; a foreign-key field whose type cannot hold
-// the owner's key is an error, again before anything is written.
+// the owner's key is an error, again before anything is written. More targets
+// than one statement can bind are linked in several statements, which on a
+// *liteorm.DB run in one transaction.
 func (a *Association[P, C]) Append(ctx context.Context, targets ...*C) error {
 	return a.link(ctx, "Append", targets)
 }
