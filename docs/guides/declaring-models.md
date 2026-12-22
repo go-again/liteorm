@@ -6,7 +6,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 
 ## A struct is a table
 
-Each exported scalar field becomes a column; the field's Go type picks the SQL type via the dialect. Relation fields (a struct, pointer-to-struct, or slice of another model) are not columns — they're [associations](associations.md), resolved separately. With no tag, the column name is the snake_case of the field name, so `AuthorID` maps to `author_id` and `CreatedAt` to `created_at`. A run of capitals stays one word (`TLSMode` → `tlsmode`) unless the field itself carries a `gorm:` tag or the gorm naming strategy is on, which give gorm's `tls_mode` — see [column naming](conventions.md#column-naming).
+Each exported scalar field becomes a column; the field's Go type picks the SQL type via the dialect (the [column types](../reference/dialects.md#column-types) reference lists them per backend). Relation fields (a struct, pointer-to-struct, or slice of another model) are not columns — they're [associations](associations.md), resolved separately. With no tag, the column name is the snake_case of the field name, so `AuthorID` maps to `author_id` and `CreatedAt` to `created_at`. A run of capitals stays one word (`TLSMode` → `tlsmode`) unless the field itself carries a `gorm:` tag or the gorm naming strategy is on, which give gorm's `tls_mode` — see [column naming](conventions.md#column-naming).
 
 ```go
 import (

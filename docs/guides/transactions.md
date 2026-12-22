@@ -63,7 +63,7 @@ report, err := db.BeginTx(ctx, liteorm.TxOptions{
 
 ## The closure helper
 
-`liteorm.Transaction` runs a function in a transaction and handles the commit, rollback, and panic-rollback for you — the manual dance above, done correctly once. It commits when the function returns nil, rolls back when it returns an error (returning that error), and rolls back and re-raises if the function panics.
+`liteorm.Transaction` runs a function in a transaction and handles the commit, rollback, and panic-rollback for you — the manual dance above, done correctly once. It commits when the function returns nil, rolls back when it returns an error (returning that error), and rolls back and re-raises if the function panics. A function that exits its goroutine instead of returning (`runtime.Goexit`, which `t.FailNow` and `t.Fatal` call in a test) also rolls the transaction back, so the connection is never left holding an open transaction.
 
 ```go
 err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
