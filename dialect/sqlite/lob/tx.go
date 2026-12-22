@@ -8,12 +8,11 @@ import (
 	"fmt"
 	"io"
 	"reflect"
-	"slices"
-	"time"
 
 	"gosqlite.org/blobstore"
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
+	"liteorm.org/orm"
 )
 
 // TxWriter is an io.WriterAt+io.Closer over a large object's content written
@@ -31,28 +30,56 @@ type Tx struct {
 	l    local
 	sc   *sql.Conn
 	// saved holds each object-id field OpenWriterTx, WriteFromTx or DropTx may change,
-	// with its value before the change, so a rollback can put it back.
-	saved []savedID
+	// with its value before the first change, so a rollback can put it back.
+	saved map[*orm.LOB]savedID
 }
 
-// savedID is an object-id field and its value before the transaction changed it.
+// savedID is an object-id field's value before the transaction changed it, and
+// how to read the id its row holds.
 type savedID struct {
-	fv   reflect.Value
-	prev int64
+	prev   orm.LOB
+	stored func(context.Context, liteorm.Session) (int64, error)
 }
 
-// track records fv's current value before an operation that may change it.
-func (tx *Tx) track(fv reflect.Value) {
-	tx.saved = append(tx.saved, savedID{fv: fv, prev: fv.Int()})
-}
-
-// restore puts every tracked field back to its value before the transaction. It
-// walks the records newest first, so a field changed twice ends at its earliest
-// value.
-func (tx *Tx) restore() {
-	for _, v := range slices.Backward(tx.saved) {
-		v.fv.SetInt(v.prev)
+// track records the current value of row rv's object-id field, unless it is
+// already tracked, before an operation that may change it.
+func track(tx *Tx, rv reflect.Value, b binding) {
+	field := rv.FieldByIndex(b.lf.Index).Addr().Interface().(*orm.LOB)
+	if _, ok := tx.saved[field]; ok {
+		return
 	}
+	if tx.saved == nil {
+		tx.saved = map[*orm.LOB]savedID{}
+	}
+	tx.saved[field] = savedID{prev: *field, stored: func(ctx context.Context, sess liteorm.Session) (int64, error) {
+		return storedID(ctx, sess, rv, b)
+	}}
+}
+
+// restore puts every tracked field back to its value before the transaction.
+func (tx *Tx) restore() {
+	for field, s := range tx.saved {
+		*field = s.prev
+	}
+}
+
+// notCommitted reports whether the rows, read through sess after the
+// transaction ended, show that it did not commit: a field the transaction
+// changed is not what its row holds. One field settles it, since the
+// transaction is atomic. It is false when the rows can't be read.
+func (tx *Tx) notCommitted(ctx context.Context, sess liteorm.Session) bool {
+	for field, s := range tx.saved {
+		if *field == s.prev {
+			continue
+		}
+		var id int64
+		err := detached(ctx, func(ctx context.Context) (err error) {
+			id, err = s.stored(ctx, sess)
+			return err
+		})
+		return err == nil && id != field.ID()
+	}
+	return false
 }
 
 // Session returns the transaction-bound session for ORM / query work — e.g.
@@ -78,6 +105,12 @@ func (tx *Tx) Session() liteorm.Session { return tx.sess }
 // than addressing an object the rollback freed. Other fields the callback set,
 // such as a primary key filled in by an insert, are not restored.
 //
+// When COMMIT itself fails, InTx returns its error and rolls back. If there is
+// nothing left to roll back, the transaction has ended one way or the other, so
+// InTx reads a changed row back to tell which: it restores the object ids if the
+// commit did not take effect and leaves them if it did, or if the row can't be
+// read. After an error from COMMIT, re-read the rows before retrying.
+//
 // The rollback runs even when ctx is cancelled, so the pinned connection returns
 // to the pool without an open transaction; if the rollback itself fails, the
 // connection is discarded rather than reused.
@@ -98,17 +131,23 @@ func InTx(ctx context.Context, sess liteorm.Session, fn func(tx *Tx) error) erro
 	if _, err := sc.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
-	committed := false
+	committing, committed := false, false
 	tx := &Tx{sess: bound, l: l, sc: sc}
 	defer func() {
-		if !committed {
-			rollbackOrDiscard(ctx, sc)
+		if committed {
+			return
+		}
+		// Without a transaction to roll back after a COMMIT, the commit may have
+		// taken effect. The connection is discarded by then, so the rows are read
+		// through the pool, which has room for it.
+		if rollbackOrDiscard(ctx, sc) || !committing || tx.notCommitted(ctx, sess) {
 			tx.restore()
 		}
 	}()
 	if err := fn(tx); err != nil {
 		return err
 	}
+	committing = true
 	if _, err := sc.ExecContext(ctx, "COMMIT"); err != nil {
 		return err
 	}
@@ -116,21 +155,21 @@ func InTx(ctx context.Context, sess liteorm.Session, fn func(tx *Tx) error) erro
 	return nil
 }
 
-// rollbackTimeout bounds the rollback InTx issues after a failed transaction.
-const rollbackTimeout = 5 * time.Second
-
-// rollbackOrDiscard rolls back the transaction open on sc. The rollback must run
-// even when ctx is already cancelled (often the very reason the transaction
-// failed), so it uses a context detached from ctx's cancellation, bounded by
-// rollbackTimeout. If the rollback still fails, the connection is discarded
-// instead of returning to the pool with the transaction open: a Raw callback
-// returning driver.ErrBadConn makes database/sql close it.
-func rollbackOrDiscard(ctx context.Context, sc *sql.Conn) {
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
-	defer cancel()
-	if _, err := sc.ExecContext(rctx, "ROLLBACK"); err != nil {
+// rollbackOrDiscard rolls back the transaction open on sc and reports whether it
+// did. The rollback must run even when ctx is already cancelled (often the very
+// reason the transaction failed), so it is detached from ctx's cancellation. If
+// the rollback still fails, the connection is discarded instead of returning to
+// the pool with the transaction open: a Raw callback returning driver.ErrBadConn
+// makes database/sql close it.
+func rollbackOrDiscard(ctx context.Context, sc *sql.Conn) bool {
+	err := detached(ctx, func(ctx context.Context) error {
+		_, err := sc.ExecContext(ctx, "ROLLBACK")
+		return err
+	})
+	if err != nil {
 		_ = sc.Raw(func(any) error { return driver.ErrBadConn })
 	}
+	return err == nil
 }
 
 // OpenWriterTx returns an io.WriterAt over the row's content, allocating the backing
@@ -148,7 +187,7 @@ func OpenWriterTx[T any](ctx context.Context, tx *Tx, row *T, field string, opts
 	}
 	cs := st.OnConn(tx.sc)
 	rv := reflect.ValueOf(row).Elem()
-	tx.track(rv.FieldByIndex(b.lf.Index))
+	track(tx, rv, b)
 	id, err := ensure[T](ctx, tx.sess, cs, rv, b, collect(opts).createOpts()...)
 	if err != nil {
 		return nil, err
@@ -175,7 +214,7 @@ func DropTx[T any](ctx context.Context, tx *Tx, row *T, field string) error {
 		return err
 	}
 	cs := st.OnConn(tx.sc)
-	tx.track(fv)
+	track(tx, rv, b)
 	if err := cs.Delete(ctx, id); err != nil && !errors.Is(err, blobstore.ErrNotFound) {
 		return err
 	}
