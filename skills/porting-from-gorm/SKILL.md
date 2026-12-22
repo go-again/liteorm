@@ -57,13 +57,15 @@ Tag translation (a sample):
 | gorm | orm |
 | --- | --- |
 | `primaryKey` | `pk` (an untagged `ID` beside a gorm `primaryKey` field is no key, read natively or ported) |
-| `autoIncrement:false` on a key | `noauto` (caller-assigned) |
-| any other flag set to `false` (`not null:false`) | dropped: it is off, in a gorm tag read natively too |
+| `autoIncrement:false` or `autoIncrement:` on a key | `noauto` (caller-assigned) |
+| any other flag set to `false` or an empty value (`not null:false`, `unique:`) | dropped: it is off, as gorm reads it, in a gorm tag read natively too |
+| a flag with any other value (`autoCreateTime:0`, `notNull:off`, `primaryKey:no`) | the flag, set (`autocreatetime`, `notnull`, `pk`): gorm sets a flag for any value but an empty one and `false`, while an orm tag reads `0`/`off`/`no` as off |
 | `column:x` | `x` (the column name, always the first token of a column field's tag) |
 | (no `column:`) | gorm's column name, e.g. `tls_mode` for `TLSMode` |
 | `unique` / `uniqueIndex` (unnamed) | `unique` |
 | `uniqueIndex:n` / `uniqueIndex:n,priority:p` | `uniqueindex:n` / `uniqueindex:n:p` |
 | `index:n` / `index:n,priority:p` | `index:n` / `index:n:p` |
+| `index:` / `uniqueIndex:` entries when the last of each is empty | dropped with a note: gorm declares no index (`index:;index:n` keeps both) |
 | `where:` index predicate (the field's only unportable index option) | the field keeps its gorm tag (read natively), with a note |
 | a value containing a comma (`type:decimal(10,2)`, `default:'a,b'`, `check:a IN (1,2)`) | the field keeps its gorm tag (read natively), with a note; orm tag options are comma-separated |
 | `check:<name>,<expr>` (gorm's named check) | `check:<expr>`, with a note: the CHECK is declared unnamed (the orm package does the same for the gorm tag) |

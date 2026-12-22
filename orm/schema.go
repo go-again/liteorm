@@ -520,9 +520,9 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 	for _, o := range opts {
 		switch o.Key {
 		case scan.OptNotNull:
-			m.notNull = o.On()
+			m.notNull = kind.Flag(o)
 		case scan.OptSoftDelete:
-			m.softDelete = o.On()
+			m.softDelete = kind.Flag(o)
 		case scan.OptDefault:
 			m.hasDef, m.def = true, o.Value
 		case scan.OptType:
@@ -538,12 +538,9 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 			}
 			m.size = n
 		case scan.OptAutoCreateTime, scan.OptAutoUpdateTime:
-			on, unit, named, err := scan.ParseAutoTime(o)
+			on, unit, named, err := scan.ParseAutoTime(kind, o)
 			if err != nil {
-				if kind != scan.TagGorm {
-					return m, fmt.Errorf("field %s: %s: %w", sf.Name, o, err)
-				}
-				on = true // a gorm tag stamps seconds for any other value
+				return m, fmt.Errorf("field %s: %s: %w", sf.Name, o, err)
 			}
 			at := autoTime{on: on, set: true, unit: unit}
 			if on && named {
@@ -561,7 +558,7 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 				_, m.check = scan.GormCheck(o.Value)
 			}
 		case scan.OptNoMigrate:
-			m.noMigrate = o.On()
+			m.noMigrate = kind.Flag(o)
 		case scan.OptIgnore:
 			if ig, _ := scan.ParseGormIgnore(o.Value); ig == scan.GormIgnoreMigration {
 				m.noMigrate = true

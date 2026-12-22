@@ -47,10 +47,10 @@ func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
 		if gormSkip(g) {
 			return ColumnInfo{Skip: true}, nil
 		}
-		delete(g, OptNoAuto) // an orm and db option; in a gorm tag it means nothing
-		return finalize(sf, GormNaming, g[OptColumn], g), nil
+		delete(g.opts, OptNoAuto) // an orm and db option; in a gorm tag it means nothing
+		return finalize(sf, GormNaming, g.value(OptColumn), g), nil
 	}
-	return finalize(sf, n, "", nil), nil
+	return finalize(sf, n, "", tagOptions{}), nil
 }
 
 // ResolveModelColumn is ResolveColumn for a field sf of the struct type model,
@@ -65,26 +65,26 @@ func ResolveModelColumn(model reflect.Type, sf reflect.StructField) (ColumnInfo,
 		return ci, err
 	}
 	_, opts := columnOptions(sf)
-	if has(opts, OptPK) || !gormKeyed(model, map[reflect.Type]bool{}) {
+	if opts.has(OptPK) || !gormKeyed(model, map[reflect.Type]bool{}) {
 		return ci, nil
 	}
 	ci.PK = false
-	ci.Auto = flagOn(opts, OptAutoIncrement)
+	ci.Auto = opts.on(OptAutoIncrement)
 	return ci, nil
 }
 
 // columnOptions returns the tag that decides sf's column (see columnTag) and
 // its options by canonical key; a db or orm tag's column name is not one.
-func columnOptions(sf reflect.StructField) (TagKind, map[OptKey]string) {
+func columnOptions(sf reflect.StructField) (TagKind, tagOptions) {
 	kind, tag := columnTag(sf)
 	switch kind {
 	case TagDB, TagORM:
 		_, rest := ParseList(tag)
-		return kind, lastOptions(rest)
+		return kind, lastOptions(kind, rest)
 	case TagGorm:
 		return kind, gormOptions(tag)
 	}
-	return kind, nil
+	return kind, tagOptions{}
 }
 
 // gormKeyed reports whether a column of the struct type t, its flattened embeds
@@ -108,7 +108,7 @@ func gormKeyed(t reflect.Type, seen map[reflect.Type]bool) bool {
 		if IsRelationField(sf) {
 			continue
 		}
-		if kind, opts := columnOptions(sf); kind == TagGorm && !gormSkip(opts) && flagOn(opts, OptPK) {
+		if kind, opts := columnOptions(sf); kind == TagGorm && !gormSkip(opts) && opts.on(OptPK) {
 			return true
 		}
 	}
@@ -121,7 +121,7 @@ func listColumn(sf reflect.StructField, n Naming, kind TagKind, tag string) (Col
 	if name == ColumnSkip {
 		return ColumnInfo{Skip: true}, nil
 	}
-	opts := lastOptions(rest)
+	opts := lastOptions(kind, rest)
 	var err error
 	if kind == TagDB {
 		err = checkDBOptions(sf, rest)
@@ -154,10 +154,9 @@ func checkDBOptions(sf reflect.StructField, opts []string) error {
 // and `-:all` do. `-:migration` keeps the field as a column AutoMigrate leaves
 // alone, and, as in GORM, an ignore value GORM doesn't define, an empty one
 // included, leaves the field as it is.
-func gormSkip(g map[OptKey]string) bool {
-	v, has := g[OptIgnore]
-	ig, ok := ParseGormIgnore(v)
-	return has && ok && ig == GormIgnoreField
+func gormSkip(g tagOptions) bool {
+	ig, ok := ParseGormIgnore(g.value(OptIgnore))
+	return g.has(OptIgnore) && ok && ig == GormIgnoreField
 }
 
 // gormFallback completes a column name an orm or db tag left empty: a field
@@ -172,13 +171,13 @@ func gormFallback(sf reflect.StructField, n Naming, name string) (Naming, string
 	if !ok {
 		return n, name
 	}
-	return GormNaming, gormOptions(tag)[OptColumn]
+	return GormNaming, gormOptions(tag).value(OptColumn)
 }
 
 // ormColumnName returns the explicit column name an orm tag gives (empty for
 // none), from its first token or a column: option, rejecting a first token that
 // is an option rather than a name.
-func ormColumnName(sf reflect.StructField, n Naming, tag, first string, opts map[OptKey]string) (string, error) {
+func ormColumnName(sf reflect.StructField, n Naming, tag, first string, opts tagOptions) (string, error) {
 	if k, v, ok := strings.Cut(first, ":"); ok {
 		if OptionKey(k) != OptColumn {
 			return "", fmt.Errorf("field %s: the first orm tag token is the column name; did you mean orm:%q?", sf.Name, n.Column(sf.Name)+","+tag)
@@ -191,7 +190,8 @@ func ormColumnName(sf reflect.StructField, n Naming, tag, first string, opts map
 		return "", fmt.Errorf("field %s: the first orm tag token is the column name; did you mean orm:%q? (for a column named %q, write orm:%q)",
 			sf.Name, n.Column(sf.Name)+","+tag, first, "column:"+tag)
 	}
-	if col, ok := opts[OptColumn]; ok {
+	if opts.has(OptColumn) {
+		col := opts.value(OptColumn)
 		if first != "" {
 			return "", fmt.Errorf("field %s: orm tag names the column twice (%q and column:%s)", sf.Name, first, col)
 		}
@@ -206,19 +206,19 @@ func ormColumnName(sf reflect.StructField, n Naming, tag, first string, opts map
 // finalize completes a column's identity from its explicit name (empty for the
 // default under n) and its tag's options. A column named id is a primary key,
 // and an integer key is auto-increment, unless a flag says otherwise.
-func finalize(sf reflect.StructField, n Naming, name string, opts map[OptKey]string) ColumnInfo {
+func finalize(sf reflect.StructField, n Naming, name string, opts tagOptions) ColumnInfo {
 	if name == "" {
 		name = n.Column(sf.Name)
 	}
 	pk := name == "id"
-	if has(opts, OptPK) {
-		pk = flagOn(opts, OptPK)
+	if opts.has(OptPK) {
+		pk = opts.on(OptPK)
 	}
-	auto := pk && !flagOn(opts, OptNoAuto) && isIntKind(derefType(sf.Type).Kind())
-	if has(opts, OptAutoIncrement) {
-		auto = flagOn(opts, OptAutoIncrement)
+	auto := pk && !opts.on(OptNoAuto) && isIntKind(derefType(sf.Type).Kind())
+	if opts.has(OptAutoIncrement) {
+		auto = opts.on(OptAutoIncrement)
 	}
-	return ColumnInfo{Name: name, PK: pk, Auto: auto, Codec: opts[OptCodec]}
+	return ColumnInfo{Name: name, PK: pk, Auto: auto, Codec: opts.value(OptCodec)}
 }
 
 // GormCheck splits a gorm check: value into its constraint name and
@@ -262,11 +262,11 @@ func FieldAccess(sf reflect.StructField) Access {
 	case TagORM:
 		_, rest := ParseList(tag)
 		a := gormAccess(rest)
-		opts := lastOptions(rest)
-		if flagOn(opts, OptReadOnly) {
+		opts := lastOptions(kind, rest)
+		if opts.on(OptReadOnly) {
 			a.Create, a.Update = false, false
 		}
-		if flagOn(opts, OptWriteOnly) {
+		if opts.on(OptWriteOnly) {
 			a.Read = false
 		}
 		return a
@@ -349,11 +349,11 @@ func hasCodec(sf reflect.StructField) bool {
 	switch kind {
 	case TagDB:
 		_, rest := ParseList(tag)
-		return lastOptions(rest)[OptCodec] != ""
+		return lastOptions(kind, rest).value(OptCodec) != ""
 	case TagORM:
-		return lastOptions(kind.Split(tag))[OptCodec] != ""
+		return lastOptions(kind, kind.Split(tag)).value(OptCodec) != ""
 	case TagGorm:
-		return gormOptions(tag)[OptCodec] != ""
+		return gormOptions(tag).value(OptCodec) != ""
 	}
 	return false
 }
@@ -395,21 +395,20 @@ func EmbeddedInfo(sf reflect.StructField) (prefix string, embedded bool) {
 	if structBase(sf.Type, false) == nil || skipped(sf) || hasCodec(sf) {
 		return "", false
 	}
-	var orm, gorm map[OptKey]string
+	var orm, gorm tagOptions
 	if tag, ok := TagORM.Lookup(sf); ok {
-		orm = lastOptions(TagORM.Split(tag))
+		orm = lastOptions(TagORM, TagORM.Split(tag))
 	}
 	if tag, ok := TagGorm.Lookup(sf); ok {
 		gorm = gormOptions(tag)
 	}
-	if !sf.Anonymous && !has(orm, OptEmbedded) && !has(gorm, OptEmbedded) {
+	if !sf.Anonymous && !orm.has(OptEmbedded) && !gorm.has(OptEmbedded) {
 		return "", false
 	}
-	prefix, ok := orm[OptEmbeddedPrefix]
-	if !ok {
-		prefix = gorm[OptEmbeddedPrefix]
+	if orm.has(OptEmbeddedPrefix) {
+		return orm.value(OptEmbeddedPrefix), true
 	}
-	return prefix, true
+	return gorm.value(OptEmbeddedPrefix), true
 }
 
 func implementsScannerOrValuer(ft reflect.Type) bool {

@@ -84,7 +84,7 @@ func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 		switch o.Key {
 		case scan.OptUnique:
 			var err error
-			if out, uniq, err = setUnique(field, o, out, uniq); err != nil {
+			if out, uniq, err = setUnique(field, scan.TagORM, o, out, uniq); err != nil {
 				return nil, err
 			}
 		case scan.OptIndex, scan.OptUniqueIndex:
@@ -114,18 +114,25 @@ func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 // gormIndexDecls parses every `unique`, `index:` and `uniqueIndex:` entry of a
 // gorm tag. An index value is "<name>[,<option>...]"; the honoured options are
 // priority:<n>, unique, class:UNIQUE, where:<predicate> and sort:asc — any
-// other option is an error.
+// other option is an error. As in GORM, the index entries declare nothing when
+// the last index and the last uniqueIndex entry are each empty (see
+// scan.GormIndexed).
 func gormIndexDecls(field, tag string) ([]indexDecl, error) {
 	var out []indexDecl
 	uniq := -1
-	for _, o := range scan.ParseOptions(scan.SplitGormTag(tag)) {
+	opts := scan.ParseOptions(scan.SplitGormTag(tag))
+	indexed := scan.GormIndexed(opts)
+	for _, o := range opts {
 		switch o.Key {
 		case scan.OptUnique:
 			var err error
-			if out, uniq, err = setUnique(field, o, out, uniq); err != nil {
+			if out, uniq, err = setUnique(field, scan.TagGorm, o, out, uniq); err != nil {
 				return nil, err
 			}
 		case scan.OptIndex, scan.OptUniqueIndex:
+			if !indexed {
+				continue
+			}
 			d, err := parseGormIndexValue(field, o.Value)
 			if err != nil {
 				return nil, err
@@ -141,7 +148,7 @@ func parseGormIndexValue(field, v string) (indexDecl, error) {
 	parts := splitEscaped(v, ',')
 	d := indexDecl{name: strings.TrimSpace(parts[0]), priority: defaultIndexPriority}
 	for _, opt := range parts[1:] {
-		ok, ov, _ := strings.Cut(strings.TrimSpace(opt), ":")
+		ok, ov, hasValue := strings.Cut(strings.TrimSpace(opt), ":")
 		ov = strings.TrimSpace(ov)
 		switch scan.IndexOptionKey(ok) {
 		case "":
@@ -152,7 +159,9 @@ func parseGormIndexValue(field, v string) (indexDecl, error) {
 			}
 			d.priority = p
 		case scan.IndexOptUnique:
-			d.unique = true
+			// GORM makes the index unique for a bare unique or any value but an
+			// empty one, unique:false included.
+			d.unique = d.unique || !hasValue || ov != ""
 		case scan.IndexOptClass:
 			if !strings.EqualFold(ov, scan.IndexClassUnique) {
 				return indexDecl{}, fmt.Errorf("orm: field %s: index class %q is not supported (only UNIQUE)", field, ov)
@@ -193,15 +202,20 @@ func splitEscaped(s string, sep byte) []string {
 	return append(out, b.String())
 }
 
-// setUnique applies a unique option to the declarations out, where uniq is the
-// position of the one a previous unique option added, or -1. unique is a flag,
-// so a repeated one takes its last value: the earlier declaration is dropped and
-// a set flag adds one at the end. Any value but a boolean is an error, since a
-// unique index is named with uniqueIndex. It returns the new out and uniq.
-func setUnique(field string, o scan.Option, out []indexDecl, uniq int) ([]indexDecl, int, error) {
-	on, err := scan.ParseFlag(o.Value, o.HasValue)
-	if err != nil {
-		return nil, -1, fmt.Errorf("orm: field %s: unique takes no value (got %q); name a unique index with uniqueIndex:<name>", field, o.Value)
+// setUnique applies a unique option of a tag of the given kind to the
+// declarations out, where uniq is the position of the one a previous unique
+// option added, or -1. unique is a flag, so a repeated one takes its last value:
+// the earlier declaration is dropped and a set flag adds one at the end. In an
+// orm tag any value but a boolean is an error, since a unique index is named
+// with uniqueIndex; a gorm tag reads the value as GORM does (see
+// scan.TagKind.Flag). It returns the new out and uniq.
+func setUnique(field string, kind scan.TagKind, o scan.Option, out []indexDecl, uniq int) ([]indexDecl, int, error) {
+	on := kind.Flag(o)
+	if kind != scan.TagGorm {
+		var err error
+		if on, err = scan.ParseFlag(o.Value, o.HasValue); err != nil {
+			return nil, -1, fmt.Errorf("orm: field %s: unique takes no value (got %q); name a unique index with uniqueIndex:<name>", field, o.Value)
+		}
 	}
 	if uniq >= 0 {
 		out = slices.Delete(out, uniq, uniq+1)

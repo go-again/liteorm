@@ -72,12 +72,24 @@ func (o Option) String() string {
 	return o.Raw
 }
 
-// On reports whether the option, read as a flag, is set: a boolean false (see
-// ParseFlag) turns it off, and any other value, such as gorm's
-// autoCreateTime:milli, leaves it on.
+// On reports whether the option, read as a flag of a db or orm tag, is set: a
+// boolean false (see ParseFlag) turns it off, and any other value leaves it on.
+// A flag of a gorm tag reads differently (see TagKind.Flag).
 func (o Option) On() bool {
 	on, err := ParseFlag(o.Value, o.HasValue)
 	return on || err != nil
+}
+
+// Flag reports whether the flag option o, read from a tag of this kind, is set.
+// A gorm tag reads a flag as GORM does: a bare key sets it, and so does any
+// value but an empty one and false, in any letter case, so primaryKey:0,
+// notNull:off and autoCreateTime:no are set, and primaryKey: is not. A db or orm
+// tag reads it as Option.On does.
+func (k TagKind) Flag(o Option) bool {
+	if k == TagGorm {
+		return !o.HasValue || o.Value != "" && !strings.EqualFold(o.Value, "false")
+	}
+	return o.On()
 }
 
 // ParseOptions parses the entries of a split tag (see ParseList and
@@ -100,26 +112,39 @@ func ParseOptions(entries []string) []Option {
 	return opts
 }
 
-// lastOptions indexes a tag's entries by canonical key; a later occurrence of
-// a key, in any accepted spelling, overrides an earlier one, as in GORM. Every
-// tag reads a repeated option this way.
-func lastOptions(entries []string) map[OptKey]string {
-	m := make(map[OptKey]string, len(entries))
-	for _, o := range ParseOptions(entries) {
-		m[o.Key] = o.Value
-	}
-	return m
+// tagOptions are a tag's options by canonical key, with the kind of tag they
+// come from, which decides how a flag reads (see TagKind.Flag). The zero value
+// holds no option.
+type tagOptions struct {
+	kind TagKind
+	opts map[OptKey]Option
 }
 
-func has(opts map[OptKey]string, key OptKey) bool {
-	_, ok := opts[key]
+// lastOptions indexes the entries of a tag of the given kind by canonical key;
+// a later occurrence of a key, in any accepted spelling, overrides an earlier
+// one, as in GORM. Every tag reads a repeated option this way.
+func lastOptions(kind TagKind, entries []string) tagOptions {
+	t := tagOptions{kind: kind, opts: make(map[OptKey]Option, len(entries))}
+	for _, o := range ParseOptions(entries) {
+		t.opts[o.Key] = o
+	}
+	return t
+}
+
+// has reports whether the tag gives the option key, with or without a value.
+func (t tagOptions) has(key OptKey) bool {
+	_, ok := t.opts[key]
 	return ok
 }
 
-// flagOn reports whether opts holds the flag key and it is set (see Option.On).
-func flagOn(opts map[OptKey]string, key OptKey) bool {
-	v, ok := opts[key]
-	return ok && Option{Value: v, HasValue: true}.On()
+// value returns the value the tag gives the option key, "" for none.
+func (t tagOptions) value(key OptKey) string { return t.opts[key].Value }
+
+// on reports whether the tag gives the flag key and it is set (see
+// TagKind.Flag).
+func (t tagOptions) on(key OptKey) bool {
+	o, ok := t.opts[key]
+	return ok && t.kind.Flag(o)
 }
 
 // ParseList splits a comma-separated tag into its first token (the column name)
@@ -164,24 +189,45 @@ func ParseGormTag(tag string) map[string]string {
 // gormOptions parses a gorm tag into its options by canonical key, so every
 // accepted spelling (primaryKey, primary_key) reads the same. serializer: is
 // GORM's own key, so a value it gives wins over codec: wherever it appears.
-func gormOptions(tag string) map[OptKey]string {
-	m := map[OptKey]string{}
-	serializer := ""
+func gormOptions(tag string) tagOptions {
+	t := tagOptions{kind: TagGorm, opts: map[OptKey]Option{}}
+	var serializer Option
 	for _, o := range ParseOptions(SplitGormTag(tag)) {
-		m[o.Key] = o.Value
+		t.opts[o.Key] = o
 		if strings.EqualFold(o.Raw, GormSerializer) {
-			serializer = o.Value
+			serializer = o
 		}
 	}
-	if serializer != "" {
-		m[OptCodec] = serializer
+	if serializer.Value != "" {
+		t.opts[OptCodec] = serializer
 	}
-	return m
+	return t
 }
 
-// ParseFlag reads the value of a boolean tag option, in any case. A bare flag
-// (hasValue false) and an empty value are true, as are on, true, yes and 1; off,
-// false, no and 0 are false.
+// GormIndexed reports whether the options of a gorm tag (see ParseOptions and
+// SplitGormTag) declare indexes, as GORM reads them: its index and uniqueIndex
+// entries declare indexes when the last index entry or the last uniqueIndex
+// entry is bare or has a value. When each of them is empty (index:), the tag
+// declares no index at all.
+func GormIndexed(opts []Option) bool {
+	last := map[OptKey]Option{}
+	for _, o := range opts {
+		if o.Key == OptIndex || o.Key == OptUniqueIndex {
+			last[o.Key] = o
+		}
+	}
+	for _, o := range last {
+		if !o.HasValue || o.Value != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseFlag reads the value of a boolean option of a db or orm tag, in any
+// case. A bare flag (hasValue false) and an empty value are true, as are on,
+// true, yes and 1; off, false, no and 0 are false; any other value is an error.
+// A gorm tag reads a flag as GORM does instead (see TagKind.Flag).
 func ParseFlag(v string, hasValue bool) (bool, error) {
 	if !hasValue {
 		return true, nil
