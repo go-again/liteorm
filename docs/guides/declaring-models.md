@@ -65,8 +65,8 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `check:EXPR` | a `CHECK` constraint |
 | `index` | index the column (`index:name` for an explicit index name; fields sharing a name form one composite index, ordered by `index:name:priority`) |
 | `uniqueindex` | unique index on the column (`uniqueindex:name[:priority]` for a named, possibly composite, unique index) |
-| `autocreatetime` | stamp to now on Create |
-| `autoupdatetime` | stamp to now on Create, Update, soft Delete and Restore |
+| `autocreatetime` | stamp to now on Create (`autocreatetime:milli` / `:nano` on an integer field: the Unix time in milliseconds / nanoseconds) |
+| `autoupdatetime` | stamp to now on Create, Update, soft Delete and Restore (`autoupdatetime:milli` / `:nano` as for `autocreatetime`) |
 | `soft_delete` | mark the soft-delete timestamp column, a `sql.NullTime`, `*time.Time` or `sql.Null[time.Time]` field (see [soft delete](soft-delete.md)) |
 | `codec:name` | run the field through a registered [field codec](field-codecs.md); a struct, `*struct` or `[]struct` field with a codec is one column, never an association |
 | `readonly` | included in reads, excluded from INSERT/UPDATE |
@@ -89,9 +89,11 @@ A gorm tag's read and write permissions mean what they mean to gorm. `->` makes 
 
 ### Timestamp stamping
 
-`autocreatetime` and `autoupdatetime` work with `time.Time`, `sql.NullTime`, `sql.Null[time.Time]`, and `*time.Time` fields. The `orm` repository stamps them with the current time in UTC; the `query` builder never does.
+`autocreatetime` and `autoupdatetime` work with time fields (`time.Time`, `sql.NullTime`, `sql.Null[time.Time]`, `*time.Time`) and integer fields (any `int` or `uint` type, or a pointer to one). The `orm` repository stamps them with the current time; the `query` builder never does. A time field holds the time in UTC. An integer field holds the Unix time in seconds, or, with the `milli` or `nano` value (`autocreatetime:milli`, `autoupdatetime:nano`, gorm's `autoCreateTime:milli` alike), in milliseconds or nanoseconds; a field with both options takes the `autocreatetime` unit on create. Seconds need an integer of at least 32 bits, milliseconds and nanoseconds one of 64 bits. Any other field type, a unit on a time field, a narrower integer, or an `orm` tag value other than a flag value, `milli` or `nano` is a schema error.
 
-- An `autocreatetime` field is stamped on every insert — `Create`, `CreateInBatches`, `Upsert`, and the insert path of `Save` and `FirstOrCreate` — but only when it is still zero (a zero `time.Time`, an invalid `sql.NullTime` or `sql.Null[time.Time]`, a nil pointer), so a value you set yourself is kept.
+Under `GormNaming`, a `CreatedAt` field without an `autocreatetime` option is stamped as if it had one, and so is an `UpdatedAt` field without an `autoupdatetime` option, when the field is a time or an integer (in seconds) — the names gorm stamps. An explicit option wins: `autocreatetime:false` opts the field out. `NativeNaming` stamps only tagged fields.
+
+- An `autocreatetime` field is stamped on every insert — `Create`, `CreateInBatches`, `Upsert`, and the insert path of `Save` and `FirstOrCreate` — but only when it is still zero (a zero `time.Time`, an invalid `sql.NullTime` or `sql.Null[time.Time]`, a zero integer, a nil pointer), so a value you set yourself is kept.
 - An `autoupdatetime` field is stamped on every insert and every update (`Update`, `Updates`, the update path of `Save`), overwriting its value, and also on a soft `Delete` and on `Restore`, which are `UPDATE`s.
 - Stamping happens after the `Before*` [hooks](hooks.md) run and before the row is encoded, so a `BeforeCreate` hook that sets the created time keeps it, while an updated time a hook sets is overwritten.
 - The field is stamped in memory either way, but under a `Select` [write scope](crud.md#partial-writes-updates-select-omit) its column is written only when you name it.

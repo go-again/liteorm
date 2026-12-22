@@ -70,8 +70,8 @@ type Field struct {
 	HasDefault bool
 	Default    string
 	SoftDelete bool
-	AutoCreate bool   // set to now() on Create (autoCreateTime)
-	AutoUpdate bool   // set to now() on Create, Update, soft Delete and Restore (autoUpdateTime)
+	AutoCreate bool   // set to now() on Create when zero (autocreatetime)
+	AutoUpdate bool   // set to now() on Create, Update, soft Delete and Restore (autoupdatetime)
 	Check      string // CHECK constraint expression, if any
 	// Readable, Creatable, Updatable and Writable are the field's read and write
 	// permissions (orm "readonly"/"writeonly", gorm "->"/"<-"). Reads leave a field
@@ -84,10 +84,12 @@ type Field struct {
 	Creatable  bool
 	Updatable  bool
 	Writable   bool
-	Size       int    // text length ("size:"); 0 is the dialect's default, negative ("size:max") is no limit
-	NoMigrate  bool   // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
-	Codec      string // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
-	sqlType    string // explicit type override (orm/gorm "type:"), else dialect-derived
+	Size       int               // text length ("size:"); 0 is the dialect's default, negative ("size:max") is no limit
+	NoMigrate  bool              // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
+	Codec      string            // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
+	createUnit scan.AutoTimeUnit // the unit an integer AutoCreate field is stamped in
+	updateUnit scan.AutoTimeUnit // the unit an integer AutoUpdate field is stamped in
+	sqlType    string            // explicit type override (orm/gorm "type:"), else dialect-derived
 	dialField  dialect.Field
 	indexDecls []indexDecl // index memberships from the tag, grouped by resolveIndexes
 	idxErr     error       // an index tag that can't be honoured, surfaced by resolveIndexes
@@ -331,6 +333,9 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 			return err
 		}
 	}
+	if err := resolveAutoTimes(sf, &m); err != nil {
+		return fmt.Errorf("orm: model %s: %w", s.Type.Name(), err)
+	}
 	if m.noMigrate {
 		var clash string
 		switch {
@@ -371,7 +376,8 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		GoName: sf.Name, Column: col, Index: idx,
 		PK: ci.PK, Auto: ci.Auto, NotNull: notNull,
 		HasDefault: m.hasDef, Default: m.def, SoftDelete: m.softDelete,
-		AutoCreate: m.autoCreate, AutoUpdate: m.autoUpdate, Check: m.check,
+		AutoCreate: m.autoCreate.on, AutoUpdate: m.autoUpdate.on, Check: m.check,
+		createUnit: m.autoCreate.unit, updateUnit: m.autoUpdate.unit,
 		Readable: m.access.Read, Creatable: m.access.Create, Updatable: m.access.Update,
 		Writable: m.access.Create || m.access.Update, Size: m.size,
 		NoMigrate:  m.noMigrate,
@@ -470,13 +476,21 @@ func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 func tableName(t reflect.Type) string { return scan.TableNameOf(t) }
 
 type fieldMeta struct {
-	notNull, softDelete, hasDef, autoCreate, autoUpdate bool
-	noMigrate                                           bool
-	access                                              scan.Access
-	def, typeOverride, check                            string
-	size                                                int
-	indexes                                             []indexDecl
-	indexErr                                            error
+	notNull, softDelete, hasDef, noMigrate bool
+	autoCreate, autoUpdate                 autoTime
+	access                                 scan.Access
+	def, typeOverride, check               string
+	size                                   int
+	indexes                                []indexDecl
+	indexErr                               error
+}
+
+// autoTime is a field's autocreatetime or autoupdatetime option.
+type autoTime struct {
+	on   bool
+	set  bool              // the tag gives the option, on or off
+	unit scan.AutoTimeUnit // the unit an integer field is stamped in
+	opt  string            // the option as written when it names a unit, else ""
 }
 
 // columnOptions returns the options of a column field's orm tag, else of its
@@ -523,10 +537,23 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 				return m, fmt.Errorf("field %s: size %q is not an integer or max", sf.Name, o.Value)
 			}
 			m.size = n
-		case scan.OptAutoCreateTime:
-			m.autoCreate = o.On()
-		case scan.OptAutoUpdateTime:
-			m.autoUpdate = o.On()
+		case scan.OptAutoCreateTime, scan.OptAutoUpdateTime:
+			on, unit, named, err := scan.ParseAutoTime(o)
+			if err != nil {
+				if kind != scan.TagGorm {
+					return m, fmt.Errorf("field %s: %s: %w", sf.Name, o, err)
+				}
+				on = true // a gorm tag stamps seconds for any other value
+			}
+			at := autoTime{on: on, set: true, unit: unit}
+			if on && named {
+				at.opt = o.String()
+			}
+			if o.Key == scan.OptAutoCreateTime {
+				m.autoCreate = at
+			} else {
+				m.autoUpdate = at
+			}
 		case scan.OptCheck:
 			m.check = o.Value
 			if kind == scan.TagGorm {
@@ -543,6 +570,95 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 	}
 	m.indexes, m.indexErr = fieldIndexDecls(sf)
 	return m, nil
+}
+
+// stampKind is how a field holds an autocreatetime or autoupdatetime stamp.
+type stampKind uint8
+
+const (
+	stampNone stampKind = iota // the field can't hold one
+	stampTime                  // the time itself
+	stampInt                   // the Unix time, in a unit
+)
+
+// stampTimeTypes are the time types a stamp is stored in as is.
+var stampTimeTypes = []reflect.Type{
+	reflect.TypeFor[time.Time](),
+	reflect.TypeFor[*time.Time](),
+	reflect.TypeFor[sql.NullTime](),
+	reflect.TypeFor[sql.Null[time.Time]](),
+}
+
+// stampKindOf returns how a field of type t holds a stamp: a time type of
+// stampTimeTypes, an integer or a pointer to one, or neither.
+func stampKindOf(t reflect.Type) stampKind {
+	if slices.Contains(stampTimeTypes, t) {
+		return stampTime
+	}
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return stampInt
+	}
+	return stampNone
+}
+
+// autoTimeByName are the field names stamped under GormNaming without an
+// autocreatetime or autoupdatetime option: CreatedAt on create, UpdatedAt on
+// create and update.
+const (
+	createdAtField = "CreatedAt"
+	updatedAtField = "UpdatedAt"
+)
+
+// resolveAutoTimes settles m's stamps for sf. Under GormNaming an untagged
+// CreatedAt or UpdatedAt field of a time or integer type is stamped by name;
+// an autocreatetime or autoupdatetime option, on or off, decides instead. A
+// stamp needs a time or integer field, a unit needs an integer one, and the
+// integer must hold the Unix time in its unit: 32 bits for seconds, 64 for
+// milliseconds and nanoseconds.
+func resolveAutoTimes(sf reflect.StructField, m *fieldMeta) error {
+	kind := stampKindOf(sf.Type)
+	if kind != stampNone && scan.ActiveNaming() == scan.GormNaming {
+		if sf.Name == createdAtField && !m.autoCreate.set {
+			m.autoCreate.on = true
+		}
+		if sf.Name == updatedAtField && !m.autoUpdate.set {
+			m.autoUpdate.on = true
+		}
+	}
+	for _, at := range []struct {
+		autoTime
+		key scan.OptKey
+	}{{m.autoCreate, scan.OptAutoCreateTime}, {m.autoUpdate, scan.OptAutoUpdateTime}} {
+		if !at.on {
+			continue
+		}
+		switch kind {
+		case stampNone:
+			return fmt.Errorf("field %s: %s needs a time or integer field, not %s", sf.Name, at.key, sf.Type)
+		case stampTime:
+			if at.opt != "" {
+				return fmt.Errorf("field %s: %s: a unit applies to an integer field; a %s field stores the time itself", sf.Name, at.opt, sf.Type)
+			}
+		case stampInt:
+			t := sf.Type
+			if t.Kind() == reflect.Pointer {
+				t = t.Elem()
+			}
+			need := 64
+			if at.unit == scan.AutoTimeSeconds {
+				need = 32
+			}
+			if t.Bits() < need {
+				return fmt.Errorf("field %s: %s: a %s field can't hold the Unix time in %s; use a %d-bit integer", sf.Name, at.key, sf.Type, at.unit, need)
+			}
+		}
+	}
+	return nil
 }
 
 // validateCodecs fails schema build (and so AutoMigrate) loudly when a field

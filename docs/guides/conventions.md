@@ -86,12 +86,14 @@ There is no naming magic here — the tag is the switch, so the column can be ca
 
 ## Timestamp columns
 
-`autocreatetime` and `autoupdatetime` opt a `time.Time`, `sql.NullTime`, `sql.Null[time.Time]`, or `*time.Time` field into automatic stamping — created-time on `Create`, updated-time on `Create`, `Update`, a soft `Delete` and `Restore` ([stamping rules](declaring-models.md#timestamp-stamping)). These are explicit tags, not name-based magic; a field named `CreatedAt` does nothing special until you tag it:
+`autocreatetime` and `autoupdatetime` opt a time field (`time.Time`, `sql.NullTime`, `sql.Null[time.Time]`, `*time.Time`) or an integer field into automatic stamping — created-time on `Create`, updated-time on `Create`, `Update`, a soft `Delete` and `Restore` ([stamping rules](declaring-models.md#timestamp-stamping)). An integer field holds the Unix time in seconds, or in milliseconds or nanoseconds with `autocreatetime:milli` / `autocreatetime:nano`. Under `NativeNaming` these are explicit tags, not name-based magic; a field named `CreatedAt` does nothing special until you tag it:
 
 ```go
 CreatedAt time.Time `orm:"created_at,autocreatetime"`
 UpdatedAt time.Time `orm:"updated_at,autoupdatetime"`
 ```
+
+Under `GormNaming`, as in gorm, an untagged `CreatedAt` is stamped on create and an untagged `UpdatedAt` on create and update, when the field is a time or an integer; `autocreatetime:false` (or `autoupdatetime:false`) opts such a field out.
 
 ## Where to next
 

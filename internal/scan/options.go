@@ -1,8 +1,11 @@
 package scan
 
 import (
+	"errors"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // OptKey is the canonical key of a tag option (see OptionKey). The orm and gorm
@@ -219,3 +222,65 @@ func IndexOptionKey(raw string) IndexOptKey {
 // IsIndexOption reports whether raw, in any letter case, names a gorm index
 // option.
 func IsIndexOption(raw string) bool { return slices.Contains(indexOptKeys, IndexOptionKey(raw)) }
+
+// AutoTimeUnit is the unit an integer autocreatetime or autoupdatetime field
+// stores the Unix time in. A time field stores the time itself and takes no
+// unit.
+type AutoTimeUnit uint8
+
+const (
+	// AutoTimeSeconds is the unit of a bare autocreatetime or autoupdatetime.
+	AutoTimeSeconds AutoTimeUnit = iota
+	// AutoTimeMillis is the unit the value milli selects.
+	AutoTimeMillis
+	// AutoTimeNanos is the unit the value nano selects.
+	AutoTimeNanos
+)
+
+// The autocreatetime and autoupdatetime values that select a unit, matched in
+// any letter case.
+const (
+	AutoTimeMilli = "milli"
+	AutoTimeNano  = "nano"
+)
+
+// autoTimeUnitNames are the units' names, indexed by unit.
+var autoTimeUnitNames = []string{"seconds", "milliseconds", "nanoseconds"}
+
+// String returns the unit's name: "seconds", "milliseconds" or "nanoseconds";
+// a value outside the set renders as "AutoTimeUnit(n)".
+func (u AutoTimeUnit) String() string {
+	if int(u) < len(autoTimeUnitNames) {
+		return autoTimeUnitNames[u]
+	}
+	return "AutoTimeUnit(" + strconv.Itoa(int(u)) + ")"
+}
+
+// Unix returns t as a Unix time in the unit.
+func (u AutoTimeUnit) Unix(t time.Time) int64 {
+	switch u {
+	case AutoTimeMillis:
+		return t.UnixMilli()
+	case AutoTimeNanos:
+		return t.UnixNano()
+	}
+	return t.Unix()
+}
+
+// ParseAutoTime reads an autocreatetime or autoupdatetime option: a flag value
+// (see ParseFlag) turns it on in seconds or off, and milli or nano turn it on
+// in that unit; unit reports whether the value named one. Any other value is
+// an error.
+func ParseAutoTime(o Option) (on bool, u AutoTimeUnit, unit bool, err error) {
+	switch {
+	case strings.EqualFold(o.Value, AutoTimeMilli):
+		return true, AutoTimeMillis, true, nil
+	case strings.EqualFold(o.Value, AutoTimeNano):
+		return true, AutoTimeNanos, true, nil
+	}
+	on, err = ParseFlag(o.Value, o.HasValue)
+	if err != nil {
+		return false, AutoTimeSeconds, false, errors.New("want on, off, " + AutoTimeMilli + " or " + AutoTimeNano)
+	}
+	return on, AutoTimeSeconds, false, nil
+}

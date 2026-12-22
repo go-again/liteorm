@@ -168,23 +168,30 @@ func filterCols(cols []string, keep func(string) bool) []string {
 	return out
 }
 
-// setAutoTimes stamps time fields: an autoUpdateTime field is always set to now
-// (on create and on update); an autoCreateTime field is set only on create and
-// only when it is still zero, so a caller-provided value is preserved. A field
-// inside a nil embedded struct pointer is zero: the embed is allocated so the
-// field can be stamped.
+// setAutoTimes stamps v's autocreatetime and autoupdatetime fields: an
+// autoupdatetime field is always set to now (on create and on update); an
+// autocreatetime field is set only on create and only when it is still zero, so
+// a caller-provided value is preserved. A time field holds now itself, an
+// integer field the Unix time in its unit (on create, the autocreatetime unit
+// of a field that has both). A field inside a nil embedded struct pointer is
+// zero: the embed is allocated so the field can be stamped.
 func setAutoTimes[T any](s *Schema, v *T, onCreate bool) {
 	now := time.Now().UTC()
 	rv := reflect.ValueOf(v).Elem()
 	for _, f := range s.Fields {
-		if !f.AutoUpdate && (!onCreate || !f.AutoCreate) {
+		create := onCreate && f.AutoCreate
+		if !f.AutoUpdate && !create {
 			continue
 		}
 		fv := allocFieldByIndex(rv, f.Index)
-		if !f.AutoUpdate && !isZeroTimeField(fv) {
+		if !f.AutoUpdate && !isZeroStamp(fv) {
 			continue
 		}
-		setTimeField(fv, now)
+		unit := f.updateUnit
+		if create {
+			unit = f.createUnit
+		}
+		setStamp(fv, now, unit)
 	}
 }
 
@@ -203,7 +210,8 @@ func allocFieldByIndex(v reflect.Value, index []int) reflect.Value {
 	return v
 }
 
-func isZeroTimeField(fv reflect.Value) bool {
+// isZeroStamp reports whether fv, a time or integer field, holds no stamp yet.
+func isZeroStamp(fv reflect.Value) bool {
 	switch x := fv.Interface().(type) {
 	case time.Time:
 		return x.IsZero()
@@ -212,7 +220,25 @@ func isZeroTimeField(fv reflect.Value) bool {
 	case sql.Null[time.Time]:
 		return !x.Valid
 	}
-	return fv.Kind() == reflect.Pointer && fv.IsNil()
+	return fv.IsZero()
+}
+
+// setStamp sets fv, a field of a stampKindOf kind, to now: a time field to now
+// itself, an integer field to now as a Unix time in unit.
+func setStamp(fv reflect.Value, now time.Time, unit scan.AutoTimeUnit) {
+	if stampKindOf(fv.Type()) == stampInt {
+		if fv.Kind() == reflect.Pointer {
+			fv.Set(reflect.New(fv.Type().Elem()))
+			fv = fv.Elem()
+		}
+		if n := unit.Unix(now); fv.CanInt() {
+			fv.SetInt(n)
+		} else {
+			fv.SetUint(uint64(n))
+		}
+		return
+	}
+	setTimeField(fv, now)
 }
 
 func setTimeField(fv reflect.Value, now time.Time) {
