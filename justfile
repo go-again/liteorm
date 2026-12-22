@@ -74,19 +74,15 @@ test-race:
 # Every static check (CI parity).
 lint: work-check fmt-check vet golangci modernize tidy-check license-check
 
-# Reject an out-of-repo `use` entry in the committed go.work. A local overlay for
-# building against a sibling checkout (e.g. `use ../../sqlite`) must stay local —
-# committed, it would break CI, whose checkout has no such sibling, and silently
-# skew the gated module set.
+# A local overlay for building against a sibling checkout (e.g. `use
+# ../../sqlite`) must stay local — committed, it would break CI, whose checkout
+# has no such sibling, and silently skew the gated module set. go.work's
+# version-specific replaces must match the versions the modules require, or the
+# go command fetches the intra-repo modules from the proxy.
+
+# Check go.work: in-repo paths only, replaces in step with the requires.
 work-check:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    bad=$(awk '/^use \(/{f=1;next} /^\)/{f=0;next} f{gsub(/[ \t]/,"");if($0~/^\.\./)print}' go.work)
-    if [ -n "$bad" ]; then
-        echo "go.work lists out-of-repo modules (keep these in a local overlay, not committed):"
-        echo "$bad"; exit 1
-    fi
-    echo "workspace ok"
+    @python3 dev/work-check.py
 
 # go vet across every module.
 vet:

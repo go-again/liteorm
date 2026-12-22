@@ -24,3 +24,16 @@ use (
 	./examples/vault
 	./gen
 )
+
+// Development only: resolve every published module from this checkout at the
+// version the modules require, so a build never fetches an intra-repo module
+// (dev/pin.py moves these versions with the requires; just work-check checks them).
+replace (
+	liteorm.org v0.14.0 => .
+	liteorm.org/dialect/mssql v0.14.0 => ./dialect/mssql
+	liteorm.org/dialect/mysql v0.14.0 => ./dialect/mysql
+	liteorm.org/dialect/postgres v0.14.0 => ./dialect/postgres
+	liteorm.org/dialect/sqlite v0.14.0 => ./dialect/sqlite
+	liteorm.org/dialect/sqlite/vault v0.14.0 => ./dialect/sqlite/vault
+	liteorm.org/gen v0.14.0 => ./gen
+)

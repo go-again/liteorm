@@ -41,7 +41,7 @@ codec/            field codecs (json, gob, unixtime, Register) applied by the sh
 log/              the slog handler behind liteorm's query logging
 ```
 
-**Separate modules (own `go.mod` with no `replace` directives; `go.work` resolves the siblings in development):**
+**Separate modules (own `go.mod` with no `replace` directives; in development `go.work` uses them and replaces each published one, at the required version, with its directory):**
 
 - `gen/` — codegen: typed columns, models, SQL→Go, the gorm porter.
 - `dialect/sqlite` — wraps the sibling `gosqlite.org`; `/search` (vector + FTS5 + RRF), `/lob` (chunked large objects) and `/changeset` (SESSION ext) are sub-packages of this module so they add no deps to plain-backend users.

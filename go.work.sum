@@ -156,13 +156,6 @@ gosqlite.org/vfs/crypto v0.12.0/go.mod h1:YR2yZnWqD/xFHNMe5Wbl8jiRq08ZyW6OrF71Ae
 gosqlite.org/vfs/crypto v0.14.0/go.mod h1:T/SbYQJWSwlHqLT3DesElIuBnGC08CFFIOhxF3IvFIM=
 gosqlite.org/vfs/vault v0.12.0/go.mod h1:Du8qHhBfmgWebqvNS8i1qi38Hxy+hxEl2al16hsPadw=
 gosqlite.org/vfs/vault v0.14.0/go.mod h1:lDcEcV085yhCtnlU0JxZiIPmLRYKFhIwtAeuBjRdOJQ=
-liteorm.org v0.14.0/go.mod h1:Tnu4gqWI9LoTeB10nFXKOCe9bnJyXRVGzOmMj5Exy+s=
-liteorm.org/dialect/mssql v0.14.0/go.mod h1:xJ6M+yiL9sowGxi+6a5PzgYrObWKhe+B/7OHBFkjrJg=
-liteorm.org/dialect/mysql v0.14.0/go.mod h1:14+/5lHNOn5e7/SOniWe9Zw8/oJDJtblvs9GAPIRdMs=
-liteorm.org/dialect/postgres v0.14.0/go.mod h1:If6CICcb/vKJiRucIFIdtXPtsjz9pinF/+fh/cGlgEM=
-liteorm.org/dialect/sqlite v0.14.0/go.mod h1:TD/JX4Y9xhHqBT8r3qRjjIhdX63lAR5OzxWhDLNCInc=
-liteorm.org/dialect/sqlite/vault v0.14.0/go.mod h1:8rqjBwyXRF4JlMecwOHYwdA4Ryvv6LidPr9DaeiRw+s=
-liteorm.org/gen v0.14.0/go.mod h1:w2repeE281022/zFMxZ9A1bWQVrUUW5yn/Xw09uQ7Kk=
 lukechampine.com/blake3 v1.4.1/go.mod h1:QFosUxmjB8mnrWFSNwKmvxHpfY72bmD2tQ0kBMM3kwo=
 lukechampine.com/blake3 v1.5.3/go.mod h1:+mObCTICmKFFJzAZ+4qqw23+LrWOuO+Zfj3DQiNQFXs=
 lukechampine.com/uint128 v1.2.0/go.mod h1:c4eWIwlEGaxC/+H1VguhU4PHXNWDCDMUlWdIWl2j1gk=

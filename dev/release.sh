@@ -6,8 +6,9 @@
 #                                     push commands without running them
 #
 # Steps: require a clean tree and unused tags; pin every intra-repo liteorm.org
-# require in every workspace module to VERSION (dev/pin.py); tidy and check every
-# module; run the build, test, lint and example gates; commit the go.mod changes;
+# require in every workspace module, and go.work's matching replaces, to VERSION
+# (dev/pin.py), so the workspace keeps building from the checkout; tidy and check every
+# module; run the build, test, lint and example gates; commit the version changes;
 # tag each publishable module at that one commit, in dependency order (the root
 # as VERSION, a submodule as <dir>/VERSION).
 #
@@ -56,11 +57,11 @@ echo "→ gates: build, test, lint, examples"
 just build test lint examples
 
 echo
-echo "→ go.mod / go.sum changes:"
-git diff --stat -- '*go.mod' '*go.sum'
-if ! git diff --quiet -- . ':(exclude)*go.mod' ':(exclude)*go.sum'; then
-    echo "✗ the release changed files other than go.mod/go.sum:" >&2
-    git diff --stat -- . ':(exclude)*go.mod' ':(exclude)*go.sum' >&2
+echo "→ go.mod / go.sum / go.work changes:"
+git diff --stat -- '*go.mod' '*go.sum' go.work
+if ! git diff --quiet -- . ':(exclude)*go.mod' ':(exclude)*go.sum' ':(exclude)go.work'; then
+    echo "✗ the release changed files other than go.mod/go.sum/go.work:" >&2
+    git diff --stat -- . ':(exclude)*go.mod' ':(exclude)*go.sum' ':(exclude)go.work' >&2
     exit 1
 fi
 
