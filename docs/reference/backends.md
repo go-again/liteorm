@@ -43,10 +43,10 @@ The MySQL backend runs over go-sql-driver/mysql via `database/sql`.
 ```go
 import "liteorm.org/dialect/mysql"
 
-db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname?parseTime=true")
+db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname")
 ```
 
-The DSN is the go-sql-driver/mysql format. `Open` always turns on `clientFoundRows` (overriding `clientFoundRows=false`), so rows affected counts the rows a write matched, including rows rewritten with their current values, as on every other backend.
+The DSN is the go-sql-driver/mysql format. `Open` always turns on `clientFoundRows` (overriding `clientFoundRows=false`), so rows affected counts the rows a write matched, including rows rewritten with their current values, as on every other backend. It also always turns on `parseTime` (overriding `parseTime=false`), so `DATETIME` and `TIMESTAMP` columns scan into `time.Time`. The driver's `loc` option (UTC by default) is the zone times are written and read in; keep UTC so the stored wall clock is the instant.
 
 ### SQL Server
 

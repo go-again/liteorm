@@ -84,15 +84,17 @@ See [Postgres features](postgres.md) for LISTEN/NOTIFY, typed JSONB and array pr
 
 ## MySQL
 
-The MySQL backend runs over go-sql-driver/mysql via `database/sql`. The DSN is the go-sql-driver format — include `parseTime=true` so `time.Time` columns scan correctly:
+The MySQL backend runs over go-sql-driver/mysql via `database/sql`. The DSN is the go-sql-driver format:
 
 ```go
 import "liteorm.org/dialect/mysql"
 
-db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname?parseTime=true")
+db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname")
 ```
 
 `Open` always turns on the driver's `clientFoundRows` option, and overrides `clientFoundRows=false` in the DSN: a write's rows affected is the number of rows it matched, counting a row rewritten with its current values, as on every other backend. LiteORM depends on that count, so an `Update` of an unchanged row succeeds rather than returning `liteorm.ErrNoRows`.
+
+`Open` also always turns on `parseTime` (overriding `parseTime=false`), so `DATETIME` and `TIMESTAMP` columns scan into `time.Time`. The driver's `loc` option is the zone a `time.Time` is converted to when written and the zone a stored value is read back in; it defaults to UTC. Keep that default: the stored wall clock is then the instant, whatever the zone of the process or of the value you write. With `loc=Local`, the stored values depend on the zone of the process that wrote them.
 
 ## SQL Server
 
