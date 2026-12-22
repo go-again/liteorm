@@ -213,13 +213,85 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 	}
 
 	content, notes := portGormContent(fieldName, gormContent, plan.softDelete)
-	if isModel && content != "-" && !explicitRelationKeys(gormContent) {
+	use := fieldUse(field)
+	column := use == useSerialized || use == useRelation && !p.decls.isRelation(field, gormContent)
+	if !column && content != "-" {
+		// Every token of an embed's or relation's orm tag is an option.
+		_, content, _ = strings.Cut(content, ",")
+	}
+	if isModel && use == useRelation && content != "-" && !explicitRelationKeys(gormContent) {
 		if fk := relationFK(model, st, field, p.decls); fk != "" {
-			content += "," + scan.OptFK + ":" + fk
+			content = joinOptions(content, scan.OptFK+":"+fk)
 		}
+	}
+	if existing, ok := tagLookup(field, "orm"); ok {
+		content = mergeOrmContent(existing, content, column)
 	}
 	plan.retag, plan.tag, plan.notes = true, rewriteTag(field.Tag, content), notes
 	return plan
+}
+
+// isRelation reports whether a named field holding no codec and not embedded
+// is an association rather than a column: its type is a struct declared in the
+// ported files, or its gorm tag declares relation keys.
+func (d *typeDecls) isRelation(field *ast.Field, gormContent string) bool {
+	if d.structs[d.typeName(field.Type)] != nil && columnKind(field.Type, d) != scalarColumn {
+		return true
+	}
+	return slices.ContainsFunc(gormEntries(gormContent), func(e gormEntry) bool { return relationKeys[e.key] })
+}
+
+// relationKeys are the gorm options that only a relation field carries.
+var relationKeys = map[string]bool{
+	scan.OptFK: true, scan.OptReferences: true, scan.OptM2M: true, scan.OptJoinFK: true,
+	scan.OptJoinRef: true, scan.OptPolymorphic: true, scan.OptPolymorphicID: true,
+	scan.OptPolymorphicType: true, scan.OptPolymorphicValue: true, scan.OptConstraint: true,
+}
+
+// joinOptions joins non-empty orm tag parts with commas.
+func joinOptions(parts ...string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), ",")
+}
+
+// mergeOrmContent merges ported orm-tag content into the orm tag a field
+// already carries, so the field keeps one orm key. column says whether each
+// content starts with the column name. The existing tag wins every conflict:
+// its column name (when it gives one), an option it sets (a ported option with
+// the same key is dropped; noauto and autoincrement count as one key), and a
+// skip on either side (the existing tag's content is kept whole).
+func mergeOrmContent(existing, ported string, column bool) string {
+	exParts, poParts := strings.Split(existing, ","), strings.Split(ported, ",")
+	var exName, poName string
+	if column {
+		exName, exParts = strings.TrimSpace(exParts[0]), exParts[1:]
+		poName, poParts = strings.TrimSpace(poParts[0]), poParts[1:]
+	}
+	if exName == "-" || ported == "-" {
+		return existing
+	}
+	conflictKey := func(part string) string {
+		k, _, _ := strings.Cut(part, ":")
+		if k = scan.OptionKey(k); k == scan.OptNoAuto {
+			return scan.OptAutoIncrement
+		}
+		return k
+	}
+	set := map[string]bool{}
+	for _, part := range exParts {
+		set[conflictKey(part)] = true
+	}
+	opts := slices.DeleteFunc(poParts, func(part string) bool { return set[conflictKey(part)] })
+	opts = append(opts, exParts...)
+	if !column {
+		return joinOptions(opts...)
+	}
+	if name := cmp.Or(exName, poName); name != "" {
+		return joinOptions(append([]string{name}, opts...)...)
+	}
+	if rest := joinOptions(opts...); rest != "" {
+		return "," + rest
+	}
+	return existing
 }
 
 // applyField records the edits and notes of a field's plan.
@@ -616,8 +688,9 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 }
 
 // rewriteTag rebuilds the raw struct-tag literal (with backticks), replacing the
-// gorm key with orm:"ormContent" and preserving any other keys (json, …). When
-// ormContent is empty the gorm key is dropped.
+// gorm and orm keys with one orm:"ormContent", at the first of their positions,
+// and preserving any other keys (json, …). When ormContent is empty both keys
+// are dropped.
 func rewriteTag(tag *ast.BasicLit, ormContent string) string {
 	var inner string
 	if tag != nil {
@@ -627,16 +700,13 @@ func rewriteTag(tag *ast.BasicLit, ormContent string) string {
 	wroteOrm := false
 	for _, p := range parseStructTagPairs(inner) {
 		switch p.key {
-		case "gorm":
-			if ormContent != "" {
+		case "gorm", "orm":
+			if ormContent != "" && !wroteOrm {
 				out = append(out, fmt.Sprintf("orm:%q", ormContent))
-				wroteOrm = true
 			}
+			wroteOrm = true
 		default:
 			out = append(out, fmt.Sprintf("%s:%q", p.key, p.value))
-			if p.key == "orm" {
-				wroteOrm = true
-			}
 		}
 	}
 	if !wroteOrm && ormContent != "" {

@@ -130,9 +130,10 @@ This complements the annotation-based generator: the plugin is zero-annotation b
 
 The output keeps gorm's names. A ported model has no gorm tags left (apart from a field that keeps its gorm tag, below), so LiteORM names it with its default naming, which differs from gorm's for runs of capitals (`TLSMode` is `tlsmode` natively, `tls_mode` in gorm) and for table names (singular natively, gorm's plurals in gorm). The porter writes gorm's name out wherever the two differ:
 
-- every rewritten tag starts with gorm's column name: ``TLSMode string `gorm:"not null"` `` → `orm:"tls_mode,notnull"`;
+- every rewritten tag of a column starts with gorm's column name: ``TLSMode string `gorm:"not null"` `` → `orm:"tls_mode,notnull"`; the tag of an embedded or relation field has no column name, since every token of it is an option (``Home Address `gorm:"embedded;embeddedPrefix:home_"` `` → `orm:"embedded,embeddedprefix:home_"`, ``Company Company `gorm:"foreignKey:CompanyID"` `` → `orm:"fk:CompanyID"`);
+- a field that carries an `orm` tag beside its `gorm` tag keeps one `orm` key: the gorm options are merged into it, and the existing `orm` tag wins a conflict — its column name, any option it sets (`noauto` and `autoincrement` count as one), and a `-` on either side, which keeps the `orm` tag as it is: `` `gorm:"size:64;not null" orm:"name,size:32"` `` → `orm:"name,notnull,size:32"`;
 - an untagged column field of a model gains one: `APIKey string` → `orm:"api_key"` (fields named the same either way stay untagged);
-- a relation field gains `fk:` when gorm's key differs from the one LiteORM would infer: `ALBSnippet ALBSnippet` → `orm:"fk:alb_snippet_id"`;
+- a relation field gains `fk:` when gorm's key differs from the one LiteORM would infer: `ALBSnippet ALBSnippet` → `orm:"fk:alb_snippet_id"`; an embedded field and a field stored through a serializer are not relations and gain none;
 - a model gains a `TableName()` returning gorm's table, unless it already declares one or inherits one: `func (ALBSnippet) TableName() string { return "alb_snippets" }`.
 
 The porter only sees the source you give it. Port a package's model files together with `gen.PortPackage`, so a base struct in its own file is resolved. A type it can't see (another package, or a file left out) is reported in the notes rather than guessed at. A type declared in two of the files (build-tagged variants) is ported by its later declaration only and reported, so port each variant on its own.

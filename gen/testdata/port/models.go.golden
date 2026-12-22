@@ -14,12 +14,12 @@ type APIUser struct {
 	OwnerID    uint
 	ALBOwner   *APIToken  `orm:"fk:alb_owner_id"`
 	ALBOwnerID uint       `orm:"alb_owner_id"`
-	Tokens     []APIToken `orm:"tokens,fk:OwnerID,references:ID"`
-	Roles      []Role     `orm:"roles,m2m:user_roles,joinfk:UserID,joinref:RoleID"`
+	Tokens     []APIToken `orm:"fk:OwnerID,references:ID"`
+	Roles      []Role     `orm:"m2m:user_roles,joinfk:UserID,joinref:RoleID"`
 	Place      geo.Point
 	HTTPPlace  geo.Point
-	Home       Audit        `orm:"home,embedded,embeddedprefix:home_,fk:api_user_id"`
-	Extra      Payload      `orm:"extra,codec:json,fk:api_user_id"`
+	Home       Audit        `orm:"embedded,embeddedprefix:home_"`
+	Extra      Payload      `orm:"extra,codec:json"`
 	Meta       Payload      `orm:"meta,codec:json"`
 	Gone       sql.NullTime `orm:"gone,soft_delete"`
 	RemovedAt  sql.NullTime `orm:"removed_at,soft_delete"`
@@ -60,7 +60,7 @@ type Rule struct {
 	Off     int      `orm:"off,size:max"`
 	Esc     string   `orm:"esc,default:'a;b'"`
 	Title   string
-	Both    string `orm:"both,size:8" orm:"both"`
+	Both    string `orm:"both,size:8"`
 }
 
 // TableName returns the table GORM created for Rule.
