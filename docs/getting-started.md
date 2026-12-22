@@ -33,10 +33,11 @@ Other backends open from a DSN (Postgres uses the native pgx protocol):
 ```go
 import "liteorm.org/dialect/postgres"
 
+// sslmode=disable suits a local development server; use TLS for a remote one.
 db, err := postgres.Open(ctx, "postgres://user:pw@localhost/app?sslmode=disable")
 ```
 
-See [Backends](reference/backends.md) for every DSN shape.
+See [Backends](reference/backends.md) for every DSN shape and [Security](guides/security.md#encryption-in-transit) for TLS settings.
 
 ## Your first query
 

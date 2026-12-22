@@ -77,7 +77,7 @@ The Postgres backend runs over the native pgx API (pgxpool), giving the binary p
 ```go
 import "liteorm.org/dialect/postgres"
 
-db, err := postgres.Open(ctx, "postgres://user:pass@host:5432/dbname?sslmode=disable")
+db, err := postgres.Open(ctx, "postgres://user:pass@host:5432/dbname?sslmode=verify-full")
 ```
 
 See [Postgres features](postgres.md) for LISTEN/NOTIFY, typed JSONB and array predicates, and bulk insert with `CopyFrom`.
@@ -89,7 +89,7 @@ The MySQL backend runs over go-sql-driver/mysql via `database/sql`. The DSN is t
 ```go
 import "liteorm.org/dialect/mysql"
 
-db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname")
+db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname?tls=true")
 ```
 
 `Open` always turns on the driver's `clientFoundRows` option, and overrides `clientFoundRows=false` in the DSN: a write's rows affected is the number of rows it matched, counting a row rewritten with its current values, as on every other backend. LiteORM depends on that count, so an `Update` of an unchanged row succeeds rather than returning `liteorm.ErrNoRows`.
@@ -103,7 +103,7 @@ The SQL Server backend runs over go-mssqldb via `database/sql`. The DSN is a `sq
 ```go
 import "liteorm.org/dialect/mssql"
 
-db, err := mssql.Open(ctx, "sqlserver://user:pass@host:1433?database=dbname")
+db, err := mssql.Open(ctx, "sqlserver://user:pass@host:1433?database=dbname&encrypt=true")
 ```
 
 ## Passing options at open time
@@ -122,7 +122,7 @@ These options apply to the connection and to every transaction opened from it. T
 
 ## Driver settings and pools
 
-The server backends take their driver configuration inside the DSN — TLS, timeouts and driver flags are DSN parameters, so there is no separate config struct to pass. Size the connection pool of any backend with the portable `liteorm.WithPool(maxOpen, maxIdle, maxLifetime)` option: at most `maxOpen` connections open at once, at most `maxIdle` kept idle, and each closed once it has been open for `maxLifetime`. A zero value leaves that setting as it was:
+The server backends take their driver configuration inside the DSN — TLS, timeouts and driver flags are DSN parameters, so there is no separate config struct to pass. The examples above turn on verified TLS (`sslmode=verify-full`, `tls=true`, `encrypt=true`); none of the drivers verifies the server certificate by default, so set these for any remote server. `sslmode=disable` or `encrypt=disable` is for a local development server only; see [Encryption in transit](security.md#encryption-in-transit) for each driver's default and private-CA settings. Size the connection pool of any backend with the portable `liteorm.WithPool(maxOpen, maxIdle, maxLifetime)` option: at most `maxOpen` connections open at once, at most `maxIdle` kept idle, and each closed once it has been open for `maxLifetime`. A zero value leaves that setting as it was:
 
 ```go
 db, err := mysql.Open(ctx, dsn,

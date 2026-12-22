@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://github.com/liteorm/.github/raw/main/profile/logo.png" alt="LiteORM" width="128" />
+<img src="https://liteorm.com/logo.png" alt="LiteORM" width="128" />
 
 # LiteORM
 

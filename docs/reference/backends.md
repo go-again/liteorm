@@ -31,10 +31,10 @@ The Postgres backend runs over the native pgx API (pgxpool), giving the binary p
 ```go
 import "liteorm.org/dialect/postgres"
 
-db, err := postgres.Open(ctx, "postgres://user:pass@host:5432/dbname?sslmode=disable")
+db, err := postgres.Open(ctx, "postgres://user:pass@host:5432/dbname?sslmode=verify-full")
 ```
 
-The DSN is a libpq connection string or URL, as accepted by pgx. Like every server backend, `Open` connects before returning, so an unreachable server or a bad DSN is an error from `Open`. See [Postgres features](../guides/postgres.md) for LISTEN/NOTIFY, JSONB, arrays, and bulk insert.
+The DSN is a libpq connection string or URL, as accepted by pgx. The server examples on this page turn on verified TLS for a remote server (`sslmode=verify-full`, `tls=true`, `encrypt=true`); see [Encryption in transit](../guides/security.md#encryption-in-transit) for each driver's default. Like every server backend, `Open` connects before returning, so an unreachable server or a bad DSN is an error from `Open`. See [Postgres features](../guides/postgres.md) for LISTEN/NOTIFY, JSONB, arrays, and bulk insert.
 
 ### MySQL
 
@@ -43,7 +43,7 @@ The MySQL backend runs over go-sql-driver/mysql via `database/sql`.
 ```go
 import "liteorm.org/dialect/mysql"
 
-db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname")
+db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname?tls=true")
 ```
 
 The DSN is the go-sql-driver/mysql format. `Open` always turns on `clientFoundRows` (overriding `clientFoundRows=false`), so rows affected counts the rows a write matched, including rows rewritten with their current values, as on every other backend. It also always turns on `parseTime` (overriding `parseTime=false`), so `DATETIME` and `TIMESTAMP` columns scan into `time.Time`. The driver's `loc` option (UTC by default) is the zone times are written and read in; keep UTC so the stored wall clock is the instant.
@@ -55,7 +55,7 @@ The SQL Server backend runs over microsoft/go-mssqldb via `database/sql`.
 ```go
 import "liteorm.org/dialect/mssql"
 
-db, err := mssql.Open(ctx, "sqlserver://user:pass@host:1433?database=dbname")
+db, err := mssql.Open(ctx, "sqlserver://user:pass@host:1433?database=dbname&encrypt=true")
 ```
 
 The DSN is the go-mssqldb format: a `sqlserver://` URL or the ADO-style `server=…;user id=…;password=…;database=…` form.
