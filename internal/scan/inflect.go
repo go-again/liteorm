@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"liteorm.org/internal/generation"
 )
 
 // irregularPlurals overrides the rule-based pluralizer for words English doesn't
@@ -19,7 +21,7 @@ func RegisterPlural(singular, plural string) {
 	irregularPlurals.Store(singular, plural)
 	registeredMu.Lock()
 	defer registeredMu.Unlock()
-	defer generation.Add(1)
+	defer generation.Advance()
 	for i, p := range registeredPlurals {
 		if p.singular == singular {
 			registeredPlurals[i].plural = plural

@@ -1,6 +1,6 @@
 # Backends
 
-LiteORM ships four backends. The query and orm front-ends are portable across all of them; what differs is how you open each one, its DSN shape, and which optional SQL capabilities it advertises. Each backend lives in its own `liteorm.org/dialect/...` package and returns a `*liteorm.DB` carrying the matching dialect.
+LiteORM ships four backends. The query and orm front-ends are portable across all of them; what differs is how you open each one, its DSN shape, which optional SQL capabilities it advertises, and [a few behaviours](#differences-to-plan-for) that come from the server itself. Each backend lives in its own `liteorm.org/dialect/...` package and returns a `*liteorm.DB` carrying the matching dialect.
 
 ## Opening each backend
 
@@ -18,7 +18,7 @@ db, err := sqlite.Open(ctx, "app.db") // a path, a file: URI, ":memory:", or a q
 //   sqlite.OpenConfig(ctx, cfg)                 // full gosqlite.Config: custom VFS, pragmas, pooling
 ```
 
-The DSN is a filesystem path, a `file:` URI (`file:app.db?mode=ro`, whose query parameters configure the driver; see [connecting](../guides/connecting.md#sqlite)), or `:memory:` for an in-memory database shared by the handle's connections; a URL whose scheme is not `file` (such as `quicsql://host:7777/app`) opens a remote server instead (below). SQLite is the only backend with the advanced search and changeset extensions — see [SQLite search](../guides/sqlite-search.md) and [SQLite changesets](../guides/sqlite-changeset.md).
+The DSN is a filesystem path, a `file:` URI (`file:app.db?mode=ro`, whose query parameters configure the driver; see [connecting](../guides/connecting.md#sqlite)), or `:memory:` for an in-memory database shared by the handle's connections; a DSN that starts with a URL scheme other than `file` (such as `quicsql://host:7777/app`) opens a remote server instead (below). SQLite is the only backend with the advanced search and changeset extensions — see [SQLite search](../guides/sqlite-search.md) and [SQLite changesets](../guides/sqlite-changeset.md).
 
 **Remote (quicSQL).** The same SQLite dialect can target a remote server — [quicSQL](https://quicsql.net) — through a `quicsql://` DSN or `sqlite.WrapDB`, with the identical capability set below. Which search, large-object and changeset calls work remotely: see [Remote feature scope](../guides/quicsql.md#remote-feature-scope).
 
@@ -118,6 +118,53 @@ A few notes on reading this table:
 - **Partial and functional indexes** (`FeatPartialIndex`, `FeatFunctionalIndex`) — a soft-delete model's unique index is a partial index where the dialect has them, else a functional one, else (MariaDB, MySQL before 8.0.13, detected by `mysql.Open`) a plain unique index over all rows; see [soft delete](../guides/soft-delete.md#mariadb-and-mysql-before-8013-a-soft-deleted-value-cant-be-reused).
 - **INTERSECT / EXCEPT** — SQLite, Postgres, and SQL Server; left off MySQL (supported only since 8.0.31). **LATERAL** and **`DISTINCT ON`** are Postgres-only; **`UPDATE … FROM`** is everywhere except MySQL (which uses `UPDATE … JOIN`).
 - **LISTEN/NOTIFY** — Postgres-only; see [Postgres features](../guides/postgres.md).
+
+## Differences to plan for
+
+The front-ends hide most differences between the backends. The ones below remain, because they come from the server's own comparison rules, types or transactions, or from SQL you write yourself. They matter when one program runs on several backends, or when tests run on SQLite and production doesn't.
+
+### Comparing text
+
+`=`, `IN`, `DISTINCT`, `GROUP BY`, a unique index and `LIKE` (behind `Like`, `Contains`, `HasPrefix` and `HasSuffix`) compare text by the column's collation. LiteORM doesn't set one, so a column gets the database's default. With each server's stock default:
+
+| | SQLite | Postgres | MySQL (`utf8mb4_0900_ai_ci`) | SQL Server (`SQL_Latin1_General_CP1_CI_AS`) |
+| --- | --- | --- | --- | --- |
+| `'abc' = 'ABC'` | no | no | yes | yes |
+| `'abc'` matches `LIKE 'AB%'` | yes (ASCII letters only) | no | yes | yes |
+| `'a' = 'ä'` | no | no | yes | no |
+| `'abc' = 'abc '` (trailing space) | no | no | no | yes |
+| `'' = '😀'` | no | no | no | yes |
+
+- **Case and accents.** A unique column that holds `c1` accepts `C1` on SQLite and Postgres and refuses it with `liteorm.ErrUnique` on MySQL and SQL Server. For the same answer everywhere, store the value in one canonical form (lower-case an email address before you write it and before you look it up). To make MySQL or SQL Server compare exactly, give the database or the column a case- and accent-sensitive collation, such as `utf8mb4_0900_as_cs` or `Latin1_General_100_CS_AS_SC`. For a case-insensitive search on Postgres, compare `LOWER(name)` with a lower-cased value.
+- **Emoji on SQL Server.** Under the default collation, characters outside the Basic Multilingual Plane (emoji, some CJK) have no weight: `Eq("😀")` also matches an empty string and every other emoji, `Contains("😀")` matches every row, and a unique index refuses a second emoji-only value. The stored text is intact. Use a collation whose name ends in `_SC`, such as `Latin1_General_100_CI_AS_SC`, for a column that holds such text.
+- **Trailing spaces.** SQL Server ignores them in `=` and in a unique index under every collation; trim the value before you write it.
+
+### Values
+
+- **Invalid UTF-8 and NUL in a string.** Postgres and MySQL refuse a string that is not valid UTF-8, SQL Server stores U+FFFD in place of the bad bytes without an error, and SQLite stores the bytes as they are. Postgres also refuses a string holding a NUL byte, which the others store. Check untrusted text with `utf8.ValidString`, and keep arbitrary bytes in a `[]byte` field.
+- **Decimals on SQLite.** SQLite has no exact decimal type. A `string` field on a column declared `decimal` or `numeric` is stored there as a number: `12345678901234.1234` reads back as `1.2345678901234123e+13`, `1e3` as `1000`, and text that isn't a number is stored without an error. The other backends keep the digits, round to the declared scale, pad to it (`1.5` reads back as `1.5000` in a `decimal(20,4)` column) and refuse text that isn't a number. For exact amounts on every backend, store an integer count of the smallest unit in an `int64` field; to keep the digits as written on SQLite, declare the column `text`, which then compares as text.
+- **Text longer than its column.** A string longer than the column's `size` (255 when no `size` is given) is an error on MySQL and SQL Server; SQLite and Postgres create a `TEXT` column, which has no limit. The error is the driver's own and matches no liteorm sentinel, so check the length before you write, or declare `size:max`.
+
+### Transactions
+
+- **After a failed statement.** On Postgres any error aborts the transaction: every later statement fails with SQLSTATE `25P02`, and `Commit` returns an error and rolls back. SQL Server does the same after some errors, such as text that doesn't convert to the column's type, and lets the transaction continue after a constraint violation. On SQLite and MySQL a constraint violation undoes only its own statement. Return the error from the transaction, or run a statement that may fail in a [savepoint](../guides/transactions.md#nested-transactions-are-savepoints), whose rollback leaves the transaction usable after a constraint violation on every backend.
+
+### Writes and raw SQL
+
+- **An upsert that changes nothing.** When the conflicting row already holds the values an `Upsert` writes, SQLite, Postgres and SQL Server read its key back into the model and MySQL leaves the model's key as it was. Look the row up by its unique column when you need its key.
+- **Integer division in raw SQL.** In an expression you write (`PluckExpr`, `Raw`, a `Where` fragment), `7 / 2` is `3` on SQLite, Postgres and SQL Server and `3.5` on MySQL. Write `7 / 2.0` for the fraction; MySQL's `7 DIV 2` gives the integer.
+
+### Closing
+
+- **`Close` while connections are in use.** On Postgres `Close` waits until every connection is back in the pool, so an open transaction, unfinished rows or an open `Listener` blocks it: end them first. The other backends don't wait, and work in progress can finish. A SQLite database that is in memory, encrypted or a vault can't be released meanwhile, so its `Close` returns an error wrapping `gosqlite.org/vfs.ErrInUse`; call it again once that work has ended.
+
+### Handled for you
+
+These differ between the servers but not through LiteORM:
+
+- **NULLs in `OrderBy`** sort in the same place on every backend; see [reading data](../guides/query-reading.md). A raw `OrderExpr` keeps the server's order.
+- **A `uint64` above `math.MaxInt64`, a NaN and an infinity** are refused before any SQL runs; see [column types](dialects.md#column-types).
+- **The zero `time.Time`** is written and read back on MySQL as on the others; see [times](dialects.md#times).
 
 ## See also
 

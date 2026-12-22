@@ -9,7 +9,7 @@ quicSQL (`quicsql.net`) is a remote SQLite **server**. liteorm reaches it throug
 
 ## Connect
 
-`sqlite.Open` dispatches by DSN shape: a bare path / `:memory:` / `file:` URI is in-process; any other `scheme://` DSN is remote. Blank-import the driver once to register the scheme.
+`sqlite.Open` dispatches by DSN shape: a bare path / `:memory:` / `file:` URI is in-process; a DSN that starts with any other URL scheme is remote (a path that only contains `://`, such as `./a://b.db`, is local). Blank-import the driver once to register the scheme.
 
 ```go
 import (

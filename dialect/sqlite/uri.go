@@ -35,7 +35,7 @@ var presetPragmaFlags = map[string]string{
 // is added unless the URI sets _strict, so the driver rejects a parameter it
 // does not know rather than ignoring it.
 func parseFileURI(dsn string) (gosqlite.Config, error) {
-	rest := strings.TrimPrefix(dsn, uriScheme)
+	rest, _ := cutFileScheme(dsn)
 	rest, _, _ = strings.Cut(rest, "#")
 	rawPath, rawQuery, _ := strings.Cut(rest, "?")
 	if auth, ok := strings.CutPrefix(rawPath, "//"); ok {

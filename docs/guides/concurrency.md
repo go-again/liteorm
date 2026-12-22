@@ -133,6 +133,7 @@ The practical consequences: enable WAL mode so readers don't block the writer (a
 
 ## See also
 
+- [Sharing handles between goroutines](context-session.md#sharing-handles-between-goroutines) — what a `*DB`, a `*BoundTx` and an `Iter` sequence allow.
 - [Transactions](transactions.md) — `Transaction`, `TransactionRetry`, savepoints, and running both front-ends on one tx.
 - [Errors](errors.md) — `ErrSerialization`, `ErrDeadlock`, `ErrLockTimeout`, and `IsRetryable`.
 - [Writing data](query-writing.md) — the `Update`/`Delete` builders and `Inc`/`RETURNING`.

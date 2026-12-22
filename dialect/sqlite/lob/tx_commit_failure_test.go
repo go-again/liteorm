@@ -1,0 +1,119 @@
+package lob_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"liteorm.org/dialect/sqlite/lob"
+	"liteorm.org/orm"
+)
+
+// commitFault fails COMMIT with context.Canceled, after running it when landed.
+func commitFault(landed bool) func(string) (error, bool) {
+	return func(q string) (error, bool) {
+		if q == "COMMIT" {
+			return context.Canceled, landed
+		}
+		return nil, false
+	}
+}
+
+// TestInTx_CommitErrorAfterItLanded: a COMMIT that took effect but reported an
+// error leaves the struct's object ids as the committed rows hold them, for an
+// allocation and for a drop, with a single-connection pool too.
+func TestInTx_CommitErrorAfterItLanded(t *testing.T) {
+	ctx := context.Background()
+	db, faults := openFaulty(t)
+	d := createDoc(t, db)
+	dropped := &doc{Name: "dropped"}
+	if err := orm.NewRepo[doc](db).Create(ctx, dropped); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lob.WriteFrom(ctx, db, dropped, "Content", strings.NewReader("old")); err != nil {
+		t.Fatal(err)
+	}
+
+	faults.set(commitFault(true))
+	fresh := &doc{Name: "fresh"}
+	err := lob.InTx(ctx, db, func(tx *lob.Tx) error {
+		if err := orm.NewRepo[doc](tx.Session()).Create(ctx, fresh); err != nil {
+			return err
+		}
+		for _, row := range []*doc{d, fresh} {
+			if _, err := lob.WriteFromTx(ctx, tx, row, "Content", strings.NewReader("hello")); err != nil {
+				return err
+			}
+		}
+		return lob.DropTx(ctx, tx, dropped, "Content")
+	})
+	faults.set(nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("InTx err = %v, want COMMIT's error", err)
+	}
+	for _, row := range []*doc{d, fresh} {
+		if !row.Content.Allocated() || persistedID(t, db, row) != row.Content.ID() {
+			t.Errorf("%s: struct id %d, row id %d; want the committed id in both", row.Name, row.Content.ID(), persistedID(t, db, row))
+			continue
+		}
+		if got, err := lob.ReadAll(ctx, db, row, "Content"); err != nil || string(got) != "hello" {
+			t.Errorf("%s: ReadAll = %q, %v", row.Name, got, err)
+		}
+	}
+	if dropped.Content.Allocated() || persistedID(t, db, dropped) != 0 {
+		t.Errorf("dropped: struct id %d, row id %d; want none", dropped.Content.ID(), persistedID(t, db, dropped))
+	}
+}
+
+// TestInTx_CommitErrorBeforeItLanded: a COMMIT that failed without taking
+// effect restores the ids, whether it left the transaction open or SQLite had
+// already rolled it back (as it does on a full disk).
+func TestInTx_CommitErrorBeforeItLanded(t *testing.T) {
+	for name, selfRolledBack := range map[string]bool{"transaction open": false, "transaction rolled back": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			db, faults := openFaulty(t)
+			d := createDoc(t, db)
+			kept := &doc{Name: "kept"}
+			if err := orm.NewRepo[doc](db).Create(ctx, kept); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := lob.WriteFrom(ctx, db, kept, "Content", strings.NewReader("old")); err != nil {
+				t.Fatal(err)
+			}
+			keptID := kept.Content.ID()
+
+			faults.set(commitFault(false))
+			fresh := &doc{Name: "fresh"}
+			err := lob.InTx(ctx, db, func(tx *lob.Tx) error {
+				if err := orm.NewRepo[doc](tx.Session()).Create(ctx, fresh); err != nil {
+					return err
+				}
+				for _, row := range []*doc{fresh, d} {
+					if _, err := lob.WriteFromTx(ctx, tx, row, "Content", strings.NewReader("doomed")); err != nil {
+						return err
+					}
+				}
+				if err := lob.DropTx(ctx, tx, kept, "Content"); err != nil {
+					return err
+				}
+				if selfRolledBack {
+					_, err := tx.Session().ExecContext(ctx, "ROLLBACK")
+					return err
+				}
+				return nil
+			})
+			faults.set(nil)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("InTx err = %v, want COMMIT's error", err)
+			}
+			if d.Content.Allocated() || fresh.Content.Allocated() || kept.Content.ID() != keptID {
+				t.Errorf("ids after a failed COMMIT = %d, %d, %d; want 0, 0, %d", d.Content.ID(), fresh.Content.ID(), kept.Content.ID(), keptID)
+			}
+			if n := scalarInt(t, db, countDocObjects); n != 1 {
+				t.Errorf("%d objects, want 1", n)
+			}
+		})
+	}
+}

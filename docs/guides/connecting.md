@@ -17,7 +17,7 @@ db, err = mysql.Open(ctx, "user:pass@tcp(host:3306)/db") // DSN
 db, err = mssql.Open(ctx, "sqlserver://…")               // DSN
 ```
 
-Always `defer db.Close()` once you have a handle, and check the error. Every backend connects before `Open` returns: Postgres, MySQL and SQL Server ping the server, a local SQLite open applies its pragmas on a first connection, and a remote [quicSQL](#remote-quicsql) DSN runs a first statement on the server. So a bad DSN, wrong credentials, an unreachable server or an unopenable file is an error from `Open`, not from the first query. The `ctx` passed to `Open` bounds that step: a context that is already done fails `Open` before anything is opened or created, and one that ends while `Open` connects stops it where the driver can stop: for a local SQLite database the file open and its pragmas run to completion, and the check statement after them is interrupted; a vault container's load and a vault snapshot's inflation stop between reads, leaving the file as it was. The handle does not keep the context; each later call takes its own. `sqlite.WrapDB`, which adapts a `*sql.DB` you opened yourself, does not connect.
+Always `defer db.Close()` once you have a handle, and check the error. One handle serves the whole program: share it between goroutines rather than opening one for each (see [sharing handles between goroutines](context-session.md#sharing-handles-between-goroutines)). Every backend connects before `Open` returns: Postgres, MySQL and SQL Server ping the server, a local SQLite open applies its pragmas on a first connection, and a remote [quicSQL](#remote-quicsql) DSN runs a first statement on the server. So a bad DSN, wrong credentials, an unreachable server or an unopenable file is an error from `Open`, not from the first query. The `ctx` passed to `Open` bounds that step: a context that is already done fails `Open` before anything is opened or created, and one that ends while `Open` connects stops it where the driver can stop: for a local SQLite database the file open and its pragmas run to completion, and the check statement after them is interrupted; a vault container's load and a vault snapshot's inflation stop between reads, leaving the file as it was. The handle does not keep the context; each later call takes its own. `sqlite.WrapDB`, which adapts a `*sql.DB` you opened yourself, does not connect.
 
 ## SQLite
 
@@ -56,7 +56,7 @@ The other SQLite entry points return the same `*liteorm.DB`:
 
 ### In-memory databases
 
-Pass `":memory:"` as the path for an in-process database that lives as long as the handle. Every pooled connection of that handle shares it, a second `Open(":memory:")` gets its own empty database, and `Close` releases it. It needs no file, enforces foreign keys and waits on a busy lock like a file database, and is the fast, isolated default for tests:
+Pass `":memory:"` as the path for an in-process database that lives as long as the handle. Every pooled connection of that handle shares it, a second `Open(":memory:")` gets its own empty database, and `Close` releases it (while a transaction, rows or a pinned connection still use it, `Close` returns an error wrapping `gosqlite.org/vfs.ErrInUse`; call it again once they have ended). It needs no file, enforces foreign keys and waits on a busy lock like a file database, and is the fast, isolated default for tests:
 
 ```go
 db, err := sqlite.Open(ctx, ":memory:")
@@ -66,7 +66,7 @@ See [Testing](testing.md) for the one-database-per-test pattern built on this.
 
 ### Remote (quicSQL)
 
-The same backend can connect to a remote SQLite server — [quicSQL](https://quicsql.net) — instead of a local file. Any `scheme://` DSN other than `file:` opens remote; blank-import the driver once to register the `quicsql://` scheme:
+The same backend can connect to a remote SQLite server — [quicSQL](https://quicsql.net) — instead of a local file. A DSN that starts with a URL scheme other than `file` opens remote; a path that only contains `://` further on (`./a://b.db`) is a local file. Blank-import the driver once to register the `quicsql://` scheme; a scheme no driver registered is an error from `Open`:
 
 ```go
 import _ "quicsql.net/client/sqldriver"

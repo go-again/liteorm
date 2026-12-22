@@ -4,7 +4,7 @@ LiteORM's SQLite backend runs a database in-process — pure Go, no C toolchain,
 
 ## Connecting
 
-`sqlite.Open` dispatches on the DSN's shape. A bare path (`app.db`, `:memory:`) or a `file:` URI opens in-process; a URL-scheme DSN whose scheme is **not** `file` opens a remote quicSQL server. Blank-import the driver once so the `quicsql://` scheme is registered:
+`sqlite.Open` dispatches on the DSN's shape. A bare path (`app.db`, `:memory:`) or a `file:` URI opens in-process; a DSN that starts with a URL scheme other than `file` opens a remote quicSQL server, and a scheme no driver registered is an error from `Open`. Blank-import the driver once so the `quicsql://` scheme is registered:
 
 ```go
 import (

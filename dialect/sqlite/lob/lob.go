@@ -14,6 +14,7 @@ package lob
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -187,6 +188,7 @@ func compressName(c orm.Compression) string {
 // binding is the resolved mapping from a model's LOB field to its store and the
 // row's primary key (used to persist a newly allocated object id back).
 type binding struct {
+	table   string
 	store   string
 	lf      orm.LOBField
 	pkCol   string
@@ -212,7 +214,7 @@ func bind[T any](field string) (binding, error) {
 	if s.PK == nil {
 		return binding{}, fmt.Errorf("lob: %s needs a single primary key to address large objects", s.Table)
 	}
-	return binding{store: orm.LOBStoreName(s.Table, lf.Column), lf: lf, pkCol: s.PK.Column, pkIndex: s.PK.Index}, nil
+	return binding{table: s.Table, store: orm.LOBStoreName(s.Table, lf.Column), lf: lf, pkCol: s.PK.Column, pkIndex: s.PK.Index}, nil
 }
 
 // creator is the minimal allocation surface ensure needs, satisfied by a pooled
@@ -236,8 +238,12 @@ func ensure[T any](ctx context.Context, sess liteorm.Session, c creator, rv refl
 		return 0, err
 	}
 	if err := persistID[T](ctx, sess, rv, b, id); err != nil {
-		_ = c.Delete(ctx, id) // best-effort: don't leak the object we just created
-		return 0, fmt.Errorf("lob: persist object id: %w", err)
+		err = fmt.Errorf("lob: persist object id: %w", err)
+		// Don't leak the object just created: no row names it.
+		if derr := detached(ctx, func(ctx context.Context) error { return c.Delete(ctx, id) }); derr != nil {
+			err = errors.Join(err, fmt.Errorf("lob: free object: %w", derr))
+		}
+		return 0, err
 	}
 	fv.SetInt(id)
 	return id, nil
@@ -250,6 +256,26 @@ func persistID[T any](ctx context.Context, sess liteorm.Session, rv reflect.Valu
 	pkRef := string(sess.Dialect().QuoteIdent(nil, b.pkCol))
 	_, err := query.Update[T](sess).Set(b.lf.Column, id).Where(pkRef+" = ?", pkv).Exec(ctx)
 	return err
+}
+
+// storedID reads back the object id the row holds, 0 when it is NULL or there
+// is no such row.
+func storedID(ctx context.Context, sess liteorm.Session, rv reflect.Value, b binding) (int64, error) {
+	d := sess.Dialect()
+	q := string(d.QuoteIdent(nil, b.lf.Column))
+	q = "SELECT " + q + " FROM " + string(d.QuoteIdent(nil, b.table)) + " WHERE " + string(d.QuoteIdent(nil, b.pkCol)) + " = ?"
+	rows, err := sess.QueryContext(ctx, q, rv.FieldByIndex(b.pkIndex).Interface())
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	var id sql.NullInt64
+	if rows.Next() {
+		if err := rows.Scan(&id); err != nil {
+			return 0, err
+		}
+	}
+	return id.Int64, rows.Err()
 }
 
 // wholeObjectStore is one LOB column's object store for the operations that

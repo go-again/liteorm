@@ -50,7 +50,7 @@ Read/write `Secret.Value` as plaintext; the column holds ciphertext; both front-
 
 ## Pitfalls
 
-- **Register before first use.** Resolved at first schema/scan-plan build. Register at `init`; an unregistered codec name fails `AutoMigrate` loudly, naming the field. Last registration for a name wins (override a built-in).
+- **Register before first use.** Register at `init`; an unregistered codec name fails `AutoMigrate` loudly, naming the field. Last registration for a name wins (override a built-in), for models already in use too; stored values and existing column types stay, so the replacement must decode what the old codec wrote.
 - **NULL preserved.** A nil-pointer field stores NULL (codec not invoked); a NULL column decodes to the zero value.
 - **Inspect bytes at rest** by reading the column into a *different* struct whose field has no codec tag (e.g. `query.Raw[struct{ Value []byte }]`), which sees the stored/encoded value.
 - A codec spans both front-ends and all typed read paths (orm reads, `query.Select`, `query.Raw[T]` into the model, RETURNING, eager loads).

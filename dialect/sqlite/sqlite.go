@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 
 	gosqlite "gosqlite.org"
 	"gosqlite.org/vfs/crypto"
@@ -48,9 +49,10 @@ import (
 //     cache=shared) opens a database private to the handle, as ":memory:"
 //     does; with cache=shared it is the process-wide named database.
 //
-//   - A URL-scheme DSN whose scheme is not "file" — e.g.
+//   - A DSN that starts with a URL scheme other than "file" — e.g.
 //     "quicsql://host:7777/app?transport=h2&token=…" — opens a REMOTE quicSQL
-//     server instead. This uses gosqlite's registered remote-scheme dispatch, so
+//     server instead. A path that merely contains "://" ("./a://b.db") is
+//     local. This uses gosqlite's registered remote-scheme dispatch, so
 //     the caller must blank-import the driver once to register the scheme:
 //
 //     import _ "quicsql.net/client/sqldriver"
@@ -81,6 +83,15 @@ import (
 // releases what it opened: the pool, a registered VFS and an in-memory
 // database. The returned handle does not keep ctx; each statement takes its
 // own.
+//
+// The handle's Close may be called from several goroutines and more than once;
+// after one has succeeded, the others return nil. It does not wait for a
+// transaction, rows or a pinned connection still in use: on a database file they
+// keep working until they finish. A database that lives in a VFS of its own — an
+// in-memory one, an encrypted one, a vault — can't be released while a
+// connection has it open, so its Close returns an error wrapping
+// gosqlite.org/vfs.ErrInUse then: finish that work, which can still complete,
+// and call Close again.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("sqlite: open: %w", err)
@@ -99,7 +110,7 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 		}
 		return WrapDB(db, opts...), nil
 	}
-	if strings.HasPrefix(dsn, uriScheme) {
+	if _, ok := cutFileScheme(dsn); ok {
 		cfg, err := parseFileURI(dsn)
 		if err != nil {
 			return nil, err
@@ -122,19 +133,43 @@ func pingRemote(ctx context.Context, db *sql.DB) error {
 	return db.QueryRowContext(ctx, "SELECT 1").Scan(&one)
 }
 
-// isRemoteDSN reports whether dsn targets a remote backend: a URL-shaped DSN
-// ("scheme://…") whose scheme is not the local "file". A bare path and ":memory:"
-// have no "://" and open in-process; a file: URI is local too.
+// isRemoteDSN reports whether dsn targets a remote backend: it starts with a
+// URL scheme (RFC 3986: a letter, then letters, digits, "+", "-" and ".") other
+// than "file", followed by "://". Everything else is local: ":memory:", a file:
+// URI, and a path, which may hold "://" further on ("./a://b.db"). A one-letter
+// scheme is a Windows drive. Whether the scheme is registered is the driver's to
+// say: it refuses one that is not, naming it.
 func isRemoteDSN(dsn string) bool {
-	i := strings.Index(dsn, "://")
-	// The "://" must be the scheme separator: nothing before it may contain a
-	// colon. Otherwise a local file: URI carrying "://" in a path/query value
-	// (e.g. "file:app.db?x=a://b") would be misread as a "file:app.db?x=a" scheme
-	// and wrongly dispatched to the network driver.
-	if i <= 0 || strings.IndexByte(dsn[:i], ':') != -1 {
+	scheme, _, ok := strings.Cut(dsn, "://")
+	if !ok || len(scheme) < 2 || strings.EqualFold(scheme, "file") {
 		return false
 	}
-	return !strings.EqualFold(dsn[:i], "file")
+	for i, c := range []byte(scheme) {
+		letter := 'a' <= c|0x20 && c|0x20 <= 'z'
+		if !letter && (i == 0 || !strings.ContainsRune("0123456789+-.", rune(c))) {
+			return false
+		}
+	}
+	return true
+}
+
+// cutFileScheme returns the rest of a SQLite URI after its "file:" scheme, which
+// is matched in any case, and whether dsn is one.
+func cutFileScheme(dsn string) (string, bool) {
+	if len(dsn) < len(uriScheme) || !strings.EqualFold(dsn[:len(uriScheme)], uriScheme) {
+		return "", false
+	}
+	return dsn[len(uriScheme):], true
+}
+
+// localPath returns path in a form the driver opens in-process. The driver takes
+// a DSN with "://" anywhere in its path for a remote one; to the file system
+// repeated slashes are one, so "a://b.db" and "a:/b.db" name the same file.
+func localPath(path string) string {
+	for strings.Contains(path, "://") {
+		path = strings.ReplaceAll(path, "://", ":/")
+	}
+	return path
 }
 
 // OpenConfig opens SQLite from a full gosqlite.Config, for callers that need a
@@ -168,6 +203,7 @@ func OpenConfig(ctx context.Context, cfg gosqlite.Config, opts ...liteorm.Option
 		return nil, fmt.Errorf("sqlite: open: %w", err)
 	}
 	cfg = withDefaultTxLock(cfg)
+	cfg.Path = localPath(cfg.Path)
 	if isPrivateMemory(cfg) {
 		return openMemory(ctx, cfg, opts...)
 	}
@@ -294,6 +330,7 @@ func OpenEncrypted(ctx context.Context, path string, key []byte, opts ...liteorm
 // returned handle owns cfg.VFSCloser otherwise and closes it after the cipher
 // VFS.
 func OpenEncryptedConfig(ctx context.Context, cfg gosqlite.Config, copts crypto.Options, opts ...liteorm.Option) (*liteorm.DB, error) {
+	cfg.Path = localPath(cfg.Path)
 	g, err := crypto.Open(ctx, withDefaultTxLock(cfg), copts)
 	if err != nil {
 		return nil, err
@@ -423,12 +460,15 @@ func PinConn(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, sc *
 // connection.
 type conn struct {
 	*sqladapter.Pool
-	gdb  *gosqlite.DB
-	keep driver.Conn // holds an in-memory database open for the handle's lifetime; nil otherwise
+	gdb *gosqlite.DB // never modified, so Native and SQLDB may read it during a Close
+
+	closeMu sync.Mutex  // serializes Close; guards the fields below
+	closing gosqlite.DB // gdb's copy, whose Close clears its fields as it releases them
+	keep    driver.Conn // holds an in-memory database open for the handle's lifetime; nil otherwise
 }
 
 func newConn(g *gosqlite.DB, keep driver.Conn) *conn {
-	return &conn{Pool: sqladapter.NewPool(g.DB, localConfig), gdb: g, keep: keep}
+	return &conn{Pool: sqladapter.NewPool(g.DB, localConfig), gdb: g, closing: *g, keep: keep}
 }
 
 // localConfig adapts a database opened in-process: a ReadOnly transaction
@@ -465,14 +505,18 @@ func beginLocal(ctx context.Context, src sqladapter.TxBeginner, opts liteorm.TxO
 
 // Close drains the pool and releases any gosqlite VFS handles. An in-memory
 // database's keeper connection closes first, so the VFS is free to unregister.
+// It is safe for concurrent use. Once it has succeeded, a further Close returns
+// nil; one that failed because the VFS was in use retries.
 func (c *conn) Close() error {
+	c.closeMu.Lock()
+	defer c.closeMu.Unlock()
 	if c.keep != nil {
 		if err := c.keep.Close(); err != nil {
 			return err
 		}
 		c.keep = nil
 	}
-	return c.gdb.Close()
+	return c.closing.Close()
 }
 
 // SQLite result codes liteorm classifies: extended codes, matched first, and
