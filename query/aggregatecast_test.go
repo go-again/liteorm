@@ -11,7 +11,7 @@ import (
 // AVG of a number is taken as a float and the SUM of an integer in 64 bits;
 // nothing else is cast, and other dialects cast nothing.
 func TestAggregateArgumentCast(t *testing.T) {
-	type decimal struct{ s string }
+	type decimal struct{}
 	n, f, dec := Col[int32]("n"), Col[float64]("n"), Col[decimal]("n")
 	w := NewWindow()
 	for _, c := range []struct {
