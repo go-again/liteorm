@@ -293,8 +293,7 @@ func TestGormTaggedFieldWithUnnamedOrmTag(t *testing.T) {
 		"IPAddr": "addr", "UIName": "uiname",
 	}
 	rt := reflect.TypeFor[m]()
-	for i := range rt.NumField() {
-		sf := rt.Field(i)
+	for sf := range rt.Fields() {
 		ci, err := ResolveColumn(sf)
 		if err != nil || ci.Name != want[sf.Name] {
 			t.Errorf("%s resolves to %q, %v; want %q", sf.Name, ci.Name, err, want[sf.Name])
@@ -341,9 +340,9 @@ func TestGormSerializerBeatsCodec(t *testing.T) {
 		B []byte `gorm:"codec:gob;serializer:json"`
 	}
 	rt := reflect.TypeFor[m]()
-	for i := range rt.NumField() {
-		if ci, err := ResolveColumn(rt.Field(i)); err != nil || ci.Codec != "json" {
-			t.Errorf("%s codec = %q, %v; want json", rt.Field(i).Name, ci.Codec, err)
+	for field := range rt.Fields() {
+		if ci, err := ResolveColumn(field); err != nil || ci.Codec != "json" {
+			t.Errorf("%s codec = %q, %v; want json", field.Name, ci.Codec, err)
 		}
 	}
 }

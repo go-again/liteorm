@@ -32,8 +32,7 @@ func TestDBTagOptions(t *testing.T) {
 		"I": {Name: "i", PK: true},
 	}
 	rt := reflect.TypeFor[model]()
-	for i := range rt.NumField() {
-		sf := rt.Field(i)
+	for sf := range rt.Fields() {
 		ci, err := ResolveColumn(sf)
 		if err != nil {
 			t.Errorf("%s: %v", sf.Name, err)
@@ -49,8 +48,7 @@ func TestDBTagOptions(t *testing.T) {
 		Other string `db:"other,notnull"`
 	}
 	bt := reflect.TypeFor[bad]()
-	for i := range bt.NumField() {
-		sf := bt.Field(i)
+	for sf := range bt.Fields() {
 		_, err := ResolveColumn(sf)
 		if err == nil {
 			t.Errorf("%s: an unknown db tag option resolved", sf.Name)

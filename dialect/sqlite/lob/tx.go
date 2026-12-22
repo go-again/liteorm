@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"time"
 
 	"gosqlite.org/blobstore"
@@ -49,8 +50,8 @@ func (tx *Tx) track(fv reflect.Value) {
 // walks the records newest first, so a field changed twice ends at its earliest
 // value.
 func (tx *Tx) restore() {
-	for i := len(tx.saved) - 1; i >= 0; i-- {
-		tx.saved[i].fv.SetInt(tx.saved[i].prev)
+	for _, v := range slices.Backward(tx.saved) {
+		v.fv.SetInt(v.prev)
 	}
 }
 

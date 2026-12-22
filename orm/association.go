@@ -211,7 +211,7 @@ func assignKey(dst, key reflect.Value) error {
 	if err != nil || val == nil {
 		return mismatch()
 	}
-	if sc, ok := dst.Addr().Interface().(sql.Scanner); ok {
+	if sc, ok := reflect.TypeAssert[sql.Scanner](dst.Addr()); ok {
 		if err := sc.Scan(val); err != nil {
 			return fmt.Errorf("%w: %w", mismatch(), err)
 		}

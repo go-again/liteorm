@@ -168,7 +168,7 @@ func gormSnake(name string) string {
 	var b strings.Builder
 	b.Grow(len(s) + 4)
 	last := len(s) - 1
-	for i := 0; i < last; i++ {
+	for i := range last {
 		c := s[i]
 		if !upper(i) {
 			b.WriteByte(c)

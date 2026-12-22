@@ -303,8 +303,7 @@ func normalizeError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var pg *pgconn.PgError
-	if errors.As(err, &pg) {
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
 		return sqlerr.Classify(sentinelByState, pg.Code, err)
 	}
 	return err

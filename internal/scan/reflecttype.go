@@ -55,7 +55,7 @@ func GoTypeName(t reflect.Type) string {
 // pointer receiver), else the default table name for the type name under the
 // process-wide naming strategy (see Naming.Table).
 func TableNameOf(t reflect.Type) string {
-	if tn, ok := reflect.New(t).Interface().(interface{ TableName() string }); ok {
+	if tn, ok := reflect.TypeAssert[interface{ TableName() string }](reflect.New(t)); ok {
 		return tn.TableName()
 	}
 	return ActiveNaming().Table(t.Name())

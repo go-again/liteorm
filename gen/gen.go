@@ -126,8 +126,7 @@ func uniqueFieldNames(ws []walkedField) []Field {
 }
 
 func walkFields(t reflect.Type, colPrefix string, path []string, m *Model, out *[]walkedField) {
-	for i := range t.NumField() {
-		sf := t.Field(i)
+	for sf := range t.Fields() {
 		if !scan.Flattened(sf) {
 			continue
 		}

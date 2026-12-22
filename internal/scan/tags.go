@@ -95,8 +95,7 @@ func gormKeyed(t reflect.Type, seen map[reflect.Type]bool) bool {
 		return false
 	}
 	seen[t] = true
-	for i := range t.NumField() {
-		sf := t.Field(i)
+	for sf := range t.Fields() {
 		if !Flattened(sf) {
 			continue
 		}

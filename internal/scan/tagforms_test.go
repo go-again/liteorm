@@ -50,8 +50,7 @@ func TestResolveColumnTagForms(t *testing.T) {
 		"EmptyGorm":   {Name: "empty_gorm"},
 	}
 	rt := reflect.TypeFor[tagForms]()
-	for i := range rt.NumField() {
-		sf := rt.Field(i)
+	for sf := range rt.Fields() {
 		got, err := ResolveColumn(sf)
 		if err != nil || got != want[sf.Name] {
 			t.Errorf("%s = %+v, %v; want %+v", sf.Name, got, err, want[sf.Name])
@@ -90,8 +89,7 @@ func TestEmbeddedInfoTagForms(t *testing.T) {
 		"GormEmbedded": {"", true},
 	}
 	rt := reflect.TypeFor[embedForms]()
-	for i := range rt.NumField() {
-		sf := rt.Field(i)
+	for sf := range rt.Fields() {
 		prefix, emb := EmbeddedInfo(sf)
 		if (info{prefix, emb}) != want[sf.Name] {
 			t.Errorf("%s = (%q, %v), want %+v", sf.Name, prefix, emb, want[sf.Name])
@@ -135,8 +133,8 @@ func TestFieldAccessTagForms(t *testing.T) {
 		"OrmPerm":   {Update: true},
 	}
 	rt := reflect.TypeFor[m]()
-	for i := range rt.NumField() {
-		if sf := rt.Field(i); FieldAccess(sf) != want[sf.Name] {
+	for sf := range rt.Fields() {
+		if FieldAccess(sf) != want[sf.Name] {
 			t.Errorf("%s = %+v, want %+v", sf.Name, FieldAccess(sf), want[sf.Name])
 		}
 	}
@@ -152,8 +150,7 @@ func TestCodecFieldIsNotAnEmbed(t *testing.T) {
 	}
 	want := map[string]bool{"A": true, "B": true, "D": true}
 	rt := reflect.TypeFor[m]()
-	for i := range rt.NumField() {
-		sf := rt.Field(i)
+	for sf := range rt.Fields() {
 		_, emb := EmbeddedInfo(sf)
 		if emb == want[sf.Name] || IsRelationField(sf) {
 			t.Errorf("%s: embedded = %v, relation = %v; want codec column %v", sf.Name, emb, IsRelationField(sf), want[sf.Name])

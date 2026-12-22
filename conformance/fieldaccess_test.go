@@ -109,8 +109,6 @@ func fieldAccessScenarios(t *testing.T, db *liteorm.DB) {
 	t.Run("UnreadableFieldsAreNotSelected", func(t *testing.T) { unreadableFieldsAreNotSelected(t, db) })
 }
 
-func strp(s string) *string { return &s }
-
 // faGet reads every column of the row with slug.
 func faGet(t *testing.T, db *liteorm.DB, slug string) faRow {
 	t.Helper()
@@ -125,7 +123,7 @@ func repoWritesHonourPermissions(t *testing.T, db *liteorm.DB) {
 	ctx := context.Background()
 	repo := query.NewRepo[FaDoc](db)
 
-	v := FaDoc{Slug: "a", Title: "t", Views: 99, Secret: "s", Born: "b", Edited: strp("e")}
+	v := FaDoc{Slug: "a", Title: "t", Views: 99, Secret: "s", Born: "b", Edited: new("e")}
 	if err := repo.Insert(ctx, &v); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +132,7 @@ func repoWritesHonourPermissions(t *testing.T, db *liteorm.DB) {
 		t.Errorf("after Insert: %+v, want views 7 (default), secret s, born b, edited NULL", got)
 	}
 
-	upd := FaDoc{ID: got.ID, Slug: "a", Title: "t2", Views: 50, Secret: "s2", Born: "b2", Edited: strp("e2")}
+	upd := FaDoc{ID: got.ID, Slug: "a", Title: "t2", Views: 50, Secret: "s2", Born: "b2", Edited: new("e2")}
 	if err := repo.Update(ctx, &upd); err != nil {
 		t.Fatal(err)
 	}
@@ -144,8 +142,8 @@ func repoWritesHonourPermissions(t *testing.T, db *liteorm.DB) {
 	}
 
 	if err := repo.InsertMany(ctx, []FaDoc{
-		{Slug: "m1", Title: "m", Views: 1, Born: "bm", Edited: strp("x")},
-		{Slug: "m2", Title: "m", Views: 2, Born: "bm", Edited: strp("x")},
+		{Slug: "m1", Title: "m", Views: 1, Born: "bm", Edited: new("x")},
+		{Slug: "m2", Title: "m", Views: 2, Born: "bm", Edited: new("x")},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +153,7 @@ func repoWritesHonourPermissions(t *testing.T, db *liteorm.DB) {
 		}
 	}
 
-	up := FaDoc{Slug: "a", Title: "t3", Views: 1, Secret: "s3", Born: "b3", Edited: strp("e3")}
+	up := FaDoc{Slug: "a", Title: "t3", Views: 1, Secret: "s3", Born: "b3", Edited: new("e3")}
 	if err := repo.Upsert(ctx, &up, query.OnConflict("slug")); err != nil {
 		t.Fatal(err)
 	}

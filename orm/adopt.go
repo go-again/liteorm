@@ -308,7 +308,7 @@ func planAdoptions(ctx context.Context, sess liteorm.Session, targets []adoptTar
 // names (method first), without repeats and without the current table.
 func previousTableCandidates(s *Schema, extra []string, fold bool) ([]string, error) {
 	var names []string
-	if pn, ok := reflect.New(s.Type).Interface().(PreviousTableNamer); ok {
+	if pn, ok := reflect.TypeAssert[PreviousTableNamer](reflect.New(s.Type)); ok {
 		names = append(names, pn.PreviousTableNames()...)
 	}
 	names = append(names, extra...)
@@ -542,12 +542,11 @@ func dropOrder(pending []string, refs func(string) []string, fold bool) []string
 	var out []string
 	for len(pending) > 0 {
 		among := tableSet{names: pending, fold: fold}
-		i := slices.IndexFunc(pending, func(t string) bool {
+		// The first table nothing pending references; on a cycle, which no
+		// order avoids, the first table.
+		i := max(0, slices.IndexFunc(pending, func(t string) bool {
 			return !slices.ContainsFunc(refs(t), among.has)
-		})
-		if i < 0 {
-			i = 0 // a cycle: no order avoids it
-		}
+		}))
 		out = append(out, pending[i])
 		pending = slices.Delete(pending, i, i+1)
 	}

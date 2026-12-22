@@ -245,7 +245,7 @@ func resolveSearchIndexes(t reflect.Type, s *Schema) ([]SearchIndex, error) {
 	}
 
 	var method []SearchIndex
-	if v, ok := reflect.New(t).Interface().(SearchIndexer); ok {
+	if v, ok := reflect.TypeAssert[SearchIndexer](reflect.New(t)); ok {
 		method = v.SearchIndexes()
 	}
 
@@ -356,8 +356,7 @@ func structFieldNames(t reflect.Type) map[string]bool {
 	out := map[string]bool{}
 	var walk func(reflect.Type)
 	walk = func(t reflect.Type) {
-		for i := range t.NumField() {
-			sf := t.Field(i)
+		for sf := range t.Fields() {
 			if !sf.IsExported() {
 				continue
 			}
@@ -386,8 +385,7 @@ func searchIndexesFromTags(t reflect.Type, table string) ([]SearchIndex, error) 
 	var out []SearchIndex
 	var walk func(reflect.Type) error
 	walk = func(t reflect.Type) error {
-		for i := range t.NumField() {
-			sf := t.Field(i)
+		for sf := range t.Fields() {
 			if !sf.IsExported() {
 				continue
 			}
