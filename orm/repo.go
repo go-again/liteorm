@@ -10,6 +10,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/query"
@@ -321,7 +322,7 @@ func (r *Repo[T]) Create(ctx context.Context, v *T) error {
 		return err
 	}
 	ins := sqlgen.Insert{Table: s.Table, Columns: cols, Rows: [][]any{row}}
-	if err := query.InsertCapturingPK(ctx, r.sess, ins, v); err != nil {
+	if err := capture.Insert(ctx, r.sess, ins, v); err != nil {
 		return err
 	}
 	return fireAfterCreate(ctx, ev)

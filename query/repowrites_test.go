@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"liteorm.org/internal/capture"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -17,11 +18,11 @@ func TestRepoWritesRejectNil(t *testing.T) {
 		"Insert": func() error { return r.Insert(ctx, nil) },
 		"Update": func() error { return r.Update(ctx, nil) },
 		"Upsert": func() error { return r.Upsert(ctx, nil, OnConflict("id")) },
-		"InsertCapturingPK": func() error {
-			return InsertCapturingPK[pkOne](ctx, fs, sqlgen.Insert{Table: "pk_ones"}, nil)
+		"capture.Insert": func() error {
+			return capture.Insert[pkOne](ctx, fs, sqlgen.Insert{Table: "pk_ones"}, nil)
 		},
-		"InsertManyCapturingPK": func() error {
-			return InsertManyCapturingPK(ctx, fs, sqlgen.Insert{Table: "pk_ones"}, []*pkOne{{}, nil})
+		"capture.InsertMany": func() error {
+			return capture.InsertMany(ctx, fs, sqlgen.Insert{Table: "pk_ones"}, []*pkOne{{}, nil})
 		},
 	} {
 		err := func() (err error) {
@@ -33,8 +34,11 @@ func TestRepoWritesRejectNil(t *testing.T) {
 			return write()
 		}()
 		want := "query: " + verb + ": nil *query.pkOne"
-		if verb == "InsertManyCapturingPK" {
-			want = "query: " + verb + ": element 1 is a nil *query.pkOne"
+		switch verb {
+		case "capture.Insert":
+			want = "liteorm: insert: nil *query.pkOne"
+		case "capture.InsertMany":
+			want = "liteorm: insert: element 1 is a nil *query.pkOne"
 		}
 		if err == nil || err.Error() != want {
 			t.Errorf("%s(nil) = %v, want %s", verb, err, want)
@@ -88,10 +92,10 @@ func TestRepoInsertKeyOnlyModel(t *testing.T) {
 	fs.queries = nil
 	vs := []*keyOnly{{}, {}}
 	ins := sqlgen.Insert{Table: "key_onlys", Rows: [][]any{{}, {}}}
-	if err := InsertManyCapturingPK(ctx, fs, ins, vs); err != nil {
+	if err := capture.InsertMany(ctx, fs, ins, vs); err != nil {
 		t.Fatal(err)
 	}
 	if len(fs.queries) != 2 || vs[0].ID != 2 || vs[1].ID != 3 {
-		t.Errorf("InsertManyCapturingPK ran %q and read keys %d, %d; want two inserts and keys 2, 3", fs.queries, vs[0].ID, vs[1].ID)
+		t.Errorf("capture.InsertMany ran %q and read keys %d, %d; want two inserts and keys 2, 3", fs.queries, vs[0].ID, vs[1].ID)
 	}
 }

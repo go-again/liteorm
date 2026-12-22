@@ -18,7 +18,7 @@ import (
 
 // JSON names a JSON/JSONB column for path extraction and containment. Drill into
 // nested keys with Key, then compare the extracted text (Eq/Ne/Like/In) or test
-// containment (Contains). A comparison through at least one Key needs
+// containment (ContainsJSON). A comparison through at least one Key needs
 // FeatJSONPath (SQLite, Postgres); on MySQL and SQL Server it is rejected when
 // the query is built.
 func JSON(name string) JSONPath { return JSONPath{col: name} }
@@ -103,9 +103,9 @@ func (p JSONPath) In(vs ...any) Predicate {
 	}
 }
 
-// Contains renders the Postgres jsonb containment operator (col @> value). The
+// ContainsJSON renders the Postgres jsonb containment operator (col @> value). The
 // value is JSON-encoded and bound. Postgres only (FeatJSONB).
-func (p JSONPath) Contains(value any) Predicate {
+func (p JSONPath) ContainsJSON(value any) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
 			enc, _ := json.Marshal(value)
@@ -159,8 +159,8 @@ func (a ArrayColumn[E]) arrayOp(op string, elems []E) Predicate {
 	}
 }
 
-// Contains tests that the array column contains all of elems (col @> ARRAY[...]).
-func (a ArrayColumn[E]) Contains(elems ...E) Predicate { return a.arrayOp("@>", elems) }
+// ContainsAll tests that the array column contains all of elems (col @> ARRAY[...]).
+func (a ArrayColumn[E]) ContainsAll(elems ...E) Predicate { return a.arrayOp("@>", elems) }
 
 // ContainedBy tests that every element of the column is in elems (col <@ ARRAY[...]).
 func (a ArrayColumn[E]) ContainedBy(elems ...E) Predicate { return a.arrayOp("<@", elems) }

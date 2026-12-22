@@ -70,7 +70,10 @@ func (r *Repo[T]) Filter(preds ...query.Predicate) *Repo[T] {
 // OrderBy adds ORDER BY terms to the read scope. Get and GetByKeys ignore it.
 func (r *Repo[T]) OrderBy(terms ...string) *Repo[T] {
 	return r.withScope(scopeOrder, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
-		return b.OrderBy(terms...)
+		for _, t := range terms {
+			b = b.OrderBy(query.OrderExpr(t))
+		}
+		return b
 	})
 }
 
@@ -229,7 +232,7 @@ func (r *Repo[T]) FindInBatches(ctx context.Context, batchSize int, fn func(batc
 		} else if offset != 0 {
 			q = q.Offset(offset)
 		}
-		batch, err := q.OrderBy(pkExpr + " ASC").Limit(n).All(ctx)
+		batch, err := q.OrderBy(query.OrderExpr(pkExpr + " ASC")).Limit(n).All(ctx)
 		if err != nil {
 			return err
 		}

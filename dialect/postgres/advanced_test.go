@@ -102,7 +102,7 @@ func TestJSONBAndArrayOperatorsLive(t *testing.T) {
 	t.Run("json path ->> equality", func(t *testing.T) {
 		got, err := query.Select[pgDoc](db).
 			Filter(query.JSON("data").Key("city").Eq("Paris")).
-			OrderBy("id").All(ctx)
+			OrderBy(query.OrderExpr("id")).All(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +113,7 @@ func TestJSONBAndArrayOperatorsLive(t *testing.T) {
 
 	t.Run("jsonb containment @>", func(t *testing.T) {
 		got, err := query.Select[pgDoc](db).
-			Filter(query.JSON("data").Contains(map[string]any{"active": true})).
+			Filter(query.JSON("data").ContainsJSON(map[string]any{"active": true})).
 			All(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -125,8 +125,8 @@ func TestJSONBAndArrayOperatorsLive(t *testing.T) {
 
 	t.Run("array contains @>", func(t *testing.T) {
 		got, err := query.Select[pgDoc](db).
-			Filter(query.Array[string]("tags").Contains("go")).
-			OrderBy("id").All(ctx)
+			Filter(query.Array[string]("tags").ContainsAll("go")).
+			OrderBy(query.OrderExpr("id")).All(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -138,7 +138,7 @@ func TestJSONBAndArrayOperatorsLive(t *testing.T) {
 	t.Run("array overlap && and ANY", func(t *testing.T) {
 		got, err := query.Select[pgDoc](db).
 			Filter(query.Array[string]("tags").Overlaps("rust", "web")).
-			OrderBy("id").All(ctx)
+			OrderBy(query.OrderExpr("id")).All(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -147,7 +147,7 @@ func TestJSONBAndArrayOperatorsLive(t *testing.T) {
 		}
 		got, err = query.Select[pgDoc](db).
 			Filter(query.Array[string]("tags").Has("db")).
-			OrderBy("id").All(ctx)
+			OrderBy(query.OrderExpr("id")).All(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

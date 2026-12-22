@@ -27,7 +27,7 @@ func TestInnerJoin(t *testing.T) {
 		query.Select[User](DB).
 			InnerJoin("companies", "companies.id = users.company_id").
 			Where("users.name LIKE ?", "join-u%").
-			OrderBy("users.name ASC"),
+			OrderBy(query.OrderExpr("users.name ASC")),
 		query.RawExpr("users.name AS user_name"),
 		query.RawExpr("companies.name AS company_name"))
 	if err != nil {

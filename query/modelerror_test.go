@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"liteorm.org/internal/capture"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -26,11 +27,11 @@ func TestEntryPointsRejectMisshapedModel(t *testing.T) {
 		t.Errorf("FromSubquery: %v", err)
 	}
 	ins := sqlgen.Insert{Table: "misshaped", Columns: []string{"name"}, Rows: [][]any{{"x"}}}
-	if err := InsertCapturingPK(ctx, sess, ins, &misshaped{}); !isTagErr(err) {
-		t.Errorf("InsertCapturingPK: %v", err)
+	if err := capture.Insert(ctx, sess, ins, &misshaped{}); !isTagErr(err) {
+		t.Errorf("capture.Insert: %v", err)
 	}
-	if err := InsertManyCapturingPK(ctx, sess, ins, []*misshaped{{}}); !isTagErr(err) {
-		t.Errorf("InsertManyCapturingPK: %v", err)
+	if err := capture.InsertMany(ctx, sess, ins, []*misshaped{{}}); !isTagErr(err) {
+		t.Errorf("capture.InsertMany: %v", err)
 	}
 	if _, _, err := Select[misshaped](sess).buildSQL(); !isTagErr(err) {
 		t.Errorf("Select: %v", err)

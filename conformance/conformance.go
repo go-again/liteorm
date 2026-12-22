@@ -570,7 +570,7 @@ func queryAllAndIter(t *testing.T, b Backend) {
 		}
 	}
 
-	all, err := query.Select[User](db).Where("name <> ?", "b").OrderBy("name DESC").Limit(10).All(ctx)
+	all, err := query.Select[User](db).Where("name <> ?", "b").OrderBy(query.OrderExpr("name DESC")).Limit(10).All(ctx)
 	if err != nil {
 		t.Fatalf("all: %v", err)
 	}
@@ -579,7 +579,7 @@ func queryAllAndIter(t *testing.T, b Backend) {
 	}
 
 	var seen []string
-	for u, err := range query.Select[User](db).OrderBy("name").Iter(ctx) {
+	for u, err := range query.Select[User](db).OrderBy(query.OrderExpr("name")).Iter(ctx) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -640,7 +640,7 @@ func nestedTxSavepointRollback(t *testing.T, b Backend) {
 		t.Fatal(err)
 	}
 
-	all, err := query.Select[User](db).OrderBy("name").All(ctx)
+	all, err := query.Select[User](db).OrderBy(query.OrderExpr("name")).All(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

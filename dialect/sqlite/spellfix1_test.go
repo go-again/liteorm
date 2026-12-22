@@ -31,7 +31,7 @@ func TestSpellfix1_MatchRecipe(t *testing.T) {
 	}
 	hits, err := query.Select[spellVocab](db).
 		Filter(query.Match("word", "kenedy")). // a misspelling
-		OrderBy("distance ASC").
+		OrderBy(query.OrderExpr("distance ASC")).
 		All(ctx)
 	if err != nil {
 		t.Fatalf("match: %v", err)
@@ -60,7 +60,7 @@ func TestSpellfix1_HiddenScopeColumn(t *testing.T) {
 			query.Match("word", "kenedy"),
 			query.Col[int]("scope").Unvalidated().Eq(4), // HIDDEN: max search scope
 		)).
-		OrderBy("distance ASC").
+		OrderBy(query.OrderExpr("distance ASC")).
 		First(ctx)
 	if err != nil {
 		t.Fatalf("scoped fuzzy correct: %v", err)

@@ -466,7 +466,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 			t.Errorf("CreateInBatches inserted %d rows, want 5", len(all))
 		}
 		// Generated keys are captured on RETURNING/OUTPUT dialects (every backend
-		// here except MySQL, which has neither — see InsertManyCapturingPK).
+		// here except MySQL, which has neither).
 		feat := db.Dialect().Features()
 		if feat.Has(dialect.FeatReturning) || feat.Has(dialect.FeatOutput) {
 			for i, v := range batch {

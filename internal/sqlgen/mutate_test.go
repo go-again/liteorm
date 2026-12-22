@@ -124,3 +124,17 @@ func TestUpsertShapeErrors(t *testing.T) {
 		}
 	}
 }
+
+// TestConflictActionString: each action prints its token, and a value outside
+// the constants prints its number.
+func TestConflictActionString(t *testing.T) {
+	for a, want := range map[sqlgen.ConflictAction]string{
+		sqlgen.ConflictDoUpdate:  "do-update",
+		sqlgen.ConflictDoNothing: "do-nothing",
+		sqlgen.ConflictAction(7): "ConflictAction(7)",
+	} {
+		if got := a.String(); got != want {
+			t.Errorf("ConflictAction(%d).String() = %q, want %q", uint8(a), got, want)
+		}
+	}
+}

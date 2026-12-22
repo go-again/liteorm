@@ -51,7 +51,7 @@ func TestQueryTypedPredicatesAndPagination(t *testing.T) {
 			query.Col[string]("name").Eq("page-user"),
 			query.Col[int64]("age").Lt(3),
 		)).
-		Order(query.Asc(query.Col[int64]("age"))).
+		OrderBy(query.Asc(query.Col[int64]("age"))).
 		All(ctx)
 	if err != nil {
 		t.Fatal(err)

@@ -18,7 +18,7 @@ func TestIterateStreaming(t *testing.T) {
 	}
 	age := query.Col[int64]("age")
 	stream := func() *query.SelectBuilder[User] {
-		return query.Select[User](DB).Where("name = ?", "iter").Order(query.Asc(age))
+		return query.Select[User](DB).Where("name = ?", "iter").OrderBy(query.Asc(age))
 	}
 
 	var n, sum int64

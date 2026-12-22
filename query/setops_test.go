@@ -82,7 +82,7 @@ func TestCompoundArmLockRejected(t *testing.T) {
 func TestScalarAggRejectsGrouping(t *testing.T) {
 	sess := mockSession{d: sqlgen.SQLite}
 	// A whole-set aggregate can't combine with GROUP BY (use Into instead).
-	if _, err := Sum(t.Context(), Select[tuser](sess).GroupByCols(Col[int]("age").Expr()), Col[int]("age")); err == nil {
+	if _, err := Sum(t.Context(), Select[tuser](sess).GroupBy(Col[int]("age").Expr()), Col[int]("age")); err == nil {
 		t.Error("Sum over a GroupBy query should error")
 	}
 	// A plain whole-set aggregate path doesn't trip the guard (it reaches exec).
@@ -94,7 +94,7 @@ func TestScalarAggRejectsGrouping(t *testing.T) {
 func TestDistinctOn(t *testing.T) {
 	q, _, err := Select[tuser](mockSession{d: sqlgen.Postgres}).
 		DistinctOn(Col[int]("age").Expr()).
-		Order(Asc(Col[int]("age"))).buildSQL()
+		OrderBy(Asc(Col[int]("age"))).buildSQL()
 	if err != nil {
 		t.Fatal(err)
 	}

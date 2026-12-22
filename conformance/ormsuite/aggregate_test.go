@@ -54,7 +54,7 @@ func TestGroupedAggregateHaving(t *testing.T) {
 	rows, err := query.Into[User, sumRow](ctx,
 		query.Select[User](DB).
 			Where("name = ?", "hav").
-			GroupByCols(query.Col[bool]("active").Expr()).
+			GroupBy(query.Col[bool]("active").Expr()).
 			Having("SUM(age) > ?", 5),
 		query.Col[bool]("active").Expr(),
 		query.SumAs(query.Col[int64]("age"), "total"))
@@ -75,7 +75,7 @@ func TestPluckColumn(t *testing.T) {
 	}
 	age := query.Col[int64]("age")
 	got, err := query.Pluck(ctx,
-		query.Select[User](DB).Where("name = ?", "pluck").Order(query.Asc(age)),
+		query.Select[User](DB).Where("name = ?", "pluck").OrderBy(query.Asc(age)),
 		age)
 	if err != nil {
 		t.Fatal(err)

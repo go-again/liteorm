@@ -34,8 +34,8 @@ func TestGroupedCountViaInto(t *testing.T) {
 	rows, err := query.Into[User, byActive](ctx,
 		query.Select[User](DB).
 			Where("name = ?", "grp-count").
-			GroupByCols(query.Col[bool]("active").Expr()).
-			Order(query.Asc(query.Col[bool]("active"))),
+			GroupBy(query.Col[bool]("active").Expr()).
+			OrderBy(query.Asc(query.Col[bool]("active"))),
 		query.Col[bool]("active").Expr(),
 		query.CountAs(query.Col[int64]("id"), "n"))
 	if err != nil {

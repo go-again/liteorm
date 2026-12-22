@@ -12,7 +12,7 @@ func TestCTERenders(t *testing.T) {
 	pg := mockSession{d: sqlgen.Postgres}
 	sub := Select[tuser](pg).Filter(Col[string]("email").Eq("a@b.c")) // CTE body, binds first
 	q, args, err := Select[tuser](pg).
-		With("active", sub).
+		WithCTE("active", sub).
 		From("active").
 		Filter(Col[int]("age").Gt(18)).
 		buildSQL()
@@ -52,7 +52,7 @@ func TestRecursiveCTERenders(t *testing.T) {
 		anchor := Select[tuser](sess).Where("age IS NULL")
 		recur := Select[tuser](sess).Join("JOIN tree ON tree.id = users.age")
 		q, _, err := Select[tuser](sess).
-			WithRecursive("tree", anchor.UnionAll(recur)).
+			WithRecursiveCTE("tree", anchor.UnionAll(recur)).
 			From("tree").
 			buildSQL()
 		if err != nil {
@@ -76,7 +76,7 @@ func TestCTEAllDialectsQuote(t *testing.T) {
 	}
 	for _, c := range cases {
 		sess := mockSession{d: c.d}
-		q, _, err := Select[tuser](sess).With("t", Select[tuser](sess)).From("t").buildSQL()
+		q, _, err := Select[tuser](sess).WithCTE("t", Select[tuser](sess)).From("t").buildSQL()
 		if err != nil {
 			t.Fatalf("%s: %v", c.d.Name(), err)
 		}

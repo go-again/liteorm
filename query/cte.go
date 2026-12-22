@@ -9,29 +9,21 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// inlineSelect is a subquery rendered inline — a CTE body or a derived-table FROM
-// source. It reuses the builder's resolved sqlgen.Select so bind placeholders flow
-// through the outer statement in one global numbering pass (the pattern UNION uses).
-// Any *SelectBuilder[X] satisfies it, so a CTE/derived table can have a different
-// row type than the enclosing query.
-type inlineSelect interface {
-	resolved() (sqlgen.Select, error)
-	featUnion() dialect.Feature
-}
-
-// With prepends a common table expression named `name` whose body is sub; reference
-// it as the FROM source with From(name). Gated by FeatCTE.
-func (b *SelectBuilder[T]) With(name string, sub inlineSelect) *SelectBuilder[T] {
+// WithCTE prepends a common table expression named `name` whose body is sub;
+// reference it as the FROM source with From(name). sub may have a different row
+// type than the enclosing query. Gated by FeatCTE.
+func (b *SelectBuilder[T]) WithCTE(name string, sub Subquery) *SelectBuilder[T] {
 	return b.with(name, sub, false)
 }
 
-// WithRecursive prepends a recursive CTE (the body's recursive arm refers back to
-// `name`, typically via a raw Join). It marks the whole WITH as RECURSIVE.
-func (b *SelectBuilder[T]) WithRecursive(name string, sub inlineSelect) *SelectBuilder[T] {
+// WithRecursiveCTE prepends a recursive CTE (the body's recursive arm refers
+// back to `name`, typically via a raw Join). It marks the whole WITH as
+// RECURSIVE.
+func (b *SelectBuilder[T]) WithRecursiveCTE(name string, sub Subquery) *SelectBuilder[T] {
 	return b.with(name, sub, true)
 }
 
-func (b *SelectBuilder[T]) with(name string, sub inlineSelect, recursive bool) *SelectBuilder[T] {
+func (b *SelectBuilder[T]) with(name string, sub Subquery, recursive bool) *SelectBuilder[T] {
 	sel, err := sub.resolved()
 	if err != nil {
 		if b.buildErr == nil {
@@ -45,7 +37,7 @@ func (b *SelectBuilder[T]) with(name string, sub inlineSelect, recursive bool) *
 }
 
 // From overrides the FROM source to `name` — typically a CTE defined with
-// With/WithRecursive, but it also works as a plain table-name override. The
+// WithCTE/WithRecursiveCTE, but it also works as a plain table-name override. The
 // selected columns are re-qualified to `name` (unless a raw Project is set).
 func (b *SelectBuilder[T]) From(name string) *SelectBuilder[T] {
 	b.sel.Table = name
@@ -59,7 +51,7 @@ func (b *SelectBuilder[T]) From(name string) *SelectBuilder[T] {
 // FromSubquery starts a SELECT whose FROM is the derived table (sub) AS alias. T is
 // the row shape the subquery produces; its columns are qualified by alias. Derived
 // tables are universally supported, so this is not feature-gated.
-func FromSubquery[T any](sess liteorm.Session, alias string, sub inlineSelect) *SelectBuilder[T] {
+func FromSubquery[T any](sess liteorm.Session, alias string, sub Subquery) *SelectBuilder[T] {
 	b := &SelectBuilder[T]{sess: sess, buildErr: scan.ModelError[T]()}
 	if b.buildErr != nil {
 		return b

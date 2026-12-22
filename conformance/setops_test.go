@@ -34,14 +34,14 @@ func TestSetOpsLiveSQLite(t *testing.T) {
 		return query.Select[Person](db).Filter(query.Col[int64]("age").Gt(30))
 	}
 
-	inter, err := young().Intersect(adults()).OrderBy("id").All(ctx) // young AND adult → Bo
+	inter, err := young().Intersect(adults()).OrderBy(query.OrderExpr("id")).All(ctx) // young AND adult → Bo
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(inter) != 1 || inter[0].Name != "Bo" {
 		t.Errorf("INTERSECT = %v, want [Bo]", idsOf(inter))
 	}
-	exc, err := young().Except(adults()).OrderBy("id").All(ctx) // young NOT adult → Ada
+	exc, err := young().Except(adults()).OrderBy(query.OrderExpr("id")).All(ctx) // young NOT adult → Ada
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestLockingAndDistinctOnLivePG(t *testing.T) {
 	// DISTINCT ON (kind) ORDER BY kind, seq DESC → the highest-seq row per kind.
 	latest, err := query.Select[Event](db).
 		DistinctOn(query.Col[string]("kind").Expr()).
-		Order(query.Asc(query.Col[string]("kind")), query.Desc(query.Col[int64]("seq"))).
+		OrderBy(query.Asc(query.Col[string]("kind")), query.Desc(query.Col[int64]("seq"))).
 		All(ctx)
 	if err != nil {
 		t.Fatal(err)

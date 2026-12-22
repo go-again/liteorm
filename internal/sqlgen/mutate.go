@@ -2,6 +2,7 @@ package sqlgen
 
 import (
 	"fmt"
+	"strconv"
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/goclass"
@@ -20,6 +21,18 @@ const (
 	// UPDATE; on SQL Server, a MERGE with no WHEN MATCHED arm.
 	ConflictDoNothing
 )
+
+// String returns "do-update" or "do-nothing"; a value outside the constants
+// prints as ConflictAction(n).
+func (a ConflictAction) String() string {
+	switch a {
+	case ConflictDoUpdate:
+		return "do-update"
+	case ConflictDoNothing:
+		return "do-nothing"
+	}
+	return "ConflictAction(" + strconv.Itoa(int(a)) + ")"
+}
 
 // Conflict is the upsert spec for an INSERT. Columns are the conflict-target
 // columns; Update are the columns to overwrite on conflict. With

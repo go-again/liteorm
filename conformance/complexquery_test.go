@@ -61,7 +61,7 @@ func TestComplexQueriesLive(t *testing.T) {
 			Distinct().
 			InnerJoin("orders", "orders.person_id = people.id").
 			Where("orders.total >= ?", 100).
-			OrderBy("people.id").All(ctx)
+			OrderBy(query.OrderExpr("people.id")).All(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,7 +71,7 @@ func TestComplexQueriesLive(t *testing.T) {
 	t.Run("union of the young and the old", func(t *testing.T) {
 		young := query.Select[Person](db).Filter(query.Col[int64]("age").Lt(18))
 		old := query.Select[Person](db).Filter(query.Col[int64]("age").Gt(65))
-		got, err := young.Union(old).OrderBy("id").All(ctx)
+		got, err := young.Union(old).OrderBy(query.OrderExpr("id")).All(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,7 +82,7 @@ func TestComplexQueriesLive(t *testing.T) {
 		sub := query.Select[Order2](db).Project("person_id").Filter(query.Col[int64]("total").Gt(100))
 		got, err := query.Select[Person](db).
 			Filter(query.Col[int64]("id").InQuery(sub)).
-			OrderBy("id").All(ctx)
+			OrderBy(query.OrderExpr("id")).All(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +93,7 @@ func TestComplexQueriesLive(t *testing.T) {
 		sub := query.Select[Order2](db).Project("1").Where("orders.person_id = people.id")
 		got, err := query.Select[Person](db).
 			Filter(query.Exists(sub)).
-			OrderBy("id").All(ctx)
+			OrderBy(query.OrderExpr("id")).All(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

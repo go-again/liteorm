@@ -11,7 +11,7 @@ import (
 
 // OrderTerm is one ORDER BY element. Build a typed, column-validated term with
 // Asc/Desc (the column is quoted by the dialect), or a raw fragment with
-// OrderExpr (the escape hatch). Pass terms to SelectBuilder.Order.
+// OrderExpr (the escape hatch). Pass terms to SelectBuilder.OrderBy.
 type OrderTerm struct {
 	col colRef   // the typed column; unused when raw is set
 	dir orderDir // the direction of a typed term
@@ -60,10 +60,10 @@ func (t OrderTerm) renderInto(d dialect.Dialect) string {
 	return s
 }
 
-// Order adds typed ORDER BY terms (Asc/Desc/OrderExpr), validated and quoted. It
-// is the typed counterpart of the raw OrderBy(...string); both append to the same
-// ordered list, so they compose in call order.
-func (b *SelectBuilder[T]) Order(terms ...OrderTerm) *SelectBuilder[T] {
+// OrderBy adds ORDER BY terms in call order: a typed column with Asc or Desc
+// (validated against the model and quoted by the dialect) or a raw fragment
+// with OrderExpr (emitted verbatim).
+func (b *SelectBuilder[T]) OrderBy(terms ...OrderTerm) *SelectBuilder[T] {
 	b.orderTerms = append(b.orderTerms, terms...)
 	return b
 }
@@ -133,9 +133,10 @@ func MinAs[V any](c Column[V], alias string) Expr   { return aggExpr(aggMin, c, 
 func MaxAs[V any](c Column[V], alias string) Expr   { return aggExpr(aggMax, c, alias) }
 func CountAs[V any](c Column[V], alias string) Expr { return aggExpr(aggCount, c, alias) }
 
-// GroupByCols adds typed GROUP BY terms (validated + quoted), the typed
-// counterpart of the raw GroupBy(...string). Both append to the same list.
-func (b *SelectBuilder[T]) GroupByCols(exprs ...Expr) *SelectBuilder[T] {
+// GroupBy adds GROUP BY terms in call order: a typed column through
+// Column.Expr or Name (validated against the model and quoted by the dialect)
+// or a raw fragment with RawExpr (emitted verbatim).
+func (b *SelectBuilder[T]) GroupBy(exprs ...Expr) *SelectBuilder[T] {
 	b.groupExprs = append(b.groupExprs, exprs...)
 	return b
 }
@@ -203,8 +204,8 @@ func (b *SelectBuilder[T]) renderClauses(sel *sqlgen.Select, cols map[string]boo
 // Into runs b projected onto the given expressions and scans each row into R (a
 // result struct whose columns match the projection's names/aliases). It is the
 // typed projection terminal — column-validated, dialect-quoted — and pairs with
-// GroupByCols + the AggAs helpers for grouped aggregates. For a fully custom shape,
-// Raw[R] remains the escape hatch.
+// GroupBy and the aggregate helpers (SumAs …) for grouped aggregates. For a
+// fully custom shape, Raw[R] remains the escape hatch.
 func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) ([]R, error) {
 	if len(proj) == 0 {
 		return nil, fmt.Errorf("query: Into requires at least one projection expression")

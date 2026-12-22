@@ -103,15 +103,6 @@ func (b *SelectBuilder[T]) Distinct() *SelectBuilder[T] {
 	return b
 }
 
-// GroupBy adds raw GROUP BY terms (emitted verbatim). For typed, validated,
-// dialect-quoted columns use GroupByCols; both compose in call order.
-func (b *SelectBuilder[T]) GroupBy(cols ...string) *SelectBuilder[T] {
-	for _, c := range cols {
-		b.groupExprs = append(b.groupExprs, RawExpr(c))
-	}
-	return b
-}
-
 // Having adds a raw HAVING predicate (AND-joined); frag carries "?" markers.
 func (b *SelectBuilder[T]) Having(frag string, args ...any) *SelectBuilder[T] {
 	b.sel.Having = append(b.sel.Having, sqlgen.Expr{SQL: frag, Args: args})
@@ -225,16 +216,6 @@ func (b *SelectBuilder[T]) UnionAll(other *SelectBuilder[T]) *SelectBuilder[T] {
 
 func (b *SelectBuilder[T]) union(other *SelectBuilder[T], all bool) *SelectBuilder[T] {
 	return b.compound(other, sqlgen.SetUnion, all)
-}
-
-// OrderBy adds raw ORDER BY terms, e.g. "created_at DESC" (emitted verbatim). For
-// typed, validated, dialect-quoted ordering use Order with Asc/Desc; both compose
-// in call order.
-func (b *SelectBuilder[T]) OrderBy(terms ...string) *SelectBuilder[T] {
-	for _, t := range terms {
-		b.orderTerms = append(b.orderTerms, OrderExpr(t))
-	}
-	return b
 }
 
 // Limit sets a row limit. Limit(0) returns no rows on every backend; a

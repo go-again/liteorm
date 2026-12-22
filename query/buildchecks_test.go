@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"liteorm.org/dialect"
+	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 )
@@ -71,7 +72,7 @@ func TestEmptyCombinatorsAndTheWriteGuard(t *testing.T) {
 func TestSubqueryBuildErrorSurfaces(t *testing.T) {
 	sess := mockSession{d: sqlgen.SQLite}
 	locked := Select[tuser](sess).Project("id").ForUpdate()
-	typo := Select[tuser](sess).Project("id").Order(Asc(Col[int64]("typo")))
+	typo := Select[tuser](sess).Project("id").OrderBy(Asc(Col[int64]("typo")))
 	for _, c := range []struct {
 		name string
 		b    *SelectBuilder[tuser]
@@ -102,8 +103,8 @@ func TestSubqueryBuildErrorSurfaces(t *testing.T) {
 	type row struct{ ID int64 }
 	f := &fakeSession{d: sqlgen.SQLite}
 	for name, e := range map[string]Expr{
-		"ExistsSubquery":              ExistsSubquery("x", Select[tuser](f).Order(Asc(Col[int64]("typo")))),
-		"ScalarSubquery":              ScalarSubquery("x", Select[tuser](f).Project("id").Order(Asc(Col[int64]("typo")))),
+		"ExistsSubquery":              ExistsSubquery("x", Select[tuser](f).OrderBy(Asc(Col[int64]("typo")))),
+		"ScalarSubquery":              ScalarSubquery("x", Select[tuser](f).Project("id").OrderBy(Asc(Col[int64]("typo")))),
 		"ScalarSubquery of a lock":    ScalarSubquery("x", Select[tuser](f).Project("id").ForUpdate()),
 		"window over a bad partition": RowNumber().Over(NewWindow().PartitionBy(ScalarSubquery("p", Select[tuser](f).Project("id").ForUpdate())), "rn"),
 	} {
@@ -138,12 +139,12 @@ func TestCompoundArmTail(t *testing.T) {
 	sess := mockSession{d: sqlgen.Postgres}
 	base := func() *SelectBuilder[tuser] { return Select[tuser](sess) }
 	for name, arm := range map[string]*SelectBuilder[tuser]{
-		"Order":   base().Order(Asc(Col[int64]("id"))),
-		"OrderBy": base().OrderBy("id"),
+		"Order":   base().OrderBy(Asc(Col[int64]("id"))),
+		"OrderBy": base().OrderBy(OrderExpr("id")),
 		"Limit":   base().Limit(1),
 		"Limit 0": base().Limit(0),
 		"Offset":  base().Offset(1),
-		"With":    base().With("c", base()).From("c"),
+		"With":    base().WithCTE("c", base()).From("c"),
 		"lock":    base().ForUpdate(),
 	} {
 		for op, b := range map[string]*SelectBuilder[tuser]{
@@ -156,8 +157,8 @@ func TestCompoundArmTail(t *testing.T) {
 			}
 		}
 	}
-	q, _, err := base().With("c", base()).From("c").Union(base().Filter(Col[int64]("id").Eq(1))).
-		Order(Asc(Col[int64]("id"))).Limit(2).buildSQL()
+	q, _, err := base().WithCTE("c", base()).From("c").Union(base().Filter(Col[int64]("id").Eq(1))).
+		OrderBy(Asc(Col[int64]("id"))).Limit(2).buildSQL()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +174,7 @@ func TestCountWrapper(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeSession{d: sqlgen.MSSQL, result: func(string, []any) *fakeRows { return keyRows("n", 4) }}
 	cte := Select[tuser](f).Filter(Col[int]("age").Gt(1))
-	n, err := Select[tuser](f).With("c", cte).From("c").Distinct().Filter(Col[string]("name").Ne("x")).Count(ctx)
+	n, err := Select[tuser](f).WithCTE("c", cte).From("c").Distinct().Filter(Col[string]("name").Ne("x")).Count(ctx)
 	if err != nil || n != 4 {
 		t.Fatalf("Count = %d, %v", n, err)
 	}
@@ -219,7 +220,7 @@ func TestLastInsertIDZeroKeepsKey(t *testing.T) {
 	for _, id := range []int64{0, 9} {
 		s := &lastIDSession{fakeSession: fakeSession{d: sqlgen.MySQL}, id: id}
 		v := &capRow{ID: 4, Name: "a"}
-		if err := InsertCapturingPK(ctx, s, capInsert(1), v); err != nil {
+		if err := capture.Insert(ctx, s, capInsert(1), v); err != nil {
 			t.Fatal(err)
 		}
 		want := id

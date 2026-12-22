@@ -43,7 +43,7 @@ func TestWindowAndScalarSubqueryLive(t *testing.T) {
 			Rn     int64 `db:"rn"`
 		}
 		got, err := query.Into[Sale, ranked](ctx,
-			query.Select[Sale](db).Order(query.Asc(query.Col[string]("region")), query.Desc(query.Col[int64]("amount"))),
+			query.Select[Sale](db).OrderBy(query.Asc(query.Col[string]("region")), query.Desc(query.Col[int64]("amount"))),
 			query.Col[string]("region").Expr(),
 			query.Col[int64]("amount").Expr(),
 			query.RowNumber().Over(
@@ -75,7 +75,7 @@ func TestWindowAndScalarSubqueryLive(t *testing.T) {
 		// (< ?, 250). Correct renumbering binds 100 to the subquery, 250 to WHERE.
 		over100 := query.Select[Sale](db).Project("count(*)").Where("amount > ?", 100)
 		got, err := query.Into[Sale, row](ctx,
-			query.Select[Sale](db).Where("amount < ?", 250).Order(query.Asc(query.Col[int64]("amount"))),
+			query.Select[Sale](db).Where("amount < ?", 250).OrderBy(query.Asc(query.Col[int64]("amount"))),
 			query.Col[int64]("amount").Expr(),
 			query.ScalarSubquery("over100", over100))
 		if err != nil {

@@ -39,7 +39,7 @@ func TestSelectOmitsUnreadableColumns(t *testing.T) {
 
 	q, args, err := Select[permUser](fs).
 		Filter(Col[string]("secret").Eq("s"), Col[string]("hash").Ne("h")).
-		Order(Asc(Col[string]("hidden"))).buildSQL()
+		OrderBy(Asc(Col[string]("hidden"))).buildSQL()
 	if err != nil {
 		t.Fatalf("filter on an unreadable column: %v", err)
 	}

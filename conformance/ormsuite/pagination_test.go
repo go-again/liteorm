@@ -23,7 +23,7 @@ func TestCursorPagination(t *testing.T) {
 		out, err := query.Select[User](DB).
 			Where("name = ?", "page").
 			Filter(id.Gt(after)).
-			Order(query.Asc(id)).
+			OrderBy(query.Asc(id)).
 			Limit(2).All(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -70,7 +70,7 @@ func TestOffsetPagination(t *testing.T) {
 	id := query.Col[int64]("id")
 	page2, err := query.Select[User](DB).
 		Where("name = ?", "offpage").
-		Order(query.Asc(id)).
+		OrderBy(query.Asc(id)).
 		Limit(2).Offset(2).All(ctx)
 	if err != nil {
 		t.Fatal(err)

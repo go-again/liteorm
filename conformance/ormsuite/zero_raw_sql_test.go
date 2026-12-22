@@ -90,7 +90,7 @@ func TestZeroRawSQLPredicates(t *testing.T) {
 			HasAccount bool
 		}
 		rows, err := query.Into[User, row](ctx,
-			query.Select[User](DB).Filter(query.Col[int64]("id").In(yes.ID, no.ID)).OrderBy("id"),
+			query.Select[User](DB).Filter(query.Col[int64]("id").In(yes.ID, no.ID)).OrderBy(query.OrderExpr("id")),
 			query.Name("id"), query.Name("name"), hasAccount)
 		if err != nil {
 			t.Fatal(err)

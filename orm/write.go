@@ -10,6 +10,7 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
+	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/query"
@@ -159,7 +160,7 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 		return err
 	}
 	ins := sqlgen.Insert{Table: s.Table, Columns: cols, Rows: [][]any{row}, OnConflict: conflict}
-	if err := query.InsertCapturingPK(ctx, r.sess, ins, v); err != nil {
+	if err := capture.Insert(ctx, r.sess, ins, v); err != nil {
 		return err
 	}
 	return fireAfterCreate(ctx, ev)
@@ -387,7 +388,7 @@ func (r *Repo[T]) createBatches(ctx context.Context, s *Schema, cols []string, v
 		}
 
 		ins := sqlgen.Insert{Table: s.Table, Columns: cols, Rows: rows}
-		if err := query.InsertManyCapturingPK(ctx, r.sess, ins, batch); err != nil {
+		if err := capture.InsertMany(ctx, r.sess, ins, batch); err != nil {
 			return err
 		}
 
