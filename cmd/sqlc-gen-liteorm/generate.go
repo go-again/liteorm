@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -24,9 +25,9 @@ type options struct {
 // output is fully typed — no annotations needed, complementing the
 // annotation-based generator in the gen package.
 func generate(req *plugin.GenerateRequest) (*plugin.GenerateResponse, error) {
-	var opt options
-	if len(req.GetPluginOptions()) > 0 {
-		_ = json.Unmarshal(req.GetPluginOptions(), &opt)
+	opt, err := parseOptions(req.GetPluginOptions())
+	if err != nil {
+		return nil, err
 	}
 	pkg := opt.Package
 	if pkg == "" {
@@ -44,6 +45,28 @@ func generate(req *plugin.GenerateRequest) (*plugin.GenerateResponse, error) {
 	return &plugin.GenerateResponse{
 		Files: []*plugin.File{{Name: name, Contents: out.Bytes()}},
 	}, nil
+}
+
+// parseOptions decodes plugin_options: one JSON object with only the keys
+// package and filename. Malformed JSON, a value of the wrong type, an unknown
+// key and data after the object are errors; empty options are the defaults.
+func parseOptions(raw []byte) (options, error) {
+	var opt options
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return opt, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&opt); err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+			err = errors.New("unexpected end of JSON input")
+		}
+		return opt, fmt.Errorf("sqlc-gen-liteorm: plugin options: %w", err)
+	}
+	if dec.More() {
+		return opt, errors.New("sqlc-gen-liteorm: plugin options: trailing data after the JSON object")
+	}
+	return opt, nil
 }
 
 // emit writes the file for queries to w: each query's row struct, if it needs

@@ -20,6 +20,10 @@
 //	      - plugin: liteorm
 //	        out: db
 //	        options: { package: db }
+//
+// The options are package, the generated file's package (default db), and
+// filename, its name (default query.liteorm.go). Malformed options, an unknown
+// key or a value of the wrong type fail generation.
 package main
 
 import (

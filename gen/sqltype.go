@@ -2,6 +2,7 @@ package gen
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -20,8 +21,10 @@ const (
 	CoarseTypes TypePolicy = iota
 	// PreciseTypes keeps the width the name states, for the type names of a
 	// parsed schema (the sqlc plugin): smallint is int16, integer int32, real
-	// float32. The whole name must match, and a name it does not know maps to
-	// any.
+	// float32. The whole name must match, apart from a trailing length,
+	// precision or scale in parentheses (varchar(255), numeric(10,2)), and a
+	// name it does not know maps to any. A float's precision picks its width:
+	// float(24) is float32, float(53) float64.
 	PreciseTypes
 )
 
@@ -32,12 +35,40 @@ const (
 // an integer.
 func SQLToGo(sqlType string, p TypePolicy) string {
 	if p == PreciseTypes {
-		if t := sqlTypes[strings.ToLower(sqlType)].precise; t != "" {
+		if t := preciseGoType(strings.ToLower(strings.TrimSpace(sqlType))); t != "" {
 			return t
 		}
 		return "any"
 	}
 	return coarseGoTypes[coarseClass(sqlType)]
+}
+
+// preciseGoType returns the Go type of a lower-case SQL type name under
+// PreciseTypes, or "" for none. The name must be in the table, apart from a
+// trailing length, precision or scale in parentheses (varchar(255),
+// numeric(10,2)), which does not change the Go type, except that a float's
+// precision picks float32 up to 24 bits and float64 above.
+func preciseGoType(name string) string {
+	if t := sqlTypes[name].precise; t != "" {
+		return t
+	}
+	base, mod, ok := strings.Cut(name, "(")
+	mod, closed := strings.CutSuffix(mod, ")")
+	if !ok || !closed || strings.ContainsAny(mod, "()") {
+		return ""
+	}
+	base = strings.TrimSpace(base)
+	if base == "float" {
+		bits, err := strconv.Atoi(strings.TrimSpace(mod))
+		switch {
+		case err != nil:
+			return ""
+		case bits <= 24:
+			return "float32"
+		}
+		return "float64"
+	}
+	return sqlTypes[base].precise
 }
 
 // typeClass groups the SQL types that CoarseTypes maps to one Go type. When the

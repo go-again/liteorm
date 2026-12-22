@@ -102,7 +102,7 @@ A `:one` returning a struct is backed by `query.Raw`; a scalar `:one` (`int64`, 
 
 ## The sqlc plugin
 
-If you already run sqlc, the standalone process plugin `liteorm.org/cmd/sqlc-gen-liteorm` emits the same LiteORM-runtime functions with **full type inference and no annotations**. sqlc parses your schema and queries, infers each query's result columns and parameter types from the catalog, and hands the typed result to the plugin — so multi-column reads get a generated row struct and every argument is typed for you. Because the catalog states each column's exact type, the plugin keeps its width (`smallint` → `int16`, `integer` → `int32`, `real` → `float32`), makes a nullable column a pointer, reads `json` as `[]byte`, and types a column whose type it doesn't know as `any`; `numeric` and `decimal` are `string` here too. sqlc commands with no LiteORM form (`:batchexec`, `:copyfrom`, …) fail generation with an error naming the query. Parameter names are made unique the same way as in the annotation path (`id`, `id2`), and so are row-struct field names when two distinct columns map to one Go name (`user_id` and `"User_ID"` give `UserID`, `UserID2`). Rows are read into the struct by column name, so a query returning two columns with the same name fails generation with an error naming the query and the column: alias them in the SQL (`SELECT a.id AS a_id, b.id AS b_id`).
+If you already run sqlc, the standalone process plugin `liteorm.org/cmd/sqlc-gen-liteorm` emits the same LiteORM-runtime functions with **full type inference and no annotations**. sqlc parses your schema and queries, infers each query's result columns and parameter types from the catalog, and hands the typed result to the plugin — so multi-column reads get a generated row struct and every argument is typed for you. Because the catalog states each column's exact type, the plugin keeps its width (`smallint` → `int16`, `integer` → `int32`, `real` → `float32`, `float(53)` → `float64`; any other length or precision, as in `varchar(255)`, leaves the type as it is), makes a nullable column a pointer, reads `json` as `[]byte`, and types a column whose type it doesn't know as `any`; `numeric` and `decimal` are `string` here too. sqlc commands with no LiteORM form (`:batchexec`, `:copyfrom`, …) fail generation with an error naming the query. Parameter names are made unique the same way as in the annotation path (`id`, `id2`), and so are row-struct field names when two distinct columns map to one Go name (`user_id` and `"User_ID"` give `UserID`, `UserID2`). Rows are read into the struct by column name, so a query returning two columns with the same name fails generation with an error naming the query and the column: alias them in the SQL (`SELECT a.id AS a_id, b.id AS b_id`).
 
 Build the plugin binary, then wire it in `sqlc.yaml`:
 
@@ -121,6 +121,8 @@ sql:
         out: db
         options: { package: db }
 ```
+
+The options are `package`, the generated file's package (default `db`), and `filename`, its name (default `query.liteorm.go`). Malformed options, an unknown key or a value of the wrong type fail generation with an error naming the problem.
 
 This complements the annotation-based generator: the plugin is zero-annotation but requires a sqlc-parseable schema; `gen.ParseQueries` needs the type directives but parses any SQL.
 

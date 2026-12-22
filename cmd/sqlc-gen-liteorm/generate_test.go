@@ -104,6 +104,10 @@ func TestGoTypeMapping(t *testing.T) {
 		{"text", true, true, "[]string"},
 		{"bytea", false, false, "[]byte"},
 		{"weirdtype", true, false, "any"},
+		// sqlc's SQLite engine sends the declared type with its length.
+		{"varchar(255)", true, false, "string"},
+		{"VARCHAR(255)", false, false, "*string"},
+		{"decimal(10,2)", true, false, "string"},
 	}
 	for _, c := range cases {
 		got := goType(&plugin.Column{Type: &plugin.Identifier{Name: c.typ}, NotNull: c.notNull, IsArray: c.array})
@@ -194,5 +198,24 @@ func TestGenerateRejectsUnknownCommand(t *testing.T) {
 		if err == nil || err.Error() != want {
 			t.Errorf("generate with command %q: err = %v, want %s", cmd, err, want)
 		}
+	}
+}
+
+// Malformed plugin_options fail generation, naming the problem.
+func TestGenerateRejectsMalformedOptions(t *testing.T) {
+	for opts, want := range map[string]string{
+		`{"package":`:              "sqlc-gen-liteorm: plugin options: unexpected end of JSON input",
+		`{"package":1}`:            "sqlc-gen-liteorm: plugin options: json: cannot unmarshal number into Go struct field options.package of type string",
+		`{"pakage":"db"}`:          `sqlc-gen-liteorm: plugin options: json: unknown field "pakage"`,
+		`["db"]`:                   "sqlc-gen-liteorm: plugin options: json: cannot unmarshal array into Go value of type main.options",
+		`{"package":"db"} {"a":1}`: "sqlc-gen-liteorm: plugin options: trailing data after the JSON object",
+	} {
+		_, err := generate(&plugin.GenerateRequest{PluginOptions: []byte(opts)})
+		if err == nil || err.Error() != want {
+			t.Errorf("plugin_options %s: err = %v, want %s", opts, err, want)
+		}
+	}
+	if _, err := generate(&plugin.GenerateRequest{PluginOptions: []byte(`{"package":"db","filename":"q.go"}`)}); err != nil {
+		t.Errorf("well-formed options: %v", err)
 	}
 }

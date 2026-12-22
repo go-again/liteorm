@@ -73,10 +73,27 @@ func TestSQLToGoPolicies(t *testing.T) {
 			t.Errorf("type name %q is not pinned by this test", name)
 		}
 	}
-	// The whole name must match under PreciseTypes.
-	for _, n := range []string{"varchar(255)", "int unsigned", "integer[]", ""} {
+	// Apart from a trailing length or precision, the whole name must match
+	// under PreciseTypes.
+	for _, n := range []string{"int unsigned", "integer[]", "varchar(10) binary", "nvarchar(max)", "datetime2(7)", ""} {
 		if got := SQLToGo(n, PreciseTypes); got != "any" {
 			t.Errorf("SQLToGo(%q, PreciseTypes) = %q, want any", n, got)
+		}
+	}
+}
+
+// Under PreciseTypes a length, precision or scale in parentheses does not
+// change the Go type, except a float's precision, which picks its width.
+func TestSQLToGoPreciseModifiers(t *testing.T) {
+	for n, want := range map[string]string{
+		"varchar(255)": "string", "VARCHAR(255)": "string", "character varying(64)": "string",
+		"char(36)": "string", "numeric(10,2)": "string", "decimal(12, 4)": "string",
+		"varbinary(16)": "[]byte", "timestamp(3)": "time.Time", "int(11)": "int32",
+		"tinyint(1)": "int16", "float(24)": "float32", "float(25)": "float64",
+		"FLOAT(53)": "float64", "float(1)": "float32", "float(x)": "any",
+	} {
+		if got := SQLToGo(n, PreciseTypes); got != want {
+			t.Errorf("SQLToGo(%q, PreciseTypes) = %q, want %q", n, got, want)
 		}
 	}
 }
