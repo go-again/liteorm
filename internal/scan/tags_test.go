@@ -178,10 +178,11 @@ type gormSkips struct {
 	MigOnly2 string `gorm:"column:mig_col;-:migration"`
 	All      string `gorm:"-:all"`
 	Bare     string `gorm:"-"`
+	Unknown  string `gorm:"-:read"` // a value GORM doesn't define leaves the field alone
 }
 
 func TestGormMigrationOnlySkipIsAColumn(t *testing.T) {
-	want := []string{"id", "mig_only", "mig_col"}
+	want := []string{"id", "mig_only", "mig_col", "unknown"}
 	if got := planColumns(reflect.TypeFor[gormSkips]()); !reflect.DeepEqual(got, want) {
 		t.Fatalf("columns = %v, want %v", got, want)
 	}

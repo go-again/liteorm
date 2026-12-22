@@ -151,13 +151,14 @@ func checkDBOptions(sf reflect.StructField, opts []string) error {
 	return nil
 }
 
-// gormSkip reports whether parsed gorm options skip the field entirely: an
-// ignore entry does (`-`, `-:all`), unless it is `-:migration`, which keeps the
-// field as a column AutoMigrate leaves alone.
+// gormSkip reports whether parsed gorm options skip the field entirely: `-`
+// and `-:all` do. `-:migration` keeps the field as a column AutoMigrate leaves
+// alone, and, as in GORM, an ignore value GORM doesn't define leaves the field
+// as it is.
 func gormSkip(g map[OptKey]string) bool {
-	v, ok := g[OptIgnore]
-	ig, _ := ParseGormIgnore(v)
-	return ok && ig != GormIgnoreMigration
+	v, has := g[OptIgnore]
+	ig, ok := ParseGormIgnore(v)
+	return has && ok && ig == GormIgnoreField
 }
 
 // gormFallback completes a column name an orm or db tag left empty: a field
