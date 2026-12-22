@@ -2,6 +2,7 @@ package conformance_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -150,25 +151,53 @@ func TestIsolationLevelEndsWithTheTransaction(t *testing.T) {
 	}
 }
 
+// TestCommitAfterContextDone: on the database/sql backends with isolation
+// levels, a transaction whose context has ended does not commit, however soon
+// Commit follows, and its connection goes back to the pool at the default level.
+func TestCommitAfterContextDone(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range singleConnBackends(t) {
+		if b.id != conformance.BackendMySQL && b.id != conformance.BackendMSSQL {
+			continue
+		}
+		t.Run(string(b.id), func(t *testing.T) {
+			execAll(t, b.db, "DROP TABLE IF EXISTS isolation_rows", "CREATE TABLE isolation_rows (id INT PRIMARY KEY)")
+			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS isolation_rows") })
+			want := sessionIsolation(t, b.id, b.db)
+			for range 20 {
+				txCtx, cancel := context.WithCancel(ctx)
+				tx, err := b.db.BeginTx(txCtx, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable})
+				if err != nil {
+					cancel()
+					t.Fatal(err)
+				}
+				if _, err := tx.ExecContext(ctx, "INSERT INTO isolation_rows (id) VALUES (1)"); err != nil {
+					t.Error(err)
+				}
+				cancel()
+				for range 2 {
+					if err := tx.Commit(ctx); !errors.Is(err, context.Canceled) && !errors.Is(err, sql.ErrTxDone) {
+						t.Errorf("Commit = %v, want context.Canceled or sql.ErrTxDone", err)
+					}
+				}
+			}
+			if n := queryInt(t, b.db, "SELECT COUNT(*) FROM isolation_rows"); n != 0 {
+				t.Errorf("%d rows, want none", n)
+			}
+			if got := sessionIsolation(t, b.id, b.db); got != want {
+				t.Errorf("the connection runs at %s, want the default %s", got, want)
+			}
+		})
+	}
+}
+
 // TestRefusedSnapshotLeavesTheConnectionUsable: on a SQL Server database that
 // does not allow snapshot isolation, a snapshot transaction fails at its first
 // statement; the connection then runs ordinary statements again.
 func TestRefusedSnapshotLeavesTheConnectionUsable(t *testing.T) {
-	dsn := os.Getenv("LITEORM_MSSQL_DSN")
-	if dsn == "" {
-		t.Skip("set LITEORM_MSSQL_DSN to run the SQL Server snapshot scenario")
-	}
 	ctx := context.Background()
-	db, err := mssql.Open(ctx, dsn, liteorm.WithPool(1, 1, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	if queryInt(t, db, "SELECT snapshot_isolation_state FROM sys.databases WHERE name = DB_NAME()") != 0 {
-		t.Skip("the database allows snapshot isolation")
-	}
-	execAll(t, db, "DROP TABLE IF EXISTS snapshot_rows", "CREATE TABLE snapshot_rows (id INT PRIMARY KEY)")
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS snapshot_rows") })
+	db := openMSSQLSnapshot(t, false, liteorm.WithPool(1, 1, 0))
+	execAll(t, db, "CREATE TABLE snapshot_rows (id INT PRIMARY KEY)")
 
 	tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.IsoSnapshot})
 	if err == nil {
