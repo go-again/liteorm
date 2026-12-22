@@ -11,7 +11,6 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
-	"liteorm.org/conformance"
 	"liteorm.org/dialect/mysql"
 	"liteorm.org/orm"
 	"liteorm.org/query"
@@ -172,18 +171,15 @@ type btStamp struct {
 
 func (btStamp) TableName() string { return "bt_stamps" }
 
-// TestTimeKeepsInstantServerBackends writes a time.Time in a non-UTC zone and
-// reads it back: each server backend keeps the instant, and a filter on the
-// same instant expressed in UTC, or in yet another zone, matches the row.
-func TestTimeKeepsInstantServerBackends(t *testing.T) {
+// TestTimeKeepsInstantAllBackends writes a time.Time in a named non-UTC zone
+// and reads it back: each backend keeps the instant, and a filter on the same
+// instant expressed in UTC, or in yet another zone, matches the row.
+func TestTimeKeepsInstantAllBackends(t *testing.T) {
 	ctx := context.Background()
 	plus2 := time.FixedZone("plus2", 2*60*60)
 	minus5 := time.FixedZone("minus5", -5*60*60)
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, plus2)
 	for _, b := range liveBackends(t) {
-		if b.id == conformance.BackendSQLite {
-			continue
-		}
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS bt_stamps")
 			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS bt_stamps") })

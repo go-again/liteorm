@@ -8,7 +8,6 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqladapter"
-	"liteorm.org/internal/sqlgen"
 )
 
 // beginReadOnly begins a read-only transaction on sc. It turns on PRAGMA
@@ -33,7 +32,7 @@ func beginReadOnly(ctx context.Context, sc *sql.Conn, opts liteorm.TxOptions, re
 			return nil, errors.Join(normalizeError(err), ro.end(ctx))
 		}
 	}
-	tx, err := sqladapter.BeginTx(ctx, sc, sqlgen.SQLite, normalizeError, opts)
+	tx, err := sqladapter.BeginTx(ctx, sc, localConfig, opts)
 	if err != nil {
 		return nil, errors.Join(err, ro.end(ctx))
 	}
