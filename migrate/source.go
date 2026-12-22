@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 )
 
 var (
@@ -326,6 +325,7 @@ func (s *lineScanner) scan(line string) scannedLine {
 // carries anything outside comments (strings and dollar-quoted bodies count),
 // and, when its first such content is "--", the comment body.
 func (s *lineScanner) advance(line string) (sql bool, body string, comment bool) {
+	var lb []byte // line as bytes, made at the first '$' that may open a tag
 	for i := 0; i < len(line); {
 		switch {
 		case s.inBlock:
@@ -351,7 +351,7 @@ func (s *lineScanner) advance(line string) (sql bool, body string, comment bool)
 			continue
 		}
 		switch c := line[i]; {
-		case c == ' ' || c == '\t' || c == '\r':
+		case isSpace(c):
 			i++
 		case strings.HasPrefix(line[i:], "--"):
 			if !sql {
@@ -365,9 +365,12 @@ func (s *lineScanner) advance(line string) (sql bool, body string, comment bool)
 			i++
 		case c == '$':
 			sql = true
-			if tag, ok := dollarTag([]rune(line), utf8.RuneCountInString(line[:i])); ok {
-				s.dollar = tag
-				i += len(tag)
+			if lb == nil {
+				lb = []byte(line)
+			}
+			if n := dollarTag(lb, i); n > 0 {
+				s.dollar = line[i : i+n]
+				i += n
 			} else {
 				i++
 			}

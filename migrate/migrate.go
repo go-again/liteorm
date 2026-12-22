@@ -416,13 +416,19 @@ func (m *Migrator) checkStep(mig Migration, dir direction) error {
 	return refuseTxUnsafe(mig, dir, checks, callerTx)
 }
 
-// stepCheck is one statement the refusal checks look at. inBody marks a
-// statement that may be part of a trigger, procedure or function body, which
-// gets only the checks no body can match.
+// stepCheck is one statement the refusal checks look at. words is the
+// statement as the checks read it (see words). inBody marks a statement that
+// may be part of a trigger, procedure or function body, which gets only the
+// checks no body can match.
 type stepCheck struct {
 	sql    string
+	words  []string
 	inBody bool
 }
+
+// words returns the lowercased whitespace-separated words of stmt: the form
+// every refusal check reads a statement in.
+func words(stmt string) []string { return strings.Fields(strings.ToLower(stmt)) }
 
 // stepChecks returns the statements of a step body the refusal checks look at.
 // A StatementBegin … StatementEnd block runs as one statement, but the
@@ -439,11 +445,11 @@ func stepChecks(body string) ([]stepCheck, error) {
 	var checks []stepCheck
 	for _, s := range stmts {
 		for i, c := range s.checks {
-			checks = append(checks, stepCheck{c, i >= s.body})
+			checks = append(checks, stepCheck{c, words(c), i >= s.body})
 		}
 	}
 	for _, f := range splitFlat(body) {
-		checks = append(checks, stepCheck{f, true})
+		checks = append(checks, stepCheck{f, words(f), true})
 	}
 	return checks, nil
 }
@@ -457,7 +463,7 @@ func (m *Migrator) refuseConnScoped(mig Migration, dir direction, checks []stepC
 		return nil
 	}
 	for _, c := range checks {
-		if connScoped(c.sql, c.inBody) {
+		if connScoped(c.words, c.inBody) {
 			return fmt.Errorf("migrate: %s: %q is connection-scoped, and a no-transaction step must run all its statements on a single connection, which this backend cannot pin (it does not implement liteorm.ConnPinner); run the Migrator on a session bound to one connection", stepLabel(mig, dir), firstLine(c.sql))
 		}
 	}
@@ -469,7 +475,7 @@ func (m *Migrator) refuseConnScoped(mig Migration, dir direction, checks []stepC
 // txUnsafe) is refused, pointing at the no-transaction directive.
 func refuseTxUnsafe(mig Migration, dir direction, checks []stepCheck, callerTx bool) error {
 	for _, c := range checks {
-		reason := txUnsafe(c.sql, c.inBody)
+		reason := txUnsafe(c.words, c.inBody)
 		if reason == "" {
 			continue
 		}
@@ -507,32 +513,33 @@ var beginWords = map[string]bool{
 	"exclusive": true, "isolation": true, "read": true, "not": true, "deferrable": true, "distributed": true,
 }
 
-// txUnsafe reports why stmt cannot work inside a transaction the runner owns,
-// or "" when it can: setting PRAGMA foreign_keys is a silent no-op inside a
-// transaction (so a table rebuild that relies on it cascades deletes or fails
-// foreign-key checks), and transaction control would end or nest the step's
-// transaction. Savepoints (SAVEPOINT, RELEASE, ROLLBACK TO) nest and are allowed.
+// txUnsafe reports why the statement of words f (see words) cannot work inside
+// a transaction the runner owns, or "" when it can: setting PRAGMA foreign_keys
+// is a silent no-op inside a transaction (so a table rebuild that relies on it
+// cascades deletes or fails foreign-key checks), and transaction control would
+// end or nest the step's transaction. Savepoints (SAVEPOINT, RELEASE, ROLLBACK
+// TO) nest and are allowed.
 // For a statement that may be part of a trigger, procedure or function body
 // (inBody), only the PRAGMA check applies: transaction control there runs when
 // the object fires or is called, and no body can hold a PRAGMA.
-func txUnsafe(stmt string, inBody bool) string {
-	if foreignKeysPragmaSet(stmt) {
+func txUnsafe(f []string, inBody bool) string {
+	if foreignKeysPragmaSet(f) {
 		return "setting PRAGMA foreign_keys has no effect inside a transaction"
 	}
 	if inBody {
 		return ""
 	}
-	if kw := txControl(stmt); kw != "" {
+	if kw := txControl(f); kw != "" {
 		return "the step issues its own " + kw
 	}
 	return ""
 }
 
-// foreignKeysPragmaSet reports whether stmt sets PRAGMA [schema.]foreign_keys
-// (the "= value" or "(value)" form, whitespace allowed anywhere); reading it
-// with a bare PRAGMA foreign_keys is harmless.
-func foreignKeysPragmaSet(stmt string) bool {
-	f := strings.Fields(strings.ToLower(stmt))
+// foreignKeysPragmaSet reports whether the statement of words f (see words)
+// sets PRAGMA [schema.]foreign_keys (the "= value" or "(value)" form,
+// whitespace allowed anywhere); reading it with a bare PRAGMA foreign_keys is
+// harmless.
+func foreignKeysPragmaSet(f []string) bool {
 	if len(f) < 2 || f[0] != "pragma" {
 		return false
 	}
@@ -548,12 +555,12 @@ func foreignKeysPragmaSet(stmt string) bool {
 	return strings.Trim(name, "\"`[]'") == "foreign_keys"
 }
 
-// txControl returns the transaction-control keyword stmt starts with (BEGIN,
-// START TRANSACTION, COMMIT, ABORT, END, ROLLBACK), or "" when it starts none.
+// txControl returns the transaction-control keyword the statement of words f
+// (see words) starts with (BEGIN, START TRANSACTION, COMMIT, ABORT, END,
+// ROLLBACK), or "" when it starts none.
 // BEGIN counts only when it opens a transaction, not a T-SQL BEGIN … END block or
 // BEGIN TRY; ROLLBACK TO a savepoint does not count.
-func txControl(stmt string) string {
-	f := strings.Fields(strings.ToLower(stmt))
+func txControl(f []string) string {
 	if len(f) == 0 {
 		return ""
 	}
@@ -586,14 +593,14 @@ func txControl(stmt string) string {
 	return ""
 }
 
-// connScoped reports whether stmt sets or depends on per-connection state, so
+// connScoped reports whether the statement of words f (see words) sets or
+// depends on per-connection state, so
 // running it on one pooled connection and the step's next statement on another
 // would change what that statement does: PRAGMA, ATTACH/DETACH, SET, USE, and
 // transaction control. For a statement that may be part of a trigger,
 // procedure or function body (inBody), only PRAGMA, ATTACH and DETACH count,
 // as SQLite allows none of them in a trigger body.
-func connScoped(stmt string, inBody bool) bool {
-	f := strings.Fields(strings.ToLower(stmt))
+func connScoped(f []string, inBody bool) bool {
 	if len(f) == 0 {
 		return false
 	}
@@ -603,7 +610,7 @@ func connScoped(stmt string, inBody bool) bool {
 	case "set", "use":
 		return !inBody
 	}
-	return !inBody && txControl(stmt) != ""
+	return !inBody && txControl(f) != ""
 }
 
 // errSkipStep aborts a step transaction whose ledger another runner moved.
