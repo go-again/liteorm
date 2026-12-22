@@ -264,8 +264,17 @@ func TestIndexOrmTagErrors(t *testing.T) {
 			t.Errorf("ormIndexDecls(%q) = %v, want an error pointing at index:<name>:<priority>", tag, err)
 		}
 	}
-	if d, err := ormIndexDecls("A", "a,unique:false"); err != nil || len(d) != 0 {
-		t.Errorf("unique:false = %+v, %v; want no index", d, err)
+	// unique is a flag: a repeated one takes its last value; index entries each
+	// declare an index of their own.
+	for tag, want := range map[string]int{"a,unique:false": 0, "a,unique,unique:false": 0, "a,unique:false,unique": 1, "a,unique,unique": 1, "a,unique,index,unique:false": 1} {
+		if d, err := ormIndexDecls("A", tag); err != nil || len(d) != want {
+			t.Errorf("ormIndexDecls(%q) = %+v, %v; want %d declarations", tag, d, err, want)
+		}
+	}
+	for tag, want := range map[string]int{"unique;unique:false": 0, "unique:false;unique": 1, "unique;index:ix_a;unique:false": 1} {
+		if d, err := gormIndexDecls("A", tag); err != nil || len(d) != want {
+			t.Errorf("gormIndexDecls(%q) = %+v, %v; want %d declarations", tag, d, err, want)
+		}
 	}
 }
 

@@ -280,21 +280,21 @@ func TestOptionRegistryAliases(t *testing.T) {
 
 type precOwner struct {
 	ID        int64
-	CanonLast []regItem `orm:"foreignkey:Wrong,fk:OwnerRef"` // fk beats its alias wherever it is
-	CanonFrst []regItem `orm:"fk:OwnerRef,foreignkey:Wrong"`
-	EmptyFrst []regItem `orm:"fk:,fk:OwnerRef"`                       // an empty value never wins
-	GormLast  []regItem `gorm:"foreignKey:Wrong;foreignKey:OwnerRef"` // later gorm duplicate wins
-	GormEmpty []regItem `gorm:"foreignKey:OwnerRef;foreignKey:"`
+	CanonLast []regItem `orm:"foreignkey:Wrong,fk:OwnerRef"` // an alias and its canonical key are one option
+	AliasLast []regItem `orm:"fk:Wrong,foreignkey:OwnerRef"`
+	EmptyFrst []regItem `orm:"fk:,fk:OwnerRef"`
+	GormLast  []regItem `gorm:"foreignKey:Wrong;foreignKey:OwnerRef"`
+	GormEmpty []regItem `gorm:"foreignKey:;foreignKey:OwnerRef"`
 }
 
-// TestRelationOptionPrecedence: fk beats foreignkey in an orm tag, an empty
-// value never overrides a set one, and a later gorm duplicate wins.
+// TestRelationOptionPrecedence: a repeated relation option takes its last
+// value in an orm or gorm tag, an alias counting as its canonical key.
 func TestRelationOptionPrecedence(t *testing.T) {
 	s, err := orm.SchemaOf[precOwner]()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"CanonLast", "CanonFrst", "EmptyFrst", "GormLast", "GormEmpty"} {
+	for _, name := range []string{"CanonLast", "AliasLast", "EmptyFrst", "GormLast", "GormEmpty"} {
 		if rel := s.Relations[name]; rel == nil || rel.TargetKey != "owner_ref" {
 			t.Errorf("%s = %+v, want has-many on owner_ref", name, rel)
 		}

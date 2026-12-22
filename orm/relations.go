@@ -269,30 +269,17 @@ func inferM2M(owner, target reflect.Type, sf reflect.StructField, idx []int, s *
 // relationOptions reads a relation field's options, keyed by canonical option
 // name (scan.OptionKey): from its `orm:"..."` tag when it has one — where EVERY
 // comma token is an option, there being no leading column name — else from its
-// gorm tag. A key's presence counts even with an empty value (`orm:"m2m"`), but
-// a non-empty value always beats an empty one. Among non-empty values, a later
-// occurrence wins, except that in an orm tag the canonical spelling beats an
-// alias wherever it appears (fk over foreignkey, m2m over many2many).
+// gorm tag. A key's presence counts even with an empty value (`orm:"m2m"`). A
+// repeated option takes its last value, an alias and its canonical spelling
+// (fk and foreignkey, m2m and many2many) counting as one option.
 func relationOptions(sf reflect.StructField) map[string]string {
-	type opt struct {
-		v     string
-		canon bool
-	}
-	opts := map[string]opt{}
 	kind, tag := scan.LookupTag(sf)
-	for _, e := range scan.ParseOptions(kind.Split(tag)) {
-		o := opt{e.Value, kind == scan.TagGorm || strings.ToLower(e.Raw) == e.Key}
-		cur, ok := opts[e.Key]
-		if ok && cur.v != "" && (o.v == "" || cur.canon && !o.canon) {
-			continue
-		}
-		opts[e.Key] = o
+	entries := scan.ParseOptions(kind.Split(tag))
+	opts := make(map[string]string, len(entries))
+	for _, e := range entries {
+		opts[e.Key] = e.Value
 	}
-	out := make(map[string]string, len(opts))
-	for k, o := range opts {
-		out[k] = o.v
-	}
-	return out
+	return opts
 }
 
 func m2mTable(sf reflect.StructField) (string, bool) {

@@ -62,16 +62,18 @@ func TestDedupFlagValues(t *testing.T) {
 }
 
 // TestRelationOptions: a relation reads its orm tag when it has one, else its
-// gorm tag; a value beats an empty option, and in an orm tag the canonical
-// spelling beats an alias.
+// gorm tag; a repeated option takes its last value, an alias counting as its
+// canonical spelling.
 func TestRelationOptions(t *testing.T) {
 	for tag, want := range map[string]map[string]string{
 		`orm:"m2m"`:                                  {"m2m": ""},
 		`orm:"m2m,m2m:user_roles"`:                   {"m2m": "user_roles"},
-		`orm:"fk:a,foreignkey:b"`:                    {"fk": "a"},
+		`orm:"fk:a,foreignkey:b"`:                    {"fk": "b"},
 		`orm:"foreignkey:b,fk:a"`:                    {"fk": "a"},
 		`orm:"fk:a,fk:b"`:                            {"fk": "b"},
 		`orm:"fk:,foreignkey:b"`:                     {"fk": "b"},
+		`orm:"fk:b,fk:"`:                             {"fk": ""},
+		`orm:"m2m:user_roles,many2many"`:             {"m2m": ""},
 		`orm:"fk:a" gorm:"foreignKey:b;many2many:x"`: {"fk": "a"},
 		`gorm:"foreignKey:a;fk:b"`:                   {"fk": "b"},
 		`gorm:"many2many:ur; joinForeignKey : u ;joinReferences:r"`: {"m2m": "ur", "joinfk": "u", "joinref": "r"},

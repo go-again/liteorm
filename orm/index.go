@@ -78,15 +78,13 @@ func fieldIndexDecls(sf reflect.StructField) ([]indexDecl, error) {
 func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 	_, opts := scan.ParseList(tag)
 	var out []indexDecl
+	uniq := -1
 	for _, o := range scan.ParseOptions(opts) {
 		switch o.Key {
 		case scan.OptUnique:
-			on, err := uniqueFlag(field, o)
-			if err != nil {
+			var err error
+			if out, uniq, err = setUnique(field, o, out, uniq); err != nil {
 				return nil, err
-			}
-			if on {
-				out = append(out, indexDecl{unique: true, priority: defaultIndexPriority})
 			}
 		case scan.OptIndex, scan.OptUniqueIndex:
 			d := indexDecl{unique: o.Key == scan.OptUniqueIndex, priority: defaultIndexPriority}
@@ -116,15 +114,13 @@ func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 // other option is an error.
 func gormIndexDecls(field, tag string) ([]indexDecl, error) {
 	var out []indexDecl
+	uniq := -1
 	for _, o := range scan.ParseOptions(scan.SplitGormTag(tag)) {
 		switch o.Key {
 		case scan.OptUnique:
-			on, err := uniqueFlag(field, o)
-			if err != nil {
+			var err error
+			if out, uniq, err = setUnique(field, o, out, uniq); err != nil {
 				return nil, err
-			}
-			if on {
-				out = append(out, indexDecl{unique: true, priority: defaultIndexPriority})
 			}
 		case scan.OptIndex, scan.OptUniqueIndex:
 			d, err := parseGormIndexValue(field, o.Value)
@@ -194,14 +190,23 @@ func splitEscaped(s string, sep byte) []string {
 	return append(out, b.String())
 }
 
-// uniqueFlag reads a unique option, which is a flag: any value but a boolean is
-// an error, since a unique index is named with uniqueIndex.
-func uniqueFlag(field string, o scan.Option) (bool, error) {
+// setUnique applies a unique option to the declarations out, where uniq is the
+// position of the one a previous unique option added, or -1. unique is a flag,
+// so a repeated one takes its last value: the earlier declaration is dropped and
+// a set flag adds one at the end. Any value but a boolean is an error, since a
+// unique index is named with uniqueIndex. It returns the new out and uniq.
+func setUnique(field string, o scan.Option, out []indexDecl, uniq int) ([]indexDecl, int, error) {
 	on, err := scan.ParseFlag(o.Value, o.HasValue)
 	if err != nil {
-		return false, fmt.Errorf("orm: field %s: unique takes no value (got %q); name a unique index with uniqueIndex:<name>", field, o.Value)
+		return nil, -1, fmt.Errorf("orm: field %s: unique takes no value (got %q); name a unique index with uniqueIndex:<name>", field, o.Value)
 	}
-	return on, nil
+	if uniq >= 0 {
+		out = slices.Delete(out, uniq, uniq+1)
+	}
+	if !on {
+		return out, -1, nil
+	}
+	return append(out, indexDecl{unique: true, priority: defaultIndexPriority}), len(out), nil
 }
 
 func indexPriority(field, v string) (int, error) {
