@@ -104,6 +104,8 @@ func TestGoTypeMapping(t *testing.T) {
 		{"text", true, true, "[]string"},
 		{"bytea", false, false, "[]byte"},
 		{"weirdtype", true, false, "any"},
+		{"weirdtype", false, false, "any"},
+		{"weirdtype", false, true, "[]any"},
 		// sqlc's SQLite engine sends the declared type with its length.
 		{"varchar(255)", true, false, "string"},
 		{"VARCHAR(255)", false, false, "*string"},

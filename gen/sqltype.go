@@ -49,7 +49,7 @@ func SQLToGo(sqlType string, p TypePolicy) string {
 // numeric(10,2)), which does not change the Go type, except that a float's
 // precision picks float32 up to 24 bits and float64 above.
 func preciseGoType(name string) string {
-	if t := sqlTypes[name].precise; t != "" {
+	if t := lookupType(name).precise; t != "" {
 		return t
 	}
 	base, mod, ok := strings.Cut(name, "(")
@@ -68,8 +68,30 @@ func preciseGoType(name string) string {
 		}
 		return "float64"
 	}
-	return sqlTypes[base].precise
+	return lookupType(base).precise
 }
+
+// lookupType returns the table entry for a lower-case SQL type name, also when
+// the name comes with its spaces removed ("doubleprecision"), the way sqlc's
+// SQLite engine sends a multi-word type.
+func lookupType(name string) sqlType {
+	if t, ok := sqlTypes[name]; ok {
+		return t
+	}
+	return squashedTypes[name]
+}
+
+// squashedTypes maps each multi-word name in sqlTypes, with its spaces removed,
+// to its entry.
+var squashedTypes = func() map[string]sqlType {
+	m := map[string]sqlType{}
+	for name, t := range sqlTypes {
+		if strings.Contains(name, " ") {
+			m[strings.ReplaceAll(name, " ", "")] = t
+		}
+	}
+	return m
+}()
 
 // typeClass groups the SQL types that CoarseTypes maps to one Go type. When the
 // words of a name belong to several classes ("unsigned big int", "varchar
@@ -193,6 +215,9 @@ func coarseClass(name string) typeClass {
 	}
 	words := strings.Fields(parenGroup.ReplaceAllString(name, " "))
 	if t, ok := sqlTypes[strings.Join(words, " ")]; ok {
+		return t.class
+	}
+	if t, ok := squashedTypes[strings.Join(words, "")]; ok {
 		return t.class
 	}
 	best := classOther

@@ -83,7 +83,8 @@ func TestSQLToGoPolicies(t *testing.T) {
 }
 
 // Under PreciseTypes a length, precision or scale in parentheses does not
-// change the Go type, except a float's precision, which picks its width.
+// change the Go type, except a float's precision, which picks its width; a
+// multi-word name with its spaces removed maps as the spaced name does.
 func TestSQLToGoPreciseModifiers(t *testing.T) {
 	for n, want := range map[string]string{
 		"varchar(255)": "string", "VARCHAR(255)": "string", "character varying(64)": "string",
@@ -91,6 +92,9 @@ func TestSQLToGoPreciseModifiers(t *testing.T) {
 		"varbinary(16)": "[]byte", "timestamp(3)": "time.Time", "int(11)": "int32",
 		"tinyint(1)": "int16", "float(24)": "float32", "float(25)": "float64",
 		"FLOAT(53)": "float64", "float(1)": "float32", "float(x)": "any",
+		// sqlc's SQLite engine sends a multi-word name with its spaces removed.
+		"doubleprecision": "float64", "charactervarying(10)": "string", "timestampwithtimezone": "time.Time",
+		"unsignedbigint": "any", "varyingcharacter(10)": "any", "nativecharacter(70)": "any",
 	} {
 		if got := SQLToGo(n, PreciseTypes); got != want {
 			t.Errorf("SQLToGo(%q, PreciseTypes) = %q, want %q", n, got, want)
