@@ -19,7 +19,7 @@ All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 | `liteorm.ErrSerialization` | a serialization failure (retryable) |
 | `liteorm.ErrLockTimeout` | gave up waiting for a lock (retryable) |
 | `liteorm.ErrReadOnly` | a write in a read-only transaction or database (not retryable) |
-| `liteorm.ErrUnsupported` | the backend or the dialect cannot perform the operation (matched by the two below and by every "not supported" error) |
+| `liteorm.ErrUnsupported` | the backend or the dialect cannot perform the operation (matched by the two below and by LiteORM's errors for a feature the backend or dialect lacks) |
 | `liteorm.ErrNoTransactions` | `Begin`, `BeginTx`, `Transaction` or `TransactionRetry` on a backend that does not support transactions |
 | `liteorm.ErrNoConnPinning` | `DB.RunPinned` on a backend that cannot pin a connection |
 
