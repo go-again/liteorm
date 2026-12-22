@@ -3,9 +3,9 @@ module liteorm.org/examples/gormport
 go 1.26.0
 
 require (
-	liteorm.org v0.14.0
-	liteorm.org/dialect/sqlite v0.14.0
-	liteorm.org/gen v0.14.0
+	liteorm.org v0.15.0
+	liteorm.org/dialect/sqlite v0.15.0
+	liteorm.org/gen v0.15.0
 )
 
 require (

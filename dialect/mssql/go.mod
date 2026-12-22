@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/microsoft/go-mssqldb v1.12.0
-	liteorm.org v0.14.0
+	liteorm.org v0.15.0
 )
 
 require (

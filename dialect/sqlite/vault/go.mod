@@ -5,8 +5,8 @@ go 1.26.0
 require (
 	gosqlite.org v0.16.0
 	gosqlite.org/vfs/vault v0.16.0
-	liteorm.org v0.14.0
-	liteorm.org/dialect/sqlite v0.14.0
+	liteorm.org v0.15.0
+	liteorm.org/dialect/sqlite v0.15.0
 )
 
 require (
