@@ -83,6 +83,29 @@ func TestPortGormShorthandsAndIgnore(t *testing.T) {
 	}
 }
 
+// TestPortGormSoftDeleteAndNoMigrate: soft_delete and nomigrate in a gorm tag,
+// which the orm package reads from either tag, port to the orm tag, once each,
+// with the gorm truthiness; a value that turns one off ports to nothing.
+func TestPortGormSoftDeleteAndNoMigrate(t *testing.T) {
+	for _, c := range []struct {
+		tag        string
+		softDelete bool // the field's type is gorm.DeletedAt
+		want       string
+	}{
+		{"softDelete", false, "name,soft_delete"},
+		{"soft_delete;nomigrate", false, "name,soft_delete,nomigrate"},
+		{"softDelete", true, "name,soft_delete"},
+		{"nomigrate;-:migration", false, "name,nomigrate"},
+		{"softDelete:false;nomigrate:", false, ""},
+		{"nomigrate:no", false, "name,nomigrate"},
+	} {
+		got, notes := portGormContent("Name", c.tag, c.softDelete)
+		if got != c.want || len(notes) != 0 {
+			t.Errorf("%s (type soft delete %v): content = %q, notes %q, want %q", c.tag, c.softDelete, got, notes, c.want)
+		}
+	}
+}
+
 // TestPortGormShorthandBesideCanonical: an orm-only spelling never overrides
 // the canonical gorm key it shares a name with; it is dropped with a note in
 // either order, and the key GORM honours is kept.

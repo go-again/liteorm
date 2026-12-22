@@ -771,6 +771,8 @@ var portKinds = map[scan.OptKey]portKind{
 	scan.OptNotNull:        portFlag,
 	scan.OptAutoCreateTime: portFlag,
 	scan.OptAutoUpdateTime: portFlag,
+	scan.OptSoftDelete:     portFlag, // GORM ignores it; the orm package reads it from either tag
+	scan.OptNoMigrate:      portFlag, // likewise; GORM's own form is -:migration
 
 	scan.OptColumn:         portValue, // becomes the tag's first token
 	scan.OptDefault:        portValue,
@@ -796,7 +798,11 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 	var hasPerm bool
 	off := map[scan.OptKey]bool{} // the flags the tag turns off
 	add := func(o string) { opts = append(opts, o) }
-	addKey := func(k scan.OptKey) { add(string(k)) }
+	addKey := func(k scan.OptKey) { // a flag can come from two sources: the type and the tag, or -:migration and nomigrate
+		if !slices.Contains(opts, string(k)) {
+			add(string(k))
+		}
+	}
 	indexed := scan.GormIndexed(scan.ParseOptions(scan.SplitGormTag(gormContent)))
 
 	for _, e := range gormEntries(gormContent) {
