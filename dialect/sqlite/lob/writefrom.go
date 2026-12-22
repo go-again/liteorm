@@ -21,7 +21,7 @@ import (
 // was provisioned with (its lob tag); per-call options cannot be applied there,
 // so passing any returns an error wrapping [sqlite.ErrUnsupportedBackend] that
 // names the option, before anything is written.
-func WriteFrom[T any](ctx context.Context, sess liteorm.Session, row *T, field string, r io.Reader, opts ...Option) (int64, error) {
+func WriteFrom[T any](ctx context.Context, sess liteorm.Session, row *T, field string, r io.Reader, opts ...ObjectOption) (int64, error) {
 	b, err := bind[T](field)
 	if err != nil {
 		return 0, err
@@ -58,7 +58,7 @@ func WriteFrom[T any](ctx context.Context, sess liteorm.Session, row *T, field s
 
 // WriteFromTx is WriteFrom inside an InTx transaction: the content stream and the
 // row's id-writeback commit or roll back with the rest of the transaction.
-func WriteFromTx[T any](ctx context.Context, tx *Tx, row *T, field string, r io.Reader, opts ...Option) (int64, error) {
+func WriteFromTx[T any](ctx context.Context, tx *Tx, row *T, field string, r io.Reader, opts ...ObjectOption) (int64, error) {
 	b, err := bind[T](field)
 	if err != nil {
 		return 0, err

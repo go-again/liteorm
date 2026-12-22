@@ -87,7 +87,7 @@ search.And(search.Term("software"), search.Term("flight"))
 search.Or(search.Term("jazz"), search.Term("blues"))
 search.Not(search.Term("space"), search.Term("opera"))  // "space" but not "opera"
 search.Near(3, "rocket", "engine")                      // terms within 3 of each other
-search.Column("title", search.Term("rocket"))           // restrict to one indexed column
+search.InColumn("title", search.Term("rocket"))         // restrict to one indexed column
 search.RawQuery(`title:rocket NOT opera`)               // FTS5 query syntax, passed through
 ```
 

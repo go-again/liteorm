@@ -366,7 +366,7 @@ func (s *localStore) size(ctx context.Context, id int64) (int64, error) {
 // Offsets may be written in any order; gaps are sparse. A WithCompression option
 // sets the at-rest compression of the object allocated on first use, overriding
 // the field's tag default for that object only.
-func Open[T any](ctx context.Context, sess liteorm.Session, row *T, field string, opts ...Option) (*blobstore.Writer, error) {
+func Open[T any](ctx context.Context, sess liteorm.Session, row *T, field string, opts ...ObjectOption) (*blobstore.Writer, error) {
 	l, ok := localOf(sess)
 	if !ok {
 		return nil, sqlite.ErrUnsupportedBackend
@@ -428,7 +428,7 @@ func Size[T any](ctx context.Context, sess liteorm.Session, row *T, field string
 // Truncate sets the row's content to exactly size bytes (growing sparsely or
 // shrinking), allocating the object first if needed. A WithCompression option
 // sets the at-rest compression of the object if this call is what allocates it.
-func Truncate[T any](ctx context.Context, sess liteorm.Session, row *T, field string, size int64, opts ...Option) error {
+func Truncate[T any](ctx context.Context, sess liteorm.Session, row *T, field string, size int64, opts ...ObjectOption) error {
 	l, ok := localOf(sess)
 	if !ok {
 		return sqlite.ErrUnsupportedBackend

@@ -45,7 +45,7 @@ func TestRemote_WriteFromRejectsOptions(t *testing.T) {
 
 	for _, c := range []struct {
 		name string
-		opt  lob.Option
+		opt  lob.ObjectOption
 	}{
 		{"WithCompression", lob.WithCompression(orm.CompressionBest)},
 		{"WithVersioning", lob.WithVersioning(lob.Policy{KeepVersions: 2})},

@@ -100,7 +100,7 @@ func rollbackOrDiscard(ctx context.Context, sc *sql.Conn) {
 // object (and writing its id back into the row) on first use — all inside the
 // InTx transaction, so the content and the row id commit or roll back together.
 // A WithCompression option sets the object's at-rest compression.
-func OpenTx[T any](ctx context.Context, tx *Tx, row *T, field string, opts ...Option) (TxWriter, error) {
+func OpenTx[T any](ctx context.Context, tx *Tx, row *T, field string, opts ...ObjectOption) (TxWriter, error) {
 	b, err := bind[T](field)
 	if err != nil {
 		return nil, err

@@ -10,11 +10,11 @@ import (
 	"liteorm.org/orm"
 )
 
-// Option configures a per-object large-object operation. It currently sets the
-// at-rest compression level of the content object an Open or Truncate allocates,
-// overriding the model's lob:"compress=…" tag default for that one object — raw
-// and compressed objects coexist in the same store.
-type Option func(*objOptions)
+// ObjectOption configures the content object an Open, Truncate or WriteFrom
+// allocates: its at-rest compression level, overriding the model's
+// lob:"compress=…" tag default for that one object (raw and compressed objects
+// coexist in the same store), and its version-retention policy.
+type ObjectOption func(*objOptions)
 
 type objOptions struct {
 	compression    orm.Compression
@@ -26,18 +26,18 @@ type objOptions struct {
 // this Open/Truncate call, overriding the field's tag default. It applies only
 // when the object is first created; on an already-allocated field it is ignored
 // (use SetCompression to change an existing object's level).
-func WithCompression(c orm.Compression) Option {
+func WithCompression(c orm.Compression) ObjectOption {
 	return func(o *objOptions) { o.compression, o.hasCompression = c, true }
 }
 
 // WithVersioning sets the version-retention policy for the content object
 // allocated by this Open/Truncate call (see NewVersion). Applies only on first
 // creation; change an existing object's policy with SetRetention.
-func WithVersioning(p Policy) Option {
+func WithVersioning(p Policy) ObjectOption {
 	return func(o *objOptions) { o.versioning = &p }
 }
 
-func collect(opts []Option) objOptions {
+func collect(opts []ObjectOption) objOptions {
 	var o objOptions
 	for _, fn := range opts {
 		fn(&o)

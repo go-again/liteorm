@@ -276,5 +276,5 @@ func And(qs ...Query) Query                        { return fts.And(qs...) }
 func Or(qs ...Query) Query                         { return fts.Or(qs...) }
 func Not(positive Query, negatives ...Query) Query { return fts.Not(positive, negatives...) }
 func Near(distance int, terms ...string) Query     { return fts.Near(distance, terms...) }
-func Column(name string, q Query) Query            { return fts.Column(name, q) }
+func InColumn(name string, q Query) Query          { return fts.Column(name, q) }
 func RawQuery(s string) Query                      { return fts.Raw(s) }
