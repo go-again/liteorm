@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"testing"
 
 	"liteorm.org/internal/sqlgen"
@@ -111,5 +112,22 @@ func TestTxRetry_NonRetryableStopsImmediately(t *testing.T) {
 	})
 	if !errors.Is(err, boom) || calls != 1 {
 		t.Fatalf("err=%v calls=%d, want boom after 1 call", err, calls)
+	}
+}
+
+func TestTx_RollbackOnGoexit(t *testing.T) {
+	fc := &recConn{}
+	db := New(fc, sqlgen.SQLite)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = Transaction(context.Background(), db, func(*BoundTx) error {
+			runtime.Goexit()
+			return nil
+		})
+	}()
+	<-done
+	if fc.committed != 0 || fc.rolledback != 1 {
+		t.Fatalf("Goexit in fn: committed=%d rolledback=%d, want 0/1", fc.committed, fc.rolledback)
 	}
 }

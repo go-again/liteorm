@@ -7,7 +7,8 @@ import (
 
 // Transaction runs fn inside a transaction: it begins one on db, calls fn with it, and
 // commits when fn returns nil or rolls back when fn returns an error. If fn
-// panics, the transaction is rolled back and the panic re-raised. It is the
+// panics or exits its goroutine (runtime.Goexit, as t.FailNow does), the
+// transaction is rolled back and the panic or exit continues. It is the
 // closure-style transaction helper — the manual Begin/Commit/Rollback dance done
 // correctly once, so the common case needs neither a deferred rollback nor an
 // explicit commit.
@@ -23,13 +24,18 @@ func Transaction(ctx context.Context, db *DB, fn func(tx *BoundTx) error) error 
 	if err != nil {
 		return err
 	}
+	// fn may leave without returning: a panic, or runtime.Goexit (t.FailNow in a
+	// test). The deferred rollback covers both, so the transaction and its
+	// connection are never held past this call; a panic keeps unwinding.
+	returned := false
 	defer func() {
-		if p := recover(); p != nil {
+		if !returned {
 			_ = tx.Rollback(ctx)
-			panic(p)
 		}
 	}()
-	if err := fn(tx); err != nil {
+	err = fn(tx)
+	returned = true
+	if err != nil {
 		_ = tx.Rollback(ctx)
 		return err
 	}
