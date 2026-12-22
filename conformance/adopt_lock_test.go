@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	gosqlite "gosqlite.org"
 	liteorm "liteorm.org"
 	"liteorm.org/conformance"
 	"liteorm.org/dialect"
@@ -36,8 +37,24 @@ func seedOldItems(t *testing.T, db *liteorm.DB) {
 	}
 }
 
+// openDeferred opens the SQLite file at path with the deferred transaction lock,
+// so a transaction holds no lock until its first statement. The adoption tests
+// use it for the adopting handle to race a concurrent write into the window
+// between BEGIN and the adoption's own lock statement, which the default
+// BEGIN IMMEDIATE closes.
+func openDeferred(t *testing.T, path string, opts ...liteorm.Option) *liteorm.DB {
+	t.Helper()
+	db, err := sqlite.OpenConfig(gosqlite.Config{Path: path, Pragmas: gosqlite.RecommendedPragmas(), TxLock: "deferred"}, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
 // openPair opens two handles on one SQLite file: other plays a concurrent
-// process; the observer hooks run on the returned db only.
+// process; the observer hooks run on the returned db only, which takes no lock
+// at BEGIN (see openDeferred).
 func openPair(t *testing.T, hooks ...liteorm.Observer) (db, other *liteorm.DB) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "pair.db")
@@ -46,12 +63,7 @@ func openPair(t *testing.T, hooks ...liteorm.Observer) (db, other *liteorm.DB) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = other.Close() })
-	db, err = sqlite.Open(path, liteorm.WithObserver(hooks...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return db, other
+	return openDeferred(t, path, liteorm.WithObserver(hooks...)), other
 }
 
 // TestAdoptReplansUnderLock: the plan sees the previous table with rows and the
@@ -189,7 +201,8 @@ func (d tableLockingSQLite) LockTableSQL(t string, mode dialect.LockMode) string
 }
 
 // openTableLocking opens db on other's file with table locks and records every
-// statement it runs; hook, when set, runs before each one, then any extra observers.
+// statement it runs; hook, when set, runs before each one, then any extra
+// observers. db takes no lock at BEGIN (see openDeferred).
 func openTableLocking(t *testing.T, hook func(ev *liteorm.QueryEvent), extra ...liteorm.Observer) (db, other *liteorm.DB, stmts *[]string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tablelock.db")
@@ -198,11 +211,7 @@ func openTableLocking(t *testing.T, hook func(ev *liteorm.QueryEvent), extra ...
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = other.Close() })
-	base, err := sqlite.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = base.Close() })
+	base := openDeferred(t, path)
 	stmts = new([]string)
 	db = liteorm.New(base.Querier(), tableLockingSQLite{sqliteForwarder{base.Dialect()}}, liteorm.WithObserver(statementHook(
 		func(ctx context.Context, ev *liteorm.QueryEvent) context.Context {

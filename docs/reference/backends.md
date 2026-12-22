@@ -6,7 +6,7 @@ LiteORM ships four backends. The query and orm front-ends are portable across al
 
 ### SQLite
 
-The SQLite backend wraps the pure-Go driver gosqlite.org — no cgo. `Open` applies a production pragma preset (WAL, a busy timeout, foreign keys on).
+The SQLite backend wraps the pure-Go driver gosqlite.org — no cgo. `Open` applies a production pragma preset (WAL, a busy timeout, foreign keys on) and begins read-write transactions with `BEGIN IMMEDIATE`.
 
 ```go
 import "liteorm.org/dialect/sqlite"

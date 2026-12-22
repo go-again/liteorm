@@ -162,3 +162,36 @@ func containsAll(s []int64, want ...int64) bool {
 	}
 	return true
 }
+
+// TestVector_AddReplaces: re-adding a key replaces its embedding, as re-adding
+// to a FullText index replaces its text.
+func TestVector_AddReplaces(t *testing.T) {
+	ctx, _, vidx, fidx := setup(t)
+	if err := vidx.Add(ctx, 1, []float32{0, 0, 1}); err != nil {
+		t.Fatalf("vector re-add: %v", err)
+	}
+	check := func() {
+		t.Helper()
+		scored, err := vidx.SearchScored(ctx, []float32{0, 0, 1}, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(scored) != len(corpus) {
+			t.Fatalf("index holds %d entries, want %d", len(scored), len(corpus))
+		}
+		for _, s := range scored {
+			if s.Key == 1 && s.Score > 1e-6 {
+				t.Fatalf("key 1 distance = %v, want 0 after replace", s.Score)
+			}
+		}
+	}
+	check()
+	// A failed re-add keeps the embedding the key had.
+	if err := vidx.Add(ctx, 1, []float32{0, 1}); err == nil {
+		t.Fatal("re-add with the wrong dimension succeeded")
+	}
+	check()
+	if err := fidx.Add(ctx, 1, "replaced title"); err != nil {
+		t.Fatalf("full-text re-add: %v", err)
+	}
+}

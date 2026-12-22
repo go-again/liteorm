@@ -38,7 +38,7 @@ for _, h := range near { use(h.Model, h.Score) }
 ```
 
 - `h.Score`: vector distance for `.Vector` (smaller nearer), BM25 rank for `.FullText`, RRF score for `.Hybrid` (larger better).
-- Soft-deleted rows are excluded automatically (loaded through the orm Repo).
+- Soft-deleted rows are excluded automatically (loaded through the orm Repo). An entry whose row is soft-deleted, missing or out of scope is dropped after ranking and the search reads deeper, so it returns up to `k` live rows (a vector index is read at most 4096 entries deep).
 - More than one index of a kind → disambiguate with `search.For[Article](db).Field("FieldName")`. With `.Hybrid`, `Field` picks each kind's index covering that field; a kind with no index on it falls back to its only index (several → ambiguity error).
 - `k` must be positive: every search returns an error for `k <= 0`.
 
@@ -55,6 +55,10 @@ Tag tokens: `sync=auto` (default) · `sync=triggers` · `sync=hooks` — the `or
 
 - **Triggers** (default for full-text, and for a vector whose embedding is a stored column): SQL triggers keep the sidecar current on *every* write — bulk and raw `query` writes included.
 - **Hooks** (default for a sidecar-only `orm:"-"` vector embedding — no column duplication): synced from the orm write path only; writes bypassing the orm are not indexed. Vector only: hook sync on a full-text index (`sync=hooks` or `WithSync(orm.SyncHooks)`) is a schema error.
+
+### Indexing existing rows (`search.Rebuild`)
+
+A sidecar indexes only writes made after `AutoMigrate` provisioned it. After adding an index to a populated table (or adopting a previous table name), call `search.Rebuild[Article](ctx, db)`: FTS5 `'rebuild'` for full-text, and empty-then-copy from the stored embedding column for a trigger-synced vector. A hook-synced vector (`orm:"-"` embedding) has no stored source and is left as is — re-save the rows through the orm. One transaction (joins yours when passed a tx); works on a remote session; `sqlite.ErrUnsupportedBackend` on another dialect.
 
 ## Low-level building blocks
 

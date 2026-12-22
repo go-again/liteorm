@@ -29,7 +29,8 @@ import (
 //
 //   - A local path or file: URI ("app.db", "file:app.db?…") opens an in-process
 //     database via gosqlite.org with the production pragma preset (WAL +
-//     busy_timeout=5s + foreign_keys=on). ":memory:" opens an in-memory database
+//     busy_timeout=5s + foreign_keys=on), and a read-write transaction begins
+//     with BEGIN IMMEDIATE (see OpenConfig). ":memory:" opens an in-memory database
 //     shared by every connection of the returned handle and released by Close
 //     (see OpenConfig); it takes the same preset except WAL, as its journal is
 //     always in memory.
@@ -106,7 +107,16 @@ func isRemoteDSN(dsn string) bool {
 // last committed state while a write transaction is open on another connection,
 // and writes serialize as they do on a file. The journal of an in-memory
 // database is always kept in memory, so a JournalMode pragma is ignored.
+//
+// A read-write transaction begins with BEGIN IMMEDIATE unless cfg.TxLock says
+// otherwise, taking the database's write lock up front: a transaction that
+// reads and then writes waits its turn under busy_timeout when it begins,
+// rather than failing when it tries to upgrade its read to a write while
+// another connection writes (busy_timeout cannot retry that). A read-only
+// transaction (liteorm.TxOptions.ReadOnly) begins deferred and never takes the
+// write lock. Set cfg.TxLock to "deferred" or "exclusive" to choose otherwise.
 func OpenConfig(cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error) {
+	cfg = withDefaultTxLock(cfg)
 	if isPrivateMemory(cfg) {
 		return openMemory(cfg, opts...)
 	}
@@ -115,6 +125,19 @@ func OpenConfig(cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error
 		return nil, err
 	}
 	return liteorm.New(newConn(g, nil), sqlgen.SQLite, opts...), nil
+}
+
+// defaultTxLock is the transaction lock mode the local openers use when
+// gosqlite.Config.TxLock is empty (see OpenConfig).
+const defaultTxLock = "immediate"
+
+// withDefaultTxLock returns cfg with TxLock set to defaultTxLock when the caller
+// left it empty.
+func withDefaultTxLock(cfg gosqlite.Config) gosqlite.Config {
+	if cfg.TxLock == "" {
+		cfg.TxLock = defaultTxLock
+	}
+	return cfg
 }
 
 // isPrivateMemory reports whether cfg asks for SQLite's plain in-memory database,
@@ -179,7 +202,8 @@ func (cs closers) Close() error {
 
 // OpenEncrypted opens an at-rest-encrypted SQLite database at path using the
 // default Adiantum cipher (a 32-byte key). Encryption refuses ":memory:" (there
-// is nothing to encrypt at rest). The recommended pragma preset still applies.
+// is nothing to encrypt at rest). The recommended pragma preset and the
+// BEGIN IMMEDIATE default for read-write transactions still apply.
 // For AES-XTS, a non-default page size, or a passphrase-derived key, use
 // OpenEncryptedConfig.
 func OpenEncrypted(path string, key []byte, opts ...liteorm.Option) (*liteorm.DB, error) {
@@ -201,8 +225,11 @@ func OpenEncrypted(path string, key []byte, opts ...liteorm.Option) (*liteorm.DB
 // existing database created with a non-default page size, set
 // crypto.Options.PageSize to match its PRAGMA page_size (it defaults to 4096); a
 // mismatch fails to decrypt.
+//
+// Transactions take the same lock as OpenConfig's: BEGIN IMMEDIATE for a
+// read-write transaction unless cfg.TxLock says otherwise.
 func OpenEncryptedConfig(cfg gosqlite.Config, copts crypto.Options, opts ...liteorm.Option) (*liteorm.DB, error) {
-	g, err := crypto.Open(cfg, copts)
+	g, err := crypto.Open(withDefaultTxLock(cfg), copts)
 	if err != nil {
 		return nil, err
 	}

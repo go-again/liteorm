@@ -219,7 +219,7 @@ func TestAdoptConcurrentAdopter(t *testing.T) {
 	prev := orm.WithPreviousTableNames("ad_old_items")
 
 	raced := false
-	db, err := sqlite.Open(path, liteorm.WithObserver(statementHook(
+	db := openDeferred(t, path, liteorm.WithObserver(statementHook(
 		func(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
 			if !raced && ev.Op == liteorm.OpExec {
 				raced = true
@@ -232,10 +232,6 @@ func TestAdoptConcurrentAdopter(t *testing.T) {
 			}
 			return ctx
 		})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
 
 	if err := orm.AutoMigrate[adItem](ctx, db, prev); err != nil {
 		t.Fatalf("second adopter: %v", err)

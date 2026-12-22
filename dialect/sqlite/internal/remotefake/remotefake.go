@@ -29,6 +29,25 @@ type Server struct {
 	nextID int64
 	blobs  map[string]map[int64][]byte
 	calls  []string
+	// capturing holds the open connections with a changeset capture running.
+	capturing map[*Conn]bool
+	// failEndCapture makes EndCapture fail and leave the capture running.
+	failEndCapture bool
+}
+
+// Capturing reports how many open connections have a changeset capture running.
+// A connection that was closed (discarded from the pool) no longer counts.
+func (s *Server) Capturing() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.capturing)
+}
+
+// FailEndCapture makes every later EndCapture fail, leaving its capture running.
+func (s *Server) FailEndCapture() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failEndCapture = true
 }
 
 // Calls returns the wire operations invoked so far, each formatted as
@@ -59,7 +78,7 @@ func Open(path string) (*sql.DB, *Server, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	srv := &Server{blobs: map[string]map[int64][]byte{}}
+	srv := &Server{blobs: map[string]map[int64][]byte{}, capturing: map[*Conn]bool{}}
 	return sql.OpenDB(&connector{inner: inner, srv: srv}), srv, nil
 }
 
@@ -87,7 +106,12 @@ type Conn struct {
 }
 
 func (c *Conn) Prepare(query string) (driver.Stmt, error) { return c.inner.Prepare(query) }
-func (c *Conn) Close() error                              { return c.inner.Close() }
+func (c *Conn) Close() error {
+	c.srv.mu.Lock()
+	delete(c.srv.capturing, c)
+	c.srv.mu.Unlock()
+	return c.inner.Close()
+}
 func (c *Conn) Begin() (driver.Tx, error) {
 	return c.BeginTx(context.Background(), driver.TxOptions{})
 }
@@ -195,6 +219,7 @@ func (c *Conn) StartCapture(_ context.Context, tables []string) error {
 	defer c.srv.mu.Unlock()
 	c.srv.record("StartCapture(%v)", tables)
 	c.capture = true
+	c.srv.capturing[c] = true
 	return nil
 }
 
@@ -206,11 +231,19 @@ func (c *Conn) CaptureChangeset(context.Context) ([]byte, error) {
 	return []byte("changeset"), nil
 }
 
-// EndCapture ends the capture.
-func (c *Conn) EndCapture(context.Context) error {
+// EndCapture ends the capture. Like a call over the wire, it fails without
+// reaching the server when ctx is done.
+func (c *Conn) EndCapture(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.srv.mu.Lock()
 	defer c.srv.mu.Unlock()
 	c.srv.record("EndCapture")
+	if c.srv.failEndCapture {
+		return errors.New("liteorm: end capture failed")
+	}
 	c.capture = false
+	delete(c.srv.capturing, c)
 	return nil
 }

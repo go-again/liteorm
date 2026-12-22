@@ -20,6 +20,10 @@
 // a passphrase with gosqlite.org/vfs/crypto's DeriveKey. Key and Recipients are
 // create-time and mutually exclusive.
 //
+// As with sqlite.Open, a read-write transaction begins with BEGIN IMMEDIATE
+// unless gosqlite.Config.TxLock says otherwise, and a read-only transaction
+// begins deferred.
+//
 // OpenSnapshot is the archival/distribution model: the file is inflated to a
 // plaintext working copy for the session and recompressed at Close, so durability
 // is per session and the working copy is plaintext on disk (NOT at-rest
@@ -74,7 +78,7 @@ func Open(path string, opts ...liteorm.Option) (*liteorm.DB, error) {
 // Options. The container is queried in place and is durable per transaction;
 // cfg.Path must be on disk (in-memory is rejected) and cfg.VFS must be empty.
 func OpenConfig(cfg gosqlite.Config, vopts Options, opts ...liteorm.Option) (*liteorm.DB, error) {
-	g, err := gvault.Open(cfg, vopts)
+	g, err := gvault.Open(withDefaultTxLock(cfg), vopts)
 	if err != nil {
 		return nil, err
 	}
@@ -99,9 +103,18 @@ func OpenSnapshot(path string, opts ...liteorm.Option) (*liteorm.DB, error) {
 // plaintext-working-copy semantics; Options.MaxInflatedSize caps inflation when
 // opening a file from an untrusted source.
 func OpenSnapshotConfig(cfg gosqlite.Config, vopts Options, opts ...liteorm.Option) (*liteorm.DB, error) {
-	g, err := gvault.OpenSnapshot(cfg, vopts)
+	g, err := gvault.OpenSnapshot(withDefaultTxLock(cfg), vopts)
 	if err != nil {
 		return nil, err
 	}
 	return sqlite.Wrap(g, opts...), nil
+}
+
+// withDefaultTxLock returns cfg with TxLock set to "immediate", the lock mode
+// sqlite.Open uses, when the caller left it empty.
+func withDefaultTxLock(cfg gosqlite.Config) gosqlite.Config {
+	if cfg.TxLock == "" {
+		cfg.TxLock = "immediate"
+	}
+	return cfg
 }

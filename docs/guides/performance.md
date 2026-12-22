@@ -59,7 +59,7 @@ The signature is `Stats() (PoolStats, bool)`; the `bool` is `false` for a backen
 
 ## SQLite pragma and WAL tuning
 
-`sqlite.Open` already applies a production preset: WAL journal mode, a 5-second busy timeout, and foreign-key enforcement (`gosqlite.RecommendedPragmas()`). WAL is the important one for concurrency — it lets readers proceed while a writer is active, which the default rollback journal does not. For most applications the default is the right choice and needs no tuning.
+`sqlite.Open` already applies a production preset: WAL journal mode, a 5-second busy timeout, and foreign-key enforcement (`gosqlite.RecommendedPragmas()`), and it begins read-write transactions with `BEGIN IMMEDIATE`. WAL is the important one for concurrency — it lets readers proceed while a writer is active, which the default rollback journal does not. For most applications the default is the right choice and needs no tuning.
 
 When you need to tune further — a longer busy timeout under heavy write contention, a relaxed `synchronous` for a rebuildable cache, a larger page cache, in-memory temp tables — open with `sqlite.OpenConfig` and a `gosqlite.Config`:
 
@@ -78,7 +78,7 @@ db, err := sqlite.OpenConfig(gosqlite.Config{
 })
 ```
 
-`Config` also carries the pool sizing (`MaxOpenConns`, `MaxIdleConns`, `ConnMaxLifetime`) that feeds the `Stats()` numbers above. SQLite is a single-writer database: WAL removes reader/writer contention but writes still serialize, so the busy timeout is what keeps a concurrent writer from failing immediately under load — raise it before you reach for anything exotic. See [concurrency & locking](concurrency.md) for the single-writer model and retry patterns.
+`Config` also carries the pool sizing (`MaxOpenConns`, `MaxIdleConns`, `ConnMaxLifetime`) that feeds the `Stats()` numbers above. SQLite is a single-writer database: WAL removes reader/writer contention but writes still serialize, and since a read-write transaction takes the write lock when it begins, the busy timeout is what keeps a concurrent writer from failing immediately under load — raise it before you reach for anything exotic. See [concurrency & locking](concurrency.md) for the single-writer model and retry patterns.
 
 ## Keep observability cheap
 

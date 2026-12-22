@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync"
 	"testing"
+	"time"
 
 	"liteorm.org/dialect/sqlite"
 	"liteorm.org/dialect/sqlite/lob"
@@ -186,5 +188,133 @@ func TestLOB_InTx_CancelledContextRollsBack(t *testing.T) {
 	}
 	if n := scalarInt(t, db, "SELECT count(*) FROM ovdocs_content_objects"); n != 0 {
 		t.Fatalf("rolled-back content persisted: %d objects", n)
+	}
+}
+
+// TestLOB_InTx_RollbackRestoresObjectID: a rolled-back InTx puts the row's
+// object id back to its value before the transaction, so a retry with the same
+// struct allocates afresh instead of writing into an object id the rollback
+// freed (and that another row may have taken since).
+func TestLOB_InTx_RollbackRestoresObjectID(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	if err := orm.AutoMigrate[ovdoc](ctx, db); err != nil {
+		t.Fatalf("automigrate: %v", err)
+	}
+	repo := orm.NewRepo[ovdoc](db)
+	d := &ovdoc{}
+	if err := repo.Create(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	write := func(tx *lob.Tx, row *ovdoc, p string) error {
+		w, err := lob.OpenTx(ctx, tx, row, "Content")
+		if err != nil {
+			return err
+		}
+		_, err = w.WriteAt([]byte(p), 0)
+		return err
+	}
+
+	// A failed InTx allocates an object for d, then rolls back.
+	boom := errors.New("boom")
+	if err := lob.InTx(ctx, db, func(tx *lob.Tx) error {
+		if err := write(tx, d, "doomed"); err != nil {
+			return err
+		}
+		return boom
+	}); !errors.Is(err, boom) {
+		t.Fatalf("InTx err = %v, want boom", err)
+	}
+	if d.Content.Allocated() {
+		t.Fatalf("after rollback, d.Content = %v, want unallocated", d.Content)
+	}
+
+	// Another row takes the rolled-back object id.
+	other := &ovdoc{}
+	if err := repo.Create(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := lob.InTx(ctx, db, func(tx *lob.Tx) error { return write(tx, other, "other") }); err != nil {
+		t.Fatal(err)
+	}
+
+	// The retry with the same struct allocates its own object.
+	if err := lob.InTx(ctx, db, func(tx *lob.Tx) error { return write(tx, d, "mine") }); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if d.Content == other.Content {
+		t.Fatalf("retry reused the other row's object %v", other.Content)
+	}
+	for _, c := range []struct {
+		row  *ovdoc
+		want string
+	}{{other, "other"}, {d, "mine"}} {
+		got, err := repo.Get(ctx, c.row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := lob.ReadAll(ctx, db, &got, "Content")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != c.want {
+			t.Fatalf("row %d content = %q, want %q", c.row.ID, b, c.want)
+		}
+	}
+
+	// A rolled-back DropTx puts the cleared id back.
+	before := d.Content
+	_ = lob.InTx(ctx, db, func(tx *lob.Tx) error {
+		if err := lob.DropTx(ctx, tx, d, "Content"); err != nil {
+			return err
+		}
+		return boom
+	})
+	if d.Content != before {
+		t.Fatalf("after rolled-back DropTx, d.Content = %v, want %v", d.Content, before)
+	}
+}
+
+// TestLOB_InTx_ReadThenWriteUnderContention: InTx takes the write lock when it
+// begins, so concurrent transactions that read a row and then write it each
+// wait their turn under the busy timeout instead of failing to upgrade a read
+// snapshot.
+func TestLOB_InTx_ReadThenWriteUnderContention(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	if err := orm.AutoMigrate[ovdoc](ctx, db); err != nil {
+		t.Fatalf("automigrate: %v", err)
+	}
+	seed := &ovdoc{}
+	if err := orm.NewRepo[ovdoc](db).Create(ctx, seed); err != nil {
+		t.Fatal(err)
+	}
+	const workers = 8
+	var start, done sync.WaitGroup
+	start.Add(1)
+	errs := make(chan error, workers)
+	for range workers {
+		done.Go(func() {
+			start.Wait()
+			errs <- lob.InTx(ctx, db, func(tx *lob.Tx) error {
+				repo := orm.NewRepo[ovdoc](tx.Session())
+				if _, err := repo.Count(ctx); err != nil {
+					return err
+				}
+				time.Sleep(time.Millisecond) // widen the read-to-write window
+				return repo.Create(ctx, &ovdoc{})
+			})
+		})
+	}
+	start.Done()
+	done.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("read-then-write InTx failed: %v", err)
+		}
+	}
+	if n, _ := orm.NewRepo[ovdoc](db).Count(ctx); n != workers+1 {
+		t.Fatalf("rows = %d, want %d", n, workers+1)
 	}
 }

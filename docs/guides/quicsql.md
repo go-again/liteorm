@@ -50,7 +50,7 @@ This is the one statement of what the SQLite subpackages do over a remote handle
 
 | Package | Works remotely | Local only |
 | --- | --- | --- |
-| [Search](sqlite-search.md) | `search.For[T]` — `.Vector`, `.FullText`, `.Hybrid` — run as SQL against the `vec0`/`fts5` sidecars on the server, which must have `vec0` registered (`fts5` is built in). `AutoMigrate` provisions declared indexes there as usual. | The low-level handles: `NewVector`, `NewFullText`, `OpenVector`, `OpenFullText` (and so `search.Hybrid` over them), and `NewSpellfix` / `OpenSpellfix`. |
+| [Search](sqlite-search.md) | `search.For[T]` — `.Vector`, `.FullText`, `.Hybrid` — and `search.Rebuild[T]` run as SQL against the `vec0`/`fts5` sidecars on the server, which must have `vec0` registered (`fts5` is built in). `AutoMigrate` provisions declared indexes there as usual. | The low-level handles: `NewVector`, `NewFullText`, `OpenVector`, `OpenFullText` (and so `search.Hybrid` over them), and `NewSpellfix` / `OpenSpellfix`. |
 | [Large objects](large-objects.md) | Whole-object transfer: `lob.WriteFrom`, `ReadAll`, `Size`, `Drop`. A remote `WriteFrom` takes the options the field's `lob` tag provisioned; passing a per-call option is an error. | The streaming handles (`Open`, `Read`, `Truncate`, which return `io.WriterAt` / `io.ReaderAt`), `InTx` and the `*Tx` calls, `Stat`, `Clone`, `List` / `ListAfter` / `Objects`, `SetCompression`, and the version calls. |
 | [Changesets](sqlite-changeset.md) | `changeset.Capture`, `Invert`, `Concat`, and `Apply` without options, all run by the SESSION extension on the server. | `Apply` with `WithConflictHandler` or `WithTableFilter`: both would run client-side against a server connection, so a remote `Apply` with options is an error. |
 

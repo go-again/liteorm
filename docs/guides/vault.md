@@ -1,6 +1,6 @@
 # Compressed & encrypted databases (vault)
 
-The `liteorm.org/dialect/sqlite/vault` package stores a SQLite database in a [gosqlite.org/vfs/vault](https://pkg.go.dev/gosqlite.org/vfs/vault) container — a single file that is, independently, compressed and/or encrypted at rest. The database is queried **live, in place**: nothing is ever written to disk in a weaker form than configured, and durability is **per transaction** (a crash leaves the last committed state intact). Use the returned `*liteorm.DB` exactly like one from `sqlite.Open` — `query`, `orm`, and migrations all work above it.
+The `liteorm.org/dialect/sqlite/vault` package stores a SQLite database in a [gosqlite.org/vfs/vault](https://pkg.go.dev/gosqlite.org/vfs/vault) container — a single file that is, independently, compressed and/or encrypted at rest. The database is queried **live, in place**: nothing is ever written to disk in a weaker form than configured, and durability is **per transaction** (a crash leaves the last committed state intact). Use the returned `*liteorm.DB` exactly like one from `sqlite.Open` — `query`, `orm`, and migrations all work above it, and read-write transactions begin with `BEGIN IMMEDIATE` unless `gosqlite.Config.TxLock` says otherwise.
 
 ```go
 import "liteorm.org/dialect/sqlite/vault"

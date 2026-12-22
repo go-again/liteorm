@@ -46,7 +46,7 @@ for _, h := range near {
 }
 ```
 
-Soft-deleted rows drop out of results automatically — the searcher loads through the ORM, which honors the soft-delete scope. When a model declares more than one index of the same kind, pick one with `search.For[Article](db).Field("FieldName")`. For `Hybrid`, `Field` picks the index of each kind that covers that field; if only one kind covers it, the other kind uses its index when the model declares exactly one of that kind (several are ambiguous and an error). The `k` argument is the number of results and must be positive: every search, typed or low-level, returns an error for `k <= 0` before running anything.
+Soft-deleted rows drop out of results automatically — the searcher loads through the ORM, which honors the soft-delete scope. A trigger-synced sidecar still holds a soft-deleted row's entry, so when a ranked entry's row is soft-deleted, missing or out of scope, the searcher reads further down the index and returns up to `k` live rows: fewer only when the index ranks fewer than `k` live rows (for a vector index, within its first 4096 entries, the deepest a vec0 query reads). When a model declares more than one index of the same kind, pick one with `search.For[Article](db).Field("FieldName")`. For `Hybrid`, `Field` picks the index of each kind that covers that field; if only one kind covers it, the other kind uses its index when the model declares exactly one of that kind (several are ambiguous and an error). The `k` argument is the number of results and must be positive: every search, typed or low-level, returns an error for `k <= 0` before running anything.
 
 ### Declaring indexes: method or tags
 
@@ -73,7 +73,22 @@ Each index syncs one of two ways, set with `.WithSync(...)` or a tag's `sync` ke
 - **Triggers** — SQL `AFTER INSERT/UPDATE/DELETE` triggers maintain the sidecar, so *every* write stays indexed: bulk inserts and raw `query` writes that never touch the ORM included. This is the default for full-text (the indexed text already lives on the base table, so it costs nothing) and for a vector whose embedding is a stored column.
 - **Hooks** — the ORM write path maintains the sidecar. This is the default for a vector whose embedding is sidecar-only (`orm:"-"`, so the vector is not duplicated on the base table); writes that bypass the ORM are not indexed. Hooks apply to vector indexes only: a full-text index is always kept in sync by triggers, and declaring hook sync on one, by `sync=hooks` or `WithSync(orm.SyncHooks)`, is a schema error naming the field.
 
-Sidecars are bound to the base table's name, so when `AutoMigrate` adopts a previous table name (`PreviousTableNames` / `WithPreviousTableNames`) it refuses if sidecar tables already exist under the previous or the current name. Drop them with `orm.DropSearchIndexes`, called with the model as declared under the table name they belong to (for the previous table's sidecars, a copy of the model with the previous `TableName()`), adopt, and let `AutoMigrate` provision them again; a newly provisioned sidecar indexes rows written from then on, so re-index the existing rows (for FTS5, its `'rebuild'` command). See [Renaming a model's table](migrations.md#renaming-a-models-table).
+Sidecars are bound to the base table's name, so when `AutoMigrate` adopts a previous table name (`PreviousTableNames` / `WithPreviousTableNames`) it refuses if sidecar tables already exist under the previous or the current name. Drop them with `orm.DropSearchIndexes`, called with the model as declared under the table name they belong to (for the previous table's sidecars, a copy of the model with the previous `TableName()`), adopt, and let `AutoMigrate` provision them again; a newly provisioned sidecar indexes rows written from then on, so fill it from the existing rows with `search.Rebuild` (below). See [Renaming a model's table](migrations.md#renaming-a-models-table).
+
+### Indexing existing rows
+
+A sidecar indexes the writes made after `AutoMigrate` provisioned it, so an index added to a table that already has rows starts empty. `search.Rebuild[T]` fills every index the model declares from its base table, in one transaction:
+
+```go
+if err := orm.AutoMigrate[Article](ctx, db); err != nil { // provisions the new index, empty
+	return err
+}
+if err := search.Rebuild[Article](ctx, db); err != nil { // indexes the rows already in articles
+	return err
+}
+```
+
+A full-text index is rebuilt by FTS5 from the base table's text columns. A trigger-synced vector index is emptied and refilled from its stored embedding column (a row whose embedding is NULL gets no entry, and an entry whose row is gone is dropped). A hook-synced vector index has no stored embedding to rebuild from and is left as it is: save the rows with their embeddings through the ORM to index them. `Rebuild` joins the transaction when you pass one, and works on a remote session too. Run it again after rows were written with the sync triggers dropped (`sqlite.DropTriggers`).
 
 ## Query builders
 

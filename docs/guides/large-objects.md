@@ -97,7 +97,7 @@ err := lob.InTx(ctx, db, func(tx *lob.Tx) error {
 })
 ```
 
-If `ctx` is cancelled while the callback runs, `InTx` still rolls the transaction back before returning the pinned connection to the pool; if that rollback fails, the connection is discarded rather than reused. Run `AutoMigrate` before the first `InTx` (so the store is provisioned) and keep the pool above one connection (the default), since the transaction holds one for its duration. `lob.DropTx` deletes a row's content inside the transaction, for an atomic row+content delete.
+`InTx` begins with `BEGIN IMMEDIATE`, taking the database's write lock up front, so a callback that reads and then writes waits for a concurrent writer under the busy timeout instead of failing mid-transaction. If `ctx` is cancelled while the callback runs, `InTx` still rolls the transaction back before returning the pinned connection to the pool; if that rollback fails, the connection is discarded rather than reused. A rollback also puts the object id of every row passed to `OpenTx`, `WriteFromTx` or `DropTx` back to its value before the transaction (zero for an object allocated inside it), so retrying with the same struct allocates a fresh object instead of addressing one the rollback freed; other fields the callback set, such as a primary key an insert filled in, keep their values. Run `AutoMigrate` before the first `InTx` (so the store is provisioned) and keep the pool above one connection (the default), since the transaction holds one for its duration. `lob.DropTx` deletes a row's content inside the transaction, for an atomic row+content delete.
 
 ## Lifecycle
 

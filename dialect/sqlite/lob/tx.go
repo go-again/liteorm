@@ -29,6 +29,29 @@ type Tx struct {
 	sess *liteorm.DB
 	l    local
 	sc   *sql.Conn
+	// saved holds each object-id field OpenTx, WriteFromTx or DropTx may change,
+	// with its value before the change, so a rollback can put it back.
+	saved []savedID
+}
+
+// savedID is an object-id field and its value before the transaction changed it.
+type savedID struct {
+	fv   reflect.Value
+	prev int64
+}
+
+// track records fv's current value before an operation that may change it.
+func (tx *Tx) track(fv reflect.Value) {
+	tx.saved = append(tx.saved, savedID{fv: fv, prev: fv.Int()})
+}
+
+// restore puts every tracked field back to its value before the transaction. It
+// walks the records newest first, so a field changed twice ends at its earliest
+// value.
+func (tx *Tx) restore() {
+	for i := len(tx.saved) - 1; i >= 0; i-- {
+		tx.saved[i].fv.SetInt(tx.saved[i].prev)
+	}
 }
 
 // Session returns the transaction-bound session for ORM / query work — e.g.
@@ -42,6 +65,17 @@ func (tx *Tx) Session() liteorm.Session { return tx.sess }
 // rolls back the row changes AND the content together, and a nil return commits
 // both. This closes the gap that plain lob.Open content writes are not part of an
 // ORM transaction.
+//
+// The transaction begins with BEGIN IMMEDIATE, taking the database's write lock
+// up front, so a callback that reads and then writes waits its turn under
+// busy_timeout when InTx begins instead of failing mid-transaction while another
+// connection writes.
+//
+// A rollback also restores the object id of every row struct passed to OpenTx,
+// WriteFromTx or DropTx to its value before the transaction (zero for an object
+// allocated inside it), so retrying with the same struct allocates afresh rather
+// than addressing an object the rollback freed. Other fields the callback set,
+// such as a primary key filled in by an insert, are not restored.
 //
 // The rollback runs even when ctx is cancelled, so the pinned connection returns
 // to the pool without an open transaction; if the rollback itself fails, the
@@ -60,16 +94,18 @@ func InTx(ctx context.Context, sess liteorm.Session, fn func(tx *Tx) error) erro
 		return err
 	}
 	defer func() { _ = release() }()
-	if _, err := sc.ExecContext(ctx, "BEGIN"); err != nil {
+	if _, err := sc.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 	committed := false
+	tx := &Tx{sess: bound, l: l, sc: sc}
 	defer func() {
 		if !committed {
 			rollbackOrDiscard(ctx, sc)
+			tx.restore()
 		}
 	}()
-	if err := fn(&Tx{sess: bound, l: l, sc: sc}); err != nil {
+	if err := fn(tx); err != nil {
 		return err
 	}
 	if _, err := sc.ExecContext(ctx, "COMMIT"); err != nil {
@@ -110,7 +146,9 @@ func OpenTx[T any](ctx context.Context, tx *Tx, row *T, field string, opts ...Ob
 		return nil, err
 	}
 	cs := st.OnConn(tx.sc)
-	id, err := ensure[T](ctx, tx.sess, cs, reflect.ValueOf(row).Elem(), b, collect(opts).createOpts()...)
+	rv := reflect.ValueOf(row).Elem()
+	tx.track(rv.FieldByIndex(b.lf.Index))
+	id, err := ensure[T](ctx, tx.sess, cs, rv, b, collect(opts).createOpts()...)
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +174,7 @@ func DropTx[T any](ctx context.Context, tx *Tx, row *T, field string) error {
 		return err
 	}
 	cs := st.OnConn(tx.sc)
+	tx.track(fv)
 	if err := cs.Delete(ctx, id); err != nil && !errors.Is(err, blobstore.ErrNotFound) {
 		return err
 	}

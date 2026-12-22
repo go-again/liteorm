@@ -15,7 +15,9 @@ package changeset
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
+	"time"
 
 	gosqlite "gosqlite.org"
 	liteorm "liteorm.org"
@@ -213,6 +215,9 @@ func observeOptions(sess liteorm.Session) []liteorm.Option {
 	}
 }
 
+// endCaptureTimeout bounds the EndCapture that closes a remote capture.
+const endCaptureTimeout = 5 * time.Second
+
 // captureRemote pins one connection, starts a server-side SESSION capture on it,
 // runs fn against a liteorm handle bound to that same connection (so fn's writes
 // ride the pinned stream the SESSION records), then fetches the changeset.
@@ -232,11 +237,21 @@ func captureRemote(ctx context.Context, db *sql.DB, tables []string, fn func(ctx
 	}); err != nil {
 		return nil, err
 	}
-	// End the server-side SESSION even if fn panics, so a capture never leaks onto
-	// the pooled connection. Surface EndCapture's own error only if the capture
-	// otherwise succeeded.
+	// End the server-side SESSION even if fn panics or ctx is cancelled (often the
+	// very reason the capture is abandoned), so a capture never leaks onto the
+	// pooled connection: EndCapture runs on a context detached from ctx's
+	// cancellation, bounded by endCaptureTimeout, and if it still fails the
+	// connection is discarded instead of returning to the pool. Surface
+	// EndCapture's own error only if the capture otherwise succeeded.
 	defer func() {
-		endErr := conn.Raw(func(dc any) error { return dc.(captureConn).EndCapture(ctx) })
+		ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endCaptureTimeout)
+		defer cancel()
+		endErr := conn.Raw(func(dc any) error { return dc.(captureConn).EndCapture(ectx) })
+		if endErr != nil {
+			// A Raw callback returning driver.ErrBadConn makes database/sql close
+			// the connection rather than reuse it.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
 		if err == nil {
 			err = endErr
 		}
