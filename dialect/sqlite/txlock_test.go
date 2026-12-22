@@ -143,7 +143,7 @@ func TestTransaction_LockModes(t *testing.T) {
 		tx, err := db.BeginTx(bctx, opts)
 		if err != nil {
 			if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, liteorm.ErrLockTimeout) {
-				t.Logf("begin: %v", err)
+				t.Fatalf("begin: %v", err)
 			}
 			return false
 		}

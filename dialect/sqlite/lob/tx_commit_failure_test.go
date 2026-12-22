@@ -117,3 +117,74 @@ func TestInTx_CommitErrorBeforeItLanded(t *testing.T) {
 		})
 	}
 }
+
+// TestInTx_CommitErrorWithUnchangedField: a content field whose id the
+// transaction did not change says nothing about whether the commit landed, so a
+// field that did change decides, whichever is looked at first.
+func TestInTx_CommitErrorWithUnchangedField(t *testing.T) {
+	for name, landed := range map[string]bool{"landed": true, "not landed": false} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			db, faults := openFaulty(t)
+			fresh := createDoc(t, db)
+			const kept = 100 // enough that an unchanged field comes first
+			rows := make([]*doc, kept)
+			for i := range rows {
+				rows[i] = &doc{Name: "kept"}
+				if err := orm.NewRepo[doc](db).Create(ctx, rows[i]); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := lob.WriteFrom(ctx, db, rows[i], "Content", strings.NewReader("old")); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			faults.set(commitFault(landed))
+			err := lob.InTx(ctx, db, func(tx *lob.Tx) error {
+				for _, row := range append(rows, fresh) {
+					if _, err := lob.WriteFromTx(ctx, tx, row, "Content", strings.NewReader("new")); err != nil {
+						return err
+					}
+				}
+				if !landed { // SQLite ended the transaction itself, so there is nothing to roll back
+					_, err := tx.Session().ExecContext(ctx, "ROLLBACK")
+					return err
+				}
+				return nil
+			})
+			faults.set(nil)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("InTx err = %v, want COMMIT's error", err)
+			}
+			if fresh.Content.Allocated() != landed || persistedID(t, db, fresh) != fresh.Content.ID() {
+				t.Errorf("struct id %d, row id %d; want the same id, allocated: %v", fresh.Content.ID(), persistedID(t, db, fresh), landed)
+			}
+		})
+	}
+}
+
+// TestInTx_FailedRollbackRestoresIDs: when the callback fails and the ROLLBACK
+// fails too, no COMMIT was sent, so the ids are restored without reading the
+// rows back, which a database closed meanwhile would refuse.
+func TestInTx_FailedRollbackRestoresIDs(t *testing.T) {
+	ctx := context.Background()
+	db, faults := openFaulty(t)
+	d := createDoc(t, db)
+	boom := errors.New("boom")
+	err := lob.InTx(ctx, db, func(tx *lob.Tx) error {
+		if _, err := lob.WriteFromTx(ctx, tx, d, "Content", strings.NewReader("doomed")); err != nil {
+			return err
+		}
+		faults.failOn("ROLLBACK")
+		if err := db.Close(); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("InTx err = %v, want boom", err)
+	}
+	if d.Content.Allocated() {
+		t.Errorf("object id = %d, want none", d.Content.ID())
+	}
+}
