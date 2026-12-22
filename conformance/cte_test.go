@@ -48,9 +48,9 @@ func TestCTEAndSubqueryFromLive(t *testing.T) {
 		anchor := query.Select[Cat](db).Where("id = ?", 1)
 		recur := query.Select[Cat](db).Join("JOIN subtree ON cats.parent_id = subtree.id")
 		got, err := query.Select[Cat](db).
-			WithRecursive("subtree", anchor.UnionAll(recur)).
+			WithRecursiveCTE("subtree", anchor.UnionAll(recur)).
 			From("subtree").
-			OrderBy("id").
+			OrderBy(query.OrderExpr("id")).
 			All(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -77,7 +77,7 @@ func TestCTEAndSubqueryFromLive(t *testing.T) {
 		kids := query.Select[Cat](db).Project("DISTINCT parent_id").Where("parent_id > ?", 0)
 		got, err := query.Select[Cat](db).
 			JoinSub(query.InnerJoin, "k", kids, "k.parent_id = cats.id").
-			OrderBy("cats.id").
+			OrderBy(query.OrderExpr("cats.id")).
 			All(ctx)
 		if err != nil {
 			t.Fatal(err)

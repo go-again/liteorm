@@ -28,7 +28,7 @@ books, _ := query.Select[Product](db).
 		query.Col[string]("category").Eq("books"),
 		query.Col[float64]("price").Lt(40),
 	)).
-	OrderBy("price").All(ctx)
+	OrderBy(query.Asc(query.Col[float64]("price"))).All(ctx)
 ```
 
 <div align="center">
@@ -59,7 +59,7 @@ LiteORM keeps its core small: generic, typed APIs, reflection done once per type
 
 ## What you get
 
-- **[Query builder](docs/guides/query.md)** — `query.Select[T]` with typed `Col[V]` predicates (`And`/`Or`/`Not`, `In`/`Like`/`IsNull`), typed `Order` (`Asc`/`Desc`) and `GroupByCols`, typed aggregates (`Sum`/`Avg`/`Min`/`Max` and grouped `Into`), join helpers, set operations (`Union`/`Intersect`/`Except`), CTEs (`With`/`WithRecursive`) and subquery `From`/`JoinSub`, row locking (`ForUpdate`/`ForShare`/`SkipLocked`), `DistinctOn`, `IN`-subqueries and `EXISTS`, `Having`, `iter.Seq2` streaming, a CRUD `Repo` with `Upsert` and bulk insert, multi-row `Update`/`Delete` builders with `RETURNING` and correlated `UPDATE … FROM`, window functions (`RowNumber`/`Rank`/`Lag`/…) and scalar subqueries in the SELECT list, and a `Raw[T]` escape hatch.
+- **[Query builder](docs/guides/query.md)** — `query.Select[T]` with typed `Col[V]` predicates (`And`/`Or`/`Not`, `In`/`Like`/`IsNull`), typed `OrderBy` (`Asc`/`Desc`) and `GroupBy`, typed aggregates (`Sum`/`Avg`/`Min`/`Max` and grouped `Into`), join helpers, set operations (`Union`/`Intersect`/`Except`), CTEs (`WithCTE`/`WithRecursiveCTE`) and subquery `From`/`JoinSub`, row locking (`ForUpdate`/`ForShare`/`SkipLocked`), `DistinctOn`, `IN`-subqueries and `EXISTS`, `Having`, `iter.Seq2` streaming, a CRUD `Repo` with `Upsert` and bulk insert, multi-row `Update`/`Delete` builders with `RETURNING` and correlated `UPDATE … FROM`, window functions (`RowNumber`/`Rank`/`Lag`/…) and scalar subqueries in the SELECT list, and a `Raw[T]` escape hatch.
 - **[ORM](docs/guides/orm.md)** — declarative models from `orm:""` (or `gorm:""`) tags, additive `AutoMigrate`, a CRUD Repo, [associations](docs/guides/associations.md) (has-many / has-one / belongs-to / many-to-many) with **N+1-safe eager loading**, typed [hooks](docs/guides/hooks.md) (write, save, and the `AfterFind` read hook), and [soft delete](docs/guides/soft-delete.md) with a unique-index fix.
 - **[Field codecs](docs/guides/field-codecs.md)** — transform a field on read/write — a JSON or gob column, an encrypted or compressed `[]byte` — without changing its Go type. Built-in `json`/`gob`/`unixtime`, a type-safe `codec.Func` for your own (no codegen), gorm `serializer:` compatible, and applied in the shared scan layer so it works the **same on both front-ends**.
 - **[Transactions](docs/guides/transactions.md)** — `liteorm.Transaction(ctx, db, fn)` for closure-style commit/rollback, and `liteorm.TransactionRetry` that retries the whole unit of work on a normalized serialization/deadlock failure — across every backend.
@@ -105,7 +105,7 @@ _ = authors.Create(ctx, &ada)
 // Explicit: typed predicates on the same DB.
 hits, _ := query.Select[Author](db).
 	Filter(query.Col[string]("email").Like("%@example.com")).
-	OrderBy("name").All(ctx)
+	OrderBy(query.Asc(query.Col[string]("name"))).All(ctx)
 ```
 
 Full walkthrough in **[Getting started](docs/getting-started.md)**.

@@ -58,8 +58,8 @@ u := User{Name: "Ada", Email: "ada@x.io"}
 _ = repo.Insert(ctx, &u)          // PK read back into u via RETURNING
 got, _ := repo.Get(ctx, u.ID)     // ErrNoRows if missing
 u.Name = "Ada L."
-_ = repo.Update(ctx, &u)
-_ = repo.Delete(ctx, u.ID)
+_ = repo.Update(ctx, &u)          // ErrNoRows if no row has u.ID
+_ = repo.Delete(ctx, u.ID)        // ErrNoRows if missing
 ```
 
 `orm` front-end (declarative — `Create`, soft-delete-aware reads, hooks):

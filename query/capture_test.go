@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"liteorm.org/dialect"
+	"liteorm.org/internal/capture"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -38,16 +39,16 @@ func capInsert(n int) sqlgen.Insert {
 	return ins
 }
 
-// TestInsertManyCapturingPKAssignsByInputOrder: returned keys arrive in an
+// TestCaptureInsertManyAssignsByInputOrder: returned keys arrive in an
 // arbitrary order; they are sorted and assigned in input order, and a result with
 // the wrong number of keys is an error.
-func TestInsertManyCapturingPKAssignsByInputOrder(t *testing.T) {
+func TestCaptureInsertManyAssignsByInputOrder(t *testing.T) {
 	ctx := context.Background()
 	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MSSQL} {
 		t.Run(d.Name(), func(t *testing.T) {
 			fs := &fakeSession{d: d, result: func(string, []any) *fakeRows { return keyRows("id", 12, 11, 10) }}
 			vs := []*capRow{{Name: "a"}, {Name: "b"}, {Name: "c"}}
-			if err := InsertManyCapturingPK(ctx, fs, capInsert(3), vs); err != nil {
+			if err := capture.InsertMany(ctx, fs, capInsert(3), vs); err != nil {
 				t.Fatal(err)
 			}
 			for i, v := range vs {
@@ -57,7 +58,7 @@ func TestInsertManyCapturingPKAssignsByInputOrder(t *testing.T) {
 			}
 
 			pvs := []*capPtrRow{{Name: "a"}, {Name: "b"}, {Name: "c"}}
-			if err := InsertManyCapturingPK(ctx, fs, capInsert(3), pvs); err != nil {
+			if err := capture.InsertMany(ctx, fs, capInsert(3), pvs); err != nil {
 				t.Errorf("pointer key: %v", err)
 			}
 			for i, v := range pvs {
@@ -67,33 +68,33 @@ func TestInsertManyCapturingPKAssignsByInputOrder(t *testing.T) {
 			}
 
 			short := &fakeSession{d: d, result: func(string, []any) *fakeRows { return keyRows("id", 2, 1) }}
-			if err := InsertManyCapturingPK(ctx, short, capInsert(3), []*capRow{{}, {}, {}}); err == nil {
+			if err := capture.InsertMany(ctx, short, capInsert(3), []*capRow{{}, {}, {}}); err == nil {
 				t.Error("2 keys returned for 3 rows should be an error")
 			}
 			long := &fakeSession{d: d, result: func(string, []any) *fakeRows { return keyRows("id", 3, 2, 1) }}
-			if err := InsertManyCapturingPK(ctx, long, capInsert(2), []*capRow{{}, {}}); err == nil {
+			if err := capture.InsertMany(ctx, long, capInsert(2), []*capRow{{}, {}}); err == nil {
 				t.Error("3 keys returned for 2 rows should be an error")
 			}
 		})
 	}
 }
 
-// TestInsertManyCapturingPKNonIntegerKey: a non-integer generated key can't be
+// TestCaptureInsertManyNonIntegerKey: a non-integer generated key can't be
 // matched to rows by order, so a multi-row batch is rejected before it runs; a
 // single row is captured.
-func TestInsertManyCapturingPKNonIntegerKey(t *testing.T) {
+func TestCaptureInsertManyNonIntegerKey(t *testing.T) {
 	ctx := context.Background()
 	fs := &fakeSession{d: sqlgen.Postgres, result: func(string, []any) *fakeRows {
 		return &fakeRows{cols: []string{"id"}, data: [][]any{{"k1"}}}
 	}}
-	if err := InsertManyCapturingPK(ctx, fs, capInsert(2), []*capStrRow{{}, {}}); err == nil {
+	if err := capture.InsertMany(ctx, fs, capInsert(2), []*capStrRow{{}, {}}); err == nil {
 		t.Error("a multi-row batch with a non-integer generated key should be rejected")
 	}
 	if len(fs.queries) != 0 {
 		t.Errorf("rejected batch ran %d statements", len(fs.queries))
 	}
 	one := []*capStrRow{{}}
-	if err := InsertManyCapturingPK(ctx, fs, capInsert(1), one); err != nil {
+	if err := capture.InsertMany(ctx, fs, capInsert(1), one); err != nil {
 		t.Fatal(err)
 	}
 	if one[0].ID != "k1" {
@@ -107,7 +108,7 @@ func TestCapturingInsertOutputTable(t *testing.T) {
 	ctx := context.Background()
 	fs := &fakeSession{d: sqlgen.MSSQL, result: func(string, []any) *fakeRows { return keyRows("id", 7) }}
 	v := &capRow{Name: "a"}
-	if err := InsertCapturingPK(ctx, fs, capInsert(1), v); err != nil {
+	if err := capture.Insert(ctx, fs, capInsert(1), v); err != nil {
 		t.Fatal(err)
 	}
 	if v.ID != 7 {

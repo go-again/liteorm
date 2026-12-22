@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	liteorm "liteorm.org"
@@ -245,6 +246,13 @@ func returningRows[T any](ctx context.Context, sess liteorm.Session, w writeBuil
 	return Raw[T](ctx, sess, q, args...)
 }
 
+// ErrUnfilteredWrite is wrapped by the error an UPDATE or DELETE builder
+// returns, before running anything, when the statement would write every row:
+// it has no Where or Filter, or its typed filters all match every row (an empty
+// And, NOT IN of an empty list). An explicit Where("1 = 1") writes every row on
+// purpose.
+var ErrUnfilteredWrite = errors.New("query: unfiltered write")
+
 // requireWhere refuses a WHERE-less UPDATE/DELETE — a guard against an accidental
 // whole-table write. Typed filters that are all true for every row (an empty
 // And, NOT IN of an empty list) count as no WHERE, so an empty filter list never
@@ -254,15 +262,21 @@ func requireWhere[T any](verb string, raw []sqlgen.Expr, preds []Predicate) erro
 		return nil
 	}
 	if len(preds) == 0 {
-		return fmt.Errorf("query: refusing a WHERE-less %s on %q — add a Where/Filter (use Where(\"1 = 1\") to affect every row on purpose)", verb, tableName[T]())
+		return unfilteredWriteError{fmt.Errorf("query: refusing a WHERE-less %s on %q — add a Where/Filter (use Where(\"1 = 1\") to affect every row on purpose)", verb, tableName[T]())}
 	}
 	for _, p := range preds {
 		if p.truth != truthAlways {
 			return nil
 		}
 	}
-	return fmt.Errorf("query: refusing a %s on %q whose filters match every row — add a Where/Filter that selects rows (use Where(\"1 = 1\") to affect every row on purpose)", verb, tableName[T]())
+	return unfilteredWriteError{fmt.Errorf("query: refusing a %s on %q whose filters match every row — add a Where/Filter that selects rows (use Where(\"1 = 1\") to affect every row on purpose)", verb, tableName[T]())}
 }
+
+// unfilteredWriteError is a refusal from requireWhere: it reads as its own
+// message and wraps ErrUnfilteredWrite.
+type unfilteredWriteError struct{ error }
+
+func (unfilteredWriteError) Unwrap() error { return ErrUnfilteredWrite }
 
 // outputTypes returns, on an OUTPUT dialect, the SQL type of each returned
 // column for the table variable the rows are collected in. A field whose tag

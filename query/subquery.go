@@ -1,15 +1,22 @@
 package query
 
-import "liteorm.org/dialect"
+import (
+	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
+)
 
-// Subquery is a SELECT usable inside a predicate (IN / NOT IN / EXISTS). Any
-// *SelectBuilder[T] satisfies it; build it like a normal query and (for IN) use
-// Project to select the single matched column. The subquery is built for the
-// outer query's dialect before the outer query renders, so any error in it (an
-// unknown column, a clause the dialect lacks) surfaces from the outer query's
-// terminal before any SQL runs.
+// Subquery is a SELECT nested in another statement: the body of a predicate
+// (InQuery, NotInQuery), a CTE (WithCTE, WithRecursiveCTE), a derived table
+// (FromSubquery, JoinSub, JoinLateral) or a scalar subquery (ScalarSubquery).
+// Any *SelectBuilder[T] satisfies it, whatever its row type T; build it like a
+// normal query and (for IN or a scalar) use Project to select the single
+// column. Its bind parameters are numbered with the enclosing statement's in
+// one pass. The subquery is built for the outer query's dialect before the
+// outer query renders, so any error in it (an unknown column, a clause the
+// dialect lacks) surfaces from the outer query's terminal before any SQL runs.
 type Subquery interface {
 	fragment(d dialect.Dialect) (string, []any, error)
+	resolved() (sqlgen.Select, error)
 	validateColumns() error
 	featUnion() dialect.Feature
 }

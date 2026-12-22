@@ -8,7 +8,7 @@ import "liteorm.org/query"
 // otherwise reject "rowid" as an undeclared field. Use it anywhere a Column[int64]
 // is accepted — Filter, Order, Pluck:
 //
-//	query.Select[Item](db).Order(query.Asc(sqlite.RowidCol()))
+//	query.Select[Item](db).OrderBy(query.Asc(sqlite.RowidCol()))
 //	query.Pluck[Item, int64](ctx, b, sqlite.RowidCol())
 //	query.Select[Item](db).Filter(sqlite.RowidCol().Gt(lastSeen))
 //

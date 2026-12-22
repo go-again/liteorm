@@ -86,9 +86,9 @@ func TestRecursiveCTEAllBackends(t *testing.T) {
 			anchor := query.Select[qcCat](b.db).Filter(query.Col[int64]("id").Eq(1))
 			recur := query.Select[qcCat](b.db).Join("JOIN qc_tree ON qc_cats.parent_id = qc_tree.id")
 			got, err := query.Select[qcCat](b.db).
-				WithRecursive("qc_tree", anchor.UnionAll(recur)).
+				WithRecursiveCTE("qc_tree", anchor.UnionAll(recur)).
 				From("qc_tree").
-				Order(query.Asc(query.Col[int64]("id"))).
+				OrderBy(query.Asc(query.Col[int64]("id"))).
 				All(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -210,7 +210,7 @@ func TestJSONPathExtraction(t *testing.T) {
 			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS qc_docs") })
 
 			ids := func(p query.Predicate) ([]int64, error) {
-				return query.Pluck(ctx, query.Select[qcDoc](b.db).Filter(p).Order(query.Asc(query.Col[int64]("id"))), query.Col[int64]("id"))
+				return query.Pluck(ctx, query.Select[qcDoc](b.db).Filter(p).OrderBy(query.Asc(query.Col[int64]("id"))), query.Col[int64]("id"))
 			}
 			paris, err := ids(query.JSON("data").Key("addr").Key("city").Eq("Paris"))
 			if !b.db.Dialect().Features().Has(dialect.FeatJSONPath) {

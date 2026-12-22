@@ -134,7 +134,7 @@ rows, _ := query.Select[Doc](db).Where(frag, args...).All(ctx)
 
 ```go
 rows, _ := query.Into[Item, reindexRow](ctx,
-    query.Select[Item](db).Order(query.Asc(sqlite.RowidCol())),
+    query.Select[Item](db).OrderBy(query.Asc(sqlite.RowidCol())),
     sqlite.Rowid(), query.Name("title"))           // typed projection, no raw fragment
 ids, _ := query.Pluck[Item, int64](ctx, query.Select[Item](db), sqlite.RowidCol())
 ```

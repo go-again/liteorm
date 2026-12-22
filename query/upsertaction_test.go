@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -12,6 +13,13 @@ type upsertActionRow struct {
 	ID    int64
 	Slug  string
 	Title string
+}
+
+// TestUpsertActionPrintsToken: an UpsertAction formats as its token.
+func TestUpsertActionPrintsToken(t *testing.T) {
+	if got := fmt.Sprint(UpsertDoUpdate, " ", UpsertDoNothing); got != "do-update do-nothing" {
+		t.Errorf("UpsertDoUpdate, UpsertDoNothing print as %q", got)
+	}
 }
 
 // TestOnConflictSpecAction: OnConflict defaults to UpsertDoUpdate, DoNothing

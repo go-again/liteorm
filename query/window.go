@@ -15,7 +15,7 @@ type Window struct {
 	order     []OrderTerm
 }
 
-// Over starts an empty window specification.
+// NewWindow starts an empty window specification.
 func NewWindow() Window { return Window{} }
 
 // PartitionBy adds PARTITION BY columns to the window.
@@ -86,18 +86,27 @@ func (wf WindowFunc) Over(w Window, alias string) Expr {
 	return f
 }
 
-// Ranking window functions.
+// RowNumber is ROW_NUMBER(): the position of the row within its window
+// partition, from 1, in the window's order.
 func RowNumber() WindowFunc {
 	return WindowFunc{call: func(dialect.Dialect) string { return "ROW_NUMBER()" }}
 }
+
+// Rank is RANK(): the row's rank within its window partition, where rows that
+// tie in the window's order share a rank and leave a gap after it.
 func Rank() WindowFunc { return WindowFunc{call: func(dialect.Dialect) string { return "RANK()" }} }
+
+// DenseRank is DENSE_RANK(): Rank without gaps after a tie.
 func DenseRank() WindowFunc {
 	return WindowFunc{call: func(dialect.Dialect) string { return "DENSE_RANK()" }}
 }
 
-// Lag / Lead read a column from a row `offset` positions before / after the
-// current one within the window.
-func Lag[V any](c Column[V], offset int) WindowFunc  { return offsetFunc("LAG", c.colRef, offset) }
+// Lag is LAG(c, offset): column c of the row offset positions before the
+// current one within the window, NULL where there is none.
+func Lag[V any](c Column[V], offset int) WindowFunc { return offsetFunc("LAG", c.colRef, offset) }
+
+// Lead is LEAD(c, offset): column c of the row offset positions after the
+// current one within the window, NULL where there is none.
 func Lead[V any](c Column[V], offset int) WindowFunc { return offsetFunc("LEAD", c.colRef, offset) }
 
 func offsetFunc(fn string, col colRef, offset int) WindowFunc {
@@ -106,12 +115,22 @@ func offsetFunc(fn string, col colRef, offset int) WindowFunc {
 	}}
 }
 
-// Aggregate window functions (running / partitioned aggregates).
-func WindowSum[V any](c Column[V]) WindowFunc   { return aggWindow("SUM", c.colRef) }
-func WindowAvg[V any](c Column[V]) WindowFunc   { return aggWindow("AVG", c.colRef) }
+// WindowSum is SUM(c) over the window: a running total when the window has an
+// order, else the partition's total on every row.
+func WindowSum[V any](c Column[V]) WindowFunc { return aggWindow("SUM", c.colRef) }
+
+// WindowAvg is AVG(c) over the window, running or per partition as WindowSum.
+func WindowAvg[V any](c Column[V]) WindowFunc { return aggWindow("AVG", c.colRef) }
+
+// WindowCount is COUNT(c) over the window, running or per partition as
+// WindowSum; NULLs are not counted.
 func WindowCount[V any](c Column[V]) WindowFunc { return aggWindow("COUNT", c.colRef) }
-func WindowMin[V any](c Column[V]) WindowFunc   { return aggWindow("MIN", c.colRef) }
-func WindowMax[V any](c Column[V]) WindowFunc   { return aggWindow("MAX", c.colRef) }
+
+// WindowMin is MIN(c) over the window, running or per partition as WindowSum.
+func WindowMin[V any](c Column[V]) WindowFunc { return aggWindow("MIN", c.colRef) }
+
+// WindowMax is MAX(c) over the window, running or per partition as WindowSum.
+func WindowMax[V any](c Column[V]) WindowFunc { return aggWindow("MAX", c.colRef) }
 
 func aggWindow(fn string, col colRef) WindowFunc {
 	return WindowFunc{cols: col.validated(), call: func(d dialect.Dialect) string {

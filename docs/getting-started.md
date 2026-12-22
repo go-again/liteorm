@@ -61,7 +61,7 @@ hits, err := query.Select[Product](db).
 		query.Col[string]("category").Eq("books"),
 		query.Col[float64]("price").Lt(40),
 	)).
-	OrderBy("price").
+	OrderBy(query.Asc(query.Col[float64]("price"))).
 	All(ctx)
 ```
 

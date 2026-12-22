@@ -37,15 +37,15 @@ The raw fragments below are different: they sit inside a builder query, so they 
 You rarely need a fully raw statement. Most one-off SQL fits *inside* a typed builder as a fragment, so you keep the typed predicates, ordering, and scanning around it:
 
 - `Where("frag", args...)` adds a raw, `AND`-joined predicate — for a condition that spans joined tables or uses SQL the typed predicates don't cover.
-- `OrderBy("...")` / `GroupBy("...")` take raw terms (a collation, `NULLS FIRST`, a function).
+- `OrderExpr("...")` and `RawExpr("...")` are raw terms for `OrderBy` and `GroupBy` (a collation, `NULLS FIRST`, a function).
 - `Project("...")` overrides the SELECT list; `RawExpr("...")` is the raw item inside an [`Into`](query-streaming.md) projection.
 - `Having("frag", args...)` and a raw `Join("clause", args...)` cover the remaining clauses.
 
 ```go
 restock, err := query.Select[Product](db).
-	Filter(query.Col[bool]("active").Eq(true)). // typed
-	Where("stock > ?", minStock).               // raw fragment
-	OrderBy("price DESC NULLS LAST").            // raw ordering
+	Filter(query.Col[bool]("active").Eq(true)).        // typed
+	Where("stock > ?", minStock).                      // raw fragment
+	OrderBy(query.OrderExpr("price DESC NULLS LAST")). // raw ordering
 	All(ctx)
 ```
 

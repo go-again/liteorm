@@ -127,12 +127,23 @@ func (c Column[V]) cmp(op string, v V) Predicate {
 	}
 }
 
-// Eq/Ne/Gt/Ge/Lt/Le compare the column against a value of its type.
+// Eq tests col = v. A NULL column matches none of Eq, Ne, Gt, Ge, Lt and Le;
+// test it with IsNull.
 func (c Column[V]) Eq(v V) Predicate { return c.cmp("=", v) }
+
+// Ne tests col <> v.
 func (c Column[V]) Ne(v V) Predicate { return c.cmp("<>", v) }
+
+// Gt tests col > v.
 func (c Column[V]) Gt(v V) Predicate { return c.cmp(">", v) }
+
+// Ge tests col >= v.
 func (c Column[V]) Ge(v V) Predicate { return c.cmp(">=", v) }
+
+// Lt tests col < v.
 func (c Column[V]) Lt(v V) Predicate { return c.cmp("<", v) }
+
+// Le tests col <= v.
 func (c Column[V]) Le(v V) Predicate { return c.cmp("<=", v) }
 
 // Like matches a SQL LIKE pattern. The pattern is bound verbatim, so its % and _
@@ -147,13 +158,19 @@ func (c Column[V]) Like(pattern string) Predicate {
 	}
 }
 
-// HasPrefix/HasSuffix/Contains match a literal substring at the start / end /
-// anywhere in the column, escaping any LIKE metacharacters (% and _) in the needle
-// so they match literally — HasPrefix("100") will not match "100% off" on the %.
-// They render `col LIKE ? ESCAPE '~'` and are portable across all four backends.
+// HasPrefix matches a column that starts with the literal prefix. Any LIKE
+// metacharacter (% and _) in the needle is escaped so it matches literally:
+// HasPrefix("100%") does not match "1000". HasPrefix, HasSuffix and Contains
+// render `col LIKE ? ESCAPE '~'` and are portable across all four backends.
 func (c Column[V]) HasPrefix(prefix string) Predicate { return c.likeEsc(escapeLike(prefix) + "%") }
+
+// HasSuffix matches a column that ends with the literal suffix (see
+// HasPrefix).
 func (c Column[V]) HasSuffix(suffix string) Predicate { return c.likeEsc("%" + escapeLike(suffix)) }
-func (c Column[V]) Contains(sub string) Predicate     { return c.likeEsc("%" + escapeLike(sub) + "%") }
+
+// Contains matches a column that contains the literal substring sub anywhere
+// (see HasPrefix).
+func (c Column[V]) Contains(sub string) Predicate { return c.likeEsc("%" + escapeLike(sub) + "%") }
 
 func (c Column[V]) likeEsc(pattern string) Predicate {
 	return Predicate{
@@ -186,8 +203,12 @@ func (c Column[V]) EqCol(other Column[V]) Predicate {
 	}
 }
 
-// In / NotIn match membership in a set of values.
-func (c Column[V]) In(vs ...V) Predicate    { return c.inList("IN", vs) }
+// In matches a column equal to one of vs. In of no values matches no row.
+func (c Column[V]) In(vs ...V) Predicate { return c.inList("IN", vs) }
+
+// NotIn matches a column equal to none of vs. NotIn of no values matches every
+// row, so an UPDATE or DELETE filtered by it alone is refused like a WHERE-less
+// one.
 func (c Column[V]) NotIn(vs ...V) Predicate { return c.inList("NOT IN", vs) }
 
 func (c Column[V]) inList(op string, vs []V) Predicate {
@@ -229,8 +250,10 @@ func (c Column[V]) inList(op string, vs []V) Predicate {
 	}
 }
 
-// IsNull / IsNotNull test for SQL NULL.
-func (c Column[V]) IsNull() Predicate    { return c.nullCheck(" IS NULL") }
+// IsNull tests col IS NULL.
+func (c Column[V]) IsNull() Predicate { return c.nullCheck(" IS NULL") }
+
+// IsNotNull tests col IS NOT NULL.
 func (c Column[V]) IsNotNull() Predicate { return c.nullCheck(" IS NOT NULL") }
 
 func (c Column[V]) nullCheck(suffix string) Predicate {
@@ -242,13 +265,16 @@ func (c Column[V]) nullCheck(suffix string) Predicate {
 	}
 }
 
-// And / Or combine predicates; Not negates one. And of no predicates is true
-// for every row (it renders 1=1) and Or of none is false for every row (1=0),
-// the identities of AND and OR. An UPDATE or DELETE whose filters are all true
-// for every row is refused like a WHERE-less one.
+// And matches a row that every one of ps matches. And of no predicates is true
+// for every row (it renders 1=1), the identity of AND; an UPDATE or DELETE
+// whose filters are all true for every row is refused like a WHERE-less one.
 func And(ps ...Predicate) Predicate { return combine("AND", ps) }
-func Or(ps ...Predicate) Predicate  { return combine("OR", ps) }
 
+// Or matches a row that at least one of ps matches. Or of no predicates is
+// false for every row (it renders 1=0), the identity of OR.
+func Or(ps ...Predicate) Predicate { return combine("OR", ps) }
+
+// Not negates p: NOT (p).
 func Not(p Predicate) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {

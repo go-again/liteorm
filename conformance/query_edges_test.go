@@ -115,7 +115,7 @@ func TestLimitOffsetAllBackends(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			setupQPItems(t, b)
 			byID := func() *query.SelectBuilder[qpItem] {
-				return query.Select[qpItem](b.db).Order(query.Asc(query.Col[int64]("id")))
+				return query.Select[qpItem](b.db).OrderBy(query.Asc(query.Col[int64]("id")))
 			}
 			got, err := byID().Offset(3).All(ctx)
 			if err != nil || fmt.Sprint(qpIDs(got)) != "[4 5]" {
@@ -167,7 +167,7 @@ func TestSubqueryBuildErrorsAllBackends(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			setupQPItems(t, b)
 			typo := func() *query.SelectBuilder[qpItem] {
-				return query.Select[qpItem](b.db).Project("id").Order(query.Asc(query.Col[int64]("typo")))
+				return query.Select[qpItem](b.db).Project("id").OrderBy(query.Asc(query.Col[int64]("typo")))
 			}
 			check := func(name string, err error) {
 				t.Helper()
@@ -197,7 +197,7 @@ func TestSubqueryBuildErrorsAllBackends(t *testing.T) {
 			check("ExistsSubquery", err)
 			_, err = query.Into[qpItem, row](ctx, query.Select[qpItem](b.db), query.Name("id"), query.ScalarSubquery("n", typo()))
 			check("ScalarSubquery", err)
-			_, err = query.Select[qpItem](b.db).With("c", typo()).From("c").All(ctx)
+			_, err = query.Select[qpItem](b.db).WithCTE("c", typo()).From("c").All(ctx)
 			check("With", err)
 			if c := qpCount(t, b.db); c != 5 {
 				t.Fatalf("%d rows, want 5", c)
@@ -251,26 +251,26 @@ func TestCompoundArmsAndCountAllBackends(t *testing.T) {
 			for name, arm := range map[string]*query.SelectBuilder[qpItem]{
 				"Limit":   base().Limit(1),
 				"Offset":  base().Offset(1),
-				"Order":   base().Order(query.Asc(query.Col[int64]("id"))),
-				"OrderBy": base().OrderBy("id"),
-				"With":    base().With("c", base()).From("c"),
+				"Order":   base().OrderBy(query.Asc(query.Col[int64]("id"))),
+				"OrderBy": base().OrderBy(query.OrderExpr("id")),
+				"With":    base().WithCTE("c", base()).From("c"),
 			} {
 				_, err := base().Union(arm).All(ctx)
 				if err == nil || !strings.Contains(err.Error(), "arm") {
 					t.Errorf("Union with an arm carrying %s: err = %v, want a build error naming the arm", name, err)
 				}
 			}
-			cte := base().With("c", base().Filter(query.Col[int64]("grp").Le(2))).From("c")
+			cte := base().WithCTE("c", base().Filter(query.Col[int64]("grp").Le(2))).From("c")
 			n, err := cte.Distinct().Count(ctx)
 			if err != nil || n != 4 {
 				t.Errorf("Distinct Count over a CTE = %d, %v; want 4", n, err)
 			}
-			n, err = base().With("c", base().Filter(query.Col[int64]("grp").Eq(1))).From("c").
+			n, err = base().WithCTE("c", base().Filter(query.Col[int64]("grp").Eq(1))).From("c").
 				Union(base().Filter(query.Col[int64]("id").Eq(5))).Count(ctx)
 			if err != nil || n != 3 {
 				t.Errorf("Count of a CTE query's UNION = %d, %v; want 3", n, err)
 			}
-			n, err = base().GroupBy("grp").Project("grp").Count(ctx)
+			n, err = base().GroupBy(query.RawExpr("grp")).Project("grp").Count(ctx)
 			if err != nil || n != 3 {
 				t.Errorf("grouped Count = %d, %v; want 3", n, err)
 			}
@@ -413,7 +413,7 @@ func TestUpsertSoftDeleteUniqueAllBackends(t *testing.T) {
 			if err := repo.Upsert(ctx, &qpMember{Email: "a@x", Name: "5"}, query.OnConflict("email").DoUpdate("name")); err != nil {
 				t.Fatalf("orm Upsert next to a soft-deleted row: %v", err)
 			}
-			all, err = query.Select[qpMember](b.db).Order(query.Asc(query.Col[int64]("id"))).All(ctx)
+			all, err = query.Select[qpMember](b.db).OrderBy(query.Asc(query.Col[int64]("id"))).All(ctx)
 			if err != nil || len(all) != 2 || all[0].Name != "3" || !all[0].DeletedAt.Valid || all[1].Name != "5" || all[1].DeletedAt.Valid {
 				t.Errorf("rows = %+v, %v; want the soft-deleted row 3 untouched and a live row 5", all, err)
 			}

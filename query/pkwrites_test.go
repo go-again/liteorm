@@ -8,6 +8,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/capture"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -146,14 +147,14 @@ func TestCapturingInsertStatements(t *testing.T) {
 		t.Run(d.Name(), func(t *testing.T) {
 			s := &lastIDSession{fakeSession: fakeSession{d: d, result: func(string, []any) *fakeRows { return keyRows("id", 5) }}, id: 5}
 			v := &capRow{Name: "a"}
-			if err := InsertCapturingPK(ctx, s, capInsert(1), v); err != nil {
+			if err := capture.Insert(ctx, s, capInsert(1), v); err != nil {
 				t.Fatal(err)
 			}
 			if v.ID != 5 {
 				t.Errorf("ID = %d, want 5", v.ID)
 			}
 			vs := []*capRow{{Name: "a"}}
-			if err := InsertManyCapturingPK(ctx, s, capInsert(1), vs); err != nil {
+			if err := capture.InsertMany(ctx, s, capInsert(1), vs); err != nil {
 				t.Fatal(err)
 			}
 			wantManyID := int64(5)

@@ -18,6 +18,8 @@ type fakeSession struct {
 	queries []string
 	args    [][]any
 	result  func(q string, args []any) *fakeRows
+	// affected is the rows-affected count every ExecContext reports.
+	affected int64
 }
 
 func (f *fakeSession) QueryContext(_ context.Context, q string, args ...any) (liteorm.Rows, error) {
@@ -32,15 +34,15 @@ func (f *fakeSession) QueryContext(_ context.Context, q string, args ...any) (li
 func (f *fakeSession) ExecContext(_ context.Context, q string, args ...any) (liteorm.Result, error) {
 	f.queries = append(f.queries, q)
 	f.args = append(f.args, args)
-	return fakeResult{}, nil
+	return fakeResult(f.affected), nil
 }
 
 func (f *fakeSession) Dialect() dialect.Dialect { return f.d }
 func (f *fakeSession) Logger() *slog.Logger     { return slog.Default() }
 
-type fakeResult struct{}
+type fakeResult int64
 
-func (fakeResult) RowsAffected() int64 { return 0 }
+func (r fakeResult) RowsAffected() int64 { return int64(r) }
 
 // fakeRows is an in-memory liteorm.Rows over fixed column names and values.
 type fakeRows struct {

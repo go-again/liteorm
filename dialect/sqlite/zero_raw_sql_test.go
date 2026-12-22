@@ -129,7 +129,7 @@ func TestExistsSubquery_CorrelatedProjection(t *testing.T) {
 		Title      string
 		HasComment bool
 	}
-	rows, err := query.Into[epost, row](ctx, query.Select[epost](db).OrderBy("id"),
+	rows, err := query.Into[epost, row](ctx, query.Select[epost](db).OrderBy(query.OrderExpr("id")),
 		query.Name("id"), query.Name("title"), hasComment)
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +165,7 @@ func TestRowid_TypedProjectionAndOrder(t *testing.T) {
 
 	// RowidCol drives a typed ORDER BY and a typed Pluck — no raw "rowid" string.
 	ids, err := query.Pluck[ritem, int64](ctx,
-		query.Select[ritem](db).Order(query.Asc(sqlite.RowidCol())), sqlite.RowidCol())
+		query.Select[ritem](db).OrderBy(query.Asc(sqlite.RowidCol())), sqlite.RowidCol())
 	if err != nil {
 		t.Fatalf("pluck rowid: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestRowid_TypedProjectionAndOrder(t *testing.T) {
 		Title string
 	}
 	rows, err := query.Into[ritem, reindexRow](ctx,
-		query.Select[ritem](db).Order(query.Asc(sqlite.RowidCol())),
+		query.Select[ritem](db).OrderBy(query.Asc(sqlite.RowidCol())),
 		sqlite.Rowid(), query.Name("title"))
 	if err != nil {
 		t.Fatalf("into rowid: %v", err)

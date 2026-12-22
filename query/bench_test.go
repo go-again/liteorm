@@ -25,7 +25,7 @@ func BenchmarkSelectBuild(b *testing.B) {
 		_, _, err := Select[tuser](sess).
 			Where("age > ?", 18).
 			Filter(Col[string]("name").Eq("x")).
-			OrderBy("id DESC").
+			OrderBy(OrderExpr("id DESC")).
 			Limit(10).
 			buildSQL()
 		if err != nil {

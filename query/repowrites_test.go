@@ -2,8 +2,11 @@ package query
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	liteorm "liteorm.org"
+	"liteorm.org/internal/capture"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -17,11 +20,11 @@ func TestRepoWritesRejectNil(t *testing.T) {
 		"Insert": func() error { return r.Insert(ctx, nil) },
 		"Update": func() error { return r.Update(ctx, nil) },
 		"Upsert": func() error { return r.Upsert(ctx, nil, OnConflict("id")) },
-		"InsertCapturingPK": func() error {
-			return InsertCapturingPK[pkOne](ctx, fs, sqlgen.Insert{Table: "pk_ones"}, nil)
+		"capture.Insert": func() error {
+			return capture.Insert[pkOne](ctx, fs, sqlgen.Insert{Table: "pk_ones"}, nil)
 		},
-		"InsertManyCapturingPK": func() error {
-			return InsertManyCapturingPK(ctx, fs, sqlgen.Insert{Table: "pk_ones"}, []*pkOne{{}, nil})
+		"capture.InsertMany": func() error {
+			return capture.InsertMany(ctx, fs, sqlgen.Insert{Table: "pk_ones"}, []*pkOne{{}, nil})
 		},
 	} {
 		err := func() (err error) {
@@ -33,8 +36,11 @@ func TestRepoWritesRejectNil(t *testing.T) {
 			return write()
 		}()
 		want := "query: " + verb + ": nil *query.pkOne"
-		if verb == "InsertManyCapturingPK" {
-			want = "query: " + verb + ": element 1 is a nil *query.pkOne"
+		switch verb {
+		case "capture.Insert":
+			want = "liteorm: insert: nil *query.pkOne"
+		case "capture.InsertMany":
+			want = "liteorm: insert: element 1 is a nil *query.pkOne"
 		}
 		if err == nil || err.Error() != want {
 			t.Errorf("%s(nil) = %v, want %s", verb, err, want)
@@ -88,10 +94,28 @@ func TestRepoInsertKeyOnlyModel(t *testing.T) {
 	fs.queries = nil
 	vs := []*keyOnly{{}, {}}
 	ins := sqlgen.Insert{Table: "key_onlys", Rows: [][]any{{}, {}}}
-	if err := InsertManyCapturingPK(ctx, fs, ins, vs); err != nil {
+	if err := capture.InsertMany(ctx, fs, ins, vs); err != nil {
 		t.Fatal(err)
 	}
 	if len(fs.queries) != 2 || vs[0].ID != 2 || vs[1].ID != 3 {
-		t.Errorf("InsertManyCapturingPK ran %q and read keys %d, %d; want two inserts and keys 2, 3", fs.queries, vs[0].ID, vs[1].ID)
+		t.Errorf("capture.InsertMany ran %q and read keys %d, %d; want two inserts and keys 2, 3", fs.queries, vs[0].ID, vs[1].ID)
+	}
+}
+
+// TestRepoKeyedWritesMissingRow: Update and Delete return liteorm.ErrNoRows when
+// the statement affected no row, and nil when it affected one.
+func TestRepoKeyedWritesMissingRow(t *testing.T) {
+	ctx := context.Background()
+	for _, affected := range []int64{0, 1} {
+		fs := &fakeSession{d: sqlgen.SQLite, affected: affected}
+		r := NewRepo[pkOne](fs)
+		for verb, err := range map[string]error{
+			"Update": r.Update(ctx, &pkOne{ID: 7, Name: "n"}),
+			"Delete": r.Delete(ctx, int64(7)),
+		} {
+			if missing := errors.Is(err, liteorm.ErrNoRows); missing != (affected == 0) || (err != nil && !missing) {
+				t.Errorf("%s with %d row(s) affected: %v", verb, affected, err)
+			}
+		}
 	}
 }

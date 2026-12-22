@@ -11,7 +11,7 @@ import (
 
 // OrderTerm is one ORDER BY element. Build a typed, column-validated term with
 // Asc/Desc (the column is quoted by the dialect), or a raw fragment with
-// OrderExpr (the escape hatch). Pass terms to SelectBuilder.Order.
+// OrderExpr (the escape hatch). Pass terms to SelectBuilder.OrderBy.
 type OrderTerm struct {
 	col colRef   // the typed column; unused when raw is set
 	dir orderDir // the direction of a typed term
@@ -60,10 +60,10 @@ func (t OrderTerm) renderInto(d dialect.Dialect) string {
 	return s
 }
 
-// Order adds typed ORDER BY terms (Asc/Desc/OrderExpr), validated and quoted. It
-// is the typed counterpart of the raw OrderBy(...string); both append to the same
-// ordered list, so they compose in call order.
-func (b *SelectBuilder[T]) Order(terms ...OrderTerm) *SelectBuilder[T] {
+// OrderBy adds ORDER BY terms in call order: a typed column with Asc or Desc
+// (validated against the model and quoted by the dialect) or a raw fragment
+// with OrderExpr (emitted verbatim).
+func (b *SelectBuilder[T]) OrderBy(terms ...OrderTerm) *SelectBuilder[T] {
 	b.orderTerms = append(b.orderTerms, terms...)
 	return b
 }
@@ -124,18 +124,28 @@ func aggExpr[V any](fn aggFunc, c Column[V], alias string) Expr {
 	})
 }
 
-// SumAs/AvgAs/MinAs/MaxAs/CountAs are aggregate projection items (e.g. for a
-// grouped query): each renders AGG(col) AS alias and validates col (unless it is
-// Unvalidated). Use them in Into alongside the grouped columns.
-func SumAs[V any](c Column[V], alias string) Expr   { return aggExpr(aggSum, c, alias) }
-func AvgAs[V any](c Column[V], alias string) Expr   { return aggExpr(aggAvg, c, alias) }
-func MinAs[V any](c Column[V], alias string) Expr   { return aggExpr(aggMin, c, alias) }
-func MaxAs[V any](c Column[V], alias string) Expr   { return aggExpr(aggMax, c, alias) }
+// SumAs is the projection item SUM(c) AS alias, for Into over a grouped query
+// alongside the grouped columns. c is validated against the model unless it is
+// Unvalidated; AvgAs, MinAs, MaxAs and CountAs work the same way.
+func SumAs[V any](c Column[V], alias string) Expr { return aggExpr(aggSum, c, alias) }
+
+// AvgAs is the projection item AVG(c) AS alias (see SumAs).
+func AvgAs[V any](c Column[V], alias string) Expr { return aggExpr(aggAvg, c, alias) }
+
+// MinAs is the projection item MIN(c) AS alias (see SumAs).
+func MinAs[V any](c Column[V], alias string) Expr { return aggExpr(aggMin, c, alias) }
+
+// MaxAs is the projection item MAX(c) AS alias (see SumAs).
+func MaxAs[V any](c Column[V], alias string) Expr { return aggExpr(aggMax, c, alias) }
+
+// CountAs is the projection item COUNT(c) AS alias, counting the non-NULL
+// values of c (see SumAs).
 func CountAs[V any](c Column[V], alias string) Expr { return aggExpr(aggCount, c, alias) }
 
-// GroupByCols adds typed GROUP BY terms (validated + quoted), the typed
-// counterpart of the raw GroupBy(...string). Both append to the same list.
-func (b *SelectBuilder[T]) GroupByCols(exprs ...Expr) *SelectBuilder[T] {
+// GroupBy adds GROUP BY terms in call order: a typed column through
+// Column.Expr or Name (validated against the model and quoted by the dialect)
+// or a raw fragment with RawExpr (emitted verbatim).
+func (b *SelectBuilder[T]) GroupBy(exprs ...Expr) *SelectBuilder[T] {
 	b.groupExprs = append(b.groupExprs, exprs...)
 	return b
 }
@@ -203,8 +213,8 @@ func (b *SelectBuilder[T]) renderClauses(sel *sqlgen.Select, cols map[string]boo
 // Into runs b projected onto the given expressions and scans each row into R (a
 // result struct whose columns match the projection's names/aliases). It is the
 // typed projection terminal — column-validated, dialect-quoted — and pairs with
-// GroupByCols + the AggAs helpers for grouped aggregates. For a fully custom shape,
-// Raw[R] remains the escape hatch.
+// GroupBy and the aggregate helpers (SumAs …) for grouped aggregates. For a
+// fully custom shape, Raw[R] remains the escape hatch.
 func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) ([]R, error) {
 	if len(proj) == 0 {
 		return nil, fmt.Errorf("query: Into requires at least one projection expression")
@@ -283,23 +293,34 @@ func PluckExprFirst[T any, V any](ctx context.Context, b *SelectBuilder[T], expr
 	return vs[0], nil
 }
 
-// Sum/Avg/Min/Max/CountCol are whole-set aggregate terminals: each builds
-// SELECT AGG(col) over b's filters/joins (ignoring order/limit) and returns the
-// scalar. NULL (e.g. an aggregate over no rows) returns R's zero value. The
-// column is validated against T unless it is Unvalidated, and qualified when it
-// carries Of. For grouped aggregates use Into with the AggAs helpers.
+// Sum is a whole-set aggregate terminal: it runs SELECT SUM(col) over b's
+// filters and joins (ignoring its order, limit, offset and row lock) and
+// returns the scalar. NULL (an aggregate over no rows) returns the zero value.
+// The column is validated against T unless it is Unvalidated, and qualified
+// when it carries Of. A grouped, DISTINCT ON or compound b is an error; for
+// grouped aggregates use Into with SumAs and its siblings. Avg, Min, Max and
+// CountCol work the same way.
 func Sum[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
 	return scalarAgg[T, V](ctx, b, aggSum, col.colRef)
 }
+
+// Avg returns AVG(col) over b's rows as a float64 (see Sum).
 func Avg[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (float64, error) {
 	return scalarAgg[T, float64](ctx, b, aggAvg, col.colRef)
 }
+
+// Min returns MIN(col) over b's rows (see Sum).
 func Min[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
 	return scalarAgg[T, V](ctx, b, aggMin, col.colRef)
 }
+
+// Max returns MAX(col) over b's rows (see Sum).
 func Max[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
 	return scalarAgg[T, V](ctx, b, aggMax, col.colRef)
 }
+
+// CountCol returns COUNT(col) over b's rows: the number of rows whose col is
+// not NULL (see Sum). Count counts every row.
 func CountCol[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (int64, error) {
 	return scalarAgg[T, int64](ctx, b, aggCount, col.colRef)
 }

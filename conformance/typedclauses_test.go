@@ -32,7 +32,7 @@ func TestTypedClausesLive(t *testing.T) {
 	}
 
 	t.Run("typed Order (Asc/Desc)", func(t *testing.T) {
-		got, err := query.Select[Person](db).Order(query.Desc(query.Col[int64]("age"))).All(ctx)
+		got, err := query.Select[Person](db).OrderBy(query.Desc(query.Col[int64]("age"))).All(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -76,8 +76,8 @@ func TestTypedClausesLive(t *testing.T) {
 		}
 		rows, err := query.Into[Order2, personTotal](ctx,
 			query.Select[Order2](db).
-				GroupByCols(query.Col[int64]("person_id").Expr()).
-				Order(query.Desc(query.Col[int64]("person_id"))),
+				GroupBy(query.Col[int64]("person_id").Expr()).
+				OrderBy(query.Desc(query.Col[int64]("person_id"))),
 			query.Col[int64]("person_id").Expr(),
 			query.SumAs(query.Col[int64]("total"), "revenue"))
 		if err != nil {

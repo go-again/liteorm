@@ -110,7 +110,7 @@ func run() error {
 			query.Col[float64]("price").Gt(50),
 			query.Col[bool]("active").Eq(true),
 		)).
-		OrderBy("price DESC").
+		OrderBy(query.Desc(query.Col[float64]("price"))).
 		All(ctx)
 	if err != nil {
 		return err
@@ -126,7 +126,7 @@ func run() error {
 			query.Col[string]("category").In("books", "home"),
 			query.Col[string]("name").Like("%Pro%"),
 		)).
-		OrderBy("name").
+		OrderBy(query.Asc(query.Col[string]("name"))).
 		All(ctx)
 	if err != nil {
 		return err
@@ -137,7 +137,7 @@ func run() error {
 	section("First: cheapest in-stock product")
 	cheapest, err := query.Select[Product](db).
 		Filter(query.Col[int64]("stock").Gt(0)).
-		OrderBy("price").
+		OrderBy(query.Asc(query.Col[float64]("price"))).
 		First(ctx)
 	if err != nil {
 		return err
@@ -158,7 +158,7 @@ func run() error {
 	totalStock, _ := query.Sum(ctx, query.Select[Product](db), query.Col[int64]("stock"))
 	fmt.Printf("  avg price $%.2f, max price $%.2f, total stock %d\n", avgPrice, maxPrice, totalStock)
 
-	// ---- Typed grouped aggregate via GroupByCols + Into ----
+	// ---- Typed grouped aggregate via GroupBy + Into ----
 	section("Typed grouped aggregate: stock by category")
 	type catStat struct {
 		Category string `db:"category"`
@@ -168,8 +168,8 @@ func run() error {
 	catCol := query.Col[string]("category")
 	stats, err := query.Into[Product, catStat](ctx,
 		query.Select[Product](db).
-			GroupByCols(catCol.Expr()).
-			Order(query.Asc(catCol)), // order by the grouped column
+			GroupBy(catCol.Expr()).
+			OrderBy(query.Asc(catCol)), // order by the grouped column
 		catCol.Expr(),
 		query.CountAs(query.Col[int64]("id"), "items"),
 		query.SumAs(query.Col[int64]("stock"), "total"))
@@ -183,7 +183,7 @@ func run() error {
 	// ---- Streaming with iter.Seq2 (early stop) ----
 	section("Iter: stream products by price, stop after 3")
 	n := 0
-	for p, err := range query.Select[Product](db).OrderBy("price").Iter(ctx) {
+	for p, err := range query.Select[Product](db).OrderBy(query.Asc(query.Col[float64]("price"))).Iter(ctx) {
 		if err != nil {
 			return err
 		}
@@ -239,7 +239,7 @@ func run() error {
 		Distinct().
 		InnerJoin("reviews", "reviews.product_id = products.id").
 		Where("reviews.rating >= ?", 5).
-		OrderBy("products.id").All(ctx)
+		OrderBy(query.Asc(query.Col[int64]("id").Of("products"))).All(ctx)
 	if err != nil {
 		return err
 	}
@@ -250,7 +250,7 @@ func run() error {
 	fiveStar := query.Select[Review](db).Project("product_id").Filter(query.Col[int64]("rating").Ge(5))
 	viaSub, err := query.Select[Product](db).
 		Filter(query.Col[int64]("id").InQuery(fiveStar)).
-		OrderBy("id").All(ctx)
+		OrderBy(query.Asc(query.Col[int64]("id"))).All(ctx)
 	if err != nil {
 		return err
 	}
@@ -261,7 +261,7 @@ func run() error {
 	anyReview := query.Select[Review](db).Project("1").Where("reviews.product_id = products.id")
 	reviewed, err := query.Select[Product](db).
 		Filter(query.Exists(anyReview)).
-		OrderBy("id").All(ctx)
+		OrderBy(query.Asc(query.Col[int64]("id"))).All(ctx)
 	if err != nil {
 		return err
 	}
@@ -278,14 +278,14 @@ func run() error {
 	allBooks := func() *query.SelectBuilder[Product] {
 		return query.Select[Product](db).Filter(query.Col[string]("category").Eq("books"))
 	}
-	combined, err := cheapElectronics().Union(allBooks()).OrderBy("name").All(ctx)
+	combined, err := cheapElectronics().Union(allBooks()).OrderBy(query.Asc(query.Col[string]("name"))).All(ctx)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("  cheap electronics ∪ books: %s\n", names(combined))
 	// EXCEPT: in-stock products that aren't books (INTERSECT/EXCEPT, SQLite-supported).
 	stocked := query.Select[Product](db).Filter(query.Col[int64]("stock").Gt(0))
-	notBooks, err := stocked.Except(allBooks()).OrderBy("name").All(ctx)
+	notBooks, err := stocked.Except(allBooks()).OrderBy(query.Asc(query.Col[string]("name"))).All(ctx)
 	if err != nil {
 		return err
 	}
@@ -295,9 +295,9 @@ func run() error {
 	section("CTE + derived table")
 	expensive := query.Select[Product](db).Filter(query.Col[float64]("price").Ge(100))
 	pricey, err := query.Select[Product](db).
-		With("pricey", expensive). // WITH "pricey" AS (...)
-		From("pricey").            // SELECT ... FROM "pricey"
-		Order(query.Desc(query.Col[float64]("price"))).
+		WithCTE("pricey", expensive). // WITH "pricey" AS (...)
+		From("pricey").               // SELECT ... FROM "pricey"
+		OrderBy(query.Desc(query.Col[float64]("price"))).
 		All(ctx)
 	if err != nil {
 		return err
@@ -306,7 +306,7 @@ func run() error {
 	inStockSub := query.Select[Product](db).Filter(query.Col[int64]("stock").Gt(0))
 	cheapInStock, err := query.FromSubquery[Product](db, "s", inStockSub).
 		Filter(query.Col[float64]("price").Lt(40)).
-		Order(query.Asc(query.Col[string]("name"))).
+		OrderBy(query.Asc(query.Col[string]("name"))).
 		All(ctx)
 	if err != nil {
 		return err
@@ -321,7 +321,7 @@ func run() error {
 		Rank     int64 `db:"rank"`
 	}
 	ranks, err := query.Into[Product, ranked](ctx,
-		query.Select[Product](db).Order(query.Asc(query.Col[string]("category")), query.Desc(query.Col[float64]("price"))),
+		query.Select[Product](db).OrderBy(query.Asc(query.Col[string]("category")), query.Desc(query.Col[float64]("price"))),
 		query.Col[string]("name").Expr(),
 		query.Col[string]("category").Expr(),
 		query.RowNumber().Over(

@@ -72,7 +72,7 @@ func TestScalarSubqueryRejectedInGroupBy(t *testing.T) {
 	// (which can't carry binds). Misuse must error, not silently emit a bind-less
 	// placeholder.
 	withBind := ScalarSubquery("c", Select[tdoc](sess).Project("count(*)").Where("data <> ?", "z"))
-	if _, _, err := Select[tuser](sess).GroupByCols(withBind).buildSQL(); err == nil {
+	if _, _, err := Select[tuser](sess).GroupBy(withBind).buildSQL(); err == nil {
 		t.Error("a parameterized scalar subquery in GROUP BY should error")
 	}
 	// And a subquery construction error surfaces through GROUP BY too (not just Into).

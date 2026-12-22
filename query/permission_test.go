@@ -39,7 +39,7 @@ func TestSelectOmitsUnreadableColumns(t *testing.T) {
 
 	q, args, err := Select[permUser](fs).
 		Filter(Col[string]("secret").Eq("s"), Col[string]("hash").Ne("h")).
-		Order(Asc(Col[string]("hidden"))).buildSQL()
+		OrderBy(Asc(Col[string]("hidden"))).buildSQL()
 	if err != nil {
 		t.Fatalf("filter on an unreadable column: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestRepoWritesHonourPermissions(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			fs := &fakeSession{d: sqlgen.SQLite}
+			fs := &fakeSession{d: sqlgen.SQLite, affected: 1}
 			if err := c.run(NewRepo[permDoc](fs)); err != nil {
 				t.Fatal(err)
 			}

@@ -114,10 +114,10 @@ func TestUnvalidatedColumn(t *testing.T) {
 	}
 
 	// Unvalidated column as an ORDER BY term is not validated either.
-	if _, _, err := Select[tuser](lite).Order(Asc(Col[int64]("rowid").Unvalidated())).buildSQL(); err != nil {
+	if _, _, err := Select[tuser](lite).OrderBy(Asc(Col[int64]("rowid").Unvalidated())).buildSQL(); err != nil {
 		t.Errorf("unvalidated order term rejected: %v", err)
 	}
-	if _, _, err := Select[tuser](lite).Order(Asc(Col[int64]("rowid"))).buildSQL(); err == nil {
+	if _, _, err := Select[tuser](lite).OrderBy(Asc(Col[int64]("rowid"))).buildSQL(); err == nil {
 		t.Error("a validated order term on an unknown column should be rejected")
 	}
 

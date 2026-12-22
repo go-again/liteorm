@@ -95,20 +95,20 @@ func TestJSONAndArrayPredicates(t *testing.T) {
 	})
 
 	t.Run("jsonb containment is postgres-only", func(t *testing.T) {
-		q, _, err := Select[tdoc](pg).Filter(JSON("data").Contains(map[string]any{"active": true})).buildSQL()
+		q, _, err := Select[tdoc](pg).Filter(JSON("data").ContainsJSON(map[string]any{"active": true})).buildSQL()
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !strings.HasSuffix(q, `WHERE "data" @> $1`) {
 			t.Errorf("pg jsonb contains: %s", q)
 		}
-		if _, _, err := Select[tdoc](lite).Filter(JSON("data").Contains(1)).buildSQL(); err == nil {
+		if _, _, err := Select[tdoc](lite).Filter(JSON("data").ContainsJSON(1)).buildSQL(); err == nil {
 			t.Fatal("jsonb containment on sqlite should be rejected by the feature gate")
 		}
 	})
 
 	t.Run("array operators are postgres-only", func(t *testing.T) {
-		q, args, err := Select[tdoc](pg).Filter(Array[string]("tags").Contains("go", "db")).buildSQL()
+		q, args, err := Select[tdoc](pg).Filter(Array[string]("tags").ContainsAll("go", "db")).buildSQL()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -159,7 +159,7 @@ func TestJoinsUnionSubquery(t *testing.T) {
 	t.Run("union renumbers placeholders across arms", func(t *testing.T) {
 		a := Select[tuser](pg).Filter(Col[int]("age").Lt(18))
 		b := Select[tuser](pg).Filter(Col[int]("age").Gt(65))
-		q, args, err := a.Union(b).OrderBy("name").buildSQL()
+		q, args, err := a.Union(b).OrderBy(OrderExpr("name")).buildSQL()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -336,7 +336,7 @@ func TestBuilderSQL(t *testing.T) {
 	})
 
 	t.Run("distinct group having", func(t *testing.T) {
-		q, _, err := Select[tuser](sess).Distinct().GroupBy("age").Having("count(*) > ?", 1).buildSQL()
+		q, _, err := Select[tuser](sess).Distinct().GroupBy(RawExpr("age")).Having("count(*) > ?", 1).buildSQL()
 		if err != nil {
 			t.Fatal(err)
 		}

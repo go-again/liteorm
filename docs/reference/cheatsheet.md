@@ -55,19 +55,19 @@ Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedInd
 | Group | Surface |
 | --- | --- |
 | Terminals | `All` · `First` · `Count` · `Exists` · `Iter` (stream, `iter.Seq2`) |
-| Filter / order / page | `Where(frag, args...)` · `Filter(preds...)` · `OrderBy` / `Order(Asc/Desc/OrderExpr)` · `Limit` · `Offset` · `Distinct` / `DistinctOn` |
+| Filter / order / page | `Where(frag, args...)` · `Filter(preds...)` · `OrderBy(Asc/Desc/OrderExpr)` · `Limit` · `Offset` · `Distinct` / `DistinctOn` |
 | Joins | `InnerJoin` · `LeftJoin` · `RightJoin` · `FullJoin` · `CrossJoin` · `Join` · `JoinSub` · `JoinLateral` |
-| Group | `GroupBy` / `GroupByCols` · `Having` |
+| Group | `GroupBy(Expr/RawExpr)` · `Having` |
 | Set ops | `Union` / `UnionAll` · `Intersect`(`All`) · `Except`(`All`) |
 | Locking | `ForUpdate` · `ForShare` · `SkipLocked` · `NoWait` (the last of the two wins) |
-| CTE / subquery source | `With` · `WithRecursive` · `From` · `query.FromSubquery` |
+| CTE / subquery source | `WithCTE` · `WithRecursiveCTE` · `From` · `query.FromSubquery` |
 | Project / scalar | `Project` · `query.Pluck(ctx, b, col)` → `[]V` · `query.Into[T,R](ctx, b, fields...)` |
 | Aggregates | `query.Sum/Avg/Min/Max/CountCol(ctx, b, col)` · `SumAs`/`AvgAs`/... in `Into` |
 | Window / scalar subq | `RowNumber`/`Rank`/`DenseRank`/`Lag`/`Lead`/`WindowSum`...`.Over(query.NewWindow()..., alias)` · `ScalarSubquery` |
 
-Predicates: `query.Col[V]("col").Eq/Ne/Gt/Ge/Lt/Le/In/NotIn/Like/IsNull/IsNotNull` · `query.And/Or/Not` · `Exists`/`NotExists` · `query.JSON(...).Key(...)` (key extraction on SQLite and Postgres; `.Contains` on Postgres) / Postgres `query.Array[E](...)`.
+Predicates: `query.Col[V]("col").Eq/Ne/Gt/Ge/Lt/Le/In/NotIn/Like/IsNull/IsNotNull` · `query.And/Or/Not` · `Exists`/`NotExists` · `query.JSON(...).Key(...)` (key extraction on SQLite and Postgres; `.ContainsJSON` on Postgres) / Postgres `query.Array[E](...)` (`ContainsAll` · `ContainedBy` · `Overlaps` · `Has`).
 
-CRUD: `query.NewRepo[T](sess)` → `Insert` · `InsertMany` (bulk) · `Get` · `Find(preds...)` · `Update` · `Delete` · `Upsert`. Multi-row writes: `query.Update[T](sess).Set/SetExpr(...).Where/Filter(...).Exec(ctx)` (returns affected count) and `query.Delete[T](sess)...Exec`. Escape hatch: `query.Raw[T](ctx, sess, sql, args...)`.
+CRUD: `query.NewRepo[T](sess)` → `Insert` · `InsertMany` (bulk) · `Get` · `Find(preds...)` · `Update` · `Delete` (both `ErrNoRows` when no row has the key) · `Upsert`. Multi-row writes: `query.Update[T](sess).Set/SetExpr(...).Where/Filter(...).Exec(ctx)` (returns affected count) and `query.Delete[T](sess)...Exec`. Escape hatch: `query.Raw[T](ctx, sess, sql, args...)`.
 
 ## Errors
 

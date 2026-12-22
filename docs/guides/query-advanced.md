@@ -6,26 +6,26 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/query](h
 
 ## CTEs and recursive CTEs
 
-`With(name, sub)` prepends a common table expression; reference it as the FROM source with `From(name)`:
+`WithCTE(name, sub)` prepends a common table expression; reference it as the FROM source with `From(name)`:
 
 ```go
 active := query.Select[User](db).Filter(query.Col[bool]("active").Eq(true))
 rows, err := query.Select[User](db).
-	With("active_users", active).
+	WithCTE("active_users", active).
 	From("active_users").
 	Filter(query.Col[int64]("age").Gt(18)).
 	All(ctx)
 ```
 
-`WithRecursive(name, sub)` builds a **recursive CTE** — the recursive arm refers back to the CTE name (via a raw `Join`), and the two arms are combined with `UnionAll`. This is how you walk a tree or graph in one round trip:
+`WithRecursiveCTE(name, sub)` builds a **recursive CTE** — the recursive arm refers back to the CTE name (via a raw `Join`), and the two arms are combined with `UnionAll`. This is how you walk a tree or graph in one round trip:
 
 ```go
 anchor := query.Select[Category](db).Filter(query.Col[int64]("id").Eq(rootID))
 recurse := query.Select[Category](db).Join("JOIN subtree ON categories.parent_id = subtree.id")
 subtree, err := query.Select[Category](db).
-	WithRecursive("subtree", anchor.UnionAll(recurse)).
+	WithRecursiveCTE("subtree", anchor.UnionAll(recurse)).
 	From("subtree").
-	Order(query.Asc(query.Col[int64]("id"))).
+	OrderBy(query.Asc(query.Col[int64]("id"))).
 	All(ctx) // the root and all its descendants
 ```
 
@@ -84,7 +84,7 @@ cheapElectronics := query.Select[Product](db).Filter(query.And(
 ))
 allBooks := query.Select[Product](db).Filter(query.Col[string]("category").Eq("books"))
 
-combined, err := cheapElectronics.Union(allBooks).OrderBy("name").All(ctx)
+combined, err := cheapElectronics.Union(allBooks).OrderBy(query.Asc(query.Col[string]("name"))).All(ctx)
 ```
 
 `Intersect` (rows in both) and `Except` (rows in the first but not the second) round out the operators, each with an `…All` variant that keeps duplicates:
@@ -98,13 +98,13 @@ only, _ := a.Except(b).All(ctx)     // + ExceptAll
 
 ## DISTINCT ON (Postgres)
 
-`Distinct()` adds plain `SELECT DISTINCT`. On Postgres, `DistinctOn(cols...)` keeps the first row of each distinct combination of the given typed columns — pair it with an `Order` whose leading terms match to choose *which* row:
+`Distinct()` adds plain `SELECT DISTINCT`. On Postgres, `DistinctOn(cols...)` keeps the first row of each distinct combination of the given typed columns — pair it with an `OrderBy` whose leading terms match to choose *which* row:
 
 ```go
 // the latest event per kind
 latest, err := query.Select[Event](db).
 	DistinctOn(query.Col[string]("kind").Expr()).
-	Order(query.Asc(query.Col[string]("kind")), query.Desc(query.Col[int64]("seq"))).
+	OrderBy(query.Asc(query.Col[string]("kind")), query.Desc(query.Col[int64]("seq"))).
 	All(ctx)
 ```
 

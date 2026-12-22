@@ -50,7 +50,7 @@ JSONB containment and the array operators live in the `liteorm.org/query` packag
 
 ### JSON path extraction and containment
 
-`query.JSON` names a JSON/JSONB column. Drill into object keys with `Key`, then compare the extracted text or test containment. Path extraction (`->` / `->>`, `FeatJSONPath`) runs on SQLite and Postgres only, and is rejected at build time on MySQL and SQL Server; the `@>` containment operator (`Contains`) is Postgres-only.
+`query.JSON` names a JSON/JSONB column. Drill into object keys with `Key`, then compare the extracted text or test containment. Path extraction (`->` / `->>`, `FeatJSONPath`) runs on SQLite and Postgres only, and is rejected at build time on MySQL and SQL Server; the `@>` containment operator (`ContainsJSON`) is Postgres-only.
 
 ```go
 import "liteorm.org/query"
@@ -63,7 +63,7 @@ query.JSON("data").Key("status").In("open", "pending")
 query.JSON("data").Key("name").Like("Ada%")
 
 // jsonb containment (Postgres only): data @> '{"active":true}'
-query.JSON("data").Contains(map[string]any{"active": true})
+query.JSON("data").ContainsJSON(map[string]any{"active": true})
 ```
 
 ### Array operators
@@ -72,7 +72,7 @@ query.JSON("data").Contains(map[string]any{"active": true})
 
 ```go
 // tags @> ARRAY['go','sql'] — column contains all of these
-query.Array[string]("tags").Contains("go", "sql")
+query.Array[string]("tags").ContainsAll("go", "sql")
 
 // tags && ARRAY['go','rust'] — column shares at least one element
 query.Array[string]("tags").Overlaps("go", "rust")

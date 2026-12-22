@@ -20,7 +20,7 @@ func TestTypedOrderBy(t *testing.T) {
 	}
 	for _, c := range cases {
 		q, _, err := Select[tuser](mockSession{d: c.d}).
-			Order(Desc(Col[int]("age")), Asc(Col[string]("name"))).buildSQL()
+			OrderBy(Desc(Col[int]("age")), Asc(Col[string]("name"))).buildSQL()
 		if err != nil {
 			t.Fatalf("%s: %v", c.d.Name(), err)
 		}
@@ -42,7 +42,7 @@ func TestTypedGroupBy(t *testing.T) {
 	}
 	for _, c := range cases {
 		q, _, err := Select[tuser](mockSession{d: c.d}).
-			GroupByCols(Col[int]("age").Expr()).buildSQL()
+			GroupBy(Col[int]("age").Expr()).buildSQL()
 		if err != nil {
 			t.Fatalf("%s: %v", c.d.Name(), err)
 		}
@@ -52,7 +52,7 @@ func TestTypedGroupBy(t *testing.T) {
 	}
 	// GROUP BY composes with a raw HAVING.
 	q, _, err := Select[tuser](mockSession{d: sqlgen.SQLite}).
-		GroupByCols(Col[int]("age").Expr()).Having("count(*) > ?", 1).buildSQL()
+		GroupBy(Col[int]("age").Expr()).Having("count(*) > ?", 1).buildSQL()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestTypedGroupBy(t *testing.T) {
 func TestMixedRawAndTypedOrder(t *testing.T) {
 	// Raw and typed terms compose in call order: raw "email" verbatim, typed quoted.
 	q, _, err := Select[tuser](mockSession{d: sqlgen.SQLite}).
-		OrderBy("email").Order(Desc(Col[int]("age"))).buildSQL()
+		OrderBy(OrderExpr("email")).OrderBy(Desc(Col[int]("age"))).buildSQL()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,11 +75,11 @@ func TestMixedRawAndTypedOrder(t *testing.T) {
 
 func TestTypedClauseUnknownColumn(t *testing.T) {
 	sess := mockSession{d: sqlgen.SQLite}
-	if _, _, err := Select[tuser](sess).Order(Asc(Col[int]("nope"))).buildSQL(); err == nil {
+	if _, _, err := Select[tuser](sess).OrderBy(Asc(Col[int]("nope"))).buildSQL(); err == nil {
 		t.Error("Order with an unknown column should error")
 	}
-	if _, _, err := Select[tuser](sess).GroupByCols(Name("nope")).buildSQL(); err == nil {
-		t.Error("GroupByCols with an unknown column should error")
+	if _, _, err := Select[tuser](sess).GroupBy(Name("nope")).buildSQL(); err == nil {
+		t.Error("GroupBy with an unknown column should error")
 	}
 }
 

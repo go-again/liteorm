@@ -78,7 +78,7 @@ func TestTerminalsLeaveBuilderUnchanged(t *testing.T) {
 	for name, run := range terminals {
 		t.Run(name, func(t *testing.T) {
 			fs := &fakeSession{d: sqlgen.Postgres}
-			b := Select[tuser](fs).Filter(age.Gt(1)).Where("name <> ?", "x").Order(Asc(age)).Offset(2)
+			b := Select[tuser](fs).Filter(age.Gt(1)).Where("name <> ?", "x").OrderBy(Asc(age)).Offset(2)
 			before, beforeArgs, err := b.buildSQL()
 			if err != nil {
 				t.Fatal(err)
@@ -130,7 +130,7 @@ func TestTerminalStatements(t *testing.T) {
 		}, `SELECT "users"."id", "users"."name", "users"."age", "users"."email"` + where + tail, 0},
 		{"Count", scalar(int64(7)), func(b *SelectBuilder[tuser]) (any, error) { return b.Count(ctx) },
 			`SELECT count(*)` + where, int64(7)},
-		{"Count grouped", scalar(int64(3)), func(b *SelectBuilder[tuser]) (any, error) { return b.GroupBy("age").Count(ctx) },
+		{"Count grouped", scalar(int64(3)), func(b *SelectBuilder[tuser]) (any, error) { return b.GroupBy(RawExpr("age")).Count(ctx) },
 			`SELECT count(*) FROM (SELECT "users"."id", "users"."name", "users"."age", "users"."email"` + where + ` GROUP BY age) AS "_cnt"`, int64(3)},
 		{"Count no rows", func(string, []any) *fakeRows { return &fakeRows{} }, func(b *SelectBuilder[tuser]) (any, error) { return b.Count(ctx) },
 			`SELECT count(*)` + where, int64(0)},
@@ -160,7 +160,7 @@ func TestTerminalStatements(t *testing.T) {
 	}
 	for _, c := range cases {
 		fs := &fakeSession{d: sqlgen.Postgres, result: c.rows}
-		b := Select[tuser](fs).Filter(age.Gt(1)).Where("name <> ?", "x").Order(Asc(age)).Limit(5).Offset(2)
+		b := Select[tuser](fs).Filter(age.Gt(1)).Where("name <> ?", "x").OrderBy(Asc(age)).Limit(5).Offset(2)
 		got, err := c.run(b)
 		if err != nil {
 			t.Errorf("%s: %v", c.name, err)

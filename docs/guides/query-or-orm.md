@@ -33,7 +33,7 @@ With the **query** builder, you spell the same read explicitly with typed predic
 ```go
 top, err := query.Select[Post](db).
 	Filter(query.Col[int64]("author_id").Eq(ada.ID)).
-	Order(query.Desc(query.Col[int64]("views"))).
+	OrderBy(query.Desc(query.Col[int64]("views"))).
 	Limit(10).
 	All(ctx)
 ```

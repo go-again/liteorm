@@ -104,15 +104,6 @@ func (b *SelectBuilder[T]) Distinct() *SelectBuilder[T] {
 	return b
 }
 
-// GroupBy adds raw GROUP BY terms (emitted verbatim). For typed, validated,
-// dialect-quoted columns use GroupByCols; both compose in call order.
-func (b *SelectBuilder[T]) GroupBy(cols ...string) *SelectBuilder[T] {
-	for _, c := range cols {
-		b.groupExprs = append(b.groupExprs, RawExpr(c))
-	}
-	return b
-}
-
 // Having adds a raw HAVING predicate (AND-joined); frag carries "?" markers.
 func (b *SelectBuilder[T]) Having(frag string, args ...any) *SelectBuilder[T] {
 	b.sel.Having = append(b.sel.Having, sqlgen.Expr{SQL: frag, Args: args})
@@ -167,19 +158,29 @@ func (k JoinKind) check(on string, nargs int) (dialect.Feature, error) {
 	return 0, fmt.Errorf("query: unknown join kind %q", string(k))
 }
 
-// InnerJoin/LeftJoin/RightJoin/FullJoin add a typed join: the table identifier is
-// quoted by the dialect, the ON condition is raw SQL (it spans tables) and may
-// carry "?" markers bound by args. An empty ON condition is a build error, and so
-// is FullJoin on a dialect without [dialect.FeatFullJoin].
+// InnerJoin adds an INNER JOIN of table: the table identifier is quoted by the
+// dialect, the ON condition is raw SQL (it spans tables) and may carry "?"
+// markers bound by args. An empty ON condition is a build error. LeftJoin,
+// RightJoin and FullJoin take the same arguments.
 func (b *SelectBuilder[T]) InnerJoin(table, on string, args ...any) *SelectBuilder[T] {
 	return b.joinTable(InnerJoin, table, on, args)
 }
+
+// LeftJoin adds a LEFT JOIN of table, keeping every row of the left side; its
+// arguments are those of InnerJoin.
 func (b *SelectBuilder[T]) LeftJoin(table, on string, args ...any) *SelectBuilder[T] {
 	return b.joinTable(LeftJoin, table, on, args)
 }
+
+// RightJoin adds a RIGHT JOIN of table, keeping every row of the right side;
+// its arguments are those of InnerJoin.
 func (b *SelectBuilder[T]) RightJoin(table, on string, args ...any) *SelectBuilder[T] {
 	return b.joinTable(RightJoin, table, on, args)
 }
+
+// FullJoin adds a FULL JOIN of table, keeping every row of both sides; its
+// arguments are those of InnerJoin. It is a build error on a dialect without
+// [dialect.FeatFullJoin].
 func (b *SelectBuilder[T]) FullJoin(table, on string, args ...any) *SelectBuilder[T] {
 	return b.joinTable(FullJoin, table, on, args)
 }
@@ -226,16 +227,6 @@ func (b *SelectBuilder[T]) UnionAll(other *SelectBuilder[T]) *SelectBuilder[T] {
 
 func (b *SelectBuilder[T]) union(other *SelectBuilder[T], all bool) *SelectBuilder[T] {
 	return b.compound(other, sqlgen.SetUnion, all)
-}
-
-// OrderBy adds raw ORDER BY terms, e.g. "created_at DESC" (emitted verbatim). For
-// typed, validated, dialect-quoted ordering use Order with Asc/Desc; both compose
-// in call order.
-func (b *SelectBuilder[T]) OrderBy(terms ...string) *SelectBuilder[T] {
-	for _, t := range terms {
-		b.orderTerms = append(b.orderTerms, OrderExpr(t))
-	}
-	return b
 }
 
 // Limit sets a row limit. Limit(0) returns no rows on every backend; a

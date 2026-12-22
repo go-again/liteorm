@@ -12,7 +12,7 @@ Import `liteorm.org/query`. Build a typed `SelectBuilder[T]` with `query.Select[
 ```go
 users, err := query.Select[User](sess).
     Filter(query.Col[string]("status").Eq("active")).
-    OrderBy("created_at DESC").
+    OrderBy(query.Desc(query.Col[time.Time]("created_at"))).
     Limit(20).Offset(40).
     All(ctx)
 ```
@@ -23,12 +23,12 @@ users, err := query.Select[User](sess).
 | Raw predicate (escape hatch) | `.Where("col > ?", v)` |
 | Distinct | `.Distinct()` |
 | Join (raw / typed) | `.Join(clause, args...)`, `.InnerJoin(table, on, args...)`, `.LeftJoin`, `.RightJoin`, `.FullJoin` (not MySQL), `.CrossJoin(table)` |
-| Group / having | `.GroupByCols(cols...)` (typed) or `.GroupBy(cols...)` (raw), `.Having("frag", args...)` |
+| Group / having | `.GroupBy(exprs...)`, `.Having("frag", args...)` |
 | Override SELECT list | `.Project(cols...)` (raw) |
-| Order / paginate | `.Order(query.Asc(col), query.Desc(col))` (typed) or `.OrderBy(terms...)` (raw), `.Limit(n)`, `.Offset(n)` (each works alone; `Limit(0)` = no rows; negative = build error) |
+| Order / paginate | `.OrderBy(query.Asc(col), query.Desc(col))`, `.Limit(n)`, `.Offset(n)` (each works alone; `Limit(0)` = no rows; negative = build error) |
 | Compound | `.Union(other)`, `.UnionAll(other)` |
 
-Typed `Order`/`GroupByCols` take column tokens (`query.Col[V]("x")` → `.Expr()` for group; `query.Asc/Desc(col)` for order), validated against the model and dialect-quoted; the raw `OrderBy`/`GroupBy` string forms stay as the escape hatch and compose in call order.
+`OrderBy` takes `query.Asc/Desc(col)` terms and `GroupBy` takes `query.Col[V]("x").Expr()` items, validated against the model and dialect-quoted; for a raw term (a collation, `NULLS FIRST`, a function) wrap it in `query.OrderExpr("...")` or `query.RawExpr("...")`. Terms compose in call order.
 
 Terminals: `.All(ctx) ([]T, error)`, `.First(ctx) (T, error)` (`ErrNoRows` if empty), `.Count(ctx) (int64, error)` (row count), `.Exists(ctx) (bool, error)`, `.Iter(ctx) iter.Seq2[T, error]`.
 
@@ -37,7 +37,7 @@ Typed aggregates (free functions over a builder): `query.Sum/Min/Max(ctx, b, col
 ```go
 total, _ := query.Sum(ctx, query.Select[Order](sess).Filter(paid), query.Col[int64]("total"))
 rows, _ := query.Into[Order, Stat](ctx,
-    query.Select[Order](sess).GroupByCols(query.Col[int64]("customer_id").Expr()),
+    query.Select[Order](sess).GroupBy(query.Col[int64]("customer_id").Expr()),
     query.Col[int64]("customer_id").Expr(), query.SumAs(query.Col[int64]("total"), "revenue"))
 ```
 
@@ -126,14 +126,14 @@ rows, _ := query.Into[Product, row](ctx, query.Select[Product](sess),
 ```go
 cheap := query.Select[Product](sess).Filter(query.Col[float64]("price").Lt(50))
 books := query.Select[Product](sess).Filter(query.Col[string]("category").Eq("books"))
-combined, _ := cheap.Union(books).OrderBy("name").All(ctx)  // + UnionAll (keeps dups)
-both, _ := cheap.Intersect(books).All(ctx)                  // + Except / IntersectAll / ExceptAll
+combined, _ := cheap.Union(books).OrderBy(query.Asc(query.Col[string]("name"))).All(ctx) // + UnionAll (keeps dups)
+both, _ := cheap.Intersect(books).All(ctx) // + Except / IntersectAll / ExceptAll
 ```
 
-Compound arms must share the same column shape; the receiver's `OrderBy`/`Limit`/`Offset`/`With` apply to the whole compound, and an arm carrying its own is a build error. `Intersect`/`Except` work on SQLite/Postgres/SQL Server (a clear build error on MySQL).
+Compound arms must share the same column shape; the receiver's `OrderBy`/`Limit`/`Offset`/`WithCTE` apply to the whole compound, and an arm carrying its own is a build error. `Intersect`/`Except` work on SQLite/Postgres/SQL Server (a clear build error on MySQL).
 
-- **Row locking** (Postgres/MySQL, inside a tx): `.ForUpdate()` / `.ForShare()`, refined by `.SkipLocked()` or `.NoWait()` (one wait policy: the last call wins). The work-queue claim is `.OrderBy("id").Limit(1).ForUpdate().SkipLocked().First(ctx)`. A clear build error on SQLite/SQL Server.
-- **`.DistinctOn(cols...)`** (Postgres): first row per distinct combination; pair with an `Order` whose leading terms match. A clear build error elsewhere.
+- **Row locking** (Postgres/MySQL, inside a tx): `.ForUpdate()` / `.ForShare()`, refined by `.SkipLocked()` or `.NoWait()` (one wait policy: the last call wins). The work-queue claim is `.OrderBy(query.Asc(query.Col[int64]("id"))).Limit(1).ForUpdate().SkipLocked().First(ctx)`. A clear build error on SQLite/SQL Server.
+- **`.DistinctOn(cols...)`** (Postgres): first row per distinct combination; pair with an `OrderBy` whose leading terms match. A clear build error elsewhere.
 
 Each of these gates honestly on `dialect.Feature`: an unsupported dialect fails loudly at build time, never emits surprising SQL.
 
@@ -142,21 +142,21 @@ Each of these gates honestly on `dialect.Feature`: an unsupported dialect fails 
 A FROM source can be a table, a CTE, or a derived table:
 
 ```go
-// CTE: With(name, sub) then From(name)
+// CTE: WithCTE(name, sub) then From(name)
 active := query.Select[User](sess).Filter(query.Col[bool]("active").Eq(true))
-rows, _ := query.Select[User](sess).With("active", active).From("active").All(ctx)
+rows, _ := query.Select[User](sess).WithCTE("active", active).From("active").All(ctx)
 
 // Recursive CTE — the recursive arm refers back to the CTE name via a raw Join:
 anchor := query.Select[Cat](sess).Where("id = ?", root)
 recurse := query.Select[Cat](sess).Join("JOIN subtree ON cats.parent_id = subtree.id")
-tree, _ := query.Select[Cat](sess).WithRecursive("subtree", anchor.UnionAll(recurse)).From("subtree").All(ctx)
+tree, _ := query.Select[Cat](sess).WithRecursiveCTE("subtree", anchor.UnionAll(recurse)).From("subtree").All(ctx)
 
 // Derived table (FROM subquery) / join-on-subquery:
 big, _ := query.FromSubquery[Order](sess, "r", recent).Filter(query.Col[int64]("total").Gt(1000)).All(ctx)
 joined, _ := query.Select[Customer](sess).JoinSub(query.InnerJoin, "o", recent, "o.customer_id = customers.id").All(ctx)
 ```
 
-`With`/`WithRecursive` are gated by `FeatCTE` (all backends); `WithRecursive` renders `WITH RECURSIVE` where the dialect has `FeatRecursiveKeyword` and plain `WITH` on SQL Server, so the same code is portable. `JoinSub`/`JoinLateral` take a typed `query.JoinKind` (`InnerJoin`, `LeftJoin`, `RightJoin`, `FullJoin`, `CrossJoin`); `CrossJoin` takes `on == ""`, the others need an ON condition, `FullJoin` is gated by `FeatFullJoin` (not MySQL), and any other value is a build error. `JoinLateral` (subquery references earlier FROM items) is Postgres-only. The subquery's placeholders renumber into the outer statement automatically.
+`WithCTE`/`WithRecursiveCTE` are gated by `FeatCTE` (all backends); `WithRecursiveCTE` renders `WITH RECURSIVE` where the dialect has `FeatRecursiveKeyword` and plain `WITH` on SQL Server, so the same code is portable. `JoinSub`/`JoinLateral` take a typed `query.JoinKind` (`InnerJoin`, `LeftJoin`, `RightJoin`, `FullJoin`, `CrossJoin`); `CrossJoin` takes `on == ""`, the others need an ON condition, `FullJoin` is gated by `FeatFullJoin` (not MySQL), and any other value is a build error. `JoinLateral` (subquery references earlier FROM items) is Postgres-only. The subquery's placeholders renumber into the outer statement automatically.
 
 ## Window functions & scalar subqueries (projection items → Into)
 
@@ -181,7 +181,7 @@ Window funcs: `RowNumber`/`Rank`/`DenseRank`, `Lag`/`Lead(col, n)`, running `Win
 ## Stream with Iter (early-stop closes rows)
 
 ```go
-for p, err := range query.Select[Product](sess).OrderBy("price").Iter(ctx) {
+for p, err := range query.Select[Product](sess).OrderBy(query.Asc(query.Col[float64]("price"))).Iter(ctx) {
     if err != nil { return err }
     use(p)
     if done { break }   // breaking stops streaming and closes rows
@@ -216,8 +216,8 @@ repo := query.NewRepo[T](sess)
 | `Upsert(ctx, *v, query.OnConflict("col").DoUpdate("c2","c3"))` | DoUpdate optional (defaults to the inserted non-conflict columns that are updatable; a DoUpdate col that is not both creatable and updatable errors); `.DoNothing()` ignores the conflict (portable INSERT OR IGNORE). On a soft-delete model whose conflict columns are a unique index's, targets live rows only (`ON CONFLICT (cols) WHERE deleted_at IS NULL`). An upsert that did nothing leaves the PK as it was. |
 | `Find(ctx, preds...)` | All rows matching the typed predicates. |
 | `Get(ctx, id)` | By primary key; `ErrNoRows` if missing. |
-| `Update(ctx, *v)` | Writes the updatable non-key columns (no primary-key column, not `readonly`, gorm `->`/`<-:false`/`<-:create`), keyed by PK. |
-| `Delete(ctx, id)` | Hard delete by PK. |
+| `Update(ctx, *v)` | Writes the updatable non-key columns (no primary-key column, not `readonly`, gorm `->`/`<-:false`/`<-:create`), keyed by PK. `ErrNoRows` when no row has the key; rewriting a row with its current values succeeds. |
+| `Delete(ctx, id)` | Hard delete by PK. `ErrNoRows` when no row has the key. |
 
 ```go
 _ = repo.Upsert(ctx, &p, query.OnConflict("name").DoUpdate("stock", "price"))
@@ -226,7 +226,7 @@ _ = repo.Upsert(ctx, &seen, query.OnConflict("url").DoNothing()) // first writer
 
 ## Multi-row UPDATE / DELETE
 
-The Repo writes one row by PK; `query.Update[T]` / `query.Delete[T]` write **many by condition**. `Set(col, v)` / `SetExpr(col, "raw", args...)` / `Inc(col, n)` / `Dec(col, n)`, `Where`/`Filter`, then `Exec(ctx) (int64 affected)` or `Returning(ctx) ([]T)` (the changed rows, via RETURNING/OUTPUT — errors on MySQL). A **WHERE-less write is refused**, as is one whose typed filters all match every row (use `Where("1 = 1")` to mean every row).
+The Repo writes one row by PK; `query.Update[T]` / `query.Delete[T]` write **many by condition**. `Set(col, v)` / `SetExpr(col, "raw", args...)` / `Inc(col, n)` / `Dec(col, n)`, `Where`/`Filter`, then `Exec(ctx) (int64 affected)` or `Returning(ctx) ([]T)` (the changed rows, via RETURNING/OUTPUT — errors on MySQL). A **WHERE-less write is refused**, as is one whose typed filters all match every row (use `Where("1 = 1")` to mean every row); the error wraps `query.ErrUnfilteredWrite`.
 
 ```go
 n, _ := query.Update[Product](sess).Set("active", false).Filter(query.Col[int64]("stock").Eq(0)).Exec(ctx)

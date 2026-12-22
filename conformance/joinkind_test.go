@@ -76,7 +76,7 @@ func TestJoinSubKindsAllBackends(t *testing.T) {
 			}
 
 			got, err := query.Select[qjLeft](b.db).JoinSub(query.InnerJoin, "r", right(), on).
-				Order(query.Asc(query.Col[int64]("id").Of("qj_left"))).All(ctx)
+				OrderBy(query.Asc(query.Col[int64]("id").Of("qj_left"))).All(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}

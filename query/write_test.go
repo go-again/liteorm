@@ -1,6 +1,8 @@
 package query
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -212,3 +214,37 @@ func TestWriteTerminalsRunStatement(t *testing.T) {
 		t.Errorf("ran %q after a resolve error", s.queries)
 	}
 }
+
+// TestUnfilteredWriteSentinel: both refusals of a write that would touch every
+// row, the one with no WHERE and the one whose filters all match every row,
+// wrap ErrUnfilteredWrite and keep their own message; the terminals return it
+// before running anything.
+func TestUnfilteredWriteSentinel(t *testing.T) {
+	ctx := context.Background()
+	sess := mockSession{d: sqlgen.SQLite}
+	always := Col[int64]("id").NotIn()
+	for name, c := range map[string]struct {
+		err  error
+		want string
+	}{
+		"no WHERE UPDATE":     {second(Update[tuser](sess).Set("name", "x").resolved()), `query: refusing a WHERE-less UPDATE on "users"`},
+		"no WHERE DELETE":     {second(Delete[tuser](sess).resolved()), `query: refusing a WHERE-less DELETE on "users"`},
+		"every-row UPDATE":    {second(Update[tuser](sess).Set("name", "x").Filter(always).resolved()), `query: refusing a UPDATE on "users" whose filters match every row`},
+		"every-row DELETE":    {second(Delete[tuser](sess).Filter(And()).resolved()), `query: refusing a DELETE on "users" whose filters match every row`},
+		"no WHERE Exec":       {second(Delete[tuser](sess).Exec(ctx)), `query: refusing a WHERE-less DELETE`},
+		"every-row Returning": {second(Update[tuser](sess).Set("name", "x").Filter(always).Returning(ctx)), `query: refusing a UPDATE`},
+	} {
+		if !errors.Is(c.err, ErrUnfilteredWrite) {
+			t.Errorf("%s: %v does not wrap ErrUnfilteredWrite", name, c.err)
+		}
+		if c.err == nil || !strings.HasPrefix(c.err.Error(), c.want) {
+			t.Errorf("%s: message %v, want prefix %q", name, c.err, c.want)
+		}
+	}
+	if _, err := Delete[tuser](sess).Filter(Col[int64]("id").Eq(1)).resolved(); errors.Is(err, ErrUnfilteredWrite) {
+		t.Errorf("a filtered DELETE: %v", err)
+	}
+}
+
+// second returns the error of a two-result call.
+func second[V any](_ V, err error) error { return err }
