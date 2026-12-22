@@ -45,16 +45,16 @@ type Ranked struct {
 }
 ranked, err := query.Into[Sale, Ranked](ctx,
 	query.Select[Sale](db),
-	query.Col[string]("region").Field(),
-	query.Col[int64]("amount").Field(),
+	query.Col[string]("region").Expr(),
+	query.Col[int64]("amount").Expr(),
 	query.RowNumber().Over(
-		query.Over().
-			PartitionBy(query.Col[string]("region").Field()).
+		query.NewWindow().
+			PartitionBy(query.Col[string]("region").Expr()).
 			OrderBy(query.Desc(query.Col[int64]("amount"))),
 		"rank"))
 ```
 
-The functions: ranking `RowNumber()` / `Rank()` / `DenseRank()`, offset `Lag(col, n)` / `Lead(col, n)`, and running aggregates `WindowSum` / `WindowAvg` / `WindowCount` / `WindowMin` / `WindowMax(col)`. Each is finished with `.Over(window, alias)`, and the window is `query.Over().PartitionBy(...Field).OrderBy(...term)`. Window functions render on all four backends.
+The functions: ranking `RowNumber()` / `Rank()` / `DenseRank()`, offset `Lag(col, n)` / `Lead(col, n)`, and running aggregates `WindowSum` / `WindowAvg` / `WindowCount` / `WindowMin` / `WindowMax(col)`. Each is finished with `.Over(window, alias)`, and the window is `query.NewWindow().PartitionBy(...Expr).OrderBy(...term)`. Window functions render on all four backends.
 
 ## Scalar subqueries
 
@@ -69,7 +69,7 @@ openByUser := query.Select[Order](db).Project("count(*)").
 	Where("orders.user_id = users.id AND orders.status = ?", "open")
 rows, err := query.Into[User, WithCount](ctx,
 	query.Select[User](db),
-	query.Col[string]("name").Field(),
+	query.Col[string]("name").Expr(),
 	query.ScalarSubquery("open_orders", openByUser))
 ```
 
@@ -103,7 +103,7 @@ only, _ := a.Except(b).All(ctx)     // + ExceptAll
 ```go
 // the latest event per kind
 latest, err := query.Select[Event](db).
-	DistinctOn(query.Col[string]("kind").Field()).
+	DistinctOn(query.Col[string]("kind").Expr()).
 	Order(query.Asc(query.Col[string]("kind")), query.Desc(query.Col[int64]("seq"))).
 	All(ctx)
 ```
@@ -120,7 +120,7 @@ For SQL beyond even these — a construct the typed API doesn't model — `query
 
 ## See also
 
-- [Streaming & aggregates](query-streaming.md) — `Into`, the projection `Field`s, and grouped aggregates that window functions build on.
+- [Streaming & aggregates](query-streaming.md) — `Into`, the projection `Expr`s, and grouped aggregates that window functions build on.
 - [Joins & subqueries](query-joins.md) — derived tables and `LATERAL` joins.
 - [Concurrency & locking](concurrency.md) — pessimistic vs optimistic patterns and `TransactionRetry`.
 - [Transactions](transactions.md) — the tx these locking reads run inside.

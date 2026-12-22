@@ -67,7 +67,7 @@ func TestDistinct(t *testing.T) {
 	}
 	rows, err := query.Into[User, ageRow](ctx,
 		query.Select[User](DB).Where("name = ?", "dist").Distinct().Order(query.Asc(query.Col[int64]("age"))),
-		query.Col[int64]("age").Field())
+		query.Col[int64]("age").Expr())
 	if err != nil {
 		t.Fatal(err)
 	}

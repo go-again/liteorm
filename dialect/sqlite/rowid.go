@@ -19,10 +19,10 @@ import "liteorm.org/query"
 // distinct implicit column.
 func RowidCol() query.Column[int64] { return query.Col[int64]("rowid").Unvalidated() }
 
-// Rowid is the "rowid" column as a projection Field, for selecting the implicit
+// Rowid is the "rowid" column as a projection Expr, for selecting the implicit
 // key alongside model columns in a query.Into projection without a raw fragment:
 //
 //	query.Into[Item, reindexRow](ctx, b, sqlite.Rowid(), query.Name("title"))
 //
-// It is the typed, dialect-quoted counterpart of query.Expr("rowid").
-func Rowid() query.Field { return RowidCol().Field() }
+// It is the typed, dialect-quoted counterpart of query.RawExpr("rowid").
+func Rowid() query.Expr { return RowidCol().Expr() }

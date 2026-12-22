@@ -53,7 +53,7 @@ func (b *SelectBuilder[T]) compound(other *SelectBuilder[T], op sqlgen.SetOp, al
 // DistinctOn adds SELECT DISTINCT ON (cols) — keep the first row of each distinct
 // combination of the given typed columns (validated + quoted). Postgres-only
 // (gated by FeatDistinctOn); pair it with an Order whose leading terms match.
-func (b *SelectBuilder[T]) DistinctOn(cols ...Field) *SelectBuilder[T] {
+func (b *SelectBuilder[T]) DistinctOn(cols ...Expr) *SelectBuilder[T] {
 	b.distinctOn = append(b.distinctOn, cols...)
 	b.requiredFeat |= dialect.FeatDistinctOn
 	return b

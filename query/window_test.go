@@ -8,7 +8,7 @@ import (
 )
 
 func TestWindowFuncRender(t *testing.T) {
-	region := Col[string]("region").Field()
+	region := Col[string]("region").Expr()
 	amount := Col[int64]("amount")
 	cases := []struct {
 		d    dialect.Dialect
@@ -20,7 +20,7 @@ func TestWindowFuncRender(t *testing.T) {
 		{sqlgen.MSSQL, `ROW_NUMBER() OVER (PARTITION BY [region] ORDER BY [amount] DESC) AS [rn]`},
 	}
 	for _, c := range cases {
-		f := RowNumber().Over(Over().PartitionBy(region).OrderBy(Desc(amount)), "rn")
+		f := RowNumber().Over(NewWindow().PartitionBy(region).OrderBy(Desc(amount)), "rn")
 		got, args := f.render(c.d)
 		if got != c.want {
 			t.Errorf("%s: %q, want %q", c.d.Name(), got, c.want)
@@ -33,10 +33,10 @@ func TestWindowFuncRender(t *testing.T) {
 
 func TestWindowAggAndOffsetRender(t *testing.T) {
 	id := Asc(Col[int64]("id"))
-	if got, _ := WindowSum(Col[int64]("amount")).Over(Over().OrderBy(id), "running").render(sqlgen.SQLite); got != `SUM("amount") OVER (ORDER BY "id" ASC) AS "running"` {
+	if got, _ := WindowSum(Col[int64]("amount")).Over(NewWindow().OrderBy(id), "running").render(sqlgen.SQLite); got != `SUM("amount") OVER (ORDER BY "id" ASC) AS "running"` {
 		t.Errorf("running sum: %q", got)
 	}
-	if got, _ := Lag(Col[int64]("amount"), 1).Over(Over().OrderBy(id), "prev").render(sqlgen.SQLite); got != `LAG("amount", 1) OVER (ORDER BY "id" ASC) AS "prev"` {
+	if got, _ := Lag(Col[int64]("amount"), 1).Over(NewWindow().OrderBy(id), "prev").render(sqlgen.SQLite); got != `LAG("amount", 1) OVER (ORDER BY "id" ASC) AS "prev"` {
 		t.Errorf("lag: %q", got)
 	}
 }

@@ -126,7 +126,7 @@ rows, _ := query.Select[Doc](db).Where(frag, args...).All(ctx)
 
 ## Implicit columns (rowid)
 
-`sqlite.RowidCol()` is the implicit `rowid` as a typed `query.Column[int64]` (an `.Unvalidated()` column), and `sqlite.Rowid()` is the same as a projection `query.Field` — so a query can filter/order/pluck/project the row key without a raw `query.Expr("rowid")`:
+`sqlite.RowidCol()` is the implicit `rowid` as a typed `query.Column[int64]` (an `.Unvalidated()` column), and `sqlite.Rowid()` is the same as a projection `query.Expr` — so a query can filter/order/pluck/project the row key without a raw `query.RawExpr("rowid")`:
 
 ```go
 rows, _ := query.Into[Item, reindexRow](ctx,

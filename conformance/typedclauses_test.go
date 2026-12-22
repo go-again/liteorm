@@ -76,9 +76,9 @@ func TestTypedClausesLive(t *testing.T) {
 		}
 		rows, err := query.Into[Order2, personTotal](ctx,
 			query.Select[Order2](db).
-				GroupByCols(query.Col[int64]("person_id").Field()).
+				GroupByCols(query.Col[int64]("person_id").Expr()).
 				Order(query.Desc(query.Col[int64]("person_id"))),
-			query.Col[int64]("person_id").Field(),
+			query.Col[int64]("person_id").Expr(),
 			query.SumAs(query.Col[int64]("total"), "revenue"))
 		if err != nil {
 			t.Fatal(err)

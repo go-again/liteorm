@@ -8,7 +8,7 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// Tests for the typed predicates and fields that replace raw Where/Set/Expr
+// Tests for the typed predicates and expressions that replace raw Where/Set/RawExpr
 // fragments: Match, HasPrefix/HasSuffix/Contains, EqCol, ExistsField, and
 // Update.Inc/Dec.
 
@@ -144,11 +144,11 @@ func TestUnvalidatedColumn(t *testing.T) {
 
 	// Window aggregate, and a window ordered by an unvalidated column.
 	fs = &fakeSession{d: sqlgen.SQLite}
-	if _, err := Into[tuser, agg](ctx, Select[tuser](fs), WindowSum(scope).Over(Over(), "s")); err != nil {
+	if _, err := Into[tuser, agg](ctx, Select[tuser](fs), WindowSum(scope).Over(NewWindow(), "s")); err != nil {
 		t.Errorf("WindowSum over an unvalidated column rejected: %v", err)
 	}
 	fs = &fakeSession{d: sqlgen.SQLite}
-	if _, err := Into[tuser, agg](ctx, Select[tuser](fs), RowNumber().Over(Over().OrderBy(Asc(rowid)), "s")); err != nil {
+	if _, err := Into[tuser, agg](ctx, Select[tuser](fs), RowNumber().Over(NewWindow().OrderBy(Asc(rowid)), "s")); err != nil {
 		t.Errorf("window ordered by an unvalidated column rejected: %v", err)
 	} else if q := fs.queries[0]; !strings.Contains(q, `OVER (ORDER BY "rowid" ASC)`) {
 		t.Errorf("window order render: %s", q)
