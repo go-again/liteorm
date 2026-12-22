@@ -16,10 +16,12 @@ permissions:
 
 jobs:
   # Full test suite across every workspace module, on the three platforms
-  # consumers build on, for the two most recent Go releases. The SQLite backend
-  # is pure Go (no C toolchain), so this runs everywhere unchanged. Live
-  # Postgres/MySQL/SQL Server scenarios self-skip without DSNs — they have their
-  # own job below.
+  # consumers build on, for the two most recent Go releases, plus the exact
+  # minimum Go the go.mod files declare (linux only). GOTOOLCHAIN=local keeps
+  # the go command from switching to a newer toolchain, so a dependency or API
+  # that needs more than the minimum fails here. The SQLite backend is pure Go
+  # (no C toolchain), so this runs everywhere unchanged. Live Postgres/MySQL/SQL
+  # Server scenarios self-skip without DSNs — they have their own job below.
   test:
     name: test (${{ matrix.os }}, go ${{ matrix.go }})
     strategy:
@@ -27,7 +29,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         go: ['1.26.x', '1.27.x']
+        include:
+          - os: ubuntu-latest
+            go: '1.26.0'
     runs-on: ${{ matrix.os }}
+    env:
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
@@ -63,21 +70,18 @@ jobs:
           done
 
   # Static analysis — the same checks as `just lint` (gofmt, go vet,
-  # golangci-lint v2, gopls modernize), so CI and local lint stay identical.
+  # golangci-lint v2, modernize, go.mod tidiness, licence copies), so CI and
+  # local lint stay identical. Tool versions are pinned so the gate only
+  # changes with the repository.
   lint:
     name: lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
-      - name: workspace (no out-of-repo modules in go.work)
+      - name: workspace (in-repo go.work, replaces in step with the requires)
         shell: bash
-        run: |
-          bad=$(awk '/^use \(/{f=1;next} /^\)/{f=0;next} f{gsub(/[ \t]/,"");if($0~/^\.\./)print}' go.work)
-          if [ -n "$bad" ]; then
-            echo "go.work lists out-of-repo modules (keep a sibling overlay local, not committed):"
-            echo "$bad"; exit 1
-          fi
+        run: python3 dev/work-check.py
       - name: gofmt
         shell: bash
         run: |
@@ -92,24 +96,47 @@ jobs:
       - name: golangci-lint
         shell: bash
         run: |
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.4.0
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
           cfg="$PWD/.golangci.yml"
           for m in $(bash .github/workflows/mods.sh); do
             echo "::group::golangci-lint $m"
             (cd "$m" && golangci-lint run --config "$cfg" --timeout 5m ./...)
             echo "::endgroup::"
           done
-      - name: gopls modernize
+      - name: modernize
         shell: bash
         run: |
-          tool=golang.org/x/tools/gopls/internal/analysis/modernize/cmd/modernize@latest
+          tool=golang.org/x/tools/go/analysis/passes/modernize/cmd/modernize@v0.54.0
           fail=0
           for m in $(bash .github/workflows/mods.sh); do
             out=$( (cd "$m" && go run "$tool" ./... 2>&1) \
-              | grep -vE '^go: ' | grep -vE '^exit status' | grep -vE '\.(pb|gen)\.go:' || true )
+              | grep -vE '^go: (downloading|finding|extracting|switching)' | grep -vE '^exit status' | grep -vE '\.(pb|gen)\.go:' || true )
             if [ -n "$out" ]; then echo "## $m"; echo "$out"; fail=1; fi
           done
           [ "$fail" -eq 0 ]
+      - name: go.mod tidy
+        shell: bash
+        run: bash dev/tidy.sh -check
+      - name: licence copies
+        shell: bash
+        run: bash dev/license-check.sh
+
+  # Known-vulnerability scan of every module's reachable code (govulncheck,
+  # pinned). Matches `just vulncheck`.
+  vulncheck:
+    name: vulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - name: govulncheck every module
+        shell: bash
+        run: |
+          for m in $(bash .github/workflows/mods.sh); do
+            echo "::group::govulncheck $m"
+            (cd "$m" && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...)
+            echo "::endgroup::"
+          done
 
   # Smoke-test every runnable example (all SQLite-backed, no external services).
   examples:
@@ -127,7 +154,9 @@ jobs:
 
   # Live cross-dialect conformance: the same suite, run against real Postgres,
   # MySQL, and SQL Server. The suite picks each dialect up from its DSN env var
-  # (skipping any that's unset). Mirrors `just db-up && just test-live`.
+  # (skipping any that's unset); the orm suite picks one backend from
+  # LITEORM_DIALECT, so it runs once per server. Mirrors `just db-up &&
+  # just test-live test-ormsuite`.
   conformance-live:
     name: conformance (live PG / MySQL / MSSQL)
     runs-on: ubuntu-latest
@@ -151,13 +180,16 @@ jobs:
           --health-cmd "mysqladmin ping -h localhost -ppw"
           --health-interval 5s --health-timeout 5s --health-retries 30
       mssql:
-        # azure-sql-edge is multi-arch and lighter than mssql/server; it has no
-        # built-in healthcheck, so the step below waits for it explicitly.
-        image: mcr.microsoft.com/azure-sql-edge:latest
+        # The supported SQL Server image (amd64, like the runner). It accepts TCP
+        # before logins work, so the health check runs a real query.
+        image: mcr.microsoft.com/mssql/server:2022-latest
         env:
-          ACCEPT_EULA: '1'
+          ACCEPT_EULA: 'Y'
           MSSQL_SA_PASSWORD: 'Password123!'
         ports: ['1433:1433']
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'Password123!' -C -b -Q 'SELECT 1'"
+          --health-interval 5s --health-timeout 10s --health-retries 30 --health-start-period 20s
     env:
       LITEORM_PG_DSN: postgres://postgres:pw@localhost:5432/liteorm?sslmode=disable
       LITEORM_MYSQL_DSN: root:pw@tcp(localhost:3306)/liteorm?parseTime=true
@@ -165,16 +197,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
-      - name: wait for SQL Server
-        shell: bash
-        run: |
-          for i in $(seq 1 60); do
-            if (exec 3<>/dev/tcp/127.0.0.1/1433) 2>/dev/null; then
-              echo "port 1433 open"; break
-            fi
-            sleep 2
-          done
-          # azure-sql-edge accepts TCP a little before logins are ready.
-          sleep 20
       - name: live conformance
         run: cd conformance && go test -count=1 -timeout 12m ./...
+      - name: orm suite (Postgres)
+        run: cd conformance && LITEORM_DIALECT=postgres go test -count=1 -timeout 10m ./ormsuite/
+      - name: orm suite (MySQL)
+        run: cd conformance && LITEORM_DIALECT=mysql go test -count=1 -timeout 10m ./ormsuite/
+      - name: orm suite (SQL Server)
+        run: cd conformance && LITEORM_DIALECT=mssql go test -count=1 -timeout 10m ./ormsuite/

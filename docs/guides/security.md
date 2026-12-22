@@ -1,6 +1,6 @@
 # Security
 
-LiteORM is built so the safe path is the default one: every value you filter, insert, or update is sent to the database as a bound parameter, never spliced into SQL text. This guide collects the security-relevant guarantees and controls in one place — parameterized SQL, encryption at rest, locking down the [studio](studio.md), auditing writes, and keeping secrets out of your logs.
+LiteORM is built so the safe path is the default one: every value you filter, insert, or update is sent to the database as a bound parameter, never spliced into SQL text. This guide collects the security-relevant guarantees and controls in one place — parameterized SQL, encryption in transit and at rest, locking down the [studio](studio.md), auditing writes, and keeping secrets out of your logs.
 
 ## SQL is always parameterized
 
@@ -29,6 +29,24 @@ query.Select[Product](db).Where(fmt.Sprintf("price > %d", limit)) // don't do th
 ```
 
 The rule is simple: fragment text is a constant you write, values go in `args`. Reserve raw fragments for SQL the typed builder can't express, and keep untrusted input out of the fragment string.
+
+## Encryption in transit
+
+The server backends take TLS settings in the DSN, and none of their drivers verifies the server's certificate unless the DSN asks for it. For a database reached over a network you don't fully control, turn on verified TLS:
+
+| Backend | DSN setting | Driver default |
+|---|---|---|
+| Postgres (pgx) | `sslmode=verify-full`: TLS, with the certificate chain and host name checked. Add `sslrootcert=/path/ca.pem` for a private CA. | `prefer`: tries TLS without checking the certificate, and falls back to plaintext if the server refuses it. `require` also skips the certificate check. |
+| MySQL (go-sql-driver) | `tls=true`: TLS, verified against the system roots. For a private CA, register a `*tls.Config` with `mysql.RegisterTLSConfig` and name it in `tls=`. | `false`: no TLS. `skip-verify` and `preferred` encrypt without verifying, and `preferred` falls back to plaintext. |
+| SQL Server (go-mssqldb) | `encrypt=true`: the whole session is encrypted and, because `encrypt` is set, the certificate is verified (`TrustServerCertificate` defaults to `false`). `encrypt=strict` uses TDS 8.0. Add `certificate=/path/ca.pem` for a private CA. | No `encrypt`: only the login packet is encrypted, and the certificate is not checked. |
+
+```go
+pg, err := postgres.Open(ctx, "postgres://app:secret@db.example.com:5432/app?sslmode=verify-full")
+my, err := mysql.Open(ctx, "app:secret@tcp(db.example.com:3306)/app?tls=true")
+ms, err := mssql.Open(ctx, "sqlserver://app:secret@db.example.com:1433?database=app&encrypt=true")
+```
+
+DSNs in these docs that set `sslmode=disable` or `encrypt=disable` are for a local development server, such as a database in a container on your own machine; don't copy them to a remote host. `TrustServerCertificate=true` (SQL Server) and `tls=skip-verify` (MySQL) turn verification off and are equally for local development only.
 
 ## Encryption at rest
 
@@ -69,10 +87,20 @@ For a row-level, replayable trail on SQLite specifically, [changesets](sqlite-ch
 
 ## Keep secrets out of logs
 
-Statement logging records bind argument values by default. In a sensitive environment, open the database with `liteorm.WithSQLArgs(false)` so only their count is logged, and redact in any query observer that forwards arguments, which always sees the real values; see [argument values and secrets](logging.md#argument-values-and-secrets).
+Statement logging writes every statement at debug level, with its bind argument values. With the default logger, `slog.Default()`, nothing is written until debug is enabled, for example with `slog.SetLogLoggerLevel(slog.LevelDebug)` or a handler you pass with `liteorm.WithLogger`. Once debug is on, every value a statement binds is in the log: passwords, tokens, personal data. Values are bounded, not redacted. A `string` over 256 bytes is cut to a preview and a `[]byte` over 256 bytes is replaced with its length, so a shorter secret is logged whole. To log only the number of arguments, open the database with `liteorm.WithLogArgs(false)`:
+
+```go
+db, err := postgres.Open(ctx, dsn,
+	liteorm.WithLogger(logger),
+	liteorm.WithLogArgs(false), // log the argument count, never the values
+)
+```
+
+The option covers the statement log only. A query observer always receives the real values in `QueryEvent.Args`, so an observer that forwards arguments to a tracing, metrics or audit sink must redact sensitive values itself; see [argument values and secrets](logging.md#argument-values-and-secrets).
 
 ## See also
 
+- [Connecting](connecting.md) — DSNs and driver settings for each backend.
 - [At-rest encryption](encryption.md) — whole-database encryption, cipher and key handling.
 - [Statement logging](logging.md) — argument redaction and value bounding.
 - [Studio](studio.md) — mounting the admin GUI behind auth, read-only and no-SQL modes.

@@ -8,7 +8,3 @@ require (
 )
 
 require liteorm.org v0.14.0 // indirect
-
-replace liteorm.org/gen => ../../gen
-
-replace liteorm.org => ../..

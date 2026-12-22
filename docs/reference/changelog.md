@@ -14,7 +14,11 @@ go get liteorm.org@latest        # newest release
 go get liteorm.org@<tag>         # a specific release tag
 ```
 
-The backend and tooling subpackages (`liteorm.org/dialect/postgres`, `liteorm.org/studio`, and so on) are separate modules with their own tags — check each on pkg.go.dev.
+The backends and tools (`liteorm.org/dialect/postgres`, `liteorm.org/gen`, `liteorm.org/cmd/sqlc-gen-liteorm`, and so on) are separate modules, released in lockstep with the core: every release tags each of them at the same version, so upgrade them together to one tag:
+
+```sh
+go get liteorm.org@<tag> liteorm.org/dialect/postgres@<tag>
+```
 
 ## Versioning policy
 

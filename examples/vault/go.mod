@@ -16,7 +16,7 @@ require (
 	github.com/go-again/az v0.5.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
-	github.com/ncruces/go-strftime v1.1.0 // indirect
+	github.com/ncruces/go-strftime v1.2.2 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
@@ -30,9 +30,3 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.64.0 // indirect
 )
-
-replace liteorm.org => ../..
-
-replace liteorm.org/dialect/sqlite => ../../dialect/sqlite
-
-replace liteorm.org/dialect/sqlite/vault => ../../dialect/sqlite/vault

@@ -64,7 +64,7 @@ Wire it with `go generate`:
 
 ## sqlc-gen-liteorm (sqlc process plugin)
 
-For teams already on sqlc: sqlc parses schema + queries and invokes `sqlc-gen-liteorm` as a process plugin, which emits the same liteorm-runtime typed functions. Configure in `sqlc.yaml`:
+For teams already on sqlc: sqlc parses schema + queries and invokes `sqlc-gen-liteorm` as a process plugin, which emits the same liteorm-runtime typed functions. Install it with `go install liteorm.org/cmd/sqlc-gen-liteorm@latest` (the binary must be on `PATH`), then configure `sqlc.yaml`:
 
 ```yaml
 version: "2"

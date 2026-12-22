@@ -5,7 +5,3 @@ go 1.26.0
 require liteorm.org/gen v0.14.0
 
 require liteorm.org v0.14.0 // indirect
-
-replace liteorm.org/gen => ../../gen
-
-replace liteorm.org => ../..
