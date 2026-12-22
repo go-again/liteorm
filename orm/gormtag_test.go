@@ -149,7 +149,7 @@ func TestUnexportedEmbedFlattens(t *testing.T) {
 	if got, want := schemaColumns(t, s.Type), []string{"id", "created_at", "name"}; !slices.Equal(got, want) {
 		t.Fatalf("columns = %v, want %v", got, want)
 	}
-	if s.PK == nil || s.PK.GoName != "ID" || !s.PK.Auto {
+	if s.PK == nil || s.PK.GoName != "ID" || !s.PK.AutoIncrement {
 		t.Errorf("PK = %+v, want the embedded auto ID", s.PK)
 	}
 	if rel := s.Relations["Items"]; rel == nil || rel.Kind != RelHasMany || rel.TargetKey != "owner_id" {

@@ -19,7 +19,7 @@ type int8Doc struct {
 func (int8Doc) TableName() string { return "int8_docs" }
 
 func (int8Doc) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.Vector("Embedding", 4).WithMetric(orm.L2).WithEncoding(orm.VectorEncodingInt8)}
+	return []orm.SearchIndex{orm.VectorIndex("Embedding", 4).WithMetric(orm.L2).WithEncoding(orm.VectorEncodingInt8)}
 }
 
 type bitDoc struct {
@@ -31,7 +31,7 @@ type bitDoc struct {
 func (bitDoc) TableName() string { return "bit_docs" }
 
 func (bitDoc) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.Vector("Embedding", 8).WithEncoding(orm.VectorEncodingBit)}
+	return []orm.SearchIndex{orm.VectorIndex("Embedding", 8).WithEncoding(orm.VectorEncodingBit)}
 }
 
 // TestVector_Encodings: a local vector search queries an int8 or bit index with

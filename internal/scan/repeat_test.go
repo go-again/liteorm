@@ -72,7 +72,7 @@ func TestRepeatedOptionLastWins(t *testing.T) {
 			continue
 		}
 		f := s.Fields[0]
-		got = colView{Column: f.Column, PK: f.PK, Auto: f.Auto, Codec: f.Codec, Read: f.Readable, Write: f.Writable, NotNull: f.NotNull, Size: f.Size}
+		got = colView{Column: f.Column, PK: f.PrimaryKey, Auto: f.AutoIncrement, Codec: f.Codec, Read: f.Readable, Write: f.Writable, NotNull: f.NotNull, Size: f.Size}
 		if want = c.want; got != want {
 			t.Errorf("%s: orm = %+v, want %+v", c.tag, got, want)
 		}

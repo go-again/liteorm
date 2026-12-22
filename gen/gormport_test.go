@@ -107,13 +107,13 @@ func TestPortSourceResolvesLikeOriginal(t *testing.T) {
 	orig, ported := resolve(src), resolve(out)
 	for i, o := range orig.Fields {
 		p := ported.Fields[i]
-		if o.PK != p.PK || o.Auto != p.Auto || o.Column != p.Column || o.Default != p.Default || o.NotNull != p.NotNull || o.NoMigrate != p.NoMigrate || o.Check != p.Check {
+		if o.PrimaryKey != p.PrimaryKey || o.AutoIncrement != p.AutoIncrement || o.Column != p.Column || o.Default != p.Default || o.NotNull != p.NotNull || o.NoMigrate != p.NoMigrate || o.Check != p.Check {
 			t.Errorf("field %s: original %+v, ported %+v\n%s", o.GoName, *o, *p, out)
 		}
 	}
 	for name, ok := range map[string]bool{
-		"ID":    ported.Fields[0].PK && !ported.Fields[0].Auto,
-		"Num":   !ported.Fields[4].PK && !ported.Fields[4].NotNull,
+		"ID":    ported.Fields[0].PrimaryKey && !ported.Fields[0].AutoIncrement,
+		"Num":   !ported.Fields[4].PrimaryKey && !ported.Fields[4].NotNull,
 		"Sep":   ported.Fields[1].Default == "'a;b'",
 		"Cache": ported.Fields[2].NoMigrate,
 		"Price": ported.Fields[3].Check == "price > 0",

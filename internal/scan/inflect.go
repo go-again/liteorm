@@ -4,23 +4,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 )
-
-// pluralTables, when set, makes TableNameOf pluralize the default (no-TableName)
-// table name. Off by default; toggled via orm.UsePluralTableNames.
-var pluralTables atomic.Bool
 
 // irregularPlurals overrides the rule-based pluralizer for words English doesn't
 // inflect regularly. Seeded with common ones; extended via RegisterPlural.
 var irregularPlurals sync.Map // snake-case singular word -> plural
-
-// SetPluralTableNames toggles the pluralized default-table-name convention. This
-// is the internal switch; the user-facing entry point is orm.UsePluralTableNames.
-func SetPluralTableNames(on bool) {
-	pluralTables.Store(on)
-	generation.Add(1)
-}
 
 // RegisterPlural registers an irregular plural for a single snake-case word, e.g.
 // RegisterPlural("person", "people") — for names the rule-based pluralizer gets

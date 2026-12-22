@@ -28,7 +28,7 @@ func TestCompositePKSchema(t *testing.T) {
 		t.Error("a composite key should leave the single-PK convenience (Schema.PK) nil")
 	}
 	for _, pk := range s.PKs {
-		if pk.Auto {
+		if pk.AutoIncrement {
 			t.Errorf("composite PK member %q must not be auto-increment", pk.Column)
 		}
 	}

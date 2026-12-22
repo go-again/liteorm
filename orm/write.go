@@ -38,7 +38,7 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 		return r.Create(ctx, v)
 	}
 	cols := s.pkColumns()
-	auto := slices.ContainsFunc(s.PKs, func(pk *Field) bool { return pk.Auto })
+	auto := slices.ContainsFunc(s.PKs, func(pk *Field) bool { return pk.AutoIncrement })
 	keys := scan.Values(v, cols)
 	if slices.ContainsFunc(keys, isZeroValue) {
 		return r.Create(ctx, v)
@@ -405,7 +405,7 @@ func (r *Repo[T]) createBatches(ctx context.Context, s *Schema, cols []string, v
 // back from rows a rolled-back transaction removed. It returns nil when s has
 // no auto-increment key.
 func snapshotAutoKeys[T any](s *Schema, vs []*T) func() {
-	if s.PK == nil || !s.PK.Auto {
+	if s.PK == nil || !s.PK.AutoIncrement {
 		return nil
 	}
 	fields := make([]reflect.Value, 0, len(vs))

@@ -444,7 +444,7 @@ func (a *Association[P, C]) Count(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	d := a.sess.Dialect()
-	pred, live := softDeletePredicate(d, a.cs, WithoutDeleted, "")
+	pred, live := softDeletePredicate(d, a.cs, scopeLive, "")
 	if a.rel.Kind == RelManyToMany {
 		where := []sqlgen.Expr{{SQL: a.qi(a.rel.OwnerFK) + " = ?", Args: []any{ownerKey}}}
 		if live { // count only links whose target row is live

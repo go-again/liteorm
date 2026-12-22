@@ -25,8 +25,8 @@ func (article) TableName() string { return "articles" }
 
 func (article) SearchIndexes() []orm.SearchIndex {
 	return []orm.SearchIndex{
-		orm.FullText("Title", "Body"), // text columns -> external-content + triggers
-		orm.Vector("Embedding", 3).WithMetric(orm.L2),
+		orm.FullTextIndex("Title", "Body"), // text columns -> external-content + triggers
+		orm.VectorIndex("Embedding", 3).WithMetric(orm.L2),
 	}
 }
 
@@ -122,7 +122,7 @@ type kbDoc struct {
 func (kbDoc) TableName() string { return "kb_docs" }
 
 func (kbDoc) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.Vector("Embedding", 3).WithMetric(orm.L2)}
+	return []orm.SearchIndex{orm.VectorIndex("Embedding", 3).WithMetric(orm.L2)}
 }
 
 func TestTypedSearch_StringKeyVector(t *testing.T) {

@@ -21,7 +21,7 @@ type hookDoc struct {
 func (hookDoc) TableName() string { return "hook_docs" }
 
 func (hookDoc) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.Vector("Embedding", 3).WithMetric(orm.L2)}
+	return []orm.SearchIndex{orm.VectorIndex("Embedding", 3).WithMetric(orm.L2)}
 }
 
 func TestSearchHooks_VectorSyncsThroughRepo(t *testing.T) {

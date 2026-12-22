@@ -19,7 +19,7 @@ import (
 type loadOpts struct {
 	where []sqlgen.Expr
 	order []string
-	scope DeletedScope // WithoutDeleted (the zero value) or IncludeDeleted
+	scope deletedScope // scopeLive (the zero value) or scopeAll
 }
 
 // LoadOption customizes the batched children query of Load and LoadPath: a filter
@@ -46,7 +46,7 @@ func LoadOrderBy(terms ...string) LoadOption {
 // relation kind (has-many, has-one, belongs-to, many-to-many) and, in LoadPath,
 // to every segment of the path.
 func LoadIncludeDeleted() LoadOption {
-	return func(o *loadOpts) { o.scope = IncludeDeleted }
+	return func(o *loadOpts) { o.scope = scopeAll }
 }
 
 func buildLoadOpts(opts []LoadOption) loadOpts {
@@ -111,7 +111,7 @@ func Load[P any, C any](ctx context.Context, sess liteorm.Session, parents []P, 
 // JOIN <join> AS j ON j.<targetFK> = <target>.<targetKey> WHERE j.<ownerFK> IN
 // (…) [AND <soft-delete scope>]". The target columns are those a read of the
 // target fills (as Repo reads select them), qualified by the target table.
-func m2mQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, scope DeletedScope) (string, []any, error) {
+func m2mQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, scope deletedScope) (string, []any, error) {
 	const joinAlias = "j"
 	qualified := func(table, col string) string {
 		return string(d.QuoteIdent(append(d.QuoteIdent(nil, table), '.'), col))

@@ -25,8 +25,8 @@ func (provDoc) TableName() string { return "prov_docs" }
 
 func (provDoc) SearchIndexes() []orm.SearchIndex {
 	return []orm.SearchIndex{
-		orm.FullText("Title", "Body").WithTokenizer("unicode61"),
-		orm.Vector("Embedding", 3).WithMetric(orm.Cosine),
+		orm.FullTextIndex("Title", "Body").WithTokenizer("unicode61"),
+		orm.VectorIndex("Embedding", 3).WithMetric(orm.Cosine),
 	}
 }
 

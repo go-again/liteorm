@@ -318,7 +318,7 @@ func plainKey(v reflect.Value) (any, error) {
 
 // loadRelationM2M is loadRelation for a many-to-many relation: one query joins
 // the target table to the junction table, keyed by the owner key.
-func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflect.Value, rel *Relation, ps, cs *Schema, scope DeletedScope) ([]reflect.Value, error) {
+func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflect.Value, rel *Relation, ps, cs *Schema, scope deletedScope) ([]reflect.Value, error) {
 	ownerField := ps.fieldByColumn(rel.OwnerKey)
 	if ownerField == nil {
 		return nil, fmt.Errorf("orm: m2m relation %q has unresolved owner key %q", rel.GoName, rel.OwnerKey)

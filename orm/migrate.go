@@ -872,10 +872,10 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 	b.WriteByte(' ')
 	b.WriteString(columnType(f, d))
 	auto := ""
-	if f.Auto {
+	if f.AutoIncrement {
 		auto = d.AutoIncrement(&f.dialField)
 	}
-	pk := f.PK && inlinePK // composite-PK columns render their key as a table-level constraint
+	pk := f.PrimaryKey && inlinePK // composite-PK columns render their key as a table-level constraint
 	if d.Features().Has(dialect.FeatAutoIncrementAfterPrimaryKey) {
 		if pk {
 			b.WriteString(" PRIMARY KEY")
@@ -981,7 +981,7 @@ func fkColumnType(pk *Field, d dialect.Dialect) string {
 	if pk == nil {
 		return d.ColumnType(&dialect.Field{GoType: "int64"})
 	}
-	if pk.Auto {
+	if pk.AutoIncrement {
 		f := pk.dialField
 		f.AutoIncrement = false
 		return d.ColumnType(&f)

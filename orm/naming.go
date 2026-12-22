@@ -4,16 +4,21 @@ import "liteorm.org/internal/scan"
 
 // NamingStrategy selects how default column and table names are derived from Go
 // identifiers — for fields without an explicit column name and types without a
-// TableName method. Explicit names always win. A value other than NativeNaming
-// and GormNaming derives native names.
+// TableName method. Explicit names always win. A value outside the constants
+// below derives native names. It prints as "native", "native-plural" or "gorm".
 type NamingStrategy = scan.Naming
 
 const (
 	// NativeNaming is the default. Column and table names are the snake_case of
 	// the Go name with a run of capitals kept as one word: UserID -> "user_id",
-	// TLSMode -> "tlsmode", APIKey -> "apikey". Table names are singular unless
-	// UsePluralTableNames is on.
+	// TLSMode -> "tlsmode", APIKey -> "apikey". Table names are singular.
 	NativeNaming = scan.NativeNaming
+	// NativePluralNaming is NativeNaming with pluralized table names: User ->
+	// "users", Category -> "categories", UserProfile -> "user_profiles". The
+	// plurals are not GORM-exact (ALBSnippet -> "albsnippets", where GORM writes
+	// "alb_snippets"); use GormNaming for GORM's names. Register irregular
+	// plurals the rules miss with RegisterPlural.
+	NativePluralNaming = scan.NativePluralNaming
 	// GormNaming reproduces GORM's default naming strategy exactly, for ASCII
 	// identifiers: capital runs split before the next word and GORM's fixed list
 	// of common initialisms is honoured (TLSMode -> "tls_mode", APIKey ->
@@ -35,8 +40,9 @@ const (
 // column. The rule is per field: untagged fields of the same model, or of a
 // struct it embeds, follow the strategy, so an unported GORM model with
 // untagged acronym fields needs GormNaming or explicit column names. Inferred
-// relation keys accept either the native or the GORM name under NativeNaming,
-// whichever column the model has, and only GORM's under GormNaming (GPU ->
+// relation keys accept either the native or the GORM name under NativeNaming
+// and NativePluralNaming, whichever column the model has, and only GORM's
+// under GormNaming (GPU ->
 // "gp_uid", as GORM names a GPUID field). Table names follow the strategy (or a
 // TableName method), never gorm tags.
 //
@@ -46,26 +52,8 @@ const (
 // loudly instead of adding an empty duplicate column.
 func UseNamingStrategy(s NamingStrategy) { scan.SetNaming(s) }
 
-// UsePluralTableNames switches NativeNaming's default table names to pluralized
-// snake_case — User -> "users", Category -> "categories", UserProfile ->
-// "user_profiles". It is off by default: liteorm otherwise uses the exact
-// snake_case of the type name. The plurals are not GORM-exact (ALBSnippet ->
-// "albsnippets", where GORM writes "alb_snippets"); use
-// UseNamingStrategy(GormNaming) for GORM's names. It has no effect under
-// GormNaming, whose table names are always GORM's plurals. A model's own
-// TableName() method always wins, regardless of this setting.
-//
-// It applies to both the orm and query front-ends (they share the naming
-// resolver). Call it once at startup, before any schema is resolved; every cache
-// of derived names re-derives them after a toggle, but a component that copied
-// a name earlier keeps it. Register irregular plurals the rules miss with
-// RegisterPlural.
-func UsePluralTableNames(on bool) {
-	scan.SetPluralTableNames(on)
-}
-
-// RegisterPlural overrides the pluralization of a single irregular word for the
-// pluralized table-name convention — e.g. RegisterPlural("quiz", "quizzes"). Only
+// RegisterPlural overrides the pluralization of a single irregular word for
+// NativePluralNaming's table names — e.g. RegisterPlural("quiz", "quizzes"). Only
 // the last snake_case segment of a table name is inflected, so register the bare
 // word, not a compound (register "person", which also covers "blog_person").
 // Common irregulars (person, child, man, …) are built in; use this for the rest,

@@ -30,7 +30,7 @@ type soDoc struct {
 func (soDoc) TableName() string { return "so_docs" }
 
 func (soDoc) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.FullText("Title"), orm.Vector("Embedding", 3)}
+	return []orm.SearchIndex{orm.FullTextIndex("Title"), orm.VectorIndex("Embedding", 3)}
 }
 
 type countStatements struct{ n atomic.Int64 }

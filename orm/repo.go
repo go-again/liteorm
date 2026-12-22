@@ -15,15 +15,14 @@ import (
 	"liteorm.org/query"
 )
 
-// DeletedScope controls how soft-deleted rows are treated by reads. The default
-// (WithoutDeleted) excludes them; the scope is an explicit, nameable enum — a
-// clear opt-out without a double negative.
-type DeletedScope int
+// deletedScope selects which rows a read of a soft-delete model sees: live
+// rows (the default), every row, or only soft-deleted rows.
+type deletedScope int
 
 const (
-	WithoutDeleted DeletedScope = iota
-	IncludeDeleted
-	OnlyDeleted
+	scopeLive    deletedScope = iota // rows whose soft-delete column is NULL
+	scopeAll                         // every row, soft-deleted or not
+	scopeDeleted                     // only soft-deleted rows
 )
 
 // Repo is the declarative repository for T over a liteorm.Session. It reuses the
@@ -31,7 +30,7 @@ const (
 // soft-delete scoping.
 type Repo[T any] struct {
 	sess       liteorm.Session
-	scope      DeletedScope
+	scope      deletedScope
 	selectCols []string       // if set, only these columns are written
 	omitCols   []string       // these columns are never written
 	readScopes []readScope[T] // composed onto reads (Find/First/Count/Exists)
@@ -47,10 +46,10 @@ type Repo[T any] struct {
 func NewRepo[T any](sess liteorm.Session) *Repo[T] { return &Repo[T]{sess: sess} }
 
 // IncludeDeleted returns a Repo view that includes soft-deleted rows.
-func (r *Repo[T]) IncludeDeleted() *Repo[T] { c := *r; c.scope = IncludeDeleted; return &c }
+func (r *Repo[T]) IncludeDeleted() *Repo[T] { c := *r; c.scope = scopeAll; return &c }
 
 // OnlyDeleted returns a Repo view that returns only soft-deleted rows.
-func (r *Repo[T]) OnlyDeleted() *Repo[T] { c := *r; c.scope = OnlyDeleted; return &c }
+func (r *Repo[T]) OnlyDeleted() *Repo[T] { c := *r; c.scope = scopeDeleted; return &c }
 
 // Select returns a Repo view whose writes (Create, Update, Save, Upsert,
 // CreateInBatches) touch only the named columns. Tokens match a column name or a
@@ -307,8 +306,8 @@ func (r *Repo[T]) scopePredicate(s *Schema) (string, bool) {
 // softDeletePredicate renders the predicate that applies scope to s's soft-delete
 // column, qualified by alias when alias is non-empty. ok is false when s has no
 // soft-delete column or scope is IncludeDeleted (nothing to filter).
-func softDeletePredicate(d dialect.Dialect, s *Schema, scope DeletedScope, alias string) (pred string, ok bool) {
-	if s.SoftDelete == nil || scope == IncludeDeleted {
+func softDeletePredicate(d dialect.Dialect, s *Schema, scope deletedScope, alias string) (pred string, ok bool) {
+	if s.SoftDelete == nil || scope == scopeAll {
 		return "", false
 	}
 	var b []byte
@@ -317,7 +316,7 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope DeletedScope, alias
 		b = append(b, '.')
 	}
 	b = d.QuoteIdent(b, s.SoftDelete.Column)
-	if scope == OnlyDeleted {
+	if scope == scopeDeleted {
 		return string(b) + " IS NOT NULL", true
 	}
 	return string(b) + " IS NULL", true

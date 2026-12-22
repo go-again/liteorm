@@ -286,7 +286,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 		}
 		// Default scope hides it; IncludeDeleted/OnlyDeleted reveal it.
 		if all, _ := repo.Find(ctx); len(all) != 0 {
-			t.Errorf("WithoutDeleted returned %d, want 0", len(all))
+			t.Errorf("the default scope returned %d, want 0", len(all))
 		}
 		if inc, _ := repo.IncludeDeleted().Find(ctx); len(inc) != 1 {
 			t.Errorf("IncludeDeleted returned %d, want 1", len(inc))

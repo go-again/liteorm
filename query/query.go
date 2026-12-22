@@ -29,8 +29,8 @@ import (
 )
 
 // tableName derives T's table name via the shared resolver: a TableName() method
-// if present, else the snake_case of the type name — pluralized when
-// orm.UsePluralTableNames is enabled, so the query and orm front-ends agree.
+// if present, else the name the naming strategy (orm.UseNamingStrategy) derives
+// from the type name, so the query and orm front-ends agree.
 func tableName[T any]() string {
 	return scan.TableNameOf(reflect.TypeFor[T]())
 }

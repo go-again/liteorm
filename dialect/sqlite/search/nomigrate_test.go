@@ -20,7 +20,7 @@ type nmNote struct {
 func (nmNote) TableName() string { return "nm_notes" }
 
 func (nmNote) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.FullText("Title", "Body")}
+	return []orm.SearchIndex{orm.FullTextIndex("Title", "Body")}
 }
 
 // A full-text index over a nomigrate column works once the column exists:

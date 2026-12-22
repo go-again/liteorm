@@ -58,21 +58,21 @@ func (k RelKind) ToMany() bool { return k == RelHasMany || k == RelManyToMany }
 
 // Field is a scalar column in a model schema.
 type Field struct {
-	GoName     string
-	Column     string
-	Index      []int
-	PK         bool
-	Auto       bool
-	NotNull    bool
-	Unique     bool   // the column alone carries a unique index (see Schema.Indexes)
-	HasIndex   bool   // the column is part of a non-unique index (see Schema.Indexes)
-	IndexName  string // name of the first non-unique index the column is part of
-	HasDefault bool
-	Default    string
-	SoftDelete bool
-	AutoCreate bool   // set to now() on Create when zero (autocreatetime)
-	AutoUpdate bool   // set to now() on Create, Update, soft Delete and Restore (autoupdatetime)
-	Check      string // CHECK constraint expression, if any
+	GoName        string // the Go field name
+	Column        string // the column name
+	Index         []int  // the field's index path in the model struct, through embeds (reflect.Value.FieldByIndex)
+	PrimaryKey    bool   // the column is (part of) the primary key
+	AutoIncrement bool   // the database assigns the column's value on insert
+	NotNull       bool   // the column is NOT NULL
+	Unique        bool   // the column alone carries a unique index (see Schema.Indexes)
+	HasIndex      bool   // the column is part of a non-unique index (see Schema.Indexes)
+	IndexName     string // name of the first non-unique index the column is part of
+	HasDefault    bool   // the column declares a default (Default)
+	Default       string // the column default's SQL, when HasDefault
+	SoftDelete    bool   // the column is the model's soft-delete timestamp
+	AutoCreate    bool   // set to now() on Create when zero (autocreatetime)
+	AutoUpdate    bool   // set to now() on Create, Update, soft Delete and Restore (autoupdatetime)
+	Check         string // CHECK constraint expression, if any
 	// Readable, Creatable, Updatable and Writable are the field's read and write
 	// permissions (orm "readonly"/"writeonly", gorm "->"/"<-"). Reads leave a field
 	// that is not Readable at its zero value; filters on it stay valid. Creatable:
@@ -161,7 +161,7 @@ func (s *Schema) CreateColumns() []string {
 // (orm "readonly", gorm "->" or "<-:false") and gorm create-only fields
 // ("<-:create") are left out.
 func (s *Schema) UpdateColumns() []string {
-	return s.writeColumns(func(f *Field) bool { return !f.PK && f.Updatable })
+	return s.writeColumns(func(f *Field) bool { return !f.PrimaryKey && f.Updatable })
 }
 
 // writeColumns returns the writable, non-auto-increment columns whose field
@@ -169,7 +169,7 @@ func (s *Schema) UpdateColumns() []string {
 func (s *Schema) writeColumns(keep func(*Field) bool) []string {
 	var out []string
 	for _, f := range s.Fields {
-		if !f.Auto && f.Writable && keep(f) {
+		if !f.AutoIncrement && f.Writable && keep(f) {
 			out = append(out, f.Column)
 		}
 	}
@@ -238,7 +238,7 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 		// A composite key is never auto-increment — its parts are caller-assigned.
 		// (The bare-`int64`-PK convention marks them auto; undo that for composites.)
 		for _, pk := range s.PKs {
-			pk.Auto = false
+			pk.AutoIncrement = false
 			pk.dialField.AutoIncrement = false
 		}
 	}
@@ -374,7 +374,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 	}
 	f := &Field{
 		GoName: sf.Name, Column: col, Index: idx,
-		PK: ci.PK, Auto: ci.Auto, NotNull: notNull,
+		PrimaryKey: ci.PK, AutoIncrement: ci.Auto, NotNull: notNull,
 		HasDefault: m.hasDef, Default: m.def, SoftDelete: m.softDelete,
 		AutoCreate: m.autoCreate.on, AutoUpdate: m.autoUpdate.on, Check: m.check,
 		createUnit: m.autoCreate.unit, updateUnit: m.autoUpdate.unit,
@@ -391,7 +391,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		},
 	}
 	s.Fields = append(s.Fields, f)
-	if f.PK {
+	if f.PrimaryKey {
 		s.PKs = append(s.PKs, f)
 	}
 	if f.SoftDelete {
@@ -676,7 +676,7 @@ func validateCodecs(s *Schema) error {
 		if f.Codec == "" {
 			continue
 		}
-		if f.PK {
+		if f.PrimaryKey {
 			return fmt.Errorf("orm: field %s.%s is a primary key and cannot use codec %q (identity columns are matched raw; encode/encrypt only value columns)", s.Table, f.GoName, f.Codec)
 		}
 		if _, ok := codec.Get(f.Codec); !ok {
