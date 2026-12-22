@@ -73,7 +73,7 @@ Keyed `Update`/`Delete`/`Restore` return `liteorm.ErrNoRows` when no row matches
 
 ## Associations (orm)
 
-`orm.Load[P, C](ctx, sess, parents, "Field", opts...)` — one batched query, N+1-safe; `opts`: `LoadWhere("...", args...)`, `LoadOrderBy("...")`, `LoadIncludeDeleted()` (soft-deleted related rows are skipped otherwise). Nested: `orm.LoadPath[P](ctx, sess, roots, "A.B", opts...)` or `orm.NewPreloader[P](sess).With("A").With("B.C", opts...).Load(ctx, roots)`. Write the non-owner side with `orm.Assoc[P, C](sess, "Field", &owner)` → `Append`/`Delete`/`Replace`/`Clear`/`Count`; m2m primitives `orm.Attach`/`orm.Detach`. See [Associations](../guides/associations.md).
+`orm.Load[P, C](ctx, sess, parents, "Field", opts...)` — one batched query, N+1-safe; `opts`: `LoadWhere("...", args...)`, `LoadOrderBy("...")`, `LoadIncludeDeleted()` (soft-deleted related rows are skipped otherwise). Nested: `orm.LoadPath[P](ctx, sess, roots, "A.B", opts...)` or `orm.NewPreloader[P](sess).With("A").With("B.C", opts...).Load(ctx, roots)`. Write the non-owner side with `rel, err := orm.Assoc[P, C](sess, "Field", &owner)` → `rel.Append`/`Delete`/`Replace`/`Clear`/`Count`; m2m primitives `orm.Attach`/`orm.Detach`. See [Associations](../guides/associations.md).
 
 ## Schema & migrations
 
@@ -85,7 +85,7 @@ orm.AutoMigrateAll(ctx, sess, models, orm.WithChangedIndexReport(func(c orm.Inde
 orm.AutoMigrate[T](ctx, sess, orm.WithPreviousTableNames("old_name")) // adopt a renamed table (or a PreviousTableNames() method)
 ```
 
-Naming: `orm.UseNamingStrategy(orm.GormNaming)` (default `orm.NativeNaming`) is for opening a database gorm created; a field carrying a `gorm:` tag follows it whatever the setting (see [Conventions](../guides/conventions.md#column-naming)). `AutoMigrate` refuses to add a column that is another naming of an existing one. The first `orm:"..."` tag token is the column name (`orm:",pk"`, not `orm:"pk"`; `orm:"column:index"` for a name that is also an option).
+Naming: `orm.UseNamingStrategy(orm.GormNaming)` (default `orm.NativeNaming`) is for opening a database gorm created; a field carrying a `gorm:` tag takes gorm's column name whatever the setting (see [Conventions](../guides/conventions.md#column-naming)). `AutoMigrate` refuses to add a column that is another naming of an existing one. The first `orm:"..."` tag token is the column name (`orm:",pk"`, not `orm:"pk"`; `orm:"column:index"` for a name that is also an option).
 
 Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedIndexes, ChangedIndexes, RemovedIndexes}`; `orm.GenerateMigration[T]` → up/down SQL (executes nothing). Introspect: `orm.IntrospectColumns` / `IntrospectColumnsFull` / `IntrospectIndexes` / `IntrospectTables`. Runner — `migrate.New(sess)` → `Up`/`UpTo`/`Rollback`/`DownTo`/`Status`/`Version`/`Force`; `migrate.Load(fs.FS)`; `migrate.WritePair(dir, ver, name, up, down)` (never overwrites a file). See [Migrations](../guides/migrations.md).
 

@@ -21,7 +21,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `clause.OnConflict{...}` upsert | `repo.Upsert(ctx, &v, query.OnConflict("col").DoUpdate("a", "b"))` |
 | `db.Preload("Posts")` | `orm.Load[User, Post](ctx, db, users, "Posts")` (one query, N+1-safe) |
 | `db.Preload("A.B")` | `orm.LoadPath[User](ctx, db, users, "A.B")` · or `orm.NewPreloader[User](db).With("A.B").Load(ctx, users)` |
-| `db.Model(&u).Association("Posts").Append(...)` | `orm.Assoc[User, Post](db, "Posts", &u)` → `Append`/`Replace`/`Delete`/`Clear`/`Count` |
+| `db.Model(&u).Association("Posts").Append(...)` | `rel, err := orm.Assoc[User, Post](db, "Posts", &u)` → `rel.Append`/`Replace`/`Delete`/`Clear`/`Count` |
 | `db.AutoMigrate(&A{}, &B{})` | `orm.AutoMigrateAll(ctx, db, []any{A{}, B{}})`, options after the models |
 | `db.Scopes(fn)` | `repo.Scopes(fn)` |
 | `db.Count(&n)` | `repo.Count(ctx)` |
