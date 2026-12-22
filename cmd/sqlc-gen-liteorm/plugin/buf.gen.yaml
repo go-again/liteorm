@@ -1,0 +1,12 @@
+# Code generation for the vendored sqlc plugin protocol, run by the go:generate
+# directive in doc.go (from this directory, with `..` as the input so the file
+# keeps sqlc's path, plugin/codegen.proto). protoc-gen-go runs through `go run`,
+# so it is the version cmd/sqlc-gen-liteorm/go.mod requires, matching the
+# protobuf runtime the generated code links against.
+version: v2
+plugins:
+  - local: ["go", "run", "google.golang.org/protobuf/cmd/protoc-gen-go"]
+    out: ..
+    opt:
+      - paths=source_relative
+      - Mplugin/codegen.proto=liteorm.org/cmd/sqlc-gen-liteorm/plugin

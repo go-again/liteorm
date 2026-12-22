@@ -49,7 +49,7 @@ log/              the slog handler behind liteorm's query logging
 - `dialect/postgres` — native pgx; `listen.go` adds LISTEN/NOTIFY.
 - `dialect/mysql`, `dialect/mssql` — over `internal/sqladapter`.
 - `conformance/` — the cross-dialect test suite (one scenario set, run against every backend; live DBs gated behind `LITEORM_*_DSN`).
-- `cmd/sqlc-gen-liteorm/` — a sqlc process plugin; `plugin/codegen.pb.go` is **vendored generated protobuf** (MIT, from sqlc) — do not hand-edit it.
+- `cmd/sqlc-gen-liteorm/` — a sqlc process plugin; `plugin/codegen.proto` is sqlc's plugin protocol, **vendored** with its MIT notice, and `plugin/codegen.pb.go` is generated from it (`just proto`) — do not hand-edit either.
 - The embedded database studio (admin GUI, a stdlib `http.Handler`) is a **separate module and repository**, [`liteorm.org/studio`](https://pkg.go.dev/liteorm.org/studio) — it is not part of this repo. It depends only on the driver-free core (you pass it an opened `*liteorm.DB`).
 - `examples/*` — runnable, smoke-tested programs, each its own module.
 
@@ -62,7 +62,7 @@ Dot-prefixed top-level dirs (`.plans/` for planning notes, plus local dependency
 3. **Dialect-specific operators are `Feature`-gated.** JSONB/array operators and any non-portable SQL carry a `Predicate.feat` (or check `d.Features()`), enforced in `query.resolved()` *before* rendering, so an unsupported operator fails at build time, not as opaque SQL. Every other dialect difference follows the same rule: never branch on `d.Name()` or compare against a dialect value. A yes/no difference in SQL shape is a `Feature` flag (append to the const block to keep bit positions stable); one that produces SQL text or a value is an optional capability interface in `dialect/` that callers type-assert, falling back to the standard form. `dialect/nameguard_test.go` fails on a dialect name or identity branch anywhere in the core module.
 4. **Capability interfaces are demand-driven.** A backend implements `LastInsertIder`/`BulkInserter`/`StatsProvider`/`PoolSizer`/`ConnPinner` only when it can; front-ends type-assert and fall back. Don't widen a core interface to add an optional capability.
 5. **Soft-delete uniqueness is dialect-aware.** A unique column under soft delete gets a *partial* unique index (SQLite/Postgres/SQL Server) or a *functional* index (MySQL, which lacks partial indexes). Keep both paths.
-6. **The sqlc plugin's protobuf is vendored.** `cmd/sqlc-gen-liteorm/plugin/codegen.pb.go` is generated; regenerate or re-vendor it, never edit by hand. `just modernize` skips `.pb.go`/`.gen.go` (like golangci skips generated files).
+6. **The sqlc plugin's protobuf is vendored.** `cmd/sqlc-gen-liteorm/plugin/codegen.proto` is sqlc's file and `codegen.pb.go` is generated from it; re-vendor the `.proto` and regenerate with `just proto`, never edit either by hand. `just modernize` skips `.pb.go`/`.gen.go` (like golangci skips generated files).
 7. **Example generator helpers are not named `main.go`.** The `examples` recipe runs every `examples/**/main.go`; a codegen helper (e.g. `examples/queries/generate/`) uses `gen.go` so the runner skips it while `go generate` still compiles it.
 
 ## Conventions
@@ -132,7 +132,7 @@ Always:
 - **`orm.Repo.Find(ctx)` takes no predicates** — orm reads are scope-only; complex filtering drops to `query.Select` on the same Session. Intentional.
 - **`sqlgen.Select.Joins` is `[]Expr`, not `[]string`** — so join `ON` clauses can carry bound args.
 - **A subquery renders through a `?`-emitting dialect wrapper** (`query/subquery.go`) so the *outer* query renumbers its placeholders. Don't "fix" it to render `$n` directly.
-- **`cmd/sqlc-gen-liteorm/plugin/codegen.pb.go` looks hand-written but is generated** — leave it; `just modernize` already skips it.
+- **`cmd/sqlc-gen-liteorm/plugin/codegen.pb.go` is generated** from the vendored `codegen.proto` — regenerate it with `just proto`; `just modernize` skips it.
 
 ## Last words
 

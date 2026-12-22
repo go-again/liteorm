@@ -105,7 +105,7 @@ golangci:
         echo "golangci-lint not installed; see https://golangci-lint.run"; exit 1
     fi
     cfg="$(pwd)/.golangci.yml"
-    for m in {{ mods }}; do (cd "$m" && golangci-lint run --config "$cfg" ./...); done
+    for m in {{ mods }}; do (cd "$m" && golangci-lint run --allow-parallel-runners --config "$cfg" ./...); done
     echo "golangci ok"
 
 # Run via `go run` at a pinned version (bump it deliberately; CI uses the same
@@ -166,8 +166,9 @@ vulncheck:
     for m in {{ mods }}; do (cd "$m" && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...); done
     echo "vulncheck ok"
 
-# Needs `protoc` on PATH; protoc-gen-go runs at the version that
-# cmd/sqlc-gen-liteorm/go.mod requires, matching the protobuf runtime.
+# Needs only Go: buf and protoc-gen-go run through `go run` (buf at the version
+# pinned in plugin/doc.go, protoc-gen-go at the version cmd/sqlc-gen-liteorm
+# requires, matching the protobuf runtime).
 
 # Regenerate the sqlc plugin protocol code from the vendored codegen.proto.
 proto:
