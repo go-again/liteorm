@@ -8,6 +8,7 @@ import (
 	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/unsupported"
 )
 
 // UpdateBuilder builds a multi-row UPDATE over T's table — the WHERE-based
@@ -292,7 +293,7 @@ func outputTypes[T any](d dialect.Dialect, cols []string) []string {
 // RETURNING nor OUTPUT (MySQL).
 func checkReturning(d dialect.Dialect) error {
 	if !returnsWrittenRows(d) {
-		return fmt.Errorf("query: RETURNING is not supported by the %s dialect", d.Name())
+		return unsupported.Mark(fmt.Errorf("query: RETURNING is not supported by the %s dialect", d.Name()))
 	}
 	return nil
 }

@@ -15,6 +15,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/unsupported"
 )
 
 // NormalizeFunc maps a driver error to a liteorm sentinel (or returns it as-is).
@@ -264,14 +265,14 @@ func txOpts(d dialect.Dialect, o liteorm.TxOptions) (*sql.TxOptions, error) {
 		lvl = sql.LevelReadUncommitted
 	case liteorm.IsoSnapshot:
 		if !d.Features().Has(dialect.FeatSnapshotIsolation) {
-			return nil, fmt.Errorf("liteorm: snapshot isolation is not supported on %s", d.Name())
+			return nil, unsupported.Mark(fmt.Errorf("liteorm: snapshot isolation is not supported on %s", d.Name()))
 		}
 		lvl = sql.LevelSnapshot
 	default:
 		return nil, fmt.Errorf("liteorm: unknown isolation level %q", o.IsoLevel)
 	}
 	if o.Deferrable {
-		return nil, fmt.Errorf("liteorm: deferrable transactions are not supported on %s", d.Name())
+		return nil, unsupported.Mark(fmt.Errorf("liteorm: deferrable transactions are not supported on %s", d.Name()))
 	}
 	return &sql.TxOptions{Isolation: lvl, ReadOnly: o.ReadOnly}, nil
 }

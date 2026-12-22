@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"liteorm.org/internal/unsupported"
 )
 
 // Capability interfaces are demand-driven: a backend implements one only when it
@@ -85,13 +87,13 @@ type ConnPinner interface {
 }
 
 // ErrNoConnPinning is returned by DB.RunPinned when the backend does not
-// implement ConnPinner.
-var ErrNoConnPinning = errors.New("liteorm: backend cannot pin a connection")
+// implement ConnPinner. It matches ErrUnsupported.
+var ErrNoConnPinning = unsupported.Mark(errors.New("liteorm: backend cannot pin a connection"))
 
 // ErrNoTransactions is returned by DB.Begin, DB.BeginTx and everything built on
 // them (Transaction, TransactionRetry) when the backend does not implement
-// Beginner.
-var ErrNoTransactions = errors.New("liteorm: backend does not support transactions")
+// Beginner. It matches ErrUnsupported.
+var ErrNoTransactions = unsupported.Mark(errors.New("liteorm: backend does not support transactions"))
 
 // RunPinned runs fn with a *DB bound to one dedicated connection of db's pool,
 // carrying db's dialect, logger and observers, and returns the connection to

@@ -5,6 +5,7 @@ import (
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/goclass"
+	"liteorm.org/internal/unsupported"
 )
 
 // ConflictAction is what an upsert does with a row that conflicts with an
@@ -419,7 +420,7 @@ func appendUpsert(b []byte, d dialect.Dialect, c *Conflict) ([]byte, error) {
 	case feat.Has(dialect.FeatOnDuplicateKey):
 		return appendOnDuplicateKey(b, d, c)
 	default:
-		return nil, fmt.Errorf("liteorm: dialect %q has no upsert support", d.Name())
+		return nil, unsupported.Mark(fmt.Errorf("liteorm: dialect %q has no upsert support", d.Name()))
 	}
 }
 

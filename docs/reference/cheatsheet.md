@@ -72,7 +72,7 @@ CRUD: `query.NewRepo[T](sess)` → `Insert` · `InsertMany` (bulk) · `Get` · `
 ## Errors
 
 ```go
-liteorm.ErrNoRows · ErrUnique · ErrForeignKey · ErrNotNull · ErrCheck · ErrDeadlock · ErrSerialization · ErrLockTimeout · ErrReadOnly
+liteorm.ErrNoRows · ErrUnique · ErrForeignKey · ErrNotNull · ErrCheck · ErrDeadlock · ErrSerialization · ErrLockTimeout · ErrReadOnly · ErrUnsupported
 ```
 
 Test with `errors.Is(err, …)` or the helpers: `liteorm.IsUniqueViolation` · `IsForeignKeyViolation` · `IsNotNullViolation` · `IsCheckViolation` · `IsNoRows` · `IsRetryable` (deadlock/serialization/lock timeout). See [Errors](../guides/errors.md).

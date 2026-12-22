@@ -670,6 +670,8 @@ func TestMigrateNoTxStepNeedsOneConnection(t *testing.T) {
 	m := migrate.New(db)
 	if _, err := m.Up(ctx, migs); err == nil || !strings.Contains(err.Error(), "000001_rebuild_parent.up.sql") || !strings.Contains(err.Error(), "single connection") {
 		t.Fatalf("Up = %v, want a refusal naming the file and the single-connection requirement", err)
+	} else if !errors.Is(err, liteorm.ErrUnsupported) {
+		t.Fatalf("Up = %v, want it to match liteorm.ErrUnsupported", err)
 	}
 	if c := childRows(t, db); c != 2 {
 		t.Fatalf("child rows = %d, want 2", c)

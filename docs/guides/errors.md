@@ -19,12 +19,22 @@ All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 | `liteorm.ErrSerialization` | a serialization failure (retryable) |
 | `liteorm.ErrLockTimeout` | gave up waiting for a lock (retryable) |
 | `liteorm.ErrReadOnly` | a write in a read-only transaction or database (not retryable) |
+| `liteorm.ErrUnsupported` | the backend or the dialect cannot perform the operation (matched by the two below and by every "not supported" error) |
 | `liteorm.ErrNoTransactions` | `Begin`, `BeginTx`, `Transaction` or `TransactionRetry` on a backend that does not support transactions |
 | `liteorm.ErrNoConnPinning` | `DB.RunPinned` on a backend that cannot pin a connection |
 
 `liteorm.ErrNoRows` *is* `database/sql.ErrNoRows`, so `errors.Is` against either works uniformly across backends.
 
-The last two come from the core, not from a database error: they report a capability the backend doesn't implement. The four bundled backends implement both, so you meet them only with a custom backend.
+The last three come from LiteORM, not from a database error. `ErrNoTransactions` and `ErrNoConnPinning` report a capability the backend doesn't implement; the four bundled backends implement both, so you meet them only with a custom backend.
+
+`ErrUnsupported` is the one to test in portable code: a request the backend or dialect can't carry out fails with an error that names the dialect and the missing feature and matches `liteorm.ErrUnsupported` under `errors.Is`. That covers `ErrNoTransactions` and `ErrNoConnPinning`, a builder clause or predicate the dialect lacks (`RETURNING` on MySQL, `DISTINCT ON` outside Postgres, a JSONB or array operator), an upsert on a dialect with no upsert syntax, an isolation level or `Deferrable` the backend can't begin, schema introspection or table adoption on a dialect without it, `liteorm.ExplainPlan` on a dialect with no plan form, an index predicate on a server with neither partial nor functional indexes, and a migration step that needs one connection on a backend that can't pin one. It also matches the standard library's `errors.ErrUnsupported`. These errors are refusals, raised before any SQL runs, so retrying doesn't help; take another path on that backend:
+
+```go
+rows, err := query.Update[User](db).Set("status", "archived").Filter(query.Col[int64]("id").Eq(id)).Returning(ctx)
+if errors.Is(err, liteorm.ErrUnsupported) {
+	// this dialect has no RETURNING: update, then read the rows back
+}
+```
 
 Not every backend can produce every sentinel. Test for the ones relevant to your code; an unrecognized error passes through unchanged so you can still inspect it. This is what each backend's native error maps to:
 

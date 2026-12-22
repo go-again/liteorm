@@ -114,6 +114,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/unsupported"
 )
 
 // Migration is one versioned step. A Down with no statements (empty, or only
@@ -499,7 +500,7 @@ func (m *Migrator) refuseConnScoped(mig Migration, dir direction, checks []stepC
 	}
 	for _, c := range checks {
 		if connScoped(c.words, c.inBody) {
-			return fmt.Errorf("migrate: %s: %q is connection-scoped, and a no-transaction step must run all its statements on a single connection, which this backend cannot pin (it does not implement liteorm.ConnPinner); run the Migrator on a session bound to one connection", stepLabel(mig, dir), firstLine(c.sql))
+			return unsupported.Mark(fmt.Errorf("migrate: %s: %q is connection-scoped, and a no-transaction step must run all its statements on a single connection, which this backend cannot pin (it does not implement liteorm.ConnPinner); run the Migrator on a session bound to one connection", stepLabel(mig, dir), firstLine(c.sql)))
 		}
 	}
 	return nil

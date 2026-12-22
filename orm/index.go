@@ -11,6 +11,7 @@ import (
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
+	"liteorm.org/internal/unsupported"
 )
 
 // Index is one secondary index a model declares, resolved from its field tags
@@ -427,11 +428,11 @@ func createIndexSQL(d dialect.Dialect, spec indexSpec) (string, error) {
 	b.WriteString("INDEX " + q(spec.Name) + " ON " + q(spec.Table) + " (")
 	if spec.Where != "" && !d.Features().Has(dialect.FeatPartialIndex) {
 		if !d.Features().Has(dialect.FeatFunctionalIndex) {
-			return "", fmt.Errorf("orm: index %q on %q has predicate %q, but this %s server has neither partial nor functional indexes", spec.Name, spec.Table, spec.Where, d.Name())
+			return "", unsupported.Mark(fmt.Errorf("orm: index %q on %q has predicate %q, but this %s server has neither partial nor functional indexes", spec.Name, spec.Table, spec.Where, d.Name()))
 		}
 		m := nullScope.FindStringSubmatch(canonicalSQL(spec.Where))
 		if m == nil {
-			return "", fmt.Errorf("orm: index %q on %q has predicate %q, but %s has no partial indexes", spec.Name, spec.Table, spec.Where, d.Name())
+			return "", unsupported.Mark(fmt.Errorf("orm: index %q on %q has predicate %q, but %s has no partial indexes", spec.Name, spec.Table, spec.Where, d.Name()))
 		}
 		for i, c := range spec.Columns {
 			if i > 0 {

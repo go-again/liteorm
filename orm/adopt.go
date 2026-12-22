@@ -13,6 +13,7 @@ import (
 	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/unsupported"
 )
 
 // PreviousTableNamer is implemented by a model whose table was known under other
@@ -269,7 +270,7 @@ func planAdoptions(ctx context.Context, sess liteorm.Session, targets []adoptTar
 		return nil, nil
 	}
 	if _, ok := d.(dialect.TableLister); !ok {
-		return nil, fmt.Errorf("orm: cannot adopt previous tables: dialect %q cannot list tables", d.Name())
+		return nil, unsupported.Mark(fmt.Errorf("orm: cannot adopt previous tables: dialect %q cannot list tables", d.Name()))
 	}
 	names, err := schemaTables(ctx, sess)
 	if err != nil {
@@ -344,7 +345,7 @@ func planAdoption(ctx context.Context, sess liteorm.Session, s *Schema, candidat
 	a := &adoption{from: present[0], to: s.Table}
 	d := sess.Dialect()
 	if _, ok := d.(dialect.TableRenamer); !ok {
-		return nil, fmt.Errorf("orm: cannot adopt %q as %q: dialect %q cannot rename tables", a.from, a.to, d.Name())
+		return nil, unsupported.Mark(fmt.Errorf("orm: cannot adopt %q as %q: dialect %q cannot rename tables", a.from, a.to, d.Name()))
 	}
 	if tables.has(a.to) {
 		curRows, err := hasRows(ctx, sess, a.to, nil)

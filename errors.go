@@ -3,6 +3,8 @@ package liteorm
 import (
 	"database/sql"
 	"errors"
+
+	"liteorm.org/internal/unsupported"
 )
 
 // Typed sentinels for normalized constraint/transaction errors. Callers test
@@ -10,10 +12,14 @@ import (
 // dual-wraps the sentinel and the original driver error so both errors.Is and
 // errors.As stay reachable.
 var (
-	ErrUnique     = errors.New("liteorm: unique constraint violation")
+	// ErrUnique: a write broke a unique or primary-key constraint.
+	ErrUnique = errors.New("liteorm: unique constraint violation")
+	// ErrForeignKey: a write broke a foreign-key constraint.
 	ErrForeignKey = errors.New("liteorm: foreign key constraint violation")
-	ErrNotNull    = errors.New("liteorm: not-null constraint violation")
-	ErrCheck      = errors.New("liteorm: check constraint violation")
+	// ErrNotNull: a write put NULL into a NOT NULL column.
+	ErrNotNull = errors.New("liteorm: not-null constraint violation")
+	// ErrCheck: a write broke a CHECK constraint.
+	ErrCheck = errors.New("liteorm: check constraint violation")
 	// ErrDeadlock: the database broke a deadlock by aborting this transaction
 	// (Postgres 40P01, MySQL 1213, SQL Server 1205). Retryable.
 	ErrDeadlock = errors.New("liteorm: deadlock detected")
@@ -40,6 +46,16 @@ var (
 	// fails again until the transaction or database accepts writes.
 	ErrReadOnly = errors.New("liteorm: read-only transaction or database")
 )
+
+// ErrUnsupported is matched by every error that reports an operation the
+// backend or the dialect cannot perform: ErrNoTransactions, ErrNoConnPinning,
+// and the errors for a dialect feature such as RETURNING, a set operation, an
+// isolation level or schema introspection that the dialect lacks. Those errors
+// keep their own message, naming the dialect and the feature, and match
+// ErrUnsupported under errors.Is, so portable code can branch on "not
+// available here" without matching text. It also matches the standard
+// library's errors.ErrUnsupported.
+var ErrUnsupported = unsupported.Err
 
 // ErrNoRows is returned by single-row reads that find nothing. It IS
 // database/sql.ErrNoRows so errors.Is works uniformly across backends (pgx

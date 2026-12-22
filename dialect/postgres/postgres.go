@@ -20,6 +20,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqlerr"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/unsupported"
 )
 
 // Open creates a pgx connection pool for dsn, connects to the server, and
@@ -205,7 +206,7 @@ func pgTxOpts(o liteorm.TxOptions) (pgx.TxOptions, error) {
 	case liteorm.IsoReadUncommitted:
 		opt.IsoLevel = pgx.ReadUncommitted
 	case liteorm.IsoSnapshot:
-		return opt, errors.New("postgres: snapshot isolation is not supported")
+		return opt, unsupported.Mark(errors.New("postgres: snapshot isolation is not supported"))
 	default:
 		return opt, fmt.Errorf("postgres: unknown isolation level %q", o.IsoLevel)
 	}

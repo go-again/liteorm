@@ -11,6 +11,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/unsupported"
 )
 
 // ColumnMeta describes an existing database column.
@@ -43,7 +44,7 @@ type ForeignKey struct {
 func IntrospectTables(ctx context.Context, sess liteorm.Session) ([]string, error) {
 	tl, ok := sess.Dialect().(dialect.TableLister)
 	if !ok {
-		return nil, fmt.Errorf("orm: dialect %q does not support table listing", sess.Dialect().Name())
+		return nil, unsupported.Mark(fmt.Errorf("orm: dialect %q does not support table listing", sess.Dialect().Name()))
 	}
 	rows, err := sess.QueryContext(ctx, tl.TablesQuery())
 	if err != nil {
@@ -169,7 +170,7 @@ func IntrospectForeignKeys(ctx context.Context, sess liteorm.Session) (map[strin
 func IntrospectColumns(ctx context.Context, sess liteorm.Session, table string) ([]ColumnMeta, error) {
 	intro, ok := sess.Dialect().(dialect.Introspector)
 	if !ok {
-		return nil, fmt.Errorf("orm: dialect %q does not support introspection", sess.Dialect().Name())
+		return nil, unsupported.Mark(fmt.Errorf("orm: dialect %q does not support introspection", sess.Dialect().Name()))
 	}
 	rows, err := sess.QueryContext(ctx, intro.ColumnsQuery(table))
 	if err != nil {
@@ -192,7 +193,7 @@ func IntrospectColumns(ctx context.Context, sess liteorm.Session, table string) 
 func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) ([]string, error) {
 	intro, ok := sess.Dialect().(dialect.IndexIntrospector)
 	if !ok {
-		return nil, fmt.Errorf("orm: dialect %q does not support index introspection", sess.Dialect().Name())
+		return nil, unsupported.Mark(fmt.Errorf("orm: dialect %q does not support index introspection", sess.Dialect().Name()))
 	}
 	rows, err := sess.QueryContext(ctx, intro.IndexesQuery(table))
 	if err != nil {
@@ -239,7 +240,7 @@ type IndexInfo struct {
 func IntrospectIndexDefinitions(ctx context.Context, sess liteorm.Session, table string) ([]IndexInfo, error) {
 	intro, ok := sess.Dialect().(dialect.IndexDefinitionIntrospector)
 	if !ok {
-		return nil, fmt.Errorf("orm: dialect %q does not support index definition introspection", sess.Dialect().Name())
+		return nil, unsupported.Mark(fmt.Errorf("orm: dialect %q does not support index definition introspection", sess.Dialect().Name()))
 	}
 	rows, err := sess.QueryContext(ctx, intro.IndexDefinitionsQuery(table))
 	if err != nil {

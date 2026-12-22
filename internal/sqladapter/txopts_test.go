@@ -2,6 +2,7 @@ package sqladapter
 
 import (
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 
@@ -68,5 +69,20 @@ func TestTxOpts_Snapshot(t *testing.T) {
 		if !strings.Contains(err.Error(), "not supported on "+d.Name()) {
 			t.Errorf("%s: err = %v, want it to say snapshot isolation is not supported", d.Name(), err)
 		}
+		if !errors.Is(err, liteorm.ErrUnsupported) {
+			t.Errorf("%s: err = %v, want it to match liteorm.ErrUnsupported", d.Name(), err)
+		}
+	}
+}
+
+// TestTxOpts_Deferrable: no database/sql backend has deferrable transactions,
+// so Deferrable is an error matching liteorm.ErrUnsupported.
+func TestTxOpts_Deferrable(t *testing.T) {
+	_, err := txOpts(sqlgen.MySQL, liteorm.TxOptions{Deferrable: true})
+	if want := "liteorm: deferrable transactions are not supported on mysql"; err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	if !errors.Is(err, liteorm.ErrUnsupported) {
+		t.Errorf("err = %v, want it to match liteorm.ErrUnsupported", err)
 	}
 }

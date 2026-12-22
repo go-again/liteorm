@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -50,5 +51,8 @@ func TestPgTxOpts_Snapshot(t *testing.T) {
 	_, err := pgTxOpts(liteorm.TxOptions{IsoLevel: liteorm.IsoSnapshot})
 	if err == nil || !strings.Contains(err.Error(), "postgres: snapshot isolation is not supported") {
 		t.Fatalf("err = %v, want postgres: snapshot isolation is not supported", err)
+	}
+	if !errors.Is(err, liteorm.ErrUnsupported) {
+		t.Errorf("err = %v, want it to match liteorm.ErrUnsupported", err)
 	}
 }
