@@ -16,23 +16,23 @@ import (
 	"liteorm.org/query"
 )
 
-// DeletedScope controls how soft-deleted rows are treated by reads. The default
-// (WithoutDeleted) excludes them; the scope is an explicit, nameable enum — a
-// clear opt-out without a double negative.
-type DeletedScope int
+// deletedScope selects which rows a read of a soft-delete model sees: live
+// rows (the default), every row, or only soft-deleted rows.
+type deletedScope int
 
 const (
-	WithoutDeleted DeletedScope = iota
-	IncludeDeleted
-	OnlyDeleted
+	scopeLive    deletedScope = iota // rows whose soft-delete column is NULL
+	scopeAll                         // every row, soft-deleted or not
+	scopeDeleted                     // only soft-deleted rows
 )
 
-// Repo is the declarative repository for T over a liteorm.Session. It reuses the
-// `query` front-end for reads (proving shared-core interop) and adds hooks and
-// soft-delete scoping.
+// Repo is the declarative repository for T over a liteorm.Session: model
+// writes that fire hooks and stamp auto times, and reads that honour the
+// soft-delete scope. Reads run through the query front-end on the same
+// session.
 type Repo[T any] struct {
 	sess       liteorm.Session
-	scope      DeletedScope
+	scope      deletedScope
 	selectCols []string       // if set, only these columns are written
 	omitCols   []string       // these columns are never written
 	readScopes []readScope[T] // composed onto reads (Find/First/Count/Exists)
@@ -40,30 +40,32 @@ type Repo[T any] struct {
 
 // NewRepo constructs a Repo[T] bound to sess (a *DB or a transaction).
 //
-// orm.Repo uses model-oriented verbs (Create, Delete(*T)) so hooks and the
-// soft-delete scope can fire; this differs by design from query.Repo's
-// SQL-oriented surface (Insert, Delete(id)). Reads compose a thin filter layer
-// (Where/Filter/OrderBy/Limit/Offset/Scopes) over the query builder; drop to a
-// full query.Select[T] on the same Session for joins, unions, and projections.
+// Its verbs take the model (Create, Update and Delete take a *T), so hooks and
+// the soft-delete scope can fire. Reads compose a thin filter layer
+// (Where/Filter/OrderBy/Limit/Offset/Scopes) over the query builder; use
+// query.Select[T] on the same Session for joins, unions, and projections.
 func NewRepo[T any](sess liteorm.Session) *Repo[T] { return &Repo[T]{sess: sess} }
 
 // IncludeDeleted returns a Repo view that includes soft-deleted rows.
-func (r *Repo[T]) IncludeDeleted() *Repo[T] { c := *r; c.scope = IncludeDeleted; return &c }
+func (r *Repo[T]) IncludeDeleted() *Repo[T] { c := *r; c.scope = scopeAll; return &c }
 
 // OnlyDeleted returns a Repo view that returns only soft-deleted rows.
-func (r *Repo[T]) OnlyDeleted() *Repo[T] { c := *r; c.scope = OnlyDeleted; return &c }
+func (r *Repo[T]) OnlyDeleted() *Repo[T] { c := *r; c.scope = scopeDeleted; return &c }
 
 // Select returns a Repo view whose writes (Create, Update, Save, Upsert,
-// CreateInBatches) touch only the named columns. Tokens match a column name or a
-// Go field name; a token that names neither makes the write return an error. An
-// insert also writes the caller-assigned primary-key columns, named or not; an
-// auto-increment key is generated as usual. Auto-timestamp fields are stamped in
-// memory but written only when named.
+// CreateInBatches) touch only the named columns. It scopes writes only:
+// reads through the view still load every column, so project a read with
+// query.Select[T] instead. Tokens match a column name or a Go field name; a
+// token that names neither makes the write return an error. An insert also
+// writes the caller-assigned primary-key columns, named or not; an
+// auto-increment key is generated as usual. Auto-timestamp fields are stamped
+// in memory but written only when named.
 func (r *Repo[T]) Select(cols ...string) *Repo[T] { c := *r; c.selectCols = cols; return &c }
 
 // Omit returns a Repo view whose writes never touch the named columns (matched
-// by column name or Go field name). A token that names neither makes the write
-// return an error.
+// by column name or Go field name). Like Select, it scopes writes only: reads
+// still load every column. A token that names neither makes the write return
+// an error.
 func (r *Repo[T]) Omit(cols ...string) *Repo[T] { c := *r; c.omitCols = cols; return &c }
 
 // createColumns is the schema's CreateColumns narrowed by any Select/Omit
@@ -169,23 +171,30 @@ func filterCols(cols []string, keep func(string) bool) []string {
 	return out
 }
 
-// setAutoTimes stamps time fields: an autoUpdateTime field is always set to now
-// (on create and on update); an autoCreateTime field is set only on create and
-// only when it is still zero, so a caller-provided value is preserved. A field
-// inside a nil embedded struct pointer is zero: the embed is allocated so the
-// field can be stamped.
+// setAutoTimes stamps v's autocreatetime and autoupdatetime fields: an
+// autoupdatetime field is always set to now (on create and on update); an
+// autocreatetime field is set only on create and only when it is still zero, so
+// a caller-provided value is preserved. A time field holds now itself, an
+// integer field the Unix time in its unit (on create, the autocreatetime unit
+// of a field that has both). A field inside a nil embedded struct pointer is
+// zero: the embed is allocated so the field can be stamped.
 func setAutoTimes[T any](s *Schema, v *T, onCreate bool) {
 	now := time.Now().UTC()
 	rv := reflect.ValueOf(v).Elem()
 	for _, f := range s.Fields {
-		if !f.AutoUpdate && (!onCreate || !f.AutoCreate) {
+		create := onCreate && f.AutoCreate
+		if !f.AutoUpdate && !create {
 			continue
 		}
 		fv := allocFieldByIndex(rv, f.Index)
-		if !f.AutoUpdate && !isZeroTimeField(fv) {
+		if !f.AutoUpdate && !isZeroStamp(fv) {
 			continue
 		}
-		setTimeField(fv, now)
+		unit := f.updateUnit
+		if create {
+			unit = f.createUnit
+		}
+		setStamp(fv, now, unit)
 	}
 }
 
@@ -204,7 +213,8 @@ func allocFieldByIndex(v reflect.Value, index []int) reflect.Value {
 	return v
 }
 
-func isZeroTimeField(fv reflect.Value) bool {
+// isZeroStamp reports whether fv, a time or integer field, holds no stamp yet.
+func isZeroStamp(fv reflect.Value) bool {
 	switch x := fv.Interface().(type) {
 	case time.Time:
 		return x.IsZero()
@@ -213,7 +223,25 @@ func isZeroTimeField(fv reflect.Value) bool {
 	case sql.Null[time.Time]:
 		return !x.Valid
 	}
-	return fv.Kind() == reflect.Pointer && fv.IsNil()
+	return fv.IsZero()
+}
+
+// setStamp sets fv, a field of a stampKindOf kind, to now: a time field to now
+// itself, an integer field to now as a Unix time in unit.
+func setStamp(fv reflect.Value, now time.Time, unit scan.AutoTimeUnit) {
+	if stampKindOf(fv.Type()) == stampInt {
+		if fv.Kind() == reflect.Pointer {
+			fv.Set(reflect.New(fv.Type().Elem()))
+			fv = fv.Elem()
+		}
+		if n := unit.Unix(now); fv.CanInt() {
+			fv.SetInt(n)
+		} else {
+			fv.SetUint(uint64(n))
+		}
+		return
+	}
+	setTimeField(fv, now)
 }
 
 func setTimeField(fv reflect.Value, now time.Time) {
@@ -282,8 +310,8 @@ func (r *Repo[T]) scopePredicate(s *Schema) (string, bool) {
 // softDeletePredicate renders the predicate that applies scope to s's soft-delete
 // column, qualified by alias when alias is non-empty. ok is false when s has no
 // soft-delete column or scope is IncludeDeleted (nothing to filter).
-func softDeletePredicate(d dialect.Dialect, s *Schema, scope DeletedScope, alias string) (pred string, ok bool) {
-	if s.SoftDelete == nil || scope == IncludeDeleted {
+func softDeletePredicate(d dialect.Dialect, s *Schema, scope deletedScope, alias string) (pred string, ok bool) {
+	if s.SoftDelete == nil || scope == scopeAll {
 		return "", false
 	}
 	var b []byte
@@ -292,7 +320,7 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope DeletedScope, alias
 		b = append(b, '.')
 	}
 	b = d.QuoteIdent(b, s.SoftDelete.Column)
-	if scope == OnlyDeleted {
+	if scope == scopeDeleted {
 		return string(b) + " IS NOT NULL", true
 	}
 	return string(b) + " IS NULL", true

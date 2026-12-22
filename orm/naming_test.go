@@ -28,14 +28,14 @@ func tableOf[T any](t *testing.T) string {
 	return s.Table
 }
 
-func TestUsePluralTableNames(t *testing.T) {
-	// Default (off): exact snake_case singular.
+func TestNativePluralNaming(t *testing.T) {
+	// Default (NativeNaming): exact snake_case singular.
 	if got := tableOf[plUser](t); got != "pl_user" {
 		t.Fatalf("default table name = %q, want pl_user", got)
 	}
 
-	orm.UsePluralTableNames(true)
-	t.Cleanup(func() { orm.UsePluralTableNames(false) })
+	orm.UseNamingStrategy(orm.NativePluralNaming)
+	t.Cleanup(func() { orm.UseNamingStrategy(orm.NativeNaming) })
 	// The default z->es rule gives the wrong plural for "quiz"; register the real
 	// one. (Keyed on the bare last segment, so it applies to the pl_quiz table.)
 	orm.RegisterPlural("quiz", "quizzes")
@@ -54,10 +54,10 @@ func TestUsePluralTableNames(t *testing.T) {
 		}
 	}
 
-	// Toggling back restores the singular default (the cache was reset).
-	orm.UsePluralTableNames(false)
+	// Switching back restores the singular default (the cache was reset).
+	orm.UseNamingStrategy(orm.NativeNaming)
 	if got := tableOf[plUser](t); got != "pl_user" {
-		t.Errorf("after toggle off, table name = %q, want pl_user", got)
+		t.Errorf("after switching back to NativeNaming, table name = %q, want pl_user", got)
 	}
 }
 
@@ -78,15 +78,9 @@ func TestGormNamingTableNames(t *testing.T) {
 			t.Errorf("GormNaming table name = %q, want %q", tc.got, tc.want)
 		}
 	}
-	// UsePluralTableNames is a native-naming option; GORM's plurals are unaffected.
-	orm.UsePluralTableNames(true)
-	t.Cleanup(func() { orm.UsePluralTableNames(false) })
-	if got := tableOf[HAProxyHTTPSRule](t); got != "ha_proxy_http_s_rules" {
-		t.Errorf("GormNaming with plural option = %q", got)
-	}
-	orm.UseNamingStrategy(orm.NativeNaming)
+	orm.UseNamingStrategy(orm.NativePluralNaming)
 	if got := tableOf[HAProxyHTTPSRule](t); got != "haproxy_httpsrules" {
-		t.Errorf("native plural table name = %q, want haproxy_httpsrules (unchanged)", got)
+		t.Errorf("NativePluralNaming table name = %q, want haproxy_httpsrules", got)
 	}
 }
 
@@ -343,8 +337,8 @@ type plOctopus struct{ ID int64 }
 // TestRegisterPluralRefreshesResolvedSchemas: a schema resolved before
 // RegisterPlural picks up the new plural afterwards.
 func TestRegisterPluralRefreshesResolvedSchemas(t *testing.T) {
-	orm.UsePluralTableNames(true)
-	t.Cleanup(func() { orm.UsePluralTableNames(false) })
+	orm.UseNamingStrategy(orm.NativePluralNaming)
+	t.Cleanup(func() { orm.UseNamingStrategy(orm.NativeNaming) })
 	before := tableOf[plOctopus](t)
 	orm.RegisterPlural("octopus", "octopodes")
 	if got := tableOf[plOctopus](t); got != "pl_octopodes" {

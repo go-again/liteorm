@@ -26,8 +26,8 @@ func TestPluralTableNames_OrmQueryAgree(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 
-	orm.UsePluralTableNames(true)
-	t.Cleanup(func() { orm.UsePluralTableNames(false) })
+	orm.UseNamingStrategy(orm.NativePluralNaming)
+	t.Cleanup(func() { orm.UseNamingStrategy(orm.NativeNaming) })
 
 	// orm side: provisions "plain_widgets".
 	if err := orm.AutoMigrate[plainWidget](ctx, db); err != nil {

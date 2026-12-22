@@ -39,9 +39,13 @@ var lobType = reflect.TypeFor[LOB]()
 
 // Compression selects whether (and how hard) a large-object store compresses the
 // content it writes. Levels run from fastest (least reduction) to best (most); the
-// backend codec is abstracted away. It mirrors the backend's compression levels.
-// The mode is frozen per object at allocation, and reads are mode-agnostic — raw
-// and compressed objects coexist in one store.
+// backend codec is abstracted away. The mode is frozen per object at allocation,
+// and reads are mode-agnostic — raw and compressed objects coexist in one store.
+//
+// It is a per-store setting for large-object content only. The vault package's
+// Compression (liteorm.org/dialect/sqlite/vault) is a different setting with
+// the same level names: it compresses the pages of a whole database file at
+// rest, and the two are set and typed independently.
 //
 // Compression trades CPU and memory for storage: a compressed object cannot use
 // in-place incremental I/O, so a partial write read-modify-writes its whole chunk.
@@ -53,10 +57,10 @@ type Compression int
 const (
 	CompressionNone    Compression = iota // store raw (default)
 	CompressionFastest                    // lowest latency, least reduction
-	CompressionFast
-	CompressionDefault // balanced — the recommended setting when compressing
-	CompressionBetter
-	CompressionBest // most reduction, slowest
+	CompressionFast                       // low latency, more reduction than CompressionFastest
+	CompressionDefault                    // balanced — the recommended setting when compressing
+	CompressionBetter                     // more reduction than CompressionDefault, slower
+	CompressionBest                       // most reduction, slowest
 )
 
 // compressionNames are the levels' tag tokens, indexed by level.
@@ -74,21 +78,20 @@ func (c Compression) String() string {
 // LOBField is a declared large-object column on a model: the base-table column
 // holding the object id, plus its provisioning options.
 type LOBField struct {
-	GoName      string
-	Column      string
-	Index       []int
+	GoName      string      // the Go field name
+	Column      string      // the base-table column holding the object id
+	Index       []int       // the field's index path in the model struct
 	ChunkSize   int         // 0 = backend default
 	Compression Compression // CompressionNone = store raw (default)
 	Dedup       bool        // content-addressed block deduplication for the store
 }
 
-// LOBProvisionOptions are the backend-neutral knobs for provisioning one LOB
-// store, passed to the registered provisioner. Carried as a struct so adding a
-// knob does not churn the provisioner signature.
+// LOBProvisionOptions are the backend-neutral options for provisioning one LOB
+// store, passed to the registered provisioner.
 type LOBProvisionOptions struct {
-	ChunkSize   int
-	Compression Compression
-	Dedup       bool
+	ChunkSize   int         // the chunk size in bytes; 0 = backend default
+	Compression Compression // the store's compression level
+	Dedup       bool        // content-addressed block deduplication
 }
 
 // lobProvisioner is installed by a backend that can provision object stores

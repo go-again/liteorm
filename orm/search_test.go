@@ -130,8 +130,8 @@ func (methodModel) TableName() string { return "mm" }
 
 func (methodModel) SearchIndexes() []orm.SearchIndex {
 	return []orm.SearchIndex{
-		orm.FullText("Title", "Body").WithTokenizer("porter unicode61").WithWeights(2, 1),
-		orm.Vector("Embedding", 8).WithMetric(orm.Cosine).WithSync(orm.SyncHooks),
+		orm.FullTextIndex("Title", "Body").WithTokenizer("porter unicode61").WithWeights(2, 1),
+		orm.VectorIndex("Embedding", 8).WithMetric(orm.Cosine).WithSync(orm.SyncHooks),
 	}
 }
 
@@ -173,7 +173,7 @@ type mergeModel struct {
 func (mergeModel) TableName() string { return "mm2" }
 
 func (mergeModel) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.Vector("Embedding", 16).Named("mm2_vec")} // overrides the tag's dim 4
+	return []orm.SearchIndex{orm.VectorIndex("Embedding", 16).WithName("mm2_vec")} // overrides the tag's dim 4
 }
 
 func TestSearchMerge_MethodWins(t *testing.T) {
@@ -207,7 +207,7 @@ type methodCollide struct {
 func (methodCollide) TableName() string { return "mc" }
 
 func (methodCollide) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.FullText("Title"), orm.FullText("Body")}
+	return []orm.SearchIndex{orm.FullTextIndex("Title"), orm.FullTextIndex("Body")}
 }
 
 type methodCollideNamed struct {
@@ -219,7 +219,7 @@ type methodCollideNamed struct {
 func (methodCollideNamed) TableName() string { return "mcn" }
 
 func (methodCollideNamed) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.FullText("Title"), orm.FullText("Body").Named("mcn_body_fts")}
+	return []orm.SearchIndex{orm.FullTextIndex("Title"), orm.FullTextIndex("Body").WithName("mcn_body_fts")}
 }
 
 // methodCollideTag declares a tag index and two method indexes sharing its
@@ -233,7 +233,7 @@ type methodCollideTag struct {
 func (methodCollideTag) TableName() string { return "mct" }
 
 func (methodCollideTag) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.FullText("Title", "Body"), orm.FullText("Body").Named("mct_fts")}
+	return []orm.SearchIndex{orm.FullTextIndex("Title", "Body"), orm.FullTextIndex("Body").WithName("mct_fts")}
 }
 
 func TestSearchMethodNameCollision(t *testing.T) {
@@ -241,7 +241,7 @@ func TestSearchMethodNameCollision(t *testing.T) {
 	if err == nil {
 		t.Fatal("two method indexes named mc_fts: want an error")
 	}
-	for _, want := range []string{"mc_fts", "[Title]", "[Body]", "Named"} {
+	for _, want := range []string{"mc_fts", "[Title]", "[Body]", "WithName"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}
@@ -318,7 +318,7 @@ type badFieldModel struct {
 
 func (badFieldModel) TableName() string { return "bad_field" }
 func (badFieldModel) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.FullText("Nope")}
+	return []orm.SearchIndex{orm.FullTextIndex("Nope")}
 }
 
 type badWeightsModel struct {
@@ -329,7 +329,7 @@ type badWeightsModel struct {
 
 func (badWeightsModel) TableName() string { return "bad_weights" }
 func (badWeightsModel) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.FullText("Title", "Body").WithWeights(1, 2, 3)}
+	return []orm.SearchIndex{orm.FullTextIndex("Title", "Body").WithWeights(1, 2, 3)}
 }
 
 type badVecFieldsModel struct {
@@ -479,7 +479,7 @@ type ftsHooksMethod struct {
 
 func (ftsHooksMethod) TableName() string { return "fts_hooks_method" }
 func (ftsHooksMethod) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.FullText("Title", "Body").WithSync(orm.SyncHooks)}
+	return []orm.SearchIndex{orm.FullTextIndex("Title", "Body").WithSync(orm.SyncHooks)}
 }
 
 // A full-text index is kept in sync by triggers only: hook sync, by tag or by
@@ -514,7 +514,7 @@ type ftsContentlessMethod struct {
 
 func (ftsContentlessMethod) TableName() string { return "fts_contentless_method" }
 func (ftsContentlessMethod) SearchIndexes() []orm.SearchIndex {
-	ix := orm.FullText("Title")
+	ix := orm.FullTextIndex("Title")
 	ix.Content = orm.FTSContentless
 	return []orm.SearchIndex{ix}
 }
@@ -532,7 +532,7 @@ type vecBadMetric struct {
 
 func (vecBadMetric) TableName() string { return "vec_bad_metric" }
 func (vecBadMetric) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.Vector("Emb", 4).WithMetric(orm.Metric(9))}
+	return []orm.SearchIndex{orm.VectorIndex("Emb", 4).WithMetric(orm.Metric(9))}
 }
 
 type ftsBadDetail struct {
@@ -542,7 +542,7 @@ type ftsBadDetail struct {
 
 func (ftsBadDetail) TableName() string { return "fts_bad_detail" }
 func (ftsBadDetail) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.FullText("Title").WithDetail(orm.FTSDetail(9))}
+	return []orm.SearchIndex{orm.FullTextIndex("Title").WithDetail(orm.FTSDetail(9))}
 }
 
 type ftsBadContent struct {
@@ -552,7 +552,7 @@ type ftsBadContent struct {
 
 func (ftsBadContent) TableName() string { return "fts_bad_content" }
 func (ftsBadContent) SearchIndexes() []orm.SearchIndex {
-	ix := orm.FullText("Title")
+	ix := orm.FullTextIndex("Title")
 	ix.Content = orm.FTSContent(9)
 	return []orm.SearchIndex{ix}
 }
@@ -564,7 +564,7 @@ type vecBadEncoding struct {
 
 func (vecBadEncoding) TableName() string { return "vec_bad_encoding" }
 func (vecBadEncoding) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.Vector("Emb", 4).WithEncoding(orm.VectorEncoding(9))}
+	return []orm.SearchIndex{orm.VectorIndex("Emb", 4).WithEncoding(orm.VectorEncoding(9))}
 }
 
 type vecBadSync struct {
@@ -574,7 +574,7 @@ type vecBadSync struct {
 
 func (vecBadSync) TableName() string { return "vec_bad_sync" }
 func (vecBadSync) SearchIndexes() []orm.SearchIndex {
-	return []orm.SearchIndex{orm.Vector("Emb", 4).WithSync(orm.SyncMode(9))}
+	return []orm.SearchIndex{orm.VectorIndex("Emb", 4).WithSync(orm.SyncMode(9))}
 }
 
 type vecBadKind struct {
@@ -584,7 +584,7 @@ type vecBadKind struct {
 
 func (vecBadKind) TableName() string { return "vec_bad_kind" }
 func (vecBadKind) SearchIndexes() []orm.SearchIndex {
-	ix := orm.Vector("Emb", 4)
+	ix := orm.VectorIndex("Emb", 4)
 	ix.Kind = 9
 	return []orm.SearchIndex{ix}
 }
@@ -659,8 +659,8 @@ type typedOptsMethod struct {
 func (typedOptsMethod) TableName() string { return "typed_opts_method" }
 func (typedOptsMethod) SearchIndexes() []orm.SearchIndex {
 	return []orm.SearchIndex{
-		orm.FullText("Title").WithDetail(orm.FTSDetailNone),
-		orm.Vector("Emb", 8).WithMetric(orm.Hamming).WithEncoding(orm.VectorEncodingBit),
+		orm.FullTextIndex("Title").WithDetail(orm.FTSDetailNone),
+		orm.VectorIndex("Emb", 8).WithMetric(orm.Hamming).WithEncoding(orm.VectorEncodingBit),
 	}
 }
 

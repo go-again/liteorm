@@ -108,12 +108,12 @@ Move those tables with a reviewable migration instead.
 
 ## Inspecting and diffing the live schema
 
-`orm.IntrospectColumns` lists the existing columns of a table through the dialect's introspection capability. It returns an empty slice for a table that does not exist.
+`orm.IntrospectColumns` lists the names and types of the existing columns of a table through the dialect's introspection capability, as `orm.ColumnInfo` values; `orm.IntrospectColumnsFull` fills in each column's nullability, default and primary-key position too. Both return an empty slice for a table that does not exist.
 
 ```go
 cols, err := orm.IntrospectColumns(ctx, sess, "users")
 for _, c := range cols {
-	fmt.Println(c.Name, c.Type) // ColumnMeta{Name, Type}
+	fmt.Println(c.Name, c.Type)
 }
 ```
 
@@ -132,7 +132,7 @@ if ch.Empty() {
 // ch.RemovedIndexes — live indexes no model index matches (destructive to drop)
 ```
 
-`Added` and `AddedIndexes` are what `AutoMigrate` would apply; `Removed`, `Changed`, `ChangedIndexes` and `RemovedIndexes` are what it will never touch. `orm.IntrospectIndexDefinitions` returns the live side of the index comparison — each index's name, ordered columns, uniqueness, predicate, and whether it backs a `UNIQUE` constraint. Type-change detection canonicalizes both the model's type and the live catalog type before comparing, so cross-dialect spelling differences (`BIGSERIAL` vs `bigint`, `VARCHAR(255)` vs `varchar`, `TINYINT(1)` vs `tinyint`) don't register as spurious changes. Width and precision are ignored (`VARCHAR(100)` vs `VARCHAR(255)` is no change), except on MySQL, where a time column's fractional-seconds precision and the `BLOB` size are part of the type: a `DATETIME` or `BLOB` column for a field that `AutoMigrate` creates as `DATETIME(6)` or `LONGBLOB` is reported in `Changed` (see [column types](../reference/dialects.md#times)). It is deliberately conservative: when a type can't be canonicalized confidently it reports *no* change, because a missed change is a harmless reviewable no-op while a false one churns migrations.
+`Added` and `AddedIndexes` are what `AutoMigrate` would apply; `Removed`, `Changed`, `ChangedIndexes` and `RemovedIndexes` are what it will never touch. `orm.IntrospectIndexes` returns the live side of the index comparison — each index's name, ordered columns, uniqueness, predicate, and whether it backs a `UNIQUE` constraint. Type-change detection canonicalizes both the model's type and the live catalog type before comparing, so cross-dialect spelling differences (`BIGSERIAL` vs `bigint`, `VARCHAR(255)` vs `varchar`, `TINYINT(1)` vs `tinyint`) don't register as spurious changes. Width and precision are ignored (`VARCHAR(100)` vs `VARCHAR(255)` is no change), except on MySQL, where a time column's fractional-seconds precision and the `BLOB` size are part of the type: a `DATETIME` or `BLOB` column for a field that `AutoMigrate` creates as `DATETIME(6)` or `LONGBLOB` is reported in `Changed` (see [column types](../reference/dialects.md#times)). It is deliberately conservative: when a type can't be canonicalized confidently it reports *no* change, because a missed change is a harmless reviewable no-op while a false one churns migrations.
 
 ## Generating a reviewable migration
 

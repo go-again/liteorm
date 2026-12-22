@@ -19,7 +19,7 @@ import (
 type loadOpts struct {
 	where []sqlgen.Expr
 	order []string
-	scope DeletedScope // WithoutDeleted (the zero value) or IncludeDeleted
+	scope deletedScope // scopeLive (the zero value) or scopeAll
 }
 
 // LoadOption customizes the batched children query of Load and LoadPath: a filter
@@ -46,7 +46,7 @@ func LoadOrderBy(terms ...string) LoadOption {
 // relation kind (has-many, has-one, belongs-to, many-to-many) and, in LoadPath,
 // to every segment of the path.
 func LoadIncludeDeleted() LoadOption {
-	return func(o *loadOpts) { o.scope = IncludeDeleted }
+	return func(o *loadOpts) { o.scope = scopeAll }
 }
 
 func buildLoadOpts(opts []LoadOption) loadOpts {
@@ -111,7 +111,7 @@ func Load[P any, C any](ctx context.Context, sess liteorm.Session, parents []P, 
 // JOIN <join> AS j ON j.<targetFK> = <target>.<targetKey> WHERE j.<ownerFK> IN
 // (…) [AND <soft-delete scope>]". The target columns are those a read of the
 // target fills (as Repo reads select them), qualified by the target table.
-func m2mQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, scope DeletedScope) (string, []any, error) {
+func m2mQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, scope deletedScope) (string, []any, error) {
 	const joinAlias = "j"
 	qualified := func(table, col string) string {
 		return string(d.QuoteIdent(append(d.QuoteIdent(nil, table), '.'), col))
@@ -206,7 +206,10 @@ func m2mLink[P any, C any](sess liteorm.Session, field string) (rel *Relation, o
 // table needs a primary key or unique constraint over those two columns, which
 // AutoMigrate creates. Both sides must already exist: a nil or zero-key owner, or
 // a nil or zero-key target (named by its position), is an error returned before
-// any link is inserted.
+// any link is inserted. Each link is one statement; on a *liteorm.DB several
+// links are inserted in one transaction, so a rejected link leaves none of them.
+// On any other session, such as a transaction, the enclosing transaction decides
+// what a failure undoes.
 func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field string, owner *P, targets ...*C) error {
 	rel, okField, tkField, d, err := m2mLink[P, C](sess, field)
 	if err != nil {
@@ -225,27 +228,30 @@ func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 		return err
 	}
 	cols := []string{rel.OwnerFK, rel.TargetFK}
-	for _, tk := range keys {
-		ins := sqlgen.Insert{
-			Table:      rel.JoinTable,
-			Columns:    cols,
-			Rows:       [][]any{{ownerKey, tk}},
-			OnConflict: &sqlgen.Conflict{Columns: cols, Action: sqlgen.ConflictDoNothing},
+	return atomically(ctx, sess, len(keys) > 1, func(sess liteorm.Session) error {
+		for _, tk := range keys {
+			ins := sqlgen.Insert{
+				Table:      rel.JoinTable,
+				Columns:    cols,
+				Rows:       [][]any{{ownerKey, tk}},
+				OnConflict: &sqlgen.Conflict{Columns: cols, Action: sqlgen.ConflictDoNothing},
+			}
+			q, args, err := ins.Build(d)
+			if err != nil {
+				return err
+			}
+			if _, err := sess.ExecContext(ctx, q, args...); err != nil {
+				return err
+			}
 		}
-		q, args, berr := ins.Build(d)
-		if berr != nil {
-			return berr
-		}
-		if _, err := sess.ExecContext(ctx, q, args...); err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // Detach removes many-to-many links from owner to each target. Removing a link
 // that does not exist is a no-op. A nil owner, or a nil target (named by its
-// position), is an error returned before any link is removed.
+// position), is an error returned before any link is removed. Several links are
+// removed in one transaction on a *liteorm.DB, as Attach inserts them.
 func Detach[P any, C any](ctx context.Context, sess liteorm.Session, field string, owner *P, targets ...*C) error {
 	rel, okField, tkField, d, err := m2mLink[P, C](sess, field)
 	if err != nil {
@@ -261,20 +267,22 @@ func Detach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 	ownerKey := reflect.ValueOf(owner).Elem().FieldByIndex(okField.Index).Interface()
 	ofk := string(d.QuoteIdent(nil, rel.OwnerFK))
 	tfk := string(d.QuoteIdent(nil, rel.TargetFK))
-	for _, tgt := range targets {
-		tk := reflect.ValueOf(tgt).Elem().FieldByIndex(tkField.Index).Interface()
-		del := sqlgen.Delete{Table: rel.JoinTable, Where: []sqlgen.Expr{
-			{SQL: ofk + " = ? AND " + tfk + " = ?", Args: []any{ownerKey, tk}},
-		}}
-		q, args, berr := del.Build(d)
-		if berr != nil {
-			return berr
+	return atomically(ctx, sess, len(targets) > 1, func(sess liteorm.Session) error {
+		for _, tgt := range targets {
+			tk := reflect.ValueOf(tgt).Elem().FieldByIndex(tkField.Index).Interface()
+			del := sqlgen.Delete{Table: rel.JoinTable, Where: []sqlgen.Expr{
+				{SQL: ofk + " = ? AND " + tfk + " = ?", Args: []any{ownerKey, tk}},
+			}}
+			q, args, err := del.Build(d)
+			if err != nil {
+				return err
+			}
+			if _, err := sess.ExecContext(ctx, q, args...); err != nil {
+				return err
+			}
 		}
-		if _, err := sess.ExecContext(ctx, q, args...); err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func (s *Schema) fieldByColumn(col string) *Field {

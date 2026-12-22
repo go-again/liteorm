@@ -347,7 +347,7 @@ func TestGormFixtureAdoptedUnderNewName(t *testing.T) {
 	if n, err := orm.NewRepo[gfRenamedSnippet](db).Count(ctx); err != nil || n != 1 {
 		t.Fatalf("rows in the adopted table = %d, %v; want 1", n, err)
 	}
-	live, err := orm.IntrospectIndexDefinitions(ctx, db, "snippets")
+	live, err := orm.IntrospectIndexes(ctx, db, "snippets")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -98,11 +98,20 @@ func TestNativeNamingUnchanged(t *testing.T) {
 	if got := NativeNaming.Table("ALBSnippet"); got != "albsnippet" {
 		t.Errorf("NativeNaming.Table(ALBSnippet) = %q", got)
 	}
-	SetPluralTableNames(true)
-	defer SetPluralTableNames(false)
 	for in, want := range map[string]string{"ALBSnippet": "albsnippets", "ChatMsg": "chat_msgs", "Category": "categories", "Person": "people", "HAProxyHTTPSRule": "haproxy_httpsrules"} {
-		if got := NativeNaming.Table(in); got != want {
-			t.Errorf("plural NativeNaming.Table(%q) = %q, want %q", in, got, want)
+		if got := NativePluralNaming.Table(in); got != want {
+			t.Errorf("NativePluralNaming.Table(%q) = %q, want %q", in, got, want)
+		}
+		if got := NativePluralNaming.Column(in); got != NativeNaming.Column(in) {
+			t.Errorf("NativePluralNaming.Column(%q) = %q, want the native %q", in, got, NativeNaming.Column(in))
+		}
+	}
+}
+
+func TestNamingString(t *testing.T) {
+	for n, want := range map[Naming]string{NativeNaming: "native", NativePluralNaming: "native-plural", GormNaming: "gorm", 7: "Naming(7)"} {
+		if got := n.String(); got != want {
+			t.Errorf("Naming(%d).String() = %q, want %q", n, got, want)
 		}
 	}
 }
@@ -183,9 +192,9 @@ func TestGenerationAdvancesOnNamingChange(t *testing.T) {
 		t.Error("SetNaming did not advance the generation")
 	}
 	g = Generation()
-	SetPluralTableNames(false)
+	SetNaming(NativeNaming)
 	if Generation() == g {
-		t.Error("SetPluralTableNames did not advance the generation")
+		t.Error("setting the same strategy again did not advance the generation")
 	}
 }
 

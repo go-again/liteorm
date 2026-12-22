@@ -97,7 +97,7 @@ func TestFlagOptionValues(t *testing.T) {
 		typ       reflect.Type
 		on        func(*Field) bool
 	}{
-		{"pk", "primaryKey", reflect.TypeFor[string](), func(f *Field) bool { return f.PK }},
+		{"pk", "primaryKey", reflect.TypeFor[string](), func(f *Field) bool { return f.PrimaryKey }},
 		{"notnull", "not null", reflect.TypeFor[string](), func(f *Field) bool { return f.NotNull }},
 		{"autocreatetime", "autoCreateTime", reflect.TypeFor[time.Time](), func(f *Field) bool { return f.AutoCreate }},
 		{"autoupdatetime", "autoUpdateTime", reflect.TypeFor[time.Time](), func(f *Field) bool { return f.AutoUpdate }},
@@ -153,12 +153,12 @@ func TestAutoIncrementFlagValues(t *testing.T) {
 			{Name: "ID", Type: reflect.TypeFor[int64](), Tag: reflect.StructTag(tag)},
 			{Name: "T", Type: reflect.TypeFor[string]()},
 		}))
-		if err != nil || !s.Fields[0].PK {
+		if err != nil || !s.Fields[0].PrimaryKey {
 			t.Errorf("%s: %v, want a primary key", tag, err)
 			continue
 		}
-		if f := s.Fields[0]; f.Auto != want || f.dialField.AutoIncrement != want {
-			t.Errorf("%s: Auto = %v, want %v", tag, f.Auto, want)
+		if f := s.Fields[0]; f.AutoIncrement != want || f.dialField.AutoIncrement != want {
+			t.Errorf("%s: Auto = %v, want %v", tag, f.AutoIncrement, want)
 		}
 	}
 }

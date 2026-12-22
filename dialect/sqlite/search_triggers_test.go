@@ -22,8 +22,8 @@ func (trigDoc) TableName() string { return "trig_docs" }
 
 func (trigDoc) SearchIndexes() []orm.SearchIndex {
 	return []orm.SearchIndex{
-		orm.FullText("Title"),
-		orm.Vector("Embedding", 3).WithMetric(orm.L2),
+		orm.FullTextIndex("Title"),
+		orm.VectorIndex("Embedding", 3).WithMetric(orm.L2),
 	}
 }
 

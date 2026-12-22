@@ -30,14 +30,14 @@ By default the table name is the snake_case of the type name — `Post` maps to 
 | --- | --- |
 | one type's table name set exactly | give it a `TableName() string` method |
 | gorm's exact table names (`ALBSnippet` → `alb_snippets`, `Person` → `people`) | call `orm.UseNamingStrategy(orm.GormNaming)` once at startup |
-| plurals of the native snake_case (`Post` → `posts`) | call `orm.UsePluralTableNames(true)` once at startup |
+| plurals of the native snake_case (`Post` → `posts`) | call `orm.UseNamingStrategy(orm.NativePluralNaming)` once at startup |
 | an irregular plural the pluralizer misses | `orm.RegisterPlural("quiz", "quizzes")` |
 
 ```go
 func (Post) TableName() string { return "posts" } // always wins
 ```
 
-A per-type `TableName()` always beats the process-wide setting. The table name follows the naming strategy only, never gorm tags, so a gorm model under the default strategy needs a `TableName()` (the [gorm porter](codegen.md#the-gorm-porter) writes them) or `GormNaming`. `UsePluralTableNames` pluralizes the native snake_case and is not gorm-exact (`ALBSnippet` → `albsnippets`, where gorm has `alb_snippets`); it has no effect under `GormNaming`. Both settings apply to the `orm` and `query` front-ends (they share the naming resolver), so call them once before any model is used. `RegisterPlural` inflects only the last snake_case segment under native naming, so register the bare word (`person`, which also covers `blog_person`); under `GormNaming` a registered word extends gorm's irregular plurals and matches the end of the table name.
+A per-type `TableName()` always beats the process-wide setting. The table name follows the naming strategy only, never gorm tags, so a gorm model under the default strategy needs a `TableName()` (the [gorm porter](codegen.md#the-gorm-porter) writes them) or `GormNaming`. `NativePluralNaming` pluralizes the native snake_case and is not gorm-exact (`ALBSnippet` → `albsnippets`, where gorm has `alb_snippets`). The strategy applies to the `orm` and `query` front-ends (they share the naming resolver), so set it once before any model is used; it prints as `native`, `native-plural` or `gorm`. `RegisterPlural` inflects only the last snake_case segment under native naming, so register the bare word (`person`, which also covers `blog_person`); under `GormNaming` a registered word extends gorm's irregular plurals and matches the end of the table name.
 
 ## Primary keys and auto-increment
 
@@ -86,12 +86,14 @@ There is no naming magic here — the tag is the switch, so the column can be ca
 
 ## Timestamp columns
 
-`autocreatetime` and `autoupdatetime` opt a `time.Time`, `sql.NullTime`, `sql.Null[time.Time]`, or `*time.Time` field into automatic stamping — created-time on `Create`, updated-time on `Create`, `Update`, a soft `Delete` and `Restore` ([stamping rules](declaring-models.md#timestamp-stamping)). These are explicit tags, not name-based magic; a field named `CreatedAt` does nothing special until you tag it:
+`autocreatetime` and `autoupdatetime` opt a time field (`time.Time`, `sql.NullTime`, `sql.Null[time.Time]`, `*time.Time`) or an integer field into automatic stamping — created-time on `Create`, updated-time on `Create`, `Update`, a soft `Delete` and `Restore` ([stamping rules](declaring-models.md#timestamp-stamping)). An integer field holds the Unix time in seconds, or in milliseconds or nanoseconds with `autocreatetime:milli` / `autocreatetime:nano`. Under `NativeNaming` these are explicit tags, not name-based magic; a field named `CreatedAt` does nothing special until you tag it:
 
 ```go
 CreatedAt time.Time `orm:"created_at,autocreatetime"`
 UpdatedAt time.Time `orm:"updated_at,autoupdatetime"`
 ```
+
+Under `GormNaming`, as in gorm, an untagged `CreatedAt` is stamped on create and an untagged `UpdatedAt` on create and update, when the field is a time or an integer; `autocreatetime:false` (or `autoupdatetime:false`) opts such a field out.
 
 ## Where to next
 

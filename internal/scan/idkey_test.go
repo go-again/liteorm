@@ -70,7 +70,7 @@ func TestIDKeyBesideGormPrimaryKey(t *testing.T) {
 		auto := ""
 		for _, f := range s.PKs {
 			pks = append(pks, f.Column)
-			if f.Auto {
+			if f.AutoIncrement {
 				auto = f.Column
 			}
 		}

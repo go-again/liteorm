@@ -58,21 +58,21 @@ func (k RelKind) ToMany() bool { return k == RelHasMany || k == RelManyToMany }
 
 // Field is a scalar column in a model schema.
 type Field struct {
-	GoName     string
-	Column     string
-	Index      []int
-	PK         bool
-	Auto       bool
-	NotNull    bool
-	Unique     bool   // the column alone carries a unique index (see Schema.Indexes)
-	HasIndex   bool   // the column is part of a non-unique index (see Schema.Indexes)
-	IndexName  string // name of the first non-unique index the column is part of
-	HasDefault bool
-	Default    string
-	SoftDelete bool
-	AutoCreate bool   // set to now() on Create (autoCreateTime)
-	AutoUpdate bool   // set to now() on Create, Update, soft Delete and Restore (autoUpdateTime)
-	Check      string // CHECK constraint expression, if any
+	GoName        string // the Go field name
+	Column        string // the column name
+	Index         []int  // the field's index path in the model struct, through embeds (reflect.Value.FieldByIndex)
+	PrimaryKey    bool   // the column is (part of) the primary key
+	AutoIncrement bool   // the database assigns the column's value on insert
+	NotNull       bool   // the column is NOT NULL
+	Unique        bool   // the column alone carries a unique index (see Schema.Indexes)
+	HasIndex      bool   // the column is part of a non-unique index (see Schema.Indexes)
+	IndexName     string // name of the first non-unique index the column is part of
+	HasDefault    bool   // the column declares a default (Default)
+	Default       string // the column default's SQL, when HasDefault
+	SoftDelete    bool   // the column is the model's soft-delete timestamp
+	AutoCreate    bool   // set to now() on Create when zero (autocreatetime)
+	AutoUpdate    bool   // set to now() on Create, Update, soft Delete and Restore (autoupdatetime)
+	Check         string // CHECK constraint expression, if any
 	// Readable, Creatable, Updatable and Writable are the field's read and write
 	// permissions (orm "readonly"/"writeonly", gorm "->"/"<-"). Reads leave a field
 	// that is not Readable at its zero value; filters on it stay valid. Creatable:
@@ -84,10 +84,12 @@ type Field struct {
 	Creatable  bool
 	Updatable  bool
 	Writable   bool
-	Size       int    // text length ("size:"); 0 is the dialect's default, negative ("size:max") is no limit
-	NoMigrate  bool   // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
-	Codec      string // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
-	sqlType    string // explicit type override (orm/gorm "type:"), else dialect-derived
+	Size       int               // text length ("size:"); 0 is the dialect's default, negative ("size:max") is no limit
+	NoMigrate  bool              // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
+	Codec      string            // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
+	createUnit scan.AutoTimeUnit // the unit an integer AutoCreate field is stamped in
+	updateUnit scan.AutoTimeUnit // the unit an integer AutoUpdate field is stamped in
+	sqlType    string            // explicit type override (orm/gorm "type:"), else dialect-derived
 	dialField  dialect.Field
 	indexDecls []indexDecl // index memberships from the tag, grouped by resolveIndexes
 	idxErr     error       // an index tag that can't be honoured, surfaced by resolveIndexes
@@ -99,13 +101,13 @@ type Field struct {
 // the target's columns as its Repo reads do. For many-to-many, JoinTable links
 // OwnerKey<-OwnerFK and TargetFK->TargetKey, loaded in one JOIN query.
 type Relation struct {
-	GoName     string
-	Kind       RelKind
-	Target     reflect.Type
-	OwnerKey   string
-	TargetKey  string
-	Index      []int
-	Constraint bool // belongs-to: emit an FK constraint (opt-in via `constraint:fk`)
+	GoName     string       // the relation field's Go name
+	Kind       RelKind      // has-many, belongs-to, many-to-many or has-one
+	Target     reflect.Type // the target model's struct type
+	OwnerKey   string       // the owner's join column
+	TargetKey  string       // the target's join column
+	Index      []int        // the relation field's index path in the owner struct
+	Constraint bool         // belongs-to: emit an FK constraint (opt-in via `constraint:fk`)
 
 	// many-to-many only:
 	JoinTable string
@@ -116,8 +118,8 @@ type Relation struct {
 	// (PolymorphicType) constrained to PolymorphicValue, so one table can be owned
 	// by several owner types. TargetKey is then the owner-id column. Empty for a
 	// non-polymorphic relation.
-	PolymorphicType  string
-	PolymorphicValue string
+	PolymorphicType  string // the target's owner-type column
+	PolymorphicValue string // the value PolymorphicType holds for this owner
 }
 
 // Schema is a model's resolved metadata. The value returned by SchemaOf /
@@ -126,13 +128,13 @@ type Relation struct {
 // unsupported. To change LOB chunk size / compression per database, pass
 // AutoMigrate's WithLOBChunkSize / WithLOBCompression options instead.
 type Schema struct {
-	Type       reflect.Type
-	Table      string
-	Fields     []*Field
-	PKs        []*Field // the primary-key columns, in declaration order (composite = >1)
-	PK         *Field   // the single PK when there is exactly one; nil for a composite key
-	SoftDelete *Field
-	Relations  map[string]*Relation
+	Type       reflect.Type         // the model's struct type
+	Table      string               // the table name
+	Fields     []*Field             // the scalar columns, in declaration order through embeds
+	PKs        []*Field             // the primary-key columns, in declaration order (composite = >1)
+	PK         *Field               // the single PK when there is exactly one; nil for a composite key
+	SoftDelete *Field               // the soft-delete column; nil for a model without one
+	Relations  map[string]*Relation // the associations, by Go field name
 	// SearchIndexes are the model's full-text / vector sidecars, collected from
 	// `vector`/`fts` struct tags and the optional SearchIndexes method. Empty for
 	// a model with no search indexes.
@@ -159,7 +161,7 @@ func (s *Schema) CreateColumns() []string {
 // (orm "readonly", gorm "->" or "<-:false") and gorm create-only fields
 // ("<-:create") are left out.
 func (s *Schema) UpdateColumns() []string {
-	return s.writeColumns(func(f *Field) bool { return !f.PK && f.Updatable })
+	return s.writeColumns(func(f *Field) bool { return !f.PrimaryKey && f.Updatable })
 }
 
 // writeColumns returns the writable, non-auto-increment columns whose field
@@ -167,7 +169,7 @@ func (s *Schema) UpdateColumns() []string {
 func (s *Schema) writeColumns(keep func(*Field) bool) []string {
 	var out []string
 	for _, f := range s.Fields {
-		if !f.Auto && f.Writable && keep(f) {
+		if !f.AutoIncrement && f.Writable && keep(f) {
 			out = append(out, f.Column)
 		}
 	}
@@ -236,7 +238,7 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 		// A composite key is never auto-increment — its parts are caller-assigned.
 		// (The bare-`int64`-PK convention marks them auto; undo that for composites.)
 		for _, pk := range s.PKs {
-			pk.Auto = false
+			pk.AutoIncrement = false
 			pk.dialField.AutoIncrement = false
 		}
 	}
@@ -331,6 +333,9 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 			return err
 		}
 	}
+	if err := resolveAutoTimes(sf, &m); err != nil {
+		return fmt.Errorf("orm: model %s: %w", s.Type.Name(), err)
+	}
 	if m.noMigrate {
 		var clash string
 		switch {
@@ -369,9 +374,10 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 	}
 	f := &Field{
 		GoName: sf.Name, Column: col, Index: idx,
-		PK: ci.PK, Auto: ci.Auto, NotNull: notNull,
+		PrimaryKey: ci.PK, AutoIncrement: ci.Auto, NotNull: notNull,
 		HasDefault: m.hasDef, Default: m.def, SoftDelete: m.softDelete,
-		AutoCreate: m.autoCreate, AutoUpdate: m.autoUpdate, Check: m.check,
+		AutoCreate: m.autoCreate.on, AutoUpdate: m.autoUpdate.on, Check: m.check,
+		createUnit: m.autoCreate.unit, updateUnit: m.autoUpdate.unit,
 		Readable: m.access.Read, Creatable: m.access.Create, Updatable: m.access.Update,
 		Writable: m.access.Create || m.access.Update, Size: m.size,
 		NoMigrate:  m.noMigrate,
@@ -385,7 +391,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		},
 	}
 	s.Fields = append(s.Fields, f)
-	if f.PK {
+	if f.PrimaryKey {
 		s.PKs = append(s.PKs, f)
 	}
 	if f.SoftDelete {
@@ -470,13 +476,21 @@ func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 func tableName(t reflect.Type) string { return scan.TableNameOf(t) }
 
 type fieldMeta struct {
-	notNull, softDelete, hasDef, autoCreate, autoUpdate bool
-	noMigrate                                           bool
-	access                                              scan.Access
-	def, typeOverride, check                            string
-	size                                                int
-	indexes                                             []indexDecl
-	indexErr                                            error
+	notNull, softDelete, hasDef, noMigrate bool
+	autoCreate, autoUpdate                 autoTime
+	access                                 scan.Access
+	def, typeOverride, check               string
+	size                                   int
+	indexes                                []indexDecl
+	indexErr                               error
+}
+
+// autoTime is a field's autocreatetime or autoupdatetime option.
+type autoTime struct {
+	on   bool
+	set  bool              // the tag gives the option, on or off
+	unit scan.AutoTimeUnit // the unit an integer field is stamped in
+	opt  string            // the option as written when it names a unit, else ""
 }
 
 // columnOptions returns the options of a column field's orm tag, else of its
@@ -523,10 +537,23 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 				return m, fmt.Errorf("field %s: size %q is not an integer or max", sf.Name, o.Value)
 			}
 			m.size = n
-		case scan.OptAutoCreateTime:
-			m.autoCreate = o.On()
-		case scan.OptAutoUpdateTime:
-			m.autoUpdate = o.On()
+		case scan.OptAutoCreateTime, scan.OptAutoUpdateTime:
+			on, unit, named, err := scan.ParseAutoTime(o)
+			if err != nil {
+				if kind != scan.TagGorm {
+					return m, fmt.Errorf("field %s: %s: %w", sf.Name, o, err)
+				}
+				on = true // a gorm tag stamps seconds for any other value
+			}
+			at := autoTime{on: on, set: true, unit: unit}
+			if on && named {
+				at.opt = o.String()
+			}
+			if o.Key == scan.OptAutoCreateTime {
+				m.autoCreate = at
+			} else {
+				m.autoUpdate = at
+			}
 		case scan.OptCheck:
 			m.check = o.Value
 			if kind == scan.TagGorm {
@@ -545,6 +572,95 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 	return m, nil
 }
 
+// stampKind is how a field holds an autocreatetime or autoupdatetime stamp.
+type stampKind uint8
+
+const (
+	stampNone stampKind = iota // the field can't hold one
+	stampTime                  // the time itself
+	stampInt                   // the Unix time, in a unit
+)
+
+// stampTimeTypes are the time types a stamp is stored in as is.
+var stampTimeTypes = []reflect.Type{
+	reflect.TypeFor[time.Time](),
+	reflect.TypeFor[*time.Time](),
+	reflect.TypeFor[sql.NullTime](),
+	reflect.TypeFor[sql.Null[time.Time]](),
+}
+
+// stampKindOf returns how a field of type t holds a stamp: a time type of
+// stampTimeTypes, an integer or a pointer to one, or neither.
+func stampKindOf(t reflect.Type) stampKind {
+	if slices.Contains(stampTimeTypes, t) {
+		return stampTime
+	}
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return stampInt
+	}
+	return stampNone
+}
+
+// autoTimeByName are the field names stamped under GormNaming without an
+// autocreatetime or autoupdatetime option: CreatedAt on create, UpdatedAt on
+// create and update.
+const (
+	createdAtField = "CreatedAt"
+	updatedAtField = "UpdatedAt"
+)
+
+// resolveAutoTimes settles m's stamps for sf. Under GormNaming an untagged
+// CreatedAt or UpdatedAt field of a time or integer type is stamped by name;
+// an autocreatetime or autoupdatetime option, on or off, decides instead. A
+// stamp needs a time or integer field, a unit needs an integer one, and the
+// integer must hold the Unix time in its unit: 32 bits for seconds, 64 for
+// milliseconds and nanoseconds.
+func resolveAutoTimes(sf reflect.StructField, m *fieldMeta) error {
+	kind := stampKindOf(sf.Type)
+	if kind != stampNone && scan.ActiveNaming() == scan.GormNaming {
+		if sf.Name == createdAtField && !m.autoCreate.set {
+			m.autoCreate.on = true
+		}
+		if sf.Name == updatedAtField && !m.autoUpdate.set {
+			m.autoUpdate.on = true
+		}
+	}
+	for _, at := range []struct {
+		autoTime
+		key scan.OptKey
+	}{{m.autoCreate, scan.OptAutoCreateTime}, {m.autoUpdate, scan.OptAutoUpdateTime}} {
+		if !at.on {
+			continue
+		}
+		switch kind {
+		case stampNone:
+			return fmt.Errorf("field %s: %s needs a time or integer field, not %s", sf.Name, at.key, sf.Type)
+		case stampTime:
+			if at.opt != "" {
+				return fmt.Errorf("field %s: %s: a unit applies to an integer field; a %s field stores the time itself", sf.Name, at.opt, sf.Type)
+			}
+		case stampInt:
+			t := sf.Type
+			if t.Kind() == reflect.Pointer {
+				t = t.Elem()
+			}
+			need := 64
+			if at.unit == scan.AutoTimeSeconds {
+				need = 32
+			}
+			if t.Bits() < need {
+				return fmt.Errorf("field %s: %s: a %s field can't hold the Unix time in %s; use a %d-bit integer", sf.Name, at.key, sf.Type, at.unit, need)
+			}
+		}
+	}
+	return nil
+}
+
 // validateCodecs fails schema build (and so AutoMigrate) loudly when a field
 // names a codec that is not registered, or names one on a primary-key column —
 // naming the field — rather than silently storing the raw Go value or
@@ -560,7 +676,7 @@ func validateCodecs(s *Schema) error {
 		if f.Codec == "" {
 			continue
 		}
-		if f.PK {
+		if f.PrimaryKey {
 			return fmt.Errorf("orm: field %s.%s is a primary key and cannot use codec %q (identity columns are matched raw; encode/encrypt only value columns)", s.Table, f.GoName, f.Codec)
 		}
 		if _, ok := codec.Get(f.Codec); !ok {

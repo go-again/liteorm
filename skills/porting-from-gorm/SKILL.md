@@ -30,7 +30,7 @@ Gorm tags are translated by the same resolver the orm tag uses, column names inc
 orm.UseNamingStrategy(orm.GormNaming) // once at startup, before any model is used
 ```
 
-`GormNaming` reproduces gorm's default `NamingStrategy` for every model: columns, and gorm's plural table names (`ALBSnippet` → `alb_snippets`, `HAProxyHTTPSRule` → `ha_proxy_http_s_rules`, `Person` → `people`). Under the default `NativeNaming`, table names stay singular native snake_case: give each model a `TableName()` (as above) — table names do not follow gorm tags. `orm.UsePluralTableNames(true)` is not gorm-exact (`albsnippets`).
+`GormNaming` reproduces gorm's default `NamingStrategy` for every model: columns, and gorm's plural table names (`ALBSnippet` → `alb_snippets`, `HAProxyHTTPSRule` → `ha_proxy_http_s_rules`, `Person` → `people`). Under the default `NativeNaming`, table names stay singular native snake_case: give each model a `TableName()` (as above) — table names do not follow gorm tags. `orm.NativePluralNaming` is not gorm-exact (`albsnippets`).
 
 **Relation keys.** An inferred key has a native and a gorm candidate (`ALBSnippet` → `albsnippet_id` / `alb_snippet_id`; `GPU` → `gpu_id` / `gp_uid`, since gorm names it like a field `GPUID`). Under the default strategy whichever exists on the key-holding model wins; neither or both is an error naming both (fix with `fk:`). Under `GormNaming` only gorm's candidate counts.
 
@@ -79,7 +79,8 @@ Tag translation (a sample):
 | `-` / `-:all` | `-` |
 | `-:migration` | `nomigrate` (read and written; `AutoMigrate` never creates the column) |
 | `-:` / any other `-:<value>` (gorm leaves the field alone) | dropped, with a note: the field stays an ordinary column |
-| `autoCreateTime` / `autoUpdateTime` | `autocreatetime` / `autoupdatetime`; on an integer field (gorm stamps Unix seconds, `:milli`/`:nano` ms/ns) with a note: orm stamps only time fields, so set it in a hook or use `time.Time` + `codec:unixtime` |
+| `autoCreateTime` / `autoUpdateTime` (`:milli` / `:nano`) | `autocreatetime` / `autoupdatetime`, keeping the unit on an integer field (stamped with the Unix time in s / ms / ns, as gorm does); a unit on a time field is dropped with a note (orm rejects it there) |
+| untagged `CreatedAt` / `UpdatedAt` (time or integer; gorm stamps them by name) | `autocreatetime` / `autoupdatetime` added, so the port stamps under either naming strategy (orm stamps them by name only under `GormNaming`); `autoCreateTime:false` → `autocreatetime:false` |
 | `many2many:t` | `m2m:t` |
 | `foreignKey:c` / `references:c` | `fk:c` / `references:c` |
 | `serializer:json` (or `gob`, `unixtime`, a registered codec) | `codec:json` |
@@ -94,7 +95,7 @@ Tag translation (a sample):
 | `Preload("A").Preload("B")` | Separate `orm.Load` calls; for a nested path use `orm.LoadPath(ctx, sess, roots, "A.B")` (or `Preloader.With("A.B")`) — one batched query per segment. |
 | Soft delete hidden automatically + `Unscoped()` | Default reads also hide deleted rows, but the opt-outs are explicit: `IncludeDeleted()` / `OnlyDeleted()` / `ForceDelete`. |
 | `gorm.DeletedAt` field type | `sql.NullTime` with the `soft_delete` tag. |
-| Pluralized table names by default | Opt-in: `orm.UseNamingStrategy(orm.GormNaming)` gives gorm's exact table and column names globally. Otherwise `snake_case(TypeName)` singular, or pin with `TableName()`. (`orm.UsePluralTableNames(true)` pluralizes native snake_case — not gorm-exact for acronyms.) |
+| Pluralized table names by default | Opt-in: `orm.UseNamingStrategy(orm.GormNaming)` gives gorm's exact table and column names globally. Otherwise `snake_case(TypeName)` singular, or pin with `TableName()`. (`orm.UseNamingStrategy(orm.NativePluralNaming)` pluralizes native snake_case — not gorm-exact for acronyms.) |
 | Existing gorm database whose table name now differs (new `TableName()`, or not using `GormNaming`) | Declare gorm's name so `AutoMigrate` renames that table instead of creating an empty one: `func (User) PreviousTableNames() []string { return []string{"users"} }`, or `orm.AutoMigrate[User](ctx, db, orm.WithPreviousTableNames("users"))`. An empty new table left by an earlier run is dropped first; a new table with rows → error, never a merge. |
 | Every tag token is an option (`primaryKey;autoIncrement`) | In `orm:"..."` the first token is the column name: `orm:"id,pk,autoincrement"` or `orm:",pk,autoincrement"`. `orm:"pk,autoincrement"` / `orm:"type:text"` fail with a did-you-mean error before any DDL. A column named like an option: `orm:"column:index"`. |
 | Shared `index:<name>` / `uniqueIndex:<name>` = one composite index | Same: one composite index, ordered by `priority:` then field order. Unsupported index sub-options are a schema error, never part of the name. |

@@ -25,7 +25,7 @@ type Index struct {
 	// Columns are the indexed columns in key order: ascending priority, ties in
 	// field declaration order.
 	Columns []string
-	Unique  bool
+	Unique  bool // a unique index
 	// Where is an explicit partial-index predicate (raw SQL from a gorm
 	// `where:` index option), empty for none.
 	Where string

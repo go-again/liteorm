@@ -189,10 +189,12 @@ tags.Create(ctx, &dbTag)
 rel, _ := orm.Assoc[Post, Tag](db, "Tags", &p1)
 rel.Append(ctx, &goTag, &dbTag) // link both tags to p1
 n, _ := rel.Count(ctx)          // 2
-rel.Delete(ctx, &goTag)         // unlink one
+rel.Delete(ctx, &goTag)         // unlink one (the tag row stays)
 rel.Replace(ctx, &dbTag)        // the set becomes exactly {dbTag}
 rel.Clear(ctx)                  // unlink all
 ```
+
+`Association.Delete` and `Clear` detach: they remove links and never delete a target row, whatever the relation kind. Deleting the rows themselves is `Repo.Delete`.
 
 The relation kinds behave as you'd expect:
 
@@ -201,7 +203,7 @@ The relation kinds behave as you'd expect:
 - **Has-one** — the same foreign-key path as has-many, but to-one: `Replace(target)` is the natural setter (it detaches the previous target and points the new one at the owner), `Clear` detaches it, and `Count` is 0 or 1.
 - **Polymorphic has-many / has-one** — as above, but `Append` also stamps the owner-type column, and `Delete` / `Clear` / `Count` are scoped to it, so writes for one owner type never touch another's rows.
 
-`Replace` is atomic: on a `*liteorm.DB` it clears and appends in one transaction, so if the append fails the original links stay in place. Inside your own transaction it runs on that transaction, and your commit or rollback decides. A has-many or has-one `Append` or `Delete` over more targets than one statement can bind is split into several statements, which on a `*liteorm.DB` run in one transaction too.
+`Replace` is atomic: on a `*liteorm.DB` it clears and appends in one transaction, so if the append fails the original links stay in place. Inside your own transaction it runs on that transaction, and your commit or rollback decides. A write that takes several statements runs in one transaction on a `*liteorm.DB` too, so a link the database rejects leaves none of the others: a many-to-many `Append`, `Attach` or `Detach` of several targets (one statement per link), and a has-many or has-one `Append` or `Delete` over more targets than one statement can bind.
 
 Every write and `Count` needs an owner: a nil owner is an error, and so is a nil target, named by its position, returned before anything is written. `Append`, `Replace` and `Attach` also reject an owner or target with a zero key, since linking one that was never created would point rows at nothing.
 

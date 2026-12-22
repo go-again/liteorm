@@ -21,8 +21,8 @@ type Article struct {
 
 func (Article) SearchIndexes() []orm.SearchIndex {
 	return []orm.SearchIndex{
-		orm.FullText("Title", "Body"),
-		orm.Vector("Embedding", 384).WithMetric(orm.Cosine),
+		orm.FullTextIndex("Title", "Body"),
+		orm.VectorIndex("Embedding", 384).WithMetric(orm.Cosine),
 	}
 }
 
@@ -47,7 +47,7 @@ for _, h := range near { use(h.Model, h.Score) }
 - `SearchIndexes() []orm.SearchIndex` — full power: multi-column full-text, `WithWeights`, tokenizer/prefix/detail.
 - Tags for the common case: `vec:"dim=384;metric=cosine"` on the embedding, `fts:"tokenize=porter unicode61"` on a text field (`fts5:` is an alias).
 - Tag keys (`;`-separated `key=value`): `vec:` takes `dim` (required), `metric` (`cosine` default, `l2`, `l1`, `hamming`), `encoding` (`float32` default, `int8`, `bit`), `table`, `sync`. `fts:` takes `tokenize` (`+` for a space), `detail` (`full|column|none`), `prefix` (`2,3`), `weights`, `table`, `sync=triggers`, and `external=true` / `contentless=false` (full-text is always external-content). Any other key is a schema error naming the field and key.
-- Both declared: a method index replaces a tag index with the same sidecar name. Two method indexes resolving to one name (two `orm.FullText(...)` both default to `<table>_fts`) are a schema error naming both — give the extra one `.Named("...")`.
+- Both declared: a method index replaces a tag index with the same sidecar name. Two method indexes resolving to one name (two `orm.FullTextIndex(...)` both default to `<table>_fts`) are a schema error naming both — give the extra one `.WithName("...")`.
 
 ### Sync mode (`.WithSync(...)`)
 
@@ -78,7 +78,7 @@ fused, _ := search.Hybrid(ctx, v, f, queryEmb, search.Term("software"), 4) // []
 docs, _ := search.Fetch[Doc](ctx, db, keys)                 // or FetchScored from []Scored; preserves order
 ```
 
-Query builders (re-exported, no gosqlite import): `Term`, `Phrase`, `Prefix`, `And`, `Or`, `Not`, `Near`, `Column`, `RawQuery` (FTS5 syntax passed through). Metrics: `orm.Cosine` (the default via `orm.Vector(...)`), `orm.L2`, `orm.L1`, `orm.Hamming`; `orm.Metric` and `search.Metric` are the same type (`dialect.VectorMetric`). Typed index options: `WithDetail(orm.FTSDetailFull|FTSDetailColumn|FTSDetailNone)`, `WithEncoding(orm.VectorEncodingFloat32|VectorEncodingInt8|VectorEncodingBit)`, `Content` = `orm.FTSContentExternal` (the only supported mode). RRF tuning (`search.FusionOption`): `search.WithK(60)`, `search.WithWeights(wVec, wText)`.
+Query builders (re-exported, no gosqlite import): `Term`, `Phrase`, `Prefix`, `And`, `Or`, `Not`, `Near`, `Column`, `RawQuery` (FTS5 syntax passed through). Metrics: `orm.Cosine` (the default via `orm.VectorIndex(...)`), `orm.L2`, `orm.L1`, `orm.Hamming`; `orm.Metric` and `search.Metric` are the same type (`dialect.VectorMetric`). Typed index options: `WithDetail(orm.FTSDetailFull|FTSDetailColumn|FTSDetailNone)`, `WithEncoding(orm.VectorEncodingFloat32|VectorEncodingInt8|VectorEncodingBit)`, `Content` = `orm.FTSContentExternal` (the only supported mode). RRF tuning (`search.FusionOption`): `search.WithK(60)`, `search.WithWeights(wVec, wText)`.
 
 ### Custom projection: `*SQL` + `query.Raw[T]`
 

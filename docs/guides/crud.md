@@ -74,7 +74,7 @@ found, err := posts.FirstOrInit(ctx, &p, query.Col[string]("slug").Eq("hello"))
 
 ## Partial writes: Updates, Select, Omit
 
-`Updates` writes only the columns you name (matched by column or Go field name); with no columns it is a full `Update`. `Select` and `Omit` return a scoped Repo *view* that narrows which columns any write touches, so one struct can drive a partial write without zeroing the columns you leave out:
+`Updates` writes only the columns you name (matched by column or Go field name) — it is `Select(cols...).Update` — and with no columns it is a full `Update`. `Select` and `Omit` return a scoped Repo *view* that narrows which columns any write touches, so one struct can drive a partial write without zeroing the columns you leave out. They scope writes only: a read through the view still loads every column; to load fewer columns, project the read with `query.Select[T](sess).Project(...)`:
 
 ```go
 // write only the named columns

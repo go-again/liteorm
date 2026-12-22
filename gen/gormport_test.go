@@ -32,7 +32,7 @@ func TestPortGormContent(t *testing.T) {
 		{"ID", "primaryKey:false", false, "id,pk:false"},
 		{"Ref", "column:id;autoIncrement:false", false, "id,noauto"},
 		{"Num", "primaryKey:false;autoIncrement:false;not null:false;unique:false", false, ""},
-		{"Made", "autoCreateTime:false;autoUpdateTime:milli", false, "made,autoupdatetime"},
+		{"Made", "autoCreateTime:false;autoUpdateTime:milli", false, "made,autoupdatetime:milli"},
 		{"Part", "embedded:false", false, "part,embedded"},
 		{"Name", "not null;size:255;default:anon", false, "name,notnull,size:255,default:anon"},
 		{"Secret", "->:false;<-", false, "secret,writeonly"},
@@ -107,13 +107,13 @@ func TestPortSourceResolvesLikeOriginal(t *testing.T) {
 	orig, ported := resolve(src), resolve(out)
 	for i, o := range orig.Fields {
 		p := ported.Fields[i]
-		if o.PK != p.PK || o.Auto != p.Auto || o.Column != p.Column || o.Default != p.Default || o.NotNull != p.NotNull || o.NoMigrate != p.NoMigrate || o.Check != p.Check {
+		if o.PrimaryKey != p.PrimaryKey || o.AutoIncrement != p.AutoIncrement || o.Column != p.Column || o.Default != p.Default || o.NotNull != p.NotNull || o.NoMigrate != p.NoMigrate || o.Check != p.Check {
 			t.Errorf("field %s: original %+v, ported %+v\n%s", o.GoName, *o, *p, out)
 		}
 	}
 	for name, ok := range map[string]bool{
-		"ID":    ported.Fields[0].PK && !ported.Fields[0].Auto,
-		"Num":   !ported.Fields[4].PK && !ported.Fields[4].NotNull,
+		"ID":    ported.Fields[0].PrimaryKey && !ported.Fields[0].AutoIncrement,
+		"Num":   !ported.Fields[4].PrimaryKey && !ported.Fields[4].NotNull,
 		"Sep":   ported.Fields[1].Default == "'a;b'",
 		"Cache": ported.Fields[2].NoMigrate,
 		"Price": ported.Fields[3].Check == "price > 0",
@@ -1506,18 +1506,17 @@ func TestPortSourceIDIgnoreBesideGormKey(t *testing.T) {
 	}
 }
 
-// gorm stamps an integer autoCreateTime/autoUpdateTime field with the Unix
-// time (seconds, or milliseconds / nanoseconds for :milli / :nano), which orm
-// does not do: the port keeps the flag and notes it with gorm's unit, while a
-// time field ports without a note.
-func TestPortSourceIntegerAutoTimeNotes(t *testing.T) {
+// An autoCreateTime/autoUpdateTime flag ports with its unit on an integer
+// field, which orm stamps with the Unix time in that unit, and without one on a
+// time field, where gorm ignores the unit and orm rejects it.
+func TestPortSourceAutoTimeUnits(t *testing.T) {
 	src := "package models\n\nimport (\n\t\"database/sql\"\n\t\"time\"\n)\n\ntype Epoch = int64\n\n" +
 		"type Event struct {\n" +
 		"\tID      int64\n" +
 		"\tCreated int64      `gorm:\"autoCreateTime\"`\n" +
 		"\tTouched *uint64    `gorm:\"autoUpdateTime:milli\"`\n" +
 		"\tNano    Epoch      `gorm:\"autoCreateTime:nano\"`\n" +
-		"\tKept    int64      `gorm:\"autoCreateTime;type:decimal(20,0)\"`\n" +
+		"\tKept    int64      `gorm:\"autoCreateTime:milli;type:decimal(20,0)\"`\n" +
 		"\tOff     int64      `gorm:\"autoCreateTime:false\"`\n" +
 		"\tAt      time.Time  `gorm:\"autoCreateTime:milli\"`\n" +
 		"\tPtr     *time.Time `gorm:\"autoUpdateTime\"`\n" +
@@ -1527,26 +1526,72 @@ func TestPortSourceIntegerAutoTimeNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	byField := map[string][]string{}
-	for _, n := range notes {
-		if strings.Contains(n.Message, "Unix time") {
-			field := strings.Fields(n.Message)[0]
-			byField[strings.TrimSuffix(field, ":")] = append(byField[strings.TrimSuffix(field, ":")], n.Message)
-		}
-	}
-	for field, unit := range map[string]string{"Created": "seconds", "Touched": "milliseconds", "Nano": "nanoseconds", "Kept": "seconds"} {
-		if len(byField[field]) != 1 || !strings.Contains(byField[field][0], unit) {
-			t.Errorf("%s: notes %q, want one naming %s", field, byField[field], unit)
-		}
-	}
-	for _, field := range []string{"ID", "Off", "At", "Ptr", "Null"} {
-		if len(byField[field]) != 0 {
-			t.Errorf("%s: unexpected note %q", field, byField[field])
-		}
-	}
-	for _, want := range []string{`orm:"created,autocreatetime"`, `orm:"touched,autoupdatetime"`, `orm:"at,autocreatetime"`} {
+	for _, want := range []string{
+		`orm:"created,autocreatetime"`, `orm:"touched,autoupdatetime:milli"`, `orm:"nano,autocreatetime:nano"`,
+		`gorm:"autoCreateTime:milli;type:decimal(20,0)"`, `orm:"at,autocreatetime"`, `orm:"ptr,autoupdatetime"`,
+		`orm:"null,autoupdatetime"`,
+	} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("ported source missing %s\n%s", want, out)
+		}
+	}
+	if strings.Contains(string(out), "Off     int64      `") {
+		t.Errorf("Off kept a tag, want none\n%s", out)
+	}
+	var unitNotes []string
+	for _, n := range notes {
+		if strings.Contains(n.Message, "Unix time") || strings.Contains(n.Message, "unit") {
+			unitNotes = append(unitNotes, n.Message)
+		}
+	}
+	slices.Sort(unitNotes)
+	want := []string{
+		`At: dropped the unit of autocreatetime:milli: gorm ignores it on a time field, and orm rejects it there`,
+		`Null: dropped the unit of autoupdatetime:nano: gorm ignores it on a time field, and orm rejects it there`,
+	}
+	if !slices.Equal(unitNotes, want) {
+		t.Errorf("unit notes = %q, want %q", unitNotes, want)
+	}
+}
+
+// gorm stamps an untagged CreatedAt (on create) and UpdatedAt (on create and
+// update) of a time or integer type by name; the port spells the flag out, so
+// the model stamps them under either naming strategy. A tag that turns the flag
+// off ports the opt-out, which GormNaming would otherwise override by name.
+func TestPortSourceAutoTimeByName(t *testing.T) {
+	src := "package models\n\nimport \"time\"\n\n" +
+		"type Stamps struct {\n" +
+		"\tCreatedAt time.Time\n" +
+		"\tUpdatedAt int64 `gorm:\"index\"`\n" +
+		"}\n\n" +
+		"type Post struct {\n" +
+		"\tID int64\n" +
+		"\tStamps\n" +
+		"}\n\n" +
+		"type Note struct {\n" +
+		"\tID        int64\n" +
+		"\tCreatedAt time.Time `gorm:\"autoCreateTime:false\"`\n" +
+		"\tUpdatedAt int64     `gorm:\"type:decimal(20,0)\"`\n" +
+		"}\n\n" +
+		"type Label struct {\n" +
+		"\tID        int64\n" +
+		"\tCreatedAt string\n" +
+		"\tUpdatedAt *time.Time `orm:\"updated_at\"`\n" +
+		"}\n"
+	out, _, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"CreatedAt time.Time `orm:\"created_at,autocreatetime\"`",
+		"UpdatedAt int64     `orm:\"updated_at,index,autoupdatetime\"`",
+		"UpdatedAt int64     `gorm:\"type:decimal(20,0);autoUpdateTime\"`",
+		"CreatedAt time.Time `orm:\"created_at,autocreatetime:false\"`",
+		"CreatedAt string\n",
+		"UpdatedAt *time.Time `orm:\"updated_at\"`",
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("ported source missing %q\n%s", want, out)
 		}
 	}
 }

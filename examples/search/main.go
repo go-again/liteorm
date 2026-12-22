@@ -46,8 +46,8 @@ func (Article) TableName() string { return "articles" }
 
 func (Article) SearchIndexes() []orm.SearchIndex {
 	return []orm.SearchIndex{
-		orm.FullText("Title", "Body"),
-		orm.Vector("Embedding", 5).WithMetric(orm.Cosine),
+		orm.FullTextIndex("Title", "Body"),
+		orm.VectorIndex("Embedding", 5).WithMetric(orm.Cosine),
 	}
 	// Equivalently, declare per-field tags: Title/Body with `fts:"..."` and the
 	// embedding with `vec:"dim=5;metric=cosine"`.

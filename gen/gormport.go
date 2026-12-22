@@ -206,6 +206,9 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 		if isModel && p.decls.idLosesKey(st, field) {
 			content = joinOptions(cmp.Or(content, "id"), string(scan.OptPK)+":false")
 		}
+		if opt := p.decls.autoTimeByName(field, ""); opt != "" {
+			content = joinOptions(cmp.Or(content, scan.GormNaming.Column(field.Names[0].Name)), opt)
+		}
 		if content != "" {
 			plan.retag, plan.tag = true, rewriteTag(field.Tag, content)
 		}
@@ -216,14 +219,31 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 	// the schema; such a field keeps its gorm tag, which the orm package reads
 	// natively (see gormTagKept).
 	fieldName := field.Names[0].Name
-	timeNotes := p.decls.integerAutoTimeNotes(fieldName, field.Type, gormContent)
+	stampsInt := p.decls.isIntegerType(field.Type)
+	byName := ""
+	if isModel || p.decls.mixins[st] != "" {
+		byName = p.decls.autoTimeByName(field, gormContent)
+	}
 	if reason := gormTagKept(gormContent); reason != "" && !plan.softDelete {
-		plan.notes = append([]string{fmt.Sprintf("kept the gorm tag on %s: %s", fieldName, reason)}, timeNotes...)
+		plan.notes = []string{fmt.Sprintf("kept the gorm tag on %s: %s", fieldName, reason)}
+		if !stampsInt {
+			for _, u := range autoTimeUnits(gormContent) {
+				plan.notes = append(plan.notes, fmt.Sprintf("%s: remove the unit of %s from the gorm tag: gorm ignores it on a time field, and orm rejects it there", fieldName, u))
+			}
+		}
+		if byName != "" {
+			plan.retag, plan.tag = true, appendGormOption(field.Tag, gormByNameOption[scan.OptKey(byName)])
+		}
 		return plan
 	}
 
 	content, notes := portGormContent(fieldName, gormContent, plan.softDelete)
-	notes = append(notes, timeNotes...)
+	if !stampsInt {
+		for _, u := range autoTimeUnits(gormContent) {
+			notes = append(notes, fmt.Sprintf("%s: dropped the unit of %s: gorm ignores it on a time field, and orm rejects it there", fieldName, u))
+		}
+		content = dropAutoTimeUnits(content)
+	}
 	use := fieldUse(field)
 	column := use == useSerialized || use == useRelation && !p.decls.isRelation(field, gormContent)
 	if !column && content != scan.ColumnSkip {
@@ -232,6 +252,9 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 	}
 	if isModel && column && p.decls.idLosesKey(st, field) {
 		content = joinOptions(cmp.Or(content, "id"), string(scan.OptPK)+":false")
+	}
+	if column && byName != "" && content != scan.ColumnSkip {
+		content = joinOptions(cmp.Or(content, scan.GormNaming.Column(fieldName)), byName)
 	}
 	if isModel && use == useRelation && content != scan.ColumnSkip && !explicitRelationKeys(gormContent) {
 		if fk := relationFK(model, st, field, p.decls); fk != "" {
@@ -245,37 +268,131 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 	return plan
 }
 
-// integerAutoTimeNotes notes each autoCreateTime or autoUpdateTime the gorm tag
-// gormContent turns on for fieldName, a field of type t, when t is an integer
-// type: gorm stamps such a field with the Unix time, in seconds or, for the
-// values milli and nano, milliseconds and nanoseconds, while orm stamps only
-// time fields, so the ported flag leaves it as the application wrote it.
-func (d *typeDecls) integerAutoTimeNotes(fieldName string, t ast.Expr, gormContent string) []string {
-	if !d.isIntegerType(t) {
-		return nil
+// autoTimeByName returns the orm option that spells out gorm's by-name stamp
+// for field, a column of a model or of a struct embedded in one: GORM stamps an
+// untagged CreatedAt on create and UpdatedAt on create and update when the
+// field is a time or an integer. The option is autocreatetime or
+// autoupdatetime when gormContent does not set it, and its opt-out
+// (autocreatetime:false) when gormContent turns it off, since orm stamps those
+// fields by name under GormNaming. It is "" for any other field, for one whose
+// gorm tag turns the flag on (portGormContent ports that), and for one with an
+// orm or db tag, which is no longer read as gorm's.
+func (d *typeDecls) autoTimeByName(field *ast.Field, gormContent string) string {
+	if len(field.Names) != 1 {
+		return ""
 	}
-	var notes []string
+	var key scan.OptKey
+	switch field.Names[0].Name {
+	case "CreatedAt":
+		key = scan.OptAutoCreateTime
+	case "UpdatedAt":
+		key = scan.OptAutoUpdateTime
+	default:
+		return ""
+	}
+	if !d.isIntegerType(field.Type) && !d.isTimeType(field.Type) {
+		return ""
+	}
+	for _, kind := range []scan.TagKind{scan.TagORM, scan.TagDB} {
+		if _, ok := tagLookup(field, kind); ok {
+			return ""
+		}
+	}
+	set := ""
 	for _, e := range gormEntries(gormContent) {
-		if e.key != scan.OptAutoCreateTime && e.key != scan.OptAutoUpdateTime || !(scan.Option{Value: e.value, HasValue: e.hasValue}).On() {
+		if e.key == key {
+			set = e.raw
+			if on, _, _, err := scan.ParseAutoTime(scan.Option{Value: e.value, HasValue: e.hasValue}); err == nil && !on {
+				set = string(key) + ":false"
+			}
+		}
+	}
+	switch {
+	case set == "":
+		return string(key)
+	case strings.HasSuffix(set, ":false"):
+		return set
+	}
+	return ""
+}
+
+// autoTimeUnitValue is the orm tag value of each unit an autocreatetime or
+// autoupdatetime option can name.
+var autoTimeUnitValue = map[scan.AutoTimeUnit]string{
+	scan.AutoTimeMillis: scan.AutoTimeMilli,
+	scan.AutoTimeNanos:  scan.AutoTimeNano,
+}
+
+// gormByNameOption is the gorm spelling of each by-name stamp option, which a
+// field that keeps its gorm tag gets appended to it.
+var gormByNameOption = map[scan.OptKey]string{
+	scan.OptAutoCreateTime: "autoCreateTime",
+	scan.OptAutoUpdateTime: "autoUpdateTime",
+}
+
+// autoTimeUnits returns each autoCreateTime or autoUpdateTime entry of
+// gormContent that names a unit (milli or nano), as written.
+func autoTimeUnits(gormContent string) []string {
+	var out []string
+	for _, e := range gormEntries(gormContent) {
+		if e.key != scan.OptAutoCreateTime && e.key != scan.OptAutoUpdateTime {
 			continue
 		}
-		unit, when, hook := "seconds", "on create", "a BeforeCreate hook"
-		switch strings.ToLower(e.value) {
-		case "milli":
-			unit = "milliseconds"
-		case "nano":
-			unit = "nanoseconds"
+		if _, _, unit, _ := scan.ParseAutoTime(scan.Option{Value: e.value, HasValue: e.hasValue}); unit {
+			out = append(out, e.String())
 		}
-		if e.key == scan.OptAutoUpdateTime {
-			when, hook = "on create and update", "BeforeCreate and BeforeUpdate hooks"
-		}
-		alt := ""
-		if unit == "seconds" {
-			alt = ", or make the field a time.Time tagged codec:unixtime, which orm stamps and stores in seconds"
-		}
-		notes = append(notes, fmt.Sprintf("%s: gorm stamps this integer field with the Unix time in %s %s, but orm stamps %s only on a time field (time.Time, *time.Time, sql.NullTime) and leaves an integer field as written: set it in %s%s", fieldName, unit, when, e.key, hook, alt))
 	}
-	return notes
+	return out
+}
+
+// dropAutoTimeUnits removes the unit from each autocreatetime or
+// autoupdatetime option of the orm tag content, leaving the bare flag.
+func dropAutoTimeUnits(content string) string {
+	parts := strings.Split(content, ",")
+	for i, p := range parts {
+		k, _, _ := strings.Cut(p, ":")
+		if i > 0 && (scan.OptionKey(k) == scan.OptAutoCreateTime || scan.OptionKey(k) == scan.OptAutoUpdateTime) && !strings.HasSuffix(p, ":false") {
+			parts[i] = k
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+// appendGormOption returns the struct tag literal with opt appended to its
+// gorm tag's content.
+func appendGormOption(tag *ast.BasicLit, opt string) string {
+	inner, _ := strconv.Unquote(tag.Value)
+	out := make([]string, 0, 4)
+	for _, p := range parseStructTagPairs(inner) {
+		v := p.value
+		if scan.TagKind(p.key) == scan.TagGorm {
+			v = strings.TrimSuffix(v, ";") + ";" + opt
+		}
+		out = append(out, fmt.Sprintf("%s:%q", p.key, v))
+	}
+	return "`" + strings.Join(out, " ") + "`"
+}
+
+// isTimeType reports whether t is time.Time, *time.Time or sql.NullTime,
+// through local type aliases.
+func (d *typeDecls) isTimeType(t ast.Expr) bool {
+	for {
+		switch x := t.(type) {
+		case *ast.StarExpr:
+			t = x.X
+		case *ast.Ident:
+			target, ok := d.aliases[x.Name]
+			if !ok {
+				return false
+			}
+			t = target
+		case *ast.SelectorExpr:
+			pkg, ok := x.X.(*ast.Ident)
+			return ok && (pkg.Name == "time" && x.Sel.Name == "Time" || pkg.Name == "sql" && x.Sel.Name == "NullTime")
+		default:
+			return false
+		}
+	}
 }
 
 // isIntegerType reports whether t is an integer type or a pointer to one,
@@ -707,6 +824,15 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 			hasPerm = true
 		case scan.OptEmbedded: // GORM embeds the field whatever the value
 			addKey(e.key)
+		case scan.OptAutoCreateTime, scan.OptAutoUpdateTime:
+			switch on, unit, named, err := scan.ParseAutoTime(scan.Option{Value: e.value, HasValue: e.hasValue}); {
+			case err == nil && !on:
+				off[e.key] = true
+			case err == nil && named:
+				add(string(e.key) + ":" + autoTimeUnitValue[unit])
+			default: // gorm stamps seconds for any value but false
+				addKey(e.key)
+			}
 		default:
 			switch kind {
 			case portFlag:

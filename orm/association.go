@@ -266,9 +266,10 @@ func (a *Association[P, C]) polymorphicWhere(where string, args []any) (string, 
 // owner, or a nil or zero-key target (named by its position), is an error
 // returned before anything is written. For has-many and has-one it also sets the
 // foreign key on the target structs; a foreign-key field whose type cannot hold
-// the owner's key is an error, again before anything is written. More targets
-// than one statement can bind are linked in several statements, which on a
-// *liteorm.DB run in one transaction.
+// the owner's key is an error, again before anything is written. A write that
+// takes several statements (one per many-to-many link, or a has-many key list
+// longer than one statement can bind) runs in one transaction on a *liteorm.DB,
+// so a rejected link leaves none of them.
 func (a *Association[P, C]) Append(ctx context.Context, targets ...*C) error {
 	return a.link(ctx, "Append", targets)
 }
@@ -315,11 +316,11 @@ func (a *Association[P, C]) link(ctx context.Context, op string, targets []*C) e
 	return nil
 }
 
-// Delete unlinks the given targets from the owner. For many-to-many it removes
-// the junction rows; for has-many it nulls the target's foreign key (only for
-// rows that currently belong to this owner). It never deletes target rows. A nil
-// owner or a nil target (named by its position) is an error returned before
-// anything is written.
+// Delete detaches the given targets from the owner; it never deletes a target
+// row (use Repo.Delete for that). For many-to-many it removes the junction
+// rows; for has-many and has-one it nulls the target's foreign key (only for
+// rows that currently belong to this owner). A nil owner or a nil target (named
+// by its position) is an error returned before anything is written.
 func (a *Association[P, C]) Delete(ctx context.Context, targets ...*C) error {
 	if len(targets) == 0 {
 		return nil
@@ -371,9 +372,9 @@ func (a *Association[P, C]) Delete(ctx context.Context, targets ...*C) error {
 	return nil
 }
 
-// Clear unlinks every target from the owner: all junction rows for many-to-many,
-// or nulling the foreign key of every owned row for has-many. A nil owner is an
-// error.
+// Clear detaches every target from the owner, deleting no target row: it
+// removes all junction rows for many-to-many, or nulls the foreign key of every
+// owned row for has-many and has-one. A nil owner is an error.
 func (a *Association[P, C]) Clear(ctx context.Context) error {
 	ownerKey, err := a.ownerKeyVal("Clear")
 	if err != nil {
@@ -443,7 +444,7 @@ func (a *Association[P, C]) Count(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	d := a.sess.Dialect()
-	pred, live := softDeletePredicate(d, a.cs, WithoutDeleted, "")
+	pred, live := softDeletePredicate(d, a.cs, scopeLive, "")
 	if a.rel.Kind == RelManyToMany {
 		where := []sqlgen.Expr{{SQL: a.qi(a.rel.OwnerFK) + " = ?", Args: []any{ownerKey}}}
 		if live { // count only links whose target row is live

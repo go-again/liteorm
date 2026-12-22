@@ -32,8 +32,8 @@ func (rbDoc) TableName() string { return "rb_docs" }
 
 func (rbDoc) SearchIndexes() []orm.SearchIndex {
 	return []orm.SearchIndex{
-		orm.FullText("Title"),
-		orm.Vector("Embedding", 2).WithMetric(orm.L2),
+		orm.FullTextIndex("Title"),
+		orm.VectorIndex("Embedding", 2).WithMetric(orm.L2),
 	}
 }
 

@@ -106,9 +106,9 @@ const (
 // model. It is the single representation that both the struct-tag sugar and the
 // SearchIndexes method lower into; the migrator, the sync layer, and the typed
 // search helpers all read it. The zero value is not useful — construct one with
-// [FullText] or [Vector].
+// [FullTextIndex] or [VectorIndex].
 type SearchIndex struct {
-	Kind dialect.SearchKind
+	Kind dialect.SearchKind // full-text or vector
 	// Name is the sidecar table name. Empty means the default: <table>_fts for a
 	// full-text index, <table>_vec for a vector index. With more than one index of
 	// the same kind on a model, give each an explicit name.
@@ -132,22 +132,22 @@ type SearchIndex struct {
 	Encoding VectorEncoding // storage encoding (default VectorEncodingFloat32)
 }
 
-// FullText declares a full-text (FTS5) index over the named model fields. Refine
+// FullTextIndex declares a full-text (FTS5) index over the named model fields. Refine
 // it with the With* methods; for the common single-field case the defaults
 // (unicode61 tokenizer, external content, trigger sync) are usually right.
-func FullText(fields ...string) SearchIndex {
+func FullTextIndex(fields ...string) SearchIndex {
 	return SearchIndex{Kind: dialect.SearchFullText, Fields: fields}
 }
 
-// Vector declares a vector (sqlite-vec) index over the named embedding field
+// VectorIndex declares a vector (sqlite-vec) index over the named embedding field
 // with the given dimension. The default metric is [Cosine]; override with
 // [SearchIndex.WithMetric].
-func Vector(field string, dim int) SearchIndex {
+func VectorIndex(field string, dim int) SearchIndex {
 	return SearchIndex{Kind: dialect.SearchVector, Fields: []string{field}, Dim: dim, Metric: Cosine}
 }
 
-// Named overrides the sidecar table name.
-func (i SearchIndex) Named(name string) SearchIndex { i.Name = name; return i }
+// WithName overrides the sidecar table name.
+func (i SearchIndex) WithName(name string) SearchIndex { i.Name = name; return i }
 
 // WithSync sets the synchronization strategy. A full-text index is always kept
 // in sync by triggers, so SyncHooks on one is a schema error.
@@ -227,7 +227,7 @@ func parseSyncMode(s string) (SyncMode, error) {
 // method-declared indexes are merged; on a sidecar-name collision the
 // method-declared one replaces the tag-declared one. Two method-declared
 // indexes resolving to the same sidecar name are an error: give one a distinct
-// name with [SearchIndex.Named].
+// name with [SearchIndex.WithName].
 type SearchIndexer interface {
 	SearchIndexes() []SearchIndex
 }
@@ -262,7 +262,7 @@ func resolveSearchIndexes(t reflect.Type, s *Schema) ([]SearchIndex, error) {
 			return fmt.Errorf("orm: model %s has two search indexes named %q — give each an explicit name", t.Name(), ix.Name)
 		}
 		if prev, dup := fromMethod[ix.Name]; dup {
-			return fmt.Errorf("orm: model %s: SearchIndexes declares two indexes resolving to sidecar %q (%s and %s) — give one a distinct name with .Named(...)",
+			return fmt.Errorf("orm: model %s: SearchIndexes declares two indexes resolving to sidecar %q (%s and %s) — give one a distinct name with .WithName(...)",
 				t.Name(), ix.Name, describeSearchIndex(prev), describeSearchIndex(ix))
 		}
 		if method {
@@ -456,7 +456,7 @@ func parseVecTag(field, tag, table string) (SearchIndex, bool, error) {
 	if err != nil {
 		return SearchIndex{}, false, fmt.Errorf("orm: field %q vec tag needs dim=N, got %q", field, opts[vecDim])
 	}
-	ix := Vector(field, dim)
+	ix := VectorIndex(field, dim)
 	if m, ok := opts[vecMetric]; ok {
 		if ix.Metric, err = parseMetric(m); err != nil {
 			return SearchIndex{}, false, fmt.Errorf("orm: field %q: %w", field, err)
@@ -478,7 +478,7 @@ func parseFTSTag(field, tag, table string) (SearchIndex, bool, error) {
 	if err != nil {
 		return SearchIndex{}, false, err
 	}
-	ix := FullText(field)
+	ix := FullTextIndex(field)
 	// external=false selects in-table content and contentless=true contentless
 	// content; validateSearchIndex accepts only external content.
 	for _, m := range []struct {

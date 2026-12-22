@@ -3,6 +3,7 @@ package scan
 import (
 	"crypto/sha1"
 	"encoding/hex"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
@@ -15,15 +16,29 @@ type Naming uint32
 
 const (
 	// NativeNaming is liteorm's own snake_case: a run of capitals is one word, so
-	// "UserID" -> "user_id" and "TLSMode" -> "tlsmode". Table names are singular
-	// unless pluralization is enabled.
+	// "UserID" -> "user_id" and "TLSMode" -> "tlsmode". Table names are singular.
 	NativeNaming Naming = iota
+	// NativePluralNaming is NativeNaming with pluralized table names: "User" ->
+	// "users", "Category" -> "categories".
+	NativePluralNaming
 	// GormNaming reproduces the names of GORM's default naming strategy:
 	// "TLSMode" -> "tls_mode", "HAProxyHTTPSRule" -> "ha_proxy_http_s_rule",
 	// and plural table names ("ha_proxy_http_s_rules"). The equivalence holds
 	// for ASCII identifiers.
 	GormNaming
 )
+
+// namingNames are the strategies' names, indexed by strategy.
+var namingNames = []string{"native", "native-plural", "gorm"}
+
+// String returns the strategy's name: "native", "native-plural" or "gorm"; a
+// value outside the set renders as "Naming(n)".
+func (n Naming) String() string {
+	if int(n) < len(namingNames) {
+		return namingNames[n]
+	}
+	return "Naming(" + strconv.FormatUint(uint64(n), 10) + ")"
+}
 
 // activeNaming is the process-wide strategy; toggled via orm.UseNamingStrategy.
 var activeNaming atomic.Uint32
@@ -43,7 +58,7 @@ func SetNaming(n Naming) {
 }
 
 // Generation identifies the current naming configuration. It changes whenever
-// SetNaming, SetPluralTableNames or RegisterPlural is called. Read it before
+// SetNaming or RegisterPlural is called. Read it before
 // deriving names from the configuration, and stamp the result with it
 // (GenCache does both): a result derived while the configuration changed then
 // carries the older generation and is never served afterwards.
@@ -61,17 +76,16 @@ func (n Naming) Column(goName string) string {
 }
 
 // Table returns the default table name for a Go type name: GORM's plural
-// snake_case under GormNaming; under NativeNaming, the snake_case of the name,
-// pluralized when the plural-table-names convention is enabled.
+// snake_case under GormNaming; the snake_case of the name under NativeNaming,
+// pluralized under NativePluralNaming.
 func (n Naming) Table(typeName string) string {
-	if n == GormNaming {
+	switch n {
+	case GormNaming:
 		return gormPlural(gormSnake(typeName))
+	case NativePluralNaming:
+		return pluralizeTable(toSnake(typeName))
 	}
-	name := toSnake(typeName)
-	if pluralTables.Load() {
-		return pluralizeTable(name)
-	}
-	return name
+	return toSnake(typeName)
 }
 
 // IndexName returns the name of a field's unnamed single-column index on

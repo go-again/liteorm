@@ -243,9 +243,9 @@ func (twoText) TableName() string { return "two_texts" }
 
 func (twoText) SearchIndexes() []orm.SearchIndex {
 	return []orm.SearchIndex{
-		orm.FullText("Title").Named("two_texts_title_fts"),
-		orm.FullText("Body").Named("two_texts_body_fts"),
-		orm.Vector("Embedding", 3).WithMetric(orm.L2),
+		orm.FullTextIndex("Title").WithName("two_texts_title_fts"),
+		orm.FullTextIndex("Body").WithName("two_texts_body_fts"),
+		orm.VectorIndex("Embedding", 3).WithMetric(orm.L2),
 	}
 }
 
