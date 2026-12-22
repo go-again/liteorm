@@ -336,6 +336,11 @@ func (r *Repo[T]) Updates(ctx context.Context, v *T, cols ...string) error {
 // keeps it under every backend's bind-variable limit. A nil element is an error,
 // reported before anything is written.
 //
+// A hook-synced search sidecar (see SyncHooks) is written row by row, by two
+// statements for each element, so for such a model the number of statements
+// grows with len(vs) whatever batchSize is. A trigger-synced one adds none: the
+// database updates it within the INSERT.
+//
 // The call is all or nothing. On a *liteorm.DB, when vs takes more than one
 // statement (a hook-synced search sidecar's included), every batch runs in one
 // transaction: an error from a hook or from
