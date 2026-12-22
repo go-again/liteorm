@@ -167,7 +167,8 @@ func splitReference(sql string, blocks bool) (stmts []string, body int) {
 			}
 		case c == '$':
 			afterEnd = false
-			if tag, ok := dollarTag(r, i); ok {
+			if tn := dollarTag(r, i); tn > 0 {
+				tag := string(r[i : i+tn])
 				b.WriteString(tag)
 				i += len([]rune(tag))
 				for i < n {

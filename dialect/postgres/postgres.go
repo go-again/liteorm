@@ -195,7 +195,7 @@ func (c *conn) Stats() liteorm.PoolStats {
 func pgTxOpts(o liteorm.TxOptions) (pgx.TxOptions, error) {
 	var opt pgx.TxOptions
 	switch o.IsoLevel {
-	case "":
+	case liteorm.LevelDefault:
 	case liteorm.LevelSerializable:
 		opt.IsoLevel = pgx.Serializable
 	case liteorm.LevelRepeatableRead:

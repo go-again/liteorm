@@ -61,7 +61,7 @@ db, _ := sqlite.Open("app.db", liteorm.WithLogger(jsonLog))
 
 The structured `caller` is the absolute path (unambiguous for machine consumption); the colored handler is the one that shortens it for humans.
 
-The event uses the message strings `liteorm.query` / `liteorm.exec` and the attribute keys `sql`, `args`, `dur`, `rows`, `caller`, `err` — all exported as constants (`liteorm.MsgQuery`, `liteorm.AttrSQL`, …) so a custom slog handler can match and format them.
+The event uses the message strings `liteorm.query` / `liteorm.exec` and the attribute keys `sql`, `args`, `dur`, `rows`, `caller`, `err` — all exported as constants (`liteorm.MsgQuery`, `liteorm.AttrSQL`, …) so a custom slog handler can match and format them. An observer event's `Op.Message()` returns the matching message string.
 
 ## Turning logging on and off
 

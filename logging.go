@@ -22,7 +22,8 @@ import (
 // (JSON, text, OpenTelemetry bridge) for structured logs.
 
 // Statement-event message strings and attribute keys. A custom slog.Handler can
-// match on these to format liteorm's statement logs specially.
+// match on these to format liteorm's statement logs specially. QueryOp.Message
+// maps an observer event's Op to its message string.
 const (
 	MsgQuery = "liteorm.query" // a QueryContext (SELECT / RETURNING) event
 	MsgExec  = "liteorm.exec"  // an ExecContext (INSERT/UPDATE/DELETE/DDL) event

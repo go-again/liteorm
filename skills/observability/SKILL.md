@@ -20,11 +20,11 @@ type Observer interface {
 db, _ := sqlite.Open("app.db", liteorm.WithObserver(metrics, tracing))
 ```
 
-`WithObserver(o ...Observer)` works with every backend's `Open`. `QueryEvent` carries `Op` (`liteorm.MsgQuery` for a SELECT / RETURNING read-back, `liteorm.MsgExec` for INSERT/UPDATE/DELETE/DDL), `SQL`, `Args`, `Start`, `Duration`, `Rows` (rows-affected for an exec; `-1` for a query), and `Err`.
+`WithObserver(o ...Observer)` works with every backend's `Open`. `QueryEvent` carries `Op`, a `liteorm.QueryOp` (`liteorm.OpQuery` for a SELECT / RETURNING read-back, `liteorm.OpExec` for INSERT/UPDATE/DELETE/DDL; `String()` gives `query` / `exec`, `Message()` the slog message), `SQL`, `Args`, `Start`, `Duration`, `Rows` (rows-affected for an exec; `-1` for a query), and `Err`.
 
 ## Metrics (do the work in AfterQuery)
 
-`BeforeQuery` returns `ctx` unchanged; count and time in `AfterQuery`. Label by `ev.Op` only — it's one of two constants, so low-cardinality.
+`BeforeQuery` returns `ctx` unchanged; count and time in `AfterQuery`. Label by `ev.Op.String()` only — it's one of two constants, so low-cardinality.
 
 ```go
 func (m metrics) BeforeQuery(ctx context.Context, _ *liteorm.QueryEvent) context.Context { return ctx }
@@ -32,8 +32,8 @@ func (m metrics) BeforeQuery(ctx context.Context, _ *liteorm.QueryEvent) context
 func (m metrics) AfterQuery(_ context.Context, ev *liteorm.QueryEvent) {
     status := "ok"
     if ev.Err != nil { status = "error" }
-    m.count.WithLabelValues(ev.Op, status).Inc()
-    m.latency.WithLabelValues(ev.Op).Observe(ev.Duration.Seconds())
+    m.count.WithLabelValues(ev.Op.String(), status).Inc()
+    m.latency.WithLabelValues(ev.Op.String()).Observe(ev.Duration.Seconds())
 }
 ```
 
@@ -43,7 +43,7 @@ Open a span in `BeforeQuery`, return the span-bearing context, end it in `AfterQ
 
 ```go
 func (t tracing) BeforeQuery(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
-    ctx, _ = t.tracer.Start(ctx, "db."+ev.Op, trace.WithSpanKind(trace.SpanKindClient))
+    ctx, _ = t.tracer.Start(ctx, "db."+ev.Op.String(), trace.WithSpanKind(trace.SpanKindClient))
     return ctx
 }
 func (t tracing) AfterQuery(ctx context.Context, ev *liteorm.QueryEvent) {

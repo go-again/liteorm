@@ -16,6 +16,7 @@ func TestTxOpts(t *testing.T) {
 		want sql.TxOptions
 	}{
 		{liteorm.TxOptions{}, sql.TxOptions{Isolation: sql.LevelDefault}},
+		{liteorm.TxOptions{IsoLevel: liteorm.LevelDefault}, sql.TxOptions{Isolation: sql.LevelDefault}},
 		{liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable}, sql.TxOptions{Isolation: sql.LevelSerializable}},
 		{liteorm.TxOptions{IsoLevel: liteorm.LevelRepeatableRead}, sql.TxOptions{Isolation: sql.LevelRepeatableRead}},
 		{liteorm.TxOptions{IsoLevel: liteorm.LevelReadCommitted}, sql.TxOptions{Isolation: sql.LevelReadCommitted}},

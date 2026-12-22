@@ -63,7 +63,7 @@ func TestAdoptReplansUnderLock(t *testing.T) {
 	var other *liteorm.DB
 	raced := false
 	db, other := openPair(t, statementHook(func(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
-		if !raced && ev.Op == liteorm.MsgExec { // the transaction's first statement: the lock
+		if !raced && ev.Op == liteorm.OpExec { // the transaction's first statement: the lock
 			raced = true
 			if err := orm.NewRepo[adItem](other).Create(ctx, &adItem{Name: "written meanwhile"}); err != nil {
 				t.Errorf("other process write: %v", err)

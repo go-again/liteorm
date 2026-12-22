@@ -221,7 +221,7 @@ func TestAdoptConcurrentAdopter(t *testing.T) {
 	raced := false
 	db, err := sqlite.Open(path, liteorm.WithObserver(statementHook(
 		func(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
-			if !raced && ev.Op == liteorm.MsgExec {
+			if !raced && ev.Op == liteorm.OpExec {
 				raced = true
 				if err := orm.AutoMigrate[adItem](ctx, other, prev); err != nil {
 					t.Errorf("other process: %v", err)

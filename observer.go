@@ -4,17 +4,54 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strconv"
 	"time"
 )
+
+// QueryOp is the kind of statement a QueryEvent describes.
+type QueryOp uint8
+
+const (
+	// OpQuery is a statement run through QueryContext: a SELECT, or a write
+	// whose RETURNING / OUTPUT rows are read back.
+	OpQuery QueryOp = iota
+	// OpExec is a statement run through ExecContext: an INSERT, UPDATE, DELETE,
+	// or DDL statement.
+	OpExec
+)
+
+// String returns "query" or "exec", a low-cardinality label for metrics and
+// span names.
+func (op QueryOp) String() string {
+	switch op {
+	case OpQuery:
+		return "query"
+	case OpExec:
+		return "exec"
+	}
+	return "QueryOp(" + strconv.Itoa(int(op)) + ")"
+}
+
+// Message returns the slog message the statement log uses for op: MsgQuery or
+// MsgExec.
+func (op QueryOp) Message() string {
+	switch op {
+	case OpQuery:
+		return MsgQuery
+	case OpExec:
+		return MsgExec
+	}
+	return "liteorm." + op.String()
+}
 
 // QueryEvent describes one executed statement, handed to an Observer around its
 // execution. The same event value is passed to BeforeQuery and AfterQuery, so an
 // observer can stash state on the context in BeforeQuery and read the completed
-// Duration / Rows / Err in AfterQuery. Op is MsgQuery for a query (SELECT or a
-// RETURNING write read back) or MsgExec for a statement (INSERT/UPDATE/DELETE/DDL).
+// Duration / Rows / Err in AfterQuery. Op is OpQuery for a query (SELECT or a
+// RETURNING write read back) or OpExec for a statement (INSERT/UPDATE/DELETE/DDL).
 type QueryEvent struct {
-	Op  string // MsgQuery or MsgExec
-	SQL string // the SQL text, with the dialect's placeholders
+	Op  QueryOp // OpQuery or OpExec
+	SQL string  // the SQL text, with the dialect's placeholders
 	// Args is the bind arguments, always the real values — WithSQLArgs(false)
 	// redacts arguments in the statement LOG only, not here. An observer that
 	// forwards Args to a tracing/metrics/audit sink must redact sensitive values
@@ -60,7 +97,7 @@ func (o stmtObs) active(ctx context.Context) bool {
 
 // begin builds the event and runs the before-chain in registration order,
 // threading each observer's returned context forward.
-func (o stmtObs) begin(ctx context.Context, op, query string, args []any) (context.Context, *QueryEvent) {
+func (o stmtObs) begin(ctx context.Context, op QueryOp, query string, args []any) (context.Context, *QueryEvent) {
 	ev := &QueryEvent{Op: op, SQL: query, Args: args, Start: time.Now(), Rows: -1}
 	for _, ob := range o.observers {
 		ctx = ob.BeforeQuery(ctx, ev)
@@ -78,6 +115,6 @@ func (o stmtObs) end(ctx context.Context, ev *QueryEvent, err error, rows int64)
 		ob.AfterQuery(ctx, ev)
 	}
 	if o.log.Enabled(ctx, slog.LevelDebug) {
-		logStmt(ctx, o.log, ev.Op, ev.SQL, ev.Args, o.logArgs, ev.Duration, rows, err)
+		logStmt(ctx, o.log, ev.Op.Message(), ev.SQL, ev.Args, o.logArgs, ev.Duration, rows, err)
 	}
 }

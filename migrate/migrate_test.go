@@ -126,7 +126,7 @@ func TestForeignKeysPragmaSet(t *testing.T) {
 		"PRAGMA foreign_key_check":           false,
 		"SELECT 'PRAGMA foreign_keys = OFF'": false,
 	} {
-		if got := foreignKeysPragmaSet(stmt); got != want {
+		if got := foreignKeysPragmaSet(words(stmt)); got != want {
 			t.Errorf("foreignKeysPragmaSet(%q) = %v, want %v", stmt, got, want)
 		}
 	}
@@ -233,5 +233,54 @@ func TestSplitStatementsDollarInIdentifier(t *testing.T) {
 	got := splitStatements("CREATE TABLE a$x$b (id int); SELECT 1;")
 	if want := []string{"CREATE TABLE a$x$b (id int)", "SELECT 1"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("\n got: %q\nwant: %q", got, want)
+	}
+}
+
+func TestRefusalChecks(t *testing.T) {
+	for _, c := range []struct {
+		stmt       string
+		txControl  string
+		conn, body bool // connScoped outside and inside a body
+	}{
+		{"BEGIN", "BEGIN", true, false},
+		{"begin transaction", "BEGIN", true, false},
+		{"BEGIN ISOLATION LEVEL SERIALIZABLE", "BEGIN", true, false},
+		{"BEGIN TRY SELECT 1", "", false, false},
+		{"BEGIN\n  SELECT 1", "", false, false},
+		{"START TRANSACTION", "START TRANSACTION", true, false},
+		{"START x", "", false, false},
+		{"commit", "COMMIT", true, false},
+		{"ABORT", "ABORT", true, false},
+		{"END", "END", true, false},
+		{"END WORK", "END", true, false},
+		{"END IF", "", false, false},
+		{"ROLLBACK", "ROLLBACK", true, false},
+		{"ROLLBACK TO s", "", false, false},
+		{"ROLLBACK TRANSACTION TO SAVEPOINT s", "", false, false},
+		{"PRAGMA foreign_keys = OFF", "", true, true},
+		{"ATTACH 'x.db' AS x", "", true, true},
+		{"DETACH x", "", true, true},
+		{"SET search_path TO x", "", true, false},
+		{"USE app", "", true, false},
+		{"SELECT 1", "", false, false},
+		{"", "", false, false},
+	} {
+		w := words(c.stmt)
+		if got := txControl(w); got != c.txControl {
+			t.Errorf("txControl(%q) = %q, want %q", c.stmt, got, c.txControl)
+		}
+		if got := connScoped(w, false); got != c.conn {
+			t.Errorf("connScoped(%q, false) = %v, want %v", c.stmt, got, c.conn)
+		}
+		if got := connScoped(w, true); got != c.body {
+			t.Errorf("connScoped(%q, true) = %v, want %v", c.stmt, got, c.body)
+		}
+		wantUnsafe := c.txControl != "" || foreignKeysPragmaSet(w)
+		if got := txUnsafe(w, false) != ""; got != wantUnsafe {
+			t.Errorf("txUnsafe(%q, false) = %v, want %v", c.stmt, got, wantUnsafe)
+		}
+		if got := txUnsafe(w, true) != ""; got != foreignKeysPragmaSet(w) {
+			t.Errorf("txUnsafe(%q, true) = %v, want %v", c.stmt, got, foreignKeysPragmaSet(w))
+		}
 	}
 }

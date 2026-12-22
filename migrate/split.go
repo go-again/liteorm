@@ -176,8 +176,8 @@ func split(sql string, blocks bool) (stmts []string, body int) {
 			i = scanQuotedIdent(r, i, &b)
 		case c == '$':
 			st.afterEnd = false
-			if tag, ok := dollarTag(r, i); ok {
-				i = scanDollarQuoted(r, i, tag, &b)
+			if n := dollarTag(r, i); n > 0 {
+				i = scanDollarQuoted(r, i, string(r[i:i+n]), &b)
 			} else {
 				b.WriteRune(c)
 				i++
@@ -197,7 +197,7 @@ func split(sql string, blocks bool) (stmts []string, body int) {
 				st.parens--
 			}
 			b.WriteRune(c)
-			st.afterEnd = st.afterEnd && (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+			st.afterEnd = st.afterEnd && isSpace(c)
 			i++
 		}
 	}
@@ -395,27 +395,6 @@ func createPrefix(st createState, w string, next rune) (createState, bool) {
 	return kindNone, false
 }
 
-// dollarTag reads an opening Postgres dollar-quote tag ("$$" or "$name$") at
-// r[i]. As in Postgres, a '$' that continues an identifier (t$x$1) or a
-// positional parameter ($1) does not open one, and a tag does not start with a
-// digit.
-func dollarTag(r []rune, i int) (string, bool) {
-	if i > 0 && (isWordRune(r[i-1]) || r[i-1] == '$') {
-		return "", false
-	}
-	j := i + 1
-	if j < len(r) && r[j] >= '0' && r[j] <= '9' {
-		return "", false
-	}
-	for j < len(r) && isWordRune(r[j]) {
-		j++
-	}
-	if j < len(r) && r[j] == '$' {
-		return string(r[i : j+1]), true
-	}
-	return "", false
-}
-
 func hasRunePrefix(r []rune, prefix string) bool {
 	p := []rune(prefix)
 	if len(r) < len(p) {
@@ -427,10 +406,6 @@ func hasRunePrefix(r []rune, prefix string) bool {
 		}
 	}
 	return true
-}
-
-func isWordRune(c rune) bool {
-	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
 // nextRune returns the rune at r[i], or 0 past the end.
@@ -446,7 +421,7 @@ func nextRune(r []rune, i int) rune {
 func skipSpace(r []rune, i int) int {
 	for i < len(r) {
 		switch {
-		case r[i] == ' ' || r[i] == '\t' || r[i] == '\n' || r[i] == '\r':
+		case isSpace(r[i]):
 			i++
 		case r[i] == '-' && i+1 < len(r) && r[i+1] == '-':
 			for i < len(r) && r[i] != '\n' {

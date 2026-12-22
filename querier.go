@@ -39,10 +39,14 @@ type Result interface {
 	RowsAffected() int64
 }
 
-// IsoLevel is a transaction isolation level. The zero value begins the
-// transaction at the backend's default level. Any value other than the zero
-// value and the constants below is an error from BeginTx.
+// IsoLevel is a transaction isolation level. The zero value, LevelDefault,
+// begins the transaction at the backend's default level. Any value other than
+// the constants below is an error from BeginTx.
 type IsoLevel string
+
+// LevelDefault, the zero value, begins the transaction at the backend's default
+// isolation level.
+const LevelDefault IsoLevel = ""
 
 // The standard SQL isolation levels. A backend runs a level it does not
 // implement at the next stricter one it does: Postgres runs read uncommitted as
@@ -64,7 +68,8 @@ const LevelSnapshot IsoLevel = "snapshot"
 
 // TxOptions configures a transaction.
 type TxOptions struct {
-	// IsoLevel is the isolation level; the zero value is the backend default.
+	// IsoLevel is the isolation level; the zero value, LevelDefault, is the
+	// backend default.
 	IsoLevel IsoLevel
 	// ReadOnly begins a transaction that refuses writes on Postgres, MySQL and
 	// a local SQLite database (where the connection is query-only until the
