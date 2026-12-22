@@ -508,15 +508,17 @@ func (s SearchSpec) RowidKeyed() bool {
 // dialect stays free of any session or orm dependency. Creation DDL must be
 // idempotent (IF NOT EXISTS); drop DDL must tolerate a missing sidecar.
 type SearchProvisioner interface {
+	// ProvisionSearchSQL returns the statements that create the sidecar.
 	ProvisionSearchSQL(spec SearchSpec) ([]string, error)
+	// DropSearchSQL returns the statements that drop the sidecar.
 	DropSearchSQL(spec SearchSpec) ([]string, error)
 }
 
 // SearchStmt is one SQL statement plus its bind arguments, produced by a
 // [SearchRowSyncer] to maintain a sidecar for a single row.
 type SearchStmt struct {
-	SQL  string
-	Args []any
+	SQL  string // the statement, in the dialect's placeholder style
+	Args []any  // its bind arguments
 }
 
 // SearchRowSyncer is an optional capability for keeping a hook-synced sidecar in
@@ -525,7 +527,11 @@ type SearchStmt struct {
 // carries the indexed payload for the row: a vector embedding as []float32, or a
 // pre-encoded []byte.
 type SearchRowSyncer interface {
+	// UpsertSearchRowSQL returns the statements that write the sidecar row for
+	// key with value.
 	UpsertSearchRowSQL(spec SearchSpec, key any, value any) ([]SearchStmt, error)
+	// DeleteSearchRowSQL returns the statements that remove the sidecar row
+	// for key.
 	DeleteSearchRowSQL(spec SearchSpec, key any) ([]SearchStmt, error)
 }
 

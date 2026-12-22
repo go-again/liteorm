@@ -31,7 +31,9 @@ import (
 // Querier is the lean core every backend implements. No driver type appears in
 // the signature.
 type Querier interface {
+	// QueryContext runs a statement that returns rows.
 	QueryContext(ctx context.Context, query string, args ...any) (Rows, error)
+	// ExecContext runs a statement that returns no rows.
 	ExecContext(ctx context.Context, query string, args ...any) (Result, error)
 }
 
@@ -39,17 +41,24 @@ type Querier interface {
 // Values is advanced/best-effort (on the pgx-based Postgres backend it may
 // surface driver types for exotic columns).
 type Rows interface {
+	// Next advances to the next row, reporting false at the end or on error.
 	Next() bool
+	// Scan copies the current row's columns into dest.
 	Scan(dest ...any) error
+	// Columns returns the result's column names.
 	Columns() ([]string, error)
+	// Close releases the cursor; it is safe to call more than once.
 	Close() error
+	// Err returns the error that ended iteration, if any.
 	Err() error
+	// Values returns the current row's columns as Go values.
 	Values() ([]any, error)
 }
 
 // Result abstracts pgconn.CommandTag and database/sql.Result. RowsAffected is
 // first-class; LastInsertId is the optional LastInsertIder capability.
 type Result interface {
+	// RowsAffected is the number of rows the statement matched.
 	RowsAffected() int64
 }
 
@@ -66,10 +75,16 @@ const IsoDefault IsoLevel = ""
 // implement at the next stricter one it does: Postgres runs read uncommitted as
 // read committed, and a SQLite transaction is always serializable.
 const (
+	// IsoReadUncommitted may read rows other transactions have not committed.
 	IsoReadUncommitted IsoLevel = "read uncommitted"
-	IsoReadCommitted   IsoLevel = "read committed"
-	IsoRepeatableRead  IsoLevel = "repeatable read"
-	IsoSerializable    IsoLevel = "serializable"
+	// IsoReadCommitted reads only committed rows, as of each statement.
+	IsoReadCommitted IsoLevel = "read committed"
+	// IsoRepeatableRead reads the same values each time the transaction reads
+	// a row again.
+	IsoRepeatableRead IsoLevel = "repeatable read"
+	// IsoSerializable runs the transaction as if no other ran concurrently; a
+	// conflict fails with ErrSerialization or ErrDeadlock.
+	IsoSerializable IsoLevel = "serializable"
 )
 
 // IsoSnapshot is SQL Server's SNAPSHOT isolation: the transaction reads the
@@ -101,15 +116,22 @@ type TxOptions struct {
 
 // Beginner is implemented by backends that support transactions.
 type Beginner interface {
+	// Begin starts a transaction with the default options.
 	Begin(ctx context.Context) (Tx, error)
+	// BeginTx starts a transaction with opts, or returns an error for an
+	// option the backend cannot honour.
 	BeginTx(ctx context.Context, opts TxOptions) (Tx, error)
 }
 
 // Tx is a transaction. Nested Begin is a savepoint, uniform across backends.
 type Tx interface {
 	Querier
+	// Begin starts a nested transaction: a savepoint inside this one.
 	Begin(ctx context.Context) (Tx, error)
+	// Commit commits the transaction, or releases the savepoint of a nested one.
 	Commit(ctx context.Context) error
+	// Rollback rolls the transaction back, or back to the savepoint of a
+	// nested one.
 	Rollback(ctx context.Context) error
 }
 
@@ -118,6 +140,8 @@ type Tx interface {
 // connection or inside a transaction.
 type Session interface {
 	Querier
+	// Dialect is the SQL dialect statements on this handle are built for.
 	Dialect() dialect.Dialect
+	// Logger is the logger statements on this handle are logged to.
 	Logger() *slog.Logger
 }

@@ -154,6 +154,7 @@ type Status struct {
 // part-way). Resolve the database manually, then Force to the correct version.
 type DirtyError struct{ Version uint64 }
 
+// Error names the dirty version and the way out.
 func (e *DirtyError) Error() string {
 	return fmt.Sprintf("migrate: database is dirty at version %d; resolve it and call Force", e.Version)
 }
