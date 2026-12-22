@@ -181,6 +181,22 @@ const (
 	// regular-expression function registered on the connection (SQLite with
 	// gosqlite's RE2 REGEXP).
 	FeatRegexp
+	// FeatUniqueNullsNotDistinct: a unique index counts two NULLs as equal, so it
+	// admits a single NULL key (SQL Server). AutoMigrate then builds a unique
+	// index over a nullable column as a partial one, WHERE column IS NOT NULL, so
+	// that it admits any number of NULLs, as a unique index does on the other
+	// dialects.
+	FeatUniqueNullsNotDistinct
+	// FeatAlterTableIndexes: ALTER TABLE t DROP INDEX a, ADD INDEX b (…) changes
+	// several indexes of a table in one statement that applies in full or not at
+	// all (MySQL). On a dialect without FeatTransactionalDDL it is how one index
+	// replaces another without a failure losing both.
+	FeatAlterTableIndexes
+	// FeatFoldsUnquotedIdentifiers: an unquoted identifier is folded to one case
+	// while a quoted one keeps its own, so "Name" and name are two different
+	// columns (Postgres). Elsewhere a column name matches in any letter case,
+	// quoted or not.
+	FeatFoldsUnquotedIdentifiers
 )
 
 // Has reports whether f includes all of the given feature bits.

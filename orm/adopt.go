@@ -55,10 +55,11 @@ type PreviousTableNamer interface {
 // back. When the check under table locks needs a table that wasn't locked, the
 // attempt is rolled back and planned again, at most three times before an error
 // matching ErrAdoptionContended.
-// MySQL commits each DDL statement implicitly, so there the drop and rename run
-// unprotected: run AutoMigrate from one process at a time, and expect a failure
-// part way to leave the earlier statements applied (re-running then finishes the
-// adoption). A rename also commits any transaction the caller has open on MySQL.
+// MySQL commits each DDL statement implicitly, so a failure part way leaves the
+// earlier statements applied there (re-running then finishes the adoption), and a
+// rename commits any transaction the caller has open. The lock AutoMigrate takes
+// for its other changes makes concurrent AutoMigrate calls serialise, but doesn't
+// keep out a session that writes to the empty current table meanwhile.
 //
 // Dropping an empty current table fails on Postgres, MySQL and SQL Server while a
 // table that isn't being dropped holds a foreign key to it, or when empty current
@@ -131,7 +132,8 @@ var ErrAdoptionContended = errors.New("orm: adopt previous tables: the tables to
 // transaction (or a savepoint), the apply runs in one: take the write lock, plan
 // again under it (another process may have adopted meanwhile), drop the empty
 // current tables children-first, then rename — so the work is all-or-nothing and
-// concurrent adopters serialise. Otherwise the statements run directly.
+// concurrent adopters serialise. Otherwise the plan is made again and applied
+// under the schema-change lock, which only other AutoMigrate calls respect.
 func adopt(ctx context.Context, sess liteorm.Session, targets []adoptTarget) error {
 	d := sess.Dialect()
 	b, canBegin := sess.(interface {
@@ -144,12 +146,18 @@ func adopt(ctx context.Context, sess liteorm.Session, targets []adoptTarget) err
 	for attempt := 0; ; attempt++ {
 		// After the last attempt this plans once more, without locking, to tell a
 		// failed lock from a table that changed.
-		plans, err := planAdoptions(ctx, sess, targets)
+		plans, err := planUnlocked(ctx, sess, targets)
 		if err != nil || len(plans) == 0 {
 			return err
 		}
 		if !locked {
-			return execAdoptions(ctx, sess, plans)
+			return withSchemaLock(ctx, sess, func(sess liteorm.Session) error {
+				plans, err := planAdoptions(ctx, sess, targets)
+				if err != nil {
+					return err
+				}
+				return execAdoptions(ctx, sess, plans)
+			})
 		}
 		var le *adoptLockError
 		if errors.As(stale, &le) && slices.Contains(lockOrder(plans), le.table) {
@@ -164,6 +172,18 @@ func adopt(ctx context.Context, sess liteorm.Session, targets []adoptTarget) err
 			return err
 		}
 	}
+}
+
+// planUnlocked is planAdoptions without a lock on the tables it reads: another
+// session may rename or drop one between its being listed and being read, so a
+// failure is planned again once, from what the catalog says then. In a caller's
+// transaction, which the failure may have ended, it is returned as it is.
+func planUnlocked(ctx context.Context, sess liteorm.Session, targets []adoptTarget) ([]*adoption, error) {
+	plans, err := planAdoptions(ctx, sess, targets)
+	if _, onDB := sess.(*liteorm.DB); err != nil && onDB {
+		return planAdoptions(ctx, sess, targets)
+	}
+	return plans, err
 }
 
 // adoptLocked runs one locked apply attempt in a transaction from b. A non-nil

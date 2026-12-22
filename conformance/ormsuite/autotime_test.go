@@ -59,7 +59,7 @@ func migrateFresh(t *testing.T, models ...any) {
 			t.Fatal(err)
 		}
 	}
-	if err := orm.AutoMigrateAll(ctx, DB, models...); err != nil {
+	if err := orm.AutoMigrateAll(ctx, DB, models); err != nil {
 		t.Fatal(err)
 	}
 }

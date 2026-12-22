@@ -41,7 +41,7 @@ func (Essay) TableName() string { return "essays" }
 // existing table lacks; Create inserts a model and reads its key back.
 func Example() {
 	ctx := context.Background()
-	if err := orm.AutoMigrateAll(ctx, db, Writer{}, Essay{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{Writer{}, Essay{}}); err != nil {
 		fmt.Println(err)
 		return
 	}

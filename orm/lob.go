@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -115,15 +116,6 @@ func LOBStoreName(table, column string) string { return table + "_" + column }
 // idempotently, via the registered provisioner. A model with a LOB field but no
 // provisioner registered is a loud error (the dialect/sqlite/lob import is missing).
 func provisionLOBs(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig) error {
-	// Reject a WithLOB* override naming a non-LOB field (a typo) up front, before
-	// any store is provisioned — fail-fast rather than after DDL side effects.
-	known := make(map[string]bool, len(s.LOBFields))
-	for _, lf := range s.LOBFields {
-		known[lf.GoName] = true
-	}
-	if err := unknownLOBOverride(cfg, known, s.Table); err != nil {
-		return err
-	}
 	if len(s.LOBFields) == 0 {
 		return nil
 	}
@@ -143,13 +135,13 @@ func provisionLOBs(ctx context.Context, sess liteorm.Session, s *Schema, cfg mig
 	return nil
 }
 
-// unknownLOBOverride reports the first WithLOB* override that names a field which
-// is not an orm.LOB field on the model, so a misspelled field name fails loudly
-// instead of silently doing nothing.
-func unknownLOBOverride(cfg migrateConfig, known map[string]bool, table string) error {
-	for field := range cfg.lobOverrides {
-		if !known[field] {
-			return fmt.Errorf("orm: WithLOB* override names %q, which is not an orm.LOB field on %q", field, table)
+// checkLOBOverrides reports a WithLOB* option that names no orm.LOB field of s,
+// so a misspelled field name fails before anything is created instead of doing
+// nothing.
+func checkLOBOverrides(cfg migrateConfig, s *Schema) error {
+	for _, field := range slices.Sorted(maps.Keys(cfg.lobOverrides)) {
+		if !slices.ContainsFunc(s.LOBFields, func(lf LOBField) bool { return lf.GoName == field }) {
+			return fmt.Errorf("orm: WithLOB* override names %q, which is not an orm.LOB field on %q", field, s.Table)
 		}
 	}
 	return nil

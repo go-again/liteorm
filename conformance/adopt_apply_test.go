@@ -65,7 +65,7 @@ func seedFreshRun(t *testing.T, db *liteorm.DB) (parentID int64) {
 	if err := orm.NewRepo[apChildOld](db).Create(ctx, &apChildOld{Name: "c1", ParentID: p.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if err := orm.AutoMigrateAll(ctx, db, apParentFresh{}, apChildFresh{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{apParentFresh{}, apChildFresh{}}); err != nil {
 		t.Fatal(err)
 	}
 	return p.ID
@@ -76,7 +76,7 @@ func seedFreshRun(t *testing.T, db *liteorm.DB) (parentID int64) {
 func adoptAfterFreshRunScenario(t *testing.T, db *liteorm.DB) {
 	ctx := context.Background()
 	pid := seedFreshRun(t, db)
-	if err := orm.AutoMigrateAll(ctx, db, apParent{}, apChild{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{apParent{}, apChild{}}); err != nil {
 		t.Fatalf("AutoMigrateAll over empty current tables: %v", err)
 	}
 	assertTables(t, db, map[string]bool{"ap_parents": true, "ap_children": true, "ap_old_parents": false, "ap_old_children": false})
@@ -178,7 +178,7 @@ func TestAdoptRollsBackAsOneUnit(t *testing.T) {
 	seedFreshRun(t, db)
 
 	failRename = true
-	if err := orm.AutoMigrateAll(ctx, db, apParent{}, apChild{}); err == nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{apParent{}, apChild{}}); err == nil {
 		t.Fatal("AutoMigrateAll with a failing rename: want an error")
 	}
 	failRename = false
@@ -187,7 +187,7 @@ func TestAdoptRollsBackAsOneUnit(t *testing.T) {
 		t.Fatal("old tables lost rows")
 	}
 	// The rolled-back state is the starting state, so a clean re-run adopts.
-	if err := orm.AutoMigrateAll(ctx, db, apParent{}, apChild{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{apParent{}, apChild{}}); err != nil {
 		t.Fatal(err)
 	}
 	assertTables(t, db, map[string]bool{"ap_old_parents": false, "ap_old_children": false})

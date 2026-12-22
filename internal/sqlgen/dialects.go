@@ -426,7 +426,7 @@ func (postgresDialect) Features() dialect.Feature {
 		dialect.FeatCreateTableIfNotExists | dialect.FeatFunctionalIndex | dialect.FeatPartialIndex |
 		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAlterUniqueConstraint |
 		dialect.FeatAddColumnKeyword | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
-		dialect.FeatNestedComment
+		dialect.FeatNestedComment | dialect.FeatFoldsUnquotedIdentifiers
 }
 func (postgresDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, '$')
@@ -558,7 +558,7 @@ func (d mysqlDialect) Features() dialect.Feature {
 		dialect.FeatIdentity | dialect.FeatLastInsertID | dialect.FeatRowLocking |
 		dialect.FeatCreateTableIfNotExists | dialect.FeatRecursiveKeyword | dialect.FeatDropIndexOnTable |
 		dialect.FeatAddColumnKeyword | dialect.FeatOffsetRequiresLimit |
-		dialect.FeatHashComment | dialect.FeatExecutableComment
+		dialect.FeatHashComment | dialect.FeatExecutableComment | dialect.FeatAlterTableIndexes
 	if !d.noFunctionalIndexes {
 		f |= dialect.FeatFunctionalIndex
 	}
@@ -670,7 +670,8 @@ func (mssqlDialect) Features() dialect.Feature {
 		dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL | dialect.FeatPartialIndex |
 		dialect.FeatDropIndexOnTable | dialect.FeatAlterUniqueConstraint | dialect.FeatCaseInsensitiveTableNames |
 		dialect.FeatSnapshotIsolation | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
-		dialect.FeatNestedComment | dialect.FeatBracketQuote | dialect.FeatBatchSeparator
+		dialect.FeatNestedComment | dialect.FeatBracketQuote | dialect.FeatBatchSeparator |
+		dialect.FeatUniqueNullsNotDistinct
 }
 func (mssqlDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, "@p"...)

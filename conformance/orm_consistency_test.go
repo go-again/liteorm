@@ -187,7 +187,7 @@ func ormConsistencyScenarios(t *testing.T, db *liteorm.DB) {
 			t.Fatal(err)
 		}
 	}
-	if err := orm.AutoMigrateAll(ctx, db, OcItem{}, OcAuthor{}, OcBook{}, OcBio{}, OcTag{}, OcLink{}, OcBatch{}, OcStamped{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{OcItem{}, OcAuthor{}, OcBook{}, OcBio{}, OcTag{}, OcLink{}, OcBatch{}, OcStamped{}}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 	t.Run("FindInBatchesPaging", func(t *testing.T) { findInBatchesPaging(t, db) })

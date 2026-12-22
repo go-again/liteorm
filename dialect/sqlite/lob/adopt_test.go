@@ -54,7 +54,7 @@ func TestLOB_AdoptPreviousTableRefused(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "LOB") || !strings.Contains(err.Error(), `"docs"`) {
 		t.Fatalf("err = %v, want a LOB refusal naming the previous table", err)
 	}
-	if err := orm.AutoMigrateAll(ctx, db, renamedDoc{}); err == nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{renamedDoc{}}); err == nil {
 		t.Fatal("AutoMigrateAll: want the same LOB refusal")
 	}
 

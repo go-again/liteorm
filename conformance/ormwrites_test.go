@@ -183,7 +183,7 @@ func ormWriteScenarios(t *testing.T, db *liteorm.DB) {
 		rel.OwnerFK, rel.TargetFK, wrLabelLimit)); err != nil {
 		t.Fatal(err)
 	}
-	if err := orm.AutoMigrateAll(ctx, db, WrDoc{}, WrPost{}, WrTag{}, WrLabel{}, WrSeat{}, WrCode{}, WrWide{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{WrDoc{}, WrPost{}, WrTag{}, WrLabel{}, WrSeat{}, WrCode{}, WrWide{}}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 	t.Run("UpsertWritesRepoColumns", func(t *testing.T) { upsertWritesRepoColumns(t, db) })
@@ -463,7 +463,7 @@ func TestORMWritesMySQLTextProtocol(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := orm.AutoMigrateAll(ctx, db, WrPost{}, WrTag{}, WrLabel{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{WrPost{}, WrTag{}, WrLabel{}}); err != nil {
 		t.Fatal(err)
 	}
 	manyToManyIntegerKeys(t, db)
@@ -504,7 +504,7 @@ func TestORMWritesPostgresUUIDKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := orm.AutoMigrateAll(ctx, db, WrRegion{}, WrSite{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{WrRegion{}, WrSite{}}); err != nil {
 		t.Fatal(err)
 	}
 	rs, err := orm.SchemaOf[WrRegion]()

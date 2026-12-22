@@ -216,9 +216,10 @@ func ormReadScenarios(t *testing.T, db *liteorm.DB) {
 			t.Fatal(err)
 		}
 	}
-	if err := orm.AutoMigrateAll(ctx, db,
+	if err := orm.AutoMigrateAll(ctx, db, []any{
 		Imprint{}, Writer{}, Bio{}, Essay{}, Remark{}, Topic{}, Ledger{},
-		KeyOwner{}, KeyItem{}, KeyShort{}, KeyNull{}, Key32{}, Key32Kid{}); err != nil {
+		KeyOwner{}, KeyItem{}, KeyShort{}, KeyNull{}, Key32{}, Key32Kid{},
+	}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 	t.Run("LoadExcludesSoftDeleted", func(t *testing.T) { loadExcludesSoftDeleted(t, db) })

@@ -7,7 +7,9 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -284,7 +286,7 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 	}
 	for i := range out {
 		if e := exprs[out[i].Name]; len(e) == len(out[i].Columns) && out[i].Where == "" {
-			if cols, scope, ok := liveRowsKeys(e); ok {
+			if cols, scope, ok := liveRowsKeys(e, foldingOf(sess.Dialect())); ok {
 				out[i].Columns, out[i].Where = cols, scope+" IS NULL"
 			}
 		}
@@ -295,18 +297,18 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 
 // liveRowsKey matches a canonical CASE WHEN <scope> IS NULL THEN <col> ELSE
 // NULL END key part — a column constrained only while <scope> is NULL.
-var liveRowsKey = regexp.MustCompile(`^case when \(?([a-z0-9_$]+) is null\)? then \(?([a-z0-9_$]+)\)? else null end$`)
+var liveRowsKey = regexp.MustCompile(`^case when \(?` + canonicalIdent + ` is null\)? then \(?` + canonicalIdent + `\)? else null end$`)
 
 // liveRowsKeys decodes an all-functional index whose every key part is the
 // live-rows CASE shape over one shared scope column.
-func liveRowsKeys(exprs []string) (cols []string, scope string, ok bool) {
+func liveRowsKeys(exprs []string, fold identFolding) (cols []string, scope string, ok bool) {
 	for _, e := range exprs {
-		m := liveRowsKey.FindStringSubmatch(canonicalSQL(e))
+		m := liveRowsKey.FindStringSubmatch(canonicalSQL(e, fold))
 		if m == nil || (scope != "" && scope != m[1]) {
 			return nil, "", false
 		}
 		scope = m[1]
-		cols = append(cols, m[2])
+		cols = append(cols, identName(m[2]))
 	}
 	return cols, scope, len(cols) > 0
 }
@@ -338,11 +340,17 @@ type ColumnChange struct {
 // IndexChange is a live index the model supersedes: one with the model index's
 // columns and uniqueness but a different predicate (e.g. a full unique index
 // where the soft-delete model declares a partial one), or one with the model
-// index's name but a different definition. AutoMigrate never replaces it; it
-// is reported for a reviewable migration.
+// index's name but a different definition. AutoMigrate leaves it in place and
+// logs a warning, unless WithReplaceChangedIndexes lets it replace the index.
 type IndexChange struct {
+	Table string    // the table both indexes are on
 	Live  IndexInfo // the index in the database
 	Model Index     // the model index that replaces it
+	// Difference says how Live differs from Model as the dialect builds it: the
+	// key columns, the uniqueness and the predicate, those that differ, such as
+	// `predicate: live none, model "deleted_at" IS NULL`. Its wording is for
+	// people, not for parsing.
+	Difference string
 }
 
 // Changes is a schema diff between the model T and the live table.
@@ -426,7 +434,7 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 		ch.AddedIndexes = append(ch.AddedIndexes, c.model)
 	}
 	for _, c := range plan.changed {
-		ch.ChangedIndexes = append(ch.ChangedIndexes, IndexChange{Live: c.info, Model: c.model})
+		ch.ChangedIndexes = append(ch.ChangedIndexes, c.change(s.Table, foldingOf(d)))
 	}
 	if ch.RemovedIndexes, err = unmatchedIndexes(ctx, sess, s.Table, plan.unclaimed); err != nil {
 		return Changes{}, indexPlan{}, err
@@ -460,12 +468,29 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 	return up, down, nil
 }
 
+// commentLine renders text as one SQL comment line. Text from the catalog (a
+// name, a type, a predicate) may hold any character, so a line break or other
+// control character in it is written as its escape, such as \n, and can't end
+// the comment.
+func commentLine(text string) string {
+	var b strings.Builder
+	b.WriteString(sqlComment)
+	for _, r := range text {
+		if unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+			b.WriteString(strings.Trim(strconv.QuoteRuneToASCII(r), "'"))
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 // Lines of a generated migration that are notes, not statements to run, start
 // with sqlComment; a statement that loses data is commented out behind
 // destructiveNote, for review.
 const (
 	sqlComment      = "-- "
-	destructiveNote = sqlComment + "destructive (review before applying): "
+	destructiveNote = "destructive (review before applying): "
 )
 
 // migrationStep is one line of a generated migration's up script and the line
@@ -505,7 +530,7 @@ func columnSteps(d dialect.Dialect, s *Schema, ch Changes) []migrationStep {
 	}
 	for _, f := range ch.Added {
 		if v, ok := namingVariant(f, live, claimed); ok {
-			steps = append(steps, migrationStep{up: sqlComment + "naming collision (not added): " + namingCollisionError(s.Table, f, v).Error()})
+			steps = append(steps, migrationStep{up: commentLine("naming collision (not added): " + namingCollisionError(s.Table, f, v).Error())})
 			continue
 		}
 		steps = append(steps, migrationStep{
@@ -515,14 +540,14 @@ func columnSteps(d dialect.Dialect, s *Schema, ch Changes) []migrationStep {
 	}
 	for _, c := range ch.Removed {
 		steps = append(steps, migrationStep{
-			up:   destructiveNote + dropColumnSQL(s.Table, c.Name, d) + ";",
-			down: sqlComment + "restore column " + c.Name + " (" + c.Type + ") manually",
+			up:   commentLine(destructiveNote + dropColumnSQL(s.Table, c.Name, d) + ";"),
+			down: commentLine("restore column " + c.Name + " (" + c.Type + ") manually"),
 		})
 	}
 	for _, cc := range ch.Changed {
 		steps = append(steps, migrationStep{
-			up:   sqlComment + "reviewable type change (" + cc.From + " -> " + cc.To + "): " + alterColumnTypeSQL(d, s.Table, cc.Column, cc.To) + ";",
-			down: sqlComment + "revert " + cc.Column + " to " + cc.From + " manually",
+			up:   commentLine("reviewable type change (" + cc.From + " -> " + cc.To + "): " + alterColumnTypeSQL(d, s.Table, cc.Column, cc.To) + ";"),
+			down: commentLine("revert " + cc.Column + " to " + cc.From + " manually"),
 		})
 	}
 	return steps
@@ -553,13 +578,13 @@ func indexSteps(d dialect.Dialect, table string, plan indexPlan, removed []Index
 		spec := liveIndexSpec(table, l)
 		drop := dropIndexSQL(d, spec)
 		if !strings.HasPrefix(drop, sqlComment) {
-			drop = destructiveNote + drop
+			drop = commentLine(destructiveNote + drop)
 		}
 		restore := recreateIndexSQL(d, spec)
 		if note, ok := strings.CutPrefix(restore, sqlComment); ok { // no statement restores it
-			restore = sqlComment + "if dropped: " + note
+			restore = commentLine("if dropped: " + note)
 		} else {
-			restore = sqlComment + "if dropped, restore with: " + restore
+			restore = commentLine("if dropped, restore with: " + restore)
 		}
 		steps = append(steps, migrationStep{up: drop, down: restore})
 	}
@@ -591,7 +616,7 @@ func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 	b.WriteString(columnType(f, d))
 	if f.HasDefault {
 		b.WriteString(" DEFAULT ")
-		b.WriteString(defaultLiteral(f)) // quote string defaults, matching columnDef (the CREATE TABLE path)
+		b.WriteString(defaultLiteral(f, d)) // quote string defaults, matching columnDef (the CREATE TABLE path)
 	}
 	return b.String()
 }

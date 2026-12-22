@@ -134,7 +134,7 @@ func adoptScenario(t *testing.T, db *liteorm.DB) {
 		t.Fatal(err)
 	}
 
-	if err := orm.AutoMigrateAll(ctx, db, apParent{}, apChild{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{apParent{}, apChild{}}); err != nil {
 		t.Fatalf("AutoMigrateAll adopting both tables: %v", err)
 	}
 	assertTables(t, db, map[string]bool{"ap_parents": true, "ap_children": true, "ap_old_parents": false, "ap_old_children": false})
@@ -176,7 +176,7 @@ func adoptScenario(t *testing.T, db *liteorm.DB) {
 	}
 
 	// Once adopted, the previous name is gone and re-running is a no-op.
-	if err := orm.AutoMigrateAll(ctx, db, apParent{}, apChild{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{apParent{}, apChild{}}); err != nil {
 		t.Fatalf("second AutoMigrateAll: %v", err)
 	}
 	if n := countRows(t, db, "ap_parents"); n != 2 {
@@ -512,7 +512,7 @@ func TestAdoptPreviousTableRules(t *testing.T) {
 	t.Run("AutoMigrateAllConflictTouchesNothing", func(t *testing.T) {
 		db := open(t)
 		seed(t, db, "a")
-		err := orm.AutoMigrateAll(ctx, db, apParent{}, adClaimA{}, adClaimB{})
+		err := orm.AutoMigrateAll(ctx, db, []any{apParent{}, adClaimA{}, adClaimB{}})
 		if err == nil || !strings.HasPrefix(err.Error(), `orm: cannot adopt "ad_old_items": `) {
 			t.Fatalf("err = %v, want a conflicting-claim refusal", err)
 		}

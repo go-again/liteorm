@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	liteorm "liteorm.org"
+	"liteorm.org/internal/sqlgen"
 )
 
 type lobModel struct {
@@ -199,16 +200,15 @@ func TestWithLOBOptionValidation(t *testing.T) {
 	}
 }
 
-// TestProvisionLOBsUnknownOverrideField confirms a WithLOB* override naming a
-// field that is not an orm.LOB field fails loudly (a typo doesn't silently no-op).
-func TestProvisionLOBsUnknownOverrideField(t *testing.T) {
-	prev := lobProvisioner
-	lobProvisioner = func(context.Context, liteorm.Session, string, LOBProvisionOptions) error { return nil }
-	defer func() { lobProvisioner = prev }()
-
-	s, _ := SchemaOf[lobModel]()
-	cfg := buildMigrateConfig([]MigrateOption{WithLOBChunkSize("Nonexistent", 4096)})
-	if err := provisionLOBs(context.Background(), nil, s, cfg); err == nil || !strings.Contains(err.Error(), "Nonexistent") {
+// A WithLOB* option naming a field that is not an orm.LOB field fails loudly, so
+// a typo doesn't silently do nothing, and fails before anything is created.
+func TestLOBOverrideUnknownField(t *testing.T) {
+	sess := &catalogSession{d: sqlgen.SQLite}
+	err := AutoMigrate[lobModel](context.Background(), sess, WithLOBChunkSize("Nonexistent", 4096))
+	if err == nil || !strings.Contains(err.Error(), "Nonexistent") {
 		t.Fatalf("want an unknown-field error naming the bad field, got %v", err)
+	}
+	if len(sess.execs) != 0 {
+		t.Errorf("statements run before the error: %q", sess.execs)
 	}
 }

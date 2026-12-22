@@ -84,8 +84,9 @@ func migrateAll(ctx context.Context, db *liteorm.DB) error {
 	}
 	// One-liner migration of the whole model set, in dependency order (referenced
 	// tables first); User also creates the user_languages junction.
-	return orm.AutoMigrateAll(ctx, db,
-		Company{}, Language{}, User{}, Account{}, Pet{}, Membership{}, Toy{}, Event{}, Doc{})
+	return orm.AutoMigrateAll(ctx, db, []any{
+		Company{}, Language{}, User{}, Account{}, Pet{}, Membership{}, Toy{}, Event{}, Doc{},
+	})
 }
 
 // --- assertions (ported in spirit from gorm.io/gorm/utils/tests) ---

@@ -49,7 +49,7 @@ type ixcIndexed struct {
 	ID        int64
 	A         string
 	B         string
-	Code      string `orm:"code,unique"`
+	Code      string `orm:"code,notnull,unique"`
 	X         string `orm:"x,index"`
 	DeletedAt sql.NullTime
 }

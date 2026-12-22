@@ -128,7 +128,7 @@ func run() error {
 	}
 	defer db.Close()
 
-	if err := orm.AutoMigrateAll(ctx, db, Org{}, Member{}, Project{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{Org{}, Member{}, Project{}}); err != nil {
 		return err
 	}
 
