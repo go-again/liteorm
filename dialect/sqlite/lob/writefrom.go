@@ -68,7 +68,9 @@ func WriteFromTx[T any](ctx context.Context, tx *Tx, row *T, field string, r io.
 		return 0, err
 	}
 	cs := st.OnConn(tx.sc)
-	id, err := ensure[T](ctx, tx.sess, cs, reflect.ValueOf(row).Elem(), b, collect(opts).createOpts()...)
+	rv := reflect.ValueOf(row).Elem()
+	tx.track(rv.FieldByIndex(b.lf.Index))
+	id, err := ensure[T](ctx, tx.sess, cs, rv, b, collect(opts).createOpts()...)
 	if err != nil {
 		return 0, err
 	}
