@@ -131,7 +131,7 @@ keys, _ = f.Search(ctx, search.Term("rocket"), 5)
 
 ## Dropping down to SQL
 
-When a search needs SQL the typed searcher doesn't build — a join to your table, an extra filter, snippets or highlights — let gosqlite's `fts` and `vec` packages write the statement and run it with `query.Raw`. `sqlite.Conn` hands you the in-process `*gosqlite.DB`; open the sidecar `AutoMigrate` provisioned (`<table>_fts` with the indexed columns, `<table>_vec` with the declared dimension and metric) and ask it for SQL. Both statements select the sidecar's `rowid`, which is the model's primary key, and use the `?` placeholders SQLite expects.
+When a search needs SQL the typed searcher doesn't build — a join to your table, an extra filter, snippets or highlights — let gosqlite's `fts` and `vec` packages write the statement and run it with `query.Raw`. `sqlite.Native` hands you the in-process `*gosqlite.DB`; open the sidecar `AutoMigrate` provisioned (`<table>_fts` with the indexed columns, `<table>_vec` with the declared dimension and metric) and ask it for SQL. Both statements select the sidecar's `rowid`, which is the model's primary key, and use the `?` placeholders SQLite expects.
 
 ```go
 import (
@@ -141,7 +141,7 @@ import (
 	"liteorm.org/query"
 )
 
-g, ok := sqlite.Conn(db) // false for a remote or non-SQLite session
+g, ok := sqlite.Native(db) // false for a remote or non-SQLite session
 if !ok {
 	return errors.New("not an in-process SQLite database")
 }

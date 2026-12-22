@@ -65,7 +65,7 @@ func TestLOB_Dedup(t *testing.T) {
 		if err := repo.Create(ctx, d); err != nil {
 			t.Fatal(err)
 		}
-		w, err := lob.Open(ctx, db, d, "Content")
+		w, err := lob.OpenWriter(ctx, db, d, "Content")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -133,14 +133,14 @@ func TestLOB_Versioning(t *testing.T) {
 	}
 
 	// The saved version reads back v1; the live content reads back v2.
-	rv, err := lob.OpenVersion(ctx, db, &got, "Content", 1)
+	rv, err := lob.ReadVersion(ctx, db, &got, "Content", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldContent, _ := io.ReadAll(io.NewSectionReader(rv, 0, int64(len(v1))))
 	_ = rv.Close()
 	if !bytes.Equal(oldContent, v1) {
-		t.Fatal("OpenVersion(1) did not return v1 content")
+		t.Fatal("ReadVersion(1) did not return v1 content")
 	}
 	rc, err := lob.Read(ctx, db, &got, "Content")
 	if err != nil {

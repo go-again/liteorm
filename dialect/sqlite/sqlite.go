@@ -283,13 +283,13 @@ func Wrap(g *gosqlite.DB, opts ...liteorm.Option) *liteorm.DB {
 	return liteorm.New(newConn(g, nil, nil), sqlgen.SQLite, opts...)
 }
 
-// Conn returns the underlying *gosqlite.DB for a liteorm.Session opened by this
-// package, giving the SQLite-specific subpackages (search, changeset) access to
-// gosqlite's typed surface (vec, FTS5, sessions) and the blobstore engine.
-// The second result is false for any other backend or for a transaction handle
-// (those features operate at the database level). It never leaks a gosqlite type
-// into the core: this lives in the SQLite backend, which already depends on it.
-func Conn(sess liteorm.Session) (*gosqlite.DB, bool) {
+// Native returns the *gosqlite.DB under a session this package opened
+// in-process (Open on a path or file: URI, OpenConfig, OpenEncrypted, Wrap, a
+// vault), for gosqlite's own surface: vec, FTS5, sessions, the blobstore engine
+// and VFS maintenance such as a vault checkpoint. The second result is false for
+// a session of another backend, a remote session (see SQLDB) and a transaction
+// handle, as those features operate on the database.
+func Native(sess liteorm.Session) (*gosqlite.DB, bool) {
 	qp, ok := sess.(interface{ Querier() liteorm.Querier })
 	if !ok {
 		return nil, false
@@ -328,7 +328,7 @@ func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosq
 	if !ok {
 		return nil, nil, nil, errNoPin
 	}
-	g, ok := Conn(parent)
+	g, ok := Native(parent)
 	if !ok {
 		return nil, nil, nil, errNoPin
 	}
@@ -376,7 +376,7 @@ func PinConn(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, sc *
 	if !ok {
 		return nil, nil, nil, errNoPinConn
 	}
-	g, ok := Conn(parent)
+	g, ok := Native(parent)
 	if !ok {
 		return nil, nil, nil, errNoPinConn
 	}

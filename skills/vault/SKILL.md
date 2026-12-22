@@ -43,7 +43,7 @@ db, err := vault.OpenConfig(
 
 ## Pitfalls
 
-- A live container plateaus but doesn't shrink itself; **never run plain `VACUUM`** (≈doubles the file). Reclaim via the `gosqlite.org/vfs/vault` functions: online `Trim(path, max)`/`CompactLogicalOnline(path)`, and `Checkpoint(g, path)`, which also takes the `*gosqlite.DB` from `sqlite.Conn(db)`; offline (closed) `Compact`/`CompactLogical(cfg, opts)` with the open-time config and options; plus `Pack`/`Unpack`, `Snapshot`, `Rekey`/`Rewrap`/`Members` on the closed file.
+- A live container plateaus but doesn't shrink itself; **never run plain `VACUUM`** (≈doubles the file). Reclaim via the `gosqlite.org/vfs/vault` functions: online `Trim(path, max)`/`CompactLogicalOnline(path)`, and `Checkpoint(g, path)`, which also takes the `*gosqlite.DB` from `sqlite.Native(db)`; offline (closed) `Compact`/`CompactLogical(cfg, opts)` with the open-time config and options; plus `Pack`/`Unpack`, `Snapshot`, `Rekey`/`Rewrap`/`Members` on the closed file.
 - For encryption **without** a container (no format change, lightest deps) use `sqlite.OpenEncrypted` instead — vault is for compression and/or multi-recipient/tamper-evident encryption.
 - For compressing big *values* inside a database (not the whole file), use an `orm.LOB` field — see the large-objects skill.
 

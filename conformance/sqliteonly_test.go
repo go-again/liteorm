@@ -101,7 +101,7 @@ func TestSQLiteOnlyFeaturesRefuseOtherBackends(t *testing.T) {
 				"lob.ReadAll": func() error { _, err := lob.ReadAll(ctx, db, doc, "Content"); return err },
 				"lob.Size":    func() error { _, err := lob.Size(ctx, db, doc, "Content"); return err },
 				"lob.Drop":    func() error { return lob.Drop(ctx, db, doc, "Content") },
-				"lob.Open":    func() error { _, err := lob.Open(ctx, db, doc, "Content"); return err },
+				"lob.OpenWriter":    func() error { _, err := lob.OpenWriter(ctx, db, doc, "Content"); return err },
 				"lob.InTx":    func() error { return lob.InTx(ctx, db, func(*lob.Tx) error { return nil }) },
 			} {
 				if err := call(); !errors.Is(err, sqlite.ErrUnsupportedBackend) {

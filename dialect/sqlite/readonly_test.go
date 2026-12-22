@@ -101,7 +101,7 @@ func TestReadOnlyTxRestoresConnection(t *testing.T) {
 		})
 		t.Run("pool/"+name, func(t *testing.T) {
 			db := openReadOnlyTest(t)
-			g, ok := sqlite.Conn(db)
+			g, ok := sqlite.Native(db)
 			if !ok {
 				t.Fatal("not a gosqlite-backed session")
 			}
@@ -152,7 +152,7 @@ func TestReadOnlyTxKeepsQueryOnlyConnection(t *testing.T) {
 // rolled back.
 func TestReadOnlyTxCancelledContext(t *testing.T) {
 	db := openReadOnlyTest(t)
-	g, ok := sqlite.Conn(db)
+	g, ok := sqlite.Native(db)
 	if !ok {
 		t.Fatal("not a gosqlite-backed session")
 	}

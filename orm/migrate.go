@@ -53,7 +53,7 @@ func WithForeignKeys() MigrateOption { return func(c *migrateConfig) { c.foreign
 // unless WithLOBCompression is also given. Like the tag, the value is frozen per
 // object at creation and is a default for newly created objects, not a persisted
 // property of the database — pass it consistently across launches, and run
-// AutoMigrate before the first lob.Open so the store is provisioned with it.
+// AutoMigrate before the first lob.OpenWriter so the store is provisioned with it.
 func WithLOBChunkSize(field string, bytes int) MigrateOption {
 	return func(c *migrateConfig) {
 		if bytes <= 0 || bytes > maxLOBChunkSize {

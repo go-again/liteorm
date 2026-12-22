@@ -60,11 +60,11 @@ func checkRemoteTx(o liteorm.TxOptions) error {
 	return nil
 }
 
-// RawDB returns the underlying *sql.DB of a session opened by WrapDB (or Open
+// SQLDB returns the underlying *sql.DB of a session opened by WrapDB (or Open
 // with a remote DSN) — a remote quicSQL handle — so the SQLite subpackages can reach driver-specific
 // capabilities (changeset, blob) via sql.Conn.Raw. It returns false for a local
-// gosqlite-backed session (use sqlite.Conn for that).
-func RawDB(sess liteorm.Session) (*sql.DB, bool) {
+// gosqlite-backed session (use sqlite.Native for that).
+func SQLDB(sess liteorm.Session) (*sql.DB, bool) {
 	qp, ok := sess.(interface{ Querier() liteorm.Querier })
 	if !ok {
 		return nil, false

@@ -10,7 +10,7 @@ import (
 	"liteorm.org/orm"
 )
 
-// ObjectOption configures the content object an Open, Truncate or WriteFrom
+// ObjectOption configures the content object an OpenWriter, Truncate or WriteFrom
 // allocates: its at-rest compression level, overriding the model's
 // lob:"compress=…" tag default for that one object (raw and compressed objects
 // coexist in the same store), and its version-retention policy.
@@ -23,7 +23,7 @@ type objOptions struct {
 }
 
 // WithCompression sets the compression level for the content object allocated by
-// this Open/Truncate call, overriding the field's tag default. It applies only
+// this OpenWriter/Truncate call, overriding the field's tag default. It applies only
 // when the object is first created; on an already-allocated field it is ignored
 // (use SetCompression to change an existing object's level).
 func WithCompression(c orm.Compression) ObjectOption {
@@ -31,7 +31,7 @@ func WithCompression(c orm.Compression) ObjectOption {
 }
 
 // WithVersioning sets the version-retention policy for the content object
-// allocated by this Open/Truncate call (see NewVersion). Applies only on first
+// allocated by this OpenWriter/Truncate call (see NewVersion). Applies only on first
 // creation; change an existing object's policy with SetRetention.
 func WithVersioning(p Policy) ObjectOption {
 	return func(o *objOptions) { o.versioning = &p }

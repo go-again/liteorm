@@ -12,7 +12,7 @@ import (
 
 // Object is a stored large object as reported by the enumeration functions: its
 // id, creation time, and logical (uncompressed) size in bytes. It is a listing
-// record, not a handle — open the object with [Read] / [Open] to access its
+// record, not a handle — open the object with [Read] / [OpenWriter] to access its
 // bytes. CreatedAt is zero for objects written before the store tracked creation
 // times.
 type Object struct {

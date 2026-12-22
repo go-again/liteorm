@@ -47,7 +47,7 @@ A vault without `Authenticate` or `Writers` keeps confidentiality only, like [`O
 
 A live container plateaus in size but does not shrink on its own, and a plain `VACUUM` would roughly double the file — so reclaiming is a deliberate maintenance step. LiteORM doesn't wrap these calls; use the `gosqlite.org/vfs/vault` functions directly:
 
-- **Online, on the open database:** `Trim(path, maxBytes)` and `CompactLogicalOnline(path)` take the file path; `Checkpoint(g, path)` also takes the open `*gosqlite.DB`, which `sqlite.Conn(db)` returns for the `*liteorm.DB`.
+- **Online, on the open database:** `Trim(path, maxBytes)` and `CompactLogicalOnline(path)` take the file path; `Checkpoint(g, path)` also takes the open `*gosqlite.DB`, which `sqlite.Native(db)` returns for the `*liteorm.DB`.
 - **Offline, with the database closed:** `Compact(cfg, opts)` and `CompactLogical(cfg, opts)` take the same `gosqlite.Config` and `vault.Options` you open with; `Pack` / `Unpack` and `Snapshot` (a re-sealed copy) take paths and options.
 - **Key and access management, with the database closed:** `Rekey`, `Rewrap` and `Members` take the path and a keyring identity.
 
@@ -57,7 +57,7 @@ import (
 	"liteorm.org/dialect/sqlite"
 )
 
-g, _ := sqlite.Conn(db) // the *gosqlite.DB under a vault *liteorm.DB
+g, _ := sqlite.Native(db) // the *gosqlite.DB under a vault *liteorm.DB
 reclaimed, err := gvault.Checkpoint(g, "app.db")
 ```
 

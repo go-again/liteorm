@@ -33,7 +33,7 @@
 // not shrink mid-session, and plain VACUUM would roughly double the file). Call
 // the gosqlite.org/vfs/vault functions directly: online Trim and
 // CompactLogicalOnline take the file path, and Checkpoint also takes the open
-// *gosqlite.DB, which sqlite.Conn returns for the *liteorm.DB; offline Compact /
+// *gosqlite.DB, which sqlite.Native returns for the *liteorm.DB; offline Compact /
 // CompactLogical take the gosqlite.Config and Options you open with; Pack /
 // Unpack, Snapshot, and the keyring ops Rekey / Rewrap / Members take paths.
 package vault

@@ -20,10 +20,10 @@ func TestAccessors_SessionKinds(t *testing.T) {
 
 	check := func(name string, sess liteorm.Session, wantConn, wantRaw bool) {
 		t.Helper()
-		if _, ok := sqlite.Conn(sess); ok != wantConn {
+		if _, ok := sqlite.Native(sess); ok != wantConn {
 			t.Errorf("%s: Conn ok = %v, want %v", name, ok, wantConn)
 		}
-		if _, ok := sqlite.RawDB(sess); ok != wantRaw {
+		if _, ok := sqlite.SQLDB(sess); ok != wantRaw {
 			t.Errorf("%s: RawDB ok = %v, want %v", name, ok, wantRaw)
 		}
 	}
@@ -68,8 +68,8 @@ func TestAccessors_SessionKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = other.Close() }()
-	g1, _ := sqlite.Conn(local)
-	g2, _ := sqlite.Conn(other)
+	g1, _ := sqlite.Native(local)
+	g2, _ := sqlite.Native(other)
 	if g1 == g2 {
 		t.Error("Conn returned the same database for two handles")
 	}

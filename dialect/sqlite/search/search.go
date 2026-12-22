@@ -83,7 +83,7 @@ type Vector struct {
 // NewVector creates (idempotently — CREATE VIRTUAL TABLE IF NOT EXISTS) or opens
 // a sqlite-vec table of the given dimension and distance metric.
 func NewVector(ctx context.Context, sess liteorm.Session, name string, dim int, metric Metric) (*Vector, error) {
-	g, ok := sqlite.Conn(sess)
+	g, ok := sqlite.Native(sess)
 	if !ok {
 		return nil, sqlite.ErrUnsupportedBackend
 	}
@@ -176,7 +176,7 @@ type FullText struct {
 // NewFullText creates (idempotently) or opens an FTS5 index. The default
 // unicode61 tokenizer and BM25 ranking are used.
 func NewFullText(ctx context.Context, sess liteorm.Session, name string) (*FullText, error) {
-	g, ok := sqlite.Conn(sess)
+	g, ok := sqlite.Native(sess)
 	if !ok {
 		return nil, sqlite.ErrUnsupportedBackend
 	}

@@ -30,7 +30,7 @@ func TestLOB_List(t *testing.T) {
 		if err := repo.Create(ctx, d); err != nil {
 			t.Fatal(err)
 		}
-		w, err := lob.Open(ctx, db, d, "Content")
+		w, err := lob.OpenWriter(ctx, db, d, "Content")
 		if err != nil {
 			t.Fatal(err)
 		}

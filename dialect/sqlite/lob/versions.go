@@ -96,8 +96,8 @@ func ListVersions[T any](ctx context.Context, sess liteorm.Session, row *T, fiel
 	return out, nil
 }
 
-// OpenVersion returns an io.ReaderAt+io.Closer over a past version's content.
-func OpenVersion[T any](ctx context.Context, sess liteorm.Session, row *T, field string, versionNo int64) (*blobstore.Reader, error) {
+// ReadVersion returns an io.ReaderAt+io.Closer over a past version's content.
+func ReadVersion[T any](ctx context.Context, sess liteorm.Session, row *T, field string, versionNo int64) (*blobstore.Reader, error) {
 	st, id, err := objectStore(sess, row, field)
 	if err != nil {
 		return nil, err

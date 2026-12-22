@@ -4,7 +4,7 @@
 // SQLite subpackages run for real, and which implement the driver-level wire
 // operations those subpackages reach through sql.Conn.Raw — large-object
 // transfer and changeset capture — in memory. A *sql.DB from Open, wrapped with
-// sqlite.WrapDB, is a remote session: sqlite.RawDB reports it and sqlite.Conn
+// sqlite.WrapDB, is a remote session: sqlite.SQLDB reports it and sqlite.Native
 // does not.
 package remotefake
 

@@ -42,7 +42,7 @@ A DSN can't carry an mTLS client certificate or an ed25519 keyring. For those, b
 db := sqlite.WrapDB(sql.OpenDB(sqldriver.OpenConnectorClient(qc, "app")))
 ```
 
-`Open` with a `quicsql://` DSN is `WrapDB` over `sql.Open("sqlite", dsn)` plus the first statement that checks the server answers, so reach for `WrapDB` only when you built the connection yourself. `WrapDB` does not connect: the first statement you run reaches the server. `sqlite.RawDB(sess)` returns the underlying `*sql.DB` of a remote session if you need the driver handle directly.
+`Open` with a `quicsql://` DSN is `WrapDB` over `sql.Open("sqlite", dsn)` plus the first statement that checks the server answers, so reach for `WrapDB` only when you built the connection yourself. `WrapDB` does not connect: the first statement you run reaches the server. `sqlite.SQLDB(sess)` returns the underlying `*sql.DB` of a remote session if you need the driver handle directly.
 
 ## Remote feature scope
 
@@ -51,7 +51,7 @@ This is the one statement of what the SQLite subpackages do over a remote handle
 | Package | Works remotely | Local only |
 | --- | --- | --- |
 | [Search](sqlite-search.md) | `search.For[T]` — `.Vector`, `.FullText`, `.Hybrid` — and `search.Rebuild[T]` run as SQL against the `vec0`/`fts5` sidecars on the server, which must have `vec0` registered (`fts5` is built in). `AutoMigrate` provisions declared indexes there as usual. | The low-level handles: `NewVector`, `NewFullText`, `OpenVector`, `OpenFullText` (and so `search.Hybrid` over them), and `NewSpellfix` / `OpenSpellfix`. |
-| [Large objects](large-objects.md) | Whole-object transfer: `lob.WriteFrom`, `ReadAll`, `Size`, `Drop`. A remote `WriteFrom` takes the options the field's `lob` tag provisioned; passing a per-call option is an error. | The streaming handles (`Open`, `Read`, `Truncate`, which return `io.WriterAt` / `io.ReaderAt`), `InTx` and the `*Tx` calls, `Stat`, `Clone`, `List` / `ListAfter` / `Objects`, `SetCompression`, and the version calls. |
+| [Large objects](large-objects.md) | Whole-object transfer: `lob.WriteFrom`, `ReadAll`, `Size`, `Drop`. A remote `WriteFrom` takes the options the field's `lob` tag provisioned; passing a per-call option is an error. | The streaming handles (`OpenWriter`, `Read`, `Truncate`, which return `io.WriterAt` / `io.ReaderAt`), `InTx` and the `*Tx` calls, `Stat`, `Clone`, `List` / `ListAfter` / `Objects`, `SetCompression`, and the version calls. |
 | [Changesets](sqlite-changeset.md) | `changeset.Capture`, `Invert`, `Concat`, and `Apply` without options, all run by the SESSION extension on the server. | `Apply` with `WithConflictHandler` or `WithTableFilter`: both would run client-side against a server connection, so a remote `Apply` with options is an error. |
 
 Use a local database (`Open` / `OpenEncrypted` / a [vault](vault.md)) when you need streaming or partial blob I/O, the low-level search handles, or a conflict handler.
@@ -64,4 +64,4 @@ Together with the in-process backend, LiteORM's SQLite dialect spans both ends: 
 
 - [Connecting to a database](connecting.md) — opening every backend.
 - [Backends](../reference/backends.md) — the per-dialect capability matrix.
-- API: [`liteorm.org/dialect/sqlite`](https://pkg.go.dev/liteorm.org/dialect/sqlite) — `Open`, `WrapDB`, `RawDB`.
+- API: [`liteorm.org/dialect/sqlite`](https://pkg.go.dev/liteorm.org/dialect/sqlite) — `Open`, `WrapDB`, `SQLDB`.

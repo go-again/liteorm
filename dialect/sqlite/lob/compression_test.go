@@ -27,7 +27,7 @@ func TestLOB_PerObjectCompression(t *testing.T) {
 	if err := repo.Create(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	wa, err := lob.Open(ctx, db, a, "Content", lob.WithCompression(orm.CompressionBest))
+	wa, err := lob.OpenWriter(ctx, db, a, "Content", lob.WithCompression(orm.CompressionBest))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestLOB_PerObjectCompression(t *testing.T) {
 	if err := repo.Create(ctx, b); err != nil {
 		t.Fatal(err)
 	}
-	wb, err := lob.Open(ctx, db, b, "Content") // no override → store default (raw)
+	wb, err := lob.OpenWriter(ctx, db, b, "Content") // no override → store default (raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestLOB_SetCompression(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := bytes.Repeat([]byte("compress me later\n"), 2048)
-	w, err := lob.Open(ctx, db, d, "Content") // raw
+	w, err := lob.OpenWriter(ctx, db, d, "Content") // raw
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestLOB_Clone(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := bytes.Repeat([]byte("clone me\n"), 4096)
-	w, err := lob.Open(ctx, db, src, "Content", lob.WithCompression(orm.CompressionBest))
+	w, err := lob.OpenWriter(ctx, db, src, "Content", lob.WithCompression(orm.CompressionBest))
 	if err != nil {
 		t.Fatal(err)
 	}

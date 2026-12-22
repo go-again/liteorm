@@ -41,7 +41,7 @@ func TestVector_MetricType(t *testing.T) {
 			t.Errorf("%s with Metric(9): err = %v", name, err)
 		}
 	}
-	g, _ := sqlite.Conn(db)
+	g, _ := sqlite.Native(db)
 	var n int
 	if err := g.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name = 'bad_vec'").Scan(&n); err != nil || n != 0 {
 		t.Errorf("NewVector with an unknown metric: table count %d, %v; want 0", n, err)

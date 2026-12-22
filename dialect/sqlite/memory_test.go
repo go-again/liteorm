@@ -106,7 +106,7 @@ func TestMemory_SurvivesPoolChurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	g, _ := sqlite.Conn(db)
+	g, _ := sqlite.Native(db)
 	g.SetMaxIdleConns(0)
 	if _, err := db.ExecContext(ctx, `CREATE TABLE t (x INTEGER)`); err != nil {
 		t.Fatal(err)

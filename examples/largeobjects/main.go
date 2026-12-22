@@ -65,7 +65,7 @@ func run() error {
 	// Stream ~1 MiB of content in. In a real app `src` is an upload/io.Reader;
 	// nothing is buffered whole in memory.
 	src := strings.NewReader(strings.Repeat("id,name,amount\n", 75_000))
-	w, err := lob.Open(ctx, db, f, "Content")
+	w, err := lob.OpenWriter(ctx, db, f, "Content")
 	if err != nil {
 		return err
 	}

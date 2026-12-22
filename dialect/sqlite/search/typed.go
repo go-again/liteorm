@@ -175,7 +175,7 @@ type scorer interface {
 // as SQL through the session. A session on another dialect has no vec0/fts5
 // sidecars and returns sqlite.ErrUnsupportedBackend.
 func scorerFor(sess liteorm.Session) (scorer, error) {
-	if g, ok := sqlite.Conn(sess); ok {
+	if g, ok := sqlite.Native(sess); ok {
 		return localScorer{db: g.DB}, nil
 	}
 	if sess.Dialect() != sqlgen.SQLite {
@@ -241,7 +241,7 @@ func (l localScorer) fullText(ctx context.Context, spec dialect.SearchSpec, q Qu
 // NewVector creates — its read-path counterpart. Searches through For use each
 // declared index's own metric and encoding (float32, int8 or bit).
 func OpenVector(sess liteorm.Session, name string, dim int, metric Metric) (*Vector, error) {
-	g, ok := sqlite.Conn(sess)
+	g, ok := sqlite.Native(sess)
 	if !ok {
 		return nil, sqlite.ErrUnsupportedBackend
 	}
@@ -285,7 +285,7 @@ var vecEncodings = map[dialect.VectorEncoding]vec.Encoding{
 // columns — the read-path counterpart to NewFullText for the external-content
 // tables AutoMigrate provisions.
 func OpenFullText(sess liteorm.Session, name string, cols ...string) (*FullText, error) {
-	g, ok := sqlite.Conn(sess)
+	g, ok := sqlite.Native(sess)
 	if !ok {
 		return nil, sqlite.ErrUnsupportedBackend
 	}

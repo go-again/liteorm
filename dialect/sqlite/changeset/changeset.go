@@ -189,7 +189,7 @@ func remoteOf(sess liteorm.Session) (*sql.DB, bool, error) {
 	if sess.Dialect() != sqlgen.SQLite {
 		return nil, false, sqlite.ErrUnsupportedBackend
 	}
-	db, ok := sqlite.RawDB(sess)
+	db, ok := sqlite.SQLDB(sess)
 	return db, ok, nil
 }
 

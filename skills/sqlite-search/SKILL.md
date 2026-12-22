@@ -85,7 +85,7 @@ Query builders (re-exported, no gosqlite import): `Term`, `Phrase`, `Prefix`, `A
 When your row shape diverges from the model — extra computed columns, a JOIN, a non-ranking filter, a `Score`/`Distance` projection — drop below `search.For[T]` and compose the SQL through gosqlite's typed `fts.SearchSQL` / `vec.KNNSQL` (with their `WithSelect` / `WithJoin` / `WithFilter` options), then execute it with `query.Raw[T](ctx, sess, sql, args...)`. That is the **canonical, intended executor for `*SQL`-returning APIs — the typed pipeline's final step, not a raw-SQL escape hatch.** Reach for `search.For[T]` when you want model-shaped ranked results; drop one level down when the shape diverges.
 
 ```go
-g, _ := sqlite.Conn(db)                                       // the in-process *gosqlite.DB
+g, _ := sqlite.Native(db)                                       // the in-process *gosqlite.DB
 vecTbl, _ := vec.Open(g.DB, "docs_vec", 384, vec.Options{Metric: vec.Cosine}) // match the declared index
 q, args, _ := vecTbl.KNNSQL(queryEmb, 10,                      // selects rowid (= the PK) and distance
     vec.WithSelect("docs.title"),
