@@ -209,12 +209,12 @@ repo := query.NewRepo[T](sess)
 
 | Method | Notes |
 | --- | --- |
-| `Insert(ctx, *v)` | Generated PK read back into v via RETURNING (or LastInsertId). Writes creatable columns only: `readonly`, gorm `->`/`<-:false`/`<-:update` fields are left to their DB default (same for InsertMany/Upsert). |
+| `Insert(ctx, *v)` | Generated PK read back into v via RETURNING (or LastInsertId); every part of a composite key is written. A nil `*v` is an error for Insert/Upsert/Update. Writes creatable columns only: `readonly`, gorm `->`/`<-:false`/`<-:update` fields are left to their DB default (same for InsertMany/Upsert). |
 | `InsertMany(ctx, vs)` | Bulk: pgx CopyFrom where available, else chunked multi-row VALUES. Does NOT read PKs back. |
 | `Upsert(ctx, *v, query.OnConflict("col").DoUpdate("c2","c3"))` | DoUpdate optional (defaults to the inserted non-conflict columns that are updatable; a DoUpdate col that is not both creatable and updatable errors); `.DoNothing()` ignores the conflict (portable INSERT OR IGNORE). |
 | `Find(ctx, preds...)` | All rows matching the typed predicates. |
 | `Get(ctx, id)` | By primary key; `ErrNoRows` if missing. |
-| `Update(ctx, *v)` | Writes the updatable non-auto columns (not `readonly`, gorm `->`/`<-:false`/`<-:create`), keyed by PK. |
+| `Update(ctx, *v)` | Writes the updatable non-key columns (no primary-key column, not `readonly`, gorm `->`/`<-:false`/`<-:create`), keyed by PK. |
 | `Delete(ctx, id)` | Hard delete by PK. |
 
 ```go

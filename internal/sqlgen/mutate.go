@@ -58,6 +58,15 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 	if err != nil {
 		return "", nil, err
 	}
+	if len(ins.Columns) == 0 {
+		// validate allows this for one row of defaults and no conflict clause.
+		if d.Features().Has(dialect.FeatInsertDefaultValues) {
+			b = append(b, " DEFAULT VALUES"...)
+		} else {
+			b = append(b, " () VALUES ()"...)
+		}
+		return string(appendReturningTail(b, d, ins.Returning, output, insertedTable)), nil, nil
+	}
 	n := 1
 	b = append(b, " VALUES "...)
 	b, args := appendValues(b, d, ins.Rows, &n, nil)
@@ -69,14 +78,21 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 	return string(appendReturningTail(b, d, ins.Returning, output, insertedTable)), args, nil
 }
 
-// validate rejects an INSERT with no rows or columns, a row whose arity differs
-// from the column list, and an upsert that neither updates nor ignores.
+// validate rejects an INSERT with no rows, a row whose arity differs from the
+// column list, and an upsert that neither updates nor ignores. An INSERT with
+// no columns writes one row of column defaults, so it takes exactly one row and
+// no conflict clause.
 func (ins Insert) validate() error {
 	if len(ins.Rows) == 0 {
 		return fmt.Errorf("liteorm: INSERT into %q has no rows", ins.Table)
 	}
 	if len(ins.Columns) == 0 {
-		return fmt.Errorf("liteorm: INSERT into %q has no columns", ins.Table)
+		if ins.OnConflict != nil {
+			return fmt.Errorf("liteorm: upsert into %q has no columns", ins.Table)
+		}
+		if len(ins.Rows) != 1 {
+			return fmt.Errorf("liteorm: INSERT into %q has no columns, so it writes one row of defaults; got %d rows", ins.Table, len(ins.Rows))
+		}
 	}
 	for ri, row := range ins.Rows {
 		if len(row) != len(ins.Columns) {
@@ -89,7 +105,8 @@ func (ins Insert) validate() error {
 	return nil
 }
 
-// appendHead renders `INSERT INTO t (cols)`. With output it is preceded by the
+// appendHead renders `INSERT INTO t (cols)`, or `INSERT INTO t` with no
+// columns. With output it is preceded by the
 // table-variable declaration and followed by the OUTPUT … INTO clause, which
 // T-SQL places between the column list and VALUES.
 func (ins Insert) appendHead(b []byte, d dialect.Dialect, output bool) ([]byte, error) {
@@ -101,9 +118,11 @@ func (ins Insert) appendHead(b []byte, d dialect.Dialect, output bool) ([]byte, 
 	}
 	b = append(b, "INSERT INTO "...)
 	b = d.QuoteIdent(b, ins.Table)
-	b = append(b, " ("...)
-	b = appendCols(b, d, ins.Columns)
-	b = append(b, ')')
+	if len(ins.Columns) > 0 {
+		b = append(b, " ("...)
+		b = appendCols(b, d, ins.Columns)
+		b = append(b, ')')
+	}
 	if output {
 		b = appendOutputInto(b, d, ins.Returning, "INSERTED.", insertedTable)
 	}

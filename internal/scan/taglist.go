@@ -90,20 +90,9 @@ func ParseOptions(entries []string) []Option {
 	return opts
 }
 
-// firstOptions indexes a tag's entries by canonical key; the first occurrence
-// of a key wins.
-func firstOptions(entries []string) map[string]string {
-	m := make(map[string]string, len(entries))
-	for _, o := range ParseOptions(entries) {
-		if !has(m, o.Key) {
-			m[o.Key] = o.Value
-		}
-	}
-	return m
-}
-
-// lastOptions indexes a tag's entries by canonical key; a later occurrence
-// overrides an earlier one, as in GORM.
+// lastOptions indexes a tag's entries by canonical key; a later occurrence of
+// a key, in any accepted spelling, overrides an earlier one, as in GORM. Every
+// tag reads a repeated option this way.
 func lastOptions(entries []string) map[string]string {
 	m := make(map[string]string, len(entries))
 	for _, o := range ParseOptions(entries) {

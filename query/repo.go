@@ -26,6 +26,9 @@ func NewRepo[T any](sess liteorm.Session) *Repo[T] { return &Repo[T]{sess: sess}
 // whose permissions exclude creates (orm readonly, gorm -> or <-:false,
 // update-only <-:update), which the database fills with its default.
 func (r *Repo[T]) Insert(ctx context.Context, v *T) error {
+	if err := nilModel("Insert", v); err != nil {
+		return err
+	}
 	cols := scan.CreateColumns[T]()
 	row, err := scan.EncodeValues(v, cols)
 	if err != nil {
@@ -41,8 +44,9 @@ func (r *Repo[T]) Insert(ctx context.Context, v *T) error {
 
 // InsertMany inserts vs in bulk: the backend's BulkInserter (pgx native CopyFrom)
 // when available, else chunked multi-row VALUES. It writes the columns Insert
-// does. It does not read primary keys back (use Insert per row when you need the
-// generated id).
+// does; a T with none to write (only an auto-increment key) is inserted one row
+// of defaults at a time. It does not read primary keys back (use Insert per row
+// when you need the generated id).
 func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
 	if len(vs) == 0 {
 		return nil
@@ -52,12 +56,15 @@ func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
 	}
 	cols := scan.CreateColumns[T]()
 	table := tableName[T]()
-	if bi, ok := bulkInserter(r.sess); ok {
+	if bi, ok := bulkInserter(r.sess); ok && len(cols) > 0 {
 		_, err := bi.CopyFrom(ctx, table, cols, &sliceRowSource[T]{vs: vs, cols: cols})
 		return err
 	}
 	// Fallback: chunked multi-row VALUES (bounded to stay under bind-var limits).
 	maxRows := sqlgen.RowsPerInsert(0, len(vs), len(cols))
+	if len(cols) == 0 {
+		maxRows = 1 // an INSERT of defaults writes one row
+	}
 	for start := 0; start < len(vs); start += maxRows {
 		end := min(start+maxRows, len(vs))
 		rows := make([][]any, 0, end-start)
@@ -114,6 +121,9 @@ func (s *sliceRowSource[T]) Err() error { return nil }
 // inserted (such as the auto-increment primary key); on MySQL a DoNothing with
 // no conflict column.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
+	if err := nilModel("Upsert", v); err != nil {
+		return err
+	}
 	cols := scan.CreateColumns[T]()
 	update := oc.Update
 	if !oc.Nothing {
@@ -215,9 +225,22 @@ func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sql
 // clause); any other count is an error, reported after the statement has run.
 // A non-integer generated key can only be captured for a single-row batch, and a
 // larger batch is rejected before anything runs.
+//
+// An INSERT with no columns writes one row of defaults, so a batch of them runs
+// one InsertCapturingPK per row instead.
 func InsertManyCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, vs []*T) error {
 	if err := scan.ModelError[T](); err != nil {
 		return err
+	}
+	if len(ins.Columns) == 0 && len(vs) > 1 && len(ins.Rows) == len(vs) {
+		for i, v := range vs {
+			one := ins
+			one.Rows = ins.Rows[i : i+1]
+			if err := InsertCapturingPK(ctx, sess, one, v); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	d := sess.Dialect()
 	pk, hasPK := scan.AutoPrimaryKey[T]()
@@ -342,14 +365,18 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 }
 
 // Update writes v's updatable columns to the row identified by its primary key:
-// not the auto-increment key, and not a field whose permissions exclude updates
-// (orm readonly, gorm -> or <-:false, create-only <-:create).
+// not a primary-key column (the key identifies the row; it is never rewritten),
+// and not a field whose permissions exclude updates (orm readonly, gorm -> or
+// <-:false, create-only <-:create).
 func (r *Repo[T]) Update(ctx context.Context, v *T) error {
+	if err := nilModel("Update", v); err != nil {
+		return err
+	}
 	pks, err := scan.RequirePK[T]("Update")
 	if err != nil {
 		return fmt.Errorf("query: %w", err)
 	}
-	cols := scan.UpdateColumns[T]()
+	cols := slices.DeleteFunc(scan.UpdateColumns[T](), func(c string) bool { return slices.Contains(pks, c) })
 	vals, err := scan.EncodeValues(v, cols)
 	if err != nil {
 		return err
@@ -423,6 +450,14 @@ func (o OnConflictSpec) DoNothing() OnConflictSpec {
 	o.Update = nil
 	o.Nothing = true
 	return o
+}
+
+// nilModel returns the error for a Repo write verb handed a nil *T.
+func nilModel[T any](verb string, v *T) error {
+	if v != nil {
+		return nil
+	}
+	return fmt.Errorf("query: %s: nil *%T", verb, *new(T))
 }
 
 func subtract(all, remove []string) []string {

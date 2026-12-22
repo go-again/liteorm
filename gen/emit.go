@@ -87,11 +87,14 @@ const (
 )
 
 // ImportsFor returns the imports of a query file holding the functions
-// [EmitQuery] writes for queries. A generator that writes other declarations (a
-// row struct with a time.Time field, say) adds what those need.
+// [EmitQuery] writes for queries; none for no queries. A generator that writes
+// other declarations (a row struct with a time.Time field, say) adds what those
+// need.
 func ImportsFor(queries []Query) Imports {
 	var im Imports
-	im.Add("context", runtimePath)
+	if len(queries) > 0 {
+		im.Add("context", runtimePath)
+	}
 	for _, q := range queries {
 		if q.Cmd == CmdExecLastID {
 			im.Add("errors")

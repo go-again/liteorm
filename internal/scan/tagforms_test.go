@@ -8,7 +8,7 @@ import (
 type tagForms struct {
 	GormLast    string   `gorm:"column:a;column:b"`
 	OrmCol      string   `orm:"column:c"`
-	OrmFirst    string   `orm:",column:first,column:second"`
+	OrmLast     string   `orm:",column:first,column:second"`
 	OrmCodec    []string `orm:"d,serializer:gob,codec:json"`
 	GormCodec   []string `gorm:"column:e;codec:json;codec:gob"`
 	GormSer     []string `gorm:"SERIALIZER:json;codec:gob"`
@@ -32,8 +32,8 @@ func TestResolveColumnTagForms(t *testing.T) {
 	want := map[string]ColumnInfo{
 		"GormLast":    {Name: "b"},
 		"OrmCol":      {Name: "c"},
-		"OrmFirst":    {Name: "first"},
-		"OrmCodec":    {Name: "d", Codec: "gob"},
+		"OrmLast":     {Name: "second"},
+		"OrmCodec":    {Name: "d", Codec: "json"},
 		"GormCodec":   {Name: "e", Codec: "gob"},
 		"GormSer":     {Name: "gorm_ser", Codec: "json"},
 		"GormEmpty":   {Name: "gorm_empty", Codec: "gob"},

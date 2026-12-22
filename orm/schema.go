@@ -250,7 +250,7 @@ func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) erro
 		if scan.IsRelationField(sf) {
 			continue
 		}
-		ci, err := scan.ResolveColumn(sf)
+		ci, err := scan.ResolveModelColumn(s.Type, sf)
 		if err != nil {
 			return fmt.Errorf("orm: model %s: %w", s.Type.Name(), err)
 		}

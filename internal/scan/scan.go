@@ -85,7 +85,7 @@ func buildPlan(t reflect.Type) *plan {
 			if IsRelationField(sf) {
 				continue
 			}
-			ci, err := ResolveColumn(sf)
+			ci, err := ResolveModelColumn(t, sf)
 			if err != nil {
 				if p.err == nil {
 					p.err = fmt.Errorf("liteorm: model %s: %w", t.Name(), err)
@@ -101,7 +101,28 @@ func buildPlan(t reflect.Type) *plan {
 		}
 	}
 	walk(t, nil, "")
+	p.compositeKeyNotAuto()
 	return p
+}
+
+// compositeKeyNotAuto clears the auto-increment mark of every key column when
+// p's primary key has more than one column: the parts of a composite key are
+// caller-assigned, so inserts write them and read none back.
+func (p *plan) compositeKeyNotAuto() {
+	n := 0
+	for i := range p.fields {
+		if p.fields[i].pk {
+			n++
+		}
+	}
+	if n < 2 {
+		return
+	}
+	for i := range p.fields {
+		if p.fields[i].pk {
+			p.fields[i].auto = false
+		}
+	}
 }
 
 // ModelError returns the error that makes T unusable as a model — a misshaped

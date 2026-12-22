@@ -53,13 +53,76 @@ func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
 	return finalize(sf, n, "", nil), nil
 }
 
+// ResolveModelColumn is ResolveColumn for a field sf of the struct type model,
+// applying the one rule that looks beyond the field: a field that is a key only
+// because its column is named id (no tag option makes it one) is no key when
+// another column of model is a key through a gorm primaryKey, which is how gorm
+// reads such a model (its id field stays an ordinary column). Beside a key an
+// orm or db tag declares, the id column stays part of a composite key.
+func ResolveModelColumn(model reflect.Type, sf reflect.StructField) (ColumnInfo, error) {
+	ci, err := ResolveColumn(sf)
+	if err != nil || !ci.PK {
+		return ci, err
+	}
+	_, opts := columnOptions(sf)
+	if has(opts, OptPK) || !gormKeyed(model, map[reflect.Type]bool{}) {
+		return ci, nil
+	}
+	ci.PK = false
+	ci.Auto = flagOn(opts, OptAutoIncrement)
+	return ci, nil
+}
+
+// columnOptions returns the tag that decides sf's column (see columnTag) and
+// its options by canonical key; a db or orm tag's column name is not one.
+func columnOptions(sf reflect.StructField) (TagKind, map[string]string) {
+	kind, tag := columnTag(sf)
+	switch kind {
+	case TagDB, TagORM:
+		_, rest := ParseList(tag)
+		return kind, lastOptions(rest)
+	case TagGorm:
+		return kind, gormOptions(tag)
+	}
+	return kind, nil
+}
+
+// gormKeyed reports whether a column of the struct type t, its flattened embeds
+// included, is a primary key through a gorm primaryKey option. seen ends
+// embedding cycles through pointers.
+func gormKeyed(t reflect.Type, seen map[reflect.Type]bool) bool {
+	if t.Kind() != reflect.Struct || seen[t] {
+		return false
+	}
+	seen[t] = true
+	for i := range t.NumField() {
+		sf := t.Field(i)
+		if !Flattened(sf) {
+			continue
+		}
+		if _, emb := EmbeddedInfo(sf); emb {
+			if gormKeyed(derefType(sf.Type), seen) {
+				return true
+			}
+			continue
+		}
+		if IsRelationField(sf) {
+			continue
+		}
+		if kind, opts := columnOptions(sf); kind == TagGorm && !gormSkip(opts) && flagOn(opts, OptPK) {
+			return true
+		}
+	}
+	return false
+}
+
 // listColumn resolves the comma-separated db or orm tag of sf.
 func listColumn(sf reflect.StructField, n Naming, kind TagKind, tag string) (ColumnInfo, error) {
 	name, rest := ParseList(tag)
 	if name == "-" {
 		return ColumnInfo{Skip: true}, nil
 	}
-	opts := firstOptions(rest)
+	opts := lastOptions(rest)
 	var err error
 	if kind == TagDB {
 		err = checkDBOptions(sf, rest)
@@ -198,7 +261,7 @@ func FieldAccess(sf reflect.StructField) Access {
 	case TagORM:
 		_, rest := ParseList(tag)
 		a := gormAccess(rest)
-		opts := firstOptions(rest)
+		opts := lastOptions(rest)
 		if flagOn(opts, OptReadOnly) {
 			a.Create, a.Update = false, false
 		}
@@ -285,9 +348,9 @@ func hasCodec(sf reflect.StructField) bool {
 	switch kind {
 	case TagDB:
 		_, rest := ParseList(tag)
-		return firstOptions(rest)[OptCodec] != ""
+		return lastOptions(rest)[OptCodec] != ""
 	case TagORM:
-		return firstOptions(kind.Split(tag))[OptCodec] != ""
+		return lastOptions(kind.Split(tag))[OptCodec] != ""
 	case TagGorm:
 		return gormOptions(tag)[OptCodec] != ""
 	}

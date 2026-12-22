@@ -2,6 +2,7 @@ package gen
 
 import (
 	"context"
+	"go/ast"
 	"go/build"
 	"go/parser"
 	"go/token"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -59,6 +61,14 @@ func TestPortGormContent(t *testing.T) {
 		{"Seen", "serializer:unixtime", false, "seen,codec:unixtime"},
 		{"Sep", `default:'a\;b'`, false, "sep,default:'a;b'"},
 		{"Rule", `column:rule;check:rule <> 'x\;y';not null`, false, "rule,check:rule <> 'x;y',notnull"},
+		// A repeated option takes its last value, as gorm reads it; a serializer
+		// beats a codec; every index entry is an index of its own.
+		{"Num", "primaryKey;primaryKey:false", false, ""},
+		{"Num", "not null;not null:false;unique;unique:false", false, ""},
+		{"Name", "size:10;size:20;default:a;default:b", false, "name,size:20,default:b"},
+		{"Tags", "serializer:json;codec:gob", false, "tags,codec:json"},
+		{"Tags", "codec:gob;serializer:json;serializer:gob", false, "tags,codec:gob"},
+		{"Idx", "index:a;index:b", false, "idx,index:a,index:b"},
 	}
 	for _, c := range cases {
 		got, _ := portGormContent(c.field, c.gorm, c.soft)
@@ -166,7 +176,7 @@ func TestPortSource(t *testing.T) {
 		"`orm:\"name,size:255\"`",
 		"DeletedAt sql.NullTime",               // type rewritten
 		"orm:\"deleted_at,index,soft_delete\"", // tag gains soft_delete
-		"`orm:\"roles,m2m:user_roles\"`",
+		"`orm:\"m2m:user_roles\"`",
 	}
 	for _, w := range wants {
 		if !strings.Contains(s, w) {
@@ -1266,5 +1276,178 @@ func TestGormTagKeptForms(t *testing.T) {
 		if reason == "" && got != "" || !strings.Contains(got, reason) {
 			t.Errorf("gormTagKept(%q) = %q, want a reason containing %q", gorm, got, reason)
 		}
+	}
+}
+
+// portedTags ports src and returns the raw struct tag of each field of the
+// struct typ in the result, by field name.
+func portedTags(t *testing.T, src string, typ string) (map[string]string, string) {
+	t.Helper()
+	out, _, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), "m.go", out, 0)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	tags := map[string]string{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		ts, ok := n.(*ast.TypeSpec)
+		if !ok || ts.Name.Name != typ {
+			return true
+		}
+		for _, fl := range ts.Type.(*ast.StructType).Fields.List {
+			if len(fl.Names) == 0 || fl.Tag == nil {
+				continue
+			}
+			raw, _ := strconv.Unquote(fl.Tag.Value)
+			tags[fl.Names[0].Name] = raw
+		}
+		return false
+	})
+	return tags, string(out)
+}
+
+// A field carrying both a gorm and an orm tag ports to a single orm key: the
+// gorm options merged into the orm tag, whose own options win on a conflict.
+func TestPortSourceMergesExistingOrmTag(t *testing.T) {
+	src := "package m\n\ntype Account struct {\n" +
+		"\tID    int64\n" +
+		"\tName  string `gorm:\"size:64;not null\" orm:\"name,size:32\" json:\"name\"`\n" +
+		"\tEmail string `json:\"email\" orm:\",unique\" gorm:\"column:mail;index\"`\n" +
+		"\tNote  string `gorm:\"-\" orm:\"note\"`\n" +
+		"\tSkip  string `gorm:\"size:9\" orm:\"-\"`\n" +
+		"\tAuto  int64  `gorm:\"autoIncrement\" orm:\"auto_n,noauto\"`\n" +
+		"}\n"
+	tags, out := portedTags(t, src, "Account")
+	want := map[string]string{
+		"Name":  `orm:"name,notnull,size:32" json:"name"`,
+		"Email": `json:"email" orm:"mail,index,unique"`,
+		"Note":  `orm:"note"`,
+		"Skip":  `orm:"-"`,
+		"Auto":  `orm:"auto_n,noauto"`,
+	}
+	for field, w := range want {
+		if got := tags[field]; got != w {
+			t.Errorf("field %s: tag %s, want %s\n%s", field, got, w, out)
+		}
+	}
+}
+
+type portAddr struct{ City string }
+
+type portMeta struct{ K string }
+
+type portCompany struct {
+	ID   int64
+	Name string
+}
+
+// A ported embedded, serialized or relation field gets no foreign key it does
+// not need, and an embedded or relation field no column name, which the orm tag
+// rejects there; the ported model builds a schema.
+func TestPortSourceNonColumnFields(t *testing.T) {
+	src := "package m\n\ntype Addr struct{ City string }\ntype Meta struct{ K string }\n" +
+		"type Company struct{ ID int64; Name string }\n\n" +
+		"type APIUser struct {\n" +
+		"\tID        int64\n" +
+		"\tHome      Addr `gorm:\"embedded;embeddedPrefix:home_\"`\n" +
+		"\tInfo      Meta `gorm:\"serializer:json\"`\n" +
+		"\tCompanyID int64\n" +
+		"\tCompany   Company `gorm:\"foreignKey:CompanyID;references:ID\"`\n" +
+		"\tEmployer  Company `gorm:\"constraint:OnDelete:CASCADE\"`\n" +
+		"}\n"
+	tags, out := portedTags(t, src, "APIUser")
+	want := map[string]string{
+		"Home":     `orm:"embedded,embeddedprefix:home_"`,
+		"Info":     `orm:"info,codec:json"`,
+		"Company":  `orm:"fk:CompanyID,references:ID"`,
+		"Employer": `orm:"fk:api_user_id"`,
+	}
+	for field, w := range want {
+		if got := tags[field]; got != w {
+			t.Errorf("field %s: tag %s, want %s\n%s", field, got, w, out)
+		}
+	}
+	types := map[string]reflect.Type{
+		"ID": reflect.TypeFor[int64](), "CompanyID": reflect.TypeFor[int64](),
+		"Home": reflect.TypeFor[portAddr](), "Info": reflect.TypeFor[portMeta](),
+		"Company": reflect.TypeFor[portCompany](),
+	}
+	var fields []reflect.StructField
+	for _, name := range []string{"ID", "Home", "Info", "CompanyID", "Company"} {
+		fields = append(fields, reflect.StructField{Name: name, Type: types[name], Tag: reflect.StructTag(tags[name])})
+	}
+	s, err := orm.SchemaOfType(reflect.StructOf(fields))
+	if err != nil {
+		t.Fatalf("ported model: %v\n%s", err, out)
+	}
+	var cols []string
+	for _, f := range s.Fields {
+		cols = append(cols, f.Column)
+	}
+	if w := []string{"id", "home_city", "info", "company_id"}; !slices.Equal(cols, w) {
+		t.Errorf("columns %v, want %v", cols, w)
+	}
+}
+
+// An id field that gorm leaves out of the key, beside a field that is a key
+// through a gorm primaryKey, ports with pk:false, so the orm tag reads the same
+// key; an embedded id field the porter can't tag is reported.
+func TestPortSourceIDBesideGormKey(t *testing.T) {
+	src := "package m\n\ntype Item struct {\n" +
+		"\tID   int64\n" +
+		"\tCode string `gorm:\"primaryKey\"`\n" +
+		"\tName string\n" +
+		"}\n\ntype Tagged struct {\n" +
+		"\tID   int64  `gorm:\"column:id;not null\"`\n" +
+		"\tCode string `gorm:\"primaryKey\"`\n" +
+		"}\n\ntype Both struct {\n" +
+		"\tID   int64  `gorm:\"primaryKey\"`\n" +
+		"\tCode string `gorm:\"primaryKey\"`\n" +
+		"}\n\ntype Keyed struct{ Code string `gorm:\"primaryKey\"` }\n\n" +
+		"type Inherits struct {\n\tKeyed\n\tID int64\n}\n\n" +
+		"type Base struct{ ID int64 }\n\n" +
+		"type Outer struct {\n\tBase\n\tCode string `gorm:\"primaryKey\"`\n}\n"
+	for typ, want := range map[string]map[string]string{
+		"Item":     {"ID": `orm:"id,pk:false"`, "Code": `orm:"code,pk"`},
+		"Tagged":   {"ID": `orm:"id,notnull,pk:false"`},
+		"Both":     {"ID": `orm:"id,pk"`},
+		"Inherits": {"ID": `orm:"id,pk:false"`},
+	} {
+		tags, out := portedTags(t, src, typ)
+		for field, w := range want {
+			if got := tags[field]; got != w {
+				t.Errorf("%s.%s: tag %s, want %s\n%s", typ, field, got, w, out)
+			}
+		}
+	}
+	// The original and the ported Item resolve to the same key.
+	tags, _ := portedTags(t, src, "Item")
+	keys := func(idTag, codeTag string) []string {
+		s, err := orm.SchemaOfType(reflect.StructOf([]reflect.StructField{
+			{Name: "ID", Type: reflect.TypeFor[int64](), Tag: reflect.StructTag(idTag)},
+			{Name: "Code", Type: reflect.TypeFor[string](), Tag: reflect.StructTag(codeTag)},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cols []string
+		for _, f := range s.PKs {
+			cols = append(cols, f.Column)
+		}
+		return cols
+	}
+	if orig, ported := keys("", `gorm:"primaryKey"`), keys(tags["ID"], tags["Code"]); !slices.Equal(orig, []string{"code"}) || !slices.Equal(ported, orig) {
+		t.Errorf("keys: original %v, ported %v; want [code] for both", orig, ported)
+	}
+
+	_, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := noteWith(notes, "Outer: its id column (Base.ID) is no key in gorm"); !ok {
+		t.Errorf("no note for the embedded id column; notes: %v", notes)
 	}
 }

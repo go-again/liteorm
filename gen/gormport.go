@@ -173,6 +173,11 @@ type fieldPlan struct {
 
 // portStruct ports the fields of one struct type.
 func (p *porter) portStruct(st *ast.StructType) {
+	if model, ok := p.decls.models[st]; ok {
+		for _, n := range p.decls.embeddedIDNotes(model, st) {
+			p.note(st.Pos(), n)
+		}
+	}
 	for _, field := range st.Fields.List {
 		if len(field.Names) == 0 { // embedded
 			if p.decls.isGormType(field.Type, "Model") {
@@ -197,7 +202,11 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 			return plan
 		}
 		var content string
-		if content, plan.notes = nameUntagged(model, st, field, p.decls); content != "" {
+		content, plan.notes = nameUntagged(model, st, field, p.decls)
+		if isModel && p.decls.idLosesKey(st, field) {
+			content = joinOptions(cmp.Or(content, "id"), scan.OptPK+":false")
+		}
+		if content != "" {
 			plan.retag, plan.tag = true, rewriteTag(field.Tag, content)
 		}
 		return plan
@@ -213,13 +222,169 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 	}
 
 	content, notes := portGormContent(fieldName, gormContent, plan.softDelete)
-	if isModel && content != "-" && !explicitRelationKeys(gormContent) {
+	use := fieldUse(field)
+	column := use == useSerialized || use == useRelation && !p.decls.isRelation(field, gormContent)
+	if !column && content != "-" {
+		// Every token of an embed's or relation's orm tag is an option.
+		_, content, _ = strings.Cut(content, ",")
+	}
+	if isModel && column && p.decls.idLosesKey(st, field) {
+		content = joinOptions(cmp.Or(content, "id"), scan.OptPK+":false")
+	}
+	if isModel && use == useRelation && content != "-" && !explicitRelationKeys(gormContent) {
 		if fk := relationFK(model, st, field, p.decls); fk != "" {
-			content += "," + scan.OptFK + ":" + fk
+			content = joinOptions(content, scan.OptFK+":"+fk)
 		}
+	}
+	if existing, ok := tagLookup(field, "orm"); ok {
+		content = mergeOrmContent(existing, content, column)
 	}
 	plan.retag, plan.tag, plan.notes = true, rewriteTag(field.Tag, content), notes
 	return plan
+}
+
+// idLosesKey reports whether field, a column of the model st, is a key only
+// by its id name while another column of st is a key through a gorm
+// primaryKey. gorm leaves such an id column out of the key, while an orm tag
+// declaring the other key would make it part of a composite one, so its port
+// says pk:false.
+func (d *typeDecls) idLosesKey(st *ast.StructType, field *ast.Field) bool {
+	if len(field.Names) != 1 {
+		return false
+	}
+	for _, key := range []string{"orm", "db"} {
+		if _, ok := tagLookup(field, key); ok {
+			return false
+		}
+	}
+	g, _ := tagLookup(field, "gorm")
+	col := ""
+	for _, e := range gormEntries(g) {
+		switch e.key {
+		case scan.OptPK, "-":
+			return false
+		case scan.OptColumn:
+			col = e.value
+		}
+	}
+	return cmp.Or(col, scan.GormNaming.Column(field.Names[0].Name)) == "id" && d.hasGormKey(st, map[string]bool{})
+}
+
+// hasGormKey reports whether a field of st, or of a struct st embeds
+// anonymously, is a key through a gorm primaryKey that no orm or db tag beside
+// it hides. seen ends embedding cycles.
+func (d *typeDecls) hasGormKey(st *ast.StructType, seen map[string]bool) bool {
+	for _, f := range st.Fields.List {
+		if len(f.Names) == 0 {
+			name := d.typeName(f.Type)
+			if d.structs[name] != nil && !seen[name] {
+				seen[name] = true
+				if d.hasGormKey(d.structType(name), seen) {
+					return true
+				}
+			}
+			continue
+		}
+		if _, ok := tagLookup(f, "orm"); ok {
+			continue
+		}
+		if _, ok := tagLookup(f, "db"); ok {
+			continue
+		}
+		g, _ := tagLookup(f, "gorm")
+		if slices.ContainsFunc(gormEntries(g), func(e gormEntry) bool {
+			return e.key == scan.OptPK && (scan.Option{Value: e.value, HasValue: e.hasValue}).On()
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
+// embeddedIDNotes reports, for the model st, each id column of a struct it
+// embeds anonymously that gorm leaves out of the key beside the model's gorm
+// primaryKey. The porter can't tag it pk:false in place, since the struct may
+// be embedded elsewhere.
+func (d *typeDecls) embeddedIDNotes(model string, st *ast.StructType) []string {
+	if !d.hasGormKey(st, map[string]bool{}) {
+		return nil
+	}
+	var notes []string
+	for _, f := range st.Fields.List {
+		name := d.typeName(f.Type)
+		if len(f.Names) > 0 || d.structs[name] == nil {
+			continue
+		}
+		for _, ef := range d.structType(name).Fields.List {
+			if len(ef.Names) == 1 && d.idLosesKey(st, ef) {
+				notes = append(notes, fmt.Sprintf("%s: its id column (%s.%s) is no key in gorm, beside the gorm primaryKey, but the ported orm tag makes it part of a composite key: tag it pk:false in %s, or give %s its own field for it", model, name, ef.Names[0].Name, name, model))
+			}
+		}
+	}
+	return notes
+}
+
+// isRelation reports whether a named field holding no codec and not embedded
+// is an association rather than a column: its type is a struct declared in the
+// ported files, or its gorm tag declares relation keys.
+func (d *typeDecls) isRelation(field *ast.Field, gormContent string) bool {
+	if d.structs[d.typeName(field.Type)] != nil && columnKind(field.Type, d) != scalarColumn {
+		return true
+	}
+	return slices.ContainsFunc(gormEntries(gormContent), func(e gormEntry) bool { return relationKeys[e.key] })
+}
+
+// relationKeys are the gorm options that only a relation field carries.
+var relationKeys = map[string]bool{
+	scan.OptFK: true, scan.OptReferences: true, scan.OptM2M: true, scan.OptJoinFK: true,
+	scan.OptJoinRef: true, scan.OptPolymorphic: true, scan.OptPolymorphicID: true,
+	scan.OptPolymorphicType: true, scan.OptPolymorphicValue: true, scan.OptConstraint: true,
+}
+
+// joinOptions joins non-empty orm tag parts with commas.
+func joinOptions(parts ...string) string {
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), ",")
+}
+
+// mergeOrmContent merges ported orm-tag content into the orm tag a field
+// already carries, so the field keeps one orm key. column says whether each
+// content starts with the column name. The existing tag wins every conflict:
+// its column name (when it gives one), an option it sets (a ported option with
+// the same key is dropped; noauto and autoincrement count as one key), and a
+// skip on either side (the existing tag's content is kept whole).
+func mergeOrmContent(existing, ported string, column bool) string {
+	exParts, poParts := strings.Split(existing, ","), strings.Split(ported, ",")
+	var exName, poName string
+	if column {
+		exName, exParts = strings.TrimSpace(exParts[0]), exParts[1:]
+		poName, poParts = strings.TrimSpace(poParts[0]), poParts[1:]
+	}
+	if exName == "-" || ported == "-" {
+		return existing
+	}
+	conflictKey := func(part string) string {
+		k, _, _ := strings.Cut(part, ":")
+		if k = scan.OptionKey(k); k == scan.OptNoAuto {
+			return scan.OptAutoIncrement
+		}
+		return k
+	}
+	set := map[string]bool{}
+	for _, part := range exParts {
+		set[conflictKey(part)] = true
+	}
+	opts := slices.DeleteFunc(poParts, func(part string) bool { return set[conflictKey(part)] })
+	opts = append(opts, exParts...)
+	if !column {
+		return joinOptions(opts...)
+	}
+	if name := cmp.Or(exName, poName); name != "" {
+		return joinOptions(append([]string{name}, opts...)...)
+	}
+	if rest := joinOptions(opts...); rest != "" {
+		return "," + rest
+	}
+	return existing
 }
 
 // applyField records the edits and notes of a field's plan.
@@ -348,9 +513,14 @@ var ormSpellings = map[string]bool{
 }
 
 // gormEntries splits a gorm tag's content into its entries, in order, leaving
-// out those with no key.
+// out those with no key and those a later entry overrides. As gorm reads its
+// tag, a repeated option takes its last value, whatever its spelling
+// (primaryKey, primary_key), and a serializer: value wins over a codec: one
+// wherever it appears; every index or uniqueIndex entry declares an index of
+// its own, so each is kept.
 func gormEntries(gormContent string) []gormEntry {
-	var out []gormEntry
+	var all []gormEntry
+	serializer := false
 	for _, part := range scan.SplitGormTag(gormContent) {
 		k, v, hasV := strings.Cut(part, ":")
 		e := gormEntry{raw: strings.ToLower(strings.TrimSpace(k)), value: strings.TrimSpace(v), hasValue: hasV}
@@ -360,7 +530,21 @@ func gormEntries(gormContent string) []gormEntry {
 		if !ormSpellings[e.raw] {
 			e.key = scan.OptionKey(e.raw)
 		}
-		out = append(out, e)
+		serializer = serializer || e.raw == "serializer" && e.value != ""
+		all = append(all, e)
+	}
+	last := map[string]int{}
+	for i, e := range all {
+		if serializer && e.key == scan.OptCodec && e.raw != "serializer" {
+			continue
+		}
+		last[cmp.Or(e.key, e.raw)] = i
+	}
+	var out []gormEntry
+	for i, e := range all {
+		if k := cmp.Or(e.key, e.raw); last[k] == i || k == scan.OptIndex || k == scan.OptUniqueIndex {
+			out = append(out, e)
+		}
 	}
 	return out
 }
@@ -616,8 +800,9 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 }
 
 // rewriteTag rebuilds the raw struct-tag literal (with backticks), replacing the
-// gorm key with orm:"ormContent" and preserving any other keys (json, …). When
-// ormContent is empty the gorm key is dropped.
+// gorm and orm keys with one orm:"ormContent", at the first of their positions,
+// and preserving any other keys (json, …). When ormContent is empty both keys
+// are dropped.
 func rewriteTag(tag *ast.BasicLit, ormContent string) string {
 	var inner string
 	if tag != nil {
@@ -627,16 +812,13 @@ func rewriteTag(tag *ast.BasicLit, ormContent string) string {
 	wroteOrm := false
 	for _, p := range parseStructTagPairs(inner) {
 		switch p.key {
-		case "gorm":
-			if ormContent != "" {
+		case "gorm", "orm":
+			if ormContent != "" && !wroteOrm {
 				out = append(out, fmt.Sprintf("orm:%q", ormContent))
-				wroteOrm = true
 			}
+			wroteOrm = true
 		default:
 			out = append(out, fmt.Sprintf("%s:%q", p.key, p.value))
-			if p.key == "orm" {
-				wroteOrm = true
-			}
 		}
 	}
 	if !wroteOrm && ormContent != "" {

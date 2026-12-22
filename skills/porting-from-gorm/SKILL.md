@@ -50,16 +50,16 @@ Port a package's model files together with `PortPackage`: a `Base` in its own fi
 
 Then `goimports -w` the result: the port leaves `gorm.io/gorm` unused and needs `database/sql`. The porter only edits tag literals and the one field type, and adds `TableName()` methods; all other formatting is preserved. Apart from what `notes` reports, the ported model behaves as gorm treats the original.
 
-The output keeps gorm's names (the ported model has no gorm tags apart from the kept ones below, so it would otherwise get native names): rewritten tags start with gorm's column (`TLSMode` + `gorm:"not null"` → `orm:"tls_mode,notnull"`), untagged column fields gain `orm:"<gorm column>"` where it differs (`APIKey` → `orm:"api_key"`), relations gain `fk:<gorm key>` where liteorm would infer another, and each model gains `func (T) TableName() string` returning gorm's table (`ALBSnippet` → `"alb_snippets"`) unless it declares one or inherits one through an anonymous embed (gorm used that one; a note says so). Untagged fields whose types are declared elsewhere are listed in `notes` with their gorm column instead. A struct that anonymously embeds a model-like base (`struct{ Base; APIKey string }`) is a model. The anonymously embedded base gets gorm column names but no `TableName()` (embedders would inherit it), plus a note when it is model-like or a relation target; a relation target gets one only when every embedder has its own. A struct flattened by a named `gorm:"embedded"` field still gets one when it is a table. A struct stored through `serializer:` is not a table: no `TableName()` and its untagged fields keep their names, though its gorm tags are rewritten.
+The output keeps gorm's names (the ported model has no gorm tags apart from the kept ones below, so it would otherwise get native names): rewritten column tags start with gorm's column (`TLSMode` + `gorm:"not null"` → `orm:"tls_mode,notnull"`) while embedded and relation fields get options only (`orm:"embedded,embeddedprefix:home_"`, `orm:"fk:CompanyID"`), a field with an `orm` tag beside its `gorm` tag keeps one `orm` key with the gorm options merged in (the existing `orm` tag wins a conflict: its column name, an option it sets, a `-` on either side), untagged column fields gain `orm:"<gorm column>"` where it differs (`APIKey` → `orm:"api_key"`), relations (not embedded or serialized fields) gain `fk:<gorm key>` where liteorm would infer another, and each model gains `func (T) TableName() string` returning gorm's table (`ALBSnippet` → `"alb_snippets"`) unless it declares one or inherits one through an anonymous embed (gorm used that one; a note says so). Untagged fields whose types are declared elsewhere are listed in `notes` with their gorm column instead. A struct that anonymously embeds a model-like base (`struct{ Base; APIKey string }`) is a model. The anonymously embedded base gets gorm column names but no `TableName()` (embedders would inherit it), plus a note when it is model-like or a relation target; a relation target gets one only when every embedder has its own. A struct flattened by a named `gorm:"embedded"` field still gets one when it is a table. A struct stored through `serializer:` is not a table: no `TableName()` and its untagged fields keep their names, though its gorm tags are rewritten.
 
 Tag translation (a sample):
 
 | gorm | orm |
 | --- | --- |
-| `primaryKey` | `pk` |
+| `primaryKey` | `pk` (an untagged `ID` beside a gorm `primaryKey` field is no key, read natively or ported) |
 | `autoIncrement:false` on a key | `noauto` (caller-assigned) |
 | any other flag set to `false` (`not null:false`) | dropped: it is off, in a gorm tag read natively too |
-| `column:x` | `x` (the column name, always the first token) |
+| `column:x` | `x` (the column name, always the first token of a column field's tag) |
 | (no `column:`) | gorm's column name, e.g. `tls_mode` for `TLSMode` |
 | `unique` / `uniqueIndex` (unnamed) | `unique` |
 | `uniqueIndex:n` / `uniqueIndex:n,priority:p` | `uniqueindex:n` / `uniqueindex:n:p` |
@@ -68,6 +68,7 @@ Tag translation (a sample):
 | a value containing a comma (`type:decimal(10,2)`, `default:'a,b'`, `check:a IN (1,2)`) | the field keeps its gorm tag (read natively), with a note; orm tag options are comma-separated |
 | `check:<name>,<expr>` (gorm's named check) | `check:<expr>`, with a note: the CHECK is declared unnamed (the orm package does the same for the gorm tag) |
 | `\;` inside a value (`default:'a\;b'`) | a literal `;` (`default:'a;b'`) |
+| an option given twice (`size:10;size:20`, `primaryKey;primaryKey:false`) | its last value, as gorm reads it (`size:20`; no key); a `serializer:` beats a `codec:`; each `index`/`uniqueIndex` entry stays an index |
 | other index options (`length:`, `type:`, `sort:desc`, `expression:`, `class:` other than `UNIQUE`) | dropped with a note — orm rejects them in either tag; declare that index in a migration |
 | `not null` | `notnull` |
 | `default:v` / `size:n` / `type:t` / `check:e` | `default:v` / `size:n` / `type:t` / `check:e` (`size:max` or a negative size = no limit, any other non-integer is a schema error, in either tag; no `size:` = 255 characters on MySQL and SQL Server, where gorm has no limit) |

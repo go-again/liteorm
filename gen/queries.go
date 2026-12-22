@@ -260,6 +260,8 @@ func isWordByte(c byte) bool {
 
 // WriteQueries writes Go source for queries into package pkg: one SQL constant
 // and one function per query (see [EmitQuery] for how parameters are named).
+// With no queries it writes a file holding only the package clause, so a
+// regenerated file whose queries were all removed still compiles.
 func WriteQueries(w io.Writer, pkg string, queries []Query) error {
 	var b strings.Builder
 	for _, q := range queries {
