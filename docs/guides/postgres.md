@@ -34,7 +34,7 @@ for {
 }
 ```
 
-A `Listener` is not safe for concurrent use — run one `Receive` loop per listener. Subscribe to more channels with `l.Add(ctx, "other")`, drop one with `l.Remove(ctx, "jobs")`, and always `Close` it to release the connection back to the pool.
+A `Listener` is not safe for concurrent use — run one `Receive` loop per listener. Subscribe to more channels with `l.Add(ctx, "other")`, drop one with `l.Remove(ctx, "jobs")`, and always `Close` it: `Close` unsubscribes the connection from every channel and discards any notification it has already received before returning it to the pool (or drops the connection when that fails), so a later user of the connection never sees this listener's notifications.
 
 Send a notification with `postgres.Notify`, on the `*liteorm.DB` or on any session over it (inside a transaction, Postgres delivers it at commit):
 

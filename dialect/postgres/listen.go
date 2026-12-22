@@ -3,7 +3,9 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqlgen"
@@ -95,15 +97,46 @@ func (l *Listener) Receive(ctx context.Context) (Notification, error) {
 	return Notification{Channel: n.Channel, Payload: n.Payload, PID: n.PID}, nil
 }
 
-// Close releases the dedicated connection back to the pool; pgx resets the
-// connection on release, which clears its subscriptions. A Listener is not safe
-// for concurrent use — do not call Close while a Receive is in flight.
-func (l *Listener) Close(context.Context) error {
-	if l.pc != nil {
-		l.pc.Release()
-		l.pc = nil
+// Close unsubscribes the dedicated connection from every channel (UNLISTEN *),
+// discards any notification it has already received, and returns it to the
+// pool, so a later user of that connection sees no notification meant for this
+// Listener. UNLISTEN runs with a short timeout of its own, so a cancelled ctx
+// does not prevent it; when it fails the connection is closed and dropped from
+// the pool instead of being returned. Close is idempotent and always returns
+// nil. A Listener is not safe for concurrent use — do not call Close while a
+// Receive is in flight.
+func (l *Listener) Close(ctx context.Context) error {
+	pc := l.pc
+	if pc == nil {
+		return nil
 	}
+	l.pc = nil
+	uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), unlistenTimeout)
+	defer cancel()
+	if _, err := pc.Exec(uctx, "UNLISTEN *"); err != nil {
+		_ = pc.Hijack().Close(uctx)
+		return nil
+	}
+	discardNotifications(pc.Conn())
+	pc.Release()
 	return nil
+}
+
+// unlistenTimeout bounds the UNLISTEN * that Close sends.
+const unlistenTimeout = 5 * time.Second
+
+// discardNotifications drops the notifications c has buffered. After UNLISTEN *
+// completes no more can arrive, so draining with an already-cancelled context
+// returns each buffered one and then stops without touching the connection.
+func discardNotifications(c *pgx.Conn) {
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	for {
+		n, _ := c.WaitForNotification(done)
+		if n == nil {
+			return
+		}
+	}
 }
 
 // quoteIdent double-quotes a Postgres identifier via the dialect's quoting (the
