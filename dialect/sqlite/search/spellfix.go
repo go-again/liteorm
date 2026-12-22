@@ -26,11 +26,12 @@ type Correction = spellfix1.Match
 // CorrectOption bounds a Correct search.
 type CorrectOption = spellfix1.CorrectOption
 
-// WithMaxDistance caps the edit distance of returned corrections (default 4).
-func WithMaxDistance(n int) CorrectOption { return spellfix1.WithMaxDistance(n) }
+// WithCorrectDistance caps the edit distance of the corrections Correct returns
+// (default 4).
+func WithCorrectDistance(n int) CorrectOption { return spellfix1.WithMaxDistance(n) }
 
-// WithLimit caps the number of returned corrections (SQL LIMIT).
-func WithLimit(n int) CorrectOption { return spellfix1.WithLimit(n) }
+// WithCorrectLimit caps the number of corrections Correct returns (SQL LIMIT).
+func WithCorrectLimit(n int) CorrectOption { return spellfix1.WithLimit(n) }
 
 // NewSpellfix creates (idempotently — no error if it already exists) or opens a
 // spellfix1 vocabulary named `name` on the session.
@@ -70,7 +71,7 @@ func (s *Spellfix) Add(ctx context.Context, words ...string) error {
 }
 
 // Correct returns the vocabulary words closest to term, nearest (smallest edit
-// distance) first. Bound the search with WithMaxDistance / WithLimit.
+// distance) first. Bound the search with WithCorrectDistance / WithCorrectLimit.
 func (s *Spellfix) Correct(ctx context.Context, term string, opts ...CorrectOption) ([]Correction, error) {
 	return s.vocab.Correct(ctx, term, opts...)
 }

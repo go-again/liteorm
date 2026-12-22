@@ -89,6 +89,29 @@ func TestParseCompression(t *testing.T) {
 	}
 }
 
+// Every level's String form is its tag token and parses back to the level; a
+// value outside the set names its type and number.
+func TestCompressionString(t *testing.T) {
+	want := map[Compression]string{
+		CompressionNone: "none", CompressionFastest: "fastest", CompressionFast: "fast",
+		CompressionDefault: "default", CompressionBetter: "better", CompressionBest: "best",
+	}
+	for c, tok := range want {
+		if got := c.String(); got != tok {
+			t.Errorf("Compression(%d).String() = %q, want %q", int(c), got, tok)
+		}
+		if back, err := parseCompression(tok, true); err != nil || back != c {
+			t.Errorf("parseCompression(%q) = %v, %v; want %v", tok, back, err, c)
+		}
+	}
+	if got := Compression(9).String(); got != "Compression(9)" {
+		t.Errorf("Compression(9).String() = %q", got)
+	}
+	if _, err := parseCompression("turbo", true); err == nil || err.Error() != "want none|fastest|fast|default|better|best" {
+		t.Errorf("parseCompression(turbo) error = %v", err)
+	}
+}
+
 func TestParseByteSize(t *testing.T) {
 	for in, want := range map[string]int{"64k": 64 << 10, "1m": 1 << 20, "512": 512, "1G": 1 << 30, "1024m": 1 << 30, "1073741824": 1 << 30} {
 		got, err := parseByteSize(in)

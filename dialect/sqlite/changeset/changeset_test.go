@@ -131,3 +131,30 @@ func TestApplyConflict(t *testing.T) {
 		t.Fatalf("id=1 name = %q after Replace, want alice", name)
 	}
 }
+
+// TestConcat joins two changesets into one that replays both.
+func TestConcat(t *testing.T) {
+	ctx := context.Background()
+	src := openUsers(t)
+	dst := openUsers(t)
+	capture := func(name string) []byte {
+		t.Helper()
+		cs, err := changeset.Capture(ctx, src, []string{"users"}, func(ctx context.Context, s liteorm.Session) error {
+			return query.NewRepo[User](s).Insert(ctx, &User{Name: name})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cs
+	}
+	both, err := changeset.Concat(ctx, src, capture("alice"), capture("bob"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := changeset.Apply(ctx, dst, both); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if got := count(t, dst); got != 2 {
+		t.Fatalf("destination has %d users after applying the concatenation, want 2", got)
+	}
+}

@@ -333,16 +333,12 @@ func provisionSearch(ctx context.Context, sess liteorm.Session, s *Schema, d dia
 // resolving Go field names to columns and supplying the base table's primary key
 // (which keys the sidecar).
 func searchSpecOf(s *Schema, ix SearchIndex) (dialect.SearchSpec, error) {
-	if s.PK == nil {
-		return dialect.SearchSpec{}, fmt.Errorf("orm: search index %q on %q needs a single-column primary key", ix.Name, s.Table)
+	if err := s.requireSinglePK(fmt.Sprintf("search index %q", ix.Name)); err != nil {
+		return dialect.SearchSpec{}, err
 	}
 	colOf := make(map[string]string, len(s.Fields))
 	for _, f := range s.Fields {
 		colOf[f.GoName] = f.Column
-	}
-	opts, err := searchOptionsOf(ix, s.Table)
-	if err != nil {
-		return dialect.SearchSpec{}, err
 	}
 	spec := dialect.SearchSpec{
 		Name:     ix.Name,
@@ -353,7 +349,7 @@ func searchSpecOf(s *Schema, ix SearchIndex) (dialect.SearchSpec, error) {
 	switch ix.Kind {
 	case dialect.SearchVector:
 		spec.Kind = dialect.SearchVector
-		spec.Dim, spec.Metric, spec.Encoding = ix.Dim, opts.metric, opts.encoding
+		spec.Dim, spec.Metric, spec.Encoding = ix.Dim, ix.Metric, ix.Encoding
 		col, stored := colOf[ix.Fields[0]] // stored == the embedding is a real base column
 		if !stored {
 			col = ix.Fields[0]
@@ -385,7 +381,7 @@ func searchSpecOf(s *Schema, ix SearchIndex) (dialect.SearchSpec, error) {
 			return dialect.SearchSpec{}, fmt.Errorf("orm: full-text index %q requires an integer primary key — FTS5 is keyed by integer rowid, but %q has a %q key", ix.Name, s.Table, spec.PKType)
 		}
 		spec.Kind = dialect.SearchFullText
-		spec.Tokenizer, spec.Prefix, spec.Detail, spec.Content = ix.Tokenizer, ix.Prefix, opts.detail, opts.content
+		spec.Tokenizer, spec.Prefix, spec.Detail, spec.Content = ix.Tokenizer, ix.Prefix, ix.Detail, ix.Content
 		spec.Sync = dialect.SearchSyncTriggers // FTS external-content is kept in sync by triggers
 		for _, fn := range ix.Fields {
 			c, ok := colOf[fn]

@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"liteorm.org/dialect"
 	"liteorm.org/dialect/sqlite"
 	"liteorm.org/internal/scan"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/orm"
 )
 
@@ -51,29 +53,15 @@ func (s *Searcher[T]) Vector(ctx context.Context, query []float32, k int) ([]Hit
 	if err != nil {
 		return nil, err
 	}
-	viaSQL, err := runsAsSQL(s.sess)
+	sc, err := scorerFor(s.sess)
 	if err != nil {
 		return nil, err
 	}
-	if viaSQL { // no local *gosqlite.DB: run the KNN as SQL
-		items, err := vectorScoredSQL(ctx, s.sess, spec, query, k)
-		if err != nil {
-			return nil, err
-		}
-		return loadHits[T](ctx, s.sess, items)
-	}
-	if !spec.RowidKeyed() {
-		return knnKeyed[T](ctx, s.sess, spec, query, k) // non-integer (e.g. string) key
-	}
-	v, err := openVectorSpec(s.sess, spec)
+	items, err := sc.vector(ctx, spec, query, k)
 	if err != nil {
 		return nil, err
 	}
-	scored, err := v.SearchScored(ctx, query, k)
-	if err != nil {
-		return nil, err
-	}
-	return loadHits[T](ctx, s.sess, scoredKeys(scored))
+	return loadHits[T](ctx, s.sess, items)
 }
 
 // FullText runs a full-text search over T's FTS index, best (BM25) rank first.
@@ -86,26 +74,15 @@ func (s *Searcher[T]) FullText(ctx context.Context, q Query, k int) ([]Hit[T], e
 	if err != nil {
 		return nil, err
 	}
-	viaSQL, err := runsAsSQL(s.sess)
+	sc, err := scorerFor(s.sess)
 	if err != nil {
 		return nil, err
 	}
-	if viaSQL { // no local *gosqlite.DB: run the MATCH as SQL
-		items, err := ftsScoredSQL(ctx, s.sess, spec, q, k)
-		if err != nil {
-			return nil, err
-		}
-		return loadHits[T](ctx, s.sess, items)
-	}
-	f, err := OpenFullText(s.sess, spec.Name, spec.Columns...)
+	items, err := sc.fullText(ctx, spec, q, k)
 	if err != nil {
 		return nil, err
 	}
-	scored, err := f.SearchScored(ctx, q, k)
-	if err != nil {
-		return nil, err
-	}
-	return loadHits[T](ctx, s.sess, scoredKeys(scored))
+	return loadHits[T](ctx, s.sess, items)
 }
 
 // Hybrid runs a vector and a full-text search over T's indexes and fuses the
@@ -115,7 +92,7 @@ func (s *Searcher[T]) FullText(ctx context.Context, q Query, k int) ([]Hit[T], e
 // Field picks the index of each kind that covers the named field. When the field
 // is covered by an index of one kind only, the other kind uses its index if T
 // declares exactly one of that kind; more than one is ambiguous and an error.
-func (s *Searcher[T]) Hybrid(ctx context.Context, query []float32, q Query, k int, fuse ...Option) ([]Hit[T], error) {
+func (s *Searcher[T]) Hybrid(ctx context.Context, query []float32, q Query, k int, fuse ...FusionOption) ([]Hit[T], error) {
 	if err := checkK(k); err != nil {
 		return nil, err
 	}
@@ -123,26 +100,99 @@ func (s *Searcher[T]) Hybrid(ctx context.Context, query []float32, q Query, k in
 	if err != nil {
 		return nil, err
 	}
-	viaSQL, err := runsAsSQL(s.sess)
+	sc, err := scorerFor(s.sess)
 	if err != nil {
 		return nil, err
 	}
-	if viaSQL { // no local *gosqlite.DB: run both searches as SQL, fuse in Go
-		return hybridSQL[T](ctx, s.sess, vspec, fspec, query, q, k, fuse...)
-	}
-	v, err := openVectorSpec(s.sess, vspec)
+	vItems, err := sc.vector(ctx, vspec, query, k)
 	if err != nil {
 		return nil, err
 	}
-	f, err := OpenFullText(s.sess, fspec.Name, fspec.Columns...)
+	fItems, err := sc.fullText(ctx, fspec, q, k)
 	if err != nil {
 		return nil, err
 	}
-	scored, err := Hybrid(ctx, v, f, query, q, k, fuse...)
+	fused, err := fuseRRF(vItems, fItems, k, fuse)
 	if err != nil {
 		return nil, err
 	}
-	return loadHits[T](ctx, s.sess, scoredKeys(scored))
+	return loadHits[T](ctx, s.sess, fused)
+}
+
+// scorer runs the ranked lookup of a declared index and returns its (key, score)
+// pairs in rank order: a vector KNN by distance, a full-text MATCH by BM25 rank.
+// Each search picks one with scorerFor.
+type scorer interface {
+	vector(ctx context.Context, spec dialect.SearchSpec, query []float32, k int) ([]scoredKey, error)
+	fullText(ctx context.Context, spec dialect.SearchSpec, q Query, k int) ([]scoredKey, error)
+}
+
+// scorerFor selects the read path for sess. A database opened in-process by
+// dialect/sqlite uses the native vec/fts handles. Any other SQLite session — a
+// remote quicSQL handle, a transaction, a pinned connection — runs the searches
+// as SQL through the session. A session on another dialect has no vec0/fts5
+// sidecars and returns sqlite.ErrUnsupportedBackend.
+func scorerFor(sess liteorm.Session) (scorer, error) {
+	if g, ok := sqlite.Conn(sess); ok {
+		return localScorer{db: g.DB}, nil
+	}
+	if sess.Dialect() != sqlgen.SQLite {
+		return nil, sqlite.ErrUnsupportedBackend
+	}
+	return sqlScorer{sess: sess}, nil
+}
+
+// localScorer searches through the native gosqlite vec/fts handles of a
+// database opened in-process.
+type localScorer struct{ db *sql.DB }
+
+// vector attaches to the vec0 sidecar with the index's metric and encoding, so
+// the query vector is bound in the form the column holds. A rowid-keyed sidecar
+// yields int64 keys; one keyed by a non-integer primary key names its key
+// column after that key, as it was provisioned, and yields string keys.
+func (l localScorer) vector(ctx context.Context, spec dialect.SearchSpec, query []float32, k int) ([]scoredKey, error) {
+	opts, err := vectorOptions(spec)
+	if err != nil {
+		return nil, err
+	}
+	if !spec.RowidKeyed() {
+		tbl, err := vec.OpenKeyed[string](l.db, spec.Name, spec.Dim, opts, vec.WithKeyColumn(spec.PKColumn))
+		if err != nil {
+			return nil, err
+		}
+		ns, err := tbl.KNNSlice(ctx, query, k)
+		if err != nil {
+			return nil, err
+		}
+		items := make([]scoredKey, len(ns))
+		for i, n := range ns {
+			items[i] = scoredKey{key: n.Key, score: n.Distance}
+		}
+		return items, nil
+	}
+	tbl, err := vec.Open(l.db, spec.Name, spec.Dim, opts)
+	if err != nil {
+		return nil, err
+	}
+	scored, err := (&Vector{tbl: tbl}).SearchScored(ctx, query, k)
+	if err != nil {
+		return nil, err
+	}
+	return scoredKeys(scored), nil
+}
+
+// fullText attaches to the external-content FTS5 sidecar over the index's
+// columns.
+func (l localScorer) fullText(ctx context.Context, spec dialect.SearchSpec, q Query, k int) ([]scoredKey, error) {
+	idx, err := fts.Open[int64, string](l.db, spec.Name, spec.Columns...)
+	if err != nil {
+		return nil, err
+	}
+	scored, err := (&FullText{idx: idx}).SearchScored(ctx, q, k)
+	if err != nil {
+		return nil, err
+	}
+	return scoredKeys(scored), nil
 }
 
 // OpenVector attaches to an existing float32 vec0 sidecar (no CREATE), the shape
@@ -153,26 +203,11 @@ func OpenVector(sess liteorm.Session, name string, dim int, metric Metric) (*Vec
 	if !ok {
 		return nil, sqlite.ErrUnsupportedBackend
 	}
-	tbl, err := vec.Open(g.DB, name, dim, vec.Options{Metric: metric})
+	vm, err := vecMetric(metric)
 	if err != nil {
 		return nil, err
 	}
-	return &Vector{tbl: tbl}, nil
-}
-
-// openVectorSpec attaches to the vec0 sidecar a declared index provisioned, with
-// the index's metric and storage encoding, so the query vector is bound in the
-// form the column holds (float32, or quantized to int8 or bit).
-func openVectorSpec(sess liteorm.Session, spec dialect.SearchSpec) (*Vector, error) {
-	g, ok := sqlite.Conn(sess)
-	if !ok {
-		return nil, sqlite.ErrUnsupportedBackend
-	}
-	opts, err := vectorOptions(spec)
-	if err != nil {
-		return nil, err
-	}
-	tbl, err := vec.Open(g.DB, spec.Name, spec.Dim, opts)
+	tbl, err := vec.Open(g.DB, name, dim, vec.Options{Metric: vm})
 	if err != nil {
 		return nil, err
 	}
@@ -186,29 +221,22 @@ func openVectorSpec(sess liteorm.Session, spec dialect.SearchSpec) (*Vector, err
 // outside its set is an error.
 func vectorOptions(spec dialect.SearchSpec) (vec.Options, error) {
 	var o vec.Options
-	switch spec.Metric {
-	case dialect.VectorMetricL2:
-		o.Metric = L2
-	case dialect.VectorMetricCosine:
-		o.Metric = Cosine
-	case dialect.VectorMetricL1:
-		o.Metric = L1
-	case dialect.VectorMetricHamming:
-		o.Metric = Hamming
-	default:
+	var ok bool
+	if o.Metric, ok = vecMetrics[spec.Metric]; !ok {
 		return o, fmt.Errorf("search: vector index %q has unknown metric %v", spec.Name, spec.Metric)
 	}
-	switch spec.Encoding {
-	case dialect.VectorEncodingFloat32:
-		o.Encoding = vec.JSON
-	case dialect.VectorEncodingInt8:
-		o.Encoding = vec.Int8
-	case dialect.VectorEncodingBit:
-		o.Encoding = vec.Bit
-	default:
+	if o.Encoding, ok = vecEncodings[spec.Encoding]; !ok {
 		return o, fmt.Errorf("search: vector index %q has unknown encoding %v", spec.Name, spec.Encoding)
 	}
 	return o, nil
+}
+
+// vecEncodings maps each dialect encoding to the gosqlite/vec form a query
+// vector is bound in.
+var vecEncodings = map[dialect.VectorEncoding]vec.Encoding{
+	dialect.VectorEncodingFloat32: vec.JSON,
+	dialect.VectorEncodingInt8:    vec.Int8,
+	dialect.VectorEncodingBit:     vec.Bit,
 }
 
 // OpenFullText attaches to an existing FTS5 sidecar (no CREATE) given its indexed
@@ -224,34 +252,6 @@ func OpenFullText(sess liteorm.Session, name string, cols ...string) (*FullText,
 		return nil, err
 	}
 	return &FullText{idx: idx}, nil
-}
-
-// knnKeyed runs a vector search against a non-integer-keyed (e.g. string-PK)
-// vec0 sidecar, loading models by their string key.
-func knnKeyed[T any](ctx context.Context, sess liteorm.Session, spec dialect.SearchSpec, query []float32, k int) ([]Hit[T], error) {
-	g, ok := sqlite.Conn(sess)
-	if !ok {
-		return nil, sqlite.ErrUnsupportedBackend
-	}
-	// The sidecar's key column is named after the model's PK (not vec0's default
-	// "id"), matching how it was provisioned.
-	opts, err := vectorOptions(spec)
-	if err != nil {
-		return nil, err
-	}
-	tbl, err := vec.OpenKeyed[string](g.DB, spec.Name, spec.Dim, opts, vec.WithKeyColumn(spec.PKColumn))
-	if err != nil {
-		return nil, err
-	}
-	ns, err := tbl.KNNSlice(ctx, query, k)
-	if err != nil {
-		return nil, err
-	}
-	items := make([]scoredKey, len(ns))
-	for i, n := range ns {
-		items[i] = scoredKey{key: n.Key, score: n.Distance}
-	}
-	return loadHits[T](ctx, sess, items)
 }
 
 // SearchScored runs a full-text query and returns each matching key with its BM25

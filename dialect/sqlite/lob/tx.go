@@ -13,7 +13,6 @@ import (
 	"gosqlite.org/blobstore"
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
-	"liteorm.org/query"
 )
 
 // TxWriter is an io.WriterAt+io.Closer over a large object's content written
@@ -140,9 +139,7 @@ func DropTx[T any](ctx context.Context, tx *Tx, row *T, field string) error {
 	if err := cs.Delete(ctx, id); err != nil && !errors.Is(err, blobstore.ErrNotFound) {
 		return err
 	}
-	pkv := rv.FieldByIndex(b.pkIndex).Interface()
-	pkRef := string(tx.sess.Dialect().QuoteIdent(nil, b.pkCol))
-	if _, err := query.Update[T](tx.sess).Set(b.lf.Column, 0).Where(pkRef+" = ?", pkv).Exec(ctx); err != nil {
+	if err := persistID[T](ctx, tx.sess, rv, b, 0); err != nil {
 		return fmt.Errorf("lob: clear object id: %w", err)
 	}
 	fv.SetInt(0)

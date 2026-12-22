@@ -28,21 +28,40 @@ import (
 	"gosqlite.org/fusion"
 	"gosqlite.org/vec"
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/dialect/sqlite"
 	"liteorm.org/query"
 )
 
-// Metric mirrors gosqlite/vec's distance functions. Cosine is the usual choice
-// for normalized text embeddings; L2 is the default; L1 is Manhattan; Hamming
-// applies to bit vectors.
-type Metric = vec.Metric
+// Metric is a vector distance function; it is [dialect.VectorMetric], the type
+// orm.Metric also names. Cosine is the usual choice for normalized text
+// embeddings; L2 is the zero value; L1 is Manhattan; Hamming applies to bit
+// vectors.
+type Metric = dialect.VectorMetric
 
 const (
-	L2      = vec.L2
-	Cosine  = vec.Cosine
-	L1      = vec.Dot
-	Hamming = vec.Hamming
+	// L2 is Euclidean distance.
+	L2 = dialect.VectorMetricL2
+	// Cosine is cosine distance.
+	Cosine = dialect.VectorMetricCosine
+	// L1 is Manhattan distance.
+	L1 = dialect.VectorMetricL1
+	// Hamming is bit-vector Hamming distance.
+	Hamming = dialect.VectorMetricHamming
 )
+
+// vecMetrics maps each Metric to its gosqlite/vec form, which spells L1 as Dot.
+var vecMetrics = map[Metric]vec.Metric{L2: vec.L2, Cosine: vec.Cosine, L1: vec.Dot, Hamming: vec.Hamming}
+
+// vecMetric converts m to its gosqlite/vec form; a value outside the set is an
+// error.
+func vecMetric(m Metric) (vec.Metric, error) {
+	vm, ok := vecMetrics[m]
+	if !ok {
+		return 0, fmt.Errorf("search: unknown vector metric %v", m)
+	}
+	return vm, nil
+}
 
 // Scored is one ranked result: a model primary key and its score. For Vector
 // the score is the raw distance (smaller is nearer); for Hybrid it is the
@@ -65,7 +84,11 @@ func NewVector(ctx context.Context, sess liteorm.Session, name string, dim int, 
 	if !ok {
 		return nil, sqlite.ErrUnsupportedBackend
 	}
-	tbl, err := vec.Create(ctx, g.DB, name, dim, vec.Options{Metric: metric})
+	vm, err := vecMetric(metric)
+	if err != nil {
+		return nil, err
+	}
+	tbl, err := vec.Create(ctx, g.DB, name, dim, vec.Options{Metric: vm})
 	if err != nil {
 		return nil, err
 	}
@@ -144,37 +167,61 @@ func (f *FullText) Search(ctx context.Context, q Query, k int) ([]int64, error) 
 // score (larger is better) and capped at k, which must be positive. RRF lets a key that ranks well in
 // either modality surface, while one that ranks well in both surfaces highest —
 // without tuning a brittle score-scale blend.
-func Hybrid(ctx context.Context, v *Vector, f *FullText, embedding []float32, q Query, k int, opts ...Option) ([]Scored, error) {
+func Hybrid(ctx context.Context, v *Vector, f *FullText, embedding []float32, q Query, k int, opts ...FusionOption) ([]Scored, error) {
 	if err := checkK(k); err != nil {
 		return nil, err
 	}
-	vkeys, err := v.Search(ctx, embedding, k)
+	vs, err := v.SearchScored(ctx, embedding, k)
 	if err != nil {
 		return nil, err
 	}
-	tkeys, err := f.Search(ctx, q, k)
+	fs, err := f.SearchScored(ctx, q, k)
 	if err != nil {
 		return nil, err
 	}
-	fused, err := fusion.RRF2(vkeys, tkeys, append([]Option{fusion.WithLimit(k)}, opts...)...)
+	fused, err := fuseRRF(scoredKeys(vs), scoredKeys(fs), k, opts)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Scored, len(fused))
 	for i, r := range fused {
-		out[i] = Scored{Key: r.Key, Score: r.Score}
+		out[i] = Scored{Key: r.key.(int64), Score: r.score} // both rankings are int64-keyed
 	}
 	return out, nil
 }
 
-// Option tunes reciprocal rank fusion (e.g. WithK, WithWeights).
-type Option = fusion.Option
+// fuseRRF fuses a vector and a full-text ranking (each in rank order) with
+// reciprocal rank fusion, capped at k, by descending fusion score. It is the one
+// fusion every Hybrid search runs.
+func fuseRRF(vector, fullText []scoredKey, k int, opts []FusionOption) ([]scoredKey, error) {
+	fused, err := fusion.RRF2(rankedKeys(vector), rankedKeys(fullText), append([]FusionOption{fusion.WithLimit(k)}, opts...)...)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]scoredKey, len(fused))
+	for i, r := range fused {
+		out[i] = scoredKey{key: r.Key, score: r.Score}
+	}
+	return out, nil
+}
+
+// rankedKeys is the key column of a ranking, in rank order.
+func rankedKeys(items []scoredKey) []any {
+	out := make([]any, len(items))
+	for i, it := range items {
+		out[i] = it.key
+	}
+	return out
+}
+
+// FusionOption tunes reciprocal rank fusion (WithK, WithWeights).
+type FusionOption = fusion.Option
 
 // WithK overrides the RRF damping constant (default 60).
-func WithK(k float64) Option { return fusion.WithK(k) }
+func WithK(k float64) FusionOption { return fusion.WithK(k) }
 
 // WithWeights weights the vector and full-text rankings, in that order.
-func WithWeights(weights ...float64) Option { return fusion.WithWeights(weights...) }
+func WithWeights(weights ...float64) FusionOption { return fusion.WithWeights(weights...) }
 
 // Fetch fetches model rows of type T by primary key, preserving the ranked order
 // of the supplied keys. Missing keys are skipped. T must be a model the query
@@ -230,4 +277,4 @@ func Or(qs ...Query) Query                         { return fts.Or(qs...) }
 func Not(positive Query, negatives ...Query) Query { return fts.Not(positive, negatives...) }
 func Near(distance int, terms ...string) Query     { return fts.Near(distance, terms...) }
 func Column(name string, q Query) Query            { return fts.Column(name, q) }
-func Raw(s string) Query                           { return fts.Raw(s) }
+func RawQuery(s string) Query                      { return fts.Raw(s) }

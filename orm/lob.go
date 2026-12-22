@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -57,6 +58,18 @@ const (
 	CompressionBetter
 	CompressionBest // most reduction, slowest
 )
+
+// compressionNames are the levels' tag tokens, indexed by level.
+var compressionNames = []string{"none", "fastest", "fast", "default", "better", "best"}
+
+// String returns the level's tag token: "none", "fastest", "fast", "default",
+// "better" or "best"; a value outside the set renders as "Compression(n)".
+func (c Compression) String() string {
+	if c >= 0 && int(c) < len(compressionNames) {
+		return compressionNames[c]
+	}
+	return "Compression(" + strconv.Itoa(int(c)) + ")"
+}
 
 // LOBField is a declared large-object column on a model: the base-table column
 // holding the object id, plus its provisioning options.
@@ -238,20 +251,12 @@ func parseCompression(v string, hasVal bool) (Compression, error) {
 	if !hasVal {
 		return CompressionDefault, nil
 	}
-	switch strings.ToLower(v) {
-	case "", "default":
+	v = strings.ToLower(v)
+	if v == "" {
 		return CompressionDefault, nil
-	case "none":
-		return CompressionNone, nil
-	case "fastest":
-		return CompressionFastest, nil
-	case "fast":
-		return CompressionFast, nil
-	case "better":
-		return CompressionBetter, nil
-	case "best":
-		return CompressionBest, nil
-	default:
-		return CompressionNone, fmt.Errorf("want none|fastest|fast|default|better|best")
 	}
+	if i := slices.Index(compressionNames, v); i >= 0 {
+		return Compression(i), nil
+	}
+	return CompressionNone, fmt.Errorf("want %s", strings.Join(compressionNames, "|"))
 }

@@ -72,7 +72,7 @@ fused, _ := search.Hybrid(ctx, v, f, queryEmb, search.Term("software"), 4) // []
 docs, _ := search.Fetch[Doc](ctx, db, keys)                 // or FetchScored from []Scored; preserves order
 ```
 
-Query builders (re-exported, no gosqlite import): `Term`, `Phrase`, `Prefix`, `And`, `Or`, `Not`, `Near`, `Column`, `Raw`. Metrics: `orm.Cosine` (the default via `orm.Vector(...)`), `orm.L2`, `orm.L1`, `orm.Hamming`. RRF tuning: `search.WithK(60)`, `search.WithWeights(wVec, wText)`.
+Query builders (re-exported, no gosqlite import): `Term`, `Phrase`, `Prefix`, `And`, `Or`, `Not`, `Near`, `Column`, `RawQuery` (FTS5 syntax passed through). Metrics: `orm.Cosine` (the default via `orm.Vector(...)`), `orm.L2`, `orm.L1`, `orm.Hamming`; `orm.Metric` and `search.Metric` are the same type (`dialect.VectorMetric`). Typed index options: `WithDetail(orm.FTSDetailFull|FTSDetailColumn|FTSDetailNone)`, `WithEncoding(orm.VectorEncodingFloat32|VectorEncodingInt8|VectorEncodingBit)`, `Content` = `orm.FTSContentExternal` (the only supported mode). RRF tuning (`search.FusionOption`): `search.WithK(60)`, `search.WithWeights(wVec, wText)`.
 
 ### Custom projection: `*SQL` + `query.Raw[T]`
 
@@ -108,10 +108,10 @@ A spellfix1 vocabulary is a *global* virtual table (not a per-model sidecar), so
 ```go
 sf, _ := search.NewSpellfix(ctx, db, "vocab")             // create (idempotent)
 _ = sf.Add(ctx, "kennedy", "jefferson", "lincoln")        // one tx; dups ignored
-hits, _ := sf.Correct(ctx, "kenedy", search.WithLimit(3)) // []Correction{Word,Distance,…}, nearest first
+hits, _ := sf.Correct(ctx, "kenedy", search.WithCorrectLimit(3)) // []Correction{Word,Distance,…}, nearest first
 ```
 
-Also `Size`, `Drop`, `OpenSpellfix`, `WithMaxDistance(n)`. Importing the `search` package registers the module. To fold a vocabulary match into a *larger* query, `query.Match("word", term)` works against the vtab directly (bind a model, `OrderBy("distance ASC")`).
+Also `Size`, `Drop`, `OpenSpellfix`, `WithCorrectDistance(n)`. Importing the `search` package registers the module. To fold a vocabulary match into a *larger* query, `query.Match("word", term)` works against the vtab directly (bind a model, `OrderBy("distance ASC")`).
 
 ## Custom SQL functions / REGEXP
 

@@ -107,70 +107,54 @@ func WithTableFilter(f func(table string) bool) ApplyOption {
 // server connection), so passing opts to a remote Apply returns an error
 // wrapping [sqlite.ErrUnsupportedBackend].
 func Apply(ctx context.Context, sess liteorm.Session, cs []byte, opts ...ApplyOption) error {
-	db, remote, err := remoteOf(sess)
-	if err != nil {
-		return err
+	if _, remote, err := remoteOf(sess); err == nil && remote && len(opts) > 0 {
+		return fmt.Errorf("%w: remote Apply does not support conflict handlers or table filters", sqlite.ErrUnsupportedBackend)
 	}
-	if remote {
-		if len(opts) > 0 {
-			return fmt.Errorf("%w: remote Apply does not support conflict handlers or table filters", sqlite.ErrUnsupportedBackend)
-		}
-		return withRemote(ctx, db, func(rc changesetConn) error { return rc.ApplyChangeset(ctx, cs) })
-	}
-	_, gc, release, err := sqlite.Pin(ctx, sess)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = release() }()
-	return gc.ApplyChangeset(cs, opts...)
+	_, err := onChangeset(ctx, sess,
+		func(rc changesetConn) (struct{}, error) { return struct{}{}, rc.ApplyChangeset(ctx, cs) },
+		func(gc *gosqlite.Conn) (struct{}, error) { return struct{}{}, gc.ApplyChangeset(cs, opts...) })
+	return err
 }
 
 // Invert reverses a changeset: applying the result undoes the original (an undo
 // log). The session connection is only needed to reach the extension.
 func Invert(ctx context.Context, sess liteorm.Session, cs []byte) ([]byte, error) {
-	db, remote, err := remoteOf(sess)
-	if err != nil {
-		return nil, err
-	}
-	if remote {
-		var out []byte
-		err := withRemote(ctx, db, func(rc changesetConn) error {
-			b, e := rc.InvertChangeset(ctx, cs)
-			out = b
-			return e
-		})
-		return out, err
-	}
-	_, gc, release, err := sqlite.Pin(ctx, sess)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = release() }()
-	return gc.InvertChangeset(cs)
+	return onChangeset(ctx, sess,
+		func(rc changesetConn) ([]byte, error) { return rc.InvertChangeset(ctx, cs) },
+		func(gc *gosqlite.Conn) ([]byte, error) { return gc.InvertChangeset(cs) })
 }
 
 // Concat concatenates two changesets into one, as if the second were recorded
 // immediately after the first.
 func Concat(ctx context.Context, sess liteorm.Session, a, b []byte) ([]byte, error) {
-	db, remote, err := remoteOf(sess)
+	return onChangeset(ctx, sess,
+		func(rc changesetConn) ([]byte, error) { return rc.ConcatChangesets(ctx, a, b) },
+		func(gc *gosqlite.Conn) ([]byte, error) { return gc.ConcatChangesets(a, b) })
+}
+
+// onChangeset runs one changeset operation on the path sess selects: remote on
+// the changeset-capable driver conn of a remote session's pooled connection, or
+// local on a connection pinned from an in-process database.
+func onChangeset[R any](ctx context.Context, sess liteorm.Session, remote func(changesetConn) (R, error), local func(*gosqlite.Conn) (R, error)) (R, error) {
+	var out R
+	db, isRemote, err := remoteOf(sess)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	if remote {
-		var out []byte
+	if isRemote {
 		err := withRemote(ctx, db, func(rc changesetConn) error {
-			r, e := rc.ConcatChangesets(ctx, a, b)
-			out = r
+			var e error
+			out, e = remote(rc)
 			return e
 		})
 		return out, err
 	}
 	_, gc, release, err := sqlite.Pin(ctx, sess)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	defer func() { _ = release() }()
-	return gc.ConcatChangesets(a, b)
+	return local(gc)
 }
 
 // --- remote (quicSQL) path ---

@@ -437,7 +437,7 @@ func TestSearchTagKnownKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := s.SearchIndexes[0]
-	if v.Dim != 4 || v.Metric != orm.L1 || v.Encoding != "int8" || v.Name != "emb_idx" || v.Sync != orm.SyncHooks {
+	if v.Dim != 4 || v.Metric != orm.L1 || v.Encoding != orm.VectorEncodingInt8 || v.Name != "emb_idx" || v.Sync != orm.SyncHooks {
 		t.Errorf("vec index = %+v", v)
 	}
 	s, err = orm.SchemaOf[ftsAllKeys]()
@@ -445,8 +445,8 @@ func TestSearchTagKnownKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := s.SearchIndexes[0]
-	if f.Tokenizer != "porter unicode61" || f.Detail != "column" || !slices.Equal(f.Prefix, []int{2, 3}) ||
-		!slices.Equal(f.Weights, []float64{2}) || f.Name != "title_idx" || f.Sync != orm.SyncTriggers || f.Content != "" {
+	if f.Tokenizer != "porter unicode61" || f.Detail != orm.FTSDetailColumn || !slices.Equal(f.Prefix, []int{2, 3}) ||
+		!slices.Equal(f.Weights, []float64{2}) || f.Name != "title_idx" || f.Sync != orm.SyncTriggers || f.Content != orm.FTSContentExternal {
 		t.Errorf("fts index = %+v", f)
 	}
 }
@@ -515,7 +515,7 @@ type ftsContentlessMethod struct {
 func (ftsContentlessMethod) TableName() string { return "fts_contentless_method" }
 func (ftsContentlessMethod) SearchIndexes() []orm.SearchIndex {
 	ix := orm.FullText("Title")
-	ix.Content = "contentless"
+	ix.Content = orm.FTSContentless
 	return []orm.SearchIndex{ix}
 }
 
@@ -533,6 +533,38 @@ type vecBadMetric struct {
 func (vecBadMetric) TableName() string { return "vec_bad_metric" }
 func (vecBadMetric) SearchIndexes() []orm.SearchIndex {
 	return []orm.SearchIndex{orm.Vector("Emb", 4).WithMetric(orm.Metric(9))}
+}
+
+type ftsBadDetail struct {
+	ID    int64
+	Title string
+}
+
+func (ftsBadDetail) TableName() string { return "fts_bad_detail" }
+func (ftsBadDetail) SearchIndexes() []orm.SearchIndex {
+	return []orm.SearchIndex{orm.FullText("Title").WithDetail(orm.FTSDetail(9))}
+}
+
+type ftsBadContent struct {
+	ID    int64
+	Title string
+}
+
+func (ftsBadContent) TableName() string { return "fts_bad_content" }
+func (ftsBadContent) SearchIndexes() []orm.SearchIndex {
+	ix := orm.FullText("Title")
+	ix.Content = orm.FTSContent(9)
+	return []orm.SearchIndex{ix}
+}
+
+type vecBadEncoding struct {
+	ID  int64
+	Emb []float32
+}
+
+func (vecBadEncoding) TableName() string { return "vec_bad_encoding" }
+func (vecBadEncoding) SearchIndexes() []orm.SearchIndex {
+	return []orm.SearchIndex{orm.Vector("Emb", 4).WithEncoding(orm.VectorEncoding(9))}
 }
 
 type vecBadSync struct {
@@ -562,7 +594,16 @@ func TestSearchUnknownOptionValues(t *testing.T) {
 		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, `unknown full-text detail "partial"`)
 	})
 	t.Run("metric method", func(t *testing.T) {
-		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[vecBadMetric]() }, "unknown metric 9")
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[vecBadMetric]() }, `unknown vector metric "VectorMetric(9)"`)
+	})
+	t.Run("detail method", func(t *testing.T) {
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[ftsBadDetail]() }, `unknown full-text detail "FTSDetail(9)"`)
+	})
+	t.Run("encoding method", func(t *testing.T) {
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[vecBadEncoding]() }, `unknown vector encoding "VectorEncoding(9)"`)
+	})
+	t.Run("content method", func(t *testing.T) {
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[ftsBadContent]() }, `content mode "FTSContent(9)"`)
 	})
 	t.Run("sync method", func(t *testing.T) {
 		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[vecBadSync]() }, "unknown sync mode 9")
@@ -589,9 +630,67 @@ func TestSearchSpecTypedOptions(t *testing.T) {
 
 // Every orm.Metric renders the dialect token, and an unknown one says so.
 func TestMetricString(t *testing.T) {
-	for m, want := range map[orm.Metric]string{orm.L2: "l2", orm.Cosine: "cosine", orm.L1: "l1", orm.Hamming: "hamming", orm.Metric(9): "unknown"} {
+	for m, want := range map[orm.Metric]string{orm.L2: "l2", orm.Cosine: "cosine", orm.L1: "l1", orm.Hamming: "hamming", orm.Metric(9): "VectorMetric(9)"} {
 		if got := m.String(); got != want {
 			t.Errorf("Metric(%d).String() = %q, want %q", int(m), got, want)
+		}
+	}
+}
+
+type typedOptsMethod struct {
+	ID    int64
+	Title string
+	Emb   []float32
+}
+
+func (typedOptsMethod) TableName() string { return "typed_opts_method" }
+func (typedOptsMethod) SearchIndexes() []orm.SearchIndex {
+	return []orm.SearchIndex{
+		orm.FullText("Title").WithDetail(orm.FTSDetailNone),
+		orm.Vector("Emb", 8).WithMetric(orm.Hamming).WithEncoding(orm.VectorEncodingBit),
+	}
+}
+
+// The orm option types are the dialect types.
+var (
+	_ dialect.VectorMetric   = orm.Hamming
+	_ dialect.VectorEncoding = orm.VectorEncodingBit
+	_ dialect.FTSDetail      = orm.FTSDetailNone
+	_ dialect.FTSContent     = orm.FTSContentExternal
+)
+
+// The typed options set by the With* methods reach the dialect spec unchanged.
+func TestSearchMethodTypedOptions(t *testing.T) {
+	specs, err := orm.SearchSpecs[typedOptsMethod]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := specs[0]; f.Detail != dialect.FTSDetailNone || f.Content != dialect.FTSContentExternal {
+		t.Errorf("full-text spec = %v %v", f.Detail, f.Content)
+	}
+	if v := specs[1]; v.Metric != dialect.VectorMetricHamming || v.Encoding != dialect.VectorEncodingBit {
+		t.Errorf("vector spec = %v %v", v.Metric, v.Encoding)
+	}
+}
+
+type compositePKSearch struct {
+	TenantID int64  `orm:"tenant_id,pk"`
+	DocID    int64  `orm:"doc_id,pk"`
+	Title    string `fts:""`
+}
+
+func (compositePKSearch) TableName() string { return "composite_pk_search" }
+
+// A search index is keyed by a single-column primary key; a composite key is
+// reported with the shared single-key error naming the index and the type.
+func TestSearchSpecCompositePK(t *testing.T) {
+	_, err := orm.SearchSpecs[compositePKSearch]()
+	if err == nil {
+		t.Fatal("want an error for a search index on a composite-key model")
+	}
+	for _, want := range []string{`search index "composite_pk_search_fts"`, "composite primary key; a single-column one is required"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
 		}
 	}
 }
