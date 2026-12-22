@@ -36,7 +36,7 @@ func setup(t *testing.T) (context.Context, *liteorm.DB, *search.Vector, *search.
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	db, err := sqlite.Open(filepath.Join(dir, "search.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(dir, "search.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

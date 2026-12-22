@@ -18,7 +18,7 @@ type isWidget struct {
 func (isWidget) TableName() string { return "is_widgets" }
 
 func TestIntrospectTablesAndColumnsFull(t *testing.T) {
-	db, err := sqlite.Open(":memory:")
+	db, err := sqlite.Open(t.Context(), ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

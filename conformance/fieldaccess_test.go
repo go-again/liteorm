@@ -50,7 +50,7 @@ type faRow struct {
 func (faRow) TableName() string { return "fa_docs" }
 
 func TestFieldAccessSQLite(t *testing.T) {
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "access.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "access.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

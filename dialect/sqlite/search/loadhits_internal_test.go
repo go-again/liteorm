@@ -32,7 +32,7 @@ func (hitSoftDoc) TableName() string { return "hit_soft_docs" }
 
 func TestLoadHits_SkipsMissingPreservesOrderAndScores(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "hits.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "hits.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestLoadHits_SkipsMissingPreservesOrderAndScores(t *testing.T) {
 
 func TestLoadHits_ExcludesSoftDeleted(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "softhits.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "softhits.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

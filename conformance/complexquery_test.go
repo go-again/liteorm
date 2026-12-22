@@ -21,7 +21,7 @@ func (Person) TableName() string { return "people" }
 // against a live SQLite database — proving they execute, not just render.
 func TestComplexQueriesLive(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "cq.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "cq.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

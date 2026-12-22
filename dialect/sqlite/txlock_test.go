@@ -21,19 +21,19 @@ func txLockOpeners(t *testing.T) map[string]func() (*liteorm.DB, error) {
 	_, _ = rand.Read(key)
 	return map[string]func() (*liteorm.DB, error){
 		"Open": func() (*liteorm.DB, error) {
-			return sqlite.Open(filepath.Join(t.TempDir(), "a.db"))
+			return sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "a.db"))
 		},
 		"Open memory": func() (*liteorm.DB, error) {
-			return sqlite.Open(":memory:")
+			return sqlite.Open(t.Context(), ":memory:")
 		},
 		"OpenConfig": func() (*liteorm.DB, error) {
-			return sqlite.OpenConfig(gosqlite.Config{
+			return sqlite.OpenConfig(t.Context(), gosqlite.Config{
 				Path:    filepath.Join(t.TempDir(), "a.db"),
 				Pragmas: gosqlite.RecommendedPragmas(),
 			})
 		},
 		"OpenEncrypted": func() (*liteorm.DB, error) {
-			return sqlite.OpenEncrypted(filepath.Join(t.TempDir(), "a.db"), key)
+			return sqlite.OpenEncrypted(t.Context(), filepath.Join(t.TempDir(), "a.db"), key)
 		},
 	}
 }
@@ -113,7 +113,7 @@ func TestTransaction_ReadThenWriteUnderContention(t *testing.T) {
 func TestTransaction_LockModes(t *testing.T) {
 	ctx := context.Background()
 	open := func(t *testing.T, lock string) *liteorm.DB {
-		db, err := sqlite.OpenConfig(gosqlite.Config{
+		db, err := sqlite.OpenConfig(t.Context(), gosqlite.Config{
 			Path:    filepath.Join(t.TempDir(), "a.db"),
 			Pragmas: gosqlite.RecommendedPragmas(),
 			TxLock:  lock,

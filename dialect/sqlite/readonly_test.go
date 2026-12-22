@@ -23,7 +23,7 @@ func isReadOnlyErr(err error) bool {
 
 func openReadOnlyTest(t *testing.T) *liteorm.DB {
 	t.Helper()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "ro.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "ro.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

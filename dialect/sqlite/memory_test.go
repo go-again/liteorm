@@ -11,7 +11,7 @@ import (
 
 func openMemory(t *testing.T) *liteorm.DB {
 	t.Helper()
-	db, err := sqlite.Open(":memory:")
+	db, err := sqlite.Open(t.Context(), ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestMemory_PrivatePerHandle(t *testing.T) {
 // opens and closes a connection, yet the data stays for the handle's lifetime.
 func TestMemory_SurvivesPoolChurn(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.OpenConfig(gosqlite.Config{Path: ":memory:"})
+	db, err := sqlite.OpenConfig(t.Context(), gosqlite.Config{Path: ":memory:"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestMemory_SurvivesPoolChurn(t *testing.T) {
 // in-memory handle starts empty.
 func TestMemory_ReleasedOnClose(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(":memory:")
+	db, err := sqlite.Open(t.Context(), ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestMemory_ReleasedOnClose(t *testing.T) {
 // is an in-memory database too, shared across the pool.
 func TestMemory_OpenConfigModeMemory(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.OpenConfig(gosqlite.Config{Path: "scratch", Mode: gosqlite.ModeMemory, Pragmas: gosqlite.RecommendedPragmas()})
+	db, err := sqlite.OpenConfig(t.Context(), gosqlite.Config{Path: "scratch", Mode: gosqlite.ModeMemory, Pragmas: gosqlite.RecommendedPragmas()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestMemory_OpenConfigModeMemory(t *testing.T) {
 // TestMemory_EncryptionRefused: at-rest encryption has nothing to protect in
 // memory and refuses it.
 func TestMemory_EncryptionRefused(t *testing.T) {
-	if db, err := sqlite.OpenEncrypted(":memory:", make([]byte, 32)); err == nil {
+	if db, err := sqlite.OpenEncrypted(t.Context(), ":memory:", make([]byte, 32)); err == nil {
 		_ = db.Close()
 		t.Fatal("OpenEncrypted(:memory:) succeeded")
 	}

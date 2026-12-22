@@ -13,7 +13,7 @@ import (
 	"liteorm.org/orm"
 )
 
-db, err := sqlite.Open("quicsql://host:7777/app?transport=h2&token=…")
+db, err := sqlite.Open(ctx, "quicsql://host:7777/app?transport=h2&token=…")
 if err != nil {
 	return err
 }

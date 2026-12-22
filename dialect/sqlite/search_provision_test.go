@@ -40,7 +40,7 @@ func vblob(v ...float32) []byte {
 
 func TestAutoMigrate_ProvisionsSearchSidecars(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "prov.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "prov.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

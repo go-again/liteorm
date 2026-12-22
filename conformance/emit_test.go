@@ -28,7 +28,7 @@ func (Gadget) TableName() string { return "gadgets" }
 // it — after which the model no longer diffs against the database.
 func TestEmitMigrationRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "emit.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "emit.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

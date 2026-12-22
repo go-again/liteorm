@@ -37,7 +37,7 @@ func liveBackends(t *testing.T) []liveDB {
 		return liveDB{id: id, db: db}
 	}
 	out := []liveDB{open(conformance.BackendSQLite, func() (*liteorm.DB, error) {
-		return sqlite.Open(filepath.Join(t.TempDir(), "live.db"))
+		return sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "live.db"))
 	})}
 	if dsn := os.Getenv("LITEORM_PG_DSN"); dsn != "" {
 		out = append(out, open(conformance.BackendPostgres, func() (*liteorm.DB, error) { return postgres.Open(ctx, dsn) }))

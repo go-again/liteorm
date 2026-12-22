@@ -66,7 +66,7 @@ When you need to tune further — a longer busy timeout under heavy write conten
 ```go
 import gosqlite "gosqlite.org"
 
-db, err := sqlite.OpenConfig(gosqlite.Config{
+db, err := sqlite.OpenConfig(ctx, gosqlite.Config{
 	Path: "app.db",
 	Pragmas: gosqlite.Pragmas{
 		JournalMode: gosqlite.JournalWAL,

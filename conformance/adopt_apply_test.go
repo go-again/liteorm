@@ -99,7 +99,7 @@ func adoptAfterFreshRunScenario(t *testing.T, db *liteorm.DB) {
 
 func TestAdoptAfterFreshRunSQLite(t *testing.T) {
 	var drops []string
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "fresh.db"), liteorm.WithObserver(statementHook(
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "fresh.db"), liteorm.WithObserver(statementHook(
 		func(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
 			if strings.HasPrefix(ev.SQL, "DROP TABLE \"") {
 				drops = append(drops, ev.SQL)
@@ -162,7 +162,7 @@ func TestAdoptAfterFreshRunMSSQL(t *testing.T) {
 func TestAdoptRollsBackAsOneUnit(t *testing.T) {
 	ctx := context.Background()
 	failRename := false
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "rollback.db"), liteorm.WithObserver(statementHook(
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "rollback.db"), liteorm.WithObserver(statementHook(
 		func(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
 			if failRename && strings.HasPrefix(ev.SQL, `ALTER TABLE "ap_old_children" RENAME`) {
 				cctx, cancel := context.WithCancel(ctx)
@@ -200,7 +200,7 @@ func TestAdoptRollsBackAsOneUnit(t *testing.T) {
 func TestAdoptConcurrentAdopter(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "race.db")
-	other, err := sqlite.Open(path)
+	other, err := sqlite.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}

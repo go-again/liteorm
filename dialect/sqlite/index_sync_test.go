@@ -84,7 +84,7 @@ func (gormRule) TableName() string { return "ha_proxy_http_s_rules" }
 
 func openIndexDB(t *testing.T) *liteorm.DB {
 	t.Helper()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "idx.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "idx.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

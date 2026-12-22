@@ -50,7 +50,7 @@ func run() error {
 	}
 
 	// 1. Open encrypted and use the ORM exactly as you would on a plain database.
-	db, err := sqlite.OpenEncrypted(path, key)
+	db, err := sqlite.OpenEncrypted(ctx, path, key)
 	if err != nil {
 		return err
 	}
@@ -76,7 +76,7 @@ func run() error {
 	fmt.Println("on-disk bytes do NOT contain the plaintext — encrypted at rest ✓")
 
 	// 3. Reopen with the SAME key and read it back through the ORM.
-	reopened, err := sqlite.OpenEncrypted(path, key)
+	reopened, err := sqlite.OpenEncrypted(ctx, path, key)
 	if err != nil {
 		return err
 	}
@@ -92,7 +92,7 @@ func run() error {
 	if _, err := rand.Read(wrong); err != nil {
 		return err
 	}
-	switch bad, err := sqlite.OpenEncrypted(path, wrong); {
+	switch bad, err := sqlite.OpenEncrypted(ctx, path, wrong); {
 	case err != nil:
 		fmt.Println("opening with the wrong key fails ✓")
 	default:

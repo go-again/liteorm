@@ -117,7 +117,7 @@ var ormWriteTables = []string{
 }
 
 func TestORMWritesSQLite(t *testing.T) {
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "writes.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "writes.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

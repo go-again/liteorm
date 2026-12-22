@@ -25,7 +25,7 @@ func (account) TableName() string { return "accounts" }
 // function like REGEXP works in a raw fragment with no further wiring.
 func TestRegexp_WorksInQueryPredicate(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "rx.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "rx.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestRegexp_WorksInQueryPredicate(t *testing.T) {
 func TestRegexp_Predicate(t *testing.T) {
 	ctx := context.Background()
 	rec := &sqlRecorder{}
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "rx2.db"), liteorm.WithObserver(rec))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "rx2.db"), liteorm.WithObserver(rec))
 	if err != nil {
 		t.Fatal(err)
 	}

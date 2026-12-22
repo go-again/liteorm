@@ -35,6 +35,7 @@ func TestPin_InheritsLogging(t *testing.T) {
 	ctx := context.Background()
 	rec := &recHandler{}
 	db, err := sqlite.Open(
+		t.Context(),
 		filepath.Join(t.TempDir(), "pin.db"),
 		liteorm.WithLogger(slog.New(rec)),
 		liteorm.WithLogArgs(false), // redact arg values
@@ -95,6 +96,7 @@ func TestPin_InheritsLogArgValues(t *testing.T) {
 	ctx := context.Background()
 	rec := &recHandler{}
 	db, err := sqlite.Open(
+		t.Context(),
 		filepath.Join(t.TempDir(), "pin2.db"),
 		liteorm.WithLogger(slog.New(rec)),
 		liteorm.WithLogArgs(true),
@@ -141,7 +143,7 @@ func TestPin_InheritsLogArgValues(t *testing.T) {
 // transaction handle (a *BoundTx is not pinnable to a single connection).
 func TestPin_RejectsTransaction(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "pin3.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "pin3.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +187,7 @@ func (r *sqlRecorder) saw(sql string) bool {
 func TestPin_InheritsObservers(t *testing.T) {
 	ctx := context.Background()
 	rec := &sqlRecorder{}
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "pinobs.db"), liteorm.WithObserver(rec))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "pinobs.db"), liteorm.WithObserver(rec))
 	if err != nil {
 		t.Fatal(err)
 	}

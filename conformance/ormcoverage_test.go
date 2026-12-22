@@ -71,7 +71,7 @@ func (CvTag) TableName() string { return "cv_tags" }
 var ormCoverageTables = []string{"cv_stamps", "cv_notes", "cv_owners", "cv_event_tags", "cv_events", "cv_tags"}
 
 func TestORMCoverageSQLite(t *testing.T) {
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "coverage.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "coverage.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

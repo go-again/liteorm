@@ -121,19 +121,13 @@ func clearPresetPragma(p *gosqlite.Pragmas, name string) {
 }
 
 // openGosqlite opens cfg, with params, driver parameters cfg does not model,
-// appended to the DSN cfg renders. With no params it is gosqlite.Open, and the
-// returned closer is nil. With params, the returned *gosqlite.DB does not own
-// cfg.VFSCloser: the caller closes the returned closer after the DB. On error
-// cfg.VFSCloser has been closed.
-func openGosqlite(cfg gosqlite.Config, params url.Values) (*gosqlite.DB, io.Closer, error) {
-	if len(params) == 0 {
-		g, err := gosqlite.Open(cfg)
-		return g, nil, err
-	}
+// appended to the DSN cfg renders, and makes the first connection under ctx.
+// The returned *gosqlite.DB does not own cfg.VFSCloser: the caller closes the
+// returned closer, cfg.VFSCloser, after the DB. On error cfg.VFSCloser has been
+// closed.
+func openGosqlite(ctx context.Context, cfg gosqlite.Config, params url.Values) (*gosqlite.DB, io.Closer, error) {
 	fail := func(err error) (*gosqlite.DB, io.Closer, error) {
-		if cfg.VFSCloser != nil {
-			_ = cfg.VFSCloser.Close()
-		}
+		closeVFS(cfg)
 		return nil, nil, err
 	}
 	if cfg.Path == "" {
@@ -143,11 +137,14 @@ func openGosqlite(cfg gosqlite.Config, params url.Values) (*gosqlite.DB, io.Clos
 		return fail(err)
 	}
 	dsn := gosqlite.BuildDSN(cfg)
-	sep := "?"
-	if strings.Contains(dsn, "?") {
-		sep = "&"
+	if len(params) > 0 {
+		sep := "?"
+		if strings.Contains(dsn, "?") {
+			sep = "&"
+		}
+		dsn += sep + params.Encode()
 	}
-	db, err := sql.Open(gosqlite.DriverName, dsn+sep+params.Encode())
+	db, err := sql.Open(gosqlite.DriverName, dsn)
 	if err != nil {
 		return fail(fmt.Errorf("sqlite: open: %w", err))
 	}
@@ -160,9 +157,11 @@ func openGosqlite(cfg gosqlite.Config, params url.Values) (*gosqlite.DB, io.Clos
 	if cfg.ConnMaxLifetime > 0 {
 		db.SetConnMaxLifetime(cfg.ConnMaxLifetime)
 	}
-	// The first connection applies every parameter, so a rejected one is an
-	// error from Open rather than from the first statement.
-	if err := db.PingContext(context.Background()); err != nil {
+	// The first connection applies every pragma and parameter, so a rejected one
+	// is an error from Open rather than from the first statement. The driver
+	// checks ctx before it opens the file and interrupts the ping's statement
+	// when ctx ends.
+	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return fail(fmt.Errorf("sqlite: open: %w", err))
 	}

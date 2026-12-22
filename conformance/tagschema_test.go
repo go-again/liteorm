@@ -81,7 +81,7 @@ func (TsCodecNum) TableName() string { return "ts_codec_num" }
 var tagSchemaTables = []string{"ts_nomig", "ts_codec", "ts_codec_num", "ts_null"}
 
 func TestTagSchemaSQLite(t *testing.T) {
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "tags.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "tags.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

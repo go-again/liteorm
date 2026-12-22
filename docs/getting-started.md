@@ -21,7 +21,7 @@ A backend's `Open` returns a `*liteorm.DB`, which is a `liteorm.Session` — the
 ```go
 import "liteorm.org/dialect/sqlite"
 
-db, err := sqlite.Open("app.db") // WAL + sensible pragmas applied
+db, err := sqlite.Open(ctx, "app.db") // WAL + sensible pragmas applied
 if err != nil {
 	log.Fatal(err)
 }

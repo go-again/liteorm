@@ -9,6 +9,7 @@ use (
 	./dialect/postgres
 	./dialect/sqlite
 	./dialect/sqlite/vault
+	./examples/backends
 	./examples/blog
 	./examples/codegen
 	./examples/encryption

@@ -53,7 +53,7 @@ DSNs in these docs that set `sslmode=disable` or `encrypt=disable` are for a loc
 For SQLite, LiteORM opens a transparent, page-level encrypted database: pass a key at open time and every page on disk is ciphertext. The whole file is encrypted, the key is a secret you source from a key-management service, and a wrong key fails rather than returning garbage.
 
 ```go
-db, err := sqlite.OpenEncrypted("app.db", key) // key is a 32-byte []byte
+db, err := sqlite.OpenEncrypted(ctx, "app.db", key) // key is a 32-byte []byte
 ```
 
 See [At-rest encryption](encryption.md) for cipher choice (Adiantum / AES-XTS), key derivation, and constraints. That page also draws the line between whole-database encryption, the [vault](vault.md) for encrypting selected values, and [field codecs](field-codecs.md) for encrypting a single column — pick the narrowest layer that meets your requirement.
@@ -78,7 +78,7 @@ func (a auditor) AfterQuery(ctx context.Context, ev *liteorm.QueryEvent) {
 	}
 }
 
-db, _ := sqlite.Open("app.db", liteorm.WithObserver(auditor{sink: mySink}))
+db, _ := sqlite.Open(ctx, "app.db", liteorm.WithObserver(auditor{sink: mySink}))
 ```
 
 `QueryEvent.Args` always carries the real bind values (redaction applies to the statement *log*, not to observers), so an observer that forwards them to an audit sink must redact sensitive fields itself. See [observability](observability.md) for the full observer contract.

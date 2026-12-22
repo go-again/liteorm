@@ -22,7 +22,7 @@ func (Cat) TableName() string { return "cats" }
 // database, proving they execute (not just render).
 func TestCTEAndSubqueryFromLive(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "cte.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "cte.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

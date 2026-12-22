@@ -22,7 +22,7 @@ func TestOpenEncrypted_RoundTrip(t *testing.T) {
 		key[i] = byte(i + 1)
 	}
 
-	db, err := sqlite.OpenEncrypted(path, key)
+	db, err := sqlite.OpenEncrypted(t.Context(), path, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestOpenEncrypted_RoundTrip(t *testing.T) {
 	}
 
 	// Reopen with the correct key: data is readable.
-	db2, err := sqlite.OpenEncrypted(path, key)
+	db2, err := sqlite.OpenEncrypted(t.Context(), path, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestOpenEncrypted_RoundTrip(t *testing.T) {
 	for i := range wrong {
 		wrong[i] = 0xAA
 	}
-	db3, err := sqlite.OpenEncrypted(path, wrong)
+	db3, err := sqlite.OpenEncrypted(t.Context(), path, wrong)
 	if err == nil {
 		var leaked string
 		if err := one(ctx, db3, &leaked, `SELECT msg FROM secrets WHERE id = 1`); err == nil {
@@ -79,7 +79,7 @@ func TestOpenEncryptedConfig_AESXTS(t *testing.T) {
 		return gosqlite.Config{Path: path, Pragmas: gosqlite.RecommendedPragmas()}
 	}
 
-	db, err := sqlite.OpenEncryptedConfig(cfg(), crypto.Options{Key: key, Cipher: crypto.AESXTS})
+	db, err := sqlite.OpenEncryptedConfig(t.Context(), cfg(), crypto.Options{Key: key, Cipher: crypto.AESXTS})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestOpenEncryptedConfig_AESXTS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	db2, err := sqlite.OpenEncryptedConfig(cfg(), crypto.Options{Key: key, Cipher: crypto.AESXTS})
+	db2, err := sqlite.OpenEncryptedConfig(t.Context(), cfg(), crypto.Options{Key: key, Cipher: crypto.AESXTS})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestOpenEncryptedConfig_AESXTS(t *testing.T) {
 	for i := range wrong {
 		wrong[i] = 0xAA
 	}
-	if db3, err := sqlite.OpenEncryptedConfig(cfg(), crypto.Options{Key: wrong, Cipher: crypto.AESXTS}); err == nil {
+	if db3, err := sqlite.OpenEncryptedConfig(t.Context(), cfg(), crypto.Options{Key: wrong, Cipher: crypto.AESXTS}); err == nil {
 		var leaked string
 		if err := one(ctx, db3, &leaked, `SELECT msg FROM t WHERE id = 1`); err == nil {
 			t.Fatalf("wrong key read plaintext %q — not actually encrypted", leaked)

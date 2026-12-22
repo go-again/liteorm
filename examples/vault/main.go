@@ -52,6 +52,7 @@ func run() error {
 
 	// 1. Open compressed + encrypted, live, and use the ORM as on a plain database.
 	db, err := vault.OpenConfig(
+		ctx,
 		gosqlite.Config{Path: path, Pragmas: gosqlite.RecommendedPragmas()},
 		vault.Options{Level: vault.CompressionBest, Key: key},
 	)
@@ -86,6 +87,7 @@ func run() error {
 
 	// 3. Reopen with the key and read it back through the ORM.
 	reopened, err := vault.OpenConfig(
+		ctx,
 		gosqlite.Config{Path: path, Pragmas: gosqlite.RecommendedPragmas()},
 		vault.Options{Key: key},
 	)
@@ -104,7 +106,7 @@ func run() error {
 	if _, err := rand.Read(wrong); err != nil {
 		return err
 	}
-	if bad, err := vault.OpenConfig(gosqlite.Config{Path: path}, vault.Options{Key: wrong}); err == nil {
+	if bad, err := vault.OpenConfig(ctx, gosqlite.Config{Path: path}, vault.Options{Key: wrong}); err == nil {
 		if _, err := orm.NewRepo[Note](bad).Count(ctx); err == nil {
 			_ = bad.Close()
 			return fmt.Errorf("the wrong key was able to read the vault")

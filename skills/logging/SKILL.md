@@ -19,7 +19,7 @@ import (
 	devlog "liteorm.org/log"
 )
 
-db, _ := sqlite.Open("app.db", liteorm.WithLogger(slog.New(devlog.NewHandler(os.Stderr, nil))))
+db, _ := sqlite.Open(ctx, "app.db", liteorm.WithLogger(slog.New(devlog.NewHandler(os.Stderr, nil))))
 ```
 
 → `15:04:05.123 [liteorm] 35µs  INSERT INTO "widgets" (...) VALUES (?, ?) args=["Gear", 500] (examples/blog/main.go:58)`
@@ -33,7 +33,7 @@ Options: `slog.New(devlog.NewHandler(w, &devlog.Options{Level: slog.LevelDebug, 
 Pass any slog handler — same events, machine-readable:
 
 ```go
-db, _ := sqlite.Open("app.db", liteorm.WithLogger(
+db, _ := sqlite.Open(ctx, "app.db", liteorm.WithLogger(
 	slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))))
 ```
 

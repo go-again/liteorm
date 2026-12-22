@@ -40,7 +40,7 @@ func ids(hits []search.Hit[article]) []int64 {
 
 func TestTypedSearch_KNN_Match_Fuse(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "typed.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "typed.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func (kbDoc) SearchIndexes() []orm.SearchIndex {
 
 func TestTypedSearch_StringKeyVector(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "kb.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "kb.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,7 @@ import (
 // Models Person/Order2 come from complexquery_test.go.
 func TestWriteBuildersLive(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "w.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "w.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

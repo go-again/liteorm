@@ -28,7 +28,7 @@ func (otherConn) ExecContext(context.Context, string, ...any) (liteorm.Result, e
 // liteorm.ErrUnsupported.
 func TestUnsupportedBackend(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "unsupported.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "unsupported.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -168,7 +168,7 @@ func (gfRenamedSnippet) PreviousTableNames() []string { return []string{"alb_sni
 // openGormFixture opens a SQLite database holding gormFixtureDDL.
 func openGormFixture(t *testing.T) *liteorm.DB {
 	t.Helper()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "gorm.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "gorm.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

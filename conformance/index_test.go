@@ -170,7 +170,7 @@ type ixcSoftUniqueIndexed struct {
 func (ixcSoftUniqueIndexed) TableName() string { return "ixc_items" }
 
 func TestIndexesSQLite(t *testing.T) {
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "ix.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "ix.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

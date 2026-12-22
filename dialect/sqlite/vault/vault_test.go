@@ -48,7 +48,7 @@ func TestVault_LiveRoundTrip(t *testing.T) {
 	body := strings.Repeat("the quick brown fox jumps over the lazy dog ", 64)
 	const n = 1000
 
-	db, err := vault.Open(path)
+	db, err := vault.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestVault_LiveRoundTrip(t *testing.T) {
 		t.Fatalf("on-disk %d bytes is not << logical %d (not compressed)", len(raw), logical)
 	}
 
-	db2, err := vault.Open(path)
+	db2, err := vault.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +90,7 @@ func TestVault_Encrypted(t *testing.T) {
 	const secret = "classified-payload-xyz"
 
 	db, err := vault.OpenConfig(
+		t.Context(),
 		gosqlite.Config{Path: path, Pragmas: gosqlite.RecommendedPragmas()},
 		vault.Options{Level: vault.CompressionBest, Key: key},
 	)
@@ -110,6 +111,7 @@ func TestVault_Encrypted(t *testing.T) {
 	}
 
 	db2, err := vault.OpenConfig(
+		t.Context(),
 		gosqlite.Config{Path: path, Pragmas: gosqlite.RecommendedPragmas()},
 		vault.Options{Key: key},
 	)
@@ -125,7 +127,7 @@ func TestVault_Encrypted(t *testing.T) {
 	for i := range wrong {
 		wrong[i] = 0xAA
 	}
-	if bad, err := vault.OpenConfig(gosqlite.Config{Path: path}, vault.Options{Key: wrong}); err == nil {
+	if bad, err := vault.OpenConfig(t.Context(), gosqlite.Config{Path: path}, vault.Options{Key: wrong}); err == nil {
 		if _, err := bad.QueryContext(context.Background(), `SELECT count(*) FROM t`); err == nil {
 			t.Fatal("wrong key read the encrypted vault")
 		}
@@ -136,7 +138,7 @@ func TestVault_Encrypted(t *testing.T) {
 // TestVault_Snapshot exercises the archival snapshot model round-trip.
 func TestVault_Snapshot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "snap.db.vault")
-	db, err := vault.OpenSnapshot(path)
+	db, err := vault.OpenSnapshot(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +146,7 @@ func TestVault_Snapshot(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	db2, err := vault.OpenSnapshot(path)
+	db2, err := vault.OpenSnapshot(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,8 +162,8 @@ func TestVault_Snapshot(t *testing.T) {
 func TestVault_ReadWriteTransactionTakesWriteLock(t *testing.T) {
 	ctx := context.Background()
 	for name, open := range map[string]func(string) (*liteorm.DB, error){
-		"live":     func(p string) (*liteorm.DB, error) { return vault.Open(p) },
-		"snapshot": func(p string) (*liteorm.DB, error) { return vault.OpenSnapshot(p) },
+		"live":     func(p string) (*liteorm.DB, error) { return vault.Open(t.Context(), p) },
+		"snapshot": func(p string) (*liteorm.DB, error) { return vault.OpenSnapshot(t.Context(), p) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			db, err := open(filepath.Join(t.TempDir(), "app.db.vault"))

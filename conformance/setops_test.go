@@ -14,7 +14,7 @@ import (
 // TestSetOpsLiveSQLite exercises INTERSECT / EXCEPT against a live SQLite database.
 func TestSetOpsLiveSQLite(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "so.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "so.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

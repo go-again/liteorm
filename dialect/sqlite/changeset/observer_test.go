@@ -56,7 +56,7 @@ func TestCapture_InheritsObservers(t *testing.T) {
 	}
 	t.Run("local", func(t *testing.T) {
 		rec := &sqlRecorder{}
-		db, err := sqlite.Open(filepath.Join(t.TempDir(), "obs.db"), liteorm.WithObserver(rec))
+		db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "obs.db"), liteorm.WithObserver(rec))
 		if err != nil {
 			t.Fatal(err)
 		}

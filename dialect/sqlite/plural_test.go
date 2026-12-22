@@ -20,7 +20,7 @@ type plainWidget struct {
 // table and query.Select must read from the same one (not the singular).
 func TestPluralTableNames_OrmQueryAgree(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "plural.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "plural.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

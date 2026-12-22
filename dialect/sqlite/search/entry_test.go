@@ -47,7 +47,7 @@ func seedArticles(t *testing.T, db liteorm.Session) {
 
 func openLocal(t *testing.T, opts ...liteorm.Option) *liteorm.DB {
 	t.Helper()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "local.db"), opts...)
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

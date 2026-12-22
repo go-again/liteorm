@@ -17,7 +17,7 @@ import (
 	"liteorm.org/studio"
 )
 
-db, _ := sqlite.Open("app.db")
+db, _ := sqlite.Open(ctx, "app.db")
 defer db.Close()
 
 // Mount under any path; wrap with your own auth middleware.

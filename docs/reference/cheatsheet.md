@@ -5,7 +5,7 @@ The whole surface on one screen. Each row links to the guide that explains it. F
 ## Open a backend
 
 ```go
-db, err := sqlite.Open("app.db") // also sqlite.OpenEncrypted(path, key), sqlite.OpenConfig(cfg)
+db, err := sqlite.Open(ctx, "app.db") // also sqlite.OpenEncrypted(ctx, path, key), sqlite.OpenConfig(ctx, cfg)
 // or: postgres.Open(ctx, dsn) (native pgx) · mysql.Open(ctx, dsn) · mssql.Open(ctx, dsn)
 if err != nil {
 	return err

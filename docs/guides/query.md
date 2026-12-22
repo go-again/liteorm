@@ -11,7 +11,7 @@ Every query runs on a `liteorm.Session` — a `*liteorm.DB` or a transaction. Op
 ```go
 import "liteorm.org/dialect/sqlite"
 
-db, err := sqlite.Open("app.db")
+db, err := sqlite.Open(ctx, "app.db")
 if err != nil {
 	return err
 }

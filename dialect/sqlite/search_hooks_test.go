@@ -26,7 +26,7 @@ func (hookDoc) SearchIndexes() []orm.SearchIndex {
 
 func TestSearchHooks_VectorSyncsThroughRepo(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "hook.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "hook.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

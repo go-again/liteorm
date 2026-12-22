@@ -65,7 +65,7 @@ type cdcRawDoc struct {
 // error.
 func TestFieldCodecs(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "codec.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "codec.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func (cdcBad) TableName() string { return "cdc_bads" }
 // AutoMigrate loudly, naming the field.
 func TestFieldCodec_UnknownErrors(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "badcodec.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "badcodec.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func (cdcPKCodec) TableName() string { return "cdc_pk_codecs" }
 // identity columns are matched raw, so an encoded key would never round-trip.
 func TestFieldCodec_PKRejected(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "pkcodec.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "pkcodec.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

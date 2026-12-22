@@ -25,7 +25,7 @@ func (doc) TableName() string { return "docs" }
 
 func openDB(t *testing.T) *liteorm.DB {
 	t.Helper()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "lob.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "lob.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

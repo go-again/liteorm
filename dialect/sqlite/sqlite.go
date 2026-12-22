@@ -70,7 +70,22 @@ import (
 // Both handles expose the same ORM and query-builder surface; for the remote
 // feature scope (search, changeset, whole-object large objects), the mTLS /
 // keyring path and read-only transactions, see WrapDB.
-func Open(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
+//
+// ctx governs the work Open does before it returns. A ctx that is already done
+// fails Open before anything is opened or created, with an error matching
+// ctx.Err(). Otherwise, for a local database, ctx bounds the first connection:
+// it is checked before the database file is opened, and the check statement
+// that follows, which surfaces a rejected pragma or URI parameter, is
+// interrupted when ctx ends; the file open and the pragmas a connection applies
+// are not interruptible once begun. For a remote DSN, ctx bounds the
+// reachability check, a statement sent to the server. On any error Open
+// releases what it opened: the pool, a registered VFS and an in-memory
+// database. The returned handle does not keep ctx; each statement takes its
+// own.
+func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: open: %w", err)
+	}
 	if isRemoteDSN(dsn) {
 		// gosqlite's RegisterRemoteScheme hook lets the built-in "sqlite" driver
 		// dispatch a quicsql:// DSN to the network driver; WrapDB then adapts the
@@ -79,7 +94,7 @@ func Open(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := pingRemote(context.Background(), db); err != nil {
+		if err := pingRemote(ctx, db); err != nil {
 			_ = db.Close()
 			return nil, err
 		}
@@ -90,9 +105,9 @@ func Open(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 		if err != nil {
 			return nil, err
 		}
-		return openConfig(cfg, params, opts...)
+		return openConfig(ctx, cfg, params, opts...)
 	}
-	return OpenConfig(gosqlite.Config{
+	return OpenConfig(ctx, gosqlite.Config{
 		Path:    dsn,
 		Pragmas: gosqlite.RecommendedPragmas(),
 	}, opts...)
@@ -131,7 +146,7 @@ func isRemoteDSN(dsn string) bool {
 // An in-memory configuration — Path ":memory:" or "file::memory:", or Mode
 // ModeMemory without CacheShared, and no VFS — opens one in-memory database for
 // the whole handle: every pooled connection sees the same data, the database is
-// private to this handle (a second Open(":memory:") starts empty), it survives
+// private to this handle (a second Open(ctx, ":memory:") starts empty), it survives
 // idle connections being closed, and it is released by Close. Readers see the
 // last committed state while a write transaction is open on another connection,
 // and writes serialize as they do on a file. The journal of an in-memory
@@ -144,22 +159,38 @@ func isRemoteDSN(dsn string) bool {
 // another connection writes (busy_timeout cannot retry that). A read-only
 // transaction (liteorm.TxOptions.ReadOnly) begins deferred and never takes the
 // write lock. Set cfg.TxLock to "deferred" or "exclusive" to choose otherwise.
-func OpenConfig(cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error) {
-	return openConfig(cfg, nil, opts...)
+//
+// ctx governs the open as it does for Open's local databases. On an error
+// OpenConfig closes cfg.VFSCloser, as gosqlite.Open does; the returned handle
+// owns it otherwise and closes it after the pool.
+func OpenConfig(ctx context.Context, cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error) {
+	return openConfig(ctx, cfg, nil, opts...)
 }
 
 // openConfig is OpenConfig with params, driver parameters cfg does not model,
 // appended to the DSN (see openGosqlite).
-func openConfig(cfg gosqlite.Config, params url.Values, opts ...liteorm.Option) (*liteorm.DB, error) {
+func openConfig(ctx context.Context, cfg gosqlite.Config, params url.Values, opts ...liteorm.Option) (*liteorm.DB, error) {
+	if err := ctx.Err(); err != nil {
+		closeVFS(cfg)
+		return nil, fmt.Errorf("sqlite: open: %w", err)
+	}
 	cfg = withDefaultTxLock(cfg)
 	if isPrivateMemory(cfg) {
-		return openMemory(cfg, params, opts...)
+		return openMemory(ctx, cfg, params, opts...)
 	}
-	g, vfs, err := openGosqlite(cfg, params)
+	g, vfs, err := openGosqlite(ctx, cfg, params)
 	if err != nil {
 		return nil, err
 	}
 	return liteorm.New(newConn(g, nil, vfs), sqlgen.SQLite, opts...), nil
+}
+
+// closeVFS closes cfg.VFSCloser, if any, for an open that fails before
+// openGosqlite takes ownership of it.
+func closeVFS(cfg gosqlite.Config) {
+	if cfg.VFSCloser != nil {
+		_ = cfg.VFSCloser.Close()
+	}
 }
 
 // defaultTxLock is the transaction lock mode the local openers use when
@@ -191,9 +222,10 @@ func isPrivateMemory(cfg gosqlite.Config) bool {
 // gives a file). The VFS drops a database once no connection has it open, so a
 // keeper connection outside the pool holds it for the handle's lifetime; Close
 // releases the keeper, drains the pool and unregisters the VFS.
-func openMemory(cfg gosqlite.Config, params url.Values, opts ...liteorm.Option) (*liteorm.DB, error) {
+func openMemory(ctx context.Context, cfg gosqlite.Config, params url.Values, opts ...liteorm.Option) (*liteorm.DB, error) {
 	name, fs, err := mvcc.New(mvcc.Options{})
 	if err != nil {
+		closeVFS(cfg)
 		return nil, err
 	}
 	var closer io.Closer = fs
@@ -205,7 +237,7 @@ func openMemory(cfg gosqlite.Config, params url.Values, opts ...liteorm.Option) 
 	cfg.VFS = name
 	cfg.VFSCloser = closer
 	cfg.Pragmas.JournalMode = ""
-	g, vfs, err := openGosqlite(cfg, params) // closes cfg.VFSCloser itself on failure
+	g, vfs, err := openGosqlite(ctx, cfg, params) // closes cfg.VFSCloser itself on failure
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +246,7 @@ func openMemory(cfg gosqlite.Config, params url.Values, opts ...liteorm.Option) 
 	kc, err := gosqlite.NewConnector(gosqlite.BuildDSN(kcfg))
 	if err == nil {
 		var keep driver.Conn
-		if keep, err = kc.Connect(context.Background()); err == nil {
+		if keep, err = kc.Connect(ctx); err == nil {
 			return liteorm.New(newConn(g, keep, vfs), sqlgen.SQLite, opts...), nil
 		}
 	}
@@ -243,9 +275,9 @@ func (cs closers) Close() error {
 // is nothing to encrypt at rest). The recommended pragma preset and the
 // BEGIN IMMEDIATE default for read-write transactions still apply.
 // For AES-XTS, a non-default page size, or a passphrase-derived key, use
-// OpenEncryptedConfig.
-func OpenEncrypted(path string, key []byte, opts ...liteorm.Option) (*liteorm.DB, error) {
-	return OpenEncryptedConfig(gosqlite.Config{
+// OpenEncryptedConfig. ctx governs the open as described there.
+func OpenEncrypted(ctx context.Context, path string, key []byte, opts ...liteorm.Option) (*liteorm.DB, error) {
+	return OpenEncryptedConfig(ctx, gosqlite.Config{
 		Path:    path,
 		Pragmas: gosqlite.RecommendedPragmas(),
 	}, crypto.Options{Key: key}, opts...)
@@ -266,12 +298,32 @@ func OpenEncrypted(path string, key []byte, opts ...liteorm.Option) (*liteorm.DB
 //
 // Transactions take the same lock as OpenConfig's: BEGIN IMMEDIATE for a
 // read-write transaction unless cfg.TxLock says otherwise.
-func OpenEncryptedConfig(cfg gosqlite.Config, copts crypto.Options, opts ...liteorm.Option) (*liteorm.DB, error) {
-	g, err := crypto.Open(withDefaultTxLock(cfg), copts)
+//
+// ctx governs the open as it does for OpenConfig. A ctx that is already done
+// fails before the cipher VFS is registered and before any file is created;
+// otherwise ctx bounds the first connection through the cipher VFS. On an error
+// the VFS is unregistered and the pool closed.
+func OpenEncryptedConfig(ctx context.Context, cfg gosqlite.Config, copts crypto.Options, opts ...liteorm.Option) (*liteorm.DB, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: open: %w", err)
+	}
+	if cfg.VFS != "" {
+		return nil, errors.New("sqlite: encrypted open: Config.VFS must be empty, the cipher is the VFS")
+	}
+	if cfg.Path == gosqlite.InMemory || cfg.Mode == gosqlite.ModeMemory {
+		return nil, errors.New("sqlite: encrypted open: encryption requires an on-disk path, not an in-memory database")
+	}
+	name, fs, err := crypto.New(copts)
 	if err != nil {
 		return nil, err
 	}
-	return liteorm.New(newConn(g, nil, nil), sqlgen.SQLite, opts...), nil
+	cfg.VFS = name
+	cfg.VFSCloser = fs
+	g, vfs, err := openGosqlite(ctx, withDefaultTxLock(cfg), nil) // closes cfg.VFSCloser itself on failure
+	if err != nil {
+		return nil, err
+	}
+	return liteorm.New(newConn(g, nil, vfs), sqlgen.SQLite, opts...), nil
 }
 
 // Wrap adapts a *gosqlite.DB that was opened by an external means — typically a
