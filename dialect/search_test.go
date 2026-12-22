@@ -93,3 +93,16 @@ func TestSearchEnumsOutOfRangeString(t *testing.T) {
 		t.Errorf("String() = %q", got)
 	}
 }
+
+func TestSearchKindString(t *testing.T) {
+	for v, want := range map[dialect.SearchKind]string{
+		dialect.SearchFullText: "fulltext",
+		dialect.SearchVector:   "vector",
+		2:                      "SearchKind(2)",
+		-1:                     "SearchKind(-1)",
+	} {
+		if got := v.String(); got != want {
+			t.Errorf("SearchKind(%d).String() = %q, want %q", int(v), got, want)
+		}
+	}
+}

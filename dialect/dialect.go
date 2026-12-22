@@ -350,6 +350,7 @@ const (
 )
 
 var (
+	searchKindTokens     = []string{"fulltext", "vector"}
 	searchSyncTokens     = []string{"triggers", "hooks"}
 	ftsDetailTokens      = []string{"full", "column", "none"}
 	ftsContentTokens     = []string{"external", "intable", "contentless"}
@@ -375,6 +376,14 @@ func parseEnum(what string, tokens []string, tok string) (uint8, error) {
 
 // String returns the sync token: "triggers" or "hooks".
 func (s SearchSync) String() string { return enumToken("SearchSync", searchSyncTokens, uint8(s)) }
+
+// String returns the sidecar kind's token: "fulltext" or "vector".
+func (k SearchKind) String() string {
+	if k >= 0 && int(k) < len(searchKindTokens) {
+		return searchKindTokens[k]
+	}
+	return "SearchKind(" + strconv.Itoa(int(k)) + ")"
+}
 
 // String returns the FTS5 detail token: "full", "column" or "none".
 func (d FTSDetail) String() string { return enumToken("FTSDetail", ftsDetailTokens, uint8(d)) }

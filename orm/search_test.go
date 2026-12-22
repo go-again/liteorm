@@ -577,6 +577,18 @@ func (vecBadSync) SearchIndexes() []orm.SearchIndex {
 	return []orm.SearchIndex{orm.Vector("Emb", 4).WithSync(orm.SyncMode(9))}
 }
 
+type vecBadKind struct {
+	ID  int64
+	Emb []float32
+}
+
+func (vecBadKind) TableName() string { return "vec_bad_kind" }
+func (vecBadKind) SearchIndexes() []orm.SearchIndex {
+	ix := orm.Vector("Emb", 4)
+	ix.Kind = 9
+	return []orm.SearchIndex{ix}
+}
+
 // An option value outside its set is a schema error, by tag or by method.
 func TestSearchUnknownOptionValues(t *testing.T) {
 	t.Run("encoding tag", func(t *testing.T) {
@@ -606,7 +618,8 @@ func TestSearchUnknownOptionValues(t *testing.T) {
 		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[ftsBadContent]() }, `content mode "FTSContent(9)"`)
 	})
 	t.Run("sync method", func(t *testing.T) {
-		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[vecBadSync]() }, "unknown sync mode 9")
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[vecBadSync]() }, "unknown sync mode SyncMode(9)")
+		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[vecBadKind]() }, "unknown kind SearchKind(9)")
 	})
 }
 

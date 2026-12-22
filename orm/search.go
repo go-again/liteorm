@@ -340,12 +340,12 @@ func validateSearchIndex(ix *SearchIndex, table string, valid map[string]bool) e
 			ix.Name = table + "_fts"
 		}
 	default:
-		return fmt.Errorf("orm: search index on %q has unknown kind %d", table, ix.Kind)
+		return fmt.Errorf("orm: search index on %q has unknown kind %v", table, ix.Kind)
 	}
 	switch ix.Sync {
 	case SyncAuto, SyncTriggers, SyncHooks:
 	default:
-		return fmt.Errorf("orm: search index on %q has unknown sync mode %d", table, int(ix.Sync))
+		return fmt.Errorf("orm: search index on %q has unknown sync mode %v", table, ix.Sync)
 	}
 	return validateSearchOptions(*ix, table)
 }

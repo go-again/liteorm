@@ -71,7 +71,7 @@ func WithLOBChunkSize(field string, bytes int) MigrateOption {
 func WithLOBCompression(field string, c Compression) MigrateOption {
 	return func(cfg *migrateConfig) {
 		if c < CompressionNone || c > CompressionBest {
-			cfg.recordOptErr(fmt.Errorf("orm: WithLOBCompression(%q, %d): unknown compression level", field, c))
+			cfg.recordOptErr(fmt.Errorf("orm: WithLOBCompression(%q, %v): unknown compression level", field, c))
 			return
 		}
 		cfg.addLOBOverride(field, func(o *LOBProvisionOptions) { o.Compression = c })

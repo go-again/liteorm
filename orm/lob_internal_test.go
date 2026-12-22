@@ -184,7 +184,7 @@ func TestWithLOBOptionValidation(t *testing.T) {
 		{"zero chunk", WithLOBChunkSize("Blob", 0), "between 1 and"},
 		{"negative chunk", WithLOBChunkSize("Blob", -1), "between 1 and"},
 		{"chunk past the ceiling", WithLOBChunkSize("Blob", 1<<30+1), "between 1 and"},
-		{"out-of-range compression", WithLOBCompression("Blob", Compression(99)), "unknown compression"},
+		{"out-of-range compression", WithLOBCompression("Blob", Compression(99)), `WithLOBCompression("Blob", Compression(99)): unknown compression`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := AutoMigrate[lobModel](ctx, nil, tc.opt)
