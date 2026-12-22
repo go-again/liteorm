@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"liteorm.org/orm"
 	"liteorm.org/query"
 )
 
@@ -75,3 +76,50 @@ type ckIdent struct {
 }
 
 func (ckIdent) TableName() string { return "ck_ident" }
+
+type koRow struct {
+	ID int64
+}
+
+func (koRow) TableName() string { return "ko_rows" }
+
+// TestKeyOnlyModelInsertAllBackends: a model whose only column is its
+// auto-increment key is created through orm and query alike, one row of
+// defaults per insert, with each generated key read back.
+func TestKeyOnlyModelInsertAllBackends(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		t.Run(b.name, func(t *testing.T) {
+			execAll(t, b.db, "DROP TABLE IF EXISTS ko_rows")
+			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS ko_rows") })
+			if err := orm.AutoMigrate[koRow](ctx, b.db); err != nil {
+				t.Fatal(err)
+			}
+			first := &koRow{}
+			if err := orm.NewRepo[koRow](b.db).Create(ctx, first); err != nil {
+				t.Fatalf("orm Create: %v", err)
+			}
+			second := &koRow{}
+			if err := query.NewRepo[koRow](b.db).Insert(ctx, second); err != nil {
+				t.Fatalf("query Insert: %v", err)
+			}
+			if first.ID == 0 || second.ID <= first.ID {
+				t.Errorf("keys read back: %d then %d, want two increasing keys", first.ID, second.ID)
+			}
+			batch := []*koRow{{}, {}}
+			if err := orm.NewRepo[koRow](b.db).CreateInBatches(ctx, batch, 10); err != nil {
+				t.Fatalf("orm CreateInBatches: %v", err)
+			}
+			if batch[0].ID <= second.ID || batch[1].ID <= batch[0].ID {
+				t.Errorf("batch keys %d, %d after %d, want increasing keys", batch[0].ID, batch[1].ID, second.ID)
+			}
+			if err := query.NewRepo[koRow](b.db).InsertMany(ctx, make([]koRow, 2)); err != nil {
+				t.Fatalf("query InsertMany: %v", err)
+			}
+			n, err := query.Select[koRow](b.db).Count(ctx)
+			if err != nil || n != 6 {
+				t.Errorf("Count = %d, %v; want 6", n, err)
+			}
+		})
+	}
+}

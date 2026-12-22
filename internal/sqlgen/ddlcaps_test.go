@@ -36,6 +36,8 @@ func TestDDLFeatureFlags(t *testing.T) {
 			map[string]bool{"mssql": true}},
 		{"FeatFullJoin", dialect.FeatFullJoin,
 			map[string]bool{"sqlite": true, "postgres": true, "mssql": true}},
+		{"FeatInsertDefaultValues", dialect.FeatInsertDefaultValues,
+			map[string]bool{"sqlite": true, "postgres": true, "mssql": true}},
 	}
 	for _, fl := range flags {
 		for _, dd := range dialects {

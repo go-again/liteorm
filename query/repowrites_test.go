@@ -47,3 +47,41 @@ func TestRepoInsertCompositeIntegerKey(t *testing.T) {
 		t.Errorf("SQL = %q, want [%s]", fs.queries, want)
 	}
 }
+
+type keyOnly struct{ ID int64 }
+
+func (keyOnly) TableName() string { return "key_onlys" }
+
+// A model whose only column is its auto-increment key inserts a row of
+// defaults and reads the key back; a batch of them inserts one row at a time.
+func TestRepoInsertKeyOnlyModel(t *testing.T) {
+	ctx := context.Background()
+	n := int64(0)
+	fs := &fakeSession{d: sqlgen.Postgres, result: func(string, []any) *fakeRows { n++; return keyRows("id", n) }}
+	r := NewRepo[keyOnly](fs)
+	v := &keyOnly{}
+	if err := r.Insert(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if want := `INSERT INTO "key_onlys" DEFAULT VALUES RETURNING "id"`; len(fs.queries) != 1 || fs.queries[0] != want || v.ID != 1 {
+		t.Errorf("Insert ran %q and read key %d, want [%s] and key 1", fs.queries, v.ID, want)
+	}
+
+	fs.queries = nil
+	if err := r.InsertMany(ctx, make([]keyOnly, 3)); err != nil {
+		t.Fatal(err)
+	}
+	if len(fs.queries) != 3 || fs.queries[0] != `INSERT INTO "key_onlys" DEFAULT VALUES` {
+		t.Errorf("InsertMany ran %q, want three INSERT INTO \"key_onlys\" DEFAULT VALUES", fs.queries)
+	}
+
+	fs.queries = nil
+	vs := []*keyOnly{{}, {}}
+	ins := sqlgen.Insert{Table: "key_onlys", Rows: [][]any{{}, {}}}
+	if err := InsertManyCapturingPK(ctx, fs, ins, vs); err != nil {
+		t.Fatal(err)
+	}
+	if len(fs.queries) != 2 || vs[0].ID != 2 || vs[1].ID != 3 {
+		t.Errorf("InsertManyCapturingPK ran %q and read keys %d, %d; want two inserts and keys 2, 3", fs.queries, vs[0].ID, vs[1].ID)
+	}
+}

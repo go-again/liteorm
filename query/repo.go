@@ -44,8 +44,9 @@ func (r *Repo[T]) Insert(ctx context.Context, v *T) error {
 
 // InsertMany inserts vs in bulk: the backend's BulkInserter (pgx native CopyFrom)
 // when available, else chunked multi-row VALUES. It writes the columns Insert
-// does. It does not read primary keys back (use Insert per row when you need the
-// generated id).
+// does; a T with none to write (only an auto-increment key) is inserted one row
+// of defaults at a time. It does not read primary keys back (use Insert per row
+// when you need the generated id).
 func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
 	if len(vs) == 0 {
 		return nil
@@ -55,12 +56,15 @@ func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
 	}
 	cols := scan.CreateColumns[T]()
 	table := tableName[T]()
-	if bi, ok := bulkInserter(r.sess); ok {
+	if bi, ok := bulkInserter(r.sess); ok && len(cols) > 0 {
 		_, err := bi.CopyFrom(ctx, table, cols, &sliceRowSource[T]{vs: vs, cols: cols})
 		return err
 	}
 	// Fallback: chunked multi-row VALUES (bounded to stay under bind-var limits).
 	maxRows := sqlgen.RowsPerInsert(0, len(vs), len(cols))
+	if len(cols) == 0 {
+		maxRows = 1 // an INSERT of defaults writes one row
+	}
 	for start := 0; start < len(vs); start += maxRows {
 		end := min(start+maxRows, len(vs))
 		rows := make([][]any, 0, end-start)
@@ -221,9 +225,22 @@ func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sql
 // clause); any other count is an error, reported after the statement has run.
 // A non-integer generated key can only be captured for a single-row batch, and a
 // larger batch is rejected before anything runs.
+//
+// An INSERT with no columns writes one row of defaults, so a batch of them runs
+// one InsertCapturingPK per row instead.
 func InsertManyCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, vs []*T) error {
 	if err := scan.ModelError[T](); err != nil {
 		return err
+	}
+	if len(ins.Columns) == 0 && len(vs) > 1 && len(ins.Rows) == len(vs) {
+		for i, v := range vs {
+			one := ins
+			one.Rows = ins.Rows[i : i+1]
+			if err := InsertCapturingPK(ctx, sess, one, v); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	d := sess.Dialect()
 	pk, hasPK := scan.AutoPrimaryKey[T]()

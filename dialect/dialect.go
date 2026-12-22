@@ -140,6 +140,11 @@ const (
 	// FeatFullJoin: FULL [OUTER] JOIN, which keeps the unmatched rows of both
 	// sides (SQLite, Postgres, SQL Server; not MySQL).
 	FeatFullJoin
+	// FeatInsertDefaultValues: INSERT INTO t DEFAULT VALUES, the standard form
+	// of an insert that writes no column and leaves every one to its default
+	// (SQLite, Postgres, SQL Server). Without it such an insert renders as
+	// INSERT INTO t () VALUES () (MySQL).
+	FeatInsertDefaultValues
 )
 
 // Has reports whether f includes all of the given feature bits.

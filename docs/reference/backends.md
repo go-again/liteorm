@@ -92,6 +92,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | Autoincrement after `PRIMARY KEY` | `FeatAutoIncrementAfterPrimaryKey` | yes | — | — | — |
 | Case-insensitive table names | `FeatCaseInsensitiveTableNames` | yes | — | — | yes |
 | `SNAPSHOT` isolation (`liteorm.LevelSnapshot`) | `FeatSnapshotIsolation` | — | — | — | yes |
+| `INSERT … DEFAULT VALUES` (a model with only an auto-increment key) | `FeatInsertDefaultValues` | yes | yes | — (`() VALUES ()`) | yes |
 | `LISTEN`/`NOTIFY` | — | — | yes | — | — |
 
 A few notes on reading this table:
