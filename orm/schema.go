@@ -40,6 +40,18 @@ const (
 	RelHasOne
 )
 
+// relKindNames are the kinds' tokens, indexed by kind.
+var relKindNames = []string{"has-many", "belongs-to", "many-to-many", "has-one"}
+
+// String returns the kind's token: "has-many", "belongs-to", "many-to-many" or
+// "has-one"; a value outside the set renders as "RelKind(n)".
+func (k RelKind) String() string {
+	if k >= 0 && int(k) < len(relKindNames) {
+		return relKindNames[k]
+	}
+	return "RelKind(" + strconv.Itoa(int(k)) + ")"
+}
+
 // ToMany reports whether a relation of kind k holds many targets (has-many and
 // many-to-many, a slice field) rather than one (belongs-to and has-one).
 func (k RelKind) ToMany() bool { return k == RelHasMany || k == RelManyToMany }
