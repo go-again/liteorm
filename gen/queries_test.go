@@ -304,3 +304,15 @@ func TestWriteQueriesUnknownCommand(t *testing.T) {
 		}
 	}
 }
+
+// A query file with no queries imports nothing, so it compiles.
+func TestWriteQueriesEmpty(t *testing.T) {
+	var buf bytes.Buffer
+	if err := WriteQueries(&buf, "db", nil); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "import") {
+		t.Errorf("an empty query file has imports:\n%s", buf.String())
+	}
+	compileModule(t, map[string]string{"queries.go": buf.String()})
+}

@@ -35,6 +35,11 @@ func TestGeneratedCompiles(t *testing.T) {
 	compileGenerated(t, req)
 }
 
+// A request with no queries generates a file that compiles.
+func TestGeneratedEmptyCompiles(t *testing.T) {
+	compileGenerated(t, &plugin.GenerateRequest{PluginOptions: []byte(`{"package":"db"}`)})
+}
+
 // TestGeneratedNamesCompile: parameters that share a name, row fields whose
 // distinct columns map to one Go name, and parameters named like the
 // function's fixed parameters, its locals or the packages the file imports, are
