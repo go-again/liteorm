@@ -7,8 +7,8 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// Every Repo write that takes a *T returns an error for a nil one, before
-// running anything.
+// Every Repo write and capture helper that takes a *T returns an error for a nil
+// one, before running anything.
 func TestRepoWritesRejectNil(t *testing.T) {
 	ctx := context.Background()
 	fs := &fakeSession{d: sqlgen.SQLite}
@@ -17,6 +17,12 @@ func TestRepoWritesRejectNil(t *testing.T) {
 		"Insert": func() error { return r.Insert(ctx, nil) },
 		"Update": func() error { return r.Update(ctx, nil) },
 		"Upsert": func() error { return r.Upsert(ctx, nil, OnConflict("id")) },
+		"InsertCapturingPK": func() error {
+			return InsertCapturingPK[pkOne](ctx, fs, sqlgen.Insert{Table: "pk_ones"}, nil)
+		},
+		"InsertManyCapturingPK": func() error {
+			return InsertManyCapturingPK(ctx, fs, sqlgen.Insert{Table: "pk_ones"}, []*pkOne{{}, nil})
+		},
 	} {
 		err := func() (err error) {
 			defer func() {
@@ -26,7 +32,11 @@ func TestRepoWritesRejectNil(t *testing.T) {
 			}()
 			return write()
 		}()
-		if want := "query: " + verb + ": nil *query.pkOne"; err == nil || err.Error() != want {
+		want := "query: " + verb + ": nil *query.pkOne"
+		if verb == "InsertManyCapturingPK" {
+			want = "query: " + verb + ": element 1 is a nil *query.pkOne"
+		}
+		if err == nil || err.Error() != want {
 			t.Errorf("%s(nil) = %v, want %s", verb, err, want)
 		}
 	}

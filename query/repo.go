@@ -178,6 +178,9 @@ func (r *Repo[T]) Find(ctx context.Context, preds ...Predicate) ([]T, error) {
 // unchanged. It is exported so the orm front-end can reuse the same capture
 // logic.
 func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, v *T) error {
+	if err := nilModel("InsertCapturingPK", v); err != nil {
+		return err
+	}
 	if err := scan.ModelError[T](); err != nil {
 		return err
 	}
@@ -229,6 +232,9 @@ func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sql
 // An INSERT with no columns writes one row of defaults, so a batch of them runs
 // one InsertCapturingPK per row instead.
 func InsertManyCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, vs []*T) error {
+	if i := slices.Index(vs, nil); i >= 0 {
+		return fmt.Errorf("query: InsertManyCapturingPK: element %d is a nil *%T", i, *new(T))
+	}
 	if err := scan.ModelError[T](); err != nil {
 		return err
 	}
