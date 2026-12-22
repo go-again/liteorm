@@ -14,6 +14,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,7 +95,7 @@ func run() error {
 
 	var opts []liteorm.Option
 	if os.Getenv("BLOG_DEBUG") != "" { // watch every statement, traced to this file
-		opts = append(opts, liteorm.WithLogger(devlog.New(os.Stderr, nil)))
+		opts = append(opts, liteorm.WithLogger(slog.New(devlog.NewHandler(os.Stderr, nil))))
 	}
 	db, err := sqlite.Open(filepath.Join(dir, "blog.db"), opts...)
 	if err != nil {
