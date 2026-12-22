@@ -55,7 +55,7 @@ p := Post{AuthorID: ada.ID, Title: "Generics in Go"}
 err := repo.Insert(ctx, &p) // p.ID populated
 ```
 
-That gap is the whole point: `orm.Create` is CRUD *with model semantics*, `query.Repo.Insert` is CRUD *without the ceremony*. Pick the one whose behavior you actually want for that write.
+That gap is the whole point: `orm.Repo.Create` is CRUD *with model semantics*, `query.Repo.Insert` is CRUD *without the ceremony*. Pick the one whose behavior you actually want for that write.
 
 ## The trade-offs
 

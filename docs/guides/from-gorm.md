@@ -1,6 +1,6 @@
 # Coming from gorm
 
-LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarative models, struct tags, associations, hooks, soft delete — so most of what you know transfers. It even **reads `gorm:"..."` tags natively**, so a model carried over works without rewriting a single tag. The differences are intentional: they trade a little magic for predictability (no lazy loading, no silent pluralization, errors instead of silent no-ops). This guide maps the API and calls out what changes.
+LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarative models, struct tags, associations, hooks, soft delete — so most of what you know transfers. It even **reads `gorm:"..."` tags natively**, so a model carried over keeps its tags as they are. What a model needs to read a database gorm created is its names: table names, and the column names of untagged fields with runs of capitals such as `TLSMode`, follow LiteORM's naming strategy, which differs from gorm's. Call `orm.UseNamingStrategy(orm.GormNaming)` once at startup, or give each model a `TableName()` — see [Names: opening a gorm database](#names-opening-a-gorm-database). The differences are intentional: they trade a little magic for predictability (no lazy loading, no silent pluralization, errors instead of silent no-ops). This guide maps the API and calls out what changes.
 
 ## Verb mapping
 

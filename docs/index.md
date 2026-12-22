@@ -38,7 +38,7 @@ New here? Start with **[Getting started](getting-started.md)**, and if you're un
 ## SQLite superpowers
 
 - [Which SQLite feature?](guides/sqlite-features.md) — a decision map for the pieces below.
-- [Search](guides/sqlite-search.md) (vector / FTS5 / hybrid) · [Large objects](guides/large-objects.md) · [At-rest encryption](guides/encryption.md) · [Vault](guides/vault.md) (compressed & encrypted databases) · [Changesets](guides/sqlite-changeset.md).
+- [Search](guides/sqlite-search.md) (vector / FTS5 / hybrid) · [Large objects](guides/large-objects.md) · [At-rest encryption](guides/encryption.md) · [Vault](guides/vault.md) (compressed & encrypted databases) · [Changesets](guides/sqlite-changeset.md) · [Remote SQLite with quicSQL](guides/quicsql.md) (the same API against a SQLite server over the network).
 
 ## Backends & dialects
 

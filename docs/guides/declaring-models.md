@@ -42,10 +42,10 @@ An option given twice in one tag takes its last value, in any of its spellings (
 
 An option LiteORM doesn't know is an error naming the model, the field and the option, so `orm:"name,uniq"` fails schema resolution instead of being ignored. That holds for the `orm` tag of a column, an embed and a relation alike; a `gorm` tag stays lenient, since gorm has many options LiteORM doesn't model.
 
-Because the first token is always the name, an option in that position is a mistake that would silently name the column after it, so resolving the model fails instead — in `AutoMigrate`, the `orm` repository and the `query` builder alike, before any SQL runs:
+Because the first token is always the name, an option in that position is a mistake that would silently name the column after it, so resolving the model fails instead — in `AutoMigrate`, the `orm` repository and the `query` builder alike, before any SQL runs. A field `ID int64` tagged `orm:"pk,autoincrement"` gets:
 
 ```
-orm: model T: field ID: the first orm tag token is the column name; did you mean orm:"id,pk,autoincrement"?
+orm: model T: field ID: the first orm tag token is the column name; did you mean orm:"id,pk,autoincrement"? (for a column named "pk", write orm:"column:pk,autoincrement")
 ```
 
 The check covers a first token that is a bare flag option (`pk`, `primarykey`, `auto`, `autoincrement`, `noauto`, `notnull`, `unique`, `uniqueindex`, `index`, `soft_delete`, `autocreatetime`, `autoupdatetime`, `readonly`, `writeonly`, `embedded`) and one containing `:` (`orm:"type:text"`). A bare value option (`type`, `default`, `size`, `check`, `codec`) is a legitimate column name, so `orm:"type"` names a column `type`. For a column genuinely named like a flag, use the `column:` form, as in a gorm tag: `orm:"column:index"` or `orm:"column:pk,notnull"`.

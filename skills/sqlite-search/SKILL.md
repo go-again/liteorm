@@ -44,7 +44,7 @@ for _, h := range near { use(h.Model, h.Score) }
 
 ### Declaring: method or tags
 
-- `SearchIndexes() []orm.SearchIndex` — full power: multi-column full-text, `WithWeights`, tokenizer/prefix/detail.
+- `SearchIndexes() []orm.SearchIndex` — full power: multi-column full-text, `WithWeights`, `WithTokenizer("porter unicode61")`, `WithPrefix(2, 3)` (FTS5 prefix indexes), `WithDetail`.
 - Tags for the common case: `vec:"dim=384;metric=cosine"` on the embedding, `fts:"tokenize=porter unicode61"` on a text field (`fts5:` is an alias).
 - Tag keys (`;`-separated `key=value`): `vec:` takes `dim` (required), `metric` (`cosine` default, `l2`, `l1`, `hamming`), `encoding` (`float32` default, `int8`, `bit`), `table`, `sync`. `fts:` takes `tokenize` (`+` for a space), `detail` (`full|column|none`), `prefix` (`2,3`), `weights`, `table`, `sync=triggers`, and `external=true` / `contentless=false` (full-text is always external-content). Any other key is a schema error naming the field and key.
 - Both declared: a method index replaces a tag index with the same sidecar name. Two method indexes resolving to one name (two `orm.FullTextIndex(...)` both default to `<table>_fts`) are a schema error naming both — give the extra one `.WithName("...")`.
@@ -58,7 +58,7 @@ Tag tokens: `sync=auto` (default) · `sync=triggers` · `sync=hooks` — the `or
 
 ### Indexing existing rows (`search.Rebuild`)
 
-A sidecar indexes only writes made after `AutoMigrate` provisioned it. After adding an index to a populated table (or adopting a previous table name), call `search.Rebuild[Article](ctx, db)`: FTS5 `'rebuild'` for full-text, and empty-then-copy from the stored embedding column for a trigger-synced vector. A hook-synced vector (`orm:"-"` embedding) has no stored source and is left as is — re-save the rows through the orm. One transaction (joins yours when passed a tx); works on a remote session; `sqlite.ErrUnsupportedBackend` on another dialect.
+A sidecar indexes only writes made after `AutoMigrate` provisioned it. After adding an index to a populated table (or adopting a previous table name), call `search.Rebuild[Article](ctx, db)`: FTS5 `'rebuild'` for full-text, and empty-then-copy from the stored embedding column for a trigger-synced vector. A hook-synced vector (`orm:"-"` embedding) has no stored source and is left as is — re-save the rows through the orm. One transaction (joins yours when passed a tx); works on a remote session; `sqlite.ErrUnsupportedBackend` on another dialect. Bulk load into a trigger-synced index: `sqlite.DropTriggers(ctx, db, "article_fts_ai", "article_fts_ad", "article_fts_au")` (sidecar name + `_ai`/`_ad`/`_au`; missing names skipped), load, then `orm.AutoMigrate` recreates the triggers and `search.Rebuild` indexes the loaded rows.
 
 ## Low-level building blocks
 

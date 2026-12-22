@@ -41,10 +41,13 @@ See [Backends](reference/backends.md) for every DSN shape and [Security](guides/
 
 ## Your first query
 
-The `query` front-end builds a typed `SELECT` over a model type. A model is any struct; a `TableName()` method (or the snake_case of the type name) names the table.
+The `query` front-end builds a typed `SELECT` over a model type. A model is any struct; a `TableName()` method (or the snake_case of the type name) names the table. The `query` front-end reads and writes tables that already exist: ones you created yourself, ones `orm.AutoMigrate` created from the model, or ones your [migrations](guides/migrations.md) created. Here `AutoMigrate` creates the table from the model.
 
 ```go
-import "liteorm.org/query"
+import (
+	"liteorm.org/orm"
+	"liteorm.org/query"
+)
 
 type Product struct {
 	ID       int64
@@ -54,6 +57,11 @@ type Product struct {
 }
 
 func (Product) TableName() string { return "products" }
+
+// Create the products table from the model; on an existing table, only add what is missing.
+if err := orm.AutoMigrate[Product](ctx, db); err != nil {
+	log.Fatal(err)
+}
 
 // Typed predicates, validated against the model's columns at build time.
 hits, err := query.Select[Product](db).

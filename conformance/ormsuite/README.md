@@ -32,7 +32,7 @@ It complements the scenario-style `conformance` suite next door: that one proves
 | `transaction_test.go` | commit / rollback, nested savepoints, orm↔query interop on one transaction |
 | `txcompose_test.go` | a repository function over `liteorm.Session` composes onto a `*DB` or a transaction |
 | `upsert_test.go` | `OnConflict` upsert (query + `orm.Repo.Upsert`) |
-| `tier2_test.go` | `orm.Repo.Upsert`, `GetByKeys` (batch by PK), `Restore` (un-soft-delete) |
+| `upsert_getbykeys_restore_test.go` | `orm.Repo.Upsert`, `GetByKeys` (batch by PK), `Restore` (un-soft-delete) |
 | `rowsaffected_test.go` | keyed `Update`/`Delete` return `ErrNoRows` on no match |
 | `associations_test.go` | belongs-to, has-one, has-many, many-to-many, self-referential writes + the `Assoc` handle |
 | `writestate_test.go` | a soft `Delete` leaves the struct holding the stored deletion time; `Append` of a never-created target links nothing |
