@@ -423,12 +423,12 @@ func TestIndexSyncMatchesByDefinition(t *testing.T) {
 	})
 }
 
-func TestIntrospectIndexDefinitionsSQLite(t *testing.T) {
+func TestIntrospectIndexesSQLite(t *testing.T) {
 	ctx := context.Background()
 	db := openIndexDB(t)
 	execAll(t, db, gormSnippetDDL...)
 	execAll(t, db, "CREATE UNIQUE INDEX ux_live ON alb_snippets (host)\n\tWHERE\n deleted_at IS NULL")
-	got, err := orm.IntrospectIndexDefinitions(ctx, db, "alb_snippets")
+	got, err := orm.IntrospectIndexes(ctx, db, "alb_snippets")
 	if err != nil {
 		t.Fatal(err)
 	}

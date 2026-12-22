@@ -952,7 +952,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 	})
 }
 
-func hasCol(cols []orm.ColumnMeta, name string) bool {
+func hasCol(cols []orm.ColumnInfo, name string) bool {
 	for _, c := range cols {
 		if strings.EqualFold(c.Name, name) {
 			return true
@@ -961,16 +961,16 @@ func hasCol(cols []orm.ColumnMeta, name string) bool {
 	return false
 }
 
-func hasIndex(names []string, want string) bool {
-	for _, n := range names {
-		if strings.EqualFold(n, want) {
+func hasIndex(ixs []orm.IndexInfo, want string) bool {
+	for _, ix := range ixs {
+		if strings.EqualFold(ix.Name, want) {
 			return true
 		}
 	}
 	return false
 }
 
-func colNames(cols []orm.ColumnMeta) []string {
+func colNames(cols []orm.ColumnInfo) []string {
 	out := make([]string, len(cols))
 	for i, c := range cols {
 		out[i] = c.Name

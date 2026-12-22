@@ -63,7 +63,7 @@ func TestIntrospectionScope(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if slices.Contains(idx, "ss_other_note") {
+			if slices.ContainsFunc(idx, func(ix orm.IndexInfo) bool { return ix.Name == "ss_other_note" }) {
 				t.Errorf("indexes = %v, want none of the other schema's", idx)
 			}
 

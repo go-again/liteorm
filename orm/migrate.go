@@ -258,7 +258,7 @@ func createTable(ctx context.Context, sess liteorm.Session, s *Schema, cfg migra
 // syncExistingTable adds the model columns the live table (existing) lacks and
 // creates the model indexes it has no equivalent of. It refuses the whole table
 // before any ADD COLUMN if one would duplicate a column under its other naming.
-func syncExistingTable(ctx context.Context, sess liteorm.Session, s *Schema, existing []ColumnMeta) error {
+func syncExistingTable(ctx context.Context, sess liteorm.Session, s *Schema, existing []ColumnInfo) error {
 	d := sess.Dialect()
 	have := map[string]bool{}
 	for _, c := range existing {
@@ -528,7 +528,7 @@ func planIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect
 		if _, ok := d.(dialect.IndexIntrospector); !ok {
 			return plan, nil // optional capability — skip the additive index sync
 		}
-		names, err := IntrospectIndexes(ctx, sess, s.Table)
+		names, err := introspectIndexNames(ctx, sess, s.Table)
 		if err != nil {
 			return plan, err
 		}
@@ -539,7 +539,7 @@ func planIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect
 		}
 		return plan, nil
 	}
-	live, err := IntrospectIndexDefinitions(ctx, sess, s.Table)
+	live, err := IntrospectIndexes(ctx, sess, s.Table)
 	if err != nil {
 		return indexPlan{}, err
 	}

@@ -407,7 +407,7 @@ func attachmentNames(as []Attachment) []string {
 	return out
 }
 
-func hasCol(cols []orm.ColumnMeta, name string) bool {
+func hasCol(cols []orm.ColumnInfo, name string) bool {
 	for _, c := range cols {
 		if c.Name == name {
 			return true

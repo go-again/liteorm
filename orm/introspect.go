@@ -13,21 +13,15 @@ import (
 	"liteorm.org/dialect"
 )
 
-// ColumnMeta describes an existing database column.
-type ColumnMeta struct {
-	Name string
-	Type string
-}
-
-// ColumnInfo is richer live-column metadata than [ColumnMeta], for schema
-// browsers and admin tooling (liteorm.org/studio). PKPos is 0 when the column is
-// not part of the primary key, else its 1-based position within the key.
+// ColumnInfo describes a live database column. [IntrospectColumns] fills Name
+// and Type only; [IntrospectColumnsFull] and [IntrospectAllColumnsFull] fill
+// every field where the dialect reports them.
 type ColumnInfo struct {
-	Name    string
-	Type    string
-	NotNull bool
-	Default *string // nil when the column has no default
-	PKPos   int
+	Name    string  // the column name
+	Type    string  // the column type as the catalog reports it
+	NotNull bool    // the column is NOT NULL
+	Default *string // the default's SQL; nil when the column has no default
+	PKPos   int     // the 1-based position in the primary key; 0 when not part of it
 }
 
 // ForeignKey describes one foreign-key column discovered from the live catalog:
@@ -61,21 +55,16 @@ func IntrospectTables(ctx context.Context, sess liteorm.Session) ([]string, erro
 	return out, rows.Err()
 }
 
-// IntrospectColumnsFull lists rich column metadata (nullability, default, primary
-// key position) via the dialect's [dialect.ColumnIntrospector]. Dialects that do
-// not implement it degrade to name+type only (via [IntrospectColumns]).
+// IntrospectColumnsFull lists the columns of table with their nullability,
+// default and primary-key position, in table order, via the dialect's
+// [dialect.ColumnIntrospector], for schema browsers and admin tooling. On a
+// dialect that does not implement it, it is [IntrospectColumns]: name and type
+// only. The type is the catalog's full column type, which on MySQL carries the
+// length or display width ("varchar(64)").
 func IntrospectColumnsFull(ctx context.Context, sess liteorm.Session, table string) ([]ColumnInfo, error) {
 	ci, ok := sess.Dialect().(dialect.ColumnIntrospector)
 	if !ok {
-		cols, err := IntrospectColumns(ctx, sess, table)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]ColumnInfo, len(cols))
-		for i, c := range cols {
-			out[i] = ColumnInfo{Name: c.Name, Type: c.Type}
-		}
-		return out, nil
+		return IntrospectColumns(ctx, sess, table)
 	}
 	rows, err := sess.QueryContext(ctx, ci.ColumnsFullQuery(table))
 	if err != nil {
@@ -164,9 +153,12 @@ func IntrospectForeignKeys(ctx context.Context, sess liteorm.Session) (map[strin
 	return out, rows.Err()
 }
 
-// IntrospectColumns lists the existing columns of table, in table order, via the
-// dialect's Introspector capability. Returns an empty slice if the table does not exist.
-func IntrospectColumns(ctx context.Context, sess liteorm.Session, table string) ([]ColumnMeta, error) {
+// IntrospectColumns lists the names and types of the existing columns of table,
+// in table order, via the dialect's [dialect.Introspector] capability; the other
+// fields of each ColumnInfo are zero (see [IntrospectColumnsFull]). The type is
+// the one AutoMigrate and [Diff] compare against the model. It returns no
+// columns if the table does not exist.
+func IntrospectColumns(ctx context.Context, sess liteorm.Session, table string) ([]ColumnInfo, error) {
 	intro, ok := sess.Dialect().(dialect.Introspector)
 	if !ok {
 		return nil, fmt.Errorf("orm: dialect %q does not support introspection", sess.Dialect().Name())
@@ -176,9 +168,9 @@ func IntrospectColumns(ctx context.Context, sess liteorm.Session, table string) 
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var out []ColumnMeta
+	var out []ColumnInfo
 	for rows.Next() {
-		var c ColumnMeta
+		var c ColumnInfo
 		if err := rows.Scan(&c.Name, &c.Type); err != nil {
 			return nil, err
 		}
@@ -187,9 +179,10 @@ func IntrospectColumns(ctx context.Context, sess liteorm.Session, table string) 
 	return out, rows.Err()
 }
 
-// IntrospectIndexes lists the names of the indexes on table via the dialect's
-// IndexIntrospector capability. It errors when the dialect cannot list indexes.
-func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) ([]string, error) {
+// introspectIndexNames lists the names of the indexes on table via the
+// dialect's IndexIntrospector capability, the primary key's included. It
+// errors when the dialect cannot list indexes.
+func introspectIndexNames(ctx context.Context, sess liteorm.Session, table string) ([]string, error) {
 	intro, ok := sess.Dialect().(dialect.IndexIntrospector)
 	if !ok {
 		return nil, fmt.Errorf("orm: dialect %q does not support index introspection", sess.Dialect().Name())
@@ -213,7 +206,7 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 // IndexInfo describes one live index by definition. Indexes backing the primary
 // key are not reported.
 type IndexInfo struct {
-	Name string
+	Name string // the index name
 	// Columns are the key columns in order. An expression key part that is not
 	// a plain column appears as "(<expression>)".
 	Columns []string
@@ -233,13 +226,24 @@ type IndexInfo struct {
 	Expression bool
 }
 
-// IntrospectIndexDefinitions describes every non-primary-key index on table via
-// the dialect's [dialect.IndexDefinitionIntrospector] capability. It errors when
-// the dialect cannot describe indexes. A missing table yields no indexes.
-func IntrospectIndexDefinitions(ctx context.Context, sess liteorm.Session, table string) ([]IndexInfo, error) {
+// IntrospectIndexes describes every non-primary-key index on table via the
+// dialect's [dialect.IndexDefinitionIntrospector] capability. A missing table
+// yields no indexes. On a dialect that can only list index names
+// ([dialect.IndexIntrospector]), each IndexInfo carries the name alone and the
+// index backing the primary key may be listed too. It errors when the dialect
+// can do neither.
+func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) ([]IndexInfo, error) {
 	intro, ok := sess.Dialect().(dialect.IndexDefinitionIntrospector)
 	if !ok {
-		return nil, fmt.Errorf("orm: dialect %q does not support index definition introspection", sess.Dialect().Name())
+		names, err := introspectIndexNames(ctx, sess, table)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]IndexInfo, len(names))
+		for i, n := range names {
+			out[i] = IndexInfo{Name: n}
+		}
+		return out, nil
 	}
 	rows, err := sess.QueryContext(ctx, intro.IndexDefinitionsQuery(table))
 	if err != nil {
@@ -310,7 +314,7 @@ func liveRowsKeys(exprs []string) (cols []string, scope string, ok bool) {
 // error means the table is to be created: it does not exist, or the dialect
 // has no [dialect.Introspector] to tell. A failed catalog read is an error
 // naming the table, never taken for an absent table.
-func tryIntrospect(ctx context.Context, sess liteorm.Session, table string) ([]ColumnMeta, error) {
+func tryIntrospect(ctx context.Context, sess liteorm.Session, table string) ([]ColumnInfo, error) {
 	if _, ok := sess.Dialect().(dialect.Introspector); !ok {
 		return nil, nil
 	}
@@ -344,7 +348,7 @@ type IndexChange struct {
 type Changes struct {
 	Table   string
 	Added   []*Field       // in the model, missing in the DB (additive)
-	Removed []ColumnMeta   // in the DB, missing from the model (destructive to drop)
+	Removed []ColumnInfo   // in the DB, missing from the model (destructive to drop); Name and Type only
 	Changed []ColumnChange // present on both sides with a different type (reviewable)
 	// AddedIndexes are model indexes with no equivalent live index — what
 	// AutoMigrate creates. A live index is equivalent when it has the same

@@ -254,7 +254,7 @@ func indexScenarios(t *testing.T, id conformance.BackendID, db *liteorm.DB) {
 	}
 	defs := func(t *testing.T, table string) []orm.IndexInfo {
 		t.Helper()
-		ixs, err := orm.IntrospectIndexDefinitions(ctx, db, table)
+		ixs, err := orm.IntrospectIndexes(ctx, db, table)
 		if err != nil {
 			t.Fatal(err)
 		}

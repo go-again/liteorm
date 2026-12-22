@@ -381,7 +381,7 @@ func adoptionBlockers(ctx context.Context, sess liteorm.Session, s *Schema, a *a
 	// The table must also be one AutoMigrate can sync once adopted: a column
 	// the model names under the other naming strategy would fail that sync with
 	// the table already renamed.
-	var cols []ColumnMeta
+	var cols []ColumnInfo
 	if _, ok := sess.Dialect().(dialect.Introspector); ok {
 		var err error
 		if cols, err = IntrospectColumns(ctx, sess, a.from); err != nil {

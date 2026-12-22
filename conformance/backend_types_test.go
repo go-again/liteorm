@@ -314,9 +314,9 @@ func oddTableScenario[N interface{ name() string }](t *testing.T, db *liteorm.DB
 	if err != nil || len(cols) != 2 {
 		t.Errorf("%q: IntrospectColumnsFull = %+v, %v; want 2 columns", table, cols, err)
 	}
-	defs, err := orm.IntrospectIndexDefinitions(ctx, db, table)
+	defs, err := orm.IntrospectIndexes(ctx, db, table)
 	if err != nil || len(defs) != 1 {
-		t.Errorf("%q: IntrospectIndexDefinitions = %+v, %v; want the name index", table, defs, err)
+		t.Errorf("%q: IntrospectIndexes = %+v, %v; want the name index", table, defs, err)
 	}
 	repo := orm.NewRepo[btOdd[N]](db)
 	if err := repo.Create(ctx, &btOdd[N]{ID: 1, Name: "x"}); err != nil {
