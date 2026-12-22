@@ -609,6 +609,45 @@ func TestIndexPartialUniqueKeepsPlainIndex(t *testing.T) {
 	})
 }
 
+type ixUniqueDeletedAt struct {
+	ID        int64
+	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete,unique"`
+}
+
+func (ixUniqueDeletedAt) TableName() string { return "ix_unique_deleted_at" }
+
+// Under GormNaming, which gives a field's unique and plain index one name, a
+// field tagged both still gets the unique index alone when that covers every
+// row, and otherwise a plain index with a name of its own.
+func TestIndexUniqueAndPlainUnderGormNaming(t *testing.T) {
+	UseNamingStrategy(GormNaming)
+	t.Cleanup(func() { UseNamingStrategy(NativeNaming) })
+	for _, c := range []struct {
+		typ  reflect.Type
+		want []string
+	}{
+		{reflect.TypeFor[ixUniqueAndIndex](), []string{"idx_ix_unique_and_index_name unique"}},
+		{reflect.TypeFor[ixSoftUniqueAndIndex](), []string{
+			"idx_ix_soft_unique_and_index_email unique",
+			"ix_ix_soft_unique_and_index_email",
+			"idx_ix_soft_unique_and_index_deleted_at",
+		}},
+		{reflect.TypeFor[ixUniqueDeletedAt](), []string{"idx_ix_unique_deleted_at_deleted_at unique", "ix_ix_unique_deleted_at_deleted_at"}},
+	} {
+		var got []string
+		for _, ix := range indexesOf(t, c.typ) {
+			name := ix.Name
+			if ix.Unique {
+				name += " unique"
+			}
+			got = append(got, name)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: indexes = %q, want %q", c.typ, got, c.want)
+		}
+	}
+}
+
 // Malformed quoting never panics the canonicaliser or the index paths that use
 // it: an empty quoted identifier keeps its literal text as a token.
 func TestCanonicalSQLEmptyQuotedIdentifier(t *testing.T) {

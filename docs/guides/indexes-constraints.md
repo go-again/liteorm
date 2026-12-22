@@ -43,7 +43,12 @@ A gorm check may name its constraint, as in `check:age_range,age BETWEEN 0 AND 1
 `unique` emits a `CREATE UNIQUE INDEX` named `ux_<table>_<column>`, run right after the `CREATE TABLE`:
 
 ```go
-Slug string `orm:"slug,unique"`
+type Post struct {
+	ID   int64
+	Slug string `orm:"slug,unique"`
+}
+
+func (Post) TableName() string { return "posts" }
 // → CREATE UNIQUE INDEX "ux_posts_slug" ON "posts" ("slug")
 ```
 
@@ -57,18 +62,18 @@ On a [soft-delete](soft-delete.md) model, `AutoMigrate` scopes every unique inde
 
 ## Secondary indexes
 
-`index` emits a plain `CREATE INDEX` named `ix_<table>_<column>`, or the name you give with `index:name`. Under `orm.UseNamingStrategy(orm.GormNaming)` an unnamed index — unique or not, the soft-delete column's included — takes gorm's name instead, `idx_<table>_<column>` (shortened with a hash suffix past 64 characters):
+`index` emits a plain `CREATE INDEX` named `ix_<table>_<column>`, or the name you give with `index:name`. Under `orm.UseNamingStrategy(orm.GormNaming)` an unnamed index — unique or not, the soft-delete column's included — takes gorm's name instead, `idx_<table>_<column>` (shortened with a hash suffix past 64 characters). A `ux_` or `ix_` name longer than 63 bytes, the most every backend keeps, is cut and ends in a hash of the full name, so it is the same on every run and backend:
 
 ```go
 type Event struct {
 	ID        int64
-	UserID    int64     `orm:"user_id,index"`               // → ix_events_user_id
+	UserID    int64     `orm:"user_id,index"`               // → ix_event_user_id
 	Kind      string    `orm:"kind,index:idx_event_kind"`   // → idx_event_kind
 	CreatedAt time.Time `orm:"created_at,index"`
 }
 ```
 
-A column tagged both `unique` and `index` gets only the unique index, which already serves lookups — when that unique index covers every row. A unique index that constrains only some rows, one with a `where:` predicate or one scoped to live rows on a [soft-delete](soft-delete.md) model, can't serve a lookup over all rows, so the plain index is created beside it.
+A column tagged both `unique` and `index` gets only the unique index, which already serves lookups — when that unique index covers every row. A unique index that constrains only some rows, one with a `where:` predicate or one scoped to live rows on a [soft-delete](soft-delete.md) model, can't serve a lookup over all rows, so the plain index is created beside it. Under `GormNaming`, where both would be named `idx_<table>_<column>`, the unique index keeps that name and the plain one is `ix_<table>_<column>`.
 
 ## Composite indexes
 

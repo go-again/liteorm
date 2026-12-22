@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // gormGolden is testdata/gorm_naming.json, written by tools/gormgolden from
@@ -344,5 +346,44 @@ func TestGormSerializerBeatsCodec(t *testing.T) {
 		if ci, err := ResolveColumn(field); err != nil || ci.Codec != "json" {
 			t.Errorf("%s codec = %q, %v; want json", field.Name, ci.Codec, err)
 		}
+	}
+}
+
+// A generated native index name fits the 63 bytes every backend keeps: a longer
+// one is cut on a character boundary and ends in a hash of the full name.
+func TestNativeIndexNameLength(t *testing.T) {
+	table := strings.Repeat("t", 40)
+	for _, c := range []struct {
+		name, column string
+		unique       bool
+		want         string // the name, or its part before the hash
+		hashed       bool
+	}{
+		{"short", "email", true, "ux_" + table + "_email", false},
+		{"at the limit", strings.Repeat("c", 19), false, "ix_" + table + "_" + strings.Repeat("c", 19), false},
+		{"past the limit", strings.Repeat("c", 20), false, "ix_" + table + "_" + strings.Repeat("c", 10) + "_", true},
+		{"cut inside a character", strings.Repeat("c", 9) + strings.Repeat("é", 10), false, "ix_" + table + "_" + strings.Repeat("c", 9) + "_", true},
+	} {
+		got := NativeNaming.IndexName(table, "", c.column, c.unique)
+		want := c.want
+		if c.hashed && len(got) == len(want)+8 {
+			want += got[len(want):]
+		}
+		if got != want || len(got) > 63 || !utf8.ValidString(got) {
+			t.Errorf("%s: %q (%d bytes), want %q within 63 bytes (hashed: %v)", c.name, got, len(got), c.want, c.hashed)
+		}
+		if again := NativePluralNaming.IndexName(table, "", c.column, c.unique); again != got {
+			t.Errorf("%s: %q, then %q", c.name, got, again)
+		}
+	}
+	long := strings.Repeat("c", 80)
+	seen := map[string]bool{}
+	for _, col := range []string{long + "1", long + "2", long} {
+		for _, unique := range []bool{true, false} {
+			seen[NativeNaming.IndexName(table, "", col, unique)] = true
+		}
+	}
+	if len(seen) != 6 {
+		t.Errorf("6 long names shorten to %d different ones: %v", len(seen), seen)
 	}
 }

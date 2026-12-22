@@ -20,7 +20,8 @@ import (
 type Index struct {
 	// Name is the index name: the explicit tag name, else ux_<table>_<column>
 	// (unique) or ix_<table>_<column> (non-unique) — GORM's idx_<table>_<column>
-	// under GormNaming.
+	// under GormNaming. A generated name too long for a backend is cut and ends in
+	// a hash of the full name.
 	Name string
 	// Columns are the indexed columns in key order: ascending priority, ties in
 	// field declaration order.
@@ -282,7 +283,7 @@ func groupIndexDecls(s *Schema, naming scan.Naming) ([]*indexGroup, error) {
 		for _, d := range f.indexDecls {
 			name := d.name
 			if name == "" {
-				name = naming.IndexName(s.Table, f.GoName, f.Column, d.unique)
+				name = generatedName(s.Table, f, d.unique, naming)
 			}
 			key := strings.ToLower(name)
 			g := byName[key]
@@ -311,6 +312,19 @@ func groupIndexDecls(s *Schema, naming scan.Naming) ([]*indexGroup, error) {
 		}
 	}
 	return groups, nil
+}
+
+// generatedName names the unnamed index of f on table. A plain index beside an
+// unnamed unique one on the same field takes its native name where naming gives
+// both one name (GormNaming's idx_<table>_<column>), since the two are separate
+// indexes.
+func generatedName(table string, f *Field, unique bool, naming scan.Naming) string {
+	name := naming.IndexName(table, f.GoName, f.Column, unique)
+	if !unique && name == naming.IndexName(table, f.GoName, f.Column, true) &&
+		slices.ContainsFunc(f.indexDecls, func(d indexDecl) bool { return d.name == "" && d.unique }) {
+		return scan.NativeNaming.IndexName(table, f.GoName, f.Column, false)
+	}
+	return name
 }
 
 // buildIndexes orders each group's columns by priority, ties in field order,
@@ -361,7 +375,7 @@ func addSoftDeleteIndex(s *Schema, naming scan.Naming) {
 	}) {
 		return
 	}
-	s.Indexes = append(s.Indexes, Index{Name: naming.IndexName(s.Table, sd.GoName, sd.Column, false), Columns: []string{sd.Column}, Implied: true})
+	s.Indexes = append(s.Indexes, Index{Name: generatedName(s.Table, sd, false, naming), Columns: []string{sd.Column}, Implied: true})
 }
 
 // markFieldIndexFlags sets each field's Unique (it alone carries a unique
