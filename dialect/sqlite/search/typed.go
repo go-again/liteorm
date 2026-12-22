@@ -174,7 +174,7 @@ func (l localScorer) vector(ctx context.Context, spec dialect.SearchSpec, query 
 	if err != nil {
 		return nil, err
 	}
-	scored, err := (&Vector{tbl: tbl}).SearchScored(ctx, query, k)
+	scored, err := (&Vector{tbl: tbl, db: l.db}).SearchScored(ctx, query, k)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +211,7 @@ func OpenVector(sess liteorm.Session, name string, dim int, metric Metric) (*Vec
 	if err != nil {
 		return nil, err
 	}
-	return &Vector{tbl: tbl}, nil
+	return &Vector{tbl: tbl, db: g.DB}, nil
 }
 
 // vectorOptions is the gosqlite/vec configuration of a declared vector index:

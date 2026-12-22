@@ -21,6 +21,7 @@ package search
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 
@@ -30,6 +31,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/dialect/sqlite"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/query"
 )
 
@@ -75,6 +77,7 @@ type Scored struct {
 // your model's int64 primary key (stored as the vec rowid).
 type Vector struct {
 	tbl *vec.Table
+	db  *sql.DB
 }
 
 // NewVector creates (idempotently — CREATE VIRTUAL TABLE IF NOT EXISTS) or opens
@@ -92,12 +95,49 @@ func NewVector(ctx context.Context, sess liteorm.Session, name string, dim int, 
 	if err != nil {
 		return nil, err
 	}
-	return &Vector{tbl: tbl}, nil
+	return &Vector{tbl: tbl, db: g.DB}, nil
 }
 
-// Add upserts the embedding for a model key. Re-adding the same key replaces it.
+// Add upserts the embedding for a model key. Re-adding the same key replaces it:
+// the old entry is deleted and the new one inserted in one transaction, so a
+// failed Add leaves the key's previous embedding in place. The embedding must
+// have the index's dimension.
 func (v *Vector) Add(ctx context.Context, key int64, embedding []float32) error {
-	return v.tbl.Insert(ctx, key, embedding)
+	if len(embedding) != v.tbl.Dim() {
+		return fmt.Errorf("search: embedding length %d does not match vector index %q dimension %d", len(embedding), v.tbl.Name(), v.tbl.Dim())
+	}
+	spec := dialect.SearchSpec{
+		Kind:     dialect.SearchVector,
+		Name:     v.tbl.Name(),
+		PKType:   "int64",
+		Dim:      v.tbl.Dim(),
+		Encoding: dialect.VectorEncodingFloat32,
+	}
+	stmts, err := sqlgen.SQLite.(dialect.SearchRowSyncer).UpsertSearchRowSQL(spec, key, embedding)
+	if err != nil {
+		return err
+	}
+	return execInTx(ctx, v.db, stmts)
+}
+
+// execInTx runs stmts in one transaction on db, committing them together or not
+// at all.
+func execInTx(ctx context.Context, db *sql.DB, stmts []dialect.SearchStmt) (err error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+	for _, st := range stmts {
+		if _, err = tx.ExecContext(ctx, st.SQL, st.Args...); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Search returns the k nearest model keys to the query embedding, nearest first.
