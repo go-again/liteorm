@@ -107,7 +107,7 @@ rows, _ := query.Select[User](tx).Filter(...).All(ctx) // read via query — SAM
 _ = tx.Commit(ctx)
 ```
 
-Nested `tx.Begin(ctx)` opens a savepoint; `Rollback` undoes just that savepoint. You pick one front-end's `NewRepo`/`Select` per call but pass the same `tx` to both.
+Nested `tx.Begin(ctx)` opens a savepoint; `Rollback` undoes just that savepoint. Ending a savepoint also ends any opened after it; an ended handle returns an error matching `sql.ErrTxDone`. You pick one front-end's `NewRepo`/`Select` per call but pass the same `tx` to both.
 
 ## Errors are normalized (errors.Is across backends)
 
@@ -122,6 +122,7 @@ errors.Is(err, liteorm.ErrSerialization)
 errors.Is(err, liteorm.ErrLockTimeout)
 liteorm.IsRetryable(err) // any of the three above: roll back and retry
 errors.Is(err, liteorm.ErrReadOnly)       // write in a read-only tx or database; not retryable
+errors.Is(err, liteorm.ErrInvalidArgument) // a uint64 above math.MaxInt64, NaN or ±Inf as an argument; refused before any SQL runs
 errors.Is(err, liteorm.ErrUnsupported)    // the backend/dialect can't do this (RETURNING on MySQL, DISTINCT ON off Postgres, …); refused before any SQL runs
 ```
 

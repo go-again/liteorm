@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 
+	"liteorm.org/internal/invalidarg"
 	"liteorm.org/internal/unsupported"
 )
 
@@ -46,6 +47,15 @@ var (
 	// fails again until the transaction or database accepts writes.
 	ErrReadOnly = errors.New("liteorm: read-only transaction or database")
 )
+
+// ErrInvalidArgument is wrapped by the error for a bind argument the databases
+// disagree on: an unsigned integer above math.MaxInt64, or a floating-point NaN
+// or infinity. Every backend refuses one before it sends the statement, whatever
+// column the value is for, so nothing runs; without the check one database would
+// store it, another store NULL and a third fail. The value may be a pointer, a
+// named type or a driver.Valuer; the elements of a slice bound as one argument
+// are not checked. Bind a larger integer as a string to a column that holds it.
+var ErrInvalidArgument = invalidarg.Err
 
 // ErrUnsupported is matched by every error that reports an operation the
 // backend or the dialect cannot perform: ErrNoTransactions, ErrNoConnPinning,

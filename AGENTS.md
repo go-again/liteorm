@@ -34,6 +34,8 @@ internal/goclass/ Go type name → storage class (bool, narrow/wide int, float, 
 internal/scan/    per-T scan-plan cache (All[T] / Iter[T] / Into[T]) + iter.Seq2 streaming + shared tag resolver
 internal/sqladapter/  shared database/sql → core adapter (sqlite/mysql/mssql)
 internal/sqlerr/  shared driver-error → sentinel classification (each backend's code table)
+internal/invalidarg/  the argument check every backend runs before a statement (ErrInvalidArgument)
+internal/savepoint/  which savepoints of a transaction are open; internal/pinned/  what a RunPinned callback has open
 query/            Select[T], predicates, subqueries, JSON/array ops, Repo[T], Raw[T]
 orm/              schema, indexes, AutoMigrate (incl. table adoption), Repo, relations, Load, hooks, soft delete, introspect
 migrate/          the migration runner (Load, Up/Rollback, WritePair, splitStatements)

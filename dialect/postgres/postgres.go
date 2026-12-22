@@ -8,9 +8,11 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,6 +20,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	liteorm "liteorm.org"
+	"liteorm.org/internal/invalidarg"
+	"liteorm.org/internal/pinned"
+	"liteorm.org/internal/savepoint"
 	"liteorm.org/internal/sqlerr"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/internal/unsupported"
@@ -30,6 +35,12 @@ import (
 // Pool settings come from the DSN (pool_max_conns and the other pgxpool
 // parameters) and from liteorm.WithPool, which overrides the DSN's where its
 // values are non-zero.
+//
+// Close on the returned DB waits until every connection taken from the pool is
+// back: until each open transaction, unclosed Rows, running RunPinned callback
+// and open Listener has ended. No new statement can take a connection
+// meanwhile. End them, or cancel the contexts they run on, before Close; Close
+// itself takes no context and has no timeout.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
@@ -57,10 +68,14 @@ type pgxQuerier interface {
 }
 
 // runner runs statements on x and adapts the results to the core contracts,
-// normalizing driver errors.
+// refusing invalid arguments (internal/invalidarg) and normalizing driver
+// errors.
 type runner struct{ x pgxQuerier }
 
 func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+	if err := invalidarg.Check(args); err != nil {
+		return nil, err
+	}
 	rows, err := r.x.Query(ctx, query, args...)
 	if err != nil {
 		return nil, normalizeError(err)
@@ -69,6 +84,9 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+	if err := invalidarg.Check(args); err != nil {
+		return nil, err
+	}
 	ct, err := r.x.Exec(ctx, query, args...)
 	if err != nil {
 		return nil, normalizeError(err)
@@ -112,9 +130,15 @@ func (s source) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx
 // CopyFrom is the native bulk-insert fast path (Postgres COPY). The liteorm
 // RowSource is shimmed to pgx.CopyFromSource so the driver type never appears in
 // liteorm's public API. table is treated as a single unqualified identifier; a
-// schema-qualified target is not supported on this path.
+// schema-qualified target is not supported on this path. A row with an invalid
+// argument stops the COPY, which then inserts nothing.
 func (s source) CopyFrom(ctx context.Context, table string, columns []string, src liteorm.RowSource) (int64, error) {
-	n, err := s.src.CopyFrom(ctx, pgx.Identifier{table}, columns, &copySource{src: src})
+	cs := &copySource{src: src, columns: columns}
+	n, err := s.src.CopyFrom(ctx, pgx.Identifier{table}, columns, cs)
+	if cs.err != nil {
+		// The server reports only that the client gave up, quoting the message.
+		return 0, cs.err
+	}
 	return n, normalizeError(err)
 }
 
@@ -149,23 +173,98 @@ func (c *conn) SizePool(maxOpen, maxIdle int, maxLifetime time.Duration) {
 	}
 }
 
-// Close closes the pool.
+// Close closes the pool, waiting for every connection taken from it.
 func (c *conn) Close() error { c.pool.Close(); return nil }
 
 // RunOnConn acquires one connection from the pool, runs fn on it, and releases
 // it, satisfying liteorm.ConnPinner. The pinned connection keeps the COPY fast
-// path, so bulk inserts inside a pinned session use it too.
-func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) error {
+// path, so bulk inserts inside a pinned session use it too. A transaction fn
+// left open is rolled back first; a connection still sending rows fn left open
+// is closed instead of going back to the pool.
+func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) (err error) {
 	pc, err := c.pool.Acquire(ctx)
 	if err != nil {
 		return normalizeError(err)
 	}
-	defer pc.Release()
-	return fn(&pinnedConn{source: newSource(pc)})
+	h := &heldConn{pc: pc}
+	p := &pinnedConn{source: newSource(h), scope: pinned.NewScope()}
+	defer func() {
+		left := p.scope.End(ctx)
+		h.release()
+		if err == nil {
+			err = left
+		}
+	}()
+	return fn(p)
+}
+
+// heldConn is an acquired pool connection that can be used after its release: a
+// *pgxpool.Conn panics then, a heldConn returns pinned.ErrReleased.
+type heldConn struct {
+	mu sync.RWMutex // read-held by a call on pc, so release waits for it
+	pc *pgxpool.Conn
+}
+
+func (h *heldConn) release() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.pc.Release()
+	h.pc = nil
+}
+
+func (h *heldConn) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.pc == nil {
+		return nil, pinned.ErrReleased
+	}
+	return h.pc.Query(ctx, query, args...)
+}
+
+func (h *heldConn) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.pc == nil {
+		return pgconn.CommandTag{}, pinned.ErrReleased
+	}
+	return h.pc.Exec(ctx, query, args...)
+}
+
+func (h *heldConn) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.pc == nil {
+		return nil, pinned.ErrReleased
+	}
+	return h.pc.BeginTx(ctx, opts)
+}
+
+func (h *heldConn) CopyFrom(ctx context.Context, table pgx.Identifier, columns []string, src pgx.CopyFromSource) (int64, error) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.pc == nil {
+		return 0, pinned.ErrReleased
+	}
+	return h.pc.CopyFrom(ctx, table, columns, src)
 }
 
 // pinnedConn adapts one acquired pool connection to the core contracts.
-type pinnedConn struct{ source }
+type pinnedConn struct {
+	source
+	scope *pinned.Scope // the transactions the callback has open
+}
+
+func (p *pinnedConn) Begin(ctx context.Context) (liteorm.Tx, error) {
+	return p.BeginTx(ctx, liteorm.TxOptions{})
+}
+
+func (p *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+	tx, err := p.source.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return p.scope.Tx(ctx, tx)
+}
 
 // RunOnConn runs fn on the pinned connection itself.
 func (p *pinnedConn) RunOnConn(_ context.Context, fn func(q liteorm.Querier) error) error {
@@ -247,30 +346,83 @@ type result struct{ ct pgconn.CommandTag }
 func (r result) RowsAffected() int64 { return r.ct.RowsAffected() }
 
 // txAdapter wraps pgx.Tx. Nested Begin uses pgx's native savepoint machinery,
-// giving the uniform nested-Begin model the core expects.
+// giving the uniform nested-Begin model the core expects. pgx numbers the
+// savepoints itself but does not know that ending one ends those set after it;
+// saves does, so a statement the server would refuse, aborting the whole
+// transaction, is refused before it is sent.
 type txAdapter struct {
 	runner
-	tx pgx.Tx
+	tx    pgx.Tx
+	saves *savepoint.Stack // the transaction's open savepoints
+	n     int              // the savepoint's number in saves; 0 for the transaction itself
 }
 
-func newTxAdapter(tx pgx.Tx) *txAdapter { return &txAdapter{runner: runner{x: tx}, tx: tx} }
+func newTxAdapter(tx pgx.Tx) *txAdapter {
+	return &txAdapter{runner: runner{x: tx}, tx: tx, saves: &savepoint.Stack{}}
+}
+
+func (t *txAdapter) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+	if err := t.saves.Check(t.n); err != nil {
+		return nil, err
+	}
+	return t.runner.QueryContext(ctx, query, args...)
+}
+
+func (t *txAdapter) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+	if err := t.saves.Check(t.n); err != nil {
+		return nil, err
+	}
+	return t.runner.ExecContext(ctx, query, args...)
+}
 
 func (t *txAdapter) Begin(ctx context.Context) (liteorm.Tx, error) {
+	if err := t.saves.Check(t.n); err != nil {
+		return nil, err
+	}
 	inner, err := t.tx.Begin(ctx)
 	if err != nil {
 		return nil, normalizeError(err)
 	}
-	return newTxAdapter(inner), nil
+	n := t.saves.Next()
+	t.saves.Push(n)
+	return &txAdapter{runner: runner{x: inner}, tx: inner, saves: t.saves, n: n}, nil
 }
-func (t *txAdapter) Commit(ctx context.Context) error   { return normalizeError(t.tx.Commit(ctx)) }
-func (t *txAdapter) Rollback(ctx context.Context) error { return normalizeError(t.tx.Rollback(ctx)) }
 
-// copySource shims a liteorm.RowSource to pgx.CopyFromSource (method-identical).
-type copySource struct{ src liteorm.RowSource }
+func (t *txAdapter) Commit(ctx context.Context) error   { return t.end(ctx, t.tx.Commit) }
+func (t *txAdapter) Rollback(ctx context.Context) error { return t.end(ctx, t.tx.Rollback) }
 
-func (c *copySource) Next() bool             { return c.src.Next() }
-func (c *copySource) Values() ([]any, error) { return c.src.Values() }
-func (c *copySource) Err() error             { return c.src.Err() }
+// end runs finish, the Commit or Rollback of t.tx. pgx closes a savepoint even
+// when its statement fails, so the savepoint ends either way.
+func (t *txAdapter) end(ctx context.Context, finish func(context.Context) error) error {
+	if err := t.saves.Check(t.n); err != nil {
+		return err
+	}
+	err := finish(ctx)
+	t.saves.End(t.n)
+	return normalizeError(err)
+}
+
+// copySource shims a liteorm.RowSource to pgx.CopyFromSource, checking each row
+// for invalid arguments.
+type copySource struct {
+	src     liteorm.RowSource
+	columns []string
+	err     error // the error that made Values stop the COPY
+}
+
+func (c *copySource) Next() bool { return c.src.Next() }
+func (c *copySource) Err() error { return c.src.Err() }
+func (c *copySource) Values() ([]any, error) {
+	row, err := c.src.Values()
+	if err == nil {
+		err = invalidarg.CheckRow(c.columns, row)
+	}
+	if err != nil {
+		c.err = err
+		return nil, err
+	}
+	return row, nil
+}
 
 // SQLSTATE codes liteorm classifies.
 const (
@@ -298,10 +450,14 @@ var sentinelByState = map[string]error{
 
 // normalizeError maps pgconn.PgError SQLSTATEs to liteorm sentinels, dual-wrapping
 // so both errors.Is (sentinel) and errors.As (driver error) stay reachable. pgx
-// already proxies sql.ErrNoRows, so liteorm.ErrNoRows works unchanged.
+// already proxies sql.ErrNoRows, so liteorm.ErrNoRows works unchanged; the use
+// of a finished transaction is made to match sql.ErrTxDone here.
 func normalizeError(err error) error {
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, pgx.ErrTxClosed) {
+		return sqlerr.Wrap(sql.ErrTxDone, err)
 	}
 	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
 		return sqlerr.Classify(sentinelByState, pg.Code, err)

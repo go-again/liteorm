@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"time"
 
 	driver "github.com/go-sql-driver/mysql"
 
@@ -40,6 +41,11 @@ import (
 // (UTC unless dsn sets it) is the zone a time.Time is converted to when written
 // and the zone a stored value is read back in; keep the UTC default so the
 // stored wall clock is the instant, whatever the process's local zone.
+//
+// The zero time.Time is written as that instant, 0001-01-01 00:00:00, and reads
+// back as the zero time.Time, as on the other backends; the driver alone would
+// write 0000-00-00, which strict SQL mode refuses. That holds for DATETIME and
+// DATE columns; a TIMESTAMP column starts at 1970 and cannot hold it.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 	cfg, err := parseDSN(dsn)
 	if err != nil {
@@ -55,13 +61,23 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 		return nil, err
 	}
 	d, probeErr := probeDialect(db.QueryRowContext(ctx, serverProbeQuery).Scan)
-	out := sqladapter.Open(db, d, normalizeError, opts...)
+	out := liteorm.New(sqladapter.NewPool(db, sqladapter.Config{Dialect: d, Normalize: normalizeError, Args: bindZeroTime(cfg.Loc)}), d, opts...)
 	if probeErr != nil {
 		// Warn, not debug: on a server that does have functional indexes this
 		// makes AutoMigrate build stricter soft-delete unique indexes.
 		out.Logger().WarnContext(ctx, "mysql: server capability probe failed; assuming no functional indexes, so soft-delete unique indexes cover all rows", "err", probeErr)
 	}
 	return out, nil
+}
+
+// bindZeroTime returns a sqladapter.Config.Args function that binds the zero
+// time.Time as the text of its wall clock in loc, the zone the driver writes and
+// reads times in. The driver binds every other time itself.
+func bindZeroTime(loc *time.Location) func([]any) []any {
+	text := time.Time{}.In(loc).Format(time.DateTime)
+	return func(args []any) []any {
+		return sqladapter.RewriteTimes(args, func(t time.Time) (any, bool) { return text, t.IsZero() })
+	}
 }
 
 // SQLDB returns the *sql.DB behind a liteorm.Session opened by this package, for

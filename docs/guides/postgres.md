@@ -34,7 +34,7 @@ for {
 }
 ```
 
-A `Listener` is not safe for concurrent use — run one `Receive` loop per listener. Subscribe to more channels with `l.Add(ctx, "other")`, drop one with `l.Remove(ctx, "jobs")`, and always `Close` it: `Close` unsubscribes the connection from every channel and discards any notification it has already received before returning it to the pool (or drops the connection when that fails), so a later user of the connection never sees this listener's notifications.
+Run one `Receive` loop per listener: `Add`, `Remove` and `Receive` are for one goroutine at a time, and a call made while another is running returns an error. `Close` may be called from any goroutine, so a shutdown handler can end a loop blocked in `Receive`, which then returns `postgres.ErrListenerClosed`; every call on a closed listener returns it. Subscribe to more channels with `l.Add(ctx, "other")`, drop one with `l.Remove(ctx, "jobs")`, and always `Close` it: `Close` unsubscribes the connection from every channel and discards any notification it has already received before returning it to the pool (or drops the connection when that fails), so a later user of the connection never sees this listener's notifications.
 
 Send a notification with `postgres.Notify`, on the `*liteorm.DB` or on any session over it (inside a transaction, Postgres delivers it at commit):
 
@@ -43,6 +43,10 @@ err := postgres.Notify(ctx, db, "jobs", "job-42 ready")
 ```
 
 The channel name is passed as a bound parameter to `pg_notify`, so there is no identifier interpolation to get wrong.
+
+## Closing the pool
+
+`db.Close()` waits until every connection taken from the pool has been given back, with no timeout: that is how pgxpool closes. A transaction that is still open, rows that were not closed, a `RunPinned` callback that is still running and an open `Listener` each hold a connection, so end them first, or cancel the contexts they run on. New statements fail as soon as `Close` is called.
 
 ## JSONB and array operators
 
