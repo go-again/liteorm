@@ -52,7 +52,7 @@ A MySQL table created with `DATETIME` (whole seconds, rounded) or `BLOB` (64 KiB
 
 ## Feature flags
 
-A dialect advertises a bitset of optional capabilities. The query builder consults these to choose a code path — and predicates gated to a feature (JSON key extraction, Postgres JSONB containment, array operators) refuse to build against a dialect that lacks it, so a mistake is a build-time failure rather than opaque SQL. The flags are:
+A dialect advertises a bitset of optional capabilities. The query builder consults these to choose a code path — and predicates gated to a feature (JSON key extraction, Postgres JSONB containment, array operators) refuse to build against a dialect that lacks it, so a mistake is a build-time failure rather than opaque SQL (an error matching `liteorm.ErrUnsupported`). Your own code asks the same way, with `sess.Dialect().Features().Has(dialect.FeatReturning)` or a type assertion to a [capability interface](#capability-interfaces). `Dialect.Name()` (`"sqlite"`, `"postgres"`, `"mysql"` for MySQL and MariaDB alike, `"mssql"`) is a label for messages and logs; don't branch on it, since a dialect's support can differ by server version under one name. The flags are:
 
 - **RETURNING / OUTPUT** — return rows from an insert or update. SQLite and Postgres use `RETURNING`; SQL Server uses the T-SQL `OUTPUT` clause.
 - **OnConflict / OnDuplicateKey / Merge** — the three upsert dialects. `ON CONFLICT ... DO UPDATE` (SQLite, Postgres), `ON DUPLICATE KEY UPDATE` (MySQL), `MERGE` (SQL Server).

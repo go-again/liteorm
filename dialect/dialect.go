@@ -7,6 +7,17 @@
 // method of an optional capability interface ([Introspector], [TableRenamer],
 // [Savepointer], [ColumnTypeAlterer], [ColumnTypeCanonicalizer], …) that callers
 // type-assert, falling back to the standard form when a dialect lacks it.
+//
+// Application code reads a session's dialect (liteorm.Session.Dialect) to ask
+// what it supports: d.Features().Has(FeatReturning), or a type assertion to a
+// capability interface. [Dialect.Name] is a label for messages only.
+//
+// # For backend authors
+//
+// A backend implements [Dialect] and the capability interfaces its database
+// has, and advertises its [Feature] flags; the core module's SQL generator and
+// both front-ends consume them. A new flag is appended to the end of the
+// Feature constants so the existing bit positions stay stable.
 package dialect
 
 import (
@@ -422,9 +433,9 @@ func (e VectorEncoding) String() string {
 	return enumToken("VectorEncoding", vectorEncodingTokens, uint8(e))
 }
 
-// ParseSearchSync returns the [SearchSync] whose String form is tok; any other
+// parseSearchSync returns the [SearchSync] whose String form is tok; any other
 // token is an error.
-func ParseSearchSync(tok string) (SearchSync, error) {
+func parseSearchSync(tok string) (SearchSync, error) {
 	v, err := parseEnum("search sync", searchSyncTokens, tok)
 	return SearchSync(v), err
 }
@@ -436,9 +447,9 @@ func ParseFTSDetail(tok string) (FTSDetail, error) {
 	return FTSDetail(v), err
 }
 
-// ParseFTSContent returns the [FTSContent] whose String form is tok; any other
+// parseFTSContent returns the [FTSContent] whose String form is tok; any other
 // token is an error.
-func ParseFTSContent(tok string) (FTSContent, error) {
+func parseFTSContent(tok string) (FTSContent, error) {
 	v, err := parseEnum("full-text content mode", ftsContentTokens, tok)
 	return FTSContent(v), err
 }
@@ -523,7 +534,12 @@ type SearchRowSyncer interface {
 // mssql -> "@pN"), so a generics-first builder emits the right placeholder
 // directly with no rewrite pass.
 type Dialect interface {
+	// Name is a label for messages and logs: "sqlite", "postgres", "mysql"
+	// (MySQL and MariaDB alike) or "mssql" for the bundled dialects. Never
+	// branch on it; what a dialect supports is read from Features and from
+	// the optional capability interfaces it implements.
 	Name() string
+	// Features reports the optional SQL capabilities the dialect has.
 	Features() Feature
 	// AppendPlaceholder writes the bind var for parameter #n (1-based) into b.
 	AppendPlaceholder(b []byte, n int) []byte

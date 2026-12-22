@@ -35,10 +35,10 @@ var basicTypes = map[string]bool{
 	"string": true, "bool": true,
 }
 
-// IsScalar reports whether result is scanned directly from a single column (a
+// isScalar reports whether result is scanned directly from a single column (a
 // basic type, time.Time, any, a slice, or a pointer to one) rather than mapped
 // into a row struct, which is what query.Raw expects.
-func IsScalar(result string) bool {
+func isScalar(result string) bool {
 	t := strings.TrimPrefix(result, "*")
 	switch t {
 	case "time.Time", "any", "uintptr":
@@ -47,11 +47,11 @@ func IsScalar(result string) bool {
 	return basicTypes[t] || strings.HasPrefix(t, "[]")
 }
 
-// NeedsQueryImport reports whether a query needs the liteorm.org/query import:
+// needsQueryImport reports whether a query needs the liteorm.org/query import:
 // only struct-returning :one/:many do (scalars scan directly, exec uses the
 // session). Getting this right is what keeps an all-scalar file compilable.
-func NeedsQueryImport(cmd QueryCmd, result string) bool {
-	return (cmd == CmdOne || cmd == CmdMany) && !IsScalar(result)
+func needsQueryImport(cmd QueryCmd, result string) bool {
+	return (cmd == CmdOne || cmd == CmdMany) && !isScalar(result)
 }
 
 // Imports is the set of packages a generated file imports. The zero value is
@@ -100,7 +100,7 @@ func ImportsFor(queries []Query) Imports {
 		if q.Cmd == CmdExecLastID {
 			im.Add("errors")
 		}
-		if NeedsQueryImport(q.Cmd, q.Result) {
+		if needsQueryImport(q.Cmd, q.Result) {
 			im.Add(queryPath)
 		}
 		im.AddType(q.Result)
@@ -251,7 +251,7 @@ func checkQueryName(name string) error {
 
 // queryConstName is the name of the SQL constant EmitQuery declares for the
 // query called name.
-func queryConstName(name string) string { return LowerFirst(name) + "SQL" }
+func queryConstName(name string) string { return lowerFirst(name) + "SQL" }
 
 // fixedParams are the leading parameters of every generated query function.
 const fixedParams = "ctx context.Context, sess liteorm.Session"
@@ -366,7 +366,7 @@ func emitFunc(b *strings.Builder, name string, cmd QueryCmd, constName, result, 
 	switch cmd {
 	case CmdMany:
 		fmt.Fprintf(b, "func %s(%s) ([]%s, error) {\n", name, params, result)
-		if IsScalar(result) {
+		if isScalar(result) {
 			fmt.Fprintf(b, "\trows, err := sess.QueryContext(ctx, %s%s)\n", constName, callArgs)
 			b.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n\tdefer func() { _ = rows.Close() }()\n")
 			fmt.Fprintf(b, "\tvar out []%s\n\tfor rows.Next() {\n\t\tvar v %s\n", result, result)
@@ -376,7 +376,7 @@ func emitFunc(b *strings.Builder, name string, cmd QueryCmd, constName, result, 
 		}
 	case CmdOne:
 		fmt.Fprintf(b, "func %s(%s) (%s, error) {\n\tvar zero %s\n", name, params, result, result)
-		if IsScalar(result) {
+		if isScalar(result) {
 			fmt.Fprintf(b, "\trows, err := sess.QueryContext(ctx, %s%s)\n", constName, callArgs)
 			b.WriteString("\tif err != nil {\n\t\treturn zero, err\n\t}\n\tdefer func() { _ = rows.Close() }()\n")
 			b.WriteString("\tif !rows.Next() {\n\t\tif err := rows.Err(); err != nil {\n\t\t\treturn zero, err\n\t\t}\n\t\treturn zero, liteorm.ErrNoRows\n\t}\n")
@@ -398,8 +398,8 @@ func emitFunc(b *strings.Builder, name string, cmd QueryCmd, constName, result, 
 	}
 }
 
-// LowerFirst lowercases the first letter of s.
-func LowerFirst(s string) string {
+// lowerFirst lowercases the first letter of s.
+func lowerFirst(s string) string {
 	if s == "" {
 		return s
 	}

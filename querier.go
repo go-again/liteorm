@@ -1,10 +1,24 @@
-// Package liteorm is the driver-free core of the liteorm data-access library:
-// the lean Querier/Rows/Result/Beginner/Tx contracts, demand-driven capability
-// interfaces, normalized error sentinels, and the DB/Session handles the
-// front-ends operate against. Backends (e.g. liteorm.org/dialect/sqlite)
-// implement these contracts; consumers wire a backend in at construction so the
-// core carries no driver dependency. This surface covers both native-driver and
-// database/sql backends without leaking driver types.
+// Package liteorm is the driver-free core of LiteORM: the [DB] and [BoundTx]
+// handles (both a [Session]) that the query and orm front-ends run against,
+// transactions ([DB.Begin], [Transaction], [TransactionRetry]), the options a
+// backend's Open takes ([WithLogger], [WithLogArgs], [WithObserver],
+// [WithPool]), and the normalized error sentinels ([ErrNoRows], [ErrUnique],
+// [ErrUnsupported], …) every backend reports. A *DB comes from a backend's
+// Open (liteorm.org/dialect/sqlite, postgres, mysql or mssql); the core itself
+// imports no driver, and no driver type appears in its API.
+//
+// # For backend authors
+//
+// A backend implements [Querier] (with [Rows] and [Result]) and, where its
+// database can, [Beginner] and [Tx] and the capability interfaces
+// ([LastInsertIder], [BulkInserter] with [RowSource], [StatsProvider],
+// [PoolSizer], [ConnPinner]); the front-ends type-assert for each capability
+// and fall back without it. [New] wraps the backend's Querier and dialect into
+// a *DB. A backend package that derives a handle from a session (a pinned
+// connection, a native accessor) reads its plumbing through [DB.Querier],
+// [DB.Logger], [DB.LogArgs] and [DB.Observers] and passes the same settings
+// on, so the derived handle logs and observes as the DB does; [NewPlan]
+// builds a [Plan] from a backend's own EXPLAIN output.
 package liteorm
 
 import (
