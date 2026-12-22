@@ -30,7 +30,7 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 	if err != nil {
 		return err
 	}
-	if _, err := r.writeColumns(s, false); err != nil {
+	if _, err := r.createColumns(s); err != nil {
 		return err
 	}
 	if len(s.PKs) == 0 {
@@ -139,7 +139,7 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 	if err != nil {
 		return err
 	}
-	cols, err := r.writeColumns(s, false)
+	cols, err := r.createColumns(s)
 	if err != nil {
 		return err
 	}
@@ -163,14 +163,21 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 	return fireAfterCreate(ctx, ev)
 }
 
-// upsertConflict resolves oc against the written columns: an explicit update
-// list must be a subset of them naming no create-only column, and the default
-// update list is every written column that is neither a conflict column nor
-// create-only.
+// upsertConflict resolves oc against the written columns: a DoNothing spec
+// takes no update columns, an explicit update list must be a subset of them
+// naming no create-only column, and the default update list is every written
+// column that is neither a conflict column nor create-only.
 func upsertConflict[T any](cols, createOnly []string, oc query.OnConflictSpec) (*sqlgen.Conflict, error) {
-	c := &sqlgen.Conflict{Columns: oc.Columns, Nothing: oc.Nothing}
-	if oc.Nothing {
+	c := &sqlgen.Conflict{Columns: oc.Columns, Action: oc.Action}
+	switch oc.Action {
+	case query.UpsertDoUpdate:
+	case query.UpsertDoNothing:
+		if len(oc.Update) > 0 {
+			return nil, fmt.Errorf("orm: Upsert on %T: DoNothing takes no update columns, got %q", *new(T), oc.Update)
+		}
 		return c, nil
+	default:
+		return nil, fmt.Errorf("orm: Upsert on %T: unknown upsert action %d", *new(T), oc.Action)
 	}
 	if len(oc.Update) > 0 {
 		for _, u := range oc.Update {
@@ -298,7 +305,7 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 	if err != nil {
 		return err
 	}
-	cols, err := r.writeColumns(s, false)
+	cols, err := r.createColumns(s)
 	if err != nil {
 		return err
 	}

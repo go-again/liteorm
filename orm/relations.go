@@ -111,7 +111,7 @@ func inferRelation(owner reflect.Type, sf reflect.StructField, idx []int, s *Sch
 			return nil, fmt.Errorf("orm: %s.%s (has-many %s): inferred foreign key %s not found on %s — add the column or set `orm:\"fk:<col>\"`",
 				owner.Name(), sf.Name, target.Name(), describeKeys(cands), target.Name())
 		}
-		return &Relation{GoName: sf.Name, Kind: RelHasMany, Target: target, OwnerKey: ownerKey, TargetKey: targetKey, Index: idx, IsSlice: true}, nil
+		return &Relation{GoName: sf.Name, Kind: RelHasMany, Target: target, OwnerKey: ownerKey, TargetKey: targetKey, Index: idx}, nil
 	}
 
 	return inferSingular(owner, target, sf, idx, s, fkOverride, refOverride)
@@ -145,7 +145,7 @@ func inferSingular(owner, target reflect.Type, sf reflect.StructField, idx []int
 			}
 			targetKey = ts.PK.Column
 		}
-		return &Relation{GoName: sf.Name, Kind: RelBelongsTo, Target: target, OwnerKey: ownerFK, TargetKey: targetKey, Index: idx, IsSlice: false, Constraint: relWantsConstraint(sf)}, nil
+		return &Relation{GoName: sf.Name, Kind: RelBelongsTo, Target: target, OwnerKey: ownerFK, TargetKey: targetKey, Index: idx, Constraint: relWantsConstraint(sf)}, nil
 	}
 
 	// has-one: the FK lives on the target, referencing the owner's PK.
@@ -169,7 +169,7 @@ func inferSingular(owner, target reflect.Type, sf reflect.StructField, idx []int
 		return nil, fmt.Errorf("orm: %s.%s (%s): no foreign key found — for belongs-to add %s on %s, for has-one add %s on %s, or set `orm:\"fk:<col>\"`",
 			owner.Name(), sf.Name, target.Name(), describeKeys(ownerCands), owner.Name(), describeKeys(targetCands), target.Name())
 	}
-	return &Relation{GoName: sf.Name, Kind: RelHasOne, Target: target, OwnerKey: ownerKey, TargetKey: targetFK, Index: idx, IsSlice: false}, nil
+	return &Relation{GoName: sf.Name, Kind: RelHasOne, Target: target, OwnerKey: ownerKey, TargetKey: targetFK, Index: idx}, nil
 }
 
 // inferPolymorphic builds a polymorphic has-many (slice) or has-one (non-slice)
@@ -232,7 +232,7 @@ func inferPolymorphic(owner, target reflect.Type, sf reflect.StructField, idx []
 		GoName: sf.Name, Kind: kind, Target: target,
 		OwnerKey: ownerKey, TargetKey: idCol,
 		PolymorphicType: typeCol, PolymorphicValue: value,
-		Index: idx, IsSlice: isSlice,
+		Index: idx,
 	}, nil
 }
 
@@ -260,7 +260,7 @@ func inferM2M(owner, target reflect.Type, sf reflect.StructField, idx []int, s *
 		targetFK = keyCandidatesFor(n, target.Name(), "ID")[0]
 	}
 	return &Relation{
-		GoName: sf.Name, Kind: RelManyToMany, Target: target, Index: idx, IsSlice: true,
+		GoName: sf.Name, Kind: RelManyToMany, Target: target, Index: idx,
 		OwnerKey: s.PK.Column, TargetKey: tpk,
 		JoinTable: jt, OwnerFK: ownerFK, TargetFK: targetFK,
 	}, nil

@@ -52,8 +52,8 @@ func TestFieldPermissions(t *testing.T) {
 				t.Fatal(err)
 			}
 			f := fieldByGo(t, s, "F")
-			create := slices.Contains(s.WriteColumns(false), f.Column)
-			update := slices.Contains(s.WriteColumns(true), f.Column)
+			create := slices.Contains(s.CreateColumns(), f.Column)
+			update := slices.Contains(s.UpdateColumns(), f.Column)
 			if f.Readable != c.read || create != c.create || update != c.update {
 				t.Errorf("(read, create, update) = (%v, %v, %v), want (%v, %v, %v)", f.Readable, create, update, c.read, c.create, c.update)
 			}

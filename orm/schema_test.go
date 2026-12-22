@@ -1,6 +1,8 @@
 package orm
 
 import (
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -56,13 +58,13 @@ func TestTagGrammar(t *testing.T) {
 	if !cols["updated_at"].AutoUpdate {
 		t.Error("updated_at should be autoUpdate")
 	}
-	// WriteColumns(false) excludes auto-PK id and read-only computed, includes secret.
+	// CreateColumns excludes auto-PK id and read-only computed, includes secret.
 	wc := map[string]bool{}
-	for _, c := range s.WriteColumns(false) {
+	for _, c := range s.CreateColumns() {
 		wc[c] = true
 	}
 	if wc["id"] || wc["computed"] || !wc["secret"] {
-		t.Errorf("WriteColumns(insert) = %v", s.WriteColumns(false))
+		t.Errorf("CreateColumns = %v", s.CreateColumns())
 	}
 }
 
@@ -79,5 +81,28 @@ func keys(m map[string]*Field) []string {
 func TestSchemaOfNonStructIsAnError(t *testing.T) {
 	if _, err := SchemaOf[int](); err == nil || !strings.Contains(err.Error(), "not a struct") {
 		t.Fatalf("SchemaOf[int]: %v", err)
+	}
+}
+
+// TestCreateAndUpdateColumns: an insert writes a caller-assigned key and
+// create-only fields; an update writes neither, and writes update-only fields an
+// insert leaves out. Read-only fields are in neither.
+func TestCreateAndUpdateColumns(t *testing.T) {
+	type cuRow struct {
+		Code  string `orm:"code,pk,noauto"`
+		Name  string
+		Born  string `gorm:"column:born;<-:create"`
+		Edit  string `gorm:"column:edit;<-:update"`
+		Views int    `orm:"views,readonly"`
+	}
+	s, err := SchemaOfType(reflect.TypeFor[cuRow]())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := s.CreateColumns(), []string{"code", "name", "born"}; !slices.Equal(got, want) {
+		t.Errorf("CreateColumns = %v, want %v", got, want)
+	}
+	if got, want := s.UpdateColumns(), []string{"name", "edit"}; !slices.Equal(got, want) {
+		t.Errorf("UpdateColumns = %v, want %v", got, want)
 	}
 }

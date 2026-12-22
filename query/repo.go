@@ -116,17 +116,17 @@ func (s *sliceRowSource[T]) Err() error { return nil }
 // field's permissions (orm readonly, gorm -> or <-:false, create-only
 // <-:create). An explicit update column of a field that is not both creatable
 // and updatable is an error. It returns an error, before running anything, for
-// a shape the dialect can't express: no columns left to update; on SQL Server
-// (MERGE) no conflict columns, or a conflict or update column that isn't
-// inserted (such as the auto-increment primary key); on MySQL a DoNothing with
-// no conflict column.
+// a shape that can't run: update columns with UpsertDoNothing; no columns left
+// to update; on SQL Server (MERGE) no conflict columns, or a conflict or update
+// column that isn't inserted (such as the auto-increment primary key); on MySQL
+// a DoNothing with no conflict column.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
 	if err := nilModel("Upsert", v); err != nil {
 		return err
 	}
 	cols := scan.CreateColumns[T]()
 	update := oc.Update
-	if !oc.Nothing {
+	if oc.Action == UpsertDoUpdate {
 		updatable := scan.UpdateColumns[T]()
 		if len(update) == 0 {
 			update = slices.DeleteFunc(subtract(cols, oc.Columns), func(c string) bool { return !slices.Contains(updatable, c) })
@@ -145,7 +145,7 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
 		Table:      tableName[T](),
 		Columns:    cols,
 		Rows:       [][]any{row},
-		OnConflict: &sqlgen.Conflict{Columns: oc.Columns, Update: update, Nothing: oc.Nothing},
+		OnConflict: &sqlgen.Conflict{Columns: oc.Columns, Update: update, Action: oc.Action},
 	}
 	return InsertCapturingPK(ctx, r.sess, ins, v)
 }
@@ -429,11 +429,26 @@ func (r *Repo[T]) Delete(ctx context.Context, keys ...any) error {
 	return err
 }
 
-// OnConflictSpec describes an upsert conflict target and what to do on a conflict.
+// UpsertAction is what an upsert does with a row that conflicts with an
+// existing one: UpsertDoUpdate (the zero value) or UpsertDoNothing.
+type UpsertAction = sqlgen.ConflictAction
+
+const (
+	// UpsertDoUpdate overwrites the conflicting row's update columns
+	// (ON CONFLICT ... DO UPDATE SET). It is the zero value.
+	UpsertDoUpdate = sqlgen.ConflictDoUpdate
+	// UpsertDoNothing ignores the conflicting row (ON CONFLICT ... DO NOTHING).
+	UpsertDoNothing = sqlgen.ConflictDoNothing
+)
+
+// OnConflictSpec describes an upsert conflict target and what to do on a
+// conflict. Build it with OnConflict and DoUpdate or DoNothing. Update applies
+// to UpsertDoUpdate only: a spec with UpsertDoNothing and update columns is an
+// error from Upsert.
 type OnConflictSpec struct {
 	Columns []string
 	Update  []string
-	Nothing bool
+	Action  UpsertAction
 }
 
 // OnConflict names the conflict-target columns. Chain DoUpdate to pick the
@@ -454,7 +469,7 @@ func (o OnConflictSpec) DoUpdate(cols ...string) OnConflictSpec {
 // MATCHED arm. A skipped insert returns no generated key.
 func (o OnConflictSpec) DoNothing() OnConflictSpec {
 	o.Update = nil
-	o.Nothing = true
+	o.Action = UpsertDoNothing
 	return o
 }
 

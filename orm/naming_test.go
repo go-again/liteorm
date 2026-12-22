@@ -394,3 +394,20 @@ func TestPolymorphicMissingBothColumns(t *testing.T) {
 		t.Errorf("single missing column error = %v", err)
 	}
 }
+
+// TestUnknownNamingStrategyIsNative: a NamingStrategy value other than the two
+// constants derives native names.
+func TestUnknownNamingStrategyIsNative(t *testing.T) {
+	orm.UseNamingStrategy(orm.NamingStrategy(7))
+	t.Cleanup(func() { orm.UseNamingStrategy(orm.NativeNaming) })
+	if got := tableOf[HAProxyHTTPSRule](t); got != "haproxy_httpsrule" {
+		t.Errorf("table name = %q, want haproxy_httpsrule", got)
+	}
+	tok, err := orm.SchemaOf[APIToken]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel := tok.Relations["APIClient"]; rel == nil || rel.OwnerKey != "apiclient_id" {
+		t.Errorf("belongs-to = %+v, want owner key apiclient_id", rel)
+	}
+}

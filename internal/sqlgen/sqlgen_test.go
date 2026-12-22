@@ -174,7 +174,7 @@ func TestUpsertDoNothing(t *testing.T) {
 			Table:      "users",
 			Columns:    []string{"name", "email"},
 			Rows:       [][]any{{"alice", "a@x.io"}},
-			OnConflict: &sqlgen.Conflict{Columns: []string{"email"}, Nothing: true},
+			OnConflict: &sqlgen.Conflict{Columns: []string{"email"}, Action: sqlgen.ConflictDoNothing},
 		}
 	}
 	cases := []struct {
@@ -200,7 +200,7 @@ func TestUpsertDoNothing(t *testing.T) {
 
 	// A bare DO NOTHING (no conflict target) is valid on SQLite/Postgres; MySQL
 	// cannot express it and must error rather than emit broken SQL.
-	bare := sqlgen.Insert{Table: "t", Columns: []string{"a"}, Rows: [][]any{{1}}, OnConflict: &sqlgen.Conflict{Nothing: true}}
+	bare := sqlgen.Insert{Table: "t", Columns: []string{"a"}, Rows: [][]any{{1}}, OnConflict: &sqlgen.Conflict{Action: sqlgen.ConflictDoNothing}}
 	if got, _, err := bare.Build(sqlgen.SQLite); err != nil || got != `INSERT INTO "t" ("a") VALUES (?) ON CONFLICT DO NOTHING` {
 		t.Errorf("bare sqlite: got %q err %v", got, err)
 	}

@@ -44,7 +44,7 @@ func TestInsertDefaultValuesRejects(t *testing.T) {
 	}{
 		"two rows": {sqlgen.Insert{Table: "t", Rows: [][]any{{}, {}}},
 			`liteorm: INSERT into "t" has no columns, so it writes one row of defaults; got 2 rows`},
-		"upsert": {sqlgen.Insert{Table: "t", Rows: [][]any{{}}, OnConflict: &sqlgen.Conflict{Columns: []string{"id"}, Nothing: true}},
+		"upsert": {sqlgen.Insert{Table: "t", Rows: [][]any{{}}, OnConflict: &sqlgen.Conflict{Columns: []string{"id"}, Action: sqlgen.ConflictDoNothing}},
 			`liteorm: upsert into "t" has no columns`},
 		"no rows": {sqlgen.Insert{Table: "t"}, `liteorm: INSERT into "t" has no rows`},
 	} {

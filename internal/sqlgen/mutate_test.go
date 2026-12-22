@@ -104,14 +104,16 @@ func TestUpsertShapeErrors(t *testing.T) {
 		wantErr []dialect.Dialect // dialects that must reject it; the rest must accept it
 	}{
 		{"update", ins(sqlgen.Conflict{Columns: []string{"email"}, Update: []string{"name"}}), nil},
-		{"nothing", ins(sqlgen.Conflict{Columns: []string{"email"}, Nothing: true}), nil},
+		{"nothing", ins(sqlgen.Conflict{Columns: []string{"email"}, Action: sqlgen.ConflictDoNothing}), nil},
 		{"update with no update columns", ins(sqlgen.Conflict{Columns: []string{"email"}}), all},
 		{"no target, no update columns", ins(sqlgen.Conflict{}), all},
-		{"nothing with no target", ins(sqlgen.Conflict{Nothing: true}), []dialect.Dialect{sqlgen.MySQL, sqlgen.MSSQL}},
+		{"nothing with no target", ins(sqlgen.Conflict{Action: sqlgen.ConflictDoNothing}), []dialect.Dialect{sqlgen.MySQL, sqlgen.MSSQL}},
 		{"update with no target", ins(sqlgen.Conflict{Update: []string{"name"}}), []dialect.Dialect{sqlgen.MSSQL}},
 		{"target not inserted", ins(sqlgen.Conflict{Columns: []string{"id"}, Update: []string{"name"}}), []dialect.Dialect{sqlgen.MSSQL}},
-		{"nothing, target not inserted", ins(sqlgen.Conflict{Columns: []string{"id"}, Nothing: true}), []dialect.Dialect{sqlgen.MSSQL}},
+		{"nothing, target not inserted", ins(sqlgen.Conflict{Columns: []string{"id"}, Action: sqlgen.ConflictDoNothing}), []dialect.Dialect{sqlgen.MSSQL}},
 		{"update column not inserted", ins(sqlgen.Conflict{Columns: []string{"email"}, Update: []string{"age"}}), []dialect.Dialect{sqlgen.MSSQL}},
+		{"nothing with update columns", ins(sqlgen.Conflict{Columns: []string{"email"}, Update: []string{"name"}, Action: sqlgen.ConflictDoNothing}), all},
+		{"unknown action", ins(sqlgen.Conflict{Columns: []string{"email"}, Update: []string{"name"}, Action: sqlgen.ConflictDoNothing + 1}), all},
 	}
 	for _, c := range cases {
 		for _, d := range all {

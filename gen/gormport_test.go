@@ -1133,7 +1133,7 @@ func TestPortSourcePermissions(t *testing.T) {
 			t.Fatal(err)
 		}
 		f := schemaField(t, fields, "F")
-		return f.Readable, slices.Contains(s.WriteColumns(false), f.Column), slices.Contains(s.WriteColumns(true), f.Column)
+		return f.Readable, slices.Contains(s.CreateColumns(), f.Column), slices.Contains(s.UpdateColumns(), f.Column)
 	}
 	for _, c := range cases {
 		t.Run(c.gorm, func(t *testing.T) {

@@ -448,3 +448,20 @@ func TestRestoreStampsAutoUpdateTime(t *testing.T) {
 		t.Errorf("hook columns = %v, want %v before and after", wrStampedHookCols, want)
 	}
 }
+
+// TestUpsertDoNothingWithUpdateColumns: a hand-built spec that both ignores the
+// conflict and names update columns is an error before any hook or statement
+// runs.
+func TestUpsertDoNothingWithUpdateColumns(t *testing.T) {
+	rec := &recordSession{d: sqlgen.SQLite}
+	wrPostHookCols = nil
+	p := &wrPost{Slug: "s"}
+	oc := query.OnConflictSpec{Columns: []string{"slug"}, Update: []string{"title"}, Action: query.UpsertDoNothing}
+	err := NewRepo[wrPost](rec).Upsert(context.Background(), p, oc)
+	if err == nil || !strings.Contains(err.Error(), "DoNothing") {
+		t.Fatalf("err = %v, want a DoNothing with update columns error", err)
+	}
+	if len(rec.stmts) != 0 || wrPostHookCols != nil {
+		t.Errorf("ran statements %q, hook columns %v", rec.stmts, wrPostHookCols)
+	}
+}

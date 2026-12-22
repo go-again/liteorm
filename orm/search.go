@@ -31,6 +31,23 @@ const (
 	SyncHooks
 )
 
+// syncModeTokens are the SyncMode tag tokens, indexed by mode: auto, then the
+// dialect's search sync tokens for triggers and hooks.
+var syncModeTokens = []string{
+	SyncAuto:     "auto",
+	SyncTriggers: dialect.SearchSyncTriggers.String(),
+	SyncHooks:    dialect.SearchSyncHooks.String(),
+}
+
+// String returns the sync token used in a search tag's sync key: "auto",
+// "triggers" or "hooks".
+func (m SyncMode) String() string {
+	if m >= 0 && int(m) < len(syncModeTokens) {
+		return syncModeTokens[m]
+	}
+	return "SyncMode(" + strconv.Itoa(int(m)) + ")"
+}
+
 // Metric is a vector index's distance function; it is [dialect.VectorMetric],
 // so a value passes to the dialect layer unchanged.
 type Metric = dialect.VectorMetric
@@ -192,16 +209,17 @@ func parseMetric(s string) (Metric, error) {
 	return 0, fmt.Errorf("unknown metric %q (want l2, cosine, l1, or hamming)", s)
 }
 
+// parseSyncMode returns the SyncMode whose String form is s, ignoring case and
+// surrounding space; an empty s is SyncAuto.
 func parseSyncMode(s string) (SyncMode, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "auto":
+	tok := strings.ToLower(strings.TrimSpace(s))
+	if tok == "" {
 		return SyncAuto, nil
-	case "triggers", "trigger":
-		return SyncTriggers, nil
-	case "hooks", "hook":
-		return SyncHooks, nil
 	}
-	return 0, fmt.Errorf("unknown sync mode %q (want triggers or hooks)", s)
+	if i := slices.Index(syncModeTokens, tok); i >= 0 {
+		return SyncMode(i), nil
+	}
+	return 0, fmt.Errorf("unknown sync mode %q (want %s)", s, strings.Join(syncModeTokens, ", "))
 }
 
 // SearchIndexer is the optional interface a model implements to declare its
