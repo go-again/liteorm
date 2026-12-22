@@ -237,11 +237,19 @@ func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 }
 
 // Detach removes many-to-many links from owner to each target. Removing a link
-// that does not exist is a no-op.
+// that does not exist is a no-op. A nil owner, or a nil target (named by its
+// position), is an error returned before any link is removed.
 func Detach[P any, C any](ctx context.Context, sess liteorm.Session, field string, owner *P, targets ...*C) error {
 	rel, okField, tkField, d, err := m2mLink[P, C](sess, field)
 	if err != nil {
 		return err
+	}
+	op := "Detach on " + reflect.TypeFor[P]().Name() + "." + field
+	if owner == nil {
+		return nilOwner[P](op)
+	}
+	if i := slices.Index(targets, nil); i >= 0 {
+		return nilTarget[C](op, i)
 	}
 	ownerKey := reflect.ValueOf(owner).Elem().FieldByIndex(okField.Index).Interface()
 	ofk := string(d.QuoteIdent(nil, rel.OwnerFK))
@@ -269,6 +277,13 @@ func (s *Schema) fieldByColumn(col string) *Field {
 		}
 	}
 	return nil
+}
+
+// inListChunk is how many values one IN list may bind in a statement that binds
+// extra other arguments, so the statement stays within sqlgen.MaxBindArgs. A
+// keyed read or write over more values runs one statement per chunk.
+func inListChunk(extra int) int {
+	return max(1, sqlgen.MaxBindArgs-extra)
 }
 
 func inClause(d dialect.Dialect, col string, n int) string {

@@ -59,7 +59,7 @@ func errLiteral(call *ast.CallExpr) (*ast.BasicLit, bool) {
 var wrappedDetails = map[string]bool{
 	"internal/scan/tags.go:checkDBOptions":  true, // via ResolveColumn, wrapped as "liteorm: model M: %w" and "orm: model M: %w"
 	"internal/scan/tags.go:ormColumnName":   true,
-	"internal/scan/scan.go:errCodec.detail": true, // wrapped by EncodeValues and errCodec.Decode
+	"internal/scan/scan.go:unregisteredErr": true, // wrapped by EncodeValues and lateCodec.Decode
 	"migrate/source.go:errLateNoTx":         true, // wrapped as "migrate: <file>: %w"
 	"migrate/source.go:errPreambleSQL":      true,
 	"migrate/source.go:parseDirective":      true,

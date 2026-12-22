@@ -292,6 +292,16 @@ func (r *Repo[T]) Updates(ctx context.Context, v *T, cols ...string) error {
 // its statement binds at most 900 values (900 / written columns rows), which
 // keeps it under every backend's bind-variable limit. A nil element is an error,
 // reported before anything is written.
+//
+// The call is all or nothing. On a *liteorm.DB, when vs takes more than one
+// statement, every batch runs in one transaction: an error from a hook or from
+// the database rolls back the batches already inserted, so no row of vs is
+// written, and each element's generated key is reset to its value before the
+// call. The hooks run per row inside that transaction, and Event.Sess is the
+// transaction, so their own writes roll back with it. A single statement is
+// atomic by itself; as with Create, an After hook error is returned after its
+// row is written. On a transaction session the batches run in the caller's
+// transaction, which decides what a failure undoes.
 func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) error {
 	if len(vs) == 0 {
 		return nil
@@ -310,10 +320,27 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 		return err
 	}
 	batchSize = sqlgen.RowsPerInsert(batchSize, len(vs), len(cols))
-	for start := 0; start < len(vs); start += batchSize {
-		end := min(start+batchSize, len(vs))
-		batch := vs[start:end]
+	// A row with no written column is inserted one statement at a time.
+	multi := len(vs) > batchSize || (len(cols) == 0 && len(vs) > 1)
+	_, onDB := r.sess.(*liteorm.DB)
+	var restore func()
+	if multi && onDB {
+		restore = snapshotAutoKeys(s, vs)
+	}
+	err = atomically(ctx, r.sess, multi, func(sess liteorm.Session) error {
+		in := *r
+		in.sess = sess
+		return in.createBatches(ctx, s, cols, vs, batchSize)
+	})
+	if err != nil && restore != nil {
+		restore()
+	}
+	return err
+}
 
+// createBatches inserts vs in batches of batchSize rows on r's session.
+func (r *Repo[T]) createBatches(ctx context.Context, s *Schema, cols []string, vs []*T, batchSize int) error {
+	for batch := range slices.Chunk(vs, batchSize) {
 		rows := make([][]any, len(batch))
 		ops := make([]*Event[T], len(batch))
 		for i, v := range batch {
@@ -323,6 +350,7 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 			}
 			setAutoTimes(s, v, true)
 			ops[i] = ev
+			var err error
 			if rows[i], err = scan.EncodeValues(v, cols); err != nil {
 				return err
 			}
@@ -340,6 +368,32 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 		}
 	}
 	return nil
+}
+
+// snapshotAutoKeys records the auto-increment key of each element of vs and
+// returns a function that puts the recorded values back, undoing the keys read
+// back from rows a rolled-back transaction removed. It returns nil when s has
+// no auto-increment key.
+func snapshotAutoKeys[T any](s *Schema, vs []*T) func() {
+	if s.PK == nil || !s.PK.Auto {
+		return nil
+	}
+	fields := make([]reflect.Value, 0, len(vs))
+	saved := make([]reflect.Value, 0, len(vs))
+	for _, v := range vs {
+		fv, err := reflect.ValueOf(v).Elem().FieldByIndexErr(s.PK.Index)
+		if err != nil {
+			continue // the key sits in a nil embedded pointer
+		}
+		old := reflect.New(fv.Type()).Elem()
+		old.Set(fv)
+		fields, saved = append(fields, fv), append(saved, old)
+	}
+	return func() {
+		for i, fv := range fields {
+			fv.Set(saved[i])
+		}
+	}
 }
 
 func isZeroValue(v any) bool {

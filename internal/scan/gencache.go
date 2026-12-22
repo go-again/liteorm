@@ -26,12 +26,25 @@ type genEntry[V any] struct {
 // build it when none is cached. Concurrent callers may both derive; one value
 // wins and the others are discarded.
 func (c *GenCache[K, V]) Get(k K, derive func() V) V {
+	return c.GetIf(k, func() (V, bool) { return derive(), true })
+}
+
+// GetIf is Get for a derivation that may decline to be cached: when derive
+// reports keep false, its value is returned to this caller only and nothing is
+// stored, so the next call derives again. It suits a result that depends on
+// state outside the naming configuration, such as an error that a later
+// registration resolves.
+func (c *GenCache[K, V]) GetIf(k K, derive func() (V, bool)) V {
 	g := Generation()
 	c.advance(g)
 	if e, ok := c.m.Load(k); ok && e.(*genEntry[V]).gen == g {
 		return e.(*genEntry[V]).v
 	}
-	fresh := &genEntry[V]{gen: g, v: derive()}
+	v, keep := derive()
+	if !keep {
+		return v
+	}
+	fresh := &genEntry[V]{gen: g, v: v}
 	for {
 		e, loaded := c.m.LoadOrStore(k, fresh)
 		if !loaded {

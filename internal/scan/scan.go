@@ -131,9 +131,11 @@ func (p *plan) compositeKeyNotAuto() {
 func ModelError[T any]() error { return planFor[T]().err }
 
 // codecFor resolves a codec name to its registered Codec. A named-but-
-// unregistered codec resolves to an errCodec, so the failure is loud at the
-// field's first read or write rather than silently skipped (the contract is to
-// register codecs during init, before first use).
+// unregistered codec resolves to a lateCodec, which looks the name up again at
+// each use: until the codec is registered every read and write of the field
+// fails loudly rather than being silently skipped, and once it is registered
+// (the contract is to register codecs during init, before first use) the cached
+// plan uses it.
 func codecFor(name string) codec.Codec {
 	if name == "" {
 		return nil
@@ -141,18 +143,42 @@ func codecFor(name string) codec.Codec {
 	if c, ok := codec.Get(name); ok {
 		return c
 	}
-	return errCodec{name: name}
+	return lateCodec{name: name}
 }
 
-type errCodec struct{ name string }
+// lateCodec is a codec name that was not registered when its plan was built.
+type lateCodec struct{ name string }
 
-func (e errCodec) Encode(any) (any, error) { return nil, e.detail() }
-func (e errCodec) Decode(any, any) error   { return fmt.Errorf("liteorm: decode: %w", e.detail()) }
+func (l lateCodec) Encode(v any) (any, error) {
+	c, ok := codec.Get(l.name)
+	if !ok {
+		return nil, unregisteredErr(l.name)
+	}
+	return c.Encode(v)
+}
 
-// detail is the unregistered-codec message without a prefix: EncodeValues wraps
-// an Encode error with the column, and Decode adds the prefix itself.
-func (e errCodec) detail() error {
-	return fmt.Errorf("codec %q is not registered (register it during init, before first use)", e.name)
+func (l lateCodec) Decode(src any, dst any) error {
+	c, ok := codec.Get(l.name)
+	if !ok {
+		return fmt.Errorf("liteorm: decode: %w", unregisteredErr(l.name))
+	}
+	return c.Decode(src, dst)
+}
+
+// StorageKind is the registered codec's storage kind, or text while the codec
+// is not registered.
+func (l lateCodec) StorageKind() codec.StorageKind {
+	if c, ok := codec.Get(l.name); ok {
+		return codec.StorageKindOf(c)
+	}
+	return codec.StoreText
+}
+
+// unregisteredErr is the unregistered-codec message without a prefix:
+// EncodeValues wraps an Encode error with the column, and lateCodec.Decode adds
+// the prefix itself.
+func unregisteredErr(name string) error {
+	return fmt.Errorf("codec %q is not registered (register it during init, before first use)", name)
 }
 
 // cursor reads the rows of one result set into values of a plan's type. Its
