@@ -146,7 +146,7 @@ The front-ends hide most differences between the backends. The ones below remain
 
 - **Invalid UTF-8 and NUL in a string.** Postgres and MySQL refuse a string that is not valid UTF-8, SQL Server stores U+FFFD in place of the bad bytes without an error, and SQLite stores the bytes as they are. Postgres also refuses a string holding a NUL byte, which the others store. Check untrusted text with `utf8.ValidString`, and keep arbitrary bytes in a `[]byte` field.
 - **Decimals on SQLite.** SQLite has no exact decimal type. A `string` field on a column declared `decimal` or `numeric` is stored there as a number: `12345678901234.1234` reads back as `1.2345678901234123e+13`, `1e3` as `1000`, and text that isn't a number is stored without an error. The other backends keep the digits, round to the declared scale, pad to it (`1.5` reads back as `1.5000` in a `decimal(20,4)` column) and refuse text that isn't a number. For exact amounts on every backend, store an integer count of the smallest unit in an `int64` field; to keep the digits as written on SQLite, declare the column `text`, which then compares as text.
-- **Text longer than its column.** A string longer than the column's `size` (255 when no `size` is given) is an error on MySQL and SQL Server; SQLite and Postgres create a `TEXT` column, which has no limit. The error is the driver's own and matches no liteorm sentinel, so check the length before you write, or declare `size:max`.
+- **Text longer than its column.** A string longer than the column's `size` (255 when no `size` is given) is an error on MySQL and SQL Server; SQLite and Postgres create a `TEXT` column, which has no limit. The error is the driver's own and matches no LiteORM sentinel, so check the length before you write, or declare `size:max`.
 
 ### Transactions
 
@@ -168,6 +168,58 @@ These differ between the servers but not through LiteORM:
 - **NULLs in `OrderBy`** sort in the same place on every backend; see [where NULLs sort](../guides/query-reading.md#where-nulls-sort). A raw `OrderExpr`, and so every term of `orm`'s `Repo.OrderBy`, keeps the server's order.
 - **A `uint64` above `math.MaxInt64`, a NaN and an infinity** are refused before any SQL runs; see [column types](dialects.md#column-types).
 - **The zero `time.Time`** is written and read back on MySQL as on the others; see [times](dialects.md#times).
+
+## Writing a backend
+
+A backend is a value that runs SQL plus a dialect that spells it. Implement `liteorm.Querier` over your driver and wrap it with `liteorm.New(q, dialect, opts...)`; the returned `*liteorm.DB` works with both front-ends, and `opts` are the same [options](configuration.md#open-time-options) every `Open` takes.
+
+`Querier` has two methods. `QueryContext` returns `liteorm.Rows` (`Next`, `Scan`, `Columns`, `Values`, `Err`, `Close`) and `ExecContext` returns a `liteorm.Result` (`RowsAffected`, the number of rows the statement matched). The dialect is a `dialect.Dialect`: identifier quoting, placeholders, column types and the [feature flags](#capability-matrix) that decide which SQL the builder may emit. Introspection for `AutoMigrate` and `Diff`, table renames and locks, column type changes and query plans are optional interfaces of the `dialect` package that the dialect may implement too; a call that can't do without a missing one returns an error matching `liteorm.ErrUnsupported`.
+
+Everything else is an optional interface. LiteORM type-asserts for each one and falls back, or refuses with a sentinel, when it is missing:
+
+| Interface | On | Enables | Without it |
+| --- | --- | --- | --- |
+| `Beginner` | the `Querier` | `Begin`, `BeginTx`, `Transaction`, `TransactionRetry` | `liteorm.ErrNoTransactions` |
+| `ConnPinner` | the `Querier` | `DB.RunPinned`, and what needs one connection, such as a migration step outside a transaction | `liteorm.ErrNoConnPinning` |
+| `BulkInserter` | the `Querier` | `InsertMany` of `query.Repo` on a `*liteorm.DB` streams its rows, as a `RowSource`, to `CopyFrom` | multi-row `INSERT` statements, as in a transaction on any backend |
+| `LastInsertIder` | the `Result` | reading a generated key back where the dialect has `FeatLastInsertID` and neither `RETURNING` nor `OUTPUT` | the model's key stays as it was |
+| `StatsProvider` | the `Querier` | `DB.Stats` | `Stats` returns `false` as its second result |
+| `PoolSizer` | the `Querier` | the `WithPool` option, applied inside `New` | a logged warning; the pool keeps its size |
+| `io.Closer` | the `Querier` | `DB.Close` | `Close` does nothing |
+
+`RETURNING` and `OUTPUT` need no interface: their rows come through `QueryContext`, and the dialect's flags say which one to write.
+
+Three contracts the front-ends rely on:
+
+- **Errors.** Wrap a constraint, lock or read-only failure with its [sentinel](../guides/errors.md#the-sentinels) and the driver's error both, so `errors.Is` finds the first and `errors.As` the second.
+- **Transactions.** A `Begin` on a `Tx` is a savepoint, and a `Tx` used after its end returns an error matching `sql.ErrTxDone`.
+- **Pinned connections.** `RunOnConn` gives its callback a `Querier` that is a `Beginner` too, ends the rows and transactions the callback left open before it gives the connection back, and makes a later use fail with an error matching `sql.ErrConnDone`.
+
+```go
+type backend struct{ db *sql.DB }
+
+func (b *backend) QueryContext(ctx context.Context, q string, args ...any) (liteorm.Rows, error) {
+	rows, err := b.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, normalize(err) // the sentinel and the driver's error
+	}
+	return &cursor{rows}, nil // *sql.Rows plus a Values method
+}
+
+func (b *backend) ExecContext(ctx context.Context, q string, args ...any) (liteorm.Result, error) {
+	res, err := b.db.ExecContext(ctx, q, args...)
+	if err != nil {
+		return nil, normalize(err)
+	}
+	return result{res}, nil // RowsAffected() int64, and LastInsertId() (int64, error)
+}
+
+func (b *backend) Close() error { return b.db.Close() }
+
+func Open(db *sql.DB, d dialect.Dialect, opts ...liteorm.Option) *liteorm.DB {
+	return liteorm.New(&backend{db}, d, opts...)
+}
+```
 
 ## See also
 
