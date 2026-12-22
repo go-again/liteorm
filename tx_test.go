@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"runtime"
 	"testing"
+	"time"
 
 	"liteorm.org/internal/sqlgen"
 )
@@ -129,5 +130,86 @@ func TestTx_RollbackOnGoexit(t *testing.T) {
 	<-done
 	if fc.committed != 0 || fc.rolledback != 1 {
 		t.Fatalf("Goexit in fn: committed=%d rolledback=%d, want 0/1", fc.committed, fc.rolledback)
+	}
+}
+
+// TestTransaction_CallbackMustNotEndIt: Commit and Rollback on the callback's
+// transaction are refused, and a callback that called either never commits.
+func TestTransaction_CallbackMustNotEndIt(t *testing.T) {
+	ctx := context.Background()
+	boom := errors.New("boom")
+	for name, c := range map[string]struct {
+		fn   func(tx *BoundTx) error
+		want error
+	}{
+		"commit, error ignored":    {func(tx *BoundTx) error { _ = tx.Commit(ctx); return nil }, ErrManagedTransaction},
+		"commit, error returned":   {func(tx *BoundTx) error { return tx.Commit(ctx) }, ErrManagedTransaction},
+		"rollback, error ignored":  {func(tx *BoundTx) error { _ = tx.Rollback(ctx); return nil }, ErrManagedTransaction},
+		"deferred rollback":        {func(tx *BoundTx) error { defer func() { _ = tx.Rollback(ctx) }(); return nil }, ErrManagedTransaction},
+		"rollback, then own error": {func(tx *BoundTx) error { _ = tx.Rollback(ctx); return boom }, boom},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fc := &recConn{}
+			if err := Transaction(ctx, New(fc, sqlgen.SQLite), c.fn); !errors.Is(err, c.want) {
+				t.Errorf("err = %v, want %v", err, c.want)
+			}
+			if fc.committed != 0 || fc.rolledback != 1 {
+				t.Errorf("committed=%d rolledback=%d, want 0/1", fc.committed, fc.rolledback)
+			}
+		})
+	}
+}
+
+// TestTransaction_CallbackEndsNested: a nested transaction is the callback's own
+// to commit or roll back.
+func TestTransaction_CallbackEndsNested(t *testing.T) {
+	ctx := context.Background()
+	fc := &recConn{}
+	err := Transaction(ctx, New(fc, sqlgen.SQLite), func(tx *BoundTx) error {
+		for _, end := range []func(*BoundTx) error{
+			func(sp *BoundTx) error { return sp.Commit(ctx) },
+			func(sp *BoundTx) error { return sp.Rollback(ctx) },
+		} {
+			sp, err := tx.Begin(ctx)
+			if err != nil {
+				return err
+			}
+			if err := end(sp); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fc.committed != 2 || fc.rolledback != 1 {
+		t.Fatalf("committed=%d rolledback=%d, want 2/1", fc.committed, fc.rolledback)
+	}
+}
+
+// TestTxRetry_ContextEndsBetweenAttempts: the error carries both the context's
+// error and the attempt's, with and without a Backoff.
+func TestTxRetry_ContextEndsBetweenAttempts(t *testing.T) {
+	for name, backoff := range map[string]func(int) time.Duration{
+		"during the backoff": func(int) time.Duration { return time.Hour },
+		"no backoff":         nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls := 0
+			err := TransactionRetry(ctx, New(&recConn{}, sqlgen.SQLite), RetryPolicy{Max: 5, Backoff: backoff}, func(*BoundTx) error {
+				calls++
+				cancel()
+				return fmt.Errorf("transient: %w", ErrDeadlock)
+			})
+			if !errors.Is(err, context.Canceled) || !errors.Is(err, ErrDeadlock) {
+				t.Errorf("err = %v, want it to match both context.Canceled and ErrDeadlock", err)
+			}
+			if calls != 1 {
+				t.Errorf("fn called %d times, want 1", calls)
+			}
+		})
 	}
 }
