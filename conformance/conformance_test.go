@@ -60,9 +60,10 @@ func TestPostgres(t *testing.T) {
 		t.Skip("set LITEORM_PG_DSN to run the Postgres conformance suite")
 	}
 	conformance.Run(t, conformance.Backend{
-		Name:   "postgres",
-		Schema: pgSchema,
-		Reset:  "DROP TABLE IF EXISTS users",
+		Name:             "postgres",
+		Schema:           pgSchema,
+		Reset:            "DROP TABLE IF EXISTS users",
+		PoolBulkInserter: true,
 		Open: func() (*liteorm.DB, error) {
 			return postgres.Open(context.Background(), dsn)
 		},

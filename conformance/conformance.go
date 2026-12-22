@@ -40,6 +40,9 @@ type Backend struct {
 	Open   func() (*liteorm.DB, error)
 	Schema string
 	Reset  string // e.g. "DROP TABLE IF EXISTS users" for a persistent server
+	// PoolBulkInserter requires the opened pool to implement
+	// liteorm.BulkInserter (Postgres, through COPY).
+	PoolBulkInserter bool
 }
 
 func (b Backend) setup(t *testing.T) *liteorm.DB {
@@ -496,10 +499,11 @@ func queryFinishersAndBulk(t *testing.T, b Backend) {
 	}
 
 	// A session pinned to one connection keeps the bulk-insert fast path
-	// whenever the pool has it, and on Postgres the pool has it (COPY).
+	// whenever the pool has it, and a backend that declares PoolBulkInserter
+	// has it.
 	_, poolBulk := db.Querier().(liteorm.BulkInserter)
-	if b.Name == "postgres" && !poolBulk {
-		t.Error("the Postgres pool is not a BulkInserter (COPY)")
+	if b.PoolBulkInserter && !poolBulk {
+		t.Errorf("the %s pool is not a BulkInserter", b.Name)
 	}
 	err = db.RunPinned(ctx, func(pinned *liteorm.DB) error {
 		if _, ok := pinned.Querier().(liteorm.BulkInserter); ok != poolBulk {
