@@ -87,9 +87,10 @@ func TestUniqueNulls(t *testing.T) {
 	}
 }
 
-// TestUniqueNullsExistingIndex: on SQL Server a unique index over all rows, as
-// made by hand or by another tool, is a changed index for a nullable column; on
-// the other backends it is the model's index.
+// TestUniqueNullsExistingIndex: a unique index over a nullable column, as made
+// by hand or by another tool, is a changed index on SQL Server, where it admits
+// one NULL only, and on Postgres, where it sorts NULLs last; on the other
+// backends it is the model's index.
 func TestUniqueNullsExistingIndex(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
@@ -102,7 +103,7 @@ func TestUniqueNullsExistingIndex(t *testing.T) {
 			}
 			execAll(t, db, "CREATE UNIQUE INDEX ux_old ON un_accounts (email)", "CREATE UNIQUE INDEX ux_un_org_code ON un_accounts (org, code)")
 			want := 0
-			if b.id == conformance.BackendMSSQL {
+			if b.id == conformance.BackendMSSQL || b.id == conformance.BackendPostgres {
 				want = 2
 			}
 			ch, err := orm.Diff[unAccount](ctx, db)

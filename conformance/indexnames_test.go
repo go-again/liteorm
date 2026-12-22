@@ -72,22 +72,44 @@ type ixnBothSoft struct {
 
 func (ixnBothSoft) TableName() string { return "ixn_both_soft" }
 
-// wantSettled runs AutoMigrate for T again and checks it changes nothing: no
-// statement, no changed index and an empty Diff.
-func wantSettled[T any](t *testing.T, db *liteorm.DB, table string, logs *bytes.Buffer) {
+// statementLog records what a handle does: the statements it executes, the last
+// query it runs, and its warnings.
+type statementLog struct {
+	execs    []string
+	query    liteorm.QueryEvent
+	warnings bytes.Buffer
+}
+
+func (l *statementLog) BeforeQuery(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
+	if ev.Op == liteorm.OpExec {
+		l.execs = append(l.execs, ev.SQL)
+	} else {
+		l.query = *ev
+	}
+	return ctx
+}
+
+func (l *statementLog) AfterQuery(context.Context, *liteorm.QueryEvent) {}
+
+// options makes a handle record into l.
+func (l *statementLog) options() []liteorm.Option {
+	h := slog.NewTextHandler(&l.warnings, &slog.HandlerOptions{Level: slog.LevelWarn})
+	return []liteorm.Option{liteorm.WithObserver(l), liteorm.WithLogger(slog.New(h))}
+}
+
+// wantSettled runs AutoMigrate for T again and checks that it has nothing to do:
+// no statement executed, no changed index and an empty Diff.
+func wantSettled[T any](t *testing.T, db *liteorm.DB, log *statementLog) {
 	t.Helper()
 	ctx := context.Background()
-	before := len(indexNames(t, db, table))
-	logs.Reset()
+	log.execs = nil
+	log.warnings.Reset()
 	report := orm.WithChangedIndexReport(func(c orm.IndexChange) { t.Errorf("changed index reported: %+v", c) })
 	if err := orm.AutoMigrate[T](ctx, db, report); err != nil {
 		t.Fatalf("second AutoMigrate: %v", err)
 	}
-	if logs.Len() > 0 {
-		t.Errorf("second AutoMigrate logged:\n%s", logs)
-	}
-	if after := len(indexNames(t, db, table)); after != before {
-		t.Errorf("second AutoMigrate changed the index count: %d -> %d", before, after)
+	if len(log.execs) > 0 || log.warnings.Len() > 0 {
+		t.Errorf("second AutoMigrate ran %q and logged:\n%s", log.execs, log.warnings.String())
 	}
 	ch, err := orm.Diff[T](ctx, db)
 	if err != nil || !ch.Empty() {
@@ -100,9 +122,8 @@ func wantSettled[T any](t *testing.T, db *liteorm.DB, table string, logs *bytes.
 // name still satisfies the model.
 func TestLongIndexNames(t *testing.T) {
 	ctx := context.Background()
-	var logs bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	for _, b := range liveBackendsWith(t, filepath.Join(t.TempDir(), "ixn.db"), liteorm.WithLogger(logger)) {
+	var log statementLog
+	for _, b := range liveBackendsWith(t, filepath.Join(t.TempDir(), "ixn.db"), log.options()...) {
 		db := b.db
 		t.Cleanup(func() { dropTables(t, db, ixnWideTable, "ixn_long_item") })
 		t.Run(string(b.id)+"/Create", func(t *testing.T) {
@@ -123,7 +144,7 @@ func TestLongIndexNames(t *testing.T) {
 			if len(live) != 4 {
 				t.Errorf("%d live indexes, want 4: %v", len(live), live)
 			}
-			wantSettled[ixnWide](t, db, ixnWideTable, &logs)
+			wantSettled[ixnWide](t, db, &log)
 		})
 		t.Run(string(b.id)+"/Existing", func(t *testing.T) {
 			dropTables(t, db, "ixn_long_item")
@@ -137,7 +158,7 @@ func TestLongIndexNames(t *testing.T) {
 				full = full[:64] // the longest name MySQL takes
 			}
 			execAll(t, db, "CREATE INDEX "+q(full)+" ON "+q("ixn_long_item")+" ("+q(col)+")")
-			wantSettled[ixnLong](t, db, "ixn_long_item", &logs)
+			wantSettled[ixnLong](t, db, &log)
 		})
 	}
 }
@@ -151,9 +172,8 @@ func TestUniqueAndIndexOnOneColumn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			orm.UseNamingStrategy(naming)
 			t.Cleanup(func() { orm.UseNamingStrategy(orm.NativeNaming) })
-			var logs bytes.Buffer
-			logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-			for _, b := range liveBackendsWith(t, filepath.Join(t.TempDir(), "ixn.db"), liteorm.WithLogger(logger)) {
+			var log statementLog
+			for _, b := range liveBackendsWith(t, filepath.Join(t.TempDir(), "ixn.db"), log.options()...) {
 				t.Run(string(b.id), func(t *testing.T) {
 					dropTables(t, b.db, "ixn_both", "ixn_both_soft")
 					t.Cleanup(func() { dropTables(t, b.db, "ixn_both", "ixn_both_soft") })
@@ -184,8 +204,8 @@ func TestUniqueAndIndexOnOneColumn(t *testing.T) {
 					if unique != 1 || plain != 1 {
 						t.Errorf("ixn_both_soft has %d unique and %d plain indexes on code, want one of each", unique, plain)
 					}
-					wantSettled[ixnBoth](t, b.db, "ixn_both", &logs)
-					wantSettled[ixnBothSoft](t, b.db, "ixn_both_soft", &logs)
+					wantSettled[ixnBoth](t, b.db, &log)
+					wantSettled[ixnBothSoft](t, b.db, &log)
 				})
 			}
 		})

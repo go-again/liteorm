@@ -118,6 +118,24 @@ A unique index admits any number of rows whose key holds a NULL, on every backen
 
 SQL Server doesn't accept a filtered index as the target of a foreign key, so tag a unique column that other tables reference `notnull`. A plain unique index that already exists on a nullable column there is a changed index: `AutoMigrate` leaves it and [says so](migrations.md#changed-indexes).
 
+## NULLs in index order
+
+A typed order term sorts [NULL as the smallest value](query-reading.md#where-nulls-sort) on every backend. SQLite, MySQL and SQL Server keep NULLs that way in an index too; Postgres keeps them as the largest. So on Postgres `AutoMigrate` builds an index column whose field can hold a NULL as `NULLS FIRST`, and one index serves the column in both directions, `Asc` read forwards and `Desc` read backwards:
+
+```go
+type Task struct {
+	ID    int64
+	DueAt *time.Time `orm:"due_at,index"`
+	Title string     `orm:"title,index"`
+}
+// Postgres → CREATE INDEX "ix_task_due_at" ON "task" ("due_at" NULLS FIRST)
+// Postgres → CREATE INDEX "ix_task_title" ON "task" ("title")
+```
+
+This holds for every index of the model: plain, unique, composite (column by column), partial, and the one on the soft-delete column. A field can hold a NULL when its Go type can read one: a pointer, a `sql.Null` type or another `Scanner`, a byte slice, a `bool`, or a field with a codec. The type decides, not the `notnull` tag, because it decides what the order term asks for as well.
+
+An index on the same columns with Postgres's own NULL order, made by hand or by another tool, is a [changed index](migrations.md#changed-indexes): it still enforces and finds the same rows, but a typed order on the column can't read it, so the query sorts the table instead. An index of a kind that keeps no order, such as a hash or GIN index, has no NULL order and is matched by its columns.
+
 ## Composite primary keys
 
 Tag more than one field `pk` and the key spans all of them, in declaration order, as a table-level `PRIMARY KEY (a, b)` that is never auto-increment; see [composite keys](composite-keys.md#declaring-a-composite-key).
@@ -155,13 +173,13 @@ On SQLite, enforcement also needs the `foreign_keys` pragma, which `sqlite.Open`
 
 ### Existing indexes are matched by definition
 
-Whether the live table "lacks" an index is decided by what the index is, not what it is called. A model index is satisfied by any live index on the table with the same columns in the same order, the same uniqueness, and an equivalent predicate — whatever its name. Predicates are compared in a canonical form that ignores keyword case, the quoting and letter case of a column name where the database ignores them too (on Postgres `"Name"` and `name` are two columns, and stay different), whitespace between tokens, parentheses that can't change the meaning, and the way a catalog re-renders an expression: the casts Postgres adds itself, on a constant (`'a'::text`, `(0)::numeric`) or widening a column (`(kind)::text`, where a cast that can change the value, such as `x::integer`, counts), a negative constant stored as `'-1'::integer` or `(-1)`, `!=` vs `<>`, an `IN` list stored as `= ANY (ARRAY[…])`, as a chain of `=` joined by `OR`, or (with one element) as a plain `=`, `NOT IN` stored as `<>` joined by `AND`, and `BETWEEN` stored as a `>=` / `<=` pair. String literals are compared exactly. A predicate a backend re-renders in some other way is reported as changed on every `Diff`, never silently treated as equal; write it the way the catalog stores it to keep `Diff` quiet. A database created by another tool, with indexes named `idx_<table>_<column>`, therefore gets no duplicate `ix_`/`ux_` index next to each one. An index backing a `UNIQUE` table constraint counts too, so a unique column declared as a constraint is not indexed a second time; only the primary key's index is left out of matching.
+Whether the live table "lacks" an index is decided by what the index is, not what it is called. A model index is satisfied by any live index on the table with the same columns in the same order, the same uniqueness, an equivalent predicate and, on Postgres, the same [NULL order](#nulls-in-index-order) — whatever its name. Predicates are compared in a canonical form that ignores keyword case, the quoting and letter case of a column name where the database ignores them too (on Postgres `"Name"` and `name` are two columns, and stay different), whitespace between tokens, parentheses that can't change the meaning, and the way a catalog re-renders an expression: the casts Postgres adds itself, on a constant (`'a'::text`, `(0)::numeric`) or widening a column (`(kind)::text`, where a cast that can change the value, such as `x::integer`, counts), a negative constant stored as `'-1'::integer` or `(-1)`, `!=` vs `<>`, an `IN` list stored as `= ANY (ARRAY[…])`, as a chain of `=` joined by `OR`, or (with one element) as a plain `=`, `NOT IN` stored as `<>` joined by `AND`, and `BETWEEN` stored as a `>=` / `<=` pair. String literals are compared exactly. A predicate a backend re-renders in some other way is reported as changed on every `Diff`, never silently treated as equal; write it the way the catalog stores it to keep `Diff` quiet. A database created by another tool, with indexes named `idx_<table>_<column>`, therefore gets no duplicate `ix_`/`ux_` index next to each one. An index backing a `UNIQUE` table constraint counts too, so a unique column declared as a constraint is not indexed a second time; only the primary key's index is left out of matching.
 
 If you drop an index in a migration of your own, run `AutoMigrate` again after it: an old index satisfies the model's until it is gone, so nothing was created next to it ([using hand-written migrations with AutoMigrate](migrations.md#using-hand-written-migrations-with-automigrate)).
 
 Two near-misses are reported instead of acted on, because creating the model's index would either duplicate the live one or fail on its name:
 
-- a live index with the same columns and uniqueness but a **different predicate** — typically a full unique index where a [soft-delete](soft-delete.md) model declares a partial one;
+- a live index with the same columns and uniqueness but a **different predicate** — typically a full unique index where a [soft-delete](soft-delete.md) model declares a partial one — or, on Postgres, a different [NULL order](#nulls-in-index-order);
 - a live index with the model index's **name** but a different definition — for example a single-column leftover where the model now declares a composite index under that name.
 
 `AutoMigrate` leaves both in place and succeeds, logging a warning for each that names both indexes and how they differ. `orm.WithChangedIndexReport` hands them to your code, `orm.WithReplaceChangedIndexes` makes `AutoMigrate` replace them, `orm.Diff` lists them in `ChangedIndexes`, and `orm.GenerateMigration` emits the reviewable `DROP INDEX` + `CREATE INDEX` that converges the table (with a down script that restores the old index) — see [changed indexes](migrations.md#changed-indexes). A different column order is a different index, so it is created.
@@ -170,7 +188,7 @@ Each live index is claimed by at most one model index, in a fixed order that doe
 
 1. A model index takes the live index with its own name if the definitions match.
 2. A model index still without one takes a live index with the same definition under another name. A live index named after another model index is reserved for that index, until that index has found its own exact match elsewhere; then it is free for any model index whose definition it has.
-3. A model index still without one takes the live index with its own name (the definitions differ, so it is reported as superseded), or else an unclaimed live index with the same columns and uniqueness but another predicate (never one still reserved for another model index).
+3. A model index still without one takes the live index with its own name (the definitions differ, so it is reported as superseded), or else an unclaimed live index with the same columns and uniqueness but another predicate or NULL order (never one still reserved for another model index).
 4. Whatever is left is created. No index is ever created under a name a live index on the table holds, so `AutoMigrate` can't fail on its own table with "index already exists": a model index that reaches this step had no exact match, so the live index with its name was reserved for it and is reported as superseded instead.
 
 For example, with model indexes `idx_a (x)` and `idx_b (y)` and live indexes `idx_a (y)` and `idx_other (x)`, `idx_a` is satisfied by `idx_other`, and the live `idx_a`, no longer needed by its namesake, satisfies `idx_b`: nothing is built or reported, though the names are crossed.

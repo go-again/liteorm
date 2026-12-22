@@ -59,8 +59,11 @@ func declaredType(sf reflect.StructField) string {
 // is true for everything else: a pointer, a sql.Null* or other sql.Scanner, a
 // []byte, a bool or a field with a codec (which read NULL as their zero value), a
 // field reads don't fill, and a column T does not have.
-func HoldsNull[T any](col string) bool {
-	p := planFor[T]()
+func HoldsNull[T any](col string) bool { return HoldsNullOf(reflect.TypeFor[T](), col) }
+
+// HoldsNullOf is HoldsNull for a model type known only at runtime.
+func HoldsNullOf(t reflect.Type, col string) bool {
+	p := planForType(t)
 	i, ok := p.byDB[col]
 	if !ok {
 		return true

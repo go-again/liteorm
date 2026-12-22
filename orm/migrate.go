@@ -158,10 +158,16 @@ func (c *migrateConfig) recordOptErr(err error) {
 // -:migration) is left out: its column is never created or added, and Diff and
 // GenerateMigration never report it.
 //
-// Live indexes are matched by definition — the same ordered columns, uniqueness
-// and predicate, under any name not taken by another model index (see
-// planIndexes). A live index with the model index's columns and uniqueness but
-// another predicate, or with its name but another definition, is left in place
+// On a dialect that sorts NULL as the largest value (dialect.FeatNullsSortHigh:
+// Postgres), an index column whose field can hold NULL is built NULLS FIRST, the
+// order query.Asc asks for and, read backwards, query.Desc, so one index serves
+// both.
+//
+// Live indexes are matched by definition — the same ordered columns, uniqueness,
+// predicate and order of NULLs, under any name not taken by another model index
+// (see planIndexes). A live index with the model index's columns and uniqueness
+// but another predicate or order of NULLs, or with its name but another
+// definition, is left in place
 // and nothing is created over it — no index is ever created under a name a live
 // index holds. The table then keeps enforcing the live index, so AutoMigrate
 // logs one warning per such index on the session's logger, naming both indexes
@@ -612,8 +618,8 @@ type indexPlan struct {
 // every model index before the next starts:
 //
 //  1. Same-name exact match. A model index claims the live index with its name
-//     when that has the same ordered columns, uniqueness and an equivalent
-//     predicate (see canonicalSQL).
+//     when that has the same ordered columns, uniqueness, an equivalent
+//     predicate (see canonicalSQL) and the same order of NULLs (see nullOrder).
 //  2. Any-name exact match. A model index still unmatched claims an unclaimed
 //     live index with the same definition under another name. A live index
 //     named after another model index is reserved for that index: a first
@@ -626,8 +632,8 @@ type indexPlan struct {
 //     column), which can't be compared by definition, the model index counts
 //     as present and nothing is reported; otherwise the definitions differ.
 //     Failing a same-named one, it claims an unclaimed live index with its
-//     ordered columns and uniqueness but another predicate, never one still
-//     reserved for another model index. A superseded pair is reported
+//     ordered columns and uniqueness but another predicate or order of NULLs,
+//     never one still reserved for another model index. A superseded pair is reported
 //     (ChangedIndexes) and nothing is created.
 //  4. Create. A model index left without a claim is created. No live index
 //     holds its name: a model index unmatched after step 2 has its namesake
@@ -832,7 +838,7 @@ func (c *indexClaimer) sameName(i, j int) bool {
 }
 
 // sameShape reports whether live index j has model index i's ordered columns
-// and uniqueness, whatever its predicate.
+// and uniqueness, whatever its predicate and order of NULLs.
 func (c *indexClaimer) sameShape(i, j int) bool {
 	l := c.live[j]
 	return !l.Expression && l.Unique == c.specs[i].Unique && sameColumns(l.Columns, c.specs[i].Columns)
@@ -840,7 +846,7 @@ func (c *indexClaimer) sameShape(i, j int) bool {
 
 // exact reports whether live index j has model index i's definition.
 func (c *indexClaimer) exact(i, j int) bool {
-	return c.sameShape(i, j) && samePredicate(c.live[j].Where, c.specs[i].Where, c.fold)
+	return c.sameShape(i, j) && samePredicate(c.live[j].Where, c.specs[i].Where, c.fold) && sameNullOrder(c.live[j].nulls, c.specs[i].Nulls)
 }
 
 // generatedIndexName reports whether ix carries a name LiteORM gives an unnamed
@@ -887,7 +893,7 @@ func unmatchedIndexes(ctx context.Context, sess liteorm.Session, table string, u
 func liveIndexSpec(table string, l IndexInfo) indexSpec {
 	return indexSpec{
 		Name: l.Name, Table: table, Columns: l.Columns, Unique: l.Unique, Where: l.Where,
-		Constraint: l.Constraint, Opaque: l.Expression,
+		Constraint: l.Constraint, Opaque: l.Expression, Nulls: l.nulls,
 	}
 }
 
