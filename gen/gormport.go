@@ -247,7 +247,8 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 // by its id name while another column of st is a key through a gorm
 // primaryKey. gorm leaves such an id column out of the key, while an orm tag
 // declaring the other key would make it part of a composite one, so its port
-// says pk:false.
+// says pk:false. A gorm ignore entry that skips the field (gormSkips) makes it
+// no column; any other ignore value leaves it one.
 func (d *typeDecls) idLosesKey(st *ast.StructType, field *ast.Field) bool {
 	if len(field.Names) != 1 {
 		return false
@@ -259,9 +260,13 @@ func (d *typeDecls) idLosesKey(st *ast.StructType, field *ast.Field) bool {
 	}
 	g, _ := tagLookup(field, scan.TagGorm)
 	col := ""
-	for _, e := range gormEntries(g) {
+	entries := gormEntries(g)
+	if gormSkips(entries) {
+		return false
+	}
+	for _, e := range entries {
 		switch e.key {
-		case scan.OptPK, scan.OptIgnore:
+		case scan.OptPK:
 			return false
 		case scan.OptColumn:
 			col = e.value
@@ -272,7 +277,7 @@ func (d *typeDecls) idLosesKey(st *ast.StructType, field *ast.Field) bool {
 
 // hasGormKey reports whether a field of st, or of a struct st embeds
 // anonymously, is a key through a gorm primaryKey that no orm or db tag beside
-// it hides. seen ends embedding cycles.
+// it hides and no gorm ignore entry skips. seen ends embedding cycles.
 func (d *typeDecls) hasGormKey(st *ast.StructType, seen map[string]bool) bool {
 	for _, f := range st.Fields.List {
 		if len(f.Names) == 0 {
@@ -292,7 +297,8 @@ func (d *typeDecls) hasGormKey(st *ast.StructType, seen map[string]bool) bool {
 			continue
 		}
 		g, _ := tagLookup(f, scan.TagGorm)
-		if slices.ContainsFunc(gormEntries(g), func(e gormEntry) bool {
+		entries := gormEntries(g)
+		if !gormSkips(entries) && slices.ContainsFunc(entries, func(e gormEntry) bool {
 			return e.key == scan.OptPK && (scan.Option{Value: e.value, HasValue: e.hasValue}).On()
 		}) {
 			return true
@@ -514,6 +520,15 @@ func (e gormEntry) id() string {
 	return string(e.key)
 }
 
+// gormSkips reports whether a gorm tag's entries (see gormEntries) skip the
+// field entirely: its ignore entry is `-` or `-:all` (see scan.ParseGormIgnore).
+func gormSkips(entries []gormEntry) bool {
+	return slices.ContainsFunc(entries, func(e gormEntry) bool {
+		ig, ok := scan.ParseGormIgnore(e.value)
+		return e.key == scan.OptIgnore && ok && ig == scan.GormIgnoreField
+	})
+}
+
 // gormEntries splits a gorm tag's content into its entries, in order, leaving
 // out those with no key and those a later entry overrides. As gorm reads its
 // tag, a repeated option takes its last value, whatever its spelling
@@ -523,16 +538,12 @@ func (e gormEntry) id() string {
 func gormEntries(gormContent string) []gormEntry {
 	var all []gormEntry
 	serializer := false
-	for _, part := range scan.SplitGormTag(gormContent) {
-		k, v, hasV := strings.Cut(part, ":")
-		e := gormEntry{raw: strings.ToLower(strings.TrimSpace(k)), value: strings.TrimSpace(v), hasValue: hasV}
-		if e.raw == "" {
-			continue
-		}
+	for _, o := range scan.ParseOptions(scan.SplitGormTag(gormContent)) {
+		e := gormEntry{raw: strings.ToLower(o.Raw), value: o.Value, hasValue: o.HasValue}
 		// GORM ignores a spelling only the orm tag accepts, so the port drops
 		// it with a note like any other key GORM doesn't know.
 		if !scan.IsORMShorthand(e.raw) {
-			e.key = scan.OptionKey(e.raw)
+			e.key = o.Key
 		}
 		serializer = serializer || e.raw == scan.GormSerializer && e.value != ""
 		all = append(all, e)

@@ -374,3 +374,31 @@ func TestCodecStructFieldsAreColumns(t *testing.T) {
 		}
 	}
 }
+
+// --- gorm ignore with an empty value ---
+
+type emptyIgnoreModel struct {
+	ID     int64
+	Kept   string `gorm:"-:"`
+	KeptAs string `gorm:"column:kept_col;-:"`
+	Odd    string `gorm:"-:read"`
+	Gone   string `gorm:"-"`
+}
+
+// TestGormEmptyIgnoreIsAColumn: a gorm ignore key with an empty value, like any
+// value GORM doesn't define, leaves the field an ordinary, migrated column; a
+// bare - skips it.
+func TestGormEmptyIgnoreIsAColumn(t *testing.T) {
+	s, err := SchemaOf[emptyIgnoreModel]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := schemaColumns(t, s.Type), []string{"id", "kept", "kept_col", "odd"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("columns = %v, want %v", got, want)
+	}
+	for _, name := range []string{"Kept", "KeptAs", "Odd"} {
+		if f := fieldByGo(t, s, name); f.NoMigrate || !f.Readable || !f.Writable {
+			t.Errorf("%s: NoMigrate=%v Readable=%v Writable=%v, want an ordinary column", name, f.NoMigrate, f.Readable, f.Writable)
+		}
+	}
+}

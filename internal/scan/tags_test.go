@@ -179,10 +179,12 @@ type gormSkips struct {
 	All      string `gorm:"-:all"`
 	Bare     string `gorm:"-"`
 	Unknown  string `gorm:"-:read"` // a value GORM doesn't define leaves the field alone
+	Empty    string `gorm:"-:"`     // so does an empty value
+	EmptyCol string `gorm:"column:empty_col;-:"`
 }
 
 func TestGormMigrationOnlySkipIsAColumn(t *testing.T) {
-	want := []string{"id", "mig_only", "mig_col", "unknown"}
+	want := []string{"id", "mig_only", "mig_col", "unknown", "empty", "empty_col"}
 	if got := planColumns(reflect.TypeFor[gormSkips]()); !reflect.DeepEqual(got, want) {
 		t.Fatalf("columns = %v, want %v", got, want)
 	}
@@ -230,5 +232,36 @@ func TestUnregisteredCodecError(t *testing.T) {
 	}
 	if err := codecFor("no-such-codec").Decode(nil, new([]string)); err == nil || err.Error() != `liteorm: decode: codec "no-such-codec" is not registered (register it during init, before first use)` {
 		t.Errorf("Decode = %v, want the unregistered-codec error under the liteorm prefix", err)
+	}
+}
+
+// TestGormIgnoreBareAndEmpty: a bare gorm ignore key reads as the value -, as
+// GORM reads it, and skips the field; an ignore key with an empty value is one
+// GORM doesn't define and leaves the field alone, a key included.
+func TestGormIgnoreBareAndEmpty(t *testing.T) {
+	if got := ParseOptions(SplitGormTag("-;-:")); len(got) != 2 ||
+		got[0] != (Option{Key: OptIgnore, Raw: "-", Value: "-"}) ||
+		got[1] != (Option{Key: OptIgnore, Raw: "-", Value: "", HasValue: true}) {
+		t.Errorf("ParseOptions = %+v", got)
+	}
+	if got := ParseOptions(SplitGormTag("-")); got[0].String() != "-" {
+		t.Errorf("bare - renders as %q", got[0].String())
+	}
+	type model struct {
+		ID   int64
+		Code string `gorm:"primaryKey;-:"`
+		Skip string `gorm:"primaryKey;-"`
+	}
+	mt := reflect.TypeFor[model]()
+	for name, wantPK := range map[string]bool{"ID": false, "Code": true} {
+		sf, _ := mt.FieldByName(name)
+		ci, err := ResolveModelColumn(mt, sf)
+		if err != nil || ci.Skip || ci.PK != wantPK {
+			t.Errorf("%s: %+v, %v; want a column with PK %v", name, ci, err, wantPK)
+		}
+	}
+	sf, _ := mt.FieldByName("Skip")
+	if ci, _ := ResolveColumn(sf); !ci.Skip {
+		t.Errorf("Skip: %+v, want skipped", ci)
 	}
 }

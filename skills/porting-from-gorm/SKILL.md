@@ -78,6 +78,7 @@ Tag translation (a sample):
 | `<-:create` / `<-:update` / `->:false;<-:create` (create-only or update-only write) | the field keeps its gorm tag (read natively: written on create only / update only), with a note; ported anyway (an unportable index option forces it) it is written on both, with a note |
 | `-` / `-:all` | `-` |
 | `-:migration` | `nomigrate` (read and written; `AutoMigrate` never creates the column) |
+| `-:` / any other `-:<value>` (gorm leaves the field alone) | dropped, with a note: the field stays an ordinary column |
 | `autoCreateTime` / `autoUpdateTime` | `autocreatetime` / `autoupdatetime` |
 | `many2many:t` | `m2m:t` |
 | `foreignKey:c` / `references:c` | `fk:c` / `references:c` |
