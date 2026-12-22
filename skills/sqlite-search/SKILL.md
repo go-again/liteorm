@@ -78,7 +78,7 @@ fused, _ := search.Hybrid(ctx, v, f, queryEmb, search.Term("software"), 4) // []
 docs, _ := search.Fetch[Doc](ctx, db, keys)                 // or FetchScored from []Scored; preserves order
 ```
 
-Query builders (re-exported, no gosqlite import): `Term`, `Phrase`, `Prefix`, `And`, `Or`, `Not`, `Near`, `Column`, `RawQuery` (FTS5 syntax passed through). Metrics: `orm.Cosine` (the default via `orm.Vector(...)`), `orm.L2`, `orm.L1`, `orm.Hamming`; `orm.Metric` and `search.Metric` are the same type (`dialect.VectorMetric`). Typed index options: `WithDetail(orm.FTSDetailFull|FTSDetailColumn|FTSDetailNone)`, `WithEncoding(orm.VectorEncodingFloat32|VectorEncodingInt8|VectorEncodingBit)`, `Content` = `orm.FTSContentExternal` (the only supported mode). RRF tuning (`search.FusionOption`): `search.WithK(60)`, `search.WithWeights(wVec, wText)`.
+Query builders (re-exported, no gosqlite import): `Term`, `Phrase`, `Prefix`, `And`, `Or`, `Not`, `Near`, `Column`, `RawQuery` (FTS5 syntax passed through). Metrics: `orm.Cosine` (the default via `orm.VectorIndex(...)`), `orm.L2`, `orm.L1`, `orm.Hamming`; `orm.Metric` and `search.Metric` are the same type (`dialect.VectorMetric`). Typed index options: `WithDetail(orm.FTSDetailFull|FTSDetailColumn|FTSDetailNone)`, `WithEncoding(orm.VectorEncodingFloat32|VectorEncodingInt8|VectorEncodingBit)`, `Content` = `orm.FTSContentExternal` (the only supported mode). RRF tuning (`search.FusionOption`): `search.WithK(60)`, `search.WithWeights(wVec, wText)`.
 
 ### Custom projection: `*SQL` + `query.Raw[T]`
 
