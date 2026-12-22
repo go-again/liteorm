@@ -3,11 +3,14 @@ package migrate
 import (
 	"errors"
 	"strings"
+
+	"liteorm.org/dialect"
 )
 
 // statement is one statement of a step: sql is what runs, and checks are the
-// statements the refusal checks look at, which is sql itself or, for a goose
-// StatementBegin … StatementEnd block, the statements inside the block.
+// statements the refusal checks look at, without their comments: sql itself,
+// or for a goose StatementBegin … StatementEnd block or a GO batch, the
+// statements inside it.
 //
 // checks[body:] start at the block's first CREATE TRIGGER, PROCEDURE or
 // FUNCTION with a body the splitter may misread (see splitPlain). That body may
@@ -21,6 +24,29 @@ type statement struct {
 	body   int
 }
 
+// syntax is the dialect-specific part of how the splitter reads SQL, from the
+// dialect's lexing feature flags. The zero value reads none of it: no '#'
+// comments, no executable comments, no nested comments, no bracket-quoted
+// identifiers and no GO batches.
+type syntax struct {
+	hashComments   bool // '#' starts a line comment (FeatHashComment)
+	execComments   bool // /*! … */ is SQL the server runs (FeatExecutableComment)
+	nestedComments bool // block comments nest (FeatNestedComment)
+	brackets       bool // [name] quotes an identifier (FeatBracketQuote)
+	batches        bool // a line holding only GO ends a batch (FeatBatchSeparator)
+}
+
+// syntaxOf returns the syntax of a dialect with features f.
+func syntaxOf(f dialect.Feature) syntax {
+	return syntax{
+		hashComments:   f.Has(dialect.FeatHashComment),
+		execComments:   f.Has(dialect.FeatExecutableComment),
+		nestedComments: f.Has(dialect.FeatNestedComment),
+		brackets:       f.Has(dialect.FeatBracketQuote),
+		batches:        f.Has(dialect.FeatBatchSeparator),
+	}
+}
+
 var (
 	errNoStatementEnd    = errors.New("a StatementBegin marker has no matching StatementEnd")
 	errStrayStatementEnd = errors.New("a StatementEnd marker has no matching StatementBegin")
@@ -29,8 +55,8 @@ var (
 // splitStatements returns the statements of a migration body as they run (see
 // parseStatements). A body with unmatched statement markers, which checkStep
 // refuses before any step runs, yields the statements read so far.
-func splitStatements(sql string) []string {
-	stmts, _ := parseStatements(sql)
+func splitStatements(sql string, syn syntax) []string {
+	stmts, _ := parseStatements(sql, syn)
 	var out []string
 	for _, s := range stmts {
 		out = append(out, s.sql)
@@ -47,27 +73,43 @@ func splitStatements(sql string) []string {
 // inside it (see statement). As in goose, the markers are read line by line,
 // whatever precedes them, so a marker line inside a string or a dollar-quoted
 // body is still a marker, and a StatementBegin without its StatementEnd (or the
-// reverse) is an error. The rest of the body is split by splitPlain.
-func parseStatements(sql string) ([]statement, error) {
+// reverse) is an error.
+//
+// With GO batches (syn.batches), the text outside such blocks that holds a GO
+// line is split into batches at those lines instead, and each batch runs whole,
+// as the database's own tools run a script: a T-SQL procedure body or a
+// variable declared earlier in the batch stays together. The refusal checks see
+// each statement of the batch. A GO line is read only outside strings, quoted
+// identifiers and comments. The rest of the body is split by splitPlain.
+func parseStatements(sql string, syn syntax) ([]statement, error) {
 	var out []statement
 	var lines []string
 	inBlock := false
-	flush := func() {
-		text := strings.Join(lines, "\n")
-		lines = lines[:0]
-		subs, body := splitPlain(text)
-		if !inBlock {
-			for _, s := range subs {
-				out = append(out, statement{sql: s, checks: []string{s}, body: 1})
-			}
+	group := func(text string, subs []piece, body int) {
+		if len(subs) == 0 {
 			return
 		}
 		if body < 0 {
 			body = len(subs)
 		}
-		s := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text), ";"))
-		if s != "" {
-			out = append(out, statement{sql: s, checks: subs, body: body})
+		out = append(out, statement{sql: text, checks: bares(subs), body: body})
+	}
+	flush := func() {
+		text := strings.Join(lines, "\n")
+		lines = lines[:0]
+		subs, body, seps := split(text, true, syn)
+		switch {
+		case inBlock:
+			group(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text), ";")), subs, body)
+		case len(seps) > 0:
+			for _, batch := range cutBatches(text, seps) {
+				subs, body, _ := split(batch, true, syn)
+				group(strings.TrimSpace(batch), subs, body)
+			}
+		default:
+			for _, s := range subs {
+				out = append(out, statement{sql: s.sql, checks: []string{s.bare}, body: 1})
+			}
 		}
 	}
 	for ln := range strings.SplitSeq(sql, "\n") {
@@ -98,11 +140,51 @@ func parseStatements(sql string) ([]statement, error) {
 	return out, nil
 }
 
+// cutBatches cuts text into the batches between the GO lines seps (rune
+// offsets, in order) that split found.
+func cutBatches(text string, seps []span) []string {
+	r := []rune(text)
+	var out []string
+	at := 0
+	for _, s := range seps {
+		out = append(out, string(r[at:s.start]))
+		at = s.end
+	}
+	return append(out, string(r[at:]))
+}
+
+// bares returns the comment-free text of each piece.
+func bares(ps []piece) []string {
+	out := make([]string, len(ps))
+	for i, p := range ps {
+		out[i] = p.bare
+	}
+	return out
+}
+
+// piece is one statement split found: sql is its text as it runs, from its
+// first token to its last, comments inside it included, so an optimizer hint
+// (/*+ … */) or a MySQL executable comment reaches the server; bare is the
+// same statement with every comment replaced by a space (an executable
+// comment by the SQL it holds), the form the refusal checks read.
+type piece struct {
+	sql, bare string
+}
+
+// span is a range of rune offsets [start, end).
+type span struct{ start, end int }
+
 // splitPlain splits SQL into statements on top-level ';'. It is quote- and
 // comment-aware: it ignores ';' inside single-quoted strings, quoted
-// identifiers ("..." / `...` / [...]), line (`--`) and block (`/* */`)
-// comments, and Postgres dollar-quoted bodies ($tag$...$tag$), so
-// function/trigger definitions survive intact. Comments are dropped.
+// identifiers ("..." / `...`, and [...] with syn.brackets), line (`--`, and
+// '#' with syn.hashComments) and block (`/* */`, nested with
+// syn.nestedComments) comments, and Postgres dollar-quoted bodies
+// ($tag$...$tag$), so function/trigger definitions survive intact. A statement
+// keeps the comments inside it; comments before its first token or after its
+// last are dropped, and a statement that is only comments is none, apart from
+// a MySQL executable comment (/*! … */, with syn.execComments), which is SQL.
+// With syn.batches, a line holding only GO (in any case, outside strings and
+// comments) also ends a statement; seps lists those lines.
 //
 // It also keeps a BEGIN … END body together: in a CREATE [OR REPLACE | OR
 // ALTER] [TEMP | TEMPORARY] [DEFINER = user] TRIGGER, PROCEDURE (PROC) or
@@ -119,43 +201,64 @@ func parseStatements(sql string) ([]statement, error) {
 // Postgres trigger's EXECUTE FUNCTION), is read exactly. Inside a Postgres
 // escape string (E'…' or e'…') a backslash escapes the next character; other
 // strings escape a quote only by doubling it.
-func splitPlain(sql string) (stmts []string, body int) {
-	return split(sql, true)
+func splitPlain(sql string, syn syntax) (stmts []piece, body int) {
+	stmts, body, _ = split(sql, true, syn)
+	return stmts, body
 }
 
-// splitFlat splits SQL on every top-level ';' outside strings, quoted
-// identifiers, comments and dollar-quoted bodies, with no BEGIN … END
+// splitFlat splits SQL on every top-level ';' (and GO line) outside strings,
+// quoted identifiers, comments and dollar-quoted bodies, with no BEGIN … END
 // tracking, so it does not depend on reading a body's end correctly. A body
 // comes back in pieces; the checks that run over it look only for statements
 // no body can hold.
-func splitFlat(sql string) []string {
-	stmts, _ := split(sql, false)
+func splitFlat(sql string, syn syntax) []piece {
+	stmts, _, _ := split(sql, false, syn)
 	return stmts
 }
 
-// split is splitPlain, with BEGIN … END tracking only when blocks is set.
-func split(sql string, blocks bool) (stmts []string, body int) {
+// split is splitPlain, with BEGIN … END tracking only when blocks is set. seps
+// are the GO lines that ended a statement (see splitPlain), each from the
+// start of its line to its line break (or the end of sql).
+func split(sql string, blocks bool, syn syntax) (stmts []piece, body int, seps []span) {
 	var b strings.Builder
 	var st stmtState
 	body = -1
 	r := []rune(sql)
 	n := len(r)
+	first, last := -1, 0 // runes of the statement's text, from its first token to its last
 
 	flush := func() {
-		if s := strings.TrimSpace(b.String()); s != "" {
-			stmts = append(stmts, s)
+		if first >= 0 {
+			stmts = append(stmts, piece{sql: string(r[first:last]), bare: strings.TrimSpace(b.String())})
 			if st.misread && body < 0 {
 				body = len(stmts) - 1
 			}
 		}
 		b.Reset()
 		st.reset()
+		first = -1
+	}
+	// token records r[from:to] as part of the statement's text.
+	token := func(from, to int) {
+		if first < 0 {
+			first = from
+		}
+		last = to
 	}
 
 	for i := 0; i < n; {
 		c := r[i]
+		if syn.batches && (i == 0 || r[i-1] == '\n') {
+			if end := goLine(r, i); end >= 0 {
+				flush()
+				seps = append(seps, span{i, end})
+				i = end
+				continue
+			}
+		}
+		from := i
 		switch {
-		case c == '-' && i+1 < n && r[i+1] == '-':
+		case c == '-' && i+1 < n && r[i+1] == '-', c == '#' && syn.hashComments:
 			i = scanLineComment(r, i)
 		case isWordRune(c) && (i == 0 || !isWordRune(r[i-1])):
 			j := i
@@ -163,17 +266,26 @@ func split(sql string, blocks bool) (stmts []string, body int) {
 				j++
 			}
 			b.WriteString(string(r[i:j]))
-			st.word(strings.ToLower(string(r[i:j])), r, j, blocks)
+			st.word(strings.ToLower(string(r[i:j])), r, j, blocks, syn)
 			i = j
+			token(from, i)
 		case c == '/' && i+1 < n && r[i+1] == '*':
-			i = scanBlockComment(r, i)
+			i = scanBlockComment(r, i, syn)
+			if inner, ok := executableComment(r[from:i], syn); ok {
+				b.WriteString(" " + inner + " ")
+				st.afterEnd = false
+				token(from, i)
+				continue
+			}
 			b.WriteRune(' ') // keep a token boundary where the comment was
 		case c == '\'':
 			st.afterEnd = false
 			i = scanString(r, i, &b)
-		case c == '"' || c == '`' || c == '[':
+			token(from, i)
+		case c == '"' || c == '`' || c == '[' && syn.brackets:
 			st.afterEnd = false
 			i = scanQuotedIdent(r, i, &b)
+			token(from, i)
 		case c == '$':
 			st.afterEnd = false
 			if n := dollarTag(r, i); n > 0 {
@@ -182,10 +294,12 @@ func split(sql string, blocks bool) (stmts []string, body int) {
 				b.WriteRune(c)
 				i++
 			}
+			token(from, i)
 		case c == ';' && st.depth > 0:
 			b.WriteRune(c)
 			st.afterEnd = false
 			i++
+			token(from, i)
 		case c == ';':
 			i++
 			flush()
@@ -199,10 +313,48 @@ func split(sql string, blocks bool) (stmts []string, body int) {
 			b.WriteRune(c)
 			st.afterEnd = st.afterEnd && isSpace(c)
 			i++
+			if !isSpace(c) {
+				token(from, i)
+			}
 		}
 	}
 	flush()
-	return stmts, body
+	return stmts, body, seps
+}
+
+// goLine returns the position of the line break that ends the line starting
+// at r[i] when that line holds only GO, in any case, with spaces or tabs around
+// it (and a carriage return before the break); else -1.
+func goLine(r []rune, i int) int {
+	for i < len(r) && (r[i] == ' ' || r[i] == '\t') {
+		i++
+	}
+	if i+1 >= len(r) || r[i] != 'g' && r[i] != 'G' || r[i+1] != 'o' && r[i+1] != 'O' {
+		return -1
+	}
+	for i += 2; i < len(r) && r[i] != '\n'; i++ {
+		if !isSpace(r[i]) {
+			return -1
+		}
+	}
+	return i
+}
+
+// executableComment reports whether the block comment c is a MySQL executable
+// comment (/*! … */, with syn.execComments), and returns the SQL it holds: the
+// text after the '!' and the optional server version, before the closing */.
+func executableComment(c []rune, syn syntax) (string, bool) {
+	if !syn.execComments || len(c) < 3 || c[2] != '!' {
+		return "", false
+	}
+	inner := c[3:]
+	if len(inner) >= 2 && inner[len(inner)-2] == '*' && inner[len(inner)-1] == '/' {
+		inner = inner[:len(inner)-2]
+	}
+	for len(inner) > 0 && inner[0] >= '0' && inner[0] <= '9' {
+		inner = inner[1:]
+	}
+	return string(inner), true
 }
 
 // stmtState is split's per-statement state: the parse of a CREATE prefix and,
@@ -222,9 +374,9 @@ type stmtState struct {
 // reset starts a new statement.
 func (s *stmtState) reset() { *s = stmtState{} }
 
-// word advances the state over the lowercased word w, which ends at r[i]. A
-// CREATE prefix is parsed only when blocks is set.
-func (s *stmtState) word(w string, r []rune, i int, blocks bool) {
+// word advances the state over the lowercased word w, which ends at r[i], read
+// with syntax syn. A CREATE prefix is parsed only when blocks is set.
+func (s *stmtState) word(w string, r []rune, i int, blocks bool, syn syntax) {
 	s.words++
 	endCase := s.afterEnd && w == "case"
 	s.afterEnd = w == "end"
@@ -240,11 +392,11 @@ func (s *stmtState) word(w string, r []rune, i int, blocks bool) {
 		// AS starts the body, unless it names a transition table (REFERENCING
 		// NEW TABLE AS n) or its body is quoted. An AS inside parentheses is a
 		// cast or an alias, never a body.
-		if !quotedBody(r, skipSpace(r, i)) {
+		if !quotedBody(r, skipSpace(r, i, syn)) {
 			s.misread = true
 		}
 	case w == "begin":
-		switch nextWord(r, i) {
+		switch nextWord(r, i, syn) {
 		case "tran", "transaction", "distributed", "work", "dialog", "conversation":
 		default:
 			s.depth, s.misread = s.depth+1, true
@@ -254,7 +406,7 @@ func (s *stmtState) word(w string, r []rune, i int, blocks bool) {
 			s.depth, s.misread = s.depth+1, true
 		}
 	case w == "end" && s.depth > 0:
-		switch nextWord(r, i) {
+		switch nextWord(r, i, syn) {
 		case "if", "loop", "while", "repeat":
 		default:
 			s.depth--
@@ -273,13 +425,26 @@ func scanLineComment(r []rune, i int) int {
 }
 
 // scanBlockComment skips the /* … */ comment at r[i] and returns the position
-// after it; an unterminated comment runs past the end of r.
-func scanBlockComment(r []rune, i int) int {
-	i += 2
-	for i+1 < len(r) && (r[i] != '*' || r[i+1] != '/') {
-		i++
+// after it, or len(r) for an unterminated comment. With syn.nestedComments a
+// /* inside the comment opens a nested one that its own */ closes.
+func scanBlockComment(r []rune, i int, syn syntax) int {
+	depth := 0
+	for i+1 < len(r) {
+		switch {
+		case r[i] == '/' && r[i+1] == '*' && (depth == 0 || syn.nestedComments):
+			depth++
+			i += 2
+		case r[i] == '*' && r[i+1] == '/':
+			depth--
+			i += 2
+			if depth == 0 {
+				return i
+			}
+		default:
+			i++
+		}
 	}
-	return i + 2
+	return len(r)
 }
 
 // scanString copies the single-quoted string at r[i] to b and returns the
@@ -417,22 +582,17 @@ func nextRune(r []rune, i int) rune {
 }
 
 // skipSpace returns the position of the first rune at or after r[i] that is
-// neither whitespace nor part of a line (--) or block (/* */) comment.
-func skipSpace(r []rune, i int) int {
+// neither whitespace nor part of a line (--, or # with syn.hashComments) or
+// block (/* */) comment, read with syntax syn.
+func skipSpace(r []rune, i int, syn syntax) int {
 	for i < len(r) {
 		switch {
 		case isSpace(r[i]):
 			i++
-		case r[i] == '-' && i+1 < len(r) && r[i+1] == '-':
-			for i < len(r) && r[i] != '\n' {
-				i++
-			}
+		case r[i] == '-' && i+1 < len(r) && r[i+1] == '-', r[i] == '#' && syn.hashComments:
+			i = scanLineComment(r, i)
 		case r[i] == '/' && i+1 < len(r) && r[i+1] == '*':
-			i += 2
-			for i+1 < len(r) && (r[i] != '*' || r[i+1] != '/') {
-				i++
-			}
-			i += 2
+			i = scanBlockComment(r, i, syn)
 		default:
 			return i
 		}
@@ -460,8 +620,8 @@ func escapeString(r []rune, i int) bool {
 
 // nextWord returns the lowercased word that follows position i in r after any
 // whitespace and comments, or "" if none does.
-func nextWord(r []rune, i int) string {
-	i = skipSpace(r, i)
+func nextWord(r []rune, i int, syn syntax) string {
+	i = skipSpace(r, i, syn)
 	j := i
 	for j < len(r) && isWordRune(r[j]) {
 		j++

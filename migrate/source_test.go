@@ -319,3 +319,25 @@ func TestLoadSortsLargeVersions(t *testing.T) {
 		t.Fatalf("versions = %d, %d, %d; want ascending", migs[0].Version, migs[1].Version, migs[2].Version)
 	}
 }
+
+func TestLoadRejectsOrphanDownFile(t *testing.T) {
+	for name, fsys := range map[string]fstest.MapFS{
+		"down only": {"001_a.down.sql": {Data: []byte("DROP TABLE a;")}},
+		"misnamed up": {
+			"001_a.down.sql":  {Data: []byte("DROP TABLE a;")},
+			"002_b.up.sql":    {Data: []byte("CREATE TABLE b (x int);")},
+			"002_b.down.sql":  {Data: []byte("DROP TABLE b;")},
+			"001_a.up.sql.gz": {Data: []byte("not loaded")},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			migs, err := Load(fsys)
+			if err == nil {
+				t.Fatalf("Load = %+v, nil; want an error for the down file with no up file", migs)
+			}
+			if !strings.Contains(err.Error(), "001_a.down.sql") || !strings.Contains(err.Error(), "no matching up file") {
+				t.Fatalf("error %q does not name 001_a.down.sql as having no up file", err)
+			}
+		})
+	}
+}

@@ -93,6 +93,11 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | Case-insensitive table names | `FeatCaseInsensitiveTableNames` | yes | — | — | yes |
 | `SNAPSHOT` isolation (`liteorm.LevelSnapshot`) | `FeatSnapshotIsolation` | — | — | — | yes |
 | `INSERT … DEFAULT VALUES` (a model with only an auto-increment key) | `FeatInsertDefaultValues` | yes | yes | — (`() VALUES ()`) | yes |
+| Migration scripts: `#` line comments | `FeatHashComment` | — | — (an operator) | yes | — |
+| Migration scripts: `/*! … */` executable comments | `FeatExecutableComment` | — | — | yes | — |
+| Migration scripts: nested block comments | `FeatNestedComment` | — | yes | — | yes |
+| Migration scripts: `[name]` identifiers | `FeatBracketQuote` | yes | — (array subscripts) | — | yes |
+| Migration scripts: `GO` batch separators | `FeatBatchSeparator` | — | — | — | yes |
 | `LISTEN`/`NOTIFY` | — | — | yes | — | — |
 
 A few notes on reading this table:

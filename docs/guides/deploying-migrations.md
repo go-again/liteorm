@@ -50,6 +50,8 @@ log.Printf("applied %d migration(s)", n)
 
 `UpTo(ctx, migs, version)` pins a deploy to a specific version when you want to advance in controlled increments rather than to head.
 
+`Up` runs only the migrations numbered above the applied version: the ledger records one version, not each step that ran. A migration merged with a number below what production already applied is never run, and `Status` reports it as reached. When branches add migrations in parallel, give each a version that sorts after everything deployed (a timestamp version does this), and renumber a merged migration that falls behind before it ships; see [versions below the ledger](migrations.md#versions-below-the-ledger).
+
 ### Several instances booting at once
 
 An application that migrates at startup often has several replicas starting together. On SQLite, Postgres and SQL Server that is safe: each step's transaction serialises the runners, so every version is applied exactly once. On MySQL, and for no-transaction steps, it is not: run migrations from a single deploy step there. See [transactional steps](migrations.md#transactional-steps) for the locking and retry rules.

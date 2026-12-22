@@ -7,7 +7,7 @@ import (
 )
 
 // FuzzSplit checks that split returns what the reference splitter returns, with
-// and without BEGIN … END tracking, for any input.
+// and without BEGIN … END tracking, under each dialect's syntax, for any input.
 func FuzzSplit(f *testing.F) {
 	for _, seed := range []string{
 		"",
@@ -25,15 +25,29 @@ func FuzzSplit(f *testing.F) {
 		"CREATE FUNCTION f() RETURNS int AS 'select 1;' LANGUAGE sql; SELECT 2",
 		"BEGIN; END; begin transaction; end work",
 		"SELECT 'ünïcödé;' ; SELECT \"ü\"; -- ü\n/* ü */ SELECT 1",
+		"SELECT /*+ INDEX(t i) */ 1; /*!40101 SET x=1 */; /*!*/; # it's; a note\nSELECT 2 -- tail\n;",
+		"/* a /* b */ ; c */ SELECT 1; SELECT ARRAY['a]'][1]; SELECT [x;y]",
+		"CREATE TABLE a (x int)\nGO\n  go  \r\nCREATE PROC p AS SELECT 1; SELECT 2\nGo\n'\nGO\n'; /*\nGO\n*/ GOTO x",
+		"/* unterminated /* nested */",
 	} {
 		f.Add(seed)
 	}
+	syntaxes := []syntax{
+		{},                                       // no dialect
+		{brackets: true},                         // SQLite
+		{nestedComments: true},                   // Postgres
+		{hashComments: true, execComments: true}, // MySQL
+		{nestedComments: true, brackets: true, batches: true}, // SQL Server
+		{true, true, true, true, true},
+	}
 	f.Fuzz(func(t *testing.T, sql string) {
-		for _, blocks := range []bool{true, false} {
-			got, gotBody := split(sql, blocks)
-			want, wantBody := splitReference(sql, blocks)
-			if !slices.Equal(got, want) || gotBody != wantBody {
-				t.Fatalf("split(%q, %v) = %q, %d; reference = %q, %d", sql, blocks, got, gotBody, want, wantBody)
+		for _, syn := range syntaxes {
+			for _, blocks := range []bool{true, false} {
+				got, gotBody, gotSeps := split(sql, blocks, syn)
+				want, wantBody, wantSeps := splitReference(sql, blocks, syn)
+				if !slices.Equal(got, want) || gotBody != wantBody || !slices.Equal(gotSeps, wantSeps) {
+					t.Fatalf("split(%q, %v, %+v) = %q, %d, %v; reference = %q, %d, %v", sql, blocks, syn, got, gotBody, gotSeps, want, wantBody, wantSeps)
+				}
 			}
 		}
 	})
@@ -41,11 +55,12 @@ func FuzzSplit(f *testing.F) {
 
 // splitReference is a single-function implementation of split's contract, the
 // oracle FuzzSplit checks split against.
-func splitReference(sql string, blocks bool) (stmts []string, body int) {
+func splitReference(sql string, blocks bool, syn syntax) (stmts []piece, body int, seps []span) {
 	var b strings.Builder
 	body = -1
 	r := []rune(sql)
 	n := len(r)
+	start, end := -1, 0 // the statement's text: its first token to its last
 
 	// Per-statement block tracking for CREATE TRIGGER/PROCEDURE/FUNCTION bodies.
 	words := 0         // words seen in the current statement
@@ -58,23 +73,83 @@ func splitReference(sql string, blocks bool) (stmts []string, body int) {
 	parens := 0        // open parentheses in the current statement
 
 	flush := func() {
-		if s := strings.TrimSpace(b.String()); s != "" {
-			stmts = append(stmts, s)
+		if start >= 0 {
+			stmts = append(stmts, piece{string(r[start:end]), strings.TrimSpace(b.String())})
 			if misread && body < 0 {
 				body = len(stmts) - 1
 			}
 		}
 		b.Reset()
+		start = -1
 		words, kind, blockBody, depth, afterEnd, prev, misread, parens = 0, kindNone, false, 0, false, "", false, 0
+	}
+	// comment returns the end of the block comment at r[i].
+	comment := func(i int) int {
+		level := 0
+		for i < n {
+			if i+1 < n && r[i] == '/' && r[i+1] == '*' && (level == 0 || syn.nestedComments) {
+				level++
+				i += 2
+			} else if i+1 < n && r[i] == '*' && r[i+1] == '/' {
+				level--
+				i += 2
+				if level == 0 {
+					return i
+				}
+			} else {
+				i++
+			}
+		}
+		return n
+	}
+	// skip returns the first position at or after i outside whitespace and
+	// comments.
+	skip := func(i int) int {
+		for i < n {
+			if r[i] == ' ' || r[i] == '\t' || r[i] == '\n' || r[i] == '\r' {
+				i++
+			} else if i+1 < n && r[i] == '-' && r[i+1] == '-' || r[i] == '#' && syn.hashComments {
+				for i < n && r[i] != '\n' {
+					i++
+				}
+			} else if i+1 < n && r[i] == '/' && r[i+1] == '*' {
+				i = comment(i)
+			} else {
+				return i
+			}
+		}
+		return n
+	}
+	next := func(i int) string {
+		i = skip(i)
+		j := i
+		for j < n && isWordRune(r[j]) {
+			j++
+		}
+		return strings.ToLower(string(r[i:j]))
 	}
 
 	for i := 0; i < n; {
 		c := r[i]
+		if syn.batches && (i == 0 || r[i-1] == '\n') {
+			line := i
+			for line < n && r[line] != '\n' {
+				line++
+			}
+			if strings.EqualFold(strings.TrimRight(strings.TrimLeft(string(r[i:line]), " \t"), " \t\r"), "go") {
+				flush()
+				seps = append(seps, span{i, line})
+				i = line
+				continue
+			}
+		}
+		from := i
 		switch {
-		case c == '-' && i+1 < n && r[i+1] == '-':
+		case i+1 < n && c == '-' && r[i+1] == '-' || c == '#' && syn.hashComments:
 			for i < n && r[i] != '\n' {
 				i++
 			}
+			continue
 		case isWordRune(c) && (i == 0 || !isWordRune(r[i-1])):
 			j := i
 			for j < n && isWordRune(r[j]) {
@@ -98,11 +173,11 @@ func splitReference(sql string, blocks bool) (stmts []string, body int) {
 				// AS starts the body, unless it names a transition table
 				// (REFERENCING NEW TABLE AS n) or its body is quoted. An AS
 				// inside parentheses is a cast or an alias, never a body.
-				if !quotedBody(r, skipSpace(r, i)) {
+				if !quotedBody(r, skip(i)) {
 					misread = true
 				}
 			case w == "begin":
-				switch nextWord(r, i) {
+				switch next(i) {
 				case "tran", "transaction", "distributed", "work", "dialog", "conversation":
 				default:
 					depth, misread = depth+1, true
@@ -112,7 +187,7 @@ func splitReference(sql string, blocks bool) (stmts []string, body int) {
 					depth, misread = depth+1, true
 				}
 			case w == "end" && depth > 0:
-				switch nextWord(r, i) {
+				switch next(i) {
 				case "if", "loop", "while", "repeat":
 				default:
 					depth--
@@ -120,12 +195,15 @@ func splitReference(sql string, blocks bool) (stmts []string, body int) {
 			}
 			prev = w
 		case c == '/' && i+1 < n && r[i+1] == '*':
-			i += 2
-			for i+1 < n && (r[i] != '*' || r[i+1] != '/') {
-				i++
+			i = comment(i)
+			text := string(r[from:i])
+			if !syn.execComments || !strings.HasPrefix(text, "/*!") {
+				b.WriteRune(' ') // keep a token boundary where the comment was
+				continue
 			}
-			i += 2
-			b.WriteRune(' ') // keep a token boundary where the comment was
+			inner := strings.TrimLeft(strings.TrimSuffix(strings.TrimPrefix(text, "/*!"), "*/"), "0123456789")
+			b.WriteString(" " + inner + " ")
+			afterEnd = false
 		case c == '\'':
 			afterEnd = false
 			escapes := escapeString(r, i)
@@ -149,7 +227,7 @@ func splitReference(sql string, blocks bool) (stmts []string, body int) {
 				}
 				i++
 			}
-		case c == '"' || c == '`' || c == '[':
+		case c == '"' || c == '`' || c == '[' && syn.brackets:
 			afterEnd = false
 			closer := c
 			if c == '[' {
@@ -191,6 +269,7 @@ func splitReference(sql string, blocks bool) (stmts []string, body int) {
 		case c == ';':
 			i++
 			flush()
+			continue
 		default:
 			switch c {
 			case '(':
@@ -199,10 +278,18 @@ func splitReference(sql string, blocks bool) (stmts []string, body int) {
 				parens--
 			}
 			b.WriteRune(c)
-			afterEnd = afterEnd && (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+			space := c == ' ' || c == '\t' || c == '\n' || c == '\r'
+			afterEnd = afterEnd && space
 			i++
+			if space {
+				continue
+			}
 		}
+		if start < 0 {
+			start = from
+		}
+		end = i
 	}
 	flush()
-	return stmts, body
+	return stmts, body, seps
 }

@@ -45,7 +45,17 @@
 // # Statements
 //
 // A step body is split into statements on top-level ';', ignoring semicolons in
-// strings, quoted identifiers, comments and dollar-quoted bodies. A string ends
+// strings, quoted identifiers, comments and dollar-quoted bodies, and read with
+// the session dialect's lexing: '#' starts a line comment on MySQL, block
+// comments nest on Postgres and SQL Server, and [name] is a quoted identifier
+// on SQLite and SQL Server only (on Postgres '[' is an array subscript). A
+// statement is sent with the comments inside it, so an optimizer hint (/*+ …
+// */) reaches the server, and a MySQL executable comment (/*!40101 SET … */) is
+// SQL, even as a statement of its own; comments between statements are dropped.
+// On SQL Server a line holding only GO (in any case) separates batches, as
+// sqlcmd reads a script: a body with GO lines runs batch by batch, each batch
+// whole, so a CREATE PROCEDURE … AS body or a variable declared earlier in the
+// batch stays together (GO with a repeat count is not supported). A string ends
 // at a quote that is not doubled; in a Postgres escape string (E'…') a
 // backslash also escapes a quote, while a MySQL backslash-escaped quote is
 // misread (write it doubled, or use a StatementBegin block). The BEGIN … END
@@ -56,17 +66,30 @@
 // lines between goose's -- +goose StatementBegin and -- +goose StatementEnd (or
 // sql-migrate's -- +migrate StatementBegin and StatementEnd) run as one
 // statement. The refusal checks still look at each statement inside such a
-// block. The transaction-control checks stop at the block's first CREATE
-// TRIGGER, PROCEDURE or FUNCTION whose body the splitter may misread (a
-// BEGIN … END body, or a T-SQL AS body: an AS outside parentheses not followed
-// by a quote), as that body may hold transaction control of its own; a
-// dollar-quoted or quoted body does not stop them. The
-// PRAGMA foreign_keys check covers every statement of the step, block or not,
-// over a split that ignores BEGIN … END, so it does not depend on reading a
-// body's end correctly (no body can hold that pragma). As in goose, those
-// markers and the section markers are read line by line, so a marker line
+// block, and at each statement of a GO batch. The transaction-control checks
+// stop at the block's first CREATE TRIGGER, PROCEDURE or FUNCTION whose body
+// the splitter may misread (a BEGIN … END body, or a T-SQL AS body: an AS
+// outside parentheses not followed by a quote), as that body may hold
+// transaction control of its own; a dollar-quoted or quoted body does not stop
+// them. The PRAGMA foreign_keys check covers every statement of the step, block
+// or not, over a split that ignores BEGIN … END, so it does not depend on
+// reading a body's end correctly (no body can hold that pragma). As in goose,
+// those markers and the section markers are read line by line, so a marker line
 // inside a string or a dollar-quoted body is still a marker, and an unmatched
 // statement marker is an error.
+//
+// # Versions below the ledger
+//
+// The ledger records one version, the last step applied, not the set of steps
+// that ran. Up runs only the migrations numbered above it, so a migration
+// numbered below the applied version is never run: one merged from a branch
+// after a higher-numbered migration of another branch was deployed, say. It
+// can't be told apart from a step that ran, so [Migrator.Status] reports it
+// Applied, and [Migrator.Down] stepping back past it records its version
+// without its up step ever having run. Number each new migration above every
+// version a database may already have applied (a timestamp version keeps
+// branches apart), and renumber a merged migration that falls below the
+// deployed version before it ships.
 //
 // # Caller-owned transaction
 //
@@ -112,7 +135,13 @@ type Migration struct {
 	upFile, downFile string // source files, set by Load; used in error messages
 }
 
-// Status is a migration plus whether it has been applied.
+// Status is a migration plus whether the ledger has reached its version.
+//
+// Applied reports that the ledger version is at or above Version, so Up does
+// not run the migration. The ledger records a single version, so Applied is
+// also true for a migration numbered below the ledger version that never ran
+// (one added after the ledger passed its number; see "Versions below the
+// ledger" in the package documentation).
 type Status struct {
 	Version uint64
 	Name    string
@@ -177,6 +206,9 @@ func sortMigs(migs []Migration) {
 	slices.SortFunc(migs, func(a, b Migration) int { return cmp.Compare(a.Version, b.Version) })
 }
 
+// syntax returns how the splitter reads the session dialect's SQL.
+func (m *Migrator) syntax() syntax { return syntaxOf(m.sess.Dialect().Features()) }
+
 func (m *Migrator) qi(name string) string {
 	return string(m.sess.Dialect().QuoteIdent(nil, name))
 }
@@ -210,7 +242,9 @@ func (m *Migrator) readLedger(ctx context.Context, sess liteorm.Session) (versio
 	return 0, false, false, rows.Err()
 }
 
-// Up applies every pending migration in version order.
+// Up applies every pending migration in version order: each one numbered
+// above the ledger version. A migration numbered below it is never run (see
+// "Versions below the ledger" in the package documentation).
 func (m *Migrator) Up(ctx context.Context, migs []Migration) (int, error) {
 	return m.UpTo(ctx, migs, ^uint64(0))
 }
@@ -273,7 +307,7 @@ func (m *Migrator) Down(ctx context.Context, migs []Migration) error {
 			return fmt.Errorf("migrate: no migration found for current version %d", cur)
 		}
 		mig := migs[idx]
-		if stmts, err := parseStatements(mig.Down); err == nil && len(stmts) == 0 {
+		if stmts, err := parseStatements(mig.Down, m.syntax()); err == nil && len(stmts) == 0 {
 			return fmt.Errorf("migrate: migration %d (%s) is irreversible (no down)", mig.Version, mig.Name)
 		}
 		if err := m.checkStep(mig, dirDown); err != nil {
@@ -310,7 +344,8 @@ func (m *Migrator) DownTo(ctx context.Context, migs []Migration, target uint64) 
 	}
 }
 
-// Status reports each migration and whether it has been applied.
+// Status reports each migration and whether the ledger has reached its version
+// (see [Status]).
 func (m *Migrator) Status(ctx context.Context, migs []Migration) ([]Status, error) {
 	sortMigs(migs)
 	cur, _, err := m.Version(ctx)
@@ -370,7 +405,7 @@ func (m *Migrator) runStep(ctx context.Context, from, to uint64, body string, no
 		if v != from {
 			return errSkipStep
 		}
-		for _, stmt := range splitStatements(body) {
+		for _, stmt := range splitStatements(body, m.syntax()) {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				return err
 			}
@@ -401,7 +436,7 @@ func (m *Migrator) stepDB(noTx bool) (*liteorm.DB, bool) {
 // connection (see refuseConnScoped), or a statement that cannot work inside the
 // transaction the step would run in (see refuseTxUnsafe).
 func (m *Migrator) checkStep(mig Migration, dir direction) error {
-	checks, err := stepChecks(mig.body(dir))
+	checks, err := stepChecks(mig.body(dir), m.syntax())
 	if err != nil {
 		return fmt.Errorf("migrate: %s: %w", stepLabel(mig, dir), err)
 	}
@@ -437,8 +472,8 @@ func words(stmt string) []string { return strings.Fields(strings.ToLower(stmt)) 
 // object's body (see statement). Every statement of a split that ignores
 // BEGIN … END is checked too, as in a body, so a body whose end is misread (a
 // column named begin, say) cannot hide a PRAGMA foreign_keys after it.
-func stepChecks(body string) ([]stepCheck, error) {
-	stmts, err := parseStatements(body)
+func stepChecks(body string, syn syntax) ([]stepCheck, error) {
+	stmts, err := parseStatements(body, syn)
 	if err != nil {
 		return nil, err
 	}
@@ -448,8 +483,8 @@ func stepChecks(body string) ([]stepCheck, error) {
 			checks = append(checks, stepCheck{c, words(c), i >= s.body})
 		}
 	}
-	for _, f := range splitFlat(body) {
-		checks = append(checks, stepCheck{f, words(f), true})
+	for _, f := range splitFlat(body, syn) {
+		checks = append(checks, stepCheck{f.bare, words(f.bare), true})
 	}
 	return checks, nil
 }
@@ -630,7 +665,7 @@ func (m *Migrator) runDirect(ctx context.Context, from, to uint64, body string) 
 		if err := m.setVersion(ctx, sess, max(from, to), true); err != nil {
 			return err
 		}
-		for _, stmt := range splitStatements(body) {
+		for _, stmt := range splitStatements(body, m.syntax()) {
 			if _, err := sess.ExecContext(ctx, stmt); err != nil {
 				return err // leaves the ledger dirty
 			}

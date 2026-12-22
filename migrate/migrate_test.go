@@ -1,9 +1,16 @@
 package migrate
 
 import (
+	"context"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
+
+	liteorm "liteorm.org"
+	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
 )
 
 func TestSplitStatements(t *testing.T) {
@@ -25,7 +32,7 @@ func TestSplitStatements(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := splitStatements(c.in)
+			got := splitStatements(c.in, syntax{})
 			if !reflect.DeepEqual(got, c.want) {
 				t.Errorf("\n got: %q\nwant: %q", got, c.want)
 			}
@@ -106,7 +113,7 @@ func TestSplitStatementsBlocks(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := splitStatements(c.in); !reflect.DeepEqual(got, c.want) {
+			if got := splitStatements(c.in, syntax{}); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("\n got: %q\nwant: %q", got, c.want)
 			}
 		})
@@ -170,7 +177,7 @@ func TestSplitStatementsBlockDepth(t *testing.T) {
 		{"CASE values in a row", "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO a VALUES (CASE WHEN 1 THEN 2 END, CASE WHEN 1 THEN 3 END); END; SELECT 19;",
 			[]string{"CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO a VALUES (CASE WHEN 1 THEN 2 END, CASE WHEN 1 THEN 3 END); END", "SELECT 19"}},
 		{"END CASE across a comment", "CREATE PROCEDURE p(v int) BEGIN CASE v WHEN 1 THEN SELECT 1; END /* done */ CASE; SELECT 2; END; SELECT 20;",
-			[]string{"CREATE PROCEDURE p(v int) BEGIN CASE v WHEN 1 THEN SELECT 1; END   CASE; SELECT 2; END", "SELECT 20"}},
+			[]string{"CREATE PROCEDURE p(v int) BEGIN CASE v WHEN 1 THEN SELECT 1; END /* done */ CASE; SELECT 2; END", "SELECT 20"}},
 		{"service broker BEGIN DIALOG and CONVERSATION", "CREATE PROCEDURE p AS BEGIN BEGIN DIALOG @h FROM SERVICE s TO SERVICE 't'; BEGIN CONVERSATION TIMER (@h) TIMEOUT = 5; END; SELECT 21;",
 			[]string{"CREATE PROCEDURE p AS BEGIN BEGIN DIALOG @h FROM SERVICE s TO SERVICE 't'; BEGIN CONVERSATION TIMER (@h) TIMEOUT = 5; END", "SELECT 21"}},
 		{"unquoted definer host", "CREATE DEFINER=root@127.0.0.1 TRIGGER tr AFTER INSERT ON t FOR EACH ROW BEGIN SELECT 1; END; SELECT 22;",
@@ -188,7 +195,7 @@ func TestSplitStatementsBlockDepth(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := splitStatements(c.in); !reflect.DeepEqual(got, c.want) {
+			if got := splitStatements(c.in, syntax{}); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("\n got: %q\nwant: %q", got, c.want)
 			}
 		})
@@ -216,7 +223,7 @@ func TestParseStatementsBlockChecks(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			stmts, err := parseStatements(c.in)
+			stmts, err := parseStatements(c.in, syntax{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -230,7 +237,7 @@ func TestParseStatementsBlockChecks(t *testing.T) {
 // TestSplitStatementsDollarInIdentifier: a '$' inside an identifier does not
 // open a dollar quote, so the statement after it still splits off.
 func TestSplitStatementsDollarInIdentifier(t *testing.T) {
-	got := splitStatements("CREATE TABLE a$x$b (id int); SELECT 1;")
+	got := splitStatements("CREATE TABLE a$x$b (id int); SELECT 1;", syntax{})
 	if want := []string{"CREATE TABLE a$x$b (id int)", "SELECT 1"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("\n got: %q\nwant: %q", got, want)
 	}
@@ -281,6 +288,116 @@ func TestRefusalChecks(t *testing.T) {
 		}
 		if got := txUnsafe(w, true) != ""; got != foreignKeysPragmaSet(w) {
 			t.Errorf("txUnsafe(%q, true) = %v, want %v", c.stmt, got, foreignKeysPragmaSet(w))
+		}
+	}
+}
+
+func TestSplitStatementsDialectSyntax(t *testing.T) {
+	var (
+		sqlite   = syntaxOf(sqlgen.SQLite.Features())
+		postgres = syntaxOf(sqlgen.Postgres.Features())
+		mysql    = syntaxOf(sqlgen.MySQL.Features())
+		mssql    = syntaxOf(sqlgen.MSSQL.Features())
+	)
+	cases := []struct {
+		name string
+		syn  syntax
+		in   string
+		want []string
+	}{
+		{"optimizer hint reaches the server", mysql, "SELECT /*+ INDEX(t i) */ a FROM t; SELECT 2;",
+			[]string{"SELECT /*+ INDEX(t i) */ a FROM t", "SELECT 2"}},
+		{"comments inside a statement are kept", postgres, "SELECT a -- the key\n  , b /* and b */ FROM t; -- after\n",
+			[]string{"SELECT a -- the key\n  , b /* and b */ FROM t"}},
+		{"comments before and after a statement are dropped", sqlite, "-- create a\n/* note */ CREATE TABLE a (x int) -- done\n; /* only a comment */;",
+			[]string{"CREATE TABLE a (x int)"}},
+		{"executable comment on MySQL", mysql, "/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE */;\nCREATE TABLE a (x int) /*!50100 ENGINE=InnoDB */;",
+			[]string{"/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE */", "CREATE TABLE a (x int) /*!50100 ENGINE=InnoDB */"}},
+		{"executable comment is a comment elsewhere", postgres, "/*!40101 SET x=1 */;\nSELECT 1;", []string{"SELECT 1"}},
+		{"hash comment on MySQL", mysql, "# it's a note\nSELECT 1; # and; this\nSELECT 2;",
+			[]string{"SELECT 1", "SELECT 2"}},
+		{"hash is an operator on Postgres", postgres, "SELECT 5 # 3; SELECT 2;", []string{"SELECT 5 # 3", "SELECT 2"}},
+		{"nested comment on Postgres", postgres, "/* a /* b */ ; c */ SELECT 1;", []string{"SELECT 1"}},
+		{"nested comment on SQL Server", mssql, "/* a /* b */ ; c */ SELECT 1;", []string{"SELECT 1"}},
+		{"comments don't nest on SQLite", sqlite, "/* a /* b */ SELECT 1; SELECT 2;", []string{"SELECT 1", "SELECT 2"}},
+		{"array subscript on Postgres", postgres, "SELECT ARRAY['a]'][1]; SELECT (ARRAY[';'])[1]; SELECT 2;",
+			[]string{"SELECT ARRAY['a]'][1]", "SELECT (ARRAY[';'])[1]", "SELECT 2"}},
+		{"bracket identifier on SQL Server", mssql, "SELECT [a;b] FROM t; SELECT 2;", []string{"SELECT [a;b] FROM t", "SELECT 2"}},
+		{"bracket identifier on SQLite", sqlite, "SELECT [a;b] FROM t; SELECT 2;", []string{"SELECT [a;b] FROM t", "SELECT 2"}},
+		{"GO separates batches on SQL Server", mssql, "CREATE TABLE a (x int)\nGO\nCREATE TABLE b (y int)\n  go  \r\n",
+			[]string{"CREATE TABLE a (x int)", "CREATE TABLE b (y int)"}},
+		{"a batch runs whole", mssql, "CREATE PROCEDURE p AS\n  SET NOCOUNT ON;\n  SELECT 1;\nGO\nDECLARE @n int = 1;\nSELECT @n;\nGO",
+			[]string{"CREATE PROCEDURE p AS\n  SET NOCOUNT ON;\n  SELECT 1;", "DECLARE @n int = 1;\nSELECT @n;"}},
+		{"GO inside a string, a comment or a longer line", mssql, "SELECT '\nGO\n'; /*\nGO\n*/ SELECT 2;\nGOTO x;\nGO 5",
+			[]string{"SELECT '\nGO\n'", "SELECT 2", "GOTO x", "GO 5"}},
+		{"GO is a word elsewhere", postgres, "SELECT 1\nGO\n;", []string{"SELECT 1\nGO"}},
+		{"comment-only batch", mssql, "-- nothing\nGO\nSELECT 1\nGO\n", []string{"SELECT 1"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := splitStatements(c.in, c.syn); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("\n got: %q\nwant: %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestBatchChecks: the refusal checks see each statement of a GO batch and of
+// a statement with comments, without the comments.
+func TestBatchChecks(t *testing.T) {
+	m := New(liteorm.New(&recQuerier{}, sqlgen.MSSQL))
+	for _, body := range []string{
+		"CREATE TABLE a (x int);\nCOMMIT;\nGO\nSELECT 1\nGO",
+		"/* first */ COMMIT /* then */;",
+	} {
+		err := m.checkStep(Migration{Version: 1, Name: "c", Up: body}, dirUp)
+		if err == nil || !strings.Contains(err.Error(), "the step issues its own COMMIT") {
+			t.Errorf("checkStep(%q) = %v, want a COMMIT refusal", body, err)
+		}
+	}
+	// On MySQL a step runs outside a transaction, where transaction control is
+	// connection-scoped; the check reads the SQL of an executable comment.
+	my := New(liteorm.New(&recQuerier{}, sqlgen.MySQL))
+	if err := my.checkStep(Migration{Version: 1, Name: "c", Up: "/*!40101 COMMIT */;"}, dirUp); err == nil || !strings.Contains(err.Error(), `"COMMIT" is connection-scoped`) {
+		t.Errorf("checkStep on MySQL = %v, want COMMIT refused as connection-scoped", err)
+	}
+	if err := m.checkStep(Migration{Version: 1, Name: "c", Up: "CREATE PROCEDURE p AS\nBEGIN TRY\n  SELECT 1;\nEND TRY\nBEGIN CATCH\n  ROLLBACK;\nEND CATCH\nGO"}, dirUp); err != nil {
+		t.Errorf("a procedure body's ROLLBACK refused: %v", err)
+	}
+}
+
+// TestRunnerSendsDialectStatements: the runner splits a step with its session
+// dialect's syntax and sends each statement with its comments.
+func TestRunnerSendsDialectStatements(t *testing.T) {
+	cases := []struct {
+		d    dialect.Dialect
+		body string
+		want []string
+	}{
+		{sqlgen.MySQL, "# setup\n/*!40101 CREATE TABLE t (x int) */;\nSELECT /*+ NO_ICP(t) */ x FROM t;",
+			[]string{"/*!40101 CREATE TABLE t (x int) */", "SELECT /*+ NO_ICP(t) */ x FROM t"}},
+		{sqlgen.MSSQL, "CREATE TABLE a (x int)\nGO\nCREATE PROCEDURE p AS SELECT 1; SELECT 2;\nGO\n",
+			[]string{"CREATE TABLE a (x int)", "CREATE PROCEDURE p AS SELECT 1; SELECT 2;"}},
+	}
+	ctx := context.Background()
+	for _, c := range cases {
+		q := &recQuerier{}
+		tx, err := liteorm.New(q, c.d).Begin(ctx) // steps run inline, with no ledger read inside a step transaction
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := New(tx)
+		if _, err := m.Up(ctx, []Migration{{Version: 1, Name: "s", Up: c.body}}); err != nil {
+			t.Fatalf("%s: Up: %v", c.d.Name(), err)
+		}
+		var got []string
+		for _, s := range q.stmts {
+			if slices.Contains(c.want, s) {
+				got = append(got, s)
+			}
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: sent %q, want %q among them", c.d.Name(), q.stmts, c.want)
 		}
 	}
 }
