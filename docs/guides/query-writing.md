@@ -33,7 +33,7 @@ err = repo.Update(ctx, &p)
 err = repo.Delete(ctx, p.ID)
 ```
 
-`Insert` reads the generated key back via `RETURNING` where the dialect has it, else `LastInsertId`. The Repo honours each field's [read and write permissions](declaring-models.md): `Insert`, `InsertMany` and `Upsert` leave out a field that is not creatable (`readonly`, gorm `->`, `<-:false` or `<-:update`), so the database fills it with its default, and `Update` leaves out one that is not updatable (`readonly`, gorm `->`, `<-:false` or `<-:create`) and every primary-key column, since the key identifies the row and is never rewritten. A composite key is never auto-increment: `Insert` writes each of its parts. `Insert`, `Upsert` and `Update` return an error for a nil `*T`. The `Update[T]` builder below sets exactly the columns you name. `Get` and `Delete` also take one value per key column for a composite key, in declaration order — `repo.Get(ctx, tenantID, code)`.
+`Insert` reads the generated key back via `RETURNING` where the dialect has it, else `LastInsertId`. An `Upsert` that updates the conflicting row reads back that row's key; one that does nothing, or leaves the row as it was, leaves the model's key as it was. The Repo honours each field's [read and write permissions](declaring-models.md): `Insert`, `InsertMany` and `Upsert` leave out a field that is not creatable (`readonly`, gorm `->`, `<-:false` or `<-:update`), so the database fills it with its default, and `Update` leaves out one that is not updatable (`readonly`, gorm `->`, `<-:false` or `<-:create`) and every primary-key column, since the key identifies the row and is never rewritten. A composite key is never auto-increment: `Insert` writes each of its parts. `Insert`, `Upsert` and `Update` return an error for a nil `*T`. The `Update[T]` builder below sets exactly the columns you name. `Get` and `Delete` also take one value per key column for a composite key, in declaration order — `repo.Get(ctx, tenantID, code)`.
 
 ## Bulk insert
 
@@ -41,6 +41,8 @@ err = repo.Delete(ctx, p.ID)
 
 - On Postgres, on a `*liteorm.DB`, it uses the native `COPY` protocol (pgx `CopyFrom`), streaming the rows over a dedicated framing rather than as `INSERT`s — the fastest way to load rows into Postgres.
 - Everywhere else, and inside a transaction (a `*liteorm.BoundTx`, Postgres included), it falls back to chunked multi-row `VALUES`: one `INSERT` per chunk, each binding at most 900 values to stay under every backend's bind-variable limit.
+
+It is all or nothing on a `*liteorm.DB`: when the rows take more than one `INSERT`, the chunks run in one transaction, so a failing chunk (a unique violation, say) leaves none of the rows behind. Inside your own transaction the chunks run in it, and you decide whether to commit.
 
 It does not read primary keys back, so use `Insert` per row when you need each generated id. The `orm` counterpart, with hooks and timestamps per row, is [`CreateInBatches`](crud.md#batches-createinbatches-and-findinbatches).
 
@@ -66,11 +68,13 @@ To *ignore* a conflicting row instead of updating it — the typed form of `INSE
 err := repo.Upsert(ctx, &seen, query.OnConflict("url").DoNothing()) // first writer wins; dups skipped
 ```
 
+On a [soft-delete](soft-delete.md) model, a unique column constrains only the rows that are not deleted: AutoMigrate gives it a partial unique index (a functional one on MySQL). An `Upsert` whose conflict columns are exactly the columns of such an index targets the live rows only: it renders `ON CONFLICT (cols) WHERE deleted_at IS NULL`, which SQLite and Postgres need to match a partial index, and on SQL Server it adds the same condition to the `MERGE` match. So it updates the live row with that value, and when only a soft-deleted row has it, a new live row goes in and the deleted one is left alone. MySQL's functional index already ignores deleted rows. The soft-delete scope comes from the model's `orm` declaration, for `query.Repo` and the `orm` Repo alike.
+
 For a portable upsert, name the conflict columns and keep them among the columns being inserted. SQL Server's `MERGE` matches rows on the conflict columns of the incoming row, so it needs at least one, and an auto-increment primary key (never inserted) can't be the conflict target there; MySQL needs a conflict column for `.DoNothing()`. `Upsert` returns an error for a shape the backend can't express rather than sending invalid SQL.
 
 ## Multi-row UPDATE and DELETE
 
-The `Repo` writes one row by primary key; `query.Update[T]` and `query.Delete[T]` are the builders for writing *many* rows by condition. `Set`/`SetExpr` assign columns, `Where`/`Filter` scope the statement, and `Exec` returns the number of rows affected: the rows the statement matched, on every backend, including rows whose values it left unchanged. A WHERE-less write is **refused** (add `Where("1 = 1")` to affect every row on purpose).
+The `Repo` writes one row by primary key; `query.Update[T]` and `query.Delete[T]` are the builders for writing *many* rows by condition. `Set`/`SetExpr` assign columns, `Where`/`Filter` scope the statement, and `Exec` returns the number of rows affected: the rows the statement matched, on every backend, including rows whose values it left unchanged. A WHERE-less write is **refused** (add `Where("1 = 1")` to affect every row on purpose), and so is one whose typed filters all match every row, such as an empty `query.And()` or `NotIn()` of an empty list.
 
 ```go
 deactivated, err := query.Update[Product](db).

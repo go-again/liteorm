@@ -21,16 +21,6 @@ type qpItem struct {
 
 func (qpItem) TableName() string { return "qp_items" }
 
-// qpTag is a second table whose columns repeat qp_items' names, so a join
-// projecting both sides yields duplicate column names.
-type qpTag struct {
-	ID     int64
-	ItemID int64
-	Name   string
-}
-
-func (qpTag) TableName() string { return "qp_tags" }
-
 // setupQPItems creates qp_items with ids 1..5 in groups 1,1,2,2,3 and returns
 // a cleanup-registered db handle.
 func setupQPItems(t *testing.T, b liveDB) {

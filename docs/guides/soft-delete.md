@@ -91,6 +91,12 @@ reuse := Post{Title: "Iterators are nice", Slug: "iterators-are-nice"}
 err := posts.Create(ctx, &reuse)
 ```
 
+An `Upsert` on such a unique column (or on the exact columns of a composite `uniqueindex`) targets the same live rows: it updates the live row holding the value, and when only a soft-deleted row holds it, it inserts a new live row and leaves the deleted one alone. On SQLite and Postgres it renders the conflict target as `ON CONFLICT (slug) WHERE deleted_at IS NULL`, the form those databases need to match a partial index; on SQL Server the `MERGE` matches live rows only. See [upsert](query-writing.md#upsert).
+
+```go
+err := posts.Upsert(ctx, &Post{Title: "Iterators, revisited", Slug: "iterators-are-nice"}, query.OnConflict("slug").DoUpdate("title"))
+```
+
 This behavior comes from how `AutoMigrate` emits the index, so models you migrate with it get the fix automatically. See [migrations](migrations.md) for more on how schema is created and kept in sync.
 
 A table whose unique index predates soft delete — created before the model gained its `soft_delete` column, or by another tool — keeps that **full** unique index: `AutoMigrate` doesn't add a second unique index on the same columns or drop the old one. On such a table a soft-deleted value is not reusable. `orm.Diff` reports the full index in `ChangedIndexes`, and `orm.GenerateMigration` emits the `DROP INDEX` + `CREATE UNIQUE INDEX ... WHERE deleted_at IS NULL` that converges it; see [indexes & constraints](indexes-constraints.md#existing-indexes-are-matched-by-definition).
