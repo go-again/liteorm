@@ -32,7 +32,7 @@ The column type follows the codec's storage, not the Go field's type: `json` sto
 | `gob` | BLOB | any gob-encodable Go value |
 | `unixtime` | INTEGER | a `time.Time` as Unix seconds; the zero `time.Time` is stored as `0` and `0` reads back as the zero time, and a nil or zero `*time.Time` is NULL |
 
-A field with a codec is one column whatever its Go type: a struct, `*struct` or `[]struct` field tagged `codec:json` (or gorm `serializer:json`) is stored as JSON in its own column, never taken for an association.
+A field with a codec is one column whatever its Go type: a struct, `*struct` or `[]struct` field tagged `codec:json` (or `gorm:"serializer:json"`) is stored as JSON in its own column, never taken for an association.
 
 A codec naming a name that is not registered is an error, never a silent fallback to the raw value: the model's schema fails to resolve, so every orm call on it (`AutoMigrate`, the `Repo` verbs) returns an error naming the field, and a `query` read or write that touches the field returns an error naming the codec.
 

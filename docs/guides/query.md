@@ -20,7 +20,7 @@ defer db.Close()
 
 ## Your model type
 
-A model is a plain struct. The table name comes from a `TableName() string` method if you define one, otherwise it's the snake_case of the type name — singular by default, or pluralized if you opt in with `orm.UseNamingStrategy(orm.NativePluralNaming)`; `orm.UseNamingStrategy(orm.GormNaming)` gives gorm's exact table and column names instead (both front-ends share these settings). The first token of an `orm:"..."` tag is the column name, and the builder refuses a model whose tag starts with an option (`orm:"pk,autoincrement"`) before running any SQL.
+A model is a plain struct. The table name comes from a `TableName() string` method if you define one, otherwise it's the snake_case of the type name — singular by default, or pluralized if you opt in with `orm.UseNamingStrategy(orm.NativePluralNaming)`; `orm.UseNamingStrategy(orm.GormNaming)` is for a database gorm created (both front-ends share these settings). The first token of an `orm:"..."` tag is the column name, and the builder refuses a model whose tag starts with an option (`orm:"pk,autoincrement"`) before running any SQL.
 
 ```go
 type Product struct {

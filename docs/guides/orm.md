@@ -6,7 +6,7 @@ It shares one core with the explicit [query](query.md) builder, so a value you f
 
 ## A model
 
-A model is an exported struct. Annotate fields with `orm:"..."` tags where you need more than the defaults; `gorm:"..."` tags are read too, so models carried over from gorm work as-is. With no tag, the column is the snake_case of the field, and an `int64` field named `ID` is treated as an auto-increment primary key by convention.
+A model is an exported struct. Annotate fields with `orm:"..."` tags where you need more than the defaults; `gorm:"..."` tags are read too (see [Coming from gorm](from-gorm.md)). With no tag, the column is the snake_case of the field, and an `int64` field named `ID` is treated as an auto-increment primary key by convention.
 
 ```go
 import (
