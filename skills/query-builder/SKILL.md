@@ -109,10 +109,10 @@ query.Select[Product](sess).Filter(query.Exists(anyReview)).All(ctx)
 
 Subquery columns are validated when placed in the predicate, so the error surfaces from the outer terminal before any SQL runs. Placeholders are renumbered correctly per dialect.
 
-To *project* a correlated EXISTS as a boolean column (not filter on it), use `query.ExistsField(alias, sub)` in `Into`, correlating with `EqCol`. It renders a portable `CASE WHEN EXISTS (...) THEN 1 ELSE 0 END`, scanning into a `bool` on every backend:
+To *project* a correlated EXISTS as a boolean column (not filter on it), use `query.ExistsSubquery(alias, sub)` in `Into`, correlating with `EqCol`. It renders a portable `CASE WHEN EXISTS (...) THEN 1 ELSE 0 END`, scanning into a `bool` on every backend:
 
 ```go
-hasReview := query.ExistsField("has_review",
+hasReview := query.ExistsSubquery("has_review",
     query.Select[Review](sess).Filter(
         query.Col[int64]("product_id").EqCol(query.Col[int64]("id").Of("products"))))
 rows, _ := query.Into[Product, row](ctx, query.Select[Product](sess),

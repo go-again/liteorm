@@ -67,7 +67,7 @@ func TestZeroRawSQLPredicates(t *testing.T) {
 		}
 	})
 
-	t.Run("ExistsField correlated projection", func(t *testing.T) {
+	t.Run("ExistsSubquery correlated projection", func(t *testing.T) {
 		yes := &User{Name: "zrs-acct-yes"}
 		no := &User{Name: "zrs-acct-no"}
 		if err := users.Create(ctx, yes); err != nil {
@@ -80,7 +80,7 @@ func TestZeroRawSQLPredicates(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		hasAccount := query.ExistsField("has_account",
+		hasAccount := query.ExistsSubquery("has_account",
 			query.Select[Account](DB).Filter(
 				query.Col[int64]("user_id").EqCol(query.Col[int64]("id").Of("users"))))
 
@@ -96,7 +96,7 @@ func TestZeroRawSQLPredicates(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(rows) != 2 || !rows[0].HasAccount || rows[1].HasAccount {
-			t.Errorf("ExistsField rows = %+v, want yes=true no=false", rows)
+			t.Errorf("ExistsSubquery rows = %+v, want yes=true no=false", rows)
 		}
 	})
 }

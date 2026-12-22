@@ -143,7 +143,7 @@ func escapeLike(s string) string {
 }
 
 // EqCol renders a column-to-column equality (c = other) — for correlating a
-// subquery to its outer query, e.g. inside an ExistsField subquery:
+// subquery to its outer query, e.g. inside the subquery of an ExistsSubquery:
 // Col[int64]("post_id").EqCol(Col[int64]("id").Of("posts")). Only c is validated
 // against the (subquery's) model; other references an outer scope and is emitted
 // as written, so qualify it with Of.

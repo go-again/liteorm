@@ -116,7 +116,7 @@ rows, _ := query.Select[Item](db).Filter(query.Col[string]("id").HasPrefix(idPre
 A boolean column saying whether a correlated subquery matches; see [subqueries: IN and EXISTS](query-joins.md#subqueries-in-and-exists):
 
 ```go
-hasComment := query.ExistsField("has_comment",
+hasComment := query.ExistsSubquery("has_comment",
 	query.Select[Comment](db).Filter(
 		query.Col[int64]("post_id").EqCol(query.Col[int64]("id").Of("posts"))))
 

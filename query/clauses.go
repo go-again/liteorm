@@ -201,7 +201,7 @@ func (b *SelectBuilder[T]) renderClauses(sel *sqlgen.Select, cols map[string]boo
 // Raw[R] remains the escape hatch.
 func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) ([]R, error) {
 	if len(proj) == 0 {
-		return nil, fmt.Errorf("query: Into requires at least one projection field")
+		return nil, fmt.Errorf("query: Into requires at least one projection expression")
 	}
 	cols := columnSet[T]()
 	for _, f := range proj {

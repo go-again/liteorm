@@ -99,7 +99,7 @@ stats, err := query.Into[Product, byCategory](ctx,
 	query.SumAs(query.Col[float64]("price"), "revenue"))
 ```
 
-The aggregate projection helpers are `SumAs`/`AvgAs`/`MinAs`/`MaxAs`/`CountAs(col, alias)`; `Name("col")` projects a plain column and `RawExpr("…")` is the raw escape hatch within a projection. The result struct's columns must match the projection's names and aliases. `Into` is also how you select window functions, scalar subqueries, and `ExistsField` — see [advanced SQL](query-advanced.md) and [joins & subqueries](query-joins.md). For a fully custom shape, [`Raw`](query-raw.md) stays available.
+The aggregate projection helpers are `SumAs`/`AvgAs`/`MinAs`/`MaxAs`/`CountAs(col, alias)`; `Name("col")` projects a plain column and `RawExpr("…")` is the raw escape hatch within a projection. The result struct's columns must match the projection's names and aliases. `Into` is also how you select window functions, scalar subqueries, and `ExistsSubquery` — see [advanced SQL](query-advanced.md) and [joins & subqueries](query-joins.md). For a fully custom shape, [`Raw`](query-raw.md) stays available.
 
 ## See also
 

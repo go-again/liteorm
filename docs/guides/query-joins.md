@@ -57,10 +57,10 @@ reviewed, err := query.Select[Product](db).
 
 `query.Exists` (a predicate for `Filter`) is distinct from the `SelectBuilder.Exists` terminal, which executes the query and returns a `bool`.
 
-To *project* whether a correlated subquery matches as a boolean result column (rather than filter on it), use `query.ExistsField(alias, sub)` in `Into`. Correlate the subquery to the outer row with the typed `EqCol` — `query.Col[V]("inner").EqCol(query.Col[V]("outer").Of("table"))` — instead of a raw `Where`. It renders a portable `CASE WHEN EXISTS (...) THEN 1 ELSE 0 END`, so it scans into a `bool` on every backend, including SQL Server:
+To *project* whether a correlated subquery matches as a boolean result column (rather than filter on it), use `query.ExistsSubquery(alias, sub)` in `Into`. Correlate the subquery to the outer row with the typed `EqCol` — `query.Col[V]("inner").EqCol(query.Col[V]("outer").Of("table"))` — instead of a raw `Where`. It renders a portable `CASE WHEN EXISTS (...) THEN 1 ELSE 0 END`, so it scans into a `bool` on every backend, including SQL Server:
 
 ```go
-hasReview := query.ExistsField("has_review",
+hasReview := query.ExistsSubquery("has_review",
 	query.Select[Review](db).Filter(
 		query.Col[int64]("product_id").EqCol(query.Col[int64]("id").Of("products"))))
 

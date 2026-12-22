@@ -12,7 +12,7 @@ import (
 )
 
 // End-to-end coverage for the typed APIs that replace raw SQL fragments:
-// OnConflict.DoNothing, Update.Inc, PluckExpr, ExistsField, and query.Match
+// OnConflict.DoNothing, Update.Inc, PluckExpr, ExistsSubquery, and query.Match
 // against a real FTS5 table.
 
 func openDB(t *testing.T) *liteorm.DB {
@@ -105,7 +105,7 @@ type ecomment struct {
 
 func (ecomment) TableName() string { return "ecomments" }
 
-func TestExistsField_CorrelatedProjection(t *testing.T) {
+func TestExistsSubquery_CorrelatedProjection(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
 	if err := orm.AutoMigrate[epost](ctx, db); err != nil {
@@ -120,7 +120,7 @@ func TestExistsField_CorrelatedProjection(t *testing.T) {
 	_ = pr.Create(ctx, p2)
 	_ = orm.NewRepo[ecomment](db).Create(ctx, &ecomment{PostID: p1.ID})
 
-	hasComment := query.ExistsField("has_comment",
+	hasComment := query.ExistsSubquery("has_comment",
 		query.Select[ecomment](db).Filter(
 			query.Col[int64]("post_id").EqCol(query.Col[int64]("id").Of("eposts"))))
 

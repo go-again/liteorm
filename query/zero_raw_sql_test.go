@@ -9,7 +9,7 @@ import (
 )
 
 // Tests for the typed predicates and expressions that replace raw Where/Set/RawExpr
-// fragments: Match, HasPrefix/HasSuffix/Contains, EqCol, ExistsField, and
+// fragments: Match, HasPrefix/HasSuffix/Contains, EqCol, ExistsSubquery, and
 // Update.Inc/Dec.
 
 func TestMatchPredicate(t *testing.T) {
@@ -75,9 +75,9 @@ func TestEqColPredicate(t *testing.T) {
 	}
 }
 
-func TestExistsFieldRender(t *testing.T) {
+func TestExistsSubqueryRender(t *testing.T) {
 	lite := mockSession{d: sqlgen.SQLite}
-	f := ExistsField("has_order",
+	f := ExistsSubquery("has_order",
 		Select[tuser](lite).Filter(Col[int64]("id").EqCol(Col[int64]("id").Of("u"))))
 	if f.err != nil {
 		t.Fatalf("construction error: %v", f.err)
