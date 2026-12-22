@@ -29,7 +29,7 @@ func (trigDoc) SearchIndexes() []orm.SearchIndex {
 
 func TestSearchTriggers_AutoSyncOnRawWrites(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "trig.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "trig.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

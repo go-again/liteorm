@@ -97,7 +97,7 @@ func run() error {
 	if os.Getenv("BLOG_DEBUG") != "" { // watch every statement, traced to this file
 		opts = append(opts, liteorm.WithLogger(slog.New(devlog.NewHandler(os.Stderr, nil))))
 	}
-	db, err := sqlite.Open(filepath.Join(dir, "blog.db"), opts...)
+	db, err := sqlite.Open(ctx, filepath.Join(dir, "blog.db"), opts...)
 	if err != nil {
 		return err
 	}

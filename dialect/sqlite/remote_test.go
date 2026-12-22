@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	gosqlite "gosqlite.org"
@@ -81,21 +82,25 @@ func TestRemote_ReadOnlyTxRefused(t *testing.T) {
 // be reached, by a driver that, like quicSQL's, opens a connection without a
 // round trip and has nothing to ping, so the first statement is what fails;
 // "liteormtest-up" connects every connection to one local file.
+// The schemes register once per process; upPath is set by every
+// registerTestSchemes call, so each test connects to a file in its own
+// temporary directory.
 var (
 	registerSchemes sync.Once
-	upPath          string
+	upPath          atomic.Pointer[string]
 	errUnreachable  = errors.New("dial liteormtest-down: connection refused")
 )
 
 func registerTestSchemes(t *testing.T) {
 	t.Helper()
+	path := filepath.Join(t.TempDir(), "up.db")
+	upPath.Store(&path)
 	registerSchemes.Do(func() {
-		upPath = filepath.Join(t.TempDir(), "up.db")
 		gosqlite.RegisterRemoteScheme("liteormtest-down", func(string) (driver.Conn, error) {
 			return downConn{}, nil
 		})
 		gosqlite.RegisterRemoteScheme("liteormtest-up", func(string) (driver.Conn, error) {
-			c, err := gosqlite.NewConnector(gosqlite.BuildDSN(gosqlite.Config{Path: upPath}))
+			c, err := gosqlite.NewConnector(gosqlite.BuildDSN(gosqlite.Config{Path: *upPath.Load()}))
 			if err != nil {
 				return nil, err
 			}
@@ -109,7 +114,7 @@ func registerTestSchemes(t *testing.T) {
 // from Open, not from the first query. A reachable one opens.
 func TestOpen_RemoteConnects(t *testing.T) {
 	registerTestSchemes(t)
-	db, err := sqlite.Open("liteormtest-down://nowhere.invalid:7777/app")
+	db, err := sqlite.Open(t.Context(), "liteormtest-down://nowhere.invalid:7777/app")
 	if err == nil {
 		_ = db.Close()
 		t.Fatal("Open of an unreachable remote DSN succeeded, want an error")
@@ -118,7 +123,7 @@ func TestOpen_RemoteConnects(t *testing.T) {
 		t.Errorf("err = %v, want the connection error", err)
 	}
 
-	db, err = sqlite.Open("liteormtest-up://localhost:7777/app")
+	db, err = sqlite.Open(t.Context(), "liteormtest-up://localhost:7777/app")
 	if err != nil {
 		t.Fatalf("Open of a reachable remote DSN: %v", err)
 	}

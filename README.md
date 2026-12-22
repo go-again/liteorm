@@ -20,7 +20,7 @@ import (
 	"liteorm.org/query"
 )
 
-db, _ := sqlite.Open("app.db")
+db, _ := sqlite.Open(ctx, "app.db")
 defer db.Close()
 
 books, _ := query.Select[Product](db).
@@ -86,7 +86,7 @@ import (
 	"liteorm.org/query"
 )
 
-db, _ := sqlite.Open("app.db")
+db, _ := sqlite.Open(ctx, "app.db")
 defer db.Close()
 
 // Declarative: tag a model, migrate, CRUD.

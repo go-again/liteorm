@@ -22,7 +22,7 @@ func (explUser) TableName() string { return "users" }
 func seedExplain(t *testing.T) (context.Context, *liteorm.DB) {
 	t.Helper()
 	ctx := context.Background()
-	db, err := sqlite.Open(":memory:")
+	db, err := sqlite.Open(t.Context(), ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -38,7 +38,7 @@ func (bitDoc) SearchIndexes() []orm.SearchIndex {
 // the index's own encoding and returns the expected nearest neighbour.
 func TestVector_Encodings(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "enc.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "enc.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

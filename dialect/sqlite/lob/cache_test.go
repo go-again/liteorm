@@ -23,7 +23,7 @@ func TestStoreCache_Evicts(t *testing.T) {
 	const rounds = 20
 	dir := t.TempDir()
 	for i := range rounds {
-		db, err := sqlite.Open(filepath.Join(dir, strconv.Itoa(i)+".db"))
+		db, err := sqlite.Open(t.Context(), filepath.Join(dir, strconv.Itoa(i)+".db"))
 		if err != nil {
 			t.Fatal(err)
 		}

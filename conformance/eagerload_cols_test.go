@@ -109,7 +109,7 @@ func (l *selectLog) take() []string {
 
 func TestEagerLoadColumnsSQLite(t *testing.T) {
 	log := &selectLog{}
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "eagerload.db"), liteorm.WithObserver(log))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "eagerload.db"), liteorm.WithObserver(log))
 	if err != nil {
 		t.Fatal(err)
 	}

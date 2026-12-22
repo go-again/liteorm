@@ -29,7 +29,7 @@ func (intDoc) SearchIndexes() []orm.SearchIndex {
 // integer PKs: an `int` PK must use the rowid-keyed vec0 path end to end.
 func TestSearch_IntPKVector(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "intpk.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "intpk.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

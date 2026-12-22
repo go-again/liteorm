@@ -12,7 +12,7 @@ liteorm opens an encrypted SQLite database through gosqlite's transparent, page-
 ```go
 import "liteorm.org/dialect/sqlite"
 
-db, err := sqlite.OpenEncrypted(path, key) // key is 32 bytes; default Adiantum cipher
+db, err := sqlite.OpenEncrypted(ctx, path, key) // key is 32 bytes; default Adiantum cipher
 // use db as a normal *liteorm.DB: orm.AutoMigrate, orm.NewRepo, query.Select, …
 ```
 
@@ -28,6 +28,7 @@ import (
 )
 
 db, err := sqlite.OpenEncryptedConfig(
+    ctx,
     gosqlite.Config{Path: path, Pragmas: gosqlite.RecommendedPragmas()},
     crypto.Options{Key: key, Cipher: crypto.Adiantum},
 )

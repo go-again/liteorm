@@ -34,7 +34,7 @@ func pragmaText(t *testing.T, db *liteorm.DB, name string) string {
 // openURI opens dsn and closes it when the test ends.
 func openURI(t *testing.T, dsn string) *liteorm.DB {
 	t.Helper()
-	db, err := sqlite.Open(dsn)
+	db, err := sqlite.Open(t.Context(), dsn)
 	if err != nil {
 		t.Fatalf("Open(%q): %v", dsn, err)
 	}
@@ -115,7 +115,7 @@ func TestOpenURI_ReadOnlyMode(t *testing.T) {
 	if !errors.Is(err, liteorm.ErrReadOnly) {
 		t.Errorf("write on mode=ro: %v, want ErrReadOnly", err)
 	}
-	if db, err := sqlite.Open("file:" + filepath.Join(t.TempDir(), "missing.db") + "?mode=ro"); err == nil {
+	if db, err := sqlite.Open(t.Context(), "file:"+filepath.Join(t.TempDir(), "missing.db")+"?mode=ro"); err == nil {
 		_ = db.Close()
 		t.Error("mode=ro opened a file that does not exist")
 	}
@@ -126,7 +126,7 @@ func TestOpenURI_ReadOnlyMode(t *testing.T) {
 func TestOpenURI_UnknownParameter(t *testing.T) {
 	t.Chdir(t.TempDir())
 	dsn := "file:" + filepath.Join(t.TempDir(), "a.db") + "?_busy_timout=100"
-	db, err := sqlite.Open(dsn)
+	db, err := sqlite.Open(t.Context(), dsn)
 	if err == nil {
 		_ = db.Close()
 		t.Fatalf("Open(%q) accepted a misspelled parameter", dsn)

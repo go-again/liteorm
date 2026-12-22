@@ -44,7 +44,7 @@ func run() error {
 	}
 	defer os.RemoveAll(dir)
 
-	db, err := sqlite.Open(filepath.Join(dir, "files.db"))
+	db, err := sqlite.Open(ctx, filepath.Join(dir, "files.db"))
 	if err != nil {
 		return err
 	}

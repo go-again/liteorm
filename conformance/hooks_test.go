@@ -30,7 +30,7 @@ func (m *afModel) AfterFind(_ context.Context, _ *orm.Event[afModel]) error {
 
 func TestAfterFind_AllReadPaths(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "af.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "af.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func (m *svModel) AfterSave(context.Context, *orm.Event[svModel]) error {
 
 func TestSaveHooks_FireOnCreateAndUpdate(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "sv.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "sv.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func (m *colModel) BeforeCreate(_ context.Context, ev *orm.Event[colModel]) erro
 
 func TestEventColumns_ReflectSelect(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "col.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "col.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestEventColumns_ReflectSelect(t *testing.T) {
 // the documented "populated on Create and Update" contract.
 func TestEventColumns_CreatePaths(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "colcreate.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "colcreate.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestEventColumns_CreatePaths(t *testing.T) {
 
 func TestTransaction_CommitAndRollback(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "tx.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "tx.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

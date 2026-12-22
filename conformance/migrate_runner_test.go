@@ -21,7 +21,7 @@ import (
 // left untested: Up/UpTo/Rollback/DownTo/Version/Status and the dirty-ledger refusal.
 func TestMigrateRunnerLifecycle(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "mig.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "mig.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestMigrateRunnerDirty(t *testing.T) {
 
 func openSQLite(t *testing.T) *liteorm.DB {
 	t.Helper()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "mig.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "mig.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +310,7 @@ func TestMigrateConcurrentRunners(t *testing.T) {
 		path := filepath.Join(t.TempDir(), fmt.Sprintf("race%d.db", it))
 		dbs := make([]*liteorm.DB, runners)
 		for i := range dbs {
-			db, err := sqlite.Open(path)
+			db, err := sqlite.Open(t.Context(), path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -492,7 +492,7 @@ func TestMigrateWaitsOutSlowStep(t *testing.T) {
 	// Each runner gets its own pool, pinned to one connection with a short busy
 	// timeout so the wait outlasts it.
 	runner := func() *liteorm.DB {
-		db, err := sqlite.Open(path)
+		db, err := sqlite.Open(t.Context(), path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -611,7 +611,7 @@ func TestMigrateNoTxStepRunsOnOneConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	for it := range 40 {
-		db, err := sqlite.Open(filepath.Join(t.TempDir(), fmt.Sprintf("pool%d.db", it)))
+		db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), fmt.Sprintf("pool%d.db", it)))
 		if err != nil {
 			t.Fatal(err)
 		}

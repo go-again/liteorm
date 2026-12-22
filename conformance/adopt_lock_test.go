@@ -44,7 +44,7 @@ func seedOldItems(t *testing.T, db *liteorm.DB) {
 // BEGIN IMMEDIATE closes.
 func openDeferred(t *testing.T, path string, opts ...liteorm.Option) *liteorm.DB {
 	t.Helper()
-	db, err := sqlite.OpenConfig(gosqlite.Config{Path: path, Pragmas: gosqlite.RecommendedPragmas(), TxLock: "deferred"}, opts...)
+	db, err := sqlite.OpenConfig(t.Context(), gosqlite.Config{Path: path, Pragmas: gosqlite.RecommendedPragmas(), TxLock: "deferred"}, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func openDeferred(t *testing.T, path string, opts ...liteorm.Option) *liteorm.DB
 func openPair(t *testing.T, hooks ...liteorm.Observer) (db, other *liteorm.DB) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "pair.db")
-	other, err := sqlite.Open(path)
+	other, err := sqlite.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func (d tableLockingSQLite) LockTableSQL(t string, mode dialect.LockMode) string
 func openTableLocking(t *testing.T, hook func(ev *liteorm.QueryEvent), extra ...liteorm.Observer) (db, other *liteorm.DB, stmts *[]string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tablelock.db")
-	other, err := sqlite.Open(path)
+	other, err := sqlite.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +366,7 @@ func (otherSchemaSQLite) SchemaTablesQuery() string {
 // general table listing stays complete.
 func TestAdoptChecksDefaultSchemaOnly(t *testing.T) {
 	ctx := context.Background()
-	base, err := sqlite.Open(filepath.Join(t.TempDir(), "schema.db"))
+	base, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "schema.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

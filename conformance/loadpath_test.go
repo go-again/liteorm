@@ -56,7 +56,7 @@ func openNested(t *testing.T, models ...func(context.Context) error) {
 
 func TestNestedLoadPath(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "nested.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "nested.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestNestedLoadPath(t *testing.T) {
 
 func TestSelfReferentialLoadPath(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "tree.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "tree.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

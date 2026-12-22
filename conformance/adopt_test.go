@@ -57,7 +57,7 @@ func (apChild) PreviousTableNames() []string { return []string{"ap_old_children"
 var apTables = []string{"ap_children", "ap_old_children", "ap_parents", "ap_old_parents"}
 
 func TestAdoptPreviousTableSQLite(t *testing.T) {
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "adopt.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "adopt.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestAdoptPreviousTableRules(t *testing.T) {
 	ctx := context.Background()
 	open := func(t *testing.T) *liteorm.DB {
 		t.Helper()
-		db, err := sqlite.Open(filepath.Join(t.TempDir(), "adopt.db"))
+		db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "adopt.db"))
 		if err != nil {
 			t.Fatal(err)
 		}

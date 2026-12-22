@@ -62,7 +62,7 @@ func openDB() (*liteorm.DB, conformance.BackendID, func() error, error) {
 		if err != nil {
 			return nil, conformance.BackendSQLite, func() error { return nil }, err
 		}
-		db, err := sqlite.Open(filepath.Join(dir, "suite.db"))
+		db, err := sqlite.Open(ctx, filepath.Join(dir, "suite.db"))
 		return db, conformance.BackendSQLite, func() error { _ = db.Close(); return os.RemoveAll(dir) }, err
 	}
 }

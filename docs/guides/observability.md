@@ -14,7 +14,7 @@ type Observer interface {
 `BeforeQuery` runs before the statement and may return a derived context carrying per-statement state — an open trace span, a start marker — which is threaded into the executed statement and back to `AfterQuery`. `AfterQuery` runs after, with the event's `Duration`, `Rows`, and `Err` filled in. Register observers at construction; they compose as an onion (before in order, after in reverse):
 
 ```go
-db, _ := sqlite.Open("app.db", liteorm.WithObserver(metrics, tracing))
+db, _ := sqlite.Open(ctx, "app.db", liteorm.WithObserver(metrics, tracing))
 ```
 
 The `QueryEvent` carries `Op`, a `liteorm.QueryOp` (`liteorm.OpQuery` for a query, `liteorm.OpExec` for a statement), `SQL`, `Args`, `Start`, `Duration`, `Rows` (rows affected for an Exec; `-1` for a query), and `Err`.
@@ -66,7 +66,7 @@ func (m metrics) AfterQuery(_ context.Context, ev *liteorm.QueryEvent) {
 `ev.Op` is one of two constants — `liteorm.OpQuery` (a `SELECT`, or a `RETURNING` write read back) or `liteorm.OpExec` (an `INSERT`/`UPDATE`/`DELETE`/DDL) — and its `String()` form (`query` or `exec`) is safe as a low-cardinality label; **never** label by `ev.SQL` or `ev.Args`, which are unbounded. Register it at open time:
 
 ```go
-db, _ := sqlite.Open("app.db", liteorm.WithObserver(newMetrics(prometheus.DefaultRegisterer)))
+db, _ := sqlite.Open(ctx, "app.db", liteorm.WithObserver(newMetrics(prometheus.DefaultRegisterer)))
 ```
 
 If you also want rows-affected as a metric, `ev.Rows` holds the count for an exec (and `-1` for a query — skip it then).

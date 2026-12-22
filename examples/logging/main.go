@@ -46,7 +46,7 @@ func run() error {
 	// Color is on by default for a real terminal; this example forces it off so
 	// the captured output stays clean. (Set NO_COLOR=1 to disable globally.)
 	fmt.Println("── colored/plain dev handler (liteorm.org/log) ──")
-	db, err := sqlite.Open(path, liteorm.WithLogger(
+	db, err := sqlite.Open(ctx, path, liteorm.WithLogger(
 		slog.New(devlog.NewHandler(os.Stdout, &devlog.Options{NoColor: true}))))
 	if err != nil {
 		return err
@@ -64,7 +64,7 @@ func run() error {
 	// ---- 2. Structured slog (JSON) — same events, machine-readable ----
 	fmt.Println("\n── structured slog JSON handler ──")
 	jsonLog := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	db2, err := sqlite.Open(filepath.Join(dir, "app2.db"), liteorm.WithLogger(jsonLog))
+	db2, err := sqlite.Open(ctx, filepath.Join(dir, "app2.db"), liteorm.WithLogger(jsonLog))
 	if err != nil {
 		return err
 	}
@@ -76,7 +76,7 @@ func run() error {
 
 	// ---- 3. Redacting argument values ----
 	fmt.Println("\n── args redacted (WithLogArgs(false)) ──")
-	db3, _ := sqlite.Open(filepath.Join(dir, "app3.db"),
+	db3, _ := sqlite.Open(ctx, filepath.Join(dir, "app3.db"),
 		liteorm.WithLogger(slog.New(devlog.NewHandler(os.Stdout, &devlog.Options{NoColor: true}))),
 		liteorm.WithLogArgs(false))
 	defer db3.Close()

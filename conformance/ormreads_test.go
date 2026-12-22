@@ -162,7 +162,7 @@ var ormReadTables = []string{
 }
 
 func TestORMReadsSQLite(t *testing.T) {
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "reads.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "reads.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

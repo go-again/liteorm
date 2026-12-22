@@ -64,7 +64,7 @@ func TestAccessors_SessionKinds(t *testing.T) {
 	defer func() { _ = release() }()
 	check("Pin", bound, false, false)
 
-	other, err := sqlite.Open(filepath.Join(t.TempDir(), "other.db"))
+	other, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "other.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

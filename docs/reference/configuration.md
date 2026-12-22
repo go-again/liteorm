@@ -27,7 +27,7 @@ import (
 )
 
 h := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug})
-db, err := sqlite.Open("app.db", liteorm.WithLogger(slog.New(h)))
+db, err := sqlite.Open(ctx, "app.db", liteorm.WithLogger(slog.New(h)))
 ```
 
 ### WithLogArgs
@@ -35,7 +35,7 @@ db, err := sqlite.Open("app.db", liteorm.WithLogger(slog.New(h)))
 Bind-argument values are shown by default, which is what makes a logged statement traceable. When a statement carries secrets — a password hash, a token — pass `false` so the log records the argument count instead of the values.
 
 ```go
-db, err := sqlite.Open("app.db",
+db, err := sqlite.Open(ctx, "app.db",
 	liteorm.WithLogger(logger),
 	liteorm.WithLogArgs(false), // log "3 args", never the values
 )
@@ -48,7 +48,7 @@ This flag redacts the statement **log** only. An observer still receives the rea
 An observer wraps statement execution with `BeforeQuery` / `AfterQuery`. Register one or more; they compose as an onion — `BeforeQuery` in registration order, `AfterQuery` in reverse — and fire on both the `*DB` and any transaction started from it.
 
 ```go
-db, err := sqlite.Open("app.db", liteorm.WithObserver(metrics, tracing))
+db, err := sqlite.Open(ctx, "app.db", liteorm.WithObserver(metrics, tracing))
 ```
 
 See [Observability](../guides/observability.md) for full metrics and tracing recipes.

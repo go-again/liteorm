@@ -5,7 +5,7 @@ The `liteorm.org/dialect/sqlite/vault` package stores a SQLite database in a [go
 ```go
 import "liteorm.org/dialect/sqlite/vault"
 
-db, err := vault.Open("app.db") // compressed at the default level, live
+db, err := vault.Open(ctx, "app.db") // compressed at the default level, live
 if err != nil {
 	return err
 }
@@ -20,6 +20,7 @@ orm.NewRepo[Note](db).Create(ctx, &Note{…})
 
 ```go
 db, err := vault.OpenConfig(
+	ctx,
 	gosqlite.Config{Path: "app.db", Pragmas: gosqlite.RecommendedPragmas()},
 	vault.Options{Level: vault.CompressionBest, Key: key}, // compressed AND encrypted
 )

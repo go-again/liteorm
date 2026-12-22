@@ -49,7 +49,7 @@ func f32blob(v ...float32) []byte {
 
 func openRB(t *testing.T) (context.Context, *liteorm.DB) {
 	t.Helper()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "rb.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "rb.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

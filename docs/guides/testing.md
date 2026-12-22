@@ -9,7 +9,7 @@ Open an in-memory database with the literal path `:memory:` — no file, nothing
 ```go
 func newTestDB(t *testing.T) *liteorm.DB {
 	t.Helper()
-	db, err := sqlite.Open(":memory:")
+	db, err := sqlite.Open(t.Context(), ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

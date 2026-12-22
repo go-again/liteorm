@@ -15,7 +15,7 @@ import (
 // complexquery_test.go.
 func TestTypedClausesLive(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "tc.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "tc.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -133,7 +133,7 @@ var ocTables = []string{
 }
 
 func TestORMConsistencySQLite(t *testing.T) {
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "consistency.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "consistency.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

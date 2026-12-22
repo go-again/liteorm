@@ -17,7 +17,7 @@ import (
 
 func openDB(t *testing.T) *liteorm.DB {
 	t.Helper()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "zrs.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "zrs.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

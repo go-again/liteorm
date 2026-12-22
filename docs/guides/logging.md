@@ -18,7 +18,7 @@ import (
 	devlog "liteorm.org/log"
 )
 
-db, _ := sqlite.Open("app.db", liteorm.WithLogger(slog.New(devlog.NewHandler(os.Stderr, nil))))
+db, _ := sqlite.Open(ctx, "app.db", liteorm.WithLogger(slog.New(devlog.NewHandler(os.Stderr, nil))))
 ```
 
 Output looks like:
@@ -45,7 +45,7 @@ The handler keeps the attributes you attach to the logger. Attributes from `logg
 
 ```go
 lg := slog.New(devlog.NewHandler(os.Stderr, nil)).With("req", reqID)
-db, _ := sqlite.Open("app.db", liteorm.WithLogger(lg))
+db, _ := sqlite.Open(ctx, "app.db", liteorm.WithLogger(lg))
 // 15:04:05.123 [liteorm] 14µs  SELECT … args=[300] req=42 (examples/blog/main.go:60)
 ```
 
@@ -55,7 +55,7 @@ For machine-readable logs, pass any standard slog handler — LiteORM emits the 
 
 ```go
 jsonLog := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
-db, _ := sqlite.Open("app.db", liteorm.WithLogger(jsonLog))
+db, _ := sqlite.Open(ctx, "app.db", liteorm.WithLogger(jsonLog))
 ```
 
 ```json
@@ -82,7 +82,7 @@ if os.Getenv("APP_DEBUG") != "" {
 } else {
 	lg = slog.New(slog.NewJSONHandler(os.Stderr, nil)) // info+ only
 }
-db, _ := sqlite.Open("app.db", liteorm.WithLogger(lg))
+db, _ := sqlite.Open(ctx, "app.db", liteorm.WithLogger(lg))
 ```
 
 ## Argument values and secrets
@@ -90,7 +90,7 @@ db, _ := sqlite.Open("app.db", liteorm.WithLogger(lg))
 By default the bind argument *values* are logged — that is what makes a statement traceable and reproducible. If some statements carry secrets and you log at debug in a sensitive environment, redact the values (only the count is logged) with `liteorm.WithLogArgs(false)`:
 
 ```go
-db, _ := sqlite.Open("app.db", liteorm.WithLogger(slog.New(devlog.NewHandler(os.Stderr, nil))), liteorm.WithLogArgs(false))
+db, _ := sqlite.Open(ctx, "app.db", liteorm.WithLogger(slog.New(devlog.NewHandler(os.Stderr, nil))), liteorm.WithLogArgs(false))
 ```
 
 Large bind values are bounded automatically: a `string` over 256 bytes is truncated to a preview with a byte-count marker, and a `[]byte` over 256 bytes is replaced with a `<N bytes>` summary — so a statement that binds a multi-megabyte blob or text never dumps the whole payload into the log. One consequence for a custom slog handler: an over-cap `[]byte` arrives as that summary *string*, not as `[]byte`, so don't assume blob args keep their Go type. Streamed large-object content never appears at all — an `orm.LOB` field binds an id, not the bytes.

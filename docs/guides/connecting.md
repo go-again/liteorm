@@ -11,13 +11,13 @@ var db *liteorm.DB
 var err error
 
 // one of:
-db, err = sqlite.Open("app.db")                          // path (or ":memory:")
+db, err = sqlite.Open(ctx, "app.db")                     // path (or ":memory:")
 db, err = postgres.Open(ctx, "postgres://…")             // DSN
 db, err = mysql.Open(ctx, "user:pass@tcp(host:3306)/db") // DSN
 db, err = mssql.Open(ctx, "sqlserver://…")               // DSN
 ```
 
-Always `defer db.Close()` once you have a handle, and check the error. Every backend connects before `Open` returns: Postgres, MySQL and SQL Server ping the server, a local SQLite open applies its pragmas on a first connection, and a remote [quicSQL](#remote-quicsql) DSN runs a first statement on the server. So a bad DSN, wrong credentials, an unreachable server or an unopenable file is an error from `Open`, not from the first query. `sqlite.WrapDB`, which adapts a `*sql.DB` you opened yourself, does not connect.
+Always `defer db.Close()` once you have a handle, and check the error. Every backend connects before `Open` returns: Postgres, MySQL and SQL Server ping the server, a local SQLite open applies its pragmas on a first connection, and a remote [quicSQL](#remote-quicsql) DSN runs a first statement on the server. So a bad DSN, wrong credentials, an unreachable server or an unopenable file is an error from `Open`, not from the first query. The `ctx` passed to `Open` bounds that step: a context that is already done fails `Open` before anything is opened or created, and one that ends while `Open` connects stops it where the driver can stop: for a local SQLite database the file open and its pragmas run to completion, and the check statement after them is interrupted. The handle does not keep the context; each later call takes its own. `sqlite.WrapDB`, which adapts a `*sql.DB` you opened yourself, does not connect.
 
 ## SQLite
 
@@ -26,7 +26,7 @@ The SQLite backend wraps the pure-Go driver [gosqlite.org](https://pkg.go.dev/go
 ```go
 import "liteorm.org/dialect/sqlite"
 
-db, err := sqlite.Open("app.db")
+db, err := sqlite.Open(ctx, "app.db")
 if err != nil {
 	log.Fatal(err)
 }
@@ -36,21 +36,21 @@ defer db.Close()
 The path may also be a SQLite `file:` URI. Its path is percent-decoded (`file:my%20app.db`, `file:///var/lib/app.db`), and its query parameters configure the database instead of becoming part of the file name: SQLite's own (`mode=ro`, `cache=shared`, `vfs=…`, `immutable=1`) and the driver's (`_txlock`, `_pragma=name(value)`, `_time_format`, `_timezone`, and shorthand pragma flags such as `_busy_timeout` or `_fk`). The preset still applies, except that a pragma the URI sets keeps the URI's value and `_txlock` replaces the `BEGIN IMMEDIATE` default. A parameter the driver doesn't know (a misspelling such as `_busy_timout`) is an error from `Open`, not silently ignored; add `_strict=0` to accept unknown parameters. An in-memory URI (`file::memory:`, or `mode=memory` without `cache=shared`) behaves like `":memory:"` below.
 
 ```go
-db, err := sqlite.Open("file:app.db?mode=ro&_pragma=busy_timeout(10000)")
+db, err := sqlite.Open(ctx, "file:app.db?mode=ro&_pragma=busy_timeout(10000)")
 ```
 
 For full control over the underlying driver — a custom VFS, your own pragmas, connection pooling — pass a `gosqlite.Config` to `OpenConfig`:
 
 ```go
-db, err := sqlite.OpenConfig(cfg) // cfg is a gosqlite.Config
+db, err := sqlite.OpenConfig(ctx, cfg) // cfg is a gosqlite.Config
 ```
 
 The other SQLite entry points return the same `*liteorm.DB`:
 
 | Entry point | Opens |
 | --- | --- |
-| `sqlite.OpenEncrypted(path, key)` / `sqlite.OpenEncryptedConfig(cfg, copts)` | a database encrypted at rest, with a 32-byte key or full cipher options; see [Encryption](encryption.md) |
-| `vault.Open(path)` / `vault.OpenConfig(cfg, vopts)` | a compressed and/or encrypted single-file container, from `liteorm.org/dialect/sqlite/vault`; see [Vault](vault.md) |
+| `sqlite.OpenEncrypted(ctx, path, key)` / `sqlite.OpenEncryptedConfig(ctx, cfg, copts)` | a database encrypted at rest, with a 32-byte key or full cipher options; see [Encryption](encryption.md) |
+| `vault.Open(ctx, path)` / `vault.OpenConfig(ctx, cfg, vopts)` | a compressed and/or encrypted single-file container, from `liteorm.org/dialect/sqlite/vault`; see [Vault](vault.md) |
 | `sqlite.Wrap(g)` | a `*gosqlite.DB` you opened yourself, typically through a VFS package; returns no error |
 | `sqlite.WrapDB(db)` | a `*sql.DB` on a remote quicSQL server, for mTLS or keyring auth; returns no error (see below) |
 
@@ -59,7 +59,7 @@ The other SQLite entry points return the same `*liteorm.DB`:
 Pass `":memory:"` as the path for an in-process database that lives as long as the handle. Every pooled connection of that handle shares it, a second `Open(":memory:")` gets its own empty database, and `Close` releases it. It needs no file, enforces foreign keys and waits on a busy lock like a file database, and is the fast, isolated default for tests:
 
 ```go
-db, err := sqlite.Open(":memory:")
+db, err := sqlite.Open(ctx, ":memory:")
 ```
 
 See [Testing](testing.md) for the one-database-per-test pattern built on this.
@@ -71,7 +71,7 @@ The same backend can connect to a remote SQLite server — [quicSQL](https://qui
 ```go
 import _ "quicsql.net/client/sqldriver"
 
-db, err := sqlite.Open("quicsql://host:7777/app?transport=h2&token=…")
+db, err := sqlite.Open(ctx, "quicsql://host:7777/app?transport=h2&token=…")
 ```
 
 Your models and queries are unchanged. See [Remote SQLite with quicSQL](quicsql.md) for mTLS / keyring auth (`sqlite.WrapDB`) and which features work over the wire.
@@ -117,7 +117,7 @@ db, err := mssql.Open(ctx, "sqlserver://user:pass@host:1433?database=dbname&encr
 Every `Open` variant takes a trailing `...liteorm.Option`, so cross-cutting concerns are configured the same way on every backend. The common ones attach a logger, attach an [observer](observability.md), or keep bound argument values out of the statement log:
 
 ```go
-db, err := sqlite.Open("app.db",
+db, err := sqlite.Open(ctx, "app.db",
 	liteorm.WithLogger(slog.Default()), // slog statement logging
 	liteorm.WithObserver(metrics),      // one seam around every statement
 	liteorm.WithLogArgs(false),         // log the argument count, not the values
@@ -139,7 +139,7 @@ db, err := mysql.Open(ctx, dsn,
 Without it, the MySQL and SQL Server backends keep `database/sql`'s default pool settings. Postgres also reads its pgxpool sizing from the DSN (`pool_max_conns`, `pool_min_conns`, …), which `WithPool` overrides where its values are non-zero, and `postgres.Pool` returns the pool. pgx has no idle cap — it keeps released connections idle up to the maximum and closes them after their idle time (`pool_max_conn_idle_time`) — so `maxIdle` has no effect on Postgres. `db.Stats()` reports the resulting pool on every backend. On SQLite, `OpenConfig` takes a `gosqlite.Config` for a custom VFS or explicit pragma and pool control; `WithPool` overrides its pool fields where its values are non-zero:
 
 ```go
-db, err := sqlite.OpenConfig(gosqlite.Config{
+db, err := sqlite.OpenConfig(ctx, gosqlite.Config{
 	Path:    "app.db",
 	Pragmas: gosqlite.RecommendedPragmas(),
 }, liteorm.WithLogger(logger))

@@ -87,7 +87,7 @@ func (GtEmbed) TableName() string { return "gt_embeds" }
 var gormTagTables = []string{"gt_perms", "gt_checks", "gt_embeds", "gt_assigned", "gt_texts"}
 
 func TestGormTagsSQLite(t *testing.T) {
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "gormtags.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "gormtags.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

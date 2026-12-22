@@ -28,7 +28,7 @@ func (nmNote) SearchIndexes() []orm.SearchIndex {
 // column.
 func TestFullTextNoMigrateColumn(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "nm.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "nm.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

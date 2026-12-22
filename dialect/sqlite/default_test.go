@@ -34,7 +34,7 @@ func TestSchemaOfType(t *testing.T) {
 
 // TestStats checks the portable pool-stats accessor on the SQLite backend.
 func TestStats(t *testing.T) {
-	db, err := sqlite.Open(":memory:")
+	db, err := sqlite.Open(t.Context(), ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ type swatch struct {
 func (swatch) TableName() string { return "swatches" }
 
 func TestAutoMigrateStringDefault(t *testing.T) {
-	db, err := sqlite.Open(":memory:")
+	db, err := sqlite.Open(t.Context(), ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

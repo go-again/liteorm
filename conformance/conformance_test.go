@@ -47,7 +47,7 @@ func TestSQLite(t *testing.T) {
 		Name:   "sqlite",
 		Schema: sqliteSchema,
 		Open: func() (*liteorm.DB, error) {
-			return sqlite.Open(filepath.Join(t.TempDir(), "conf.db"))
+			return sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "conf.db"))
 		},
 	})
 }

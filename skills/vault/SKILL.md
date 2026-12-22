@@ -8,7 +8,7 @@ description: Use when storing a whole SQLite database compressed and/or encrypte
 Import `liteorm.org/dialect/sqlite/vault`. It stores a SQLite database in a gosqlite `vfs/vault` container — one file that is, independently, compressed and/or encrypted at rest. The database is queried **live in place** with **per-transaction durability** (a crash leaves the last committed state). The returned `*liteorm.DB` is used exactly like one from `sqlite.Open` (read-write transactions begin with `BEGIN IMMEDIATE` unless `gosqlite.Config.TxLock` is set).
 
 ```go
-db, err := vault.Open("app.db")  // compressed at the default level, live
+db, err := vault.Open(ctx, "app.db")  // compressed at the default level, live
 if err != nil {
     return err
 }
@@ -21,6 +21,7 @@ defer db.Close()
 import gosqlite "gosqlite.org"
 
 db, err := vault.OpenConfig(
+    ctx,
     gosqlite.Config{Path: "app.db", Pragmas: gosqlite.RecommendedPragmas()},
     vault.Options{Level: vault.CompressionBest, Key: key}, // both; Level alone = compress, Key alone = encrypt
 )

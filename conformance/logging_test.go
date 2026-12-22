@@ -28,7 +28,7 @@ func TestStatementLogging(t *testing.T) {
 	ctx := context.Background()
 	var buf bytes.Buffer
 	// Colorless dev handler at debug, capturing into buf.
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "log.db"),
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "log.db"),
 		liteorm.WithLogger(slog.New(liteormlog.NewHandler(&buf, &liteormlog.Options{NoColor: true}))))
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +57,7 @@ func TestStatementLogging(t *testing.T) {
 
 	// With the logger above debug, nothing is logged.
 	buf.Reset()
-	silent, _ := sqlite.Open(filepath.Join(t.TempDir(), "silent.db"),
+	silent, _ := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "silent.db"),
 		liteorm.WithLogger(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))))
 	defer silent.Close()
 	_, _ = silent.ExecContext(ctx, "SELECT 1")

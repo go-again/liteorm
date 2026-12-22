@@ -22,7 +22,7 @@ func (Sale) TableName() string { return "sales" }
 // database, including placeholder renumbering across the projection and the WHERE.
 func TestWindowAndScalarSubqueryLive(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "win.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "win.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

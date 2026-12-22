@@ -20,7 +20,7 @@ func (User) TableName() string { return "users" }
 
 func openUsers(t *testing.T) *liteorm.DB {
 	t.Helper()
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "u.db"))
+	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "u.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
