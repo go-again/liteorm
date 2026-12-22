@@ -267,16 +267,24 @@ func (u AutoTimeUnit) Unix(t time.Time) int64 {
 	return t.Unix()
 }
 
-// ParseAutoTime reads an autocreatetime or autoupdatetime option: a flag value
-// (see ParseFlag) turns it on in seconds or off, and milli or nano turn it on
-// in that unit; unit reports whether the value named one. Any other value is
-// an error.
-func ParseAutoTime(o Option) (on bool, u AutoTimeUnit, unit bool, err error) {
+// ParseAutoTime reads an autocreatetime or autoupdatetime option of a tag of
+// the given kind; unit reports whether its value named a unit. In a db or orm
+// tag, a flag value (see ParseFlag) turns it on in seconds or off, milli or nano
+// turn it on in that unit, and any other value is an error. A gorm tag reads it
+// as GORM does, never with an error: the option is on unless TagKind.Flag reads
+// it as off, and then milli or nano select that unit and any other value
+// seconds.
+func ParseAutoTime(kind TagKind, o Option) (on bool, u AutoTimeUnit, unit bool, err error) {
+	if kind == TagGorm && !kind.Flag(o) {
+		return false, AutoTimeSeconds, false, nil
+	}
 	switch {
 	case strings.EqualFold(o.Value, AutoTimeMilli):
 		return true, AutoTimeMillis, true, nil
 	case strings.EqualFold(o.Value, AutoTimeNano):
 		return true, AutoTimeNanos, true, nil
+	case kind == TagGorm:
+		return true, AutoTimeSeconds, false, nil
 	}
 	on, err = ParseFlag(o.Value, o.HasValue)
 	if err != nil {

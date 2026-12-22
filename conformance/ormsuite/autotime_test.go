@@ -173,3 +173,49 @@ func TestAutoTimeNotByNameUnderNativeNaming(t *testing.T) {
 		t.Errorf("untagged stamps under NativeNaming = %+v, %v; want none", got, err)
 	}
 }
+
+// GormFlagStamp turns its stamps on and off with values GORM reads as a flag:
+// any value but an empty one and false sets it, so 0, off and no stamp.
+type GormFlagStamp struct {
+	ID        int64
+	Name      string
+	Made      *time.Time `gorm:"autoCreateTime:0"`
+	MadeSec   int64      `gorm:"autoCreateTime:off"`
+	Touched   *time.Time `gorm:"autoUpdateTime:no"`
+	Unstamped *time.Time `gorm:"autoCreateTime:"`
+	Off       *time.Time `gorm:"autoCreateTime:false"`
+}
+
+func (GormFlagStamp) TableName() string { return "gorm_flag_stamps" }
+
+func TestGormAutoTimeFlagValues(t *testing.T) {
+	ctx := context.Background()
+	migrateFresh(t, GormFlagStamp{})
+	repo := orm.NewRepo[GormFlagStamp](DB)
+
+	from := time.Now()
+	s := &GormFlagStamp{Name: "flags"}
+	if err := repo.Create(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	to := time.Now()
+	got, err := repo.Get(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inRange := func(v *time.Time) bool {
+		return v != nil && !v.Before(from.Add(-time.Second)) && !v.After(to.Add(time.Second))
+	}
+	if !inRange(got.Made) {
+		t.Errorf("autoCreateTime:0: Made = %v, want a time between %v and %v", got.Made, from, to)
+	}
+	if !inWindow(got.MadeSec, from, to, 1) {
+		t.Errorf("autoCreateTime:off: MadeSec = %d, want the Unix time in seconds between %v and %v", got.MadeSec, from, to)
+	}
+	if !inRange(got.Touched) {
+		t.Errorf("autoUpdateTime:no: Touched = %v, want a time between %v and %v", got.Touched, from, to)
+	}
+	if got.Unstamped != nil || got.Off != nil {
+		t.Errorf("autoCreateTime: and autoCreateTime:false stamped %v and %v, want neither", got.Unstamped, got.Off)
+	}
+}

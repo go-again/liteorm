@@ -18,8 +18,9 @@ func taggedModel(tag string) reflect.Type {
 	})
 }
 
-// TestUniqueFlagValues: unique is a flag in both tags; a value that is not a
-// boolean is an error that points at uniqueIndex.
+// TestUniqueFlagValues: unique is a flag of the orm tag; a value that is not a
+// boolean is an error that points at uniqueIndex. A gorm tag reads it as GORM
+// does (see TestGormFlagValues).
 func TestUniqueFlagValues(t *testing.T) {
 	for value, want := range map[string]bool{
 		"unique": true, "unique:": true, "unique:true": true, "UNIQUE:True": true,
@@ -27,19 +28,16 @@ func TestUniqueFlagValues(t *testing.T) {
 		"unique:on": true, "unique:yes": true, "unique:1": true,
 		"unique:off": false, "unique:no": false, "unique:0": false,
 	} {
-		for _, tag := range []string{`orm:"t,` + value + `"`, `gorm:"` + value + `"`} {
-			s, err := buildSchema(taggedModel(tag))
-			if err != nil || s.Fields[1].Unique != want {
-				t.Errorf("%s: Unique = %v, %v; want %v", tag, err == nil && s.Fields[1].Unique, err, want)
-			}
+		tag := `orm:"t,` + value + `"`
+		s, err := buildSchema(taggedModel(tag))
+		if err != nil || s.Fields[1].Unique != want {
+			t.Errorf("%s: Unique = %v, %v; want %v", tag, err == nil && s.Fields[1].Unique, err, want)
 		}
 	}
-	for _, tag := range []string{`orm:"t,unique:idx_t"`, `gorm:"unique:idx_t"`} {
-		_, err := buildSchema(taggedModel(tag))
-		const want = `orm: field T: unique takes no value (got "idx_t"); name a unique index with uniqueIndex:<name>`
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%s: err = %v, want %s", tag, err, want)
-		}
+	_, err := buildSchema(taggedModel(`orm:"t,unique:idx_t"`))
+	const want = `orm: field T: unique takes no value (got "idx_t"); name a unique index with uniqueIndex:<name>`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want %s", err, want)
 	}
 }
 
@@ -89,39 +87,35 @@ func TestRelationOptions(t *testing.T) {
 	}
 }
 
-// TestFlagOptionValues: a flag option set to a boolean false is off in either
-// tag, as if the option were absent, and any other value turns it on.
+// TestFlagOptionValues: a flag option of an orm tag set to a boolean false is
+// off, as if the option were absent, and any other value turns it on. A gorm
+// tag reads its flags as GORM does (see TestGormFlagValues).
 func TestFlagOptionValues(t *testing.T) {
 	flags := []struct {
-		orm, gorm string
-		typ       reflect.Type
-		on        func(*Field) bool
+		orm string
+		typ reflect.Type
+		on  func(*Field) bool
 	}{
-		{"pk", "primaryKey", reflect.TypeFor[string](), func(f *Field) bool { return f.PrimaryKey }},
-		{"notnull", "not null", reflect.TypeFor[string](), func(f *Field) bool { return f.NotNull }},
-		{"autocreatetime", "autoCreateTime", reflect.TypeFor[time.Time](), func(f *Field) bool { return f.AutoCreate }},
-		{"autoupdatetime", "autoUpdateTime", reflect.TypeFor[time.Time](), func(f *Field) bool { return f.AutoUpdate }},
-		{"readonly", "", reflect.TypeFor[string](), func(f *Field) bool { return !f.Writable }},
-		{"writeonly", "", reflect.TypeFor[string](), func(f *Field) bool { return !f.Readable }},
-		{"nomigrate", "", reflect.TypeFor[string](), func(f *Field) bool { return f.NoMigrate }},
-		{"soft_delete", "", reflect.TypeFor[*time.Time](), func(f *Field) bool { return f.SoftDelete }},
+		{"pk", reflect.TypeFor[string](), func(f *Field) bool { return f.PrimaryKey }},
+		{"notnull", reflect.TypeFor[string](), func(f *Field) bool { return f.NotNull }},
+		{"autocreatetime", reflect.TypeFor[time.Time](), func(f *Field) bool { return f.AutoCreate }},
+		{"autoupdatetime", reflect.TypeFor[time.Time](), func(f *Field) bool { return f.AutoUpdate }},
+		{"readonly", reflect.TypeFor[string](), func(f *Field) bool { return !f.Writable }},
+		{"writeonly", reflect.TypeFor[string](), func(f *Field) bool { return !f.Readable }},
+		{"nomigrate", reflect.TypeFor[string](), func(f *Field) bool { return f.NoMigrate }},
+		{"soft_delete", reflect.TypeFor[*time.Time](), func(f *Field) bool { return f.SoftDelete }},
 	}
 	for _, fl := range flags {
-		for suffix, want := range map[string]bool{"": true, ":true": true, ":1": true, ":false": false, ":FALSE": false, ": false ": false, ":0": false} {
-			tags := []string{`orm:"t,` + fl.orm + suffix + `"`}
-			if fl.gorm != "" {
-				tags = append(tags, `gorm:"`+fl.gorm+suffix+`"`)
-			}
-			for _, tag := range tags {
-				s, err := buildSchema(reflect.StructOf([]reflect.StructField{
-					{Name: "ID", Type: reflect.TypeFor[int64]()},
-					{Name: "T", Type: fl.typ, Tag: reflect.StructTag(tag)},
-				}))
-				if err != nil {
-					t.Errorf("%s: %v", tag, err)
-				} else if got := fl.on(s.Fields[1]); got != want {
-					t.Errorf("%s: on = %v, want %v", tag, got, want)
-				}
+		for suffix, want := range map[string]bool{"": true, ":true": true, ":1": true, ":false": false, ":FALSE": false, ": false ": false, ":0": false, ":off": false, ":no": false} {
+			tag := `orm:"t,` + fl.orm + suffix + `"`
+			s, err := buildSchema(reflect.StructOf([]reflect.StructField{
+				{Name: "ID", Type: reflect.TypeFor[int64]()},
+				{Name: "T", Type: fl.typ, Tag: reflect.StructTag(tag)},
+			}))
+			if err != nil {
+				t.Errorf("%s: %v", tag, err)
+			} else if got := fl.on(s.Fields[1]); got != want {
+				t.Errorf("%s: on = %v, want %v", tag, got, want)
 			}
 		}
 	}

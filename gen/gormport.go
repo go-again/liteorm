@@ -302,7 +302,7 @@ func (d *typeDecls) autoTimeByName(field *ast.Field, gormContent string) string 
 	for _, e := range gormEntries(gormContent) {
 		if e.key == key {
 			set = e.raw
-			if on, _, _, err := scan.ParseAutoTime(scan.Option{Value: e.value, HasValue: e.hasValue}); err == nil && !on {
+			if !e.on() {
 				set = string(key) + ":false"
 			}
 		}
@@ -338,7 +338,7 @@ func autoTimeUnits(gormContent string) []string {
 		if e.key != scan.OptAutoCreateTime && e.key != scan.OptAutoUpdateTime {
 			continue
 		}
-		if _, _, unit, _ := scan.ParseAutoTime(scan.Option{Value: e.value, HasValue: e.hasValue}); unit {
+		if _, _, unit, _ := scan.ParseAutoTime(scan.TagGorm, e.option()); unit {
 			out = append(out, e.String())
 		}
 	}
@@ -476,7 +476,7 @@ func (d *typeDecls) hasGormKey(st *ast.StructType, seen map[string]bool) bool {
 		g, _ := tagLookup(f, scan.TagGorm)
 		entries := gormEntries(g)
 		if !gormSkips(entries) && slices.ContainsFunc(entries, func(e gormEntry) bool {
-			return e.key == scan.OptPK && (scan.Option{Value: e.value, HasValue: e.hasValue}).On()
+			return e.key == scan.OptPK && e.on()
 		}) {
 			return true
 		}
@@ -678,6 +678,15 @@ type gormEntry struct {
 	hasValue bool
 }
 
+// option returns the entry as a scan option.
+func (e gormEntry) option() scan.Option {
+	return scan.Option{Key: e.key, Raw: e.raw, Value: e.value, HasValue: e.hasValue}
+}
+
+// on reports whether the entry, read as a flag, is set, as GORM reads it: bare,
+// or with any value but an empty one and false (see scan.TagKind.Flag).
+func (e gormEntry) on() bool { return scan.TagGorm.Flag(e.option()) }
+
 // String returns the entry as key or key:value, with the key as written.
 func (e gormEntry) String() string {
 	if e.hasValue {
@@ -788,6 +797,7 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 	off := map[scan.OptKey]bool{} // the flags the tag turns off
 	add := func(o string) { opts = append(opts, o) }
 	addKey := func(k scan.OptKey) { add(string(k)) }
+	indexed := scan.GormIndexed(scan.ParseOptions(scan.SplitGormTag(gormContent)))
 
 	for _, e := range gormEntries(gormContent) {
 		if e.key == scan.OptCheck {
@@ -815,6 +825,10 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 		case scan.OptColumn:
 			column = e.value
 		case scan.OptUniqueIndex, scan.OptIndex:
+			if !indexed {
+				notes = append(notes, fmt.Sprintf("dropped gorm tag key %q: GORM declares no index when the last index and uniqueIndex entries are empty", e))
+				continue
+			}
 			o, dropped := portGormIndex(e.key == scan.OptUniqueIndex, e.value)
 			add(o)
 			for _, d := range dropped {
@@ -825,18 +839,18 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 		case scan.OptEmbedded: // GORM embeds the field whatever the value
 			addKey(e.key)
 		case scan.OptAutoCreateTime, scan.OptAutoUpdateTime:
-			switch on, unit, named, err := scan.ParseAutoTime(scan.Option{Value: e.value, HasValue: e.hasValue}); {
-			case err == nil && !on:
+			switch on, unit, named, _ := scan.ParseAutoTime(scan.TagGorm, e.option()); {
+			case !on:
 				off[e.key] = true
-			case err == nil && named:
+			case named:
 				add(string(e.key) + ":" + autoTimeUnitValue[unit])
-			default: // gorm stamps seconds for any value but false
+			default:
 				addKey(e.key)
 			}
 		default:
 			switch kind {
 			case portFlag:
-				if (scan.Option{Value: e.value, HasValue: e.hasValue}).On() {
+				if e.on() {
 					addKey(e.key)
 				} else {
 					off[e.key] = true
@@ -889,9 +903,13 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 // update-only field on both.
 func gormTagKept(gormContent string) string {
 	var dropped, commas []string
+	indexed := scan.GormIndexed(scan.ParseOptions(scan.SplitGormTag(gormContent)))
 	for _, e := range gormEntries(gormContent) {
 		switch {
 		case e.key == scan.OptIndex || e.key == scan.OptUniqueIndex:
+			if !indexed {
+				continue
+			}
 			_, d := portGormIndex(false, e.value)
 			dropped = append(dropped, d...)
 		case e.key == scan.OptCheck:
@@ -963,14 +981,16 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 	parts := strings.Split(v, ",")
 	name, priority := strings.TrimSpace(parts[0]), ""
 	for _, p := range parts[1:] {
-		k, pv, _ := strings.Cut(strings.TrimSpace(p), ":")
+		k, pv, hasValue := strings.Cut(strings.TrimSpace(p), ":")
 		pv = strings.TrimSpace(pv)
 		switch scan.IndexOptionKey(k) {
 		case "":
 		case scan.IndexOptPriority:
 			priority = pv
 		case scan.IndexOptUnique:
-			unique = true
+			// GORM makes the index unique for a bare unique or any value but an
+			// empty one, unique:false included.
+			unique = unique || !hasValue || pv != ""
 		case scan.IndexOptClass:
 			if strings.EqualFold(pv, scan.IndexClassUnique) {
 				unique = true

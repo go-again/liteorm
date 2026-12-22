@@ -46,9 +46,9 @@ func declaredType(sf reflect.StructField) string {
 	switch kind {
 	case TagORM:
 		_, rest := ParseList(tag)
-		return lastOptions(rest)[OptType]
+		return lastOptions(kind, rest).value(OptType)
 	case TagGorm:
-		return gormOptions(tag)[OptType]
+		return gormOptions(tag).value(OptType)
 	}
 	return ""
 }
