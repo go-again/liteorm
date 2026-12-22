@@ -55,10 +55,10 @@ func TestWriteColumnsRepeatedEmbeds(t *testing.T) {
 }
 
 type genClash struct {
-	A struct{ X int64 } `orm:",embedded,embeddedprefix:a_"`
-	B genPostal         `orm:",embedded,embeddedprefix:b_"`
-	C genPostal         `orm:",embedded,embeddedprefix:c_"`
-	BCity string        `db:"bcity"`
+	A     struct{ X int64 } `orm:",embedded,embeddedprefix:a_"`
+	B     genPostal         `orm:",embedded,embeddedprefix:b_"`
+	C     genPostal         `orm:",embedded,embeddedprefix:c_"`
+	BCity string            `db:"bcity"`
 }
 
 // A field whose Go path still clashes takes a numeric suffix; the names stay
