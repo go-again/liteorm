@@ -145,6 +145,10 @@ const (
 	// (SQLite, Postgres, SQL Server). Without it such an insert renders as
 	// INSERT INTO t () VALUES () (MySQL).
 	FeatInsertDefaultValues
+	// FeatOffsetRequiresLimit: an OFFSET must follow a LIMIT (SQLite, MySQL).
+	// An offset with no limit then renders the largest LIMIT the dialect
+	// accepts, which stands for "no limit".
+	FeatOffsetRequiresLimit
 )
 
 // Has reports whether f includes all of the given feature bits.

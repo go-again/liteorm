@@ -24,6 +24,36 @@ type Predicate struct {
 	// err is a construction-time error (e.g. an invalid subquery) captured so it
 	// can surface from the query builder before any SQL is rendered.
 	err error
+	// subs are the subqueries the predicate renders. Each is built for the
+	// query's dialect before the predicate renders, so one that can't be built
+	// fails the enclosing query with its own error.
+	subs []Subquery
+	// truth is the predicate's value when it is the same for every row.
+	truth truth
+}
+
+// truth is what a predicate evaluates to when that does not depend on the row:
+// an empty And or Or, an empty IN or NOT IN list, or a combination of them.
+type truth uint8
+
+const (
+	// truthDepends: the value depends on the row. It is the zero value.
+	truthDepends truth = iota
+	// truthAlways: true for every row (an empty And, NOT IN of nothing).
+	truthAlways
+	// truthNever: false for every row (an empty Or, IN of nothing).
+	truthNever
+)
+
+// not is the truth of the negation.
+func (t truth) not() truth {
+	switch t {
+	case truthAlways:
+		return truthNever
+	case truthNever:
+		return truthAlways
+	}
+	return truthDepends
 }
 
 // Column is a typed column token. Its operators take values of type V.
@@ -161,7 +191,15 @@ func (c Column[V]) In(vs ...V) Predicate    { return c.inList("IN", vs) }
 func (c Column[V]) NotIn(vs ...V) Predicate { return c.inList("NOT IN", vs) }
 
 func (c Column[V]) inList(op string, vs []V) Predicate {
+	t := truthDepends
+	if len(vs) == 0 {
+		t = truthNever
+		if op == "NOT IN" {
+			t = truthAlways
+		}
+	}
 	return Predicate{
+		truth: t,
 		render: func(d dialect.Dialect) (string, []any) {
 			if len(vs) == 0 {
 				// IN () is invalid SQL; an empty set is always-false for IN and
@@ -204,7 +242,10 @@ func (c Column[V]) nullCheck(suffix string) Predicate {
 	}
 }
 
-// And / Or combine predicates; Not negates one.
+// And / Or combine predicates; Not negates one. And of no predicates is true
+// for every row (it renders 1=1) and Or of none is false for every row (1=0),
+// the identities of AND and OR. An UPDATE or DELETE whose filters are all true
+// for every row is refused like a WHERE-less one.
 func And(ps ...Predicate) Predicate { return combine("AND", ps) }
 func Or(ps ...Predicate) Predicate  { return combine("OR", ps) }
 
@@ -214,9 +255,11 @@ func Not(p Predicate) Predicate {
 			s, a := p.render(d)
 			return "NOT (" + s + ")", a
 		},
-		cols: p.cols,
-		feat: p.feat,
-		err:  p.err,
+		cols:  p.cols,
+		feat:  p.feat,
+		err:   p.err,
+		subs:  p.subs,
+		truth: p.truth.not(),
 	}
 }
 
@@ -227,17 +270,22 @@ func combine(op string, ps []Predicate) Predicate {
 	var cols []string
 	var feat dialect.Feature
 	var firstErr error
+	var subs []Subquery
 	for _, p := range ps {
 		cols = append(cols, p.cols...)
 		feat |= p.feat
 		if firstErr == nil {
 			firstErr = p.err
 		}
+		subs = append(subs, p.subs...)
 	}
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
 			if len(ps) == 0 {
-				return "1=1", nil // a no-op (always-true) combiner of nothing
+				if op == "OR" {
+					return "1=0", nil // OR of nothing: false for every row
+				}
+				return "1=1", nil // AND of nothing: true for every row
 			}
 			parts := make([]string, len(ps))
 			var args []any
@@ -251,8 +299,32 @@ func combine(op string, ps []Predicate) Predicate {
 			// otherwise bind as `… AND a OR b`). Nesting parenthesizes at each level.
 			return "(" + strings.Join(parts, " "+op+" ") + ")", args
 		},
-		cols: cols,
-		feat: feat,
-		err:  firstErr,
+		cols:  cols,
+		feat:  feat,
+		err:   firstErr,
+		subs:  subs,
+		truth: combinedTruth(op, ps),
 	}
+}
+
+// combinedTruth is the truth of ps joined by op ("AND" or "OR"): one operand
+// that decides the result for every row (false for AND, true for OR) decides
+// it; operands that are all the identity (true for AND, false for OR, as with
+// no operands) give the identity; anything else depends on the row.
+func combinedTruth(op string, ps []Predicate) truth {
+	decides, identity := truthNever, truthAlways
+	if op == "OR" {
+		decides, identity = truthAlways, truthNever
+	}
+	all := true
+	for _, p := range ps {
+		if p.truth == decides {
+			return decides
+		}
+		all = all && p.truth == identity
+	}
+	if all {
+		return identity
+	}
+	return truthDepends
 }

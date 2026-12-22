@@ -78,10 +78,10 @@ func (wf WindowFunc) Over(w Window, alias string) Expr {
 		return wf.call(d) + " OVER (" + w.render(d) + ") AS " + quoteCol(d, alias)
 	})
 	for _, pf := range w.partition { // surface a bad partition expression rather than swallow it
-		if pf.err != nil {
+		if pf.err != nil && f.err == nil {
 			f.err = pf.err
-			break
 		}
+		f.subs = append(f.subs, pf.subs...)
 	}
 	return f
 }
@@ -129,8 +129,9 @@ func ScalarSubquery(alias string, sub Subquery) Expr {
 	return Expr{
 		err: sub.validateColumns(),
 		render: func(d dialect.Dialect) (string, []any) {
-			frag, args, _ := sub.fragment(d) // column errors pre-captured in err
+			frag, args, _ := sub.fragment(d) // a build error fails the query first, via subs
 			return "(" + frag + ") AS " + quoteCol(d, alias), args
 		},
+		subs: []Subquery{sub},
 	}
 }

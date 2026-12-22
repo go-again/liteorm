@@ -16,14 +16,16 @@ import "liteorm.org/dialect"
 //	    query.Name("id"), query.Name("title"), hasComment)
 //
 // The subquery validates its own columns; it is not validated against the outer
-// model. (A feature-gated predicate inside the subquery is not feature-checked —
-// the ordinary Filter path is — so keep dialect-specific operators on the outside.)
+// model. It is built for the outer query's dialect before that query runs, so
+// an error in it (an unknown column, a clause or operator the dialect lacks)
+// fails the outer query.
 func ExistsSubquery[T any](alias string, sub *SelectBuilder[T]) Expr {
 	return Expr{
 		err: sub.validateColumns(),
 		render: func(d dialect.Dialect) (string, []any) {
-			frag, args, _ := sub.fragment(d) // construction error pre-captured in err
+			frag, args, _ := sub.fragment(d) // a build error fails the query first, via subs
 			return "CASE WHEN EXISTS (" + frag + ") THEN 1 ELSE 0 END AS " + quoteCol(d, alias), args
 		},
+		subs: []Subquery{sub},
 	}
 }

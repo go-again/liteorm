@@ -63,9 +63,11 @@ mixed, err := query.Select[Product](db).
 
 `query.Not(p)` negates a single predicate. Each group is parenthesized, so `query.Or(...)` stays atomic when it's `AND`-joined with your other conditions.
 
+A list of predicates built at run time may be empty. `query.Or()` of nothing matches no row (it renders `1=0`), and `query.And()` of nothing matches every row (`1=1`), the identities of `OR` and `AND`, as `In()` of an empty list matches no row and `NotIn()` of one matches every row. An `Update` or `Delete` whose filters all match every row this way is refused like a WHERE-less write (see [writing data](query-writing.md#multi-row-update-and-delete)), so an empty filter list never rewrites the whole table.
+
 ## Ordering and pagination
 
-`Order` takes typed terms — `query.Asc(col)` / `query.Desc(col)` — each validated against the model and quoted by the dialect. `OrderBy` is the raw-string escape hatch (so you control collation, functions, `NULLS FIRST`); the two compose in call order. `Limit` and `Offset` page the result.
+`Order` takes typed terms — `query.Asc(col)` / `query.Desc(col)` — each validated against the model and quoted by the dialect. `OrderBy` is the raw-string escape hatch (so you control collation, functions, `NULLS FIRST`); the two compose in call order. `Limit` and `Offset` page the result. Each works on its own on every backend: `Offset` without `Limit` skips rows (on SQLite and MySQL, whose `OFFSET` must follow a `LIMIT`, the query renders the largest `LIMIT`), and `Limit(0)` returns no rows. A negative limit or offset is a build error.
 
 ```go
 page, err := query.Select[Product](db).

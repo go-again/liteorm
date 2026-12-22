@@ -18,6 +18,9 @@ import (
 	"fmt"
 	"iter"
 	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -208,8 +211,9 @@ func (b *SelectBuilder[T]) Project(cols ...string) *SelectBuilder[T] {
 }
 
 // Union appends `other` as a UNION arm (duplicate rows removed). other must
-// produce the same column shape as the receiver. The receiver's ORDER BY/LIMIT
-// apply to the whole compound.
+// produce the same column shape as the receiver. The receiver's ORDER BY,
+// LIMIT, OFFSET, row lock and WITH apply to the whole compound; an arm that
+// carries any of its own is a build error.
 func (b *SelectBuilder[T]) Union(other *SelectBuilder[T]) *SelectBuilder[T] {
 	return b.union(other, false)
 }
@@ -233,16 +237,30 @@ func (b *SelectBuilder[T]) OrderBy(terms ...string) *SelectBuilder[T] {
 	return b
 }
 
-// Limit sets a row limit.
+// Limit sets a row limit. Limit(0) returns no rows on every backend; a
+// negative limit is a build error.
 func (b *SelectBuilder[T]) Limit(n int) *SelectBuilder[T] {
 	b.sel.Limit, b.sel.HasLimit = n, true
 	return b
 }
 
-// Offset sets a row offset.
+// Offset sets a row offset: the first n rows are skipped. It needs no Limit:
+// on a backend whose OFFSET must follow a LIMIT the query renders the largest
+// one. A negative offset is a build error.
 func (b *SelectBuilder[T]) Offset(n int) *SelectBuilder[T] {
 	b.sel.Offset, b.sel.HasOffset = n, true
 	return b
+}
+
+// checkPaging rejects a negative limit or offset.
+func checkPaging(sel sqlgen.Select) error {
+	if sel.HasLimit && sel.Limit < 0 {
+		return fmt.Errorf("query: negative limit %d", sel.Limit)
+	}
+	if sel.HasOffset && sel.Offset < 0 {
+		return fmt.Errorf("query: negative offset %d", sel.Offset)
+	}
+	return nil
 }
 
 // columnSet returns the model's columns for predicate validation, cached per type
@@ -267,6 +285,9 @@ func (b *SelectBuilder[T]) resolved() (sqlgen.Select, error) {
 	sel := b.sel
 	if b.buildErr != nil {
 		return sel, b.buildErr
+	}
+	if err := checkPaging(sel); err != nil {
+		return sel, err
 	}
 	d := b.sess.Dialect()
 	if err := b.checkFeatures(d); err != nil {
@@ -306,8 +327,9 @@ func renderPreds[T any](base []sqlgen.Expr, preds []Predicate, cols map[string]b
 }
 
 // checkPred runs the per-predicate validity checks (captured construction error,
-// unknown column, unsupported dialect feature). The dialect may be nil to skip
-// the feature gate (dialect-independent column validation for subqueries).
+// unknown column, unsupported dialect feature, a subquery that can't be built).
+// The dialect may be nil to skip the dialect checks (dialect-independent column
+// validation for subqueries).
 func checkPred[T any](p Predicate, cols map[string]bool, d dialect.Dialect) error {
 	if p.err != nil {
 		return p.err
@@ -317,10 +339,13 @@ func checkPred[T any](p Predicate, cols map[string]bool, d dialect.Dialect) erro
 			return fmt.Errorf("query: unknown column %q on table %q", c, tableName[T]())
 		}
 	}
-	if d != nil && p.feat != 0 && !d.Features().Has(p.feat) {
+	if d == nil {
+		return nil
+	}
+	if p.feat != 0 && !d.Features().Has(p.feat) {
 		return fmt.Errorf("query: predicate requires a SQL feature the %s dialect does not support", d.Name())
 	}
-	return nil
+	return buildSubqueries(p.subs, d)
 }
 
 // validateColumns runs the dialect-independent column + error checks on this
@@ -476,13 +501,16 @@ func (b *SelectBuilder[T]) Count(ctx context.Context) (int64, error) {
 	var rows liteorm.Rows
 	if len(sel.Union) > 0 || len(sel.GroupBy) > 0 || sel.Distinct || len(sel.DistinctOn) > 0 {
 		// A compound (UNION), grouped, or DISTINCT [ON] query can't be counted by
-		// swapping the projection — count over it as a derived table.
-		inner, args, err := sel.Build(b.sess.Dialect())
-		if err != nil {
-			return 0, err
-		}
-		rows, err = b.sess.QueryContext(ctx, "SELECT count(*) FROM ("+inner+") AS _cnt", args...)
-		if err != nil {
+		// swapping the projection — count over it as a derived table. Its WITH
+		// moves to the outer statement (a derived table can't carry one on
+		// every backend), and a plain column reference in a raw select list
+		// gets a positional alias, since a derived table's column names must
+		// be unique (a join projecting a.id and b.id).
+		inner := sel
+		inner.With = nil
+		inner.Projection = aliasColumnRefs(inner.Projection, b.sess.Dialect())
+		outer := sqlgen.Select{With: sel.With, FromSubquery: &inner, FromAlias: "_cnt", Projection: []string{"count(*)"}}
+		if rows, err = b.run(ctx, outer); err != nil {
 			return 0, err
 		}
 	} else {
@@ -515,4 +543,34 @@ func Raw[T any](ctx context.Context, sess liteorm.Session, query string, args ..
 		return nil, err
 	}
 	return scan.All[T](rows)
+}
+
+// columnRef matches a select-list item that is a plain, optionally qualified,
+// column reference — name, t.name, "t"."name", `t`.`name` or [t].[name] — the
+// items whose result column is named after the column, so two of them can
+// share a name.
+var columnRef = regexp.MustCompile(`^\s*(?:` + identRef + `\s*\.\s*)?` + identRef + `\s*$`)
+
+// identRef matches one identifier, bare or quoted in any dialect's quotes.
+const identRef = `(?:[A-Za-z_][A-Za-z0-9_$]*|"[^"]+"|` + "`[^`]+`" + `|\[[^\]]+\])`
+
+// aliasColumnRefs returns proj with each plain column reference aliased by its
+// position (_c1, _c2, …), leaving any other item (an expression, an aliased
+// item, a star) as it is. It is used where proj becomes a derived table, whose
+// column names must be unique.
+func aliasColumnRefs(proj []string, d dialect.Dialect) []string {
+	var out []string
+	for i, p := range proj {
+		if !columnRef.MatchString(p) {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(proj)
+		}
+		out[i] = p + " AS " + string(d.QuoteIdent(nil, "_c"+strconv.Itoa(i+1)))
+	}
+	if out == nil {
+		return proj
+	}
+	return out
 }

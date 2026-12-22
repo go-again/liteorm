@@ -47,6 +47,11 @@ func (r *Repo[T]) Insert(ctx context.Context, v *T) error {
 // does; a T with none to write (only an auto-increment key) is inserted one row
 // of defaults at a time. It does not read primary keys back (use Insert per row
 // when you need the generated id).
+//
+// It is all or nothing on a *liteorm.DB: when the rows take more than one
+// statement, they run in one transaction, so a failing chunk leaves none of
+// the rows behind. On a transaction session the statements run in that
+// transaction, and the caller decides whether to commit what went in.
 func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
 	if len(vs) == 0 {
 		return nil
@@ -65,6 +70,17 @@ func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
 	if len(cols) == 0 {
 		maxRows = 1 // an INSERT of defaults writes one row
 	}
+	if db, ok := r.sess.(*liteorm.DB); ok && len(vs) > maxRows {
+		return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+			return insertChunks(ctx, tx, table, cols, vs, maxRows)
+		})
+	}
+	return insertChunks(ctx, r.sess, table, cols, vs, maxRows)
+}
+
+// insertChunks inserts vs into table with one multi-row INSERT per maxRows
+// rows, in order, stopping at the first error.
+func insertChunks[T any](ctx context.Context, sess liteorm.Session, table string, cols []string, vs []T, maxRows int) error {
 	for start := 0; start < len(vs); start += maxRows {
 		end := min(start+maxRows, len(vs))
 		rows := make([][]any, 0, end-start)
@@ -76,11 +92,11 @@ func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
 			rows = append(rows, row)
 		}
 		ins := sqlgen.Insert{Table: table, Columns: cols, Rows: rows}
-		q, args, err := ins.Build(r.sess.Dialect())
+		q, args, err := ins.Build(sess.Dialect())
 		if err != nil {
 			return err
 		}
-		if _, err := r.sess.ExecContext(ctx, q, args...); err != nil {
+		if _, err := sess.ExecContext(ctx, q, args...); err != nil {
 			return err
 		}
 	}
@@ -120,6 +136,12 @@ func (s *sliceRowSource[T]) Err() error { return nil }
 // to update; on SQL Server (MERGE) no conflict columns, or a conflict or update
 // column that isn't inserted (such as the auto-increment primary key); on MySQL
 // a DoNothing with no conflict column.
+//
+// When T is an orm soft-delete model and oc.Columns are exactly the columns of
+// one of its unique indexes, which constrain only the rows that are not
+// soft-deleted, the conflict target is limited to those live rows: the upsert
+// updates the live row, and a soft-deleted row with the same value is left
+// alone while a new row goes in.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
 	if err := nilModel("Upsert", v); err != nil {
 		return err
@@ -142,10 +164,13 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
 		return err
 	}
 	ins := sqlgen.Insert{
-		Table:      tableName[T](),
-		Columns:    cols,
-		Rows:       [][]any{row},
-		OnConflict: &sqlgen.Conflict{Columns: oc.Columns, Update: update, Action: oc.Action},
+		Table:   tableName[T](),
+		Columns: cols,
+		Rows:    [][]any{row},
+		OnConflict: &sqlgen.Conflict{
+			Columns: oc.Columns, Update: update, Action: oc.Action,
+			SoftDeleteColumn: scan.LiveRowsConflictColumn(reflect.TypeFor[T](), oc.Columns),
+		},
 	}
 	return InsertCapturingPK(ctx, r.sess, ins, v)
 }
@@ -174,8 +199,9 @@ func (r *Repo[T]) Find(ctx context.Context, preds ...Predicate) ([]T, error) {
 // InsertCapturingPK runs an INSERT and writes the generated primary key back into
 // v, using the best mechanism the dialect supports: RETURNING (Postgres/SQLite)
 // or OUTPUT (SQL Server) read back via a query, else LastInsertId (MySQL/SQLite).
-// An insert skipped by a DO NOTHING conflict returns no key and leaves v's key
-// unchanged. It is exported so the orm front-end can reuse the same capture
+// An upsert that updates the conflicting row reads back that row's key. An
+// insert skipped by a DO NOTHING conflict, or an upsert that leaves the row as
+// it was, returns no key and leaves v's key unchanged. It is exported so the orm front-end can reuse the same capture
 // logic.
 func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, v *T) error {
 	if err := nilModel("InsertCapturingPK", v); err != nil {
@@ -204,8 +230,11 @@ func InsertCapturingPK[T any](ctx context.Context, sess liteorm.Session, ins sql
 		return err
 	}
 	if hasPK && d.Features().Has(dialect.FeatLastInsertID) {
+		// A statement that wrote no row (an upsert that did nothing, or set a
+		// row to its current values) reports no key, as 0: v's key is then left
+		// as it was.
 		if li, ok := res.(liteorm.LastInsertIder); ok {
-			if id, err := li.LastInsertId(); err == nil {
+			if id, err := li.LastInsertId(); err == nil && id != 0 {
 				scan.SetPrimaryKey(v, id)
 			}
 		}

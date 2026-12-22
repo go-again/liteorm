@@ -25,7 +25,7 @@ users, err := query.Select[User](sess).
 | Join (raw / typed) | `.Join(clause, args...)`, `.InnerJoin(table, on, args...)`, `.LeftJoin`, `.RightJoin`, `.FullJoin` (not MySQL), `.CrossJoin(table)` |
 | Group / having | `.GroupByCols(cols...)` (typed) or `.GroupBy(cols...)` (raw), `.Having("frag", args...)` |
 | Override SELECT list | `.Project(cols...)` (raw) |
-| Order / paginate | `.Order(query.Asc(col), query.Desc(col))` (typed) or `.OrderBy(terms...)` (raw), `.Limit(n)`, `.Offset(n)` |
+| Order / paginate | `.Order(query.Asc(col), query.Desc(col))` (typed) or `.OrderBy(terms...)` (raw), `.Limit(n)`, `.Offset(n)` (each works alone; `Limit(0)` = no rows; negative = build error) |
 | Compound | `.Union(other)`, `.UnionAll(other)` |
 
 Typed `Order`/`GroupByCols` take column tokens (`query.Col[V]("x")` → `.Expr()` for group; `query.Asc/Desc(col)` for order), validated against the model and dialect-quoted; the raw `OrderBy`/`GroupBy` string forms stay as the escape hatch and compose in call order.
@@ -72,6 +72,8 @@ query.And(
     query.Or(query.Col[int64]("stock").Gt(0), query.Col[bool]("featured").Eq(true)),
 )
 ```
+
+An empty `query.Or()` matches no row (`1=0`); an empty `query.And()` matches every row (`1=1`). An Update/Delete whose filters all match every row (empty `And()`, `NotIn()` of nothing) is refused like a WHERE-less write.
 
 ## Joins
 
@@ -128,7 +130,7 @@ combined, _ := cheap.Union(books).OrderBy("name").All(ctx)  // + UnionAll (keeps
 both, _ := cheap.Intersect(books).All(ctx)                  // + Except / IntersectAll / ExceptAll
 ```
 
-Compound arms must share the same column shape; the receiver's `OrderBy`/`Limit` apply to the whole compound. `Intersect`/`Except` work on SQLite/Postgres/SQL Server (a clear build error on MySQL).
+Compound arms must share the same column shape; the receiver's `OrderBy`/`Limit`/`Offset`/`With` apply to the whole compound, and an arm carrying its own is a build error. `Intersect`/`Except` work on SQLite/Postgres/SQL Server (a clear build error on MySQL).
 
 - **Row locking** (Postgres/MySQL, inside a tx): `.ForUpdate()` / `.ForShare()`, refined by `.SkipLocked()` or `.NoWait()` (one wait policy: the last call wins). The work-queue claim is `.OrderBy("id").Limit(1).ForUpdate().SkipLocked().First(ctx)`. A clear build error on SQLite/SQL Server.
 - **`.DistinctOn(cols...)`** (Postgres): first row per distinct combination; pair with an `Order` whose leading terms match. A clear build error elsewhere.
@@ -210,8 +212,8 @@ repo := query.NewRepo[T](sess)
 | Method | Notes |
 | --- | --- |
 | `Insert(ctx, *v)` | Generated PK read back into v via RETURNING (or LastInsertId); every part of a composite key is written. A nil `*v` is an error for Insert/Upsert/Update. Writes creatable columns only: `readonly`, gorm `->`/`<-:false`/`<-:update` fields are left to their DB default (same for InsertMany/Upsert). |
-| `InsertMany(ctx, vs)` | Bulk: pgx CopyFrom where available, else chunked multi-row VALUES. Does NOT read PKs back. |
-| `Upsert(ctx, *v, query.OnConflict("col").DoUpdate("c2","c3"))` | DoUpdate optional (defaults to the inserted non-conflict columns that are updatable; a DoUpdate col that is not both creatable and updatable errors); `.DoNothing()` ignores the conflict (portable INSERT OR IGNORE). |
+| `InsertMany(ctx, vs)` | Bulk: pgx CopyFrom where available, else chunked multi-row VALUES. All or nothing on a `*liteorm.DB` (several chunks run in one transaction); inside a tx, the caller commits. Does NOT read PKs back. |
+| `Upsert(ctx, *v, query.OnConflict("col").DoUpdate("c2","c3"))` | DoUpdate optional (defaults to the inserted non-conflict columns that are updatable; a DoUpdate col that is not both creatable and updatable errors); `.DoNothing()` ignores the conflict (portable INSERT OR IGNORE). On a soft-delete model whose conflict columns are a unique index's, targets live rows only (`ON CONFLICT (cols) WHERE deleted_at IS NULL`). An upsert that did nothing leaves the PK as it was. |
 | `Find(ctx, preds...)` | All rows matching the typed predicates. |
 | `Get(ctx, id)` | By primary key; `ErrNoRows` if missing. |
 | `Update(ctx, *v)` | Writes the updatable non-key columns (no primary-key column, not `readonly`, gorm `->`/`<-:false`/`<-:create`), keyed by PK. |
@@ -224,7 +226,7 @@ _ = repo.Upsert(ctx, &seen, query.OnConflict("url").DoNothing()) // first writer
 
 ## Multi-row UPDATE / DELETE
 
-The Repo writes one row by PK; `query.Update[T]` / `query.Delete[T]` write **many by condition**. `Set(col, v)` / `SetExpr(col, "raw", args...)` / `Inc(col, n)` / `Dec(col, n)`, `Where`/`Filter`, then `Exec(ctx) (int64 affected)` or `Returning(ctx) ([]T)` (the changed rows, via RETURNING/OUTPUT — errors on MySQL). A **WHERE-less write is refused** (use `Where("1 = 1")` to mean every row).
+The Repo writes one row by PK; `query.Update[T]` / `query.Delete[T]` write **many by condition**. `Set(col, v)` / `SetExpr(col, "raw", args...)` / `Inc(col, n)` / `Dec(col, n)`, `Where`/`Filter`, then `Exec(ctx) (int64 affected)` or `Returning(ctx) ([]T)` (the changed rows, via RETURNING/OUTPUT — errors on MySQL). A **WHERE-less write is refused**, as is one whose typed filters all match every row (use `Where("1 = 1")` to mean every row).
 
 ```go
 n, _ := query.Update[Product](sess).Set("active", false).Filter(query.Col[int64]("stock").Eq(0)).Exec(ctx)

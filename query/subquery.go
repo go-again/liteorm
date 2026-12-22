@@ -4,9 +4,10 @@ import "liteorm.org/dialect"
 
 // Subquery is a SELECT usable inside a predicate (IN / NOT IN / EXISTS). Any
 // *SelectBuilder[T] satisfies it; build it like a normal query and (for IN) use
-// Project to select the single matched column. The subquery's columns are
-// validated when it is placed in a predicate, so an error surfaces from the
-// outer query's terminal before any SQL runs.
+// Project to select the single matched column. The subquery is built for the
+// outer query's dialect before the outer query renders, so any error in it (an
+// unknown column, a clause the dialect lacks) surfaces from the outer query's
+// terminal before any SQL runs.
 type Subquery interface {
 	fragment(d dialect.Dialect) (string, []any, error)
 	validateColumns() error
@@ -30,12 +31,13 @@ func (c Column[V]) NotInQuery(sub Subquery) Predicate { return c.inSub("NOT IN",
 func (c Column[V]) inSub(op string, sub Subquery) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			f, a, _ := sub.fragment(d) // error pre-captured in err below
+			f, a, _ := sub.fragment(d) // a build error fails the query first, via subs
 			return c.sql(d) + " " + op + " (" + f + ")", a
 		},
 		cols: c.validated(),
 		feat: sub.featUnion(),
 		err:  sub.validateColumns(),
+		subs: []Subquery{sub},
 	}
 }
 
@@ -54,10 +56,24 @@ func NotExists[T any](sub *SelectBuilder[T]) Predicate { return existsPred("NOT 
 func existsPred(op string, sub Subquery) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			f, a, _ := sub.fragment(d)
+			f, a, _ := sub.fragment(d) // a build error fails the query first, via subs
 			return op + " (" + f + ")", a
 		},
 		feat: sub.featUnion(),
 		err:  sub.validateColumns(),
+		subs: []Subquery{sub},
 	}
+}
+
+// buildSubqueries builds each subquery for d and returns the first error, so a
+// subquery that can't be built (an unknown column in its ordering, a clause the
+// dialect lacks) fails the enclosing query with its own error instead of
+// rendering as an empty fragment.
+func buildSubqueries(subs []Subquery, d dialect.Dialect) error {
+	for _, s := range subs {
+		if _, _, err := s.fragment(d); err != nil {
+			return err
+		}
+	}
+	return nil
 }

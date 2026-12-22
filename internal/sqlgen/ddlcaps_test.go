@@ -38,6 +38,8 @@ func TestDDLFeatureFlags(t *testing.T) {
 			map[string]bool{"sqlite": true, "postgres": true, "mssql": true}},
 		{"FeatInsertDefaultValues", dialect.FeatInsertDefaultValues,
 			map[string]bool{"sqlite": true, "postgres": true, "mssql": true}},
+		{"FeatOffsetRequiresLimit", dialect.FeatOffsetRequiresLimit,
+			map[string]bool{"sqlite": true, "mysql": true, "mysql-without-functional-indexes": true}},
 	}
 	for _, fl := range flags {
 		for _, dd := range dialects {
