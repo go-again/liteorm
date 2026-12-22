@@ -163,10 +163,12 @@ func bares(ps []piece) []string {
 }
 
 // piece is one statement split found: sql is its text as it runs, from its
-// first token to its last, comments inside it included, so an optimizer hint
-// (/*+ … */) or a MySQL executable comment reaches the server; bare is the
-// same statement with every comment replaced by a space (an executable
-// comment by the SQL it holds), the form the refusal checks read.
+// first token to its last, with the block comments inside it, so an optimizer
+// hint (/*+ … */) or a MySQL executable comment reaches the server, and
+// without its line comments, which no server needs (and MySQL reads only when
+// a space follows the --); bare is the same statement with every comment
+// replaced by a space (an executable comment by the SQL it holds), the form
+// the refusal checks read.
 type piece struct {
 	sql, bare string
 }
@@ -190,9 +192,10 @@ func splitFlat(sql string, syn syntax) []piece {
 // '#' with syn.hashComments) and block (`/* */`, nested with
 // syn.nestedComments) comments, and Postgres dollar-quoted bodies
 // ($tag$...$tag$), so function/trigger definitions survive intact. A statement
-// keeps the comments inside it; comments before its first token or after its
-// last are dropped, and a statement that is only comments is none, apart from
-// a MySQL executable comment (/*! … */, with syn.execComments), which is SQL.
+// keeps the block comments inside it; its line comments, and comments before
+// its first token or after its last, are dropped, and a statement that is only
+// comments is none, apart from a MySQL executable comment (/*! … */, with
+// syn.execComments), which is SQL.
 // With syn.batches, a line holding only GO (in any case, outside strings and
 // comments) also ends a statement; seps lists those lines, each from the start
 // of its line to its line break (or the end of sql).
@@ -213,30 +216,24 @@ func splitFlat(sql string, syn syntax) []piece {
 // escape string (E'…' or e'…') a backslash escapes the next character; other
 // strings escape a quote only by doubling it.
 func split(sql string, blocks bool, syn syntax) (stmts []piece, body int, seps []span) {
-	var b strings.Builder
+	var b, run strings.Builder // the statement's bare and run text
 	var st stmtState
 	body = -1
 	r := []rune(sql)
 	n := len(r)
-	first, last := -1, 0 // runes of the statement's text, from its first token to its last
+	first, last := -1, 0 // the run text from the statement's first token to its last
 
 	flush := func() {
 		if first >= 0 {
-			stmts = append(stmts, piece{sql: string(r[first:last]), bare: strings.TrimSpace(b.String())})
+			stmts = append(stmts, piece{sql: run.String()[first:last], bare: strings.TrimSpace(b.String())})
 			if st.misread && body < 0 {
 				body = len(stmts) - 1
 			}
 		}
 		b.Reset()
+		run.Reset()
 		st.reset()
 		first = -1
-	}
-	// token records r[from:to] as part of the statement's text.
-	token := func(from, to int) {
-		if first < 0 {
-			first = from
-		}
-		last = to
 	}
 
 	for i := 0; i < n; {
@@ -250,9 +247,11 @@ func split(sql string, blocks bool, syn syntax) (stmts []piece, body int, seps [
 			}
 		}
 		from := i
+		token := true // r[from:i] is a token of the statement, not space or a comment
 		switch {
 		case c == '-' && i+1 < n && r[i+1] == '-', c == '#' && syn.hashComments:
 			i = scanLineComment(r, i)
+			continue // a line comment is left out of the run text too
 		case isWordRune(c) && (i == 0 || !isWordRune(r[i-1])):
 			j := i
 			for j < n && isWordRune(r[j]) {
@@ -261,24 +260,21 @@ func split(sql string, blocks bool, syn syntax) (stmts []piece, body int, seps [
 			b.WriteString(string(r[i:j]))
 			st.word(strings.ToLower(string(r[i:j])), r, j, blocks, syn)
 			i = j
-			token(from, i)
 		case c == '/' && i+1 < n && r[i+1] == '*':
 			i = scanBlockComment(r, i, syn)
 			if inner, ok := executableComment(r[from:i], syn); ok {
 				b.WriteString(" " + inner + " ")
 				st.afterEnd = false
-				token(from, i)
-				continue
+			} else {
+				b.WriteRune(' ') // keep a token boundary where the comment was
+				token = false
 			}
-			b.WriteRune(' ') // keep a token boundary where the comment was
 		case c == '\'':
 			st.afterEnd = false
 			i = scanString(r, i, &b)
-			token(from, i)
 		case c == '"' || c == '`' || c == '[' && syn.brackets:
 			st.afterEnd = false
 			i = scanQuotedIdent(r, i, &b)
-			token(from, i)
 		case c == '$':
 			st.afterEnd = false
 			if n := dollarTag(r, i); n > 0 {
@@ -287,15 +283,14 @@ func split(sql string, blocks bool, syn syntax) (stmts []piece, body int, seps [
 				b.WriteRune(c)
 				i++
 			}
-			token(from, i)
 		case c == ';' && st.depth > 0:
 			b.WriteRune(c)
 			st.afterEnd = false
 			i++
-			token(from, i)
 		case c == ';':
 			i++
 			flush()
+			continue
 		default:
 			switch c {
 			case '(':
@@ -306,9 +301,14 @@ func split(sql string, blocks bool, syn syntax) (stmts []piece, body int, seps [
 			b.WriteRune(c)
 			st.afterEnd = st.afterEnd && isSpace(c)
 			i++
-			if !isSpace(c) {
-				token(from, i)
-			}
+			token = !isSpace(c)
+		}
+		if token && first < 0 {
+			first = run.Len()
+		}
+		run.WriteString(string(r[from:i]))
+		if token {
+			last = run.Len()
 		}
 	}
 	flush()

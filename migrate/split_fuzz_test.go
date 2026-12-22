@@ -29,6 +29,7 @@ func FuzzSplit(f *testing.F) {
 		"/* a /* b */ ; c */ SELECT 1; SELECT ARRAY['a]'][1]; SELECT [x;y]",
 		"CREATE TABLE a (x int)\nGO\n  go  \r\nCREATE PROC p AS SELECT 1; SELECT 2\nGo\n'\nGO\n'; /*\nGO\n*/ GOTO x",
 		"/* unterminated /* nested */",
+		"SELECT a -- note; x\n, b /* c */ # d; e\nFROM t --f\n; SELECT 1 # g",
 	} {
 		f.Add(seed)
 	}
@@ -60,7 +61,8 @@ func splitReference(sql string, blocks bool, syn syntax) (stmts []piece, body in
 	body = -1
 	r := []rune(sql)
 	n := len(r)
-	start, end := -1, 0 // the statement's text: its first token to its last
+	var run strings.Builder // the statement's text as it runs: no line comments
+	start, end := -1, 0     // the run text from its first token to its last
 
 	// Per-statement block tracking for CREATE TRIGGER/PROCEDURE/FUNCTION bodies.
 	words := 0         // words seen in the current statement
@@ -74,12 +76,13 @@ func splitReference(sql string, blocks bool, syn syntax) (stmts []piece, body in
 
 	flush := func() {
 		if start >= 0 {
-			stmts = append(stmts, piece{string(r[start:end]), strings.TrimSpace(b.String())})
+			stmts = append(stmts, piece{run.String()[start:end], strings.TrimSpace(b.String())})
 			if misread && body < 0 {
 				body = len(stmts) - 1
 			}
 		}
 		b.Reset()
+		run.Reset()
 		start = -1
 		words, kind, blockBody, depth, afterEnd, prev, misread, parens = 0, kindNone, false, 0, false, "", false, 0
 	}
@@ -199,6 +202,7 @@ func splitReference(sql string, blocks bool, syn syntax) (stmts []piece, body in
 			text := string(r[from:i])
 			if !syn.execComments || !strings.HasPrefix(text, "/*!") {
 				b.WriteRune(' ') // keep a token boundary where the comment was
+				run.WriteString(text)
 				continue
 			}
 			inner := strings.TrimLeft(strings.TrimSuffix(strings.TrimPrefix(text, "/*!"), "*/"), "0123456789")
@@ -282,13 +286,15 @@ func splitReference(sql string, blocks bool, syn syntax) (stmts []piece, body in
 			afterEnd = afterEnd && space
 			i++
 			if space {
+				run.WriteRune(c)
 				continue
 			}
 		}
 		if start < 0 {
-			start = from
+			start = run.Len()
 		}
-		end = i
+		run.WriteString(string(r[from:i]))
+		end = run.Len()
 	}
 	flush()
 	return stmts, body, seps

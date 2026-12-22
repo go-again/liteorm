@@ -307,8 +307,10 @@ func TestSplitStatementsDialectSyntax(t *testing.T) {
 	}{
 		{"optimizer hint reaches the server", mysql, "SELECT /*+ INDEX(t i) */ a FROM t; SELECT 2;",
 			[]string{"SELECT /*+ INDEX(t i) */ a FROM t", "SELECT 2"}},
-		{"comments inside a statement are kept", postgres, "SELECT a -- the key\n  , b /* and b */ FROM t; -- after\n",
-			[]string{"SELECT a -- the key\n  , b /* and b */ FROM t"}},
+		{"block comments inside a statement are kept, line comments dropped", postgres, "SELECT a -- the key\n  , b /* and b */ FROM t; -- after\n",
+			[]string{"SELECT a \n  , b /* and b */ FROM t"}},
+		{"a line comment without a space never reaches MySQL", mysql, "SELECT 1 --note\n, 2 # more\n;",
+			[]string{"SELECT 1 \n, 2"}},
 		{"comments before and after a statement are dropped", sqlite, "-- create a\n/* note */ CREATE TABLE a (x int) -- done\n; /* only a comment */;",
 			[]string{"CREATE TABLE a (x int)"}},
 		{"executable comment on MySQL", mysql, "/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE */;\nCREATE TABLE a (x int) /*!50100 ENGINE=InnoDB */;",

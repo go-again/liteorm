@@ -49,34 +49,34 @@
 // the session dialect's lexing: '#' starts a line comment on MySQL, block
 // comments nest on Postgres and SQL Server, and [name] is a quoted identifier
 // on SQLite and SQL Server only (on Postgres '[' is an array subscript). A
-// statement is sent with the comments inside it, so an optimizer hint (/*+ …
-// */) reaches the server, and a MySQL executable comment (/*!40101 SET … */) is
-// SQL, even as a statement of its own; comments between statements are dropped.
-// On SQL Server a line holding only GO (in any case) separates batches, as
-// sqlcmd reads a script: a body with GO lines runs batch by batch, each batch
-// whole, so a CREATE PROCEDURE … AS body or a variable declared earlier in the
-// batch stays together (GO with a repeat count is not supported). A string ends
-// at a quote that is not doubled; in a Postgres escape string (E'…') a
-// backslash also escapes a quote, while a MySQL backslash-escaped quote is
-// misread (write it doubled, or use a StatementBegin block). The BEGIN … END
-// body of a CREATE [OR REPLACE | OR ALTER] [TEMP] [DEFINER = …] TRIGGER,
-// PROCEDURE or FUNCTION statement stays one statement; inside it, END IF / LOOP
-// / WHILE / REPEAT, the CASE of END CASE and a BEGIN TRAN / TRANSACTION /
-// DISTRIBUTED / WORK / DIALOG / CONVERSATION don't open or close the body. The
-// lines between goose's -- +goose StatementBegin and -- +goose StatementEnd (or
-// sql-migrate's -- +migrate StatementBegin and StatementEnd) run as one
-// statement. The refusal checks still look at each statement inside such a
-// block, and at each statement of a GO batch. The transaction-control checks
-// stop at the block's first CREATE TRIGGER, PROCEDURE or FUNCTION whose body
-// the splitter may misread (a BEGIN … END body, or a T-SQL AS body: an AS
-// outside parentheses not followed by a quote), as that body may hold
-// transaction control of its own; a dollar-quoted or quoted body does not stop
-// them. The PRAGMA foreign_keys check covers every statement of the step, block
-// or not, over a split that ignores BEGIN … END, so it does not depend on
-// reading a body's end correctly (no body can hold that pragma). As in goose,
-// those markers and the section markers are read line by line, so a marker line
-// inside a string or a dollar-quoted body is still a marker, and an unmatched
-// statement marker is an error.
+// statement is sent with the block comments inside it, so an optimizer hint
+// (/*+ … */) reaches the server, and a MySQL executable comment (/*!40101 SET …
+// */) is SQL, even as a statement of its own; line comments, and comments
+// between statements, are dropped. On SQL Server a line holding only GO (in any
+// case) separates batches, as sqlcmd reads a script: a body with GO lines runs
+// batch by batch, each batch whole, so a CREATE PROCEDURE … AS body or a
+// variable declared earlier in the batch stays together (GO with a repeat count
+// is not supported). A string ends at a quote that is not doubled; in a
+// Postgres escape string (E'…') a backslash also escapes a quote, while a MySQL
+// backslash-escaped quote is misread (write it doubled, or use a StatementBegin
+// block). The BEGIN … END body of a CREATE [OR REPLACE | OR ALTER] [TEMP]
+// [DEFINER = …] TRIGGER, PROCEDURE or FUNCTION statement stays one statement;
+// inside it, END IF / LOOP / WHILE / REPEAT, the CASE of END CASE and a BEGIN
+// TRAN / TRANSACTION / DISTRIBUTED / WORK / DIALOG / CONVERSATION don't open or
+// close the body. The lines between goose's -- +goose StatementBegin and --
+// +goose StatementEnd (or sql-migrate's -- +migrate StatementBegin and
+// StatementEnd) run as one statement. The refusal checks still look at each
+// statement inside such a block, and at each statement of a GO batch. The
+// transaction-control checks stop at the block's first CREATE TRIGGER,
+// PROCEDURE or FUNCTION whose body the splitter may misread (a BEGIN … END
+// body, or a T-SQL AS body: an AS outside parentheses not followed by a quote),
+// as that body may hold transaction control of its own; a dollar-quoted or
+// quoted body does not stop them. The PRAGMA foreign_keys check covers every
+// statement of the step, block or not, over a split that ignores BEGIN … END,
+// so it does not depend on reading a body's end correctly (no body can hold
+// that pragma). As in goose, those markers and the section markers are read
+// line by line, so a marker line inside a string or a dollar-quoted body is
+// still a marker, and an unmatched statement marker is an error.
 //
 // # Versions below the ledger
 //
