@@ -514,7 +514,7 @@ func ParseVectorEncoding(tok string) (VectorEncoding, error) {
 // backend, so the dialect package needs no dependency on orm. The zero value of
 // each option is its default.
 type SearchSpec struct {
-	Kind     SearchKind
+	Kind     SearchKind // vector or full-text
 	Name     string     // sidecar table name
 	Table    string     // base table the sidecar mirrors
 	Columns  []string   // indexed columns (text columns for full-text; the embedding column for vector)
@@ -523,15 +523,15 @@ type SearchSpec struct {
 	Sync     SearchSync // resolved sync strategy
 
 	// Full-text options.
-	Tokenizer string
-	Prefix    []int
-	Detail    FTSDetail
-	Content   FTSContent
+	Tokenizer string     // FTS5 tokenizer with its arguments; empty is the FTS5 default
+	Prefix    []int      // prefix lengths, in characters, to keep a prefix index for
+	Detail    FTSDetail  // how much position detail the index stores
+	Content   FTSContent // where the indexed text itself is stored
 
 	// Vector options.
-	Dim      int
-	Metric   VectorMetric
-	Encoding VectorEncoding
+	Dim      int            // number of elements in each embedding
+	Metric   VectorMetric   // distance function
+	Encoding VectorEncoding // element type the embeddings are stored as
 }
 
 // RowidKeyed reports whether the sidecar is keyed by the table's implicit integer
