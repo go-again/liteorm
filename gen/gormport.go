@@ -504,8 +504,15 @@ func (e gormEntry) String() string {
 }
 
 // id is the entry's identity among the entries of one tag: its canonical key,
-// or its spelling when it has none.
-func (e gormEntry) id() string { return cmp.Or(string(e.key), e.raw) }
+// or, for a key GORM doesn't read (an orm-only spelling such as pk), its
+// spelling marked so that it never equals a canonical key and so never
+// overrides an entry GORM honours.
+func (e gormEntry) id() string {
+	if e.key == "" {
+		return "orm-only:" + e.raw
+	}
+	return string(e.key)
+}
 
 // gormEntries splits a gorm tag's content into its entries, in order, leaving
 // out those with no key and those a later entry overrides. As gorm reads its

@@ -79,3 +79,22 @@ func TestPortGormShorthandsAndIgnore(t *testing.T) {
 		}
 	}
 }
+
+// TestPortGormShorthandBesideCanonical: an orm-only spelling never overrides
+// the canonical gorm key it shares a name with; it is dropped with a note in
+// either order, and the key GORM honours is kept.
+func TestPortGormShorthandBesideCanonical(t *testing.T) {
+	for _, tag := range []string{"primaryKey;pk", "pk;primaryKey", "foreignKey:A;fk:B", "fk:B;foreignKey:A"} {
+		got, notes := portGormContent("Name", tag, false)
+		want := "name,pk"
+		if strings.Contains(tag, "oreign") {
+			want = "name,fk:A"
+		}
+		if got != want {
+			t.Errorf("%s: content = %q, want %q", tag, got, want)
+		}
+		if len(notes) != 1 || !strings.Contains(notes[0], "dropped unsupported gorm tag key") {
+			t.Errorf("%s: notes = %q", tag, notes)
+		}
+	}
+}
