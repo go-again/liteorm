@@ -39,15 +39,3 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.64.0 // indirect
 )
-
-replace liteorm.org => ..
-
-replace liteorm.org/dialect/mssql => ../dialect/mssql
-
-replace liteorm.org/dialect/mysql => ../dialect/mysql
-
-replace liteorm.org/dialect/postgres => ../dialect/postgres
-
-replace liteorm.org/dialect/sqlite => ../dialect/sqlite
-
-replace liteorm.org/gen => ../gen
