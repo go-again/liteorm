@@ -3,7 +3,7 @@
 // (see examples/orm and examples/query for those), it reads like a real app:
 // model authors, posts, tags, and comments; migrate; seed; then render a homepage
 // and a post page, answer an editorial question, and let a reader comment — using
-// associations, nested eager loading, filtered reads, an aggregate query, and a
+// associations, nested eager loading, filtered reads, a count, and a
 // transaction the way you actually would.
 //
 // Set BLOG_DEBUG=1 to watch every executed SQL statement, traced back to the line
