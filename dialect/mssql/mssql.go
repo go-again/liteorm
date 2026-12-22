@@ -7,8 +7,12 @@ package mssql
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"reflect"
+	"slices"
 	"strings"
+	"time"
 
 	mssqldriver "github.com/microsoft/go-mssqldb"
 
@@ -20,6 +24,12 @@ import (
 
 // Open opens a SQL Server database for the given DSN (sqlserver://… or ADO form)
 // and returns a liteorm.DB on the MSSQL dialect.
+//
+// Every time.Time argument is bound in UTC — a time.Time, a non-nil *time.Time,
+// a sql.NamedArg holding one, or a driver.Valuer whose value is one (such as
+// sql.NullTime) — so a DATETIME2 column, which has no zone, stores the instant's
+// UTC wall clock and reads back as that instant in UTC, as on the other
+// backends. A DATETIMEOFFSET column stores the same instant with offset +00:00.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 	db, err := sql.Open("sqlserver", dsn)
 	if err != nil {
@@ -29,7 +39,61 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 		_ = db.Close()
 		return nil, err
 	}
-	return sqladapter.Open(db, sqlgen.MSSQL, normalizeError, opts...), nil
+	cfg := sqladapter.Config{Dialect: sqlgen.MSSQL, Normalize: normalizeError, Args: utcTimes}
+	return liteorm.New(sqladapter.NewPool(db, cfg), sqlgen.MSSQL, opts...), nil
+}
+
+// utcTimes returns args with every time.Time it binds converted to UTC (see
+// Open), copying the slice only when it changes one.
+func utcTimes(args []any) []any {
+	var out []any
+	for i, a := range args {
+		u, ok := utcTime(a)
+		if !ok {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(args)
+		}
+		out[i] = u
+	}
+	if out == nil {
+		return args
+	}
+	return out
+}
+
+// utcTime returns a's time in UTC and true when a binds a time.Time that is
+// not already in UTC, else a and false.
+func utcTime(a any) (any, bool) {
+	switch v := a.(type) {
+	case time.Time:
+		return v.UTC(), v.Location() != time.UTC
+	case *time.Time:
+		if v == nil {
+			return a, false
+		}
+		return utcTime(*v)
+	case sql.NamedArg:
+		u, ok := utcTime(v.Value)
+		if !ok {
+			return a, false
+		}
+		v.Value = u
+		return v, true
+	case driver.Valuer:
+		if rv := reflect.ValueOf(v); rv.Kind() == reflect.Pointer && rv.IsNil() {
+			return a, false
+		}
+		dv, err := v.Value()
+		if err != nil {
+			return a, false
+		}
+		if t, ok := dv.(time.Time); ok && t.Location() != time.UTC {
+			return t.UTC(), true
+		}
+	}
+	return a, false
 }
 
 // SQL Server error numbers liteorm classifies.

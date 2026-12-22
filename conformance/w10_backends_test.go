@@ -3,6 +3,7 @@ package conformance_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"os"
 	"slices"
 	"strings"
@@ -10,8 +11,10 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
+	"liteorm.org/conformance"
 	"liteorm.org/dialect/mysql"
 	"liteorm.org/orm"
+	"liteorm.org/query"
 )
 
 // openMySQL opens LITEORM_MYSQL_DSN, skipping the test when it is unset.
@@ -157,5 +160,59 @@ func TestMySQLTimeAndBytesColumnTypes(t *testing.T) {
 	want := []orm.ColumnChange{{Column: "at", From: "datetime", To: "DATETIME(6)"}, {Column: "data", From: "blob", To: "LONGBLOB"}}
 	if !slices.Equal(ch.Changed, want) || len(ch.Added) != 0 || len(ch.Removed) != 0 {
 		t.Fatalf("Diff = %+v, want Changed %+v only", ch, want)
+	}
+}
+
+type btStamp struct {
+	ID   int64        `orm:"id,pk"`
+	At   time.Time    `orm:"at"`
+	Ptr  *time.Time   `orm:"ptr"`
+	Null sql.NullTime `orm:"null_at"`
+}
+
+func (btStamp) TableName() string { return "bt_stamps" }
+
+// TestTimeKeepsInstantServerBackends writes a time.Time in a non-UTC zone and
+// reads it back: each server backend keeps the instant, and a filter on the
+// same instant expressed in UTC, or in yet another zone, matches the row.
+func TestTimeKeepsInstantServerBackends(t *testing.T) {
+	ctx := context.Background()
+	plus2 := time.FixedZone("plus2", 2*60*60)
+	minus5 := time.FixedZone("minus5", -5*60*60)
+	at := time.Date(2026, 3, 4, 5, 6, 7, 0, plus2)
+	for _, b := range liveBackends(t) {
+		if b.id == conformance.BackendSQLite {
+			continue
+		}
+		t.Run(string(b.id), func(t *testing.T) {
+			execAll(t, b.db, "DROP TABLE IF EXISTS bt_stamps")
+			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS bt_stamps") })
+			if err := orm.AutoMigrate[btStamp](ctx, b.db); err != nil {
+				t.Fatal(err)
+			}
+			repo := orm.NewRepo[btStamp](b.db)
+			if err := repo.Create(ctx, &btStamp{ID: 1, At: at, Ptr: &at, Null: sql.NullTime{Time: at, Valid: true}}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := repo.Get(ctx, int64(1))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !got.At.Equal(at) {
+				t.Errorf("read back %v, want the instant %v (%v)", got.At, at, at.UTC())
+			}
+			if got.Ptr == nil || !got.Ptr.Equal(at) || !got.Null.Valid || !got.Null.Time.Equal(at) {
+				t.Errorf("read back Ptr=%v Null=%v, want the instant %v", got.Ptr, got.Null, at.UTC())
+			}
+			for _, v := range []time.Time{at, at.UTC(), at.In(minus5)} {
+				n, err := query.Select[btStamp](b.db).Filter(query.Col[time.Time]("at").Eq(v)).Count(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n != 1 {
+					t.Errorf("filter at = %v matched %d rows, want 1", v, n)
+				}
+			}
+		})
 	}
 }
