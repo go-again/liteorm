@@ -2,8 +2,10 @@ package query
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	liteorm "liteorm.org"
 	"liteorm.org/internal/capture"
 	"liteorm.org/internal/sqlgen"
 )
@@ -97,5 +99,23 @@ func TestRepoInsertKeyOnlyModel(t *testing.T) {
 	}
 	if len(fs.queries) != 2 || vs[0].ID != 2 || vs[1].ID != 3 {
 		t.Errorf("capture.InsertMany ran %q and read keys %d, %d; want two inserts and keys 2, 3", fs.queries, vs[0].ID, vs[1].ID)
+	}
+}
+
+// TestRepoKeyedWritesMissingRow: Update and Delete return liteorm.ErrNoRows when
+// the statement affected no row, and nil when it affected one.
+func TestRepoKeyedWritesMissingRow(t *testing.T) {
+	ctx := context.Background()
+	for _, affected := range []int64{0, 1} {
+		fs := &fakeSession{d: sqlgen.SQLite, affected: affected}
+		r := NewRepo[pkOne](fs)
+		for verb, err := range map[string]error{
+			"Update": r.Update(ctx, &pkOne{ID: 7, Name: "n"}),
+			"Delete": r.Delete(ctx, int64(7)),
+		} {
+			if missing := errors.Is(err, liteorm.ErrNoRows); missing != (affected == 0) || (err != nil && !missing) {
+				t.Errorf("%s with %d row(s) affected: %v", verb, affected, err)
+			}
+		}
 	}
 }

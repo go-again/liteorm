@@ -118,7 +118,7 @@ func TestRepoWritesHonourPermissions(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			fs := &fakeSession{d: sqlgen.SQLite}
+			fs := &fakeSession{d: sqlgen.SQLite, affected: 1}
 			if err := c.run(NewRepo[permDoc](fs)); err != nil {
 				t.Fatal(err)
 			}

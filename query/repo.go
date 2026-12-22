@@ -221,7 +221,8 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 // Update writes v's updatable columns to the row identified by its primary key:
 // not a primary-key column (the key identifies the row; it is never rewritten),
 // and not a field whose permissions exclude updates (orm readonly, gorm -> or
-// <-:false, create-only <-:create).
+// <-:false, create-only <-:create). It returns liteorm.ErrNoRows when no row
+// has v's key; rewriting a row with its current values matches it and succeeds.
 func (r *Repo[T]) Update(ctx context.Context, v *T) error {
 	if err := nilModel("Update", v); err != nil {
 		return err
@@ -249,12 +250,12 @@ func (r *Repo[T]) Update(ctx context.Context, v *T) error {
 	if err != nil {
 		return err
 	}
-	_, err = r.sess.ExecContext(ctx, q, args...)
-	return err
+	return r.execOne(ctx, q, args)
 }
 
 // Delete removes the row whose primary key equals the given key (one value per
-// key column for a composite key).
+// key column for a composite key). It returns liteorm.ErrNoRows when no row has
+// the key.
 func (r *Repo[T]) Delete(ctx context.Context, keys ...any) error {
 	var zero T
 	if err := scan.ModelError[T](); err != nil {
@@ -273,8 +274,20 @@ func (r *Repo[T]) Delete(ctx context.Context, keys ...any) error {
 	if err != nil {
 		return err
 	}
-	_, err = r.sess.ExecContext(ctx, q, args...)
-	return err
+	return r.execOne(ctx, q, args)
+}
+
+// execOne runs a write addressed to one row by its primary key and returns
+// liteorm.ErrNoRows when it affected none.
+func (r *Repo[T]) execOne(ctx context.Context, q string, args []any) error {
+	n, err := execAffected(ctx, r.sess, q, args)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return liteorm.ErrNoRows
+	}
+	return nil
 }
 
 // UpsertAction is what an upsert does with a row that conflicts with an
