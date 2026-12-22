@@ -37,7 +37,9 @@ The gotchas that trip people up, with the fix.
 ## Sessions & transactions
 
 - **Pick one front-end's Session and pass a transaction to both.** Both `query` and `orm` take a `liteorm.Session`; `*liteorm.DB` and a `*BoundTx` both satisfy it. Write via `orm.NewRepo[T](tx)` and read via `query.Select[T](tx)` on the same tx freely.
-- **Nested `tx.Begin(ctx)` is a savepoint** — its `Rollback` undoes only that savepoint, not the outer tx.
+- **Nested `tx.Begin(ctx)` is a savepoint** — its `Rollback` undoes only that savepoint, not the outer tx. Two open at once are a stack: ending the older ends the newer, whose handle then returns `sql.ErrTxDone`.
+- **Finish what a `db.RunPinned` callback begins.** A transaction it leaves open is rolled back and reported as an error; the pinned handle returns `sql.ErrConnDone` once the callback has returned.
+- **`uint64` above `math.MaxInt64`, NaN and ±Inf are refused** as arguments on every backend (`liteorm.ErrInvalidArgument`). Use a nullable field for "no value".
 
 ## Migrations
 

@@ -27,6 +27,9 @@ import (
 // sql.NullTime) — so a DATETIME2 column, which has no zone, stores the instant's
 // UTC wall clock and reads back as that instant in UTC, as on the other
 // backends. A DATETIMEOFFSET column stores the same instant with offset +00:00.
+//
+// A connection is back at READ COMMITTED, SQL Server's default isolation level,
+// when a transaction begun with another TxOptions.IsoLevel ends.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 	db, err := sql.Open("sqlserver", dsn)
 	if err != nil {
@@ -36,9 +39,21 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 		_ = db.Close()
 		return nil, err
 	}
-	cfg := sqladapter.Config{Dialect: sqlgen.MSSQL, Normalize: normalizeError, Check: checkTx, Args: sqladapter.UTCTimes}
+	cfg := sqladapter.Config{
+		Dialect:        sqlgen.MSSQL,
+		Normalize:      normalizeError,
+		Check:          checkTx,
+		Args:           sqladapter.UTCTimes,
+		ResetIsolation: resetIsolation,
+	}
 	return liteorm.New(sqladapter.NewPool(db, cfg), sqlgen.MSSQL, opts...), nil
 }
+
+// resetIsolation returns a session to READ COMMITTED, the level every SQL
+// Server session starts at. A transaction's level belongs to the session, so it
+// outlives the transaction, and the connection reset the driver requests when a
+// connection is reused does not change it.
+const resetIsolation = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"
 
 // errReadOnlyTx refuses a read-only transaction: SQL Server has none. It
 // matches liteorm.ErrUnsupported.

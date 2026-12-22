@@ -1,0 +1,137 @@
+package sqladapter
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	liteorm "liteorm.org"
+)
+
+// resetTimeout bounds the statement that resets a connection's isolation level.
+const resetTimeout = 5 * time.Second
+
+// beginIsolated begins a transaction with the isolation level o carries, on a
+// backend whose connections keep the level after the transaction ends. It holds
+// the connection until cfg.ResetIsolation has run on it.
+func beginIsolated(ctx context.Context, src TxBeginner, cfg Config, o *sql.TxOptions) (liteorm.Tx, error) {
+	switch s := src.(type) {
+	case *sql.Conn:
+		return beginIsolatedOn(ctx, s, cfg, o, false)
+	case *sql.DB:
+		// An idle connection the server has dropped reports driver.ErrBadConn
+		// when the transaction begins and leaves the pool. Begin again on
+		// another, as sql.DB.BeginTx does, past every idle one.
+		for tries := s.Stats().Idle; ; tries-- {
+			sc, err := s.Conn(ctx)
+			if err != nil {
+				return nil, cfg.normalize()(err)
+			}
+			tx, err := beginIsolatedOn(ctx, sc, cfg, o, true)
+			if tries > 0 && errors.Is(err, driver.ErrBadConn) {
+				continue
+			}
+			return tx, err
+		}
+	default:
+		return nil, fmt.Errorf("liteorm: cannot set an isolation level on a transaction begun on %T", src)
+	}
+}
+
+// beginIsolatedOn is beginIsolated on sc, which it closes when the transaction
+// ends, or fails to begin, if release is set.
+func beginIsolatedOn(ctx context.Context, sc *sql.Conn, cfg Config, o *sql.TxOptions, release bool) (liteorm.Tx, error) {
+	// database/sql rolls a transaction back from a goroutine of its own when
+	// the context it began with is done, which could still be running when the
+	// connection is reset. The transaction therefore gets a context that only
+	// this package cancels, and isolatedTx rolls back when ctx is done.
+	txCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, cancel) // ctx still interrupts the begin itself
+	tx, err := sc.BeginTx(txCtx, o)
+	began := stop()
+	t := &isolatedTx{sc: sc, cfg: cfg, release: release, ctx: ctx, cancel: cancel}
+	if err == nil && !began {
+		_ = tx.Rollback()
+		err = context.Canceled
+	}
+	if err != nil {
+		cancel()
+		t.reset()
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, context.Canceled) {
+			return nil, ctxErr
+		}
+		return nil, cfg.normalize()(err)
+	}
+	t.Tx = newTxAdapter(tx, cfg)
+	t.mu.Lock() // the rollback below may start before t.stop is set
+	defer t.mu.Unlock()
+	t.stop = context.AfterFunc(ctx, func() { _ = t.Rollback(ctx) })
+	return t, nil
+}
+
+// isolatedTx is a transaction on a connection it returns to the default
+// isolation level when the transaction ends: when it commits, rolls back, or
+// the context it began with is done.
+type isolatedTx struct {
+	liteorm.Tx
+	sc      *sql.Conn
+	cfg     Config
+	release bool               // close sc when the transaction ends
+	ctx     context.Context    // the context the caller began the transaction with
+	cancel  context.CancelFunc // releases the transaction's own context
+
+	mu    sync.Mutex // held while the transaction ends
+	stop  func() bool
+	ended bool
+}
+
+func (t *isolatedTx) Commit(ctx context.Context) error {
+	return t.end(func() error {
+		if err := t.ctx.Err(); err != nil {
+			_ = t.Tx.Rollback(ctx)
+			return err
+		}
+		return t.Tx.Commit(ctx)
+	})
+}
+
+func (t *isolatedTx) Rollback(ctx context.Context) error {
+	return t.end(func() error { return t.Tx.Rollback(ctx) })
+}
+
+// end runs finish, which ends the transaction, then resets the connection. The
+// connection is reset by the time any call to Commit or Rollback returns.
+func (t *isolatedTx) end(finish func() error) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.ended {
+		return sql.ErrTxDone
+	}
+	t.ended = true
+	t.stop()
+	err := finish()
+	t.cancel()
+	t.reset()
+	return err
+}
+
+// reset returns the connection to the default isolation level, even when the
+// transaction's context is done, and releases it. A connection that cannot be
+// reset is closed and dropped from the pool, which is not an error for the
+// caller: the transaction's own outcome stands.
+func (t *isolatedTx) reset() {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.ctx), resetTimeout)
+	defer cancel()
+	if _, err := t.sc.ExecContext(ctx, t.cfg.ResetIsolation); err != nil {
+		// Returning driver.ErrBadConn from Raw makes database/sql close the
+		// connection instead of reusing it.
+		_ = t.sc.Raw(func(any) error { return driver.ErrBadConn })
+	}
+	if t.release {
+		_ = t.sc.Close()
+	}
+}

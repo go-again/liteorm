@@ -9,23 +9,31 @@ import (
 )
 
 // UTCTimes is a Config.Args function that binds every time.Time argument in
-// UTC: a time.Time, a non-nil *time.Time, a sql.NamedArg holding one, or a
-// driver.Valuer whose value is one (such as sql.NullTime). A backend whose time
-// columns keep no zone, or whose driver writes the zone in a form it cannot read
-// back, uses it so a stored time is the instant's UTC wall clock and a filter
-// on the same instant in any zone binds the same value. It copies args only
-// when it changes one.
+// UTC, in each form RewriteTimes finds one. A backend whose time columns keep
+// no zone, or whose driver writes the zone in a form it cannot read back, uses
+// it so a stored time is the instant's UTC wall clock and a filter on the same
+// instant in any zone binds the same value. It copies args only when it changes
+// one.
 func UTCTimes(args []any) []any {
+	return RewriteTimes(args, func(t time.Time) (any, bool) { return t.UTC(), t.Location() != time.UTC })
+}
+
+// RewriteTimes returns args with each argument that binds a time.Time replaced
+// by what rewrite returns for that time, where rewrite reports true: a
+// time.Time, a non-nil *time.Time, a sql.NamedArg holding one, or a
+// driver.Valuer whose value is one (such as sql.NullTime). It returns args
+// itself when nothing changes, and never modifies it.
+func RewriteTimes(args []any, rewrite func(time.Time) (any, bool)) []any {
 	var out []any
 	for i, a := range args {
-		u, ok := utcTime(a)
+		v, ok := rewriteTime(a, rewrite)
 		if !ok {
 			continue
 		}
 		if out == nil {
 			out = slices.Clone(args)
 		}
-		out[i] = u
+		out[i] = v
 	}
 	if out == nil {
 		return args
@@ -33,23 +41,27 @@ func UTCTimes(args []any) []any {
 	return out
 }
 
-// utcTime returns a's time in UTC and true when a binds a time.Time that is
-// not already in UTC, else a and false.
-func utcTime(a any) (any, bool) {
+// rewriteTime returns the replacement for a and true when a binds a time.Time
+// that rewrite changes, else a and false.
+func rewriteTime(a any, rewrite func(time.Time) (any, bool)) (any, bool) {
 	switch v := a.(type) {
 	case time.Time:
-		return v.UTC(), v.Location() != time.UTC
+		if r, ok := rewrite(v); ok {
+			return r, true
+		}
 	case *time.Time:
 		if v == nil {
 			return a, false
 		}
-		return utcTime(*v)
+		if r, ok := rewrite(*v); ok {
+			return r, true
+		}
 	case sql.NamedArg:
-		u, ok := utcTime(v.Value)
+		r, ok := rewriteTime(v.Value, rewrite)
 		if !ok {
 			return a, false
 		}
-		v.Value = u
+		v.Value = r
 		return v, true
 	case driver.Valuer:
 		if rv := reflect.ValueOf(v); rv.Kind() == reflect.Pointer && rv.IsNil() {
@@ -59,8 +71,10 @@ func utcTime(a any) (any, bool) {
 		if err != nil {
 			return a, false
 		}
-		if t, ok := dv.(time.Time); ok && t.Location() != time.UTC {
-			return t.UTC(), true
+		if t, ok := dv.(time.Time); ok {
+			if r, ok := rewrite(t); ok {
+				return r, true
+			}
 		}
 	}
 	return a, false

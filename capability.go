@@ -82,11 +82,13 @@ type PoolSizer interface {
 // connection of their pool. RunOnConn takes a connection, calls fn with a
 // Querier bound to exactly that connection (a Beginner too, so transactions
 // started on it stay on it), and returns the connection to the pool when fn
-// returns. It is what connection-scoped state needs: SQLite pragmas such as
-// foreign_keys, session settings, temporary tables. The SQLite, MySQL, SQL
-// Server and Postgres backends implement it; a handle that is already pinned
-// runs fn on itself. The pinned Querier keeps the backend's fast paths (the
-// Postgres one is a BulkInserter too, so BulkInsert still uses COPY).
+// returns, ending first the rows and transactions fn left open; a use of the
+// Querier after that is an error wrapping sql.ErrConnDone. It is what
+// connection-scoped state needs: SQLite pragmas such as foreign_keys, session
+// settings, temporary tables. The SQLite, MySQL, SQL Server and Postgres
+// backends implement it; a handle that is already pinned runs fn on itself. The
+// pinned Querier keeps the backend's fast paths (the Postgres one is a
+// BulkInserter too, so BulkInsert still uses COPY).
 type ConnPinner interface {
 	RunOnConn(ctx context.Context, fn func(q Querier) error) error
 }
@@ -105,6 +107,12 @@ var ErrNoTransactions = unsupported.Mark(errors.New("liteorm: backend does not s
 // the pool when fn returns. Every statement fn runs through pinned uses that
 // same connection, so connection-scoped state set by one statement is seen by
 // the next. It returns ErrNoConnPinning if the backend is not a ConnPinner.
+//
+// fn's transactions and rows do not outlive it. When fn returns, rows it left
+// open are closed and a transaction it left open is rolled back; since that
+// loses the transaction's writes, RunPinned then returns an error if fn returned
+// none. Using pinned after fn has returned is an error wrapping
+// sql.ErrConnDone.
 func (db *DB) RunPinned(ctx context.Context, fn func(pinned *DB) error) error {
 	p, ok := db.q.(ConnPinner)
 	if !ok {

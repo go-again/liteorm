@@ -15,6 +15,9 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/invalidarg"
+	"liteorm.org/internal/pinned"
+	"liteorm.org/internal/savepoint"
 	"liteorm.org/internal/unsupported"
 )
 
@@ -45,6 +48,12 @@ type Config struct {
 	// a backend uses it to bind a Go type the way its column types need. It
 	// must not modify the slice it is given.
 	Args func(args []any) []any
+	// ResetIsolation, when set, is the statement that returns a connection to
+	// the backend's default isolation level. A backend whose connections keep a
+	// transaction's level after it ends sets it; it runs on the connection
+	// after every transaction begun with another level than IsoDefault, before
+	// any other statement can use the connection.
+	ResetIsolation string
 }
 
 func (c Config) normalize() NormalizeFunc {
@@ -89,11 +98,14 @@ func BeginTx(ctx context.Context, src TxBeginner, cfg Config, opts liteorm.TxOpt
 	if err != nil {
 		return nil, err
 	}
+	if cfg.ResetIsolation != "" && opts.IsoLevel != liteorm.IsoDefault {
+		return beginIsolated(ctx, src, cfg, o)
+	}
 	tx, err := src.BeginTx(ctx, o)
 	if err != nil {
 		return nil, norm(err)
 	}
-	return &txAdapter{txQuerier: txQuerier{runner: runner{x: tx, norm: norm, args: cfg.Args}, tx: tx, d: cfg.Dialect}}, nil
+	return newTxAdapter(tx, cfg), nil
 }
 
 // sqlQuerier is the statement surface *sql.DB, *sql.Conn and *sql.Tx share.
@@ -103,22 +115,30 @@ type sqlQuerier interface {
 }
 
 // runner runs statements on x and adapts the results to the core contracts,
-// normalizing driver errors and rewriting arguments through args when set.
+// normalizing driver errors. It refuses the arguments internal/invalidarg does
+// and rewrites the others through args when set.
 type runner struct {
 	x    sqlQuerier
 	norm NormalizeFunc
 	args func([]any) []any
 }
 
-func (r runner) bind(args []any) []any {
-	if r.args == nil || len(args) == 0 {
-		return args
+func (r runner) bind(args []any) ([]any, error) {
+	if err := invalidarg.Check(args); err != nil {
+		return nil, err
 	}
-	return r.args(args)
+	if r.args == nil || len(args) == 0 {
+		return args, nil
+	}
+	return r.args(args), nil
 }
 
 func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
-	rows, err := r.x.QueryContext(ctx, query, r.bind(args)...)
+	args, err := r.bind(args)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.x.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, r.norm(err)
 	}
@@ -126,7 +146,11 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
-	res, err := r.x.ExecContext(ctx, query, r.bind(args)...)
+	args, err := r.bind(args)
+	if err != nil {
+		return nil, err
+	}
+	res, err := r.x.ExecContext(ctx, query, args...)
 	if err != nil {
 		return nil, r.norm(err)
 	}
@@ -185,14 +209,23 @@ func (p *Pool) Close() error { return p.db.Close() }
 
 // RunOnConn takes one connection from the pool, runs fn on a Conn over it, and
 // returns it to the pool, satisfying liteorm.ConnPinner. The Conn carries the
-// pool's Config.
-func (p *Pool) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) error {
+// pool's Config. Rows and transactions fn left open are ended first, because
+// sql.Conn.Close waits for them.
+func (p *Pool) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) (err error) {
 	sc, err := p.db.Conn(ctx)
 	if err != nil {
 		return p.norm(err)
 	}
-	defer func() { _ = sc.Close() }()
-	return fn(NewConn(sc, p.cfg))
+	c := NewConn(sc, p.cfg)
+	c.scope = pinned.NewScope()
+	defer func() {
+		left := c.scope.End(ctx)
+		_ = sc.Close()
+		if err == nil {
+			err = left
+		}
+	}()
+	return fn(c)
 }
 
 // Stats reports the database/sql connection-pool statistics, satisfying
@@ -231,11 +264,45 @@ func (p *Pool) SizePool(maxOpen, maxIdle int, maxLifetime time.Duration) {
 // Close: the connection belongs to whoever took it from the pool.
 type Conn struct {
 	beginner
+	scope *pinned.Scope // what a RunOnConn callback has open; nil for a Conn its owner releases
 }
 
 // NewConn adapts sc under cfg.
 func NewConn(sc *sql.Conn, cfg Config) *Conn {
 	return &Conn{beginner: newBeginner(sc, cfg)}
+}
+
+func (c *Conn) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+	if err := c.scope.Check(); err != nil {
+		return nil, err
+	}
+	rows, err := c.beginner.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return c.scope.Rows(rows)
+}
+
+func (c *Conn) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+	if err := c.scope.Check(); err != nil {
+		return nil, err
+	}
+	return c.beginner.ExecContext(ctx, query, args...)
+}
+
+func (c *Conn) Begin(ctx context.Context) (liteorm.Tx, error) {
+	return c.BeginTx(ctx, liteorm.TxOptions{})
+}
+
+func (c *Conn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+	if err := c.scope.Check(); err != nil {
+		return nil, err
+	}
+	tx, err := c.beginner.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return c.scope.Tx(ctx, tx)
 }
 
 // RunOnConn runs fn on the pinned connection itself.
@@ -316,62 +383,96 @@ func (r resultAdapter) RowsAffected() int64 {
 // not a promise the value is meaningful.
 func (r resultAdapter) LastInsertId() (int64, error) { return r.res.LastInsertId() }
 
-// txQuerier runs statements in tx.
+// txQuerier runs statements in tx, on behalf of the transaction itself or of
+// one of its savepoints.
 type txQuerier struct {
 	runner
-	tx *sql.Tx
-	d  dialect.Dialect
+	tx    *sql.Tx
+	d     dialect.Dialect
+	saves *savepoint.Stack // the transaction's open savepoints
+	n     int              // the savepoint's number in saves; 0 for the transaction itself
 }
 
-type txAdapter struct {
-	txQuerier
-	depth int
-}
-
-func (t *txAdapter) Begin(ctx context.Context) (liteorm.Tx, error) {
-	return beginSavepoint(ctx, t.txQuerier, t.depth)
-}
-func (t *txAdapter) Commit(context.Context) error   { return t.norm(t.tx.Commit()) }
-func (t *txAdapter) Rollback(context.Context) error { return t.norm(t.tx.Rollback()) }
-
-type savepoint struct {
-	txQuerier
-	depth int
-	name  string
-}
-
-func (s *savepoint) Begin(ctx context.Context) (liteorm.Tx, error) {
-	return beginSavepoint(ctx, s.txQuerier, s.depth)
-}
-func (s *savepoint) Commit(ctx context.Context) error {
-	// Releasing a savepoint keeps its changes pending in the outer tx. A dialect
-	// with no release statement (T-SQL: the SAVE TRANSACTION marker just
-	// persists) makes it a no-op.
-	if rel := releaseSavepointSQL(s.d, s.name); rel != "" {
-		if _, err := s.tx.ExecContext(ctx, rel); err != nil {
-			return s.norm(err)
-		}
+func (q txQuerier) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+	if err := q.saves.Check(q.n); err != nil {
+		return nil, err
 	}
-	return nil
-}
-func (s *savepoint) Rollback(ctx context.Context) error {
-	if _, err := s.tx.ExecContext(ctx, rollbackToSavepointSQL(s.d, s.name)); err != nil {
-		return s.norm(err)
-	}
-	if rel := releaseSavepointSQL(s.d, s.name); rel != "" {
-		if _, err := s.tx.ExecContext(ctx, rel); err != nil {
-			return s.norm(err)
-		}
-	}
-	return nil
+	return q.runner.QueryContext(ctx, query, args...)
 }
 
-func beginSavepoint(ctx context.Context, q txQuerier, depth int) (liteorm.Tx, error) {
-	name := fmt.Sprintf("liteorm_sp_%d", depth+1)
+func (q txQuerier) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+	if err := q.saves.Check(q.n); err != nil {
+		return nil, err
+	}
+	return q.runner.ExecContext(ctx, query, args...)
+}
+
+// Begin sets a savepoint under a name unique within the transaction, so
+// savepoints open at the same time never share one.
+func (q txQuerier) Begin(ctx context.Context) (liteorm.Tx, error) {
+	if err := q.saves.Check(q.n); err != nil {
+		return nil, err
+	}
+	n := q.saves.Next()
+	name := fmt.Sprintf("liteorm_sp_%d", n)
 	if _, err := q.tx.ExecContext(ctx, saveSavepointSQL(q.d, name)); err != nil {
 		return nil, q.norm(err)
 	}
-	return &savepoint{txQuerier: q, depth: depth + 1, name: name}, nil
+	q.saves.Push(n)
+	q.n = n
+	return &savepointTx{txQuerier: q, name: name}, nil
+}
+
+type txAdapter struct{ txQuerier }
+
+func newTxAdapter(tx *sql.Tx, cfg Config) *txAdapter {
+	return &txAdapter{txQuerier{
+		runner: runner{x: tx, norm: cfg.normalize(), args: cfg.Args},
+		tx:     tx,
+		d:      cfg.Dialect,
+		saves:  &savepoint.Stack{},
+	}}
+}
+
+func (t *txAdapter) Commit(context.Context) error   { return t.norm(t.tx.Commit()) }
+func (t *txAdapter) Rollback(context.Context) error { return t.norm(t.tx.Rollback()) }
+
+// savepointTx is a nested transaction. Once it ends, or a savepoint set before
+// it does, its methods return savepoint.ErrEnded. A Commit or Rollback whose
+// statement fails leaves it open.
+type savepointTx struct {
+	txQuerier
+	name string
+}
+
+func (s *savepointTx) Commit(ctx context.Context) error {
+	if err := s.saves.Check(s.n); err != nil {
+		return err
+	}
+	// Releasing a savepoint keeps its changes pending in the outer tx. A dialect
+	// with no release statement (T-SQL: the SAVE TRANSACTION marker just
+	// persists) makes it a no-op.
+	return s.release(ctx)
+}
+
+func (s *savepointTx) Rollback(ctx context.Context) error {
+	if err := s.saves.Check(s.n); err != nil {
+		return err
+	}
+	if _, err := s.tx.ExecContext(ctx, rollbackToSavepointSQL(s.d, s.name)); err != nil {
+		return s.norm(err)
+	}
+	return s.release(ctx)
+}
+
+func (s *savepointTx) release(ctx context.Context) error {
+	if rel := releaseSavepointSQL(s.d, s.name); rel != "" {
+		if _, err := s.tx.ExecContext(ctx, rel); err != nil {
+			return s.norm(err)
+		}
+	}
+	s.saves.End(s.n)
+	return nil
 }
 
 // Savepoint statements: the dialect's own ([dialect.Savepointer], e.g. T-SQL's
@@ -406,7 +507,7 @@ var (
 	_ liteorm.Beginner       = (*Conn)(nil)
 	_ liteorm.ConnPinner     = (*Conn)(nil)
 	_ liteorm.Tx             = (*txAdapter)(nil)
-	_ liteorm.Tx             = (*savepoint)(nil)
+	_ liteorm.Tx             = (*savepointTx)(nil)
 	_ liteorm.Rows           = (*rowsAdapter)(nil)
 	_ liteorm.Result         = resultAdapter{}
 	_ liteorm.LastInsertIder = resultAdapter{}

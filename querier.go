@@ -98,7 +98,8 @@ const IsoSnapshot IsoLevel = "snapshot"
 // TxOptions configures a transaction.
 type TxOptions struct {
 	// IsoLevel is the isolation level; the zero value, IsoDefault, is the
-	// backend default.
+	// backend default. It applies to this transaction only: its connection is
+	// back at the default level once the transaction ends.
 	IsoLevel IsoLevel
 	// ReadOnly begins a transaction that refuses writes on Postgres, MySQL and
 	// a local SQLite database (where the connection is query-only until the
@@ -126,7 +127,10 @@ type Beginner interface {
 // Tx is a transaction. Nested Begin is a savepoint, uniform across backends.
 type Tx interface {
 	Querier
-	// Begin starts a nested transaction: a savepoint inside this one.
+	// Begin starts a nested transaction: a savepoint inside this one. Ending a
+	// savepoint also ends every savepoint begun after it in the transaction:
+	// Rollback undoes their work too, Commit keeps it. The methods of an ended
+	// savepoint or transaction return an error matching sql.ErrTxDone.
 	Begin(ctx context.Context) (Tx, error)
 	// Commit commits the transaction, or releases the savepoint of a nested one.
 	Commit(ctx context.Context) error

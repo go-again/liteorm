@@ -19,13 +19,14 @@ All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 | `liteorm.ErrSerialization` | a serialization failure (retryable) |
 | `liteorm.ErrLockTimeout` | gave up waiting for a lock (retryable) |
 | `liteorm.ErrReadOnly` | a write in a read-only transaction or database (not retryable) |
+| `liteorm.ErrInvalidArgument` | a bind argument the databases disagree on: an unsigned integer above `math.MaxInt64`, or a floating-point NaN or infinity |
 | `liteorm.ErrUnsupported` | the backend or the dialect cannot perform the operation (matched by the two below and by LiteORM's errors for a feature the backend or dialect lacks) |
 | `liteorm.ErrNoTransactions` | `Begin`, `BeginTx`, `Transaction` or `TransactionRetry` on a backend that does not support transactions |
 | `liteorm.ErrNoConnPinning` | `DB.RunPinned` on a backend that cannot pin a connection |
 
 `liteorm.ErrNoRows` *is* `database/sql.ErrNoRows`, so `errors.Is` against either works uniformly across backends.
 
-The last three come from LiteORM, not from a database error. `ErrNoTransactions` and `ErrNoConnPinning` report a capability the backend doesn't implement; the four bundled backends implement both, so you meet them only with a custom backend.
+The last four come from LiteORM, not from a database error. `ErrNoTransactions` and `ErrNoConnPinning` report a capability the backend doesn't implement; the four bundled backends implement both, so you meet them only with a custom backend.
 
 `ErrUnsupported` is the one to test in portable code: a request the backend or dialect can't carry out fails with an error that names the dialect and the missing feature and matches `liteorm.ErrUnsupported` under `errors.Is`. That covers `ErrNoTransactions` and `ErrNoConnPinning`, a builder clause or predicate the dialect lacks (`RETURNING` on MySQL, `DISTINCT ON` outside Postgres, a JSONB or array operator), an upsert on a dialect with no upsert syntax, an isolation level, `ReadOnly` or `Deferrable` the backend can't begin (`ReadOnly` on SQL Server or on a remote SQLite session), schema introspection or table adoption on a dialect without it, `liteorm.ExplainPlan` on a dialect with no plan form, an index predicate on a server with neither partial nor functional indexes, a migration step that needs one connection on a backend that can't pin one, and a SQLite-only operation on a session that can't carry it (`sqlite.ErrUnsupportedBackend`). It also matches the standard library's `errors.ErrUnsupported`. These errors are refusals, raised before any SQL runs, so retrying doesn't help; take another path on that backend:
 
@@ -35,6 +36,8 @@ if errors.Is(err, liteorm.ErrUnsupported) {
 	// this dialect has no RETURNING: update, then read the rows back
 }
 ```
+
+`ErrInvalidArgument` is refused before any SQL runs too, on every backend. A `uint64` (or `uint`) above `math.MaxInt64` doesn't fit the `BIGINT` its field maps to, and a NaN or an infinity is stored by one database, turned into NULL by another and refused by a third, so LiteORM refuses them everywhere, in writes and filters alike, whatever the column's type; inside a Postgres transaction the refusal doesn't abort the transaction. The check sees through pointers, named types and `driver.Valuer`s such as `sql.NullFloat64`; it doesn't look inside a slice bound as one argument, such as a Postgres array. The message names the argument's position (or the column, in a bulk insert), never its value. Use a nullable field for a missing measurement, and a string field on a `NUMERIC` or `BIGINT UNSIGNED` column for a larger integer.
 
 Not every backend can produce every sentinel. Test for the ones relevant to your code; an unrecognized error passes through unchanged so you can still inspect it. This is what each backend's native error maps to:
 
@@ -58,6 +61,18 @@ On SQL Server, `ErrSerialization` comes from a transaction under `SNAPSHOT` isol
 `ErrLockTimeout` covers both a lock wait that outlasted the connection's timeout (Postgres `lock_timeout`, MySQL `innodb_lock_wait_timeout`, SQL Server `LOCK_TIMEOUT`, SQLite `busy_timeout`) and a `NOWAIT` locking read that found the row taken. On MySQL and SQL Server only the statement fails and the transaction stays open; roll it back before you retry.
 
 `ErrReadOnly` means the database refused a write because it can't accept one: the transaction began with `TxOptions.ReadOnly` (see [transaction options](transactions.md#transaction-options)), the server or database is read-only (a Postgres hot standby, a MySQL server running with `--read-only` or `--super-read-only`, a SQL Server database set `READ_ONLY`), or a SQLite file or connection is read-only. Running the same write again fails the same way, so `IsRetryable` is false for it. MySQL `1290` also reports other server options, such as `--secure-file-priv`; only the read-only options map to `ErrReadOnly`.
+
+## Finished handles
+
+Using a handle after its end is an error on every backend, testable with the standard library's sentinels:
+
+| Handle | Error |
+|---|---|
+| a transaction or savepoint after `Commit` or `Rollback`, or a savepoint that ended with an older one (see [savepoints](transactions.md#nested-transactions-are-savepoints)) | matches `sql.ErrTxDone` |
+| the pinned `*liteorm.DB` of `DB.RunPinned` after the callback returned | matches `sql.ErrConnDone` |
+| a Postgres `Listener` after `Close` | `postgres.ErrListenerClosed` |
+
+`RunPinned` ends what its callback leaves open before it gives the connection back: unclosed rows are closed, and an unfinished transaction is rolled back. Since that loses the transaction's writes, `RunPinned` returns an error for it when the callback returned none.
 
 ## Classifier helpers
 
