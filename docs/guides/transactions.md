@@ -43,7 +43,7 @@ err = posts.Create(ctx, &p)
 
 ## Transaction options
 
-`db.BeginTx(ctx, opts)` begins a transaction with a `liteorm.TxOptions`. `IsoLevel` takes one of the typed constants `liteorm.LevelReadUncommitted`, `LevelReadCommitted`, `LevelRepeatableRead`, `LevelSerializable` or `LevelSnapshot`; leave it empty for the backend's default level. Any other value is an error from `BeginTx`, so a misspelled level never silently runs at the default:
+`db.BeginTx(ctx, opts)` begins a transaction with a `liteorm.TxOptions`. `IsoLevel` takes one of the typed constants `liteorm.LevelReadUncommitted`, `LevelReadCommitted`, `LevelRepeatableRead`, `LevelSerializable` or `LevelSnapshot`; leave it unset (`LevelDefault`, the zero value) for the backend's default level. Any other value is an error from `BeginTx`, so a misspelled level never silently runs at the default:
 
 ```go
 tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable})

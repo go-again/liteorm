@@ -236,7 +236,7 @@ func (c *Conn) RunOnConn(_ context.Context, fn func(q liteorm.Querier) error) er
 func txOpts(d dialect.Dialect, o liteorm.TxOptions) (*sql.TxOptions, error) {
 	var lvl sql.IsolationLevel
 	switch o.IsoLevel {
-	case "":
+	case liteorm.LevelDefault:
 		lvl = sql.LevelDefault
 	case liteorm.LevelSerializable:
 		lvl = sql.LevelSerializable
