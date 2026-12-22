@@ -24,7 +24,7 @@ func (mrRow) TableName() string { return "mr_rows" }
 func TestMatchedRowsAllBackends(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
-		t.Run(b.name, func(t *testing.T) {
+		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS mr_rows")
 			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS mr_rows") })
 			if err := orm.AutoMigrate[mrRow](ctx, b.db); err != nil {

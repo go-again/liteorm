@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	liteorm "liteorm.org"
+	"liteorm.org/conformance"
 )
 
 // TestReadOnlyTxAllBackends: a ReadOnly transaction reads but refuses writes on
@@ -15,12 +16,12 @@ import (
 func TestReadOnlyTxAllBackends(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
-		t.Run(b.name, func(t *testing.T) {
+		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS ro_rows", "CREATE TABLE ro_rows (id INT PRIMARY KEY, n INT NOT NULL)", "INSERT INTO ro_rows (id, n) VALUES (1, 0)")
 			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS ro_rows") })
 
 			tx, err := b.db.BeginTx(ctx, liteorm.TxOptions{ReadOnly: true})
-			if b.name == "mssql" {
+			if b.id == conformance.BackendMSSQL {
 				if err == nil {
 					_ = tx.Rollback(ctx)
 					t.Fatal("a read-only transaction began on SQL Server, want an error")

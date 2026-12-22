@@ -15,12 +15,13 @@ import (
 // poolOpeners open each server backend with the given options, skipping a
 // backend whose DSN is not set.
 var poolOpeners = []struct {
-	name, env string
-	open      func(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error)
+	id   BackendID
+	env  string
+	open func(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error)
 }{
-	{"postgres", "LITEORM_PG_DSN", postgres.Open},
-	{"mysql", "LITEORM_MYSQL_DSN", mysql.Open},
-	{"mssql", "LITEORM_MSSQL_DSN", mssql.Open},
+	{BackendPostgres, "LITEORM_PG_DSN", postgres.Open},
+	{BackendMySQL, "LITEORM_MYSQL_DSN", mysql.Open},
+	{BackendMSSQL, "LITEORM_MSSQL_DSN", mssql.Open},
 }
 
 // TestWithPool_Live: WithPool sizes the pool of every server backend. The
@@ -30,10 +31,10 @@ var poolOpeners = []struct {
 func TestWithPool_Live(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range poolOpeners {
-		t.Run(b.name, func(t *testing.T) {
+		t.Run(string(b.id), func(t *testing.T) {
 			dsn := os.Getenv(b.env)
 			if dsn == "" {
-				t.Skipf("set %s to run the %s pool scenario", b.env, b.name)
+				t.Skipf("set %s to run the %s pool scenario", b.env, b.id)
 			}
 			db, err := b.open(ctx, dsn, liteorm.WithPool(7, 1, time.Minute))
 			if err != nil {

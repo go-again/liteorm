@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	liteorm "liteorm.org"
+	"liteorm.org/conformance"
 	"liteorm.org/dialect/mssql"
 	"liteorm.org/dialect/postgres"
 	"liteorm.org/migrate"
@@ -18,7 +19,7 @@ import (
 // migrateServer is a live server backend with transactional DDL, on which the
 // migration runner serialises concurrent runners and rolls failed steps back.
 type migrateServer struct {
-	name string
+	id   conformance.BackendID
 	open func() (*liteorm.DB, error)
 	// slow is a CREATE TABLE … AS (or SELECT … INTO) statement, with a %d for
 	// the table suffix, that takes long enough to widen the window in which
@@ -33,14 +34,14 @@ func migrateServers(t *testing.T) []migrateServer {
 	var out []migrateServer
 	if dsn := os.Getenv("LITEORM_PG_DSN"); dsn != "" {
 		out = append(out, migrateServer{
-			name: "postgres",
+			id:   conformance.BackendPostgres,
 			open: func() (*liteorm.DB, error) { return postgres.Open(ctx, dsn) },
 			slow: "CREATE TABLE mr_slow_%d AS SELECT g AS x FROM generate_series(1, 20000) g",
 		})
 	}
 	if dsn := os.Getenv("LITEORM_MSSQL_DSN"); dsn != "" {
 		out = append(out, migrateServer{
-			name: "mssql",
+			id:   conformance.BackendMSSQL,
 			open: func() (*liteorm.DB, error) { return mssql.Open(ctx, dsn) },
 			slow: "SELECT TOP (20000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS x INTO mr_slow_%d FROM sys.all_objects a CROSS JOIN sys.all_objects b",
 		})
@@ -85,7 +86,7 @@ func TestMigrateConcurrentRunnersServer(t *testing.T) {
 		iterations = 5
 	)
 	for _, srv := range migrateServers(t) {
-		t.Run(srv.name, func(t *testing.T) {
+		t.Run(string(srv.id), func(t *testing.T) {
 			var migs []migrate.Migration
 			for v := 1; v <= versions; v++ {
 				up := fmt.Sprintf("INSERT INTO mr_applied (v) VALUES (%d);\n", v) + fmt.Sprintf(srv.slow, v) + ";\n"
@@ -162,7 +163,7 @@ func TestMigrateConcurrentRunnersServer(t *testing.T) {
 func TestMigrateStepRollsBackServer(t *testing.T) {
 	ctx := context.Background()
 	for _, srv := range migrateServers(t) {
-		t.Run(srv.name, func(t *testing.T) {
+		t.Run(string(srv.id), func(t *testing.T) {
 			db, err := srv.open()
 			if err != nil {
 				t.Fatal(err)
@@ -196,12 +197,12 @@ func TestMigrateStepRollsBackServer(t *testing.T) {
 // table created by its first statement is visible to the later ones.
 func TestMigrateNoTxStepPinnedServer(t *testing.T) {
 	ctx := context.Background()
-	temp := map[string]struct{ create, name string }{
-		"postgres": {"CREATE TEMP TABLE mr_tmp (a INT)", "mr_tmp"},
-		"mssql":    {"CREATE TABLE #mr_tmp (a INT)", "#mr_tmp"},
+	temp := map[conformance.BackendID]struct{ create, name string }{
+		conformance.BackendPostgres: {"CREATE TEMP TABLE mr_tmp (a INT)", "mr_tmp"},
+		conformance.BackendMSSQL:    {"CREATE TABLE #mr_tmp (a INT)", "#mr_tmp"},
 	}
 	for _, srv := range migrateServers(t) {
-		t.Run(srv.name, func(t *testing.T) {
+		t.Run(string(srv.id), func(t *testing.T) {
 			db, err := srv.open()
 			if err != nil {
 				t.Fatal(err)
@@ -213,7 +214,7 @@ func TestMigrateNoTxStepPinnedServer(t *testing.T) {
 			})
 			mustExec(t, db, "CREATE TABLE mr_pin (a INT)")
 
-			tmp := temp[srv.name]
+			tmp := temp[srv.id]
 			step := tmp.create + ";\nINSERT INTO " + tmp.name + " (a) VALUES (7);\nINSERT INTO mr_pin (a) SELECT a FROM " + tmp.name + ";\nDROP TABLE " + tmp.name + ";"
 			m := migrate.New(db, migrate.WithTable("mr_ledger"))
 			if _, err := m.Up(ctx, []migrate.Migration{{Version: 1, Name: "pin", Up: step, UpNoTx: true}}); err != nil {

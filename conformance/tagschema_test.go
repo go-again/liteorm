@@ -11,6 +11,7 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/dialect/mssql"
 	"liteorm.org/dialect/mysql"
 	"liteorm.org/dialect/postgres"
@@ -256,8 +257,8 @@ func codecStructColumns(t *testing.T, db *liteorm.DB) {
 }
 
 func codecNumbers(t *testing.T, db *liteorm.DB) {
-	if db.Dialect().Name() == "mssql" {
-		t.Skip("SQL Server has no JSON column type")
+	if !db.Dialect().Features().Has(dialect.FeatJSON) {
+		t.Skip("no JSON column type")
 	}
 	ctx := context.Background()
 	if err := orm.AutoMigrate[TsCodecNum](ctx, db); err != nil {

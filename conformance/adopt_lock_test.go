@@ -11,6 +11,7 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
+	"liteorm.org/conformance"
 	"liteorm.org/dialect"
 	"liteorm.org/dialect/mssql"
 	"liteorm.org/dialect/mysql"
@@ -379,7 +380,7 @@ func TestAdoptChecksDefaultSchemaOnly(t *testing.T) {
 // foreign key from a table the adoption doesn't drop. SQLite drops it anyway (the
 // reference then points at the adopted table); the other dialects refuse the
 // DROP, and the error names the referencing table, with nothing changed.
-func adoptReferencedCurrentScenario(t *testing.T, db *liteorm.DB) {
+func adoptReferencedCurrentScenario(t *testing.T, id conformance.BackendID, db *liteorm.DB) {
 	ctx := context.Background()
 	seedOldItems(t, db)
 	if err := orm.AutoMigrate[adItem](ctx, db); err != nil {
@@ -390,7 +391,7 @@ func adoptReferencedCurrentScenario(t *testing.T, db *liteorm.DB) {
 		t.Fatal(err)
 	}
 	err := orm.AutoMigrate[adItem](ctx, db, orm.WithPreviousTableNames("ad_old_items"))
-	if db.Dialect().Name() == "sqlite" {
+	if id == conformance.BackendSQLite {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -408,7 +409,7 @@ func adoptReferencedCurrentScenario(t *testing.T, db *liteorm.DB) {
 
 func TestAdoptReferencedCurrentSQLite(t *testing.T) {
 	db, _ := openPair(t)
-	adoptReferencedCurrentScenario(t, db)
+	adoptReferencedCurrentScenario(t, conformance.BackendSQLite, db)
 }
 
 func TestAdoptReferencedCurrentPostgres(t *testing.T) {
@@ -421,7 +422,7 @@ func TestAdoptReferencedCurrentPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	adoptReferencedCurrentScenario(t, db)
+	adoptReferencedCurrentScenario(t, conformance.BackendPostgres, db)
 }
 
 func TestAdoptReferencedCurrentMySQL(t *testing.T) {
@@ -434,7 +435,7 @@ func TestAdoptReferencedCurrentMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	adoptReferencedCurrentScenario(t, db)
+	adoptReferencedCurrentScenario(t, conformance.BackendMySQL, db)
 }
 
 func TestAdoptReferencedCurrentMSSQL(t *testing.T) {
@@ -447,7 +448,7 @@ func TestAdoptReferencedCurrentMSSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	adoptReferencedCurrentScenario(t, db)
+	adoptReferencedCurrentScenario(t, conformance.BackendMSSQL, db)
 }
 
 // TestAdoptDropErrorNamesReferencingTables fails the DROP of an empty current

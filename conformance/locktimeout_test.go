@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	liteorm "liteorm.org"
+	"liteorm.org/conformance"
 	"liteorm.org/dialect"
 	"liteorm.org/query"
 )
@@ -24,14 +25,14 @@ func (ltRow) TableName() string { return "lt_rows" }
 func TestLockTimeoutAllBackends(t *testing.T) {
 	ctx := context.Background()
 	// The statements that shorten the lock wait on one connection, and restore it.
-	timeouts := map[string][2]string{
-		"sqlite":   {"PRAGMA busy_timeout = 100", "PRAGMA busy_timeout = 5000"},
-		"postgres": {"SET lock_timeout = '200ms'", "RESET lock_timeout"},
-		"mysql":    {"SET SESSION innodb_lock_wait_timeout = 1", "SET SESSION innodb_lock_wait_timeout = DEFAULT"},
-		"mssql":    {"SET LOCK_TIMEOUT 200", "SET LOCK_TIMEOUT -1"},
+	timeouts := map[conformance.BackendID][2]string{
+		conformance.BackendSQLite:   {"PRAGMA busy_timeout = 100", "PRAGMA busy_timeout = 5000"},
+		conformance.BackendPostgres: {"SET lock_timeout = '200ms'", "RESET lock_timeout"},
+		conformance.BackendMySQL:    {"SET SESSION innodb_lock_wait_timeout = 1", "SET SESSION innodb_lock_wait_timeout = DEFAULT"},
+		conformance.BackendMSSQL:    {"SET LOCK_TIMEOUT 200", "SET LOCK_TIMEOUT -1"},
 	}
 	for _, b := range liveBackends(t) {
-		t.Run(b.name, func(t *testing.T) {
+		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS lt_rows", "CREATE TABLE lt_rows (id INT PRIMARY KEY, n INT NOT NULL)", "INSERT INTO lt_rows (id, n) VALUES (1, 0)")
 			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS lt_rows") })
 
@@ -44,7 +45,7 @@ func TestLockTimeoutAllBackends(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			stmts := timeouts[b.name]
+			stmts := timeouts[b.id]
 			err = b.db.RunPinned(ctx, func(p *liteorm.DB) error {
 				if _, err := p.ExecContext(ctx, stmts[0]); err != nil {
 					t.Fatal(err)

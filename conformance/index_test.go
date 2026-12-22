@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	liteorm "liteorm.org"
+	"liteorm.org/conformance"
 	"liteorm.org/dialect"
 	"liteorm.org/dialect/mssql"
 	"liteorm.org/dialect/mysql"
@@ -174,7 +175,7 @@ func TestIndexesSQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	indexScenarios(t, db)
+	indexScenarios(t, conformance.BackendSQLite, db)
 }
 
 func TestIndexesPostgres(t *testing.T) {
@@ -187,7 +188,7 @@ func TestIndexesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	indexScenarios(t, db)
+	indexScenarios(t, conformance.BackendPostgres, db)
 }
 
 func TestIndexesMySQL(t *testing.T) {
@@ -200,7 +201,7 @@ func TestIndexesMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	indexScenarios(t, db)
+	indexScenarios(t, conformance.BackendMySQL, db)
 }
 
 // TestIndexesMariaDB runs the index suite against MariaDB (no functional
@@ -218,7 +219,7 @@ func TestIndexesMariaDB(t *testing.T) {
 	if db.Dialect().Features().Has(dialect.FeatFunctionalIndex) {
 		t.Fatal("LITEORM_MARIADB_DSN points at a server with functional indexes")
 	}
-	indexScenarios(t, db)
+	indexScenarios(t, conformance.BackendMySQL, db)
 }
 
 func TestIndexesMSSQL(t *testing.T) {
@@ -231,10 +232,10 @@ func TestIndexesMSSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	indexScenarios(t, db)
+	indexScenarios(t, conformance.BackendMSSQL, db)
 }
 
-func indexScenarios(t *testing.T, db *liteorm.DB) {
+func indexScenarios(t *testing.T, id conformance.BackendID, db *liteorm.DB) {
 	ctx := context.Background()
 	d := db.Dialect()
 	// scoped: unique indexes on soft-delete models cover live rows only. MySQL
@@ -337,7 +338,7 @@ func indexScenarios(t *testing.T, db *liteorm.DB) {
 	})
 
 	t.Run("UniqueConstraintMatches", func(t *testing.T) {
-		if db.Dialect().Name() == "sqlite" {
+		if id == conformance.BackendSQLite {
 			t.Skip("SQLite cannot add a table constraint to an existing table (covered by the backend's own tests)")
 		}
 		fresh(t, "ALTER TABLE "+q("ixc_items")+" ADD CONSTRAINT "+q("uni_ixc_items_code")+" UNIQUE ("+q("code")+")")
@@ -507,13 +508,13 @@ func indexScenarios(t *testing.T, db *liteorm.DB) {
 		if up, _, err := orm.GenerateMigration[ixcCatalogForms](ctx, db); err != nil || strings.Contains(up, "INDEX") {
 			t.Errorf("GenerateMigration after AutoMigrate = %q, %v; want no index statements", up, err)
 		}
-		if d.Name() != "mssql" {
+		if id != conformance.BackendMSSQL {
 			check(t, orm.AutoMigrate[ixcCatalogRanges], orm.Diff[ixcCatalogRanges])
 		}
 	})
 
 	t.Run("SupersedeClaimsLiveIndexOnce", func(t *testing.T) {
-		if d.Name() == "sqlite" {
+		if id == conformance.BackendSQLite {
 			t.Skip("SQLite cannot add a table constraint to an existing table (covered by the backend's own tests)")
 		}
 		fresh(t, "ALTER TABLE "+q("ixc_items")+" ADD CONSTRAINT "+q("uni_ixc_items_code")+" UNIQUE ("+q("code")+")")
