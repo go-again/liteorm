@@ -180,7 +180,7 @@ func (p *porter) portStruct(st *ast.StructType) {
 	}
 	for _, field := range st.Fields.List {
 		if len(field.Names) == 0 { // embedded
-			if p.decls.isGormType(field.Type, "Model") {
+			if p.decls.isGormType(field.Type, gormModel) {
 				p.note(field.Pos(), "replace embedded gorm.Model with explicit fields: ID int64; "+
 					"CreatedAt time.Time `orm:\"created_at,autocreatetime\"`; "+
 					"UpdatedAt time.Time `orm:\"updated_at,autoupdatetime\"`; "+
@@ -195,7 +195,7 @@ func (p *porter) portStruct(st *ast.StructType) {
 // portField decides how a named field of st ports.
 func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 	model, isModel := p.decls.models[st]
-	plan := fieldPlan{softDelete: p.decls.isGormType(field.Type, "DeletedAt")}
+	plan := fieldPlan{softDelete: p.decls.isGormType(field.Type, gormDeletedAt)}
 	gormContent, hasGorm := tagLookup(field, scan.TagGorm)
 	if !hasGorm && !plan.softDelete {
 		if _, isMixin := p.decls.mixins[st]; !isModel && !isMixin {
@@ -872,9 +872,17 @@ func parseStructTagPairs(tag string) []tagPair {
 	return out
 }
 
+// gormType is a gorm package type the porter recognizes.
+type gormType string
+
+const (
+	gormModel     gormType = "Model"     // gorm.Model, embedded: a note asks for its fields spelled out
+	gormDeletedAt gormType = "DeletedAt" // gorm.DeletedAt: retyped to sql.NullTime
+)
+
 // isGormType reports whether t is gorm.<name>, written directly or through a
 // local alias (type M = gorm.Model).
-func (d *typeDecls) isGormType(t ast.Expr, name string) bool {
+func (d *typeDecls) isGormType(t ast.Expr, name gormType) bool {
 	for {
 		id, ok := t.(*ast.Ident)
 		if !ok {
@@ -889,7 +897,7 @@ func (d *typeDecls) isGormType(t ast.Expr, name string) bool {
 		return false
 	}
 	pkg, ok := sel.X.(*ast.Ident)
-	return ok && pkg.Name == "gorm" && sel.Sel.Name == name
+	return ok && pkg.Name == "gorm" && gormType(sel.Sel.Name) == name
 }
 
 // typeDecls indexes the file's top-level struct declarations for model
@@ -1286,7 +1294,7 @@ func (d *typeDecls) unseenEmbedNotes() []posNote {
 	var notes []posNote
 	for _, name := range d.structNames() {
 		for _, field := range d.structType(name).Fields.List {
-			if len(field.Names) != 0 || d.isGormType(field.Type, "Model") {
+			if len(field.Names) != 0 || d.isGormType(field.Type, gormModel) {
 				continue
 			}
 			if id := d.typeName(field.Type); id != "" && (d.structs[id] != nil || d.others[id] || basicTypes[id]) {
@@ -1401,7 +1409,7 @@ func (d *typeDecls) byDeclPos(a, b string) int {
 // gorm.Model, or has a gorm.DeletedAt or ID field.
 func (d *typeDecls) looksLikeGormModel(st *ast.StructType) bool {
 	for _, field := range st.Fields.List {
-		if d.isGormType(field.Type, "Model") || d.isGormType(field.Type, "DeletedAt") {
+		if d.isGormType(field.Type, gormModel) || d.isGormType(field.Type, gormDeletedAt) {
 			return true
 		}
 		if _, ok := tagLookup(field, scan.TagGorm); ok {
