@@ -60,7 +60,7 @@ restock := Product{Name: "USB Cable", Category: "electronics", Price: 8.49, Stoc
 err := repo.Upsert(ctx, &restock, query.OnConflict("name").DoUpdate("stock", "price"))
 ```
 
-To *ignore* a conflicting row instead of updating it — the typed form of `INSERT OR IGNORE`, and the canonical SQL `ON CONFLICT DO NOTHING` — chain `.DoNothing()`. It is portable: a no-op `ON DUPLICATE KEY UPDATE` on MySQL, a `MERGE` with no matched arm on SQL Server. A skipped insert returns no generated key.
+To *ignore* a conflicting row instead of updating it — the typed form of `INSERT OR IGNORE`, and the canonical SQL `ON CONFLICT DO NOTHING` — chain `.DoNothing()`. It is portable: a no-op `ON DUPLICATE KEY UPDATE` on MySQL, a `MERGE` with no matched arm on SQL Server. A skipped insert returns no generated key. The spec records the choice in its `Action` field, `query.UpsertDoUpdate` (the default) or `query.UpsertDoNothing`; a spec built by hand with `UpsertDoNothing` and update columns is an error from `Upsert`.
 
 ```go
 err := repo.Upsert(ctx, &seen, query.OnConflict("url").DoNothing()) // first writer wins; dups skipped

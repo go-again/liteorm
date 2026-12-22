@@ -22,7 +22,7 @@ defer db.Close()
 | Group | Methods |
 | --- | --- |
 | Create | `Create` · `CreateInBatches(vs, n)` |
-| Insert-or-update | `Save` (by identity) · `Upsert(v, query.OnConflict(...).DoUpdate(...))` · `FirstOrCreate(v, conds...)` · `FirstOrInit(v, conds...)` (no write) |
+| Insert-or-update | `Save` (by identity) · `Upsert(v, query.OnConflict(...).DoUpdate(...))` or `.DoNothing()` · `FirstOrCreate(v, conds...)` · `FirstOrInit(v, conds...)` (no write) |
 | Read by key | `Get(keys...)` (→ `ErrNoRows`) · `GetByKeys(keys...)` (batch, single-PK) |
 | Read (scoped) | `Find` · `First` · `Count` · `Exists` · `FindInBatches(n, fn)` |
 | Read scopes (chain, return a view) | `Where` · `Filter(preds...)` · `OrderBy` · `Limit` · `Offset` · `Scopes(...)` · `IncludeDeleted` · `OnlyDeleted` |
@@ -59,7 +59,7 @@ Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedInd
 | Joins | `InnerJoin` · `LeftJoin` · `RightJoin` · `FullJoin` · `CrossJoin` · `Join` · `JoinSub` · `JoinLateral` |
 | Group | `GroupBy` / `GroupByCols` · `Having` |
 | Set ops | `Union` / `UnionAll` · `Intersect`(`All`) · `Except`(`All`) |
-| Locking | `ForUpdate` · `ForShare` · `SkipLocked` · `NoWait` |
+| Locking | `ForUpdate` · `ForShare` · `SkipLocked` · `NoWait` (the last of the two wins) |
 | CTE / subquery source | `With` · `WithRecursive` · `From` · `query.FromSubquery` |
 | Project / scalar | `Project` · `query.Pluck(ctx, b, col)` → `[]V` · `query.Into[T,R](ctx, b, fields...)` |
 | Aggregates | `query.Sum/Avg/Min/Max/CountCol(ctx, b, col)` · `SumAs`/`AvgAs`/... in `Into` |
