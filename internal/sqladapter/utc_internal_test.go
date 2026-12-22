@@ -1,4 +1,4 @@
-package mssql
+package sqladapter
 
 import (
 	"database/sql"
@@ -24,10 +24,10 @@ func TestUTCTimesBindsEveryTimeInUTC(t *testing.T) {
 		int64(7),
 	}
 	orig := append([]any(nil), args...)
-	got := utcTimes(args)
+	got := UTCTimes(args)
 	for i, a := range args {
 		if a != orig[i] {
-			t.Fatalf("utcTimes modified its input at %d", i)
+			t.Fatalf("UTCTimes modified its input at %d", i)
 		}
 	}
 	for i := range 5 {
@@ -47,7 +47,7 @@ func TestUTCTimesBindsEveryTimeInUTC(t *testing.T) {
 	}
 
 	utc := []any{at.UTC(), "x"}
-	if out := utcTimes(utc); &out[0] != &utc[0] {
-		t.Error("utcTimes copied args that bind no non-UTC time")
+	if out := UTCTimes(utc); &out[0] != &utc[0] {
+		t.Error("UTCTimes copied args that bind no non-UTC time")
 	}
 }

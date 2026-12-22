@@ -39,7 +39,7 @@ for _, h := range near { use(h.Model, h.Score) }
 
 - `h.Score`: vector distance for `.Vector` (smaller nearer), BM25 rank for `.FullText`, RRF score for `.Hybrid` (larger better).
 - Soft-deleted rows are excluded automatically (loaded through the orm Repo). An entry whose row is soft-deleted, missing or out of scope is dropped after ranking and the search reads deeper, so it returns up to `k` live rows (a vector index is read at most 4096 entries deep).
-- More than one index of a kind → disambiguate with `search.For[Article](db).Field("FieldName")`. With `.Hybrid`, `Field` picks each kind's index covering that field; a kind with no index on it falls back to its only index (several → ambiguity error).
+- More than one index of a kind → disambiguate with `search.For[Article](db).Field("FieldName")`. With `.Hybrid`, `Field` picks each kind's index covering that field; a kind with no index on it falls back to its only index (several → ambiguity error). No index of the needed kind (on that field) → an error wrapping `search.ErrNoIndex` (also from `Rebuild` on a model with no search index).
 - `k` must be positive: every search returns an error for `k <= 0`.
 
 ### Declaring: method or tags
@@ -78,14 +78,14 @@ fused, _ := search.Hybrid(ctx, v, f, queryEmb, search.Term("software"), 4) // []
 docs, _ := search.Fetch[Doc](ctx, db, keys)                 // or FetchScored from []Scored; preserves order
 ```
 
-Query builders (re-exported, no gosqlite import): `Term`, `Phrase`, `Prefix`, `And`, `Or`, `Not`, `Near`, `Column`, `RawQuery` (FTS5 syntax passed through). Metrics: `orm.Cosine` (the default via `orm.VectorIndex(...)`), `orm.L2`, `orm.L1`, `orm.Hamming`; `orm.Metric` and `search.Metric` are the same type (`dialect.VectorMetric`). Typed index options: `WithDetail(orm.FTSDetailFull|FTSDetailColumn|FTSDetailNone)`, `WithEncoding(orm.VectorEncodingFloat32|VectorEncodingInt8|VectorEncodingBit)`, `Content` = `orm.FTSContentExternal` (the only supported mode). RRF tuning (`search.FusionOption`): `search.WithK(60)`, `search.WithWeights(wVec, wText)`.
+Query builders (re-exported, no gosqlite import): `Term`, `Phrase`, `Prefix`, `And`, `Or`, `Not`, `Near`, `InColumn`, `RawQuery` (FTS5 syntax passed through). Metrics: `orm.Cosine` (the default via `orm.VectorIndex(...)`), `orm.L2`, `orm.L1`, `orm.Hamming`; `orm.Metric` and `search.Metric` are the same type (`dialect.VectorMetric`). Typed index options: `WithDetail(orm.FTSDetailFull|FTSDetailColumn|FTSDetailNone)`, `WithEncoding(orm.VectorEncodingFloat32|VectorEncodingInt8|VectorEncodingBit)`, `Content` = `orm.FTSContentExternal` (the only supported mode). RRF tuning (`search.FusionOption`): `search.WithK(60)`, `search.WithWeights(wVec, wText)`.
 
 ### Custom projection: `*SQL` + `query.Raw[T]`
 
 When your row shape diverges from the model — extra computed columns, a JOIN, a non-ranking filter, a `Score`/`Distance` projection — drop below `search.For[T]` and compose the SQL through gosqlite's typed `fts.SearchSQL` / `vec.KNNSQL` (with their `WithSelect` / `WithJoin` / `WithFilter` options), then execute it with `query.Raw[T](ctx, sess, sql, args...)`. That is the **canonical, intended executor for `*SQL`-returning APIs — the typed pipeline's final step, not a raw-SQL escape hatch.** Reach for `search.For[T]` when you want model-shaped ranked results; drop one level down when the shape diverges.
 
 ```go
-g, _ := sqlite.Conn(db)                                       // the in-process *gosqlite.DB
+g, _ := sqlite.Native(db)                                       // the in-process *gosqlite.DB
 vecTbl, _ := vec.Open(g.DB, "docs_vec", 384, vec.Options{Metric: vec.Cosine}) // match the declared index
 q, args, _ := vecTbl.KNNSQL(queryEmb, 10,                      // selects rowid (= the PK) and distance
     vec.WithSelect("docs.title"),
@@ -121,11 +121,12 @@ Also `Size`, `Drop`, `OpenSpellfix`, `WithCorrectDistance(n)`. Importing the `se
 
 ## Custom SQL functions / REGEXP
 
-gosqlite registers scalar functions globally, so they work through liteorm with no glue: blank-import `gosqlite.org/ext/regexp/auto`, then either write the operator inline — `query.Select[T](db).Where("col REGEXP ?", pattern)` — or use the `sqlite.WhereRegex(column, pattern)` helper, which returns the fragment and bind args and, when the pattern is left-anchored (`^…`), prepends a `GLOB` prefix so SQLite can range-scan an index on the column and run the RE2 match only on the survivors (an unanchored pattern falls back to a plain `REGEXP` scan):
+gosqlite registers scalar functions globally, so they work through liteorm with no glue. For REGEXP, blank-import `gosqlite.org/ext/regexp/auto`, then filter with the typed predicate `sqlite.Regexp(col query.Column[string], pattern)`. It composes with `query.And`/`Or`/`Not`; when the pattern is left-anchored (`^…`) it adds the implied `GLOB` prefix so SQLite can range-scan an index on the column and run the RE2 match only on that range (an unanchored pattern is a plain `REGEXP`). It is gated on `dialect.FeatRegexp`: on another backend the query fails at build time.
 
 ```go
-frag, args := sqlite.WhereRegex("title", `^Intro to .* with Go$`)
-rows, _ := query.Select[Doc](db).Where(frag, args...).All(ctx)
+docs, err := query.Select[Doc](db).
+	Filter(sqlite.Regexp(query.Col[string]("title"), `^Intro to .* with Go$`)).
+	All(ctx)
 ```
 
 ## Implicit columns (rowid)

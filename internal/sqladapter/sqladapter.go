@@ -80,13 +80,10 @@ type TxBeginner interface {
 }
 
 // BeginTx starts a transaction on src (a *sql.DB or a pinned *sql.Conn) and
-// adapts it to liteorm.Tx with savepoint-based nested transactions.
-func BeginTx(ctx context.Context, src TxBeginner, d dialect.Dialect, norm NormalizeFunc, opts liteorm.TxOptions) (liteorm.Tx, error) {
-	return beginTx(ctx, src, Config{Dialect: d, Normalize: norm}, opts)
-}
-
-// beginTx is BeginTx under cfg, whose Args the transaction's statements use.
-func beginTx(ctx context.Context, src TxBeginner, cfg Config, opts liteorm.TxOptions) (liteorm.Tx, error) {
+// adapts it to liteorm.Tx with savepoint-based nested transactions. Its
+// statements normalize errors and rewrite arguments as cfg says; cfg.Check and
+// cfg.Begin are not consulted, so a Config.Begin function can call it.
+func BeginTx(ctx context.Context, src TxBeginner, cfg Config, opts liteorm.TxOptions) (liteorm.Tx, error) {
 	norm := cfg.normalize()
 	o, err := txOpts(cfg.Dialect, opts)
 	if err != nil {
@@ -167,7 +164,7 @@ func (b beginner) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.
 	if b.cfg.Begin != nil {
 		return b.cfg.Begin(ctx, b.src, opts)
 	}
-	return beginTx(ctx, b.src, b.cfg, opts)
+	return BeginTx(ctx, b.src, b.cfg, opts)
 }
 
 // Pool adapts a *sql.DB connection pool to the core contracts and the

@@ -35,7 +35,7 @@ func TestLOB_AdoptPreviousTableRefused(t *testing.T) {
 	if err := orm.NewRepo[doc](db).Create(ctx, d); err != nil {
 		t.Fatal(err)
 	}
-	w, err := lob.Open(ctx, db, d, "Content")
+	w, err := lob.OpenWriter(ctx, db, d, "Content")
 	if err != nil {
 		t.Fatal(err)
 	}

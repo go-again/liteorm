@@ -46,7 +46,7 @@ for _, h := range near {
 }
 ```
 
-Soft-deleted rows drop out of results automatically — the searcher loads through the ORM, which honors the soft-delete scope. A trigger-synced sidecar still holds a soft-deleted row's entry, so when a ranked entry's row is soft-deleted, missing or out of scope, the searcher reads further down the index and returns up to `k` live rows: fewer only when the index ranks fewer than `k` live rows (for a vector index, within its first 4096 entries, the deepest a vec0 query reads). When a model declares more than one index of the same kind, pick one with `search.For[Article](db).Field("FieldName")`. For `Hybrid`, `Field` picks the index of each kind that covers that field; if only one kind covers it, the other kind uses its index when the model declares exactly one of that kind (several are ambiguous and an error). The `k` argument is the number of results and must be positive: every search, typed or low-level, returns an error for `k <= 0` before running anything.
+Soft-deleted rows drop out of results automatically — the searcher loads through the ORM, which honors the soft-delete scope. A trigger-synced sidecar still holds a soft-deleted row's entry, so when a ranked entry's row is soft-deleted, missing or out of scope, the searcher reads further down the index and returns up to `k` live rows: fewer only when the index ranks fewer than `k` live rows (for a vector index, within its first 4096 entries, the deepest a vec0 query reads). When a model declares more than one index of the same kind, pick one with `search.For[Article](db).Field("FieldName")`. For `Hybrid`, `Field` picks the index of each kind that covers that field; if only one kind covers it, the other kind uses its index when the model declares exactly one of that kind (several are ambiguous and an error). A search on a model that declares no index of the kind it needs (none covering the field `Field` names, when it names one), and a `Rebuild` of a model with no search index, return an error wrapping `search.ErrNoIndex`. The `k` argument is the number of results and must be positive: every search, typed or low-level, returns an error for `k <= 0` before running anything.
 
 ### Declaring indexes: method or tags
 
@@ -131,7 +131,7 @@ keys, _ = f.Search(ctx, search.Term("rocket"), 5)
 
 ## Dropping down to SQL
 
-When a search needs SQL the typed searcher doesn't build — a join to your table, an extra filter, snippets or highlights — let gosqlite's `fts` and `vec` packages write the statement and run it with `query.Raw`. `sqlite.Conn` hands you the in-process `*gosqlite.DB`; open the sidecar `AutoMigrate` provisioned (`<table>_fts` with the indexed columns, `<table>_vec` with the declared dimension and metric) and ask it for SQL. Both statements select the sidecar's `rowid`, which is the model's primary key, and use the `?` placeholders SQLite expects.
+When a search needs SQL the typed searcher doesn't build — a join to your table, an extra filter, snippets or highlights — let gosqlite's `fts` and `vec` packages write the statement and run it with `query.Raw`. `sqlite.Native` hands you the in-process `*gosqlite.DB`; open the sidecar `AutoMigrate` provisioned (`<table>_fts` with the indexed columns, `<table>_vec` with the declared dimension and metric) and ask it for SQL. Both statements select the sidecar's `rowid`, which is the model's primary key, and use the `?` placeholders SQLite expects.
 
 ```go
 import (
@@ -141,7 +141,7 @@ import (
 	"liteorm.org/query"
 )
 
-g, ok := sqlite.Conn(db) // false for a remote or non-SQLite session
+g, ok := sqlite.Native(db) // false for a remote or non-SQLite session
 if !ok {
 	return errors.New("not an in-process SQLite database")
 }
@@ -218,11 +218,12 @@ To instead fold a vocabulary match into a *larger* query — joining it against 
 
 ## Regular-expression filters
 
-Beyond the search sidecars, the SQLite backend matches RE2 regular expressions through gosqlite's globally registered `REGEXP` operator. Blank-import `gosqlite.org/ext/regexp/auto` to register it, then build the predicate with `sqlite.WhereRegex`, which returns a WHERE fragment and its bind args. When the pattern is left-anchored (`^…`) it prepends a `GLOB` prefix so SQLite can range-scan an index on the column and run the regex only on the survivors; an unanchored pattern falls back to a plain `REGEXP` scan.
+Beyond the search sidecars, the SQLite backend matches RE2 regular expressions through gosqlite's globally registered `REGEXP` operator. Blank-import `gosqlite.org/ext/regexp/auto` to register it, then filter with `sqlite.Regexp(col, pattern)`, a typed predicate on a `query.Column[string]` that composes with `And`, `Or`, `Not` and the other column predicates. When the pattern is left-anchored (`^…`) it also requires the `GLOB` prefix the pattern implies, so SQLite can range-scan an index on the column and run the regex only on the rows in that range; an unanchored pattern is a plain `REGEXP` filter. The predicate is gated on `dialect.FeatRegexp`, so a query on another backend fails when it is built.
 
 ```go
-frag, args := sqlite.WhereRegex("title", `^Intro to .* with Go$`)
-rows, _ := query.Select[Doc](db).Where(frag, args...).All(ctx)
+docs, err := query.Select[Doc](db).
+	Filter(sqlite.Regexp(query.Col[string]("title"), `^Intro to .* with Go$`)).
+	All(ctx)
 ```
 
 ## See also

@@ -25,7 +25,7 @@ orm.AutoMigrate[File](ctx, db) // creates `files` + the `files_content` object s
 - `lob:"chunk=<size>"` tunes the per-object chunk size (k/m/g suffix, 1024-based; positive and at most `1g`; default ~64 KiB, frozen per object at creation). Larger chunks suit big streamed files; smaller chunks waste less tail space for many small objects.
 - `lob:"compress=<level>"` stores content compressed (`fastest|fast|default|better|best`; a bare `compress` means `default`; `compress=none` stores it uncompressed, as omitting the option does). In Go these are the `orm.Compression` constants; `String()` returns the tag token. An unknown `lob` option is an error. The mode is frozen per object at creation and reads are mode-agnostic, so raw and compressed objects coexist in one store. It fits write-once / streamed compressible content (files, logs, JSON); skip it for already-compressed payloads or hot random partial updates (a partial write of a compressed object read-modify-writes its whole chunk). **Prefer a larger `chunk` when compressing**, and it composes with at-rest encryption (content is compressed before the pages are encrypted).
 - Needs a single-column primary key (the object id is keyed back to the row by PK).
-- **Per-database override (operator flags):** the tag is the default; override per field on AutoMigrate with `orm.WithLOBChunkSize("Content", n)` / `orm.WithLOBCompression("Content", orm.CompressionBest)` (each overrides only its knob; an unknown field name, a chunk outside 1 byte–1 GiB, or a bad compression level errors). Since chunk/compression are frozen per object at creation, an override is a default for *new* objects, not persisted — pass the flag consistently every launch, and AutoMigrate before the first `lob.Open`. The options are fixed at the store's first open per database for the process; a later AutoMigrate with different options is a no-op. Introspect via read-only `orm.SchemaOf[T]().LOBFields` (never mutate it).
+- **Per-database override (operator flags):** the tag is the default; override per field on AutoMigrate with `orm.WithLOBChunkSize("Content", n)` / `orm.WithLOBCompression("Content", orm.CompressionBest)` (each overrides only its knob; an unknown field name, a chunk outside 1 byte–1 GiB, or a bad compression level errors). Since chunk/compression are frozen per object at creation, an override is a default for *new* objects, not persisted — pass the flag consistently every launch, and AutoMigrate before the first `lob.OpenWriter`. The options are fixed at the store's first open per database for the process; a later AutoMigrate with different options is a no-op. Introspect via read-only `orm.SchemaOf[T]().LOBFields` (never mutate it).
 
 ## Stream content
 
@@ -33,7 +33,7 @@ orm.AutoMigrate[File](ctx, db) // creates `files` + the `files_content` object s
 f := &File{Path: "/video.mp4"}
 repo.Create(ctx, f)                         // Content unallocated until first write
 
-w, _ := lob.Open(ctx, db, f, "Content")     // io.WriterAt + io.Closer; allocates on first use
+w, _ := lob.OpenWriter(ctx, db, f, "Content")     // io.WriterAt + io.Closer; allocates on first use
 io.Copy(io.NewOffsetWriter(w, 0), src)      // or w.WriteAt(p, off) at arbitrary offsets
 w.Close()                                   // f.Content is now Allocated()
 
@@ -51,20 +51,20 @@ lob.Drop(ctx, db, f, "Content")             // free the content; resets the fiel
 
 ## More operations
 
-- **Per-object compression:** `lob.Open(ctx, db, f, "Content", lob.WithCompression(orm.CompressionBest))` sets one object's level (overrides the tag; raw + compressed coexist). `lob.SetCompression(ctx, db, f, "Content", c)` changes/converts an existing object (content preserved).
+- **Per-object compression:** `lob.OpenWriter(ctx, db, f, "Content", lob.WithCompression(orm.CompressionBest))` sets one object's level (overrides the tag; raw + compressed coexist). `lob.SetCompression(ctx, db, f, "Content", c)` changes/converts an existing object (content preserved).
 - **`lob.Stat(ctx, db, f, "Content")`** → `lob.Info{Size, StoredBytes, UniqueBytes, SharedBytes, Ratio, ChunkSize, Compressed, Level}`.
 - **`lob.Clone(ctx, db, dst, src, "Content")`** — O(metadata) copy-on-write copy of a large object.
 - **`lob.WriteFrom(ctx, db, row, "Content", r)`** — stream an `io.Reader` into the object (one txn); a failed first write frees the object and leaves the field unallocated (local and remote). `lob.WriteFromTx` for the in-transaction variant.
-- **Versioning:** `lob.NewVersion(…, lob.WithLabel("v1"))`, `lob.ListVersions`, `lob.OpenVersion(…, n)`, `lob.SetRetention(…, lob.Policy{KeepVersions: N})` / `lob.Prune`; default retention at allocate via `lob.WithVersioning(lob.Policy{…})`.
+- **Versioning:** `lob.NewVersion(…, lob.WithLabel("v1"))`, `lob.ListVersions`, `lob.ReadVersion(…, n)`, `lob.SetRetention(…, lob.Policy{KeepVersions: N})` / `lob.Prune`; default retention at allocate via `lob.WithVersioning(lob.Policy{…})`.
 - **Remote (quicSQL):** only `WriteFrom`/`ReadAll`/`Size`/`Drop` work over the wire; objects take the field's `lob` tag defaults, and a remote `WriteFrom` with `WithCompression`/`WithVersioning` returns `sqlite.ErrUnsupportedBackend`.
 - **Dedup:** tag `lob:"dedup"` (or `orm.WithLOBDedup`) → content-addressed block dedup for the store (store-wide, fixed at first open).
-- **Atomic row+content:** `lob.InTx(ctx, db, func(tx *lob.Tx) error { … })` runs ORM writes via `tx.Session()` and content via `lob.OpenTx`/`lob.WriteFromTx`/`lob.DropTx` on one transaction (begun with `BEGIN IMMEDIATE`) — they commit/roll back together, and a cancelled `ctx` still rolls back (a connection whose rollback fails is discarded, never reused). A rollback restores each row's object-id field to its pre-transaction value, so retrying with the same struct is safe. AutoMigrate first; pool > 1 conn (default).
+- **Atomic row+content:** `lob.InTx(ctx, db, func(tx *lob.Tx) error { … })` runs ORM writes via `tx.Session()` and content via `lob.OpenWriterTx`/`lob.WriteFromTx`/`lob.DropTx` on one transaction (begun with `BEGIN IMMEDIATE`) — they commit/roll back together, and a cancelled `ctx` still rolls back (a connection whose rollback fails is discarded, never reused). A rollback restores each row's object-id field to its pre-transaction value, so retrying with the same struct is safe. AutoMigrate first; pool > 1 conn (default).
 
 ## Lifecycle & pitfalls
 
-- **Content writes are not in the ORM transaction by default.** A plain `lob.Open` write commits on its own pooled connection; use `lob.InTx` (above) when the row and content must be atomic. Default pattern otherwise: **stream bytes, then commit metadata**.
+- **Content writes are not in the ORM transaction by default.** A plain `lob.OpenWriter` write commits on its own pooled connection; use `lob.InTx` (above) when the row and content must be atomic. Default pattern otherwise: **stream bytes, then commit metadata**.
 - **Free content on hard-delete.** Deleting the row does not delete its content. Call `lob.Drop` when you hard-delete — typically from a `BeforeDelete` hook on the model. Soft-delete keeps the content (so `Restore` still has it); only hard-delete should `Drop`.
-- **Allocation is leak-tolerant.** The id is allocated on first write and persisted by a follow-up update; a crash in that window leaves an orphaned content object (wasted space, never corruption). `Open` best-effort-frees the object if the persist fails.
+- **Allocation is leak-tolerant.** The id is allocated on first write and persisted by a follow-up update; a crash in that window leaves an orphaned content object (wasted space, never corruption). `OpenWriter` best-effort-frees the object if the persist fails.
 - **Import is required.** A model with a LOB field that is migrated without importing `liteorm.org/dialect/sqlite/lob` fails `AutoMigrate` loudly (it names the missing import) rather than silently skipping the content store.
 - A helper on a non-`dialect/sqlite` session returns `sqlite.ErrUnsupportedBackend`.
 

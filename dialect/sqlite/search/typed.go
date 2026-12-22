@@ -175,7 +175,7 @@ type scorer interface {
 // as SQL through the session. A session on another dialect has no vec0/fts5
 // sidecars and returns sqlite.ErrUnsupportedBackend.
 func scorerFor(sess liteorm.Session) (scorer, error) {
-	if g, ok := sqlite.Conn(sess); ok {
+	if g, ok := sqlite.Native(sess); ok {
 		return localScorer{db: g.DB}, nil
 	}
 	if sess.Dialect() != sqlgen.SQLite {
@@ -241,7 +241,7 @@ func (l localScorer) fullText(ctx context.Context, spec dialect.SearchSpec, q Qu
 // NewVector creates — its read-path counterpart. Searches through For use each
 // declared index's own metric and encoding (float32, int8 or bit).
 func OpenVector(sess liteorm.Session, name string, dim int, metric Metric) (*Vector, error) {
-	g, ok := sqlite.Conn(sess)
+	g, ok := sqlite.Native(sess)
 	if !ok {
 		return nil, sqlite.ErrUnsupportedBackend
 	}
@@ -285,7 +285,7 @@ var vecEncodings = map[dialect.VectorEncoding]vec.Encoding{
 // columns — the read-path counterpart to NewFullText for the external-content
 // tables AutoMigrate provisions.
 func OpenFullText(sess liteorm.Session, name string, cols ...string) (*FullText, error) {
-	g, ok := sqlite.Conn(sess)
+	g, ok := sqlite.Native(sess)
 	if !ok {
 		return nil, sqlite.ErrUnsupportedBackend
 	}
@@ -361,8 +361,11 @@ func loadHits[T any](ctx context.Context, sess liteorm.Session, items []scoredKe
 	return out, nil
 }
 
-// errNoIndex reports that no index of the requested kind matched.
-var errNoIndex = errors.New("search: no matching index")
+// ErrNoIndex is wrapped by the error a search, a Searcher or Rebuild returns
+// when the model declares no search index of the kind the call needs (on the
+// named field, when the call names one). The message names the model and the
+// kind.
+var ErrNoIndex = errors.New("search: no matching index")
 
 // targetSpec resolves the one search spec of the given kind for T, using the
 // optional field name to disambiguate when the model declares more than one.
@@ -391,9 +394,9 @@ func targetSpec[T any](kind dialect.SearchKind, label, field string) (dialect.Se
 	}
 	if found == nil {
 		if field != "" {
-			return dialect.SearchSpec{}, fmt.Errorf("%w: %T has no %s index on field %q", errNoIndex, *new(T), label, field)
+			return dialect.SearchSpec{}, fmt.Errorf("%w: %T has no %s index on field %q", ErrNoIndex, *new(T), label, field)
 		}
-		return dialect.SearchSpec{}, fmt.Errorf("%w: %T has no %s index", errNoIndex, *new(T), label)
+		return dialect.SearchSpec{}, fmt.Errorf("%w: %T has no %s index", ErrNoIndex, *new(T), label)
 	}
 	return *found, nil
 }
@@ -406,9 +409,9 @@ func hybridSpecs[T any](field string) (vspec, fspec dialect.SearchSpec, err erro
 	vspec, verr := targetSpec[T](dialect.SearchVector, "vector", field)
 	fspec, ferr := targetSpec[T](dialect.SearchFullText, "full-text", field)
 	if field != "" {
-		vmiss, fmiss := errors.Is(verr, errNoIndex), errors.Is(ferr, errNoIndex)
+		vmiss, fmiss := errors.Is(verr, ErrNoIndex), errors.Is(ferr, ErrNoIndex)
 		if vmiss && fmiss {
-			return vspec, fspec, fmt.Errorf("search: %T has no vector or full-text index on field %q", *new(T), field)
+			return vspec, fspec, fmt.Errorf("%w: %T has no vector or full-text index on field %q", ErrNoIndex, *new(T), field)
 		}
 		if vmiss {
 			vspec, verr = targetSpec[T](dialect.SearchVector, "vector", "")

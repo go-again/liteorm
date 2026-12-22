@@ -69,7 +69,7 @@ func TestLOB_EndToEnd(t *testing.T) {
 
 	// Write 40 bytes out of order (second half first), spanning 3 chunks.
 	want := bytes.Repeat([]byte("xyz0"), 10) // 40 bytes
-	w, err := lob.Open(ctx, db, d, "Content")
+	w, err := lob.OpenWriter(ctx, db, d, "Content")
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestLOB_Compressed(t *testing.T) {
 
 	// 20 KiB of highly compressible content spanning several 4 KiB chunks.
 	want := bytes.Repeat([]byte("the quick brown fox jumps over the lazy dog\n"), 466)[:20<<10]
-	w, err := lob.Open(ctx, db, d, "Content")
+	w, err := lob.OpenWriter(ctx, db, d, "Content")
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -217,7 +217,7 @@ func TestLOB_AutoMigrateCompressionOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := bytes.Repeat([]byte("the quick brown fox jumps over the lazy dog\n"), 466)[:20<<10]
-	w, err := lob.Open(ctx, db, d, "Content")
+	w, err := lob.OpenWriter(ctx, db, d, "Content")
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -256,7 +256,7 @@ func TestLOB_AutoMigrateChunkSizeOverride(t *testing.T) {
 	if err := repo.Create(ctx, d); err != nil {
 		t.Fatal(err)
 	}
-	w, err := lob.Open(ctx, db, d, "Content")
+	w, err := lob.OpenWriter(ctx, db, d, "Content")
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -292,7 +292,7 @@ func TestLOB_OverrideFrozenAtFirstOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := bytes.Repeat([]byte("the quick brown fox jumps over the lazy dog\n"), 466)[:20<<10]
-	w, err := lob.Open(ctx, db, d, "Content")
+	w, err := lob.OpenWriter(ctx, db, d, "Content")
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

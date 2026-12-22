@@ -57,7 +57,7 @@ Dot-prefixed top-level dirs (`.plans/` for planning notes, plus local dependency
 
 ## Fragile invariants you must not break
 
-1. **The core stays driver-free.** `liteorm.org` (root) must import no backend and no driver. Backends depend on the core, never the reverse. A feature that needs a driver type lives in that backend's module (and exposes it via a backend accessor like `sqlite.Conn`/`sqlite.Pin` or `postgres.Pool`), never on the core's public surface.
+1. **The core stays driver-free.** `liteorm.org` (root) must import no backend and no driver. Backends depend on the core, never the reverse. A feature that needs a driver type lives in that backend's module (and exposes it via a backend accessor like `sqlite.Native`/`sqlite.Pin` or `postgres.Pool`), never on the core's public surface.
 2. **Placeholders are rendered late.** Predicates and builder fragments emit `?` markers; `internal/sqlgen` renumbers every `?` to the dialect's placeholder (`$n` / `?` / `@pN`) in one global pass at `Build` time. Never bake a dialect-specific placeholder into a predicate or a fragment.
 3. **Dialect-specific operators are `Feature`-gated.** JSONB/array operators and any non-portable SQL carry a `Predicate.feat` (or check `d.Features()`), enforced in `query.resolved()` *before* rendering, so an unsupported operator fails at build time, not as opaque SQL. Every other dialect difference follows the same rule: never branch on `d.Name()` or compare against a dialect value. A yes/no difference in SQL shape is a `Feature` flag (append to the const block to keep bit positions stable); one that produces SQL text or a value is an optional capability interface in `dialect/` that callers type-assert, falling back to the standard form. `dialect/nameguard_test.go` fails on a dialect name or identity branch anywhere in the core module.
 4. **Capability interfaces are demand-driven.** A backend implements `LastInsertIder`/`BulkInserter`/`StatsProvider`/`PoolSizer`/`ConnPinner` only when it can; front-ends type-assert and fall back. Don't widen a core interface to add an optional capability.
@@ -123,7 +123,7 @@ Always:
 | Codegen modes | `gen/gen.go` (columns/models) · `gen/queries.go` (SQL→Go) · `gen/gormport.go` (gorm porter) |
 | sqlc plugin | `cmd/sqlc-gen-liteorm/{main,generate,types}.go` |
 | SQLite vector/FTS/hybrid · large objects · changesets | `dialect/sqlite/search/search.go` · `dialect/sqlite/lob/lob.go` · `dialect/sqlite/changeset/changeset.go` |
-| SQLite backend / accessors | `dialect/sqlite/sqlite.go` (`Open`, `OpenEncrypted`, `Conn`, `Pin`) |
+| SQLite backend / accessors | `dialect/sqlite/sqlite.go` (`Open`, `OpenEncrypted`, `Native`, `Pin`) |
 | Postgres LISTEN/NOTIFY | `dialect/postgres/listen.go` |
 
 ## Things that look broken but aren't

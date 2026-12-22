@@ -29,7 +29,7 @@ type Tx struct {
 	sess *liteorm.DB
 	l    local
 	sc   *sql.Conn
-	// saved holds each object-id field OpenTx, WriteFromTx or DropTx may change,
+	// saved holds each object-id field OpenWriterTx, WriteFromTx or DropTx may change,
 	// with its value before the change, so a rollback can put it back.
 	saved []savedID
 }
@@ -56,14 +56,14 @@ func (tx *Tx) restore() {
 
 // Session returns the transaction-bound session for ORM / query work — e.g.
 // orm.NewRepo(tx.Session()) or query.Select[T](tx.Session()). Its writes run on
-// the same connection and transaction as the content written via OpenTx / DropTx.
+// the same connection and transaction as the content written via OpenWriterTx / DropTx.
 func (tx *Tx) Session() liteorm.Session { return tx.sess }
 
 // InTx runs fn inside one transaction on a single pinned connection from sess's
 // pool. The ORM work done via tx.Session() and the large-object content written
-// via OpenTx / DropTx all run on that connection, so a returned error (or panic)
+// via OpenWriterTx / DropTx all run on that connection, so a returned error (or panic)
 // rolls back the row changes AND the content together, and a nil return commits
-// both. This closes the gap that plain lob.Open content writes are not part of an
+// both. This closes the gap that plain lob.OpenWriter content writes are not part of an
 // ORM transaction.
 //
 // The transaction begins with BEGIN IMMEDIATE, taking the database's write lock
@@ -71,7 +71,7 @@ func (tx *Tx) Session() liteorm.Session { return tx.sess }
 // busy_timeout when InTx begins instead of failing mid-transaction while another
 // connection writes.
 //
-// A rollback also restores the object id of every row struct passed to OpenTx,
+// A rollback also restores the object id of every row struct passed to OpenWriterTx,
 // WriteFromTx or DropTx to its value before the transaction (zero for an object
 // allocated inside it), so retrying with the same struct allocates afresh rather
 // than addressing an object the rollback freed. Other fields the callback set,
@@ -132,11 +132,11 @@ func rollbackOrDiscard(ctx context.Context, sc *sql.Conn) {
 	}
 }
 
-// OpenTx returns an io.WriterAt over the row's content, allocating the backing
+// OpenWriterTx returns an io.WriterAt over the row's content, allocating the backing
 // object (and writing its id back into the row) on first use — all inside the
 // InTx transaction, so the content and the row id commit or roll back together.
 // A WithCompression option sets the object's at-rest compression.
-func OpenTx[T any](ctx context.Context, tx *Tx, row *T, field string, opts ...ObjectOption) (TxWriter, error) {
+func OpenWriterTx[T any](ctx context.Context, tx *Tx, row *T, field string, opts ...ObjectOption) (TxWriter, error) {
 	b, err := bind[T](field)
 	if err != nil {
 		return nil, err

@@ -37,18 +37,18 @@ err := changeset.Apply(ctx, replica, cs,
     changeset.WithConflictHandler(func(t changeset.ConflictType) changeset.ConflictAction {
         switch t {
         case changeset.ConflictNotFound:
-            return changeset.Omit    // skip this change
+            return changeset.ActionOmit    // skip this change
         case changeset.ConflictData:
-            return changeset.Replace // overwrite the target row
+            return changeset.ActionReplace // overwrite the target row
         default:
-            return changeset.Abort   // abort the whole apply
+            return changeset.ActionAbort   // abort the whole apply
         }
     }),
 )
 ```
 
-- Conflict types: `ConflictData`, `ConflictNotFound`, `ConflictConflict`, `ConflictConstraint`, `ConflictForeignKey`.
-- Actions: `Omit`, `Replace`, `Abort`.
+- Conflict types: `ConflictData` (update/delete found the row with different values), `ConflictNotFound` (update/delete found no row), `ConflictRowExists` (insert found the primary key taken), `ConflictConstraint` (UNIQUE/NOT NULL/CHECK violated), `ConflictForeignKey` (FK violations remain after the apply; `ActionOmit` keeps the changes).
+- Actions: `ActionOmit` (skip), `ActionReplace` (overwrite; only for `ConflictData`/`ConflictRowExists`), `ActionAbort` (roll back the whole apply). Any other value aborts. Both types have `String()`.
 - `WithTableFilter(func(table string) bool)` restricts which tables the changeset applies to.
 - Over a remote quicSQL session, `Apply` takes no options: a conflict handler or table filter is an error there.
 

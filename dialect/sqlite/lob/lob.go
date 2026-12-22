@@ -71,7 +71,7 @@ func localOf(sess liteorm.Session) (local, bool) {
 	if !ok {
 		return local{}, false
 	}
-	g, ok := sqlite.Conn(db)
+	g, ok := sqlite.Native(db)
 	if !ok {
 		return local{}, false
 	}
@@ -79,7 +79,7 @@ func localOf(sess liteorm.Session) (local, bool) {
 }
 
 // storeCache memoizes opened Stores per handle and store name, so repeated
-// Open/Read calls don't re-run blobstore's idempotent CREATE TABLE on every
+// OpenWriter/Read calls don't re-run blobstore's idempotent CREATE TABLE on every
 // access. A Store is safe for concurrent use and doesn't own the database, so
 // caching it is sound. The cache is keyed by a weak pointer to the *liteorm.DB,
 // which no Store references, so it never keeps a handle alive: once the handle
@@ -361,12 +361,12 @@ func (s *localStore) size(ctx context.Context, id int64) (int64, error) {
 	return st.Size(ctx, id)
 }
 
-// Open returns an io.WriterAt+io.Closer over the row's large-object content,
+// OpenWriter returns an io.WriterAt+io.Closer over the row's large-object content,
 // allocating the backing object (and writing its id back into row) on first use.
 // Offsets may be written in any order; gaps are sparse. A WithCompression option
 // sets the at-rest compression of the object allocated on first use, overriding
 // the field's tag default for that object only.
-func Open[T any](ctx context.Context, sess liteorm.Session, row *T, field string, opts ...ObjectOption) (*blobstore.Writer, error) {
+func OpenWriter[T any](ctx context.Context, sess liteorm.Session, row *T, field string, opts ...ObjectOption) (*blobstore.Writer, error) {
 	l, ok := localOf(sess)
 	if !ok {
 		return nil, sqlite.ErrUnsupportedBackend

@@ -43,7 +43,7 @@ orm.AutoMigrate[File](ctx, db,
 )
 ```
 
-Each option overrides only its own knob (the tag still supplies the other); an override naming a field that is not an `orm.LOB` field, a chunk size outside 1 byte to 1 GiB, or an unknown compression level fails `AutoMigrate` loudly. Because chunk size and compression are frozen per object at creation, an override is a **default for newly created objects, not a persisted property of the database**: pass the flag consistently across launches (older objects keep the level they were written with, and reads are mode-agnostic), and run `AutoMigrate` before the first `lob.Open` so the store is provisioned with the chosen options before anything allocates. The resolved options are fixed at the store's **first open per database for the process lifetime** — a later `AutoMigrate` with different options is a no-op for a store already opened — so settle the flags once at startup. For read-only introspection — to log the resolved settings at startup — read `orm.SchemaOf[File]().LOBFields` (do not mutate it).
+Each option overrides only its own knob (the tag still supplies the other); an override naming a field that is not an `orm.LOB` field, a chunk size outside 1 byte to 1 GiB, or an unknown compression level fails `AutoMigrate` loudly. Because chunk size and compression are frozen per object at creation, an override is a **default for newly created objects, not a persisted property of the database**: pass the flag consistently across launches (older objects keep the level they were written with, and reads are mode-agnostic), and run `AutoMigrate` before the first `lob.OpenWriter` so the store is provisioned with the chosen options before anything allocates. The resolved options are fixed at the store's **first open per database for the process lifetime** — a later `AutoMigrate` with different options is a no-op for a store already opened — so settle the flags once at startup. For read-only introspection — to log the resolved settings at startup — read `orm.SchemaOf[File]().LOBFields` (do not mutate it).
 
 ## Stream content
 
@@ -51,7 +51,7 @@ Each option overrides only its own knob (the tag still supplies the other); an o
 f := &File{Path: "/reports/q3.csv"}
 repo.Create(ctx, f) // Content is unallocated until the first write
 
-w, _ := lob.Open(ctx, db, f, "Content")  // io.WriterAt + io.Closer
+w, _ := lob.OpenWriter(ctx, db, f, "Content")  // io.WriterAt + io.Closer
 io.Copy(io.NewOffsetWriter(w, 0), src)   // src is any io.Reader — nothing is buffered whole
 w.Close()                                // f.Content is now Allocated()
 
@@ -68,13 +68,13 @@ lob.Drop(ctx, db, f, "Content")             // free the content; field resets to
 
 ## More operations
 
-- **Per-object compression.** Pass `lob.WithCompression(orm.CompressionBest)` to `Open` (or `Truncate`) to set the at-rest compression of the object it allocates, overriding the field's tag default for that object only — raw and compressed objects coexist in one store. Over a remote [quicSQL](quicsql.md#remote-feature-scope) session, objects take the field's tag default and a per-call `WithCompression` is rejected with `sqlite.ErrUnsupportedBackend`. Change an existing object's level, or convert it raw↔compressed with content preserved, via `lob.SetCompression(ctx, db, &row, "Content", orm.CompressionBest)`.
+- **Per-object compression.** Pass `lob.WithCompression(orm.CompressionBest)` to `OpenWriter` (or `Truncate`) to set the at-rest compression of the object it allocates, overriding the field's tag default for that object only — raw and compressed objects coexist in one store. Over a remote [quicSQL](quicsql.md#remote-feature-scope) session, objects take the field's tag default and a per-call `WithCompression` is rejected with `sqlite.ErrUnsupportedBackend`. Change an existing object's level, or convert it raw↔compressed with content preserved, via `lob.SetCompression(ctx, db, &row, "Content", orm.CompressionBest)`.
 - **Stat.** `lob.Stat(ctx, db, &row, "Content")` returns a `lob.Info`: logical `Size`, on-disk `StoredBytes`, the compression `Ratio` / `Level` / `Compressed`, the object's `ChunkSize`, and the `UniqueBytes` / `SharedBytes` split that shows how much a clone shares.
 - **Clone.** `lob.Clone(ctx, db, &dst, &src, "Content")` makes `dst`'s content a copy-on-write copy of `src`'s — O(metadata), no bytes copied; the two share storage until one is written. A cheap "duplicate this asset."
 - **Write from a reader.** `lob.WriteFrom(ctx, db, &row, "Content", r)` streams an `io.Reader` straight into the object in one engine transaction (allocating on first use) — the "save this upload" one-liner. If the first write to a field fails (the reader errors, say), the object it allocated is freed and the field stays unallocated, locally and over a remote session alike; a failed later write keeps the object. `lob.WriteFromTx` is its in-transaction variant.
 - **Read whole.** `lob.ReadAll(ctx, db, &row, "Content")` returns the entire content as a `[]byte` — the whole-object counterpart of `Read`, for content you know is small enough to hold. A never-written field returns `lob.ErrNotAllocated`.
 - **Enumerate a store.** `lob.List[File](ctx, db, "Content")` returns every live object in the store behind a field as `lob.Object{ID, CreatedAt, Size}`, in ascending id order. It reads the store, not the table, so it also surfaces objects no row points at any more — the input to an orphan sweep. For a large store, page with `lob.ListAfter[File](ctx, db, "Content", afterID, limit)` (keyset paging: pass the last id of a page as the next `afterID`; a short page is the last), or stream with `for o, err := range lob.Objects[File](ctx, db, "Content")`, which delivers a read error as the final pair.
-- **Versioning.** `lob.NewVersion(ctx, db, &row, "Content", lob.WithLabel("v1"))` snapshots the current content as an immutable version; `lob.ListVersions` enumerates them, `lob.OpenVersion(…, n)` reads one back. Bound history with a retention policy — `lob.SetRetention(ctx, db, &row, "Content", lob.Policy{KeepVersions: 5})`, `lob.Prune` to enforce it now, or set the default at allocation with the `lob.WithVersioning(lob.Policy{…})` option (local sessions only: a remote `WriteFrom` rejects it, like `WithCompression`).
+- **Versioning.** `lob.NewVersion(ctx, db, &row, "Content", lob.WithLabel("v1"))` snapshots the current content as an immutable version; `lob.ListVersions` enumerates them, `lob.ReadVersion(…, n)` reads one back. Bound history with a retention policy — `lob.SetRetention(ctx, db, &row, "Content", lob.Policy{KeepVersions: 5})`, `lob.Prune` to enforce it now, or set the default at allocation with the `lob.WithVersioning(lob.Policy{…})` option (local sessions only: a remote `WriteFrom` rejects it, like `WithCompression`).
 - **Deduplication.** Tag a field `lob:"dedup"` (or set it per database with `orm.WithLOBDedup`) to enable content-addressed block dedup for its store: objects (and versions/clones) that share identical, full-chunk, compressed blocks store them once. It is a store-wide setting fixed at the store's first open.
 - **Compression utility.** `lob.Compress(b, orm.CompressionBest)` / `lob.Decompress(b, maxSize)` expose the store's byte compression for compressing your own small values to put in an ordinary column — self-describing output (incompressible input falls back to verbatim), independent of the streaming machinery. (This is byte compression, not a [field codec](field-codecs.md) — for transparent per-column encode/decode use the `codec:` tag.) A non-positive `maxSize` means no decompression cap.
 
@@ -88,7 +88,7 @@ err := lob.InTx(ctx, db, func(tx *lob.Tx) error {
 	if err := orm.NewRepo[File](tx.Session()).Create(ctx, f); err != nil {
 		return err
 	}
-	w, err := lob.OpenTx(ctx, tx, f, "Content")
+	w, err := lob.OpenWriterTx(ctx, tx, f, "Content")
 	if err != nil {
 		return err
 	}
@@ -97,15 +97,15 @@ err := lob.InTx(ctx, db, func(tx *lob.Tx) error {
 })
 ```
 
-`InTx` begins with `BEGIN IMMEDIATE`, taking the database's write lock up front, so a callback that reads and then writes waits for a concurrent writer under the busy timeout instead of failing mid-transaction. If `ctx` is cancelled while the callback runs, `InTx` still rolls the transaction back before returning the pinned connection to the pool; if that rollback fails, the connection is discarded rather than reused. A rollback also puts the object id of every row passed to `OpenTx`, `WriteFromTx` or `DropTx` back to its value before the transaction (zero for an object allocated inside it), so retrying with the same struct allocates a fresh object instead of addressing one the rollback freed; other fields the callback set, such as a primary key an insert filled in, keep their values. Run `AutoMigrate` before the first `InTx` (so the store is provisioned) and keep the pool above one connection (the default), since the transaction holds one for its duration. `lob.DropTx` deletes a row's content inside the transaction, for an atomic row+content delete.
+`InTx` begins with `BEGIN IMMEDIATE`, taking the database's write lock up front, so a callback that reads and then writes waits for a concurrent writer under the busy timeout instead of failing mid-transaction. If `ctx` is cancelled while the callback runs, `InTx` still rolls the transaction back before returning the pinned connection to the pool; if that rollback fails, the connection is discarded rather than reused. A rollback also puts the object id of every row passed to `OpenWriterTx`, `WriteFromTx` or `DropTx` back to its value before the transaction (zero for an object allocated inside it), so retrying with the same struct allocates a fresh object instead of addressing one the rollback freed; other fields the callback set, such as a primary key an insert filled in, keep their values. Run `AutoMigrate` before the first `InTx` (so the store is provisioned) and keep the pool above one connection (the default), since the transaction holds one for its duration. `lob.DropTx` deletes a row's content inside the transaction, for an atomic row+content delete.
 
 ## Lifecycle
 
 A few properties follow from the engine borrowing a pooled connection per operation, and are worth designing around:
 
-- **Content writes are not part of the ORM transaction by default.** A plain `lob.Open` write commits on its own connection (see [Transactions](#transactions) above); use `lob.InTx` when the row and the content must be atomic.
+- **Content writes are not part of the ORM transaction by default.** A plain `lob.OpenWriter` write commits on its own connection (see [Transactions](#transactions) above); use `lob.InTx` when the row and the content must be atomic.
 - **Free content on hard-delete.** Deleting the row does not delete its content. Call `lob.Drop` when you hard-delete a row — typically from a `BeforeDelete` hook on the model. A soft-deleted row keeps its content, so `Restore` still has it; only a hard delete should drop.
-- **Allocation is leak-tolerant.** The id is allocated on the first write and persisted by a follow-up update; a crash in that narrow window leaves an orphaned content object — wasted space, never corruption — and `Open` already best-effort-frees the object if the persist fails.
+- **Allocation is leak-tolerant.** The id is allocated on the first write and persisted by a follow-up update; a crash in that narrow window leaves an orphaned content object — wasted space, never corruption — and `OpenWriter` already best-effort-frees the object if the persist fails.
 - **Renaming the table doesn't move the store.** The store is named after the table, so `AutoMigrate` refuses to adopt a previous table name (`PreviousTableNames` / `WithPreviousTableNames`) while a store exists under the previous table's name (or an empty current table's), before touching anything. Rename the table and its store together in a reviewable migration. A table adopted before any store was provisioned is fine: `AutoMigrate` provisions the store under the new name.
 - **The import is required.** A model with a large-object field that is migrated without importing `liteorm.org/dialect/sqlite/lob` fails `AutoMigrate` loudly, naming the missing import, rather than silently skipping the content store.
 

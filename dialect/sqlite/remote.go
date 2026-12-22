@@ -48,8 +48,9 @@ func WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB {
 var errRemoteReadOnly = errors.New("sqlite: read-only transactions are not supported on a remote session")
 
 // remoteConfig adapts a remote session: its transactions begin as database/sql
-// ones, after checkRemoteTx.
-var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Check: checkRemoteTx}
+// ones, after checkRemoteTx, and every time.Time argument is bound in UTC, as
+// on a local database.
+var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Check: checkRemoteTx, Args: sqladapter.UTCTimes}
 
 // checkRemoteTx refuses transaction options a remote session cannot honour.
 func checkRemoteTx(o liteorm.TxOptions) error {
@@ -59,11 +60,11 @@ func checkRemoteTx(o liteorm.TxOptions) error {
 	return nil
 }
 
-// RawDB returns the underlying *sql.DB of a session opened by WrapDB (or Open
+// SQLDB returns the underlying *sql.DB of a session opened by WrapDB (or Open
 // with a remote DSN) — a remote quicSQL handle — so the SQLite subpackages can reach driver-specific
 // capabilities (changeset, blob) via sql.Conn.Raw. It returns false for a local
-// gosqlite-backed session (use sqlite.Conn for that).
-func RawDB(sess liteorm.Session) (*sql.DB, bool) {
+// gosqlite-backed session (use sqlite.Native for that).
+func SQLDB(sess liteorm.Session) (*sql.DB, bool) {
 	qp, ok := sess.(interface{ Querier() liteorm.Querier })
 	if !ok {
 		return nil, false

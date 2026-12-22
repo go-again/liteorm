@@ -31,7 +31,7 @@ A DSN can't carry an mTLS cert or ed25519 keyring. Build the `*sql.DB` with the 
 db := sqlite.WrapDB(sql.OpenDB(sqldriver.OpenConnectorClient(qc, "app")))
 ```
 
-`sqlite.WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB` is the seam `Open` uses internally; unlike `Open`, it does not connect. `sqlite.RawDB(sess)` returns the underlying `*sql.DB` of a remote session.
+`sqlite.WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB` is the seam `Open` uses internally; unlike `Open`, it does not connect. `sqlite.SQLDB(sess)` returns the underlying `*sql.DB` of a remote session.
 
 ## What works over the wire
 
@@ -43,7 +43,7 @@ Anything not listed returns `sqlite.ErrUnsupportedBackend` on a remote session.
 
 ## Pitfalls
 
-- **Streaming LOB is local-only.** The streaming handle API (`lob.Open`/`Read`/`Truncate`, native `io.WriterAt`/`io.ReaderAt`) does not work remotely — over the wire, blobs move whole. Use a local DB (`Open`/`OpenEncrypted`/vault) for partial/streaming blob I/O.
+- **Streaming LOB is local-only.** The streaming handle API (`lob.OpenWriter`/`Read`/`Truncate`, native `io.WriterAt`/`io.ReaderAt`) does not work remotely — over the wire, blobs move whole. Use a local DB (`Open`/`OpenEncrypted`/vault) for partial/streaming blob I/O.
 - **Forgetting the blank import** means the `quicsql://` scheme isn't registered and `Open` fails.
 - **A token needs TLS.** The driver fails closed — it refuses a credential over a plaintext/unverified transport (`h1`, `h2c`, `insecure=1`); use `transport=h2`/`h3` (a `transport=unix` socket is exempt; `allow_insecure_auth=1` overrides on a trusted local link).
 - Vector search needs `vec0` registered on the **server**; you don't register it client-side.
@@ -51,5 +51,5 @@ Anything not listed returns `sqlite.ErrUnsupportedBackend` on a remote session.
 
 ## Deeper
 
-- API: https://pkg.go.dev/liteorm.org/dialect/sqlite (`Open`, `WrapDB`, `RawDB`). Guide: `docs/guides/quicsql.md`.
+- API: https://pkg.go.dev/liteorm.org/dialect/sqlite (`Open`, `WrapDB`, `SQLDB`). Guide: `docs/guides/quicsql.md`.
 - Related: the using-liteorm, sqlite-search, large-objects, and changesets skills — within the remote scope above.

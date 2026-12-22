@@ -33,7 +33,7 @@ func TestLOB_InTx_Atomic(t *testing.T) {
 		if err := orm.NewRepo[ovdoc](tx.Session()).Create(ctx, d); err != nil {
 			return err
 		}
-		w, err := lob.OpenTx(ctx, tx, d, "Content")
+		w, err := lob.OpenWriterTx(ctx, tx, d, "Content")
 		if err != nil {
 			return err
 		}
@@ -59,7 +59,7 @@ func TestLOB_InTx_Atomic(t *testing.T) {
 		if err := orm.NewRepo[ovdoc](tx.Session()).Create(ctx, d); err != nil {
 			return err
 		}
-		w, err := lob.OpenTx(ctx, tx, d, "Content", lob.WithCompression(orm.CompressionBest))
+		w, err := lob.OpenWriterTx(ctx, tx, d, "Content", lob.WithCompression(orm.CompressionBest))
 		if err != nil {
 			return err
 		}
@@ -107,7 +107,7 @@ func TestLOB_InTx_DropAtomic(t *testing.T) {
 	if err := repo.Create(ctx, d); err != nil {
 		t.Fatal(err)
 	}
-	w, err := lob.Open(ctx, db, d, "Content")
+	w, err := lob.OpenWriter(ctx, db, d, "Content")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestLOB_InTx_DropAtomic(t *testing.T) {
 func TestLOB_InTx_CancelledContextRollsBack(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
-	g, _ := sqlite.Conn(db)
+	g, _ := sqlite.Native(db)
 	g.SetMaxOpenConns(1)
 	if err := orm.AutoMigrate[ovdoc](ctx, db); err != nil {
 		t.Fatalf("automigrate: %v", err)
@@ -161,7 +161,7 @@ func TestLOB_InTx_CancelledContextRollsBack(t *testing.T) {
 		if err := orm.NewRepo[ovdoc](tx.Session()).Create(cctx, d); err != nil {
 			return err
 		}
-		w, err := lob.OpenTx(cctx, tx, d, "Content")
+		w, err := lob.OpenWriterTx(cctx, tx, d, "Content")
 		if err != nil {
 			return err
 		}
@@ -207,7 +207,7 @@ func TestLOB_InTx_RollbackRestoresObjectID(t *testing.T) {
 		t.Fatal(err)
 	}
 	write := func(tx *lob.Tx, row *ovdoc, p string) error {
-		w, err := lob.OpenTx(ctx, tx, row, "Content")
+		w, err := lob.OpenWriterTx(ctx, tx, row, "Content")
 		if err != nil {
 			return err
 		}

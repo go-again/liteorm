@@ -33,7 +33,13 @@ if err != nil {
 defer db.Close()
 ```
 
-The path may also be a `file:` URI (`file:app.db?mode=ro`). For full control over the underlying driver — a custom VFS, your own pragmas, connection pooling — pass a `gosqlite.Config` to `OpenConfig`:
+The path may also be a SQLite `file:` URI. Its path is percent-decoded (`file:my%20app.db`, `file:///var/lib/app.db`), and its query parameters configure the database instead of becoming part of the file name: SQLite's own (`mode=ro`, `cache=shared`, `vfs=…`, `immutable=1`) and the driver's (`_txlock`, `_pragma=name(value)`, `_time_format`, `_timezone`, and shorthand pragma flags such as `_busy_timeout` or `_fk`). The preset still applies, except that a pragma the URI sets keeps the URI's value and `_txlock` replaces the `BEGIN IMMEDIATE` default. A parameter the driver doesn't know (a misspelling such as `_busy_timout`) is an error from `Open`, not silently ignored; add `_strict=0` to accept unknown parameters. An in-memory URI (`file::memory:`, or `mode=memory` without `cache=shared`) behaves like `":memory:"` below.
+
+```go
+db, err := sqlite.Open("file:app.db?mode=ro&_pragma=busy_timeout(10000)")
+```
+
+For full control over the underlying driver — a custom VFS, your own pragmas, connection pooling — pass a `gosqlite.Config` to `OpenConfig`:
 
 ```go
 db, err := sqlite.OpenConfig(cfg) // cfg is a gosqlite.Config

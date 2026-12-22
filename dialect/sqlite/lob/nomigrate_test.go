@@ -36,7 +36,7 @@ func TestLOBNoMigrateColumn(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := bytes.Repeat([]byte("abcd"), 10)
-	w, err := lob.Open(ctx, db, d, "Content")
+	w, err := lob.OpenWriter(ctx, db, d, "Content")
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

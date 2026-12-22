@@ -17,7 +17,7 @@ import (
 // This file gives the whole-object large-object operations a remote (quicSQL)
 // path. A remote session has no local *gosqlite.DB, so the blobstore engine runs
 // on the server; the client ships whole objects. The streaming handle API
-// (Open/Read/Truncate, which return io.WriterAt/ReaderAt) stays local — over the
+// (OpenWriter/Read/Truncate, which return io.WriterAt/ReaderAt) stays local — over the
 // wire, large objects transfer whole (WriteFrom / ReadAll), which is the network-
 // friendly form. The quicSQL driver conn implements blobConn (reached via
 // sql.Conn.Raw); this package never imports the driver.
@@ -37,7 +37,7 @@ func remoteOf(sess liteorm.Session) (*sql.DB, bool) {
 	if sess.Dialect() != sqlgen.SQLite {
 		return nil, false
 	}
-	return sqlite.RawDB(sess)
+	return sqlite.SQLDB(sess)
 }
 
 // withBlob runs fn against the blob-capable driver conn of a fresh pooled

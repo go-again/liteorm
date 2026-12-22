@@ -115,7 +115,7 @@ func TestApplyConflict(t *testing.T) {
 
 	// Replace: the conflicting destination row is overwritten.
 	err = changeset.Apply(ctx, dst, cs, changeset.WithConflictHandler(
-		func(changeset.ConflictType) changeset.ConflictAction { return changeset.Replace },
+		func(changeset.ConflictType) changeset.ConflictAction { return changeset.ActionReplace },
 	))
 	if err != nil {
 		t.Fatalf("apply with Replace handler: %v", err)

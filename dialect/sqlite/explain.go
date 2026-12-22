@@ -28,7 +28,7 @@ type explainStmt interface {
 // plan as ordinary SQL on any backend, use [liteorm.ExplainPlan]. args are bound
 // before stepping (they rarely change the plan; an unconvertible arg errors).
 func ExplainPlanNative(ctx context.Context, sess liteorm.Session, query string, args ...any) (*liteorm.Plan, error) {
-	g, ok := Conn(sess)
+	g, ok := Native(sess)
 	if !ok {
 		return nil, fmt.Errorf("%w: ExplainPlanNative requires a local *liteorm.DB opened by dialect/sqlite; use liteorm.ExplainPlan for remote sessions", ErrUnsupportedBackend)
 	}

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 
 	gosqlite "gosqlite.org"
@@ -27,13 +28,25 @@ import (
 // Open opens a SQLite database and returns a liteorm.DB on the SQLite dialect.
 // The dsn selects local or remote by shape:
 //
-//   - A local path or file: URI ("app.db", "file:app.db?…") opens an in-process
-//     database via gosqlite.org with the production pragma preset (WAL +
-//     busy_timeout=5s + foreign_keys=on), and a read-write transaction begins
-//     with BEGIN IMMEDIATE (see OpenConfig). ":memory:" opens an in-memory database
+//   - A local path ("app.db") opens an in-process database via gosqlite.org
+//     with the production pragma preset (WAL + busy_timeout=5s +
+//     foreign_keys=on), and a read-write transaction begins with BEGIN
+//     IMMEDIATE (see OpenConfig). ":memory:" opens an in-memory database
 //     shared by every connection of the returned handle and released by Close
 //     (see OpenConfig); it takes the same preset except WAL, as its journal is
 //     always in memory.
+//
+//   - A SQLite URI ("file:app.db?mode=ro&_pragma=busy_timeout(10000)") opens
+//     the file its percent-decoded path names, with the same preset and
+//     transaction default, and its query parameters configure the database:
+//     SQLite's own (mode, cache, vfs, immutable …) and the driver's (_txlock,
+//     _pragma, _time_format, _timezone and the shorthand pragma flags such as
+//     _busy_timeout or _fk). A pragma the URI sets replaces the preset's value
+//     for it, and _txlock replaces the transaction default. A parameter the
+//     driver does not know is an error from Open unless the URI sets
+//     _strict=0. An in-memory URI ("file::memory:", or mode=memory without
+//     cache=shared) opens a database private to the handle, as ":memory:"
+//     does; with cache=shared it is the process-wide named database.
 //
 //   - A URL-scheme DSN whose scheme is not "file" — e.g.
 //     "quicsql://host:7777/app?transport=h2&token=…" — opens a REMOTE quicSQL
@@ -44,6 +57,14 @@ import (
 //
 //     Open connects to the server before it returns, so an unreachable or
 //     unregistered remote is an error from Open.
+//
+// Every time.Time argument is bound in UTC — a time.Time, a non-nil
+// *time.Time, a sql.NamedArg holding one, or a driver.Valuer whose value is one
+// (such as sql.NullTime) — so the stored text is the instant's UTC wall clock,
+// it reads back as that instant in UTC, and a filter on the same instant in any
+// zone matches it. Every opener of this package binds times this way. A URI's
+// _timezone parameter makes the driver write and read times in that zone
+// instead.
 //
 // Both handles expose the same ORM and query-builder surface; for the remote
 // feature scope (search, changeset, whole-object large objects), the mTLS /
@@ -62,6 +83,13 @@ func Open(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 			return nil, err
 		}
 		return WrapDB(db, opts...), nil
+	}
+	if strings.HasPrefix(dsn, uriScheme) {
+		cfg, params, err := parseFileURI(dsn)
+		if err != nil {
+			return nil, err
+		}
+		return openConfig(cfg, params, opts...)
 	}
 	return OpenConfig(gosqlite.Config{
 		Path:    dsn,
@@ -116,15 +144,21 @@ func isRemoteDSN(dsn string) bool {
 // transaction (liteorm.TxOptions.ReadOnly) begins deferred and never takes the
 // write lock. Set cfg.TxLock to "deferred" or "exclusive" to choose otherwise.
 func OpenConfig(cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error) {
+	return openConfig(cfg, nil, opts...)
+}
+
+// openConfig is OpenConfig with params, driver parameters cfg does not model,
+// appended to the DSN (see openGosqlite).
+func openConfig(cfg gosqlite.Config, params url.Values, opts ...liteorm.Option) (*liteorm.DB, error) {
 	cfg = withDefaultTxLock(cfg)
 	if isPrivateMemory(cfg) {
-		return openMemory(cfg, opts...)
+		return openMemory(cfg, params, opts...)
 	}
-	g, err := gosqlite.Open(cfg)
+	g, vfs, err := openGosqlite(cfg, params)
 	if err != nil {
 		return nil, err
 	}
-	return liteorm.New(newConn(g, nil), sqlgen.SQLite, opts...), nil
+	return liteorm.New(newConn(g, nil, vfs), sqlgen.SQLite, opts...), nil
 }
 
 // defaultTxLock is the transaction lock mode the local openers use when
@@ -156,7 +190,7 @@ func isPrivateMemory(cfg gosqlite.Config) bool {
 // gives a file). The VFS drops a database once no connection has it open, so a
 // keeper connection outside the pool holds it for the handle's lifetime; Close
 // releases the keeper, drains the pool and unregisters the VFS.
-func openMemory(cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error) {
+func openMemory(cfg gosqlite.Config, params url.Values, opts ...liteorm.Option) (*liteorm.DB, error) {
 	name, fs, err := mvcc.New(mvcc.Options{})
 	if err != nil {
 		return nil, err
@@ -170,7 +204,7 @@ func openMemory(cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error
 	cfg.VFS = name
 	cfg.VFSCloser = closer
 	cfg.Pragmas.JournalMode = ""
-	g, err := gosqlite.Open(cfg) // closes cfg.VFSCloser itself on failure
+	g, vfs, err := openGosqlite(cfg, params) // closes cfg.VFSCloser itself on failure
 	if err != nil {
 		return nil, err
 	}
@@ -180,10 +214,13 @@ func openMemory(cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error
 	if err == nil {
 		var keep driver.Conn
 		if keep, err = kc.Connect(context.Background()); err == nil {
-			return liteorm.New(newConn(g, keep), sqlgen.SQLite, opts...), nil
+			return liteorm.New(newConn(g, keep, vfs), sqlgen.SQLite, opts...), nil
 		}
 	}
 	_ = g.Close()
+	if vfs != nil {
+		_ = vfs.Close()
+	}
 	return nil, fmt.Errorf("sqlite: open in-memory keeper connection: %w", err)
 }
 
@@ -233,7 +270,7 @@ func OpenEncryptedConfig(cfg gosqlite.Config, copts crypto.Options, opts ...lite
 	if err != nil {
 		return nil, err
 	}
-	return liteorm.New(newConn(g, nil), sqlgen.SQLite, opts...), nil
+	return liteorm.New(newConn(g, nil, nil), sqlgen.SQLite, opts...), nil
 }
 
 // Wrap adapts a *gosqlite.DB that was opened by an external means — typically a
@@ -243,16 +280,16 @@ func OpenEncryptedConfig(cfg gosqlite.Config, copts crypto.Options, opts ...lite
 // Open / OpenEncrypted / a vault entry point instead. The returned liteorm.DB
 // owns g: its Close drains the pool and runs any VFS teardown g carries.
 func Wrap(g *gosqlite.DB, opts ...liteorm.Option) *liteorm.DB {
-	return liteorm.New(newConn(g, nil), sqlgen.SQLite, opts...)
+	return liteorm.New(newConn(g, nil, nil), sqlgen.SQLite, opts...)
 }
 
-// Conn returns the underlying *gosqlite.DB for a liteorm.Session opened by this
-// package, giving the SQLite-specific subpackages (search, changeset) access to
-// gosqlite's typed surface (vec, FTS5, sessions) and the blobstore engine.
-// The second result is false for any other backend or for a transaction handle
-// (those features operate at the database level). It never leaks a gosqlite type
-// into the core: this lives in the SQLite backend, which already depends on it.
-func Conn(sess liteorm.Session) (*gosqlite.DB, bool) {
+// Native returns the *gosqlite.DB under a session this package opened
+// in-process (Open on a path or file: URI, OpenConfig, OpenEncrypted, Wrap, a
+// vault), for gosqlite's own surface: vec, FTS5, sessions, the blobstore engine
+// and VFS maintenance such as a vault checkpoint. The second result is false for
+// a session of another backend, a remote session (see SQLDB) and a transaction
+// handle, as those features operate on the database.
+func Native(sess liteorm.Session) (*gosqlite.DB, bool) {
 	qp, ok := sess.(interface{ Querier() liteorm.Querier })
 	if !ok {
 		return nil, false
@@ -291,7 +328,7 @@ func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosq
 	if !ok {
 		return nil, nil, nil, errNoPin
 	}
-	g, ok := Conn(parent)
+	g, ok := Native(parent)
 	if !ok {
 		return nil, nil, nil, errNoPin
 	}
@@ -339,7 +376,7 @@ func PinConn(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, sc *
 	if !ok {
 		return nil, nil, nil, errNoPinConn
 	}
-	g, ok := Conn(parent)
+	g, ok := Native(parent)
 	if !ok {
 		return nil, nil, nil, errNoPinConn
 	}
@@ -360,22 +397,30 @@ type conn struct {
 	*sqladapter.Pool
 	gdb  *gosqlite.DB
 	keep driver.Conn // holds an in-memory database open for the handle's lifetime; nil otherwise
+	vfs  io.Closer   // a VFS teardown gdb does not own, run after gdb closes; nil otherwise
 }
 
-func newConn(g *gosqlite.DB, keep driver.Conn) *conn {
-	return &conn{Pool: sqladapter.NewPool(g.DB, localConfig), gdb: g, keep: keep}
+func newConn(g *gosqlite.DB, keep driver.Conn, vfs io.Closer) *conn {
+	return &conn{Pool: sqladapter.NewPool(g.DB, localConfig), gdb: g, keep: keep, vfs: vfs}
 }
 
 // localConfig adapts a database opened in-process: a ReadOnly transaction
-// begins through beginLocal.
-var localConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Begin: beginLocal}
+// begins through beginLocal, and every time.Time argument is bound in UTC (see
+// Open).
+var localConfig sqladapter.Config
+
+func init() {
+	// Assigned here, not in the declaration, because beginLocal refers back to
+	// localConfig.
+	localConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Begin: beginLocal, Args: sqladapter.UTCTimes}
+}
 
 // beginLocal begins a transaction on src, the pool or a pinned connection. A
 // ReadOnly transaction refuses writes (see beginReadOnly); on the pool it holds
 // one connection until it ends.
 func beginLocal(ctx context.Context, src sqladapter.TxBeginner, opts liteorm.TxOptions) (liteorm.Tx, error) {
 	if !opts.ReadOnly {
-		return sqladapter.BeginTx(ctx, src, sqlgen.SQLite, normalizeError, opts)
+		return sqladapter.BeginTx(ctx, src, localConfig, opts)
 	}
 	switch s := src.(type) {
 	case *sql.Conn:
@@ -400,7 +445,12 @@ func (c *conn) Close() error {
 		}
 		c.keep = nil
 	}
-	return c.gdb.Close()
+	err := c.gdb.Close()
+	if c.vfs != nil {
+		err = errors.Join(err, c.vfs.Close())
+		c.vfs = nil
+	}
+	return err
 }
 
 // SQLite result codes liteorm classifies: extended codes, matched first, and

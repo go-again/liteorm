@@ -36,7 +36,7 @@ func WithCorrectLimit(n int) CorrectOption { return spellfix1.WithLimit(n) }
 // NewSpellfix creates (idempotently — no error if it already exists) or opens a
 // spellfix1 vocabulary named `name` on the session.
 func NewSpellfix(ctx context.Context, sess liteorm.Session, name string) (*Spellfix, error) {
-	g, ok := sqlite.Conn(sess)
+	g, ok := sqlite.Native(sess)
 	if !ok {
 		return nil, sqlite.ErrUnsupportedBackend
 	}
@@ -50,7 +50,7 @@ func NewSpellfix(ctx context.Context, sess liteorm.Session, name string) (*Spell
 // OpenSpellfix returns a handle to an existing spellfix1 vocabulary without
 // creating it (no I/O; a missing table surfaces at first use).
 func OpenSpellfix(sess liteorm.Session, name string) (*Spellfix, error) {
-	g, ok := sqlite.Conn(sess)
+	g, ok := sqlite.Native(sess)
 	if !ok {
 		return nil, sqlite.ErrUnsupportedBackend
 	}

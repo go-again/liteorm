@@ -18,7 +18,7 @@ db, err := sqlite.Open("app.db") // a path, a file: URI, ":memory:", or a quicsq
 //   sqlite.OpenConfig(cfg)                 // full gosqlite.Config: custom VFS, pragmas, pooling
 ```
 
-The DSN is a filesystem path, a `file:` URI (`file:app.db?mode=ro`), or `:memory:` for an in-memory database shared by the handle's connections; a URL whose scheme is not `file` (such as `quicsql://host:7777/app`) opens a remote server instead (below). SQLite is the only backend with the advanced search and changeset extensions — see [SQLite search](../guides/sqlite-search.md) and [SQLite changesets](../guides/sqlite-changeset.md).
+The DSN is a filesystem path, a `file:` URI (`file:app.db?mode=ro`, whose query parameters configure the driver; see [connecting](../guides/connecting.md#sqlite)), or `:memory:` for an in-memory database shared by the handle's connections; a URL whose scheme is not `file` (such as `quicsql://host:7777/app`) opens a remote server instead (below). SQLite is the only backend with the advanced search and changeset extensions — see [SQLite search](../guides/sqlite-search.md) and [SQLite changesets](../guides/sqlite-changeset.md).
 
 **Remote (quicSQL).** The same SQLite dialect can target a remote server — [quicSQL](https://quicsql.net) — through a `quicsql://` DSN or `sqlite.WrapDB`, with the identical capability set below. Which search, large-object and changeset calls work remotely: see [Remote feature scope](../guides/quicsql.md#remote-feature-scope).
 
@@ -85,6 +85,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `FULL JOIN` (`FullJoin`, `query.FullJoin`) | `FeatFullJoin` | yes | yes | — | yes |
 | `UPDATE … FROM` | `FeatUpdateFrom` | yes | yes | — | yes |
 | `MATCH` (FTS5 and other virtual tables) | `FeatMatch` | yes | — | — | — |
+| `GLOB` and RE2 `REGEXP` (`sqlite.Regexp`) | `FeatRegexp` | yes | — | — | — |
 | Partial index (`WHERE`) | `FeatPartialIndex` | yes | yes | — | yes |
 | Functional index key parts | `FeatFunctionalIndex` | yes | yes | 8.0.13+ (not MariaDB) | — |
 | `DROP INDEX … ON <table>` | `FeatDropIndexOnTable` | — | — | yes | yes |
