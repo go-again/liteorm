@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -47,11 +48,23 @@ func Notify(ctx context.Context, sess liteorm.Session, channel, payload string) 
 // Listener subscribes to one or more LISTEN channels on a single dedicated
 // connection (LISTEN is connection-scoped, so it cannot use the pool's
 // round-robin). Receive blocks until a notification arrives or ctx is cancelled.
-// A Listener is not safe for concurrent use; run one Receive loop per Listener.
-// Always Close it to UNLISTEN and return the connection to the pool.
+// Run one Receive loop per Listener: Add, Remove and Receive are not for
+// concurrent use, and one called while another runs returns an error. Close may
+// be called from any goroutine at any time. Always Close it to UNLISTEN and
+// return the connection to the pool.
 type Listener struct {
-	pc *pgxpool.Conn
+	use     sync.Mutex         // held by the call that is using pc
+	pc      *pgxpool.Conn      // guarded by use; nil once closed
+	closing context.Context    // done as soon as Close is called
+	close   context.CancelFunc // ends closing
 }
+
+// ErrListenerClosed is returned by a Listener's Add, Remove and Receive once
+// the Listener is closed, and by a Receive that Close interrupts.
+var ErrListenerClosed = errors.New("postgres: the Listener is closed")
+
+// errListenerBusy refuses a second concurrent call.
+var errListenerBusy = errors.New("postgres: the Listener is in use by another goroutine")
 
 // Listen acquires a dedicated connection from sess's pool and issues LISTEN for
 // each channel. sess must be a *liteorm.DB opened by this package.
@@ -65,6 +78,7 @@ func Listen(ctx context.Context, sess liteorm.Session, channels ...string) (*Lis
 		return nil, err
 	}
 	l := &Listener{pc: pc}
+	l.closing, l.close = context.WithCancel(context.Background())
 	for _, ch := range channels {
 		if err := l.Add(ctx, ch); err != nil {
 			_ = l.Close(ctx)
@@ -74,27 +88,62 @@ func Listen(ctx context.Context, sess liteorm.Session, channels ...string) (*Lis
 	return l, nil
 }
 
-// Add subscribes to an additional channel on the same connection.
+// Add subscribes to an additional channel on the same connection. On a closed
+// Listener it returns ErrListenerClosed.
 func (l *Listener) Add(ctx context.Context, channel string) error {
-	// LISTEN takes an identifier, not a parameter; quote it safely.
-	_, err := l.pc.Exec(ctx, "LISTEN "+quoteIdent(channel))
-	return err
+	return l.with(ctx, func(ctx context.Context, pc *pgxpool.Conn) error {
+		// LISTEN takes an identifier, not a parameter; quote it safely.
+		_, err := pc.Exec(ctx, "LISTEN "+quoteIdent(channel))
+		return err
+	})
 }
 
-// Remove unsubscribes from a channel.
+// Remove unsubscribes from a channel. On a closed Listener it returns
+// ErrListenerClosed.
 func (l *Listener) Remove(ctx context.Context, channel string) error {
-	_, err := l.pc.Exec(ctx, "UNLISTEN "+quoteIdent(channel))
-	return err
+	return l.with(ctx, func(ctx context.Context, pc *pgxpool.Conn) error {
+		_, err := pc.Exec(ctx, "UNLISTEN "+quoteIdent(channel))
+		return err
+	})
 }
 
-// Receive blocks until the next notification arrives on a subscribed channel or
-// ctx is done. The returned error is ctx.Err() on cancellation.
+// Receive blocks until the next notification arrives on a subscribed channel,
+// ctx is done or the Listener is closed. The returned error matches ctx.Err()
+// on cancellation and is ErrListenerClosed on a closed Listener.
 func (l *Listener) Receive(ctx context.Context) (Notification, error) {
-	n, err := l.pc.Conn().WaitForNotification(ctx)
-	if err != nil {
-		return Notification{}, err
+	var out Notification
+	err := l.with(ctx, func(ctx context.Context, pc *pgxpool.Conn) error {
+		n, err := pc.Conn().WaitForNotification(ctx)
+		if err != nil {
+			return err
+		}
+		out = Notification{Channel: n.Channel, Payload: n.Payload, PID: n.PID}
+		return nil
+	})
+	return out, err
+}
+
+// with runs f on the Listener's connection, under a context that is also done
+// once Close is called.
+func (l *Listener) with(ctx context.Context, f func(context.Context, *pgxpool.Conn) error) error {
+	if !l.use.TryLock() {
+		if l.closing.Err() != nil {
+			return ErrListenerClosed
+		}
+		return errListenerBusy
 	}
-	return Notification{Channel: n.Channel, Payload: n.Payload, PID: n.PID}, nil
+	defer l.use.Unlock()
+	if l.pc == nil || l.closing.Err() != nil {
+		return ErrListenerClosed
+	}
+	fctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(l.closing, cancel)()
+	err := f(fctx, l.pc)
+	if err != nil && l.closing.Err() != nil && ctx.Err() == nil {
+		return ErrListenerClosed
+	}
+	return err
 }
 
 // Close unsubscribes the dedicated connection from every channel (UNLISTEN *),
@@ -102,10 +151,16 @@ func (l *Listener) Receive(ctx context.Context) (Notification, error) {
 // pool, so a later user of that connection sees no notification meant for this
 // Listener. UNLISTEN runs with a short timeout of its own, so a cancelled ctx
 // does not prevent it; when it fails the connection is closed and dropped from
-// the pool instead of being returned. Close is idempotent and always returns
-// nil. A Listener is not safe for concurrent use — do not call Close while a
-// Receive is in flight.
+// the pool instead of being returned. Close may run while a Receive is blocked
+// in another goroutine, which then returns ErrListenerClosed. It is idempotent,
+// safe for concurrent use and always returns nil, once the connection is given
+// back.
 func (l *Listener) Close(ctx context.Context) error {
+	if l.close != nil {
+		l.close()
+	}
+	l.use.Lock() // an interrupted call returns promptly
+	defer l.use.Unlock()
 	pc := l.pc
 	if pc == nil {
 		return nil
