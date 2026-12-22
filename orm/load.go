@@ -223,7 +223,7 @@ func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 			Table:      rel.JoinTable,
 			Columns:    cols,
 			Rows:       [][]any{{ownerKey, tk}},
-			OnConflict: &sqlgen.Conflict{Columns: cols, Nothing: true},
+			OnConflict: &sqlgen.Conflict{Columns: cols, Action: sqlgen.ConflictDoNothing},
 		}
 		q, args, berr := ins.Build(d)
 		if berr != nil {

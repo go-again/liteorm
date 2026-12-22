@@ -7,18 +7,30 @@ import (
 	"liteorm.org/internal/goclass"
 )
 
+// ConflictAction is what an upsert does with a row that conflicts with an
+// existing one. The query package names it query.UpsertAction.
+type ConflictAction uint8
+
+const (
+	// ConflictDoUpdate overwrites the conflicting row's update columns
+	// (ON CONFLICT ... DO UPDATE SET). It is the zero value.
+	ConflictDoUpdate ConflictAction = iota
+	// ConflictDoNothing ignores the conflicting row (ON CONFLICT ... DO NOTHING),
+	// the typed form of INSERT OR IGNORE. On MySQL it is a no-op ON DUPLICATE KEY
+	// UPDATE; on SQL Server, a MERGE with no WHEN MATCHED arm.
+	ConflictDoNothing
+)
+
 // Conflict is the upsert spec for an INSERT. Columns are the conflict-target
-// columns; Update are the columns to overwrite on conflict, and must be non-empty
-// unless Nothing is set. On a MERGE dialect (SQL Server) Columns must be
-// non-empty, and every conflict and update column must be one of the inserted
-// columns; Insert.Build returns an error otherwise.
+// columns; Update are the columns to overwrite on conflict. With
+// ConflictDoUpdate, Update must be non-empty; with ConflictDoNothing it must be
+// empty. On a MERGE dialect (SQL Server) Columns must be non-empty, and every
+// conflict and update column must be one of the inserted columns.
+// Insert.Build returns an error otherwise.
 type Conflict struct {
 	Columns []string
 	Update  []string
-	// Nothing renders ON CONFLICT ... DO NOTHING (ignore the conflicting row)
-	// instead of DO UPDATE — the typed form of INSERT OR IGNORE. On MySQL it is a
-	// no-op ON DUPLICATE KEY UPDATE; on SQL Server, a MERGE with no WHEN MATCHED arm.
-	Nothing bool
+	Action  ConflictAction
 }
 
 // Insert is an INSERT statement model with optional multi-row VALUES, upsert,
@@ -99,8 +111,19 @@ func (ins Insert) validate() error {
 			return fmt.Errorf("liteorm: INSERT into %q row %d has %d values, want %d columns", ins.Table, ri, len(row), len(ins.Columns))
 		}
 	}
-	if c := ins.OnConflict; c != nil && !c.Nothing && len(c.Update) == 0 {
-		return fmt.Errorf("liteorm: upsert into %q has no columns to update", ins.Table)
+	if c := ins.OnConflict; c != nil {
+		switch c.Action {
+		case ConflictDoUpdate:
+			if len(c.Update) == 0 {
+				return fmt.Errorf("liteorm: upsert into %q has no columns to update", ins.Table)
+			}
+		case ConflictDoNothing:
+			if len(c.Update) > 0 {
+				return fmt.Errorf("liteorm: upsert into %q: DO NOTHING takes no update columns, got %q", ins.Table, c.Update)
+			}
+		default:
+			return fmt.Errorf("liteorm: upsert into %q: unknown conflict action %d", ins.Table, c.Action)
+		}
 	}
 	return nil
 }
@@ -184,7 +207,7 @@ func (ins Insert) checkMerge() error {
 			return fmt.Errorf("liteorm: upsert into %q: conflict column %q is not an inserted column", ins.Table, col)
 		}
 	}
-	if !c.Nothing {
+	if c.Action == ConflictDoUpdate {
 		for _, col := range c.Update {
 			if !inserted[col] {
 				return fmt.Errorf("liteorm: upsert into %q: update column %q is not an inserted column", ins.Table, col)
@@ -215,7 +238,7 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 	b, args := ins.appendMergeSource(b, d)
 	b = append(b, " ON "...)
 	b = mergeOn.append(b, d, c.Columns)
-	if !c.Nothing {
+	if c.Action == ConflictDoUpdate {
 		b = append(b, " WHEN MATCHED THEN UPDATE SET "...)
 		b = mergeSet.append(b, d, c.Update)
 	}
@@ -395,7 +418,7 @@ func appendOnConflict(b []byte, d dialect.Dialect, c *Conflict) []byte {
 		b = appendCols(b, d, c.Columns)
 		b = append(b, ')')
 	}
-	if c.Nothing {
+	if c.Action == ConflictDoNothing {
 		return append(b, " DO NOTHING"...)
 	}
 	b = append(b, " DO UPDATE SET "...)
@@ -403,11 +426,11 @@ func appendOnConflict(b []byte, d dialect.Dialect, c *Conflict) []byte {
 }
 
 // appendOnDuplicateKey renders `ON DUPLICATE KEY UPDATE …`. That syntax has no
-// DO NOTHING, so Nothing assigns the first conflict column to itself, a no-op
+// DO NOTHING, so ConflictDoNothing assigns the first conflict column to itself, a no-op
 // that needs a conflict column.
 func appendOnDuplicateKey(b []byte, d dialect.Dialect, c *Conflict) ([]byte, error) {
 	b = append(b, " ON DUPLICATE KEY UPDATE "...)
-	if c.Nothing {
+	if c.Action == ConflictDoNothing {
 		if len(c.Columns) == 0 {
 			return nil, fmt.Errorf("liteorm: DO NOTHING upsert on %s needs a conflict column", d.Name())
 		}
