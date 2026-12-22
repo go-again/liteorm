@@ -119,7 +119,10 @@ func (a ConflictAction) driverAction() gosqlite.ConflictAction {
 // SQL and repo writes on that session — the lob and changeset subpackage helpers
 // do not operate on the pinned capture handle (this holds for local and remote
 // sessions alike).
-func Capture(ctx context.Context, sess liteorm.Session, tables []string, fn func(ctx context.Context, s liteorm.Session) error) ([]byte, error) {
+//
+// fn ends the transactions it begins. On a local database one it left open is
+// rolled back, and Capture then returns an error and no changeset.
+func Capture(ctx context.Context, sess liteorm.Session, tables []string, fn func(ctx context.Context, s liteorm.Session) error) (cs []byte, err error) {
 	db, remote, err := remoteOf(sess)
 	if err != nil {
 		return nil, err
@@ -131,7 +134,12 @@ func Capture(ctx context.Context, sess liteorm.Session, tables []string, fn func
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = release() }()
+	defer func() {
+		// The changeset holds the changes of a transaction release rolled back.
+		if rerr := release(); err == nil && rerr != nil {
+			cs, err = nil, rerr
+		}
+	}()
 
 	s, err := gc.CreateSession("main")
 	if err != nil {

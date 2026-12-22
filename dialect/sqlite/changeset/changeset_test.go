@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
@@ -157,4 +158,43 @@ func TestConcat(t *testing.T) {
 	if got := count(t, dst); got != 2 {
 		t.Fatalf("destination has %d users after applying the concatenation, want 2", got)
 	}
+}
+
+// TestCapture_ReportsTransactionLeftOpen: a transaction the callback left open
+// is rolled back, so Capture reports it and returns no changeset of the changes
+// that were lost.
+func TestCapture_ReportsTransactionLeftOpen(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "open.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		cs  []byte
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		cs, err := changeset.Capture(ctx, db, nil, func(ctx context.Context, s liteorm.Session) error {
+			tx, err := s.(*liteorm.DB).Begin(ctx)
+			if err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, "INSERT INTO t (v) VALUES ('lost')")
+			return err
+		})
+		done <- result{cs, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err == nil || r.cs != nil {
+			t.Errorf("Capture = %d bytes, %v; want no changeset and an error", len(r.cs), r.err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Capture did not return")
+	}
+	_ = db.Close()
 }

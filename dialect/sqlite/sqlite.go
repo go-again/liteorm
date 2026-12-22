@@ -385,6 +385,12 @@ var (
 // physical connection) and as the gosqlite *Conn — the receiver for connection-
 // scoped features such as the SESSION/changeset extension. Call release when
 // done to return the connection to the pool; until then the *Conn stays valid.
+//
+// release ends what bound left open: it closes open rows and rolls back an open
+// transaction, and then returns an error, since the transaction's writes are
+// lost. It does so even when ctx is done. Using bound after release is an error
+// wrapping sql.ErrConnDone.
+//
 // sess must be a *liteorm.DB opened by this package (not a transaction); any
 // other session returns an error wrapping ErrUnsupportedBackend. The bound DB
 // inherits sess's logger, WithLogArgs and observers.
@@ -412,7 +418,8 @@ func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosq
 		_ = sc.Close()
 		return nil, nil, nil, err
 	}
-	return liteorm.New(sqladapter.NewConn(sc, localConfig), sqlgen.SQLite, inheritOptions(parent)...), gc, sc.Close, nil
+	bound, release = pin(ctx, sc, parent)
+	return bound, gc, release, nil
 }
 
 // inheritOptions carries parent's statement observability onto a handle bound to
@@ -432,10 +439,14 @@ func inheritOptions(parent *liteorm.DB) []liteorm.Option {
 // *sql.Conn — the receiver for blobstore.Store.OnConn, so large-object content
 // writes can join a transaction the caller drives on this connection (it is how
 // liteorm.org/dialect/sqlite/lob's InTx makes content writes atomic with the row).
-// Call release to return the connection to the pool. sess must be a *liteorm.DB
-// opened by this package; any other session returns an error wrapping
-// ErrUnsupportedBackend. The bound DB inherits sess's logger, WithLogArgs and
-// observers.
+// Call release to return the connection to the pool; it ends the rows and the
+// transaction bound left open, and reports the transaction, as Pin's does. A
+// transaction or rows opened on sc itself are the caller's to end first: release
+// waits for them.
+//
+// sess must be a *liteorm.DB opened by this package; any other session returns
+// an error wrapping ErrUnsupportedBackend. The bound DB inherits sess's logger,
+// WithLogArgs and observers.
 func PinConn(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, sc *sql.Conn, release func() error, err error) {
 	parent, ok := sess.(*liteorm.DB)
 	if !ok {
@@ -449,8 +460,8 @@ func PinConn(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, sc *
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	bound = liteorm.New(sqladapter.NewConn(sc, localConfig), sqlgen.SQLite, inheritOptions(parent)...)
-	return bound, sc, sc.Close, nil
+	bound, release = pin(ctx, sc, parent)
+	return bound, sc, release, nil
 }
 
 // conn adapts a *gosqlite.DB (which embeds *sql.DB) to the core contracts
