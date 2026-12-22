@@ -34,7 +34,7 @@ defer db.Close()
 
 | Backend | Open |
 | --- | --- |
-| SQLite | `sqlite.Open(path, ...opts)` — also `sqlite.OpenEncrypted(path, key)`, `sqlite.OpenConfig(cfg)` |
+| SQLite | `sqlite.Open(path, ...opts)` (a path, `":memory:"` or a `file:` URI whose parameters configure the driver; an unknown parameter is an error) — also `sqlite.OpenEncrypted(path, key)`, `sqlite.OpenConfig(cfg)`; binds every `time.Time` argument in UTC |
 | Postgres | `postgres.Open(ctx, dsn, ...opts)` |
 | MySQL | `mysql.Open(ctx, dsn, ...opts)` — forces `clientFoundRows` and `parseTime`; keep the driver's `loc` at its UTC default |
 | SQL Server | `mssql.Open(ctx, dsn, ...opts)` — binds every `time.Time` argument in UTC |
