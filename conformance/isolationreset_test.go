@@ -17,10 +17,11 @@ import (
 )
 
 // singleConnBackends opens every available backend with a pool of one
-// connection, so each statement runs on the connection the last one used and a
-// connection that is not given back shows as a timeout.
-func singleConnBackends(t *testing.T) []liveDB {
+// connection and the given options, so each statement runs on the connection
+// the last one used and a connection that is not given back shows as a timeout.
+func singleConnBackends(t *testing.T, opts ...liteorm.Option) []liveDB {
 	t.Helper()
+	opts = append(opts, liteorm.WithPool(1, 1, 0))
 	var out []liveDB
 	for _, b := range []struct {
 		id   conformance.BackendID
@@ -35,7 +36,7 @@ func singleConnBackends(t *testing.T) []liveDB {
 		if b.dsn == "" {
 			continue
 		}
-		db, err := b.open(t.Context(), b.dsn, liteorm.WithPool(1, 1, 0))
+		db, err := b.open(t.Context(), b.dsn, opts...)
 		if err != nil {
 			t.Fatalf("open %s: %v", b.id, err)
 		}

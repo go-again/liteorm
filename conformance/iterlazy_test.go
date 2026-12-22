@@ -2,47 +2,12 @@ package conformance_test
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	liteorm "liteorm.org"
-	"liteorm.org/conformance"
-	"liteorm.org/dialect/mssql"
-	"liteorm.org/dialect/mysql"
-	"liteorm.org/dialect/postgres"
-	"liteorm.org/dialect/sqlite"
 	"liteorm.org/query"
 )
-
-// singleConnBackends opens each configured backend with a pool of one connection
-// and the given options.
-func singleConnBackends(t *testing.T, opts ...liteorm.Option) []liveDB {
-	t.Helper()
-	opts = append(opts, liteorm.WithPool(1, 1, 0))
-	var out []liveDB
-	for _, b := range []struct {
-		id   conformance.BackendID
-		dsn  string
-		open func(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error)
-	}{
-		{conformance.BackendSQLite, filepath.Join(t.TempDir(), "one.db"), sqlite.Open},
-		{conformance.BackendPostgres, os.Getenv("LITEORM_PG_DSN"), postgres.Open},
-		{conformance.BackendMySQL, os.Getenv("LITEORM_MYSQL_DSN"), mysql.Open},
-		{conformance.BackendMSSQL, os.Getenv("LITEORM_MSSQL_DSN"), mssql.Open},
-	} {
-		if b.dsn == "" {
-			continue
-		}
-		db, err := b.open(context.Background(), b.dsn, opts...)
-		if err != nil {
-			t.Fatalf("open %s: %v", b.id, err)
-		}
-		out = append(out, liveDB{id: b.id, db: db})
-	}
-	return out
-}
 
 // closeWithin closes db, failing if a connection still held keeps it from
 // closing.
