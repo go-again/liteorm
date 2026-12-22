@@ -119,3 +119,30 @@ func compileGenerated(t *testing.T, req *plugin.GenerateRequest) string {
 	}
 	return string(src)
 }
+
+// Columns whose names are not Go identifiers (a leading digit, a hyphen, a
+// slash, a non-ASCII letter) still name valid parameters and row fields.
+func TestGeneratedOddColumnNamesCompile(t *testing.T) {
+	odd := []*plugin.Column{col("2fa", "text", true), col("first-name", "text", true), col("a/b", "text", false), col("éclat", "text", true), col("日本", "text", true)}
+	var params []*plugin.Parameter
+	for i, c := range odd {
+		params = append(params, &plugin.Parameter{Number: int32(i + 1), Column: c})
+	}
+	src := compileGenerated(t, &plugin.GenerateRequest{
+		PluginOptions: []byte(`{"package":"db"}`),
+		Queries: []*plugin.Query{
+			{Name: "ListOdd", Cmd: ":many", Text: `SELECT "2fa", "first-name", "a/b", "éclat", "日本" FROM t`, Columns: odd},
+			{Name: "SetOdd", Cmd: ":exec", Text: `UPDATE t SET "2fa" = $1, "first-name" = $2, "a/b" = $3, "éclat" = $4, "日本" = $5`, Params: params},
+		},
+	})
+	for _, w := range []string{
+		"arg2fa string, firstName string, aB *string, éclat string, 日本 string",
+		"Col2fa    string  `db:\"2fa\"`",
+		"FirstName string  `db:\"first-name\"`",
+		"Col日本     string  `db:\"日本\"`",
+	} {
+		if !strings.Contains(src, w) {
+			t.Errorf("generated source missing %s\n%s", w, src)
+		}
+	}
+}

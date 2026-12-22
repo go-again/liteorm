@@ -79,7 +79,7 @@ Tag translation (a sample):
 | `-` / `-:all` | `-` |
 | `-:migration` | `nomigrate` (read and written; `AutoMigrate` never creates the column) |
 | `-:` / any other `-:<value>` (gorm leaves the field alone) | dropped, with a note: the field stays an ordinary column |
-| `autoCreateTime` / `autoUpdateTime` | `autocreatetime` / `autoupdatetime` |
+| `autoCreateTime` / `autoUpdateTime` | `autocreatetime` / `autoupdatetime`; on an integer field (gorm stamps Unix seconds, `:milli`/`:nano` ms/ns) with a note: orm stamps only time fields, so set it in a hook or use `time.Time` + `codec:unixtime` |
 | `many2many:t` | `m2m:t` |
 | `foreignKey:c` / `references:c` | `fk:c` / `references:c` |
 | `serializer:json` (or `gob`, `unixtime`, a registered codec) | `codec:json` |

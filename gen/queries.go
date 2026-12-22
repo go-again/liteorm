@@ -262,7 +262,25 @@ func isWordByte(c byte) bool {
 // and one function per query (see [EmitQuery] for how parameters are named).
 // With no queries it writes a file holding only the package clause, so a
 // regenerated file whose queries were all removed still compiles.
+//
+// Each query declares its function, named after the query, and the constant
+// <name>SQL with the first letter lower-cased (getUserSQL for GetUser). Two
+// queries that would declare one name (a name repeated, GetUser and getUser,
+// or a query named getUserSQL beside GetUser) are an error naming both, and so
+// is a name EmitQuery rejects; nothing is written then.
 func WriteQueries(w io.Writer, pkg string, queries []Query) error {
+	declared := map[string]string{} // declared name → the query that declares it
+	for _, q := range queries {
+		if err := checkQueryName(q.Name); err != nil {
+			return err
+		}
+		for _, name := range []string{q.Name, queryConstName(q.Name)} {
+			if other, ok := declared[name]; ok {
+				return fmt.Errorf("gen: queries %q and %q both declare %s", other, q.Name, name)
+			}
+			declared[name] = q.Name
+		}
+	}
 	var b strings.Builder
 	for _, q := range queries {
 		if err := EmitQuery(&b, q); err != nil {

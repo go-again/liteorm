@@ -221,3 +221,25 @@ func TestGenerateRejectsMalformedOptions(t *testing.T) {
 		t.Errorf("well-formed options: %v", err)
 	}
 }
+
+// Queries whose declarations would clash (GetUser and getUser share the SQL
+// constant getUserSQL; a query named after another's row struct) fail
+// generation instead of producing a file that does not compile.
+func TestGenerateRejectsClashingQueryNames(t *testing.T) {
+	two := []*plugin.Column{col("id", "bigint", true), col("name", "text", true)}
+	for name, qs := range map[string][]*plugin.Query{
+		"constant": {
+			{Name: "GetUser", Cmd: ":exec", Text: "DELETE FROM a"},
+			{Name: "getUser", Cmd: ":exec", Text: "DELETE FROM b"},
+		},
+		"row struct": {
+			{Name: "GetUser", Cmd: ":one", Text: "SELECT id, name FROM a", Columns: two},
+			{Name: "GetUserRow", Cmd: ":exec", Text: "DELETE FROM a"},
+		},
+		"keyword": {{Name: "type", Cmd: ":exec", Text: "DELETE FROM a"}},
+	} {
+		if _, err := generate(&plugin.GenerateRequest{Queries: qs}); err == nil {
+			t.Errorf("%s: generate succeeded", name)
+		}
+	}
+}

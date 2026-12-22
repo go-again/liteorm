@@ -316,3 +316,61 @@ func TestWriteQueriesEmpty(t *testing.T) {
 	}
 	compileModule(t, map[string]string{"queries.go": buf.String()})
 }
+
+// A repeated or invalid query name is an error naming it, and nothing is
+// written, instead of a file that does not compile.
+func TestWriteQueriesRejectsBadNames(t *testing.T) {
+	one := func(name string) string { return "-- name: " + name + " :exec\nDELETE FROM t;\n" }
+	for src, want := range map[string]string{
+		one("GetUser") + one("GetUser"):    `"GetUser" and "GetUser" both declare GetUser`,
+		one("GetUser") + one("getUser"):    `"GetUser" and "getUser" both declare getUserSQL`,
+		one("GetUser") + one("getUserSQL"): `"GetUser" and "getUserSQL" both declare getUserSQL`,
+		one("select"):                      `"select" is not a valid Go identifier`,
+		one("1abc"):                        `"1abc" is not a valid Go identifier`,
+		one("_"):                           `"_" is not a valid Go identifier`,
+		one("query"):                       `"query" is the name of a package`,
+		one("context"):                     `"context" is the name of a package`,
+	} {
+		qs, err := ParseQueries(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		err = WriteQueries(&buf, "db", qs)
+		if err == nil || !strings.Contains(err.Error(), want) || buf.Len() != 0 {
+			t.Errorf("%q: WriteQueries = %v (wrote %d bytes), want an error containing %s", src, err, buf.Len(), want)
+		}
+	}
+}
+
+// EmitQuery, the path the sqlc plugin takes, rejects an invalid name too.
+func TestEmitQueryRejectsInvalidName(t *testing.T) {
+	var b strings.Builder
+	if err := EmitQuery(&b, Query{Name: "func", Cmd: CmdExec, SQL: "SELECT 1"}); err == nil || b.Len() != 0 {
+		t.Fatalf("EmitQuery = %v (wrote %q), want an error", err, b.String())
+	}
+}
+
+// WriteFile refuses a body that declares a name twice, which would not build.
+func TestWriteFileRejectsRedeclaration(t *testing.T) {
+	var im Imports
+	im.Add("context")
+	for body, name := range map[string]string{
+		"const a = 1\n\nvar a = 2\n":                               "a",
+		"type T struct{}\n\nfunc T() {}\n":                         "T",
+		"func context() {}\n":                                      "context",
+		"type T struct{}\n\nfunc (T) M() {}\n\nfunc (*T) N() {}\n": "",
+	} {
+		var buf bytes.Buffer
+		err := WriteFile(&buf, "test", "p", im, body)
+		if name == "" {
+			if err != nil {
+				t.Errorf("%q: %v", body, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "declares "+name+" more than once") || buf.Len() != 0 {
+			t.Errorf("%q: WriteFile = %v (wrote %d bytes), want a redeclaration of %s", body, err, buf.Len(), name)
+		}
+	}
+}

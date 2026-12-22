@@ -56,7 +56,10 @@ var (
 // Each version is defined once: two files for one direction of a version (two
 // up files, or two single files such as 001_a.sql and 1_b.sql, which parse to
 // the same version), a single file and a split file at one version, or an
-// up/down pair whose names differ are an error naming both files.
+// up/down pair whose names differ are an error naming both files. A down file
+// with no up file of its version is an error naming it: loading it alone would
+// record its version as applied without running anything, and a later Down
+// would then run its statements.
 //
 // A down body with no statements, empty or only comments and blank lines (the
 // comment [WritePair] writes for an empty down, or a goose Down section holding
@@ -90,6 +93,9 @@ func Load(fsys fs.FS) ([]Migration, error) {
 	}
 	out := make([]Migration, 0, len(byV))
 	for _, m := range byV {
+		if m.upFile == "" {
+			return nil, fmt.Errorf("migrate: %s has no matching up file (%s)", m.downFile, strings.TrimSuffix(m.downFile, ".down.sql")+".up.sql")
+		}
 		if err := m.validateStatements(); err != nil {
 			return nil, err
 		}
@@ -98,6 +104,10 @@ func Load(fsys fs.FS) ([]Migration, error) {
 	sortMigs(out)
 	return out, nil
 }
+
+// loadSyntax is how Load reads a body: the syntax under which the most text is
+// SQL (see validateStatements).
+var loadSyntax = syntax{execComments: true}
 
 // migrationFile is one migration file as read from disk, with the version, name
 // and direction its file name gives (dirNone for a single file).
@@ -155,12 +165,15 @@ func (m *Migration) addFile(f migrationFile) error {
 // validateStatements checks that both bodies split into statements, and makes
 // a down body with no statements empty: with nothing to undo (empty, or only
 // comments, as WritePair writes for an irreversible step), the step is
-// irreversible.
+// irreversible. Load knows no dialect, so a down body counts as empty only when
+// no dialect would run anything in it: a MySQL executable comment (/*! … */) is
+// SQL, and so are a '#' line and a GO line, which Down then reads with the
+// session's dialect.
 func (m *Migration) validateStatements() error {
-	if _, err := parseStatements(m.Up); err != nil {
+	if _, err := parseStatements(m.Up, loadSyntax); err != nil {
 		return fmt.Errorf("migrate: %s: %w", m.upFile, err)
 	}
-	down, err := parseStatements(m.Down)
+	down, err := parseStatements(m.Down, loadSyntax)
 	if err != nil {
 		return fmt.Errorf("migrate: %s: %w", m.downFile, err)
 	}

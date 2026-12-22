@@ -216,12 +216,14 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 	// the schema; such a field keeps its gorm tag, which the orm package reads
 	// natively (see gormTagKept).
 	fieldName := field.Names[0].Name
+	timeNotes := p.decls.integerAutoTimeNotes(fieldName, field.Type, gormContent)
 	if reason := gormTagKept(gormContent); reason != "" && !plan.softDelete {
-		plan.notes = []string{fmt.Sprintf("kept the gorm tag on %s: %s", fieldName, reason)}
+		plan.notes = append([]string{fmt.Sprintf("kept the gorm tag on %s: %s", fieldName, reason)}, timeNotes...)
 		return plan
 	}
 
 	content, notes := portGormContent(fieldName, gormContent, plan.softDelete)
+	notes = append(notes, timeNotes...)
 	use := fieldUse(field)
 	column := use == useSerialized || use == useRelation && !p.decls.isRelation(field, gormContent)
 	if !column && content != scan.ColumnSkip {
@@ -241,6 +243,64 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 	}
 	plan.retag, plan.tag, plan.notes = true, rewriteTag(field.Tag, content), notes
 	return plan
+}
+
+// integerAutoTimeNotes notes each autoCreateTime or autoUpdateTime the gorm tag
+// gormContent turns on for fieldName, a field of type t, when t is an integer
+// type: gorm stamps such a field with the Unix time, in seconds or, for the
+// values milli and nano, milliseconds and nanoseconds, while orm stamps only
+// time fields, so the ported flag leaves it as the application wrote it.
+func (d *typeDecls) integerAutoTimeNotes(fieldName string, t ast.Expr, gormContent string) []string {
+	if !d.isIntegerType(t) {
+		return nil
+	}
+	var notes []string
+	for _, e := range gormEntries(gormContent) {
+		if e.key != scan.OptAutoCreateTime && e.key != scan.OptAutoUpdateTime || !(scan.Option{Value: e.value, HasValue: e.hasValue}).On() {
+			continue
+		}
+		unit, when, hook := "seconds", "on create", "a BeforeCreate hook"
+		switch strings.ToLower(e.value) {
+		case "milli":
+			unit = "milliseconds"
+		case "nano":
+			unit = "nanoseconds"
+		}
+		if e.key == scan.OptAutoUpdateTime {
+			when, hook = "on create and update", "BeforeCreate and BeforeUpdate hooks"
+		}
+		alt := ""
+		if unit == "seconds" {
+			alt = ", or make the field a time.Time tagged codec:unixtime, which orm stamps and stores in seconds"
+		}
+		notes = append(notes, fmt.Sprintf("%s: gorm stamps this integer field with the Unix time in %s %s, but orm stamps %s only on a time field (time.Time, *time.Time, sql.NullTime) and leaves an integer field as written: set it in %s%s", fieldName, unit, when, e.key, hook, alt))
+	}
+	return notes
+}
+
+// isIntegerType reports whether t is an integer type or a pointer to one,
+// through local type aliases.
+func (d *typeDecls) isIntegerType(t ast.Expr) bool {
+	for {
+		switch x := t.(type) {
+		case *ast.StarExpr:
+			t = x.X
+		case *ast.Ident:
+			target, ok := d.aliases[x.Name]
+			if !ok {
+				return integerTypes[x.Name]
+			}
+			t = target
+		default:
+			return false
+		}
+	}
+}
+
+// integerTypes are the predeclared integer types.
+var integerTypes = map[string]bool{
+	"int": true, "int8": true, "int16": true, "int32": true, "int64": true,
+	"uint": true, "uint8": true, "uint16": true, "uint32": true, "uint64": true,
 }
 
 // idLosesKey reports whether field, a column of the model st, is a key only

@@ -1505,3 +1505,48 @@ func TestPortSourceIDIgnoreBesideGormKey(t *testing.T) {
 		}
 	}
 }
+
+// gorm stamps an integer autoCreateTime/autoUpdateTime field with the Unix
+// time (seconds, or milliseconds / nanoseconds for :milli / :nano), which orm
+// does not do: the port keeps the flag and notes it with gorm's unit, while a
+// time field ports without a note.
+func TestPortSourceIntegerAutoTimeNotes(t *testing.T) {
+	src := "package models\n\nimport (\n\t\"database/sql\"\n\t\"time\"\n)\n\ntype Epoch = int64\n\n" +
+		"type Event struct {\n" +
+		"\tID      int64\n" +
+		"\tCreated int64      `gorm:\"autoCreateTime\"`\n" +
+		"\tTouched *uint64    `gorm:\"autoUpdateTime:milli\"`\n" +
+		"\tNano    Epoch      `gorm:\"autoCreateTime:nano\"`\n" +
+		"\tKept    int64      `gorm:\"autoCreateTime;type:decimal(20,0)\"`\n" +
+		"\tOff     int64      `gorm:\"autoCreateTime:false\"`\n" +
+		"\tAt      time.Time  `gorm:\"autoCreateTime:milli\"`\n" +
+		"\tPtr     *time.Time `gorm:\"autoUpdateTime\"`\n" +
+		"\tNull    sql.NullTime `gorm:\"autoUpdateTime:nano\"`\n" +
+		"}\n"
+	out, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byField := map[string][]string{}
+	for _, n := range notes {
+		if strings.Contains(n.Message, "Unix time") {
+			field := strings.Fields(n.Message)[0]
+			byField[strings.TrimSuffix(field, ":")] = append(byField[strings.TrimSuffix(field, ":")], n.Message)
+		}
+	}
+	for field, unit := range map[string]string{"Created": "seconds", "Touched": "milliseconds", "Nano": "nanoseconds", "Kept": "seconds"} {
+		if len(byField[field]) != 1 || !strings.Contains(byField[field][0], unit) {
+			t.Errorf("%s: notes %q, want one naming %s", field, byField[field], unit)
+		}
+	}
+	for _, field := range []string{"ID", "Off", "At", "Ptr", "Null"} {
+		if len(byField[field]) != 0 {
+			t.Errorf("%s: unexpected note %q", field, byField[field])
+		}
+	}
+	for _, want := range []string{`orm:"created,autocreatetime"`, `orm:"touched,autoupdatetime"`, `orm:"at,autocreatetime"`} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("ported source missing %s\n%s", want, out)
+		}
+	}
+}

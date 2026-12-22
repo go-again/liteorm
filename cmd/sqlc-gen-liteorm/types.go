@@ -2,6 +2,8 @@ package main
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"liteorm.org/cmd/sqlc-gen-liteorm/plugin"
 	"liteorm.org/gen"
@@ -28,11 +30,14 @@ func typeName(col *plugin.Column) string {
 	return col.GetType().GetName()
 }
 
-// lowerCamel makes a lowerCamelCase Go identifier from a column name: the first
-// segment is lowercased, later segments are title-cased (with the shared
-// initialism table). gen.EmitQuery turns a Go keyword into a valid name.
+// lowerCamel makes a lowerCamelCase Go identifier from a column name, split
+// into words at every character that is not a letter or digit, as gen.GoName
+// splits it: the first word is lowercased, later words are title-cased (with
+// the shared initialism table). A name with no words is "arg", and one that
+// starts with a digit gets the prefix "arg" (arg2fa). gen.EmitQuery turns a Go
+// keyword into a valid name.
 func lowerCamel(s string) string {
-	parts := strings.FieldsFunc(s, func(r rune) bool { return r == '_' || r == ' ' || r == '.' })
+	parts := strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 	if len(parts) == 0 {
 		return "arg"
 	}
@@ -41,5 +46,9 @@ func lowerCamel(s string) string {
 	for _, p := range parts[1:] {
 		b.WriteString(gen.Initialism(p))
 	}
-	return b.String()
+	name := b.String()
+	if r, _ := utf8.DecodeRuneInString(name); !unicode.IsLetter(r) {
+		name = "arg" + name
+	}
+	return name
 }

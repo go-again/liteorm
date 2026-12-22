@@ -149,6 +149,23 @@ const (
 	// An offset with no limit then renders the largest LIMIT the dialect
 	// accepts, which stands for "no limit".
 	FeatOffsetRequiresLimit
+	// FeatHashComment: '#' starts a comment that runs to the end of its line
+	// (MySQL). Elsewhere '#' is an operator (Postgres) or not SQL at all.
+	FeatHashComment
+	// FeatExecutableComment: a /*! … */ comment holds SQL the server runs,
+	// optionally only from a server version on (/*!40101 SET … */), so it is
+	// part of the statement, not a comment to drop (MySQL).
+	FeatExecutableComment
+	// FeatNestedComment: block comments nest, so /* a /* b */ c */ is one
+	// comment (Postgres, SQL Server). Without it the first */ ends the comment.
+	FeatNestedComment
+	// FeatBracketQuote: [name] quotes an identifier (SQLite, SQL Server).
+	// Without it '[' is an ordinary character, as in a Postgres array subscript.
+	FeatBracketQuote
+	// FeatBatchSeparator: in a SQL script, a line holding only GO (in any case)
+	// ends a batch, which is sent to the server as a whole (SQL Server, as its
+	// command-line tools read scripts).
+	FeatBatchSeparator
 )
 
 // Has reports whether f includes all of the given feature bits.

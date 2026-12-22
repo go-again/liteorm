@@ -180,7 +180,7 @@ migs := []migrate.Migration{
 - goose- or sql-migrate-annotated single files — `-- +goose Up` / `-- +goose Down` (or `-- +migrate Up` / `-- +migrate Down`)
 - plain numbered single files — `NNN_name.sql` (up-only)
 
-Each version is defined once. Two files for one direction of a version (two up files, or `001_a.sql` and `1_b.sql`, which parse to the same version), a single file and a split pair at one version, or an up/down pair whose names differ make `Load` return an error naming both files. A down file or `-- +goose Down` section that holds only comments and blank lines loads as an empty `Down`, so the step is irreversible.
+Each version is defined once. Two files for one direction of a version (two up files, or `001_a.sql` and `1_b.sql`, which parse to the same version), a single file and a split pair at one version, or an up/down pair whose names differ make `Load` return an error naming both files. A `.down.sql` file with no `.up.sql` file of its version is an error naming it too: loaded alone it would record its version as applied with nothing run, and a later `Down` would run its statements. A down file or `-- +goose Down` section that holds only comments and blank lines loads as an empty `Down`, so the step is irreversible.
 
 A file can also opt its step out of the per-step transaction; see [steps that can't run in a transaction](#steps-that-cant-run-in-a-transaction) for the directive and the goose and sql-migrate equivalents `Load` honours.
 
@@ -211,6 +211,10 @@ statuses, err := m.Status(ctx, migs) // []Status{Version, Name, Applied}
 ```
 
 `Up` and `UpTo` skip already-applied versions and run pending ones in version order. `Down` requires a `Down` script with at least one statement: an irreversible step (an empty `Down`, or one holding only comments) is refused with an error, and the ledger stays at that step. `DownTo` stops at the first irreversible step the same way.
+
+### Versions below the ledger
+
+The ledger records one version, the last step applied, not the set of steps that ran. `Up` runs the migrations numbered above it, so a migration numbered below the applied version is never run. That happens when two branches each add a migration, say 5 and 6, and 6 is deployed before 5 is merged. Nothing tells such a migration apart from one that ran: `Status` reports it `Applied` (its version is at or below the ledger's), and a `Down` that steps back past it records its version without its up step ever having run. Number each new migration above every version a database may already have applied (a timestamp version, `20261221093000_add_email.up.sql`, keeps branches apart), and renumber a merged migration that falls below the deployed version before it ships.
 
 ### Transactional steps
 
@@ -271,7 +275,7 @@ PRAGMA foreign_keys=ON;
 
 ### How a step is split into statements
 
-The runner executes a step one statement at a time, splitting the body on top-level `;`. Semicolons inside strings, quoted identifiers, comments and Postgres dollar-quoted bodies don't split. A quote inside a string is read as a doubled `''`, and inside a Postgres escape string (`E'…'`) also as `\'`; a MySQL string that escapes a quote with a backslash (`'it\'s'`) is misread, so write it `'it''s'` or wrap the statement in a `StatementBegin` block. Neither do those inside the `BEGIN … END` body of a `CREATE TRIGGER`, `CREATE PROCEDURE` or `CREATE FUNCTION` statement (also with `OR REPLACE`, `OR ALTER`, `TEMP` or a MySQL `DEFINER` clause), so a SQLite trigger applies as written, inside the step's transaction:
+The runner executes a step one statement at a time, splitting the body on top-level `;`. Semicolons inside strings, quoted identifiers, comments and Postgres dollar-quoted bodies don't split. The body is read with the session dialect's lexing: `#` starts a line comment on MySQL (on Postgres it is an operator), block comments nest on Postgres and SQL Server, and `[name]` is a quoted identifier on SQLite and SQL Server only, so a Postgres array subscript such as `(ARRAY['a]'])[1]` reads as written. Each statement is sent with the block comments inside it, so an optimizer hint (`SELECT /*+ INDEX(t i) */ …`) reaches the server, and a MySQL executable comment (`/*!40101 SET NAMES utf8mb4 */;`, as `mysqldump` writes them) is SQL that runs, even as a statement of its own. Line comments, and comments between statements, are dropped. A quote inside a string is read as a doubled `''`, and inside a Postgres escape string (`E'…'`) also as `\'`; a MySQL string that escapes a quote with a backslash (`'it\'s'`) is misread, so write it `'it''s'` or wrap the statement in a `StatementBegin` block. Neither do those inside the `BEGIN … END` body of a `CREATE TRIGGER`, `CREATE PROCEDURE` or `CREATE FUNCTION` statement (also with `OR REPLACE`, `OR ALTER`, `TEMP` or a MySQL `DEFINER` clause), so a SQLite trigger applies as written, inside the step's transaction:
 
 ```sql
 CREATE TRIGGER users_audit AFTER UPDATE ON users BEGIN
@@ -289,7 +293,21 @@ For a statement the splitter doesn't recognise as one, mark it the goose way; th
 -- +goose StatementEnd
 ```
 
-The block runs verbatim, but the runner still looks at each statement inside it before running the step, so a table rebuild or a `BEGIN` … `COMMIT` hidden in a block is refused like any other. The transaction-control checks stop at the block's first `CREATE TRIGGER`, `CREATE PROCEDURE` or `CREATE FUNCTION` whose body the splitter could misread (a `BEGIN … END` body, or a SQL Server `AS` body), since that body may begin and commit transactions of its own, which run only when it fires or is called. A Postgres function with a `$$` or quoted body doesn't stop them, and neither does an `AS` inside parentheses (a cast in a signature or a trigger's `WHEN` condition). The `PRAGMA foreign_keys` check covers every statement of every step, inside a block or not, and doesn't rely on finding where a body ends, so a trigger whose body the splitter misreads (one using a column named `begin`, say) can't hide a table rebuild after it. A `StatementBegin` without its `StatementEnd` is a `Load` error, as in goose.
+On SQL Server a line holding only `GO` (in any case, outside strings and comments) separates batches, as `sqlcmd` and SSMS read a script. A body with `GO` lines runs batch by batch, each batch sent whole, so a `CREATE PROCEDURE … AS` body or a variable declared earlier in the batch stays together:
+
+```sql
+CREATE PROCEDURE archive_old AS
+  SET NOCOUNT ON;
+  DELETE FROM events WHERE at < DATEADD(year, -1, SYSUTCDATETIME());
+GO
+DECLARE @n int = 30;
+UPDATE settings SET retention_days = @n;
+GO
+```
+
+`GO` with a repeat count (`GO 5`) is not a separator; it reaches the server as SQL and fails there.
+
+The block (or batch) runs verbatim, but the runner still looks at each statement inside it before running the step, so a table rebuild or a `BEGIN` … `COMMIT` hidden in a block is refused like any other. The transaction-control checks stop at the block's first `CREATE TRIGGER`, `CREATE PROCEDURE` or `CREATE FUNCTION` whose body the splitter could misread (a `BEGIN … END` body, or a SQL Server `AS` body), since that body may begin and commit transactions of its own, which run only when it fires or is called. A Postgres function with a `$$` or quoted body doesn't stop them, and neither does an `AS` inside parentheses (a cast in a signature or a trigger's `WHEN` condition). The `PRAGMA foreign_keys` check covers every statement of every step, inside a block or not, and doesn't rely on finding where a body ends, so a trigger whose body the splitter misreads (one using a column named `begin`, say) can't hide a table rebuild after it. A `StatementBegin` without its `StatementEnd` is a `Load` error, as in goose.
 
 ### Running inside your own transaction
 
@@ -328,7 +346,7 @@ if errors.As(err, &de) {
 }
 ```
 
-`Force` sets the version and clears the dirty flag without running any SQL — it records "the database is at version N". Point it at `de.Version` if you finished the migration's work by hand, or at the previous version if you undid it. To check the ledger without changing anything, `m.Version(ctx)` returns the current version and dirty flag, and `m.Status(ctx, migs)` reports which migrations are applied.
+`Force` sets the version and clears the dirty flag without running any SQL — it records "the database is at version N". Point it at `de.Version` if you finished the migration's work by hand, or at the previous version if you undid it. To check the ledger without changing anything, `m.Version(ctx)` returns the current version and dirty flag, and `m.Status(ctx, migs)` reports which migrations the ledger has reached (see [versions below the ledger](#versions-below-the-ledger)).
 
 ## Bridging generated SQL to the runner
 

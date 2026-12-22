@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -112,15 +113,67 @@ func ImportsFor(queries []Query) Imports {
 
 // WriteFile writes a generated Go file to w: the generated-code banner naming
 // generator, the package clause, the import block, then body, the declarations.
-// The whole is gofmt'ed, and nothing is written when it doesn't parse.
+// The whole is gofmt'ed, and nothing is written when it doesn't parse or when
+// it declares a name twice at package level (an import name included), which
+// would not compile.
 func WriteFile(w io.Writer, generator, pkg string, im Imports, body string) error {
 	src := fileHeader(generator, pkg, im) + body
 	formatted, err := format.Source([]byte(src))
 	if err != nil {
 		return fmt.Errorf("gen: formatting generated source: %w\n--- source ---\n%s", err, src)
 	}
+	if name := redeclared(formatted); name != "" {
+		return fmt.Errorf("gen: generated source declares %s more than once", name)
+	}
 	_, err = w.Write(formatted)
 	return err
+}
+
+// redeclared returns the first name src, a Go file that parses, declares twice
+// in its package and file scope (imports, types, functions, constants and
+// variables; methods are not in that scope), or "".
+func redeclared(src []byte) string {
+	f, err := parser.ParseFile(token.NewFileSet(), "", src, parser.SkipObjectResolution)
+	if err != nil {
+		return ""
+	}
+	seen := map[string]bool{}
+	var dup string
+	declare := func(name string) {
+		if name != "_" && dup == "" {
+			if seen[name] {
+				dup = name
+			}
+			seen[name] = true
+		}
+	}
+	for _, im := range f.Imports {
+		name := path.Base(strings.Trim(im.Path.Value, `"`))
+		if im.Name != nil {
+			name = im.Name.Name
+		}
+		declare(name)
+	}
+	for _, d := range f.Decls {
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			if d.Recv == nil {
+				declare(d.Name.Name)
+			}
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				switch sp := spec.(type) {
+				case *ast.TypeSpec:
+					declare(sp.Name.Name)
+				case *ast.ValueSpec:
+					for _, n := range sp.Names {
+						declare(n.Name)
+					}
+				}
+			}
+		}
+	}
+	return dup
 }
 
 // fileHeader returns everything WriteFile writes before the body.
@@ -157,13 +210,18 @@ func fileHeader(generator, pkg string, im Imports) string {
 // trailing underscore. The SQL is a raw string literal unless it cannot be
 // one (it holds a backtick, say), in which case it is an interpreted literal.
 //
-// A q.Cmd that is none of the QueryCmd constants is an error, and nothing is
-// written.
+// A q.Cmd that is none of the QueryCmd constants is an error, and so is a
+// q.Name that cannot name the function: not a Go identifier (a keyword, a
+// leading digit, the blank _) or the name of a package a query file imports
+// (context, errors, time, liteorm, query). Nothing is written then.
 func EmitQuery(b *strings.Builder, q Query) error {
 	if !q.Cmd.valid() {
 		return fmt.Errorf("gen: query %q has unknown command %q", q.Name, q.Cmd)
 	}
-	constName := LowerFirst(q.Name) + "SQL"
+	if err := checkQueryName(q.Name); err != nil {
+		return err
+	}
+	constName := queryConstName(q.Name)
 	fmt.Fprintf(b, "const %s = %s\n\n", constName, sqlLiteral(q.SQL))
 
 	names := paramIdents(q, constName)
@@ -178,6 +236,22 @@ func EmitQuery(b *strings.Builder, q Query) error {
 	emitFunc(b, q.Name, q.Cmd, constName, q.Result, params.String(), callArgs.String())
 	return nil
 }
+
+// checkQueryName reports a query name that cannot name its function (see
+// EmitQuery).
+func checkQueryName(name string) error {
+	switch {
+	case !token.IsIdentifier(name) || name == "_":
+		return fmt.Errorf("gen: query name %q is not a valid Go identifier", name)
+	case slices.Contains(importNames(), name):
+		return fmt.Errorf("gen: query name %q is the name of a package the generated file imports", name)
+	}
+	return nil
+}
+
+// queryConstName is the name of the SQL constant EmitQuery declares for the
+// query called name.
+func queryConstName(name string) string { return LowerFirst(name) + "SQL" }
 
 // fixedParams are the leading parameters of every generated query function.
 const fixedParams = "ctx context.Context, sess liteorm.Session"
@@ -332,7 +406,8 @@ func LowerFirst(s string) string {
 	return strings.ToLower(s[:1]) + s[1:]
 }
 
-// Initialism upper-cases a known initialism segment, else title-cases it.
+// Initialism upper-cases a known initialism segment, else title-cases it: its
+// first letter upper-cased, the rest lower-cased (any letter, not only ASCII).
 func Initialism(p string) string {
 	switch strings.ToUpper(p) {
 	case "ID", "URL", "API", "UUID", "SQL", "DB", "JSON", "HTTP", "IP":
@@ -341,19 +416,32 @@ func Initialism(p string) string {
 	if p == "" {
 		return p
 	}
-	return strings.ToUpper(p[:1]) + strings.ToLower(p[1:])
+	r, n := utf8.DecodeRuneInString(p)
+	return string(unicode.ToUpper(r)) + strings.ToLower(p[n:])
 }
 
-// GoName converts a snake_case / dotted column name to an exported Go identifier,
-// upper-casing common initialisms (e.g. "user_id" → "UserID"). An empty result
-// falls back to "Col".
+// nameWords splits a column or table name into the words of a Go identifier: the
+// runs of letters and digits, any character that is neither (_, space, ., -, $,
+// /, an invalid byte) separating them.
+func nameWords(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+}
+
+// GoName converts a column or table name to an exported Go identifier: its
+// words (see below) title-cased and joined, with common initialisms upper-cased
+// ("user_id" → "UserID", "first-name" → "FirstName"). Every character that is
+// not a letter or digit separates words, and letters keep their script
+// ("éclat" → "Éclat"). A result that does not start with an upper-case letter,
+// such as one starting with a digit or with a letter that has no case, gets the
+// prefix "Col" ("2fa" → "Col2fa"), and an empty one is "Col".
 func GoName(s string) string {
 	var b strings.Builder
-	for _, p := range strings.FieldsFunc(s, func(r rune) bool { return r == '_' || r == ' ' || r == '.' }) {
+	for _, p := range nameWords(s) {
 		b.WriteString(Initialism(p))
 	}
-	if b.Len() == 0 {
-		return "Col"
+	name := b.String()
+	if r, _ := utf8.DecodeRuneInString(name); !unicode.IsUpper(r) {
+		name = "Col" + name
 	}
-	return b.String()
+	return name
 }
