@@ -253,3 +253,76 @@ func TestConstraintErrorsAllBackends(t *testing.T) {
 		})
 	}
 }
+
+// Table names that need quoting wherever they appear, including in the string
+// literals of the introspection queries.
+type (
+	oddDot       struct{}
+	oddHyphen    struct{}
+	oddSpace     struct{}
+	oddQuote     struct{}
+	oddBackslash struct{}
+)
+
+func (oddDot) name() string       { return "bt_v1.items" }
+func (oddHyphen) name() string    { return "bt-audit-log" }
+func (oddSpace) name() string     { return "bt audit log" }
+func (oddQuote) name() string     { return "bt_o'brien" }
+func (oddBackslash) name() string { return `bt_back\slash\` }
+
+type btOdd[N interface{ name() string }] struct {
+	ID   int64  `orm:"id,pk"`
+	Name string `orm:"name,index"`
+}
+
+func (btOdd[N]) TableName() string {
+	var n N
+	return n.name()
+}
+
+// TestOddTableNamesAllBackends: a table whose name holds a dot, a hyphen, a
+// space, a quote or a backslash migrates, introspects and stays in sync: a
+// second AutoMigrate is a no-op, Diff is empty, and its index is found.
+func TestOddTableNamesAllBackends(t *testing.T) {
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			oddTableScenario[oddDot](t, b.db)
+			oddTableScenario[oddHyphen](t, b.db)
+			oddTableScenario[oddSpace](t, b.db)
+			oddTableScenario[oddQuote](t, b.db)
+			oddTableScenario[oddBackslash](t, b.db)
+		})
+	}
+}
+
+func oddTableScenario[N interface{ name() string }](t *testing.T, db *liteorm.DB) {
+	t.Helper()
+	ctx := context.Background()
+	table := btOdd[N]{}.TableName()
+	drop := "DROP TABLE IF EXISTS " + string(db.Dialect().QuoteIdent(nil, table))
+	execAll(t, db, drop)
+	t.Cleanup(func() { _, _ = db.ExecContext(ctx, drop) })
+	for i := range 2 {
+		if err := orm.AutoMigrate[btOdd[N]](ctx, db); err != nil {
+			t.Fatalf("%q: AutoMigrate #%d: %v", table, i+1, err)
+		}
+	}
+	if ch, err := orm.Diff[btOdd[N]](ctx, db); err != nil || !ch.Empty() {
+		t.Errorf("%q: Diff = %+v, %v; want empty", table, ch, err)
+	}
+	cols, err := orm.IntrospectColumnsFull(ctx, db, table)
+	if err != nil || len(cols) != 2 {
+		t.Errorf("%q: IntrospectColumnsFull = %+v, %v; want 2 columns", table, cols, err)
+	}
+	defs, err := orm.IntrospectIndexDefinitions(ctx, db, table)
+	if err != nil || len(defs) != 1 {
+		t.Errorf("%q: IntrospectIndexDefinitions = %+v, %v; want the name index", table, defs, err)
+	}
+	repo := orm.NewRepo[btOdd[N]](db)
+	if err := repo.Create(ctx, &btOdd[N]{ID: 1, Name: "x"}); err != nil {
+		t.Fatalf("%q: Create: %v", table, err)
+	}
+	if got, err := repo.Get(ctx, int64(1)); err != nil || got.Name != "x" {
+		t.Errorf("%q: Get = %+v, %v", table, got, err)
+	}
+}
