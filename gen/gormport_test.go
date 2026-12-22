@@ -1391,3 +1391,63 @@ func TestPortSourceNonColumnFields(t *testing.T) {
 		t.Errorf("columns %v, want %v", cols, w)
 	}
 }
+
+// An id field that gorm leaves out of the key, beside a field that is a key
+// through a gorm primaryKey, ports with pk:false, so the orm tag reads the same
+// key; an embedded id field the porter can't tag is reported.
+func TestPortSourceIDBesideGormKey(t *testing.T) {
+	src := "package m\n\ntype Item struct {\n" +
+		"\tID   int64\n" +
+		"\tCode string `gorm:\"primaryKey\"`\n" +
+		"\tName string\n" +
+		"}\n\ntype Tagged struct {\n" +
+		"\tID   int64  `gorm:\"column:id;not null\"`\n" +
+		"\tCode string `gorm:\"primaryKey\"`\n" +
+		"}\n\ntype Both struct {\n" +
+		"\tID   int64  `gorm:\"primaryKey\"`\n" +
+		"\tCode string `gorm:\"primaryKey\"`\n" +
+		"}\n\ntype Keyed struct{ Code string `gorm:\"primaryKey\"` }\n\n" +
+		"type Inherits struct {\n\tKeyed\n\tID int64\n}\n\n" +
+		"type Base struct{ ID int64 }\n\n" +
+		"type Outer struct {\n\tBase\n\tCode string `gorm:\"primaryKey\"`\n}\n"
+	for typ, want := range map[string]map[string]string{
+		"Item":     {"ID": `orm:"id,pk:false"`, "Code": `orm:"code,pk"`},
+		"Tagged":   {"ID": `orm:"id,notnull,pk:false"`},
+		"Both":     {"ID": `orm:"id,pk"`},
+		"Inherits": {"ID": `orm:"id,pk:false"`},
+	} {
+		tags, out := portedTags(t, src, typ)
+		for field, w := range want {
+			if got := tags[field]; got != w {
+				t.Errorf("%s.%s: tag %s, want %s\n%s", typ, field, got, w, out)
+			}
+		}
+	}
+	// The original and the ported Item resolve to the same key.
+	tags, _ := portedTags(t, src, "Item")
+	keys := func(idTag, codeTag string) []string {
+		s, err := orm.SchemaOfType(reflect.StructOf([]reflect.StructField{
+			{Name: "ID", Type: reflect.TypeFor[int64](), Tag: reflect.StructTag(idTag)},
+			{Name: "Code", Type: reflect.TypeFor[string](), Tag: reflect.StructTag(codeTag)},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cols []string
+		for _, f := range s.PKs {
+			cols = append(cols, f.Column)
+		}
+		return cols
+	}
+	if orig, ported := keys("", `gorm:"primaryKey"`), keys(tags["ID"], tags["Code"]); !slices.Equal(orig, []string{"code"}) || !slices.Equal(ported, orig) {
+		t.Errorf("keys: original %v, ported %v; want [code] for both", orig, ported)
+	}
+
+	_, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := noteWith(notes, "Outer: its id column (Base.ID) is no key in gorm"); !ok {
+		t.Errorf("no note for the embedded id column; notes: %v", notes)
+	}
+}

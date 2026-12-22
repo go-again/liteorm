@@ -173,6 +173,11 @@ type fieldPlan struct {
 
 // portStruct ports the fields of one struct type.
 func (p *porter) portStruct(st *ast.StructType) {
+	if model, ok := p.decls.models[st]; ok {
+		for _, n := range p.decls.embeddedIDNotes(model, st) {
+			p.note(st.Pos(), n)
+		}
+	}
 	for _, field := range st.Fields.List {
 		if len(field.Names) == 0 { // embedded
 			if p.decls.isGormType(field.Type, "Model") {
@@ -197,7 +202,11 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 			return plan
 		}
 		var content string
-		if content, plan.notes = nameUntagged(model, st, field, p.decls); content != "" {
+		content, plan.notes = nameUntagged(model, st, field, p.decls)
+		if isModel && p.decls.idLosesKey(st, field) {
+			content = joinOptions(cmp.Or(content, "id"), scan.OptPK+":false")
+		}
+		if content != "" {
 			plan.retag, plan.tag = true, rewriteTag(field.Tag, content)
 		}
 		return plan
@@ -219,6 +228,9 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 		// Every token of an embed's or relation's orm tag is an option.
 		_, content, _ = strings.Cut(content, ",")
 	}
+	if isModel && column && p.decls.idLosesKey(st, field) {
+		content = joinOptions(cmp.Or(content, "id"), scan.OptPK+":false")
+	}
 	if isModel && use == useRelation && content != "-" && !explicitRelationKeys(gormContent) {
 		if fk := relationFK(model, st, field, p.decls); fk != "" {
 			content = joinOptions(content, scan.OptFK+":"+fk)
@@ -229,6 +241,87 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 	}
 	plan.retag, plan.tag, plan.notes = true, rewriteTag(field.Tag, content), notes
 	return plan
+}
+
+// idLosesKey reports whether field, a column of the model st, is a key only
+// by its id name while another column of st is a key through a gorm
+// primaryKey. gorm leaves such an id column out of the key, while an orm tag
+// declaring the other key would make it part of a composite one, so its port
+// says pk:false.
+func (d *typeDecls) idLosesKey(st *ast.StructType, field *ast.Field) bool {
+	if len(field.Names) != 1 {
+		return false
+	}
+	for _, key := range []string{"orm", "db"} {
+		if _, ok := tagLookup(field, key); ok {
+			return false
+		}
+	}
+	g, _ := tagLookup(field, "gorm")
+	col := ""
+	for _, e := range gormEntries(g) {
+		switch e.key {
+		case scan.OptPK, "-":
+			return false
+		case scan.OptColumn:
+			col = e.value
+		}
+	}
+	return cmp.Or(col, scan.GormNaming.Column(field.Names[0].Name)) == "id" && d.hasGormKey(st, map[string]bool{})
+}
+
+// hasGormKey reports whether a field of st, or of a struct st embeds
+// anonymously, is a key through a gorm primaryKey that no orm or db tag beside
+// it hides. seen ends embedding cycles.
+func (d *typeDecls) hasGormKey(st *ast.StructType, seen map[string]bool) bool {
+	for _, f := range st.Fields.List {
+		if len(f.Names) == 0 {
+			name := d.typeName(f.Type)
+			if d.structs[name] != nil && !seen[name] {
+				seen[name] = true
+				if d.hasGormKey(d.structType(name), seen) {
+					return true
+				}
+			}
+			continue
+		}
+		if _, ok := tagLookup(f, "orm"); ok {
+			continue
+		}
+		if _, ok := tagLookup(f, "db"); ok {
+			continue
+		}
+		g, _ := tagLookup(f, "gorm")
+		if slices.ContainsFunc(gormEntries(g), func(e gormEntry) bool {
+			return e.key == scan.OptPK && (scan.Option{Value: e.value, HasValue: e.hasValue}).On()
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
+// embeddedIDNotes reports, for the model st, each id column of a struct it
+// embeds anonymously that gorm leaves out of the key beside the model's gorm
+// primaryKey. The porter can't tag it pk:false in place, since the struct may
+// be embedded elsewhere.
+func (d *typeDecls) embeddedIDNotes(model string, st *ast.StructType) []string {
+	if !d.hasGormKey(st, map[string]bool{}) {
+		return nil
+	}
+	var notes []string
+	for _, f := range st.Fields.List {
+		name := d.typeName(f.Type)
+		if len(f.Names) > 0 || d.structs[name] == nil {
+			continue
+		}
+		for _, ef := range d.structType(name).Fields.List {
+			if len(ef.Names) == 1 && d.idLosesKey(st, ef) {
+				notes = append(notes, fmt.Sprintf("%s: its id column (%s.%s) is no key in gorm, beside the gorm primaryKey, but the ported orm tag makes it part of a composite key: tag it pk:false in %s, or give %s its own field for it", model, name, ef.Names[0].Name, name, model))
+			}
+		}
+	}
+	return notes
 }
 
 // isRelation reports whether a named field holding no codec and not embedded

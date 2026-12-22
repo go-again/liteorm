@@ -2,9 +2,11 @@ package conformance_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
+	liteorm "liteorm.org"
 	"liteorm.org/orm"
 	"liteorm.org/query"
 )
@@ -163,6 +165,43 @@ func TestLongTextSizesAllBackends(t *testing.T) {
 			}
 			if !ch.Empty() {
 				t.Errorf("Diff = %+v, want no changes", ch)
+			}
+		})
+	}
+}
+
+type gkItem struct {
+	ID   int64
+	Code string `gorm:"primaryKey;size:20"`
+	Name string `gorm:"size:50"`
+}
+
+func (gkItem) TableName() string { return "gk_items" }
+
+// TestIDBesideGormPrimaryKeyAllBackends: an untagged ID beside a gorm
+// primaryKey is an ordinary column, as gorm reads the model: the table is keyed
+// on the gorm key alone, and both front-ends write the id like any column.
+func TestIDBesideGormPrimaryKeyAllBackends(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		t.Run(b.name, func(t *testing.T) {
+			execAll(t, b.db, "DROP TABLE IF EXISTS gk_items")
+			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS gk_items") })
+			if err := orm.AutoMigrate[gkItem](ctx, b.db); err != nil {
+				t.Fatal(err)
+			}
+			if err := orm.NewRepo[gkItem](b.db).Create(ctx, &gkItem{ID: 7, Code: "a", Name: "first"}); err != nil {
+				t.Fatalf("orm Create: %v", err)
+			}
+			if err := query.NewRepo[gkItem](b.db).Insert(ctx, &gkItem{ID: 7, Code: "b", Name: "second"}); err != nil {
+				t.Fatalf("query Insert: %v", err)
+			}
+			got, err := orm.NewRepo[gkItem](b.db).Get(ctx, "b")
+			if err != nil || got.ID != 7 || got.Name != "second" {
+				t.Errorf("Get(b) = %+v, %v; want id 7, name second", got, err)
+			}
+			if err := query.NewRepo[gkItem](b.db).Insert(ctx, &gkItem{ID: 8, Code: "a"}); !errors.Is(err, liteorm.ErrUniqueViolation) {
+				t.Errorf("a second row with code a: err = %v, want a unique violation", err)
 			}
 		})
 	}

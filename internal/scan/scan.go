@@ -85,7 +85,7 @@ func buildPlan(t reflect.Type) *plan {
 			if IsRelationField(sf) {
 				continue
 			}
-			ci, err := ResolveColumn(sf)
+			ci, err := ResolveModelColumn(t, sf)
 			if err != nil {
 				if p.err == nil {
 					p.err = fmt.Errorf("liteorm: model %s: %w", t.Name(), err)

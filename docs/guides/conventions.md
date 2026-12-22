@@ -52,6 +52,8 @@ A field named `ID` (column `id`) is the primary key by convention. Every single-
 
 The leading comma matters: the first token of an `orm` tag is always the column name, and a misplaced option such as `orm:"pk,autoincrement"` is rejected (see [the tag grammar](declaring-models.md#the-tag-grammar)).
 
+A field that is the key only by its `id` name joins a key another field declares with an `orm` or `db` tag: `ID int64` beside ``Code string `orm:"code,pk"` `` is a composite `(id, code)` key. Beside a field that is a key through a gorm `primaryKey`, it is an ordinary column instead, as gorm reads the model: `ID int64` beside ``Code string `gorm:"primaryKey"` `` keys the table on `code` alone, and `id` is written like any other column. Tag the `id` field `pk` (in either tag) to keep it in the key.
+
 A composite key is never auto-increment: its parts are yours to assign. `Schema.PK` is the single-key convenience (nil for a composite key); `Schema.PKs` is always the full, ordered list.
 
 ## Foreign-key naming

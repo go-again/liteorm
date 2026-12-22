@@ -56,7 +56,7 @@ Tag translation (a sample):
 
 | gorm | orm |
 | --- | --- |
-| `primaryKey` | `pk` |
+| `primaryKey` | `pk` (an untagged `ID` beside a gorm `primaryKey` field is no key, read natively or ported) |
 | `autoIncrement:false` on a key | `noauto` (caller-assigned) |
 | any other flag set to `false` (`not null:false`) | dropped: it is off, in a gorm tag read natively too |
 | `column:x` | `x` (the column name, always the first token of a column field's tag) |
