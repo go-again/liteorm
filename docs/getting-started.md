@@ -109,7 +109,7 @@ _ = authors.Create(ctx, &ada)
 Most apps have several models. Migrate them all in one call — the same additive guarantees apply. Tables are created in argument order, so list a referenced table before the tables whose foreign keys point at it:
 
 ```go
-_ = orm.AutoMigrateAll(ctx, db, Author{}, Book{}, Review{})
+_ = orm.AutoMigrateAll(ctx, db, []any{Author{}, Book{}, Review{}})
 ```
 
 From here: [associations](guides/associations.md) (with N+1-safe eager loading), [hooks](guides/hooks.md), [soft delete](guides/soft-delete.md), and [migrations](guides/migrations.md).

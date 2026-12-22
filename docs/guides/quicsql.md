@@ -20,7 +20,7 @@ if err != nil {
 defer db.Close()
 
 // From here it's the ordinary SQLite backend — remote is invisible to your code.
-_ = orm.AutoMigrateAll(ctx, db, User{}, Post{})
+_ = orm.AutoMigrateAll(ctx, db, []any{User{}, Post{}})
 ```
 
 `Open` runs a first statement on the server before it returns, so an unreachable server or a rejected credential is an error from `Open`, not from the first query.
