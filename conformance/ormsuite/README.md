@@ -13,7 +13,7 @@ It complements the scenario-style `conformance` suite next door: that one proves
 | `automigrateall_test.go` | `AutoMigrateAll` over several models, re-run as a no-op, pointer models, non-struct rejection |
 | `query_test.go` | `First` / `Find` / `Exists`, typed predicates, limit/offset |
 | `findinbatches_test.go` | `FindInBatches` keyset batch scan, abort-on-error, single-PK guard |
-| `w10_orm_test.go` | `FindInBatches` paging the view once, a re-run `Preloader` dropping removed relations, `CreateInBatches` all or nothing |
+| `batches_test.go` | `FindInBatches` paging the view once, a re-run `Preloader` dropping removed relations, `CreateInBatches` all or nothing |
 | `update_test.go` | `Update` (bumps `autoupdatetime`), `Updates` + `Select`/`Omit`, multi-row update builder |
 | `delete_test.go` | `Delete`, `ForceDelete`, multi-row delete builder |
 | `scopes_test.go` | reusable `Scope[T]` filters, soft-delete tri-state (with / include / only deleted) |

@@ -37,13 +37,13 @@ func TestListenerCloseUnlistens(t *testing.T) {
 	}
 	t.Cleanup(func() { notifier.Close() })
 
-	l, err := postgres.Listen(ctx, db, "w10_closed")
+	l, err := postgres.Listen(ctx, db, "listen_closed")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Sent while l is subscribed and never received: it is in flight to l's
 	// connection when Close runs.
-	if err := postgres.Notify(ctx, notifier, "w10_closed", "pending"); err != nil {
+	if err := postgres.Notify(ctx, notifier, "listen_closed", "pending"); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -67,10 +67,10 @@ func TestListenerCloseUnlistens(t *testing.T) {
 		t.Fatalf("pooled connection still listens on %d channel(s) after Close", listening)
 	}
 
-	if err := postgres.Notify(ctx, notifier, "w10_closed", "after"); err != nil {
+	if err := postgres.Notify(ctx, notifier, "listen_closed", "after"); err != nil {
 		t.Fatal(err)
 	}
-	l2, err := postgres.Listen(ctx, db, "w10_other")
+	l2, err := postgres.Listen(ctx, db, "listen_other")
 	if err != nil {
 		t.Fatal(err)
 	}
