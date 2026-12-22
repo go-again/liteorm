@@ -28,7 +28,7 @@ defer l.Close(ctx)
 for {
 	n, err := l.Receive(ctx) // postgres.Notification{Channel, Payload, PID}
 	if err != nil {
-		return err // ctx.Err() on cancellation
+		return err // wraps ctx.Err() on cancellation
 	}
 	fmt.Printf("on %s from pid %d: %s\n", n.Channel, n.PID, n.Payload)
 }
@@ -91,6 +91,28 @@ query.Array[string]("tags").ContainedBy("go", "sql", "rust")
 ```
 
 Use these predicates anywhere a filter is accepted in the query front-end.
+
+## Arrays, ranges, intervals and network addresses
+
+A `string` or `*string` field holds a value of the built-in array, range, multirange, interval and network-address types as the text Postgres prints for it: `{a,"b c"}` for a `text[]`, `[1,10)` for an `int4range`, `1 day 02:00:00` for an `interval`, `10.0.0.1` for an `inet` and `10.0.0.0/8` for a `cidr`. Writing goes the same way: the string is Postgres's input syntax for the type, in inserts, updates and filters. [`gen.FromDB`](codegen.md) generates such fields.
+
+```go
+type Booking struct {
+	ID     int64
+	Tags   string  // text[]: `{a,"b c"}`
+	Seats  string  // int4range: "[1,10)"
+	Length *string // interval, nullable: "1 day 02:00:00"
+}
+```
+
+`Row.Scan` also reads these columns into Go values: `[]string`, `[]int64`, `[]time.Time` and the like for an array, `time.Duration` for an interval without days or months, `netip.Addr` and `netip.Prefix` for an address, and the `pgtype` types of pgx (`pgtype.Interval`, `pgtype.Range[pgtype.Int4]`).
+
+```go
+var tags []string
+err := db.QueryRowContext(ctx, "SELECT tags FROM bookings WHERE id = $1", id).Scan(&tags)
+```
+
+These columns come back in the text format, which follows the session's settings. Keep `IntervalStyle` at `postgres` to scan an interval into anything but a string, and `DateStyle` at an `ISO` style to do so with an array or range of dates or timestamps; both are the server's defaults.
 
 ## See also
 

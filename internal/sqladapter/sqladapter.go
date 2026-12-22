@@ -10,6 +10,7 @@ package sqladapter
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"time"
 
@@ -45,9 +46,15 @@ type Config struct {
 	Begin BeginFunc // nil: BeginTx
 	// Args, when set, rewrites the arguments of every statement run on the
 	// pool, a pinned connection or a transaction before the driver sees them;
-	// a backend uses it to bind a Go type the way its column types need. It
-	// must not modify the slice it is given.
+	// a backend uses it to bind a Go type the way its column types need. A
+	// driver.Valuer has been replaced by its value by then (see Native). It must
+	// not modify the slice it is given.
 	Args func(args []any) []any
+	// Native, when set, reports whether the driver binds a driver.Valuer by its
+	// Go type rather than by its Value alone, such as a type it declares a
+	// parameter type for. The driver gets such an argument as it is; any other
+	// Valuer reaches it as the value it yields.
+	Native func(driver.Valuer) bool
 	// ResetIsolation, when set, is the statement that returns a connection to
 	// the backend's default isolation level. A backend whose connections keep a
 	// transaction's level after it ends sets it; it runs on the connection
@@ -115,16 +122,22 @@ type sqlQuerier interface {
 }
 
 // runner runs statements on x and adapts the results to the core contracts,
-// normalizing driver errors. It refuses the arguments internal/invalidarg does
-// and rewrites the others through args when set.
+// normalizing driver errors. It resolves or refuses the arguments as
+// internal/invalidarg does, then rewrites them through args when set.
 type runner struct {
-	x    sqlQuerier
-	norm NormalizeFunc
-	args func([]any) []any
+	x      sqlQuerier
+	norm   NormalizeFunc
+	args   func([]any) []any
+	native func(driver.Valuer) bool
+}
+
+func newRunner(x sqlQuerier, cfg Config) runner {
+	return runner{x: x, norm: cfg.normalize(), args: cfg.Args, native: cfg.Native}
 }
 
 func (r runner) bind(args []any) ([]any, error) {
-	if err := invalidarg.Check(args); err != nil {
+	args, err := invalidarg.Resolve(args, r.native)
+	if err != nil {
 		return nil, err
 	}
 	if r.args == nil || len(args) == 0 {
@@ -172,7 +185,7 @@ type sqlBeginner interface {
 
 func newBeginner(src sqlBeginner, cfg Config) beginner {
 	cfg.Normalize = cfg.normalize()
-	return beginner{runner: runner{x: src, norm: cfg.Normalize, args: cfg.Args}, src: src, cfg: cfg}
+	return beginner{runner: newRunner(src, cfg), src: src, cfg: cfg}
 }
 
 func (b beginner) Begin(ctx context.Context) (liteorm.Tx, error) {
@@ -427,7 +440,7 @@ type txAdapter struct{ txQuerier }
 
 func newTxAdapter(tx *sql.Tx, cfg Config) *txAdapter {
 	return &txAdapter{txQuerier{
-		runner: runner{x: tx, norm: cfg.normalize(), args: cfg.Args},
+		runner: newRunner(tx, cfg),
 		tx:     tx,
 		d:      cfg.Dialect,
 		saves:  &savepoint.Stack{},

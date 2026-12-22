@@ -14,8 +14,8 @@ import (
 // pgDoc maps the jsonb + text[] table the operator tests query.
 type pgDoc struct {
 	ID   int64
-	Data string   // jsonb, scanned back as its text
-	Tags []string // text[]
+	Data string // jsonb, scanned back as its text
+	Tags string // text[], as its text
 }
 
 func (pgDoc) TableName() string { return "pgdocs" }

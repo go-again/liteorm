@@ -24,10 +24,13 @@ func TestUTCTimesBindsEveryTimeInUTC(t *testing.T) {
 		int64(7),
 	}
 	orig := append([]any(nil), args...)
-	got := UTCTimes(args)
+	got, err := runner{args: UTCTimes}.bind(args)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, a := range args {
 		if a != orig[i] {
-			t.Fatalf("UTCTimes modified its input at %d", i)
+			t.Fatalf("bind modified its input at %d", i)
 		}
 	}
 	for i := range 5 {

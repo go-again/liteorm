@@ -2,8 +2,6 @@ package sqladapter
 
 import (
 	"database/sql"
-	"database/sql/driver"
-	"reflect"
 	"slices"
 	"time"
 )
@@ -20,9 +18,10 @@ func UTCTimes(args []any) []any {
 
 // RewriteTimes returns args with each argument that binds a time.Time replaced
 // by what rewrite returns for that time, where rewrite reports true: a
-// time.Time, a non-nil *time.Time, a sql.NamedArg holding one, or a
-// driver.Valuer whose value is one (such as sql.NullTime). It returns args
-// itself when nothing changes, and never modifies it.
+// time.Time, a non-nil *time.Time, or a sql.NamedArg holding one. A
+// driver.Valuer whose value is a time (such as sql.NullTime) reaches a
+// Config.Args function as that time. It returns args itself when nothing
+// changes, and never modifies it.
 func RewriteTimes(args []any, rewrite func(time.Time) (any, bool)) []any {
 	var out []any
 	for i, a := range args {
@@ -63,19 +62,6 @@ func rewriteTime(a any, rewrite func(time.Time) (any, bool)) (any, bool) {
 		}
 		v.Value = r
 		return v, true
-	case driver.Valuer:
-		if rv := reflect.ValueOf(v); rv.Kind() == reflect.Pointer && rv.IsNil() {
-			return a, false
-		}
-		dv, err := v.Value()
-		if err != nil {
-			return a, false
-		}
-		if t, ok := dv.(time.Time); ok {
-			if r, ok := rewrite(t); ok {
-				return r, true
-			}
-		}
 	}
 	return a, false
 }

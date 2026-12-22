@@ -68,15 +68,16 @@ type pgxQuerier interface {
 }
 
 // runner runs statements on x and adapts the results to the core contracts,
-// refusing invalid arguments (internal/invalidarg) and normalizing driver
-// errors.
+// resolving or refusing the arguments (internal/invalidarg) and normalizing
+// driver errors.
 type runner struct{ x pgxQuerier }
 
 func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
-	if err := invalidarg.Check(args); err != nil {
+	args, err := invalidarg.Resolve(args, nativeValuer)
+	if err != nil {
 		return nil, err
 	}
-	rows, err := r.x.Query(ctx, query, args...)
+	rows, err := r.x.Query(ctx, query, withResultFormats(args)...)
 	if err != nil {
 		return nil, normalizeError(err)
 	}
@@ -84,7 +85,8 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
-	if err := invalidarg.Check(args); err != nil {
+	args, err := invalidarg.Resolve(args, nativeValuer)
+	if err != nil {
 		return nil, err
 	}
 	ct, err := r.x.Exec(ctx, query, args...)
@@ -402,8 +404,8 @@ func (t *txAdapter) end(ctx context.Context, finish func(context.Context) error)
 	return normalizeError(err)
 }
 
-// copySource shims a liteorm.RowSource to pgx.CopyFromSource, checking each row
-// for invalid arguments.
+// copySource shims a liteorm.RowSource to pgx.CopyFromSource, resolving or
+// refusing the values of each row.
 type copySource struct {
 	src     liteorm.RowSource
 	columns []string
@@ -415,7 +417,7 @@ func (c *copySource) Err() error { return c.src.Err() }
 func (c *copySource) Values() ([]any, error) {
 	row, err := c.src.Values()
 	if err == nil {
-		err = invalidarg.CheckRow(c.columns, row)
+		row, err = invalidarg.ResolveRow(c.columns, row, nativeValuer)
 	}
 	if err != nil {
 		c.err = err

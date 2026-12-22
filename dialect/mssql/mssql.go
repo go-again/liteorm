@@ -7,6 +7,7 @@ package mssql
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"strings"
 
@@ -44,9 +45,21 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 		Normalize:      normalizeError,
 		Check:          checkTx,
 		Args:           sqladapter.UTCTimes,
+		Native:         nativeValuer,
 		ResetIsolation: resetIsolation,
 	}
 	return liteorm.New(sqladapter.NewPool(db, cfg), sqlgen.MSSQL, opts...), nil
+}
+
+// nativeValuer reports whether the driver declares a parameter of v's own SQL
+// type, which its Value alone does not tell: an integer narrower than BIGINT,
+// or a UNIQUEIDENTIFIER, whose Value is bytes.
+func nativeValuer(v driver.Valuer) bool {
+	switch v.(type) {
+	case sql.NullByte, sql.NullInt16, sql.NullInt32, mssqldriver.UniqueIdentifier, mssqldriver.NullUniqueIdentifier:
+		return true
+	}
+	return false
 }
 
 // resetIsolation returns a session to READ COMMITTED, the level every SQL
