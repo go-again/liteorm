@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -282,9 +283,11 @@ func syncExistingTable(ctx context.Context, sess liteorm.Session, s *Schema, exi
 }
 
 // createJunctionTables creates the junction table of each many-to-many
-// relation of s that does not yet exist.
+// relation of s that does not yet exist, in the order of the relations' field
+// names so the DDL sequence is stable.
 func createJunctionTables(ctx context.Context, sess liteorm.Session, s *Schema) error {
-	for _, rel := range s.Relations {
+	for _, name := range slices.Sorted(maps.Keys(s.Relations)) {
+		rel := s.Relations[name]
 		if rel.Kind != RelManyToMany {
 			continue
 		}

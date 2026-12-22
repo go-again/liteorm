@@ -742,6 +742,7 @@ func TestCanonicalSQLComparisonEdges(t *testing.T) {
 		`x BETWEEN AND 5`:               `x between and 5`,
 		`x BETWEEN 1 AND`:               `x between 1 and`,
 		`x BETWEEN 'a' AND 'b' + 'c'`:   `x >= 'a' and x <= 'b' + 'c'`,
+		`x BETWEEN (1 AND 2) AND 5`:     `x >= (1 and 2) and x <= 5`,
 		`a LIKE 'x' IN (1)`:             `a like 'x' in 1`,
 		`f(x IN (1, 2))`:                `f(x = 1 or x = 2)`,
 		`x = 1`:                         `x = 1`,

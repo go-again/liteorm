@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -397,12 +398,7 @@ func adoptionBlockers(ctx context.Context, sess liteorm.Session, s *Schema, a *a
 			return fmt.Errorf("orm: cannot adopt %q as %q: %w", a.from, a.to, namingCollisionError(a.from, f, live))
 		}
 	}
-	names := make([]string, 0, len(s.Relations))
-	for n := range s.Relations {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-	for _, n := range names {
+	for _, n := range slices.Sorted(maps.Keys(s.Relations)) {
 		rel := s.Relations[n]
 		if rel.PolymorphicType == "" || rel.PolymorphicValue != s.Table {
 			continue

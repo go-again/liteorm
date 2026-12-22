@@ -418,11 +418,11 @@ func expandIn(lhs, rest []sqlTok, neg bool) ([]sqlTok, bool) {
 // expandBetween expands lhs [NOT] BETWEEN rest, where rest must be
 // "lo AND hi" with exactly one top-level AND.
 func expandBetween(lhs, rest []sqlTok, neg bool) ([]sqlTok, bool) {
-	k := slices.IndexFunc(rest, func(x sqlTok) bool { return !x.lit && x.s == "and" })
-	if k <= 0 || k == len(rest)-1 || len(splitTop(rest, "and")) != 2 {
+	bounds := splitTop(rest, "and")
+	if len(bounds) != 2 || len(bounds[0]) == 0 || len(bounds[1]) == 0 {
 		return nil, false
 	}
-	lo, hi := rest[:k], rest[k+1:]
+	lo, hi := bounds[0], bounds[1]
 	if neg {
 		return joinTerms("or", compareTo(lhs, "<", lo), compareTo(lhs, ">", hi)), true
 	}

@@ -142,6 +142,13 @@ type catalogNote struct {
 
 func (catalogNote) TableName() string { return "catalog_notes" }
 
+type catalogMulti struct {
+	ID     int64
+	Tags   []catalogTag `orm:"many2many:catalog_multi_tags"`
+	Labels []catalogTag `orm:"many2many:catalog_multi_labels"`
+	Bags   []catalogTag `orm:"many2many:catalog_multi_bags"`
+}
+
 type catalogNoteNative struct {
 	ID      int64
 	TLSMode string
@@ -184,6 +191,23 @@ func TestAutoMigrateStatementOrder(t *testing.T) {
 		}
 		if !slices.Equal(sess.execs, want) {
 			t.Errorf("statements:\n%s\nwant\n%s", strings.Join(sess.execs, "\n"), strings.Join(want, "\n"))
+		}
+	})
+	t.Run("junction tables by field name", func(t *testing.T) {
+		for range 20 {
+			sess := &catalogSession{d: sqlgen.SQLite, tables: map[string][]string{"catalog_multi": {"id"}}}
+			if err := AutoMigrate[catalogMulti](ctx, sess); err != nil {
+				t.Fatal(err)
+			}
+			var tables []string
+			for _, q := range sess.execs {
+				if name, ok := strings.CutPrefix(q, `CREATE TABLE "`); ok {
+					tables = append(tables, name[:strings.IndexByte(name, '"')])
+				}
+			}
+			if want := []string{"catalog_multi_bags", "catalog_multi_labels", "catalog_multi_tags"}; !slices.Equal(tables, want) {
+				t.Fatalf("junction tables created in order %q, want %q", tables, want)
+			}
 		}
 	})
 	t.Run("naming collision", func(t *testing.T) {
