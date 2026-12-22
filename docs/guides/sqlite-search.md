@@ -68,7 +68,7 @@ When both are present, a method index replaces a tag index with the same sidecar
 
 ### How writes stay in sync
 
-Each index syncs one of two ways, set with `.WithSync(...)` or left to the default:
+Each index syncs one of two ways, set with `.WithSync(...)` or a tag's `sync` key, or left to the default. The tag tokens are the `SyncMode` names: `sync=triggers` (`orm.SyncTriggers`), `sync=hooks` (`orm.SyncHooks`) and `sync=auto` (`orm.SyncAuto`, the default); any other token is a schema error.
 
 - **Triggers** — SQL `AFTER INSERT/UPDATE/DELETE` triggers maintain the sidecar, so *every* write stays indexed: bulk inserts and raw `query` writes that never touch the ORM included. This is the default for full-text (the indexed text already lives on the base table, so it costs nothing) and for a vector whose embedding is a stored column.
 - **Hooks** — the ORM write path maintains the sidecar. This is the default for a vector whose embedding is sidecar-only (`orm:"-"`, so the vector is not duplicated on the base table); writes that bypass the ORM are not indexed. Hooks apply to vector indexes only: a full-text index is always kept in sync by triggers, and declaring hook sync on one, by `sync=hooks` or `WithSync(orm.SyncHooks)`, is a schema error naming the field.
