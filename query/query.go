@@ -398,7 +398,8 @@ func (b *SelectBuilder[T]) ExplainPlan(ctx context.Context) (*liteorm.Plan, erro
 	return liteorm.ExplainPlan(ctx, b.sess, q, args...)
 }
 
-// All runs the query and returns all rows as typed T.
+// All runs the query and returns all rows as typed T. An error part way through
+// the rows returns no rows.
 func (b *SelectBuilder[T]) All(ctx context.Context) ([]T, error) {
 	rows, err := b.query(ctx)
 	if err != nil {
@@ -407,13 +408,24 @@ func (b *SelectBuilder[T]) All(ctx context.Context) ([]T, error) {
 	return scan.All[T](rows)
 }
 
-// Iter runs the query and streams rows lazily as iter.Seq2[T, error].
+// Iter returns the query's rows as a sequence that streams them lazily. The
+// query is built by Iter but runs when the sequence is ranged, so a sequence that
+// is never ranged holds no connection, and ranging it again runs the query again.
+// The rows are closed when the loop ends, early or not. An error, of building the
+// query included, is yielded with a zero T. Range the sequence on one goroutine.
 func (b *SelectBuilder[T]) Iter(ctx context.Context) iter.Seq2[T, error] {
-	rows, err := b.query(ctx)
+	q, args, err := b.buildSQL()
 	if err != nil {
 		return errSeq[T](err)
 	}
-	return scan.Iter[T](rows)
+	return func(yield func(T, error) bool) {
+		rows, err := b.sess.QueryContext(ctx, q, args...)
+		if err != nil {
+			errSeq[T](err)(yield)
+			return
+		}
+		scan.Iter[T](rows)(yield)
+	}
 }
 
 // query resolves and runs the query as built.

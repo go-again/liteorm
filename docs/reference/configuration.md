@@ -45,7 +45,7 @@ This flag redacts the statement **log** only. An observer still receives the rea
 
 ### WithObserver
 
-An observer wraps statement execution with `BeforeQuery` / `AfterQuery`. Register one or more; they compose as an onion — `BeforeQuery` in registration order, `AfterQuery` in reverse — and fire on both the `*DB` and any transaction started from it.
+An observer wraps statement execution with `BeforeQuery` / `AfterQuery`. Register one or more; they compose as an onion — `BeforeQuery` in registration order, `AfterQuery` in reverse — and fire on both the `*DB` and any transaction started from it. A context `BeforeQuery` derives covers the statement, up to `AfterQuery`; the rows are read under the caller's context.
 
 ```go
 db, err := sqlite.Open(ctx, "app.db", liteorm.WithObserver(metrics, tracing))

@@ -14,6 +14,11 @@ import (
 // DB is the primary handle: a backend Querier paired with its Dialect and a
 // logger. Constructed by a backend's Open (e.g. sqlite.Open), never globally —
 // liteorm has no global default DB by design.
+//
+// A *DB is safe for concurrent use by multiple goroutines, as long as the
+// backend's connections come from a pool (every bundled backend's do). The
+// handle DB.RunPinned passes to its callback is the exception: it runs on one
+// connection, so use it from one goroutine at a time.
 type DB struct {
 	handle
 	q    Querier
@@ -34,9 +39,11 @@ func (h *handle) query(ctx context.Context, q Querier, query string, args []any)
 	if !h.active(ctx) {
 		return q.QueryContext(ctx, query, args...)
 	}
-	ctx, ev := h.begin(ctx, OpQuery, query, args)
-	rows, err := q.QueryContext(ctx, query, args...)
-	h.end(ctx, ev, err, -1)
+	obsCtx, ev := h.begin(ctx, OpQuery, query, args)
+	stmtCtx, release := statementContext(ctx, obsCtx)
+	rows, err := q.QueryContext(stmtCtx, query, args...)
+	rows = release(rows)
+	h.end(obsCtx, ev, err, -1)
 	return rows, err
 }
 
@@ -202,9 +209,16 @@ func (db *DB) Close() error {
 
 // BoundTx is a transaction bound to its dialect + logger, so the front-ends
 // (which take a Session) work identically inside a transaction.
+//
+// A transaction runs on one connection, so a BoundTx, and anything derived from
+// it (a nested transaction, a query builder, a Repo, the rows of a query), is
+// for one goroutine at a time.
 type BoundTx struct {
 	handle
 	tx Tx
+	// managed marks the transaction Transaction passes to its callback, which
+	// the callback must not end itself; nil otherwise.
+	managed *managedTx
 }
 
 // Dialect returns the transaction's dialect.
@@ -239,11 +253,23 @@ func (t *BoundTx) Begin(ctx context.Context) (*BoundTx, error) {
 	return &BoundTx{handle: t.handle, tx: inner}, nil
 }
 
-// Commit commits the transaction (or releases the savepoint).
-func (t *BoundTx) Commit(ctx context.Context) error { return t.tx.Commit(ctx) }
+// Commit commits the transaction (or releases the savepoint). On the transaction
+// Transaction passes to its callback it returns ErrManagedTransaction.
+func (t *BoundTx) Commit(ctx context.Context) error {
+	if t.managed != nil {
+		return t.managed.refuse()
+	}
+	return t.tx.Commit(ctx)
+}
 
-// Rollback rolls back the transaction (or to the savepoint).
-func (t *BoundTx) Rollback(ctx context.Context) error { return t.tx.Rollback(ctx) }
+// Rollback rolls back the transaction (or to the savepoint). On the transaction
+// Transaction passes to its callback it returns ErrManagedTransaction.
+func (t *BoundTx) Rollback(ctx context.Context) error {
+	if t.managed != nil {
+		return t.managed.refuse()
+	}
+	return t.tx.Rollback(ctx)
+}
 
 // Compile-time checks that the handles satisfy Session.
 var (

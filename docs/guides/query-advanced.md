@@ -54,7 +54,7 @@ ranked, err := query.Into[Sale, Ranked](ctx,
 		"rank"))
 ```
 
-The functions: ranking `RowNumber()` / `Rank()` / `DenseRank()`, offset `Lag(col, n)` / `Lead(col, n)`, and running aggregates `WindowSum` / `WindowAvg` / `WindowCount` / `WindowMin` / `WindowMax(col)`. Each is finished with `.Over(window, alias)`, and the window is `query.NewWindow().PartitionBy(...Expr).OrderBy(...term)`. Window functions render on all four backends.
+The functions: ranking `RowNumber()` / `Rank()` / `DenseRank()`, offset `Lag(col, n)` / `Lead(col, n)`, and running aggregates `WindowSum` / `WindowAvg` / `WindowCount` / `WindowMin` / `WindowMax(col)`. Each is finished with `.Over(window, alias)`, and the window is `query.NewWindow().PartitionBy(...Expr).OrderBy(...term)`. Window functions render on all four backends. A window orders NULLs as a query does, [smallest first](query-reading.md#where-nulls-sort), and `WindowAvg` and `WindowSum` compute as `Avg` and `Sum` [do](query-streaming.md#whole-set-aggregates).
 
 ## Scalar subqueries
 

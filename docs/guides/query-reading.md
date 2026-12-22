@@ -33,7 +33,7 @@ Multiple predicates passed to `Filter` — or stacked across several `Filter` ca
 | column vs column | `.EqCol(query.Col[V]("x").Of("t"))` |
 | IN a subquery | `.InQuery(sub)` `.NotInQuery(sub)` |
 
-`HasPrefix`/`HasSuffix`/`Contains` escape any `%`/`_` in the needle so it matches literally — the safe way to do a prefix/suffix/contains search on user input, where `.Like` would treat those characters as wildcards. They render `col LIKE ? ESCAPE '~'` and are portable across all four backends. The `.InQuery` / `.EqCol` forms belong to [joins & subqueries](query-joins.md).
+`HasPrefix`/`HasSuffix`/`Contains` escape every wildcard in the needle (`%`, `_`, and the `[` that opens a character class on SQL Server) so it matches literally — the safe way to do a prefix/suffix/contains search on user input, where `.Like` would treat those characters as wildcards. They render `col LIKE ? ESCAPE '~'` and are portable across all four backends. The `.InQuery` / `.EqCol` forms belong to [joins & subqueries](query-joins.md).
 
 On SQLite, `query.Match(col, q)` adds the `MATCH` operator for FTS5 / spellfix1 / sqlite-vec virtual tables (see [SQLite search](sqlite-search.md)); it composes in `Filter` like any predicate but is rejected at build time on other dialects. Typed JSON/JSONB and array predicates come from `query.JSON(...)` and `query.Array[E](...)` — see [Postgres features](postgres.md).
 
@@ -67,7 +67,7 @@ A list of predicates built at run time may be empty. `query.Or()` of nothing mat
 
 ## Ordering and pagination
 
-`OrderBy` takes typed terms — `query.Asc(col)` / `query.Desc(col)`, each validated against the model and quoted by the dialect — and raw ones, `query.OrderExpr("...")`, the escape hatch for a collation, a function or `NULLS FIRST`, emitted verbatim; terms compose in call order. `Limit` and `Offset` page the result. Each works on its own on every backend: `Offset` without `Limit` skips rows (on SQLite and MySQL, whose `OFFSET` must follow a `LIMIT`, the query renders the largest `LIMIT`), and `Limit(0)` returns no rows. A negative limit or offset is a build error.
+`OrderBy` takes typed terms — `query.Asc(col)` / `query.Desc(col)`, each validated against the model and quoted by the dialect — and raw ones, `query.OrderExpr("...")`, the escape hatch for a collation or a function, emitted verbatim; terms compose in call order. `Limit` and `Offset` page the result. Each works on its own on every backend: `Offset` without `Limit` skips rows (on SQLite and MySQL, whose `OFFSET` must follow a `LIMIT`, the query renders the largest `LIMIT`), and `Limit(0)` returns no rows. A negative limit or offset is a build error.
 
 ```go
 page, err := query.Select[Product](db).
@@ -77,13 +77,26 @@ page, err := query.Select[Product](db).
 	Offset(40).
 	All(ctx)
 
-// raw escape hatch (e.g. a collation or a NULLS ordering the typed form can't express):
-byStock, _ := query.Select[Product](db).OrderBy(query.OrderExpr("stock DESC NULLS LAST")).All(ctx)
+// raw escape hatch, for an ordering the typed form can't express:
+byLength, _ := query.Select[Product](db).OrderBy(query.OrderExpr("length(name) DESC")).All(ctx)
 ```
+
+### Where NULLs sort
+
+A NULL sorts as the smallest value on every backend: first under `Asc`, last under `Desc`. To place it yourself, chain `NullsFirst()` or `NullsLast()` on the term:
+
+```go
+// soonest due first, tasks with no due date at the end
+query.Asc(query.Col[time.Time]("due_at")).NullsLast()
+```
+
+SQLite, MySQL and SQL Server already sort NULL as the smallest value, so the default needs no extra SQL there. Postgres sorts it as the largest, so on Postgres the term carries `NULLS FIRST` or `NULLS LAST` when the model's field accepts a NULL (a pointer, a `sql.Null` type or another `Scanner`, a byte slice, a `bool`, a field with a codec). A field that can't read one, like a plain `string` or `int64`, and the primary key get no clause, so an ordinary index on the column serves the order. For a large table paged by a nullable column on Postgres, create the index with the same placement (`CREATE INDEX … (due_at ASC NULLS FIRST)`) or ask for the one the index has.
+
+MySQL and SQL Server have no `NULLS` clause, so an explicit placement other than the default sorts there by a `CASE WHEN … IS NULL` key ahead of the column. SQL Server lets a `DISTINCT` or compound query order only by its select list, so there such a placement fails in one. `NullsFirst` and `NullsLast` on an `OrderExpr` term are a build error: write the placement in the expression.
 
 ## Terminals: All, First, Count, Exists
 
-`.All(ctx)` returns `[]T`. Three more terminals round out the common reads:
+`.All(ctx)` returns `[]T`, and a nil slice with any error, including one that ends the read after some rows arrived. Three more terminals round out the common reads:
 
 - `.First(ctx)` returns the first matching row, or `liteorm.ErrNoRows` if there are none. It runs the query with `LIMIT 1` and leaves the builder unchanged, so the same builder can go on to `All`, `Count` or any other terminal.
 - `.Count(ctx)` returns the matching row count as `int64`, ignoring order/limit/offset.

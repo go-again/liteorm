@@ -7,6 +7,8 @@
 package sqlgen
 
 import (
+	"bytes"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -125,18 +127,106 @@ type Lock struct {
 }
 
 // appendFragment copies raw SQL into b, rewriting each '?' to the dialect
-// placeholder for parameter *n (1-based) and advancing *n. String-literal
-// awareness is intentionally omitted (fragments are simple).
+// placeholder for parameter *n (1-based) and advancing *n. A '?' inside a string
+// literal or a quoted identifier is part of it and is copied as it is; anywhere
+// else, comments and operators included, it is a placeholder.
 func appendFragment(b []byte, d dialect.Dialect, frag string, n *int) []byte {
-	for i := 0; i < len(frag); i++ {
+	brackets := d.Features().Has(dialect.FeatBracketQuote)
+	comment := 0 // the end of the comment i is in: a quote there opens nothing
+	for i := 0; i < len(frag); {
 		if frag[i] == '?' {
 			b = d.AppendPlaceholder(b, *n)
 			*n++
+			i++
 			continue
 		}
-		b = append(b, frag[i])
+		l := 1
+		if i >= comment {
+			comment = i + commentLen(frag[i:])
+		}
+		if i >= comment {
+			l = max(quotedLen(frag, i, brackets), 1)
+		}
+		b = append(b, frag[i:i+l]...)
+		i += l
 	}
 	return b
+}
+
+// commentLen returns the length of the comment s starts with, 0 when it starts
+// with none: from -- to the end of the line, or from /* to */. A comment left
+// open runs to the end of s.
+func commentLen(s string) int {
+	end := ""
+	switch {
+	case strings.HasPrefix(s, "--"):
+		end = "\n"
+	case strings.HasPrefix(s, "/*"):
+		end = "*/"
+	default:
+		return 0
+	}
+	if i := strings.Index(s[2:], end); i >= 0 {
+		return 2 + i + len(end)
+	}
+	return len(s)
+}
+
+// quotedLen returns the length of the string literal or quoted identifier that
+// starts at frag[i], its quotes included, or 0 when none does. The closing quote
+// written twice stands for itself. In a Postgres escape string, E'…', a
+// backslash also escapes the character after it. A quote that is never closed
+// starts nothing. '[' opens an identifier only when brackets is set.
+func quotedLen(frag string, i int, brackets bool) int {
+	closeCh := frag[i]
+	switch closeCh {
+	case '\'', '"', '`':
+	case '[':
+		if !brackets {
+			return 0
+		}
+		closeCh = ']'
+	default:
+		return 0
+	}
+	escapes := frag[i] == '\'' && escapeString(frag[:i])
+	for j := i + 1; j < len(frag); j++ {
+		switch {
+		case escapes && frag[j] == '\\':
+			j++
+		case frag[j] != closeCh:
+		case j+1 < len(frag) && frag[j+1] == closeCh:
+			j++
+		default:
+			return j + 1 - i
+		}
+	}
+	return 0
+}
+
+// escapeString reports whether a string literal after before is an escape
+// string: before ends in an E that is a word of its own.
+func escapeString(before string) bool {
+	n := len(before)
+	if n == 0 || before[n-1]|0x20 != 'e' {
+		return false
+	}
+	return n == 1 || !wordByte(before[n-2])
+}
+
+// wordByte reports whether c can be part of an unquoted SQL word.
+func wordByte(c byte) bool {
+	return c == '_' || c == '$' || c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z' || c >= 0x80
+}
+
+// finish returns the built statement and its args. A NUL byte in the text is an
+// error: a database that reads the text as a C string would silently drop the
+// clauses after it.
+func finish(b []byte, args []any) (string, []any, error) {
+	if i := bytes.IndexByte(b, 0); i >= 0 {
+		return "", nil, fmt.Errorf("liteorm: the SQL text holds a NUL byte, after %q", b[max(i-20, 0):i])
+	}
+	return string(b), args, nil
 }
 
 // Build renders s for the dialect, returning the SQL and ordered args. When s
@@ -151,7 +241,7 @@ func (s Select) Build(d dialect.Dialect) (string, []any, error) {
 
 	b, args = s.appendWith(b, args, d, &n)
 	b, args = s.appendSelect(b, args, d, &n)
-	return string(b), args, nil
+	return finish(b, args)
 }
 
 // appendWith renders the leading WITH [RECURSIVE] clause, if any, threading the

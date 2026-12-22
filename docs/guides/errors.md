@@ -22,11 +22,12 @@ All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 | `liteorm.ErrInvalidArgument` | a bind argument the databases disagree on: an unsigned integer above `math.MaxInt64`, or a floating-point NaN or infinity |
 | `liteorm.ErrUnsupported` | the backend or the dialect cannot perform the operation (matched by the two below and by LiteORM's errors for a feature the backend or dialect lacks) |
 | `liteorm.ErrNoTransactions` | `Begin`, `BeginTx`, `Transaction` or `TransactionRetry` on a backend that does not support transactions |
+| `liteorm.ErrManagedTransaction` | `Commit` or `Rollback` on the transaction that `Transaction` or `TransactionRetry` passed to your function, which the helper ends itself |
 | `liteorm.ErrNoConnPinning` | `DB.RunPinned` on a backend that cannot pin a connection |
 
 `liteorm.ErrNoRows` *is* `database/sql.ErrNoRows`, so `errors.Is` against either works uniformly across backends.
 
-The last four come from LiteORM, not from a database error. `ErrNoTransactions` and `ErrNoConnPinning` report a capability the backend doesn't implement; the four bundled backends implement both, so you meet them only with a custom backend.
+The last five come from LiteORM, not from a database error. `ErrManagedTransaction` reports a mistake in the function (see [transactions](transactions.md#the-closure-helper)). `ErrNoTransactions` and `ErrNoConnPinning` report a capability the backend doesn't implement; the four bundled backends implement both, so you meet them only with a custom backend.
 
 `ErrUnsupported` is the one to test in portable code: a request the backend or dialect can't carry out fails with an error that names the dialect and the missing feature and matches `liteorm.ErrUnsupported` under `errors.Is`. That covers `ErrNoTransactions` and `ErrNoConnPinning`, a builder clause or predicate the dialect lacks (`RETURNING` on MySQL, `DISTINCT ON` outside Postgres, a JSONB or array operator), an upsert on a dialect with no upsert syntax, an isolation level, `ReadOnly` or `Deferrable` the backend can't begin (`ReadOnly` on SQL Server or on a remote SQLite session), schema introspection or table adoption on a dialect without it, `liteorm.ExplainPlan` on a dialect with no plan form, an index predicate on a server with neither partial nor functional indexes, a migration step that needs one connection on a backend that can't pin one, and a SQLite-only operation on a session that can't carry it (`sqlite.ErrUnsupportedBackend`). It also matches the standard library's `errors.ErrUnsupported`. These errors are refusals, raised before any SQL runs, so retrying doesn't help; take another path on that backend:
 

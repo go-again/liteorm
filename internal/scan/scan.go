@@ -221,7 +221,8 @@ func (c *cursor) scan(rv reflect.Value) error {
 	return c.rows.Scan(c.dest...)
 }
 
-// All collects every row of rows as a typed T. It closes rows.
+// All collects every row of rows as a typed T, or returns nil and the error that
+// stopped it part way. It closes rows.
 func All[T any](rows Rows) ([]T, error) {
 	defer func() { _ = rows.Close() }()
 	c, err := planFor[T]().cursor(rows)
@@ -232,11 +233,14 @@ func All[T any](rows Rows) ([]T, error) {
 	for rows.Next() {
 		var v T
 		if err := c.scan(reflect.ValueOf(&v).Elem()); err != nil {
-			return out, err
+			return nil, err
 		}
 		out = append(out, v)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // Iter streams rows as typed T values, lazily and early-stoppable. It streams
@@ -266,18 +270,22 @@ func Iter[T any](rows Rows) iter.Seq2[T, error] {
 
 // Scalars collects a single-column result as []V — the backing for query.Pluck.
 // It scans through scanDest, so a bool column from a driver that returns an
-// integer (modernc SQLite) still lands in a bool V. It closes rows.
+// integer (modernc SQLite) still lands in a bool V. It returns no values with an
+// error. It closes rows.
 func Scalars[V any](rows Rows) ([]V, error) {
 	defer func() { _ = rows.Close() }()
 	var out []V
 	for rows.Next() {
 		var v V
 		if err := rows.Scan(scanDest(reflect.ValueOf(&v).Elem())); err != nil {
-			return out, err
+			return nil, err
 		}
 		out = append(out, v)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // Into scans the current row of rows into *v. The caller controls Next/Close.
@@ -371,46 +379,54 @@ func (b boolScanner) Scan(src any) error {
 
 // AllReflect collects every row as a value of struct type elem, returning a
 // reflect.Value of kind slice ([]elem). It is the reflection twin of All, used by
-// the orm's nested loader where the target type is only known at runtime. It
-// closes rows.
+// the orm's nested loader where the target type is only known at runtime. With an
+// error the slice is empty. It closes rows.
 func AllReflect(rows Rows, elem reflect.Type) (reflect.Value, error) {
 	defer func() { _ = rows.Close() }()
-	out := reflect.MakeSlice(reflect.SliceOf(elem), 0, 0)
+	none := reflect.MakeSlice(reflect.SliceOf(elem), 0, 0)
 	c, err := planForType(elem).cursor(rows)
 	if err != nil {
-		return out, err
+		return none, err
 	}
+	out := none
 	for rows.Next() {
 		v := reflect.New(elem).Elem()
 		if err := c.scan(v); err != nil {
-			return out, err
+			return none, err
 		}
 		out = reflect.Append(out, v)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return none, err
+	}
+	return out, nil
 }
 
 // AllKeyedReflect is AllReflect for rows that carry an association key in
 // keyCol beside the columns of elem: it returns the keys aligned with the
-// slice ([]elem) reflect.Value. Used by nested many-to-many eager loading. It
-// closes rows.
+// slice ([]elem) reflect.Value. Used by nested many-to-many eager loading. With
+// an error both are empty. It closes rows.
 func AllKeyedReflect(rows Rows, keyCol string, elem reflect.Type) (keys []any, items reflect.Value, err error) {
 	defer func() { _ = rows.Close() }()
-	items = reflect.MakeSlice(reflect.SliceOf(elem), 0, 0)
+	none := reflect.MakeSlice(reflect.SliceOf(elem), 0, 0)
 	c, err := planForType(elem).cursor(rows)
 	if err != nil {
-		return nil, items, err
+		return nil, none, err
 	}
+	items = none
 	c.keyed, c.keyCol = true, keyCol
 	for rows.Next() {
 		v := reflect.New(elem).Elem()
 		if err := c.scan(v); err != nil {
-			return keys, items, err
+			return nil, none, err
 		}
 		keys = append(keys, c.key) // append copies the interface value; c.key is reused next row
 		items = reflect.Append(items, v)
 	}
-	return keys, items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, none, err
+	}
+	return keys, items, nil
 }
 
 // Columns returns the db column names of T in field order. When skipAuto is

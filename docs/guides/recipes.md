@@ -104,7 +104,7 @@ maxViews, _ := query.PluckExprFirst[Post, int64](ctx, query.Select[Post](db), "M
 
 ## Prefix or substring search (wildcards escaped)
 
-`HasPrefix`/`HasSuffix`/`Contains` escape `%` and `_` in the needle, so user input matches literally instead of acting as wildcards:
+`HasPrefix`/`HasSuffix`/`Contains` escape the wildcards in the needle (`%`, `_`, and `[` on SQL Server), so user input matches literally instead of acting as wildcards:
 
 ```go
 // id LIKE 'a1b2%' — a "100%" needle would not match everything

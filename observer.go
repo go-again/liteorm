@@ -1,6 +1,7 @@
 package liteorm
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"slices"
@@ -71,6 +72,11 @@ type QueryEvent struct {
 // (in reverse order), with the event's Duration, Rows, and Err filled in. Return
 // ctx unchanged from BeforeQuery when there is nothing to carry.
 //
+// A context an observer derives with a cancellation or a deadline of its own
+// covers the statement up to AfterQuery, so AfterQuery may cancel it. The rows of
+// a query are read after that, under the context the caller passed: they see the
+// derived context's values, but not its cancellation.
+//
 // Register observers with WithObserver. They fire for statements on a *DB, on
 // any transaction started from it, and on any handle pinned to one of its
 // connections (DB.RunPinned, and a backend's pinning accessors such as sqlite.Pin).
@@ -120,4 +126,72 @@ func (o stmtObs) end(ctx context.Context, ev *QueryEvent, err error, rows int64)
 	if o.log.Enabled(ctx, slog.LevelDebug) {
 		logStmt(ctx, o.log, ev.Op.Message(), ev.SQL, ev.Args, o.logArgs, ev.Duration, rows, err)
 	}
+}
+
+// statementContext returns the context a query runs under, given the caller's
+// context and the one the observers derived from it. release must be called with
+// the query's rows, before AfterQuery: from then on the derived context's end no
+// longer affects them.
+//
+// Until release, the statement is cancelled when either context ends. A derived
+// context that adds no cancellation of its own is used as it is.
+func statementContext(caller, derived context.Context) (ctx context.Context, release func(Rows) Rows) {
+	if done := derived.Done(); done == nil || done == caller.Done() {
+		return derived, func(rows Rows) Rows { return rows }
+	}
+	inner, cancel := context.WithCancel(caller)
+	stop := context.AfterFunc(derived, cancel)
+	return &queryContext{Context: inner, caller: caller, derived: derived}, func(rows Rows) Rows {
+		stop()
+		if rows == nil {
+			cancel()
+			return nil
+		}
+		return &releasingRows{Rows: rows, cancel: cancel}
+	}
+}
+
+// queryContext is a query's context when an observer derived a cancellable one:
+// it carries the derived context's values over a cancellation of its own.
+type queryContext struct {
+	context.Context // a child of caller, cancelled too when derived ends before release
+	caller, derived context.Context
+}
+
+// Value returns the derived context's value for key.
+func (c *queryContext) Value(key any) any { return c.derived.Value(key) }
+
+// Err reports why the context ended: the caller's reason, else the derived
+// context's.
+func (c *queryContext) Err() error {
+	err := c.Context.Err()
+	if err == nil {
+		return nil
+	}
+	return cmp.Or(c.caller.Err(), c.derived.Err(), err)
+}
+
+// releasingRows releases the query's context once the rows are closed. It keeps
+// the rows' error as of then, so releasing the context never becomes the error.
+type releasingRows struct {
+	Rows
+	cancel context.CancelFunc
+	closed bool
+	err    error
+}
+
+func (r *releasingRows) Close() error {
+	err := r.Rows.Close()
+	if !r.closed {
+		r.closed, r.err = true, r.Rows.Err()
+		r.cancel()
+	}
+	return err
+}
+
+func (r *releasingRows) Err() error {
+	if r.closed {
+		return r.err
+	}
+	return r.Rows.Err()
 }

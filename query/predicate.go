@@ -159,7 +159,8 @@ func (c Column[V]) Like(pattern string) Predicate {
 }
 
 // HasPrefix matches a column that starts with the literal prefix. Any LIKE
-// metacharacter (% and _) in the needle is escaped so it matches literally:
+// metacharacter (%, _, and [ on SQL Server) in the needle is escaped so it
+// matches literally:
 // HasPrefix("100%") does not match "1000". HasPrefix, HasSuffix and Contains
 // render `col LIKE ? ESCAPE '~'` and are portable across all four backends.
 func (c Column[V]) HasPrefix(prefix string) Predicate { return c.likeEsc(escapeLike(prefix) + "%") }
@@ -181,12 +182,13 @@ func (c Column[V]) likeEsc(pattern string) Predicate {
 	}
 }
 
-// escapeLike escapes the LIKE metacharacters % and _ (and the escape char ~) so a
-// user string matches literally under `LIKE ? ESCAPE '~'`. Tilde is the escape
+// escapeLike escapes the LIKE metacharacters %, _ and [ (and the escape char ~) so
+// a user string matches literally under `LIKE ? ESCAPE '~'`. [ opens a character
+// class on SQL Server only; elsewhere an escaped [ is still a literal [. Tilde is the escape
 // character (not backslash) because a backslash in a SQL string literal is itself
 // special on MySQL — `ESCAPE '~'` is unambiguous on all four dialects.
 func escapeLike(s string) string {
-	return strings.NewReplacer("~", "~~", "%", "~%", "_", "~_").Replace(s)
+	return strings.NewReplacer("~", "~~", "%", "~%", "_", "~_", "[", "~[").Replace(s)
 }
 
 // EqCol renders a column-to-column equality (c = other) — for correlating a

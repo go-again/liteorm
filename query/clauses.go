@@ -3,8 +3,10 @@ package query
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"liteorm.org/dialect"
+	"liteorm.org/internal/goclass"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 )
@@ -12,11 +14,25 @@ import (
 // OrderTerm is one ORDER BY element. Build a typed, column-validated term with
 // Asc/Desc (the column is quoted by the dialect), or a raw fragment with
 // OrderExpr (the escape hatch). Pass terms to SelectBuilder.OrderBy.
+//
+// A typed term orders NULLs alike on every backend: before every value ascending
+// and after every value descending, unless NullsFirst or NullsLast says
+// otherwise. A raw term orders them as the database does.
 type OrderTerm struct {
-	col colRef   // the typed column; unused when raw is set
-	dir orderDir // the direction of a typed term
-	raw string   // a raw ORDER BY fragment, emitted verbatim
+	col   colRef     // the typed column; unused when raw is set
+	dir   orderDir   // the direction of a typed term
+	nulls nullsOrder // where a typed term puts NULLs
+	raw   string     // a raw ORDER BY fragment, emitted verbatim
 }
+
+// nullsOrder is where an ORDER BY term puts NULLs.
+type nullsOrder uint8
+
+const (
+	nullsLowest nullsOrder = iota // first ascending, last descending
+	nullsFirst
+	nullsLast
+)
 
 // orderDir is the direction of a typed ORDER BY term.
 type orderDir uint8
@@ -26,43 +42,81 @@ const (
 	descending
 )
 
-// keyword returns the SQL keyword for dir, empty for the zero value.
+// keyword returns the SQL keyword for dir.
 func (dir orderDir) keyword() string {
-	switch dir {
-	case ascending:
-		return "ASC"
-	case descending:
+	if dir == descending {
 		return "DESC"
 	}
-	return ""
+	return "ASC"
 }
 
-// Asc orders by a typed column ascending; the column is validated against the
-// model (unless it is Unvalidated) and quoted by the dialect (qualified when the
-// column carries Of).
+// Asc orders by a typed column ascending, NULLs first; the column is validated
+// against the model (unless it is Unvalidated) and quoted by the dialect
+// (qualified when the column carries Of).
 func Asc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.colRef, dir: ascending} }
 
-// Desc orders by a typed column descending.
+// Desc orders by a typed column descending, NULLs last.
 func Desc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.colRef, dir: descending} }
 
 // OrderExpr is the raw escape hatch for an ORDER BY term the typed helpers can't
-// express (a function, a collation, NULLS FIRST). It is emitted verbatim.
+// express (a function, a collation). It is emitted verbatim.
 func OrderExpr(raw string) OrderTerm { return OrderTerm{raw: raw} }
 
-func (t OrderTerm) renderInto(d dialect.Dialect) string {
+// NullsFirst puts the rows whose column is NULL before the others, whatever the
+// direction. It applies to a typed Asc or Desc term; on an OrderExpr it is a
+// build error.
+//
+// MySQL and SQL Server have no NULLS FIRST or NULLS LAST, so where the placement
+// is not the direction's default it renders there as a sort key of its own. SQL
+// Server lets a DISTINCT or compound query order only by its select list, so
+// there that key is an error from the database.
+func (t OrderTerm) NullsFirst() OrderTerm { t.nulls = nullsFirst; return t }
+
+// NullsLast puts the rows whose column is NULL after the others, whatever the
+// direction (see NullsFirst).
+func (t OrderTerm) NullsLast() OrderTerm { t.nulls = nullsLast; return t }
+
+// check returns the error that makes t unusable.
+func (t OrderTerm) check() error {
+	if t.raw != "" && t.nulls != nullsLowest {
+		return fmt.Errorf("query: NullsFirst and NullsLast apply to Asc and Desc; write the order of NULLs into OrderExpr(%q) itself", t.raw)
+	}
+	return nil
+}
+
+// renderInto renders t. mayBeNull is false when the column is known to hold no
+// NULL, which leaves nothing to say about their order: a NULLS clause would only
+// keep Postgres from reading the order from an ordinary index.
+func (t OrderTerm) renderInto(d dialect.Dialect, mayBeNull bool) string {
 	if t.raw != "" {
 		return t.raw
 	}
-	s := t.col.sql(d)
-	if kw := t.dir.keyword(); kw != "" {
-		s += " " + kw
+	col := t.col.sql(d)
+	s := col + " " + t.dir.keyword()
+	first := t.nulls == nullsFirst || t.nulls == nullsLowest && t.dir == ascending
+	byDefault := t.dir == ascending
+	if d.Features().Has(dialect.FeatNullsSortHigh) {
+		byDefault = !byDefault
 	}
-	return s
+	switch {
+	case !mayBeNull || first == byDefault:
+		return s
+	case !d.Features().Has(dialect.FeatNullsOrder):
+		null, other := "1", "0"
+		if first {
+			null, other = "0", "1"
+		}
+		return "CASE WHEN " + col + " IS NULL THEN " + null + " ELSE " + other + " END, " + s
+	case first:
+		return s + " NULLS FIRST"
+	}
+	return s + " NULLS LAST"
 }
 
 // OrderBy adds ORDER BY terms in call order: a typed column with Asc or Desc
 // (validated against the model and quoted by the dialect) or a raw fragment
-// with OrderExpr (emitted verbatim).
+// with OrderExpr (emitted verbatim). A typed term puts NULLs first ascending and
+// last descending on every backend (see OrderTerm).
 func (b *SelectBuilder[T]) OrderBy(terms ...OrderTerm) *SelectBuilder[T] {
 	b.orderTerms = append(b.orderTerms, terms...)
 	return b
@@ -118,9 +172,43 @@ const (
 	aggCount aggFunc = "COUNT"
 )
 
+// aggregate is an aggregate function over a column whose Go type is of class
+// class.
+type aggregate struct {
+	fn    aggFunc
+	col   colRef
+	class goclass.Class
+}
+
+func aggOf[V any](fn aggFunc, c Column[V]) aggregate {
+	return aggregate{fn: fn, col: c.colRef, class: goclass.Of(scan.GoTypeName(reflect.TypeFor[V]()))}
+}
+
+// sql renders the call. On a dialect whose AVG and SUM compute in the column's
+// own integer type, the column is cast first: to a float for the AVG of a
+// number, and to a 64-bit integer for the SUM of an integer. The Go type of the
+// column token decides, so the AVG of a decimal column read as text keeps the
+// database's decimal arithmetic.
+func (a aggregate) sql(d dialect.Dialect) string {
+	arg, goType := a.col.sql(d), ""
+	if d.Features().Has(dialect.FeatAggregateInColumnType) {
+		switch {
+		case a.fn == aggAvg && (a.class.Integer() || a.class == goclass.Float):
+			goType = "float64"
+		case a.fn == aggSum && a.class.Integer():
+			goType = "int64"
+		}
+	}
+	if goType != "" {
+		arg = "CAST(" + arg + " AS " + d.ColumnType(&dialect.Field{GoType: goType}) + ")"
+	}
+	return string(a.fn) + "(" + arg + ")"
+}
+
 func aggExpr[V any](fn aggFunc, c Column[V], alias string) Expr {
+	a := aggOf(fn, c)
 	return plainExpr(c.validated(), func(d dialect.Dialect) string {
-		return string(fn) + "(" + c.sql(d) + ") AS " + quoteCol(d, alias)
+		return a.sql(d) + " AS " + quoteCol(d, alias)
 	})
 }
 
@@ -129,7 +217,8 @@ func aggExpr[V any](fn aggFunc, c Column[V], alias string) Expr {
 // Unvalidated; AvgAs, MinAs, MaxAs and CountAs work the same way.
 func SumAs[V any](c Column[V], alias string) Expr { return aggExpr(aggSum, c, alias) }
 
-// AvgAs is the projection item AVG(c) AS alias (see SumAs).
+// AvgAs is the projection item AVG(c) AS alias (see SumAs). The average of an
+// integer column has a fraction on every backend, so scan it into a float64.
 func AvgAs[V any](c Column[V], alias string) Expr { return aggExpr(aggAvg, c, alias) }
 
 // MinAs is the projection item MIN(c) AS alias (see SumAs).
@@ -200,14 +289,28 @@ func (b *SelectBuilder[T]) renderClauses(sel *sqlgen.Select, cols map[string]boo
 		sel.GroupBy = append(sel.GroupBy, s)
 	}
 	for _, t := range b.orderTerms {
+		if err := t.check(); err != nil {
+			return err
+		}
 		if t.raw == "" {
 			if err := unknownCol[T](cols, t.col.validated()...); err != nil {
 				return err
 			}
 		}
-		sel.OrderBy = append(sel.OrderBy, t.renderInto(d))
+		sel.OrderBy = append(sel.OrderBy, t.renderInto(d, b.mayBeNull(t.col)))
 	}
 	return nil
+}
+
+// mayBeNull reports whether col can be NULL in b's rows: a column of T's own
+// table is as its field is, and one of another source (an outer join's, say) may
+// always be.
+func (b *SelectBuilder[T]) mayBeNull(col colRef) bool {
+	own := b.sel.Table
+	if b.sel.FromSubquery != nil {
+		own = b.sel.FromAlias
+	}
+	return col.tbl != "" && col.tbl != own || scan.HoldsNull[T](col.name)
 }
 
 // Into runs b projected onto the given expressions and scans each row into R (a
@@ -296,38 +399,39 @@ func PluckExprFirst[T any, V any](ctx context.Context, b *SelectBuilder[T], expr
 // Sum is a whole-set aggregate terminal: it runs SELECT SUM(col) over b's
 // filters and joins (ignoring its order, limit, offset and row lock) and
 // returns the scalar. NULL (an aggregate over no rows) returns the zero value.
-// The column is validated against T unless it is Unvalidated, and qualified
-// when it carries Of. A grouped, DISTINCT ON or compound b is an error; for
+// Integers are summed in 64 bits, whatever the column's width. The column is
+// validated against T unless it is Unvalidated, and qualified when it carries Of. A grouped, DISTINCT ON or compound b is an error; for
 // grouped aggregates use Into with SumAs and its siblings. Avg, Min, Max and
 // CountCol work the same way.
 func Sum[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
-	return scalarAgg[T, V](ctx, b, aggSum, col.colRef)
+	return scalarAgg[T, V](ctx, b, aggOf(aggSum, col))
 }
 
-// Avg returns AVG(col) over b's rows as a float64 (see Sum).
+// Avg returns AVG(col) over b's rows as a float64, with its fraction for an
+// integer column too (see Sum).
 func Avg[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (float64, error) {
-	return scalarAgg[T, float64](ctx, b, aggAvg, col.colRef)
+	return scalarAgg[T, float64](ctx, b, aggOf(aggAvg, col))
 }
 
 // Min returns MIN(col) over b's rows (see Sum).
 func Min[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
-	return scalarAgg[T, V](ctx, b, aggMin, col.colRef)
+	return scalarAgg[T, V](ctx, b, aggOf(aggMin, col))
 }
 
 // Max returns MAX(col) over b's rows (see Sum).
 func Max[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
-	return scalarAgg[T, V](ctx, b, aggMax, col.colRef)
+	return scalarAgg[T, V](ctx, b, aggOf(aggMax, col))
 }
 
 // CountCol returns COUNT(col) over b's rows: the number of rows whose col is
 // not NULL (see Sum). Count counts every row.
 func CountCol[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (int64, error) {
-	return scalarAgg[T, int64](ctx, b, aggCount, col.colRef)
+	return scalarAgg[T, int64](ctx, b, aggOf(aggCount, col))
 }
 
-func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], fn aggFunc, col colRef) (R, error) {
+func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], agg aggregate) (R, error) {
 	var zero R
-	if err := unknownCol[T](columnSet[T](), col.validated()...); err != nil {
+	if err := unknownCol[T](columnSet[T](), agg.col.validated()...); err != nil {
 		return zero, err
 	}
 	sel, err := b.resolved()
@@ -337,11 +441,11 @@ func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], fn aggFun
 	// A whole-set aggregate can't combine with grouping, DISTINCT ON, or a set
 	// operation — use Into for grouped aggregates rather than emit wrong SQL.
 	if len(sel.GroupBy) > 0 || len(sel.DistinctOn) > 0 || len(sel.Union) > 0 {
-		return zero, fmt.Errorf("query: %s is a whole-set aggregate and cannot combine with GroupBy/DistinctOn/set operations — use Into for grouped aggregates", fn)
+		return zero, fmt.Errorf("query: %s is a whole-set aggregate and cannot combine with GroupBy/DistinctOn/set operations — use Into for grouped aggregates", agg.fn)
 	}
 	wholeSet(&sel)
 	sel.Columns = nil
-	sel.Projection = []string{string(fn) + "(" + col.sql(b.sess.Dialect()) + ")"}
+	sel.Projection = []string{agg.sql(b.sess.Dialect())}
 	rows, err := b.run(ctx, sel)
 	if err != nil {
 		return zero, err

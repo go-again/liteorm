@@ -73,11 +73,15 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `WITH RECURSIVE` keyword | `FeatRecursiveKeyword` | yes | yes | yes | — (plain `WITH`) |
 | Native JSON column | `FeatJSON` | yes | yes | yes | — |
 | JSON path extraction (`->`, `->>`) | `FeatJSONPath` | yes | yes | — | — |
+| A `$…` JSON key is read as a path (the builder quotes it) | `FeatJSONKeyIsPath` | yes | — | — | — |
 | JSONB containment (`@>`, `<@`) | `FeatJSONB` | — | yes | — | — |
 | Array column + operators | `FeatArray` | — | yes | — | — |
 | Identity / autoincrement | `FeatIdentity` | `AUTOINCREMENT` (not flagged) | `SERIAL`/`IDENTITY` | `AUTO_INCREMENT` | `IDENTITY` |
 | `OFFSET`/`FETCH` pagination | `FeatOffsetFetch` | — (`LIMIT`/`OFFSET`) | — (`LIMIT`/`OFFSET`) | — (`LIMIT`/`OFFSET`) | yes |
 | `OFFSET` needs a `LIMIT` (an offset alone renders the largest `LIMIT`) | `FeatOffsetRequiresLimit` | yes | — | yes | — |
+| `NULLS FIRST` / `NULLS LAST` in `ORDER BY` | `FeatNullsOrder` | yes | yes | — | — |
+| NULL sorts as the largest value by default (the builder reverses it) | `FeatNullsSortHigh` | — | yes | — | — |
+| `AVG`/`SUM` compute in the column's type (the builder casts the argument) | `FeatAggregateInColumnType` | — | — | — | yes |
 | Row locking (`FOR UPDATE`/`SHARE`, `SKIP LOCKED`) | `FeatRowLocking` | — | yes | yes | — |
 | `DISTINCT ON` | `FeatDistinctOn` | — | yes | — | — |
 | `INTERSECT` / `EXCEPT` | `FeatIntersectExcept` | yes | yes | — | yes |

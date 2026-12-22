@@ -2,6 +2,7 @@ package query
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -30,7 +31,9 @@ type JSONPath struct {
 }
 
 // Key drills one level into an object. Chain Key calls to walk nested objects:
-// JSON("data").Key("address").Key("city").Eq("Paris").
+// JSON("data").Key("address").Key("city").Eq("Paris"). k names a key literally on
+// every backend, whatever characters it holds: Key("a.b") is the key "a.b", not a
+// path, and Key("$.a") the key "$.a".
 func (p JSONPath) Key(k string) JSONPath {
 	return JSONPath{col: p.col, keys: append(slices.Clone(p.keys), k)}
 }
@@ -48,9 +51,24 @@ func (p JSONPath) extractText(d dialect.Dialect) (string, []any) {
 		} else {
 			b.WriteString(" -> ?")
 		}
-		args = append(args, k)
+		args = append(args, keyOperand(d, k))
 	}
 	return b.String(), args
+}
+
+// keyOperand is the value bound as the right operand of -> or ->> for the object
+// key k: k itself, or, where the operand may be read as a path, the path that
+// quotes it.
+func keyOperand(d dialect.Dialect, k string) string {
+	if !d.Features().Has(dialect.FeatJSONKeyIsPath) {
+		return k
+	}
+	var b strings.Builder
+	b.WriteString("$.")
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(k) // a string always encodes
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 // feat is the Feature a comparison on p needs: FeatJSONPath once a key is
@@ -110,11 +128,16 @@ func (p JSONPath) In(vs ...any) Predicate {
 }
 
 // ContainsJSON renders the Postgres jsonb containment operator (col @> value). The
-// value is JSON-encoded and bound. Postgres only (FeatJSONB).
+// value is JSON-encoded and bound; one that cannot be encoded is a build error.
+// Postgres only (FeatJSONB).
 func (p JSONPath) ContainsJSON(value any) Predicate {
+	enc, err := json.Marshal(value)
+	if err != nil {
+		err = fmt.Errorf("query: encode the ContainsJSON value for column %q: %w", p.col, err)
+	}
 	return Predicate{
+		err: err,
 		render: func(d dialect.Dialect) (string, []any) {
-			enc, _ := json.Marshal(value)
 			return quoteCol(d, p.col) + " @> ?", []any{string(enc)}
 		},
 		cols: []string{p.col},

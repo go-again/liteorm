@@ -99,7 +99,7 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 		} else {
 			b = append(b, " () VALUES ()"...)
 		}
-		return string(appendReturningTail(b, d, ins.Returning, output, insertedTable)), nil, nil
+		return finish(appendReturningTail(b, d, ins.Returning, output, insertedTable), nil)
 	}
 	n := 1
 	b = append(b, " VALUES "...)
@@ -109,7 +109,7 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 			return "", nil, err
 		}
 	}
-	return string(appendReturningTail(b, d, ins.Returning, output, insertedTable)), args, nil
+	return finish(appendReturningTail(b, d, ins.Returning, output, insertedTable), args)
 }
 
 // validate rejects an INSERT with no rows, a row whose arity differs from the
@@ -278,7 +278,7 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 		b = append(b, ' ')
 		b = appendOutputSelect(b, d, ins.Returning, insertedTable)
 	}
-	return string(b), args, nil
+	return finish(b, args)
 }
 
 // appendMergeSource renders the MERGE source, `USING (VALUES …) AS src (cols)`:
@@ -544,7 +544,7 @@ func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 		args = append(args, u.From.Args...)
 	}
 	b, args = appendWhere(b, d, u.Where, &n, args)
-	return string(appendReturningTail(b, d, u.Returning, output, insertedTable)), args, nil
+	return finish(appendReturningTail(b, d, u.Returning, output, insertedTable), args)
 }
 
 // Delete is a DELETE statement model. With Returning on a dialect with OUTPUT
@@ -576,7 +576,7 @@ func (del Delete) Build(d dialect.Dialect) (string, []any, error) {
 		b = appendOutputInto(b, d, del.Returning, "DELETED.", deletedTable)
 	}
 	b, args = appendWhere(b, d, del.Where, &n, args)
-	return string(appendReturningTail(b, d, del.Returning, output, deletedTable)), args, nil
+	return finish(appendReturningTail(b, d, del.Returning, output, deletedTable), args)
 }
 
 func appendWhere(b []byte, d dialect.Dialect, where []Expr, n *int, args []any) ([]byte, []any) {

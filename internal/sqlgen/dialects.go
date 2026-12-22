@@ -110,7 +110,7 @@ func (sqliteDialect) Features() dialect.Feature {
 		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAddColumnKeyword |
 		dialect.FeatAutoIncrementAfterPrimaryKey | dialect.FeatCaseInsensitiveTableNames | dialect.FeatFullJoin |
 		dialect.FeatInsertDefaultValues | dialect.FeatOffsetRequiresLimit | dialect.FeatBracketQuote |
-		dialect.FeatRegexp
+		dialect.FeatRegexp | dialect.FeatJSONKeyIsPath | dialect.FeatNullsOrder
 }
 func (sqliteDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (sqliteDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '"', '"', ident) }
@@ -142,8 +142,15 @@ ORDER BY il.name, ii.seqno`
 func (sqliteDialect) ForeignKeyColumnsQuery(table string) string {
 	return `SELECT "from" AS col FROM pragma_foreign_key_list(` + sqlLit(table) + `)`
 }
+
+// notInternalTable is the condition that name, a sqlite_master name column, is
+// not one of SQLite's own tables, whose names all start with "sqlite_". The
+// underscore is escaped: it is a LIKE wildcard, and a table may be named
+// "sqlitedata".
+func notInternalTable(name string) string { return name + ` NOT LIKE 'sqlite\_%' ESCAPE '\'` }
+
 func (sqliteDialect) TablesQuery() string {
-	return "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+	return "SELECT name FROM sqlite_master WHERE type='table' AND " + notInternalTable("name") + " ORDER BY name"
 }
 func (sqliteDialect) ColumnsFullQuery(table string) string {
 	return `SELECT name, type, "notnull", dflt_value, pk FROM pragma_table_info(` + sqlLit(table) + `)`
@@ -156,13 +163,13 @@ func (sqliteDialect) QueryPlanSQL(stmt string) string { return "EXPLAIN QUERY PL
 func (sqliteDialect) AllColumnsFullQuery() string {
 	return `SELECT m.name AS tbl, ti.name, ti.type, ti."notnull", ti.dflt_value, ti.pk
 FROM sqlite_master m JOIN pragma_table_info(m.name) ti
-WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
+WHERE m.type = 'table' AND ` + notInternalTable("m.name") + `
 ORDER BY m.name, ti.cid`
 }
 func (sqliteDialect) ForeignKeysQuery() string {
 	return `SELECT m.name AS tbl, fk."from" AS from_col, fk."table" AS ref_table, fk."to" AS ref_col
 FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) fk
-WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'`
+WHERE m.type = 'table' AND ` + notInternalTable("m.name")
 }
 
 // ProvisionSearchSQL builds the CREATE VIRTUAL TABLE for a search sidecar — an
@@ -426,7 +433,7 @@ func (postgresDialect) Features() dialect.Feature {
 		dialect.FeatCreateTableIfNotExists | dialect.FeatFunctionalIndex | dialect.FeatPartialIndex |
 		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAlterUniqueConstraint |
 		dialect.FeatAddColumnKeyword | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
-		dialect.FeatNestedComment
+		dialect.FeatNestedComment | dialect.FeatNullsOrder | dialect.FeatNullsSortHigh
 }
 func (postgresDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, '$')
@@ -670,7 +677,8 @@ func (mssqlDialect) Features() dialect.Feature {
 		dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL | dialect.FeatPartialIndex |
 		dialect.FeatDropIndexOnTable | dialect.FeatAlterUniqueConstraint | dialect.FeatCaseInsensitiveTableNames |
 		dialect.FeatSnapshotIsolation | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
-		dialect.FeatNestedComment | dialect.FeatBracketQuote | dialect.FeatBatchSeparator
+		dialect.FeatNestedComment | dialect.FeatBracketQuote | dialect.FeatBatchSeparator |
+		dialect.FeatAggregateInColumnType
 }
 func (mssqlDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, "@p"...)
