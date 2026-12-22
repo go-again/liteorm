@@ -13,7 +13,7 @@ top, err := query.Select[Product](db).
 	Distinct().
 	InnerJoin("reviews", "reviews.product_id = products.id").
 	Where("reviews.rating >= ?", 5).
-	OrderBy("products.id").
+	OrderBy(query.Asc(query.Col[int64]("id").Of("products"))).
 	All(ctx)
 ```
 
@@ -38,7 +38,7 @@ fiveStar := query.Select[Review](db).
 
 viaSub, err := query.Select[Product](db).
 	Filter(query.Col[int64]("id").InQuery(fiveStar)). // NotInQuery too
-	OrderBy("id").
+	OrderBy(query.Asc(query.Col[int64]("id"))).
 	All(ctx)
 ```
 
@@ -51,7 +51,7 @@ anyReview := query.Select[Review](db).
 
 reviewed, err := query.Select[Product](db).
 	Filter(query.Exists(anyReview)).
-	OrderBy("id").
+	OrderBy(query.Asc(query.Col[int64]("id"))).
 	All(ctx)
 ```
 
@@ -69,7 +69,7 @@ type row struct {
 	Name      string
 	HasReview bool
 }
-rows, err := query.Into[Product, row](ctx, query.Select[Product](db).OrderBy("id"),
+rows, err := query.Into[Product, row](ctx, query.Select[Product](db).OrderBy(query.Asc(query.Col[int64]("id"))),
 	query.Name("id"), query.Name("name"), hasReview)
 ```
 
@@ -91,7 +91,7 @@ withOrders, err := query.Select[Customer](db).
 
 The `kind` is a `query.JoinKind`: `InnerJoin`, `LeftJoin`, `RightJoin`, `FullJoin` or `CrossJoin`. A `CrossJoin` takes no `on` (pass `""`) and renders no `ON`; every other kind needs one. `FullJoin` is gated by `FeatFullJoin` (SQLite, Postgres and SQL Server; a build error on MySQL), and any value outside the constants is a build error rather than SQL.
 
-`JoinLateral(kind, alias, sub, on)` is the same, but with the `LATERAL` keyword so the subquery may reference columns of earlier `FROM` items — Postgres-only, and a clear build error elsewhere. For CTE sources (`With` / `WithRecursive`) and scalar subqueries in the SELECT list, see [advanced SQL](query-advanced.md).
+`JoinLateral(kind, alias, sub, on)` is the same, but with the `LATERAL` keyword so the subquery may reference columns of earlier `FROM` items — Postgres-only, and a clear build error elsewhere. For CTE sources (`WithCTE` / `WithRecursiveCTE`) and scalar subqueries in the SELECT list, see [advanced SQL](query-advanced.md).
 
 ## See also
 

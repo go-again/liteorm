@@ -35,7 +35,7 @@ That one interface is why your data-access code doesn't fork on whether a transa
 ```go
 func topSpenders(ctx context.Context, sess liteorm.Session, n int) ([]Customer, error) {
 	return query.Select[Customer](sess).
-		OrderBy("lifetime_spend DESC").
+		OrderBy(query.Desc(query.Col[float64]("lifetime_spend"))).
 		Limit(n).
 		All(ctx)
 }

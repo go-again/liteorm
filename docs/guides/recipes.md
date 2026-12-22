@@ -10,7 +10,7 @@ Keyset ("cursor") pagination — stable and offset-free, the right choice for AP
 id := query.Col[int64]("id")
 page, _ := query.Select[User](db).
 	Filter(id.Gt(cursor)).   // cursor = last id seen (0 for the first page)
-	Order(query.Asc(id)).
+	OrderBy(query.Asc(id)).
 	Limit(pageSize).All(ctx)
 // next cursor = page[len(page)-1].ID
 ```
@@ -18,7 +18,7 @@ page, _ := query.Select[User](db).
 Classic offset pagination (rendered as `OFFSET…FETCH` on SQL Server):
 
 ```go
-page, _ := query.Select[User](db).Order(query.Asc(id)).Limit(pageSize).Offset(n).All(ctx)
+page, _ := query.Select[User](db).OrderBy(query.Asc(id)).Limit(pageSize).Offset(n).All(ctx)
 ```
 
 ## Insert many rows
@@ -125,7 +125,7 @@ type row struct {
 	Title      string
 	HasComment bool
 }
-rows, _ := query.Into[Post, row](ctx, query.Select[Post](db).OrderBy("id"),
+rows, _ := query.Into[Post, row](ctx, query.Select[Post](db).OrderBy(query.Asc(query.Col[int64]("id"))),
 	query.Name("id"), query.Name("title"), hasComment)
 ```
 

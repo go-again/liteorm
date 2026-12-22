@@ -29,7 +29,7 @@ for {
 
 ## JSONB operators
 
-`query.JSON("col")` drills into object keys, then compares the extracted text or tests containment. Keys and values are always bound parameters. Key extraction (`->`/`->>`, `FeatJSONPath`) also runs on SQLite; MySQL and SQL Server reject it at build time. `Contains` (`@>`) is Postgres-only.
+`query.JSON("col")` drills into object keys, then compares the extracted text or tests containment. Keys and values are always bound parameters. Key extraction (`->`/`->>`, `FeatJSONPath`) also runs on SQLite; MySQL and SQL Server reject it at build time. `ContainsJSON` (`@>`) is Postgres-only.
 
 ```go
 import "liteorm.org/query"
@@ -37,7 +37,7 @@ import "liteorm.org/query"
 query.JSON("data").Key("city").Eq("Paris")                      // ->> path, text compare
 query.JSON("data").Key("address").Key("city").Eq("Paris")       // nested: chain Key
 query.JSON("data").Key("role").In("admin", "owner")             // Eq Ne Like In
-query.JSON("data").Contains(map[string]any{"active": true})     // jsonb @> (value JSON-encoded)
+query.JSON("data").ContainsJSON(map[string]any{"active": true}) // jsonb @> (value JSON-encoded)
 ```
 
 Path extraction (`Eq`/`Ne`/`Like`/`In`) works on SQLite too; `Contains` (`@>`) is Postgres-only.
@@ -47,7 +47,7 @@ Path extraction (`Eq`/`Ne`/`Like`/`In`) works on SQLite too; `Contains` (`@>`) i
 `query.Array[E]("col")` for a Postgres array column — all operators are Postgres-only.
 
 ```go
-query.Array[string]("tags").Contains("go", "db")    // col @> ARRAY[...]   (has all)
+query.Array[string]("tags").ContainsAll("go", "db") // col @> ARRAY[...]   (has all)
 query.Array[string]("tags").ContainedBy("go", "db") // col <@ ARRAY[...]
 query.Array[string]("tags").Overlaps("go", "db")    // col && ARRAY[...]   (shares any)
 query.Array[string]("tags").Has("go")               // 'go' = ANY(col)     (membership)

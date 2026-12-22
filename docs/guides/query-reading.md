@@ -14,7 +14,7 @@ hot, err := query.Select[Product](db).
 		query.Col[string]("category").Eq("electronics"),
 		query.Col[float64]("price").Gt(50),
 	).
-	OrderBy("price DESC").
+	OrderBy(query.Desc(query.Col[float64]("price"))).
 	All(ctx)
 ```
 
@@ -57,7 +57,7 @@ mixed, err := query.Select[Product](db).
 		query.Col[string]("category").In("books", "home"),
 		query.Col[string]("name").Like("%Pro%"),
 	)).
-	OrderBy("name").
+	OrderBy(query.Asc(query.Col[string]("name"))).
 	All(ctx)
 ```
 
@@ -67,18 +67,18 @@ A list of predicates built at run time may be empty. `query.Or()` of nothing mat
 
 ## Ordering and pagination
 
-`Order` takes typed terms — `query.Asc(col)` / `query.Desc(col)` — each validated against the model and quoted by the dialect. `OrderBy` is the raw-string escape hatch (so you control collation, functions, `NULLS FIRST`); the two compose in call order. `Limit` and `Offset` page the result. Each works on its own on every backend: `Offset` without `Limit` skips rows (on SQLite and MySQL, whose `OFFSET` must follow a `LIMIT`, the query renders the largest `LIMIT`), and `Limit(0)` returns no rows. A negative limit or offset is a build error.
+`OrderBy` takes typed terms — `query.Asc(col)` / `query.Desc(col)`, each validated against the model and quoted by the dialect — and raw ones, `query.OrderExpr("...")`, the escape hatch for a collation, a function or `NULLS FIRST`, emitted verbatim; terms compose in call order. `Limit` and `Offset` page the result. Each works on its own on every backend: `Offset` without `Limit` skips rows (on SQLite and MySQL, whose `OFFSET` must follow a `LIMIT`, the query renders the largest `LIMIT`), and `Limit(0)` returns no rows. A negative limit or offset is a build error.
 
 ```go
 page, err := query.Select[Product](db).
 	Filter(query.Col[bool]("active").Eq(true)).
-	Order(query.Desc(query.Col[float64]("price")), query.Asc(query.Col[string]("name"))).
+	OrderBy(query.Desc(query.Col[float64]("price")), query.Asc(query.Col[string]("name"))).
 	Limit(20).
 	Offset(40).
 	All(ctx)
 
 // raw escape hatch (e.g. a collation or a NULLS ordering the typed form can't express):
-byStock, _ := query.Select[Product](db).OrderBy("stock DESC NULLS LAST").All(ctx)
+byStock, _ := query.Select[Product](db).OrderBy(query.OrderExpr("stock DESC NULLS LAST")).All(ctx)
 ```
 
 ## Terminals: All, First, Count, Exists
@@ -92,7 +92,7 @@ byStock, _ := query.Select[Product](db).OrderBy("stock DESC NULLS LAST").All(ctx
 ```go
 cheapest, err := query.Select[Product](db).
 	Filter(query.Col[int64]("stock").Gt(0)).
-	OrderBy("price").
+	OrderBy(query.Asc(query.Col[float64]("price"))).
 	First(ctx)
 if errors.Is(err, liteorm.ErrNoRows) {
 	// nothing in stock

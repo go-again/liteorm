@@ -10,7 +10,7 @@ Typed predicates are the fast path. `query.Col[V]("...")` operators build SQL th
 // The column check is a lookup in the cached column set; it renders "price" > ?.
 hot, err := query.Select[Product](db).
 	Filter(query.Col[float64]("price").Gt(threshold)).
-	OrderBy("price").
+	OrderBy(query.Asc(query.Col[float64]("price"))).
 	All(ctx)
 ```
 

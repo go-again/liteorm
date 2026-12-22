@@ -10,7 +10,7 @@ All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 
 | Sentinel | Meaning |
 |---|---|
-| `liteorm.ErrNoRows` | a single-row read found nothing |
+| `liteorm.ErrNoRows` | a single-row read, or an update or delete by primary key, found no row |
 | `liteorm.ErrUniqueViolation` | a unique or primary-key constraint |
 | `liteorm.ErrForeignKey` | a foreign-key constraint |
 | `liteorm.ErrNotNull` | a not-null constraint |
@@ -70,7 +70,7 @@ This branch fires identically on a SQLite `SQLITE_CONSTRAINT_UNIQUE`, a Postgres
 
 ## Detecting not-found
 
-Single-row reads return `liteorm.ErrNoRows` when nothing matches:
+Single-row reads return `liteorm.ErrNoRows` when nothing matches, and so do the repositories' updates and deletes by primary key when no row has the key:
 
 ```go
 user, err := repo.Get(ctx, id)

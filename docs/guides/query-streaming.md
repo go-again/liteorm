@@ -10,7 +10,7 @@ When a result set is large and you'd rather not hold it all in memory, use `.Ite
 
 ```go
 n := 0
-for p, err := range query.Select[Product](db).OrderBy("price").Iter(ctx) {
+for p, err := range query.Select[Product](db).OrderBy(query.Asc(query.Col[float64]("price"))).Iter(ctx) {
 	if err != nil {
 		return err
 	}
@@ -48,7 +48,7 @@ emails, _ := query.Pluck(ctx, query.Select[User](db).Filter(active), query.Col[s
 
 ## Distinct, GroupBy, Having
 
-`Distinct()` adds `SELECT DISTINCT`. `GroupByCols(cols...)` groups by typed, validated, dialect-quoted columns (`GroupBy(cols...)` is the raw-string escape hatch); `Having(frag, args...)` adds a raw, `AND`-joined `HAVING` condition (the `frag` carries positional `?` markers bound by `args`).
+`Distinct()` adds `SELECT DISTINCT`. `GroupBy(exprs...)` groups by typed columns (`Col[V]("x").Expr()`, validated against the model and quoted by the dialect) or raw terms wrapped in `RawExpr("...")`, in call order; `Having(frag, args...)` adds a raw, `AND`-joined `HAVING` condition (the `frag` carries positional `?` markers bound by `args`).
 
 ```go
 // SELECT DISTINCT "category" FROM "products"
@@ -66,7 +66,7 @@ type catCount struct {
 // categories with more than two products
 busy, err := query.Into[Product, catCount](ctx,
 	query.Select[Product](db).
-		GroupByCols(query.Col[string]("category").Expr()).
+		GroupBy(query.Col[string]("category").Expr()).
 		Having("count(*) > ?", 2),
 	query.Col[string]("category").Expr(),
 	query.CountAs(query.Col[int64]("id"), "items"))
@@ -94,7 +94,7 @@ type byCategory struct {
 	Revenue  int64  `db:"revenue"`
 }
 stats, err := query.Into[Product, byCategory](ctx,
-	query.Select[Product](db).GroupByCols(query.Col[string]("category").Expr()),
+	query.Select[Product](db).GroupBy(query.Col[string]("category").Expr()),
 	query.Col[string]("category").Expr(),
 	query.SumAs(query.Col[float64]("price"), "revenue"))
 ```

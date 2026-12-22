@@ -54,7 +54,7 @@ func pullBatch(ctx context.Context, db *liteorm.DB, n int) error {
 		// Claim up to n pending jobs, skipping any a sibling worker already holds.
 		jobs, err := query.Select[Job](tx).
 			Filter(query.Col[string]("status").Eq("pending")).
-			OrderBy("id").
+			OrderBy(query.Asc(query.Col[int64]("id"))).
 			Limit(n).
 			SkipLocked(). // implies FOR UPDATE
 			All(ctx)
