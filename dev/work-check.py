@@ -32,6 +32,9 @@ for r in work.get("Replace") or []:
         errors.append(f"go.work replaces {old['Path']} with an out-of-repo path {new['Path']}")
     replaced[(old["Path"], old.get("Version", ""))] = os.path.normpath(new["Path"])
 
+def show(d):
+    return d if d == "." or d.startswith(".") else "./" + d
+
 dirs = {}
 for d in uses:
     if d.startswith(".."):
@@ -48,9 +51,9 @@ for d in uses:
             continue
         got = replaced.get((path, ver))
         if got is None:
-            errors.append(f"{d}/go.mod requires {path} {ver}, but go.work has no 'replace {path} {ver} => {dirs[path]}'")
+            errors.append(f"{d}/go.mod requires {path} {ver}, but go.work has no 'replace {path} {ver} => {show(dirs[path])}'")
         elif got != dirs[path]:
-            errors.append(f"go.work replaces {path} {ver} with {got}, want {dirs[path]}")
+            errors.append(f"go.work replaces {path} {ver} with {show(got)}, want {show(dirs[path])}")
 
 if errors:
     print("\n".join(errors))
