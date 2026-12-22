@@ -4,15 +4,16 @@ import "liteorm.org/internal/scan"
 
 // NamingStrategy selects how default column and table names are derived from Go
 // identifiers — for fields without an explicit column name and types without a
-// TableName method. Explicit names always win.
-type NamingStrategy int
+// TableName method. Explicit names always win. A value other than NativeNaming
+// and GormNaming derives native names.
+type NamingStrategy = scan.Naming
 
 const (
 	// NativeNaming is the default. Column and table names are the snake_case of
 	// the Go name with a run of capitals kept as one word: UserID -> "user_id",
 	// TLSMode -> "tlsmode", APIKey -> "apikey". Table names are singular unless
 	// UsePluralTableNames is on.
-	NativeNaming NamingStrategy = iota
+	NativeNaming = scan.NativeNaming
 	// GormNaming reproduces GORM's default naming strategy exactly, for ASCII
 	// identifiers: capital runs split before the next word and GORM's fixed list
 	// of common initialisms is honoured (TLSMode -> "tls_mode", APIKey ->
@@ -21,7 +22,7 @@ const (
 	// An index declared without a name is named as GORM names it,
 	// idx_<table>_<column>. Use it to open a database GORM created without
 	// tagging every field.
-	GormNaming
+	GormNaming = scan.GormNaming
 )
 
 // UseNamingStrategy sets the process-wide naming strategy for both the orm and
@@ -43,13 +44,7 @@ const (
 // for a column the table already has (tlsmode next to tls_mode), whichever
 // strategy is active, so a strategy that doesn't match the database fails
 // loudly instead of adding an empty duplicate column.
-func UseNamingStrategy(s NamingStrategy) {
-	if s == GormNaming {
-		scan.SetNaming(scan.GormNaming)
-	} else {
-		scan.SetNaming(scan.NativeNaming)
-	}
-}
+func UseNamingStrategy(s NamingStrategy) { scan.SetNaming(s) }
 
 // UsePluralTableNames switches NativeNaming's default table names to pluralized
 // snake_case — User -> "users", Category -> "categories", UserProfile ->
