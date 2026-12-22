@@ -1,6 +1,6 @@
 ---
 name: sqlite-search
-description: Use when adding or querying vector (sqlite-vec), full-text (FTS5), hybrid RRF, MATCH-predicate, or spellfix1 fuzzy-correction search on liteorm's SQLite backend — declaring vec:/fts: indexes, search.For[T], the low-level Vector/FullText handles, or dropping to fts/vec SQL with query.Raw.
+description: Use when adding or querying vector (sqlite-vec), full-text (FTS5), hybrid RRF, MATCH-predicate, or spellfix1 fuzzy-correction search on liteorm's SQLite backend, filtering with REGEXP, or selecting the implicit rowid — declaring vec:/fts: indexes, search.For[T], the low-level Vector/FullText handles, sqlite.Regexp, sqlite.RowidCol/Rowid, or dropping to fts/vec SQL with query.Raw.
 ---
 
 # SQLite search
@@ -37,7 +37,7 @@ fused, _ := s.Hybrid(ctx, queryVec, search.Term("rocket"), 5) // hybrid (RRF)
 for _, h := range near { use(h.Model, h.Score) }
 ```
 
-- `h.Score`: vector distance for `.Vector` (smaller nearer), BM25 rank for `.FullText`, RRF score for `.Hybrid` (larger better).
+- `h.Score`: vector distance for `.Vector` (smaller nearer), BM25 rank for `.FullText` (negative; smaller, so further below zero, is better), RRF score for `.Hybrid` (larger better).
 - Soft-deleted rows are excluded automatically (loaded through the orm Repo). An entry whose row is soft-deleted, missing or out of scope is dropped after ranking and the search reads deeper, so it returns up to `k` live rows (a vector index is read at most 4096 entries deep).
 - More than one index of a kind → disambiguate with `search.For[Article](db).Field("FieldName")`. With `.Hybrid`, `Field` picks each kind's index covering that field; a kind with no index on it falls back to its only index (several → ambiguity error). No index of the needed kind (on that field) → an error wrapping `search.ErrNoIndex` (also from `Rebuild` on a model with no search index).
 - `k` must be positive: every search returns an error for `k <= 0`.
@@ -145,7 +145,7 @@ On an INTEGER PRIMARY KEY table `rowid` is an alias of the PK column, so a Rowid
 ## Pitfalls
 
 - Declarative trigger-mode keeps the index current on all writes; **hook-mode** indexes only sync through the orm Repo — a raw `query` insert won't be indexed.
-- `Score` is larger-is-better for `.Hybrid` (RRF) but smaller-is-nearer for `.Vector`/`SearchScored` (distance). Don't compare across them.
+- `Score` is larger-is-better for `.Hybrid` (RRF) but smaller-is-better for `.Vector`/`SearchScored` (distance) and `.FullText` (a negative BM25 rank). Don't compare across them.
 - Full-text requires an `int64` primary key (FTS5 is keyed by the integer rowid; a string-PK model errors at migrate). Vector search supports both `int64` and string PKs.
 - `search.OpenVector` attaches to `float32` sidecars only; search an `int8`/`bit` index through `search.For[T]`, which uses the declared encoding. Hook sync quantizes a `[]float32` embedding into an `int8`/`bit` sidecar; a trigger copies the base column unchanged, so a trigger-mode `int8`/`bit` index expects that column to hold already-encoded vectors.
 - A declared vector index defaults to `orm.Cosine`; the low-level `NewVector`/`OpenVector` take the metric explicitly (zero value `search.L2`).

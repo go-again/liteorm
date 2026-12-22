@@ -52,9 +52,9 @@ lob.Drop(ctx, db, f, "Content")             // free the content; resets the fiel
 ## More operations
 
 - **Per-object compression:** `lob.OpenWriter(ctx, db, f, "Content", lob.WithCompression(orm.CompressionBest))` sets one object's level (overrides the tag; raw + compressed coexist). `lob.SetCompression(ctx, db, f, "Content", c)` changes/converts an existing object (content preserved).
-- **`lob.Stat(ctx, db, f, "Content")`** → `lob.Info{Size, StoredBytes, UniqueBytes, SharedBytes, Ratio, ChunkSize, Compressed, Level}`.
+- **`lob.Stat(ctx, db, f, "Content")`** → `lob.Info{Size, StoredBytes, UniqueBytes, SharedBytes, Ratio, ChunkSize, Compressed, Level}`. `Level` is the level set on this object with `WithCompression` or `SetCompression`; it is `orm.CompressionNone` when the level comes from the field's tag, so test `Compressed` to know whether the content is compressed.
 - **`lob.Clone(ctx, db, dst, src, "Content")`** — O(metadata) copy-on-write copy of a large object.
-- **`lob.WriteFrom(ctx, db, row, "Content", r)`** — stream an `io.Reader` into the object (one txn); a failed first write, a cancelled one included, frees the object and leaves the field unallocated (local and remote). `lob.WriteFromTx` for the in-transaction variant.
+- **`n, err := lob.WriteFrom(ctx, db, row, "Content", r)`** — stream an `io.Reader` into the object (one txn); a failed first write, a cancelled one included, frees the object and leaves the field unallocated (local and remote). `lob.WriteFromTx(ctx, tx, row, "Content", r) (int64, error)` is the in-transaction variant.
 - **Versioning:** `lob.NewVersion(…, lob.WithLabel("v1"))`, `lob.ListVersions`, `lob.ReadVersion(…, n)`, `lob.SetRetention(…, lob.Policy{KeepVersions: N})` / `lob.Prune`; default retention at allocate via `lob.WithVersioning(lob.Policy{…})`.
 - **Remote (quicSQL):** only `WriteFrom`/`ReadAll`/`Size`/`Drop` work over the wire; objects take the field's `lob` tag defaults, and a remote `WriteFrom` with `WithCompression`/`WithVersioning` returns `sqlite.ErrUnsupportedBackend`.
 - **Dedup:** tag `lob:"dedup"` (or `orm.WithLOBDedup`) → content-addressed block dedup for the store (store-wide, fixed at first open).

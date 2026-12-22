@@ -22,6 +22,8 @@ cs, err := changeset.Capture(ctx, db, []string{"users", "orders"},
 )
 ```
 
+End a transaction you begin on `s` before returning: on a local database one left open is rolled back, and `Capture` returns an error and no changeset.
+
 Pass a nil/empty table slice to record every table that has a primary key. `cs` is a `[]byte` — store it, ship it, or apply it elsewhere.
 
 ## Applying

@@ -7,6 +7,8 @@ description: Use when writing explicit typed queries with liteorm's query front-
 
 Import `liteorm.org/query`. Build a typed `SelectBuilder[T]` with `query.Select[T](sess)`, chain clauses, then call a terminal. Predicates are typed by value and validated against the model's columns at build time (an unknown column is an error, not silent SQL).
 
+The tables must exist first. `orm.AutoMigrate[User](ctx, db)` (or `orm.AutoMigrateAll(ctx, db, []any{User{}, Order{}})`) from `liteorm.org/orm` creates them from the same structs, in a program that otherwise uses only `query`.
+
 ## Build a SELECT
 
 ```go
@@ -133,7 +135,7 @@ both, _ := cheap.Intersect(books).All(ctx) // + Except / IntersectAll / ExceptAl
 Compound arms must share the same column shape; the receiver's `OrderBy`/`Limit`/`Offset`/`WithCTE` apply to the whole compound, and an arm carrying its own is a build error. `Intersect`/`Except` work on SQLite/Postgres/SQL Server (a clear build error on MySQL).
 
 - **Row locking** (Postgres/MySQL, inside a tx): `.ForUpdate()` / `.ForShare()`, refined by `.SkipLocked()` or `.NoWait()` (one wait policy: the last call wins). The work-queue claim is `.OrderBy(query.Asc(query.Col[int64]("id"))).Limit(1).ForUpdate().SkipLocked().First(ctx)`. A clear build error on SQLite/SQL Server.
-- **`.DistinctOn(cols...)`** (Postgres): first row per distinct combination; pair with an `OrderBy` whose leading terms match. A clear build error elsewhere.
+- **`.DistinctOn(exprs...)`** (Postgres): first row per distinct combination. It takes `query.Expr` items, as `GroupBy` does: `.DistinctOn(query.Col[string]("queue").Expr())`; pair with an `OrderBy` whose leading terms match. A clear build error elsewhere.
 
 Each of these gates honestly on `dialect.Feature`: an unsupported dialect fails loudly at build time, never emits surprising SQL.
 

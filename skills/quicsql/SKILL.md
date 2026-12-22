@@ -9,7 +9,7 @@ quicSQL (`quicsql.net`) is a remote SQLite **server**. liteorm reaches it throug
 
 ## Connect
 
-`sqlite.Open` dispatches by DSN shape: a bare path / `:memory:` / `file:` URI is in-process; a DSN that starts with any other URL scheme is remote (a path that only contains `://`, such as `./a://b.db`, is local). Blank-import the driver once to register the scheme.
+`sqlite.Open` dispatches by DSN shape: a bare path / `:memory:` / `file:` URI is in-process; a DSN that starts with any other URL scheme is remote (a path that only contains `://`, such as `./a://b.db`, is local). Add the client with `go get quicsql.net` and blank-import its driver once to register the scheme.
 
 ```go
 import (
@@ -31,7 +31,7 @@ A DSN can't carry an mTLS cert or ed25519 keyring. Build the `*sql.DB` with the 
 db := sqlite.WrapDB(sql.OpenDB(sqldriver.OpenConnectorClient(qc, "app")))
 ```
 
-`sqlite.WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB` is the seam `Open` uses internally; unlike `Open`, it does not connect. `sqlite.SQLDB(sess)` returns the underlying `*sql.DB` (of a local or a remote session; `sqlite.Native` reaches only a local one).
+`sqlite.WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB` is the seam `Open` uses internally; unlike `Open`, it does not connect. `sqlite.SQLDB(sess) (*sql.DB, bool)` returns the underlying handle of a local or a remote session, and `false` for a transaction, a pinned connection or another backend; `sqlite.Native` reaches only a local one.
 
 ## What works over the wire
 

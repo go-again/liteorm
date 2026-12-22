@@ -39,7 +39,7 @@ db, err := vault.OpenConfig(
 
 - `Masters` (+ `SignWith` at create): admin keys; only a master changes the recipient list, and an unsigned keyslot is rejected on open.
 - `Writers` (+ `WriteAs` on the writing connection): every commit is writer-signed and verified; a non-writer recipient is read-only. Requires `Masters`.
-- `Authenticate`: tamper-evident commits (HMAC from the data key) without writer keys; a modified file fails with `ErrTampered`. Set it at create **and on every reopen**. Not anti-replay — add `Anchor` for that.
+- `Authenticate`: tamper-evident commits (HMAC from the data key) without writer keys. Set it at create **and on every reopen**: the container's own record of it is a plain flag that someone without the key can clear, and only a reopen with `Authenticate` refuses such a file (`errors.Is(err, gvault.ErrUnauthorized)`, `gvault` = `gosqlite.org/vfs/vault`); a reopen without it still verifies an intact container. A modified directory or root fails with `gvault.ErrTampered`; a modified page fails as an ordinary SQLite "malformed" / "not a database" error, at open or when a query reads it. Not anti-replay — add `Anchor` for that.
 - Without `Authenticate`/`Writers`, a vault is confidential but not tamper-evident.
 
 ## Pitfalls

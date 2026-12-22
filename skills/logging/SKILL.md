@@ -52,7 +52,7 @@ Large bind values are bounded automatically: a `string` over 256 bytes truncates
 
 ## Pitfalls
 
-- **Nothing appears?** The logger must be enabled for `slog.LevelDebug`. A standard `slog.NewJSONHandler(w, nil)` defaults to info — set `&slog.HandlerOptions{Level: slog.LevelDebug}`. `devlog.New` is debug by default.
+- **Nothing appears?** The logger must be enabled for `slog.LevelDebug`. A standard `slog.NewJSONHandler(w, nil)` defaults to info — set `&slog.HandlerOptions{Level: slog.LevelDebug}`. `devlog.NewHandler(w, nil)` is at debug by default.
 - **`Level: slog.LevelInfo` on `devlog` hides statements** — they are at debug, which is below info. Leave `Level` nil for debug, or use a `*slog.LevelVar` to switch at run time.
 - Logging covers both front-ends and raw SQL on any `Session`, including inside a transaction.
 
