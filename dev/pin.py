@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Pin every intra-repo liteorm.org* module require to one version, across all
-workspace modules. Use before tagging a release, e.g.:
+workspace modules. `just release` runs it; on its own:
 
-    dev/pin.py v0.9.0 && go work sync     (or: just pin v0.9.0)
+    dev/pin.py v1.2.3     (or: just pin v1.2.3)
 
 Only `liteorm.org`/`liteorm.org/...` requires are touched (the `// indirect`
-markers and third-party + gosqlite.org versions are left alone). The relative
-`replace` directives are path-based, so they need no change on a version bump.
+markers and third-party + gosqlite.org versions are left alone). In development
+go.work resolves the siblings, so the pinned version only matters to consumers.
 """
 import os, re, sys
 
@@ -26,4 +26,4 @@ for m in mods:
     if out != src:
         open(gm, "w").write(out)
         changed += 1
-print(f"pinned liteorm.org* -> {ver} in {changed} module(s); now run `go work sync`")
+print(f"pinned liteorm.org* -> {ver} in {changed} module(s)")

@@ -13,7 +13,7 @@ liteorm is a Go data-access library with **two front-ends over one driver-free c
 
 Both run against four backends — SQLite (CGo-free, via the sibling `gosqlite.org`), Postgres (native pgx), MySQL, and SQL Server — and surface the same normalized errors.
 
-Supported Go: the **two most recent releases** (the pin lives in `go.mod`; never name versions in prose). Modern idioms — generics, `iter.Seq2`, `log/slog`, `strings.SplitSeq`, `reflect.TypeFor` — are used freely; `just lint` runs `gopls modernize`.
+Supported Go: the **two most recent releases** (the pin lives in `go.mod`; never name versions in prose). Modern idioms — generics, `iter.Seq2`, `log/slog`, `strings.SplitSeq`, `reflect.TypeFor` — are used freely; `just lint` runs the `modernize` analyzers.
 
 ## Architecture in one paragraph
 
@@ -41,7 +41,7 @@ codec/            field codecs (json, gob, unixtime, Register) applied by the sh
 log/              the slog handler behind liteorm's query logging
 ```
 
-**Separate modules (own `go.mod`, local `replace` directives):**
+**Separate modules (own `go.mod` with no `replace` directives; `go.work` resolves the siblings in development):**
 
 - `gen/` — codegen: typed columns, models, SQL→Go, the gorm porter.
 - `dialect/sqlite` — wraps the sibling `gosqlite.org`; `/search` (vector + FTS5 + RRF), `/lob` (chunked large objects) and `/changeset` (SESSION ext) are sub-packages of this module so they add no deps to plain-backend users.

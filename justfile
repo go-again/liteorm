@@ -68,8 +68,11 @@ test-race:
 
 # fmt-check runs first — cheapest, and the most common local-only CI failure.
 
-# Lint = workspace check + format check + vet + golangci-lint + gopls modernize (CI parity).
-lint: work-check fmt-check vet golangci modernize
+# Lint = workspace check + format check + vet + golangci-lint + modernize
+# + tidy check + licence check, the same checks as the CI lint job.
+
+# Every static check (CI parity).
+lint: work-check fmt-check vet golangci modernize tidy-check license-check
 
 # Reject an out-of-repo `use` entry in the committed go.work. A local overlay for
 # building against a sibling checkout (e.g. `use ../../sqlite`) must stay local —
@@ -105,18 +108,20 @@ golangci:
     for m in {{ mods }}; do (cd "$m" && golangci-lint run --config "$cfg" ./...); done
     echo "golangci ok"
 
-# Run via `go run` so no separate install is needed; `^go:` strips the
-# toolchain's auto-download breadcrumbs so they don't trip the empty-output gate.
+# Run via `go run` at a pinned version (bump it deliberately; CI uses the same
+# one) so no separate install is needed. Only the toolchain's download
+# breadcrumbs are filtered out of the empty-output gate; any other `go:` line,
+# such as a failure to build the tool, fails it.
 
-# gopls modernize: flag Go-version-bump idioms (range-over-int, TypeFor, ...).
+# modernize: flag Go-version-bump idioms (range-over-int, TypeFor, ...).
 modernize:
     #!/usr/bin/env bash
     set -euo pipefail
-    tool=golang.org/x/tools/gopls/internal/analysis/modernize/cmd/modernize@latest
+    tool=golang.org/x/tools/go/analysis/passes/modernize/cmd/modernize@v0.54.0
     fail=0
     for m in {{ mods }}; do
         # Skip generated files (.pb.go/.gen.go) — like golangci, generated code is exempt from style modernization.
-        out=$(cd "$m" && go run "$tool" ./... 2>&1 | grep -v '^go: ' | grep -v '^exit status' | grep -vE '\.(pb|gen)\.go:' || true)
+        out=$(cd "$m" && go run "$tool" ./... 2>&1 | grep -vE '^go: (downloading|finding|extracting|switching)' | grep -v '^exit status' | grep -vE '\.(pb|gen)\.go:' || true)
         if [ -n "$out" ]; then echo "## $m"; echo "$out"; fail=1; fi
     done
     [ "$fail" -eq 0 ] && echo "modernize ok"
@@ -133,22 +138,40 @@ fmt-check:
 fmt:
     @gofmt -w $(find . -name '*.go' -not -path './.*/*')
 
-# go mod tidy in every module, then resync the workspace.
+# The committed go.mod files have no replace directives, so dev/tidy.sh tidies
+# each module against its local siblings through a temporary modfile.
+
+# go mod tidy in every module.
 tidy:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    for m in {{ mods }}; do (cd "$m" && go mod tidy); done
-    go work sync
+    @bash dev/tidy.sh
 
-# Resync the go.work build list to the modules' go.mod files.
-work-sync:
-    go work sync
+# Fail if any module's go.mod/go.sum is not tidy.
+tidy-check:
+    @bash dev/tidy.sh -check
 
-# Bump every intra-repo liteorm.org* require to VERSION, then resync (run before
-# tagging a release). e.g. `just pin v0.9.0`. gosqlite.org is pinned separately.
+# Fail unless every published module carries a LICENSE identical to the root's.
+license-check:
+    @bash dev/license-check.sh
+
+# `just release` pins by itself; gosqlite.org and third-party versions are left alone.
+
+# Bump every intra-repo liteorm.org* require to VERSION.
 pin VERSION:
     python3 dev/pin.py {{ VERSION }}
-    go work sync
+
+# Run vulnerability scanning (govulncheck, pinned) in every module.
+vulncheck:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for m in {{ mods }}; do (cd "$m" && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...); done
+    echo "vulncheck ok"
+
+# Needs `protoc` on PATH; protoc-gen-go runs at the version that
+# cmd/sqlc-gen-liteorm/go.mod requires, matching the protobuf runtime.
+
+# Regenerate the sqlc plugin protocol code from the vendored codegen.proto.
+proto:
+    cd cmd/sqlc-gen-liteorm/plugin && go generate ./...
 
 # Run one example by name (e.g. `just example blog`).
 example NAME:
@@ -186,7 +209,12 @@ pg_dsn := "postgres://postgres:pw@localhost:" + pg_port + "/liteorm?sslmode=disa
 mysql_dsn := "root:pw@tcp(localhost:" + mysql_port + ")/liteorm?parseTime=true"
 mssql_dsn := "sqlserver://sa:Password123!@localhost:" + mssql_port + "?database=master&encrypt=disable"
 
-# Start Postgres + MySQL + MSSQL (Azure SQL Edge, ARM-native) and wait for ready.
+# SQL Server runs as Azure SQL Edge here because it is multi-arch and starts on
+# ARM machines, where the amd64-only mcr.microsoft.com/mssql/server image does
+# not run; CI (amd64) uses mssql/server:2022-latest. Both serve the same
+# protocol and T-SQL to the suite.
+
+# Start Postgres + MySQL + SQL Server and wait for ready.
 db-up:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -255,128 +283,37 @@ db-down:
     @echo "db containers removed"
 
 # Full CI parity: everything, in order.
-ci: build test test-race lint examples
+ci: build test test-race lint vulncheck examples
 
 # Clean test artifacts.
 clean:
     @find . -name '*.test' -not -path './.*' -delete 2>/dev/null || true
 
 # --- Release ---------------------------------------------------------------
-# Prepare a multi-module release. By default this is SELECTIVE: it tags only the
-# modules whose tracked files changed since their last tag — most releases touch a
-# subset, so unchanged modules keep their existing tag instead of accruing a fresh
-# one every release. Pass `all` as the 3rd arg for a LOCKSTEP release that bumps
-# and tags every publishable module (use it for a breaking root change, where
-# dependents must be re-released even if their own code didn't move).
+# A release is lockstep: every publishable module (all workspace modules except
+# examples/* and conformance) is tagged at VERSION, all at one commit. The
+# recipe pins every intra-repo liteorm.org require to VERSION, tidies and checks
+# every module, runs build/test/lint/examples, commits the go.mod changes and
+# creates the tags in dependency order. It never pushes: it prints the one
+# atomic push to run, after which `just release-verify VERSION` checks the
+# published result. See dev/release.sh.
 #
-# For each released module it bumps the internal liteorm.org* requires to the right
-# version — the new VERSION for deps also being released, otherwise that dep's
-# current latest tag — pins gosqlite.org to GOSQLITE when given, verifies the
-# workspace builds, then PRINTS the ordered tag/push plan. It edits go.mod only: it
-# never commits, tags, or pushes (run the printed git commands yourself). Local
-# `replace` directives are dev-only and stay; the module set and dependency edges
-# are discovered from go.work + each go.mod.
-#
-#   just release v0.10.0           # selective: tag only changed modules
-#   just release v0.10.0 v0.9.0    # also pin gosqlite.org@v0.9.0 in released modules
-#   just release v0.10.0 '' all    # lockstep: bump + tag every publishable module
-release VERSION GOSQLITE="" ALL="":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    v='{{ VERSION }}'; gq='{{ GOSQLITE }}'; all='{{ ALL }}'
-    semver='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
-    [[ "$v"  =~ $semver ]] || { echo "✗ VERSION must look like v1.2.3 or v1.2.3-rc.1 (got '$v')"  >&2; exit 1; }
-    [[ -z "$gq" || "$gq" =~ $semver ]] || { echo "✗ GOSQLITE must look like v1.2.3 (got '$gq')" >&2; exit 1; }
-    [[ -z "$all" || "$all" == "all" ]] || { echo "✗ 3rd arg must be empty or 'all' (got '$all')" >&2; exit 1; }
-    mods_list="{{ mods }}"
+#   just release v1.2.3            pin, gate, commit, tag
+#   just release-dry-run v1.2.3    pin and gate only; print what would run
 
-    # Publishable = every workspace module except the examples and the test-only
-    # conformance module (those are never tagged or imported by anyone).
-    publishable() { case "$1" in ./examples/*|./conformance) return 1 ;; *) return 0 ;; esac; }
-    # tagpfx DIR -> tag prefix ("" for root, "dialect/sqlite/" for a submodule).
-    tagpfx() { case "$1" in .|./) echo "" ;; *) echo "${1#./}/" ;; esac; }
-    # lastver DIR -> highest existing version tag for that module, or "" if none.
-    lastver() {
-        local pfx; pfx=$(tagpfx "$1")
-        if [ -z "$pfx" ]; then git tag -l 'v*' | sort -V | tail -1
-        else git tag -l "${pfx}v*" | sed "s#^${pfx}##" | sort -V | tail -1; fi
-    }
-    # changed DIR -> exit 0 if the module's tracked files differ from its last tag.
-    # A never-tagged module counts as changed; root excludes every nested module.
-    changed() {
-        local last; last=$(lastver "$1")
-        [ -z "$last" ] && return 0
-        local pfx; pfx=$(tagpfx "$1")
-        if [ -z "$pfx" ]; then
-            local o; local paths=(.)
-            for o in $mods_list; do case "$o" in .|./) ;; *) paths+=( ":(exclude)${o#./}" ) ;; esac; done
-            ! git diff --quiet "$last" HEAD -- "${paths[@]}"
-        else
-            ! git diff --quiet "${pfx}${last}" HEAD -- "${1#./}"
-        fi
-    }
+# Prepare a lockstep release of every publishable module (never pushes).
+release VERSION:
+    @bash dev/release.sh {{ VERSION }}
 
-    # Decide the release set (changed modules, or all publishable under `all`).
-    rel=(); skip=()
-    for m in $mods_list; do
-        publishable "$m" || continue
-        [ -f "$m/go.mod" ] || continue
-        if [ -n "$all" ] || changed "$m"; then rel+=("$m"); else skip+=("$m"); fi
-    done
-    if [ ${#rel[@]} -eq 0 ]; then
-        echo "→ no publishable module changed since its last tag — nothing to release."
-        exit 0
-    fi
+# Run it on a scratch clone, or revert afterwards with `git checkout -- .`.
 
-    in_rel() { local x; for x in "${rel[@]}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
-    # targetver DIR -> VERSION when DIR is part of this release, else its current tag.
-    targetver() { if in_rel "$1"; then echo "$v"; else lastver "$1"; fi; }
-    # path_dir liteorm.org[/sub] -> the module directory it refers to.
-    path_dir() { case "$1" in liteorm.org) echo "." ;; liteorm.org/*) echo "./${1#liteorm.org/}" ;; esac; }
-    label() { local m; for m in "$@"; do [ "$m" = . ] && printf 'liteorm.org ' || printf '%s ' "${m#./}"; done; }
+# Pin and gate a release without committing or tagging.
+release-dry-run VERSION:
+    @bash dev/release.sh {{ VERSION }} -dry-run
 
-    echo "→ releasing $v: $(label "${rel[@]}")"
-    [ ${#skip[@]} -gt 0 ] && echo "  kept at current tag: $(label "${skip[@]}")"
-    [ -n "$all" ] && echo "  (all: lockstep over every publishable module)"
+# Run after pushing: from an empty module with GOWORK=off, `go get` every
+# published module at VERSION, build an importer of each, `go install` commands.
 
-    echo "→ bumping internal requires${gq:+, gosqlite.org to $gq}"
-    for m in "${rel[@]}"; do
-        for p in $(grep -oE "liteorm\.org(/[A-Za-z0-9._/-]+)? v[0-9][^[:space:]]*" "$m/go.mod" | sed -E 's/ v.*//' | sort -u); do
-            dep=$(path_dir "$p"); tv=$(targetver "$dep")
-            [ -n "$tv" ] || { echo "✗ $m requires $p, which has no released version to point at — release it too, or use 'all'" >&2; exit 1; }
-            (cd "$m" && go mod edit -require="$p@$tv"); echo "    $m: $p → $tv"
-        done
-        if [ -n "$gq" ] && grep -qE "(^|[[:space:]])gosqlite\.org v[0-9]" "$m/go.mod"; then
-            # gosqlite is an external dep (no local replace), so use `go get`, not
-            # `go mod edit` — it updates go.sum with the new version's hash too.
-            (cd "$m" && go get "gosqlite.org@$gq"); echo "    $m: gosqlite.org → $gq"
-        fi
-    done
-
-    echo "→ verifying the workspace still builds (go.work resolves modules locally)"
-    just build
-
-    echo
-    echo "→ go.mod / go.sum changes:"
-    git diff --stat -- '*go.mod' '*go.sum' 2>/dev/null || echo "    (not a git repo — review the diffs by hand)"
-
-    # The plan below is emitted as bare commands (no inline comments) so the whole
-    # block copy-pastes cleanly — zsh, unlike bash, does not treat '#' as a comment
-    # interactively. Context goes here, above the block; caveats go below it.
-    echo
-    echo "→ commits with 'git add -u' (only the tracked go.mod/go.sum bumps — never build artifacts),"
-    echo "  tags the root as '$v' and each changed submodule as '<path>/$v'."
-    [ ${#skip[@]} -gt 0 ] && echo "  Unchanged, kept at their current tag: $(label "${skip[@]}")"
-    echo
-    echo "──────── RELEASE PLAN (copy/paste everything between the lines) ────────"
-    echo "git add -u && git commit -m 'release $v'"
-    for m in "${rel[@]}"; do
-        if [ "$m" = "." ] || [ "$m" = "./" ]; then echo "git tag $v"
-        else echo "git tag ${m#./}/$v"; fi
-    done
-    echo "git push origin HEAD --tags"
-    echo "───────────────────────────────────────────────────────────────────────"
-    echo
-    echo "Before consumers can 'go get' these, ensure:"
-    echo "  • the liteorm.org go-import vanity meta is served (module path → GitHub repo)"
-    [ -n "$gq" ] && echo "  • gosqlite.org@$gq is already a published tag"
+# Check a pushed release resolves and builds for a consumer.
+release-verify VERSION:
+    @bash dev/release-verify.sh {{ VERSION }}
