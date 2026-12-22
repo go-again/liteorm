@@ -36,7 +36,24 @@ The compression ladder is `CompressionFastest` → `Fast` → `Default` → `Bet
 
 - **`Masters`** (with `SignWith` at create) pins administrator keys: only a master can change the recipient list, and on open a keyslot no trusted master signed is rejected. Without masters any recipient can administer.
 - **`Writers`** (with `WriteAs` on the connection that writes) turns on authenticated mode: every commit is signed by a writer and verified on open, so a recipient that is not a writer can only read. It requires `Masters`.
-- **`Authenticate`** makes an encrypted container tamper-evident without writer keys: every commit carries an HMAC derived from the data key, and a modified or partly rolled-back file fails to open with `ErrTampered`. Set it at create and again on every reopen, so a stripped flag is detected. It is not anti-replay: a complete earlier image still opens. `Anchor` adds an external monotonic counter that rejects such a rollback.
+- **`Authenticate`** makes an encrypted container tamper-evident without writer keys: every commit carries an HMAC derived from the data key, and a modified or partly rolled-back file is refused. Set it at create **and on every reopen** (see [below](#reopening-an-authenticated-vault)). It is not anti-replay: a complete earlier image still opens. `Anchor` adds an external monotonic counter that rejects such a rollback.
+
+### Reopening an authenticated vault
+
+The container records that it is authenticated, so an intact file is verified on every open, and later commits keep its chain valid, even when the reopen leaves `Authenticate` out. What the option adds on a reopen is the demand itself: that record is a plain flag, which someone without the key can clear to turn the verification off. With `Authenticate` set, a container whose flag is clear, stripped or never set, is refused with an error matching `ErrUnauthorized` from `gosqlite.org/vfs/vault`. Without it, such a file may open. A vault with `Masters` or `Writers` is checked against the `Masters` you pass at open and needs no repeated `Authenticate`.
+
+```go
+opts := vault.Options{Key: key, Authenticate: true} // the same options at create and on every reopen
+db, err := vault.OpenConfig(ctx, gosqlite.Config{Path: "app.db", Pragmas: gosqlite.RecommendedPragmas()}, opts)
+switch {
+case errors.Is(err, gvault.ErrUnauthorized): // import gvault "gosqlite.org/vfs/vault"
+	// not authenticated: stripped, or created without Authenticate
+case errors.Is(err, gvault.ErrTampered):
+	// the container's directory or root was modified
+}
+```
+
+Match on both sentinels, but don't rely on them to catch every kind of damage: `ErrTampered` reports a modified container directory or root. A modified page is reported when it is read, at open or by a later query, as SQLite's own "database disk image is malformed" or "file is not a database" error. Treat any such error on an authenticated vault as a damaged or altered file.
 
 A vault without `Authenticate` or `Writers` keeps confidentiality only, like [`OpenEncrypted`](encryption.md#constraints).
 
