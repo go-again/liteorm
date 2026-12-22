@@ -58,13 +58,13 @@ var (
 // the same version), a single file and a split file at one version, or an
 // up/down pair whose names differ are an error naming both files. A down file
 // with no up file of its version is an error naming it: loading it alone would
-// record its version as applied without running anything, and a later Down
+// record its version as applied without running anything, and a later Rollback
 // would then run its statements.
 //
 // A down body with no statements, empty or only comments and blank lines (the
 // comment [WritePair] writes for an empty down, or a goose Down section holding
 // only comments), is loaded as an empty [Migration.Down]: the step is
-// irreversible, and [Migrator.Down] refuses it. An up body with no statements
+// irreversible, and [Migrator.Rollback] refuses it. An up body with no statements
 // is allowed; applying it only records its version.
 //
 // Returned migrations are sorted by version.

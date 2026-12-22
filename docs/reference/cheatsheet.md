@@ -46,7 +46,7 @@ orm.AutoMigrate[T](ctx, sess, orm.WithPreviousTableNames("old_name")) // adopt a
 
 Naming: `orm.UseNamingStrategy(orm.GormNaming)` (default `orm.NativeNaming`) gives gorm's exact column and table names; a field carrying a `gorm:` tag always gets gorm's column name (per field, not per model). Inferred relation keys accept the native or gorm name (`gpu_id` / `gp_uid`) and error if neither or both exist. `AutoMigrate` refuses to add a column that is another naming of an existing one. The first `orm:"..."` tag token is the column name (`orm:",pk"`, not `orm:"pk"`; `orm:"column:index"` for a name that is also an option).
 
-Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedIndexes, ChangedIndexes, RemovedIndexes}`; `orm.GenerateMigration[T]` → up/down SQL (executes nothing). Introspect: `orm.IntrospectColumns` / `IntrospectIndexes` / `IntrospectIndexDefinitions` / `IntrospectTables`. Runner — `migrate.New(sess)` → `Up`/`UpTo`/`Down`/`DownTo`/`Status`/`Version`/`Force`; `migrate.Load(fs.FS)`; `migrate.WritePair(dir, ver, name, up, down)`. See [Migrations](../guides/migrations.md).
+Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedIndexes, ChangedIndexes, RemovedIndexes}`; `orm.GenerateMigration[T]` → up/down SQL (executes nothing). Introspect: `orm.IntrospectColumns` / `IntrospectIndexes` / `IntrospectIndexDefinitions` / `IntrospectTables`. Runner — `migrate.New(sess)` → `Up`/`UpTo`/`Rollback`/`DownTo`/`Status`/`Version`/`Force`; `migrate.Load(fs.FS)`; `migrate.WritePair(dir, ver, name, up, down)`. See [Migrations](../guides/migrations.md).
 
 ## `query` — the explicit builder
 

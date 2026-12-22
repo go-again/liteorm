@@ -20,7 +20,7 @@ import (
 //
 // An empty up is an error. An empty down is written as a single comment that
 // marks the step irreversible; [Load] reads a down file with no statements as an
-// empty [Migration.Down], so [Migrator.Down] refuses to roll the step back.
+// empty [Migration.Down], so [Migrator.Rollback] refuses to roll the step back.
 func WritePair(dir string, version uint64, name, up, down string) (upPath, downPath string, err error) {
 	if strings.TrimSpace(up) == "" {
 		return "", "", fmt.Errorf("migrate: WritePair: empty up migration for %q", name)

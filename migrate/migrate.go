@@ -85,7 +85,7 @@
 // numbered below the applied version is never run: one merged from a branch
 // after a higher-numbered migration of another branch was deployed, say. It
 // can't be told apart from a step that ran, so [Migrator.Status] reports it
-// Applied, and [Migrator.Down] stepping back past it records its version
+// Applied, and [Migrator.Rollback] stepping back past it records its version
 // without its up step ever having run. Number each new migration above every
 // version a database may already have applied (a timestamp version keeps
 // branches apart), and renumber a merged migration that falls below the
@@ -99,7 +99,8 @@
 // returned an error) leaves the schema and the ledger as they were, including a
 // ledger created by that run. Serialising concurrent runners is then the
 // caller's concern. A no-transaction step cannot be honoured inside the
-// caller's transaction, so Up and Down refuse a run that includes one.
+// caller's transaction, so Up, UpTo, Rollback and DownTo refuse a run that
+// includes one.
 package migrate
 
 import (
@@ -118,7 +119,7 @@ import (
 )
 
 // Migration is one versioned step. A Down with no statements (empty, or only
-// comments) makes the step irreversible: [Migrator.Down] and [Migrator.DownTo]
+// comments) makes the step irreversible: [Migrator.Rollback] and [Migrator.DownTo]
 // refuse to roll it back.
 //
 // UpNoTx and DownNoTx opt the corresponding direction out of the per-step
@@ -292,55 +293,67 @@ func (m *Migrator) UpTo(ctx context.Context, migs []Migration, target uint64) (i
 	return applied, nil
 }
 
-// Down rolls back the most recently applied migration (one step).
-func (m *Migrator) Down(ctx context.Context, migs []Migration) error {
+// Rollback rolls back the most recently applied migration, one step, by running
+// its Down script, and returns how many steps it rolled back: 1, or 0 when no
+// migration is applied or another runner rolled the step back concurrently.
+// An irreversible step (a Down with no statements) is an error, and the ledger
+// stays at it. To roll back several steps, use DownTo.
+func (m *Migrator) Rollback(ctx context.Context, migs []Migration) (int, error) {
 	sortMigs(migs)
 	cur, dirty, err := m.Version(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if dirty {
-		return &DirtyError{Version: cur}
+		return 0, &DirtyError{Version: cur}
 	}
 	for cur != 0 {
 		idx := slices.IndexFunc(migs, func(x Migration) bool { return x.Version == cur })
 		if idx < 0 {
-			return fmt.Errorf("migrate: no migration found for current version %d", cur)
+			return 0, fmt.Errorf("migrate: no migration found for current version %d", cur)
 		}
 		mig := migs[idx]
 		if stmts, err := parseStatements(mig.Down, m.syntax()); err == nil && len(stmts) == 0 {
-			return fmt.Errorf("migrate: migration %d (%s) is irreversible (no down)", mig.Version, mig.Name)
+			return 0, fmt.Errorf("migrate: migration %d (%s) is irreversible (no down)", mig.Version, mig.Name)
 		}
 		if err := m.checkStep(mig, dirDown); err != nil {
-			return err
+			return 0, err
 		}
 		prev := uint64(0)
 		if idx > 0 {
 			prev = migs[idx-1].Version
 		}
 		seen, ran, err := m.runStep(ctx, cur, prev, mig.Down, mig.DownNoTx)
-		if err != nil || ran || seen < cur {
-			// Done, failed, or another runner already rolled this step back.
-			return err
+		switch {
+		case err != nil:
+			return 0, err
+		case ran:
+			return 1, nil
+		case seen < cur: // another runner already rolled this step back
+			return 0, nil
 		}
 		cur = seen // a newer step was applied concurrently: roll back the newest
 	}
-	return nil
+	return 0, nil
 }
 
-// DownTo rolls back every migration with version greater than target. It stops
-// with an error at an irreversible step, leaving the ledger at that step.
-func (m *Migrator) DownTo(ctx context.Context, migs []Migration, target uint64) error {
+// DownTo rolls back every migration with version greater than target, newest
+// first, and returns how many steps this call rolled back. It stops with an
+// error at an irreversible step, leaving the ledger at that step.
+func (m *Migrator) DownTo(ctx context.Context, migs []Migration, target uint64) (int, error) {
+	rolled := 0
 	for {
 		cur, _, err := m.Version(ctx)
 		if err != nil {
-			return err
+			return rolled, err
 		}
 		if cur <= target {
-			return nil
+			return rolled, nil
 		}
-		if err := m.Down(ctx, migs); err != nil {
-			return err
+		n, err := m.Rollback(ctx, migs)
+		rolled += n
+		if err != nil {
+			return rolled, err
 		}
 	}
 }

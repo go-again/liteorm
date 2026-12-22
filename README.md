@@ -117,7 +117,7 @@ Full walkthrough in **[Getting started](docs/getting-started.md)**.
 | `liteorm.org` | core: `DB` / `Session` / `Tx`, normalized error sentinels, capability interfaces (driver-free) |
 | `liteorm.org/query` | the explicit builder: `Select[T]`, typed predicates, `Repo[T]`, `Raw[T]` |
 | `liteorm.org/orm` | the declarative ORM: models, `AutoMigrate`, `Repo[T]`, associations, hooks, soft delete |
-| `liteorm.org/migrate` | the migration runner (`Load`, `Up`/`Down`, `WritePair`) |
+| `liteorm.org/migrate` | the migration runner (`Load`, `Up`/`Rollback`, `WritePair`) |
 | `liteorm.org/gen` | codegen: typed columns, models, SQL→Go, the gorm porter |
 | `liteorm.org/dialect/sqlite` | CGo-free SQLite backend, local or remote ([quicSQL](https://quicsql.net)) (+ `/search`, `/changeset` sub-packages) |
 | `liteorm.org/dialect/postgres` | native pgx backend (+ LISTEN/NOTIFY) |

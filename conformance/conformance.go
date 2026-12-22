@@ -189,21 +189,21 @@ func migrateRunner(t *testing.T, b Backend) {
 		t.Errorf("after Up, migdemo rows = %d; want 1", c)
 	}
 
-	if err := m.Down(ctx, migs); err != nil { // rolls back the seed
-		t.Fatal(err)
+	if n, err := m.Rollback(ctx, migs); err != nil || n != 1 { // rolls back the seed
+		t.Fatalf("Rollback = %d, %v; want 1", n, err)
 	}
 	if v, _, _ := m.Version(ctx); v != 1 {
-		t.Errorf("after Down, Version = %d; want 1", v)
+		t.Errorf("after Rollback, Version = %d; want 1", v)
 	}
 	if st, err := m.Status(ctx, migs); err != nil || !st[0].Applied || st[1].Applied {
 		t.Errorf("Status = %+v, %v", st, err)
 	}
 	if c := migCount(t, db); c != 0 {
-		t.Errorf("after Down, migdemo rows = %d; want 0", c)
+		t.Errorf("after Rollback, migdemo rows = %d; want 0", c)
 	}
 
-	if err := m.DownTo(ctx, migs, 0); err != nil {
-		t.Fatal(err)
+	if n, err := m.DownTo(ctx, migs, 0); err != nil || n != 1 {
+		t.Fatalf("DownTo(0) = %d, %v; want 1", n, err)
 	}
 	if v, _, _ := m.Version(ctx); v != 0 {
 		t.Errorf("after DownTo(0), Version = %d; want 0", v)
@@ -285,7 +285,7 @@ func migrateStepRollback(t *testing.T, b Backend) {
 			Up:   migSteps[0].Up,
 			Down: "CREATE TABLE cf_mig_down (id BIGINT NOT NULL); DROP TABLE cf_mig_missing",
 		}}
-		if err := f.m.Down(f.ctx, down); err == nil {
+		if _, err := f.m.Rollback(f.ctx, down); err == nil {
 			t.Fatal("a broken down step should fail")
 		}
 		v, dirty, err := f.m.Version(f.ctx)
@@ -375,7 +375,7 @@ func (f *migFixture) upToBase(t *testing.T) {
 // migrateIrreversibleDown checks that a step whose down has no statements is
 // irreversible however it was written — an empty down from WritePair, a goose
 // Down section holding only comments, a hand-built Migration whose Down is a
-// comment — so Down and DownTo refuse it and leave the ledger at that step.
+// comment — so Rollback and DownTo refuse it and leave the ledger at that step.
 func migrateIrreversibleDown(t *testing.T, b Backend) {
 	ctx := context.Background()
 	db, err := b.Open()
@@ -433,17 +433,19 @@ func migrateIrreversibleDown(t *testing.T, b Backend) {
 				t.Fatal(err)
 			}
 			if len(migs) > 1 {
-				if err := m.Down(ctx, migs); err != nil { // the reversible step rolls back
+				if _, err := m.Rollback(ctx, migs); err != nil { // the reversible step rolls back
 					t.Fatal(err)
 				}
 			}
-			wantIrreversible(t, m, m.Down(ctx, migs), 1)
+			_, err := m.Rollback(ctx, migs)
+			wantIrreversible(t, m, err, 1)
 			if len(migs) > 1 {
 				if _, err := m.Up(ctx, migs); err != nil {
 					t.Fatal(err)
 				}
 			}
-			wantIrreversible(t, m, m.DownTo(ctx, migs, 0), 1)
+			_, err = m.DownTo(ctx, migs, 0)
+			wantIrreversible(t, m, err, 1)
 		})
 	}
 }
