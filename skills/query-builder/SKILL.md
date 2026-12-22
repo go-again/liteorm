@@ -130,7 +130,7 @@ both, _ := cheap.Intersect(books).All(ctx)                  // + Except / Inters
 
 Compound arms must share the same column shape; the receiver's `OrderBy`/`Limit` apply to the whole compound. `Intersect`/`Except` work on SQLite/Postgres/SQL Server (a clear build error on MySQL).
 
-- **Row locking** (Postgres/MySQL, inside a tx): `.ForUpdate()` / `.ForShare()`, refined by `.SkipLocked()` or `.NoWait()`. The work-queue claim is `.OrderBy("id").Limit(1).ForUpdate().SkipLocked().First(ctx)`. A clear build error on SQLite/SQL Server.
+- **Row locking** (Postgres/MySQL, inside a tx): `.ForUpdate()` / `.ForShare()`, refined by `.SkipLocked()` or `.NoWait()` (one wait policy: the last call wins). The work-queue claim is `.OrderBy("id").Limit(1).ForUpdate().SkipLocked().First(ctx)`. A clear build error on SQLite/SQL Server.
 - **`.DistinctOn(cols...)`** (Postgres): first row per distinct combination; pair with an `Order` whose leading terms match. A clear build error elsewhere.
 
 Each of these gates honestly on `dialect.Feature`: an unsupported dialect fails loudly at build time, never emits surprising SQL.

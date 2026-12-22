@@ -104,12 +104,23 @@ const (
 	LockShare  LockStrength = "SHARE"
 )
 
-// Lock models SELECT row locking. At most one of SkipLocked / NoWait applies
-// (NoWait wins if both are set).
+// LockWait is what a locking read does with a row another transaction holds
+// locked.
+type LockWait uint8
+
+const (
+	// LockWaitBlock waits for the lock (no modifier). It is the zero value.
+	LockWaitBlock LockWait = iota
+	// LockSkipLocked skips locked rows (SKIP LOCKED).
+	LockSkipLocked
+	// LockNoWait fails at once (NOWAIT).
+	LockNoWait
+)
+
+// Lock models SELECT row locking: the lock strength and the wait policy.
 type Lock struct {
-	Strength   LockStrength
-	SkipLocked bool
-	NoWait     bool
+	Strength LockStrength
+	Wait     LockWait
 }
 
 // appendFragment copies raw SQL into b, rewriting each '?' to the dialect
@@ -301,10 +312,10 @@ func appendLock(b []byte, lock *Lock) []byte {
 	}
 	b = append(b, " FOR "...)
 	b = append(b, lock.Strength...)
-	switch {
-	case lock.NoWait:
+	switch lock.Wait {
+	case LockNoWait:
 		b = append(b, " NOWAIT"...)
-	case lock.SkipLocked:
+	case LockSkipLocked:
 		b = append(b, " SKIP LOCKED"...)
 	}
 	return b

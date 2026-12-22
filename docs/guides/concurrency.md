@@ -34,7 +34,7 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 })
 ```
 
-`SkipLocked` and `NoWait` both imply a lock, defaulting to `FOR UPDATE` when you didn't call `ForUpdate`/`ForShare` first. `SkipLocked` makes the read quietly omit rows another transaction already holds — ideal for handing out work without contention. `NoWait` makes the read fail fast with `liteorm.ErrLockTimeout` instead of blocking, so a caller can back off rather than queue.
+`SkipLocked` and `NoWait` both imply a lock, defaulting to `FOR UPDATE` when you didn't call `ForUpdate`/`ForShare` first. `SkipLocked` makes the read quietly omit rows another transaction already holds — ideal for handing out work without contention. `NoWait` makes the read fail fast with `liteorm.ErrLockTimeout` instead of blocking, so a caller can back off rather than queue. A read has one wait policy: if you call both, the last call wins.
 
 Row locking is a Postgres and MySQL feature (`FeatRowLocking`). On SQLite and SQL Server (which locks through table hints instead) these methods raise a clear build error rather than silently doing nothing — see the [single-writer note](#sqlites-single-writer-model) for why SQLite has no need of them. A lock also can't be attached to a single arm of a `UNION`/`INTERSECT`/`EXCEPT` compound; apply it to the whole compound instead.
 

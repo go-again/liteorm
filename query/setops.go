@@ -77,12 +77,13 @@ func (b *SelectBuilder[T]) lock(strength sqlgen.LockStrength) *SelectBuilder[T] 
 // SkipLocked makes a locking read skip rows already locked by another transaction
 // (instead of blocking); NoWait makes it error immediately instead. Both imply a
 // lock, defaulting to FOR UPDATE when neither ForUpdate nor ForShare was called.
+// A read has one wait policy: when both are called, the last call wins.
 func (b *SelectBuilder[T]) SkipLocked() *SelectBuilder[T] {
-	b.ensureLock().SkipLocked = true
+	b.ensureLock().Wait = sqlgen.LockSkipLocked
 	return b
 }
 func (b *SelectBuilder[T]) NoWait() *SelectBuilder[T] {
-	b.ensureLock().NoWait = true
+	b.ensureLock().Wait = sqlgen.LockNoWait
 	return b
 }
 
