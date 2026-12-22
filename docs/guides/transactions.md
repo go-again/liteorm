@@ -100,7 +100,7 @@ Calling `.Begin(ctx)` on a transaction opens a nested transaction implemented as
 - `Commit` on the nested handle releases the savepoint (`RELEASE SAVEPOINT`; a no-op on SQL Server, which has no release). Its work stays pending in the outer transaction and is persisted only when the outer transaction commits.
 - `Rollback` on the nested handle rolls back to the savepoint and releases it, undoing only the work done since that savepoint; the outer transaction keeps everything before it and stays usable.
 
-This lets you make part of a unit of work optional without abandoning the whole thing. A nested `Commit` or `Rollback` runs a statement on the context you pass, so with a cancelled context it fails and leaves the savepoint's work in the outer transaction; roll back the outer transaction in that case.
+This lets you make part of a unit of work optional without abandoning the whole thing. On Postgres it is also the only way to go on after a failed statement, since any error aborts the enclosing transaction or savepoint until it is rolled back; see [after a failed statement](../reference/backends.md#transactions). A nested `Commit` or `Rollback` runs a statement on the context you pass, so with a cancelled context it fails and leaves the savepoint's work in the outer transaction; roll back the outer transaction in that case.
 
 ```go
 tx, err := db.Begin(ctx)

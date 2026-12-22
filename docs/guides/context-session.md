@@ -79,6 +79,25 @@ tx, err := db.Begin(ctx)
 
 The context you pass is threaded to the underlying driver's `QueryContext` / `ExecContext`, so it carries all the way to the database call.
 
+## Sharing handles between goroutines
+
+- **`*liteorm.DB` is safe for concurrent use.** Open one per database, share it across the program, and let its pool give each statement a connection.
+- **A `*liteorm.BoundTx` is for one goroutine at a time**, and so is everything made from it: a repository or builder on it, and a nested transaction. It is one connection, whose statements run in order. To work in parallel, give each goroutine its own transaction. The same goes for the handle `RunPinned` passes to its callback, which is also one connection.
+- **An [`Iter`](query-streaming.md) sequence is ranged on one goroutine.** Hand the rows, not the sequence, to other goroutines.
+- **`Close` is safe to call from any goroutine, more than once.** Call it when the work is done: whether it waits for a transaction or rows still open depends on the backend, see [closing](../reference/backends.md#closing).
+
+```go
+g, ctx := errgroup.WithContext(ctx)
+for _, id := range accountIDs {
+	g.Go(func() error {
+		return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { // its own transaction
+			return settle(ctx, tx, id)
+		})
+	})
+}
+err := g.Wait()
+```
+
 ## Deadlines and cancellation
 
 Because the context reaches the driver, a deadline or cancellation on it propagates to the running statement:
