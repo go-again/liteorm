@@ -42,7 +42,7 @@ func TestRepoKeyedStatements(t *testing.T) {
 			`UPDATE "pk_ones" SET "name" = ? WHERE "id" = ? [n 7]`,
 			`DELETE FROM "pk_ones" WHERE "id" = ? [7]`,
 			`SELECT "pk_pairs"."tenant", "pk_pairs"."code", "pk_pairs"."name" FROM "pk_pairs" WHERE "tenant" = ? AND "code" = ? LIMIT 1 [1 c]`,
-			`UPDATE "pk_pairs" SET "code" = ?, "name" = ? WHERE "tenant" = ? AND "code" = ? [c n 1 c]`,
+			`UPDATE "pk_pairs" SET "name" = ? WHERE "tenant" = ? AND "code" = ? [n 1 c]`,
 			`DELETE FROM "pk_pairs" WHERE "tenant" = ? AND "code" = ? [1 c]`,
 		},
 		"postgres": {
@@ -50,7 +50,7 @@ func TestRepoKeyedStatements(t *testing.T) {
 			`UPDATE "pk_ones" SET "name" = $1 WHERE "id" = $2 [n 7]`,
 			`DELETE FROM "pk_ones" WHERE "id" = $1 [7]`,
 			`SELECT "pk_pairs"."tenant", "pk_pairs"."code", "pk_pairs"."name" FROM "pk_pairs" WHERE "tenant" = $1 AND "code" = $2 LIMIT 1 [1 c]`,
-			`UPDATE "pk_pairs" SET "code" = $1, "name" = $2 WHERE "tenant" = $3 AND "code" = $4 [c n 1 c]`,
+			`UPDATE "pk_pairs" SET "name" = $1 WHERE "tenant" = $2 AND "code" = $3 [n 1 c]`,
 			`DELETE FROM "pk_pairs" WHERE "tenant" = $1 AND "code" = $2 [1 c]`,
 		},
 		"mysql": {
@@ -58,7 +58,7 @@ func TestRepoKeyedStatements(t *testing.T) {
 			"UPDATE `pk_ones` SET `name` = ? WHERE `id` = ? [n 7]",
 			"DELETE FROM `pk_ones` WHERE `id` = ? [7]",
 			"SELECT `pk_pairs`.`tenant`, `pk_pairs`.`code`, `pk_pairs`.`name` FROM `pk_pairs` WHERE `tenant` = ? AND `code` = ? LIMIT 1 [1 c]",
-			"UPDATE `pk_pairs` SET `code` = ?, `name` = ? WHERE `tenant` = ? AND `code` = ? [c n 1 c]",
+			"UPDATE `pk_pairs` SET `name` = ? WHERE `tenant` = ? AND `code` = ? [n 1 c]",
 			"DELETE FROM `pk_pairs` WHERE `tenant` = ? AND `code` = ? [1 c]",
 		},
 		"mssql": {
@@ -66,7 +66,7 @@ func TestRepoKeyedStatements(t *testing.T) {
 			`UPDATE [pk_ones] SET [name] = @p1 WHERE [id] = @p2 [n 7]`,
 			`DELETE FROM [pk_ones] WHERE [id] = @p1 [7]`,
 			`SELECT [pk_pairs].[tenant], [pk_pairs].[code], [pk_pairs].[name] FROM [pk_pairs] WHERE [tenant] = @p1 AND [code] = @p2 ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY [1 c]`,
-			`UPDATE [pk_pairs] SET [code] = @p1, [name] = @p2 WHERE [tenant] = @p3 AND [code] = @p4 [c n 1 c]`,
+			`UPDATE [pk_pairs] SET [name] = @p1 WHERE [tenant] = @p2 AND [code] = @p3 [n 1 c]`,
 			`DELETE FROM [pk_pairs] WHERE [tenant] = @p1 AND [code] = @p2 [1 c]`,
 		},
 	}

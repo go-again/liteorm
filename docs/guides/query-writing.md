@@ -33,7 +33,7 @@ err = repo.Update(ctx, &p)
 err = repo.Delete(ctx, p.ID)
 ```
 
-`Insert` reads the generated key back via `RETURNING` where the dialect has it, else `LastInsertId`. The Repo honours each field's [read and write permissions](declaring-models.md): `Insert`, `InsertMany` and `Upsert` leave out a field that is not creatable (`readonly`, gorm `->`, `<-:false` or `<-:update`), so the database fills it with its default, and `Update` leaves out one that is not updatable (`readonly`, gorm `->`, `<-:false` or `<-:create`). The `Update[T]` builder below sets exactly the columns you name. `Get` and `Delete` also take one value per key column for a composite key, in declaration order — `repo.Get(ctx, tenantID, code)`.
+`Insert` reads the generated key back via `RETURNING` where the dialect has it, else `LastInsertId`. The Repo honours each field's [read and write permissions](declaring-models.md): `Insert`, `InsertMany` and `Upsert` leave out a field that is not creatable (`readonly`, gorm `->`, `<-:false` or `<-:update`), so the database fills it with its default, and `Update` leaves out one that is not updatable (`readonly`, gorm `->`, `<-:false` or `<-:create`) and every primary-key column, since the key identifies the row and is never rewritten. A composite key is never auto-increment: `Insert` writes each of its parts. `Insert`, `Upsert` and `Update` return an error for a nil `*T`. The `Update[T]` builder below sets exactly the columns you name. `Get` and `Delete` also take one value per key column for a composite key, in declaration order — `repo.Get(ctx, tenantID, code)`.
 
 ## Bulk insert
 

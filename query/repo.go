@@ -26,6 +26,9 @@ func NewRepo[T any](sess liteorm.Session) *Repo[T] { return &Repo[T]{sess: sess}
 // whose permissions exclude creates (orm readonly, gorm -> or <-:false,
 // update-only <-:update), which the database fills with its default.
 func (r *Repo[T]) Insert(ctx context.Context, v *T) error {
+	if err := nilModel("Insert", v); err != nil {
+		return err
+	}
 	cols := scan.CreateColumns[T]()
 	row, err := scan.EncodeValues(v, cols)
 	if err != nil {
@@ -114,6 +117,9 @@ func (s *sliceRowSource[T]) Err() error { return nil }
 // inserted (such as the auto-increment primary key); on MySQL a DoNothing with
 // no conflict column.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
+	if err := nilModel("Upsert", v); err != nil {
+		return err
+	}
 	cols := scan.CreateColumns[T]()
 	update := oc.Update
 	if !oc.Nothing {
@@ -342,14 +348,18 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 }
 
 // Update writes v's updatable columns to the row identified by its primary key:
-// not the auto-increment key, and not a field whose permissions exclude updates
-// (orm readonly, gorm -> or <-:false, create-only <-:create).
+// not a primary-key column (the key identifies the row; it is never rewritten),
+// and not a field whose permissions exclude updates (orm readonly, gorm -> or
+// <-:false, create-only <-:create).
 func (r *Repo[T]) Update(ctx context.Context, v *T) error {
+	if err := nilModel("Update", v); err != nil {
+		return err
+	}
 	pks, err := scan.RequirePK[T]("Update")
 	if err != nil {
 		return fmt.Errorf("query: %w", err)
 	}
-	cols := scan.UpdateColumns[T]()
+	cols := slices.DeleteFunc(scan.UpdateColumns[T](), func(c string) bool { return slices.Contains(pks, c) })
 	vals, err := scan.EncodeValues(v, cols)
 	if err != nil {
 		return err
@@ -423,6 +433,14 @@ func (o OnConflictSpec) DoNothing() OnConflictSpec {
 	o.Update = nil
 	o.Nothing = true
 	return o
+}
+
+// nilModel returns the error for a Repo write verb handed a nil *T.
+func nilModel[T any](verb string, v *T) error {
+	if v != nil {
+		return nil
+	}
+	return fmt.Errorf("query: %s: nil *%T", verb, *new(T))
 }
 
 func subtract(all, remove []string) []string {
