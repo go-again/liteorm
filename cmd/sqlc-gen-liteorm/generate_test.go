@@ -243,3 +243,17 @@ func TestGenerateRejectsClashingQueryNames(t *testing.T) {
 		}
 	}
 }
+
+// A result column a struct tag can't name is an error naming the query, never a
+// field that reads another column.
+func TestGenerateRejectsUntaggableColumns(t *testing.T) {
+	for _, name := range []string{"x,pk", "a`b", " a", "-"} {
+		_, err := generate(&plugin.GenerateRequest{Queries: []*plugin.Query{{
+			Name: "Odd", Cmd: ":many", Text: "SELECT 1",
+			Columns: []*plugin.Column{col("id", "bigint", true), col(name, "text", true)},
+		}}})
+		if err == nil || !strings.Contains(err.Error(), strconv.Quote(name)) || !strings.Contains(err.Error(), "Odd") {
+			t.Errorf("column %q: %v, want an error naming the query and the column", name, err)
+		}
+	}
+}

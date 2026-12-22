@@ -122,6 +122,11 @@ func resultFor(q *plugin.Query) (cmd gen.QueryCmd, result string, fields []gen.F
 	if dup := duplicateColumn(cols); dup != "" {
 		return "", "", nil, fmt.Errorf("sqlc-gen-liteorm: query %s returns more than one column named %q; rows are read into the row struct by column name, so give each its own name with an alias (a.%s AS a_%s)", q.GetName(), dup, dup, dup)
 	}
+	for _, c := range cols {
+		if name := c.GetName(); strings.ContainsAny(name, ",`") || strings.TrimSpace(name) != name || name == "-" {
+			return "", "", nil, fmt.Errorf("sqlc-gen-liteorm: query %s returns a column named %q, which a struct tag can't name; rename it with an alias", q.GetName(), name)
+		}
+	}
 	return cmd, q.GetName() + "Row", rowFields(cols), nil
 }
 

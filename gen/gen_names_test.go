@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -239,6 +240,22 @@ func TestWriteColumnsRejectsDuplicateDeclarations(t *testing.T) {
 		var buf bytes.Buffer
 		if err := WriteColumns(&buf, "models", models...); err == nil || buf.Len() != 0 {
 			t.Errorf("%s: WriteColumns = %v (wrote %d bytes), want an error and nothing written", name, err, buf.Len())
+		}
+	}
+}
+
+// A column a db tag can't name is an error for WriteModels, never a tag that
+// names another column or adds an option. WriteColumns has no tags and takes it.
+func TestWriteModelsRejectsUntaggableColumns(t *testing.T) {
+	for _, col := range []string{"x,pk", "a`b", " a", "-", ""} {
+		m := Model{GoName: "Odd", Table: "odd", Fields: []Field{{GoName: "X", Column: col, GoType: "string"}}}
+		var buf bytes.Buffer
+		err := WriteModels(&buf, "models", m)
+		if err == nil || !strings.Contains(err.Error(), strconv.Quote(col)) || buf.Len() != 0 {
+			t.Errorf("WriteModels with column %q = %v (wrote %d bytes), want an error naming it", col, err, buf.Len())
+		}
+		if err := WriteColumns(&buf, "models", m); err != nil {
+			t.Errorf("WriteColumns with column %q = %v", col, err)
 		}
 	}
 }

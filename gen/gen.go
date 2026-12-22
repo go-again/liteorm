@@ -297,13 +297,16 @@ func WriteColumns(w io.Writer, pkg string, models ...Model) error {
 // which would clash with the method, is an error too (FromDB names such a
 // column TableName2). Each field carries a db tag with its column, and pk for
 // a primary-key column FromDB found.
+//
+// A column whose name a db tag can't carry (one with a comma, a backtick or
+// surrounding spaces, or named "-") is an error.
 func WriteModels(w io.Writer, pkg string, models ...Model) error {
 	return emit(w, pkg, models, true)
 }
 
-// checkFields reports a field of m whose name the emitted declarations can't
-// use: not an exported identifier, repeated, or, with withStruct, the name of
-// the struct's TableName method.
+// checkFields reports a field of m the emitted declarations can't hold: one
+// whose name is not an exported identifier, is repeated or, with withStruct, is
+// the name of the struct's TableName method or whose column a db tag can't name.
 func checkFields(m Model, withStruct bool) error {
 	seen := map[string]bool{}
 	for _, f := range m.Fields {
@@ -314,10 +317,21 @@ func checkFields(m Model, withStruct bool) error {
 			return fmt.Errorf("gen: model %s: two fields are named %s", m.GoName, f.GoName)
 		case withStruct && f.GoName == modelTableNameMethod:
 			return fmt.Errorf("gen: model %s: field %s (column %q) clashes with the TableName method WriteModels declares", m.GoName, f.GoName, f.Column)
+		case withStruct && !taggable(f.Column):
+			return fmt.Errorf("gen: model %s: a struct tag can't name column %q (field %s); map that table with a hand-written model or rename the column", m.GoName, f.Column, f.GoName)
 		}
 		seen[f.GoName] = true
 	}
 	return nil
+}
+
+// taggable reports whether a db tag in a raw string literal can name column and
+// be read back as that name: a comma would start the tag's options, "-" would
+// leave the field out, spaces around the name are trimmed, and a backtick ends
+// the literal.
+func taggable(column string) bool {
+	name, _ := scan.ParseList(column)
+	return name == column && name != "" && name != scan.ColumnSkip && !strings.Contains(name, "`")
 }
 
 // bannerName is the generator this package names in the banner of its files.

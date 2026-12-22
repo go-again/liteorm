@@ -370,7 +370,7 @@ func appendGormOption(tag *ast.BasicLit, opt string) string {
 		}
 		out = append(out, fmt.Sprintf("%s:%q", p.key, v))
 	}
-	return "`" + strings.Join(out, " ") + "`"
+	return tagLiteral(strings.Join(out, " "))
 }
 
 // isTimeType reports whether t is time.Time, *time.Time or sql.NullTime,
@@ -1027,7 +1027,17 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 	return opt, dropped
 }
 
-// rewriteTag rebuilds the raw struct-tag literal (with backticks), replacing the
+// tagLiteral returns the Go literal of a struct tag: a raw string, or an
+// interpreted one when the tag holds something a raw string can't, such as a
+// backtick.
+func tagLiteral(tag string) string {
+	if strconv.CanBackquote(tag) {
+		return "`" + tag + "`"
+	}
+	return strconv.Quote(tag)
+}
+
+// rewriteTag rebuilds the struct-tag literal (see tagLiteral), replacing the
 // gorm and orm keys with one orm:"ormContent", at the first of their positions,
 // and preserving any other keys (json, …). When ormContent is empty both keys
 // are dropped.
@@ -1055,7 +1065,7 @@ func rewriteTag(tag *ast.BasicLit, ormContent string) string {
 	if len(out) == 0 {
 		return ""
 	}
-	return "`" + strings.Join(out, " ") + "`"
+	return tagLiteral(strings.Join(out, " "))
 }
 
 type tagPair struct{ key, value string }

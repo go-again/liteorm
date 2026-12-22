@@ -1240,7 +1240,7 @@ func TestPortSourceKeepsGormTagForCommaValues(t *testing.T) {
 		t.Errorf("Kind check = %q", kind.Check)
 	}
 	sess := &catalogSession{}
-	if err := orm.AutoMigrateAll(context.Background(), sess, reflect.New(reflect.StructOf(fields)).Interface()); err != nil {
+	if err := orm.AutoMigrateAll(context.Background(), sess, []any{reflect.New(reflect.StructOf(fields)).Interface()}); err != nil {
 		t.Fatal(err)
 	}
 	if len(sess.execs) == 0 || !strings.Contains(sess.execs[0], "decimal(10,2)") {
@@ -1592,6 +1592,35 @@ func TestPortSourceAutoTimeByName(t *testing.T) {
 	} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("ported source missing %q\n%s", want, out)
+		}
+	}
+}
+
+// A tag value holding a backtick, which only an interpreted string literal can
+// carry, is ported to one too: the output parses and reads back the same value.
+func TestRewriteTagBacktick(t *testing.T) {
+	src := &ast.BasicLit{Kind: token.STRING, Value: "\"json:\\\"n`x\\\" gorm:\\\"column:name;default:a`b\\\"\""}
+	for name, lit := range map[string]string{
+		"orm tag":  rewriteTag(src, "name,default:a`b"),
+		"gorm tag": appendGormOption(src, "autoCreateTime"),
+	} {
+		f, err := parser.ParseFile(token.NewFileSet(), "x.go", "package x\ntype T struct{ Name string "+lit+" }", 0)
+		if err != nil {
+			t.Fatalf("%s: %s does not parse: %v", name, lit, err)
+		}
+		var got reflect.StructTag
+		ast.Inspect(f, func(n ast.Node) bool {
+			if fd, ok := n.(*ast.Field); ok && fd.Tag != nil {
+				v, err := strconv.Unquote(fd.Tag.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = reflect.StructTag(v)
+			}
+			return true
+		})
+		if got.Get("json") != "n`x" || !strings.Contains(got.Get("orm")+got.Get("gorm"), "default:a`b") {
+			t.Errorf("%s reads back as %q", name, got)
 		}
 	}
 }
