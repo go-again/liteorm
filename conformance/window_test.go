@@ -17,7 +17,7 @@ type Sale struct {
 
 func (Sale) TableName() string { return "sales" }
 
-// TestWindowAndScalarSubqueryLive exercises the Phase-5 projection expressions —
+// TestWindowAndScalarSubqueryLive exercises the projection expressions —
 // window functions and a scalar subquery in the SELECT list — against a live
 // database, including placeholder renumbering across the projection and the WHERE.
 func TestWindowAndScalarSubqueryLive(t *testing.T) {

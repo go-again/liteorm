@@ -9,7 +9,7 @@ import (
 	"liteorm.org/query"
 )
 
-// TestWriteBuildersLive exercises the Phase-4 write builders against a live
+// TestWriteBuildersLive exercises the write builders against a live
 // database: WHERE-based Update/Delete, RETURNING into typed rows, and a correlated
 // UPDATE … FROM (which doubles as the set-many-rows-to-different-values pattern).
 // Models Person/Order2 come from complexquery_test.go.

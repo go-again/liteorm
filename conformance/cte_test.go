@@ -17,7 +17,7 @@ type Cat struct {
 
 func (Cat) TableName() string { return "cats" }
 
-// TestCTEAndSubqueryFromLive exercises the Phase-3 structural additions —
+// TestCTEAndSubqueryFromLive exercises the structural additions —
 // recursive CTEs, derived-table FROM, and join-on-subquery — against a live
 // database, proving they execute (not just render).
 func TestCTEAndSubqueryFromLive(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"liteorm.org/query"
 )
 
-// TestTypedClausesLive exercises the Phase-1 typed clause builder (Order, typed
+// TestTypedClausesLive exercises the typed clause builder (Order, typed
 // GroupBy, scalar aggregates, and the Into projection) against a live database —
 // proving they execute, not just render. Models Person/Order2 come from
 // complexquery_test.go.
