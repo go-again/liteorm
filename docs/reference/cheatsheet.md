@@ -64,6 +64,7 @@ Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedInd
 | Project / scalar | `Project` · `query.Pluck(ctx, b, col)` → `[]V` · `query.Into[T,R](ctx, b, fields...)` |
 | Aggregates | `query.Sum/Avg/Min/Max/CountCol(ctx, b, col)` · `SumAs`/`AvgAs`/... in `Into` |
 | Window / scalar subq | `RowNumber`/`Rank`/`DenseRank`/`Lag`/`Lead`/`WindowSum`...`.Over(query.NewWindow()..., alias)` · `ScalarSubquery` |
+| Query plan | `ExplainPlan(ctx)` → `*liteorm.Plan` (SQLite, local or remote; else `ErrUnsupported`) · `liteorm.ExplainPlan(ctx, sess, sql, args...)` · `sqlite.ExplainPlanNative` — see [query plans](../guides/performance.md#inspecting-a-query-plan) |
 
 Predicates: `query.Col[V]("col").Eq/Ne/Gt/Ge/Lt/Le/In/NotIn/Like/IsNull/IsNotNull` · `query.And/Or/Not` · `Exists`/`NotExists` · `query.JSON(...).Key(...)` (key extraction on SQLite and Postgres; `.ContainsJSON` on Postgres) / Postgres `query.Array[E](...)` (`ContainsAll` · `ContainedBy` · `Overlaps` · `Has`).
 

@@ -52,7 +52,7 @@ Soft-deleted rows drop out of results automatically — the searcher loads throu
 
 Both front-ends lower to the same `orm.SearchIndex`:
 
-- A `SearchIndexes() []orm.SearchIndex` method is the typed, full-power form — multi-column full-text, per-column BM25 weights (`WithWeights`), and the tokenizer/prefix/detail options.
+- A `SearchIndexes() []orm.SearchIndex` method is the typed, full-power form — multi-column full-text, per-column BM25 weights (`WithWeights`), the tokenizer (`WithTokenizer("porter unicode61")`), prefix indexes for fast prefix queries (`WithPrefix(2, 3)`, one FTS5 prefix index per length) and the detail level (`WithDetail`).
 - Struct tags cover the common single-field case: `vec:"dim=384;metric=cosine"` on the embedding field, or `fts:"tokenize=porter unicode61"` on a text field. (`fts5:` is accepted as an alias.)
 
 A tag is a `;`-separated list of `key=value` options. The keys are:
@@ -88,7 +88,7 @@ if err := search.Rebuild[Article](ctx, db); err != nil { // indexes the rows alr
 }
 ```
 
-A full-text index is rebuilt by FTS5 from the base table's text columns. A trigger-synced vector index is emptied and refilled from its stored embedding column (a row whose embedding is NULL gets no entry, and an entry whose row is gone is dropped). A hook-synced vector index has no stored embedding to rebuild from and is left as it is: save the rows with their embeddings through the ORM to index them. `Rebuild` joins the transaction when you pass one, and works on a remote session too. Run it again after rows were written with the sync triggers dropped (`sqlite.DropTriggers`).
+A full-text index is rebuilt by FTS5 from the base table's text columns. A trigger-synced vector index is emptied and refilled from its stored embedding column (a row whose embedding is NULL gets no entry, and an entry whose row is gone is dropped). A hook-synced vector index has no stored embedding to rebuild from and is left as it is: save the rows with their embeddings through the ORM to index them. `Rebuild` joins the transaction when you pass one, and works on a remote session too. Run it again after rows were written with the sync triggers dropped. That is the fast path for a bulk load into a trigger-synced index: a sidecar's triggers are named after it with `_ai`, `_ad` and `_au` (`article_fts_ai` …), `sqlite.DropTriggers(ctx, db, names...)` drops them by name (a name that doesn't exist is skipped), and after the load `orm.AutoMigrate` creates them again and `search.Rebuild` indexes the loaded rows.
 
 ## Query builders
 

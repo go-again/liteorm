@@ -16,12 +16,25 @@ One library, **two front-ends over one core**: an explicit, generics-first **`qu
 
 ```go
 import (
+	"context"
+
 	"liteorm.org/dialect/sqlite"
+	"liteorm.org/orm"
 	"liteorm.org/query"
 )
 
-db, _ := sqlite.Open("app.db")
+type Product struct {
+	ID       int64
+	Name     string
+	Category string
+	Price    float64
+}
+
+ctx := context.Background()
+db, _ := sqlite.Open(ctx, "app.db")
 defer db.Close()
+
+_ = orm.AutoMigrate[Product](ctx, db) // create the table (or bring your own schema)
 
 books, _ := query.Select[Product](db).
 	Filter(query.And(
@@ -128,7 +141,7 @@ Full walkthrough in **[Getting started](docs/getting-started.md)**.
 
 | Coming from | Path |
 |---|---|
-| **gorm** | your `gorm:"..."`-tagged models work in `orm` unchanged; run [`gen.PortSource`](docs/guides/codegen.md) to rewrite them to native `orm:"..."` tags and drop the gorm dependency. Differences: eager loading is explicit (`Load`), and soft delete uses tri-state scopes. |
+| **gorm** | `orm` reads your `gorm:"..."` tags as they are; table names and the column names of untagged acronym fields follow the naming strategy, so to open a database gorm created call `orm.UseNamingStrategy(orm.GormNaming)` or give each model a `TableName()` (see [names](docs/guides/from-gorm.md#names-opening-a-gorm-database)). Run [`gen.PortSource`](docs/guides/codegen.md) to rewrite the models to native `orm:"..."` tags and drop the gorm dependency. Differences: eager loading is explicit (`Load`), and soft delete uses tri-state scopes. |
 | **sqlc** | keep your annotated `.sql` files — the [`sqlc-gen-liteorm`](docs/guides/codegen.md) plugin emits LiteORM runtime functions from them; or use LiteORM's own annotated-SQL generator. |
 | **database/sql** | open a backend, then use `query.Raw[T]` for existing SQL and adopt the builder / ORM incrementally on the same `*sql`-backed connection. |
 

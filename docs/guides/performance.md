@@ -57,6 +57,28 @@ if ok {
 
 The signature is `Stats() (PoolStats, bool)`; the `bool` is `false` for a backend whose driver exposes no pool. `PoolStats` mirrors `database/sql.DBStats` field-for-field — `MaxOpenConnections`, `OpenConnections`, `InUse`, `Idle`, `WaitCount`, `WaitDuration`, and the idle/lifetime-close counters — and it is reported uniformly whether the backend is `database/sql`-based (SQLite, MySQL, SQL Server) or the pgx pool (Postgres). A rising `WaitCount` / `WaitDuration` means the pool is a bottleneck: raise the max-open limit or shorten the work holding connections. Sample it on an interval; it's a cheap snapshot, not an event stream.
 
+## Inspecting a query plan
+
+To see whether a query uses an index, ask for its plan instead of guessing. `SelectBuilder.ExplainPlan` builds the same SQL `All` would run and returns its plan without running the query; `liteorm.ExplainPlan(ctx, sess, sql, args...)` does the same for a SQL string you wrote:
+
+```go
+plan, err := query.Select[User](db).
+	Filter(query.Col[string]("city").Eq("Oslo")).
+	OrderBy(query.Asc(query.Col[string]("name"))).
+	ExplainPlan(ctx)
+if err != nil {
+	return err
+}
+fmt.Println(plan)
+// QUERY PLAN
+// |--SEARCH user USING INDEX ix_user_city (city=?)
+// `--USE TEMP B-TREE FOR ORDER BY
+```
+
+The result is a `*liteorm.Plan`: a tree of `PlanNode`s (`ID`, `Parent`, `Detail`, `Children`) whose `String` renders it the way the sqlite3 shell does. A `SCAN` of a large table where you expected a `SEARCH … USING INDEX`, or a `USE TEMP B-TREE` for an `ORDER BY`, is the usual sign that an [index](indexes-constraints.md) is missing.
+
+Query plans are a SQLite feature here. Both calls run `EXPLAIN QUERY PLAN` as ordinary SQL through the session, so they work on a local SQLite database, inside a transaction, and on a remote [quicSQL](quicsql.md) session. On Postgres, MySQL and SQL Server they return an error matching `liteorm.ErrUnsupported` before any SQL runs; run that server's own `EXPLAIN` through [`query.Raw`](query-raw.md) there. On a local SQLite database, `sqlite.ExplainPlanNative(ctx, db, sql, args...)` returns the same `*liteorm.Plan` by preparing the statement once and switching it to plan mode, with no second prepare; it needs SQLite 3.46 or newer and refuses any other session with an error wrapping `sqlite.ErrUnsupportedBackend`.
+
 ## SQLite pragma and WAL tuning
 
 `sqlite.Open` already applies a production preset: WAL journal mode, a 5-second busy timeout, and foreign-key enforcement (`gosqlite.RecommendedPragmas()`), and it begins read-write transactions with `BEGIN IMMEDIATE`. WAL is the important one for concurrency — it lets readers proceed while a writer is active, which the default rollback journal does not. For most applications the default is the right choice and needs no tuning.
