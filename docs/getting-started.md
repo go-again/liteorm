@@ -125,7 +125,7 @@ Details in [Transactions](guides/transactions.md).
 Constraint and not-found errors map to the same sentinels on every backend, so you write the check once:
 
 ```go
-if errors.Is(err, liteorm.ErrUniqueViolation) { /* ... */ }
+if errors.Is(err, liteorm.ErrUnique) { /* ... */ }
 if errors.Is(err, liteorm.ErrNoRows)          { /* ... */ }
 ```
 

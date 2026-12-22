@@ -29,7 +29,7 @@ Either way, point your assistant at **[`skills/using-liteorm`](../../skills/usin
 | [`using-liteorm`](../../skills/using-liteorm/SKILL.md) | Starting out: choosing `query` vs `orm`, opening a backend, first CRUD, the shared Session/transaction model. |
 | [`query-builder`](../../skills/query-builder/SKILL.md) | Writing explicit, typed queries: predicates, joins, unions, subqueries, `EXISTS`, `Iter` streaming, `Pluck`, aggregates, `Raw`, the `query.Repo`. |
 | [`orm-models`](../../skills/orm-models/SKILL.md) | Defining declarative models: structs + tags, `AutoMigrate`, the `orm.Repo`, associations (Load/Attach), hooks, soft delete. |
-| [`migrations`](../../skills/migrations/SKILL.md) | Evolving a schema: additive `AutoMigrate`, reviewable `GenerateMigration`/`Diff`, the migrate runner (`Load`/`New`/`Up`/`Down`), `WritePair`. |
+| [`migrations`](../../skills/migrations/SKILL.md) | Evolving a schema: additive `AutoMigrate`, reviewable `GenerateMigration`/`Diff`, the migrate runner (`Load`/`New`/`Up`/`Rollback`), `WritePair`. |
 | [`codegen`](../../skills/codegen/SKILL.md) | Generating typed code: columns from a Go type, models from a live DB, typed Go from annotated SQL, the sqlc plugin, the gorm porter. |
 | [`porting-from-gorm`](../../skills/porting-from-gorm/SKILL.md) | Migrating a gorm codebase: running on gorm tags as-is, rewriting to native `orm` tags, and adjusting for what differs. |
 | [`sqlite-search`](../../skills/sqlite-search/SKILL.md) | Adding SQLite vector (sqlite-vec), full-text (FTS5), or hybrid (RRF) search. |

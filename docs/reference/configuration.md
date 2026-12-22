@@ -9,7 +9,7 @@ The options are functions of type `liteorm.Option`. They are portable — the sa
 | Option | Signature | Effect | Default |
 | --- | --- | --- | --- |
 | `WithLogger` | `WithLogger(l *slog.Logger) Option` | Sets the `slog.Logger` for statement logging. Every statement logs at debug level, so logging is silent unless `l` is enabled for `slog.LevelDebug`. A `nil` logger is replaced with a discard handler. | `slog.Default()` |
-| `WithSQLArgs` | `WithSQLArgs(v bool) Option` | Controls whether bind-argument values appear in statement logs. Pass `false` to log only the argument count when values may be sensitive. Redacts the log only — not observers. | `true` |
+| `WithLogArgs` | `WithLogArgs(v bool) Option` | Controls whether bind-argument values appear in statement logs. Pass `false` to log only the argument count when values may be sensitive. Redacts the log only — not observers. | `true` |
 | `WithObserver` | `WithObserver(o ...Observer) Option` | Registers observers invoked around every statement on the DB and on any transaction started from it — the seam for tracing, metrics, or audit. Multiple `WithObserver` options accumulate in registration order. Observers run independently of the log level. | none |
 | `WithPool` | `WithPool(maxOpen, maxIdle int, maxLifetime time.Duration) Option` | Sizes the connection pool: at most `maxOpen` open connections, at most `maxIdle` idle ones, each closed after `maxLifetime`. A zero or negative value leaves that setting as it was. `maxIdle` has no effect on Postgres, whose pgx pool has no idle cap. The last `WithPool` wins. | the driver's pool settings |
 
@@ -30,14 +30,14 @@ h := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}
 db, err := sqlite.Open("app.db", liteorm.WithLogger(slog.New(h)))
 ```
 
-### WithSQLArgs
+### WithLogArgs
 
 Bind-argument values are shown by default, which is what makes a logged statement traceable. When a statement carries secrets — a password hash, a token — pass `false` so the log records the argument count instead of the values.
 
 ```go
 db, err := sqlite.Open("app.db",
 	liteorm.WithLogger(logger),
-	liteorm.WithSQLArgs(false), // log "3 args", never the values
+	liteorm.WithLogArgs(false), // log "3 args", never the values
 )
 ```
 
@@ -75,7 +75,7 @@ The constructed `*liteorm.DB` exposes what it was configured with, which is hand
 
 ```go
 db.Logger()   // the *slog.Logger in use
-db.LogArgs()  // the WithSQLArgs setting (true by default)
+db.LogArgs()  // the WithLogArgs setting (true by default)
 db.Dialect()  // the backend's dialect
 ```
 
@@ -86,5 +86,5 @@ A transaction started from the DB (a `*liteorm.BoundTx`) carries the same logger
 - [Backends](backends.md) — per-backend `Open`, DSN shapes, and the capability matrix.
 - [Connecting to a database](../guides/connecting.md) — opening a database step by step.
 - [Observability](../guides/observability.md) — metrics and tracing through `WithObserver`.
-- [Logging](../guides/logging.md) — the `log/slog` statement log and `WithSQLArgs` redaction.
+- [Logging](../guides/logging.md) — the `log/slog` statement log and `WithLogArgs` redaction.
 - Full API: [`liteorm.org`](https://pkg.go.dev/liteorm.org).

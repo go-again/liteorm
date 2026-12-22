@@ -20,6 +20,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqlerr"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/unsupported"
 )
 
 // Open creates a pgx connection pool for dsn, connects to the server, and
@@ -190,22 +191,22 @@ func (c *conn) Stats() liteorm.PoolStats {
 }
 
 // pgTxOpts maps o to pgx options. An unknown isolation level is an error, and
-// so is LevelSnapshot: Postgres has no SNAPSHOT level apart from the standard
+// so is IsoSnapshot: Postgres has no SNAPSHOT level apart from the standard
 // ones.
 func pgTxOpts(o liteorm.TxOptions) (pgx.TxOptions, error) {
 	var opt pgx.TxOptions
 	switch o.IsoLevel {
-	case liteorm.LevelDefault:
-	case liteorm.LevelSerializable:
+	case liteorm.IsoDefault:
+	case liteorm.IsoSerializable:
 		opt.IsoLevel = pgx.Serializable
-	case liteorm.LevelRepeatableRead:
+	case liteorm.IsoRepeatableRead:
 		opt.IsoLevel = pgx.RepeatableRead
-	case liteorm.LevelReadCommitted:
+	case liteorm.IsoReadCommitted:
 		opt.IsoLevel = pgx.ReadCommitted
-	case liteorm.LevelReadUncommitted:
+	case liteorm.IsoReadUncommitted:
 		opt.IsoLevel = pgx.ReadUncommitted
-	case liteorm.LevelSnapshot:
-		return opt, errors.New("postgres: snapshot isolation is not supported")
+	case liteorm.IsoSnapshot:
+		return opt, unsupported.Mark(errors.New("postgres: snapshot isolation is not supported"))
 	default:
 		return opt, fmt.Errorf("postgres: unknown isolation level %q", o.IsoLevel)
 	}
@@ -285,7 +286,7 @@ const (
 
 // sentinelByState maps a SQLSTATE to its liteorm sentinel.
 var sentinelByState = map[string]error{
-	stateUniqueViolation:     liteorm.ErrUniqueViolation,
+	stateUniqueViolation:     liteorm.ErrUnique,
 	stateForeignKeyViolation: liteorm.ErrForeignKey,
 	stateNotNullViolation:    liteorm.ErrNotNull,
 	stateCheckViolation:      liteorm.ErrCheck,

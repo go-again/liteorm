@@ -20,8 +20,8 @@ func TestNormalizeError(t *testing.T) {
 			t.Errorf("number %d: message %q, want %q", num, got.Error(), w)
 		}
 	}
-	check(2627, "", liteorm.ErrUniqueViolation)
-	check(2601, "", liteorm.ErrUniqueViolation)
+	check(2627, "", liteorm.ErrUnique)
+	check(2601, "", liteorm.ErrUnique)
 	check(515, "", liteorm.ErrNotNull)
 	check(1205, "", liteorm.ErrDeadlock)
 	check(1222, "Lock request time out period exceeded.", liteorm.ErrLockTimeout)

@@ -39,7 +39,7 @@ defer db.Close()
 | MySQL | `mysql.Open(ctx, dsn, ...opts)` — forces `clientFoundRows` and `parseTime`; keep the driver's `loc` at its UTC default |
 | SQL Server | `mssql.Open(ctx, dsn, ...opts)` — binds every `time.Time` argument in UTC |
 
-`opts` are portable `liteorm.Option`s: `WithLogger`, `WithSQLArgs`, `WithObserver`, and `WithPool(maxOpen, maxIdle, maxLifetime)` to size the connection pool on every backend (a zero value keeps the driver's or the DSN's setting; Postgres has no idle cap, so `maxIdle` has no effect there).
+`opts` are portable `liteorm.Option`s: `WithLogger`, `WithLogArgs`, `WithObserver`, and `WithPool(maxOpen, maxIdle, maxLifetime)` to size the connection pool on every backend (a zero value keeps the driver's or the DSN's setting; Postgres has no idle cap, so `maxIdle` has no effect there).
 
 ## First CRUD
 
@@ -113,7 +113,7 @@ Nested `tx.Begin(ctx)` opens a savepoint; `Rollback` undoes just that savepoint.
 
 ```go
 errors.Is(err, liteorm.ErrNoRows)          // also sql.ErrNoRows
-errors.Is(err, liteorm.ErrUniqueViolation)
+errors.Is(err, liteorm.ErrUnique)
 errors.Is(err, liteorm.ErrForeignKey)
 errors.Is(err, liteorm.ErrNotNull)
 errors.Is(err, liteorm.ErrCheck)
@@ -122,6 +122,7 @@ errors.Is(err, liteorm.ErrSerialization)
 errors.Is(err, liteorm.ErrLockTimeout)
 liteorm.IsRetryable(err) // any of the three above: roll back and retry
 errors.Is(err, liteorm.ErrReadOnly)       // write in a read-only tx or database; not retryable
+errors.Is(err, liteorm.ErrUnsupported)    // the backend/dialect can't do this (RETURNING on MySQL, DISTINCT ON off Postgres, …); refused before any SQL runs
 ```
 
 ## Deeper

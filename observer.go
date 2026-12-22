@@ -52,7 +52,7 @@ func (op QueryOp) Message() string {
 type QueryEvent struct {
 	Op  QueryOp // OpQuery or OpExec
 	SQL string  // the SQL text, with the dialect's placeholders
-	// Args is the bind arguments, always the real values — WithSQLArgs(false)
+	// Args is the bind arguments, always the real values — WithLogArgs(false)
 	// redacts arguments in the statement LOG only, not here. An observer that
 	// forwards Args to a tracing/metrics/audit sink must redact sensitive values
 	// itself.
@@ -75,7 +75,10 @@ type QueryEvent struct {
 // any transaction started from it, and on any handle pinned to one of its
 // connections (DB.RunPinned, and a backend's pinning accessors such as sqlite.Pin).
 type Observer interface {
+	// BeforeQuery runs before the statement; the context it returns is passed
+	// on to the statement and to AfterQuery.
 	BeforeQuery(ctx context.Context, ev *QueryEvent) context.Context
+	// AfterQuery runs after the statement, with ev's Duration, Rows and Err set.
 	AfterQuery(ctx context.Context, ev *QueryEvent)
 }
 

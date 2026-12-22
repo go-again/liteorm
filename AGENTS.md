@@ -36,7 +36,7 @@ internal/sqladapter/  shared database/sql → core adapter (sqlite/mysql/mssql)
 internal/sqlerr/  shared driver-error → sentinel classification (each backend's code table)
 query/            Select[T], predicates, subqueries, JSON/array ops, Repo[T], Raw[T]
 orm/              schema, indexes, AutoMigrate (incl. table adoption), Repo, relations, Load, hooks, soft delete, introspect
-migrate/          the migration runner (Load, Up/Down, WritePair, splitStatements)
+migrate/          the migration runner (Load, Up/Rollback, WritePair, splitStatements)
 codec/            field codecs (json, gob, unixtime, Register) applied by the shared scan layer
 log/              the slog handler behind liteorm's query logging
 ```

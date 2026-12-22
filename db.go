@@ -70,11 +70,11 @@ func WithLogger(l *slog.Logger) Option {
 	return func(db *DB) { db.log = l }
 }
 
-// WithSQLArgs controls whether bind-argument values are included in statement
+// WithLogArgs controls whether bind-argument values are included in statement
 // logs. Default true (values are shown, which is what makes a statement
 // traceable); pass false to log only the argument count when values may be
 // sensitive.
-func WithSQLArgs(v bool) Option { return func(db *DB) { db.logArgs = v } }
+func WithLogArgs(v bool) Option { return func(db *DB) { db.logArgs = v } }
 
 // WithObserver registers observers invoked around every statement on the DB, on
 // any transaction started from it, and on any handle pinned to one of its
@@ -82,7 +82,7 @@ func WithSQLArgs(v bool) Option { return func(db *DB) { db.logArgs = v } }
 // Observers run independently of statement logging (no log level gates them).
 // Multiple WithObserver options accumulate, in registration order. Note an
 // observer receives the real bind arguments in QueryEvent.Args regardless of
-// WithSQLArgs — that flag redacts only the statement log; redact in the observer
+// WithLogArgs — that flag redacts only the statement log; redact in the observer
 // if it forwards arguments to a sensitive sink.
 func WithObserver(o ...Observer) Option {
 	return func(db *DB) { db.observers = append(db.observers, o...) }
@@ -136,7 +136,7 @@ func (db *DB) Dialect() dialect.Dialect { return db.d }
 func (db *DB) Logger() *slog.Logger { return db.log }
 
 // LogArgs reports whether bind-argument values are included in statement logs
-// (the WithSQLArgs setting). A backend that binds a DB to a specific connection
+// (the WithLogArgs setting). A backend that binds a DB to a specific connection
 // propagates it alongside Logger, so the bound handle logs identically.
 func (db *DB) LogArgs() bool { return db.logArgs }
 
@@ -214,7 +214,7 @@ func (t *BoundTx) Dialect() dialect.Dialect { return t.d }
 func (t *BoundTx) Logger() *slog.Logger { return t.log }
 
 // LogArgs reports whether bind-argument values are included in the
-// transaction's statement logs: the WithSQLArgs setting of the DB it was
+// transaction's statement logs: the WithLogArgs setting of the DB it was
 // started from.
 func (t *BoundTx) LogArgs() bool { return t.logArgs }
 

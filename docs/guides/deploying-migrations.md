@@ -66,7 +66,7 @@ On SQLite, Postgres and SQL Server a failing step rolls back whole, so the next 
 
 ## Rollback safety
 
-`Down` rolls back the most recent step (or `DownTo(ctx, migs, target)` unwinds down to a version), running the migration's `Down` SQL. A rollback is only as safe as that `Down` script — and some forward changes have no honest inverse. A migration whose `Down` has no statements (empty, or only comments, as `WritePair` writes for an empty down) is irreversible: `Down` and `DownTo` refuse it with an error and leave the ledger at that step, so an irreversible step can't be rolled back by accident.
+`Rollback` rolls back the most recent step (or `DownTo(ctx, migs, target)` unwinds down to a version), running the migration's `Down` SQL. A rollback is only as safe as that `Down` script — and some forward changes have no honest inverse. A migration whose `Down` has no statements (empty, or only comments, as `WritePair` writes for an empty down) is irreversible: `Rollback` and `DownTo` refuse it with an error and leave the ledger at that step, so an irreversible step can't be rolled back by accident.
 
 Two cautions worth internalizing: a `Down` that drops a column added by its `Up` will discard any data written to that column since — reversibility of *schema* is not reversibility of *data*. And in production, rolling forward to a fix is usually safer than rolling back, because `Down` runs against data the old schema may not have anticipated. Treat `Down` as a development and staging convenience and a genuine-emergency escape hatch, and prefer a new forward migration for routine corrections. Where a `Down` genuinely can't restore prior state, leave it empty on purpose — an explicit irreversible step is more honest than a lossy one that looks reversible.
 

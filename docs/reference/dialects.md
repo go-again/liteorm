@@ -52,7 +52,7 @@ A MySQL table created with `DATETIME` (whole seconds, rounded) or `BLOB` (64 KiB
 
 ## Feature flags
 
-A dialect advertises a bitset of optional capabilities. The query builder consults these to choose a code path — and predicates gated to a feature (JSON key extraction, Postgres JSONB containment, array operators) refuse to build against a dialect that lacks it, so a mistake is a build-time failure rather than opaque SQL. The flags are:
+A dialect advertises a bitset of optional capabilities. The query builder consults these to choose a code path — and predicates gated to a feature (JSON key extraction, Postgres JSONB containment, array operators) refuse to build against a dialect that lacks it, so a mistake is a build-time failure rather than opaque SQL (an error matching `liteorm.ErrUnsupported`). Your own code asks the same way, with `sess.Dialect().Features().Has(dialect.FeatReturning)` or a type assertion to a [capability interface](#capability-interfaces). `Dialect.Name()` (`"sqlite"`, `"postgres"`, `"mysql"` for MySQL and MariaDB alike, `"mssql"`) is a label for messages and logs; don't branch on it, since a dialect's support can differ by server version under one name. The flags are:
 
 - **RETURNING / OUTPUT** — return rows from an insert or update. SQLite and Postgres use `RETURNING`; SQL Server uses the T-SQL `OUTPUT` clause.
 - **OnConflict / OnDuplicateKey / Merge** — the three upsert dialects. `ON CONFLICT ... DO UPDATE` (SQLite, Postgres), `ON DUPLICATE KEY UPDATE` (MySQL), `MERGE` (SQL Server).
@@ -73,7 +73,7 @@ A dialect advertises a bitset of optional capabilities. The query builder consul
 - **AddColumnKeyword** — `ALTER TABLE … ADD COLUMN` spells the `COLUMN` keyword (SQLite, Postgres, MySQL); T-SQL's `ALTER TABLE … ADD` takes none.
 - **AutoIncrementAfterPrimaryKey** — the autoincrement keyword follows `PRIMARY KEY` in a column definition (SQLite's `INTEGER PRIMARY KEY AUTOINCREMENT`); elsewhere it precedes it (`BIGINT IDENTITY(1,1) PRIMARY KEY`).
 - **CaseInsensitiveTableNames** — a table name matches an existing table whatever its letter case (SQLite; SQL Server under its default collation). Table adoption compares previous table names case-insensitively where this is set.
-- **SnapshotIsolation** — a `SNAPSHOT` isolation level apart from the standard four (SQL Server). `BeginTx` with `liteorm.LevelSnapshot` is an error on a dialect without it.
+- **SnapshotIsolation** — a `SNAPSHOT` isolation level apart from the standard four (SQL Server). `BeginTx` with `liteorm.IsoSnapshot` is an error on a dialect without it.
 
 - **HashComment / ExecutableComment / NestedComment / BracketQuote / BatchSeparator** — how the migration runner reads a script in the dialect's syntax: `#` starts a line comment (MySQL); `/*! … */` is SQL the server runs (MySQL); block comments nest (Postgres, SQL Server); `[name]` quotes an identifier (SQLite, SQL Server); a line holding only `GO` ends a batch that runs whole (SQL Server). See [how a step is split](../guides/migrations.md#how-a-step-is-split-into-statements).
 

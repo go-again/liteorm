@@ -356,7 +356,7 @@ func run() error {
 	// ---- Normalized errors ----
 	section("Normalized errors")
 	dupErr := repo.Insert(ctx, &Product{Name: "Laptop Pro", Category: "electronics", Price: 1, Stock: 1, Active: true, AddedAt: now})
-	fmt.Printf("  duplicate insert → errors.Is(ErrUniqueViolation) = %v\n", errors.Is(dupErr, liteorm.ErrUniqueViolation))
+	fmt.Printf("  duplicate insert → errors.Is(ErrUnique) = %v\n", errors.Is(dupErr, liteorm.ErrUnique))
 	_, missErr := repo.Get(ctx, 999999)
 	fmt.Printf("  Get(missing) → errors.Is(ErrNoRows) = %v\n", errors.Is(missErr, liteorm.ErrNoRows))
 

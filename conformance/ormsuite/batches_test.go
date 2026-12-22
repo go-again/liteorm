@@ -75,7 +75,7 @@ func TestCreateInBatchesAllOrNothing(t *testing.T) {
 	repo := orm.NewRepo[Language](DB)
 	mustCreate(t, &Language{Code: "ciba-taken", Name: "taken"})
 	langs := []*Language{{Code: "ciba-1"}, {Code: "ciba-2"}, {Code: "ciba-3"}, {Code: "ciba-taken"}}
-	if err := repo.CreateInBatches(ctx, langs, 2); !errors.Is(err, liteorm.ErrUniqueViolation) {
+	if err := repo.CreateInBatches(ctx, langs, 2); !errors.Is(err, liteorm.ErrUnique) {
 		t.Fatalf("err = %v, want a unique violation", err)
 	}
 	n, err := repo.Where("code LIKE ?", "ciba-%").Count(ctx)

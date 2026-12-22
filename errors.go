@@ -3,17 +3,23 @@ package liteorm
 import (
 	"database/sql"
 	"errors"
+
+	"liteorm.org/internal/unsupported"
 )
 
 // Typed sentinels for normalized constraint/transaction errors. Callers test
-// with errors.Is(err, liteorm.ErrUniqueViolation); each backend's normalizeError
+// with errors.Is(err, liteorm.ErrUnique); each backend's normalizeError
 // dual-wraps the sentinel and the original driver error so both errors.Is and
 // errors.As stay reachable.
 var (
-	ErrUniqueViolation = errors.New("liteorm: unique constraint violation")
-	ErrForeignKey      = errors.New("liteorm: foreign key constraint violation")
-	ErrNotNull         = errors.New("liteorm: not-null constraint violation")
-	ErrCheck           = errors.New("liteorm: check constraint violation")
+	// ErrUnique: a write broke a unique or primary-key constraint.
+	ErrUnique = errors.New("liteorm: unique constraint violation")
+	// ErrForeignKey: a write broke a foreign-key constraint.
+	ErrForeignKey = errors.New("liteorm: foreign key constraint violation")
+	// ErrNotNull: a write put NULL into a NOT NULL column.
+	ErrNotNull = errors.New("liteorm: not-null constraint violation")
+	// ErrCheck: a write broke a CHECK constraint.
+	ErrCheck = errors.New("liteorm: check constraint violation")
 	// ErrDeadlock: the database broke a deadlock by aborting this transaction
 	// (Postgres 40P01, MySQL 1213, SQL Server 1205). Retryable.
 	ErrDeadlock = errors.New("liteorm: deadlock detected")
@@ -41,6 +47,16 @@ var (
 	ErrReadOnly = errors.New("liteorm: read-only transaction or database")
 )
 
+// ErrUnsupported is matched by every error that reports an operation the
+// backend or the dialect cannot perform: ErrNoTransactions, ErrNoConnPinning,
+// and the errors for a dialect feature such as RETURNING, a set operation, an
+// isolation level or schema introspection that the dialect lacks. Those errors
+// keep their own message, naming the dialect and the feature, and match
+// ErrUnsupported under errors.Is, so portable code can branch on "not
+// available here" without matching text. It also matches the standard
+// library's errors.ErrUnsupported.
+var ErrUnsupported = unsupported.Err
+
 // ErrNoRows is returned by single-row reads that find nothing. It IS
 // database/sql.ErrNoRows so errors.Is works uniformly across backends (pgx
 // returns the same sentinel).
@@ -48,11 +64,11 @@ var ErrNoRows = sql.ErrNoRows
 
 // Classification helpers over the sentinels above — small conveniences so callers
 // can write `if liteorm.IsUniqueViolation(err)` instead of spelling out
-// errors.Is(err, liteorm.ErrUniqueViolation). Each matches anywhere in the error
+// errors.Is(err, liteorm.ErrUnique). Each matches anywhere in the error
 // chain (the normalized error dual-wraps both sentinel and driver error).
 
 // IsUniqueViolation reports whether err is a unique/primary-key constraint violation.
-func IsUniqueViolation(err error) bool { return errors.Is(err, ErrUniqueViolation) }
+func IsUniqueViolation(err error) bool { return errors.Is(err, ErrUnique) }
 
 // IsForeignKeyViolation reports whether err is a foreign-key constraint violation.
 func IsForeignKeyViolation(err error) bool { return errors.Is(err, ErrForeignKey) }
@@ -63,9 +79,9 @@ func IsNotNullViolation(err error) bool { return errors.Is(err, ErrNotNull) }
 // IsCheckViolation reports whether err is a CHECK constraint violation.
 func IsCheckViolation(err error) bool { return errors.Is(err, ErrCheck) }
 
-// IsNotFound reports whether err is the no-rows sentinel (a single-row read that
+// IsNoRows reports whether err is the no-rows sentinel (a single-row read that
 // matched nothing).
-func IsNotFound(err error) bool { return errors.Is(err, ErrNoRows) }
+func IsNoRows(err error) bool { return errors.Is(err, ErrNoRows) }
 
 // IsRetryable reports whether err is a transient transaction failure — a
 // deadlock, a serialization failure or a lock wait timeout — that is safe to

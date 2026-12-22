@@ -66,7 +66,7 @@ LiteORM keeps its core small: generic, typed APIs, reflection done once per type
 - **[Observability](docs/guides/observability.md)** — one `Observer` seam around every statement (SQL, args, timing, rows, error) for OpenTelemetry tracing, metrics, or audit, on a connection or a transaction; the built-in `slog` statement logging rides the same event.
 - **[Studio + AI](https://github.com/liteorm/studio)** — an **embedded database studio**: a browser admin GUI (browse, filter, edit, follow foreign keys, run SQL, import/export CSV·JSON·SQL) as a stdlib `http.Handler` you mount behind your own auth. **AI is built in** — natural-language → SQL, English filters, and automatic result charts via one server-side `WithAI` hook to any model. It reads your schema through LiteORM, so it knows your relations and types, and its web UI is embedded in the Go module.
 - **[Migrations](docs/guides/migrations.md)** — additive `AutoMigrate` plus a two-track model: destructive changes become a *reviewable* migration you apply through a thin runner that reads golang-migrate / goose / plain SQL files.
-- **[Normalized errors](docs/guides/errors.md)** — `ErrUniqueViolation`, `ErrForeignKey`, `ErrNotNull`, `ErrCheck`, `ErrNoRows`, `ErrDeadlock`, `ErrSerialization`, `ErrLockTimeout` — the same on SQLite, Postgres, MySQL, and SQL Server.
+- **[Normalized errors](docs/guides/errors.md)** — `ErrUnique`, `ErrForeignKey`, `ErrNotNull`, `ErrCheck`, `ErrNoRows`, `ErrDeadlock`, `ErrSerialization`, `ErrLockTimeout` — the same on SQLite, Postgres, MySQL, and SQL Server.
 - **[Code generation](docs/guides/codegen.md)** — a typed `<Model>Columns` variable of `query.Column[V]` fields for compile-time column safety, models from a live DB, SQL→typed-Go from annotated queries, a sqlc process plugin, and a gorm→LiteORM tag porter.
 - **[SQLite vector / full-text / hybrid search](docs/guides/sqlite-search.md)** — typed vector (sqlite-vec) and FTS5 search, plus reciprocal-rank-fusion **hybrid** search, keyed by your model's primary key.
 - **[At-rest encryption](docs/guides/encryption.md)** — open an encrypted SQLite database with a 32-byte key: transparent, page-level encryption (Adiantum), **pure Go — no CGo sqlcipher**. The on-disk file is ciphertext; the `query` builder, `orm`, and migrations all work unchanged above it.
@@ -117,7 +117,7 @@ Full walkthrough in **[Getting started](docs/getting-started.md)**.
 | `liteorm.org` | core: `DB` / `Session` / `Tx`, normalized error sentinels, capability interfaces (driver-free) |
 | `liteorm.org/query` | the explicit builder: `Select[T]`, typed predicates, `Repo[T]`, `Raw[T]` |
 | `liteorm.org/orm` | the declarative ORM: models, `AutoMigrate`, `Repo[T]`, associations, hooks, soft delete |
-| `liteorm.org/migrate` | the migration runner (`Load`, `Up`/`Down`, `WritePair`) |
+| `liteorm.org/migrate` | the migration runner (`Load`, `Up`/`Rollback`, `WritePair`) |
 | `liteorm.org/gen` | codegen: typed columns, models, SQL→Go, the gorm porter |
 | `liteorm.org/dialect/sqlite` | CGo-free SQLite backend, local or remote ([quicSQL](https://quicsql.net)) (+ `/search`, `/changeset` sub-packages) |
 | `liteorm.org/dialect/postgres` | native pgx backend (+ LISTEN/NOTIFY) |

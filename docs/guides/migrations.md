@@ -180,7 +180,7 @@ migs := []migrate.Migration{
 - goose- or sql-migrate-annotated single files — `-- +goose Up` / `-- +goose Down` (or `-- +migrate Up` / `-- +migrate Down`)
 - plain numbered single files — `NNN_name.sql` (up-only)
 
-Each version is defined once. Two files for one direction of a version (two up files, or `001_a.sql` and `1_b.sql`, which parse to the same version), a single file and a split pair at one version, or an up/down pair whose names differ make `Load` return an error naming both files. A `.down.sql` file with no `.up.sql` file of its version is an error naming it too: loaded alone it would record its version as applied with nothing run, and a later `Down` would run its statements. A down file or `-- +goose Down` section that holds only comments and blank lines loads as an empty `Down`, so the step is irreversible.
+Each version is defined once. Two files for one direction of a version (two up files, or `001_a.sql` and `1_b.sql`, which parse to the same version), a single file and a split pair at one version, or an up/down pair whose names differ make `Load` return an error naming both files. A `.down.sql` file with no `.up.sql` file of its version is an error naming it too: loaded alone it would record its version as applied with nothing run, and a later `Rollback` would run its statements. A down file or `-- +goose Down` section that holds only comments and blank lines loads as an empty `Down`, so the step is irreversible.
 
 A file can also opt its step out of the per-step transaction; see [steps that can't run in a transaction](#steps-that-cant-run-in-a-transaction) for the directive and the goose and sql-migrate equivalents `Load` honours.
 
@@ -203,18 +203,18 @@ m := migrate.New(sess) // or migrate.New(sess, migrate.WithTable("my_ledger"))
 
 n, err := m.Up(ctx, migs)            // apply every pending migration; n = how many ran
 n, err = m.UpTo(ctx, migs, 5)        // apply up to and including version 5
-err = m.Down(ctx, migs)              // roll back the most recent step (one)
-err = m.DownTo(ctx, migs, 2)         // roll back everything above version 2
+n, err = m.Rollback(ctx, migs)       // roll back the most recent step (one); n = 1, or 0 if none
+n, err = m.DownTo(ctx, migs, 2)      // roll back everything above version 2; n = how many
 
 ver, dirty, err := m.Version(ctx)    // current version and dirty flag
 statuses, err := m.Status(ctx, migs) // []Status{Version, Name, Applied}
 ```
 
-`Up` and `UpTo` skip already-applied versions and run pending ones in version order. `Down` requires a `Down` script with at least one statement: an irreversible step (an empty `Down`, or one holding only comments) is refused with an error, and the ledger stays at that step. `DownTo` stops at the first irreversible step the same way.
+`Up` and `UpTo` skip already-applied versions and run pending ones in version order. `Rollback` requires a `Down` script with at least one statement: an irreversible step (an empty `Down`, or one holding only comments) is refused with an error, and the ledger stays at that step. `DownTo` stops at the first irreversible step the same way.
 
 ### Versions below the ledger
 
-The ledger records one version, the last step applied, not the set of steps that ran. `Up` runs the migrations numbered above it, so a migration numbered below the applied version is never run. That happens when two branches each add a migration, say 5 and 6, and 6 is deployed before 5 is merged. Nothing tells such a migration apart from one that ran: `Status` reports it `Applied` (its version is at or below the ledger's), and a `Down` that steps back past it records its version without its up step ever having run. Number each new migration above every version a database may already have applied (a timestamp version, `20261221093000_add_email.up.sql`, keeps branches apart), and renumber a merged migration that falls below the deployed version before it ships.
+The ledger records one version, the last step applied, not the set of steps that ran. `Up` runs the migrations numbered above it, so a migration numbered below the applied version is never run. That happens when two branches each add a migration, say 5 and 6, and 6 is deployed before 5 is merged. Nothing tells such a migration apart from one that ran: `Status` reports it `Applied` (its version is at or below the ledger's), and a `Rollback` that steps back past it records its version without its up step ever having run. Number each new migration above every version a database may already have applied (a timestamp version, `20261221093000_add_email.up.sql`, keeps branches apart), and renumber a merged migration that falls below the deployed version before it ships.
 
 ### Transactional steps
 
@@ -322,11 +322,11 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 })
 ```
 
-Only meaningful on a transactional-DDL backend; MySQL commits each DDL statement regardless. Serialising concurrent runners is your transaction's concern in this mode. A no-transaction step can't be honoured inside your transaction, so `Up` and `Down` return an error before running anything when the run includes one; apply such steps with a `Migrator` on the `*liteorm.DB`.
+Only meaningful on a transactional-DDL backend; MySQL commits each DDL statement regardless. Serialising concurrent runners is your transaction's concern in this mode. A no-transaction step can't be honoured inside your transaction, so `Up`, `UpTo`, `Rollback` and `DownTo` return an error before running anything when the run includes one; apply such steps with a `Migrator` on the `*liteorm.DB`.
 
 ### The dirty flag and recovery
 
-A step that runs outside a transaction — a no-transaction step, or any step on MySQL — follows the dirty-flag protocol: the ledger is marked dirty at that version before the statements run and cleared after they all succeed. If such a step fails part-way — a statement errors, the process is killed mid-run — the ledger is left **dirty** at that version, and the next `Up`, `UpTo`, `Down` or `DownTo` refuses with a `*migrate.DirtyError` rather than layering more changes onto an unknown state.
+A step that runs outside a transaction — a no-transaction step, or any step on MySQL — follows the dirty-flag protocol: the ledger is marked dirty at that version before the statements run and cleared after they all succeed. If such a step fails part-way — a statement errors, the process is killed mid-run — the ledger is left **dirty** at that version, and the next `Up`, `UpTo`, `Rollback` or `DownTo` refuses with a `*migrate.DirtyError` rather than layering more changes onto an unknown state.
 
 Recovery is deliberate and manual, because only you know what the half-applied migration actually did to the database:
 
@@ -365,7 +365,7 @@ upPath, downPath, err := migrate.WritePair("migrations", 3, "add user columns", 
 // later: migrate.Load(...) picks up the new pair
 ```
 
-An empty `up` is an error; an empty `down` is written as a comment marking the step irreversible, which `Load` reads as an empty `Down`, so `Down` refuses the step.
+An empty `up` is an error; an empty `down` is written as a comment marking the step irreversible, which `Load` reads as an empty `Down`, so `Rollback` refuses the step.
 
 ## See also
 

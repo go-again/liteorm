@@ -2,7 +2,7 @@
 
 Every backend reports constraint violations and transaction failures in its own dialect — a SQLite extended result code, a Postgres SQLSTATE, a MySQL error number. LiteORM normalizes these into a small set of typed sentinel errors you can test with `errors.Is`, so the same code recognizes a unique-constraint violation whether it ran against SQLite or Postgres.
 
-The normalization is non-destructive: each backend dual-wraps the sentinel *and* the original driver error, so `errors.Is(err, liteorm.ErrUniqueViolation)` and `errors.As(err, &driverErr)` both keep working. You lose nothing by getting the portable sentinel.
+The normalization is non-destructive: each backend dual-wraps the sentinel *and* the original driver error, so `errors.Is(err, liteorm.ErrUnique)` and `errors.As(err, &driverErr)` both keep working. You lose nothing by getting the portable sentinel.
 
 ## The sentinels
 
@@ -11,7 +11,7 @@ All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 | Sentinel | Meaning |
 |---|---|
 | `liteorm.ErrNoRows` | a single-row read found nothing |
-| `liteorm.ErrUniqueViolation` | a unique or primary-key constraint |
+| `liteorm.ErrUnique` | a unique or primary-key constraint |
 | `liteorm.ErrForeignKey` | a foreign-key constraint |
 | `liteorm.ErrNotNull` | a not-null constraint |
 | `liteorm.ErrCheck` | a check constraint |
@@ -19,18 +19,28 @@ All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 | `liteorm.ErrSerialization` | a serialization failure (retryable) |
 | `liteorm.ErrLockTimeout` | gave up waiting for a lock (retryable) |
 | `liteorm.ErrReadOnly` | a write in a read-only transaction or database (not retryable) |
+| `liteorm.ErrUnsupported` | the backend or the dialect cannot perform the operation (matched by the two below and by LiteORM's errors for a feature the backend or dialect lacks) |
 | `liteorm.ErrNoTransactions` | `Begin`, `BeginTx`, `Transaction` or `TransactionRetry` on a backend that does not support transactions |
 | `liteorm.ErrNoConnPinning` | `DB.RunPinned` on a backend that cannot pin a connection |
 
 `liteorm.ErrNoRows` *is* `database/sql.ErrNoRows`, so `errors.Is` against either works uniformly across backends.
 
-The last two come from the core, not from a database error: they report a capability the backend doesn't implement. The four bundled backends implement both, so you meet them only with a custom backend.
+The last three come from LiteORM, not from a database error. `ErrNoTransactions` and `ErrNoConnPinning` report a capability the backend doesn't implement; the four bundled backends implement both, so you meet them only with a custom backend.
+
+`ErrUnsupported` is the one to test in portable code: a request the backend or dialect can't carry out fails with an error that names the dialect and the missing feature and matches `liteorm.ErrUnsupported` under `errors.Is`. That covers `ErrNoTransactions` and `ErrNoConnPinning`, a builder clause or predicate the dialect lacks (`RETURNING` on MySQL, `DISTINCT ON` outside Postgres, a JSONB or array operator), an upsert on a dialect with no upsert syntax, an isolation level or `Deferrable` the backend can't begin, schema introspection or table adoption on a dialect without it, `liteorm.ExplainPlan` on a dialect with no plan form, an index predicate on a server with neither partial nor functional indexes, and a migration step that needs one connection on a backend that can't pin one. It also matches the standard library's `errors.ErrUnsupported`. These errors are refusals, raised before any SQL runs, so retrying doesn't help; take another path on that backend:
+
+```go
+rows, err := query.Update[User](db).Set("status", "archived").Filter(query.Col[int64]("id").Eq(id)).Returning(ctx)
+if errors.Is(err, liteorm.ErrUnsupported) {
+	// this dialect has no RETURNING: update, then read the rows back
+}
+```
 
 Not every backend can produce every sentinel. Test for the ones relevant to your code; an unrecognized error passes through unchanged so you can still inspect it. This is what each backend's native error maps to:
 
 | Sentinel | SQLite | Postgres | MySQL | SQL Server |
 |---|---|---|---|---|
-| `ErrUniqueViolation` | `SQLITE_CONSTRAINT_UNIQUE`, `_PRIMARYKEY`, `_ROWID` | `23505` | `1062` | `2627`, `2601` |
+| `ErrUnique` | `SQLITE_CONSTRAINT_UNIQUE`, `_PRIMARYKEY`, `_ROWID` | `23505` | `1062` | `2627`, `2601` |
 | `ErrForeignKey` | `SQLITE_CONSTRAINT_FOREIGNKEY` | `23503` | `1452`, `1451` | `547` (a FOREIGN KEY or REFERENCE conflict) |
 | `ErrNotNull` | `SQLITE_CONSTRAINT_NOTNULL` | `23502` | `1048`, `1364` | `515` |
 | `ErrCheck` | `SQLITE_CONSTRAINT_CHECK` | `23514` | `3819`, MariaDB `4025` | `547` (a CHECK conflict) |
@@ -51,7 +61,7 @@ On SQL Server, `ErrSerialization` comes from a transaction under `SNAPSHOT` isol
 
 ## Classifier helpers
 
-For the common checks there are one-line predicates over the sentinels, so you can skip spelling out `errors.Is`: `liteorm.IsUniqueViolation(err)`, `IsForeignKeyViolation`, `IsNotNullViolation`, `IsCheckViolation`, `IsNotFound`, and `IsRetryable` (true for a deadlock, a serialization failure or a lock timeout). Each matches anywhere in the wrapped error chain and is exactly equivalent to the corresponding `errors.Is`.
+For the common checks there are one-line predicates over the sentinels, so you can skip spelling out `errors.Is`: `liteorm.IsUniqueViolation(err)`, `IsForeignKeyViolation`, `IsNotNullViolation`, `IsCheckViolation`, `IsNoRows`, and `IsRetryable` (true for a deadlock, a serialization failure or a lock timeout). Each matches anywhere in the wrapped error chain and is exactly equivalent to the corresponding `errors.Is`.
 
 ## Detecting a unique-violation
 
@@ -110,6 +120,6 @@ See [Transactions](transactions.md#retrying-on-contention) for the policy and th
 
 ## See also
 
-- [Migrations](migrations.md) — `ErrUniqueViolation` and friends show up while syncing schema.
+- [Migrations](migrations.md) — `ErrUnique` and friends show up while syncing schema.
 - [Backends reference](../reference/backends.md) — which sentinels each backend can produce.
 - Full API: [`liteorm.org`](https://pkg.go.dev/liteorm.org).

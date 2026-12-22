@@ -26,7 +26,7 @@ func TestRunPinned(t *testing.T) {
 	ctx := context.Background()
 	log := slog.New(slog.DiscardHandler)
 	pc := &pinConn{}
-	db := New(pc, sqlgen.SQLite, WithLogger(log), WithSQLArgs(true))
+	db := New(pc, sqlgen.SQLite, WithLogger(log), WithLogArgs(true))
 	errFn := errors.New("fn failed")
 	err := db.RunPinned(ctx, func(pinned *DB) error {
 		if pinned.Querier() != Querier(pc.pinned) {

@@ -43,19 +43,19 @@ err = posts.Create(ctx, &p)
 
 ## Transaction options
 
-`db.BeginTx(ctx, opts)` begins a transaction with a `liteorm.TxOptions`. `IsoLevel` takes one of the typed constants `liteorm.LevelReadUncommitted`, `LevelReadCommitted`, `LevelRepeatableRead`, `LevelSerializable` or `LevelSnapshot`; leave it unset (`LevelDefault`, the zero value) for the backend's default level. Any other value is an error from `BeginTx`, so a misspelled level never silently runs at the default:
+`db.BeginTx(ctx, opts)` begins a transaction with a `liteorm.TxOptions`. `IsoLevel` takes one of the typed constants `liteorm.IsoReadUncommitted`, `IsoReadCommitted`, `IsoRepeatableRead`, `IsoSerializable` or `IsoSnapshot`; leave it unset (`IsoDefault`, the zero value) for the backend's default level. Any other value is an error from `BeginTx`, so a misspelled level never silently runs at the default:
 
 ```go
-tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable})
+tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable})
 ```
 
-A backend runs a standard level it doesn't implement at the next stricter one: Postgres runs read uncommitted as read committed, and a SQLite transaction is always serializable. `LevelSnapshot` is SQL Server's `SNAPSHOT` isolation: the transaction reads the data as committed when it began, and updating a row another transaction changed since then fails with `liteorm.ErrSerialization`. The database must allow it (`ALTER DATABASE … SET ALLOW_SNAPSHOT_ISOLATION ON`), or the transaction's first statement fails. The other backends have no such level, and `BeginTx` returns an error for it (the dialect's `FeatSnapshotIsolation` flag says which backends have it).
+A backend runs a standard level it doesn't implement at the next stricter one: Postgres runs read uncommitted as read committed, and a SQLite transaction is always serializable. `IsoSnapshot` is SQL Server's `SNAPSHOT` isolation: the transaction reads the data as committed when it began, and updating a row another transaction changed since then fails with `liteorm.ErrSerialization`. The database must allow it (`ALTER DATABASE … SET ALLOW_SNAPSHOT_ISOLATION ON`), or the transaction's first statement fails. The other backends have no such level, and `BeginTx` returns an error for it (the dialect's `FeatSnapshotIsolation` flag says which backends have it).
 
-`ReadOnly` begins a transaction that refuses writes on Postgres, MySQL and a local SQLite database; a write inside it fails with `liteorm.ErrReadOnly` (see [Errors](errors.md)). On SQLite the transaction makes its connection query-only (`PRAGMA query_only`) and makes it writable again when it commits or rolls back, so a pooled connection never stays read-only. A remote [quicSQL](quicsql.md) session can't make a transaction refuse writes, so `BeginTx` returns an error for `ReadOnly` there; restrict writes with the server's grants instead. SQL Server has no read-only transactions and returns an error for one; a write to a SQL Server database set `READ_ONLY` fails with `ErrReadOnly`. `Deferrable` is Postgres-only: with `LevelSerializable` and `ReadOnly` it waits for a snapshot that can't fail with a serialization error, which suits long reports. The other backends return an error from `BeginTx` when `Deferrable` is set.
+`ReadOnly` begins a transaction that refuses writes on Postgres, MySQL and a local SQLite database; a write inside it fails with `liteorm.ErrReadOnly` (see [Errors](errors.md)). On SQLite the transaction makes its connection query-only (`PRAGMA query_only`) and makes it writable again when it commits or rolls back, so a pooled connection never stays read-only. A remote [quicSQL](quicsql.md) session can't make a transaction refuse writes, so `BeginTx` returns an error for `ReadOnly` there; restrict writes with the server's grants instead. SQL Server has no read-only transactions and returns an error for one; a write to a SQL Server database set `READ_ONLY` fails with `ErrReadOnly`. `Deferrable` is Postgres-only: with `IsoSerializable` and `ReadOnly` it waits for a snapshot that can't fail with a serialization error, which suits long reports. The other backends return an error from `BeginTx` when `Deferrable` is set.
 
 ```go
 report, err := db.BeginTx(ctx, liteorm.TxOptions{
-	IsoLevel:   liteorm.LevelSerializable,
+	IsoLevel:   liteorm.IsoSerializable,
 	ReadOnly:   true,
 	Deferrable: true, // Postgres only
 })
@@ -91,7 +91,7 @@ err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{
 
 Each attempt is a new transaction, so the function must be safe to run more than once: read your inputs and compute inside the closure rather than closing over state a previous attempt changed.
 
-Test for contention with `IsRetryable` rather than one sentinel, because which one you get depends on the backend: a contended SQLite write is a lock timeout (`ErrLockTimeout`, once the `busy_timeout` runs out), since read-write transactions take the write lock when they begin, and a serialization failure only on a database opened with the deferred transaction lock, when a transaction that started by reading tries to write after another connection committed (see [SQLite's single-writer model](concurrency.md#sqlites-single-writer-model)); Postgres reports a serialization failure where MySQL and SQL Server report a deadlock or a lock timeout. `TransactionRetry` begins each attempt at the backend's default isolation level; a transaction you begin yourself with `db.BeginTx` (for example at `LevelSerializable`) is retried with the same `IsRetryable` test in a loop of your own. To retry an [optimistic-locking](concurrency.md#optimistic-locking-with-a-version-column) conflict too, return a retryable error such as `liteorm.ErrSerialization` from the closure on a stale write.
+Test for contention with `IsRetryable` rather than one sentinel, because which one you get depends on the backend: a contended SQLite write is a lock timeout (`ErrLockTimeout`, once the `busy_timeout` runs out), since read-write transactions take the write lock when they begin, and a serialization failure only on a database opened with the deferred transaction lock, when a transaction that started by reading tries to write after another connection committed (see [SQLite's single-writer model](concurrency.md#sqlites-single-writer-model)); Postgres reports a serialization failure where MySQL and SQL Server report a deadlock or a lock timeout. `TransactionRetry` begins each attempt at the backend's default isolation level; a transaction you begin yourself with `db.BeginTx` (for example at `IsoSerializable`) is retried with the same `IsRetryable` test in a loop of your own. To retry an [optimistic-locking](concurrency.md#optimistic-locking-with-a-version-column) conflict too, return a retryable error such as `liteorm.ErrSerialization` from the closure on a stale write.
 
 ## Nested transactions are savepoints
 
@@ -157,7 +157,7 @@ The normalized error values work the same inside a transaction as outside it —
 
 ```go
 if err := repo.Insert(ctx, &dup); err != nil {
-	if errors.Is(err, liteorm.ErrUniqueViolation) {
+	if errors.Is(err, liteorm.ErrUnique) {
 		// handle the conflict; the deferred Rollback will discard the tx
 		return err
 	}

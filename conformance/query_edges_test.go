@@ -442,7 +442,7 @@ func TestInsertManyAtomicAllBackends(t *testing.T) {
 			}
 			vs[1100].ID = 1 // a duplicate key in the last chunk
 			err := query.NewRepo[qpBulk](b.db).InsertMany(ctx, vs)
-			if !errors.Is(err, liteorm.ErrUniqueViolation) {
+			if !errors.Is(err, liteorm.ErrUnique) {
 				t.Fatalf("InsertMany: err = %v, want a unique violation", err)
 			}
 			n, err := query.Select[qpBulk](b.db).Count(ctx)

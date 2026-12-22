@@ -28,6 +28,17 @@ const (
 	PreciseTypes
 )
 
+// String returns the policy's token: "coarse" or "precise".
+func (p TypePolicy) String() string {
+	switch p {
+	case CoarseTypes:
+		return "coarse"
+	case PreciseTypes:
+		return "precise"
+	}
+	return "TypePolicy(" + strconv.Itoa(int(p)) + ")"
+}
+
 // SQLToGo returns the Go type for a SQL type name, matched case-insensitively
 // under policy p. Under both policies the exact decimals numeric, decimal and
 // money map to string, since a float64 would round them; re-type the generated

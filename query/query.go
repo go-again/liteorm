@@ -26,6 +26,7 @@ import (
 	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/unsupported"
 )
 
 // tableName derives T's table name via the shared resolver: a TableName() method
@@ -343,7 +344,7 @@ func checkPred[T any](p Predicate, cols map[string]bool, d dialect.Dialect) erro
 		return nil
 	}
 	if p.feat != 0 && !d.Features().Has(p.feat) {
-		return fmt.Errorf("query: predicate requires a SQL feature the %s dialect does not support", d.Name())
+		return unsupported.Mark(fmt.Errorf("query: predicate requires a SQL feature the %s dialect does not support", d.Name()))
 	}
 	return buildSubqueries(p.subs, d)
 }

@@ -7,6 +7,17 @@
 // method of an optional capability interface ([Introspector], [TableRenamer],
 // [Savepointer], [ColumnTypeAlterer], [ColumnTypeCanonicalizer], …) that callers
 // type-assert, falling back to the standard form when a dialect lacks it.
+//
+// Application code reads a session's dialect (liteorm.Session.Dialect) to ask
+// what it supports: d.Features().Has(FeatReturning), or a type assertion to a
+// capability interface. [Dialect.Name] is a label for messages only.
+//
+// # For backend authors
+//
+// A backend implements [Dialect] and the capability interfaces its database
+// has, and advertises its [Feature] flags; the core module's SQL generator and
+// both front-ends consume them. A new flag is appended to the end of the
+// Feature constants so the existing bit positions stay stable.
 package dialect
 
 import (
@@ -134,8 +145,8 @@ const (
 	FeatCaseInsensitiveTableNames
 	// FeatSnapshotIsolation: the database has a SNAPSHOT isolation level apart
 	// from the four standard ones, so a transaction can begin at
-	// liteorm.LevelSnapshot (SQL Server, once ALLOW_SNAPSHOT_ISOLATION is on for
-	// the database). Without it, LevelSnapshot is an error from BeginTx.
+	// liteorm.IsoSnapshot (SQL Server, once ALLOW_SNAPSHOT_ISOLATION is on for
+	// the database). Without it, IsoSnapshot is an error from BeginTx.
 	FeatSnapshotIsolation
 	// FeatFullJoin: FULL [OUTER] JOIN, which keeps the unmatched rows of both
 	// sides (SQLite, Postgres, SQL Server; not MySQL).
@@ -422,9 +433,9 @@ func (e VectorEncoding) String() string {
 	return enumToken("VectorEncoding", vectorEncodingTokens, uint8(e))
 }
 
-// ParseSearchSync returns the [SearchSync] whose String form is tok; any other
+// parseSearchSync returns the [SearchSync] whose String form is tok; any other
 // token is an error.
-func ParseSearchSync(tok string) (SearchSync, error) {
+func parseSearchSync(tok string) (SearchSync, error) {
 	v, err := parseEnum("search sync", searchSyncTokens, tok)
 	return SearchSync(v), err
 }
@@ -436,9 +447,9 @@ func ParseFTSDetail(tok string) (FTSDetail, error) {
 	return FTSDetail(v), err
 }
 
-// ParseFTSContent returns the [FTSContent] whose String form is tok; any other
+// parseFTSContent returns the [FTSContent] whose String form is tok; any other
 // token is an error.
-func ParseFTSContent(tok string) (FTSContent, error) {
+func parseFTSContent(tok string) (FTSContent, error) {
 	v, err := parseEnum("full-text content mode", ftsContentTokens, tok)
 	return FTSContent(v), err
 }
@@ -497,15 +508,17 @@ func (s SearchSpec) RowidKeyed() bool {
 // dialect stays free of any session or orm dependency. Creation DDL must be
 // idempotent (IF NOT EXISTS); drop DDL must tolerate a missing sidecar.
 type SearchProvisioner interface {
+	// ProvisionSearchSQL returns the statements that create the sidecar.
 	ProvisionSearchSQL(spec SearchSpec) ([]string, error)
+	// DropSearchSQL returns the statements that drop the sidecar.
 	DropSearchSQL(spec SearchSpec) ([]string, error)
 }
 
 // SearchStmt is one SQL statement plus its bind arguments, produced by a
 // [SearchRowSyncer] to maintain a sidecar for a single row.
 type SearchStmt struct {
-	SQL  string
-	Args []any
+	SQL  string // the statement, in the dialect's placeholder style
+	Args []any  // its bind arguments
 }
 
 // SearchRowSyncer is an optional capability for keeping a hook-synced sidecar in
@@ -514,7 +527,11 @@ type SearchStmt struct {
 // carries the indexed payload for the row: a vector embedding as []float32, or a
 // pre-encoded []byte.
 type SearchRowSyncer interface {
+	// UpsertSearchRowSQL returns the statements that write the sidecar row for
+	// key with value.
 	UpsertSearchRowSQL(spec SearchSpec, key any, value any) ([]SearchStmt, error)
+	// DeleteSearchRowSQL returns the statements that remove the sidecar row
+	// for key.
 	DeleteSearchRowSQL(spec SearchSpec, key any) ([]SearchStmt, error)
 }
 
@@ -523,7 +540,12 @@ type SearchRowSyncer interface {
 // mssql -> "@pN"), so a generics-first builder emits the right placeholder
 // directly with no rewrite pass.
 type Dialect interface {
+	// Name is a label for messages and logs: "sqlite", "postgres", "mysql"
+	// (MySQL and MariaDB alike) or "mssql" for the bundled dialects. Never
+	// branch on it; what a dialect supports is read from Features and from
+	// the optional capability interfaces it implements.
 	Name() string
+	// Features reports the optional SQL capabilities the dialect has.
 	Features() Feature
 	// AppendPlaceholder writes the bind var for parameter #n (1-based) into b.
 	AppendPlaceholder(b []byte, n int) []byte
@@ -566,6 +588,17 @@ const (
 	// with a session that read the table and then writes it.
 	LockBlockAll
 )
+
+// String returns the mode's token: "block-writers" or "block-all".
+func (m LockMode) String() string {
+	switch m {
+	case LockBlockWriters:
+		return "block-writers"
+	case LockBlockAll:
+		return "block-all"
+	}
+	return "LockMode(" + strconv.Itoa(int(m)) + ")"
+}
 
 // TableLocker is an optional capability for serialising access to one table
 // inside a transaction. LockTableSQL returns a statement that, run in a

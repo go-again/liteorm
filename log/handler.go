@@ -2,9 +2,10 @@
 // liteorm's statement logs: one line per executed statement with timing, the
 // SQL, its bind arguments, the rows affected, and the Go source location that
 // issued it — so you can watch every query during development and trace it back
-// to the line of code. Wire it in with liteorm.WithLogger(log.New(os.Stderr,
-// nil)). It also renders ordinary (non-statement) slog records as a plain line,
-// so it can serve as a development logger for the whole program.
+// to the line of code. Wire it in with
+// liteorm.WithLogger(slog.New(log.NewHandler(os.Stderr, nil))). It also
+// renders ordinary (non-statement) slog records as a plain line, so it can
+// serve as a development logger for the whole program.
 //
 // For structured/production logging use a standard slog handler instead
 // (slog.NewJSONHandler / slog.NewTextHandler) — liteorm logs the same statement
@@ -50,9 +51,6 @@ const defaultSlowThreshold = 200 * time.Millisecond
 
 // timeLayout is the time of day that starts every line.
 const timeLayout = "15:04:05.000"
-
-// New returns an *slog.Logger backed by the colored statement handler.
-func New(w io.Writer, opts *Options) *slog.Logger { return slog.New(NewHandler(w, opts)) }
 
 // NewHandler returns the colored statement handler writing to w.
 //

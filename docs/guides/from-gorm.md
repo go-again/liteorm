@@ -49,7 +49,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 - **Text without a `size:` is 255 characters on MySQL and SQL Server.** gorm makes an unindexed one unlimited; tag the field `size:max` to keep that.
 - **`autoCreateTime` / `autoUpdateTime` stamp time fields only.** gorm also stamps an integer field with the Unix time (seconds, or milliseconds and nanoseconds with `:milli` and `:nano`); LiteORM leaves an integer field as the application wrote it, whether it reads the gorm tag or a ported one, and the porter notes each such field. Set it in a `BeforeCreate` / `BeforeUpdate` hook, or, for seconds, make the field a `time.Time` tagged `codec:unixtime`, which is stamped and stored as Unix seconds.
 - **An unexported embedded struct is flattened.** An anonymous embed of an unexported struct type (`type base struct{ ID int64 }` embedded as `base`) contributes its exported fields as columns, the way Go promotes them; gorm leaves such an embed out. Tag it `gorm:"-"` to leave it out here too.
-- **Normalized errors.** Constraint and not-found errors map to portable sentinels (`liteorm.ErrUniqueViolation`, `ErrNoRows` — which *is* `sql.ErrNoRows`); test with `errors.Is` or the [`Is…` helpers](errors.md).
+- **Normalized errors.** Constraint and not-found errors map to portable sentinels (`liteorm.ErrUnique`, `ErrNoRows` — which *is* `sql.ErrNoRows`); test with `errors.Is` or the [`Is…` helpers](errors.md).
 
 ### Transactions
 

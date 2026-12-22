@@ -1,6 +1,6 @@
 ---
 name: migrations
-description: Use when evolving a liteorm schema — AutoMigrate for additive changes, GenerateMigration/Diff for reviewable SQL, the migrate runner (Load/New/Up/Down), or WritePair.
+description: Use when evolving a liteorm schema — AutoMigrate for additive changes, GenerateMigration/Diff for reviewable SQL, the migrate runner (Load/New/Up/Rollback), or WritePair.
 ---
 
 # migrations
@@ -56,7 +56,7 @@ up, down, _ := orm.GenerateMigration[User](ctx, sess)
 
 You review the SQL, then either run it yourself or feed it into the runner via `WritePair`.
 
-## The migrate runner (Load / New / Up / Down)
+## The migrate runner (Load / New / Up / Rollback)
 
 State lives in a single-row `(version, dirty)` ledger table (default `schema_migrations`), created dialect-aware.
 
@@ -80,8 +80,8 @@ n, err := m.Up(ctx, migs)             // apply all pending, in version order
 | --- | --- |
 | `m.Up(ctx, migs)` | Apply every pending migration (returns count). |
 | `m.UpTo(ctx, migs, target)` | Apply up to and including `target`. |
-| `m.Down(ctx, migs)` | Roll back the most recent step (errors if its down is empty). |
-| `m.DownTo(ctx, migs, target)` | Roll back everything above `target`. |
+| `m.Rollback(ctx, migs)` | Roll back the most recent step, one only (returns 1, or 0 if none; errors if its down is empty). |
+| `m.DownTo(ctx, migs, target)` | Roll back everything above `target` (returns count). |
 | `m.Status(ctx, migs)` | `[]Status{Version, Name, Applied}`; `Applied` means the ledger version is at or above it (see the pitfall on versions below the ledger). |
 | `m.Version(ctx)` | `(version, dirty, err)`. |
 | `m.Force(ctx, version)` | Set version + clear dirty (recovery). |
@@ -128,17 +128,17 @@ upPath, downPath, err := migrate.WritePair("migrations", 2, "add user fields", u
 // → migrations/000002_add_user_fields.up.sql  and  .down.sql
 ```
 
-Version is zero-padded to six digits; the name is slugified. An empty `up` is an error; an empty `down` is written as an irreversibility comment, which `Load` reads as an empty `Down`, so `Down` refuses the step rather than silently succeeding.
+Version is zero-padded to six digits; the name is slugified. An empty `up` is an error; an empty `down` is written as an irreversibility comment, which `Load` reads as an empty `Down`, so `Rollback` refuses the step rather than silently succeeding.
 
 ## Pitfalls
 
 - AutoMigrate never alters or drops — a type change or column removal needs `GenerateMigration` + the runner.
 - Changing `TableName()` (or the naming convention) without declaring the old name creates an empty table next to the data. Declare `PreviousTableNames()` / `WithPreviousTableNames`.
-- A dirty ledger blocks all `Up`/`Down`: fix the DB by hand, then `Force` to the correct version. With transactional steps it only arises from a no-transaction step or on MySQL.
+- A dirty ledger blocks all `Up`/`UpTo`/`Rollback`/`DownTo`: fix the DB by hand, then `Force` to the correct version. With transactional steps it only arises from a no-transaction step or on MySQL.
 - A migration file that issues its own `BEGIN`/`COMMIT`, or sets `PRAGMA foreign_keys`, needs `-- liteorm:no-transaction`; the runner refuses it otherwise.
-- A migration whose down has no statements (missing, empty, or only comments) is irreversible; `Down` and `DownTo` error instead of skipping it.
+- A migration whose down has no statements (missing, empty, or only comments) is irreversible; `Rollback` and `DownTo` error instead of skipping it.
 - Two files defining one version (`001_a.up.sql` + `001_b.up.sql`, `001_a.sql` + `1_b.sql`, a single file next to a split pair, or an up/down pair with different names) are a `Load` error naming both files. A `.down.sql` with no `.up.sql` of its version is a `Load` error naming it.
-- The ledger holds one version. A migration numbered below the applied version (branch B's `005` merged after branch A's `006` deployed) is never run, `Status` reports it `Applied`, and `Down` past it records its version without its up having run. Number migrations above anything deployed (timestamp versions keep branches apart); renumber a late merge before it ships.
+- The ledger holds one version. A migration numbered below the applied version (branch B's `005` merged after branch A's `006` deployed) is never run, `Status` reports it `Applied`, and `Rollback` past it records its version without its up having run. Number migrations above anything deployed (timestamp versions keep branches apart); renumber a late merge before it ships.
 
 ## Deeper
 

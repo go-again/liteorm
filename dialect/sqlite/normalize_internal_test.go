@@ -24,9 +24,9 @@ func TestNormalizeError_Codes(t *testing.T) {
 		code int
 		want error
 	}{
-		{"CONSTRAINT_UNIQUE", 2067, liteorm.ErrUniqueViolation},
-		{"CONSTRAINT_PRIMARYKEY", 1555, liteorm.ErrUniqueViolation},
-		{"CONSTRAINT_ROWID", 2579, liteorm.ErrUniqueViolation},
+		{"CONSTRAINT_UNIQUE", 2067, liteorm.ErrUnique},
+		{"CONSTRAINT_PRIMARYKEY", 1555, liteorm.ErrUnique},
+		{"CONSTRAINT_ROWID", 2579, liteorm.ErrUnique},
 		{"CONSTRAINT_FOREIGNKEY", 787, liteorm.ErrForeignKey},
 		{"CONSTRAINT_NOTNULL", 1299, liteorm.ErrNotNull},
 		{"CONSTRAINT_CHECK", 275, liteorm.ErrCheck},

@@ -92,7 +92,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `ADD COLUMN` keyword | `FeatAddColumnKeyword` | yes | yes | yes | — (`ADD`) |
 | Autoincrement after `PRIMARY KEY` | `FeatAutoIncrementAfterPrimaryKey` | yes | — | — | — |
 | Case-insensitive table names | `FeatCaseInsensitiveTableNames` | yes | — | — | yes |
-| `SNAPSHOT` isolation (`liteorm.LevelSnapshot`) | `FeatSnapshotIsolation` | — | — | — | yes |
+| `SNAPSHOT` isolation (`liteorm.IsoSnapshot`) | `FeatSnapshotIsolation` | — | — | — | yes |
 | `INSERT … DEFAULT VALUES` (a model with only an auto-increment key) | `FeatInsertDefaultValues` | yes | yes | — (`() VALUES ()`) | yes |
 | Migration scripts: `#` line comments | `FeatHashComment` | — | — (an operator) | yes | — |
 | Migration scripts: `/*! … */` executable comments | `FeatExecutableComment` | — | — | yes | — |

@@ -114,7 +114,7 @@ Every `Open` variant takes a trailing `...liteorm.Option`, so cross-cutting conc
 db, err := sqlite.Open("app.db",
 	liteorm.WithLogger(slog.Default()), // slog statement logging
 	liteorm.WithObserver(metrics),      // one seam around every statement
-	liteorm.WithSQLArgs(false),         // log the argument count, not the values
+	liteorm.WithLogArgs(false),         // log the argument count, not the values
 )
 ```
 
@@ -137,6 +137,16 @@ db, err := sqlite.OpenConfig(gosqlite.Config{
 	Path:    "app.db",
 	Pragmas: gosqlite.RecommendedPragmas(),
 }, liteorm.WithLogger(logger))
+```
+
+## Reaching the driver
+
+Each server backend hands back the driver handle behind a `*liteorm.DB` it opened, for what LiteORM does not wrap: `postgres.Pool(db)` returns the `*pgxpool.Pool`, and `mysql.SQLDB(db)` and `mssql.SQLDB(db)` return the `*sql.DB` (reach the driver itself through `sql.Conn.Raw`). The second result is false for a session of another backend, a transaction or a pinned connection. The handle belongs to the `*liteorm.DB`, so close the `*liteorm.DB`, not the handle:
+
+```go
+if sqlDB, ok := mysql.SQLDB(db); ok {
+	sqlDB.SetConnMaxIdleTime(time.Minute)
+}
 ```
 
 ## Where to next

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"liteorm.org/dialect"
+	"liteorm.org/internal/unsupported"
 )
 
 // PlanNode is one step of a query plan: SQLite's EXPLAIN QUERY PLAN id/parent
@@ -59,12 +60,12 @@ func (p *Plan) String() string {
 // It runs the dialect's EXPLAIN QUERY PLAN form as ordinary SQL through sess, so
 // it works on any session that supports it — local or over a remote backend such
 // as quicSQL. The dialect must implement [dialect.QueryPlanExplainer] (SQLite
-// does); otherwise it returns an error. For a local SQLite session that avoids
+// does); otherwise it returns an error matching [ErrUnsupported]. For a local SQLite session that avoids
 // re-preparing the statement, see liteorm.org/dialect/sqlite.ExplainPlanNative.
 func ExplainPlan(ctx context.Context, sess Session, query string, args ...any) (*Plan, error) {
 	d, ok := sess.Dialect().(dialect.QueryPlanExplainer)
 	if !ok {
-		return nil, fmt.Errorf("liteorm: query plans are not supported by the %s dialect", sess.Dialect().Name())
+		return nil, unsupported.Mark(fmt.Errorf("liteorm: query plans are not supported by the %s dialect", sess.Dialect().Name()))
 	}
 	rows, err := sess.QueryContext(ctx, d.QueryPlanSQL(query), args...)
 	if err != nil {

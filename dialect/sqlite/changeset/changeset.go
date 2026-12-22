@@ -199,7 +199,7 @@ func withRemote(ctx context.Context, db *sql.DB, fn func(changesetConn) error) e
 	return sqlite.WithRemoteConn(ctx, db, errRemoteUnsupported, fn)
 }
 
-// observeOptions carries the session's logger, WithSQLArgs setting and observers
+// observeOptions carries the session's logger, WithLogArgs setting and observers
 // onto the WrapConn-bound capture handle, so statements fn runs during a remote
 // capture are logged and observed the same way as on the source DB (matching how
 // Pin propagates them on the local path).
@@ -210,7 +210,7 @@ func observeOptions(sess liteorm.Session) []liteorm.Option {
 	}
 	return []liteorm.Option{
 		liteorm.WithLogger(db.Logger()),
-		liteorm.WithSQLArgs(db.LogArgs()),
+		liteorm.WithLogArgs(db.LogArgs()),
 		liteorm.WithObserver(db.Observers()...),
 	}
 }

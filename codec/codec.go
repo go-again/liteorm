@@ -23,6 +23,7 @@ package codec
 import (
 	"fmt"
 	"reflect"
+	"strconv"
 	"sync"
 )
 
@@ -31,10 +32,26 @@ import (
 type StorageKind int
 
 const (
-	StoreText    StorageKind = iota // a text column (TEXT) — the default
-	StoreBlob                       // a binary column (BLOB)
-	StoreInteger                    // an integer column (INTEGER)
+	// StoreText stores the encoded value in a text column (TEXT); the default.
+	StoreText StorageKind = iota
+	// StoreBlob stores the encoded value in a binary column (BLOB).
+	StoreBlob
+	// StoreInteger stores the encoded value in an integer column (INTEGER).
+	StoreInteger
 )
+
+// String returns the kind's token: "text", "blob" or "integer".
+func (k StorageKind) String() string {
+	switch k {
+	case StoreText:
+		return "text"
+	case StoreBlob:
+		return "blob"
+	case StoreInteger:
+		return "integer"
+	}
+	return "StorageKind(" + strconv.Itoa(int(k)) + ")"
+}
 
 // Codec encodes a Go field value to its stored column representation and back.
 // The built-ins return a string ([StoreText]), []byte ([StoreBlob]), or int64

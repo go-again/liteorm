@@ -103,7 +103,7 @@ back, err := query.Select[Post](tx).
 _ = tx.Commit(ctx)
 ```
 
-Because the orm repository *composes* the query builder, this isn't two systems bolted together — it's one core with two faces. A row created with `orm` is visible to the `query` read in the same transaction, and a constraint hit either way normalizes to the same [sentinel](errors.md) (`liteorm.ErrUniqueViolation`, `liteorm.ErrNoRows`, …). When an `orm.Repo` read needs joins, unions, projections, or grouping, you build a `query.Select[T]` on the same Session directly — that *is* the drop-to-query path, and it costs nothing to take.
+Because the orm repository *composes* the query builder, this isn't two systems bolted together — it's one core with two faces. A row created with `orm` is visible to the `query` read in the same transaction, and a constraint hit either way normalizes to the same [sentinel](errors.md) (`liteorm.ErrUnique`, `liteorm.ErrNoRows`, …). When an `orm.Repo` read needs joins, unions, projections, or grouping, you build a `query.Select[T]` on the same Session directly — that *is* the drop-to-query path, and it costs nothing to take.
 
 ## Where to next
 

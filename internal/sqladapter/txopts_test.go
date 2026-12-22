@@ -2,6 +2,7 @@ package sqladapter
 
 import (
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 
@@ -16,12 +17,12 @@ func TestTxOpts(t *testing.T) {
 		want sql.TxOptions
 	}{
 		{liteorm.TxOptions{}, sql.TxOptions{Isolation: sql.LevelDefault}},
-		{liteorm.TxOptions{IsoLevel: liteorm.LevelDefault}, sql.TxOptions{Isolation: sql.LevelDefault}},
-		{liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable}, sql.TxOptions{Isolation: sql.LevelSerializable}},
-		{liteorm.TxOptions{IsoLevel: liteorm.LevelRepeatableRead}, sql.TxOptions{Isolation: sql.LevelRepeatableRead}},
-		{liteorm.TxOptions{IsoLevel: liteorm.LevelReadCommitted}, sql.TxOptions{Isolation: sql.LevelReadCommitted}},
-		{liteorm.TxOptions{IsoLevel: liteorm.LevelReadUncommitted}, sql.TxOptions{Isolation: sql.LevelReadUncommitted}},
-		{liteorm.TxOptions{IsoLevel: liteorm.LevelSerializable, ReadOnly: true}, sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true}},
+		{liteorm.TxOptions{IsoLevel: liteorm.IsoDefault}, sql.TxOptions{Isolation: sql.LevelDefault}},
+		{liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable}, sql.TxOptions{Isolation: sql.LevelSerializable}},
+		{liteorm.TxOptions{IsoLevel: liteorm.IsoRepeatableRead}, sql.TxOptions{Isolation: sql.LevelRepeatableRead}},
+		{liteorm.TxOptions{IsoLevel: liteorm.IsoReadCommitted}, sql.TxOptions{Isolation: sql.LevelReadCommitted}},
+		{liteorm.TxOptions{IsoLevel: liteorm.IsoReadUncommitted}, sql.TxOptions{Isolation: sql.LevelReadUncommitted}},
+		{liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable, ReadOnly: true}, sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true}},
 	} {
 		got, err := txOpts(sqlgen.MySQL, tc.in)
 		if err != nil {
@@ -40,7 +41,7 @@ func TestTxOpts_Rejects(t *testing.T) {
 		{IsoLevel: "SERIALIZABLE"},
 		{IsoLevel: "SNAPSHOT"},
 		{Deferrable: true},
-		{IsoLevel: liteorm.LevelSerializable, ReadOnly: true, Deferrable: true},
+		{IsoLevel: liteorm.IsoSerializable, ReadOnly: true, Deferrable: true},
 	} {
 		if got, err := txOpts(sqlgen.SQLite, in); err == nil {
 			t.Errorf("%+v: got %+v, want an error", in, *got)
@@ -48,11 +49,11 @@ func TestTxOpts_Rejects(t *testing.T) {
 	}
 }
 
-// TestTxOpts_Snapshot: LevelSnapshot maps to database/sql's snapshot level on
+// TestTxOpts_Snapshot: IsoSnapshot maps to database/sql's snapshot level on
 // a dialect with FeatSnapshotIsolation (SQL Server) and is a "not supported"
 // error from BeginTx on the others.
 func TestTxOpts_Snapshot(t *testing.T) {
-	got, err := txOpts(sqlgen.MSSQL, liteorm.TxOptions{IsoLevel: liteorm.LevelSnapshot})
+	got, err := txOpts(sqlgen.MSSQL, liteorm.TxOptions{IsoLevel: liteorm.IsoSnapshot})
 	if err != nil {
 		t.Fatalf("mssql: %v", err)
 	}
@@ -60,7 +61,7 @@ func TestTxOpts_Snapshot(t *testing.T) {
 		t.Errorf("mssql: got %+v, want %+v", *got, want)
 	}
 	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.MySQL, sqlgen.MySQLWithoutFunctionalIndexes} {
-		got, err := txOpts(d, liteorm.TxOptions{IsoLevel: liteorm.LevelSnapshot})
+		got, err := txOpts(d, liteorm.TxOptions{IsoLevel: liteorm.IsoSnapshot})
 		if err == nil {
 			t.Errorf("%s: got %+v, want an error", d.Name(), *got)
 			continue
@@ -68,5 +69,20 @@ func TestTxOpts_Snapshot(t *testing.T) {
 		if !strings.Contains(err.Error(), "not supported on "+d.Name()) {
 			t.Errorf("%s: err = %v, want it to say snapshot isolation is not supported", d.Name(), err)
 		}
+		if !errors.Is(err, liteorm.ErrUnsupported) {
+			t.Errorf("%s: err = %v, want it to match liteorm.ErrUnsupported", d.Name(), err)
+		}
+	}
+}
+
+// TestTxOpts_Deferrable: no database/sql backend has deferrable transactions,
+// so Deferrable is an error matching liteorm.ErrUnsupported.
+func TestTxOpts_Deferrable(t *testing.T) {
+	_, err := txOpts(sqlgen.MySQL, liteorm.TxOptions{Deferrable: true})
+	if want := "liteorm: deferrable transactions are not supported on mysql"; err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	if !errors.Is(err, liteorm.ErrUnsupported) {
+		t.Errorf("err = %v, want it to match liteorm.ErrUnsupported", err)
 	}
 }

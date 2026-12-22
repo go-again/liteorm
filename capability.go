@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"liteorm.org/internal/unsupported"
 )
 
 // Capability interfaces are demand-driven: a backend implements one only when it
@@ -23,11 +25,14 @@ type LastInsertIder interface {
 	LastInsertId() (int64, error)
 }
 
-// RowSource is liteorm's driver-neutral mirror of a bulk row stream (pgx's
-// CopyFromSource shape, owned by liteorm so the driver type never leaks).
+// RowSource is a stream of rows for a bulk insert, with no driver type in its
+// signature.
 type RowSource interface {
+	// Next advances to the next row, reporting false when the rows run out.
 	Next() bool
+	// Values returns the current row's values, in the insert's column order.
 	Values() ([]any, error)
+	// Err returns the error that ended the stream, if any.
 	Err() error
 }
 
@@ -35,6 +40,8 @@ type RowSource interface {
 // with native COPY. Where a backend does not, the query layer falls back to
 // chunked multi-row VALUES.
 type BulkInserter interface {
+	// CopyFrom inserts every row of src into columns of table and returns how
+	// many it inserted.
 	CopyFrom(ctx context.Context, table string, columns []string, src RowSource) (int64, error)
 }
 
@@ -85,13 +92,13 @@ type ConnPinner interface {
 }
 
 // ErrNoConnPinning is returned by DB.RunPinned when the backend does not
-// implement ConnPinner.
-var ErrNoConnPinning = errors.New("liteorm: backend cannot pin a connection")
+// implement ConnPinner. It matches ErrUnsupported.
+var ErrNoConnPinning = unsupported.Mark(errors.New("liteorm: backend cannot pin a connection"))
 
 // ErrNoTransactions is returned by DB.Begin, DB.BeginTx and everything built on
 // them (Transaction, TransactionRetry) when the backend does not implement
-// Beginner.
-var ErrNoTransactions = errors.New("liteorm: backend does not support transactions")
+// Beginner. It matches ErrUnsupported.
+var ErrNoTransactions = unsupported.Mark(errors.New("liteorm: backend does not support transactions"))
 
 // RunPinned runs fn with a *DB bound to one dedicated connection of db's pool,
 // carrying db's dialect, logger and observers, and returns the connection to

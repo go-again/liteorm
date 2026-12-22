@@ -1,10 +1,24 @@
-// Package liteorm is the driver-free core of the liteorm data-access library:
-// the lean Querier/Rows/Result/Beginner/Tx contracts, demand-driven capability
-// interfaces, normalized error sentinels, and the DB/Session handles the
-// front-ends operate against. Backends (e.g. liteorm.org/dialect/sqlite)
-// implement these contracts; consumers wire a backend in at construction so the
-// core carries no driver dependency. This surface covers both native-driver and
-// database/sql backends without leaking driver types.
+// Package liteorm is the driver-free core of LiteORM: the [DB] and [BoundTx]
+// handles (both a [Session]) that the query and orm front-ends run against,
+// transactions ([DB.Begin], [Transaction], [TransactionRetry]), the options a
+// backend's Open takes ([WithLogger], [WithLogArgs], [WithObserver],
+// [WithPool]), and the normalized error sentinels ([ErrNoRows], [ErrUnique],
+// [ErrUnsupported], …) every backend reports. A *DB comes from a backend's
+// Open (liteorm.org/dialect/sqlite, postgres, mysql or mssql); the core itself
+// imports no driver, and no driver type appears in its API.
+//
+// # For backend authors
+//
+// A backend implements [Querier] (with [Rows] and [Result]) and, where its
+// database can, [Beginner] and [Tx] and the capability interfaces
+// ([LastInsertIder], [BulkInserter] with [RowSource], [StatsProvider],
+// [PoolSizer], [ConnPinner]); the front-ends type-assert for each capability
+// and fall back without it. [New] wraps the backend's Querier and dialect into
+// a *DB. A backend package that derives a handle from a session (a pinned
+// connection, a native accessor) reads its plumbing through [DB.Querier],
+// [DB.Logger], [DB.LogArgs] and [DB.Observers] and passes the same settings
+// on, so the derived handle logs and observes as the DB does; [NewPlan]
+// builds a [Plan] from a backend's own EXPLAIN output.
 package liteorm
 
 import (
@@ -17,7 +31,9 @@ import (
 // Querier is the lean core every backend implements. No driver type appears in
 // the signature.
 type Querier interface {
+	// QueryContext runs a statement that returns rows.
 	QueryContext(ctx context.Context, query string, args ...any) (Rows, error)
+	// ExecContext runs a statement that returns no rows.
 	ExecContext(ctx context.Context, query string, args ...any) (Result, error)
 }
 
@@ -25,50 +41,63 @@ type Querier interface {
 // Values is advanced/best-effort (on the pgx-based Postgres backend it may
 // surface driver types for exotic columns).
 type Rows interface {
+	// Next advances to the next row, reporting false at the end or on error.
 	Next() bool
+	// Scan copies the current row's columns into dest.
 	Scan(dest ...any) error
+	// Columns returns the result's column names.
 	Columns() ([]string, error)
+	// Close releases the cursor; it is safe to call more than once.
 	Close() error
+	// Err returns the error that ended iteration, if any.
 	Err() error
+	// Values returns the current row's columns as Go values.
 	Values() ([]any, error)
 }
 
 // Result abstracts pgconn.CommandTag and database/sql.Result. RowsAffected is
 // first-class; LastInsertId is the optional LastInsertIder capability.
 type Result interface {
+	// RowsAffected is the number of rows the statement matched.
 	RowsAffected() int64
 }
 
-// IsoLevel is a transaction isolation level. The zero value, LevelDefault,
+// IsoLevel is a transaction isolation level. The zero value, IsoDefault,
 // begins the transaction at the backend's default level. Any value other than
 // the constants below is an error from BeginTx.
 type IsoLevel string
 
-// LevelDefault, the zero value, begins the transaction at the backend's default
+// IsoDefault, the zero value, begins the transaction at the backend's default
 // isolation level.
-const LevelDefault IsoLevel = ""
+const IsoDefault IsoLevel = ""
 
 // The standard SQL isolation levels. A backend runs a level it does not
 // implement at the next stricter one it does: Postgres runs read uncommitted as
 // read committed, and a SQLite transaction is always serializable.
 const (
-	LevelReadUncommitted IsoLevel = "read uncommitted"
-	LevelReadCommitted   IsoLevel = "read committed"
-	LevelRepeatableRead  IsoLevel = "repeatable read"
-	LevelSerializable    IsoLevel = "serializable"
+	// IsoReadUncommitted may read rows other transactions have not committed.
+	IsoReadUncommitted IsoLevel = "read uncommitted"
+	// IsoReadCommitted reads only committed rows, as of each statement.
+	IsoReadCommitted IsoLevel = "read committed"
+	// IsoRepeatableRead reads the same values each time the transaction reads
+	// a row again.
+	IsoRepeatableRead IsoLevel = "repeatable read"
+	// IsoSerializable runs the transaction as if no other ran concurrently; a
+	// conflict fails with ErrSerialization or ErrDeadlock.
+	IsoSerializable IsoLevel = "serializable"
 )
 
-// LevelSnapshot is SQL Server's SNAPSHOT isolation: the transaction reads the
+// IsoSnapshot is SQL Server's SNAPSHOT isolation: the transaction reads the
 // data as committed when it began, and an update of a row another transaction
 // changed since then fails with ErrSerialization. The database must allow it
 // (ALTER DATABASE … SET ALLOW_SNAPSHOT_ISOLATION ON); otherwise the first
 // statement fails. It is an error from BeginTx on a backend whose dialect lacks
 // dialect.FeatSnapshotIsolation (SQLite, Postgres, MySQL).
-const LevelSnapshot IsoLevel = "snapshot"
+const IsoSnapshot IsoLevel = "snapshot"
 
 // TxOptions configures a transaction.
 type TxOptions struct {
-	// IsoLevel is the isolation level; the zero value, LevelDefault, is the
+	// IsoLevel is the isolation level; the zero value, IsoDefault, is the
 	// backend default.
 	IsoLevel IsoLevel
 	// ReadOnly begins a transaction that refuses writes on Postgres, MySQL and
@@ -79,7 +108,7 @@ type TxOptions struct {
 	// BeginTx returns an error there too.
 	ReadOnly bool
 	// Deferrable begins a DEFERRABLE transaction on Postgres: combined with
-	// LevelSerializable and ReadOnly, the transaction waits for a snapshot that
+	// IsoSerializable and ReadOnly, the transaction waits for a snapshot that
 	// cannot fail with a serialization error. The other backends have no
 	// deferrable transactions and return an error from BeginTx.
 	Deferrable bool
@@ -87,15 +116,22 @@ type TxOptions struct {
 
 // Beginner is implemented by backends that support transactions.
 type Beginner interface {
+	// Begin starts a transaction with the default options.
 	Begin(ctx context.Context) (Tx, error)
+	// BeginTx starts a transaction with opts, or returns an error for an
+	// option the backend cannot honour.
 	BeginTx(ctx context.Context, opts TxOptions) (Tx, error)
 }
 
 // Tx is a transaction. Nested Begin is a savepoint, uniform across backends.
 type Tx interface {
 	Querier
+	// Begin starts a nested transaction: a savepoint inside this one.
 	Begin(ctx context.Context) (Tx, error)
+	// Commit commits the transaction, or releases the savepoint of a nested one.
 	Commit(ctx context.Context) error
+	// Rollback rolls the transaction back, or back to the savepoint of a
+	// nested one.
 	Rollback(ctx context.Context) error
 }
 
@@ -104,6 +140,8 @@ type Tx interface {
 // connection or inside a transaction.
 type Session interface {
 	Querier
+	// Dialect is the SQL dialect statements on this handle are built for.
 	Dialect() dialect.Dialect
+	// Logger is the logger statements on this handle are logged to.
 	Logger() *slog.Logger
 }

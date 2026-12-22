@@ -454,7 +454,7 @@ func createInBatchesAtomic(t *testing.T, db *liteorm.DB) {
 		if err := repo.Create(ctx, &OcBatch{Name: "taken"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := repo.CreateInBatches(ctx, batch("d1", "d2", "d3", "taken"), 2); !errors.Is(err, liteorm.ErrUniqueViolation) {
+		if err := repo.CreateInBatches(ctx, batch("d1", "d2", "d3", "taken"), 2); !errors.Is(err, liteorm.ErrUnique) {
 			t.Fatalf("err = %v, want a unique violation", err)
 		}
 		if n := count(); n != 1 {

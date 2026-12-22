@@ -5,6 +5,7 @@ import (
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/unsupported"
 )
 
 // Intersect appends other as an INTERSECT arm (rows in both; duplicates removed).
@@ -116,7 +117,7 @@ func gateFeatures(required dialect.Feature, d dialect.Dialect) error {
 		dialect.FeatCTE, dialect.FeatLateral, dialect.FeatUpdateFrom, dialect.FeatFullJoin,
 	} {
 		if required&f != 0 && !d.Features().Has(f) {
-			return fmt.Errorf("query: %s is not supported by the %s dialect", featLabel(f), d.Name())
+			return unsupported.Mark(fmt.Errorf("query: %s is not supported by the %s dialect", featLabel(f), d.Name()))
 		}
 	}
 	return nil

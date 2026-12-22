@@ -18,7 +18,7 @@ import (
 )
 
 // TestMigrateRunnerLifecycle exercises the runner methods the suite previously
-// left untested: Up/UpTo/Down/DownTo/Version/Status and the dirty-ledger refusal.
+// left untested: Up/UpTo/Rollback/DownTo/Version/Status and the dirty-ledger refusal.
 func TestMigrateRunnerLifecycle(t *testing.T) {
 	ctx := context.Background()
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "mig.db"))
@@ -52,13 +52,17 @@ func TestMigrateRunnerLifecycle(t *testing.T) {
 		t.Fatalf("Status = %+v err=%v", st, err)
 	}
 
-	if err := m.Down(ctx, migs); err != nil { // one step: 3 -> 2
-		t.Fatal(err)
+	if n, err := m.Rollback(ctx, migs); err != nil || n != 1 { // one step: 3 -> 2
+		t.Fatalf("Rollback = %d, %v; want 1", n, err)
 	}
 	mustVersion(2)
 
-	if err := m.DownTo(ctx, migs, 0); err != nil { // all the way down
-		t.Fatal(err)
+	if n, err := m.DownTo(ctx, migs, 0); err != nil || n != 2 { // all the way down
+		t.Fatalf("DownTo(0) = %d, %v; want 2", n, err)
+	}
+	mustVersion(0)
+	if n, err := m.Rollback(ctx, migs); err != nil || n != 0 { // nothing applied
+		t.Fatalf("Rollback at version 0 = %d, %v; want 0", n, err)
 	}
 	mustVersion(0)
 
@@ -186,7 +190,7 @@ func TestMigrateDownRollsBack(t *testing.T) {
 	if _, err := m.Up(ctx, migs); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Down(ctx, migs); err == nil {
+	if _, err := m.Rollback(ctx, migs); err == nil {
 		t.Fatal("a broken down step should fail")
 	}
 	wantVersion(t, m, 1, false)
@@ -196,7 +200,7 @@ func TestMigrateDownRollsBack(t *testing.T) {
 
 	// The same down step opted out of the transaction keeps the dirty protocol.
 	migs[0].DownNoTx = true
-	if err := m.Down(ctx, migs); err == nil {
+	if _, err := m.Rollback(ctx, migs); err == nil {
 		t.Fatal("a broken down step should fail")
 	}
 	wantVersion(t, m, 1, true)
@@ -591,8 +595,8 @@ func TestMigrateCallerOwnedTxRefusesNoTxStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	migs[0].DownNoTx, migs[0].Down = true, "DROP TABLE a"
-	if err := migrate.New(tx).Down(ctx, migs); err == nil || !strings.Contains(err.Error(), `1 "a"`) {
-		t.Fatalf("Down in caller tx = %v; want an error naming the no-transaction step", err)
+	if _, err := migrate.New(tx).Rollback(ctx, migs); err == nil || !strings.Contains(err.Error(), `1 "a"`) {
+		t.Fatalf("Rollback in caller tx = %v; want an error naming the no-transaction step", err)
 	}
 }
 
@@ -670,6 +674,8 @@ func TestMigrateNoTxStepNeedsOneConnection(t *testing.T) {
 	m := migrate.New(db)
 	if _, err := m.Up(ctx, migs); err == nil || !strings.Contains(err.Error(), "000001_rebuild_parent.up.sql") || !strings.Contains(err.Error(), "single connection") {
 		t.Fatalf("Up = %v, want a refusal naming the file and the single-connection requirement", err)
+	} else if !errors.Is(err, liteorm.ErrUnsupported) {
+		t.Fatalf("Up = %v, want it to match liteorm.ErrUnsupported", err)
 	}
 	if c := childRows(t, db); c != 2 {
 		t.Fatalf("child rows = %d, want 2", c)

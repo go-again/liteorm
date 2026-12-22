@@ -64,10 +64,11 @@ func run(cmd string) error {
 		}
 		fmt.Printf("applied %d migration(s)\n", n)
 	case "down":
-		if err := m.Down(ctx, migs); err != nil {
+		n, err := m.Rollback(ctx, migs)
+		if err != nil {
 			return err
 		}
-		fmt.Println("rolled back one migration")
+		fmt.Printf("rolled back %d migration(s)\n", n)
 	case "status":
 		return printStatus(ctx, m, migs)
 	case "demo":
@@ -106,8 +107,8 @@ func demo(ctx context.Context, db *liteorm.DB, m *migrate.Migrator, migs []migra
 		fmt.Printf("row: name=%q color=%q (the color column came from migration 2)\n", name, color)
 	}
 
-	section("Down: roll back the most recent migration")
-	if err := m.Down(ctx, migs); err != nil {
+	section("Rollback: roll back the most recent migration")
+	if _, err := m.Rollback(ctx, migs); err != nil {
 		return err
 	}
 	if err := printStatus(ctx, m, migs); err != nil {

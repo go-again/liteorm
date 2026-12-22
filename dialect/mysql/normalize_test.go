@@ -13,7 +13,7 @@ func TestNormalizeError(t *testing.T) {
 		num  uint16
 		want error
 	}{
-		{1062, liteorm.ErrUniqueViolation},
+		{1062, liteorm.ErrUnique},
 		{1452, liteorm.ErrForeignKey},
 		{1451, liteorm.ErrForeignKey},
 		{1048, liteorm.ErrNotNull},
@@ -67,7 +67,7 @@ func TestNormalizeError(t *testing.T) {
 		t.Error("a non-driver error must pass through unchanged")
 	}
 	// an unmapped MySQL number passes through as-is.
-	if got := normalizeError(&mysqldriver.MySQLError{Number: 9999}); errors.Is(got, liteorm.ErrUniqueViolation) {
+	if got := normalizeError(&mysqldriver.MySQLError{Number: 9999}); errors.Is(got, liteorm.ErrUnique) {
 		t.Error("unmapped number must not map to a sentinel")
 	}
 }
