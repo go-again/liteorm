@@ -23,7 +23,7 @@ posts := orm.NewRepo[Post](db)
 
 top, err := posts.
 	Where("author_id = ?", ada.ID).
-	OrderBy("views DESC").
+	OrderBy(query.Desc(query.Col[int64]("views"))).
 	Limit(10).
 	Find(ctx)
 ```

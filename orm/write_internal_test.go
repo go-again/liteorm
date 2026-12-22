@@ -289,7 +289,7 @@ func TestKeyLookupsIgnorePaging(t *testing.T) {
 	paged := func(rec *recordSession) *Repo[wrPost] {
 		r := *repo
 		r.sess = rec
-		return r.Where("title <> ?", "x").Offset(5).Limit(1).OrderBy("title DESC")
+		return r.Where("title <> ?", "x").Offset(5).Limit(1).OrderBy(query.Desc(query.Col[string]("title")))
 	}
 	t.Run("Get", func(t *testing.T) {
 		rec := &recordSession{d: sqlgen.SQLite}
@@ -308,7 +308,7 @@ func TestKeyLookupsIgnorePaging(t *testing.T) {
 			t.Fatalf("statements = %q", rec.stmts)
 		}
 		q := rec.stmts[0]
-		if !strings.Contains(q, "ORDER BY title DESC") || strings.Contains(q, "OFFSET") {
+		if !strings.Contains(q, "ORDER BY \"title\" DESC") || strings.Contains(q, "OFFSET") {
 			t.Errorf("FirstOrInit lookup = %q, want the view's order and no offset", q)
 		}
 	})

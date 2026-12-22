@@ -86,7 +86,7 @@ func TestMultiRowUpdateBuilder(t *testing.T) {
 	if _, err := query.Update[User](DB).SetExpr("age", "age + ?", 10).Where("name = ?", "mass-upd").Exec(ctx); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := orm.NewRepo[User](DB).Where("name = ?", "mass-upd").OrderBy("age ASC").Find(ctx)
+	got, _ := orm.NewRepo[User](DB).Where("name = ?", "mass-upd").OrderBy(query.Asc(query.Col[int64]("age"))).Find(ctx)
 	if len(got) != 4 || got[0].Age != 10 {
 		t.Errorf("SetExpr ages = %v, want starting at 10", userAges(got))
 	}

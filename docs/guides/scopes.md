@@ -37,7 +37,7 @@ posts := orm.NewRepo[Post](db)
 
 mine, _ := posts.
 	Scopes(Published, OwnedBy(ada.ID)).
-	OrderBy("created_at DESC").
+	OrderBy(query.Desc(query.Col[time.Time]("created_at"))).
 	Limit(10).
 	Find(ctx)
 ```
@@ -47,7 +47,7 @@ mine, _ := posts.
 ```go
 active := posts.Scopes(Published)
 
-recent, _ := active.OrderBy("created_at DESC").Limit(10).Find(ctx)
+recent, _ := active.OrderBy(query.Desc(query.Col[time.Time]("created_at"))).Limit(10).Find(ctx)
 count, _  := active.Scopes(OwnedBy(ada.ID)).Count(ctx)
 ```
 

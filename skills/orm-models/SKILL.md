@@ -75,7 +75,7 @@ repo := orm.NewRepo[Post](sess)
 | `ForceDelete(ctx, *v)` | Always a hard DELETE. |
 | `Restore(ctx, *v)` | Un-soft-delete: clears `deleted_at` (row and `*v`) for the row by PK (reaches the deleted row) and bumps the autoUpdate time in the same UPDATE, fires Before/AfterUpdate; `ErrNoRows` if none; errors without a soft-delete column. |
 | `Select(cols...)` / `Omit(cols...)` | Return a Repo view whose writes touch only / never the named columns (PK + auto-times still managed); an unknown name makes the write error. Writes only: reads through the view load every column (project a read with `query.Select[T](sess).Project(...)`). |
-| `Where/Filter/OrderBy/Limit/Offset` | Compose a read scope onto every read (delegates to the query builder). Get/GetByKeys apply only Where/Filter/Scopes; FirstOrCreate/FirstOrInit add OrderBy. |
+| `Where/Filter/OrderBy/Limit/Offset` | Compose a read scope onto every read (delegates to the query builder). `OrderBy` takes `query.OrderTerm`s: `query.Asc`/`query.Desc` of a typed column (checked against the model; NULL sorts as the smallest value on every backend, or place it with `.NullsFirst()`/`.NullsLast()`), or `query.OrderExpr("…")` for raw SQL, which keeps the server's own NULL order. Get/GetByKeys apply only Where/Filter/Scopes; FirstOrCreate/FirstOrInit add OrderBy. |
 | `First/Count/Exists(ctx)` | Read finishers honoring the composed + soft-delete scopes. |
 | `Scopes(scopes...)` | Apply reusable `orm.Scope[T]` filters (gorm Scopes). |
 | `IncludeDeleted()` / `OnlyDeleted()` | Return a Repo view with that read scope (chain before Get/Find). |
@@ -85,7 +85,7 @@ live, _    := repo.Find(ctx)                  // excludes soft-deleted (default)
 withDel, _ := repo.IncludeDeleted().Find(ctx)
 onlyDel, _ := repo.OnlyDeleted().Find(ctx)
 
-recent, _ := repo.Where("views > ?", 100).OrderBy("created_at DESC").Limit(10).Find(ctx)
+recent, _ := repo.Where("views > ?", 100).OrderBy(query.Desc(query.Col[time.Time]("created_at"))).Limit(10).Find(ctx)
 n, _      := repo.Where("author_id = ?", id).Count(ctx)
 // reusable scope: func(b *query.SelectBuilder[Post]) *query.SelectBuilder[Post]
 mine, _   := repo.Scopes(Published, OwnedBy(id)).Find(ctx)

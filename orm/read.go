@@ -67,13 +67,14 @@ func (r *Repo[T]) Filter(preds ...query.Predicate) *Repo[T] {
 	})
 }
 
-// OrderBy adds ORDER BY terms to the read scope. Get and GetByKeys ignore it.
-func (r *Repo[T]) OrderBy(terms ...string) *Repo[T] {
+// OrderBy adds ORDER BY terms to the read scope, in call order: a typed column
+// with query.Asc or query.Desc (validated against the model and quoted by the
+// dialect) or a raw fragment with query.OrderExpr (emitted verbatim). A typed
+// term puts NULLs first ascending and last descending on every backend (see
+// query.OrderTerm). Get and GetByKeys ignore the order.
+func (r *Repo[T]) OrderBy(terms ...query.OrderTerm) *Repo[T] {
 	return r.withScope(scopeOrder, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
-		for _, t := range terms {
-			b = b.OrderBy(query.OrderExpr(t))
-		}
-		return b
+		return b.OrderBy(terms...)
 	})
 }
 

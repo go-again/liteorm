@@ -165,7 +165,7 @@ The front-ends hide most differences between the backends. The ones below remain
 
 These differ between the servers but not through LiteORM:
 
-- **NULLs in `OrderBy`** sort in the same place on every backend; see [where NULLs sort](../guides/query-reading.md#where-nulls-sort). A raw `OrderExpr`, and so every term of `orm`'s `Repo.OrderBy`, keeps the server's order.
+- **NULLs in `OrderBy`** sort in the same place on every backend; see [where NULLs sort](../guides/query-reading.md#where-nulls-sort). A raw `OrderExpr` keeps the server's order.
 - **A `uint64` above `math.MaxInt64`, a NaN and an infinity** are refused before any SQL runs; see [column types](dialects.md#column-types).
 - **The zero `time.Time`** is written and read back on MySQL as on the others; see [times](dialects.md#times).
 

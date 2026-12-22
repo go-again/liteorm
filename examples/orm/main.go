@@ -326,7 +326,7 @@ func run() error {
 
 	// ---- Filtered reads + a reusable scope (composes the query builder) ----
 	section("Filtered reads + reusable scope")
-	byGrace, _ := posts.Where("author_id = ?", grace.ID).OrderBy("title ASC").Find(ctx)
+	byGrace, _ := posts.Where("author_id = ?", grace.ID).OrderBy(query.Asc(query.Col[string]("title"))).Find(ctx)
 	fmt.Printf("  Grace's posts (ordered): %v\n", postTitles(byGrace))
 	total, _ := posts.Count(ctx)
 	fmt.Printf("  total live posts: %d\n", total)

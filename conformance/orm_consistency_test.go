@@ -17,6 +17,7 @@ import (
 	"liteorm.org/dialect/postgres"
 	"liteorm.org/dialect/sqlite"
 	"liteorm.org/orm"
+	"liteorm.org/query"
 )
 
 // The orm consistency scenarios: FindInBatches honors the view's paging once,
@@ -219,7 +220,7 @@ func scanIDs(t *testing.T, view *orm.Repo[OcItem], size int) (ids []int64, sizes
 // backend that reads no multi-row keys back did not set on the inserted values.
 func readBack[T any](t *testing.T, db *liteorm.DB, n int) []*T {
 	t.Helper()
-	rows, err := orm.NewRepo[T](db).OrderBy("id DESC").Limit(n).Find(context.Background())
+	rows, err := orm.NewRepo[T](db).OrderBy(query.Desc(query.Col[int64]("id"))).Limit(n).Find(context.Background())
 	if err != nil || len(rows) != n {
 		t.Fatalf("read back %T: %d rows, %v", rows, len(rows), err)
 	}

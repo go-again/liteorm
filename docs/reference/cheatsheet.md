@@ -25,7 +25,7 @@ defer db.Close()
 | Insert-or-update | `Save` (by identity) · `Upsert(v, query.OnConflict(...).DoUpdate(...))` or `.DoNothing()` · `FirstOrCreate(v, conds...)` · `FirstOrInit(v, conds...)` (no write) |
 | Read by key | `Get(keys...)` (→ `ErrNoRows`) · `GetByKeys(keys...)` (batch, single-PK) |
 | Read (scoped) | `Find` · `First` · `Count` · `Exists` · `FindInBatches(n, fn)` |
-| Read scopes (chain, return a view) | `Where` · `Filter(preds...)` · `OrderBy` · `Limit` · `Offset` · `Scopes(...)` · `IncludeDeleted` · `OnlyDeleted` |
+| Read scopes (chain, return a view) | `Where` · `Filter(preds...)` · `OrderBy(query.Asc/Desc/OrderExpr)` · `Limit` · `Offset` · `Scopes(...)` · `IncludeDeleted` · `OnlyDeleted` |
 | Update | `Update` · `Updates(v, cols...)` (partial) |
 | Delete | `Delete` · `ForceDelete` · `Restore` (un-soft-delete) |
 | Write scoping (return a view) | `Select(cols...)` · `Omit(cols...)` |

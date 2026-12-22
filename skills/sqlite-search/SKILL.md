@@ -101,7 +101,7 @@ hits, _ := query.Raw[searchHit](ctx, db, q, args...)          // searchHit: ID `
 ```go
 hit, _ := orm.NewRepo[Vocab](db).
     Filter(query.Match("word", term), query.Col[int]("scope").Unvalidated().Le(2)).
-    OrderBy("distance ASC").
+    OrderBy(query.Asc(query.Col[int]("distance"))).
     First(ctx)
 ```
 
@@ -117,7 +117,7 @@ _ = sf.Add(ctx, "kennedy", "jefferson", "lincoln")        // one tx; dups ignore
 hits, _ := sf.Correct(ctx, "kenedy", search.WithCorrectLimit(3)) // []Correction{Word,Distance,…}, nearest first
 ```
 
-Also `Size`, `Drop`, `OpenSpellfix`, `WithCorrectDistance(n)`. Importing the `search` package registers the module. To fold a vocabulary match into a *larger* query, `query.Match("word", term)` works against the vtab directly (bind a model, `OrderBy("distance ASC")`).
+Also `Size`, `Drop`, `OpenSpellfix`, `WithCorrectDistance(n)`. Importing the `search` package registers the module. To fold a vocabulary match into a *larger* query, `query.Match("word", term)` works against the vtab directly (bind a model, `OrderBy(query.Asc(query.Col[int]("distance")))`).
 
 ## Custom SQL functions / REGEXP
 

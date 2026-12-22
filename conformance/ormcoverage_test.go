@@ -14,6 +14,7 @@ import (
 	"liteorm.org/dialect/postgres"
 	"liteorm.org/dialect/sqlite"
 	"liteorm.org/orm"
+	"liteorm.org/query"
 )
 
 // The orm coverage scenarios: Restore stamps an autoupdatetime column, a
@@ -184,7 +185,7 @@ func embeddedHasMany(t *testing.T, db *liteorm.DB) {
 	if a1.CvOwnerID != a.ID || b1.CvOwnerID != b.ID {
 		t.Errorf("in-memory owner keys = %d, %d; want %d, %d", a1.CvOwnerID, b1.CvOwnerID, a.ID, b.ID)
 	}
-	owners, err := orm.NewRepo[CvOwner](db).OrderBy("id").Find(ctx)
+	owners, err := orm.NewRepo[CvOwner](db).OrderBy(query.Asc(query.Col[int64]("id"))).Find(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +226,7 @@ func manyToManyTimeKey(t *testing.T, db *liteorm.DB) {
 	if err := orm.Attach[CvEvent, CvTag](ctx, db, "Tags", e2, t2); err != nil {
 		t.Fatal(err)
 	}
-	events, err := orm.NewRepo[CvEvent](db).OrderBy("at").Find(ctx)
+	events, err := orm.NewRepo[CvEvent](db).OrderBy(query.Asc(query.Col[time.Time]("at"))).Find(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

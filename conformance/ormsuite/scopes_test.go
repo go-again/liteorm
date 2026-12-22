@@ -28,7 +28,7 @@ func TestReusableScopes(t *testing.T) {
 	got, err := repo.
 		Where("name LIKE ?", "sc-%").
 		Scopes(activeOnly, olderThan(40)).
-		OrderBy("name ASC").
+		OrderBy(query.Asc(query.Col[string]("name"))).
 		Find(ctx)
 	if err != nil {
 		t.Fatal(err)

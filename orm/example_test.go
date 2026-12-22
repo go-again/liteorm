@@ -102,7 +102,7 @@ func ExampleRepo_Filter() {
 	ctx := context.Background()
 	long, err := orm.NewRepo[Essay](db).
 		Filter(query.Col[int]("words").Ge(5000)).
-		OrderBy("words DESC").
+		OrderBy(query.Desc(query.Col[int]("words"))).
 		Limit(10).
 		Find(ctx)
 	if err != nil {

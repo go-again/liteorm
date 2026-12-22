@@ -51,12 +51,12 @@ func TestAfterFind_AllReadPaths(t *testing.T) {
 		t.Fatalf("Get: display=%q err=%v", got.Display, err)
 	}
 	// First
-	first, err := repo.OrderBy("id").First(ctx)
+	first, err := repo.OrderBy(query.Asc(query.Col[int64]("id"))).First(ctx)
 	if err != nil || first.Display != "Hello, Ada" {
 		t.Fatalf("First: display=%q err=%v", first.Display, err)
 	}
 	// Find
-	all, err := repo.OrderBy("id").Find(ctx)
+	all, err := repo.OrderBy(query.Asc(query.Col[int64]("id"))).Find(ctx)
 	if err != nil || len(all) != 2 || all[0].Display != "Hello, Ada" || all[1].Display != "Hello, Bo" {
 		t.Fatalf("Find: %+v err=%v", all, err)
 	}
