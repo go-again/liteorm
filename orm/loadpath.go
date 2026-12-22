@@ -364,7 +364,7 @@ func scatter(parents []reflect.Value, rel *Relation, perParent [][]reflect.Value
 			continue
 		}
 		fv := parents[oi].FieldByIndex(rel.Index)
-		if rel.IsSlice {
+		if rel.Kind.ToMany() {
 			// Replace, not append: loading a relation is idempotent, so a re-load
 			// (or an overlapping preload path) never accumulates duplicate rows.
 			sl := reflect.MakeSlice(fv.Type(), 0, len(kids))

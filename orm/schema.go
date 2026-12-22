@@ -40,6 +40,10 @@ const (
 	RelHasOne
 )
 
+// ToMany reports whether a relation of kind k holds many targets (has-many and
+// many-to-many, a slice field) rather than one (belongs-to and has-one).
+func (k RelKind) ToMany() bool { return k == RelHasMany || k == RelManyToMany }
+
 // Field is a scalar column in a model schema.
 type Field struct {
 	GoName     string
@@ -89,7 +93,6 @@ type Relation struct {
 	OwnerKey   string
 	TargetKey  string
 	Index      []int
-	IsSlice    bool
 	Constraint bool // belongs-to: emit an FK constraint (opt-in via `constraint:fk`)
 
 	// many-to-many only:
