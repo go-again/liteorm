@@ -24,6 +24,8 @@ type levelServer struct {
 	beginErr error // returned by the next BeginTx, after it has set the level
 	resetErr error // returned by resetStmt
 	stale    int   // connections numbered up to this one are dead
+	resets   int   // times resetStmt ran
+	commits  int
 }
 
 func (s *levelServer) Connect(context.Context) (driver.Conn, error) {
@@ -69,13 +71,20 @@ func (c *levelConn) BeginTx(_ context.Context, o driver.TxOptions) (driver.Tx, e
 	c.inTx = true
 	return c, nil
 }
-func (c *levelConn) Commit() error   { c.inTx = false; return nil }
+func (c *levelConn) Commit() error {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	c.s.commits++
+	c.inTx = false
+	return nil
+}
 func (c *levelConn) Rollback() error { c.inTx = false; return nil }
 
 func (c *levelConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
 	c.s.mu.Lock()
 	defer c.s.mu.Unlock()
 	if query == resetStmt {
+		c.s.resets++
 		if c.s.resetErr != nil {
 			return nil, c.s.resetErr
 		}
@@ -163,6 +172,62 @@ func TestResetIsolation_OnContextDone(t *testing.T) {
 
 	if _, err := p.BeginTx(ctx, serializable); !errors.Is(err, context.Canceled) {
 		t.Errorf("BeginTx under a done context = %v, want context.Canceled", err)
+	}
+	wantReset(t, p)
+}
+
+// TestResetIsolation_CommitAfterContextDone: a Commit that comes before the
+// rollback a done context starts does not commit: it rolls back and returns the
+// context's error.
+func TestResetIsolation_CommitAfterContextDone(t *testing.T) {
+	s := &levelServer{}
+	p := newLevelPool(t, s)
+	ctx, cancel := context.WithCancel(context.Background())
+	tx, err := p.BeginTx(ctx, serializable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx.(*isolatedTx).stop() // Commit is first
+	cancel()
+	if err := tx.Commit(context.Background()); !errors.Is(err, context.Canceled) {
+		t.Errorf("Commit = %v, want context.Canceled", err)
+	}
+	if s.commits != 0 {
+		t.Error("the transaction committed")
+	}
+	wantReset(t, p)
+}
+
+// TestResetIsolation_SecondEndLeavesTheConnectionAlone: ending a transaction
+// again returns sql.ErrTxDone and does not touch its connection, which may be in
+// a later transaction by then.
+func TestResetIsolation_SecondEndLeavesTheConnectionAlone(t *testing.T) {
+	ctx := context.Background()
+	s := &levelServer{}
+	p := newLevelPool(t, s)
+	if err := p.RunOnConn(ctx, func(q liteorm.Querier) error {
+		first, err := q.(liteorm.Beginner).BeginTx(ctx, serializable)
+		if err != nil {
+			return err
+		}
+		if err := first.Commit(ctx); err != nil {
+			return err
+		}
+		second, err := q.(liteorm.Beginner).BeginTx(ctx, serializable)
+		if err != nil {
+			return err
+		}
+		for name, end := range map[string]func(context.Context) error{"Commit": first.Commit, "Rollback": first.Rollback} {
+			if err := end(ctx); !errors.Is(err, sql.ErrTxDone) {
+				t.Errorf("%s after Commit = %v, want sql.ErrTxDone", name, err)
+			}
+		}
+		if s.resets != 1 {
+			t.Errorf("the connection was reset %d times during the second transaction, want 0", s.resets-1)
+		}
+		return second.Commit(ctx)
+	}); err != nil {
+		t.Fatal(err)
 	}
 	wantReset(t, p)
 }

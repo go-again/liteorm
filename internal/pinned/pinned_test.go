@@ -20,6 +20,7 @@ func (r *fakeRows) Close() error { r.closed++; return nil }
 type fakeTx struct {
 	liteorm.Tx
 	commitErr  error
+	staysOpen  bool // a Commit that fails leaves the transaction open
 	done       bool
 	rolledBack bool
 }
@@ -28,7 +29,7 @@ func (t *fakeTx) Commit(context.Context) error {
 	if t.done {
 		return sql.ErrTxDone
 	}
-	t.done = true
+	t.done = t.commitErr == nil || !t.staysOpen
 	return t.commitErr
 }
 
@@ -79,6 +80,28 @@ func TestScope_EndAfterFinishedTx(t *testing.T) {
 	}
 	if err := s.End(ctx); err != nil {
 		t.Errorf("End after every transaction finished = %v, want nil", err)
+	}
+}
+
+// TestScope_EndAfterFailedCommit: a transaction a failed Commit left open is
+// still rolled back.
+func TestScope_EndAfterFailedCommit(t *testing.T) {
+	ctx := context.Background()
+	s := NewScope()
+	refused := errors.New("commit refused")
+	f := &fakeTx{commitErr: refused, staysOpen: true}
+	tx, err := s.Tx(ctx, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); !errors.Is(err, refused) {
+		t.Fatalf("Commit = %v, want its own error", err)
+	}
+	if err := s.End(ctx); !errors.Is(err, errOpenTx) {
+		t.Errorf("End = %v, want it to report the open transaction", err)
+	}
+	if !f.rolledBack {
+		t.Error("End left the transaction open")
 	}
 }
 

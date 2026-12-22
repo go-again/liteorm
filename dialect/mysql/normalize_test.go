@@ -55,6 +55,10 @@ func TestNormalizeError(t *testing.T) {
 	if got := normalizeError(&mysqldriver.MySQLError{Number: 1290, Message: "The MySQL server is running with the --secure-file-priv option so it cannot execute this statement"}); errors.Is(got, liteorm.ErrReadOnly) {
 		t.Error("1290 for --secure-file-priv must not map to ErrReadOnly")
 	}
+	// Only 1290 names an option; another error may quote the same words.
+	if got := normalizeError(&mysqldriver.MySQLError{Number: 1064, Message: "You have an error in your SQL syntax near 'the --read-only option'"}); errors.Is(got, liteorm.ErrReadOnly) {
+		t.Error("1064 must not map to ErrReadOnly, whatever its message says")
+	}
 	var back *mysqldriver.MySQLError
 	if !errors.As(normalizeError(&mysqldriver.MySQLError{Number: 1792}), &back) || back.Number != 1792 {
 		t.Error("1792: driver error not reachable via errors.As")
