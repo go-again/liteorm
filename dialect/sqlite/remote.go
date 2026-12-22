@@ -8,6 +8,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqladapter"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/unsupported"
 )
 
 // WrapDB adapts an already-open *sql.DB — typically a connection to a remote
@@ -45,7 +46,7 @@ func WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB {
 // and the local mechanism — making the connection query-only for the
 // transaction — would change a pooled connection on the server that a session
 // ending abnormally leaves query-only for its next user.
-var errRemoteReadOnly = errors.New("sqlite: read-only transactions are not supported on a remote session")
+var errRemoteReadOnly = unsupported.Mark(errors.New("sqlite: read-only transactions are not supported on a remote session"))
 
 // remoteConfig adapts a remote session: its transactions begin as database/sql
 // ones, after checkRemoteTx, and every time.Time argument is bound in UTC, as

@@ -23,6 +23,7 @@ import (
 	"liteorm.org/internal/sqladapter"
 	"liteorm.org/internal/sqlerr"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/unsupported"
 )
 
 // Open opens a SQLite database and returns a liteorm.DB on the SQLite dialect.
@@ -307,8 +308,8 @@ func Native(sess liteorm.Session) (*gosqlite.DB, bool) {
 // remote handle where the operation needs the database opened in-process by this
 // package, or a remote handle that cannot run the operation over the wire. Each
 // operation's documentation says which sessions it takes; an error that names
-// the operation or option wraps this sentinel.
-var ErrUnsupportedBackend = errors.New("sqlite: session does not support this operation")
+// the operation or option wraps this sentinel. It matches liteorm.ErrUnsupported.
+var ErrUnsupportedBackend = unsupported.Mark(errors.New("sqlite: session does not support this operation"))
 
 var (
 	errNoPin     = fmt.Errorf("%w: Pin requires a *liteorm.DB opened by dialect/sqlite", ErrUnsupportedBackend)

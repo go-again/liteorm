@@ -16,6 +16,7 @@ import (
 	"liteorm.org/internal/sqladapter"
 	"liteorm.org/internal/sqlerr"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/unsupported"
 )
 
 // Open opens a SQL Server database for the given DSN (sqlserver://… or ADO form)
@@ -35,8 +36,21 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 		_ = db.Close()
 		return nil, err
 	}
-	cfg := sqladapter.Config{Dialect: sqlgen.MSSQL, Normalize: normalizeError, Args: sqladapter.UTCTimes}
+	cfg := sqladapter.Config{Dialect: sqlgen.MSSQL, Normalize: normalizeError, Check: checkTx, Args: sqladapter.UTCTimes}
 	return liteorm.New(sqladapter.NewPool(db, cfg), sqlgen.MSSQL, opts...), nil
+}
+
+// errReadOnlyTx refuses a read-only transaction: SQL Server has none. It
+// matches liteorm.ErrUnsupported.
+var errReadOnlyTx = unsupported.Mark(errors.New("mssql: read-only transactions are not supported"))
+
+// checkTx refuses transaction options SQL Server cannot honour, before the
+// driver is asked.
+func checkTx(o liteorm.TxOptions) error {
+	if o.ReadOnly {
+		return errReadOnlyTx
+	}
+	return nil
 }
 
 // SQLDB returns the *sql.DB behind a liteorm.Session opened by this package, for

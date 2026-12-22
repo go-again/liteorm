@@ -88,7 +88,7 @@ func TestRegexp_Predicate(t *testing.T) {
 	}
 	for _, c := range cases {
 		rec.sql = nil
-		got, err := query.Select[account](db).Filter(c.pred).Order(query.Asc(query.Col[int64]("id"))).All(ctx)
+		got, err := query.Select[account](db).Filter(c.pred).OrderBy(query.Asc(query.Col[int64]("id"))).All(ctx)
 		if err != nil {
 			t.Fatalf("Regexp query: %v", err)
 		}

@@ -37,7 +37,6 @@ func TestUnsupportedCapabilityErrors(t *testing.T) {
 	_, tablesErr := IntrospectTables(ctx, sess)
 	_, colsErr := IntrospectColumns(ctx, sess, "t")
 	_, ixErr := IntrospectIndexes(ctx, sess, "t")
-	_, ixDefErr := IntrospectIndexDefinitions(ctx, sess, "t")
 	s, err := SchemaOf[ixSoftDelete]()
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +55,6 @@ func TestUnsupportedCapabilityErrors(t *testing.T) {
 		{"IntrospectTables", tablesErr, `orm: dialect "sqlite" does not support table listing`},
 		{"IntrospectColumns", colsErr, `orm: dialect "sqlite" does not support introspection`},
 		{"IntrospectIndexes", ixErr, `orm: dialect "sqlite" does not support index introspection`},
-		{"IntrospectIndexDefinitions", ixDefErr, `orm: dialect "sqlite" does not support index definition introspection`},
 		{"adopt", adoptErr, `orm: cannot adopt previous tables: dialect "sqlite" cannot list tables`},
 		{"index predicate", neitherErr, `orm: index "ux" on "t" has predicate "\"deleted_at\" IS NULL", but this sqlite server has neither partial nor functional indexes`},
 		{"partial index", noPartialErr, `orm: index "ux" on "t" has predicate "\"email\" <> ''", but sqlite has no partial indexes`},

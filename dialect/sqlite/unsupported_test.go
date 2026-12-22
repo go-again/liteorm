@@ -24,7 +24,8 @@ func (otherConn) ExecContext(context.Context, string, ...any) (liteorm.Result, e
 
 // TestUnsupportedBackend: Pin, PinConn and ExplainPlanNative need the database
 // opened in-process by this package; a transaction on it, or a session on
-// another dialect, is refused with ErrUnsupportedBackend.
+// another dialect, is refused with ErrUnsupportedBackend, which matches
+// liteorm.ErrUnsupported.
 func TestUnsupportedBackend(t *testing.T) {
 	ctx := context.Background()
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "unsupported.db"))
@@ -50,6 +51,9 @@ func TestUnsupportedBackend(t *testing.T) {
 		}
 		if _, err := sqlite.ExplainPlanNative(ctx, sess, "SELECT 1"); !errors.Is(err, sqlite.ErrUnsupportedBackend) {
 			t.Errorf("ExplainPlanNative on %s: err = %v, want ErrUnsupportedBackend", name, err)
+		}
+		if _, _, _, err := sqlite.Pin(ctx, sess); !errors.Is(err, liteorm.ErrUnsupported) {
+			t.Errorf("Pin on %s: err = %v, want it to match liteorm.ErrUnsupported", name, err)
 		}
 	}
 }

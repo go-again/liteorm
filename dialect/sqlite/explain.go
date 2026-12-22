@@ -9,6 +9,7 @@ import (
 
 	gosqlite "gosqlite.org"
 	"liteorm.org"
+	"liteorm.org/internal/unsupported"
 )
 
 // explainStmt is the subset of the gosqlite driver statement that flips EXPLAIN
@@ -51,7 +52,7 @@ func ExplainPlanNative(ctx context.Context, sess liteorm.Session, query string, 
 		defer func() { _ = ds.Close() }()
 		es, ok := ds.(explainStmt)
 		if !ok {
-			return errors.New("sqlite: this gosqlite build does not support statement EXPLAIN (needs SQLite 3.46+)")
+			return unsupported.Mark(errors.New("sqlite: this gosqlite build does not support statement EXPLAIN (needs SQLite 3.46+)"))
 		}
 		if err := es.Explain(gosqlite.ExplainQueryPlan); err != nil {
 			return err

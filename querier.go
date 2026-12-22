@@ -103,9 +103,9 @@ type TxOptions struct {
 	// ReadOnly begins a transaction that refuses writes on Postgres, MySQL and
 	// a local SQLite database (where the connection is query-only until the
 	// transaction ends); a write fails with ErrReadOnly. SQL Server has no
-	// read-only transactions, and its driver returns an error from BeginTx;
-	// a remote SQLite session cannot make a transaction refuse writes, and
-	// BeginTx returns an error there too.
+	// read-only transactions and a remote SQLite session cannot make one
+	// refuse writes, so BeginTx returns an error matching ErrUnsupported on
+	// both.
 	ReadOnly bool
 	// Deferrable begins a DEFERRABLE transaction on Postgres: combined with
 	// IsoSerializable and ReadOnly, the transaction waits for a snapshot that
