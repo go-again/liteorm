@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
+	"errors"
 	"math"
 	"path/filepath"
 	"testing"
@@ -145,8 +146,8 @@ func TestRebuild_InTransaction(t *testing.T) {
 // TestRebuild_NoIndexes: a model that declares no search index is refused.
 func TestRebuild_NoIndexes(t *testing.T) {
 	ctx, db := openRB(t)
-	if err := search.Rebuild[rbPlain](ctx, db); err == nil {
-		t.Fatal("Rebuild of a model without search indexes succeeded")
+	if err := search.Rebuild[rbPlain](ctx, db); !errors.Is(err, search.ErrNoIndex) {
+		t.Fatalf("Rebuild of a model without search indexes: %v, want ErrNoIndex", err)
 	}
 }
 

@@ -39,7 +39,7 @@ for _, h := range near { use(h.Model, h.Score) }
 
 - `h.Score`: vector distance for `.Vector` (smaller nearer), BM25 rank for `.FullText`, RRF score for `.Hybrid` (larger better).
 - Soft-deleted rows are excluded automatically (loaded through the orm Repo). An entry whose row is soft-deleted, missing or out of scope is dropped after ranking and the search reads deeper, so it returns up to `k` live rows (a vector index is read at most 4096 entries deep).
-- More than one index of a kind → disambiguate with `search.For[Article](db).Field("FieldName")`. With `.Hybrid`, `Field` picks each kind's index covering that field; a kind with no index on it falls back to its only index (several → ambiguity error).
+- More than one index of a kind → disambiguate with `search.For[Article](db).Field("FieldName")`. With `.Hybrid`, `Field` picks each kind's index covering that field; a kind with no index on it falls back to its only index (several → ambiguity error). No index of the needed kind (on that field) → an error wrapping `search.ErrNoIndex` (also from `Rebuild` on a model with no search index).
 - `k` must be positive: every search returns an error for `k <= 0`.
 
 ### Declaring: method or tags
@@ -78,7 +78,7 @@ fused, _ := search.Hybrid(ctx, v, f, queryEmb, search.Term("software"), 4) // []
 docs, _ := search.Fetch[Doc](ctx, db, keys)                 // or FetchScored from []Scored; preserves order
 ```
 
-Query builders (re-exported, no gosqlite import): `Term`, `Phrase`, `Prefix`, `And`, `Or`, `Not`, `Near`, `Column`, `RawQuery` (FTS5 syntax passed through). Metrics: `orm.Cosine` (the default via `orm.Vector(...)`), `orm.L2`, `orm.L1`, `orm.Hamming`; `orm.Metric` and `search.Metric` are the same type (`dialect.VectorMetric`). Typed index options: `WithDetail(orm.FTSDetailFull|FTSDetailColumn|FTSDetailNone)`, `WithEncoding(orm.VectorEncodingFloat32|VectorEncodingInt8|VectorEncodingBit)`, `Content` = `orm.FTSContentExternal` (the only supported mode). RRF tuning (`search.FusionOption`): `search.WithK(60)`, `search.WithWeights(wVec, wText)`.
+Query builders (re-exported, no gosqlite import): `Term`, `Phrase`, `Prefix`, `And`, `Or`, `Not`, `Near`, `InColumn`, `RawQuery` (FTS5 syntax passed through). Metrics: `orm.Cosine` (the default via `orm.Vector(...)`), `orm.L2`, `orm.L1`, `orm.Hamming`; `orm.Metric` and `search.Metric` are the same type (`dialect.VectorMetric`). Typed index options: `WithDetail(orm.FTSDetailFull|FTSDetailColumn|FTSDetailNone)`, `WithEncoding(orm.VectorEncodingFloat32|VectorEncodingInt8|VectorEncodingBit)`, `Content` = `orm.FTSContentExternal` (the only supported mode). RRF tuning (`search.FusionOption`): `search.WithK(60)`, `search.WithWeights(wVec, wText)`.
 
 ### Custom projection: `*SQL` + `query.Raw[T]`
 

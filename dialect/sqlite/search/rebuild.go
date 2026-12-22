@@ -41,7 +41,7 @@ func Rebuild[T any](ctx context.Context, sess liteorm.Session) error {
 		return err
 	}
 	if len(specs) == 0 {
-		return fmt.Errorf("%w: %T has no search index", errNoIndex, *new(T))
+		return fmt.Errorf("%w: %T has no search index", ErrNoIndex, *new(T))
 	}
 	var stmts []string
 	for _, spec := range specs {
