@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"liteorm.org/internal/scan"
 )
 
 // taggedModel returns a struct type with a key and one string field T that
@@ -65,7 +67,7 @@ func TestDedupFlagValues(t *testing.T) {
 // gorm tag; a repeated option takes its last value, an alias counting as its
 // canonical spelling.
 func TestRelationOptions(t *testing.T) {
-	for tag, want := range map[string]map[string]string{
+	for tag, want := range map[string]map[scan.OptKey]string{
 		`orm:"m2m"`:                                  {"m2m": ""},
 		`orm:"m2m,m2m:user_roles"`:                   {"m2m": "user_roles"},
 		`orm:"fk:a,foreignkey:b"`:                    {"fk": "b"},

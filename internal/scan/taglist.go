@@ -15,6 +15,10 @@ const (
 	TagGorm TagKind = "gorm"
 )
 
+// ColumnSkip is the column name that skips a field in a db or orm tag
+// (`db:"-"`, `orm:"-"`): the field is no column, never read or written.
+const ColumnSkip = "-"
+
 // Lookup returns the content of sf's tag of this kind, and whether sf has one.
 func (k TagKind) Lookup(sf reflect.StructField) (string, bool) {
 	return sf.Tag.Lookup(string(k))
@@ -54,7 +58,7 @@ func firstTag(sf reflect.StructField, kinds ...TagKind) (TagKind, string) {
 
 // Option is one KEY or KEY:VALUE entry of a db, orm or gorm tag.
 type Option struct {
-	Key      string // the canonical key (see OptionKey)
+	Key      OptKey // the canonical key (see OptionKey)
 	Raw      string // the key as written
 	Value    string // the trimmed value, empty for a bare key
 	HasValue bool   // whether a colon follows the key
@@ -93,21 +97,21 @@ func ParseOptions(entries []string) []Option {
 // lastOptions indexes a tag's entries by canonical key; a later occurrence of
 // a key, in any accepted spelling, overrides an earlier one, as in GORM. Every
 // tag reads a repeated option this way.
-func lastOptions(entries []string) map[string]string {
-	m := make(map[string]string, len(entries))
+func lastOptions(entries []string) map[OptKey]string {
+	m := make(map[OptKey]string, len(entries))
 	for _, o := range ParseOptions(entries) {
 		m[o.Key] = o.Value
 	}
 	return m
 }
 
-func has(opts map[string]string, key string) bool {
+func has(opts map[OptKey]string, key OptKey) bool {
 	_, ok := opts[key]
 	return ok
 }
 
 // flagOn reports whether opts holds the flag key and it is set (see Option.On).
-func flagOn(opts map[string]string, key string) bool {
+func flagOn(opts map[OptKey]string, key OptKey) bool {
 	v, ok := opts[key]
 	return ok && Option{Value: v, HasValue: true}.On()
 }
@@ -153,12 +157,12 @@ func ParseGormTag(tag string) map[string]string {
 // gormOptions parses a gorm tag into its options by canonical key, so every
 // accepted spelling (primaryKey, primary_key) reads the same. serializer: is
 // GORM's own key, so a value it gives wins over codec: wherever it appears.
-func gormOptions(tag string) map[string]string {
-	m := map[string]string{}
+func gormOptions(tag string) map[OptKey]string {
+	m := map[OptKey]string{}
 	serializer := ""
 	for _, o := range ParseOptions(SplitGormTag(tag)) {
 		m[o.Key] = o.Value
-		if strings.EqualFold(o.Raw, "serializer") {
+		if strings.EqualFold(o.Raw, GormSerializer) {
 			serializer = o.Value
 		}
 	}

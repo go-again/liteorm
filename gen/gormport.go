@@ -196,7 +196,7 @@ func (p *porter) portStruct(st *ast.StructType) {
 func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 	model, isModel := p.decls.models[st]
 	plan := fieldPlan{softDelete: p.decls.isGormType(field.Type, "DeletedAt")}
-	gormContent, hasGorm := tagLookup(field, "gorm")
+	gormContent, hasGorm := tagLookup(field, scan.TagGorm)
 	if !hasGorm && !plan.softDelete {
 		if _, isMixin := p.decls.mixins[st]; !isModel && !isMixin {
 			return plan
@@ -204,7 +204,7 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 		var content string
 		content, plan.notes = nameUntagged(model, st, field, p.decls)
 		if isModel && p.decls.idLosesKey(st, field) {
-			content = joinOptions(cmp.Or(content, "id"), scan.OptPK+":false")
+			content = joinOptions(cmp.Or(content, "id"), string(scan.OptPK)+":false")
 		}
 		if content != "" {
 			plan.retag, plan.tag = true, rewriteTag(field.Tag, content)
@@ -224,19 +224,19 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 	content, notes := portGormContent(fieldName, gormContent, plan.softDelete)
 	use := fieldUse(field)
 	column := use == useSerialized || use == useRelation && !p.decls.isRelation(field, gormContent)
-	if !column && content != "-" {
+	if !column && content != scan.ColumnSkip {
 		// Every token of an embed's or relation's orm tag is an option.
 		_, content, _ = strings.Cut(content, ",")
 	}
 	if isModel && column && p.decls.idLosesKey(st, field) {
-		content = joinOptions(cmp.Or(content, "id"), scan.OptPK+":false")
+		content = joinOptions(cmp.Or(content, "id"), string(scan.OptPK)+":false")
 	}
-	if isModel && use == useRelation && content != "-" && !explicitRelationKeys(gormContent) {
+	if isModel && use == useRelation && content != scan.ColumnSkip && !explicitRelationKeys(gormContent) {
 		if fk := relationFK(model, st, field, p.decls); fk != "" {
-			content = joinOptions(content, scan.OptFK+":"+fk)
+			content = joinOptions(content, string(scan.OptFK)+":"+fk)
 		}
 	}
-	if existing, ok := tagLookup(field, "orm"); ok {
+	if existing, ok := tagLookup(field, scan.TagORM); ok {
 		content = mergeOrmContent(existing, content, column)
 	}
 	plan.retag, plan.tag, plan.notes = true, rewriteTag(field.Tag, content), notes
@@ -252,16 +252,16 @@ func (d *typeDecls) idLosesKey(st *ast.StructType, field *ast.Field) bool {
 	if len(field.Names) != 1 {
 		return false
 	}
-	for _, key := range []string{"orm", "db"} {
-		if _, ok := tagLookup(field, key); ok {
+	for _, kind := range []scan.TagKind{scan.TagORM, scan.TagDB} {
+		if _, ok := tagLookup(field, kind); ok {
 			return false
 		}
 	}
-	g, _ := tagLookup(field, "gorm")
+	g, _ := tagLookup(field, scan.TagGorm)
 	col := ""
 	for _, e := range gormEntries(g) {
 		switch e.key {
-		case scan.OptPK, "-":
+		case scan.OptPK, scan.OptIgnore:
 			return false
 		case scan.OptColumn:
 			col = e.value
@@ -285,13 +285,13 @@ func (d *typeDecls) hasGormKey(st *ast.StructType, seen map[string]bool) bool {
 			}
 			continue
 		}
-		if _, ok := tagLookup(f, "orm"); ok {
+		if _, ok := tagLookup(f, scan.TagORM); ok {
 			continue
 		}
-		if _, ok := tagLookup(f, "db"); ok {
+		if _, ok := tagLookup(f, scan.TagDB); ok {
 			continue
 		}
-		g, _ := tagLookup(f, "gorm")
+		g, _ := tagLookup(f, scan.TagGorm)
 		if slices.ContainsFunc(gormEntries(g), func(e gormEntry) bool {
 			return e.key == scan.OptPK && (scan.Option{Value: e.value, HasValue: e.hasValue}).On()
 		}) {
@@ -335,7 +335,7 @@ func (d *typeDecls) isRelation(field *ast.Field, gormContent string) bool {
 }
 
 // relationKeys are the gorm options that only a relation field carries.
-var relationKeys = map[string]bool{
+var relationKeys = map[scan.OptKey]bool{
 	scan.OptFK: true, scan.OptReferences: true, scan.OptM2M: true, scan.OptJoinFK: true,
 	scan.OptJoinRef: true, scan.OptPolymorphic: true, scan.OptPolymorphicID: true,
 	scan.OptPolymorphicType: true, scan.OptPolymorphicValue: true, scan.OptConstraint: true,
@@ -359,17 +359,17 @@ func mergeOrmContent(existing, ported string, column bool) string {
 		exName, exParts = strings.TrimSpace(exParts[0]), exParts[1:]
 		poName, poParts = strings.TrimSpace(poParts[0]), poParts[1:]
 	}
-	if exName == "-" || ported == "-" {
+	if exName == scan.ColumnSkip || ported == scan.ColumnSkip {
 		return existing
 	}
-	conflictKey := func(part string) string {
-		k, _, _ := strings.Cut(part, ":")
-		if k = scan.OptionKey(k); k == scan.OptNoAuto {
-			return scan.OptAutoIncrement
+	conflictKey := func(part string) scan.OptKey {
+		raw, _, _ := strings.Cut(part, ":")
+		if k := scan.OptionKey(raw); k != scan.OptNoAuto {
+			return k
 		}
-		return k
+		return scan.OptAutoIncrement
 	}
-	set := map[string]bool{}
+	set := map[scan.OptKey]bool{}
 	for _, part := range exParts {
 		set[conflictKey(part)] = true
 	}
@@ -475,8 +475,8 @@ func applyEdits(src []byte, edits []edit) []byte {
 	return out
 }
 
-// tagLookup returns the value of key in a field's struct tag.
-func tagLookup(field *ast.Field, key string) (string, bool) {
+// tagLookup returns the content of a field's struct tag of kind.
+func tagLookup(field *ast.Field, kind scan.TagKind) (string, bool) {
 	if field.Tag == nil {
 		return "", false
 	}
@@ -484,13 +484,13 @@ func tagLookup(field *ast.Field, key string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	return reflect.StructTag(raw).Lookup(key)
+	return reflect.StructTag(raw).Lookup(string(kind))
 }
 
 // gormEntry is one entry of a gorm tag.
 type gormEntry struct {
-	key      string // canonical option key (scan.OptionKey), or "" for a spelling only the orm tag has
-	raw      string // the key as written, trimmed and lower-cased
+	key      scan.OptKey // canonical option key (scan.OptionKey), or "" for a spelling only the orm tag has (scan.IsORMShorthand)
+	raw      string      // the key as written, trimmed and lower-cased
 	value    string
 	hasValue bool
 }
@@ -503,14 +503,9 @@ func (e gormEntry) String() string {
 	return e.raw
 }
 
-// ormSpellings are the option spellings that belong to the orm tag alone. GORM
-// ignores them in a gorm tag, so the port drops them with a note like any other
-// key GORM doesn't know.
-var ormSpellings = map[string]bool{
-	scan.OptPK: true, "auto": true, "embed": true, "prefix": true,
-	scan.OptFK: true, "ref": true, scan.OptM2M: true, scan.OptJoinFK: true,
-	scan.OptJoinRef: true, "poly": true,
-}
+// id is the entry's identity among the entries of one tag: its canonical key,
+// or its spelling when it has none.
+func (e gormEntry) id() string { return cmp.Or(string(e.key), e.raw) }
 
 // gormEntries splits a gorm tag's content into its entries, in order, leaving
 // out those with no key and those a later entry overrides. As gorm reads its
@@ -527,22 +522,24 @@ func gormEntries(gormContent string) []gormEntry {
 		if e.raw == "" {
 			continue
 		}
-		if !ormSpellings[e.raw] {
+		// GORM ignores a spelling only the orm tag accepts, so the port drops
+		// it with a note like any other key GORM doesn't know.
+		if !scan.IsORMShorthand(e.raw) {
 			e.key = scan.OptionKey(e.raw)
 		}
-		serializer = serializer || e.raw == "serializer" && e.value != ""
+		serializer = serializer || e.raw == scan.GormSerializer && e.value != ""
 		all = append(all, e)
 	}
 	last := map[string]int{}
 	for i, e := range all {
-		if serializer && e.key == scan.OptCodec && e.raw != "serializer" {
+		if serializer && e.key == scan.OptCodec && e.raw != scan.GormSerializer {
 			continue
 		}
-		last[cmp.Or(e.key, e.raw)] = i
+		last[e.id()] = i
 	}
 	var out []gormEntry
 	for i, e := range all {
-		if k := cmp.Or(e.key, e.raw); last[k] == i || k == scan.OptIndex || k == scan.OptUniqueIndex {
+		if last[e.id()] == i || e.key == scan.OptIndex || e.key == scan.OptUniqueIndex {
 			out = append(out, e)
 		}
 	}
@@ -563,7 +560,7 @@ const (
 // portValue option whose value contains one can't be ported. Index values are
 // absent: their commas separate gorm's own index options, which portGormIndex
 // translates one by one.
-var portKinds = map[string]portKind{
+var portKinds = map[scan.OptKey]portKind{
 	scan.OptPK:             portFlag,
 	scan.OptAutoIncrement:  portFlag,
 	scan.OptUnique:         portFlag,
@@ -593,8 +590,9 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 	var opts []string
 	var notes []string
 	var hasPerm bool
-	off := map[string]bool{} // the flags the tag turns off
+	off := map[scan.OptKey]bool{} // the flags the tag turns off
 	add := func(o string) { opts = append(opts, o) }
+	addKey := func(k scan.OptKey) { add(string(k)) }
 
 	for _, e := range gormEntries(gormContent) {
 		if e.key == scan.OptCheck {
@@ -610,14 +608,14 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 			continue
 		}
 		switch e.key {
-		case "-":
-			switch strings.ToLower(e.value) {
-			case "", "-", "all":
-				return "-", notes
-			case "migration":
-				add(scan.OptNoMigrate)
-			default:
+		case scan.OptIgnore:
+			switch ig, ok := scan.ParseGormIgnore(e.value); {
+			case !ok:
 				notes = append(notes, fmt.Sprintf("dropped unsupported gorm tag key %q", e))
+			case ig == scan.GormIgnoreMigration:
+				addKey(scan.OptNoMigrate)
+			default:
+				return scan.ColumnSkip, notes
 			}
 		case scan.OptColumn:
 			column = e.value
@@ -630,17 +628,17 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 		case scan.OptReadPerm, scan.OptWritePerm:
 			hasPerm = true
 		case scan.OptEmbedded: // GORM embeds the field whatever the value
-			add(e.key)
+			addKey(e.key)
 		default:
 			switch kind {
 			case portFlag:
 				if (scan.Option{Value: e.value, HasValue: e.hasValue}).On() {
-					add(e.key)
+					addKey(e.key)
 				} else {
 					off[e.key] = true
 				}
 			case portValue:
-				add(e.key + ":" + e.value)
+				add(string(e.key) + ":" + e.value)
 			default:
 				notes = append(notes, fmt.Sprintf("dropped unsupported gorm tag key %q", e))
 			}
@@ -651,9 +649,9 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 	isID := cmp.Or(column, scan.GormNaming.Column(fieldName)) == "id"
 	switch {
 	case off[scan.OptPK] && isID:
-		add(scan.OptPK + ":false")
-	case off[scan.OptAutoIncrement] && (isID || slices.Contains(opts, scan.OptPK)):
-		add(scan.OptNoAuto)
+		add(string(scan.OptPK) + ":false")
+	case off[scan.OptAutoIncrement] && (isID || slices.Contains(opts, string(scan.OptPK))):
+		addKey(scan.OptNoAuto)
 	}
 	if hasPerm {
 		permOpts, permNote := portPermissions(gormContent)
@@ -663,7 +661,7 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 		}
 	}
 	if softDelete {
-		add(scan.OptSoftDelete)
+		addKey(scan.OptSoftDelete)
 	}
 	if column == "" {
 		column = scan.GormNaming.Column(fieldName)
@@ -703,7 +701,7 @@ func gormTagKept(gormContent string) string {
 	}
 	if slices.ContainsFunc(dropped, func(opt string) bool {
 		k, _, _ := strings.Cut(opt, ":")
-		return !strings.EqualFold(strings.TrimSpace(k), "where")
+		return scan.IndexOptionKey(k) != scan.IndexOptWhere
 	}) {
 		return ""
 	}
@@ -736,16 +734,16 @@ func gormTagKept(gormContent string) string {
 func portPermissions(gormContent string) (opts []string, note string) {
 	a := scan.GormAccess(gormContent)
 	if !a.Create && !a.Update {
-		opts = append(opts, scan.OptReadOnly)
+		opts = append(opts, string(scan.OptReadOnly))
 	}
 	if !a.Read {
-		opts = append(opts, scan.OptWriteOnly)
+		opts = append(opts, string(scan.OptWriteOnly))
 	}
 	switch {
 	case a.Create && !a.Update:
-		note = "gorm's <-:" + scan.ParseGormTag(gormContent)["<-"] + " is written on create only; the orm tag has no create-only form, so the ported field is written on create and update"
+		note = "gorm's <-:" + scan.ParseGormTag(gormContent)[string(scan.OptWritePerm)] + " is written on create only; the orm tag has no create-only form, so the ported field is written on create and update"
 	case a.Update && !a.Create:
-		note = "gorm's <-:" + scan.ParseGormTag(gormContent)["<-"] + " is written on update only; the orm tag has no update-only form, so the ported field is written on create and update"
+		note = "gorm's <-:" + scan.ParseGormTag(gormContent)[string(scan.OptWritePerm)] + " is written on update only; the orm tag has no update-only form, so the ported field is written on create and update"
 	case !a.Read && !a.Create:
 		note = "gorm neither reads nor writes a field tagged ->:false that no <- makes writable; ported as readonly,writeonly (add <- to the gorm tag before porting to have it written)"
 	}
@@ -763,20 +761,20 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 	for _, p := range parts[1:] {
 		k, pv, _ := strings.Cut(strings.TrimSpace(p), ":")
 		pv = strings.TrimSpace(pv)
-		switch strings.ToLower(strings.TrimSpace(k)) {
+		switch scan.IndexOptionKey(k) {
 		case "":
-		case "priority":
+		case scan.IndexOptPriority:
 			priority = pv
-		case "unique":
+		case scan.IndexOptUnique:
 			unique = true
-		case "class":
-			if strings.EqualFold(pv, "unique") {
+		case scan.IndexOptClass:
+			if strings.EqualFold(pv, scan.IndexClassUnique) {
 				unique = true
 			} else {
 				dropped = append(dropped, strings.TrimSpace(p))
 			}
-		case "sort":
-			if !strings.EqualFold(pv, "asc") {
+		case scan.IndexOptSort:
+			if !strings.EqualFold(pv, scan.IndexSortAsc) {
 				dropped = append(dropped, strings.TrimSpace(p))
 			}
 		default:
@@ -785,13 +783,13 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 	}
 	switch {
 	case name == "" && unique:
-		return scan.OptUnique, dropped
+		return string(scan.OptUnique), dropped
 	case name == "":
-		return scan.OptIndex, dropped
+		return string(scan.OptIndex), dropped
 	}
-	opt = scan.OptIndex + ":" + name
+	opt = string(scan.OptIndex) + ":" + name
 	if unique {
-		opt = scan.OptUniqueIndex + ":" + name
+		opt = string(scan.OptUniqueIndex) + ":" + name
 	}
 	if priority != "" {
 		opt += ":" + priority
@@ -811,10 +809,10 @@ func rewriteTag(tag *ast.BasicLit, ormContent string) string {
 	out := make([]string, 0, 4)
 	wroteOrm := false
 	for _, p := range parseStructTagPairs(inner) {
-		switch p.key {
-		case "gorm", "orm":
+		switch scan.TagKind(p.key) {
+		case scan.TagGorm, scan.TagORM:
 			if ormContent != "" && !wroteOrm {
-				out = append(out, fmt.Sprintf("orm:%q", ormContent))
+				out = append(out, fmt.Sprintf("%s:%q", scan.TagORM, ormContent))
 			}
 			wroteOrm = true
 		default:
@@ -822,7 +820,7 @@ func rewriteTag(tag *ast.BasicLit, ormContent string) string {
 		}
 	}
 	if !wroteOrm && ormContent != "" {
-		out = append(out, fmt.Sprintf("orm:%q", ormContent))
+		out = append(out, fmt.Sprintf("%s:%q", scan.TagORM, ormContent))
 	}
 	if len(out) == 0 {
 		return ""
@@ -1121,7 +1119,7 @@ func fieldUse(field *ast.Field) fieldUseKind {
 	if len(field.Names) == 0 {
 		return useEmbedded
 	}
-	if g, ok := tagLookup(field, "gorm"); ok {
+	if g, ok := tagLookup(field, scan.TagGorm); ok {
 		use := useRelation
 		for _, e := range gormEntries(g) {
 			switch e.key {
@@ -1135,7 +1133,7 @@ func fieldUse(field *ast.Field) fieldUseKind {
 			return use
 		}
 	}
-	if o, ok := tagLookup(field, "orm"); ok {
+	if o, ok := tagLookup(field, scan.TagORM); ok {
 		for opt := range strings.SplitSeq(o, ",") {
 			k, _, _ := strings.Cut(opt, ":")
 			switch scan.OptionKey(k) {
@@ -1406,7 +1404,7 @@ func (d *typeDecls) looksLikeGormModel(st *ast.StructType) bool {
 		if d.isGormType(field.Type, "Model") || d.isGormType(field.Type, "DeletedAt") {
 			return true
 		}
-		if _, ok := tagLookup(field, "gorm"); ok {
+		if _, ok := tagLookup(field, scan.TagGorm); ok {
 			return true
 		}
 		for _, n := range field.Names {
@@ -1428,14 +1426,14 @@ func nameUntagged(model string, st *ast.StructType, field *ast.Field, d *typeDec
 	if len(field.Names) == 0 {
 		return "", nil
 	}
-	for _, key := range []string{"orm", "db"} {
-		if _, ok := tagLookup(field, key); ok {
+	for _, kind := range []scan.TagKind{scan.TagORM, scan.TagDB} {
+		if _, ok := tagLookup(field, kind); ok {
 			return "", nil
 		}
 	}
 	if model != "" { // a mixin has no relations of its own to key
 		if fk := relationFK(model, st, field, d); fk != "" {
-			return scan.OptFK + ":" + fk, nil
+			return string(scan.OptFK) + ":" + fk, nil
 		}
 	}
 	var differs []string

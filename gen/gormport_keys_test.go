@@ -1,0 +1,81 @@
+package gen
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"liteorm.org/internal/scan"
+)
+
+// TestPortGormIndexOptions: the porter carries over the gorm index options the
+// orm package honours and drops every other one, by the same list.
+func TestPortGormIndexOptions(t *testing.T) {
+	honoured := map[scan.IndexOptKey]string{
+		scan.IndexOptPriority: "priority:2",
+		scan.IndexOptUnique:   "unique",
+		scan.IndexOptClass:    "class:UNIQUE",
+		scan.IndexOptSort:     "sort:asc",
+	}
+	for _, k := range scan.IndexOptKeys() {
+		opt, ok := honoured[k]
+		if !ok {
+			opt = string(k) + ":x"
+		}
+		_, dropped := portGormIndex(false, "ix, "+strings.ToUpper(opt[:1])+opt[1:])
+		if want := !ok; (len(dropped) > 0) != want {
+			t.Errorf("%s: dropped = %q, want dropped %v", opt, dropped, want)
+		}
+	}
+	for v, want := range map[string]string{
+		"ix,priority:2":              "index:ix:2",
+		"ix,Unique":                  "uniqueindex:ix",
+		"ix,class:unique,priority:1": "uniqueindex:ix:1",
+		",unique":                    "unique",
+		"":                           "index",
+	} {
+		if got, dropped := portGormIndex(false, v); got != want || len(dropped) > 0 {
+			t.Errorf("portGormIndex(%q) = %q, %q; want %q", v, got, dropped, want)
+		}
+	}
+	// Only a where: predicate keeps the gorm tag; any other dropped option
+	// ports the field without it.
+	if r := gormTagKept("index:ix,WHERE:a > 0"); r == "" {
+		t.Error("a where: predicate does not keep the gorm tag")
+	}
+	if r := gormTagKept("index:ix,where:a > 0,length:10"); r != "" {
+		t.Errorf("a length option keeps the gorm tag: %s", r)
+	}
+}
+
+// TestPortGormShorthandsAndIgnore: a spelling only the orm tag accepts is
+// dropped from a gorm tag with a note, since GORM ignores it; the gorm ignore
+// entry skips the field, keeps it out of migrations, or is dropped when its
+// value is none GORM defines.
+func TestPortGormShorthandsAndIgnore(t *testing.T) {
+	got, notes := portGormContent("Name", "PK;auto;embed;prefix:p_;fk:a;ref:b;m2m:c;joinfk:d;joinref:e;poly:f;notNull", false)
+	if got != "name,notnull" {
+		t.Errorf("content = %q, want %q", got, "name,notnull")
+	}
+	for _, k := range []string{"pk", "auto", "embed", "prefix:p_", "fk:a", "ref:b", "m2m:c", "joinfk:d", "joinref:e", "poly:f"} {
+		if !slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, `dropped unsupported gorm tag key "`+k+`"`) }) {
+			t.Errorf("no drop note for %q: %q", k, notes)
+		}
+	}
+	for tag, want := range map[string]string{
+		"-":           "-",
+		"-:-":         "-",
+		"-:ALL":       "-",
+		"-:all;size:": "-",
+		"-:Migration": "name,nomigrate",
+		"-:read":      "",
+	} {
+		got, notes := portGormContent("Name", tag, false)
+		if got != want {
+			t.Errorf("%s: content = %q, want %q", tag, got, want)
+		}
+		if dropNote := len(notes) == 1 && strings.Contains(notes[0], "dropped unsupported gorm tag key"); dropNote != (tag == "-:read") {
+			t.Errorf("%s: notes = %q", tag, notes)
+		}
+	}
+}

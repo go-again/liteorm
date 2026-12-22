@@ -272,10 +272,10 @@ func inferM2M(owner, target reflect.Type, sf reflect.StructField, idx []int, s *
 // gorm tag. A key's presence counts even with an empty value (`orm:"m2m"`). A
 // repeated option takes its last value, an alias and its canonical spelling
 // (fk and foreignkey, m2m and many2many) counting as one option.
-func relationOptions(sf reflect.StructField) map[string]string {
+func relationOptions(sf reflect.StructField) map[scan.OptKey]string {
 	kind, tag := scan.LookupTag(sf)
 	entries := scan.ParseOptions(kind.Split(tag))
-	opts := make(map[string]string, len(entries))
+	opts := make(map[scan.OptKey]string, len(entries))
 	for _, e := range entries {
 		opts[e.Key] = e.Value
 	}
