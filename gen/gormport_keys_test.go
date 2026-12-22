@@ -51,7 +51,7 @@ func TestPortGormIndexOptions(t *testing.T) {
 // TestPortGormShorthandsAndIgnore: a spelling only the orm tag accepts is
 // dropped from a gorm tag with a note, since GORM ignores it; the gorm ignore
 // entry skips the field, keeps it out of migrations, or is dropped when its
-// value is none GORM defines.
+// value is none GORM defines, an empty value included.
 func TestPortGormShorthandsAndIgnore(t *testing.T) {
 	got, notes := portGormContent("Name", "PK;auto;embed;prefix:p_;fk:a;ref:b;m2m:c;joinfk:d;joinref:e;poly:f;notNull", false)
 	if got != "name,notnull" {
@@ -69,12 +69,15 @@ func TestPortGormShorthandsAndIgnore(t *testing.T) {
 		"-:all;size:": "-",
 		"-:Migration": "name,nomigrate",
 		"-:read":      "",
+		"-:":          "",
+		"-:;size:8":   "name,size:8",
 	} {
 		got, notes := portGormContent("Name", tag, false)
 		if got != want {
 			t.Errorf("%s: content = %q, want %q", tag, got, want)
 		}
-		if dropNote := len(notes) == 1 && strings.Contains(notes[0], "dropped unsupported gorm tag key"); dropNote != (tag == "-:read") {
+		dropped := map[string]string{"-:read": `"-:read"`, "-:": `"-:"`, "-:;size:8": `"-:"`}[tag]
+		if dropNote := len(notes) == 1 && strings.Contains(notes[0], "dropped unsupported gorm tag key "+dropped); dropNote != (dropped != "") {
 			t.Errorf("%s: notes = %q", tag, notes)
 		}
 	}

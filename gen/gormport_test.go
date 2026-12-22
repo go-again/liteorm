@@ -2,6 +2,7 @@ package gen
 
 import (
 	"context"
+	"fmt"
 	"go/ast"
 	"go/build"
 	"go/parser"
@@ -143,6 +144,7 @@ func TestPortGormContentNotes(t *testing.T) {
 const gormSource = `package models
 
 import (
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -202,6 +204,7 @@ func TestPortSource(t *testing.T) {
 const gormAcronymSource = `package models
 
 import (
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -781,6 +784,7 @@ func TestPortSourceSkipsStdlibEmbeds(t *testing.T) {
 	src := `package models
 
 import (
+	"fmt"
 	"net/http"
 	"sync"
 
@@ -1449,5 +1453,55 @@ func TestPortSourceIDBesideGormKey(t *testing.T) {
 	}
 	if _, ok := noteWith(notes, "Outer: its id column (Base.ID) is no key in gorm"); !ok {
 		t.Errorf("no note for the embedded id column; notes: %v", notes)
+	}
+}
+
+// An id field whose gorm ignore entry leaves it a column (-:migration, an
+// empty value or one GORM doesn't define) loses the key beside a gorm
+// primaryKey, as scan reads it; a primaryKey on a skipped field is no key.
+// The original and the ported model resolve to the same columns and key.
+func TestPortSourceIDIgnoreBesideGormKey(t *testing.T) {
+	cases := []struct {
+		typ, id, code   string // the gorm tags of ID and Code
+		wantID, wantCod string // the ported tags
+	}{
+		{"Empty", `gorm:"-:"`, `gorm:"primaryKey"`, `orm:"id,pk:false"`, `orm:"code,pk"`},
+		{"Read", `gorm:"-:read"`, `gorm:"primaryKey"`, `orm:"id,pk:false"`, `orm:"code,pk"`},
+		{"Mig", `gorm:"-:migration"`, `gorm:"primaryKey"`, `orm:"id,nomigrate,pk:false"`, `orm:"code,pk"`},
+		{"EmptyKey", ``, `gorm:"primaryKey;-:"`, `orm:"id,pk:false"`, `orm:"code,pk"`},
+		{"SkipKey", ``, `gorm:"primaryKey;-"`, ``, `orm:"-"`},
+		{"SkipID", `gorm:"-"`, `gorm:"primaryKey"`, `orm:"-"`, `orm:"code,pk"`},
+	}
+	src := "package m\n"
+	for _, c := range cases {
+		src += fmt.Sprintf("\ntype %s struct {\n\tID   int64 `%s`\n\tCode string `%s`\n}\n", c.typ, c.id, c.code)
+	}
+	resolve := func(idTag, codeTag string) (cols, keys []string) {
+		s, err := orm.SchemaOfType(reflect.StructOf([]reflect.StructField{
+			{Name: "ID", Type: reflect.TypeFor[int64](), Tag: reflect.StructTag(idTag)},
+			{Name: "Code", Type: reflect.TypeFor[string](), Tag: reflect.StructTag(codeTag)},
+		}))
+		if err != nil {
+			t.Errorf("ID %s, Code %s: %v", idTag, codeTag, err)
+			return nil, nil
+		}
+		for _, f := range s.Fields {
+			cols = append(cols, f.Column)
+		}
+		for _, f := range s.PKs {
+			keys = append(keys, f.Column)
+		}
+		return cols, keys
+	}
+	for _, c := range cases {
+		tags, out := portedTags(t, src, c.typ)
+		if tags["ID"] != c.wantID || tags["Code"] != c.wantCod {
+			t.Errorf("%s: ID %s, Code %s; want %s, %s\n%s", c.typ, tags["ID"], tags["Code"], c.wantID, c.wantCod, out)
+		}
+		origCols, origKeys := resolve(c.id, c.code)
+		cols, keys := resolve(tags["ID"], tags["Code"])
+		if !slices.Equal(cols, origCols) || !slices.Equal(keys, origKeys) {
+			t.Errorf("%s: original columns %v key %v, ported columns %v key %v", c.typ, origCols, origKeys, cols, keys)
+		}
 	}
 }

@@ -19,3 +19,29 @@ const (
 func (t featureTag) lookup(sf reflect.StructField) (string, bool) {
 	return sf.Tag.Lookup(string(t))
 }
+
+// featureTagKey is the key of an option in a feature tag's value, matched in
+// any letter case. One type serves the three tags, since they share one
+// grammar and the vec and fts tags share the table and sync keys; each tag's
+// parser accepts only its own keys.
+type featureTagKey string
+
+const (
+	lobChunk    featureTagKey = "chunk"    // lob: the chunk size (see parseByteSize)
+	lobCompress featureTagKey = "compress" // lob: the compression level
+	lobDedup    featureTagKey = "dedup"    // lob: content deduplication, a flag
+
+	vecDim      featureTagKey = "dim"      // vec: the vector's dimension
+	vecMetric   featureTagKey = "metric"   // vec: the distance metric
+	vecEncoding featureTagKey = "encoding" // vec: the stored element encoding
+
+	ftsTokenize    featureTagKey = "tokenize"    // fts: the tokenizer
+	ftsDetail      featureTagKey = "detail"      // fts: the FTS5 detail level
+	ftsPrefix      featureTagKey = "prefix"      // fts: prefix-index lengths
+	ftsWeights     featureTagKey = "weights"     // fts: per-column rank weights
+	ftsExternal    featureTagKey = "external"    // fts: external content, a flag
+	ftsContentless featureTagKey = "contentless" // fts: contentless, a flag
+
+	searchTable featureTagKey = "table" // vec and fts: the index table's name
+	searchSync  featureTagKey = "sync"  // vec and fts: the sync mode
+)

@@ -60,7 +60,7 @@ func firstTag(sf reflect.StructField, kinds ...TagKind) (TagKind, string) {
 type Option struct {
 	Key      OptKey // the canonical key (see OptionKey)
 	Raw      string // the key as written
-	Value    string // the trimmed value, empty for a bare key
+	Value    string // the trimmed value, empty for a bare key but a bare gorm ignore key (see ParseOptions)
 	HasValue bool   // whether a colon follows the key
 }
 
@@ -82,13 +82,19 @@ func (o Option) On() bool {
 
 // ParseOptions parses the entries of a split tag (see ParseList and
 // SplitGormTag), in order and with repeats kept. An entry without a key, such as
-// the one a trailing separator leaves, is dropped.
+// the one a trailing separator leaves, is dropped. A bare gorm ignore key
+// (OptIgnore) takes its own spelling, `-`, as its value, as GORM reads it, so
+// that `-` and `-:` stay distinct by value (see ParseGormIgnore).
 func ParseOptions(entries []string) []Option {
 	opts := make([]Option, 0, len(entries))
 	for _, e := range entries {
 		k, v, hasValue := strings.Cut(e, ":")
 		if k = strings.TrimSpace(k); k != "" {
-			opts = append(opts, Option{Key: OptionKey(k), Raw: k, Value: strings.TrimSpace(v), HasValue: hasValue})
+			o := Option{Key: OptionKey(k), Raw: k, Value: strings.TrimSpace(v), HasValue: hasValue}
+			if o.Key == OptIgnore && !hasValue {
+				o.Value = string(OptIgnore)
+			}
+			opts = append(opts, o)
 		}
 	}
 	return opts
@@ -145,7 +151,8 @@ func SplitGormTag(tag string) []string {
 
 // ParseGormTag parses a gorm struct tag (`;`-separated KEY or KEY:VALUE, keys
 // case-insensitive, `\;` a literal ';') into a map keyed by each key as
-// written, lower-cased. Bare keys map to "".
+// written, lower-cased. Bare keys map to "", but a bare `-` maps to "-" (see
+// ParseOptions).
 func ParseGormTag(tag string) map[string]string {
 	out := map[string]string{}
 	for _, o := range ParseOptions(SplitGormTag(tag)) {

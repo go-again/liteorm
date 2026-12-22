@@ -30,7 +30,7 @@ type Post struct {
 func (Post) TableName() string { return "posts" }
 ```
 
-An unexported field is ignored, except an anonymous embed of an unexported struct type, which flattens like any [embed](#embedded-structs). To skip an exported field, tag it `orm:"-"` (or `db:"-"`, or gorm's `-` / `-:all`).
+An unexported field is ignored, except an anonymous embed of an unexported struct type, which flattens like any [embed](#embedded-structs). To skip an exported field, tag it `orm:"-"` (or `db:"-"`, or gorm's `-` / `-:all`). gorm's `-:migration` keeps the field as a [`nomigrate`](#the-tag-grammar) column, and any other gorm ignore value, an empty one (`-:`) included, leaves the field as it is, as gorm reads it.
 
 ## The tag grammar
 

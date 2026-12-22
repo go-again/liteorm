@@ -81,7 +81,7 @@ func TestParseGormIgnore(t *testing.T) {
 		want GormIgnore
 		ok   bool
 	}{
-		{"", GormIgnoreField, true},
+		{"", GormIgnoreField, false},
 		{"-", GormIgnoreField, true},
 		{"all", GormIgnoreField, true},
 		{"ALL", GormIgnoreField, true},

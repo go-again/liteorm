@@ -49,8 +49,9 @@ const (
 	OptPolymorphicValue OptKey = "polymorphicvalue"
 	OptConstraint       OptKey = "constraint"
 
-	// OptIgnore is the gorm ignore key: `-` and `-:all` skip the field, and
-	// `-:migration` keeps it as a column AutoMigrate leaves alone (see
+	// OptIgnore is the gorm ignore key: `-` and `-:all` skip the field,
+	// `-:migration` keeps it as a column AutoMigrate leaves alone, and any
+	// other value, an empty one included, leaves the field as it is (see
 	// ParseGormIgnore). The orm and db tags skip a field with a `-` column name
 	// instead, so OptIgnore is not an orm tag option.
 	OptIgnore OptKey = "-"
@@ -157,12 +158,13 @@ const (
 	GormIgnoreMigration
 )
 
-// ParseGormIgnore reads the value of a gorm ignore entry, in any letter case.
-// ok is false for a value GORM does not define, for which the result is
-// GormIgnoreField.
+// ParseGormIgnore reads the value of a gorm ignore entry, in any letter case;
+// a bare `-` entry has the value `-` (see Option). ok is false for a value
+// GORM does not define, the empty value of `-:` included, which leaves the
+// field as it is; the result is then GormIgnoreField.
 func ParseGormIgnore(v string) (g GormIgnore, ok bool) {
 	switch {
-	case v == "", v == "-", strings.EqualFold(v, "all"):
+	case v == "-", strings.EqualFold(v, "all"):
 		return GormIgnoreField, true
 	case strings.EqualFold(v, "migration"):
 		return GormIgnoreMigration, true
