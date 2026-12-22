@@ -101,8 +101,10 @@ func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 				d.priority = p
 			}
 			out = append(out, d)
-		case "priority", "where", "class", "sort", "length", "expression", "composite", "option", "collate":
-			return nil, fmt.Errorf("orm: field %s: %q is an index sub-option, which the comma-separated orm tag can't attach to an index — give a key position as index:<name>:<priority> (or uniqueindex:<name>:<priority>), and use the gorm tag for other index options", field, o)
+		default:
+			if scan.IsIndexOption(o.Raw) {
+				return nil, fmt.Errorf("orm: field %s: %q is an index sub-option, which the comma-separated orm tag can't attach to an index — give a key position as index:<name>:<priority> (or uniqueindex:<name>:<priority>), and use the gorm tag for other index options", field, o)
+			}
 		}
 	}
 	return out, nil
@@ -140,28 +142,28 @@ func parseGormIndexValue(field, v string) (indexDecl, error) {
 	for _, opt := range parts[1:] {
 		ok, ov, _ := strings.Cut(strings.TrimSpace(opt), ":")
 		ov = strings.TrimSpace(ov)
-		switch strings.ToLower(strings.TrimSpace(ok)) {
+		switch scan.IndexOptionKey(ok) {
 		case "":
-		case "priority":
+		case scan.IndexOptPriority:
 			p, err := indexPriority(field, ov)
 			if err != nil {
 				return indexDecl{}, err
 			}
 			d.priority = p
-		case "unique":
+		case scan.IndexOptUnique:
 			d.unique = true
-		case "class":
-			if !strings.EqualFold(ov, "unique") {
+		case scan.IndexOptClass:
+			if !strings.EqualFold(ov, scan.IndexClassUnique) {
 				return indexDecl{}, fmt.Errorf("orm: field %s: index class %q is not supported (only UNIQUE)", field, ov)
 			}
 			d.unique = true
-		case "where":
+		case scan.IndexOptWhere:
 			if ov == "" {
 				return indexDecl{}, fmt.Errorf("orm: field %s: index option where: needs a predicate", field)
 			}
 			d.where = ov
-		case "sort":
-			if !strings.EqualFold(ov, "asc") {
+		case scan.IndexOptSort:
+			if !strings.EqualFold(ov, scan.IndexSortAsc) {
 				return indexDecl{}, fmt.Errorf("orm: field %s: index sort order %q is not supported (indexes are ascending)", field, ov)
 			}
 		default:

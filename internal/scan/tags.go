@@ -75,7 +75,7 @@ func ResolveModelColumn(model reflect.Type, sf reflect.StructField) (ColumnInfo,
 
 // columnOptions returns the tag that decides sf's column (see columnTag) and
 // its options by canonical key; a db or orm tag's column name is not one.
-func columnOptions(sf reflect.StructField) (TagKind, map[string]string) {
+func columnOptions(sf reflect.StructField) (TagKind, map[OptKey]string) {
 	kind, tag := columnTag(sf)
 	switch kind {
 	case TagDB, TagORM:
@@ -119,7 +119,7 @@ func gormKeyed(t reflect.Type, seen map[reflect.Type]bool) bool {
 // listColumn resolves the comma-separated db or orm tag of sf.
 func listColumn(sf reflect.StructField, n Naming, kind TagKind, tag string) (ColumnInfo, error) {
 	name, rest := ParseList(tag)
-	if name == "-" {
+	if name == ColumnSkip {
 		return ColumnInfo{Skip: true}, nil
 	}
 	opts := lastOptions(rest)
@@ -137,7 +137,7 @@ func listColumn(sf reflect.StructField, n Naming, kind TagKind, tag string) (Col
 }
 
 // dbOptions are the canonical keys the db tag takes after the column name.
-var dbOptions = map[string]bool{OptPK: true, OptAutoIncrement: true, OptNoAuto: true, OptCodec: true}
+var dbOptions = map[OptKey]bool{OptPK: true, OptAutoIncrement: true, OptNoAuto: true, OptCodec: true}
 
 // checkDBOptions rejects a db tag option other than pk, autoincrement, noauto
 // and codec: (in any accepted spelling), naming the field and the option. An
@@ -151,12 +151,13 @@ func checkDBOptions(sf reflect.StructField, opts []string) error {
 	return nil
 }
 
-// gormSkip reports whether parsed gorm options skip the field entirely: `-`
-// and `-:all` do; `-:migration` keeps the field as a column AutoMigrate leaves
-// alone.
-func gormSkip(g map[string]string) bool {
-	v, ok := g["-"]
-	return ok && !strings.EqualFold(v, "migration")
+// gormSkip reports whether parsed gorm options skip the field entirely: an
+// ignore entry does (`-`, `-:all`), unless it is `-:migration`, which keeps the
+// field as a column AutoMigrate leaves alone.
+func gormSkip(g map[OptKey]string) bool {
+	v, ok := g[OptIgnore]
+	ig, _ := ParseGormIgnore(v)
+	return ok && ig != GormIgnoreMigration
 }
 
 // gormFallback completes a column name an orm or db tag left empty: a field
@@ -177,7 +178,7 @@ func gormFallback(sf reflect.StructField, n Naming, name string) (Naming, string
 // ormColumnName returns the explicit column name an orm tag gives (empty for
 // none), from its first token or a column: option, rejecting a first token that
 // is an option rather than a name.
-func ormColumnName(sf reflect.StructField, n Naming, tag, first string, opts map[string]string) (string, error) {
+func ormColumnName(sf reflect.StructField, n Naming, tag, first string, opts map[OptKey]string) (string, error) {
 	if k, v, ok := strings.Cut(first, ":"); ok {
 		if OptionKey(k) != OptColumn {
 			return "", fmt.Errorf("field %s: the first orm tag token is the column name; did you mean orm:%q?", sf.Name, n.Column(sf.Name)+","+tag)
@@ -205,7 +206,7 @@ func ormColumnName(sf reflect.StructField, n Naming, tag, first string, opts map
 // finalize completes a column's identity from its explicit name (empty for the
 // default under n) and its tag's options. A column named id is a primary key,
 // and an integer key is auto-increment, unless a flag says otherwise.
-func finalize(sf reflect.StructField, n Naming, name string, opts map[string]string) ColumnInfo {
+func finalize(sf reflect.StructField, n Naming, name string, opts map[OptKey]string) ColumnInfo {
 	if name == "" {
 		name = n.Column(sf.Name)
 	}
@@ -332,7 +333,7 @@ func skipped(sf reflect.StructField) bool {
 	switch kind {
 	case TagDB, TagORM:
 		first, _ := ParseList(tag)
-		return first == "-"
+		return first == ColumnSkip
 	case TagGorm:
 		return gormSkip(gormOptions(tag))
 	}
@@ -394,7 +395,7 @@ func EmbeddedInfo(sf reflect.StructField) (prefix string, embedded bool) {
 	if structBase(sf.Type, false) == nil || skipped(sf) || hasCodec(sf) {
 		return "", false
 	}
-	var orm, gorm map[string]string
+	var orm, gorm map[OptKey]string
 	if tag, ok := TagORM.Lookup(sf); ok {
 		orm = lastOptions(TagORM.Split(tag))
 	}

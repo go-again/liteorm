@@ -1,65 +1,94 @@
 package scan
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
+
+// OptKey is the canonical key of a tag option (see OptionKey). The orm and gorm
+// tags spell some keys differently; each spelling maps onto one OptKey.
+type OptKey string
 
 // The tag option keys the orm and query front-ends understand, in canonical
 // spelling: column options, then relation options. OptionKey maps every
 // accepted spelling (orm and gorm forms, any case) onto one of these, so each
 // parser switches on a single registry instead of its own list of aliases.
 const (
-	OptColumn         = "column"
-	OptPK             = "pk"
-	OptAutoIncrement  = "autoincrement"
-	OptNoAuto         = "noauto"
-	OptNotNull        = "notnull"
-	OptUnique         = "unique"
-	OptUniqueIndex    = "uniqueindex"
-	OptIndex          = "index"
-	OptSoftDelete     = "soft_delete"
-	OptDefault        = "default"
-	OptType           = "type"
-	OptSize           = "size"
-	OptCheck          = "check"
-	OptCodec          = "codec"
-	OptAutoCreateTime = "autocreatetime"
-	OptAutoUpdateTime = "autoupdatetime"
-	OptReadOnly       = "readonly"
-	OptWriteOnly      = "writeonly"
-	OptEmbedded       = "embedded"
-	OptEmbeddedPrefix = "embeddedprefix"
-	OptNoMigrate      = "nomigrate" // a column AutoMigrate never creates, alters or reports
-	OptReadPerm       = "->"        // gorm read permission (->:false = write-only)
-	OptWritePerm      = "<-"        // gorm write permission (<-:false = read-only)
+	OptColumn         OptKey = "column"
+	OptPK             OptKey = "pk"
+	OptAutoIncrement  OptKey = "autoincrement"
+	OptNoAuto         OptKey = "noauto"
+	OptNotNull        OptKey = "notnull"
+	OptUnique         OptKey = "unique"
+	OptUniqueIndex    OptKey = "uniqueindex"
+	OptIndex          OptKey = "index"
+	OptSoftDelete     OptKey = "soft_delete"
+	OptDefault        OptKey = "default"
+	OptType           OptKey = "type"
+	OptSize           OptKey = "size"
+	OptCheck          OptKey = "check"
+	OptCodec          OptKey = "codec"
+	OptAutoCreateTime OptKey = "autocreatetime"
+	OptAutoUpdateTime OptKey = "autoupdatetime"
+	OptReadOnly       OptKey = "readonly"
+	OptWriteOnly      OptKey = "writeonly"
+	OptEmbedded       OptKey = "embedded"
+	OptEmbeddedPrefix OptKey = "embeddedprefix"
+	OptNoMigrate      OptKey = "nomigrate" // a column AutoMigrate never creates, alters or reports
+	OptReadPerm       OptKey = "->"        // gorm read permission (->:false = write-only)
+	OptWritePerm      OptKey = "<-"        // gorm write permission (<-:false = read-only)
 
-	OptFK               = "fk"
-	OptReferences       = "references"
-	OptM2M              = "m2m"
-	OptJoinFK           = "joinfk"
-	OptJoinRef          = "joinref"
-	OptPolymorphic      = "polymorphic"
-	OptPolymorphicID    = "polymorphicid"
-	OptPolymorphicType  = "polymorphictype"
-	OptPolymorphicValue = "polymorphicvalue"
-	OptConstraint       = "constraint"
+	OptFK               OptKey = "fk"
+	OptReferences       OptKey = "references"
+	OptM2M              OptKey = "m2m"
+	OptJoinFK           OptKey = "joinfk"
+	OptJoinRef          OptKey = "joinref"
+	OptPolymorphic      OptKey = "polymorphic"
+	OptPolymorphicID    OptKey = "polymorphicid"
+	OptPolymorphicType  OptKey = "polymorphictype"
+	OptPolymorphicValue OptKey = "polymorphicvalue"
+	OptConstraint       OptKey = "constraint"
+
+	// OptIgnore is the gorm ignore key: `-` and `-:all` skip the field, and
+	// `-:migration` keeps it as a column AutoMigrate leaves alone (see
+	// ParseGormIgnore). The orm and db tags skip a field with a `-` column name
+	// instead, so OptIgnore is not an orm tag option.
+	OptIgnore OptKey = "-"
 )
 
-// optionAliases maps alternate spellings onto canonical option keys.
-var optionAliases = map[string]string{
-	"primarykey":  OptPK,
-	"primary_key": OptPK,
-	"auto":        OptAutoIncrement,
-	"not null":    OptNotNull,
-	"softdelete":  OptSoftDelete,
-	"serializer":  OptCodec,
-	"embed":       OptEmbedded,
-	"prefix":      OptEmbeddedPrefix,
+// GormSerializer is GORM's spelling of the codec option. In a gorm tag, a
+// value it gives wins over a codec: value wherever the two appear.
+const GormSerializer = "serializer"
+
+// optionAliases maps alternate spellings GORM reads onto canonical option keys.
+var optionAliases = map[string]OptKey{
+	"primarykey":   OptPK,
+	"primary_key":  OptPK,
+	"not null":     OptNotNull,
+	"softdelete":   OptSoftDelete,
+	GormSerializer: OptCodec,
 
 	"foreignkey":     OptFK,
-	"ref":            OptReferences,
 	"many2many":      OptM2M,
 	"joinforeignkey": OptJoinFK,
 	"joinreferences": OptJoinRef,
-	"poly":           OptPolymorphic,
+}
+
+// ormAliases maps the short spellings only the orm tag accepts onto canonical
+// option keys, which GORM spells in full.
+var ormAliases = map[string]OptKey{
+	"auto":   OptAutoIncrement,
+	"embed":  OptEmbedded,
+	"prefix": OptEmbeddedPrefix,
+	"ref":    OptReferences,
+	"poly":   OptPolymorphic,
+}
+
+// ormShortKeys are the canonical keys whose spelling GORM does not read: it
+// spells them primaryKey, foreignKey, many2many, joinForeignKey and
+// joinReferences.
+var ormShortKeys = map[OptKey]bool{
+	OptPK: true, OptFK: true, OptM2M: true, OptJoinFK: true, OptJoinRef: true,
 }
 
 // flagOptions are the canonical keys that are meaningful on their own, with no
@@ -67,7 +96,7 @@ var optionAliases = map[string]string{
 // author meant it as an option), so tag resolution rejects it there. Options
 // that need a value (type, default, size, check, codec, column, …) are absent: a
 // bare "type" is a legitimate column name.
-var flagOptions = map[string]bool{
+var flagOptions = map[OptKey]bool{
 	OptPK: true, OptAutoIncrement: true, OptNoAuto: true, OptNotNull: true,
 	OptUnique: true, OptUniqueIndex: true, OptIndex: true, OptSoftDelete: true,
 	OptAutoCreateTime: true, OptAutoUpdateTime: true, OptReadOnly: true,
@@ -75,7 +104,7 @@ var flagOptions = map[string]bool{
 }
 
 // knownOptions is every canonical key the orm tag accepts.
-var knownOptions = map[string]bool{
+var knownOptions = map[OptKey]bool{
 	OptColumn: true, OptPK: true, OptAutoIncrement: true, OptNoAuto: true,
 	OptNotNull: true, OptUnique: true, OptUniqueIndex: true, OptIndex: true,
 	OptSoftDelete: true, OptDefault: true, OptType: true, OptSize: true,
@@ -90,12 +119,24 @@ var knownOptions = map[string]bool{
 
 // OptionKey normalizes a raw option key (trimmed, lower-cased, alias-resolved)
 // to its canonical spelling. An unknown key is returned trimmed and lower-cased.
-func OptionKey(raw string) string {
+func OptionKey(raw string) OptKey {
 	k := strings.ToLower(strings.TrimSpace(raw))
 	if c, ok := optionAliases[k]; ok {
 		return c
 	}
-	return k
+	if c, ok := ormAliases[k]; ok {
+		return c
+	}
+	return OptKey(k)
+}
+
+// IsORMShorthand reports whether raw, in any case, is a spelling only the orm
+// tag accepts for a key GORM spells in full: pk, auto, embed, prefix, fk, ref,
+// m2m, joinfk, joinref and poly. GORM ignores such a spelling in a gorm tag.
+func IsORMShorthand(raw string) bool {
+	k := strings.ToLower(strings.TrimSpace(raw))
+	_, alias := ormAliases[k]
+	return alias || ormShortKeys[OptKey(k)]
 }
 
 // IsOption reports whether raw names a tag option, in any accepted spelling.
@@ -104,3 +145,75 @@ func IsOption(raw string) bool { return knownOptions[OptionKey(raw)] }
 // IsFlagOption reports whether raw names an option that is meaningful without a
 // value (pk, autoincrement, notnull, unique, index, …), in any accepted spelling.
 func IsFlagOption(raw string) bool { return flagOptions[OptionKey(raw)] }
+
+// GormIgnore is what a gorm ignore entry (OptIgnore) does to its field.
+type GormIgnore uint8
+
+const (
+	// GormIgnoreField skips the field entirely: `-`, `-:-` and `-:all`.
+	GormIgnoreField GormIgnore = iota
+	// GormIgnoreMigration keeps the field as a column AutoMigrate never
+	// creates, alters or reports: `-:migration`.
+	GormIgnoreMigration
+)
+
+// ParseGormIgnore reads the value of a gorm ignore entry, in any letter case.
+// ok is false for a value GORM does not define, for which the result is
+// GormIgnoreField.
+func ParseGormIgnore(v string) (g GormIgnore, ok bool) {
+	switch {
+	case v == "", v == "-", strings.EqualFold(v, "all"):
+		return GormIgnoreField, true
+	case strings.EqualFold(v, "migration"):
+		return GormIgnoreMigration, true
+	}
+	return GormIgnoreField, false
+}
+
+// IndexOptKey is the key of an option inside a gorm index entry's value,
+// index:<name>,<option>,…: priority:2, where:<predicate> and so on. Keys are
+// matched in any letter case (see IndexOptionKey).
+type IndexOptKey string
+
+// The gorm index options. A gorm tag honours priority, unique, class:UNIQUE,
+// where and sort:asc; the others have no LiteORM form. The comma-separated orm
+// tag attaches none of them to an index: a key position is written
+// index:<name>:<priority> there.
+const (
+	IndexOptPriority   IndexOptKey = "priority"
+	IndexOptUnique     IndexOptKey = "unique"
+	IndexOptClass      IndexOptKey = "class"
+	IndexOptWhere      IndexOptKey = "where"
+	IndexOptSort       IndexOptKey = "sort"
+	IndexOptLength     IndexOptKey = "length"
+	IndexOptExpression IndexOptKey = "expression"
+	IndexOptComposite  IndexOptKey = "composite"
+	IndexOptOption     IndexOptKey = "option"
+	IndexOptCollate    IndexOptKey = "collate"
+)
+
+// The class and sort values LiteORM honours, in any letter case: an index of
+// class UNIQUE is a unique index, and every index is ascending.
+const (
+	IndexClassUnique = "unique"
+	IndexSortAsc     = "asc"
+)
+
+// indexOptKeys is every IndexOptKey, in declaration order.
+var indexOptKeys = []IndexOptKey{
+	IndexOptPriority, IndexOptUnique, IndexOptClass, IndexOptWhere, IndexOptSort,
+	IndexOptLength, IndexOptExpression, IndexOptComposite, IndexOptOption, IndexOptCollate,
+}
+
+// IndexOptKeys returns every gorm index option key, in declaration order.
+func IndexOptKeys() []IndexOptKey { return slices.Clone(indexOptKeys) }
+
+// IndexOptionKey normalizes a raw gorm index option key: trimmed and
+// lower-cased. An unknown key is returned in that form too.
+func IndexOptionKey(raw string) IndexOptKey {
+	return IndexOptKey(strings.ToLower(strings.TrimSpace(raw)))
+}
+
+// IsIndexOption reports whether raw, in any letter case, names a gorm index
+// option.
+func IsIndexOption(raw string) bool { return slices.Contains(indexOptKeys, IndexOptionKey(raw)) }

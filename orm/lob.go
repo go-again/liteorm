@@ -175,7 +175,7 @@ func resolveLOBFields(t reflect.Type, s *Schema) error {
 // options (backend defaults).
 func lobOptions(sf reflect.StructField) (LOBField, error) {
 	lf := LOBField{GoName: sf.Name}
-	tag, ok := sf.Tag.Lookup("lob")
+	tag, ok := tagLOB.lookup(sf)
 	if !ok {
 		return lf, nil
 	}

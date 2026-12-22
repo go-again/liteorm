@@ -487,8 +487,8 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 			}
 		case scan.OptNoMigrate:
 			m.noMigrate = o.On()
-		case "-": // gorm -:migration
-			if strings.EqualFold(o.Value, "migration") {
+		case scan.OptIgnore:
+			if ig, _ := scan.ParseGormIgnore(o.Value); ig == scan.GormIgnoreMigration {
 				m.noMigrate = true
 			}
 		}

@@ -407,10 +407,10 @@ func searchIndexesFromTags(t reflect.Type, table string) ([]SearchIndex, error) 
 // search tag. A combined multi-column index uses the SearchIndexes method
 // instead. Option values are parsed into their typed form here, once.
 func searchTagOf(sf reflect.StructField, table string) (SearchIndex, bool, error) {
-	vecTag, hasVec := sf.Tag.Lookup("vec")
-	ftsTag, hasFTS := sf.Tag.Lookup("fts")
+	vecTag, hasVec := tagVec.lookup(sf)
+	ftsTag, hasFTS := tagFTS.lookup(sf)
 	if !hasFTS {
-		ftsTag, hasFTS = sf.Tag.Lookup("fts5") // gosqlite-compatible alias
+		ftsTag, hasFTS = tagFTS5.lookup(sf)
 	}
 	switch {
 	case hasVec && hasFTS:
@@ -430,7 +430,7 @@ var (
 )
 
 func parseVecTag(field, tag, table string) (SearchIndex, bool, error) {
-	opts, err := parseSubOpts(field, "vec", tag, vecTagKeys)
+	opts, err := parseSubOpts(field, tagVec, tag, vecTagKeys)
 	if err != nil {
 		return SearchIndex{}, false, err
 	}
@@ -456,7 +456,7 @@ func parseVecTag(field, tag, table string) (SearchIndex, bool, error) {
 }
 
 func parseFTSTag(field, tag, table string) (SearchIndex, bool, error) {
-	opts, err := parseSubOpts(field, "fts", tag, ftsTagKeys)
+	opts, err := parseSubOpts(field, tagFTS, tag, ftsTagKeys)
 	if err != nil {
 		return SearchIndex{}, false, err
 	}
@@ -510,8 +510,8 @@ func parseFTSTag(field, tag, table string) (SearchIndex, bool, error) {
 
 // parseSubOpts parses a ;-separated list of key=value (or bare-key) options into
 // a map with lowercased keys. A key not in allowed is an error naming field and
-// the key; kind ("vec" or "fts") names the tag in the message.
-func parseSubOpts(field, kind, s string, allowed []string) (map[string]string, error) {
+// the key; kind (tagVec or tagFTS) names the tag in the message.
+func parseSubOpts(field string, kind featureTag, s string, allowed []string) (map[string]string, error) {
 	out := map[string]string{}
 	for part := range strings.SplitSeq(s, ";") {
 		part = strings.TrimSpace(part)
