@@ -50,7 +50,7 @@ JSONB containment and the array operators live in the `liteorm.org/query` packag
 
 ### JSON path extraction and containment
 
-`query.JSON` names a JSON/JSONB column. Drill into object keys with `Key`, then compare the extracted text or test containment. Path extraction (`->` / `->>`, `FeatJSONPath`) runs on SQLite and Postgres only, and is rejected at build time on MySQL and SQL Server; the `@>` containment operator (`ContainsJSON`) is Postgres-only.
+`query.JSON` names a JSON/JSONB column. Drill into object keys with `Key`, then compare the extracted text or test containment. Path extraction (`->` / `->>`, `FeatJSONPath`) runs on SQLite and Postgres only, and is rejected at build time on MySQL and SQL Server; the `@>` containment operator (`ContainsJSON`) is Postgres-only. A key is the literal name of an object member on both, so `Key("a.b")` reads the member named `a.b`, not a path; chain `Key` to go deeper. A value `ContainsJSON` can't encode is a build error.
 
 ```go
 import "liteorm.org/query"
@@ -65,6 +65,8 @@ query.JSON("data").Key("name").Like("Ada%")
 // jsonb containment (Postgres only): data @> '{"active":true}'
 query.JSON("data").ContainsJSON(map[string]any{"active": true})
 ```
+
+The `jsonb` key-existence operators `?`, `?|` and `?&` have no typed form and can't be written in a raw fragment, where `?` is the placeholder; see [question marks in a fragment](query-raw.md#question-marks-in-a-fragment).
 
 ### Array operators
 

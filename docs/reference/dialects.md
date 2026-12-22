@@ -64,6 +64,10 @@ A dialect advertises a bitset of optional capabilities. The query builder consul
 - **RecursiveKeyword** — a recursive CTE is spelled `WITH RECURSIVE` (SQLite, Postgres, MySQL). SQL Server's recursive CTEs take no keyword, so the builder emits a plain `WITH` there.
 - **JSON** — a native JSON/JSONB column type exists.
 - **JSONPath** — `->` / `->>` JSON key extraction with a bound key (SQLite, Postgres). `query.JSON(...).Key(...)` comparisons need it and are rejected at build time on MySQL and SQL Server.
+- **JSONKeyIsPath** — the right side of `->>` is read as a JSON path when it starts with `$` (SQLite), so the builder binds a key as a quoted path member and it is always the literal name.
+- **NullsOrder** — `ORDER BY` accepts `NULLS FIRST` and `NULLS LAST` (SQLite, Postgres). Elsewhere an explicit placement is a sort key ahead of the column.
+- **NullsSortHigh** — a NULL sorts after every other value by default (Postgres); the others sort it first. The builder asks for the NULLs-first form there, so [an order is the same on every backend](../guides/query-reading.md#where-nulls-sort).
+- **AggregateInColumnType** — `AVG` and `SUM` compute in the column's own type, so an integer average is truncated and an `INT` sum can overflow (SQL Server). The builder casts the argument there.
 - **JSONB** — Postgres binary-JSON containment operators (`@>`, `<@`); narrower than JSON, which only means a native JSON type exists.
 - **Array** — native array column type and its operators (Postgres).
 - **RowLocking** — `SELECT … FOR UPDATE` / `FOR SHARE`, with `SKIP LOCKED` / `NOWAIT` (Postgres, MySQL). SQLite has no row locks, and SQL Server locks through table hints, so neither sets it.

@@ -27,7 +27,7 @@ The gotchas that trip people up, with the fix.
 ## query.Raw and scalars
 
 - **`query.Raw[T]` needs T to be a struct.** It maps rows into struct fields (use `db:"col"` tags for aliases); a scalar `T` such as `int64` or `string` is an error.
-- **For a scalar result**, use `query.Pluck` (a typed column, `[]V`) or `query.PluckExpr` / `PluckExprFirst` (a raw expression with `?` args, `[]V` / `V`), scan manually (`sess.QueryContext` + `rows.Scan(&n)`), or use the codegen scalar path (a `:one`/`:many` query whose result type is `int64`/`string`/etc. emits a direct `rows.Scan`).
+- **For a scalar result**, use `query.Pluck` (a typed column, `[]V`) or `query.PluckExpr` / `PluckExprFirst` (a raw expression with `?` args, `[]V` / `V`), scan one row by hand (`db.QueryRowContext(ctx, sql, args...).Scan(&n)`, on a `*DB` or `*BoundTx`; `sess.QueryContext` + `rows.Scan(&n)` on any `Session`), or use the codegen scalar path (a `:one`/`:many` query whose result type is `int64`/`string`/etc. emits a direct `rows.Scan`).
 
 ## Dialect-gated operators
 
@@ -37,6 +37,7 @@ The gotchas that trip people up, with the fix.
 ## Sessions & transactions
 
 - **Pick one front-end's Session and pass a transaction to both.** Both `query` and `orm` take a `liteorm.Session`; `*liteorm.DB` and a `*BoundTx` both satisfy it. Write via `orm.NewRepo[T](tx)` and read via `query.Select[T](tx)` on the same tx freely.
+- **Don't end a transaction you didn't begin.** `Commit`/`Rollback` on the `tx` passed to a `liteorm.Transaction` function return `liteorm.ErrManagedTransaction` and the work is rolled back; return an error to roll back.
 - **Nested `tx.Begin(ctx)` is a savepoint** — its `Rollback` undoes only that savepoint, not the outer tx.
 
 ## Migrations

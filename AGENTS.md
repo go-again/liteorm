@@ -26,6 +26,7 @@ The **core module `liteorm.org` carries zero database drivers**. It defines lean
 ```
 querier.go        Querier / Rows / Result / Beginner / Tx / Session contracts
 db.go             *DB and *BoundTx (both are Session)
+row.go            Row and QueryRowContext
 capability.go     LastInsertIder / BulkInserter + RowSource / StatsProvider / PoolSizer / ConnPinner (demand-driven)
 errors.go         normalized error sentinels
 dialect/          Dialect contract + Feature bitset + Field + optional capabilities (Introspector, IndexDefinitionIntrospector, TableRenamer, TableLocker, DatabaseLocker, Savepointer, ColumnTypeAlterer, ColumnTypeCanonicalizer, …)

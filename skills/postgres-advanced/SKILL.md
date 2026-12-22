@@ -29,7 +29,7 @@ for {
 
 ## JSONB operators
 
-`query.JSON("col")` drills into object keys, then compares the extracted text or tests containment. Keys and values are always bound parameters. Key extraction (`->`/`->>`, `FeatJSONPath`) also runs on SQLite; MySQL and SQL Server reject it at build time. `ContainsJSON` (`@>`) is Postgres-only.
+`query.JSON("col")` drills into object keys, then compares the extracted text or tests containment. Keys and values are always bound parameters, and a key is a literal member name (`Key("a.b")` is not a path). Key extraction (`->`/`->>`, `FeatJSONPath`) also runs on SQLite; MySQL and SQL Server reject it at build time. `ContainsJSON` (`@>`) is Postgres-only.
 
 ```go
 import "liteorm.org/query"
@@ -40,7 +40,7 @@ query.JSON("data").Key("role").In("admin", "owner")             // Eq Ne Like In
 query.JSON("data").ContainsJSON(map[string]any{"active": true}) // jsonb @> (value JSON-encoded)
 ```
 
-Path extraction (`Eq`/`Ne`/`Like`/`In`) works on SQLite too; `Contains` (`@>`) is Postgres-only.
+Path extraction (`Eq`/`Ne`/`Like`/`In`) works on SQLite too; `ContainsJSON` (`@>`) is Postgres-only. The key-existence operators `?`, `?|`, `?&` can't be written in a raw fragment (`?` is the placeholder): use `Where("jsonb_exists(data, ?)", "k")`, `jsonb_exists_any`, `jsonb_exists_all`.
 
 ## Array operators
 

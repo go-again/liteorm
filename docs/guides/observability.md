@@ -11,7 +11,7 @@ type Observer interface {
 }
 ```
 
-`BeforeQuery` runs before the statement and may return a derived context carrying per-statement state — an open trace span, a start marker — which is threaded into the executed statement and back to `AfterQuery`. `AfterQuery` runs after, with the event's `Duration`, `Rows`, and `Err` filled in. Register observers at construction; they compose as an onion (before in order, after in reverse):
+`BeforeQuery` runs before the statement and may return a derived context carrying per-statement state — an open trace span, a start marker — which is threaded into the executed statement and back to `AfterQuery`. The derived context governs the statement and no more: a deadline you set on it stops the statement, and cancelling it in `AfterQuery` is safe, because the rows of a query are read after `AfterQuery` runs, under the caller's own cancellation with the derived context's values. `AfterQuery` runs after, with the event's `Duration`, `Rows`, and `Err` filled in. Register observers at construction; they compose as an onion (before in order, after in reverse):
 
 ```go
 db, _ := sqlite.Open(ctx, "app.db", liteorm.WithObserver(metrics, tracing))

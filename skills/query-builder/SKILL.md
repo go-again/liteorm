@@ -28,11 +28,11 @@ users, err := query.Select[User](sess).
 | Order / paginate | `.OrderBy(query.Asc(col), query.Desc(col))`, `.Limit(n)`, `.Offset(n)` (each works alone; `Limit(0)` = no rows; negative = build error) |
 | Compound | `.Union(other)`, `.UnionAll(other)` |
 
-`OrderBy` takes `query.Asc/Desc(col)` terms and `GroupBy` takes `query.Col[V]("x").Expr()` items, validated against the model and dialect-quoted; for a raw term (a collation, `NULLS FIRST`, a function) wrap it in `query.OrderExpr("...")` or `query.RawExpr("...")`. Terms compose in call order.
+`OrderBy` takes `query.Asc/Desc(col)` terms and `GroupBy` takes `query.Col[V]("x").Expr()` items, validated against the model and dialect-quoted; for a raw term (a collation, a function) wrap it in `query.OrderExpr("...")` or `query.RawExpr("...")`. Terms compose in call order. NULL sorts as the smallest value on every backend (first under `Asc`, last under `Desc`); chain `.NullsFirst()` / `.NullsLast()` on an `Asc`/`Desc` term to choose.
 
 Terminals: `.All(ctx) ([]T, error)`, `.First(ctx) (T, error)` (`ErrNoRows` if empty), `.Count(ctx) (int64, error)` (row count), `.Exists(ctx) (bool, error)`, `.Iter(ctx) iter.Seq2[T, error]`.
 
-Typed aggregates (free functions over a builder): `query.Sum/Min/Max(ctx, b, col)` return the column's type, `query.Avg(ctx, b, col)` returns `float64`, `query.CountCol(ctx, b, col)` returns `int64` — whole-set, NULL → zero. Pluck one column to a slice: `query.Pluck(ctx, b, col)` → `[]V`. For a **grouped** aggregate, project into a result struct with `query.Into[T, R](ctx, b, fields...)` using `col.Expr()` and `query.SumAs/AvgAs/MinAs/MaxAs/CountAs(col, alias)` (plus `query.Name`/`query.RawExpr` for plain/raw items).
+Typed aggregates (free functions over a builder): `query.Sum/Min/Max(ctx, b, col)` return the column's type, `query.Avg(ctx, b, col)` returns `float64`, `query.CountCol(ctx, b, col)` returns `int64` — whole-set, NULL → zero. An integer average keeps its fraction and an integer sum is computed in 64 bits on every backend; use `query.Col[int64]` when the sum may exceed the column's type. Pluck one column to a slice: `query.Pluck(ctx, b, col)` → `[]V`. For a **grouped** aggregate, project into a result struct with `query.Into[T, R](ctx, b, fields...)` using `col.Expr()` and `query.SumAs/AvgAs/MinAs/MaxAs/CountAs(col, alias)` (plus `query.Name`/`query.RawExpr` for plain/raw items).
 
 ```go
 total, _ := query.Sum(ctx, query.Select[Order](sess).Filter(paid), query.Col[int64]("total"))
@@ -188,6 +188,8 @@ for p, err := range query.Select[Product](sess).OrderBy(query.Asc(query.Col[floa
 }
 ```
 
+The query runs when the loop starts, not when `Iter` is called, and again on each new range. The loop holds a connection while it runs; range from one goroutine.
+
 ## Raw escape hatch
 
 `query.Raw[T]` maps rows into a struct T (use `db:"col"` tags for aliases):
@@ -201,7 +203,7 @@ stats, _ := query.Raw[catStat](ctx, sess,
     `SELECT category, count(*) AS items FROM products GROUP BY category`)
 ```
 
-`Raw[T]` needs T to be a struct. For a single scalar, use `query.Pluck[T, V](ctx, b, col)` (a typed column) or `query.PluckExpr[T, V](ctx, b, "MAX(x)")` / `PluckExprFirst` (a raw expression) → `[]V` / `V`.
+`Raw[T]` needs T to be a struct. For a single scalar, use `query.Pluck[T, V](ctx, b, col)` (a typed column) or `query.PluckExpr[T, V](ctx, b, "MAX(x)")` / `PluckExprFirst` (a raw expression) → `[]V` / `V`. For one row scanned by hand, `db.QueryRowContext(ctx, sql, args...).Scan(...)` (also on a `*BoundTx`).
 
 ## Repo (CRUD)
 
@@ -240,6 +242,7 @@ del, _ := query.Delete[Product](sess).Filter(query.Col[string]("category").Eq("l
 ## Pitfalls
 
 - An unknown column in a `Filter` predicate is a build-time error, but a `Where("...")` raw fragment is not checked — typos in raw SQL fail at the DB.
+- In a raw fragment every `?` outside a string literal or quoted identifier is a placeholder, so Postgres's `jsonb` operators `?`, `?|`, `?&` can't appear there: use `jsonb_exists(col, ?)`, `jsonb_exists_any`, `jsonb_exists_all`, or a whole statement with `query.Raw`.
 - `query.Repo.Delete` and the JSONB/array operators differ from the orm front-end's soft delete — see the orm-models and pitfalls skills.
 - `query.Raw[T]` expects a struct; for a single-column scalar use `query.Pluck` / `query.PluckExpr` instead (they scan into `[]V`).
 

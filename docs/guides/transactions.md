@@ -74,6 +74,8 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 })
 ```
 
+The helper ends the transaction, so the function must not. Calling `Commit` or `Rollback` on the `tx` it was given returns `liteorm.ErrManagedTransaction`, and the transaction is then rolled back whatever the function returns: `Transaction` never reports success for work the function meant to end early. To roll back, return an error. A nested transaction the function opens with `tx.Begin` is its own to commit or roll back.
+
 ### Retrying on contention
 
 Under `serializable` (or `repeatable read`) isolation, a transaction can fail with a serialization or deadlock error that is safe to retry, and under any isolation a statement can give up waiting for a lock — the database is telling you to run the whole unit of work again. `liteorm.TransactionRetry` does exactly that, re-running the function on a fresh transaction while the error is a retryable one ([`liteorm.IsRetryable`](errors.md) — a deadlock, a serialization failure or a lock timeout, normalized identically across every backend), and returning any other error (or success) immediately:
@@ -87,7 +89,7 @@ err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{
 })
 ```
 
-`RetryPolicy.Max` is the maximum number of attempts (a value of 0 or less means a single attempt), and the last error is returned once they are exhausted. `Backoff` gets the 1-based number of the attempt that just failed and returns how long to wait before the next; a `nil` `Backoff` retries immediately, and a cancelled context stops the wait between attempts and returns the context's error.
+`RetryPolicy.Max` is the maximum number of attempts (a value of 0 or less means a single attempt), and the last error is returned once they are exhausted. `Backoff` gets the 1-based number of the attempt that just failed and returns how long to wait before the next; a `nil` `Backoff` retries immediately, and a context that ends between attempts stops the retries. The error then matches both the context's error and the last attempt's, so `errors.Is(err, context.DeadlineExceeded)` and `liteorm.IsRetryable(err)` are both true: check the context first in a retry loop of your own.
 
 Each attempt is a new transaction, so the function must be safe to run more than once: read your inputs and compute inside the closure rather than closing over state a previous attempt changed.
 

@@ -107,7 +107,22 @@ rows, _ := query.Select[User](tx).Filter(...).All(ctx) // read via query — SAM
 _ = tx.Commit(ctx)
 ```
 
+Inside `Transaction`/`TransactionRetry` don't call `Commit` or `Rollback` on the `tx` you were given: they return `liteorm.ErrManagedTransaction` and the transaction is rolled back. Return an error to roll back.
+
 Nested `tx.Begin(ctx)` opens a savepoint; `Rollback` undoes just that savepoint. You pick one front-end's `NewRepo`/`Select` per call but pass the same `tx` to both.
+
+## One row of raw SQL
+
+`QueryRowContext` on a `*liteorm.DB` or `*liteorm.BoundTx` works like `database/sql`'s: errors wait for `Scan`, which returns `liteorm.ErrNoRows` when there is no row. The SQL is sent as written, so use the backend's placeholders (`?` on SQLite and MySQL, `$1` on Postgres, `@p1` on SQL Server).
+
+```go
+var n int64
+err := db.QueryRowContext(ctx, "SELECT count(*) FROM users WHERE name = ?", name).Scan(&n)
+```
+
+Always call `Scan`; until then the row holds a connection. It is a method of the two handles, not of the `Session` interface.
+
+`*liteorm.DB` is safe for concurrent use; a `*BoundTx` is one connection, so use it from one goroutine at a time.
 
 ## Errors are normalized (errors.Is across backends)
 

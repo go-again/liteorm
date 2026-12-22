@@ -6,7 +6,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/query](h
 
 ## Streaming with Iter
 
-When a result set is large and you'd rather not hold it all in memory, use `.Iter(ctx)`. It returns an `iter.Seq2[T, error]` you range over directly; rows are scanned lazily and the underlying rows are closed when you stop — including an early `break`.
+When a result set is large and you'd rather not hold it all in memory, use `.Iter(ctx)`. It returns an `iter.Seq2[T, error]` you range over directly; the query runs when the loop starts, rows are scanned one at a time, and they are closed when you stop — including an early `break`.
 
 ```go
 n := 0
@@ -22,6 +22,8 @@ for p, err := range query.Select[Product](db).OrderBy(query.Asc(query.Col[float6
 ```
 
 Each row is scanned through the type's cached scan plan, built by reflection once per type, so the loop doesn't re-inspect the struct — a constant-memory alternative to `All` for large scans.
+
+The sequence is fixed when you call `Iter`, and nothing is sent until you range over it: a sequence you never range over holds no connection, and ranging over it again runs the query again. An error building the query comes out as the loop's first and only pair. While the loop runs it holds a connection, so a statement the loop body sends on the same `*liteorm.DB` needs a second one, and inside a transaction it can't run until the loop ends on backends whose connection carries one result set at a time. Range over a sequence from one goroutine.
 
 ### All, Iter or FindInBatches
 
@@ -82,7 +84,7 @@ avgPrice, _ := query.Avg(ctx, query.Select[Product](db), query.Col[float64]("pri
 cheapest, _ := query.Min(ctx, query.Select[Product](db), query.Col[float64]("price"))
 ```
 
-`Sum`/`Min`/`Max` return the column's type, `Avg` returns `float64`, and `CountCol` returns `int64`. (`.Count(ctx)` remains the row-count terminal.) A whole-set aggregate can't combine with `GroupBy` / `DistinctOn` / a set operation — use `Into` for grouped aggregates instead.
+`Sum`/`Min`/`Max` return the column's type, `Avg` returns `float64`, and `CountCol` returns `int64`. The column token's type decides the arithmetic: the average of an integer or float column keeps its fraction on every backend, and the sum of an integer column is computed in 64 bits, so a column of 32-bit integers can add up to more than one of them holds — name the column with `query.Col[int64]` to read such a sum. A column of another type, such as a decimal, is aggregated as the database does it. (`.Count(ctx)` remains the row-count terminal.) A whole-set aggregate can't combine with `GroupBy` / `DistinctOn` / a set operation — use `Into` for grouped aggregates instead.
 
 ## Grouped aggregates with Into
 

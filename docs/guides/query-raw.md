@@ -32,12 +32,27 @@ The raw fragments below are different: they sit inside a builder query, so they 
 
 `Raw[T]` expects `T` to be a struct; any other `T` is an error. For a single-column scalar, use `query.Pluck` (a typed column) or `query.PluckExpr` / `PluckExprFirst` (a raw expression) instead — they scan into `[]V` / `V`. See [streaming & aggregates](query-streaming.md).
 
+## One row by hand: QueryRowContext
+
+For a statement whose columns you scan yourself, `*liteorm.DB` and `*liteorm.BoundTx` have `QueryRowContext`, which works like the one in `database/sql`. It takes the SQL verbatim, as `Raw` does, and puts every error off until `Scan`:
+
+```go
+var name string
+var stock int64
+err := db.QueryRowContext(ctx, `SELECT name, stock FROM products WHERE id = $1`, id).Scan(&name, &stock)
+if errors.Is(err, liteorm.ErrNoRows) {
+	// no such product
+}
+```
+
+`Scan` reads the first row, closes the result and returns `liteorm.ErrNoRows` when there is none. Always call it: until then the row holds its connection. `Err` reports a failure to run the query without scanning. A `*sql.RawBytes` destination is an error, since the row is closed before you could read it. For several rows, use `QueryContext` and close the `Rows` it returns.
+
 ## Raw fragments inside a typed query
 
 You rarely need a fully raw statement. Most one-off SQL fits *inside* a typed builder as a fragment, so you keep the typed predicates, ordering, and scanning around it:
 
 - `Where("frag", args...)` adds a raw, `AND`-joined predicate — for a condition that spans joined tables or uses SQL the typed predicates don't cover.
-- `OrderExpr("...")` and `RawExpr("...")` are raw terms for `OrderBy` and `GroupBy` (a collation, `NULLS FIRST`, a function).
+- `OrderExpr("...")` and `RawExpr("...")` are raw terms for `OrderBy` and `GroupBy` (a collation, a function).
 - `Project("...")` overrides the SELECT list; `RawExpr("...")` is the raw item inside an [`Into`](query-streaming.md) projection.
 - `Having("frag", args...)` and a raw `Join("clause", args...)` cover the remaining clauses.
 
@@ -45,11 +60,25 @@ You rarely need a fully raw statement. Most one-off SQL fits *inside* a typed bu
 restock, err := query.Select[Product](db).
 	Filter(query.Col[bool]("active").Eq(true)).        // typed
 	Where("stock > ?", minStock).                      // raw fragment
-	OrderBy(query.OrderExpr("price DESC NULLS LAST")). // raw ordering
+	OrderBy(query.OrderExpr("length(name) DESC")).     // raw ordering
 	All(ctx)
 ```
 
 A raw fragment is **not** column-validated — a typo in a `Where` string fails at the database, not at build time, unlike a typed `Filter` predicate. Keep as much of the query typed as you can, and reserve raw fragments for the piece that genuinely needs them.
+
+### Question marks in a fragment
+
+Every `?` in a fragment stands for the next argument, except inside a string literal (`'really?'`) or a quoted identifier (`"ok?"`, `` `ok?` ``, and `[ok?]` where the dialect quotes with brackets), where it is part of the text. A column whose name holds a `?` works in the typed API and in a fragment that quotes it. A `?` in a comment still counts as a placeholder. A fragment, or a whole built statement, that contains a NUL byte is an error.
+
+Postgres's `jsonb` operators `?`, `?|` and `?&` are spelled with the placeholder character, so a fragment can't contain them. Call the function behind the operator instead:
+
+```go
+sel.Where("jsonb_exists(data, ?)", "k")                    // data ?  'k'
+sel.Where("jsonb_exists_any(data, ?)", []string{"a", "b"}) // data ?| array['a','b']
+sel.Where("jsonb_exists_all(data, ?)", []string{"a", "b"}) // data ?& array['a','b']
+```
+
+The functions don't use a GIN index on the column. When the query needs the index, write the whole statement with `query.Raw`, whose SQL is sent as written: there `?` is the operator and `$1` the placeholder. To test one key's value rather than its presence, the typed `query.JSON` predicates cover it (see [Postgres features](postgres.md#json-path-extraction-and-containment)).
 
 ## No query hints — use Raw
 

@@ -67,9 +67,9 @@ func OrderExpr(raw string) OrderTerm { return OrderTerm{raw: raw} }
 // build error.
 //
 // MySQL and SQL Server have no NULLS FIRST or NULLS LAST, so where the placement
-// is not the direction's default it renders there as a sort key of its own. In
-// a DISTINCT or compound query, which may order only by its select list, that key
-// is an error from the database.
+// is not the direction's default it renders there as a sort key of its own. SQL
+// Server lets a DISTINCT or compound query order only by its select list, so
+// there that key is an error from the database.
 func (t OrderTerm) NullsFirst() OrderTerm { t.nulls = nullsFirst; return t }
 
 // NullsLast puts the rows whose column is NULL after the others, whatever the
