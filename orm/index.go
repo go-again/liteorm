@@ -295,7 +295,7 @@ func groupIndexDecls(s *Schema, naming scan.Naming) ([]*indexGroup, error) {
 				return nil, fmt.Errorf("orm: model %s: index %q is declared unique on one field and non-unique on another (%s, %s)", s.Table, name, g.declared, f.GoName)
 			}
 			if d.where != "" {
-				if g.Where != "" && !samePredicate(g.Where, d.where) {
+				if g.Where != "" && !samePredicate(g.Where, d.where, foldUnquoted) {
 					return nil, fmt.Errorf("orm: model %s: index %q has conflicting where predicates %q and %q", s.Table, name, g.Where, d.where)
 				}
 				g.Where = d.where
@@ -384,7 +384,8 @@ func markFieldIndexFlags(s *Schema) {
 }
 
 // indexSpec is an index rendered for one dialect: its predicate is the full SQL
-// WHERE text (an explicit predicate and the soft-delete scope combined). Both
+// WHERE text (an explicit predicate, the soft-delete scope and the NULL-key
+// exemption combined, see modelIndexSpecs). Both
 // model-declared and live indexes are compared and rendered in this form.
 type indexSpec struct {
 	Name       string
@@ -405,69 +406,142 @@ func liveRowsScoped(d dialect.Dialect) bool {
 	return d.Features().Has(dialect.FeatPartialIndex) || d.Features().Has(dialect.FeatFunctionalIndex)
 }
 
-// modelIndexSpecs renders the model's indexes for d.
+// modelIndexSpecs renders the model's indexes for d. A unique index admits any
+// number of rows with a NULL in the key on every dialect: where the server
+// counts NULLs as equal (dialect.FeatUniqueNullsNotDistinct), the index of a key
+// with nullable columns covers only the rows where each of them IS NOT NULL.
 func modelIndexSpecs(s *Schema, d dialect.Dialect) []indexSpec {
 	out := make([]indexSpec, 0, len(s.Indexes))
 	for _, ix := range s.Indexes {
 		where := ix.Where
-		if ix.LiveRowsOnly && liveRowsScoped(d) {
-			scope := string(d.QuoteIdent(nil, s.SoftDelete.Column)) + " IS NULL"
-			if where != "" {
-				where = "(" + where + ") AND " + scope
+		and := func(cond string) {
+			if where == "" {
+				where = cond
 			} else {
-				where = scope
+				where += " AND " + cond
 			}
+		}
+		if ix.Unique && where != "" {
+			where = "(" + where + ")"
+		}
+		if ix.LiveRowsOnly && liveRowsScoped(d) {
+			and(string(d.QuoteIdent(nil, s.SoftDelete.Column)) + " IS NULL")
+		}
+		if ix.Unique && d.Features().Has(dialect.FeatUniqueNullsNotDistinct|dialect.FeatPartialIndex) {
+			for _, col := range nullableColumns(s, ix.Columns) {
+				if cond := string(d.QuoteIdent(nil, col)) + " IS NOT NULL"; !hasConjunct(ix.Where, cond, foldingOf(d)) {
+					and(cond)
+				}
+			}
+		}
+		if ix.Unique && where == "("+ix.Where+")" {
+			where = ix.Where // nothing was added
 		}
 		out = append(out, indexSpec{Name: ix.Name, Table: s.Table, Columns: ix.Columns, Unique: ix.Unique, Where: where})
 	}
 	return out
 }
 
+// nullableColumns returns those of cols that s declares neither NOT NULL nor as
+// part of the primary key.
+func nullableColumns(s *Schema, cols []string) []string {
+	var out []string
+	for _, c := range cols {
+		if slices.ContainsFunc(s.Fields, func(f *Field) bool {
+			return strings.EqualFold(f.Column, c) && !f.NotNull && !f.PrimaryKey
+		}) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// hasConjunct reports whether cond is one of the conditions where joins with
+// AND.
+func hasConjunct(where, cond string, fold identFolding) bool {
+	if where == "" {
+		return false
+	}
+	want := canonicalSQL(cond, fold)
+	return slices.ContainsFunc(splitTop(stripWrap(tokenizeSQL(where, fold)), "and"), func(t []sqlTok) bool {
+		return canonExpr(rewriteTokens(t)) == want
+	})
+}
+
 // nullScope matches a canonical "<column> IS NULL" predicate — the soft-delete
 // scope, which MySQL renders as a functional index.
-var nullScope = regexp.MustCompile(`^([a-z0-9_$]+) is null$`)
+var nullScope = regexp.MustCompile("^" + canonicalIdent + " is null$")
 
-// createIndexSQL renders the CREATE statement for spec. On a dialect without
-// partial indexes (dialect.FeatPartialIndex) but with functional ones, a
-// "<column> IS NULL" scope becomes a functional index that yields NULL (and so
-// drops out of uniqueness) for rows outside the scope; any other predicate, or
-// any predicate on a dialect with neither, is an error.
+// createIndexSQL renders the CREATE statement for spec; see indexKeySQL for
+// what a dialect can't build.
 func createIndexSQL(d dialect.Dialect, spec indexSpec) (string, error) {
-	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
-	var b strings.Builder
-	b.WriteString("CREATE ")
-	if spec.Unique {
-		b.WriteString("UNIQUE ")
+	key, err := indexKeySQL(d, spec)
+	if err != nil {
+		return "", err
 	}
-	b.WriteString("INDEX " + q(spec.Name) + " ON " + q(spec.Table) + " (")
-	if spec.Where != "" && !d.Features().Has(dialect.FeatPartialIndex) {
-		if !d.Features().Has(dialect.FeatFunctionalIndex) {
-			return "", unsupported.Mark(fmt.Errorf("orm: index %q on %q has predicate %q, but this %s server has neither partial nor functional indexes", spec.Name, spec.Table, spec.Where, d.Name()))
-		}
-		m := nullScope.FindStringSubmatch(canonicalSQL(spec.Where))
+	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
+	return "CREATE " + indexKeyword(spec) + " " + q(spec.Name) + " ON " + q(spec.Table) + " " + key, nil
+}
+
+func indexKeyword(spec indexSpec) string {
+	if spec.Unique {
+		return "UNIQUE INDEX"
+	}
+	return "INDEX"
+}
+
+// indexKeySQL renders the parenthesised key of spec and its WHERE clause. On a
+// dialect without partial indexes (dialect.FeatPartialIndex) but with functional
+// ones, a "<column> IS NULL" scope becomes functional key parts that yield NULL
+// (and so drop out of uniqueness) for rows outside the scope; any other
+// predicate, or any predicate on a dialect with neither, is an error.
+func indexKeySQL(d dialect.Dialect, spec indexSpec) (string, error) {
+	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
+	parts := make([]string, len(spec.Columns))
+	for i, c := range spec.Columns {
+		parts[i] = q(c)
+	}
+	where := ""
+	switch {
+	case spec.Where == "":
+	case d.Features().Has(dialect.FeatPartialIndex):
+		where = " WHERE " + spec.Where
+	case !d.Features().Has(dialect.FeatFunctionalIndex):
+		return "", unsupported.Mark(fmt.Errorf("orm: index %q on %q has predicate %q, but this %s server has neither partial nor functional indexes", spec.Name, spec.Table, spec.Where, d.Name()))
+	default:
+		m := nullScope.FindStringSubmatch(canonicalSQL(spec.Where, foldingOf(d)))
 		if m == nil {
 			return "", unsupported.Mark(fmt.Errorf("orm: index %q on %q has predicate %q, but %s has no partial indexes", spec.Name, spec.Table, spec.Where, d.Name()))
 		}
-		for i, c := range spec.Columns {
-			if i > 0 {
-				b.WriteString(", ")
-			}
-			b.WriteString("(CASE WHEN " + q(m[1]) + " IS NULL THEN " + q(c) + " ELSE NULL END)")
+		for i, p := range parts {
+			parts[i] = "(CASE WHEN " + q(identName(m[1])) + " IS NULL THEN " + p + " ELSE NULL END)"
 		}
-		b.WriteByte(')')
-		return b.String(), nil
 	}
-	for i, c := range spec.Columns {
-		if i > 0 {
-			b.WriteString(", ")
+	return "(" + strings.Join(parts, ", ") + ")" + where, nil
+}
+
+// replaceIndexSQL renders the statements that replace the live index with the
+// model's. ok is false when d can't drop the live index in place (a UNIQUE
+// table constraint on SQLite). On a dialect with transactional DDL the
+// statements are all-or-nothing only inside a transaction; with
+// dialect.FeatAlterTableIndexes they are one atomic statement.
+func replaceIndexSQL(d dialect.Dialect, live, model indexSpec) (stmts []string, ok bool, err error) {
+	if live.Constraint && !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
+		return nil, false, nil
+	}
+	if d.Features().Has(dialect.FeatAlterTableIndexes) {
+		key, err := indexKeySQL(d, model)
+		if err != nil {
+			return nil, false, err
 		}
-		b.WriteString(q(c))
+		q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
+		return []string{"ALTER TABLE " + q(model.Table) + " DROP INDEX " + q(live.Name) + ", ADD " + indexKeyword(model) + " " + q(model.Name) + " " + key}, true, nil
 	}
-	b.WriteByte(')')
-	if spec.Where != "" {
-		b.WriteString(" WHERE " + spec.Where)
+	create, err := createIndexSQL(d, model)
+	if err != nil {
+		return nil, false, err
 	}
-	return b.String(), nil
+	return []string{strings.TrimSuffix(dropIndexSQL(d, live), ";"), create}, true, nil
 }
 
 // dropIndexSQL renders the statement removing a live index. An index backing a
@@ -478,7 +552,7 @@ func dropIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
 	if spec.Constraint {
 		if !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
-			return sqlComment + "the UNIQUE table constraint behind " + spec.Name + " cannot be dropped in place — rebuild " + spec.Table + " without it"
+			return commentLine("the UNIQUE table constraint behind " + spec.Name + " cannot be dropped in place — rebuild " + spec.Table + " without it")
 		}
 		return "ALTER TABLE " + q(spec.Table) + " DROP CONSTRAINT " + q(spec.Name) + ";"
 	}
@@ -493,11 +567,11 @@ func dropIndexSQL(d dialect.Dialect, spec indexSpec) string {
 func recreateIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
 	if spec.Opaque {
-		return sqlComment + "restore expression index " + spec.Name + " on " + spec.Table + " manually"
+		return commentLine("restore expression index " + spec.Name + " on " + spec.Table + " manually")
 	}
 	if spec.Constraint {
 		if !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
-			return sqlComment + "restore the UNIQUE table constraint behind " + spec.Name + " by rebuilding " + spec.Table
+			return commentLine("restore the UNIQUE table constraint behind " + spec.Name + " by rebuilding " + spec.Table)
 		}
 		cols := make([]string, len(spec.Columns))
 		for i, c := range spec.Columns {
@@ -505,9 +579,12 @@ func recreateIndexSQL(d dialect.Dialect, spec indexSpec) string {
 		}
 		return "ALTER TABLE " + q(spec.Table) + " ADD CONSTRAINT " + q(spec.Name) + " UNIQUE (" + strings.Join(cols, ", ") + ");"
 	}
+	if !oneExpression(d, spec.Where) {
+		return commentLine("restore index " + spec.Name + " on " + spec.Table + " manually: its predicate, as read from the catalog, is not one plain expression: " + spec.Where)
+	}
 	stmt, err := createIndexSQL(d, spec)
 	if err != nil {
-		return sqlComment + "restore index " + spec.Name + " on " + spec.Table + " manually: " + err.Error()
+		return commentLine("restore index " + spec.Name + " on " + spec.Table + " manually: " + err.Error())
 	}
 	return stmt + ";"
 }
@@ -518,8 +595,26 @@ func sameColumns(a, b []string) bool {
 }
 
 // samePredicate reports whether two predicates are equivalent: equal once both
-// are in canonicalSQL form. An empty predicate (a full index) equals only another
-// empty one.
-func samePredicate(a, b string) bool {
-	return canonicalSQL(a) == canonicalSQL(b)
+// are in canonicalSQL form under fold. An empty predicate (a full index) equals
+// only another empty one.
+func samePredicate(a, b string, fold identFolding) bool {
+	return canonicalSQL(a, fold) == canonicalSQL(b, fold)
+}
+
+// indexDifference says how the live index differs from the model's: its key
+// columns, uniqueness and predicate, those that differ, with both values.
+func indexDifference(live, model indexSpec, fold identFolding) string {
+	var parts []string
+	add := func(what, l, m string) { parts = append(parts, what+": live "+l+", model "+m) }
+	if !sameColumns(live.Columns, model.Columns) {
+		add("columns", "("+strings.Join(live.Columns, ", ")+")", "("+strings.Join(model.Columns, ", ")+")")
+	}
+	if live.Unique != model.Unique {
+		unique := map[bool]string{true: "unique", false: "not unique"}
+		add("uniqueness", unique[live.Unique], unique[model.Unique])
+	}
+	if !samePredicate(live.Where, model.Where, fold) {
+		add("predicate", cmp.Or(live.Where, "none"), cmp.Or(model.Where, "none"))
+	}
+	return strings.Join(parts, "; ")
 }

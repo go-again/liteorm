@@ -29,7 +29,7 @@ db.go             *DB and *BoundTx (both are Session)
 row.go            Row and QueryRowContext
 capability.go     LastInsertIder / BulkInserter + RowSource / StatsProvider / PoolSizer / ConnPinner (demand-driven)
 errors.go         normalized error sentinels
-dialect/          Dialect contract + Feature bitset + Field + optional capabilities (Introspector, IndexDefinitionIntrospector, TableRenamer, TableLocker, DatabaseLocker, Savepointer, ColumnTypeAlterer, ColumnTypeCanonicalizer, …)
+dialect/          Dialect contract + Feature bitset + Field + optional capabilities (Introspector, IndexDefinitionIntrospector, TableRenamer, TableLocker, DatabaseLocker, SchemaChangeLocker, Savepointer, ColumnTypeAlterer, ColumnTypeCanonicalizer, …)
 internal/sqlgen/  the SQL generator: Select/Insert/Update/Delete + 4 dialect renderers
 internal/goclass/ Go type name → storage class (bool, narrow/wide int, float, bytes, time, text) for column types and rowid keys
 internal/scan/    per-T scan-plan cache (All[T] / Iter[T] / Into[T]) + iter.Seq2 streaming + shared tag resolver
@@ -121,7 +121,7 @@ Always:
 | ORM schema / tags / relations | `orm/schema.go` · `orm/relations.go` |
 | Eager load (N+1-safe) / m2m attach | `orm/load.go` |
 | Hooks | `orm/hooks.go` |
-| AutoMigrate / introspection / diff | `orm/migrate.go` · `orm/introspect.go` · `orm/index.go` (index resolution) · `orm/sqlcanon.go` (predicate matching) · `orm/adopt.go` (previous table names) |
+| AutoMigrate / introspection / diff | `orm/migrate.go` · `orm/schemalock.go` (the lock and retry around the changes) · `orm/introspect.go` · `orm/index.go` (index resolution) · `orm/sqlcanon.go` (predicate matching) · `orm/adopt.go` (previous table names) |
 | Migration runner / file formats | `migrate/migrate.go` · `migrate/source.go` · `migrate/emit.go` |
 | Codegen modes | `gen/gen.go` (columns/models) · `gen/queries.go` (SQL→Go) · `gen/gormport.go` (gorm porter) |
 | sqlc plugin | `cmd/sqlc-gen-liteorm/{main,generate,types}.go` |

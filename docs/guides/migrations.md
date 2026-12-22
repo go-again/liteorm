@@ -6,7 +6,7 @@ This guide covers both halves: the `orm` schema sync and diff helpers, and the s
 
 ## Additive sync with AutoMigrate
 
-`orm.AutoMigrate[T]` brings the table for a single model `T` into being and keeps it in sync, additively only. Most apps have several models, so the call you'll usually reach for is **`orm.AutoMigrateAll(ctx, sess, A{}, B{}, …)`**, which migrates a whole set in one go, in the dependency order you list them. Either way, a table that does not exist is created (with its indexes and any many-to-many junction tables), and an existing table gains a column for any model field the database is missing, and any index the model declares that the database has no equivalent of; neither ever drops a column or alters a type — those are reviewable migrations, covered below. A field tagged `nomigrate` (gorm `-:migration`) is outside both: it is read and written like any column, but `AutoMigrate` never creates it, and `Diff` and `GenerateMigration` never add, drop or retype it — for a column managed elsewhere. Whether a table exists is read from the database catalog; if that read fails (a permission error, a cancelled context), the call returns the error, naming the table, rather than treating the table as absent.
+`orm.AutoMigrate[T]` brings the table for a single model `T` into being and keeps it in sync, additively only. Most apps have several models, so the call you'll usually reach for is **`orm.AutoMigrateAll(ctx, sess, []any{A{}, B{}, …})`**, which migrates a whole set in one go, in the dependency order you list them. It takes the same options as `AutoMigrate`, and each applies to every model of the set (see [Options for a set of models](#options-for-a-set-of-models)). Either way, a table that does not exist is created (with its indexes and any many-to-many junction tables), and an existing table gains a column for any model field the database is missing, and any index the model declares that the database has no equivalent of; neither ever drops a column or alters a type — those are reviewable migrations, covered below. A field tagged `nomigrate` (gorm `-:migration`) is outside both: it is read and written like any column, but `AutoMigrate` never creates it, and `Diff` and `GenerateMigration` never add, drop or retype it — for a column managed elsewhere. Whether a table exists is read from the database catalog; if that read fails (a permission error, a cancelled context), the call returns the error, naming the table, rather than treating the table as absent.
 
 ```go
 import "liteorm.org/orm"
@@ -20,7 +20,7 @@ type User struct {
 func (User) TableName() string { return "users" }
 
 // Migrate every model your app defines, in dependency order — the usual call:
-if err := orm.AutoMigrateAll(ctx, sess, User{}, Post{}, Comment{}); err != nil {
+if err := orm.AutoMigrateAll(ctx, sess, []any{User{}, Post{}, Comment{}}); err != nil {
 	return err
 }
 
@@ -34,11 +34,38 @@ Because `AutoMigrate` iterates the *model* and never the live database, "never d
 
 `AutoMigrate` won't add a column that only differs from an existing one by naming convention. If the model resolves a field to `tlsmode` while the table has `tls_mode` (gorm's name for `TLSMode`), or the reverse, it returns an error naming the field and both columns and runs no DDL on that table, instead of adding an empty duplicate that hides the data. Name the column explicitly or pick the matching [naming strategy](conventions.md#column-naming). `GenerateMigration` lists such a field as a `-- naming collision` comment rather than an `ADD COLUMN`.
 
-Index sync is also additive: an `index` or `unique` tag you add to a model that already has a table is realized on the next `AutoMigrate`. Live indexes are matched by definition — same ordered columns, uniqueness and predicate — not by name, so an equivalent index created under another name (by hand, or by another tool) is adopted rather than duplicated. A live index the model supersedes (same columns and uniqueness with a different predicate, or the model index's name with a different definition) is left alone and reported by `Diff`, below; nothing is created that would collide with it — no index is ever created under a name a live index holds. Removing an index is *not* automatic either: the live index of a dropped tag matches no model index, so `Diff` reports it in `RemovedIndexes` and `GenerateMigration` emits its `DROP INDEX` commented out for review — never a silent `DROP INDEX`. See [indexes & constraints](indexes-constraints.md#existing-indexes-are-matched-by-definition).
+Index sync is also additive: an `index` or `unique` tag you add to a model that already has a table is realized on the next `AutoMigrate`. Live indexes are matched by definition — same ordered columns, uniqueness and predicate — not by name, so an equivalent index created under another name (by hand, or by another tool) is adopted rather than duplicated. A live index the model supersedes (same columns and uniqueness with a different predicate, or the model index's name with a different definition) is left alone, with a warning in the log, unless you ask for it to be replaced (see [Changed indexes](#changed-indexes)); nothing is created that would collide with it — no index is ever created under a name a live index holds. Removing an index is *not* automatic either: the live index of a dropped tag matches no model index, so `Diff` reports it in `RemovedIndexes` and `GenerateMigration` emits its `DROP INDEX` commented out for review — never a silent `DROP INDEX`. See [indexes & constraints](indexes-constraints.md#existing-indexes-are-matched-by-definition).
 
 A [soft-delete](soft-delete.md) model also gets a plain index on its soft-delete column, built at startup on a table that lacks one; see [soft delete](soft-delete.md#the-soft-delete-column-is-indexed) to create it ahead of time on a large table.
 
 `AutoMigrate` is a good fit for development and for additive production rollouts. When a change is destructive, reach for the diff helpers.
+
+### Changed indexes
+
+A changed index is a live index that enforces another rule than the model index it stands in for. The usual one is a full unique index, made before the model had soft delete, where the model declares a unique index over live rows: until it is replaced, a soft-deleted row keeps its value. `AutoMigrate` succeeds and leaves the live index in place, so the database keeps enforcing it. There are three ways to learn of it and act on it:
+
+- **The log.** `AutoMigrate` writes one warning per changed index to the session's logger, with the attributes `table`, `live_index`, `model_index` and `difference` (such as `predicate: live none, model "deleted_at" IS NULL`).
+- **`orm.WithChangedIndexReport(fn)`** calls `fn` with the `orm.IndexChange` of each one, the same value `orm.Diff` lists in `ChangedIndexes`, for an application that should alert or refuse to start.
+- **`orm.WithReplaceChangedIndexes()`** replaces it: `AutoMigrate` drops the live index and creates the model's.
+
+```go
+err := orm.AutoMigrateAll(ctx, sess, []any{User{}, Post{}}, orm.WithReplaceChangedIndexes())
+```
+
+Replacing is off by default, because a stricter index can refuse writes the old one allowed and building one on a large table takes time. A replacement is all or nothing: on SQLite, Postgres and SQL Server it runs in a transaction, on MySQL it is one `ALTER TABLE` statement, so when live rows already break the model's index, the call returns the error and the old index is still there. Only a changed index is ever replaced; a live index the model doesn't declare at all is never dropped. A `UNIQUE` table constraint on SQLite can't be dropped in place, so it is left and reported even with the option.
+
+### Options for a set of models
+
+`AutoMigrateAll` applies its options to every model you pass. An option that names one model's parts is an error, returned before anything changes:
+
+- `WithPreviousTableNames` always: declare the names with the model's [`PreviousTableNames` method](#renaming-a-models-table), or migrate that model with `AutoMigrate[T]`;
+- `WithLOBChunkSize`, `WithLOBCompression` and `WithLOBDedup` when a model of the set has no `orm.LOB` field of the name given. When every model has one, the option applies to all of them.
+
+### Starting several instances at once
+
+Several processes, or several goroutines, may run `AutoMigrate` on one database at the same time. When a table needs a change, the change is made under a lock that serialises every `AutoMigrate` of that database (SQLite's write lock, an advisory lock on Postgres, a named lock on MySQL, an application lock on SQL Server), after the catalog has been read again, so each change is made once and the later callers find nothing left to do. A table that already matches its model is only read, without a lock. On SQLite, Postgres and SQL Server the changes to one table also run in one transaction (a savepoint when you pass a transaction), so a failure leaves the table as it was; on MySQL, which commits each DDL statement, the statements before the failure stay applied, and running it again does the rest. `AutoMigrateAll` works through its models one at a time, so a failure leaves the models before it migrated.
+
+Inside your own transaction on Postgres or SQL Server the lock is held until that transaction ends, so keep it short: other instances wait for it.
 
 ### Foreign-key constraints (opt-in)
 
@@ -92,9 +119,9 @@ When the current table has rows and the previous one is empty, the error says so
 
 The rename keeps everything the database ties to the table: its rows and ids, its autoincrement sequence (the next insert continues where the old table left off), its indexes, and the foreign keys other tables hold against it — SQLite, Postgres, MySQL (InnoDB) and SQL Server all re-point those as part of the rename. Indexes keep the names they had. Once the old table has been renamed it no longer exists, so later runs are a no-op and the declaration can stay in place.
 
-`AutoMigrateAll` plans every adoption in the set first and applies them as one unit before it creates any table, so a foreign key from one renamed table to another still resolves. Empty current tables are dropped before any rename, referencing tables first, so foreign keys between them (left by a build that ran once before the previous names were declared) never block a drop. Two cases still do on Postgres, MySQL and SQL Server: an empty current table referenced by a foreign key from a table that isn't being dropped, and empty current tables that reference each other in a cycle. The DROP then fails, the error names the tables whose foreign keys stand in the way, and (except on MySQL) the whole adoption rolls back; drop those constraints or tables and run it again. SQLite lets the drop through, and the reference then points at the adopted table. If any adoption in the set is invalid — including two models claiming the same previous table — the error comes before anything changes. `AutoMigrateAll` takes no options, so there only the `PreviousTableNames` method declares previous names; use `AutoMigrate[T]` with `WithPreviousTableNames` when you can't touch the model.
+`AutoMigrateAll` plans every adoption in the set first and applies them as one unit before it creates any table, so a foreign key from one renamed table to another still resolves. Empty current tables are dropped before any rename, referencing tables first, so foreign keys between them (left by a build that ran once before the previous names were declared) never block a drop. Two cases still do on Postgres, MySQL and SQL Server: an empty current table referenced by a foreign key from a table that isn't being dropped, and empty current tables that reference each other in a cycle. The DROP then fails, the error names the tables whose foreign keys stand in the way, and (except on MySQL) the whole adoption rolls back; drop those constraints or tables and run it again. SQLite lets the drop through, and the reference then points at the adopted table. If any adoption in the set is invalid — including two models claiming the same previous table — the error comes before anything changes. With `AutoMigrateAll` only the `PreviousTableNames` method declares previous names, since the `WithPreviousTableNames` option names one model's; use `AutoMigrate[T]` with that option when you can't touch the model.
 
-**Atomicity and concurrency.** On SQLite, Postgres and SQL Server, whose DDL is transactional, the drops and renames run in one transaction (a savepoint when you pass a transaction). It first takes a write lock — on SQLite the database's, with a statement that touches no table and so runs no trigger or foreign key check; on Postgres and SQL Server a lock that blocks all access (ACCESS EXCLUSIVE on Postgres, TABLOCKX on SQL Server) on each table it will drop or rename, the lock the DROP and the rename need anyway (SQL Server raises it to a schema lock, which no other writer can hold by then), so the transaction never has to upgrade a weaker one while another session waits on it — then checks the state again under the lock, so several processes starting at once serialise: the first adopts, the others find nothing left to do — none acts on a plan made before the lock and drops a table another just adopted, or a row written meanwhile. On SQL Server, sessions that read with row versioning (`READ_COMMITTED_SNAPSHOT` on, or `SNAPSHOT` isolation) take no shared lock, so they keep reading the last committed rows until the drop or rename; only writers wait. If the check under a table lock needs a table that wasn't locked (another process created the current table in between), the attempt rolls back and starts over; after three such attempts `AutoMigrate` returns an error matching `orm.ErrAdoptionContended` (test it with `errors.Is`), having changed nothing, and running it again once the concurrent schema changes are done finishes the job. A failure part way rolls every drop and rename back. MySQL commits each DDL statement implicitly, so none of that holds there: run `AutoMigrate` from one process at a time, expect a failure part way to leave the statements before it applied (re-running finishes the job), and note that the rename commits any transaction you had open on the session.
+**Atomicity and concurrency.** On SQLite, Postgres and SQL Server, whose DDL is transactional, the drops and renames run in one transaction (a savepoint when you pass a transaction). It first takes a write lock — on SQLite the database's, with a statement that touches no table and so runs no trigger or foreign key check; on Postgres and SQL Server a lock that blocks all access (ACCESS EXCLUSIVE on Postgres, TABLOCKX on SQL Server) on each table it will drop or rename, the lock the DROP and the rename need anyway (SQL Server raises it to a schema lock, which no other writer can hold by then), so the transaction never has to upgrade a weaker one while another session waits on it — then checks the state again under the lock, so several processes starting at once serialise: the first adopts, the others find nothing left to do — none acts on a plan made before the lock and drops a table another just adopted, or a row written meanwhile. On SQL Server, sessions that read with row versioning (`READ_COMMITTED_SNAPSHOT` on, or `SNAPSHOT` isolation) take no shared lock, so they keep reading the last committed rows until the drop or rename; only writers wait. If the check under a table lock needs a table that wasn't locked (another process created the current table in between), the attempt rolls back and starts over; after three such attempts `AutoMigrate` returns an error matching `orm.ErrAdoptionContended` (test it with `errors.Is`), having changed nothing, and running it again once the concurrent schema changes are done finishes the job. A failure part way rolls every drop and rename back. MySQL commits each DDL statement implicitly, so there `AutoMigrate` holds only the named lock described in [Starting several instances at once](#starting-several-instances-at-once): concurrent `AutoMigrate` calls still serialise, but a session that writes to the empty current table just before it is dropped isn't kept out, a failure part way leaves the statements before it applied (re-running finishes the job), and the rename commits any transaction you had open on the session.
 
 **SQLite foreign keys.** SQLite re-points foreign keys in other tables during the rename unless the connection has `PRAGMA legacy_alter_table=ON`; with that legacy setting (and `foreign_keys=OFF`) the references keep the old table name and break. LiteORM's SQLite backend leaves the legacy setting off.
 
@@ -132,11 +159,11 @@ if ch.Empty() {
 // ch.RemovedIndexes — live indexes no model index matches (destructive to drop)
 ```
 
-`Added` and `AddedIndexes` are what `AutoMigrate` would apply; `Removed`, `Changed`, `ChangedIndexes` and `RemovedIndexes` are what it will never touch. `orm.IntrospectIndexes` returns the live side of the index comparison — each index's name, ordered columns, uniqueness, predicate, and whether it backs a `UNIQUE` constraint. Type-change detection canonicalizes both the model's type and the live catalog type before comparing, so cross-dialect spelling differences (`BIGSERIAL` vs `bigint`, `VARCHAR(255)` vs `varchar`, `TINYINT(1)` vs `tinyint`) don't register as spurious changes. Width and precision are ignored (`VARCHAR(100)` vs `VARCHAR(255)` is no change), except on MySQL, where a time column's fractional-seconds precision and the `BLOB` size are part of the type: a `DATETIME` or `BLOB` column for a field that `AutoMigrate` creates as `DATETIME(6)` or `LONGBLOB` is reported in `Changed` (see [column types](../reference/dialects.md#times)). It is deliberately conservative: when a type can't be canonicalized confidently it reports *no* change, because a missed change is a harmless reviewable no-op while a false one churns migrations.
+`Added` and `AddedIndexes` are what `AutoMigrate` would apply; `Removed`, `Changed` and `RemovedIndexes` are what it will never touch, and `ChangedIndexes` what it replaces only with `WithReplaceChangedIndexes`. Each `IndexChange` holds the table, both indexes and a readable `Difference`. `orm.IntrospectIndexes` returns the live side of the index comparison — each index's name, ordered columns, uniqueness, predicate, and whether it backs a `UNIQUE` constraint. Type-change detection canonicalizes both the model's type and the live catalog type before comparing, so cross-dialect spelling differences (`BIGSERIAL` vs `bigint`, `VARCHAR(255)` vs `varchar`, `TINYINT(1)` vs `tinyint`) don't register as spurious changes. Width and precision are ignored (`VARCHAR(100)` vs `VARCHAR(255)` is no change), except on MySQL, where a time column's fractional-seconds precision and the `BLOB` size are part of the type: a `DATETIME` or `BLOB` column for a field that `AutoMigrate` creates as `DATETIME(6)` or `LONGBLOB` is reported in `Changed` (see [column types](../reference/dialects.md#times)). It is deliberately conservative: when a type can't be canonicalized confidently it reports *no* change, because a missed change is a harmless reviewable no-op while a false one churns migrations.
 
 ## Generating a reviewable migration
 
-`orm.GenerateMigration[T]` computes the diff and returns up/down SQL as strings. It does **not** execute anything — that is the whole point. Added columns become `ADD COLUMN` / `DROP COLUMN`; removed columns become a *commented* destructive `DROP`, and a type change becomes a *commented* dialect-specific `ALTER ... TYPE` (a manual-rebuild note on SQLite, which can't retype a column in place). So the up script is safe to run as-is and you opt in to the destructive parts by uncommenting after review.
+`orm.GenerateMigration[T]` computes the diff and returns up/down SQL as strings. It does **not** execute anything — that is the whole point. Added columns become `ADD COLUMN` / `DROP COLUMN`; removed columns become a *commented* destructive `DROP`, and a type change becomes a *commented* dialect-specific `ALTER ... TYPE` (a manual-rebuild note on SQLite, which can't retype a column in place). So the up script is safe to run as-is and you opt in to the destructive parts by uncommenting after review. Text from the live catalog that goes into a comment (a column name, a type, a predicate) has its line breaks and control characters written as escapes, so it can't end the comment.
 
 Index changes follow the columns. An added index becomes `CREATE INDEX` (down: `DROP INDEX`). A superseded index becomes `DROP INDEX` of the live index followed by `CREATE INDEX` of the model's, and the down script drops the model's index and recreates the live one. A live index no model index matches becomes a *commented* destructive `DROP INDEX`, like a removed column, with a commented restore statement in the down script. An index backing a `UNIQUE` table constraint is dropped and restored through `ALTER TABLE ... DROP/ADD CONSTRAINT` on Postgres and SQL Server; SQLite can't remove such a constraint in place, so that step is a commented rebuild note. The down script lists its statements in reverse order of the up script.
 
@@ -348,6 +375,30 @@ if errors.As(err, &de) {
 
 `Force` sets the version and clears the dirty flag without running any SQL — it records "the database is at version N". Point it at `de.Version` if you finished the migration's work by hand, or at the previous version if you undid it. To check the ledger without changing anything, `m.Version(ctx)` returns the current version and dirty flag, and `m.Status(ctx, migs)` reports which migrations the ledger has reached (see [versions below the ledger](#versions-below-the-ledger)).
 
+## Using hand-written migrations with AutoMigrate
+
+An application that runs `AutoMigrateAll` at startup and then its own SQL migrations through the runner has to mind the order when a migration changes what `AutoMigrate` looks at. `AutoMigrate` matches [existing indexes by definition](indexes-constraints.md#existing-indexes-are-matched-by-definition): while an old index stands in for a model's index, it creates nothing. So with "`AutoMigrateAll`, then a migration that drops the old index", the first start ends with neither index: the old one satisfied the model when `AutoMigrateAll` ran, the migration then dropped it, and no error says so. The model's index appears only at the next start.
+
+Run `AutoMigrateAll` again when the runner applied something:
+
+```go
+models := []any{User{}, Post{}}
+if err := orm.AutoMigrateAll(ctx, db, models); err != nil {
+	return err
+}
+n, err := migrate.New(db).Up(ctx, migs)
+if err != nil {
+	return err
+}
+if n > 0 { // a migration may have dropped what satisfied a model
+	if err := orm.AutoMigrateAll(ctx, db, models); err != nil {
+		return err
+	}
+}
+```
+
+For replacing indexes, prefer not to write the drops by hand at all: a hand-written list has to name every index an older program may have created, and it can drop one the models still rely on. `orm.WithReplaceChangedIndexes()` replaces exactly the [changed indexes](#changed-indexes), in one step, and `orm.GenerateMigration[T]` writes the same drop and create as SQL to review.
+
 ## Bridging generated SQL to the runner
 
 `migrate.WritePair` writes a golang-migrate-style pair into a directory:
@@ -364,6 +415,8 @@ up, down, _ := orm.GenerateMigration[User](ctx, sess)
 upPath, downPath, err := migrate.WritePair("migrations", 3, "add user columns", up, down)
 // later: migrate.Load(...) picks up the new pair
 ```
+
+`WritePair` never overwrites a file: when either path exists it writes nothing and returns an error that names the file and matches `fs.ErrExist`. Pick the next free version, or delete the pair you mean to replace.
 
 An empty `up` is an error; an empty `down` is written as a comment marking the step irreversible, which `Load` reads as an empty `Down`, so `Rollback` refuses the step.
 

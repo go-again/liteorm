@@ -180,7 +180,7 @@ func run() error {
 
 func migrate(ctx context.Context, db *liteorm.DB) error {
 	section("AutoMigrate")
-	if err := orm.AutoMigrateAll(ctx, db, Author{}, Tag{}, Post{}, Comment{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{Author{}, Tag{}, Post{}, Comment{}}); err != nil {
 		return err
 	}
 	fmt.Println("created authors, tags, posts, comments (+ post_tags junction)")

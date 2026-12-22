@@ -298,7 +298,7 @@ func TestIndexSoftDelete(t *testing.T) {
 	}{
 		{sqlgen.SQLite, `CREATE UNIQUE INDEX "ux_ix_soft_email" ON "ix_soft" ("email") WHERE "deleted_at" IS NULL`},
 		{sqlgen.Postgres, `CREATE UNIQUE INDEX "ux_ix_soft_email" ON "ix_soft" ("email") WHERE "deleted_at" IS NULL`},
-		{sqlgen.MSSQL, `CREATE UNIQUE INDEX [ux_ix_soft_email] ON [ix_soft] ([email]) WHERE [deleted_at] IS NULL`},
+		{sqlgen.MSSQL, `CREATE UNIQUE INDEX [ux_ix_soft_email] ON [ix_soft] ([email]) WHERE [deleted_at] IS NULL AND [email] IS NOT NULL`},
 		{sqlgen.MySQL, "CREATE UNIQUE INDEX `ux_ix_soft_email` ON `ix_soft` ((CASE WHEN `deleted_at` IS NULL THEN `email` ELSE NULL END))"},
 	}
 	for _, c := range cases {
@@ -401,7 +401,7 @@ func TestCanonicalSQL(t *testing.T) {
 		"`Deleted_At`  IS\n NULL":                      "deleted_at is null",
 		`((status)::text = 'Active'::text)`:            "status = 'Active'",
 		`(a = 'It''s') AND (b IS NOT NULL)`:            "a = 'It''s' and b is not null",
-		`((x)::character varying(20) <> 'a')`:          "x <> 'a'",
+		`((x)::character varying(20) <> 'a')`:          "x :: character varying(20) <> 'a'",
 		`x != 'a'`:                                     "x <> 'a'",
 		`([x]>(0))`:                                    "x > 0",
 		`[name] = N'Bob'`:                              "name = 'Bob'",
@@ -414,7 +414,7 @@ func TestCanonicalSQL(t *testing.T) {
 		"(case when (`deleted_at` is null) then `name` else NULL end)": "case when (deleted_at is null) then name else null end",
 	}
 	for in, want := range cases {
-		if got := canonicalSQL(in); got != want {
+		if got := canonicalSQL(in, foldAll); got != want {
 			t.Errorf("canonicalSQL(%q) = %q, want %q", in, got, want)
 		}
 	}
@@ -425,8 +425,8 @@ func TestCanonicalSQL(t *testing.T) {
 		{`status = 'active'`, `((status)::text = 'active'::text)`},
 	}
 	for _, p := range same {
-		if !samePredicate(p[0], p[1]) {
-			t.Errorf("samePredicate(%q, %q) = false (%q vs %q)", p[0], p[1], canonicalSQL(p[0]), canonicalSQL(p[1]))
+		if !samePredicate(p[0], p[1], foldAll) {
+			t.Errorf("samePredicate(%q, %q) = false (%q vs %q)", p[0], p[1], canonicalSQL(p[0], foldAll), canonicalSQL(p[1], foldAll))
 		}
 	}
 	different := [][2]string{
@@ -437,20 +437,19 @@ func TestCanonicalSQL(t *testing.T) {
 		{`(a + b) * c > 0`, `a + (b * c) > 0`}, // arithmetic grouping
 	}
 	for _, p := range different {
-		if samePredicate(p[0], p[1]) {
-			t.Errorf("samePredicate(%q, %q) = true, want false (both %q)", p[0], p[1], canonicalSQL(p[0]))
+		if samePredicate(p[0], p[1], foldAll) {
+			t.Errorf("samePredicate(%q, %q) = true, want false (both %q)", p[0], p[1], canonicalSQL(p[0], foldAll))
 		}
 	}
 }
 
 // Catalog renderings that differ from the model's text only in spelling
-// compare equal: casts with a type modifier, negative constants, IN lists and
+// compare equal: a cast's type modifier, negative constants, IN lists and
 // BETWEEN, as Postgres and SQL Server store them.
 func TestCanonicalSQLCatalogForms(t *testing.T) {
 	same := [][2]string{
 		// Postgres keeps a two-argument type modifier on a cast.
-		{`price > 0`, `((price)::numeric(10,2) > (0)::numeric)`},
-		{`price::numeric(10, 2) > 0`, `price > 0`},
+		{`price::numeric(10, 2) > 0`, `((price)::numeric(10,2) > (0)::numeric)`},
 		// Negative constants: Postgres quotes and casts them, SQL Server wraps them.
 		{`x > -1`, `(x > '-1'::integer)`},
 		{`x > -1`, `([x]>(-1))`},
@@ -467,8 +466,8 @@ func TestCanonicalSQLCatalogForms(t *testing.T) {
 		{`x IN (1, 2) AND y = 0`, `(([x]=(1) OR [x]=(2)) AND [y]=(0))`},
 	}
 	for _, p := range same {
-		if !samePredicate(p[0], p[1]) {
-			t.Errorf("samePredicate(%q, %q) = false (%q vs %q)", p[0], p[1], canonicalSQL(p[0]), canonicalSQL(p[1]))
+		if !samePredicate(p[0], p[1], foldUnquoted) {
+			t.Errorf("samePredicate(%q, %q) = false (%q vs %q)", p[0], p[1], canonicalSQL(p[0], foldUnquoted), canonicalSQL(p[1], foldUnquoted))
 		}
 	}
 	different := [][2]string{
@@ -480,8 +479,8 @@ func TestCanonicalSQLCatalogForms(t *testing.T) {
 		{`x IN (SELECT 1)`, `x = 1`},
 	}
 	for _, p := range different {
-		if samePredicate(p[0], p[1]) {
-			t.Errorf("samePredicate(%q, %q) = true, want false (both %q)", p[0], p[1], canonicalSQL(p[0]))
+		if samePredicate(p[0], p[1], foldUnquoted) {
+			t.Errorf("samePredicate(%q, %q) = true, want false (both %q)", p[0], p[1], canonicalSQL(p[0], foldUnquoted))
 		}
 	}
 }
@@ -501,8 +500,8 @@ func TestCanonicalSQLPostgresTypeForms(t *testing.T) {
 		{`code IN ('a', 'b') AND x = 1`, `(((code)::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[])) AND (x = 1))`},
 	}
 	for _, p := range same {
-		if !samePredicate(p[0], p[1]) {
-			t.Errorf("samePredicate(%q, %q) = false (%q vs %q)", p[0], p[1], canonicalSQL(p[0]), canonicalSQL(p[1]))
+		if !samePredicate(p[0], p[1], foldUnquoted) {
+			t.Errorf("samePredicate(%q, %q) = false (%q vs %q)", p[0], p[1], canonicalSQL(p[0], foldUnquoted), canonicalSQL(p[1], foldUnquoted))
 		}
 	}
 }
@@ -511,11 +510,11 @@ func TestLiveRowsKeys(t *testing.T) {
 	cols, scope, ok := liveRowsKeys([]string{
 		"(case when (`deleted_at` is null) then `a` else NULL end)",
 		"(case when (`deleted_at` is null) then `b` else NULL end)",
-	})
+	}, foldAll)
 	if !ok || scope != "deleted_at" || !reflect.DeepEqual(cols, []string{"a", "b"}) {
 		t.Errorf("liveRowsKeys = %v, %q, %v", cols, scope, ok)
 	}
-	if _, _, ok := liveRowsKeys([]string{"lower(`name`)"}); ok {
+	if _, _, ok := liveRowsKeys([]string{"lower(`name`)"}, foldAll); ok {
 		t.Error("an arbitrary expression must not decode")
 	}
 }
@@ -620,17 +619,17 @@ func TestCanonicalSQLEmptyQuotedIdentifier(t *testing.T) {
 					t.Errorf("canonicalSQL(%q) panicked: %v", in, r)
 				}
 			}()
-			_ = canonicalSQL(in)
-			_ = samePredicate(in, `x IS NULL`)
+			_ = canonicalSQL(in, foldUnquoted)
+			_ = samePredicate(in, `x IS NULL`, foldUnquoted)
 			for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.MySQL} {
 				_, _ = createIndexSQL(d, indexSpec{Name: "ix", Table: "t", Columns: []string{"x"}, Where: in})
 			}
 		}()
 	}
-	if got := canonicalSQL(`"" = 1`); got != `"" = 1` {
+	if got := canonicalSQL(`"" = 1`, foldUnquoted); got != `"" = 1` {
 		t.Errorf(`canonicalSQL("" = 1) = %q, want the empty identifier kept as ""`, got)
 	}
-	if samePredicate(`"" IS NULL`, `x IS NULL`) {
+	if samePredicate(`"" IS NULL`, `x IS NULL`, foldUnquoted) {
 		t.Error(`an empty quoted identifier compares equal to a column`)
 	}
 }
@@ -748,7 +747,7 @@ func TestCanonicalSQLComparisonEdges(t *testing.T) {
 		`x = 1`:                         `x = 1`,
 	}
 	for in, want := range cases {
-		if got := canonicalSQL(in); got != want {
+		if got := canonicalSQL(in, foldUnquoted); got != want {
 			t.Errorf("canonicalSQL(%q) = %q, want %q", in, got, want)
 		}
 	}

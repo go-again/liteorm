@@ -71,7 +71,7 @@ func TestFieldCodecs(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 
-	if err := orm.AutoMigrateAll(ctx, db, cdcSecret{}, cdcDoc{}, cdcGormDoc{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{cdcSecret{}, cdcDoc{}, cdcGormDoc{}}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 

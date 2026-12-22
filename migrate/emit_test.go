@@ -1,6 +1,8 @@
 package migrate
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,6 +63,29 @@ func TestWritePairIrreversible(t *testing.T) {
 	}
 	if b, err := os.ReadFile(downPath); err != nil || !strings.Contains(string(b), "irreversible") {
 		t.Fatalf("the down file should say the step is irreversible, got %q (%v)", b, err)
+	}
+}
+
+// A migration file that exists is never overwritten: the error names it, and
+// neither file of the pair changes or appears.
+func TestWritePairKeepsExistingFiles(t *testing.T) {
+	for _, existing := range []string{"000004_add_x.up.sql", "000004_add_x.down.sql"} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, existing), []byte("SELECT 'applied';\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := WritePair(dir, 4, "add x", "CREATE TABLE x (a INT);", "DROP TABLE x;")
+		if !errors.Is(err, fs.ErrExist) || !strings.Contains(err.Error(), existing) {
+			t.Fatalf("WritePair over %s = %v, want an error naming it", existing, err)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(filepath.Join(dir, existing))
+		if len(entries) != 1 || string(b) != "SELECT 'applied';\n" {
+			t.Errorf("after the refusal: %v, %s holds %q", entries, existing, b)
+		}
 	}
 }
 

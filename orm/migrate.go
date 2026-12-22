@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"reflect"
 	"slices"
@@ -11,10 +12,12 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
+	"liteorm.org/internal/sqlgen"
 )
 
-// MigrateOption configures AutoMigrate. Options are opt-in; the zero config
-// preserves the historical behavior (no foreign-key constraints).
+// MigrateOption configures AutoMigrate and AutoMigrateAll. Every option is
+// opt-in: without one, no foreign-key constraint is created and no live index is
+// replaced.
 type MigrateOption func(*migrateConfig)
 
 type migrateConfig struct {
@@ -32,6 +35,10 @@ type migrateConfig struct {
 	// previousTables are WithPreviousTableNames entries, merged with the model's
 	// PreviousTableNames method when AutoMigrate plans an adoption.
 	previousTables []string
+	// changedIndexFuncs are the WithChangedIndexReport callbacks.
+	changedIndexFuncs []func(IndexChange)
+	// replaceChangedIndexes is set by WithReplaceChangedIndexes.
+	replaceChangedIndexes bool
 }
 
 // WithForeignKeys makes AutoMigrate emit a FOREIGN KEY constraint for every
@@ -88,6 +95,45 @@ func WithLOBDedup(field string, dedup bool) MigrateOption {
 	}
 }
 
+// WithChangedIndexReport calls fn for each live index that AutoMigrate leaves in
+// place although the model declares it differently: the entries of
+// [Changes].ChangedIndexes, without a second read of the catalog. The database
+// keeps enforcing the live index, so an application that must not run on another
+// rule than its model's can fail or alert on it. fn runs after the changes to
+// the index's table have been applied, once per index, in the model's index
+// order; it is not called for an index [WithReplaceChangedIndexes] replaced.
+// Several reports accumulate. AutoMigrate logs a warning for each such index
+// whether or not there is a report.
+func WithChangedIndexReport(fn func(IndexChange)) MigrateOption {
+	return func(c *migrateConfig) {
+		if fn == nil {
+			c.recordOptErr(fmt.Errorf("orm: WithChangedIndexReport: nil function"))
+			return
+		}
+		c.changedIndexFuncs = append(c.changedIndexFuncs, fn)
+	}
+}
+
+// WithReplaceChangedIndexes makes AutoMigrate replace each live index the model
+// declares differently (an entry of [Changes].ChangedIndexes): it drops the live
+// index and creates the model's, so the table ends with the indexes a new one
+// would have. It is off by default, because a stricter index can refuse writes
+// the live one allowed, and building an index on a large table takes time.
+//
+// A replacement is all or nothing. On a dialect with transactional DDL (SQLite,
+// Postgres, SQL Server) it runs in the transaction of the table's other changes;
+// on MySQL it is one ALTER TABLE statement. When the model's index can't be
+// built, because live rows already break it, AutoMigrate returns the error and
+// the live index stays.
+//
+// Only superseded indexes are replaced: a live index the model does not declare
+// at all is never dropped. A UNIQUE table constraint on SQLite can't be dropped
+// in place, so it is left and reported like any changed index without this
+// option.
+func WithReplaceChangedIndexes() MigrateOption {
+	return func(c *migrateConfig) { c.replaceChangedIndexes = true }
+}
+
 func (c *migrateConfig) addLOBOverride(field string, mut func(*LOBProvisionOptions)) {
 	if c.lobOverrides == nil {
 		c.lobOverrides = map[string][]func(*LOBProvisionOptions){}
@@ -117,8 +163,11 @@ func (c *migrateConfig) recordOptErr(err error) {
 // planIndexes). A live index with the model index's columns and uniqueness but
 // another predicate, or with its name but another definition, is left in place
 // and nothing is created over it — no index is ever created under a name a live
-// index holds; Diff reports the pair and GenerateMigration emits the SQL that
-// replaces it.
+// index holds. The table then keeps enforcing the live index, so AutoMigrate
+// logs one warning per such index on the session's logger, naming both indexes
+// and how they differ; WithChangedIndexReport hands each to a function,
+// WithReplaceChangedIndexes replaces it, Diff reports the pair and
+// GenerateMigration emits the SQL that replaces it.
 //
 // Unique indexes get the soft-delete fix: a partial unique index (... WHERE
 // deleted_at IS NULL) where the dialect has partial indexes
@@ -130,6 +179,23 @@ func (c *migrateConfig) recordOptErr(err error) {
 // a plain index on its soft-delete column. A model whose index tags can't be
 // honoured fails schema resolution, so AutoMigrate returns the error before
 // running any DDL.
+//
+// A unique index admits any number of rows with NULL in its key. SQL Server
+// counts NULLs as equal (dialect.FeatUniqueNullsNotDistinct), so there the index
+// of a key with nullable columns is a filtered one, … WHERE column IS NOT NULL
+// for each of them. SQL Server doesn't accept a filtered index as the target of
+// a foreign key: tag a unique column that others reference notnull.
+//
+// Processes that start at the same time may all call AutoMigrate. When a table
+// needs a change, the changes to it are made under a lock that serialises every
+// AutoMigrate of the database (SQLite's write lock, an advisory lock on
+// Postgres, a named lock on MySQL, an application lock on SQL Server), after
+// reading the catalog again, so each change is made once. On a dialect with
+// transactional DDL they also run in one transaction, or in a savepoint of the
+// caller's transaction, so a failure leaves the table as it was; on MySQL the
+// statements before the failure stay applied. A table that needs no change is
+// only read. On Postgres and SQL Server, a call inside a caller's transaction
+// holds the lock until that transaction ends.
 //
 // Before any of that, a model that declares previous table names (its
 // PreviousTableNames method, or WithPreviousTableNames) adopts the one that still
@@ -146,6 +212,9 @@ func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...Migra
 	if cfg.optErr != nil {
 		return cfg.optErr
 	}
+	if err := checkLOBOverrides(cfg, s); err != nil {
+		return err
+	}
 	if err := adoptPreviousTable(ctx, sess, s, cfg); err != nil {
 		return err
 	}
@@ -155,14 +224,16 @@ func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...Migra
 // AutoMigrateAll runs AutoMigrate for several models in one call, in the order
 // given — a one-liner for bringing a whole set of tables into sync:
 //
-//	orm.AutoMigrateAll(ctx, db, Org{}, Member{}, Project{})
+//	orm.AutoMigrateAll(ctx, db, []any{Org{}, Member{}, Project{}}, orm.WithForeignKeys())
 //
 // Each model is identified by a zero value of its struct type (a value or a
 // pointer both work). Migration runs in argument order, so list a referenced table
-// before the table that points at it. The options that AutoMigrate[T] takes are
-// not applied here (Go has no variadic type parameters to mix them cleanly); when
-// you need WithForeignKeys or a WithLOB* override, call the generic AutoMigrate[T]
-// per model.
+// before the table that points at it.
+//
+// Every option applies to every model. An option that names one model's parts is
+// an error, reported before anything changes: WithPreviousTableNames always (use
+// the model's PreviousTableNames method, or AutoMigrate[T]), and a WithLOB*
+// option when a model of the set has no orm.LOB field of that name.
 //
 // Every model is resolved, and every previous-table adoption (see
 // WithPreviousTableNames) is planned and applied as one unit, before any table is
@@ -171,10 +242,10 @@ func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...Migra
 // tables first. An invalid adoption anywhere in the set is reported before
 // anything changes; on a dialect with transactional DDL (SQLite, Postgres, SQL
 // Server) the drops and renames also run in one transaction, so a failure part way
-// rolls all of them back (on MySQL it leaves the earlier statements applied). Only
-// a model's PreviousTableNames method declares previous names here;
-// WithPreviousTableNames needs the generic AutoMigrate[T].
-func AutoMigrateAll(ctx context.Context, sess liteorm.Session, models ...any) error {
+// rolls all of them back (on MySQL it leaves the earlier statements applied). The
+// tables are then created or synced one at a time, so a failure leaves the ones
+// before it done.
+func AutoMigrateAll(ctx context.Context, sess liteorm.Session, models []any, opts ...MigrateOption) error {
 	schemas := make([]*Schema, 0, len(models))
 	for _, m := range models {
 		s, err := SchemaOfType(reflect.TypeOf(m))
@@ -183,11 +254,23 @@ func AutoMigrateAll(ctx context.Context, sess liteorm.Session, models ...any) er
 		}
 		schemas = append(schemas, s)
 	}
+	cfg := buildMigrateConfig(opts)
+	if cfg.optErr != nil {
+		return cfg.optErr
+	}
+	if len(cfg.previousTables) > 0 {
+		return fmt.Errorf("orm: AutoMigrateAll: WithPreviousTableNames(%q) names the previous tables of one model; declare them with the model's PreviousTableNames method, or migrate that model with AutoMigrate", cfg.previousTables)
+	}
+	for _, s := range schemas {
+		if err := checkLOBOverrides(cfg, s); err != nil {
+			return err
+		}
+	}
 	if err := adoptPreviousTables(ctx, sess, schemas); err != nil {
 		return err
 	}
 	for _, s := range schemas {
-		if err := migrateSchema(ctx, sess, s, migrateConfig{}); err != nil {
+		if err := migrateSchema(ctx, sess, s, cfg); err != nil {
 			return err
 		}
 	}
@@ -203,62 +286,82 @@ func buildMigrateConfig(opts []MigrateOption) migrateConfig {
 }
 
 // migrateSchema is the additive, introspection-gated migration for one resolved
-// schema — the shared core of AutoMigrate[T] and AutoMigrateAll: it creates
-// the table or brings an existing one up to the model, creates the absent
-// junction tables, then provisions the search sidecars and large-object stores.
+// schema — the shared core of AutoMigrate[T] and AutoMigrateAll: it brings the
+// schema's tables, indexes and search sidecars up to the model, reports the
+// changed indexes it left, then provisions the large-object stores.
 func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig) error {
+	plan, err := applySchema(ctx, sess, s, cfg)
+	if err != nil {
+		return err
+	}
+	for _, c := range plan.replaced {
+		sess.Logger().LogAttrs(ctx, slog.LevelInfo, "orm: replaced a live index that differed from the model", c.logAttrs()...)
+	}
+	for _, c := range plan.changed {
+		sess.Logger().LogAttrs(ctx, slog.LevelWarn, "orm: a live index differs from the model and was left in place", c.logAttrs()...)
+		for _, fn := range cfg.changedIndexFuncs {
+			fn(c)
+		}
+	}
+	// Loud error if a LOB field is present but no provisioner is registered (the
+	// dialect/sqlite/lob import is missing); a no-op for a model with no LOB
+	// fields. A provisioner works on the database handle, not in a transaction.
+	return provisionLOBs(ctx, sess, s, cfg)
+}
+
+// logAttrs describes the change for a log record.
+func (c IndexChange) logAttrs() []slog.Attr {
+	return []slog.Attr{
+		slog.String("table", c.Table), slog.String("live_index", c.Live.Name),
+		slog.String("model_index", c.Model.Name), slog.String("difference", c.Difference),
+	}
+}
+
+// schemaPlan is what one model's tables need to match it.
+type schemaPlan struct {
+	// stmts are the DDL statements to run, in order; none when the tables match.
+	stmts []string
+	// refresh are idempotent statements to run after stmts: those of a search
+	// sidecar that exists, which restore a missing sync trigger. They are no
+	// reason to take a lock.
+	refresh  []string
+	changed  []IndexChange // superseded live indexes left in place
+	replaced []IndexChange // superseded live indexes stmts replaces
+}
+
+// planSchema reads the catalog and plans, without changing anything, what s's
+// tables need: the table itself with its indexes, or the columns and indexes an
+// existing one lacks, then the absent junction tables, then the search
+// sidecars.
+func planSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig) (schemaPlan, error) {
 	d := sess.Dialect()
+	var plan schemaPlan
 	// Render every index first: one the dialect can't build fails here, before
 	// any DDL runs.
 	creates, err := indexSQL(s, d)
 	if err != nil {
-		return err
+		return plan, err
 	}
 	existing, err := tryIntrospect(ctx, sess, s.Table)
 	if err != nil {
-		return err
+		return plan, err
 	}
 	if len(existing) == 0 {
-		err = createTable(ctx, sess, s, cfg, creates)
-	} else {
-		err = syncExistingTable(ctx, sess, s, existing)
+		plan.stmts = append([]string{createTableSQL(s, d, foreignKeysFor(s, cfg))}, creates...)
+	} else if err := plan.syncTable(ctx, sess, s, existing, cfg); err != nil {
+		return plan, err
 	}
-	if err != nil {
-		return err
+	if err := plan.addJunctionTables(ctx, sess, s); err != nil {
+		return plan, err
 	}
-	if err := createJunctionTables(ctx, sess, s); err != nil {
-		return err
-	}
-	// Provision any declared search sidecars (full-text / vector). No-op on a
-	// backend without dialect.SearchProvisioner — the capability is optional, like
-	// the index introspection above.
-	if err := provisionSearch(ctx, sess, s, d); err != nil {
-		return err
-	}
-	// Provision any declared large-object stores. Loud error if a LOB field is
-	// present but no provisioner is registered (the dialect/sqlite/lob import is
-	// missing); a no-op for a model with no LOB fields.
-	return provisionLOBs(ctx, sess, s, cfg)
+	return plan, plan.addSearch(ctx, sess, s)
 }
 
-// createTable creates s's table, then its indexes (creates, rendered by
-// indexSQL).
-func createTable(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig, creates []string) error {
-	if _, err := sess.ExecContext(ctx, createTableSQL(s, sess.Dialect(), foreignKeysFor(s, cfg))); err != nil {
-		return err
-	}
-	for _, stmt := range creates {
-		if _, err := sess.ExecContext(ctx, stmt); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// syncExistingTable adds the model columns the live table (existing) lacks and
-// creates the model indexes it has no equivalent of. It refuses the whole table
-// before any ADD COLUMN if one would duplicate a column under its other naming.
-func syncExistingTable(ctx context.Context, sess liteorm.Session, s *Schema, existing []ColumnInfo) error {
+// syncTable plans the model columns the live table (existing) lacks, the model
+// indexes it has no equivalent of and, when cfg asks for it, the replacement of
+// the live indexes the model supersedes. It refuses the whole table if one
+// column would duplicate another under its other naming.
+func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Schema, existing []ColumnInfo, cfg migrateConfig) error {
 	d := sess.Dialect()
 	have := map[string]bool{}
 	for _, c := range existing {
@@ -272,45 +375,65 @@ func syncExistingTable(ctx context.Context, sess liteorm.Session, s *Schema, exi
 	}
 	for _, f := range s.Fields {
 		if !f.NoMigrate && !have[strings.ToLower(f.Column)] {
-			if _, err := sess.ExecContext(ctx, addColumnSQL(s.Table, f, d)); err != nil {
-				return err
-			}
+			p.stmts = append(p.stmts, addColumnSQL(s.Table, f, d))
 		}
 	}
-	// Additively sync indexes: create any model-declared index the live table
-	// lacks (dropping a removed one is a reviewable migration, never automatic).
-	return syncIndexes(ctx, sess, s, d)
+	idx, err := planIndexes(ctx, sess, s, d)
+	if err != nil {
+		return err
+	}
+	for _, c := range idx.changed {
+		change := c.change(s.Table, foldingOf(d))
+		if cfg.replaceChangedIndexes {
+			stmts, ok, err := replaceIndexSQL(d, c.live, c.spec)
+			if err != nil {
+				return err
+			}
+			if ok {
+				p.stmts = append(p.stmts, stmts...)
+				p.replaced = append(p.replaced, change)
+				continue
+			}
+		}
+		p.changed = append(p.changed, change)
+	}
+	for _, c := range idx.create {
+		stmt, err := createIndexSQL(d, c.spec)
+		if err != nil {
+			return err
+		}
+		p.stmts = append(p.stmts, stmt)
+	}
+	return nil
 }
 
-// createJunctionTables creates the junction table of each many-to-many
-// relation of s that does not yet exist, in the order of the relations' field
-// names so the DDL sequence is stable.
-func createJunctionTables(ctx context.Context, sess liteorm.Session, s *Schema) error {
+// addJunctionTables plans the junction table of each many-to-many relation of
+// s that does not yet exist, in the order of the relations' field names so the
+// DDL sequence is stable. Two relations may share one table.
+func (p *schemaPlan) addJunctionTables(ctx context.Context, sess liteorm.Session, s *Schema) error {
+	planned := tableSet{fold: foldsTableNames(sess.Dialect())}
 	for _, name := range slices.Sorted(maps.Keys(s.Relations)) {
 		rel := s.Relations[name]
-		if rel.Kind != RelManyToMany {
+		if rel.Kind != RelManyToMany || planned.has(rel.JoinTable) {
 			continue
 		}
+		planned.names = append(planned.names, rel.JoinTable)
 		jcols, err := tryIntrospect(ctx, sess, rel.JoinTable)
 		if err != nil {
 			return err
 		}
 		if len(jcols) == 0 {
-			if _, err := sess.ExecContext(ctx, createJoinTableSQL(rel, s.PK, sess.Dialect())); err != nil {
-				return err
-			}
+			p.stmts = append(p.stmts, createJoinTableSQL(rel, s.PK, sess.Dialect()))
 		}
 	}
 	return nil
 }
 
-// provisionSearch creates the model's declared search sidecars, idempotently, on
-// a backend that implements dialect.SearchProvisioner; otherwise it is a no-op.
-func provisionSearch(ctx context.Context, sess liteorm.Session, s *Schema, d dialect.Dialect) error {
-	if len(s.SearchIndexes) == 0 {
-		return nil
-	}
-	sp, ok := d.(dialect.SearchProvisioner)
+// addSearch plans the model's declared search sidecars (full-text / vector) on
+// a backend that implements dialect.SearchProvisioner; on any other the
+// capability is optional and nothing is planned.
+func (p *schemaPlan) addSearch(ctx context.Context, sess liteorm.Session, s *Schema) error {
+	sp, ok := sess.Dialect().(dialect.SearchProvisioner)
 	if !ok {
 		return nil
 	}
@@ -323,10 +446,24 @@ func provisionSearch(ctx context.Context, sess liteorm.Session, s *Schema, d dia
 		if err != nil {
 			return err
 		}
-		for _, stmt := range stmts {
-			if _, err := sess.ExecContext(ctx, stmt); err != nil {
-				return err
-			}
+		live, err := tryIntrospect(ctx, sess, spec.Name)
+		if err != nil {
+			return err
+		}
+		if len(live) == 0 {
+			p.stmts = append(p.stmts, stmts...)
+		} else {
+			p.refresh = append(p.refresh, stmts...)
+		}
+	}
+	return nil
+}
+
+// exec runs the plan's statements on sess.
+func (p *schemaPlan) exec(ctx context.Context, sess liteorm.Session) error {
+	for _, stmt := range slices.Concat(p.stmts, p.refresh) {
+		if _, err := sess.ExecContext(ctx, stmt); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -446,26 +583,6 @@ func DropSearchIndexes[T any](ctx context.Context, sess liteorm.Session) error {
 	return nil
 }
 
-// syncIndexes creates every model index the live table has no equivalent of
-// (see planIndexes). It never drops or replaces an index: a superseded one is
-// left in place and reported by Diff / GenerateMigration.
-func syncIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect.Dialect) error {
-	plan, err := planIndexes(ctx, sess, s, d)
-	if err != nil {
-		return err
-	}
-	for _, c := range plan.create {
-		stmt, err := createIndexSQL(d, c.spec)
-		if err != nil {
-			return err
-		}
-		if _, err := sess.ExecContext(ctx, stmt); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // plannedIndex pairs a model index with its rendering and, when it supersedes
 // one, the live index.
 type plannedIndex struct {
@@ -473,6 +590,11 @@ type plannedIndex struct {
 	spec  indexSpec
 	info  IndexInfo // superseded live index (changed only)
 	live  indexSpec // superseded live index, rendered (changed only)
+}
+
+// change describes a superseded pair on table.
+func (p plannedIndex) change(table string, fold identFolding) IndexChange {
+	return IndexChange{Table: table, Live: p.info, Model: p.model, Difference: indexDifference(p.live, p.spec, fold)}
 }
 
 // indexPlan is the outcome of comparing the model's indexes with the live
@@ -543,14 +665,15 @@ func planIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect
 	if err != nil {
 		return indexPlan{}, err
 	}
-	return claimIndexes(s.Table, s.Indexes, specs, live), nil
+	return claimIndexes(s.Table, s.Indexes, specs, live, foldingOf(d)), nil
 }
 
 // claimIndexes is planIndexes' claiming over introspected live indexes; specs
-// renders models one for one. The plan lists model indexes in models' order and
+// renders models one for one, and predicates compare under fold. The plan lists model indexes in models' order and
 // unclaimed live indexes in live's order.
-func claimIndexes(table string, models []Index, specs []indexSpec, live []IndexInfo) indexPlan {
+func claimIndexes(table string, models []Index, specs []indexSpec, live []IndexInfo, fold identFolding) indexPlan {
 	c := newIndexClaimer(table, models, specs, live)
+	c.fold = fold
 	c.claimByName()
 	c.claimByDefinition()
 	c.claimSuperseded()
@@ -564,6 +687,7 @@ type indexClaimer struct {
 	models []Index
 	specs  []indexSpec // models, rendered
 	live   []IndexInfo
+	fold   identFolding
 	// modelOrder visits model indexes with a generated name first, the rest by
 	// name; liveOrder visits live indexes by name.
 	modelOrder, liveOrder []int
@@ -716,7 +840,7 @@ func (c *indexClaimer) sameShape(i, j int) bool {
 
 // exact reports whether live index j has model index i's definition.
 func (c *indexClaimer) exact(i, j int) bool {
-	return c.sameShape(i, j) && samePredicate(c.live[j].Where, c.specs[i].Where)
+	return c.sameShape(i, j) && samePredicate(c.live[j].Where, c.specs[i].Where, c.fold)
 }
 
 // generatedIndexName reports whether ix carries a name LiteORM gives an unnamed
@@ -898,7 +1022,7 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 	}
 	if f.HasDefault {
 		b.WriteString(" DEFAULT ")
-		b.WriteString(defaultLiteral(f))
+		b.WriteString(defaultLiteral(f, d))
 	}
 	if f.Check != "" {
 		b.WriteString(" CHECK (")
@@ -909,24 +1033,18 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 }
 
 // defaultLiteral renders a column's DEFAULT value for DDL. A string/text column
-// gets its default quoted as a SQL string literal — matching how gorm treats a
-// bare `default:` on a string field (e.g. gorm `default:user` or `default:#fff`),
-// so models ported from gorm migrate without rewriting their tags. The value is
-// left verbatim when it is already a quoted literal or a parenthesized
-// expression (the escape hatch for a SQL expression default), and for non-string
-// columns (numbers, booleans, CURRENT_TIMESTAMP, …).
-func defaultLiteral(f *Field) string {
+// gets its default quoted as d's string literal, which stores exactly the tag's
+// value — matching how gorm treats a bare `default:` on a string field (e.g. gorm
+// `default:user` or `default:#fff`), so models ported from gorm migrate without
+// rewriting their tags. The value is left verbatim when it is already a quoted
+// literal or a parenthesized expression (the escape hatch for a SQL expression
+// default), and for non-string columns (numbers, booleans, CURRENT_TIMESTAMP, …).
+func defaultLiteral(f *Field, d dialect.Dialect) string {
 	v := f.Default
-	if f.dialField.GoType != "string" {
+	if f.dialField.GoType != "string" || v != "" && (v[0] == '\'' || v[0] == '(') {
 		return v
 	}
-	if v == "" {
-		return "''"
-	}
-	if v[0] == '\'' || v[0] == '(' {
-		return v
-	}
-	return "'" + strings.ReplaceAll(v, "'", "''") + "'"
+	return sqlgen.StringLiteral(d, v)
 }
 
 func columnType(f *Field, d dialect.Dialect) string {

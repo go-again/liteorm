@@ -96,6 +96,9 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | Functional index key parts | `FeatFunctionalIndex` | yes | yes | 8.0.13+ (not MariaDB) | — |
 | `DROP INDEX … ON <table>` | `FeatDropIndexOnTable` | — | — | yes | yes |
 | `ALTER TABLE … DROP`/`ADD CONSTRAINT` for UNIQUE constraints | `FeatAlterUniqueConstraint` | — (rebuild) | yes | — (unique index) | yes |
+| Several index changes in one `ALTER TABLE` | `FeatAlterTableIndexes` | — | — | yes | — |
+| A unique index admits one NULL only | `FeatUniqueNullsNotDistinct` | — | — | — | yes |
+| Unquoted identifiers fold case, quoted ones don't | `FeatFoldsUnquotedIdentifiers` | — | yes | — | — |
 | `ADD COLUMN` keyword | `FeatAddColumnKeyword` | yes | yes | yes | — (`ADD`) |
 | Autoincrement after `PRIMARY KEY` | `FeatAutoIncrementAfterPrimaryKey` | yes | — | — | — |
 | Case-insensitive table names | `FeatCaseInsensitiveTableNames` | yes | — | — | yes |

@@ -164,7 +164,7 @@ func eagerLoadColumnScenarios(t *testing.T, db *liteorm.DB, log *selectLog) {
 	tables := []string{"elc_comments", "elc_author_tags", "elc_posts", "elc_bios", "elc_toys", "elc_tags", "elc_authors"}
 	dropTables(t, db, tables...)
 	t.Cleanup(func() { dropTables(t, db, tables...) })
-	if err := orm.AutoMigrateAll(ctx, db, ElcAuthor{}, ElcPost{}, ElcBio{}, ElcToy{}, ElcTag{}, ElcComment{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{ElcAuthor{}, ElcPost{}, ElcBio{}, ElcToy{}, ElcTag{}, ElcComment{}}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 	for _, tbl := range elcTargets {

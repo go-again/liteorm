@@ -1,0 +1,151 @@
+package sqlite_test
+
+import (
+	"context"
+	"database/sql"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	_ "gosqlite.org/vec"
+	liteorm "liteorm.org"
+	"liteorm.org/dialect/sqlite"
+	"liteorm.org/orm"
+	"liteorm.org/query"
+)
+
+// atomicDoc keeps its embedding in the hook-synced sidecar only.
+type atomicDoc struct {
+	ID        int64
+	Slug      string       `orm:"slug,unique"`
+	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	Embedding []float32    `orm:"-"`
+}
+
+func (atomicDoc) TableName() string { return "atomic_docs" }
+
+func (atomicDoc) SearchIndexes() []orm.SearchIndex {
+	return []orm.SearchIndex{orm.VectorIndex("Embedding", 3)}
+}
+
+// atomicSetup migrates atomicDoc, stores one row and then breaks the sidecar,
+// so every later write to it fails after the row's own write succeeded.
+func atomicSetup(t *testing.T) (*liteorm.DB, *atomicDoc) {
+	t.Helper()
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "atomic.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := orm.AutoMigrate[atomicDoc](ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	doc := &atomicDoc{Slug: "kept", Embedding: []float32{1, 0, 0}}
+	if err := orm.NewRepo[atomicDoc](db).Create(ctx, doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "DROP TABLE atomic_docs_vec"); err != nil {
+		t.Fatal(err)
+	}
+	return db, doc
+}
+
+func atomicRows(t *testing.T, sess liteorm.Session) []atomicDoc {
+	t.Helper()
+	rows, err := query.Select[atomicDoc](sess).OrderBy(query.Asc(query.Col[int64]("id"))).All(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// TestSearchSidecarWriteIsAtomic: a write through the Repo whose sidecar write
+// fails leaves the row as it was, and the model without the key of a row that
+// doesn't exist.
+func TestSearchSidecarWriteIsAtomic(t *testing.T) {
+	ctx := context.Background()
+	emb := []float32{0, 1, 0}
+	for _, tc := range []struct {
+		name  string
+		write func(r *orm.Repo[atomicDoc], kept *atomicDoc) (created []*atomicDoc, err error)
+	}{
+		{"Create", func(r *orm.Repo[atomicDoc], _ *atomicDoc) ([]*atomicDoc, error) {
+			d := &atomicDoc{Slug: "a", Embedding: emb}
+			return []*atomicDoc{d}, r.Create(ctx, d)
+		}},
+		{"CreateInBatches", func(r *orm.Repo[atomicDoc], _ *atomicDoc) ([]*atomicDoc, error) {
+			ds := []*atomicDoc{{Slug: "a", Embedding: emb}, {Slug: "b", Embedding: emb}, {Slug: "c", Embedding: emb}}
+			return ds, r.CreateInBatches(ctx, ds, 2)
+		}},
+		{"Upsert", func(r *orm.Repo[atomicDoc], _ *atomicDoc) ([]*atomicDoc, error) {
+			d := &atomicDoc{Slug: "a", Embedding: emb}
+			return []*atomicDoc{d}, r.Upsert(ctx, d, query.OnConflict("slug"))
+		}},
+		{"Update", func(r *orm.Repo[atomicDoc], kept *atomicDoc) ([]*atomicDoc, error) {
+			kept.Slug = "changed"
+			return nil, r.Update(ctx, kept)
+		}},
+		{"ForceDelete", func(r *orm.Repo[atomicDoc], kept *atomicDoc) ([]*atomicDoc, error) {
+			return nil, r.ForceDelete(ctx, kept)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, kept := atomicSetup(t)
+			before := atomicRows(t, db)
+			created, err := tc.write(orm.NewRepo[atomicDoc](db), kept)
+			if err == nil {
+				t.Fatal("the write succeeded without its sidecar")
+			}
+			if after := atomicRows(t, db); !reflect.DeepEqual(after, before) {
+				t.Errorf("rows after the failure = %+v, want %+v", after, before)
+			}
+			for _, d := range created {
+				if d.ID != 0 {
+					t.Errorf("model %q holds key %d of a row that was rolled back", d.Slug, d.ID)
+				}
+			}
+		})
+	}
+}
+
+// TestSearchSidecarRestoreIsAtomic: a Restore whose sidecar write fails leaves
+// the row, and the model, deleted.
+func TestSearchSidecarRestoreIsAtomic(t *testing.T) {
+	ctx := context.Background()
+	db, doc := atomicSetup(t)
+	repo := orm.NewRepo[atomicDoc](db)
+	if err := repo.Delete(ctx, doc); err != nil { // a soft delete leaves the sidecar alone
+		t.Fatal(err)
+	}
+	if err := repo.Restore(ctx, doc); err == nil {
+		t.Fatal("Restore succeeded without its sidecar")
+	}
+	if rows := atomicRows(t, db); !rows[0].DeletedAt.Valid || !doc.DeletedAt.Valid {
+		t.Errorf("after the failure: row deleted %v, model deleted %v, want both", rows[0].DeletedAt.Valid, doc.DeletedAt.Valid)
+	}
+}
+
+// TestSearchSidecarWriteInCallersTransaction: inside a caller's transaction the
+// caller decides: the failed write's row is still there until the rollback.
+func TestSearchSidecarWriteInCallersTransaction(t *testing.T) {
+	ctx := context.Background()
+	db, _ := atomicSetup(t)
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &atomicDoc{Slug: "a", Embedding: []float32{0, 1, 0}}
+	if err := orm.NewRepo[atomicDoc](tx).Create(ctx, d); err == nil {
+		t.Fatal("Create succeeded without its sidecar")
+	}
+	if n := len(atomicRows(t, tx)); n != 2 || d.ID == 0 {
+		t.Errorf("in the transaction: %d rows, key %d, want the row the caller can still keep", n, d.ID)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(atomicRows(t, db)); n != 1 {
+		t.Errorf("after the rollback: %d rows, want 1", n)
+	}
+}

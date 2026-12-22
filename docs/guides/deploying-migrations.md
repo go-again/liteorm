@@ -13,7 +13,9 @@ Getting schema changes into production safely is a different problem from expres
 | to drop / retype / rename a column | `orm.GenerateMigration` → review → runner |
 | a change I can roll back | the runner (with a non-empty `Down`) |
 
-A pragmatic split many teams settle on: let `AutoMigrate` own the purely additive rollout (a new nullable column, a new table) where reviewing a one-line `ADD COLUMN` buys little, and route everything destructive or ambiguous through the runner. The two connect cleanly — `orm.GenerateMigration[T]` diffs a model against the live database and hands you the up/down SQL, and `migrate.WritePair` drops that straight into the runner's on-disk format. See [migrations](migrations.md) for both.
+A pragmatic split many teams settle on: let `AutoMigrate` own the purely additive rollout (a new nullable column, a new table) where reviewing a one-line `ADD COLUMN` buys little, and route everything destructive or ambiguous through the runner. The two connect cleanly — `orm.GenerateMigration[T]` diffs a model against the live database and hands you the up/down SQL, and `migrate.WritePair` drops that straight into the runner's on-disk format. See [migrations](migrations.md) for both. When both run at startup, run `AutoMigrate` again after the runner applied something: [using hand-written migrations with AutoMigrate](migrations.md#using-hand-written-migrations-with-automigrate).
+
+Instances of a rolling deployment may all call `AutoMigrate` as they start: its changes are made [under a lock](migrations.md#starting-several-instances-at-once), once.
 
 ## Online vs offline changes
 

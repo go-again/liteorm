@@ -141,7 +141,7 @@ func gormTagScenarios(t *testing.T, db *liteorm.DB) {
 			t.Fatal(err)
 		}
 	}
-	if err := orm.AutoMigrateAll(ctx, db, GtPerm{}, GtCheck{}, GtEmbed{}, GtAssigned{}, GtText{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{GtPerm{}, GtCheck{}, GtEmbed{}, GtAssigned{}, GtText{}}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 	t.Run("Permissions", func(t *testing.T) { gormPermissions(t, db) })

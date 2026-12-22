@@ -149,8 +149,9 @@ func run() error {
 
 	// ---- AutoMigrate: tables + the post_tags junction + partial unique indexes ----
 	section("AutoMigrate")
-	if err := orm.AutoMigrateAll(ctx, db,
-		Author{}, Profile{}, Tag{}, Post{}, Comment{}, PostTagRole{}, Attachment{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{
+		Author{}, Profile{}, Tag{}, Post{}, Comment{}, PostTagRole{}, Attachment{},
+	}); err != nil {
 		return err
 	}
 	fmt.Println("created authors, profiles, tags, posts, comments (+ post_tags junction)")

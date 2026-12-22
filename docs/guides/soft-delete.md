@@ -99,7 +99,7 @@ err := posts.Upsert(ctx, &Post{Title: "Iterators, revisited", Slug: "iterators-a
 
 This behavior comes from how `AutoMigrate` emits the index, so models you migrate with it get the fix automatically. See [migrations](migrations.md) for more on how schema is created and kept in sync.
 
-A table whose unique index predates soft delete — created before the model gained its `soft_delete` column, or by another tool — keeps that **full** unique index: `AutoMigrate` doesn't add a second unique index on the same columns or drop the old one. On such a table a soft-deleted value is not reusable. `orm.Diff` reports the full index in `ChangedIndexes`, and `orm.GenerateMigration` emits the `DROP INDEX` + `CREATE UNIQUE INDEX ... WHERE deleted_at IS NULL` that converges it; see [indexes & constraints](indexes-constraints.md#existing-indexes-are-matched-by-definition).
+A table whose unique index predates soft delete — created before the model gained its `soft_delete` column, or by another tool — keeps that **full** unique index: `AutoMigrate` doesn't add a second unique index on the same columns or, unless asked, drop the old one. On such a table a soft-deleted value is not reusable. `AutoMigrate` logs a warning that says so, `orm.WithReplaceChangedIndexes()` makes it replace the full index with the one over live rows, and `orm.GenerateMigration` emits the same `DROP INDEX` + `CREATE UNIQUE INDEX ... WHERE deleted_at IS NULL` for review; see [changed indexes](migrations.md#changed-indexes).
 
 ### MariaDB and MySQL before 8.0.13: a soft-deleted value can't be reused
 

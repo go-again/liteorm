@@ -14,7 +14,7 @@ func newTestDB(t *testing.T) *liteorm.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if err := orm.AutoMigrateAll(context.Background(), db, User{}, Post{}); err != nil {
+	if err := orm.AutoMigrateAll(context.Background(), db, []any{User{}, Post{}}); err != nil {
 		t.Fatal(err)
 	}
 	return db

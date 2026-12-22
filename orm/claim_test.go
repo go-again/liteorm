@@ -177,7 +177,7 @@ func TestClaimIndexesOrderIndependent(t *testing.T) {
 					for k, j := range lp {
 						live[k] = c.live[j]
 					}
-					plan := claimIndexes(c.table, models, specs, live)
+					plan := claimIndexes(c.table, models, specs, live, foldAll)
 					if got := planSummary(plan); got != c.want {
 						t.Fatalf("models %v, live %v:\n got %s\nwant %s", mp, lp, got, c.want)
 					}
@@ -214,7 +214,7 @@ func TestClaimIndexesPlanOrder(t *testing.T) {
 		{Name: "full_b", Columns: []string{"b"}, Unique: true},
 		{Name: "old_x", Columns: []string{"x"}},
 	}
-	plan := claimIndexes("t", models, specs, live)
+	plan := claimIndexes("t", models, specs, live, foldAll)
 	var created, changed, unclaimed []string
 	for _, c := range plan.create {
 		created = append(created, c.model.Name)

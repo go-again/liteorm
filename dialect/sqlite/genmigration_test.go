@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"liteorm.org/orm"
@@ -62,5 +63,50 @@ ALTER TABLE "gen_mix" DROP COLUMN "email";`
 	}
 	if down != wantDown {
 		t.Errorf("down =\n%s\nwant\n%s", down, wantDown)
+	}
+}
+
+type hostileItem struct{ ID int64 }
+
+func (hostileItem) TableName() string { return "hostile_items" }
+
+// TestGenerateMigrationHostileNames: names, types and predicates come from the
+// live database and may hold a line break or a comment terminator. None of them
+// ends the comment it is written in: neither script runs anything because of it.
+func TestGenerateMigrationHostileNames(t *testing.T) {
+	ctx := context.Background()
+	db := openIndexDB(t)
+	const evil = "x\nDROP TABLE victims; -- */ DROP TABLE victims;\r\nDROP TABLE victims;"
+	q := func(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
+	for _, stmt := range []string{
+		"CREATE TABLE victims (id INTEGER PRIMARY KEY)",
+		"CREATE TABLE hostile_items (id INTEGER PRIMARY KEY, " + q(evil) + " TEXT, y " + q(evil) + ")",
+		"CREATE INDEX " + q("ix"+evil) + " ON hostile_items (" + q(evil) + ")",
+		"CREATE INDEX ix_expr" + " ON hostile_items (lower(" + q(evil) + "))",
+		"CREATE INDEX ix_where ON hostile_items (y) WHERE " + q(evil) + " IS NOT NULL",
+	} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	up, down, err := orm.GenerateMigration[hostileItem](ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, script := range map[string]string{"up": up, "down": down} {
+		if len(script) == 0 {
+			t.Errorf("%s is empty", name)
+		}
+		for _, line := range strings.FieldsFunc(script, func(r rune) bool { return r == '\n' || r == '\r' }) {
+			if !strings.HasPrefix(line, "-- ") {
+				t.Errorf("%s has a line outside a comment: %q", name, line)
+			}
+		}
+		if _, err := db.ExecContext(ctx, script); err != nil {
+			t.Errorf("run %s: %v", name, err)
+		}
+		if _, err := db.ExecContext(ctx, "SELECT id FROM victims"); err != nil {
+			t.Fatalf("after %s: %v", name, err)
+		}
 	}
 }

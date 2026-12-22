@@ -4,45 +4,133 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"liteorm.org/dialect"
 )
+
+// identFolding is how a dialect matches an identifier's letter case.
+type identFolding int
+
+const (
+	// foldUnquoted folds an unquoted identifier to lower case and keeps a quoted
+	// one as it is: "Name" and name are different columns
+	// (dialect.FeatFoldsUnquotedIdentifiers).
+	foldUnquoted identFolding = iota
+	// foldAll matches an identifier in any letter case, quoted or not.
+	foldAll
+)
+
+// foldingOf returns how d matches an identifier's letter case.
+func foldingOf(d dialect.Dialect) identFolding {
+	if d.Features().Has(dialect.FeatFoldsUnquotedIdentifiers) {
+		return foldUnquoted
+	}
+	return foldAll
+}
 
 // canonicalSQL renders a boolean SQL expression (an index predicate or key
 // expression) in a canonical form, so the text a model renders and the text a
 // catalog reports for the same expression compare equal. It:
 //
-//   - lowercases keywords and identifiers and removes identifier quoting
-//     ("x", `x`, [x]) — an empty or unterminated quoted name keeps its source
-//     text; string literals are kept verbatim, spaces and case included;
-//   - drops Postgres casts (x::text, 'a'::character varying, x::numeric(10,2))
-//     and SQL Server's N'…' literal prefix; a quoted number cast to a numeric
-//     type ('-1'::integer) becomes the number;
+//   - lowercases keywords and unquoted identifiers, and drops the quoting ("x",
+//     `x`, [x]) of an identifier that reads the same without it. Any other
+//     quoted identifier (one with a space, one that is a keyword, one whose
+//     capitals count under fold) stays quoted, as "x"; an empty or unterminated
+//     quoted name keeps its source text. String literals are kept verbatim,
+//     spaces and case included;
+//   - drops the Postgres casts a catalog adds: every cast of a constant or of an
+//     array of constants ('a'::character varying, a quoted number cast to a
+//     numeric type becoming the number), and an unmodified cast of any other
+//     operand to text, character varying, numeric or double precision, the
+//     types Postgres widens a column to in order to compare it. Any other cast
+//     (x::integer, x::numeric(10,2)) can change the value, so it is kept, under
+//     one spelling of its type. SQL Server's N'…' literal prefix is dropped;
 //   - spells != as <>, ~~ as LIKE, x IN (a, b) as x = a OR x = b (one element:
 //     x = a), x NOT IN (a, b) as x <> a AND x <> b, x BETWEEN a AND b as
 //     x >= a AND x <= b and x NOT BETWEEN a AND b as x < a OR x > b — the forms
 //     Postgres and SQL Server store — and = ANY (ARRAY[…]) as IN (…);
 //   - removes only parentheses that cannot change the meaning: ones wrapping the
 //     whole expression, an operand of AND/OR (an OR operand of AND keeps them),
-//     a single token or a signed number.
+//     a single token, a function call or a signed number.
 //
 // It is not a full SQL parser: expressions it can't see through keep their
 // structure, so two spellings it doesn't recognise as equal compare unequal
 // (reported as a difference, never silently merged).
-func canonicalSQL(s string) string {
-	return canonExpr(rewriteTokens(tokenizeSQL(s)))
+func canonicalSQL(s string, fold identFolding) string {
+	return canonExpr(rewriteTokens(tokenizeSQL(s, fold)))
 }
 
-// sqlTok is one SQL token: a string literal (lit, kept verbatim) or a
-// lowercased word, number or operator.
+// oneExpression reports whether s, a predicate read from d's catalog, can stand
+// in a statement as written: it holds no statement separator or comment and
+// closes every quote and parenthesis it opens. An empty s does too.
+func oneExpression(d dialect.Dialect, s string) bool {
+	quotes := map[byte]byte{'\'': '\'', '"': '"', '`': '`'}
+	if d.Features().Has(dialect.FeatBracketQuote) {
+		quotes['['] = ']'
+	}
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		if end, ok := quotes[s[i]]; ok {
+			for i++; ; i++ {
+				if i >= len(s) {
+					return false // an unterminated quote
+				}
+				if s[i] != end {
+					continue
+				}
+				if i+1 >= len(s) || s[i+1] != end {
+					break
+				}
+				i++ // a doubled quote is part of the text
+			}
+			continue
+		}
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ';':
+			return false
+		case '-', '/':
+			if next := s[i+1:]; s[i] == '-' && strings.HasPrefix(next, "-") || s[i] == '/' && strings.HasPrefix(next, "*") {
+				return false
+			}
+		}
+		if depth < 0 {
+			return false
+		}
+	}
+	return depth == 0
+}
+
+// sqlTok is one SQL token: a string literal (lit, kept verbatim), a lowercased
+// word, number or operator, or an identifier that needs its quotes, as "x".
 type sqlTok struct {
 	s   string
 	lit bool
 }
 
+// isWordByte reports whether c can be part of an unquoted word or number. Every
+// byte of a non-ASCII character is: SQL identifiers may hold letters of any
+// script.
 func isWordByte(c byte) bool {
-	return c == '_' || c == '$' || c == '.' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	return c >= 0x80 || c == '_' || c == '$' || c == '.' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-func tokenizeSQL(s string) []sqlTok {
+// lowerASCII lowercases the ASCII letters of s and keeps every other byte, as
+// databases fold identifiers.
+func lowerASCII(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+func tokenizeSQL(s string, fold identFolding) []sqlTok {
 	var out []sqlTok
 	quoted := func(i int, closeCh byte) (string, int) {
 		var b strings.Builder
@@ -63,25 +151,25 @@ func tokenizeSQL(s string) []sqlTok {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		case c == ' ' || c >= '\t' && c <= '\r':
 		case c == '\'':
 			_, j := quoted(i, '\'')
 			out = append(out, sqlTok{s: s[i:min(j+1, len(s))], lit: true})
 			i = j
 		case c == '"' || c == '`':
 			v, j := quoted(i, c)
-			out = append(out, identTok(v, s[i:min(j+1, len(s))]))
+			out = append(out, identTok(v, s[i:min(j+1, len(s))], fold))
 			i = j
 		case c == '[' && (len(out) == 0 || out[len(out)-1].s != "array") && !strings.HasPrefix(s[i:], "[]"):
 			v, j := quoted(i, ']')
-			out = append(out, identTok(v, s[i:min(j+1, len(s))]))
+			out = append(out, identTok(v, s[i:min(j+1, len(s))], fold))
 			i = j
 		case isWordByte(c):
 			j := i
 			for j < len(s) && isWordByte(s[j]) {
 				j++
 			}
-			w := strings.ToLower(s[i:j])
+			w := lowerASCII(s[i:j])
 			if w == "n" && j < len(s) && s[j] == '\'' {
 				i = j - 1 // SQL Server N'…' literal: the prefix doesn't change the value
 				continue
@@ -103,14 +191,53 @@ func tokenizeSQL(s string) []sqlTok {
 	return out
 }
 
-// identTok is the token of a quoted identifier: its name, lowercased. An empty
-// name ("" or an unterminated quote) keeps its source text, so no token is
-// ever empty.
-func identTok(name, src string) sqlTok {
+// structuralWords are the words canonicalSQL reads as part of the expression's
+// structure, or as a constant. An identifier so named keeps its quotes.
+var structuralWords = []string{
+	"and", "or", "not", "in", "is", "like", "ilike", "between", "any", "all", "array", "null",
+	"true", "false", "case", "when", "then", "else", "end", "exists", "select",
+}
+
+// identTok is the token of a quoted identifier: its bare name when an unquoted
+// word would mean the same identifier under fold, else the name in double
+// quotes. An empty name ("" or an unterminated quote) keeps its source text, so
+// no token is ever empty.
+func identTok(name, src string, fold identFolding) sqlTok {
 	if name == "" {
 		return sqlTok{s: src}
 	}
-	return sqlTok{s: strings.ToLower(name)}
+	if fold == foldAll {
+		name = lowerASCII(name)
+	}
+	if plainIdent(name) && !slices.Contains(structuralWords, name) {
+		return sqlTok{s: name}
+	}
+	return sqlTok{s: `"` + strings.ReplaceAll(name, `"`, `""`) + `"`}
+}
+
+// plainIdent reports whether name, unquoted, is one word that lowercasing
+// leaves as it is.
+func plainIdent(name string) bool {
+	for i := range len(name) {
+		c := name[i]
+		if !isWordByte(c) || c == '.' || c >= 'A' && c <= 'Z' || i == 0 && (c == '$' || isDigit(c)) {
+			return false
+		}
+	}
+	return name != ""
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// canonicalIdent is the pattern of an identifier in canonicalSQL form.
+const canonicalIdent = `("(?:[^"]|"")+"|[^\s"()]+)`
+
+// identName returns the name of an identifier in canonicalSQL form.
+func identName(canonical string) string {
+	if v, ok := strings.CutPrefix(canonical, `"`); ok {
+		return strings.ReplaceAll(strings.TrimSuffix(v, `"`), `""`, `"`)
+	}
+	return canonical
 }
 
 // castTypeTail lists the words that may continue a multi-word type name after
@@ -124,11 +251,139 @@ var castTypeTail = map[string][]string{
 	"interval":  {"year", "month", "day", "hour", "minute", "second", "to"},
 }
 
-// numericTypes lists the Postgres type names (first word) whose casts of a
-// quoted number denote that number.
+// numericTypes lists the types, by catalog name, whose casts of a quoted number
+// denote that number.
 var numericTypes = map[string]bool{
-	"smallint": true, "integer": true, "int": true, "bigint": true, "int2": true, "int4": true, "int8": true,
-	"numeric": true, "decimal": true, "real": true, "double": true, "float4": true, "float8": true,
+	"smallint": true, "integer": true, "bigint": true, "numeric": true, "real": true, "double precision": true,
+}
+
+// wideningTypes are the types Postgres casts a column to, without a type
+// modifier, to compare it with an operand of a wider type: a varchar as text, an
+// integer as numeric or double precision.
+var wideningTypes = []string{"text", "character varying", "numeric", "double precision"}
+
+// typeAliases maps a Postgres type name to the one its catalog prints.
+var typeAliases = map[string]string{
+	"int": "integer", "int4": "integer", "int8": "bigint", "int2": "smallint",
+	"float": "double precision", "float8": "double precision", "float4": "real",
+	"decimal": "numeric", "bool": "boolean", "varchar": "character varying", "char": "character",
+	"timestamp": "timestamp without time zone", "timestamptz": "timestamp with time zone",
+	"time": "time without time zone", "timetz": "time with time zone",
+}
+
+// castType is the type of a cast: its canonical name, its modifier ("(10,2)",
+// or "") and whether it is an array.
+type castType struct {
+	name, mod string
+	array     bool
+}
+
+// parseCastType reads the type that starts at t[i] and returns it with the
+// index of its last token: the name and the words that continue a multi-word
+// one, a type modifier wherever it stands (varchar(255), timestamp(3) with time
+// zone) and an array suffix.
+func parseCastType(t []sqlTok, i int) (castType, int) {
+	first := t[i].s
+	words := []string{first}
+	var ct castType
+	for i+1 < len(t) && !t[i+1].lit {
+		next := t[i+1].s
+		if next == "(" {
+			end := closing(t, i+1)
+			if end < 0 {
+				break
+			}
+			for _, m := range t[i+1 : end+1] {
+				ct.mod += m.s
+			}
+			i = end
+			continue
+		}
+		if next == "[]" {
+			ct.array = true
+		} else if slices.Contains(castTypeTail[first], next) {
+			words = append(words, next)
+		} else {
+			break
+		}
+		i++
+	}
+	ct.name = strings.Join(words, " ")
+	if a, ok := typeAliases[ct.name]; ok {
+		ct.name = a
+	}
+	if ct.name == "character" && ct.mod == "" {
+		ct.mod = "(1)"
+	}
+	return ct, i
+}
+
+// String renders the type as one token.
+func (c castType) String() string {
+	s := c.name + c.mod
+	if c.array {
+		s += "[]"
+	}
+	return s
+}
+
+// isConstant reports whether t is a constant: a string, a number with or
+// without a sign, NULL, TRUE or FALSE, an array of constants, or one of these in
+// parentheses.
+func isConstant(t []sqlTok) bool {
+	t = stripWrap(t)
+	if len(t) == 1 {
+		return t[0].lit || isNumber(t[0]) || slices.Contains([]string{"null", "true", "false"}, t[0].s)
+	}
+	if isSignedNumber(t) {
+		return true
+	}
+	if len(t) < 3 || t[0].lit || t[0].s != "array" || t[1].s != "[" || t[len(t)-1].lit || t[len(t)-1].s != "]" {
+		return false
+	}
+	return !slices.ContainsFunc(splitTopComma(t[2:len(t)-1]), func(item []sqlTok) bool { return !isConstant(item) })
+}
+
+// castOperand returns the operand of a cast that follows t: t's last token, or
+// what its closing parenthesis or array bracket encloses, with the opening one
+// and the name of a function called.
+func castOperand(t []sqlTok) []sqlTok {
+	n := len(t)
+	if n == 0 || t[n-1].lit || t[n-1].s != ")" && t[n-1].s != "]" {
+		return t[max(0, n-1):]
+	}
+	depth := 0
+	for i := n - 1; i >= 0; i-- {
+		if t[i].lit {
+			continue
+		}
+		switch t[i].s {
+		case ")", "]":
+			depth++
+		case "(", "[":
+			depth--
+		}
+		if depth == 0 {
+			if i > 0 && (isCallee(t[i-1]) || t[i].s == "[" && !t[i-1].lit && t[i-1].s == "array") {
+				i--
+			}
+			return t[i:]
+		}
+	}
+	return t
+}
+
+// isCallee reports whether a parenthesis after k opens an argument list: k is a
+// name, quoted or not, and no keyword of the expression's structure.
+func isCallee(k sqlTok) bool {
+	if k.lit || k.s == "" {
+		return false
+	}
+	return k.s[0] == '"' || isWordByte(k.s[0]) && !slices.Contains(structuralWords, k.s)
+}
+
+func isNumber(k sqlTok) bool {
+	return !k.lit && k.s != "" && (isDigit(k.s[0]) || len(k.s) > 1 && k.s[0] == '.' && isDigit(k.s[1]))
 }
 
 // quotedNumber returns the tokens of the number a string literal holds ('-1'
@@ -139,7 +394,7 @@ func quotedNumber(lit string) ([]sqlTok, bool) {
 	if strings.HasPrefix(v, "-") || strings.HasPrefix(v, "+") {
 		sign, v = v[:1], v[1:]
 	}
-	if v == "" || (v[0] < '0' || v[0] > '9') && v[0] != '.' {
+	if v == "" || !isDigit(v[0]) && v[0] != '.' {
 		return nil, false
 	}
 	if _, err := strconv.ParseFloat(v, 64); err != nil {
@@ -154,10 +409,11 @@ func quotedNumber(lit string) ([]sqlTok, bool) {
 // isSignedNumber reports whether t is a sign followed by a number, as SQL
 // Server stores a negative constant: (-1).
 func isSignedNumber(t []sqlTok) bool {
-	return len(t) == 2 && !t[0].lit && (t[0].s == "-" || t[0].s == "+") && !t[1].lit && t[1].s != "" && t[1].s[0] >= '0' && t[1].s[0] <= '9'
+	return len(t) == 2 && !t[0].lit && (t[0].s == "-" || t[0].s == "+") && isNumber(t[1])
 }
 
-// rewriteTokens drops casts and maps operator spellings to one form.
+// rewriteTokens drops the casts a catalog adds (see canonicalSQL) and maps
+// operator spellings to one form.
 func rewriteTokens(t []sqlTok) []sqlTok {
 	var out []sqlTok
 	for i := 0; i < len(t); i++ {
@@ -171,31 +427,18 @@ func rewriteTokens(t []sqlTok) []sqlTok {
 			if i+1 >= len(t) {
 				continue
 			}
-			i++
-			typ := t[i].s
-			// Skip the rest of the type: a type modifier (varchar(255),
-			// numeric(10,2), timestamp(3)), the words that continue a
-			// multi-word name (timestamp(3) with time zone) and an array
-			// suffix.
-		typeRest:
-			for i+1 < len(t) && !t[i+1].lit {
-				switch next := t[i+1].s; {
-				case next == "(":
-					end := closing(t, i+1)
-					if end < 0 {
-						break typeRest
+			var typ castType
+			typ, i = parseCastType(t, i+1)
+			switch {
+			case isConstant(castOperand(out)):
+				if n := len(out); out[n-1].lit && numericTypes[typ.name] {
+					if num, ok := quotedNumber(out[n-1].s); ok { // '-1'::integer
+						out = append(out[:n-1], num...)
 					}
-					i = end
-				case next == "[]" || slices.Contains(castTypeTail[typ], next):
-					i++
-				default:
-					break typeRest
 				}
-			}
-			if n := len(out); n > 0 && out[n-1].lit && numericTypes[typ] {
-				if num, ok := quotedNumber(out[n-1].s); ok { // '-1'::integer
-					out = append(out[:n-1], num...)
-				}
+			case typ.mod == "" && slices.Contains(wideningTypes, typ.name):
+			default:
+				out = append(out, sqlTok{s: "::"}, sqlTok{s: typ.String()})
 			}
 		case "!=":
 			out = append(out, sqlTok{s: "<>"})
@@ -469,16 +712,15 @@ func canonAtom(t []sqlTok) string {
 			continue
 		}
 		inner := t[i+1 : end]
-		call := i > 0 && !t[i-1].lit && t[i-1].s != "" && isWordByte(t[i-1].s[0]) && !slices.Contains([]string{"not", "and", "or", "when", "then", "else", "is", "in"}, t[i-1].s)
 		switch {
-		case call:
+		case i > 0 && isCallee(t[i-1]):
 			args := splitTopComma(inner)
 			parts := make([]string, len(args))
 			for k, a := range args {
 				parts[k] = canonExpr(a)
 			}
 			b.WriteString("(" + strings.Join(parts, ", ") + ")") // no space: a call's argument list
-		case len(stripWrap(inner)) == 1 || isSignedNumber(stripWrap(inner)):
+		case isUnit(stripWrap(inner)):
 			write(canonExpr(inner))
 		default:
 			write("(" + canonExpr(inner) + ")")
@@ -486,6 +728,12 @@ func canonAtom(t []sqlTok) string {
 		i = end
 	}
 	return b.String()
+}
+
+// isUnit reports whether t reads the same with and without parentheses around
+// it: a single token, a signed number or a function call.
+func isUnit(t []sqlTok) bool {
+	return len(t) == 1 || isSignedNumber(t) || len(t) > 2 && isCallee(t[0]) && !t[1].lit && t[1].s == "(" && closing(t, 1) == len(t)-1
 }
 
 func splitTopComma(t []sqlTok) [][]sqlTok {

@@ -215,7 +215,7 @@ func migrateTwiceUnchanged(t *testing.T, db *liteorm.DB, models ...any) {
 	t.Helper()
 	before := sqliteObjects(t, db)
 	for run := 1; run <= 2; run++ {
-		if err := orm.AutoMigrateAll(context.Background(), db, models...); err != nil {
+		if err := orm.AutoMigrateAll(context.Background(), db, models); err != nil {
 			t.Fatalf("AutoMigrate run %d: %v", run, err)
 		}
 		if after := sqliteObjects(t, db); !slices.Equal(before, after) {

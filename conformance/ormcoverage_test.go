@@ -125,7 +125,7 @@ func ormCoverageScenarios(t *testing.T, db *liteorm.DB) {
 			t.Fatal(err)
 		}
 	}
-	if err := orm.AutoMigrateAll(ctx, db, CvStamp{}, CvOwner{}, CvNote{}, CvEvent{}, CvTag{}); err != nil {
+	if err := orm.AutoMigrateAll(ctx, db, []any{CvStamp{}, CvOwner{}, CvNote{}, CvEvent{}, CvTag{}}); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
 	t.Run("RestoreStampsUpdatedAt", func(t *testing.T) { restoreStampsUpdatedAt(t, db) })
