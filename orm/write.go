@@ -30,7 +30,7 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 	if err != nil {
 		return err
 	}
-	if _, err := r.writeColumns(s, false); err != nil {
+	if _, err := r.createColumns(s); err != nil {
 		return err
 	}
 	if len(s.PKs) == 0 {
@@ -139,7 +139,7 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 	if err != nil {
 		return err
 	}
-	cols, err := r.writeColumns(s, false)
+	cols, err := r.createColumns(s)
 	if err != nil {
 		return err
 	}
@@ -305,7 +305,7 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 	if err != nil {
 		return err
 	}
-	cols, err := r.writeColumns(s, false)
+	cols, err := r.createColumns(s)
 	if err != nil {
 		return err
 	}

@@ -64,19 +64,29 @@ func (r *Repo[T]) Select(cols ...string) *Repo[T] { c := *r; c.selectCols = cols
 // return an error.
 func (r *Repo[T]) Omit(cols ...string) *Repo[T] { c := *r; c.omitCols = cols; return &c }
 
-// writeColumns applies any Select/Omit scope on top of the schema's writable set;
-// on an insert, Select keeps the writable primary-key columns. It errors on a Select or Omit token that names no field of T.
-func (r *Repo[T]) writeColumns(s *Schema, forUpdate bool) ([]string, error) {
-	cols := s.WriteColumns(forUpdate)
+// createColumns is the schema's CreateColumns narrowed by any Select/Omit
+// scope; Select keeps the writable primary-key columns. It errors on a Select
+// or Omit token that names no field of T.
+func (r *Repo[T]) createColumns(s *Schema) ([]string, error) {
+	return r.scopeColumns(s, s.CreateColumns(), s.PKs)
+}
+
+// updateColumns is the schema's UpdateColumns narrowed by any Select/Omit
+// scope. It errors on a Select or Omit token that names no field of T.
+func (r *Repo[T]) updateColumns(s *Schema) ([]string, error) {
+	return r.scopeColumns(s, s.UpdateColumns(), nil)
+}
+
+// scopeColumns applies any Select/Omit scope to cols; Select always keeps the
+// columns of keep.
+func (r *Repo[T]) scopeColumns(s *Schema, cols []string, keep []*Field) ([]string, error) {
 	if len(r.selectCols) > 0 {
 		sel, err := colSet[T](s, "Select", r.selectCols)
 		if err != nil {
 			return nil, err
 		}
-		if !forUpdate {
-			for _, pk := range s.PKs {
-				sel[pk.Column] = true
-			}
+		for _, f := range keep {
+			sel[f.Column] = true
 		}
 		cols = filterCols(cols, func(c string) bool { return sel[c] })
 	}
@@ -283,7 +293,7 @@ func (r *Repo[T]) Create(ctx context.Context, v *T) error {
 	if err != nil {
 		return err
 	}
-	cols, err := r.writeColumns(s, false)
+	cols, err := r.createColumns(s)
 	if err != nil {
 		return err
 	}
@@ -414,7 +424,7 @@ func (r *Repo[T]) update(ctx context.Context, verb string, v *T) error {
 	if err := s.requirePK(verb); err != nil {
 		return err
 	}
-	cols, err := r.writeColumns(s, true)
+	cols, err := r.updateColumns(s)
 	if err != nil {
 		return err
 	}

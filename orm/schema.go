@@ -62,8 +62,8 @@ type Field struct {
 	// that is not Readable at its zero value; filters on it stay valid. Creatable:
 	// inserts (Create, CreateInBatches, Upsert, the insert of
 	// Save and FirstOrCreate) write it; Updatable: updates write it. Writable is
-	// Creatable || Updatable. WriteColumns also leaves out an auto-increment
-	// column, and a primary key on update, whatever these say.
+	// Creatable || Updatable. CreateColumns and UpdateColumns also leave out an
+	// auto-increment column, and UpdateColumns a primary key, whatever these say.
 	Readable   bool
 	Creatable  bool
 	Updatable  bool
@@ -131,20 +131,30 @@ type Schema struct {
 	Indexes []Index
 }
 
-// WriteColumns returns the columns to write: writable, non-auto-increment, and
-// (for updates) non-primary-key. Respects read-only fields (orm "readonly" /
-// gorm "->", "<-:false") and gorm's create-only ("<-:create", left out of
-// updates) and update-only ("<-:update", left out of creates) fields.
-func (s *Schema) WriteColumns(forUpdate bool) []string {
+// CreateColumns returns the columns an insert writes: every writable field that
+// is not auto-increment and not update-only. Read-only fields (orm "readonly",
+// gorm "->" or "<-:false") and gorm update-only fields ("<-:update") are left
+// out.
+func (s *Schema) CreateColumns() []string {
+	return s.writeColumns(func(f *Field) bool { return f.Creatable })
+}
+
+// UpdateColumns returns the columns an update writes: every writable field that
+// is not auto-increment, not a primary key and not create-only. Read-only fields
+// (orm "readonly", gorm "->" or "<-:false") and gorm create-only fields
+// ("<-:create") are left out.
+func (s *Schema) UpdateColumns() []string {
+	return s.writeColumns(func(f *Field) bool { return !f.PK && f.Updatable })
+}
+
+// writeColumns returns the writable, non-auto-increment columns whose field
+// satisfies keep, in declaration order.
+func (s *Schema) writeColumns(keep func(*Field) bool) []string {
 	var out []string
 	for _, f := range s.Fields {
-		if f.Auto || !f.Writable {
-			continue
+		if !f.Auto && f.Writable && keep(f) {
+			out = append(out, f.Column)
 		}
-		if forUpdate && (f.PK || !f.Updatable) || !forUpdate && !f.Creatable {
-			continue
-		}
-		out = append(out, f.Column)
 	}
 	return out
 }
