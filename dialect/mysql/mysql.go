@@ -64,6 +64,26 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 	return out, nil
 }
 
+// SQLDB returns the *sql.DB behind a liteorm.Session opened by this package, for
+// what LiteORM does not wrap: database/sql's own API, or the driver through
+// sql.Conn.Raw. The second result is false for a session of any other backend,
+// a transaction and a pinned connection. The *sql.DB belongs to the
+// liteorm.DB: closing either closes both.
+func SQLDB(sess liteorm.Session) (*sql.DB, bool) {
+	qp, ok := sess.(interface{ Querier() liteorm.Querier })
+	if !ok {
+		return nil, false
+	}
+	db, ok := sqladapter.RawDB(qp.Querier())
+	if !ok {
+		return nil, false
+	}
+	if _, ok := db.Driver().(*driver.MySQLDriver); !ok {
+		return nil, false
+	}
+	return db, true
+}
+
 // parseDSN parses dsn into a driver config with clientFoundRows and parseTime
 // forced on.
 func parseDSN(dsn string) (*driver.Config, error) {
