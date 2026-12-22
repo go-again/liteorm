@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"liteorm.org/codec"
 )
 
 type TagInner struct {
@@ -263,5 +265,28 @@ func TestGormIgnoreBareAndEmpty(t *testing.T) {
 	sf, _ := mt.FieldByName("Skip")
 	if ci, _ := ResolveColumn(sf); !ci.Skip {
 		t.Errorf("Skip: %+v, want skipped", ci)
+	}
+}
+
+type lateCodecRow struct {
+	ID   int64
+	Data []string `db:"data,codec:scan-late-codec"`
+}
+
+// TestCodecRegisteredAfterFirstUse: a codec registered after its model's plan
+// was first built is used from then on, so an init-order slip fails only the
+// calls made before the registration.
+func TestCodecRegisteredAfterFirstUse(t *testing.T) {
+	if _, err := EncodeValues(&lateCodecRow{Data: []string{"a"}}, []string{"data"}); err == nil {
+		t.Fatal("EncodeValues before registration: no error")
+	}
+	jsonCodec, _ := codec.Get("json")
+	codec.Register("scan-late-codec", jsonCodec)
+	got, err := EncodeValues(&lateCodecRow{Data: []string{"a"}}, []string{"data"})
+	if err != nil {
+		t.Fatalf("EncodeValues after registration: %v", err)
+	}
+	if got[0] != `["a"]` {
+		t.Errorf("encoded = %#v, want the JSON text", got[0])
 	}
 }

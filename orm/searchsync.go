@@ -32,11 +32,15 @@ func syncSearchUpsert[T any](ctx context.Context, ev *Event[T]) error {
 		if spec.Kind != dialect.SearchVector || spec.Sync != dialect.SearchSyncHooks {
 			continue // trigger-synced (or non-vector) indexes maintain themselves
 		}
-		emb := mv.FieldByName(ix.Fields[0])
+		emb := modelField(mv, ix.Fields[0])
 		if !emb.IsValid() || emb.Kind() != reflect.Slice || emb.Len() == 0 {
 			continue
 		}
-		key := mv.FieldByIndex(s.PK.Index).Interface()
+		kv, err := mv.FieldByIndexErr(s.PK.Index)
+		if err != nil {
+			continue // the key sits in a nil embedded pointer: no row to sync
+		}
+		key := kv.Interface()
 		stmts, err := rs.UpsertSearchRowSQL(spec, key, emb.Interface())
 		if err != nil {
 			return err
@@ -59,7 +63,11 @@ func syncSearchDelete[T any](ctx context.Context, sess liteorm.Session, s *Schem
 	if !ok {
 		return nil
 	}
-	key := reflect.ValueOf(v).Elem().FieldByIndex(s.PK.Index).Interface()
+	kv, err := reflect.ValueOf(v).Elem().FieldByIndexErr(s.PK.Index)
+	if err != nil {
+		return nil // the key sits in a nil embedded pointer: no row to remove
+	}
+	key := kv.Interface()
 	for _, ix := range s.SearchIndexes {
 		spec, err := searchSpecOf(s, ix)
 		if err != nil {
@@ -77,6 +85,21 @@ func syncSearchDelete[T any](ctx context.Context, sess liteorm.Session, s *Schem
 		}
 	}
 	return nil
+}
+
+// modelField returns the field of model value mv named name, promoted through
+// embedded structs, or the zero Value when there is none or it sits in a nil
+// embedded pointer.
+func modelField(mv reflect.Value, name string) reflect.Value {
+	sf, ok := mv.Type().FieldByName(name)
+	if !ok {
+		return reflect.Value{}
+	}
+	fv, err := mv.FieldByIndexErr(sf.Index)
+	if err != nil {
+		return reflect.Value{}
+	}
+	return fv
 }
 
 func execSearchStmts(ctx context.Context, sess liteorm.Session, stmts []dialect.SearchStmt) error {

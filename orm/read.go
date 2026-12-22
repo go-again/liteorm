@@ -24,10 +24,23 @@ const (
 	scopePage                    // Limit, Offset
 )
 
-// readScope is one composed read scope and its kind.
+// pageBound names the paging bound a Limit or Offset scope sets.
+type pageBound uint8
+
+const (
+	pageNone   pageBound = iota // not a Limit or Offset scope
+	pageLimit                   // Limit(n)
+	pageOffset                  // Offset(n)
+)
+
+// readScope is one composed read scope and its kind. A Limit or Offset scope
+// also records its bound and value, so FindInBatches can apply them once across
+// its batches rather than to each batch.
 type readScope[T any] struct {
-	fn   Scope[T]
-	kind scopeKind
+	fn    Scope[T]
+	kind  scopeKind
+	bound pageBound
+	n     int
 }
 
 // withScope returns a Repo view with sc appended to its read scopes. The slice is
@@ -64,7 +77,7 @@ func (r *Repo[T]) OrderBy(terms ...string) *Repo[T] {
 // Limit caps the number of rows a read returns. Get, GetByKeys, FirstOrCreate and
 // FirstOrInit ignore it.
 func (r *Repo[T]) Limit(n int) *Repo[T] {
-	return r.withScope(scopePage, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
+	return r.withPage(pageLimit, n, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
 		return b.Limit(n)
 	})
 }
@@ -72,9 +85,30 @@ func (r *Repo[T]) Limit(n int) *Repo[T] {
 // Offset skips the first n rows of a read. Get, GetByKeys, FirstOrCreate and
 // FirstOrInit ignore it.
 func (r *Repo[T]) Offset(n int) *Repo[T] {
-	return r.withScope(scopePage, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
+	return r.withPage(pageOffset, n, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
 		return b.Offset(n)
 	})
+}
+
+// withPage is withScope for a Limit or Offset scope, recording its bound and n.
+func (r *Repo[T]) withPage(bound pageBound, n int, sc Scope[T]) *Repo[T] {
+	c := r.withScope(scopePage, sc)
+	c.readScopes[len(c.readScopes)-1].bound, c.readScopes[len(c.readScopes)-1].n = bound, n
+	return c
+}
+
+// paging returns the view's effective Limit and Offset (the last of each wins):
+// limit and whether one is set, and the offset (0 when none is set).
+func (r *Repo[T]) paging() (limit int, capped bool, offset int) {
+	for _, sc := range r.readScopes {
+		switch sc.bound {
+		case pageLimit:
+			limit, capped = sc.n, true
+		case pageOffset:
+			offset = sc.n
+		}
+	}
+	return limit, capped, offset
 }
 
 // Scopes appends reusable scopes to the read, in order. Each scope is a function
@@ -155,11 +189,14 @@ func (r *Repo[T]) Exists(ctx context.Context) (bool, error) {
 // batchSize, calling fn once per non-empty batch. It walks the table by keyset on
 // the primary key (WHERE pk > cursor ORDER BY pk LIMIT batchSize), so memory stays
 // bounded regardless of total rows — the batched-callback scan for backfills and
-// exports. It honors the soft-delete scope and any composed
-// Where/Filter/Scopes, but imposes its own primary-key ordering, so do not combine
-// it with OrderBy; it requires a single-column primary key. Iteration stops when a
-// short batch is returned or fn returns an error (which is propagated). A
-// batchSize <= 0 defaults to 100.
+// exports. It honors the soft-delete scope and any composed Where/Filter/Scopes,
+// and imposes its own primary-key order, so the view's OrderBy does not apply.
+// The view's Offset and Limit page the scan as a whole, in primary-key order:
+// Offset(n) skips the first n matching rows once, and Limit(n) caps the total
+// number of rows handed to fn across all batches (Limit(0) hands none). It
+// requires a single-column primary key. Iteration stops when the rows (or the
+// limit) run out or fn returns an error (which is propagated). A batchSize <= 0
+// defaults to 100.
 func (r *Repo[T]) FindInBatches(ctx context.Context, batchSize int, fn func(batch []T) error) error {
 	s, err := SchemaOf[T]()
 	if err != nil {
@@ -171,18 +208,28 @@ func (r *Repo[T]) FindInBatches(ctx context.Context, batchSize int, fn func(batc
 	if batchSize <= 0 {
 		batchSize = 100
 	}
+	limit, capped, offset := r.paging()
 	pkCol := s.PK.Column
 	pkExpr := r.qi(pkCol)
 	var cursor any
 	for {
-		q, err := r.selectBuilder()
+		n := batchSize
+		if capped {
+			// A negative limit reaches the builder, which rejects it.
+			if n = min(batchSize, limit); n == 0 {
+				return nil
+			}
+		}
+		q, err := r.viewBuilder(scopeFilter)
 		if err != nil {
 			return err
 		}
 		if cursor != nil {
 			q = q.Where(pkExpr+" > ?", cursor)
+		} else if offset != 0 {
+			q = q.Offset(offset)
 		}
-		batch, err := q.OrderBy(pkExpr + " ASC").Limit(batchSize).All(ctx)
+		batch, err := q.OrderBy(pkExpr + " ASC").Limit(n).All(ctx)
 		if err != nil {
 			return err
 		}
@@ -195,9 +242,10 @@ func (r *Repo[T]) FindInBatches(ctx context.Context, batchSize int, fn func(batc
 		if err := fn(batch); err != nil {
 			return err
 		}
-		if len(batch) < batchSize {
+		if len(batch) < n {
 			return nil
 		}
+		limit -= len(batch)
 		last := batch[len(batch)-1]
 		cursor = scan.Values(&last, []string{pkCol})[0]
 	}

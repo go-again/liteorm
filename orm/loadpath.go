@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,8 +16,10 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// LoadPath eager-loads a dotted relation path off roots, running exactly ONE
-// batched query per path segment — N+1-safe at every level, with no lazy loading.
+// LoadPath eager-loads a dotted relation path off roots, running ONE batched
+// query per path segment (one per chunk of keys past the bind-argument cap, as
+// in Load) — N+1-safe at every level, with no lazy loading. Each segment
+// replaces its field on every parent, as Load does.
 // Each segment is a Go relation field name on the type the previous segment
 // produced, so "Author.Company" loads each root's Author, then each of those
 // authors' Company. A self-referential relation may repeat ("Children.Children")
@@ -95,8 +98,8 @@ func (p *Preloader[Root]) Load(ctx context.Context, roots []Root) error {
 	return nil
 }
 
-// loadRelation runs ONE batched query for rel over the addressable parent struct
-// values, assigns the loaded children onto each parent's relation field, and
+// loadRelation runs ONE batched query (one per chunk of keys) for rel over the
+// addressable parent struct values, assigns the loaded children onto each parent's relation field, and
 // returns addressable handles to those stored children — the parents for the next
 // path segment. It is the single, reflection-based implementation of eager
 // loading that both the generic Load and the path-walking LoadPath delegate to.
@@ -126,16 +129,27 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	}
 
 	byKey, ownerVals, err := groupByOwnerKey(parents, ownerField)
-	if err != nil || len(ownerVals) == 0 {
-		return nil, err
-	}
-	q, args, err := relationQuery(sess.Dialect(), rel, cs, ownerVals, opts)
 	if err != nil {
 		return nil, err
 	}
-	children, err := fetchChildren(ctx, sess, q, args, rel.Target)
-	if err != nil {
-		return nil, err
+	children := reflect.MakeSlice(reflect.SliceOf(rel.Target), 0, 0)
+	extra := 0 // the arguments relationQuery binds besides the IN list
+	if rel.PolymorphicType != "" {
+		extra++
+	}
+	for _, w := range opts.where {
+		extra += len(w.Args)
+	}
+	for chunk := range slices.Chunk(ownerVals, inListChunk(extra)) {
+		q, args, err := relationQuery(sess.Dialect(), rel, cs, chunk, opts)
+		if err != nil {
+			return nil, err
+		}
+		got, err := fetchChildren(ctx, sess, q, args, rel.Target)
+		if err != nil {
+			return nil, err
+		}
+		children = reflect.AppendSlice(children, got)
 	}
 	keys := make([]reflect.Value, children.Len())
 	for ci := range keys {
@@ -310,21 +324,27 @@ func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 		return nil, fmt.Errorf("orm: m2m relation %q has unresolved owner key %q", rel.GoName, rel.OwnerKey)
 	}
 	byKey, ownerVals, err := groupByOwnerKey(parents, ownerField)
-	if err != nil || len(ownerVals) == 0 {
-		return nil, err
-	}
-	sqlStr, args, err := m2mQuery(sess.Dialect(), rel, cs, ownerVals, scope)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := sess.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, err
 	}
 	ownerType := parents[0].Type().FieldByIndex(ownerField.Index).Type
-	keys, items, err := scanM2M(rows, ownerType, rel.Target)
-	if err != nil {
-		return nil, err
+	var keys []reflect.Value
+	items := reflect.MakeSlice(reflect.SliceOf(rel.Target), 0, 0)
+	for chunk := range slices.Chunk(ownerVals, inListChunk(0)) {
+		sqlStr, args, err := m2mQuery(sess.Dialect(), rel, cs, chunk, scope)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := sess.QueryContext(ctx, sqlStr, args...)
+		if err != nil {
+			return nil, err
+		}
+		k, got, err := scanM2M(rows, ownerType, rel.Target)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, k...)
+		items = reflect.AppendSlice(items, got)
 	}
 	return assignChildren(parents, rel, byKey, keys, items)
 }
@@ -354,16 +374,20 @@ func groupByOwnerKey(parents []reflect.Value, ownerField *Field) (map[any][]int,
 }
 
 // scatter assigns each parent's grouped children onto its relation field and
-// returns addressable handles to the stored children, in parent order. Handles are
-// collected only after a parent's field is finalized, so slice reallocation during
-// append never invalidates an earlier handle.
+// returns addressable handles to the stored children, in parent order. Every
+// parent's field is replaced, and a parent with no children gets the field's zero
+// value (a nil slice or pointer), so a re-load drops children, or a belongs-to
+// row, that no longer match. Handles are collected only after a parent's field is
+// finalized, so slice reallocation during append never invalidates an earlier
+// handle.
 func scatter(parents []reflect.Value, rel *Relation, perParent [][]reflect.Value) []reflect.Value {
 	var handles []reflect.Value
 	for oi, kids := range perParent {
+		fv := parents[oi].FieldByIndex(rel.Index)
 		if len(kids) == 0 {
+			fv.SetZero()
 			continue
 		}
-		fv := parents[oi].FieldByIndex(rel.Index)
 		if rel.Kind.ToMany() {
 			// Replace, not append: loading a relation is idempotent, so a re-load
 			// (or an overlapping preload path) never accumulates duplicate rows.

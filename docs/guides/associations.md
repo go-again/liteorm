@@ -1,6 +1,6 @@
 # Associations
 
-LiteORM's [orm front-end](orm.md) models four kinds of association — has-many, has-one, belongs-to, and many-to-many (plus polymorphic ownership as a variant of has-many / has-one) — as struct fields, and loads them with one explicit, batched call. There is no lazy loading: you eager-load a relation when you want it, or you simply don't have the data. That trade buys you predictable, N+1-safe queries — loading a relation is always exactly one query, never one-per-parent.
+LiteORM's [orm front-end](orm.md) models four kinds of association — has-many, has-one, belongs-to, and many-to-many (plus polymorphic ownership as a variant of has-many / has-one) — as struct fields, and loads them with one explicit, batched call. There is no lazy loading: you eager-load a relation when you want it, or you simply don't have the data. That trade buys you predictable, N+1-safe queries — loading a relation is one query, never one-per-parent (or one per chunk of keys, when there are more parents than one statement can bind).
 
 For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](https://pkg.go.dev/liteorm.org/orm).
 
@@ -90,7 +90,7 @@ A relation declared on an embedded struct (a shared base struct, exported or not
 
 ## Loading a relation
 
-`orm.Load[Parent, Child](ctx, sess, parents, fieldName)` eager-loads one relation for a slice of parents in a single batched query, then assigns the results back onto each parent's field. It's N+1-safe by construction: one `Load` call is one query regardless of how many parents you pass. The query selects the child model's columns the way its repository reads do: a `writeonly` field is not read and stays at its zero value, and a column of the table the model doesn't map is not fetched.
+`orm.Load[Parent, Child](ctx, sess, parents, fieldName)` eager-loads one relation for a slice of parents in a single batched query, then assigns the results back onto each parent's field. It's N+1-safe by construction: one `Load` call is one query regardless of how many parents you pass. The parents' keys go into one `IN` list; past the bind-argument cap (900 values per statement, under every backend's limit) they are split into chunks of keys, one query per chunk, with the results merged. Every parent's field is replaced, so loading again after rows changed drops what no longer matches: a parent whose children were deleted gets an empty (nil) slice, and one whose belongs-to row is gone, or whose foreign key is now NULL, gets a nil pointer (the zero value, for a non-pointer field). The query selects the child model's columns the way its repository reads do: a `writeonly` field is not read and stays at its zero value, and a column of the table the model doesn't map is not fetched.
 
 ```go
 posts := orm.NewRepo[Post](db)
@@ -144,7 +144,7 @@ Owner and related keys are matched by value, not by Go type: an `int64` primary 
 
 ## Nested loading
 
-`orm.LoadPath[Root](ctx, sess, roots, "Author.Company")` walks a dotted relation path, running exactly one batched query per segment — so a two-level path is two queries total, never N+1. Each segment is a Go relation field name on the type the previous segment produced.
+`orm.LoadPath[Root](ctx, sess, roots, "Author.Company")` walks a dotted relation path, running one batched query per segment (split into chunks of keys past the bind-argument cap, as `Load` is) — so a two-level path is two queries total, never N+1. Each segment is a Go relation field name on the type the previous segment produced.
 
 ```go
 posts := orm.NewRepo[Post](db)
@@ -201,7 +201,9 @@ The relation kinds behave as you'd expect:
 - **Has-one** — the same foreign-key path as has-many, but to-one: `Replace(target)` is the natural setter (it detaches the previous target and points the new one at the owner), `Clear` detaches it, and `Count` is 0 or 1.
 - **Polymorphic has-many / has-one** — as above, but `Append` also stamps the owner-type column, and `Delete` / `Clear` / `Count` are scoped to it, so writes for one owner type never touch another's rows.
 
-`Replace` is atomic: on a `*liteorm.DB` it clears and appends in one transaction, so if the append fails the original links stay in place. Inside your own transaction it runs on that transaction, and your commit or rollback decides.
+`Replace` is atomic: on a `*liteorm.DB` it clears and appends in one transaction, so if the append fails the original links stay in place. Inside your own transaction it runs on that transaction, and your commit or rollback decides. A has-many or has-one `Append` or `Delete` over more targets than one statement can bind is split into several statements, which on a `*liteorm.DB` run in one transaction too.
+
+Every write and `Count` needs an owner: a nil owner is an error, and so is a nil target, named by its position, returned before anything is written. `Append`, `Replace` and `Attach` also reject an owner or target with a zero key, since linking one that was never created would point rows at nothing.
 
 `Append` writes the foreign key back into the in-memory target structs for has-many and has-one, whether the field is a plain key, a pointer or a `sql.Null` type, so a later `Update` of the same struct keeps the link. A foreign-key field whose type cannot hold the owner's key is an error before anything is written. To refresh the owner's field after any write, call `orm.Load` with the same field name. `Count` does not count soft-deleted targets, but `Clear`, `Delete` and `Replace` detach soft-deleted targets too, since they act on links rather than on live rows. Belongs-to is a single foreign key on the owner, not managed here — set that field and `Update` the owner instead; `Assoc` returns an error for it.
 

@@ -124,6 +124,10 @@ type Order struct {
 
 An anonymous embed of an unexported struct type flattens its exported fields the same way, so a shared `type base struct{ ID int64; CreatedAt time.Time }` embedded as `base` gives `id` and `created_at`. An embedded pointer to an unexported struct type (`*base`) is skipped: its fields can't be reached through a nil pointer.
 
+An embed may be a pointer (`*Timestamps`). When it is nil, its columns read and write as their zero values, except that a write stamping an `autocreatetime` or `autoupdatetime` field inside it first allocates the embed, so the timestamp is written.
+
+Every field maps to its own column: two fields that resolve to one column name, in any letter case — an outer field shadowing a promoted one, two explicit tags naming the same column, or an embed prefix that lands on an existing column — are a schema error naming both fields, reported before anything runs.
+
 A named struct field *without* the `embedded` tag is treated as an association, not an embed. A struct field with a [codec](field-codecs.md) (`codec:json`) is one column, embedded or not. An embed tagged `-` (`orm:"-"`, `db:"-"`, gorm `-`) is skipped entirely: none of its columns are mapped.
 
 ## The table name

@@ -20,7 +20,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 | Repository verb | Hooks fired |
 | --- | --- |
 | `Create` | the create set |
-| `CreateInBatches` | the create set, for every row: each batch runs every row's `Before*` hooks, then one multi-row `INSERT`, then every row's `After*` hooks |
+| `CreateInBatches` | the create set, for every row: each batch runs every row's `Before*` hooks, then one multi-row `INSERT`, then every row's `After*` hooks; on a `*liteorm.DB` a call of several batches runs in one transaction, so a hook error rolls back every batch |
 | `Upsert` | the create set, whether the row was inserted or updated (it is one statement) |
 | `Save` | the set of the write it runs: the create set when it inserts, the update set when it updates |
 | `FirstOrCreate` | `AfterFind` when a row is found; the create set when it inserts |

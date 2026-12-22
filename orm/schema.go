@@ -174,8 +174,8 @@ func (s *Schema) writeColumns(keep func(*Field) bool) []string {
 	return out
 }
 
-// schemaCache holds each type's resolved schema (or the error resolving it),
-// derived under the current naming configuration.
+// schemaCache holds each type's resolved schema, derived under the current
+// naming configuration.
 var schemaCache scan.GenCache[reflect.Type, schemaResult]
 
 type schemaResult struct {
@@ -204,10 +204,14 @@ func SchemaOfType(t reflect.Type) (*Schema, error) {
 	return schemaOf(t)
 }
 
+// schemaOf returns t's schema from the cache, building it on a miss. A failed
+// build is not cached: an error such as an unregistered codec clears once the
+// codec is registered, and a schema built before then would type its column
+// without the codec.
 func schemaOf(t reflect.Type) (*Schema, error) {
-	r := schemaCache.Get(t, func() schemaResult {
+	r := schemaCache.GetIf(t, func() (schemaResult, bool) {
 		s, err := buildSchema(t)
-		return schemaResult{s, err}
+		return schemaResult{s, err}, err == nil
 	})
 	return r.s, r.err
 }
@@ -347,6 +351,11 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		}
 	}
 	col := colPrefix + ci.Name
+	for _, prev := range s.Fields {
+		if strings.EqualFold(prev.Column, col) {
+			return fmt.Errorf("orm: model %s: fields %s and %s both map to column %q; give one a distinct column name", s.Type.Name(), fieldPath(s.Type, prev.Index), fieldPath(s.Type, idx), col)
+		}
+	}
 	notNull := (m.notNull || ci.PK) && !m.softDelete
 	goType := scan.GoTypeName(sf.Type)
 	// A codec stores its encoded representation, so the column type follows the
@@ -383,6 +392,20 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		s.SoftDelete = f
 	}
 	return nil
+}
+
+// fieldPath names the field at index in t by its Go path through any embedded
+// structs, such as "Base.Name".
+func fieldPath(t reflect.Type, index []int) string {
+	names := make([]string, len(index))
+	for i, x := range index {
+		for t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		f := t.Field(x)
+		names[i], t = f.Name, f.Type
+	}
+	return strings.Join(names, ".")
 }
 
 // softDeleteTypes are the accepted soft-delete field types: nullable times,

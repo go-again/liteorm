@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
+	"slices"
 
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqlgen"
@@ -60,10 +61,14 @@ func (a *Association[P, C]) qi(col string) string {
 	return string(a.sess.Dialect().QuoteIdent(nil, col))
 }
 
-// ownerKeyVal reads the owner's referenced-key value (the PK the relation joins on).
-func (a *Association[P, C]) ownerKeyVal() any {
+// ownerKeyVal reads the owner's referenced-key value (the PK the relation joins
+// on). A nil owner is an error naming op.
+func (a *Association[P, C]) ownerKeyVal(op string) (any, error) {
+	if a.owner == nil {
+		return nil, nilOwner[P](a.on(op))
+	}
 	f := a.ps.fieldByColumn(a.rel.OwnerKey)
-	return reflect.ValueOf(a.owner).Elem().FieldByIndex(f.Index).Interface()
+	return reflect.ValueOf(a.owner).Elem().FieldByIndex(f.Index).Interface(), nil
 }
 
 // on names op on this association for an error: "Append on User.Posts".
@@ -79,6 +84,9 @@ func (a *Association[P, C]) targetPKValues(op string, targets []*C) ([]any, erro
 	}
 	vals := make([]any, len(targets))
 	for i, t := range targets {
+		if t == nil {
+			return nil, nilTarget[C](a.on(op), i)
+		}
 		vals[i] = reflect.ValueOf(t).Elem().FieldByIndex(a.cs.PK.Index).Interface()
 	}
 	return vals, nil
@@ -117,7 +125,7 @@ func (a *Association[P, C]) linkTargets(op string, targets []*C) (ownerKey any, 
 // from the owner they have.
 func linkOwnerKey[P any](op string, kf *Field, owner *P) (any, error) {
 	if owner == nil {
-		return nil, fmt.Errorf("orm: %s: the owner is a nil *%s", op, reflect.TypeFor[P]())
+		return nil, nilOwner[P](op)
 	}
 	fv := reflect.ValueOf(owner).Elem().FieldByIndex(kf.Index)
 	if fv.IsZero() {
@@ -133,7 +141,7 @@ func linkKeys[C any](op string, kf *Field, targets []*C) ([]any, error) {
 	vals := make([]any, len(targets))
 	for i, t := range targets {
 		if t == nil {
-			return nil, fmt.Errorf("orm: %s: target %d is a nil *%s", op, i, reflect.TypeFor[C]())
+			return nil, nilTarget[C](op, i)
 		}
 		fv := reflect.ValueOf(t).Elem().FieldByIndex(kf.Index)
 		if fv.IsZero() {
@@ -142,6 +150,16 @@ func linkKeys[C any](op string, kf *Field, targets []*C) ([]any, error) {
 		vals[i] = fv.Interface()
 	}
 	return vals, nil
+}
+
+// nilOwner is the error for op handed a nil owner.
+func nilOwner[P any](op string) error {
+	return fmt.Errorf("orm: %s: the owner is a nil *%s", op, reflect.TypeFor[P]())
+}
+
+// nilTarget is the error for op handed a nil target at position i.
+func nilTarget[C any](op string, i int) error {
+	return fmt.Errorf("orm: %s: target %d is a nil *%s", op, i, reflect.TypeFor[C]())
 }
 
 // linkColumns are the columns of a target's row that point it at the owner: the
@@ -248,7 +266,9 @@ func (a *Association[P, C]) polymorphicWhere(where string, args []any) (string, 
 // owner, or a nil or zero-key target (named by its position), is an error
 // returned before anything is written. For has-many and has-one it also sets the
 // foreign key on the target structs; a foreign-key field whose type cannot hold
-// the owner's key is an error, again before anything is written.
+// the owner's key is an error, again before anything is written. More targets
+// than one statement can bind are linked in several statements, which on a
+// *liteorm.DB run in one transaction.
 func (a *Association[P, C]) Append(ctx context.Context, targets ...*C) error {
 	return a.link(ctx, "Append", targets)
 }
@@ -266,16 +286,25 @@ func (a *Association[P, C]) link(ctx context.Context, op string, targets []*C) e
 	}
 	d := a.sess.Dialect()
 	set := a.linkColumns(ownerKey)
-	up := sqlgen.Update{
-		Table: a.cs.Table,
-		Set:   set,
-		Where: []sqlgen.Expr{{SQL: inClause(d, a.cs.PK.Column, len(pkVals)), Args: pkVals}},
-	}
-	q, args, err := up.Build(d)
+	size := inListChunk(len(set))
+	err = atomically(ctx, a.sess, len(pkVals) > size, func(sess liteorm.Session) error {
+		for chunk := range slices.Chunk(pkVals, size) {
+			up := sqlgen.Update{
+				Table: a.cs.Table,
+				Set:   set,
+				Where: []sqlgen.Expr{{SQL: inClause(d, a.cs.PK.Column, len(chunk)), Args: chunk}},
+			}
+			q, args, err := up.Build(d)
+			if err != nil {
+				return err
+			}
+			if _, err := sess.ExecContext(ctx, q, args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		return err
-	}
-	if _, err := a.sess.ExecContext(ctx, q, args...); err != nil {
 		return err
 	}
 	for _, t := range targets {
@@ -288,33 +317,54 @@ func (a *Association[P, C]) link(ctx context.Context, op string, targets []*C) e
 
 // Delete unlinks the given targets from the owner. For many-to-many it removes
 // the junction rows; for has-many it nulls the target's foreign key (only for
-// rows that currently belong to this owner). It never deletes target rows.
+// rows that currently belong to this owner). It never deletes target rows. A nil
+// owner or a nil target (named by its position) is an error returned before
+// anything is written.
 func (a *Association[P, C]) Delete(ctx context.Context, targets ...*C) error {
 	if len(targets) == 0 {
 		return nil
 	}
+	ownerKey, err := a.ownerKeyVal("Delete")
+	if err != nil {
+		return err
+	}
 	if a.rel.Kind == RelManyToMany {
+		if i := slices.Index(targets, nil); i >= 0 {
+			return nilTarget[C](a.on("Delete"), i)
+		}
 		return Detach[P, C](ctx, a.sess, a.rel.GoName, a.owner, targets...)
 	}
 	pkVals, err := a.targetPKValues("Delete", targets)
 	if err != nil {
 		return err
 	}
-	ownerKey := a.ownerKeyVal()
 	d := a.sess.Dialect()
-	where := a.qi(a.rel.TargetKey) + " = ? AND " + inClause(d, a.cs.PK.Column, len(pkVals))
-	args := append([]any{ownerKey}, pkVals...)
-	where, args = a.polymorphicWhere(where, args)
-	up := sqlgen.Update{
-		Table: a.cs.Table,
-		Set:   a.detachSet(),
-		Where: []sqlgen.Expr{{SQL: where, Args: args}},
+	extra := 1 // the owner key
+	if a.rel.PolymorphicType != "" {
+		extra++
 	}
-	q, qargs, err := up.Build(d)
+	size := inListChunk(len(a.detachSet()) + extra)
+	err = atomically(ctx, a.sess, len(pkVals) > size, func(sess liteorm.Session) error {
+		for chunk := range slices.Chunk(pkVals, size) {
+			where := a.qi(a.rel.TargetKey) + " = ? AND " + inClause(d, a.cs.PK.Column, len(chunk))
+			args := append([]any{ownerKey}, chunk...)
+			where, args = a.polymorphicWhere(where, args)
+			up := sqlgen.Update{
+				Table: a.cs.Table,
+				Set:   a.detachSet(),
+				Where: []sqlgen.Expr{{SQL: where, Args: args}},
+			}
+			q, qargs, err := up.Build(d)
+			if err != nil {
+				return err
+			}
+			if _, err := sess.ExecContext(ctx, q, qargs...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		return err
-	}
-	if _, err := a.sess.ExecContext(ctx, q, qargs...); err != nil {
 		return err
 	}
 	a.clearTargets(targets)
@@ -322,9 +372,13 @@ func (a *Association[P, C]) Delete(ctx context.Context, targets ...*C) error {
 }
 
 // Clear unlinks every target from the owner: all junction rows for many-to-many,
-// or nulling the foreign key of every owned row for has-many.
+// or nulling the foreign key of every owned row for has-many. A nil owner is an
+// error.
 func (a *Association[P, C]) Clear(ctx context.Context) error {
-	ownerKey := a.ownerKeyVal()
+	ownerKey, err := a.ownerKeyVal("Clear")
+	if err != nil {
+		return err
+	}
 	d := a.sess.Dialect()
 	if a.rel.Kind == RelManyToMany {
 		del := sqlgen.Delete{
@@ -382,9 +436,12 @@ func (a *Association[P, C]) replace(ctx context.Context, targets []*C) error {
 
 // Count returns how many targets are currently linked to the owner. When the
 // target model has a soft-delete column, soft-deleted targets are not counted, so
-// Count agrees with what Load returns for the relation.
+// Count agrees with what Load returns for the relation. A nil owner is an error.
 func (a *Association[P, C]) Count(ctx context.Context) (int64, error) {
-	ownerKey := a.ownerKeyVal()
+	ownerKey, err := a.ownerKeyVal("Count")
+	if err != nil {
+		return 0, err
+	}
 	d := a.sess.Dialect()
 	pred, live := softDeletePredicate(d, a.cs, WithoutDeleted, "")
 	if a.rel.Kind == RelManyToMany {

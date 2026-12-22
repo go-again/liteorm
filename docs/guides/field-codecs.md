@@ -76,7 +76,7 @@ type Post struct {
 
 ## Notes
 
-- **Register before first use.** Codecs are resolved when a model's schema (or scan plan) is first built. Register them at `init` or early in startup, before the first query or `AutoMigrate`; the last registration for a name wins, so you can override a built-in.
+- **Register before first use.** Codecs are resolved when a model's schema (or scan plan) is first built. Register them at `init` or early in startup, before the first query or `AutoMigrate`; the last registration for a name wins, so you can override a built-in. A call made before a codec is registered fails, and the failure is not cached: once the codec is registered, the model resolves and its field uses it.
 - **NULL is preserved.** A nil-pointer field stores `NULL` rather than an encoded zero, and a `NULL` column decodes to the field's zero value — the codec is not invoked for either.
 - **Value columns only.** A codec on a primary-key field is a schema error: keys are matched raw in `WHERE` clauses, so an encoded key would never match. Foreign-key, join-table and polymorphic-type columns are written raw by the association code too, so keep codecs off them as well.
 - **`gob` trusts its input.** `encoding/gob` is not hardened against adversarial input, so use the `gob` codec only on columns that your own code writes; for data anyone else can write, use `json` or your own codec.

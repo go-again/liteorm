@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
+	"slices"
 	"time"
 
 	liteorm "liteorm.org"
@@ -169,24 +170,37 @@ func filterCols(cols []string, keep func(string) bool) []string {
 
 // setAutoTimes stamps time fields: an autoUpdateTime field is always set to now
 // (on create and on update); an autoCreateTime field is set only on create and
-// only when it is still zero, so a caller-provided value is preserved.
+// only when it is still zero, so a caller-provided value is preserved. A field
+// inside a nil embedded struct pointer is zero: the embed is allocated so the
+// field can be stamped.
 func setAutoTimes[T any](s *Schema, v *T, onCreate bool) {
 	now := time.Now().UTC()
 	rv := reflect.ValueOf(v).Elem()
 	for _, f := range s.Fields {
-		fv := rv.FieldByIndex(f.Index)
-		switch {
-		case f.AutoUpdate:
-			// always stamp
-		case onCreate && f.AutoCreate:
-			if !isZeroTimeField(fv) {
-				continue
-			}
-		default:
+		if !f.AutoUpdate && (!onCreate || !f.AutoCreate) {
+			continue
+		}
+		fv := allocFieldByIndex(rv, f.Index)
+		if !f.AutoUpdate && !isZeroTimeField(fv) {
 			continue
 		}
 		setTimeField(fv, now)
 	}
+}
+
+// allocFieldByIndex is reflect.Value.FieldByIndex that allocates each nil
+// embedded struct pointer on the path, so the field can be set.
+func allocFieldByIndex(v reflect.Value, index []int) reflect.Value {
+	for i, x := range index {
+		if i > 0 && v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				v.Set(reflect.New(v.Type().Elem()))
+			}
+			v = v.Elem()
+		}
+		v = v.Field(x)
+	}
+	return v
 }
 
 func isZeroTimeField(fv reflect.Value) bool {
@@ -249,7 +263,7 @@ func softDeleteSet[T any](s *Schema, v *T, deletedAt any) ([]sqlgen.SetClause, e
 // setSoftDeleted writes v's soft-delete state in memory: deletedAt marks it
 // deleted, and a zero deletedAt clears the field, marking it live.
 func setSoftDeleted[T any](s *Schema, v *T, deletedAt time.Time) {
-	fv := reflect.ValueOf(v).Elem().FieldByIndex(s.SoftDelete.Index)
+	fv := allocFieldByIndex(reflect.ValueOf(v).Elem(), s.SoftDelete.Index)
 	if deletedAt.IsZero() {
 		fv.SetZero()
 		return
@@ -351,7 +365,8 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	return out[0], nil
 }
 
-// GetByKeys fetches the rows whose primary key is one of keys, in a single query —
+// GetByKeys fetches the rows whose primary key is one of keys, in a single query
+// (one per chunk of keys when there are more than one statement can bind) —
 // the batch form of Get, honoring the same scopes (soft-delete scope and every
 // Where/Filter/Scopes on the Repo view, but not its OrderBy, Limit or Offset). It
 // requires a single-column primary key (a clear error on a composite key). Rows
@@ -368,13 +383,17 @@ func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
 	if len(keys) == 0 {
 		return nil, nil
 	}
-	q, err := r.viewBuilder(scopeFilter)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := q.Where(inClause(r.sess.Dialect(), s.PK.Column, len(keys)), keys...).All(ctx)
-	if err != nil {
-		return nil, err
+	var rows []T
+	for chunk := range slices.Chunk(keys, inListChunk(0)) {
+		q, err := r.viewBuilder(scopeFilter)
+		if err != nil {
+			return nil, err
+		}
+		got, err := q.Where(inClause(r.sess.Dialect(), s.PK.Column, len(chunk)), chunk...).All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, got...)
 	}
 	if err := fireAfterFind(ctx, r.sess, rows); err != nil {
 		return nil, err
@@ -408,7 +427,9 @@ func (r *Repo[T]) Find(ctx context.Context) ([]T, error) {
 
 // Update writes v's non-key columns to the row identified by its PK, firing
 // Before/AfterUpdate hooks. It returns liteorm.ErrNoRows when no row in the
-// soft-delete scope has that key. A nil v is an error.
+// soft-delete scope has that key. When there is no column to write (a model made
+// only of primary-key columns, or a Select/Omit that leaves none), it writes
+// nothing and succeeds if the row exists. A nil v is an error.
 func (r *Repo[T]) Update(ctx context.Context, v *T) error {
 	return r.update(ctx, "Update", v)
 }
@@ -444,6 +465,22 @@ func (r *Repo[T]) update(ctx context.Context, verb string, v *T) error {
 	where := pkWhere(r.sess.Dialect(), s, v)
 	if pred, ok := r.scopePredicate(s); ok { // don't update an out-of-scope (e.g. soft-deleted) row
 		where = append(where, sqlgen.Expr{SQL: pred})
+	}
+	if len(set) == 0 {
+		// Nothing to write (a model of key columns only, or a Select/Omit that
+		// leaves no updatable column): the row only has to exist.
+		q := query.Select[T](r.sess)
+		for _, e := range where {
+			q = q.Where(e.SQL, e.Args...)
+		}
+		exists, err := q.Exists(ctx)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return liteorm.ErrNoRows
+		}
+		return fireAfterUpdate(ctx, ev)
 	}
 	up := sqlgen.Update{Table: s.Table, Set: set, Where: where}
 	q, args, err := up.Build(r.sess.Dialect())
