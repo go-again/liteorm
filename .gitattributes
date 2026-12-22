@@ -1,0 +1,2 @@
+# Check text files out with LF line endings on every platform, so the golden files and generated sources compare byte for byte on Windows too.
+* text=auto eol=lf

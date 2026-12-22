@@ -1,5 +1,6 @@
 /.*
 !.gitignore
+!.gitattributes
 !.github
 !.golangci.yml
 /pl*.md

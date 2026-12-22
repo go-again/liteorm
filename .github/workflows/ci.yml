@@ -43,11 +43,14 @@ jobs:
       - name: test every module
         shell: bash
         run: |
+          # Test every module, then fail if any failed, so one run reports them all.
+          failed=()
           for m in $(bash .github/workflows/mods.sh); do
             echo "::group::test $m"
-            (cd "$m" && go test -count=1 -timeout 5m ./...)
+            (cd "$m" && go test -count=1 -timeout 5m ./...) || failed+=("$m")
             echo "::endgroup::"
           done
+          if [ ${#failed[@]} -gt 0 ]; then echo "::error::tests failed in: ${failed[*]}"; exit 1; fi
 
   # Race detector — linux/amd64 is enough; the locking surface is platform-
   # independent Go. checkptr is disabled (-race enables it) because modernc.org/libc
