@@ -15,7 +15,7 @@ Reach for a codec instead of a `sql.Scanner`/`driver.Valuer` when you do not wan
 | --- | --- | --- |
 | `json` | TEXT | a struct/map/slice field as JSON (a struct, `*struct` or `[]struct` field with a codec is one column, never an association) |
 | `gob` | BLOB | any gob-encodable value |
-| `unixtime` | INTEGER | a `time.Time` as Unix seconds |
+| `unixtime` | INTEGER | a `time.Time` as Unix seconds; zero `time.Time` ↔ `0`, nil or zero `*time.Time` → NULL |
 
 ```go
 type Document struct {

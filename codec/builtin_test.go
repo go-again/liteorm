@@ -102,3 +102,28 @@ func TestUnixTimeDecodeForms(t *testing.T) {
 		t.Errorf("Decode into *int = %v", err)
 	}
 }
+
+// TestUnixTimeZero: the zero time.Time is stored as 0 and 0 reads back as the
+// zero time.Time, so a zero field round-trips; a nil or zero *time.Time is
+// NULL.
+func TestUnixTimeZero(t *testing.T) {
+	c := builtin(t, "unixtime")
+	enc, err := c.Encode(time.Time{})
+	if err != nil || enc != int64(0) {
+		t.Fatalf("Encode(zero) = %v, %v; want 0", enc, err)
+	}
+	got := time.Now()
+	if err := c.Decode(enc, &got); err != nil || !got.IsZero() {
+		t.Errorf("Decode(0) = %v, %v; want the zero time.Time", got, err)
+	}
+	ptr := new(time.Time)
+	*ptr = time.Now()
+	if err := c.Decode(int64(0), &ptr); err != nil || ptr == nil || !ptr.IsZero() {
+		t.Errorf("Decode(0) into a pointer = %v, %v; want a pointer to the zero time.Time", ptr, err)
+	}
+	for _, v := range []*time.Time{nil, {}} {
+		if enc, err := c.Encode(v); err != nil || enc != nil {
+			t.Errorf("Encode(%v) = %v, %v; want NULL", v, enc, err)
+		}
+	}
+}
