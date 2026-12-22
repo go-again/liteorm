@@ -241,7 +241,7 @@ func TestSearchMethodNameCollision(t *testing.T) {
 	if err == nil {
 		t.Fatal("two method indexes named mc_fts: want an error")
 	}
-	for _, want := range []string{"mc_fts", "[Title]", "[Body]", "Named"} {
+	for _, want := range []string{"mc_fts", "[Title]", "[Body]", "WithName"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}
