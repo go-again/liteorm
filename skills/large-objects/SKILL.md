@@ -58,7 +58,7 @@ lob.Drop(ctx, db, f, "Content")             // free the content; resets the fiel
 - **Versioning:** `lob.NewVersion(…, lob.WithLabel("v1"))`, `lob.ListVersions`, `lob.OpenVersion(…, n)`, `lob.SetRetention(…, lob.Policy{KeepVersions: N})` / `lob.Prune`; default retention at allocate via `lob.WithVersioning(lob.Policy{…})`.
 - **Remote (quicSQL):** only `WriteFrom`/`ReadAll`/`Size`/`Drop` work over the wire; objects take the field's `lob` tag defaults, and a remote `WriteFrom` with `WithCompression`/`WithVersioning` returns `sqlite.ErrUnsupportedBackend`.
 - **Dedup:** tag `lob:"dedup"` (or `orm.WithLOBDedup`) → content-addressed block dedup for the store (store-wide, fixed at first open).
-- **Atomic row+content:** `lob.InTx(ctx, db, func(tx *lob.Tx) error { … })` runs ORM writes via `tx.Session()` and content via `lob.OpenTx`/`lob.WriteFromTx`/`lob.DropTx` on one transaction — they commit/roll back together, and a cancelled `ctx` still rolls back (a connection whose rollback fails is discarded, never reused). AutoMigrate first; pool > 1 conn (default).
+- **Atomic row+content:** `lob.InTx(ctx, db, func(tx *lob.Tx) error { … })` runs ORM writes via `tx.Session()` and content via `lob.OpenTx`/`lob.WriteFromTx`/`lob.DropTx` on one transaction (begun with `BEGIN IMMEDIATE`) — they commit/roll back together, and a cancelled `ctx` still rolls back (a connection whose rollback fails is discarded, never reused). A rollback restores each row's object-id field to its pre-transaction value, so retrying with the same struct is safe. AutoMigrate first; pool > 1 conn (default).
 
 ## Lifecycle & pitfalls
 

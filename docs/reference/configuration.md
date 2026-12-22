@@ -67,6 +67,8 @@ On the `database/sql` backends (SQLite, MySQL, SQL Server) the three values beco
 
 Each backend's `Open` takes the portable options above plus a connection argument that carries the backend's own configuration: a path or a `gosqlite.Config` for SQLite, a DSN for the server backends (TLS, timeouts, driver flags and Postgres pool sizing are DSN parameters; `WithPool` sizes the pool on every backend). [Connecting to a database](../guides/connecting.md) lists every entry point, including the encrypted, vault and wrapped SQLite variants, and [Backends](backends.md#opening-each-backend) the DSN shapes.
 
+On a local SQLite database (`Open`, `OpenConfig`, `OpenEncrypted`, `OpenEncryptedConfig` and the vault openers), a read-write transaction begins with `BEGIN IMMEDIATE` when `gosqlite.Config.TxLock` is empty; set it to `"deferred"` or `"exclusive"` to choose otherwise. A read-only transaction always begins deferred. See [SQLite's single-writer model](../guides/concurrency.md#sqlites-single-writer-model).
+
 ## Reading configuration back
 
 The constructed `*liteorm.DB` exposes what it was configured with, which is handy in middleware and tests:

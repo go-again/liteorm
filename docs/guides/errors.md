@@ -39,7 +39,7 @@ Not every backend can produce every sentinel. Test for the ones relevant to your
 | `ErrLockTimeout` | `SQLITE_BUSY`, `SQLITE_LOCKED` | `55P03` | `1205`, `3572` | `1222` |
 | `ErrReadOnly` | `SQLITE_READONLY` and its extended codes | `25006` | `1792`, `1836`, `1874`, `1290` (`--read-only`, `--super-read-only`) | `3906` |
 
-SQLite reports a busy database in two ways. `SQLITE_BUSY_SNAPSHOT` means a transaction that started by reading in WAL mode tried to write after another connection committed; only re-running the whole transaction resolves it, so it is `ErrSerialization`. Any other `SQLITE_BUSY` or `SQLITE_LOCKED` means a lock was still held when the busy timeout ran out, so it is `ErrLockTimeout`.
+SQLite reports a busy database in two ways. `SQLITE_BUSY_SNAPSHOT` means a transaction that started by reading in WAL mode tried to write after another connection committed; only re-running the whole transaction resolves it, so it is `ErrSerialization`. It arises only with the deferred transaction lock: `sqlite.Open` begins read-write transactions with `BEGIN IMMEDIATE`, which takes the write lock up front. Any other `SQLITE_BUSY` or `SQLITE_LOCKED` means a lock was still held when the busy timeout ran out, so it is `ErrLockTimeout`.
 
 On SQL Server, `ErrSerialization` comes from a transaction under `SNAPSHOT` isolation: `3960` means it tried to update a row that another transaction changed and committed after the snapshot began, and `3961` means another transaction changed the definition of a table it reads. SQL Server rolls the transaction back in both cases; run the whole transaction again.
 

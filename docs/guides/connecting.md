@@ -21,7 +21,7 @@ Always `defer db.Close()` once you have a handle, and check the error. Every bac
 
 ## SQLite
 
-The SQLite backend wraps the pure-Go driver [gosqlite.org](https://pkg.go.dev/gosqlite.org) — no cgo, so you cross-compile with plain `go build` and ship static binaries. `Open` applies a production pragma preset (WAL, a busy timeout, foreign keys on) and takes a filesystem path:
+The SQLite backend wraps the pure-Go driver [gosqlite.org](https://pkg.go.dev/gosqlite.org) — no cgo, so you cross-compile with plain `go build` and ship static binaries. `Open` applies a production pragma preset (WAL, a busy timeout, foreign keys on), begins read-write transactions with `BEGIN IMMEDIATE`, and takes a filesystem path:
 
 ```go
 import "liteorm.org/dialect/sqlite"
