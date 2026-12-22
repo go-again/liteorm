@@ -316,11 +316,11 @@ func (a *Association[P, C]) link(ctx context.Context, op string, targets []*C) e
 	return nil
 }
 
-// Delete unlinks the given targets from the owner. For many-to-many it removes
-// the junction rows; for has-many it nulls the target's foreign key (only for
-// rows that currently belong to this owner). It never deletes target rows. A nil
-// owner or a nil target (named by its position) is an error returned before
-// anything is written.
+// Delete detaches the given targets from the owner; it never deletes a target
+// row (use Repo.Delete for that). For many-to-many it removes the junction
+// rows; for has-many and has-one it nulls the target's foreign key (only for
+// rows that currently belong to this owner). A nil owner or a nil target (named
+// by its position) is an error returned before anything is written.
 func (a *Association[P, C]) Delete(ctx context.Context, targets ...*C) error {
 	if len(targets) == 0 {
 		return nil
@@ -372,9 +372,9 @@ func (a *Association[P, C]) Delete(ctx context.Context, targets ...*C) error {
 	return nil
 }
 
-// Clear unlinks every target from the owner: all junction rows for many-to-many,
-// or nulling the foreign key of every owned row for has-many. A nil owner is an
-// error.
+// Clear detaches every target from the owner, deleting no target row: it
+// removes all junction rows for many-to-many, or nulls the foreign key of every
+// owned row for has-many and has-one. A nil owner is an error.
 func (a *Association[P, C]) Clear(ctx context.Context) error {
 	ownerKey, err := a.ownerKeyVal("Clear")
 	if err != nil {

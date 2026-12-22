@@ -8,13 +8,12 @@ import (
 	liteorm "liteorm.org"
 )
 
-// Event is the narrow, explicit handle passed to a hook — the executing session and
-// the typed model. It is not a mutable shared *DB: control flow and capabilities
-// are visible at the signature, and hook errors propagate and abort (they are
-// never swallowed).
+// Event is the handle passed to a hook: the executing session and the typed
+// model. A hook's error is returned by the operation that fired it, which
+// stops there: a Before hook's error leaves the row unwritten.
 type Event[T any] struct {
-	Sess  liteorm.Session
-	Model *T
+	Sess  liteorm.Session // the session the operation runs on: a transaction when it runs in one
+	Model *T              // the model being written or read; a Before hook's changes to it are written
 	// Columns is the set of columns the write touches — the resolved write set
 	// after any Select/Omit. It is populated on the create and update paths
 	// (Create, Update, Upsert, CreateInBatches, and Restore's soft-delete column
@@ -39,31 +38,46 @@ type Event[T any] struct {
 // Before/AfterCreate / Before/AfterUpdate); AfterFind fires after a read
 // hydrates a row, on the orm repository read paths.
 type (
+	// BeforeCreateHook fires before a row is inserted (Create, CreateInBatches,
+	// Upsert, and the insert of Save and FirstOrCreate), after BeforeSave.
 	BeforeCreateHook[T any] interface {
 		BeforeCreate(ctx context.Context, ev *Event[T]) error
 	}
+	// AfterCreateHook fires after a row is inserted, before AfterSave.
 	AfterCreateHook[T any] interface {
 		AfterCreate(ctx context.Context, ev *Event[T]) error
 	}
+	// BeforeUpdateHook fires before a row is updated (Update, Updates, Restore
+	// and the update of Save), after BeforeSave.
 	BeforeUpdateHook[T any] interface {
 		BeforeUpdate(ctx context.Context, ev *Event[T]) error
 	}
+	// AfterUpdateHook fires after a row is updated, before AfterSave.
 	AfterUpdateHook[T any] interface {
 		AfterUpdate(ctx context.Context, ev *Event[T]) error
 	}
+	// BeforeDeleteHook fires before a row is deleted by Delete or ForceDelete,
+	// a soft delete included.
 	BeforeDeleteHook[T any] interface {
 		BeforeDelete(ctx context.Context, ev *Event[T]) error
 	}
+	// AfterDeleteHook fires after a row is deleted by Delete or ForceDelete, a
+	// soft delete included.
 	AfterDeleteHook[T any] interface {
 		AfterDelete(ctx context.Context, ev *Event[T]) error
 	}
+	// BeforeSaveHook fires before every insert and update, before the
+	// create- or update-specific hook (BeforeCreate or BeforeUpdate).
 	BeforeSaveHook[T any] interface {
 		BeforeSave(ctx context.Context, ev *Event[T]) error
 	}
+	// AfterSaveHook fires after every insert and update, after the create- or
+	// update-specific hook (AfterCreate or AfterUpdate).
 	AfterSaveHook[T any] interface {
 		AfterSave(ctx context.Context, ev *Event[T]) error
 	}
-	// AfterFindHook fires after a read hydrates a row. It must not issue a read
+	// AfterFindHook fires after a read hydrates a row (Get, GetByKeys, First,
+	// Find, FindInBatches, and a row FirstOrCreate or FirstOrInit finds). It must not issue a read
 	// of the same type T through ev.Sess (e.g. orm.NewRepo[T](ev.Sess).Get) —
 	// that re-enters AfterFind and recurses without bound.
 	AfterFindHook[T any] interface {

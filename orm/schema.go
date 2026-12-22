@@ -101,13 +101,13 @@ type Field struct {
 // the target's columns as its Repo reads do. For many-to-many, JoinTable links
 // OwnerKey<-OwnerFK and TargetFK->TargetKey, loaded in one JOIN query.
 type Relation struct {
-	GoName     string
-	Kind       RelKind
-	Target     reflect.Type
-	OwnerKey   string
-	TargetKey  string
-	Index      []int
-	Constraint bool // belongs-to: emit an FK constraint (opt-in via `constraint:fk`)
+	GoName     string       // the relation field's Go name
+	Kind       RelKind      // has-many, belongs-to, many-to-many or has-one
+	Target     reflect.Type // the target model's struct type
+	OwnerKey   string       // the owner's join column
+	TargetKey  string       // the target's join column
+	Index      []int        // the relation field's index path in the owner struct
+	Constraint bool         // belongs-to: emit an FK constraint (opt-in via `constraint:fk`)
 
 	// many-to-many only:
 	JoinTable string
@@ -118,8 +118,8 @@ type Relation struct {
 	// (PolymorphicType) constrained to PolymorphicValue, so one table can be owned
 	// by several owner types. TargetKey is then the owner-id column. Empty for a
 	// non-polymorphic relation.
-	PolymorphicType  string
-	PolymorphicValue string
+	PolymorphicType  string // the target's owner-type column
+	PolymorphicValue string // the value PolymorphicType holds for this owner
 }
 
 // Schema is a model's resolved metadata. The value returned by SchemaOf /
@@ -128,13 +128,13 @@ type Relation struct {
 // unsupported. To change LOB chunk size / compression per database, pass
 // AutoMigrate's WithLOBChunkSize / WithLOBCompression options instead.
 type Schema struct {
-	Type       reflect.Type
-	Table      string
-	Fields     []*Field
-	PKs        []*Field // the primary-key columns, in declaration order (composite = >1)
-	PK         *Field   // the single PK when there is exactly one; nil for a composite key
-	SoftDelete *Field
-	Relations  map[string]*Relation
+	Type       reflect.Type         // the model's struct type
+	Table      string               // the table name
+	Fields     []*Field             // the scalar columns, in declaration order through embeds
+	PKs        []*Field             // the primary-key columns, in declaration order (composite = >1)
+	PK         *Field               // the single PK when there is exactly one; nil for a composite key
+	SoftDelete *Field               // the soft-delete column; nil for a model without one
+	Relations  map[string]*Relation // the associations, by Go field name
 	// SearchIndexes are the model's full-text / vector sidecars, collected from
 	// `vector`/`fts` struct tags and the optional SearchIndexes method. Empty for
 	// a model with no search indexes.

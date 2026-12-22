@@ -74,7 +74,7 @@ repo := orm.NewRepo[Post](sess)
 | `Delete(ctx, *v)` | Soft delete (sets `deleted_at` in the row and in `*v`, so AfterDelete sees it) if the model has a soft-delete column, else hard DELETE. Fires Before/AfterDelete. Returns `ErrNoRows` if no row matches. |
 | `ForceDelete(ctx, *v)` | Always a hard DELETE. |
 | `Restore(ctx, *v)` | Un-soft-delete: clears `deleted_at` (row and `*v`) for the row by PK (reaches the deleted row) and bumps the autoUpdate time in the same UPDATE, fires Before/AfterUpdate; `ErrNoRows` if none; errors without a soft-delete column. |
-| `Select(cols...)` / `Omit(cols...)` | Return a Repo view whose writes touch only / never the named columns (PK + auto-times still managed); an unknown name makes the write error. |
+| `Select(cols...)` / `Omit(cols...)` | Return a Repo view whose writes touch only / never the named columns (PK + auto-times still managed); an unknown name makes the write error. Writes only: reads through the view load every column (project a read with `query.Select[T](sess).Project(...)`). |
 | `Where/Filter/OrderBy/Limit/Offset` | Compose a read scope onto every read (delegates to the query builder). Get/GetByKeys apply only Where/Filter/Scopes; FirstOrCreate/FirstOrInit add OrderBy. |
 | `First/Count/Exists(ctx)` | Read finishers honoring the composed + soft-delete scopes. |
 | `Scopes(scopes...)` | Apply reusable `orm.Scope[T]` filters (gorm Scopes). |
@@ -129,12 +129,12 @@ Write a relation whose FK is not on the owner (has-many, has-one, or many-to-man
 rel, _ := orm.Assoc[Post, Tag](sess, "Tags", &post)
 _ = rel.Append(ctx, &goTag, &dbTag) // m2m: insert junction rows (idempotent, transaction-safe)
 n, _ := rel.Count(ctx)
-_ = rel.Delete(ctx, &goTag)         // m2m: remove links; has-many: null the FK
+_ = rel.Delete(ctx, &goTag)         // detach, never delete the row: m2m removes links; has-many nulls the FK
 _ = rel.Replace(ctx, &dbTag)        // set becomes exactly the args (atomic on a *DB)
 _ = rel.Clear(ctx)
 ```
 
-Owner and targets must already exist: `Append`, `Replace` and `orm.Attach` return an error, before writing anything, when the owner or a target is nil or its key is zero; `Delete`, `Clear`, `Count` and `orm.Detach` return an error on a nil owner or nil target. A has-many/has-one `Append`/`Delete` over more than ~900 targets is split into several statements, run in one transaction on a `*liteorm.DB`. For has-many/has-one, `Append` sets each target's FK to the owner; `Delete`/`Clear` detach by nulling the FK (column must be nullable), never deleting target rows. `Clear`/`Delete`/`Replace` detach soft-deleted targets too. `Replace` runs in its own transaction on a `*liteorm.DB` (a failed append keeps the old links) and on the caller's transaction otherwise. For has-one (to-one) `Replace` is the natural setter. Belongs-to is a single FK on the owner — set the field and `Update` the owner; `Assoc` errors on it. For a **polymorphic** relation, `Append` also stamps `owner_type` and `Delete`/`Clear`/`Count` are scoped to it (one owner type never touches another's rows). `orm.Attach`/`orm.Detach` are the lower-level m2m link/unlink primitives `Append`/`Delete` build on.
+Owner and targets must already exist: `Append`, `Replace` and `orm.Attach` return an error, before writing anything, when the owner or a target is nil or its key is zero; `Delete`, `Clear`, `Count` and `orm.Detach` return an error on a nil owner or nil target. A write that takes several statements runs in one transaction on a `*liteorm.DB` (a rejected link leaves none): an m2m `Append`/`Attach`/`Detach` of several targets (one statement per link), and a has-many/has-one `Append`/`Delete` over more than ~900 targets. For has-many/has-one, `Append` sets each target's FK to the owner; `Delete`/`Clear` detach by nulling the FK (column must be nullable), never deleting target rows. `Clear`/`Delete`/`Replace` detach soft-deleted targets too. `Replace` runs in its own transaction on a `*liteorm.DB` (a failed append keeps the old links) and on the caller's transaction otherwise. For has-one (to-one) `Replace` is the natural setter. Belongs-to is a single FK on the owner — set the field and `Update` the owner; `Assoc` errors on it. For a **polymorphic** relation, `Append` also stamps `owner_type` and `Delete`/`Clear`/`Count` are scoped to it (one owner type never touches another's rows). `orm.Attach`/`orm.Detach` are the lower-level m2m link/unlink primitives `Append`/`Delete` build on.
 
 ## Hooks
 

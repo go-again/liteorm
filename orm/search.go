@@ -108,7 +108,7 @@ const (
 // search helpers all read it. The zero value is not useful — construct one with
 // [FullTextIndex] or [VectorIndex].
 type SearchIndex struct {
-	Kind dialect.SearchKind
+	Kind dialect.SearchKind // full-text or vector
 	// Name is the sidecar table name. Empty means the default: <table>_fts for a
 	// full-text index, <table>_vec for a vector index. With more than one index of
 	// the same kind on a model, give each an explicit name.
@@ -262,7 +262,7 @@ func resolveSearchIndexes(t reflect.Type, s *Schema) ([]SearchIndex, error) {
 			return fmt.Errorf("orm: model %s has two search indexes named %q — give each an explicit name", t.Name(), ix.Name)
 		}
 		if prev, dup := fromMethod[ix.Name]; dup {
-			return fmt.Errorf("orm: model %s: SearchIndexes declares two indexes resolving to sidecar %q (%s and %s) — give one a distinct name with .Named(...)",
+			return fmt.Errorf("orm: model %s: SearchIndexes declares two indexes resolving to sidecar %q (%s and %s) — give one a distinct name with .WithName(...)",
 				t.Name(), ix.Name, describeSearchIndex(prev), describeSearchIndex(ix))
 		}
 		if method {

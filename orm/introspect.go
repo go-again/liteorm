@@ -27,9 +27,9 @@ type ColumnInfo struct {
 // ForeignKey describes one foreign-key column discovered from the live catalog:
 // FromColumn (in the referencing table) references RefTable(RefColumn).
 type ForeignKey struct {
-	FromColumn string
-	RefTable   string
-	RefColumn  string
+	FromColumn string // the referencing column
+	RefTable   string // the referenced table
+	RefColumn  string // the referenced column
 }
 
 // IntrospectTables lists the base tables of the connected database via the
@@ -210,7 +210,7 @@ type IndexInfo struct {
 	// Columns are the key columns in order. An expression key part that is not
 	// a plain column appears as "(<expression>)".
 	Columns []string
-	Unique  bool
+	Unique  bool // a unique index
 	// Where is the partial-index predicate as the catalog reports it, empty for
 	// a full index. On MySQL, a functional index whose every key part is
 	// CASE WHEN <c> IS NULL THEN <col> ELSE NULL END — the shape AutoMigrate
@@ -329,9 +329,9 @@ func tryIntrospect(ctx context.Context, sess liteorm.Session, table string) ([]C
 // table. From is the live (catalog) type, To is the model's type. Type changes are
 // always reviewable-only — never auto-applied.
 type ColumnChange struct {
-	Column string
-	From   string
-	To     string
+	Column string // the column name
+	From   string // the live (catalog) type
+	To     string // the model's type
 }
 
 // IndexChange is a live index the model supersedes: one with the model index's
@@ -346,7 +346,7 @@ type IndexChange struct {
 
 // Changes is a schema diff between the model T and the live table.
 type Changes struct {
-	Table   string
+	Table   string         // the model's table
 	Added   []*Field       // in the model, missing in the DB (additive)
 	Removed []ColumnInfo   // in the DB, missing from the model (destructive to drop); Name and Type only
 	Changed []ColumnChange // present on both sides with a different type (reviewable)

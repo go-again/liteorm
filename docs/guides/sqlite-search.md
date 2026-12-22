@@ -18,8 +18,8 @@ type Article struct {
 
 func (Article) SearchIndexes() []orm.SearchIndex {
 	return []orm.SearchIndex{
-		orm.FullText("Title", "Body"),
-		orm.Vector("Embedding", 384).WithMetric(orm.Cosine),
+		orm.FullTextIndex("Title", "Body"),
+		orm.VectorIndex("Embedding", 384).WithMetric(orm.Cosine),
 	}
 }
 ```
@@ -64,7 +64,7 @@ Any other key is an error naming the field and the key, so a misspelt option fai
 
 The `encoding` decides how the sidecar stores each vector. With hook sync, the ORM write path quantizes the model's `[]float32` into an `int8` or `bit` sidecar itself. A trigger copies the base-table column into the sidecar unchanged, so an `int8` or `bit` index in trigger mode expects that column to hold vectors already encoded in the sidecar's format.
 
-When both are present, a method index replaces a tag index with the same sidecar name. Within the method, sidecar names must be unique: two indexes resolving to one name — two `orm.FullText(...)` without `.Named(...)`, which both default to `<table>_fts` — are an error naming both. Give each extra index its own name with `.Named(...)`.
+When both are present, a method index replaces a tag index with the same sidecar name. Within the method, sidecar names must be unique: two indexes resolving to one name — two `orm.FullTextIndex(...)` without `.WithName(...)`, which both default to `<table>_fts` — are an error naming both. Give each extra index its own name with `.WithName(...)`.
 
 ### How writes stay in sync
 
