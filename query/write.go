@@ -96,7 +96,7 @@ func (u *UpdateBuilder[T]) resolved() (sqlgen.Update, error) {
 		return up, err
 	}
 	up.Where = where
-	if err := requireWhere[T]("UPDATE", up.Where); err != nil {
+	if err := requireWhere[T]("UPDATE", u.up.Where, u.preds); err != nil {
 		return up, err
 	}
 	return up, nil
@@ -167,7 +167,7 @@ func (b *DeleteBuilder[T]) resolved() (sqlgen.Delete, error) {
 		return del, err
 	}
 	del.Where = where
-	if err := requireWhere[T]("DELETE", del.Where); err != nil {
+	if err := requireWhere[T]("DELETE", b.del.Where, b.preds); err != nil {
 		return del, err
 	}
 	return del, nil
@@ -245,12 +245,22 @@ func returningRows[T any](ctx context.Context, sess liteorm.Session, w writeBuil
 }
 
 // requireWhere refuses a WHERE-less UPDATE/DELETE — a guard against an accidental
-// whole-table write. An explicit Where("1 = 1") opts in.
-func requireWhere[T any](verb string, where []sqlgen.Expr) error {
-	if len(where) == 0 {
+// whole-table write. Typed filters that are all true for every row (an empty
+// And, NOT IN of an empty list) count as no WHERE, so an empty filter list never
+// writes the whole table. An explicit raw Where("1 = 1") opts in.
+func requireWhere[T any](verb string, raw []sqlgen.Expr, preds []Predicate) error {
+	if len(raw) > 0 {
+		return nil
+	}
+	if len(preds) == 0 {
 		return fmt.Errorf("query: refusing a WHERE-less %s on %q — add a Where/Filter (use Where(\"1 = 1\") to affect every row on purpose)", verb, tableName[T]())
 	}
-	return nil
+	for _, p := range preds {
+		if p.truth != truthAlways {
+			return nil
+		}
+	}
+	return fmt.Errorf("query: refusing a %s on %q whose filters match every row — add a Where/Filter that selects rows (use Where(\"1 = 1\") to affect every row on purpose)", verb, tableName[T]())
 }
 
 // outputTypes returns, on an OUTPUT dialect, the SQL type of each returned

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	liteorm "liteorm.org"
@@ -147,6 +148,7 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 	if err != nil {
 		return err
 	}
+	conflict.SoftDeleteColumn = liveRowsConflictColumn(s, oc.Columns)
 	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
 	if err := fireBeforeCreate(ctx, ev); err != nil {
 		return err
@@ -161,6 +163,34 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 		return err
 	}
 	return fireAfterCreate(ctx, ev)
+}
+
+func init() {
+	scan.SetLiveRowsConflict(func(t reflect.Type, cols []string) string {
+		s, err := SchemaOfType(t)
+		if err != nil {
+			return ""
+		}
+		return liveRowsConflictColumn(s, cols)
+	})
+}
+
+// liveRowsConflictColumn returns s's soft-delete column when cols are exactly
+// the columns, in any order, of one of its live-rows-only unique indexes, and ""
+// otherwise. An upsert on those columns limits its conflict target to the live
+// rows, the rows that index constrains.
+func liveRowsConflictColumn(s *Schema, cols []string) string {
+	if s.SoftDelete == nil {
+		return ""
+	}
+	for _, ix := range s.Indexes {
+		if ix.LiveRowsOnly && len(ix.Columns) == len(cols) && !slices.ContainsFunc(cols, func(c string) bool {
+			return !slices.ContainsFunc(ix.Columns, func(ic string) bool { return strings.EqualFold(ic, c) })
+		}) {
+			return s.SoftDelete.Column
+		}
+	}
+	return ""
 }
 
 // upsertConflict resolves oc against the written columns: a DoNothing spec

@@ -9,7 +9,8 @@ import (
 
 // Intersect appends other as an INTERSECT arm (rows in both; duplicates removed).
 // IntersectAll keeps duplicates. Like Union, other must produce the same column
-// shape; the receiver's ORDER BY/LIMIT apply to the whole compound. INTERSECT is
+// shape; the receiver's ORDER BY/LIMIT apply to the whole compound, and an arm
+// with its own is a build error. INTERSECT is
 // gated by FeatIntersectExcept (unsupported on MySQL — a clear build error there).
 func (b *SelectBuilder[T]) Intersect(other *SelectBuilder[T]) *SelectBuilder[T] {
 	return b.compound(other, sqlgen.SetIntersect, false)
@@ -35,11 +36,23 @@ func (b *SelectBuilder[T]) compound(other *SelectBuilder[T], op sqlgen.SetOp, al
 		}
 		return b
 	}
-	if sel.Lock != nil && b.buildErr == nil {
-		// A compound arm's ORDER BY/LIMIT/locking don't render (only the receiver's
-		// tail applies to the whole compound); reject a per-arm lock rather than
-		// silently drop it.
-		b.buildErr = fmt.Errorf("query: a row lock cannot be set on a %s arm — apply it to the whole compound", op)
+	// An arm renders only its SELECT…HAVING core: the receiver's ORDER BY,
+	// LIMIT, OFFSET and lock apply to the whole compound, and its WITH heads the
+	// whole statement. Reject an arm that carries its own rather than silently
+	// drop it.
+	var armErr error
+	switch {
+	case sel.Lock != nil:
+		armErr = fmt.Errorf("query: a row lock cannot be set on a %s arm — apply it to the whole compound", op)
+	case len(sel.OrderBy) > 0 || sel.HasLimit || sel.HasOffset:
+		armErr = fmt.Errorf("query: a %s arm cannot carry its own ORDER BY, LIMIT or OFFSET — apply them to the whole compound", op)
+	case len(sel.With) > 0:
+		armErr = fmt.Errorf("query: a %s arm cannot carry its own WITH — declare the common table expression on the receiver", op)
+	}
+	if armErr != nil {
+		if b.buildErr == nil {
+			b.buildErr = armErr
+		}
 		return b
 	}
 	if op != sqlgen.SetUnion {

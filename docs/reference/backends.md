@@ -77,6 +77,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | Array column + operators | `FeatArray` | — | yes | — | — |
 | Identity / autoincrement | `FeatIdentity` | `AUTOINCREMENT` (not flagged) | `SERIAL`/`IDENTITY` | `AUTO_INCREMENT` | `IDENTITY` |
 | `OFFSET`/`FETCH` pagination | `FeatOffsetFetch` | — (`LIMIT`/`OFFSET`) | — (`LIMIT`/`OFFSET`) | — (`LIMIT`/`OFFSET`) | yes |
+| `OFFSET` needs a `LIMIT` (an offset alone renders the largest `LIMIT`) | `FeatOffsetRequiresLimit` | yes | — | yes | — |
 | Row locking (`FOR UPDATE`/`SHARE`, `SKIP LOCKED`) | `FeatRowLocking` | — | yes | yes | — |
 | `DISTINCT ON` | `FeatDistinctOn` | — | yes | — | — |
 | `INTERSECT` / `EXCEPT` | `FeatIntersectExcept` | yes | yes | — | yes |

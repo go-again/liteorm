@@ -131,7 +131,7 @@ func TestTerminalStatements(t *testing.T) {
 		{"Count", scalar(int64(7)), func(b *SelectBuilder[tuser]) (any, error) { return b.Count(ctx) },
 			`SELECT count(*)` + where, int64(7)},
 		{"Count grouped", scalar(int64(3)), func(b *SelectBuilder[tuser]) (any, error) { return b.GroupBy("age").Count(ctx) },
-			`SELECT count(*) FROM (SELECT "users"."id", "users"."name", "users"."age", "users"."email"` + where + ` GROUP BY age) AS _cnt`, int64(3)},
+			`SELECT count(*) FROM (SELECT "users"."id", "users"."name", "users"."age", "users"."email"` + where + ` GROUP BY age) AS "_cnt"`, int64(3)},
 		{"Count no rows", func(string, []any) *fakeRows { return &fakeRows{} }, func(b *SelectBuilder[tuser]) (any, error) { return b.Count(ctx) },
 			`SELECT count(*)` + where, int64(0)},
 		{"Exists", scalar(int64(1)), func(b *SelectBuilder[tuser]) (any, error) { return b.Exists(ctx) },

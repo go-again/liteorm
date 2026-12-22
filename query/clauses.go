@@ -78,6 +78,9 @@ type Expr struct {
 	cols   []string
 	err    error // a construction error (e.g. an invalid scalar subquery), surfaced by Into
 	render func(d dialect.Dialect) (string, []any)
+	// subs are the subqueries the expression renders, each built for the
+	// query's dialect before it renders (see Predicate.subs).
+	subs []Subquery
 }
 
 // plainExpr makes an Expr that renders s with no binds.
@@ -158,6 +161,9 @@ func clauseExpr[T any](f Expr, what string, cols map[string]bool, d dialect.Dial
 	if err := unknownCol[T](cols, f.cols...); err != nil {
 		return "", err
 	}
+	if err := buildSubqueries(f.subs, d); err != nil {
+		return "", err
+	}
 	s, args := f.render(d)
 	if len(args) > 0 {
 		return "", fmt.Errorf("query: a parameterized expression is not supported in %s", what)
@@ -204,6 +210,7 @@ func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) 
 		return nil, fmt.Errorf("query: Into requires at least one projection expression")
 	}
 	cols := columnSet[T]()
+	d := b.sess.Dialect()
 	for _, f := range proj {
 		if f.err != nil {
 			return nil, f.err
@@ -211,8 +218,10 @@ func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) 
 		if err := unknownCol[T](cols, f.cols...); err != nil {
 			return nil, err
 		}
+		if err := buildSubqueries(f.subs, d); err != nil {
+			return nil, err
+		}
 	}
-	d := b.sess.Dialect()
 	exprs := make([]sqlgen.Expr, len(proj))
 	for i, f := range proj {
 		s, a := f.render(d)

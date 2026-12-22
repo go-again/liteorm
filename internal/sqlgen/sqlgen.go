@@ -7,6 +7,7 @@
 package sqlgen
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -292,12 +293,19 @@ func appendAndList(b []byte, d dialect.Dialect, keyword string, exprs []Expr, n 
 // appendTail renders ORDER BY / LIMIT / OFFSET / locking, which bind to the whole
 // compound.
 func (s Select) appendTail(b []byte, d dialect.Dialect) []byte {
-	if len(s.OrderBy) > 0 {
+	switch {
+	case len(s.OrderBy) > 0:
 		b = append(b, " ORDER BY "...)
 		b = append(b, strings.Join(s.OrderBy, ", ")...)
-	} else if (s.HasLimit || s.HasOffset) && d.Features().Has(dialect.FeatOffsetFetch) {
-		// OFFSET…FETCH requires an ORDER BY (MSSQL); use a no-op order when none given.
-		b = append(b, " ORDER BY (SELECT NULL)"...)
+	case (s.HasLimit || s.HasOffset) && d.Features().Has(dialect.FeatOffsetFetch):
+		// OFFSET…FETCH requires an ORDER BY. A DISTINCT or compound select may
+		// order only by its select-list items, so it is ordered by the first one;
+		// any other select takes a no-op order.
+		if s.Distinct || len(s.DistinctOn) > 0 || len(s.Union) > 0 {
+			b = append(b, " ORDER BY 1"...)
+		} else {
+			b = append(b, " ORDER BY (SELECT NULL)"...)
+		}
 	}
 	b = appendLimitOffset(b, d, s.HasLimit, s.Limit, s.HasOffset, s.Offset)
 	return appendLock(b, s.Lock)
@@ -321,9 +329,18 @@ func appendLock(b []byte, lock *Lock) []byte {
 	return b
 }
 
+// maxRowCount is the row count that stands for "every row" where a count must
+// be written: the largest signed 64-bit integer, which every dialect accepts as
+// a LIMIT or an OFFSET.
+const maxRowCount = math.MaxInt64
+
 // appendLimitOffset renders LIMIT/OFFSET, switching to OFFSET..FETCH for
 // dialects that advertise FeatOffsetFetch (MSSQL). Bounds are inlined as
-// integer literals (safe, and the common convention).
+// integer literals (safe, and the common convention); the builder rejects a
+// negative one. A zero limit returns no rows on every dialect: OFFSET..FETCH
+// rejects FETCH NEXT 0, so it skips past every row instead. An offset with no
+// limit, on a dialect whose OFFSET must follow a LIMIT
+// (FeatOffsetRequiresLimit), takes the largest LIMIT.
 func appendLimitOffset(b []byte, d dialect.Dialect, hasLimit bool, limit int, hasOffset bool, offset int) []byte {
 	if d.Features().Has(dialect.FeatOffsetFetch) {
 		if !hasLimit && !hasOffset {
@@ -332,6 +349,11 @@ func appendLimitOffset(b []byte, d dialect.Dialect, hasLimit bool, limit int, ha
 		off := 0
 		if hasOffset {
 			off = offset
+		}
+		if hasLimit && limit == 0 {
+			b = append(b, " OFFSET "...)
+			b = strconv.AppendInt(b, maxRowCount, 10)
+			return append(b, " ROWS"...)
 		}
 		b = append(b, " OFFSET "...)
 		b = strconv.AppendInt(b, int64(off), 10)
@@ -343,9 +365,13 @@ func appendLimitOffset(b []byte, d dialect.Dialect, hasLimit bool, limit int, ha
 		}
 		return b
 	}
-	if hasLimit {
+	switch {
+	case hasLimit:
 		b = append(b, " LIMIT "...)
 		b = strconv.AppendInt(b, int64(limit), 10)
+	case hasOffset && d.Features().Has(dialect.FeatOffsetRequiresLimit):
+		b = append(b, " LIMIT "...)
+		b = strconv.AppendInt(b, maxRowCount, 10)
 	}
 	if hasOffset {
 		b = append(b, " OFFSET "...)
