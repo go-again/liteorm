@@ -100,65 +100,34 @@ func Load[P any, C any](ctx context.Context, sess liteorm.Session, parents []P, 
 	return err
 }
 
-// m2mQuery builds "SELECT j.<ownerFK> AS __k, t.<col>, … FROM <target> t JOIN
-// <join> j ON j.<targetFK> = t.<targetKey> WHERE j.<ownerFK> IN (...)
-// [AND <targetPred>]" with dialect-correct placeholders. The target columns are
-// those a read of the target fills (as Repo reads select them), qualified by
-// the alias "t". targetPred, when non-empty, is an arg-free predicate over "t"
-// (the soft-delete scope).
-func m2mQuery(rel *Relation, cs *Schema, d dialect.Dialect, ownerVals []any, targetPred string) (string, []any) {
-	var b []byte
-	b = append(b, "SELECT "...)
-	b = d.QuoteIdent(b, "j")
-	b = append(b, '.')
-	b = d.QuoteIdent(b, rel.OwnerFK)
-	b = append(b, " AS "...)
-	b = d.QuoteIdent(b, m2mKeyColumn)
+// m2mQuery builds "SELECT j.<ownerFK> AS __k, <target>.<col>, … FROM <target>
+// JOIN <join> AS j ON j.<targetFK> = <target>.<targetKey> WHERE j.<ownerFK> IN
+// (…) [AND <soft-delete scope>]". The target columns are those a read of the
+// target fills (as Repo reads select them), qualified by the target table.
+func m2mQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, scope DeletedScope) (string, []any, error) {
+	const joinAlias = "j"
+	qualified := func(table, col string) string {
+		return string(d.QuoteIdent(append(d.QuoteIdent(nil, table), '.'), col))
+	}
+	list := []string{qualified(joinAlias, rel.OwnerFK) + " AS " + string(d.QuoteIdent(nil, m2mKeyColumn))}
 	cols := scan.ReadColumnsOf(rel.Target)
 	for _, c := range cols {
-		b = append(b, ", "...)
-		b = d.QuoteIdent(b, "t")
-		b = append(b, '.')
-		b = d.QuoteIdent(b, c)
+		list = append(list, qualified(cs.Table, c))
 	}
 	if len(cols) == 0 {
-		b = append(b, ", "...)
-		b = d.QuoteIdent(b, "t")
-		b = append(b, ".*"...)
+		list = append(list, string(d.QuoteIdent(nil, cs.Table))+".*")
 	}
-	b = append(b, " FROM "...)
-	b = d.QuoteIdent(b, cs.Table)
-	b = append(b, " AS "...)
-	b = d.QuoteIdent(b, "t")
-	b = append(b, " JOIN "...)
-	b = d.QuoteIdent(b, rel.JoinTable)
-	b = append(b, " AS "...)
-	b = d.QuoteIdent(b, "j")
-	b = append(b, " ON "...)
-	b = d.QuoteIdent(b, "j")
-	b = append(b, '.')
-	b = d.QuoteIdent(b, rel.TargetFK)
-	b = append(b, " = "...)
-	b = d.QuoteIdent(b, "t")
-	b = append(b, '.')
-	b = d.QuoteIdent(b, rel.TargetKey)
-	b = append(b, " WHERE "...)
-	b = d.QuoteIdent(b, "j")
-	b = append(b, '.')
-	b = d.QuoteIdent(b, rel.OwnerFK)
-	b = append(b, " IN ("...)
-	for i := range ownerVals {
-		if i > 0 {
-			b = append(b, ", "...)
-		}
-		b = d.AppendPlaceholder(b, i+1)
+	sel := sqlgen.Select{
+		Table:      cs.Table,
+		Projection: list,
+		Joins: []sqlgen.Expr{{SQL: "JOIN " + string(d.QuoteIdent(nil, rel.JoinTable)) + " AS " + string(d.QuoteIdent(nil, joinAlias)) +
+			" ON " + qualified(joinAlias, rel.TargetFK) + " = " + qualified(cs.Table, rel.TargetKey)}},
+		Where: []sqlgen.Expr{{SQL: inList(qualified(joinAlias, rel.OwnerFK), len(ownerVals)), Args: ownerVals}},
 	}
-	b = append(b, ')')
-	if targetPred != "" {
-		b = append(b, " AND "...)
-		b = append(b, targetPred...)
+	if pred, ok := softDeletePredicate(d, cs, scope, cs.Table); ok {
+		sel.Where = append(sel.Where, sqlgen.Expr{SQL: pred})
 	}
-	return string(b), ownerVals
+	return sel.Build(d)
 }
 
 // m2mKeyColumn is the alias m2mQuery gives the join table's owner key.
@@ -303,8 +272,13 @@ func (s *Schema) fieldByColumn(col string) *Field {
 }
 
 func inClause(d dialect.Dialect, col string, n int) string {
+	return inList(string(d.QuoteIdent(nil, col)), n)
+}
+
+// inList renders "lhs IN (?, …)" with n placeholders.
+func inList(lhs string, n int) string {
 	var b strings.Builder
-	b.Write(d.QuoteIdent(nil, col))
+	b.WriteString(lhs)
 	b.WriteString(" IN (")
 	for i := range n {
 		if i > 0 {

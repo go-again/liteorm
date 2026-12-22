@@ -313,9 +313,10 @@ func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 	if err != nil || len(ownerVals) == 0 {
 		return nil, err
 	}
-	d := sess.Dialect()
-	pred, _ := softDeletePredicate(d, cs, scope, "t")
-	sqlStr, args := m2mQuery(rel, cs, d, ownerVals, pred)
+	sqlStr, args, err := m2mQuery(sess.Dialect(), rel, cs, ownerVals, scope)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := sess.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, err

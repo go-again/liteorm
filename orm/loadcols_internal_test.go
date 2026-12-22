@@ -97,9 +97,9 @@ func TestLoadSelectsReadColumns(t *testing.T) {
 			return Load[elComment, elPost](ctx, s, []elComment{{ID: 1, PostID: 7}}, "Post")
 		}, `SELECT "el_posts"."id", "el_posts"."author_id", "el_posts"."title" FROM "el_posts" WHERE "id" IN (?)`},
 		{sqlgen.SQLite, func(s *recordSession) error { return Load[elAuthor, elTag](ctx, s, authors, "Tags") },
-			`SELECT "j"."el_author_id" AS "__k", "t"."id", "t"."name" FROM "el_tags" AS "t" JOIN "el_author_tags" AS "j" ON "j"."el_tag_id" = "t"."id" WHERE "j"."el_author_id" IN (?, ?)`},
+			`SELECT "j"."el_author_id" AS "__k", "el_tags"."id", "el_tags"."name" FROM "el_tags" JOIN "el_author_tags" AS "j" ON "j"."el_tag_id" = "el_tags"."id" WHERE "j"."el_author_id" IN (?, ?)`},
 		{sqlgen.MSSQL, func(s *recordSession) error { return Load[elAuthor, elTag](ctx, s, authors, "Tags") },
-			`SELECT [j].[el_author_id] AS [__k], [t].[id], [t].[name] FROM [el_tags] AS [t] JOIN [el_author_tags] AS [j] ON [j].[el_tag_id] = [t].[id] WHERE [j].[el_author_id] IN (@p1, @p2)`},
+			`SELECT [j].[el_author_id] AS [__k], [el_tags].[id], [el_tags].[name] FROM [el_tags] JOIN [el_author_tags] AS [j] ON [j].[el_tag_id] = [el_tags].[id] WHERE [j].[el_author_id] IN (@p1, @p2)`},
 		{sqlgen.Postgres, func(s *recordSession) error { return Load[elAuthor, elPost](ctx, s, authors, "Posts") },
 			`SELECT "el_posts"."id", "el_posts"."author_id", "el_posts"."title" FROM "el_posts" WHERE "author_id" IN ($1, $2)`},
 	}
