@@ -17,6 +17,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"strconv"
 	"time"
 
 	gosqlite "gosqlite.org"
@@ -25,25 +26,90 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// ConflictType describes why applying a change conflicted with the target.
-type ConflictType = gosqlite.ConflictType
+// ConflictType says why applying one change of a changeset conflicted with the
+// target database. A conflict handler receives it and returns a ConflictAction.
+type ConflictType int
 
 const (
-	ConflictData       = gosqlite.ConflictData
-	ConflictNotFound   = gosqlite.ConflictNotFound
-	ConflictConflict   = gosqlite.ConflictConflict
-	ConflictConstraint = gosqlite.ConflictConstraint
-	ConflictForeignKey = gosqlite.ConflictForeignKey
+	// ConflictData: an UPDATE or DELETE found the row by its primary key, but the
+	// row's current values differ from the ones the change expects.
+	ConflictData ConflictType = iota
+	// ConflictNotFound: an UPDATE or DELETE found no row with the change's
+	// primary key.
+	ConflictNotFound
+	// ConflictRowExists: an INSERT found a row with the change's primary key
+	// already present.
+	ConflictRowExists
+	// ConflictConstraint: applying the change violated a UNIQUE, NOT NULL or
+	// CHECK constraint.
+	ConflictConstraint
+	// ConflictForeignKey: once every change was applied, foreign-key violations
+	// remain. ActionOmit keeps the applied changes despite them; any other
+	// action rolls the apply back.
+	ConflictForeignKey
 )
 
-// ConflictAction is a conflict handler's verdict for one conflicting change.
-type ConflictAction = gosqlite.ConflictAction
+// conflictTypeNames are the types' tokens, indexed by type.
+var conflictTypeNames = []string{"data", "not-found", "row-exists", "constraint", "foreign-key"}
+
+// String returns the type's token: "data", "not-found", "row-exists",
+// "constraint" or "foreign-key"; a value outside the set renders as
+// "ConflictType(n)".
+func (t ConflictType) String() string {
+	if t >= 0 && int(t) < len(conflictTypeNames) {
+		return conflictTypeNames[t]
+	}
+	return "ConflictType(" + strconv.Itoa(int(t)) + ")"
+}
+
+// conflictTypes maps the driver's conflict types to this package's.
+var conflictTypes = map[gosqlite.ConflictType]ConflictType{
+	gosqlite.ConflictData:       ConflictData,
+	gosqlite.ConflictNotFound:   ConflictNotFound,
+	gosqlite.ConflictConflict:   ConflictRowExists,
+	gosqlite.ConflictConstraint: ConflictConstraint,
+	gosqlite.ConflictForeignKey: ConflictForeignKey,
+}
+
+// ConflictAction is a conflict handler's verdict on one conflicting change.
+type ConflictAction int
 
 const (
-	Omit    = gosqlite.ChangesetOmit    // skip this change
-	Replace = gosqlite.ChangesetReplace // overwrite the target row
-	Abort   = gosqlite.ChangesetAbort   // abort the whole apply
+	// ActionOmit skips the conflicting change, and the apply continues.
+	ActionOmit ConflictAction = iota
+	// ActionReplace writes the change over the conflicting row. It is valid only
+	// for ConflictData and ConflictRowExists; for any other conflict type the
+	// apply fails.
+	ActionReplace
+	// ActionAbort stops the apply and rolls back every change it made; Apply
+	// returns an error.
+	ActionAbort
 )
+
+// conflictActionNames are the actions' tokens, indexed by action.
+var conflictActionNames = []string{"omit", "replace", "abort"}
+
+// String returns the action's token: "omit", "replace" or "abort"; a value
+// outside the set renders as "ConflictAction(n)".
+func (a ConflictAction) String() string {
+	if a >= 0 && int(a) < len(conflictActionNames) {
+		return conflictActionNames[a]
+	}
+	return "ConflictAction(" + strconv.Itoa(int(a)) + ")"
+}
+
+// driverAction converts a to the driver's action. A value outside the set
+// aborts, so a handler bug never silently skips or overwrites a change.
+func (a ConflictAction) driverAction() gosqlite.ConflictAction {
+	switch a {
+	case ActionOmit:
+		return gosqlite.ChangesetOmit
+	case ActionReplace:
+		return gosqlite.ChangesetReplace
+	default:
+		return gosqlite.ChangesetAbort
+	}
+}
 
 // Capture records every change fn makes to the listed tables and returns the
 // serialized changeset. Pass no tables to record every table that has a primary
@@ -92,10 +158,17 @@ func Capture(ctx context.Context, sess liteorm.Session, tables []string, fn func
 // ApplyOption configures Apply (e.g. WithConflictHandler, WithTableFilter).
 type ApplyOption = gosqlite.ApplyOption
 
-// WithConflictHandler resolves each conflicting change. With no handler, any
-// conflict aborts the apply.
+// WithConflictHandler resolves each conflicting change with h. With no handler,
+// any conflict aborts the apply. A conflict of a type this package does not
+// know aborts without calling h.
 func WithConflictHandler(h func(ConflictType) ConflictAction) ApplyOption {
-	return gosqlite.WithConflictHandler(h)
+	return gosqlite.WithConflictHandler(func(t gosqlite.ConflictType) gosqlite.ConflictAction {
+		ct, ok := conflictTypes[t]
+		if !ok {
+			return gosqlite.ChangesetAbort
+		}
+		return h(ct).driverAction()
+	})
 }
 
 // WithTableFilter restricts which tables a changeset is applied to.

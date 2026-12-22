@@ -37,17 +37,25 @@ err := changeset.Apply(ctx, replica, cs,
 	changeset.WithConflictHandler(func(t changeset.ConflictType) changeset.ConflictAction {
 		switch t {
 		case changeset.ConflictNotFound:
-			return changeset.Omit    // skip this change
+			return changeset.ActionOmit    // skip this change
 		case changeset.ConflictData:
-			return changeset.Replace // overwrite the target row
+			return changeset.ActionReplace // overwrite the target row
 		default:
-			return changeset.Abort   // abort the whole apply
+			return changeset.ActionAbort   // abort the whole apply
 		}
 	}),
 )
 ```
 
-The conflict types are `ConflictData`, `ConflictNotFound`, `ConflictConflict`, `ConflictConstraint`, and `ConflictForeignKey`; the actions are `Omit`, `Replace`, and `Abort`. `changeset.WithTableFilter` restricts which tables a changeset applies to.
+The conflict types are:
+
+- `ConflictData`: an update or delete found the row, but its current values differ from the ones the change expects.
+- `ConflictNotFound`: an update or delete found no row with the change's primary key.
+- `ConflictRowExists`: an insert found a row with the change's primary key already present.
+- `ConflictConstraint`: the change violated a `UNIQUE`, `NOT NULL` or `CHECK` constraint.
+- `ConflictForeignKey`: once every change was applied, foreign-key violations remain; `ActionOmit` keeps the changes anyway, any other action rolls them back.
+
+The actions are `ActionOmit` (skip the change and continue), `ActionReplace` (write the change over the conflicting row; valid only for `ConflictData` and `ConflictRowExists`) and `ActionAbort` (roll back the whole apply, which returns an error). A value outside these aborts too. Both types print as their names (`not-found`, `replace` …). `changeset.WithTableFilter` restricts which tables a changeset applies to.
 
 ## Inverting, concatenating
 
