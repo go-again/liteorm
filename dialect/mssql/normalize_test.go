@@ -40,6 +40,11 @@ func TestNormalizeError(t *testing.T) {
 	}
 	check(547, "The INSERT statement conflicted with the CHECK constraint", liteorm.ErrCheck)
 	check(547, "The INSERT statement conflicted with the FOREIGN KEY constraint", liteorm.ErrForeignKey)
+	check(547, `The INSERT statement conflicted with the FOREIGN KEY constraint "FK_CHECK_x". The conflict occurred in database "db", table "dbo.p", column 'id'.`, liteorm.ErrForeignKey)
+	check(547, `The DELETE statement conflicted with the REFERENCE constraint "ck_CHECK". The conflict occurred in database "CHECK", table "dbo.c", column 'pid'.`, liteorm.ErrForeignKey)
+	check(547, `The INSERT statement conflicted with the CHECK constraint "ck_FOREIGN KEY". The conflict occurred in database "REFERENCE", table "dbo.c", column 'n'.`, liteorm.ErrCheck)
+	check(547, `Die INSERT-Anweisung steht in Konflikt mit der CHECK-Einschränkung "FK_x". Der Konflikt trat in der db-Datenbank, Tabelle "dbo.c", column 'n' auf.`, liteorm.ErrCheck)
+	check(547, `INSERT 语句与 FOREIGN KEY 约束"CK_x"冲突。该冲突发生于数据库"db"，表"dbo.p", column 'id'。`, liteorm.ErrForeignKey)
 
 	if normalizeError(nil) != nil {
 		t.Error("nil must stay nil")

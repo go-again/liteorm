@@ -216,3 +216,40 @@ func TestTimeKeepsInstantServerBackends(t *testing.T) {
 		})
 	}
 }
+
+// TestConstraintErrorsAllBackends: an INSERT that omits a NOT NULL column with
+// no default is a not-null violation, and a foreign-key or check violation is
+// classified by the constraint's kind, not by words in its name.
+func TestConstraintErrorsAllBackends(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			drop := func() {
+				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS bt_child")
+				_, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS bt_parent")
+			}
+			drop()
+			t.Cleanup(drop)
+			execAll(t, b.db,
+				"CREATE TABLE bt_parent (id INTEGER NOT NULL PRIMARY KEY)",
+				"CREATE TABLE bt_child (id INTEGER NOT NULL PRIMARY KEY, pid INTEGER, n INTEGER, req INTEGER NOT NULL,"+
+					" CONSTRAINT fk_CHECK_parent FOREIGN KEY (pid) REFERENCES bt_parent (id),"+
+					" CONSTRAINT ck_REFERENCE_n CHECK (n > 0))",
+				"INSERT INTO bt_parent (id) VALUES (1)",
+				"INSERT INTO bt_child (id, pid, n, req) VALUES (1, 1, 1, 1)",
+			)
+			_, err := b.db.ExecContext(ctx, "INSERT INTO bt_child (id, pid, n) VALUES (2, 1, 1)")
+			if !liteorm.IsNotNullViolation(err) {
+				t.Errorf("omitted NOT NULL column: %v, want a not-null violation", err)
+			}
+			_, err = b.db.ExecContext(ctx, "INSERT INTO bt_child (id, pid, n, req) VALUES (3, 9, 1, 1)")
+			if !liteorm.IsForeignKeyViolation(err) || liteorm.IsCheckViolation(err) {
+				t.Errorf("missing parent: %v, want only a foreign-key violation", err)
+			}
+			_, err = b.db.ExecContext(ctx, "INSERT INTO bt_child (id, pid, n, req) VALUES (4, 1, -1, 1)")
+			if !liteorm.IsCheckViolation(err) || liteorm.IsForeignKeyViolation(err) {
+				t.Errorf("failed check: %v, want only a check violation", err)
+			}
+		})
+	}
+}

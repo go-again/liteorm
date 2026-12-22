@@ -112,6 +112,7 @@ const (
 	erNoReferencedRow      = 1452 // child row with no parent
 	erRowIsReferenced      = 1451 // parent row still referenced
 	erBadNull              = 1048
+	erNoDefaultForField    = 1364 // an INSERT omits a NOT NULL column that has no default (strict mode)
 	erCheckViolated        = 3819 // MySQL 8
 	erMariaDBCheckViolated = 4025
 	erLockDeadlock         = 1213 // InnoDB rolled the transaction back
@@ -129,6 +130,7 @@ var sentinelByNumber = map[uint16]error{
 	erNoReferencedRow:      liteorm.ErrForeignKey,
 	erRowIsReferenced:      liteorm.ErrForeignKey,
 	erBadNull:              liteorm.ErrNotNull,
+	erNoDefaultForField:    liteorm.ErrNotNull,
 	erCheckViolated:        liteorm.ErrCheck,
 	erMariaDBCheckViolated: liteorm.ErrCheck,
 	erLockDeadlock:         liteorm.ErrDeadlock,

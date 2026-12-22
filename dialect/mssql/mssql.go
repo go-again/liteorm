@@ -121,13 +121,41 @@ var sentinelByNumber = map[int32]error{
 	errReadOnlyDatabase: liteorm.ErrReadOnly,
 }
 
-// constraintSentinel tells apart the two constraints that share error 547 by
-// the message, which names the CHECK constraint or the FOREIGN KEY one.
+// constraintSentinel tells apart the constraints that share error 547, which
+// carries nothing but its message to tell them by. The message names the
+// constraint kind with an untranslated T-SQL keyword in every server language
+// (FOREIGN KEY or REFERENCE for a foreign key, CHECK for a check), next to
+// quoted object names that may contain those words, so the keyword is looked
+// for only outside quotes. A message with neither keyword is a foreign-key
+// conflict.
 func constraintSentinel(me mssqldriver.Error) error {
-	if strings.Contains(me.Message, "CHECK") {
+	msg := unquoted(me.Message)
+	switch {
+	case strings.Contains(msg, "FOREIGN KEY"), strings.Contains(msg, "REFERENCE"):
+		return liteorm.ErrForeignKey
+	case strings.Contains(msg, "CHECK"):
 		return liteorm.ErrCheck
 	}
 	return liteorm.ErrForeignKey
+}
+
+// unquoted returns msg without its "…" and '…' quoted names.
+func unquoted(msg string) string {
+	var b strings.Builder
+	var quote rune
+	for _, r := range msg {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '"' || r == '\'':
+			quote = r
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // normalizeError maps mssql.Error numbers to liteorm sentinels, dual-wrapping so
