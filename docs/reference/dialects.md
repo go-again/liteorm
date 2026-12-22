@@ -54,10 +54,10 @@ A MySQL table created with `DATETIME` (whole seconds, rounded) or `BLOB` (64 KiB
 
 ## Feature flags
 
-A dialect advertises a bitset of optional capabilities. The query builder consults these to choose a code path — and predicates gated to a feature (JSON key extraction, Postgres JSONB containment, array operators) refuse to build against a dialect that lacks it, so a mistake is a build-time failure rather than opaque SQL (an error matching `liteorm.ErrUnsupported`). Your own code asks the same way, with `sess.Dialect().Features().Has(dialect.FeatReturning)` or a type assertion to a [capability interface](#capability-interfaces). `Dialect.Name()` (`"sqlite"`, `"postgres"`, `"mysql"` for MySQL and MariaDB alike, `"mssql"`) is a label for messages and logs; don't branch on it, since a dialect's support can differ by server version under one name. The flags are:
+A dialect advertises a bitset of optional capabilities. The query builder consults these to choose a code path — and predicates gated to a feature (JSON key extraction, Postgres JSONB containment, array operators) refuse to build against a dialect that lacks it, so a mistake is a build-time failure rather than opaque SQL (an error matching `liteorm.ErrUnsupported`). Your own code asks the same way, with `sess.Dialect().Features().Has(dialect.FeatReturning)` or a type assertion to a [capability interface](#capability-interfaces). `Dialect.Name()` (`"sqlite"`, `"postgres"`, `"mysql"` for MySQL and MariaDB alike, `"mssql"`) is a label for messages and logs; don't branch on it, since a dialect's support can differ by server version under one name. The flags are below; each is the constant `dialect.Feat` followed by the bold name (`dialect.FeatReturning`):
 
-- **RETURNING / OUTPUT** — return rows from an insert or update. SQLite and Postgres use `RETURNING`; SQL Server uses the T-SQL `OUTPUT` clause.
-- **OnConflict / OnDuplicateKey / Merge** — the three upsert dialects. `ON CONFLICT ... DO UPDATE` (SQLite, Postgres), `ON DUPLICATE KEY UPDATE` (MySQL), `MERGE` (SQL Server).
+- **Returning / Output** — return rows from an insert or update. SQLite and Postgres use `RETURNING`; SQL Server uses the T-SQL `OUTPUT` clause.
+- **InsertOnConflict / OnDuplicateKey / Merge** — the three upsert dialects. `ON CONFLICT ... DO UPDATE` (SQLite, Postgres), `ON DUPLICATE KEY UPDATE` (MySQL), `MERGE` (SQL Server).
 - **OffsetFetch** — `OFFSET ... FETCH` pagination instead of `LIMIT`/`OFFSET` (SQL Server).
 - **OffsetRequiresLimit** — an `OFFSET` must follow a `LIMIT`, so an offset with no limit renders the largest `LIMIT` (SQLite, MySQL).
 - **CTE** — `WITH` common table expressions (all four).
@@ -66,8 +66,19 @@ A dialect advertises a bitset of optional capabilities. The query builder consul
 - **JSONPath** — `->` / `->>` JSON key extraction with a bound key (SQLite, Postgres). `query.JSON(...).Key(...)` comparisons need it and are rejected at build time on MySQL and SQL Server.
 - **JSONB** — Postgres binary-JSON containment operators (`@>`, `<@`); narrower than JSON, which only means a native JSON type exists.
 - **Array** — native array column type and its operators (Postgres).
+- **RowLocking** — `SELECT … FOR UPDATE` / `FOR SHARE`, with `SKIP LOCKED` / `NOWAIT` (Postgres, MySQL). SQLite has no row locks, and SQL Server locks through table hints, so neither sets it.
+- **DistinctOn** — `SELECT DISTINCT ON (cols)` (Postgres).
+- **IntersectExcept** — the `INTERSECT` and `EXCEPT` set operators (SQLite, Postgres, SQL Server; MySQL has them only from 8.0.31, so the flag is off there).
+- **Lateral** — a `LATERAL` join, whose subquery may reference columns of earlier `FROM` items (Postgres).
+- **FullJoin** — `FULL [OUTER] JOIN`, which keeps the unmatched rows of both sides (SQLite, Postgres, SQL Server; not MySQL).
+- **UpdateFrom** — a correlated `UPDATE … FROM <source> WHERE …` (SQLite, Postgres, SQL Server). MySQL spells it `UPDATE … JOIN`, so the flag is off there.
+- **Match** — the `MATCH` operator for SQLite virtual-table predicates (FTS5, spellfix1, sqlite-vec).
+- **Regexp** — the `GLOB` operator and a `REGEXP` operator evaluated by a function registered on the connection (SQLite, with gosqlite's RE2 `REGEXP`). `sqlite.Regexp` needs it.
+- **InsertDefaultValues** — `INSERT INTO t DEFAULT VALUES` writes a row that leaves every column to its default (SQLite, Postgres, SQL Server); MySQL renders such an insert as `INSERT INTO t () VALUES ()`.
 - **Identity** — `IDENTITY` / `SERIAL` / `AUTO_INCREMENT` autoincrement.
 - **LastInsertID** — the driver returns a usable last-insert id (SQLite, MySQL). A result on another backend may still have a `LastInsertId` method (SQL Server's returns an error), so check the flag, not the method.
+- **TransactionalDDL** — schema changes (`CREATE`, `ALTER`, `DROP`) take part in the surrounding transaction and roll back with it (SQLite, Postgres, SQL Server). MySQL commits implicitly on DDL, so the flag is off there. The migration runner wraps each step in a transaction only where it is set, and `AutoMigrate` adopts a previous table name under a lock only where it is set.
+- **CreateTableIfNotExists** — `CREATE TABLE IF NOT EXISTS` (SQLite, Postgres, MySQL). SQL Server has no such form, so the migration runner creates its ledger table with a plain `CREATE TABLE` there.
 - **PartialIndex** — `CREATE INDEX … WHERE <predicate>` (SQLite, Postgres, SQL Server; not MySQL or MariaDB). AutoMigrate builds a soft-delete model's unique index, and any index with a `where:` predicate, as a partial index only where this flag is set.
 - **FunctionalIndex** — an index key part may be an expression (SQLite, Postgres, MySQL 8.0.13+; not MariaDB). On a dialect without PartialIndex, AutoMigrate builds a soft-delete model's unique index as a functional index where this flag is set, and as a plain unique index over all rows where neither is ([soft delete](../guides/soft-delete.md#mariadb-and-mysql-before-8013-a-soft-deleted-value-cant-be-reused)). `mysql.Open` detects it.
 - **DropIndexOnTable** — `DROP INDEX ix ON t` names the table (MySQL, SQL Server); elsewhere an index name is unique within the schema and `DROP INDEX ix` is enough.
@@ -76,7 +87,6 @@ A dialect advertises a bitset of optional capabilities. The query builder consul
 - **AutoIncrementAfterPrimaryKey** — the autoincrement keyword follows `PRIMARY KEY` in a column definition (SQLite's `INTEGER PRIMARY KEY AUTOINCREMENT`); elsewhere it precedes it (`BIGINT IDENTITY(1,1) PRIMARY KEY`).
 - **CaseInsensitiveTableNames** — a table name matches an existing table whatever its letter case (SQLite; SQL Server under its default collation). Table adoption compares previous table names case-insensitively where this is set.
 - **SnapshotIsolation** — a `SNAPSHOT` isolation level apart from the standard four (SQL Server). `BeginTx` with `liteorm.IsoSnapshot` is an error on a dialect without it.
-
 - **HashComment / ExecutableComment / NestedComment / BracketQuote / BatchSeparator** — how the migration runner reads a script in the dialect's syntax: `#` starts a line comment (MySQL); `/*! … */` is SQL the server runs (MySQL); block comments nest (Postgres, SQL Server); `[name]` quotes an identifier (SQLite, SQL Server); a line holding only `GO` ends a batch that runs whole (SQL Server). See [how a step is split](../guides/migrations.md#how-a-step-is-split-into-statements).
 
 See the [backends reference](backends.md#capability-matrix) for the per-dialect matrix of which flags each backend sets.

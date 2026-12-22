@@ -86,6 +86,8 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `UPDATE … FROM` | `FeatUpdateFrom` | yes | yes | — | yes |
 | `MATCH` (FTS5 and other virtual tables) | `FeatMatch` | yes | — | — | — |
 | `GLOB` and RE2 `REGEXP` (`sqlite.Regexp`) | `FeatRegexp` | yes | — | — | — |
+| Transactional DDL (schema changes roll back with the transaction) | `FeatTransactionalDDL` | yes | yes | — (implicit commit) | yes |
+| `CREATE TABLE IF NOT EXISTS` | `FeatCreateTableIfNotExists` | yes | yes | yes | — |
 | Partial index (`WHERE`) | `FeatPartialIndex` | yes | yes | — | yes |
 | Functional index key parts | `FeatFunctionalIndex` | yes | yes | 8.0.13+ (not MariaDB) | — |
 | `DROP INDEX … ON <table>` | `FeatDropIndexOnTable` | — | — | yes | yes |
