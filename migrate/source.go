@@ -212,7 +212,7 @@ func parseName(file string) (version uint64, name string, dir direction, ok bool
 			return 0, "", dirNone, false
 		}
 		dir = dirUp
-		if mt[3] == "down" {
+		if mt[3] == dirDown.String() {
 			dir = dirDown
 		}
 		return v, mt[2], dir, true
