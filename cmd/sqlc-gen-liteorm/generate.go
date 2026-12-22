@@ -59,7 +59,7 @@ func parseOptions(raw []byte) (options, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&opt); err != nil {
 		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
-			err = errors.New("unexpected end of JSON input")
+			return opt, errors.New("sqlc-gen-liteorm: plugin options: unexpected end of JSON input")
 		}
 		return opt, fmt.Errorf("sqlc-gen-liteorm: plugin options: %w", err)
 	}
