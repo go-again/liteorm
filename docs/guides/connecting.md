@@ -4,7 +4,7 @@ Every LiteORM program starts by opening a database. Each backend lives in its ow
 
 ## The shape of Open
 
-Every backend returns the same `*liteorm.DB`, so the rest of your code is identical no matter which one you opened. SQLite takes a filesystem path and no context; the network backends take a `context.Context` and a DSN string:
+Every backend returns the same `*liteorm.DB`, so the rest of your code is identical no matter which one you opened. Every `Open` takes a `context.Context` first; SQLite then takes a filesystem path or a `file:` URI, and the network backends a DSN string:
 
 ```go
 var db *liteorm.DB
@@ -17,7 +17,7 @@ db, err = mysql.Open(ctx, "user:pass@tcp(host:3306)/db") // DSN
 db, err = mssql.Open(ctx, "sqlserver://…")               // DSN
 ```
 
-Always `defer db.Close()` once you have a handle, and check the error. Every backend connects before `Open` returns: Postgres, MySQL and SQL Server ping the server, a local SQLite open applies its pragmas on a first connection, and a remote [quicSQL](#remote-quicsql) DSN runs a first statement on the server. So a bad DSN, wrong credentials, an unreachable server or an unopenable file is an error from `Open`, not from the first query. The `ctx` passed to `Open` bounds that step: a context that is already done fails `Open` before anything is opened or created, and one that ends while `Open` connects stops it where the driver can stop: for a local SQLite database the file open and its pragmas run to completion, and the check statement after them is interrupted. The handle does not keep the context; each later call takes its own. `sqlite.WrapDB`, which adapts a `*sql.DB` you opened yourself, does not connect.
+Always `defer db.Close()` once you have a handle, and check the error. Every backend connects before `Open` returns: Postgres, MySQL and SQL Server ping the server, a local SQLite open applies its pragmas on a first connection, and a remote [quicSQL](#remote-quicsql) DSN runs a first statement on the server. So a bad DSN, wrong credentials, an unreachable server or an unopenable file is an error from `Open`, not from the first query. The `ctx` passed to `Open` bounds that step: a context that is already done fails `Open` before anything is opened or created, and one that ends while `Open` connects stops it where the driver can stop: for a local SQLite database the file open and its pragmas run to completion, and the check statement after them is interrupted; a vault container's load and a vault snapshot's inflation stop between reads, leaving the file as it was. The handle does not keep the context; each later call takes its own. `sqlite.WrapDB`, which adapts a `*sql.DB` you opened yourself, does not connect.
 
 ## SQLite
 

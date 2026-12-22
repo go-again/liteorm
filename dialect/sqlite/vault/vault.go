@@ -40,7 +40,6 @@ package vault
 
 import (
 	"context"
-	"fmt"
 
 	gosqlite "gosqlite.org"
 	gvault "gosqlite.org/vfs/vault"
@@ -82,24 +81,17 @@ func Open(ctx context.Context, path string, opts ...liteorm.Option) (*liteorm.DB
 // Options. The container is queried in place and is durable per transaction;
 // cfg.Path must be on disk (in-memory is rejected) and cfg.VFS must be empty.
 //
-// ctx governs the open at its two ends. A ctx that is already done fails
-// OpenConfig before the container is opened or created, with an error matching
-// ctx.Err(). Opening the container — registering its VFS, reading or creating
-// the file, the first connection and its setup pragmas — is not interruptible
-// once begun. A check statement then runs under ctx; if ctx has ended by then,
-// or ends during it, OpenConfig closes the database, which unregisters the VFS,
-// and returns ctx's error.
+// ctx bounds the open, as gosqlite.org/vfs/vault's Open describes, and nothing
+// after it. A ctx that is already done fails OpenConfig before the container is
+// opened or created, with an error matching ctx.Err(). Loading an existing
+// container stops between its reads when ctx ends, and the first connection
+// and its setup statements run under ctx; a single read, the key resolution
+// and a new container's initialisation run to completion once begun. On an
+// error the VFS is unregistered and cfg.VFSCloser closed.
 func OpenConfig(ctx context.Context, cfg gosqlite.Config, vopts Options, opts ...liteorm.Option) (*liteorm.DB, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("vault: open: %w", err)
-	}
-	g, err := gvault.Open(withDefaultTxLock(cfg), vopts)
+	g, err := gvault.Open(ctx, withDefaultTxLock(cfg), vopts)
 	if err != nil {
 		return nil, err
-	}
-	if err := g.PingContext(ctx); err != nil {
-		_ = g.Close()
-		return nil, fmt.Errorf("vault: open: %w", err)
 	}
 	return sqlite.Wrap(g, opts...), nil
 }
@@ -122,16 +114,13 @@ func OpenSnapshot(ctx context.Context, path string, opts ...liteorm.Option) (*li
 // plaintext-working-copy semantics; Options.MaxInflatedSize caps inflation when
 // opening a file from an untrusted source.
 //
-// A ctx that is already done fails OpenSnapshotConfig before anything is read,
-// created or inflated, with an error matching ctx.Err(). Inflating the working
-// copy and opening it are not interruptible once begun, and a snapshot that has
-// opened is returned rather than closed when ctx ends meanwhile: closing it
-// would write the working copy back over cfg.Path.
+// ctx bounds the open and nothing after it. A ctx that is already done fails
+// OpenSnapshotConfig before anything is read, created or inflated, with an
+// error matching ctx.Err(). Inflation stops between chunks when ctx ends; the
+// working copy is then removed and cfg.Path is left exactly as it was. The
+// first connection to the working copy runs under ctx.
 func OpenSnapshotConfig(ctx context.Context, cfg gosqlite.Config, vopts Options, opts ...liteorm.Option) (*liteorm.DB, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("vault: open snapshot: %w", err)
-	}
-	g, err := gvault.OpenSnapshot(withDefaultTxLock(cfg), vopts)
+	g, err := gvault.OpenSnapshot(ctx, withDefaultTxLock(cfg), vopts)
 	if err != nil {
 		return nil, err
 	}

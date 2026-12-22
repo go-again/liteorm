@@ -26,7 +26,7 @@ func TestParseFileURI(t *testing.T) {
 		{dsn: "file::memory:", path: ":memory:", params: "_strict=1"},
 	}
 	for _, c := range cases {
-		cfg, params, err := parseFileURI(c.dsn)
+		cfg, err := parseFileURI(c.dsn)
 		if err != nil {
 			t.Errorf("%s: %v", c.dsn, err)
 			continue
@@ -34,7 +34,7 @@ func TestParseFileURI(t *testing.T) {
 		if cfg.Path != c.path || cfg.Mode != c.mode || cfg.Cache != c.cache || cfg.TxLock != c.txlock {
 			t.Errorf("%s: path %q mode %q cache %q txlock %q", c.dsn, cfg.Path, cfg.Mode, cfg.Cache, cfg.TxLock)
 		}
-		if got := params.Encode(); got != c.params {
+		if got := cfg.URIParams.Encode(); got != c.params {
 			t.Errorf("%s: params %q, want %q", c.dsn, got, c.params)
 		}
 		if wantWAL := !c.noWAL; (cfg.Pragmas.JournalMode == preset.JournalMode) != wantWAL {
@@ -51,7 +51,7 @@ func TestParseFileURI(t *testing.T) {
 		"file:app.db?%zz",
 		"file:app%zz.db",
 	} {
-		if _, _, err := parseFileURI(dsn); err == nil {
+		if _, err := parseFileURI(dsn); err == nil {
 			t.Errorf("%s: accepted", dsn)
 		}
 	}

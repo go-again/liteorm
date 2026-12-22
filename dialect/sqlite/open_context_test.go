@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -185,4 +186,43 @@ func (c *stallConn) QueryContext(ctx context.Context, _ string, _ []driver.Named
 func (c *stallConn) ExecContext(ctx context.Context, _ string, _ []driver.NamedValue) (driver.Result, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
+}
+
+// TestOpen_CallerVFSCloserClosed: the handle an opener returns closes the
+// caller's VFSCloser on Close, including OpenEncryptedConfig, whose cipher VFS
+// is torn down first, and an in-memory OpenConfig, whose keeper connection is.
+func TestOpen_CallerVFSCloserClosed(t *testing.T) {
+	ctx := context.Background()
+	key := make([]byte, 32)
+	for name, open := range map[string]func(io.Closer) (*liteorm.DB, error){
+		"config": func(c io.Closer) (*liteorm.DB, error) {
+			return sqlite.OpenConfig(ctx, gosqlite.Config{Path: filepath.Join(t.TempDir(), "a.db"), VFSCloser: c})
+		},
+		"memory": func(c io.Closer) (*liteorm.DB, error) {
+			return sqlite.OpenConfig(ctx, gosqlite.Config{Path: gosqlite.InMemory, VFSCloser: c})
+		},
+		"encrypted": func(c io.Closer) (*liteorm.DB, error) {
+			return sqlite.OpenEncryptedConfig(ctx, gosqlite.Config{Path: filepath.Join(t.TempDir(), "a.db"), VFSCloser: c}, crypto.Options{Key: key})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var cc closeCounter
+			db, err := open(&cc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(ctx, "CREATE TABLE t (x)"); err != nil {
+				t.Fatal(err)
+			}
+			if got := cc.n.Load(); got != 0 {
+				t.Fatalf("VFSCloser closed %d times before Close", got)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if got := cc.n.Load(); got != 1 {
+				t.Fatalf("VFSCloser closed %d times by Close, want 1", got)
+			}
+		})
+	}
 }

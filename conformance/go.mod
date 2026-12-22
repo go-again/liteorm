@@ -3,7 +3,7 @@ module liteorm.org/conformance
 go 1.26.0
 
 require (
-	gosqlite.org v0.15.0
+	gosqlite.org v0.16.0
 	liteorm.org v0.14.0
 	liteorm.org/dialect/mssql v0.14.0
 	liteorm.org/dialect/mysql v0.14.0
@@ -33,8 +33,8 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
-	gosqlite.org/blobstore v0.15.0 // indirect
-	gosqlite.org/vfs/crypto v0.15.0 // indirect
+	gosqlite.org/blobstore v0.16.0 // indirect
+	gosqlite.org/vfs/crypto v0.16.0 // indirect
 	lukechampine.com/adiantum v1.1.1 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect

@@ -1,10 +1,7 @@
 package sqlite
 
 import (
-	"context"
-	"database/sql"
 	"fmt"
-	"io"
 	"net/url"
 	"slices"
 	"strings"
@@ -26,9 +23,9 @@ var presetPragmaFlags = map[string]string{
 	gosqlite.FlagFK:          gosqlite.PragmaForeignKeys,
 }
 
-// parseFileURI splits a file: URI into the gosqlite.Config it describes, with
-// the recommended pragma preset, and the driver parameters Config does not
-// model, which the caller appends to the DSN Config renders.
+// parseFileURI returns the gosqlite.Config a file: URI describes, with the
+// recommended pragma preset; the driver parameters Config has no field for go
+// in its URIParams.
 //
 // The path is percent-decoded; an authority, if present, must be empty or
 // "localhost". mode, cache, vfs and _txlock become the Config fields of those
@@ -37,27 +34,27 @@ var presetPragmaFlags = map[string]string{
 // parameter is passed to the driver as written, which validates it: _strict=1
 // is added unless the URI sets _strict, so the driver rejects a parameter it
 // does not know rather than ignoring it.
-func parseFileURI(dsn string) (gosqlite.Config, url.Values, error) {
+func parseFileURI(dsn string) (gosqlite.Config, error) {
 	rest := strings.TrimPrefix(dsn, uriScheme)
 	rest, _, _ = strings.Cut(rest, "#")
 	rawPath, rawQuery, _ := strings.Cut(rest, "?")
 	if auth, ok := strings.CutPrefix(rawPath, "//"); ok {
 		host, p, _ := strings.Cut(auth, "/")
 		if host != "" && host != "localhost" {
-			return gosqlite.Config{}, nil, fmt.Errorf("sqlite: file: URI authority %q is not localhost", host)
+			return gosqlite.Config{}, fmt.Errorf("sqlite: file: URI authority %q is not localhost", host)
 		}
 		rawPath = "/" + p
 	}
 	path, err := url.PathUnescape(rawPath)
 	if err != nil {
-		return gosqlite.Config{}, nil, fmt.Errorf("sqlite: file: URI path: %w", err)
+		return gosqlite.Config{}, fmt.Errorf("sqlite: file: URI path: %w", err)
 	}
 	if path == "" {
-		return gosqlite.Config{}, nil, fmt.Errorf("sqlite: file: URI %q names no database", dsn)
+		return gosqlite.Config{}, fmt.Errorf("sqlite: file: URI %q names no database", dsn)
 	}
 	q, err := url.ParseQuery(rawQuery)
 	if err != nil {
-		return gosqlite.Config{}, nil, fmt.Errorf("sqlite: file: URI query: %w", err)
+		return gosqlite.Config{}, fmt.Errorf("sqlite: file: URI query: %w", err)
 	}
 	cfg := gosqlite.Config{Path: path, Pragmas: gosqlite.RecommendedPragmas()}
 	for _, key := range []string{"mode", "cache", "vfs", gosqlite.FlagTxLock} {
@@ -66,7 +63,7 @@ func parseFileURI(dsn string) (gosqlite.Config, url.Values, error) {
 			continue
 		}
 		if slices.ContainsFunc(vs, func(v string) bool { return v != vs[0] }) {
-			return gosqlite.Config{}, nil, fmt.Errorf("sqlite: file: URI sets %s to different values: %q", key, vs)
+			return gosqlite.Config{}, fmt.Errorf("sqlite: file: URI sets %s to different values: %q", key, vs)
 		}
 		switch key {
 		case "mode":
@@ -91,7 +88,8 @@ func parseFileURI(dsn string) (gosqlite.Config, url.Values, error) {
 	if !q.Has(gosqlite.FlagStrict) {
 		q.Set(gosqlite.FlagStrict, "1")
 	}
-	return cfg, q, nil
+	cfg.URIParams = q
+	return cfg, nil
 }
 
 // pragmaName returns the lower-case, unqualified name of a _pragma value
@@ -118,52 +116,4 @@ func clearPresetPragma(p *gosqlite.Pragmas, name string) {
 	case gosqlite.PragmaForeignKeys:
 		p.ForeignKeys = false
 	}
-}
-
-// openGosqlite opens cfg, with params, driver parameters cfg does not model,
-// appended to the DSN cfg renders, and makes the first connection under ctx.
-// The returned *gosqlite.DB does not own cfg.VFSCloser: the caller closes the
-// returned closer, cfg.VFSCloser, after the DB. On error cfg.VFSCloser has been
-// closed.
-func openGosqlite(ctx context.Context, cfg gosqlite.Config, params url.Values) (*gosqlite.DB, io.Closer, error) {
-	fail := func(err error) (*gosqlite.DB, io.Closer, error) {
-		closeVFS(cfg)
-		return nil, nil, err
-	}
-	if cfg.Path == "" {
-		return fail(fmt.Errorf("sqlite: open: no database path"))
-	}
-	if err := cfg.Pragmas.Validate(); err != nil {
-		return fail(err)
-	}
-	dsn := gosqlite.BuildDSN(cfg)
-	if len(params) > 0 {
-		sep := "?"
-		if strings.Contains(dsn, "?") {
-			sep = "&"
-		}
-		dsn += sep + params.Encode()
-	}
-	db, err := sql.Open(gosqlite.DriverName, dsn)
-	if err != nil {
-		return fail(fmt.Errorf("sqlite: open: %w", err))
-	}
-	if cfg.MaxOpenConns > 0 {
-		db.SetMaxOpenConns(cfg.MaxOpenConns)
-	}
-	if cfg.MaxIdleConns > 0 {
-		db.SetMaxIdleConns(cfg.MaxIdleConns)
-	}
-	if cfg.ConnMaxLifetime > 0 {
-		db.SetConnMaxLifetime(cfg.ConnMaxLifetime)
-	}
-	// The first connection applies every pragma and parameter, so a rejected one
-	// is an error from Open rather than from the first statement. The driver
-	// checks ctx before it opens the file and interrupts the ping's statement
-	// when ctx ends.
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		return fail(fmt.Errorf("sqlite: open: %w", err))
-	}
-	return &gosqlite.DB{DB: db}, cfg.VFSCloser, nil
 }

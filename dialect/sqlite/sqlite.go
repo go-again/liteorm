@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"strings"
 
 	gosqlite "gosqlite.org"
@@ -101,11 +100,11 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 		return WrapDB(db, opts...), nil
 	}
 	if strings.HasPrefix(dsn, uriScheme) {
-		cfg, params, err := parseFileURI(dsn)
+		cfg, err := parseFileURI(dsn)
 		if err != nil {
 			return nil, err
 		}
-		return openConfig(ctx, cfg, params, opts...)
+		return OpenConfig(ctx, cfg, opts...)
 	}
 	return OpenConfig(ctx, gosqlite.Config{
 		Path:    dsn,
@@ -164,29 +163,23 @@ func isRemoteDSN(dsn string) bool {
 // OpenConfig closes cfg.VFSCloser, as gosqlite.Open does; the returned handle
 // owns it otherwise and closes it after the pool.
 func OpenConfig(ctx context.Context, cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error) {
-	return openConfig(ctx, cfg, nil, opts...)
-}
-
-// openConfig is OpenConfig with params, driver parameters cfg does not model,
-// appended to the DSN (see openGosqlite).
-func openConfig(ctx context.Context, cfg gosqlite.Config, params url.Values, opts ...liteorm.Option) (*liteorm.DB, error) {
 	if err := ctx.Err(); err != nil {
 		closeVFS(cfg)
 		return nil, fmt.Errorf("sqlite: open: %w", err)
 	}
 	cfg = withDefaultTxLock(cfg)
 	if isPrivateMemory(cfg) {
-		return openMemory(ctx, cfg, params, opts...)
+		return openMemory(ctx, cfg, opts...)
 	}
-	g, vfs, err := openGosqlite(ctx, cfg, params)
+	g, err := gosqlite.Open(ctx, cfg) // closes cfg.VFSCloser itself on failure
 	if err != nil {
 		return nil, err
 	}
-	return liteorm.New(newConn(g, nil, vfs), sqlgen.SQLite, opts...), nil
+	return liteorm.New(newConn(g, nil), sqlgen.SQLite, opts...), nil
 }
 
 // closeVFS closes cfg.VFSCloser, if any, for an open that fails before
-// openGosqlite takes ownership of it.
+// gosqlite.Open takes ownership of it.
 func closeVFS(cfg gosqlite.Config) {
 	if cfg.VFSCloser != nil {
 		_ = cfg.VFSCloser.Close()
@@ -222,7 +215,7 @@ func isPrivateMemory(cfg gosqlite.Config) bool {
 // gives a file). The VFS drops a database once no connection has it open, so a
 // keeper connection outside the pool holds it for the handle's lifetime; Close
 // releases the keeper, drains the pool and unregisters the VFS.
-func openMemory(ctx context.Context, cfg gosqlite.Config, params url.Values, opts ...liteorm.Option) (*liteorm.DB, error) {
+func openMemory(ctx context.Context, cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error) {
 	name, fs, err := mvcc.New(mvcc.Options{})
 	if err != nil {
 		closeVFS(cfg)
@@ -237,23 +230,18 @@ func openMemory(ctx context.Context, cfg gosqlite.Config, params url.Values, opt
 	cfg.VFS = name
 	cfg.VFSCloser = closer
 	cfg.Pragmas.JournalMode = ""
-	g, vfs, err := openGosqlite(ctx, cfg, params) // closes cfg.VFSCloser itself on failure
+	g, err := gosqlite.Open(ctx, cfg) // closes cfg.VFSCloser itself on failure
 	if err != nil {
 		return nil, err
 	}
-	kcfg := cfg
-	kcfg.VFSCloser = nil
-	kc, err := gosqlite.NewConnector(gosqlite.BuildDSN(kcfg))
+	kc, err := gosqlite.NewConnector(gosqlite.BuildDSN(cfg))
 	if err == nil {
 		var keep driver.Conn
 		if keep, err = kc.Connect(ctx); err == nil {
-			return liteorm.New(newConn(g, keep, vfs), sqlgen.SQLite, opts...), nil
+			return liteorm.New(newConn(g, keep), sqlgen.SQLite, opts...), nil
 		}
 	}
 	_ = g.Close()
-	if vfs != nil {
-		_ = vfs.Close()
-	}
 	return nil, fmt.Errorf("sqlite: open in-memory keeper connection: %w", err)
 }
 
@@ -302,28 +290,15 @@ func OpenEncrypted(ctx context.Context, path string, key []byte, opts ...liteorm
 // ctx governs the open as it does for OpenConfig. A ctx that is already done
 // fails before the cipher VFS is registered and before any file is created;
 // otherwise ctx bounds the first connection through the cipher VFS. On an error
-// the VFS is unregistered and the pool closed.
+// the VFS is unregistered, the pool closed and cfg.VFSCloser closed; the
+// returned handle owns cfg.VFSCloser otherwise and closes it after the cipher
+// VFS.
 func OpenEncryptedConfig(ctx context.Context, cfg gosqlite.Config, copts crypto.Options, opts ...liteorm.Option) (*liteorm.DB, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("sqlite: open: %w", err)
-	}
-	if cfg.VFS != "" {
-		return nil, errors.New("sqlite: encrypted open: Config.VFS must be empty, the cipher is the VFS")
-	}
-	if cfg.Path == gosqlite.InMemory || cfg.Mode == gosqlite.ModeMemory {
-		return nil, errors.New("sqlite: encrypted open: encryption requires an on-disk path, not an in-memory database")
-	}
-	name, fs, err := crypto.New(copts)
+	g, err := crypto.Open(ctx, withDefaultTxLock(cfg), copts)
 	if err != nil {
 		return nil, err
 	}
-	cfg.VFS = name
-	cfg.VFSCloser = fs
-	g, vfs, err := openGosqlite(ctx, withDefaultTxLock(cfg), nil) // closes cfg.VFSCloser itself on failure
-	if err != nil {
-		return nil, err
-	}
-	return liteorm.New(newConn(g, nil, vfs), sqlgen.SQLite, opts...), nil
+	return liteorm.New(newConn(g, nil), sqlgen.SQLite, opts...), nil
 }
 
 // Wrap adapts a *gosqlite.DB that was opened by an external means — typically a
@@ -333,7 +308,7 @@ func OpenEncryptedConfig(ctx context.Context, cfg gosqlite.Config, copts crypto.
 // Open / OpenEncrypted / a vault entry point instead. The returned liteorm.DB
 // owns g: its Close drains the pool and runs any VFS teardown g carries.
 func Wrap(g *gosqlite.DB, opts ...liteorm.Option) *liteorm.DB {
-	return liteorm.New(newConn(g, nil, nil), sqlgen.SQLite, opts...)
+	return liteorm.New(newConn(g, nil), sqlgen.SQLite, opts...)
 }
 
 // Native returns the *gosqlite.DB under a session this package opened
@@ -450,11 +425,10 @@ type conn struct {
 	*sqladapter.Pool
 	gdb  *gosqlite.DB
 	keep driver.Conn // holds an in-memory database open for the handle's lifetime; nil otherwise
-	vfs  io.Closer   // a VFS teardown gdb does not own, run after gdb closes; nil otherwise
 }
 
-func newConn(g *gosqlite.DB, keep driver.Conn, vfs io.Closer) *conn {
-	return &conn{Pool: sqladapter.NewPool(g.DB, localConfig), gdb: g, keep: keep, vfs: vfs}
+func newConn(g *gosqlite.DB, keep driver.Conn) *conn {
+	return &conn{Pool: sqladapter.NewPool(g.DB, localConfig), gdb: g, keep: keep}
 }
 
 // localConfig adapts a database opened in-process: a ReadOnly transaction
@@ -498,12 +472,7 @@ func (c *conn) Close() error {
 		}
 		c.keep = nil
 	}
-	err := c.gdb.Close()
-	if c.vfs != nil {
-		err = errors.Join(err, c.vfs.Close())
-		c.vfs = nil
-	}
-	return err
+	return c.gdb.Close()
 }
 
 // SQLite result codes liteorm classifies: extended codes, matched first, and
