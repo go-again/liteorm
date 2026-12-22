@@ -157,19 +157,29 @@ func (k JoinKind) check(on string, nargs int) (dialect.Feature, error) {
 	return 0, fmt.Errorf("query: unknown join kind %q", string(k))
 }
 
-// InnerJoin/LeftJoin/RightJoin/FullJoin add a typed join: the table identifier is
-// quoted by the dialect, the ON condition is raw SQL (it spans tables) and may
-// carry "?" markers bound by args. An empty ON condition is a build error, and so
-// is FullJoin on a dialect without [dialect.FeatFullJoin].
+// InnerJoin adds an INNER JOIN of table: the table identifier is quoted by the
+// dialect, the ON condition is raw SQL (it spans tables) and may carry "?"
+// markers bound by args. An empty ON condition is a build error. LeftJoin,
+// RightJoin and FullJoin take the same arguments.
 func (b *SelectBuilder[T]) InnerJoin(table, on string, args ...any) *SelectBuilder[T] {
 	return b.joinTable(InnerJoin, table, on, args)
 }
+
+// LeftJoin adds a LEFT JOIN of table, keeping every row of the left side; its
+// arguments are those of InnerJoin.
 func (b *SelectBuilder[T]) LeftJoin(table, on string, args ...any) *SelectBuilder[T] {
 	return b.joinTable(LeftJoin, table, on, args)
 }
+
+// RightJoin adds a RIGHT JOIN of table, keeping every row of the right side;
+// its arguments are those of InnerJoin.
 func (b *SelectBuilder[T]) RightJoin(table, on string, args ...any) *SelectBuilder[T] {
 	return b.joinTable(RightJoin, table, on, args)
 }
+
+// FullJoin adds a FULL JOIN of table, keeping every row of both sides; its
+// arguments are those of InnerJoin. It is a build error on a dialect without
+// [dialect.FeatFullJoin].
 func (b *SelectBuilder[T]) FullJoin(table, on string, args ...any) *SelectBuilder[T] {
 	return b.joinTable(FullJoin, table, on, args)
 }

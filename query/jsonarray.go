@@ -73,9 +73,15 @@ func (p JSONPath) textCmp(op string, v any) Predicate {
 	}
 }
 
-// Eq/Ne/Like compare the text value at the path. In matches any of several.
-func (p JSONPath) Eq(v any) Predicate        { return p.textCmp("=", v) }
-func (p JSONPath) Ne(v any) Predicate        { return p.textCmp("<>", v) }
+// Eq tests that the text value at the path equals v.
+func (p JSONPath) Eq(v any) Predicate { return p.textCmp("=", v) }
+
+// Ne tests that the text value at the path differs from v; a missing key
+// (NULL) matches neither Eq nor Ne.
+func (p JSONPath) Ne(v any) Predicate { return p.textCmp("<>", v) }
+
+// Like matches the text value at the path against a SQL LIKE pattern, bound
+// verbatim (its % and _ are wildcards).
 func (p JSONPath) Like(pat string) Predicate { return p.textCmp("LIKE", pat) }
 
 // In matches the path's text value against a set.

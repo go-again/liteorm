@@ -7,23 +7,28 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// Intersect appends other as an INTERSECT arm (rows in both; duplicates removed).
-// IntersectAll keeps duplicates. Like Union, other must produce the same column
-// shape; the receiver's ORDER BY/LIMIT apply to the whole compound, and an arm
-// with its own is a build error. INTERSECT is
-// gated by FeatIntersectExcept (unsupported on MySQL — a clear build error there).
+// Intersect appends other as an INTERSECT arm (rows in both; duplicates
+// removed). Like Union, other must produce the same column shape; the
+// receiver's ORDER BY/LIMIT apply to the whole compound, and an arm with its
+// own is a build error. INTERSECT is gated by FeatIntersectExcept (a build
+// error on MySQL).
 func (b *SelectBuilder[T]) Intersect(other *SelectBuilder[T]) *SelectBuilder[T] {
 	return b.compound(other, sqlgen.SetIntersect, false)
 }
+
+// IntersectAll is Intersect but keeps duplicate rows (INTERSECT ALL).
 func (b *SelectBuilder[T]) IntersectAll(other *SelectBuilder[T]) *SelectBuilder[T] {
 	return b.compound(other, sqlgen.SetIntersect, true)
 }
 
-// Except appends other as an EXCEPT arm (rows in the receiver but not other).
-// ExceptAll keeps duplicates. Gated by FeatIntersectExcept.
+// Except appends other as an EXCEPT arm (rows in the receiver but not in
+// other; duplicates removed). The rules of Intersect apply, including the
+// FeatIntersectExcept gate.
 func (b *SelectBuilder[T]) Except(other *SelectBuilder[T]) *SelectBuilder[T] {
 	return b.compound(other, sqlgen.SetExcept, false)
 }
+
+// ExceptAll is Except but keeps duplicate rows (EXCEPT ALL).
 func (b *SelectBuilder[T]) ExceptAll(other *SelectBuilder[T]) *SelectBuilder[T] {
 	return b.compound(other, sqlgen.SetExcept, true)
 }
@@ -72,11 +77,15 @@ func (b *SelectBuilder[T]) DistinctOn(cols ...Expr) *SelectBuilder[T] {
 	return b
 }
 
-// ForUpdate locks the selected rows for update (FOR UPDATE). ForShare takes a
-// weaker shared lock (FOR SHARE). Postgres and MySQL only (gated by
-// FeatRowLocking — a clear build error on SQLite/MSSQL).
+// ForUpdate locks the selected rows for update (FOR UPDATE). Postgres and
+// MySQL only: it is gated by FeatRowLocking, a build error on SQLite and SQL
+// Server.
 func (b *SelectBuilder[T]) ForUpdate() *SelectBuilder[T] { return b.lock(sqlgen.LockUpdate) }
-func (b *SelectBuilder[T]) ForShare() *SelectBuilder[T]  { return b.lock(sqlgen.LockShare) }
+
+// ForShare takes a shared lock on the selected rows (FOR SHARE): other
+// transactions can read and share-lock them but not update them. It is gated
+// like ForUpdate.
+func (b *SelectBuilder[T]) ForShare() *SelectBuilder[T] { return b.lock(sqlgen.LockShare) }
 
 func (b *SelectBuilder[T]) lock(strength sqlgen.LockStrength) *SelectBuilder[T] {
 	if b.sel.Lock == nil {
@@ -87,14 +96,18 @@ func (b *SelectBuilder[T]) lock(strength sqlgen.LockStrength) *SelectBuilder[T] 
 	return b
 }
 
-// SkipLocked makes a locking read skip rows already locked by another transaction
-// (instead of blocking); NoWait makes it error immediately instead. Both imply a
-// lock, defaulting to FOR UPDATE when neither ForUpdate nor ForShare was called.
-// A read has one wait policy: when both are called, the last call wins.
+// SkipLocked makes a locking read skip rows already locked by another
+// transaction instead of blocking. It implies a lock, FOR UPDATE when neither
+// ForUpdate nor ForShare was called. A read has one wait policy: when both
+// SkipLocked and NoWait are called, the last call wins.
 func (b *SelectBuilder[T]) SkipLocked() *SelectBuilder[T] {
 	b.ensureLock().Wait = sqlgen.LockSkipLocked
 	return b
 }
+
+// NoWait makes a locking read fail at once when a row is already locked by
+// another transaction, instead of blocking. It implies a lock as SkipLocked
+// does, and the last of the two calls wins.
 func (b *SelectBuilder[T]) NoWait() *SelectBuilder[T] {
 	b.ensureLock().Wait = sqlgen.LockNoWait
 	return b
