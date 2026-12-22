@@ -13,7 +13,7 @@ import (
 // statements inside it.
 //
 // checks[body:] start at the block's first CREATE TRIGGER, PROCEDURE or
-// FUNCTION with a body the splitter may misread (see splitPlain). That body may
+// FUNCTION with a body the splitter may misread (see split). That body may
 // hold transaction control that runs only when the object fires or is called,
 // and a block is often marked because the splitter would misread where the
 // body ends, so the transaction-control checks skip those statements. body is
@@ -80,7 +80,7 @@ func splitStatements(sql string, syn syntax) []string {
 // as the database's own tools run a script: a T-SQL procedure body or a
 // variable declared earlier in the batch stays together. The refusal checks see
 // each statement of the batch. A GO line is read only outside strings, quoted
-// identifiers and comments. The rest of the body is split by splitPlain.
+// identifiers and comments. The rest of the body is split by split.
 func parseStatements(sql string, syn syntax) ([]statement, error) {
 	var out []statement
 	var lines []string
@@ -174,7 +174,17 @@ type piece struct {
 // span is a range of rune offsets [start, end).
 type span struct{ start, end int }
 
-// splitPlain splits SQL into statements on top-level ';'. It is quote- and
+// splitFlat splits SQL on every top-level ';' (and GO line) outside strings,
+// quoted identifiers, comments and dollar-quoted bodies, with no BEGIN … END
+// tracking, so it does not depend on reading a body's end correctly. A body
+// comes back in pieces; the checks that run over it look only for statements
+// no body can hold.
+func splitFlat(sql string, syn syntax) []piece {
+	stmts, _, _ := split(sql, false, syn)
+	return stmts
+}
+
+// split splits SQL into statements on top-level ';'. It is quote- and
 // comment-aware: it ignores ';' inside single-quoted strings, quoted
 // identifiers ("..." / `...`, and [...] with syn.brackets), line (`--`, and
 // '#' with syn.hashComments) and block (`/* */`, nested with
@@ -184,11 +194,12 @@ type span struct{ start, end int }
 // last are dropped, and a statement that is only comments is none, apart from
 // a MySQL executable comment (/*! … */, with syn.execComments), which is SQL.
 // With syn.batches, a line holding only GO (in any case, outside strings and
-// comments) also ends a statement; seps lists those lines.
+// comments) also ends a statement; seps lists those lines, each from the start
+// of its line to its line break (or the end of sql).
 //
-// It also keeps a BEGIN … END body together: in a CREATE [OR REPLACE | OR
-// ALTER] [TEMP | TEMPORARY] [DEFINER = user] TRIGGER, PROCEDURE (PROC) or
-// FUNCTION statement, ';' does not split while a BEGIN (or CASE) is open. END
+// With blocks set, it also keeps a BEGIN … END body together: in a CREATE [OR
+// REPLACE | OR ALTER] [TEMP | TEMPORARY] [DEFINER = user] TRIGGER, PROCEDURE
+// (PROC) or FUNCTION statement, ';' does not split while a BEGIN (or CASE) is open. END
 // closes one, except END IF / END LOOP / END WHILE / END REPEAT, which close
 // constructs that never opened a level. The CASE of END CASE (only whitespace
 // or comments between the two) opens none, and neither does a BEGIN that is a
@@ -201,24 +212,6 @@ type span struct{ start, end int }
 // Postgres trigger's EXECUTE FUNCTION), is read exactly. Inside a Postgres
 // escape string (E'…' or e'…') a backslash escapes the next character; other
 // strings escape a quote only by doubling it.
-func splitPlain(sql string, syn syntax) (stmts []piece, body int) {
-	stmts, body, _ = split(sql, true, syn)
-	return stmts, body
-}
-
-// splitFlat splits SQL on every top-level ';' (and GO line) outside strings,
-// quoted identifiers, comments and dollar-quoted bodies, with no BEGIN … END
-// tracking, so it does not depend on reading a body's end correctly. A body
-// comes back in pieces; the checks that run over it look only for statements
-// no body can hold.
-func splitFlat(sql string, syn syntax) []piece {
-	stmts, _, _ := split(sql, false, syn)
-	return stmts
-}
-
-// split is splitPlain, with BEGIN … END tracking only when blocks is set. seps
-// are the GO lines that ended a statement (see splitPlain), each from the
-// start of its line to its line break (or the end of sql).
 func split(sql string, blocks bool, syn syntax) (stmts []piece, body int, seps []span) {
 	var b strings.Builder
 	var st stmtState
