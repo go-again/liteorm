@@ -218,11 +218,12 @@ To instead fold a vocabulary match into a *larger* query — joining it against 
 
 ## Regular-expression filters
 
-Beyond the search sidecars, the SQLite backend matches RE2 regular expressions through gosqlite's globally registered `REGEXP` operator. Blank-import `gosqlite.org/ext/regexp/auto` to register it, then build the predicate with `sqlite.WhereRegex`, which returns a WHERE fragment and its bind args. When the pattern is left-anchored (`^…`) it prepends a `GLOB` prefix so SQLite can range-scan an index on the column and run the regex only on the survivors; an unanchored pattern falls back to a plain `REGEXP` scan.
+Beyond the search sidecars, the SQLite backend matches RE2 regular expressions through gosqlite's globally registered `REGEXP` operator. Blank-import `gosqlite.org/ext/regexp/auto` to register it, then filter with `sqlite.Regexp(col, pattern)`, a typed predicate on a `query.Column[string]` that composes with `And`, `Or`, `Not` and the other column predicates. When the pattern is left-anchored (`^…`) it also requires the `GLOB` prefix the pattern implies, so SQLite can range-scan an index on the column and run the regex only on the rows in that range; an unanchored pattern is a plain `REGEXP` filter. The predicate is gated on `dialect.FeatRegexp`, so a query on another backend fails when it is built.
 
 ```go
-frag, args := sqlite.WhereRegex("title", `^Intro to .* with Go$`)
-rows, _ := query.Select[Doc](db).Where(frag, args...).All(ctx)
+docs, err := query.Select[Doc](db).
+	Filter(sqlite.Regexp(query.Col[string]("title"), `^Intro to .* with Go$`)).
+	All(ctx)
 ```
 
 ## See also

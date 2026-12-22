@@ -121,11 +121,12 @@ Also `Size`, `Drop`, `OpenSpellfix`, `WithCorrectDistance(n)`. Importing the `se
 
 ## Custom SQL functions / REGEXP
 
-gosqlite registers scalar functions globally, so they work through liteorm with no glue: blank-import `gosqlite.org/ext/regexp/auto`, then either write the operator inline — `query.Select[T](db).Where("col REGEXP ?", pattern)` — or use the `sqlite.WhereRegex(column, pattern)` helper, which returns the fragment and bind args and, when the pattern is left-anchored (`^…`), prepends a `GLOB` prefix so SQLite can range-scan an index on the column and run the RE2 match only on the survivors (an unanchored pattern falls back to a plain `REGEXP` scan):
+gosqlite registers scalar functions globally, so they work through liteorm with no glue. For REGEXP, blank-import `gosqlite.org/ext/regexp/auto`, then filter with the typed predicate `sqlite.Regexp(col query.Column[string], pattern)`. It composes with `query.And`/`Or`/`Not`; when the pattern is left-anchored (`^…`) it adds the implied `GLOB` prefix so SQLite can range-scan an index on the column and run the RE2 match only on that range (an unanchored pattern is a plain `REGEXP`). It is gated on `dialect.FeatRegexp`: on another backend the query fails at build time.
 
 ```go
-frag, args := sqlite.WhereRegex("title", `^Intro to .* with Go$`)
-rows, _ := query.Select[Doc](db).Where(frag, args...).All(ctx)
+docs, err := query.Select[Doc](db).
+	Filter(sqlite.Regexp(query.Col[string]("title"), `^Intro to .* with Go$`)).
+	All(ctx)
 ```
 
 ## Implicit columns (rowid)

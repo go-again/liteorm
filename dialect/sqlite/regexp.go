@@ -1,23 +1,30 @@
 package sqlite
 
-import "gosqlite.org/ext/regexp"
+import (
+	"gosqlite.org/ext/regexp"
+	"liteorm.org/dialect"
+	"liteorm.org/query"
+)
 
-// WhereRegex returns a query-builder WHERE fragment (and its bind args) that
-// matches column against an RE2 regular expression. When pattern is left-anchored
-// it prepends a GLOB prefix so SQLite can range-scan an index on column and run
-// REGEXP only on the survivors; an unanchored pattern falls back to a plain
-// REGEXP filter. Pass the result straight to the query builder:
+// Regexp is the predicate that col matches the RE2 regular expression pattern,
+// composable in Filter, And, Or and Not like any column predicate. When pattern
+// is left-anchored ("^…") it also requires the GLOB prefix the pattern implies,
+// so SQLite can range-scan an index on col and run REGEXP only on the rows in
+// that range; an unanchored pattern is a plain REGEXP filter:
 //
-//	frag, args := sqlite.WhereRegex("title", `^Intro to .* with Go$`)
-//	rows, err := query.Select[Doc](db).Where(frag, args...).All(ctx)
+//	docs, err := query.Select[Doc](db).
+//	    Filter(sqlite.Regexp(query.Col[string]("title"), `^Intro to .* with Go$`)).
+//	    All(ctx)
 //
-// The REGEXP operator must be registered on the connection — blank-import
-// gosqlite.org/ext/regexp/auto (gosqlite registers it globally, so it then works
-// through liteorm with no further wiring).
-func WhereRegex(column, pattern string) (sql string, args []any) {
+// The REGEXP operator must be registered on the connection: blank-import
+// gosqlite.org/ext/regexp/auto once, which registers it on every connection
+// gosqlite opens. The predicate requires dialect.FeatRegexp, so a query on
+// another backend fails when it is built.
+func Regexp(col query.Column[string], pattern string) query.Predicate {
+	re := query.OperatorPredicate(col, "REGEXP", pattern, dialect.FeatRegexp)
 	prefix := regexp.GlobPrefix(pattern)
-	if prefix == "" || prefix == "*" { // unanchored or unusable: plain REGEXP
-		return column + " REGEXP ?", []any{pattern}
+	if prefix == "" || prefix == "*" { // unanchored, or no usable literal prefix
+		return re
 	}
-	return column + " GLOB ? AND " + column + " REGEXP ?", []any{prefix, pattern}
+	return query.And(query.OperatorPredicate(col, "GLOB", prefix, dialect.FeatRegexp), re)
 }

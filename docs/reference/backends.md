@@ -85,6 +85,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `FULL JOIN` (`FullJoin`, `query.FullJoin`) | `FeatFullJoin` | yes | yes | — | yes |
 | `UPDATE … FROM` | `FeatUpdateFrom` | yes | yes | — | yes |
 | `MATCH` (FTS5 and other virtual tables) | `FeatMatch` | yes | — | — | — |
+| `GLOB` and RE2 `REGEXP` (`sqlite.Regexp`) | `FeatRegexp` | yes | — | — | — |
 | Partial index (`WHERE`) | `FeatPartialIndex` | yes | yes | — | yes |
 | Functional index key parts | `FeatFunctionalIndex` | yes | yes | 8.0.13+ (not MariaDB) | — |
 | `DROP INDEX … ON <table>` | `FeatDropIndexOnTable` | — | — | yes | yes |

@@ -8,17 +8,16 @@ import (
 	liteorm "liteorm.org"
 )
 
-// DropTriggers issues DROP TRIGGER IF EXISTS for each name, in order. It is
-// idempotent across runs — a trigger that doesn't exist is a silent no-op — so it
-// suits a migrate/startup path that cleans up legacy trigger names left behind by
-// an earlier schema generation (e.g. a renamed FTS5 external-content trigger).
-// Each name is quoted as an identifier by the dialect, which is injection-safe by
-// construction; an empty name is rejected and the call short-circuits.
+// DropTriggers issues DROP TRIGGER IF EXISTS for each name, in order. A trigger
+// that does not exist is skipped, so the call is idempotent and suits a startup
+// or migration path that removes triggers by name, such as the sync triggers of
+// a search index whose rows are about to be bulk-loaded (see search.Rebuild).
+// Each name is quoted as an identifier by the dialect; an empty name stops
+// the call with an error, after the names before it were dropped.
 //
-// It is SQLite-only: trigger DDL is dialect-specific (PostgreSQL/MySQL trigger
-// management differs), so a normalized cross-dialect form is intentionally out of
-// scope. This is a schema utility, not a recorded migration — for reviewable,
-// ledgered up/down changes use liteorm.org/migrate instead.
+// Trigger DDL differs between backends, so this is a SQLite schema utility. It
+// records nothing: for reviewable, versioned up/down changes use
+// liteorm.org/migrate.
 func DropTriggers(ctx context.Context, sess liteorm.Session, names ...string) error {
 	d := sess.Dialect()
 	for _, name := range names {

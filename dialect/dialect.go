@@ -166,6 +166,10 @@ const (
 	// ends a batch, which is sent to the server as a whole (SQL Server, as its
 	// command-line tools read scripts).
 	FeatBatchSeparator
+	// FeatRegexp: the GLOB operator and the REGEXP operator, evaluated by a
+	// regular-expression function registered on the connection (SQLite with
+	// gosqlite's RE2 REGEXP).
+	FeatRegexp
 )
 
 // Has reports whether f includes all of the given feature bits.
