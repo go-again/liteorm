@@ -22,6 +22,9 @@ func TestTypeTablesComplete(t *testing.T) {
 				if tt.unboundedText == "" {
 					t.Errorf("%s: sized text has no unbounded type", name)
 				}
+				if tt.maxSized < 255 {
+					t.Errorf("%s: sized text holds at most %d characters, less than the default 255", name, tt.maxSized)
+				}
 				continue
 			}
 			if tt.classes[c] == "" {
@@ -43,6 +46,28 @@ func TestUnboundedTextType(t *testing.T) {
 		plain, sized := d.ColumnType(&dialect.Field{GoType: "int64"}), d.ColumnType(&dialect.Field{GoType: "int64", Size: -1})
 		if plain != sized {
 			t.Errorf("%s: int64 with a negative size = %q, want %q", d.Name(), sized, plain)
+		}
+	}
+}
+
+// TestTextSizeLimits: a size past the longest sized text the dialect can store
+// renders the text type that holds it: past 4000 characters NVARCHAR(MAX) on SQL
+// Server; on MySQL past 16383 characters (a utf8mb4 VARCHAR's limit)
+// MEDIUMTEXT, and past 4194303 (16 MiB of utf8mb4) LONGTEXT.
+func TestTextSizeLimits(t *testing.T) {
+	for _, c := range []struct {
+		d    dialect.Dialect
+		size int
+		want string
+	}{
+		{MSSQL, 0, "NVARCHAR(255)"}, {MSSQL, 4000, "NVARCHAR(4000)"}, {MSSQL, 4001, "NVARCHAR(MAX)"}, {MSSQL, 5000, "NVARCHAR(MAX)"},
+		{MySQL, 0, "VARCHAR(255)"}, {MySQL, 16383, "VARCHAR(16383)"}, {MySQL, 16384, "MEDIUMTEXT"},
+		{MySQL, 65536, "MEDIUMTEXT"}, {MySQL, 4194303, "MEDIUMTEXT"}, {MySQL, 4194304, "LONGTEXT"},
+		{MySQLWithoutFunctionalIndexes, 20000, "MEDIUMTEXT"},
+		{Postgres, 5000, "TEXT"}, {SQLite, 5000, "TEXT"},
+	} {
+		if got := c.d.ColumnType(&dialect.Field{GoType: "string", Size: c.size}); got != c.want {
+			t.Errorf("%s: size %d = %q, want %q", c.d.Name(), c.size, got, c.want)
 		}
 	}
 }

@@ -2,6 +2,7 @@ package conformance_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"liteorm.org/orm"
@@ -119,6 +120,49 @@ func TestKeyOnlyModelInsertAllBackends(t *testing.T) {
 			n, err := query.Select[koRow](b.db).Count(ctx)
 			if err != nil || n != 6 {
 				t.Errorf("Count = %d, %v; want 6", n, err)
+			}
+		})
+	}
+}
+
+type longTextRow struct {
+	ID    int64
+	Note  string `orm:"note,size:5000"`
+	Essay string `orm:"essay,size:20000"`
+	Book  string `orm:"book,size:5000000"`
+}
+
+func (longTextRow) TableName() string { return "long_text_rows" }
+
+// TestLongTextSizesAllBackends: a text size past what the dialect's sized type
+// holds migrates as the text type that holds it, stores a value of that length,
+// and Diff then reports no change.
+func TestLongTextSizesAllBackends(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		t.Run(b.name, func(t *testing.T) {
+			execAll(t, b.db, "DROP TABLE IF EXISTS long_text_rows")
+			t.Cleanup(func() { _, _ = b.db.ExecContext(ctx, "DROP TABLE IF EXISTS long_text_rows") })
+			if err := orm.AutoMigrate[longTextRow](ctx, b.db); err != nil {
+				t.Fatalf("AutoMigrate: %v", err)
+			}
+			row := &longTextRow{Note: strings.Repeat("n", 5000), Essay: strings.Repeat("é", 20000), Book: strings.Repeat("b", 70000)}
+			if err := orm.NewRepo[longTextRow](b.db).Create(ctx, row); err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			got, err := orm.NewRepo[longTextRow](b.db).Get(ctx, row.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Note != row.Note || got.Essay != row.Essay || got.Book != row.Book {
+				t.Errorf("read back lengths %d, %d, %d; want %d, %d, %d", len(got.Note), len(got.Essay), len(got.Book), len(row.Note), len(row.Essay), len(row.Book))
+			}
+			ch, err := orm.Diff[longTextRow](ctx, b.db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ch.Empty() {
+				t.Errorf("Diff = %+v, want no changes", ch)
 			}
 		})
 	}

@@ -58,7 +58,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `unique` | unique constraint / index on the column |
 | `notnull` | `NOT NULL` |
 | `default:X` | column default `X` |
-| `size:N` | text length on the dialects that size text columns (MySQL, SQL Server), 255 when absent; `size:max` or a negative size is text with no limit (`LONGTEXT`, `NVARCHAR(MAX)`); any other value that is not an integer is a schema error, in a gorm tag too |
+| `size:N` | text length on the dialects that size text columns (MySQL, SQL Server), 255 when absent; `size:max` or a negative size is text with no limit (`LONGTEXT`, `NVARCHAR(MAX)`); any other value that is not an integer is a schema error, in a gorm tag too. A size past the longest the sized type holds takes the text type that holds it: over 4000 is `NVARCHAR(MAX)` on SQL Server, and on MySQL over 16383 (a utf8mb4 `VARCHAR`'s limit) is `MEDIUMTEXT`, over 4194303 `LONGTEXT`. The `VARCHAR` columns of a MySQL row share a 65,535-byte limit, so several long ones may need `size:max` |
 | `type:T` | explicit SQL column type, overriding the dialect default |
 | `check:EXPR` | a `CHECK` constraint |
 | `index` | index the column (`index:name` for an explicit index name; fields sharing a name form one composite index, ordered by `index:name:priority`) |

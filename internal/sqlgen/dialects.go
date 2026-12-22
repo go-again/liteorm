@@ -48,28 +48,45 @@ func quoteWith(b []byte, openCh, closeCh byte, ident string) []byte {
 
 // typeTable is a dialect's column type for each Go storage class. When
 // sizedText is set, a text column renders as sizedText(n) with the field's Size,
-// 255 when it has none, or as unboundedText when the Size is negative; otherwise
-// it takes classes[goclass.Text].
+// 255 when it has none, up to maxSized characters. A longer size renders as the
+// first of largeText that holds it, else as unboundedText, as does a negative
+// Size. Without sizedText a text column takes classes[goclass.Text].
 type typeTable struct {
 	classes       [goclass.Count]string
 	sizedText     string
+	maxSized      int
+	largeText     []textTier
 	unboundedText string
+}
+
+// textTier is a text type holding up to max characters.
+type textTier struct {
+	max int
+	typ string
 }
 
 // columnType returns the column type for f's Go type.
 func (t *typeTable) columnType(f *dialect.Field) string {
 	c := goclass.Of(f.GoType)
-	if c == goclass.Text && t.sizedText != "" {
-		if f.Size < 0 {
-			return t.unboundedText
-		}
-		size := f.Size
-		if size == 0 {
-			size = 255
-		}
+	if c != goclass.Text || t.sizedText == "" {
+		return t.classes[c]
+	}
+	size := f.Size
+	switch {
+	case size < 0:
+		return t.unboundedText
+	case size == 0:
+		size = 255
+	}
+	if size <= t.maxSized {
 		return t.sizedText + "(" + strconv.Itoa(size) + ")"
 	}
-	return t.classes[c]
+	for _, tier := range t.largeText {
+		if size <= tier.max {
+			return tier.typ
+		}
+	}
+	return t.unboundedText
 }
 
 // --- SQLite ---------------------------------------------------------------
@@ -609,8 +626,10 @@ func (mysqlDialect) TablesQuery() string {
 }
 
 // mysqlTypes maps each Go storage class to its MySQL column type; text is a
-// VARCHAR of the field's size, LONGTEXT without a limit.
-var mysqlTypes = typeTable{sizedText: "VARCHAR", unboundedText: "LONGTEXT", classes: [goclass.Count]string{
+// VARCHAR of the field's size up to 16383 characters, the most a utf8mb4 VARCHAR
+// holds (65,535 bytes at 4 bytes a character), then MEDIUMTEXT up to 4194303
+// characters (16 MiB of utf8mb4), and LONGTEXT beyond or without a limit.
+var mysqlTypes = typeTable{sizedText: "VARCHAR", maxSized: 16383, largeText: []textTier{{4194303, "MEDIUMTEXT"}}, unboundedText: "LONGTEXT", classes: [goclass.Count]string{
 	goclass.Bool:      "TINYINT(1)",
 	goclass.NarrowInt: "INT",
 	goclass.WideInt:   "BIGINT",
@@ -719,8 +738,9 @@ func (mssqlDialect) TablesQuery() string {
 }
 
 // mssqlTypes maps each Go storage class to its SQL Server column type; text is
-// an NVARCHAR of the field's size, NVARCHAR(MAX) without a limit.
-var mssqlTypes = typeTable{sizedText: "NVARCHAR", unboundedText: "NVARCHAR(MAX)", classes: [goclass.Count]string{
+// an NVARCHAR of the field's size up to 4000 characters, the most NVARCHAR(n)
+// takes, and NVARCHAR(MAX) beyond or without a limit.
+var mssqlTypes = typeTable{sizedText: "NVARCHAR", maxSized: 4000, unboundedText: "NVARCHAR(MAX)", classes: [goclass.Count]string{
 	goclass.Bool:      "BIT",
 	goclass.NarrowInt: "INT",
 	goclass.WideInt:   "BIGINT",
