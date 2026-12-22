@@ -185,20 +185,20 @@ func lobOptions(sf reflect.StructField) (LOBField, error) {
 			continue
 		}
 		k, v, hasVal := strings.Cut(opt, "=")
-		switch strings.ToLower(strings.TrimSpace(k)) {
-		case "chunk":
+		switch featureTagKey(strings.ToLower(strings.TrimSpace(k))) {
+		case lobChunk:
 			n, err := parseByteSize(strings.TrimSpace(v))
 			if err != nil {
 				return lf, fmt.Errorf("orm: LOB field %q: bad chunk size %q: %w", sf.Name, v, err)
 			}
 			lf.ChunkSize = n
-		case "compress":
+		case lobCompress:
 			c, err := parseCompression(strings.TrimSpace(v), hasVal)
 			if err != nil {
 				return lf, fmt.Errorf("orm: LOB field %q: bad compress level %q: %w", sf.Name, v, err)
 			}
 			lf.Compression = c
-		case "dedup":
+		case lobDedup:
 			b, err := scan.ParseFlag(strings.TrimSpace(v), hasVal)
 			if err != nil {
 				return lf, fmt.Errorf("orm: LOB field %q: bad dedup value %q: %w", sf.Name, v, err)

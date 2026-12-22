@@ -443,8 +443,8 @@ func searchTagOf(sf reflect.StructField, table string) (SearchIndex, bool, error
 
 // vecTagKeys and ftsTagKeys are the keys a vec: and an fts: tag accept.
 var (
-	vecTagKeys = []string{"dim", "metric", "encoding", "table", "sync"}
-	ftsTagKeys = []string{"tokenize", "detail", "prefix", "weights", "table", "sync", "external", "contentless"}
+	vecTagKeys = []featureTagKey{vecDim, vecMetric, vecEncoding, searchTable, searchSync}
+	ftsTagKeys = []featureTagKey{ftsTokenize, ftsDetail, ftsPrefix, ftsWeights, searchTable, searchSync, ftsExternal, ftsContentless}
 )
 
 func parseVecTag(field, tag, table string) (SearchIndex, bool, error) {
@@ -452,17 +452,17 @@ func parseVecTag(field, tag, table string) (SearchIndex, bool, error) {
 	if err != nil {
 		return SearchIndex{}, false, err
 	}
-	dim, err := strconv.Atoi(strings.TrimSpace(opts["dim"]))
+	dim, err := strconv.Atoi(strings.TrimSpace(opts[vecDim]))
 	if err != nil {
-		return SearchIndex{}, false, fmt.Errorf("orm: field %q vec tag needs dim=N, got %q", field, opts["dim"])
+		return SearchIndex{}, false, fmt.Errorf("orm: field %q vec tag needs dim=N, got %q", field, opts[vecDim])
 	}
 	ix := Vector(field, dim)
-	if m, ok := opts["metric"]; ok {
+	if m, ok := opts[vecMetric]; ok {
 		if ix.Metric, err = parseMetric(m); err != nil {
 			return SearchIndex{}, false, fmt.Errorf("orm: field %q: %w", field, err)
 		}
 	}
-	if e := opts["encoding"]; e != "" {
+	if e := opts[vecEncoding]; e != "" {
 		if ix.Encoding, err = dialect.ParseVectorEncoding(e); err != nil {
 			return SearchIndex{}, false, fmt.Errorf("orm: vector index on %q: %w", table, err)
 		}
@@ -482,10 +482,10 @@ func parseFTSTag(field, tag, table string) (SearchIndex, bool, error) {
 	// external=false selects in-table content and contentless=true contentless
 	// content; validateSearchIndex accepts only external content.
 	for _, m := range []struct {
-		key  string
+		key  featureTagKey
 		when bool
 		mode FTSContent
-	}{{"external", false, FTSContentInTable}, {"contentless", true, FTSContentless}} {
+	}{{ftsExternal, false, FTSContentInTable}, {ftsContentless, true, FTSContentless}} {
 		v, ok := opts[m.key]
 		if !ok {
 			continue
@@ -498,22 +498,22 @@ func parseFTSTag(field, tag, table string) (SearchIndex, bool, error) {
 			ix.Content = m.mode
 		}
 	}
-	if tk := opts["tokenize"]; tk != "" {
+	if tk := opts[ftsTokenize]; tk != "" {
 		ix.Tokenizer = strings.ReplaceAll(tk, "+", " ") // gosqlite "porter+unicode61" -> "porter unicode61"
 	}
-	if d := opts["detail"]; d != "" {
+	if d := opts[ftsDetail]; d != "" {
 		if ix.Detail, err = dialect.ParseFTSDetail(d); err != nil {
 			return SearchIndex{}, false, fmt.Errorf("orm: full-text index on %q: %w", table, err)
 		}
 	}
-	if p := opts["prefix"]; p != "" {
+	if p := opts[ftsPrefix]; p != "" {
 		lengths, err := parseIntList(p)
 		if err != nil {
 			return SearchIndex{}, false, fmt.Errorf("orm: field %q prefix: %w", field, err)
 		}
 		ix.Prefix = lengths
 	}
-	if w := opts["weights"]; w != "" {
+	if w := opts[ftsWeights]; w != "" {
 		ws, err := parseFloatList(w)
 		if err != nil {
 			return SearchIndex{}, false, fmt.Errorf("orm: field %q weights: %w", field, err)
@@ -527,21 +527,26 @@ func parseFTSTag(field, tag, table string) (SearchIndex, bool, error) {
 }
 
 // parseSubOpts parses a ;-separated list of key=value (or bare-key) options into
-// a map with lowercased keys. A key not in allowed is an error naming field and
-// the key; kind (tagVec or tagFTS) names the tag in the message.
-func parseSubOpts(field string, kind featureTag, s string, allowed []string) (map[string]string, error) {
-	out := map[string]string{}
+// a map by key, matched in any letter case. A key not in allowed is an error
+// naming field and the key; kind (tagVec or tagFTS) names the tag in the
+// message.
+func parseSubOpts(field string, kind featureTag, s string, allowed []featureTagKey) (map[featureTagKey]string, error) {
+	out := map[featureTagKey]string{}
 	for part := range strings.SplitSeq(s, ";") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
 		k, v, _ := strings.Cut(part, "=")
-		k = strings.ToLower(strings.TrimSpace(k))
-		if !slices.Contains(allowed, k) {
-			return nil, fmt.Errorf("orm: field %q: unknown %s tag key %q (want one of %s)", field, kind, k, strings.Join(allowed, ", "))
+		key := featureTagKey(strings.ToLower(strings.TrimSpace(k)))
+		if !slices.Contains(allowed, key) {
+			want := make([]string, len(allowed))
+			for i, a := range allowed {
+				want[i] = string(a)
+			}
+			return nil, fmt.Errorf("orm: field %q: unknown %s tag key %q (want one of %s)", field, kind, key, strings.Join(want, ", "))
 		}
-		out[k] = strings.TrimSpace(v)
+		out[key] = strings.TrimSpace(v)
 	}
 	return out, nil
 }
@@ -561,11 +566,11 @@ func parseFloatList(s string) ([]float64, error) {
 
 // applyCommonSearchOpts reads option keys shared by both index kinds (table name
 // and sync mode).
-func applyCommonSearchOpts(ix *SearchIndex, opts map[string]string) error {
-	if name := opts["table"]; name != "" {
+func applyCommonSearchOpts(ix *SearchIndex, opts map[featureTagKey]string) error {
+	if name := opts[searchTable]; name != "" {
 		ix.Name = name
 	}
-	if s, ok := opts["sync"]; ok {
+	if s, ok := opts[searchSync]; ok {
 		m, err := parseSyncMode(s)
 		if err != nil {
 			return err
