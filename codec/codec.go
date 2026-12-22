@@ -10,9 +10,7 @@
 // builder (or vice versa) is encoded and decoded the same way. Built-in codecs
 // json, gob, and unixtime are registered automatically; register your own
 // (encryption, compression, a domain encoding) with Register, during init,
-// before the first query or migration. A field's codec is resolved when its scan
-// plan or model schema is first built and then cached, so a codec registered
-// after a type has already been read is not picked up — register at init.
+// before the first query or migration.
 //
 // A codec decodes the bytes stored in a column back into a Go value, so it
 // assumes those bytes are trusted (first-party). Decoding gob from an untrusted
@@ -25,6 +23,8 @@ import (
 	"reflect"
 	"strconv"
 	"sync"
+
+	"liteorm.org/internal/generation"
 )
 
 // StorageKind is how a codec's encoded value is stored, so AutoMigrate can pick
@@ -84,13 +84,19 @@ var registry sync.Map // name -> Codec
 
 // Register makes c available under name for the `codec:"<name>"` struct tag (and
 // the gorm `serializer:"<name>"` tag). Call it during init, before the first
-// query or migration. The last registration for a name wins, so a custom codec
-// may override a built-in.
+// query or migration: a statement on a model whose codec is not registered is an
+// error. The last registration for a name wins, so a custom codec may override a
+// built-in, and it wins for models already in use too: every statement that
+// starts after Register returns encodes and decodes with c. Values already
+// stored stay as the earlier codec wrote them, so c must be able to decode them,
+// and a column AutoMigrate already created keeps its type.
 func Register(name string, c Codec) {
 	if name == "" || c == nil {
 		panic("codec: Register needs a non-empty name and a non-nil codec")
 	}
-	registry.Store(name, c)
+	if _, replaced := registry.Swap(name, c); replaced {
+		generation.Advance() // drop the scan plans and schemas holding the old codec
+	}
 }
 
 // Get returns the codec registered under name.

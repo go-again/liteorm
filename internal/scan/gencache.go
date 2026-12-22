@@ -6,9 +6,9 @@ import (
 )
 
 // GenCache is a concurrent cache of values derived from the naming
-// configuration (column lists, schemas, scan plans). Each value is stamped with
+// configuration and the registered codecs (column lists, schemas, scan plans). Each value is stamped with
 // the Generation read before it was derived, and only a value of the current
-// generation is served. A value derived while the configuration changed is
+// generation is served. A value derived while a registration changed is
 // therefore never served afterwards, even if it is stored after the change.
 // The first access under a new generation drops every older entry, so a switch
 // doesn't leave stale entries behind. The zero value is ready to use.
