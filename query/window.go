@@ -24,7 +24,8 @@ func (w Window) PartitionBy(cols ...Expr) Window {
 	return w
 }
 
-// OrderBy adds ORDER BY terms to the window (use Asc/Desc).
+// OrderBy adds ORDER BY terms to the window (use Asc/Desc). NULLs are ordered as
+// in SelectBuilder.OrderBy.
 func (w Window) OrderBy(terms ...OrderTerm) Window {
 	w.order = slices.Concat(w.order, terms)
 	return w
@@ -42,7 +43,7 @@ func (w Window) render(d dialect.Dialect) string {
 	if len(w.order) > 0 {
 		os := make([]string, len(w.order))
 		for i, t := range w.order {
-			os[i] = t.renderInto(d)
+			os[i] = t.renderInto(d, true) // the window does not know the model
 		}
 		parts = append(parts, "ORDER BY "+strings.Join(os, ", "))
 	}
@@ -83,6 +84,11 @@ func (wf WindowFunc) Over(w Window, alias string) Expr {
 		}
 		f.subs = append(f.subs, pf.subs...)
 	}
+	for _, t := range w.order {
+		if err := t.check(); err != nil && f.err == nil {
+			f.err = err
+		}
+	}
 	return f
 }
 
@@ -117,25 +123,23 @@ func offsetFunc(fn string, col colRef, offset int) WindowFunc {
 
 // WindowSum is SUM(c) over the window: a running total when the window has an
 // order, else the partition's total on every row.
-func WindowSum[V any](c Column[V]) WindowFunc { return aggWindow("SUM", c.colRef) }
+func WindowSum[V any](c Column[V]) WindowFunc { return aggWindow(aggSum, c) }
 
 // WindowAvg is AVG(c) over the window, running or per partition as WindowSum.
-func WindowAvg[V any](c Column[V]) WindowFunc { return aggWindow("AVG", c.colRef) }
+func WindowAvg[V any](c Column[V]) WindowFunc { return aggWindow(aggAvg, c) }
 
 // WindowCount is COUNT(c) over the window, running or per partition as
 // WindowSum; NULLs are not counted.
-func WindowCount[V any](c Column[V]) WindowFunc { return aggWindow("COUNT", c.colRef) }
+func WindowCount[V any](c Column[V]) WindowFunc { return aggWindow(aggCount, c) }
 
 // WindowMin is MIN(c) over the window, running or per partition as WindowSum.
-func WindowMin[V any](c Column[V]) WindowFunc { return aggWindow("MIN", c.colRef) }
+func WindowMin[V any](c Column[V]) WindowFunc { return aggWindow(aggMin, c) }
 
 // WindowMax is MAX(c) over the window, running or per partition as WindowSum.
-func WindowMax[V any](c Column[V]) WindowFunc { return aggWindow("MAX", c.colRef) }
+func WindowMax[V any](c Column[V]) WindowFunc { return aggWindow(aggMax, c) }
 
-func aggWindow(fn string, col colRef) WindowFunc {
-	return WindowFunc{cols: col.validated(), call: func(d dialect.Dialect) string {
-		return fn + "(" + col.sql(d) + ")"
-	}}
+func aggWindow[V any](fn aggFunc, c Column[V]) WindowFunc {
+	return WindowFunc{cols: c.validated(), call: aggOf(fn, c).sql}
 }
 
 // ScalarSubquery renders a subquery as a single SELECT-list value: (sub) AS alias.

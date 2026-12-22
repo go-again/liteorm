@@ -90,7 +90,7 @@ func TestAggFieldRender(t *testing.T) {
 	}{
 		{sqlgen.SQLite, `SUM("total") AS "revenue"`},
 		{sqlgen.MySQL, "SUM(`total`) AS `revenue`"},
-		{sqlgen.MSSQL, `SUM([total]) AS [revenue]`},
+		{sqlgen.MSSQL, `SUM(CAST([total] AS BIGINT)) AS [revenue]`},
 	}
 	for _, c := range cases {
 		if got, _ := SumAs(Col[int]("total"), "revenue").render(c.d); got != c.want {

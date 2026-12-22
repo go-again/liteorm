@@ -15,7 +15,7 @@ func TestWindowFuncRender(t *testing.T) {
 		want string
 	}{
 		{sqlgen.SQLite, `ROW_NUMBER() OVER (PARTITION BY "region" ORDER BY "amount" DESC) AS "rn"`},
-		{sqlgen.Postgres, `ROW_NUMBER() OVER (PARTITION BY "region" ORDER BY "amount" DESC) AS "rn"`},
+		{sqlgen.Postgres, `ROW_NUMBER() OVER (PARTITION BY "region" ORDER BY "amount" DESC NULLS LAST) AS "rn"`},
 		{sqlgen.MySQL, "ROW_NUMBER() OVER (PARTITION BY `region` ORDER BY `amount` DESC) AS `rn`"},
 		{sqlgen.MSSQL, `ROW_NUMBER() OVER (PARTITION BY [region] ORDER BY [amount] DESC) AS [rn]`},
 	}

@@ -181,6 +181,26 @@ const (
 	// regular-expression function registered on the connection (SQLite with
 	// gosqlite's RE2 REGEXP).
 	FeatRegexp
+	// FeatAggregateInColumnType: AVG and SUM over an integer column compute in
+	// an integer type of the column's width, so AVG drops the fraction and SUM
+	// over a 32-bit column overflows past 32 bits (SQL Server). The query
+	// builder then casts the argument to the dialect's float and 64-bit integer
+	// types. Without it AVG over integers has a fraction and SUM widens.
+	FeatAggregateInColumnType
+	// FeatJSONKeyIsPath: the right operand of -> and ->> is a JSON path when it
+	// is text starting with '$' or in brackets, and an object key otherwise
+	// (SQLite). An object key is then bound as the path that quotes it, $."key",
+	// so every key is read literally. Without it a text operand is always a key
+	// (Postgres).
+	FeatJSONKeyIsPath
+	// FeatNullsOrder: NULLS FIRST and NULLS LAST after an ORDER BY term (SQLite,
+	// Postgres). Without it a placement other than the dialect's own renders as
+	// a sort key on whether the column is NULL.
+	FeatNullsOrder
+	// FeatNullsSortHigh: ORDER BY treats NULL as greater than every value, last
+	// ascending and first descending (Postgres). Without it NULL is smaller than
+	// every value, first ascending and last descending.
+	FeatNullsSortHigh
 )
 
 // Has reports whether f includes all of the given feature bits.
