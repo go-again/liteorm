@@ -567,6 +567,17 @@ const (
 	LockBlockAll
 )
 
+// String returns the mode's token: "block-writers" or "block-all".
+func (m LockMode) String() string {
+	switch m {
+	case LockBlockWriters:
+		return "block-writers"
+	case LockBlockAll:
+		return "block-all"
+	}
+	return "LockMode(" + strconv.Itoa(int(m)) + ")"
+}
+
 // TableLocker is an optional capability for serialising access to one table
 // inside a transaction. LockTableSQL returns a statement that, run in a
 // transaction, holds a lock of the given mode on table until the transaction
