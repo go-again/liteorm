@@ -28,6 +28,7 @@ package gen
 import (
 	"context"
 	"fmt"
+	"go/token"
 	"io"
 	"reflect"
 	"regexp"
@@ -35,11 +36,15 @@ import (
 	"strings"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
 	"liteorm.org/orm"
 )
 
-// Field is a column to generate (Go name, db column, the V for Column[V]).
+// Field is a column to generate: its Go name, its db column, and its Go type.
+// GoType is the V of the column's query.Column[V]; for a nullable column FromDB
+// makes it a pointer (*string), the type of the model struct's field, and the
+// Columns variable uses the type it points to.
 type Field struct {
 	GoName string
 	Column string
@@ -55,6 +60,17 @@ type Model struct {
 	// imports are the import paths of the packages its field types name, keyed
 	// by package name, recorded by FromType.
 	imports map[string]string
+	// keys are the primary-key columns, recorded by FromDB.
+	keys map[string]bool
+}
+
+// dbTag returns the db tag of f's field in the model struct: its column, and
+// pk for a primary-key column.
+func (m Model) dbTag(f Field) string {
+	if m.keys[f.Column] {
+		return f.Column + ",pk"
+	}
+	return f.Column
 }
 
 // FromType derives a Model from an existing Go struct via reflection and the
@@ -67,14 +83,49 @@ type Model struct {
 // (WriteColumns into the model's package). A field whose type has no such
 // expression (an anonymous struct, an instantiated generic type, a channel or
 // function) is skipped.
+//
+// A column's Go name is its field's name. Field names that occur more than once
+// among the columns (the City of two embedded Address fields, Home and Work)
+// are prefixed with the names of the named embedded fields they are reached
+// through (HomeCity, WorkCity); an anonymous embed adds no prefix, as Go
+// promotes its fields. A name that still repeats takes a numeric suffix
+// (City2), so the names are unique.
 func FromType[T any]() Model {
 	t := reflect.TypeFor[T]()
 	m := Model{GoName: t.Name(), Table: scan.TableNameOf(t)}
-	walkFields(t, "", &m)
+	var ws []walkedField
+	walkFields(t, "", nil, &m, &ws)
+	m.Fields = uniqueFieldNames(ws)
 	return m
 }
 
-func walkFields(t reflect.Type, colPrefix string, m *Model) {
+// walkedField is a column FromType found, with the names of the named
+// embedded fields it is reached through.
+type walkedField struct {
+	path  []string
+	field Field
+}
+
+// uniqueFieldNames returns the fields of ws named as FromType documents.
+func uniqueFieldNames(ws []walkedField) []Field {
+	count := map[string]int{}
+	for _, w := range ws {
+		count[w.field.GoName]++
+	}
+	var names Idents
+	out := make([]Field, len(ws))
+	for i, w := range ws {
+		name := w.field.GoName
+		if count[name] > 1 {
+			name = strings.Join(w.path, "") + name
+		}
+		out[i] = w.field
+		out[i].GoName = names.Unique(name)
+	}
+	return out
+}
+
+func walkFields(t reflect.Type, colPrefix string, path []string, m *Model, out *[]walkedField) {
 	for i := range t.NumField() {
 		sf := t.Field(i)
 		if !scan.Flattened(sf) {
@@ -85,7 +136,11 @@ func walkFields(t reflect.Type, colPrefix string, m *Model) {
 			for et.Kind() == reflect.Pointer {
 				et = et.Elem()
 			}
-			walkFields(et, colPrefix+ep, m)
+			sub := path
+			if !sf.Anonymous {
+				sub = append(slices.Clone(path), sf.Name)
+			}
+			walkFields(et, colPrefix+ep, sub, m, out)
 			continue
 		}
 		if scan.IsRelationField(sf) {
@@ -101,7 +156,7 @@ func walkFields(t reflect.Type, colPrefix string, m *Model) {
 		if !ok {
 			continue
 		}
-		m.Fields = append(m.Fields, Field{GoName: sf.Name, Column: colPrefix + ci.Name, GoType: goType})
+		*out = append(*out, walkedField{path, Field{GoName: sf.Name, Column: colPrefix + ci.Name, GoType: goType}})
 	}
 }
 
@@ -170,10 +225,21 @@ func typeExpr(t reflect.Type, m *Model) (string, bool) {
 // FromDB introspects the given tables on a live session into Models, mapping each
 // column's SQL type to a Go type. Go names are derived with GoName and made
 // unique: two columns of a table that map to one name (user_id, user.id) give
-// UserID and UserID2, each keeping its own column, and so do two tables.
+// UserID and UserID2, each keeping its own column, and so do two tables. A
+// column whose name would be TableName, the method WriteModels emits, is
+// TableName2 by the same rule.
+//
+// Where the dialect reports nullability and primary keys
+// ([dialect.ColumnIntrospector], which every bundled backend implements), a
+// nullable column's field is a pointer (*string, *time.Time; a []byte holds
+// NULL as nil and stays as it is), and each primary-key column is tagged pk.
+// A key column is never a pointer. As for any orm model, an integer key that
+// is the table's only one is read as auto-increment; tag it noauto in a copy of
+// the model if the application assigns it.
 func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Model, error) {
 	out := make([]Model, 0, len(tables))
 	var modelNames Idents
+	_, rich := sess.Dialect().(dialect.ColumnIntrospector)
 	for _, tbl := range tables {
 		cols, err := orm.IntrospectColumns(ctx, sess, tbl)
 		if err != nil {
@@ -182,27 +248,77 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 		if len(cols) == 0 {
 			return nil, fmt.Errorf("gen: table %q not found or has no columns", tbl)
 		}
+		info := map[string]orm.ColumnInfo{}
+		if rich {
+			full, err := orm.IntrospectColumnsFull(ctx, sess, tbl)
+			if err != nil {
+				return nil, err
+			}
+			for _, c := range full {
+				info[c.Name] = c
+			}
+		}
 		m := Model{GoName: modelNames.Unique(GoName(tbl)), Table: tbl}
 		var fieldNames Idents
+		fieldNames.reserve(modelTableNameMethod)
 		for _, c := range cols {
-			m.Fields = append(m.Fields, Field{GoName: fieldNames.Unique(GoName(c.Name)), Column: c.Name, GoType: SQLToGo(c.Type, CoarseTypes)})
+			goType := SQLToGo(c.Type, CoarseTypes)
+			ci, known := info[c.Name]
+			switch {
+			case ci.PKPos > 0:
+				if m.keys == nil {
+					m.keys = map[string]bool{}
+				}
+				m.keys[c.Name] = true
+			case known && !ci.NotNull && goType != "[]byte":
+				goType = "*" + goType
+			}
+			m.Fields = append(m.Fields, Field{GoName: fieldNames.Unique(GoName(c.Name)), Column: c.Name, GoType: goType})
 		}
 		out = append(out, m)
 	}
 	return out, nil
 }
 
+// modelTableNameMethod is the method WriteModels declares on each model struct.
+const modelTableNameMethod = "TableName"
+
 // WriteColumns emits a typed <Model>Columns variable (a struct of
 // query.Column[V] fields) for each model — for models whose Go struct already
-// exists.
+// exists. A field whose GoName is not an exported Go identifier, or repeats
+// another of its model, is an error, and nothing is written; so is a
+// declaration the file would hold twice (two models of one GoName).
 func WriteColumns(w io.Writer, pkg string, models ...Model) error {
 	return emit(w, pkg, models, false)
 }
 
 // WriteModels emits the struct, its TableName method and the <Model>Columns
 // variable for each model — for DB-introspected models that have no Go type yet.
+// It checks the fields as WriteColumns does, and a field named TableName,
+// which would clash with the method, is an error too (FromDB names such a
+// column TableName2). Each field carries a db tag with its column, and pk for
+// a primary-key column FromDB found.
 func WriteModels(w io.Writer, pkg string, models ...Model) error {
 	return emit(w, pkg, models, true)
+}
+
+// checkFields reports a field of m whose name the emitted declarations can't
+// use: not an exported identifier, repeated, or, with withStruct, the name of
+// the struct's TableName method.
+func checkFields(m Model, withStruct bool) error {
+	seen := map[string]bool{}
+	for _, f := range m.Fields {
+		switch {
+		case !token.IsIdentifier(f.GoName) || !token.IsExported(f.GoName):
+			return fmt.Errorf("gen: model %s: field name %q (column %q) is not an exported Go identifier", m.GoName, f.GoName, f.Column)
+		case seen[f.GoName]:
+			return fmt.Errorf("gen: model %s: two fields are named %s", m.GoName, f.GoName)
+		case withStruct && f.GoName == modelTableNameMethod:
+			return fmt.Errorf("gen: model %s: field %s (column %q) clashes with the TableName method WriteModels declares", m.GoName, f.GoName, f.Column)
+		}
+		seen[f.GoName] = true
+	}
+	return nil
 }
 
 // bannerName is the generator this package names in the banner of its files.
@@ -213,6 +329,9 @@ func emit(w io.Writer, pkg string, models []Model, withStruct bool) error {
 	im.Add(queryPath)
 	var b strings.Builder
 	for _, m := range models {
+		if err := checkFields(m, withStruct); err != nil {
+			return err
+		}
 		for name, path := range m.imports {
 			if name != pkg {
 				im.Add(path)
@@ -250,21 +369,21 @@ func emitStruct(b *strings.Builder, m Model) {
 	fmt.Fprintf(b, "// %s maps table %q.\n", m.GoName, m.Table)
 	fmt.Fprintf(b, "type %s struct {\n", m.GoName)
 	for _, f := range m.Fields {
-		fmt.Fprintf(b, "\t%s %s `db:%q`\n", f.GoName, f.GoType, f.Column)
+		fmt.Fprintf(b, "\t%s %s `db:%q`\n", f.GoName, f.GoType, m.dbTag(f))
 	}
 	b.WriteString("}\n\n")
-	fmt.Fprintf(b, "func (%s) TableName() string { return %q }\n\n", m.GoName, m.Table)
+	fmt.Fprintf(b, "func (%s) %s() string { return %q }\n\n", m.GoName, modelTableNameMethod, m.Table)
 }
 
 func emitColumns(b *strings.Builder, m Model) {
 	fmt.Fprintf(b, "// %sColumns are typed, compile-time-safe columns for %s.\n", m.GoName, m.GoName)
 	fmt.Fprintf(b, "var %sColumns = struct {\n", m.GoName)
 	for _, f := range m.Fields {
-		fmt.Fprintf(b, "\t%s query.Column[%s]\n", f.GoName, f.GoType)
+		fmt.Fprintf(b, "\t%s query.Column[%s]\n", f.GoName, strings.TrimPrefix(f.GoType, "*"))
 	}
 	b.WriteString("}{\n")
 	for _, f := range m.Fields {
-		fmt.Fprintf(b, "\t%s: query.Col[%s](%q),\n", f.GoName, f.GoType, f.Column)
+		fmt.Fprintf(b, "\t%s: query.Col[%s](%q),\n", f.GoName, strings.TrimPrefix(f.GoType, "*"), f.Column)
 	}
 	b.WriteString("}\n\n")
 }
