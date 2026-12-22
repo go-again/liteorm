@@ -134,6 +134,8 @@ By default the table name is the snake_case of the type name — `Post` maps to 
 func (Post) TableName() string { return "posts" }
 ```
 
+A table name is one identifier: a schema-qualified name such as `audit.events` is not supported (it is quoted as a single name), so put the tables of another schema on a connection whose default schema it is.
+
 To opt into plurals process-wide, call `orm.UsePluralTableNames(true)` once at startup (and `orm.RegisterPlural` for irregulars); for gorm's exact table names (`ALBSnippet` → `alb_snippets`) use `orm.UseNamingStrategy(orm.GormNaming)` instead. A per-type `TableName()` still takes precedence. The naming rules — and how to override each — are detailed in [conventions](conventions.md).
 
 ## Where to next
