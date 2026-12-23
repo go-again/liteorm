@@ -145,6 +145,11 @@ func TestEagerLoadColumnsMySQL(t *testing.T) {
 	eagerLoadColumnScenarios(t, db, log)
 }
 
+func TestEagerLoadColumnsMariaDB(t *testing.T) {
+	log := &selectLog{}
+	eagerLoadColumnScenarios(t, openMariaDB(t, liteorm.WithObserver(log)), log)
+}
+
 func TestEagerLoadColumnsMSSQL(t *testing.T) {
 	dsn := os.Getenv("LITEORM_MSSQL_DSN")
 	if dsn == "" {

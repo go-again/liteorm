@@ -48,6 +48,8 @@ db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname?tls=true")
 
 The DSN is the go-sql-driver/mysql format. `Open` always turns on `clientFoundRows` (overriding `clientFoundRows=false`), so rows affected counts the rows a write matched, including rows rewritten with their current values, as on every other backend. It also always turns on `parseTime` (overriding `parseTime=false`), so `DATETIME` and `TIMESTAMP` columns scan into `time.Time`. The driver's `loc` option (UTC by default) is the zone times are written and read in; keep UTC so the stored wall clock is the instant. The zero `time.Time` is stored as `0001-01-01 00:00:00` and reads back as the zero time, as on the other backends.
 
+The same package opens MariaDB; see [MariaDB](#mariadb).
+
 ### SQL Server
 
 The SQL Server backend runs over microsoft/go-mssqldb via `database/sql`.
@@ -62,7 +64,7 @@ The DSN is the go-mssqldb format: a `sqlserver://` URL or the ADO-style `server=
 
 ## Capability matrix
 
-Each dialect advertises optional capabilities as feature flags the query builder consults. The table below summarizes what each backend supports.
+Each dialect advertises optional capabilities as feature flags the query builder consults. The table below summarizes what each backend supports. The MySQL column holds for MariaDB too, except where a row or [MariaDB](#mariadb) says otherwise.
 
 | Capability | Flag | SQLite | Postgres | MySQL | SQL Server |
 | --- | --- | --- | --- | --- | --- |
@@ -86,6 +88,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `COUNT` is 32-bit (the builder renders `COUNT_BIG`) | `FeatCountBig` | — | — | — | yes |
 | Row locking (`FOR UPDATE`/`SHARE`, `SKIP LOCKED`) | `FeatRowLocking` | — | yes | yes | — |
 | Row lock on a whole `UNION` compound | `FeatCompoundRowLock` | — | — | yes | — |
+| A shared row lock is spelled `LOCK IN SHARE MODE` | `FeatLockInShareMode` | — | — | before 8.0, and MariaDB | — |
 | `DISTINCT ON` | `FeatDistinctOn` | — | yes | — | — |
 | `INTERSECT` / `EXCEPT` | `FeatIntersectExcept` | yes | yes | — | yes |
 | `LATERAL` join | `FeatLateral` | — | yes | — | — |
@@ -125,6 +128,19 @@ A few notes on reading this table:
 - **INTERSECT / EXCEPT** — SQLite, Postgres, and SQL Server; left off MySQL (supported only since 8.0.31). **LATERAL** and **`DISTINCT ON`** are Postgres-only; **`UPDATE … FROM`** is everywhere except MySQL (which uses `UPDATE … JOIN`).
 - **LISTEN/NOTIFY** — Postgres-only; see [Postgres features](../guides/postgres.md).
 
+### MariaDB
+
+`mysql.Open` works with a MariaDB server: it asks the server what it has, and the dialect advertises that. `Dialect.Name()` is `"mysql"` on both, so test for a feature, not for the name. This is where MariaDB differs from MySQL:
+
+- **No functional indexes** (`FeatFunctionalIndex` is off), and like MySQL no partial ones. A soft-delete model's unique index covers all rows, so [a soft-deleted value can't be reused](../guides/soft-delete.md#mariadb-and-mysql-before-8013-a-soft-deleted-value-cant-be-reused), and an index with a `where:` predicate is refused before any DDL runs.
+- **No `FOR SHARE`** (`FeatLockInShareMode` is on). `ForShare()` renders `LOCK IN SHARE MODE`, with `SKIP LOCKED` or `NOWAIT` after it as usual.
+- **No JSON type.** `JSON` is an alias of `LONGTEXT` with a validity check. A `type:json` field works, and `Diff` counts the `longtext` the catalog reports as the same type; text that isn't valid JSON fails with `liteorm.ErrCheck`.
+- **Conflicting updates are refused.** At the default isolation level, with `innodb_snapshot_isolation` on (the default in current releases), changing or locking a row that another transaction changed since your snapshot fails with `liteorm.ErrSerialization`, where MySQL works on the row's latest version. It is retryable, so run read-then-write transactions through [`TransactionRetry`](../guides/transactions.md).
+- **Trailing spaces.** The default collation ignores them when it compares text; see [comparing text](#comparing-text).
+- **`/*M! … */` comments.** The [migration runner](../guides/migrations.md) runs the SQL in a `/*! … */` comment, but treats MariaDB's own `/*M! … */` form as an ordinary comment and doesn't run it. Write that SQL as a plain statement.
+
+MariaDB's own `RETURNING` isn't used: as on MySQL, generated keys come from `LastInsertId`.
+
 ## Differences to plan for
 
 The front-ends hide most differences between the backends. The ones below remain, because they come from the server's own comparison rules, types or transactions, or from SQL you write yourself. They matter when one program runs on several backends, or when tests run on SQLite and production doesn't.
@@ -133,17 +149,17 @@ The front-ends hide most differences between the backends. The ones below remain
 
 `=`, `IN`, `DISTINCT`, `GROUP BY`, a unique index and `LIKE` (behind `Like`, `Contains`, `HasPrefix` and `HasSuffix`) compare text by the column's collation. LiteORM doesn't set one, so a column gets the database's default. With each server's stock default:
 
-| | SQLite | Postgres | MySQL (`utf8mb4_0900_ai_ci`) | SQL Server (`SQL_Latin1_General_CP1_CI_AS`) |
-| --- | --- | --- | --- | --- |
-| `'abc' = 'ABC'` | no | no | yes | yes |
-| `'abc'` matches `LIKE 'AB%'` | yes (ASCII letters only) | no | yes | yes |
-| `'a' = 'ä'` | no | no | yes | no |
-| `'abc' = 'abc '` (trailing space) | no | no | no | yes |
-| `'' = '😀'` | no | no | no | yes |
+| | SQLite | Postgres | MySQL (`utf8mb4_0900_ai_ci`) | MariaDB (`utf8mb4_uca1400_ai_ci`) | SQL Server (`SQL_Latin1_General_CP1_CI_AS`) |
+| --- | --- | --- | --- | --- | --- |
+| `'abc' = 'ABC'` | no | no | yes | yes | yes |
+| `'abc'` matches `LIKE 'AB%'` | yes (ASCII letters only) | no | yes | yes | yes |
+| `'a' = 'ä'` | no | no | yes | yes | no |
+| `'abc' = 'abc '` (trailing space) | no | no | no | yes | yes |
+| `'' = '😀'` | no | no | no | no | yes |
 
-- **Case and accents.** A unique column that holds `c1` accepts `C1` on SQLite and Postgres and refuses it with `liteorm.ErrUnique` on MySQL and SQL Server. For the same answer everywhere, store the value in one canonical form (lower-case an email address before you write it and before you look it up). To make MySQL or SQL Server compare exactly, give the database or the column a case- and accent-sensitive collation, such as `utf8mb4_0900_as_cs` or `Latin1_General_100_CS_AS_SC`. For a case-insensitive search on Postgres, compare `LOWER(name)` with a lower-cased value.
+- **Case and accents.** A unique column that holds `c1` accepts `C1` on SQLite and Postgres and refuses it with `liteorm.ErrUnique` on MySQL, MariaDB and SQL Server. For the same answer everywhere, store the value in one canonical form (lower-case an email address before you write it and before you look it up). To make MySQL, MariaDB or SQL Server compare exactly, give the database or the column a case- and accent-sensitive collation, such as `utf8mb4_0900_as_cs`, `utf8mb4_uca1400_as_cs` or `Latin1_General_100_CS_AS_SC`. For a case-insensitive search on Postgres, compare `LOWER(name)` with a lower-cased value.
 - **Emoji on SQL Server.** Under the default collation, characters outside the Basic Multilingual Plane (emoji, some CJK) have no weight: `Eq("😀")` also matches an empty string and every other emoji, `Contains("😀")` matches every row, and a unique index refuses a second emoji-only value. The stored text is intact. Use a collation whose name ends in `_SC`, such as `Latin1_General_100_CI_AS_SC`, for a column that holds such text.
-- **Trailing spaces.** SQL Server ignores them in `=` and in a unique index under every collation; trim the value before you write it.
+- **Trailing spaces.** SQL Server ignores them in `=` and in a unique index under every collation; trim the value before you write it. MariaDB does so under its default collation; one with `nopad` in its name, such as `utf8mb4_uca1400_nopad_ai_ci`, counts them.
 
 ### Values
 

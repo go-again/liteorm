@@ -106,6 +106,10 @@ func TestORMCoverageMySQL(t *testing.T) {
 	ormCoverageScenarios(t, db)
 }
 
+func TestORMCoverageMariaDB(t *testing.T) {
+	ormCoverageScenarios(t, openMariaDB(t))
+}
+
 func TestORMCoverageMSSQL(t *testing.T) {
 	dsn := os.Getenv("LITEORM_MSSQL_DSN")
 	if dsn == "" {

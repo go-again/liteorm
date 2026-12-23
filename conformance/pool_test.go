@@ -21,6 +21,7 @@ var poolOpeners = []struct {
 }{
 	{BackendPostgres, "LITEORM_PG_DSN", postgres.Open},
 	{BackendMySQL, "LITEORM_MYSQL_DSN", mysql.Open},
+	{BackendMariaDB, "LITEORM_MARIADB_DSN", mysql.Open},
 	{BackendMSSQL, "LITEORM_MSSQL_DSN", mssql.Open},
 }
 

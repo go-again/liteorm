@@ -122,6 +122,7 @@ func TestValuerArguments(t *testing.T) {
 				conformance.BackendSQLite:   "DATETIME",
 				conformance.BackendPostgres: "TIMESTAMPTZ",
 				conformance.BackendMySQL:    "DATETIME",
+				conformance.BackendMariaDB:  "DATETIME",
 				conformance.BackendMSSQL:    "DATETIME2",
 			}[b.id]
 			execAll(t, b.db, "DROP TABLE IF EXISTS valuer_values",

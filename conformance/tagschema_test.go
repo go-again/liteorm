@@ -115,6 +115,10 @@ func TestTagSchemaMySQL(t *testing.T) {
 	tagSchemaScenarios(t, db)
 }
 
+func TestTagSchemaMariaDB(t *testing.T) {
+	tagSchemaScenarios(t, openMariaDB(t))
+}
+
 func TestTagSchemaMSSQL(t *testing.T) {
 	dsn := os.Getenv("LITEORM_MSSQL_DSN")
 	if dsn == "" {

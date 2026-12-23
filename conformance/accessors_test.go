@@ -31,7 +31,7 @@ func TestBackendAccessors_Live(t *testing.T) {
 			_, pg := postgres.Pool(db)
 			my, isMy := mysql.SQLDB(db)
 			ms, isMs := mssql.SQLDB(db)
-			if want := [3]bool{b.id == BackendPostgres, b.id == BackendMySQL, b.id == BackendMSSQL}; [3]bool{pg, isMy, isMs} != want {
+			if want := [3]bool{b.id == BackendPostgres, b.id == BackendMySQL || b.id == BackendMariaDB, b.id == BackendMSSQL}; [3]bool{pg, isMy, isMs} != want {
 				t.Fatalf("postgres.Pool, mysql.SQLDB, mssql.SQLDB ok = %v, %v, %v; want %v", pg, isMy, isMs, want)
 			}
 			for _, raw := range []*sql.DB{my, ms} {

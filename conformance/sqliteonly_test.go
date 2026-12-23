@@ -41,7 +41,7 @@ func (c *countStatements) BeforeQuery(ctx context.Context, _ *liteorm.QueryEvent
 func (c *countStatements) AfterQuery(context.Context, *liteorm.QueryEvent) { c.n.Add(1) }
 
 // TestSQLiteOnlyFeaturesRefuseOtherBackends: search and large objects are
-// SQLite-only. On a live Postgres, MySQL or SQL Server session every entry point
+// SQLite-only. On a live Postgres, MySQL, MariaDB or SQL Server session every entry point
 // returns sqlite.ErrUnsupportedBackend without sending a statement.
 func TestSQLiteOnlyFeaturesRefuseOtherBackends(t *testing.T) {
 	ctx := context.Background()
@@ -55,6 +55,9 @@ func TestSQLiteOnlyFeaturesRefuseOtherBackends(t *testing.T) {
 			return postgres.Open(ctx, dsn, opts...)
 		}},
 		{conformance.BackendMySQL, "LITEORM_MYSQL_DSN", func(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
+			return mysql.Open(ctx, dsn, opts...)
+		}},
+		{conformance.BackendMariaDB, "LITEORM_MARIADB_DSN", func(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 			return mysql.Open(ctx, dsn, opts...)
 		}},
 		{conformance.BackendMSSQL, "LITEORM_MSSQL_DSN", func(dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
@@ -114,6 +117,6 @@ func TestSQLiteOnlyFeaturesRefuseOtherBackends(t *testing.T) {
 		})
 	}
 	if !ran {
-		t.Skip("set LITEORM_PG_DSN, LITEORM_MYSQL_DSN or LITEORM_MSSQL_DSN to run the SQLite-only refusal scenario")
+		t.Skip("set LITEORM_PG_DSN, LITEORM_MYSQL_DSN, LITEORM_MARIADB_DSN or LITEORM_MSSQL_DSN to run the SQLite-only refusal scenario")
 	}
 }

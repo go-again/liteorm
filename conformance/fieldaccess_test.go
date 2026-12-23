@@ -84,6 +84,10 @@ func TestFieldAccessMySQL(t *testing.T) {
 	fieldAccessScenarios(t, db)
 }
 
+func TestFieldAccessMariaDB(t *testing.T) {
+	fieldAccessScenarios(t, openMariaDB(t))
+}
+
 func TestFieldAccessMSSQL(t *testing.T) {
 	dsn := os.Getenv("LITEORM_MSSQL_DSN")
 	if dsn == "" {

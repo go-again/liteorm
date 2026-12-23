@@ -168,6 +168,10 @@ func TestORMConsistencyMySQL(t *testing.T) {
 	ormConsistencyScenarios(t, db)
 }
 
+func TestORMConsistencyMariaDB(t *testing.T) {
+	ormConsistencyScenarios(t, openMariaDB(t))
+}
+
 func TestORMConsistencyMSSQL(t *testing.T) {
 	dsn := os.Getenv("LITEORM_MSSQL_DSN")
 	if dsn == "" {

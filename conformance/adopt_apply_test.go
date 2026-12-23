@@ -144,6 +144,10 @@ func TestAdoptAfterFreshRunMySQL(t *testing.T) {
 	adoptAfterFreshRunScenario(t, db)
 }
 
+func TestAdoptAfterFreshRunMariaDB(t *testing.T) {
+	adoptAfterFreshRunScenario(t, openMariaDB(t))
+}
+
 func TestAdoptAfterFreshRunMSSQL(t *testing.T) {
 	dsn := os.Getenv("LITEORM_MSSQL_DSN")
 	if dsn == "" {

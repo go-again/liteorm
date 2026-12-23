@@ -57,10 +57,10 @@ By default the suite runs on **CGo-free SQLite** (a throwaway temp database). Th
 cd conformance && go test ./ormsuite/
 ```
 
-To run it against a server database, select the dialect with `LITEORM_DIALECT` (`postgres`, `mysql` or `mssql`) and provide the matching DSN (`LITEORM_PG_DSN`, `LITEORM_MYSQL_DSN` or `LITEORM_MSSQL_DSN`):
+To run it against a server database, select the dialect with `LITEORM_DIALECT` (`postgres`, `mysql`, `mariadb` or `mssql`) and provide the matching DSN (`LITEORM_PG_DSN`, `LITEORM_MYSQL_DSN`, `LITEORM_MARIADB_DSN` or `LITEORM_MSSQL_DSN`):
 
 ```
 cd conformance && LITEORM_DIALECT=postgres LITEORM_PG_DSN=... go test ./ormsuite/
 ```
 
-`just test-ormsuite` runs it against SQLite and all three live servers in turn (start them with `just db-up` first).
+`just test-ormsuite` runs it against SQLite and every live server in turn (start them with `just db-up` first).

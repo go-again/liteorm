@@ -29,6 +29,7 @@ func TestLockTimeoutAllBackends(t *testing.T) {
 		conformance.BackendSQLite:   {"PRAGMA busy_timeout = 100", "PRAGMA busy_timeout = 5000"},
 		conformance.BackendPostgres: {"SET lock_timeout = '200ms'", "RESET lock_timeout"},
 		conformance.BackendMySQL:    {"SET SESSION innodb_lock_wait_timeout = 1", "SET SESSION innodb_lock_wait_timeout = DEFAULT"},
+		conformance.BackendMariaDB:  {"SET SESSION innodb_lock_wait_timeout = 1", "SET SESSION innodb_lock_wait_timeout = DEFAULT"},
 		conformance.BackendMSSQL:    {"SET LOCK_TIMEOUT 200", "SET LOCK_TIMEOUT -1"},
 	}
 	for _, b := range liveBackends(t) {

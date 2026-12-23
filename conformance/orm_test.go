@@ -185,8 +185,8 @@ func TestORMPostgres(t *testing.T) {
 	ormScenarios(t, db)
 }
 
-// TestORMMySQL / TestORMMSSQL run the orm suite against MySQL / SQL Server when
-// the respective DSN env var is set.
+// TestORMMySQL, TestORMMariaDB and TestORMMSSQL run the orm suite against each
+// server when its DSN env var is set.
 func TestORMMySQL(t *testing.T) {
 	dsn := os.Getenv("LITEORM_MYSQL_DSN")
 	if dsn == "" {
@@ -197,6 +197,12 @@ func TestORMMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	dropORMTables(t, db)
+	ormScenarios(t, db)
+}
+
+func TestORMMariaDB(t *testing.T) {
+	db := openMariaDB(t)
 	dropORMTables(t, db)
 	ormScenarios(t, db)
 }

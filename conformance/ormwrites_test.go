@@ -151,6 +151,10 @@ func TestORMWritesMySQL(t *testing.T) {
 	ormWriteScenarios(t, db)
 }
 
+func TestORMWritesMariaDB(t *testing.T) {
+	ormWriteScenarios(t, openMariaDB(t))
+}
+
 func TestORMWritesMSSQL(t *testing.T) {
 	dsn := os.Getenv("LITEORM_MSSQL_DSN")
 	if dsn == "" {
@@ -444,19 +448,11 @@ func manyToManyIntegerKeys(t *testing.T, db *liteorm.DB) {
 // protocol (client-side interpolated parameters), where the driver chooses the
 // Go type of each untyped result column.
 func TestORMWritesMySQLTextProtocol(t *testing.T) {
-	dsn := os.Getenv("LITEORM_MYSQL_DSN")
-	if dsn == "" {
-		t.Skip("set LITEORM_MYSQL_DSN to run the MySQL text-protocol scenario")
-	}
-	sep := "?"
-	if strings.Contains(dsn, "?") {
-		sep = "&"
-	}
-	db, err := mysql.Open(context.Background(), dsn+sep+"interpolateParams=true")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	eachMySQLServer(t, textProtocolManyToMany)
+}
+
+func textProtocolManyToMany(t *testing.T, dsn string) {
+	db := openMySQLServer(t, withDSNOption(dsn, "interpolateParams=true"))
 	ctx := context.Background()
 	for _, tbl := range []string{"wr_post_tags", "wr_post_labels", "wr_posts", "wr_tags", "wr_labels"} {
 		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl); err != nil {

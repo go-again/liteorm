@@ -121,6 +121,10 @@ func TestGormTagsMySQL(t *testing.T) {
 	gormTagScenarios(t, db)
 }
 
+func TestGormTagsMariaDB(t *testing.T) {
+	gormTagScenarios(t, openMariaDB(t))
+}
+
 func TestGormTagsMSSQL(t *testing.T) {
 	dsn := os.Getenv("LITEORM_MSSQL_DSN")
 	if dsn == "" {

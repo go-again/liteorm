@@ -378,7 +378,9 @@ func (qpMember) TableName() string { return "qp_members" }
 // TestUpsertSoftDeleteUniqueAllBackends: an upsert whose conflict columns are
 // a soft-delete model's unique column targets the live-rows-only index: it
 // updates the live row, and a soft-deleted row with the same value is left
-// alone while a new live row is inserted.
+// alone while a new live row is inserted. On a server whose unique index covers
+// all rows, the soft-deleted row is the conflicting one: it is updated and stays
+// deleted.
 func TestUpsertSoftDeleteUniqueAllBackends(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
@@ -414,6 +416,12 @@ func TestUpsertSoftDeleteUniqueAllBackends(t *testing.T) {
 				t.Fatalf("orm Upsert next to a soft-deleted row: %v", err)
 			}
 			all, err = query.Select[qpMember](b.db).OrderBy(query.Asc(query.Col[int64]("id"))).All(ctx)
+			if !indexesLiveRows(b.db) {
+				if err != nil || len(all) != 1 || all[0].Name != "5" || !all[0].DeletedAt.Valid {
+					t.Errorf("rows = %+v, %v; want the soft-deleted row alone, updated to 5", all, err)
+				}
+				return
+			}
 			if err != nil || len(all) != 2 || all[0].Name != "3" || !all[0].DeletedAt.Valid || all[1].Name != "5" || all[1].DeletedAt.Valid {
 				t.Errorf("rows = %+v, %v; want the soft-deleted row 3 untouched and a live row 5", all, err)
 			}

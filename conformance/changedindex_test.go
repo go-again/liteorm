@@ -79,6 +79,10 @@ func liveBackendsWith(t *testing.T, sqlitePath string, opts ...liteorm.Option) [
 		db, err := mysql.Open(ctx, dsn, opts...)
 		add(conformance.BackendMySQL, db, err)
 	}
+	if dsn := os.Getenv("LITEORM_MARIADB_DSN"); dsn != "" {
+		db, err := mysql.Open(ctx, dsn, opts...)
+		add(conformance.BackendMariaDB, db, err)
+	}
 	if dsn := os.Getenv("LITEORM_MSSQL_DSN"); dsn != "" {
 		db, err := mssql.Open(ctx, dsn, opts...)
 		add(conformance.BackendMSSQL, db, err)
