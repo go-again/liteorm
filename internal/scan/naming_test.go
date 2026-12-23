@@ -241,7 +241,7 @@ func TestTagShapeValidation(t *testing.T) {
 	if err == nil || err.Error() != want {
 		t.Errorf("value first:\n got %v\nwant %s", err, want)
 	}
-	if _, err := All[badFlagFirst](noRows{}); err == nil {
+	if _, err := All[badFlagFirst](noRows{}, CheckNone); err == nil {
 		t.Error("All over a misshaped model should fail before reading rows")
 	}
 	if err := ModelError[typeColumn](nil); err != nil {

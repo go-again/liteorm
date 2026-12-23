@@ -4,7 +4,7 @@ LiteORM is configured at `Open` time — there is no global default DB and no co
 
 ## Open-time options
 
-The options are functions of type `liteorm.Option`. They are portable — the same four work on every backend, because each backend's `Open` forwards them to `liteorm.New`.
+The options are functions of type `liteorm.Option`. They are portable — the same five work on every backend, because each backend's `Open` forwards them to `liteorm.New`.
 
 | Option | Signature | Effect | Default |
 | --- | --- | --- | --- |
@@ -12,6 +12,7 @@ The options are functions of type `liteorm.Option`. They are portable — the sa
 | `WithLogArgs` | `WithLogArgs(v bool) Option` | Controls whether bind-argument values appear in statement logs. Pass `false` to log only the argument count when values may be sensitive. Redacts the log only — not observers. | `true` |
 | `WithObserver` | `WithObserver(o ...Observer) Option` | Registers observers invoked around every statement on the DB and on any transaction started from it — the seam for tracing, metrics, or audit. Multiple `WithObserver` options accumulate in registration order. Observers run independently of the log level. | none |
 | `WithPool` | `WithPool(maxOpen, maxIdle int, maxLifetime time.Duration) Option` | Sizes the connection pool: at most `maxOpen` open connections, at most `maxIdle` idle ones, each closed after `maxLifetime`. A zero or negative value leaves that setting as it was. `maxIdle` has no effect on Postgres, whose pgx pool has no idle cap. The last `WithPool` wins. | the driver's pool settings |
+| `WithStrictScan` | `WithStrictScan(v bool) Option` | With `true`, a read into a struct fails when a result column maps to no readable field, or a readable field has no result column. | `false` |
 
 ### WithLogger
 
@@ -63,6 +64,14 @@ db, err := postgres.Open(ctx, dsn, liteorm.WithPool(20, 5, 30*time.Minute))
 
 On the `database/sql` backends (SQLite, MySQL, SQL Server) the three values become `SetMaxOpenConns`, `SetMaxIdleConns` and `SetConnMaxLifetime`. On Postgres, `maxOpen` and `maxLifetime` become the pgx pool's `MaxConns` and `MaxConnLifetime`, overriding the DSN's `pool_max_conns` and `pool_max_conn_lifetime`; pgx keeps released connections idle up to the maximum and closes them after `pool_max_conn_idle_time`, so `maxIdle` does not apply. On SQLite the values override the pool fields of a `gosqlite.Config` passed to `OpenConfig`. A zero value keeps the setting the driver, the DSN or the config already has. Read the result back with [`db.Stats()`](../guides/performance.md#connection-pool-visibility). A backend that cannot size its pool logs a warning and keeps its default pool.
 
+### WithStrictScan
+
+By default a scan reads what matches: a result column no field maps to is discarded, and a field with no result column keeps its zero value. `WithStrictScan(true)` makes both an error for every read of whole rows on the DB, on its transactions and on its pinned handles, which catches a misspelled alias in a `query.Raw`. See [strict scanning](../guides/query-raw.md#strict-scanning) for what it covers.
+
+```go
+db, err := sqlite.Open(ctx, "app.db", liteorm.WithStrictScan(true))
+```
+
 ## Backend connection arguments
 
 Each backend's `Open` takes the portable options above plus a connection argument that carries the backend's own configuration: a path or a `gosqlite.Config` for SQLite, a DSN for the server backends (TLS, timeouts, driver flags and Postgres pool sizing are DSN parameters; `WithPool` sizes the pool on every backend). [Connecting to a database](../guides/connecting.md) lists every entry point, including the encrypted, vault and wrapped SQLite variants, and [Backends](backends.md#opening-each-backend) the DSN shapes.
@@ -98,6 +107,7 @@ The constructed `*liteorm.DB` exposes what it was configured with, which is hand
 ```go
 db.Logger()   // the *slog.Logger in use
 db.LogArgs()  // the WithLogArgs setting (true by default)
+db.StrictScan() // the WithStrictScan setting (false by default)
 db.Dialect()  // the backend's dialect
 db.Observers() // the registered observers
 db.Querier()  // the backend itself, to type-assert for a capability
@@ -105,7 +115,7 @@ db.Querier()  // the backend itself, to type-assert for a capability
 stats, ok := db.Stats() // the connection pool's state; ok is false for a backend that exposes none
 ```
 
-A transaction started from the DB (a `*liteorm.BoundTx`) carries the same logger, `LogArgs` setting, and observers, so statements inside a transaction log and are observed identically; it reports them through the same `Logger()`, `LogArgs()` and `Dialect()` methods.
+A transaction started from the DB (a `*liteorm.BoundTx`) carries the same logger, `LogArgs` and `StrictScan` settings, and observers, so statements inside a transaction log, are observed and scan identically; it reports them through the same `Logger()`, `LogArgs()`, `StrictScan()` and `Dialect()` methods.
 
 ## See also
 

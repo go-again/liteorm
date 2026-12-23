@@ -35,10 +35,10 @@ func TestReadersReturnNoRowsWithAnError(t *testing.T) {
 	boom := errors.New("boom")
 	elem := reflect.TypeFor[curModel]()
 	for name, read := range map[string]func(r Rows) (int, error){
-		"All":        func(r Rows) (int, error) { v, err := All[curModel](r); return len(v), err },
-		"AllReflect": func(r Rows) (int, error) { v, err := AllReflect(r, elem); return v.Len(), err },
+		"All":        func(r Rows) (int, error) { v, err := All[curModel](r, CheckNone); return len(v), err },
+		"AllReflect": func(r Rows) (int, error) { v, err := AllReflect(r, elem, CheckNone); return v.Len(), err },
 		"AllKeyedReflect": func(r Rows) (int, error) {
-			k, v, err := AllKeyedReflect(r, "__key", elem)
+			k, v, err := AllKeyedReflect(r, "__key", elem, CheckNone)
 			return len(k) + v.Len(), err
 		},
 	} {

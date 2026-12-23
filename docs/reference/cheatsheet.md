@@ -23,6 +23,7 @@ Options, the same on every `Open` (see [Configuration](configuration.md)):
 | `liteorm.WithLogArgs(false)` | log the argument count, not the values |
 | `liteorm.WithObserver(obs...)` | `BeforeQuery` / `AfterQuery` around every statement, for tracing and metrics |
 | `liteorm.WithPool(maxOpen, maxIdle, maxLifetime)` | size the connection pool; `stats, ok := db.Stats()` reads its state |
+| `liteorm.WithStrictScan(true)` | a read into a struct fails on a result column without a field, or a field without a column |
 
 ## Transactions
 

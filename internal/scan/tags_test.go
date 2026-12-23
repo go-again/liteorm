@@ -284,7 +284,7 @@ func TestCodecRegisteredAfterFirstUse(t *testing.T) {
 		{Name: "Data", Type: reflect.TypeFor[[]string](), Tag: reflect.StructTag(`db:"data,codec:` + name + `"`)},
 	})
 	read := func() (reflect.Value, error) {
-		return AllReflect(&valueRows{cols: []string{"data"}, vals: [][]any{{`["a"]`}}}, model)
+		return AllReflect(&valueRows{cols: []string{"data"}, vals: [][]any{{`["a"]`}}}, model, CheckNone)
 	}
 	write := func() (any, error) { return planForType(model).fields[0].codec.Encode([]string{"a"}) }
 

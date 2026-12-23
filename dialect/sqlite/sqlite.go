@@ -422,8 +422,9 @@ func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosq
 	return bound, gc, release, nil
 }
 
-// inheritOptions carries parent's statement observability onto a handle bound to
-// one of its connections: the logger, the WithLogArgs setting and the observers.
+// inheritOptions carries parent's settings onto a handle bound to one of its
+// connections: the logger, the WithLogArgs setting, the observers and the
+// WithStrictScan setting.
 // Statements on the bound handle (e.g. SESSION/changeset capture) are then logged
 // and observed exactly as on parent.
 func inheritOptions(parent *liteorm.DB) []liteorm.Option {
@@ -431,6 +432,7 @@ func inheritOptions(parent *liteorm.DB) []liteorm.Option {
 		liteorm.WithLogger(parent.Logger()),
 		liteorm.WithLogArgs(parent.LogArgs()),
 		liteorm.WithObserver(parent.Observers()...),
+		liteorm.WithStrictScan(parent.StrictScan()),
 	}
 }
 

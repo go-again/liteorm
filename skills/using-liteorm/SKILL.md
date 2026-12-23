@@ -39,7 +39,7 @@ defer db.Close()
 | MySQL | `mysql.Open(ctx, dsn, ...opts)` — forces `clientFoundRows` and `parseTime`; keep the driver's `loc` at its UTC default |
 | SQL Server | `mssql.Open(ctx, dsn, ...opts)` — binds every `time.Time` argument in UTC |
 
-`opts` are portable `liteorm.Option`s: `WithLogger(*slog.Logger)`, `WithLogArgs(bool)`, `WithObserver(...liteorm.Observer)`, and `WithPool(maxOpen, maxIdle, maxLifetime)` to size the connection pool on every backend (a zero value keeps the driver's or the DSN's setting; Postgres has no idle cap, so `maxIdle` has no effect there).
+`opts` are portable `liteorm.Option`s: `WithLogger(*slog.Logger)`, `WithLogArgs(bool)`, `WithObserver(...liteorm.Observer)`, `WithStrictScan(bool)` (reads into a struct fail on an unmatched result column or field; see the query-builder skill), and `WithPool(maxOpen, maxIdle, maxLifetime)` to size the connection pool on every backend (a zero value keeps the driver's or the DSN's setting; Postgres has no idle cap, so `maxIdle` has no effect there).
 
 ## Create the schema
 

@@ -30,7 +30,38 @@ cheap, err := query.Raw[Product](ctx, db,
 
 The raw fragments below are different: they sit inside a builder query, so they take `?` markers on every backend and the builder renumbers them for the dialect.
 
-`Raw[T]` expects `T` to be a struct; any other `T` is an error. For a single-column scalar, use `query.Pluck` (a typed column) or `query.PluckExpr` / `PluckExprFirst` (a raw expression) instead — they scan into `[]V` / `V`. See [streaming & aggregates](query-streaming.md).
+### A single column
+
+When `T` is not a struct of columns, `Raw[T]` reads a one-column result straight into it: a number, a string, a `bool`, a `time.Time`, a pointer to one of them, or a type that implements `sql.Scanner`, such as `sql.NullString`:
+
+```go
+counts, err := query.Raw[int64](ctx, db, `SELECT count(*) FROM products`)
+names, err := query.Raw[sql.NullString](ctx, db, `SELECT nickname FROM users ORDER BY id`)
+```
+
+A result of several columns is an error naming their number, and so is a `NULL` a `T` can't hold; read a nullable column into a pointer or a `sql.Null` type. Inside a typed query, [`Pluck` and `PluckExpr`](query-streaming.md#pluck-a-single-column) read one column the same way.
+
+### Strict scanning
+
+`Raw` fills a struct by column name. By default it ignores what doesn't match: a result column no field maps to is discarded, and a field with no result column keeps its zero value. That suits reading a few columns into a full model, but a typo in an alias then looks like real data. Open the database with `liteorm.WithStrictScan(true)` to make both an error:
+
+```go
+db, err := postgres.Open(ctx, dsn, liteorm.WithStrictScan(true))
+
+_, err = query.Raw[catStat](ctx, db, `SELECT category, count(*) AS itmes FROM products GROUP BY category`)
+// liteorm: strict scan into main.catStat: no readable field for result column "itmes"; no result column for field Items ("items"), Total ("total")
+```
+
+The setting applies to the whole database, its transactions and pinned connections included, and to every read of whole rows:
+
+| Read | A result column without a field | A field without a result column |
+| --- | --- | --- |
+| `Raw` into a struct, `Into` | error | error |
+| `All`, `First`, `Iter`, `Returning`, the `orm` reads and eager loads | error | error |
+| `All`, `First`, `Iter` after `Project` | error | allowed: the projection leaves fields out on purpose |
+| `Raw` of a single column, `Pluck`, `PluckExpr`, aggregates | nothing to match | nothing to match |
+
+The queries LiteORM builds select exactly the columns their model reads, so strict scanning changes nothing for them. A field reads don't fill (`writeonly`), an association and a skipped field need no column, and a result column of a `writeonly` field counts as one without a field. The check runs whether or not the result has rows. To read part of a model with `Raw` in strict mode, declare a struct of the columns you select.
 
 ## One row by hand: QueryRowContext
 
@@ -87,6 +118,6 @@ The builder deliberately has no API for engine-specific query hints (index hints
 ## See also
 
 - [Advanced SQL](query-advanced.md) — CTEs, window functions, set ops, and locking, all typed (try these before `Raw`).
-- [Streaming & aggregates](query-streaming.md) — `Pluck` / `PluckExpr` for single-column raw reads.
+- [Streaming & aggregates](query-streaming.md) — `Pluck` / `PluckExpr` for single columns of a typed query.
 - [Reading data](query-reading.md) — the typed predicates a raw `Where` composes with.
 - [Errors](errors.md) — how a failing raw statement surfaces.

@@ -243,7 +243,7 @@ func returningRows[T any](ctx context.Context, sess liteorm.Session, w writeBuil
 	if err != nil {
 		return nil, err
 	}
-	return Raw[T](ctx, sess, q, args...)
+	return rowsOf[T](ctx, sess, q, args)
 }
 
 // ErrUnfilteredWrite is wrapped by the error an UPDATE or DELETE builder

@@ -55,10 +55,10 @@ func declaredType(sf reflect.StructField) string {
 
 // HoldsNull reports whether column col of T can be NULL in a row a read of T
 // accepts. It is false for a primary key and for a field whose Go type has no
-// NULL (a string, a number, a time.Time), since scanning NULL into one fails. It
-// is true for everything else: a pointer, a sql.Null* or other sql.Scanner, a
-// []byte, a bool or a field with a codec (which read NULL as their zero value), a
-// field reads don't fill, and a column T does not have.
+// NULL (a string, a number, a bool, a time.Time), since scanning NULL into one
+// fails. It is true for everything else: a pointer, a sql.Null* or other
+// sql.Scanner, a []byte, a field with a codec (which reads NULL as its zero
+// value), a field reads don't fill, and a column T does not have.
 func HoldsNull[T any](col string) bool { return HoldsNullOf(reflect.TypeFor[T](), col) }
 
 // HoldsNullOf is HoldsNull for a model type known only at runtime.
@@ -76,7 +76,7 @@ func HoldsNullOf(t reflect.Type, col string) bool {
 		return true
 	}
 	switch f.kind {
-	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map, reflect.Bool:
+	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
 		return true
 	}
 	return reflect.PointerTo(p.typ.FieldByIndex(f.index).Type).Implements(scannerType)

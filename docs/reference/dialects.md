@@ -30,7 +30,7 @@ A table name is quoted as one identifier, so schema-qualified table names (`audi
 
 ## Column types
 
-`AutoMigrate` gives each Go field type the column type below; a pointer, `sql.Null[T]` or `sql.NullX` field takes the type of what it holds, and a `type:` tag replaces it. Any other type (a named string type, say) is text. A struct field without a [codec](../guides/field-codecs.md) is a relation, not a column, and so is a slice of structs. Any other slice (except `[]byte`), a fixed-size array (`[16]byte` included) or a map needs a codec, such as `codec:json`: without one the model is refused with an error naming the field, before any SQL runs, unless the type implements `driver.Valuer` or `sql.Scanner` or the field is skipped with `orm:"-"`. On Postgres a slice or fixed-size array needs no codec: it is a native array column, typed with a `type:` tag such as `type:text[]`, and a `[16]byte` tagged `type:uuid` is a `uuid` column. The driver doesn't read a value into a pointer to a fixed-size array other than `*[16]byte`, so use a slice for a nullable array column.
+`AutoMigrate` gives each Go field type the column type below; a pointer, `sql.Null[T]` or `sql.NullX` field takes the type of what it holds, and a `type:` tag replaces it. Any other type (a named string type, say) is text. A struct field without a [codec](../guides/field-codecs.md) or a column name in its tag is a relation, not a column, and so is a slice of structs (see [struct fields](../guides/declaring-models.md#struct-fields-column-or-association)). Any other slice (except `[]byte`), a fixed-size array (`[16]byte` included) or a map needs a codec, such as `codec:json`: without one the model is refused with an error naming the field, before any SQL runs, unless the type implements `driver.Valuer` or `sql.Scanner` or the field is skipped with `orm:"-"`. On Postgres a slice or fixed-size array needs no codec: it is a native array column, typed with a `type:` tag such as `type:text[]`, and a `[16]byte` tagged `type:uuid` is a `uuid` column. The driver doesn't read a value into a pointer to a fixed-size array other than `*[16]byte`, so use a slice for a nullable array column.
 
 | Go type | SQLite | Postgres | MySQL | SQL Server |
 | --- | --- | --- | --- | --- |
@@ -55,6 +55,18 @@ The zero `time.Time` round-trips on every backend: it is stored as the instant i
 SQLite stores a `time.Time` in its `TIMESTAMP` column as text. LiteORM binds every `time.Time` argument in UTC there too, so the text is the instant's UTC wall clock with nanosecond precision (`2026-03-04 03:06:07.5 +0000 UTC`) and reads back as that instant in UTC. A filter on a time matches the same instant in any zone, and since every stored time has the same zone, comparing the text orders times chronologically. A `file:` URI's `_timezone` parameter makes the driver write and read times in that zone instead. A row written with a non-UTC zone in its text, by a program that bound local times, reads back as its instant when the driver recognises the zone (`+0200 CEST`, `+0100 CET`, `+02:00`), and an equality filter on that instant doesn't match it, as the texts differ; a zone the driver can't parse (a name such as `plus2` from `time.FixedZone`) fails the scan. Rewrite such rows with the value read back to store them in UTC.
 
 A MySQL table created with `DATETIME` (whole seconds, rounded) or `BLOB` (64 KiB) columns for these fields keeps them: `AutoMigrate` never changes a column's type, and `Diff` reports each such column in `Changed`, from `datetime` to `DATETIME(6)` or from `blob` to `LONGBLOB`, so `GenerateMigration` writes the commented `MODIFY COLUMN` to review.
+
+### SQL Server date and time types
+
+The SQL Server driver takes the types of `github.com/golang-sql/civil` (`civil.Date`, `civil.DateTime`, `civil.Time`) as parameters, but doesn't scan a column into them, and they implement neither `sql.Scanner` nor `driver.Valuer`. A model field of one of them is therefore an error naming the field, and a `query.Raw` into one returns the driver's scan error. Use the driver's own wrappers from `github.com/microsoft/go-mssqldb`, which hold a civil value in both directions and `NULL` with `Valid` false:
+
+| Column | Field type | The civil value |
+| --- | --- | --- |
+| `DATE` | `mssql.NullDate` | `.Date` |
+| `DATETIME`, `DATETIME2`, `SMALLDATETIME` | `mssql.NullDateTime` | `.DateTime` |
+| `TIME` | `mssql.NullTime` | `.Time` |
+
+A `time.Time` field reads any of these columns too, as [Times](#times) describes.
 
 ## Feature flags
 

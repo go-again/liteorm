@@ -102,7 +102,7 @@ func TestUnstorableFieldInResultType(t *testing.T) {
 		t.Error("EncodeValues of an unstorable model: no error")
 	}
 	rows := &valueRows{cols: []string{"id", "tags"}, vals: [][]any{{int64(1), []string{"a", "b"}}}}
-	got, err := All[result](rows)
+	got, err := All[result](rows, CheckNone)
 	if err != nil || len(got) != 1 || !reflect.DeepEqual(got[0], result{ID: 1, Tags: []string{"a", "b"}}) {
 		t.Errorf("All = %+v, %v; want the row the driver scanned", got, err)
 	}

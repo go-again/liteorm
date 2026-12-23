@@ -26,8 +26,10 @@ The gotchas that trip people up, with the fix.
 
 ## query.Raw and scalars
 
-- **`query.Raw[T]` needs T to be a struct.** It maps rows into struct fields (use `db:"col"` tags for aliases); a scalar `T` such as `int64` or `string` is an error.
-- **For a scalar result**, use `query.Pluck` (a typed column, `[]V`) or `query.PluckExpr` / `PluckExprFirst` (a raw expression with `?` args, `[]V` / `V`), scan one row by hand (`db.QueryRowContext(ctx, sql, args...).Scan(&n)`, on a `*DB` or `*BoundTx`; `sess.QueryContext` + `rows.Scan(&n)` on any `Session`), or use the codegen scalar path (a `:one`/`:many` query whose result type is `int64`/`string`/etc. emits a direct `rows.Scan`).
+- **`query.Raw[T]` fills a struct by column name, or reads one column.** Use `db:"col"` tags for aliases. A `T` such as `int64`, `string`, `time.Time` or `sql.NullString` takes a one-column result; several columns are an error.
+- **A mismatched alias is silent by default**: the column is discarded and the field stays zero. Open the DB with `liteorm.WithStrictScan(true)` to make either an error.
+- **NULL into a plain `bool` is an error**, as into a `string`, `int64` or `time.Time`. Use `*bool` or `sql.NullBool` for a nullable column, a column added to a table with rows included.
+- **For a scalar of a typed query**, use `query.Pluck` (a typed column, `[]V`) or `query.PluckExpr` / `PluckExprFirst` (a raw expression with `?` args, `[]V` / `V`), scan one row by hand (`db.QueryRowContext(ctx, sql, args...).Scan(&n)`, on a `*DB` or `*BoundTx`; `sess.QueryContext` + `rows.Scan(&n)` on any `Session`), or use the codegen scalar path (a `:one`/`:many` query whose result type is `int64`/`string`/etc. emits a direct `rows.Scan`).
 
 ## Dialect-gated operators
 

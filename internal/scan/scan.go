@@ -155,11 +155,11 @@ func (p *plan) compositeKeyNotAuto() {
 }
 
 // ModelError returns the error that makes T unusable as a model on d — a
-// misshaped column tag, a map field with no codec, or a slice or fixed-size array
-// field with no codec where d has no native array columns — or nil. Every encode of T
-// returns it, as does every scan except for an unstorable field, which a result
-// type may have. The query front-end checks it before building SQL so nothing
-// executes.
+// misshaped column tag, a map or struct column with no codec, or a slice or
+// fixed-size array field with no codec where d has no native array columns — or
+// nil. Every encode of T returns it, as does every scan except for an unstorable
+// field, which a result type may have. The query front-end checks it before
+// building SQL so nothing executes.
 func ModelError[T any](d dialect.Dialect) error { return planFor[T]().modelErr(d) }
 
 // codecFor resolves a codec name to its registered Codec. A named-but-
@@ -213,9 +213,13 @@ func unregisteredErr(name string) error {
 	return fmt.Errorf("codec %q is not registered (register it during init, before first use)", name)
 }
 
-// cursor reads the rows of one result set into values of a plan's type. Its
-// binding slice and its skip target are reused across rows, so a multi-row read
-// allocates them once, not per row.
+// cursor reads the rows of one result set into values of a plan's type:
+//
+//	for c.next() { … c.scan(rv) … }
+//	if err := c.err(); err != nil { … }
+//
+// Its binding slice and its skip target are reused across rows, so a multi-row
+// read allocates them once, not per row.
 type cursor struct {
 	p    *plan
 	rows Rows
@@ -226,11 +230,16 @@ type cursor struct {
 	keyed  bool // the column keyCol goes to key instead of a field
 	keyCol string
 	key    any
+
+	// mismatch is the error of the result's columns under the cursor's Check. It
+	// ends the read after the first Next, so a failure the driver only reports
+	// there comes first.
+	mismatch error
 }
 
-// cursor returns a cursor over rows, or the plan's own error, or the error of
-// reading the columns.
-func (p *plan) cursor(rows Rows) (*cursor, error) {
+// cursor returns a cursor over rows that holds their columns to check, or the
+// plan's own error, or the error of reading the columns.
+func (p *plan) cursor(rows Rows, check Check) (*cursor, error) {
 	if p.err != nil {
 		return nil, p.err
 	}
@@ -238,8 +247,28 @@ func (p *plan) cursor(rows Rows) (*cursor, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &cursor{p: p, rows: rows, cols: cols, dest: make([]any, len(cols))}, nil
+	return &cursor{p: p, rows: rows, cols: cols, dest: make([]any, len(cols)), mismatch: p.mismatch(cols, check)}, nil
 }
+
+// keyedCursor is cursor for rows whose column keyCol goes to the cursor's key
+// instead of a field, and is exempt from check.
+func (p *plan) keyedCursor(rows Rows, keyCol string, check Check) (*cursor, error) {
+	c, err := p.cursor(rows, CheckNone)
+	if err != nil {
+		return nil, err
+	}
+	c.keyed, c.keyCol = true, keyCol
+	fields := slices.DeleteFunc(slices.Clone(c.cols), func(col string) bool { return col == keyCol })
+	c.mismatch = p.mismatch(fields, check)
+	return c, nil
+}
+
+// next advances to the next row; it reports false at the end of the rows and on
+// an error, which err returns.
+func (c *cursor) next() bool { return c.rows.Next() && c.mismatch == nil }
+
+// err returns the error that ended the rows, or the mismatch of their columns.
+func (c *cursor) err() error { return cmp.Or(c.rows.Err(), c.mismatch) }
 
 // scan reads the current row into rv, a value of the plan's type.
 func (c *cursor) scan(rv reflect.Value) error {
@@ -254,22 +283,22 @@ func (c *cursor) scan(rv reflect.Value) error {
 }
 
 // All collects every row of rows as a typed T, or returns nil and the error that
-// stopped it part way. It closes rows.
-func All[T any](rows Rows) ([]T, error) {
+// stopped it part way. It holds the result's columns to check. It closes rows.
+func All[T any](rows Rows, check Check) ([]T, error) {
 	defer func() { _ = rows.Close() }()
-	c, err := planFor[T]().cursor(rows)
+	c, err := planFor[T]().cursor(rows, check)
 	if err != nil {
 		return nil, err
 	}
 	var out []T
-	for rows.Next() {
+	for c.next() {
 		var v T
 		if err := c.scan(reflect.ValueOf(&v).Elem()); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
 	}
-	if err := rows.Err(); err != nil {
+	if err := c.err(); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -278,17 +307,18 @@ func All[T any](rows Rows) ([]T, error) {
 // Iter streams rows as typed T values, lazily and early-stoppable, and closes
 // them when the loop ends. A driver goes on handing out the rows it has buffered
 // after ctx, the context the rows were queried with, is done; Iter does not: it
-// yields ctx's error in place of the next row and ends.
-func Iter[T any](ctx context.Context, rows Rows) iter.Seq2[T, error] {
+// yields ctx's error in place of the next row and ends. It holds the result's
+// columns to check.
+func Iter[T any](ctx context.Context, rows Rows, check Check) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		defer func() { _ = rows.Close() }()
-		c, err := planFor[T]().cursor(rows)
+		c, err := planFor[T]().cursor(rows, check)
 		if err != nil {
 			var z T
 			yield(z, err)
 			return
 		}
-		for rows.Next() {
+		for c.next() {
 			var v T
 			err := c.scan(reflect.ValueOf(&v).Elem())
 			if ctxErr := ctx.Err(); ctxErr != nil { // after the scan, which fails too once ctx is done
@@ -300,19 +330,27 @@ func Iter[T any](ctx context.Context, rows Rows) iter.Seq2[T, error] {
 				return
 			}
 		}
-		if err := rows.Err(); err != nil {
+		if err := c.err(); err != nil {
 			var z T
 			yield(z, err)
 		}
 	}
 }
 
-// Scalars collects a single-column result as []V — the backing for query.Pluck.
-// It scans through scanDest, so a bool column from a driver that returns an
-// integer (modernc SQLite) still lands in a bool V. It returns no values with an
-// error. It closes rows.
+// Scalars collects a single-column result as []V — the backing for query.Pluck
+// and for query.Raw of a type read from one column (see OneColumn). It scans
+// through scanDest, so a bool column from a driver that returns an integer
+// (modernc SQLite) still lands in a bool V. It returns no values with an error;
+// a result of several columns is one, with rows or without. It closes rows.
 func Scalars[V any](rows Rows) ([]V, error) {
 	defer func() { _ = rows.Close() }()
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	if len(cols) > 1 {
+		return nil, fmt.Errorf("liteorm: a %s is read from a single column, but the result has %d", reflect.TypeFor[V](), len(cols))
+	}
 	var out []V
 	for rows.Next() {
 		var v V
@@ -328,9 +366,10 @@ func Scalars[V any](rows Rows) ([]V, error) {
 }
 
 // Into scans the current row of rows into *v. The caller controls Next/Close.
-// Used to read an INSERT ... RETURNING row back into the model.
+// Used to read the generated key an INSERT ... RETURNING returns back into the
+// model, whose other fields it leaves alone.
 func Into[T any](rows Rows, v *T) error {
-	c, err := planFor[T]().cursor(rows)
+	c, err := planFor[T]().cursor(rows, CheckNone)
 	if err != nil {
 		return err
 	}
@@ -379,16 +418,17 @@ func scanDest(fv reflect.Value) any {
 	return fv.Addr().Interface()
 }
 
-// boolScanner adapts an integer/bool/text driver value into a bool (or *bool) field.
+// boolScanner adapts an integer/bool/text driver value into a bool (or *bool)
+// field. NULL sets a *bool to nil and is an error for a bool, as it is for every
+// other type that cannot hold it.
 type boolScanner struct{ v reflect.Value }
 
 func (b boolScanner) Scan(src any) error {
 	if src == nil {
-		if b.v.Kind() == reflect.Pointer {
-			b.v.SetZero()
-		} else {
-			b.v.SetBool(false)
+		if b.v.Kind() != reflect.Pointer {
+			return fmt.Errorf("liteorm: converting NULL to %s is unsupported; use a *bool or a sql.NullBool", b.v.Type())
 		}
+		b.v.SetZero()
 		return nil
 	}
 	var bv bool
@@ -419,23 +459,24 @@ func (b boolScanner) Scan(src any) error {
 // AllReflect collects every row as a value of struct type elem, returning a
 // reflect.Value of kind slice ([]elem). It is the reflection twin of All, used by
 // the orm's nested loader where the target type is only known at runtime. With an
-// error the slice is empty. It closes rows.
-func AllReflect(rows Rows, elem reflect.Type) (reflect.Value, error) {
+// error the slice is empty. It holds the result's columns to check. It closes
+// rows.
+func AllReflect(rows Rows, elem reflect.Type, check Check) (reflect.Value, error) {
 	defer func() { _ = rows.Close() }()
 	none := reflect.MakeSlice(reflect.SliceOf(elem), 0, 0)
-	c, err := planForType(elem).cursor(rows)
+	c, err := planForType(elem).cursor(rows, check)
 	if err != nil {
 		return none, err
 	}
 	out := none
-	for rows.Next() {
+	for c.next() {
 		v := reflect.New(elem).Elem()
 		if err := c.scan(v); err != nil {
 			return none, err
 		}
 		out = reflect.Append(out, v)
 	}
-	if err := rows.Err(); err != nil {
+	if err := c.err(); err != nil {
 		return none, err
 	}
 	return out, nil
@@ -444,17 +485,17 @@ func AllReflect(rows Rows, elem reflect.Type) (reflect.Value, error) {
 // AllKeyedReflect is AllReflect for rows that carry an association key in
 // keyCol beside the columns of elem: it returns the keys aligned with the
 // slice ([]elem) reflect.Value. Used by nested many-to-many eager loading. With
-// an error both are empty. It closes rows.
-func AllKeyedReflect(rows Rows, keyCol string, elem reflect.Type) (keys []any, items reflect.Value, err error) {
+// an error both are empty. It holds the columns beside keyCol to check. It closes
+// rows.
+func AllKeyedReflect(rows Rows, keyCol string, elem reflect.Type, check Check) (keys []any, items reflect.Value, err error) {
 	defer func() { _ = rows.Close() }()
 	none := reflect.MakeSlice(reflect.SliceOf(elem), 0, 0)
-	c, err := planForType(elem).cursor(rows)
+	c, err := planForType(elem).keyedCursor(rows, keyCol, check)
 	if err != nil {
 		return nil, none, err
 	}
 	items = none
-	c.keyed, c.keyCol = true, keyCol
-	for rows.Next() {
+	for c.next() {
 		v := reflect.New(elem).Elem()
 		if err := c.scan(v); err != nil {
 			return nil, none, err
@@ -462,7 +503,7 @@ func AllKeyedReflect(rows Rows, keyCol string, elem reflect.Type) (keys []any, i
 		keys = append(keys, c.key) // append copies the interface value; c.key is reused next row
 		items = reflect.Append(items, v)
 	}
-	if err := rows.Err(); err != nil {
+	if err := c.err(); err != nil {
 		return nil, none, err
 	}
 	return keys, items, nil

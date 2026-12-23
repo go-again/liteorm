@@ -141,7 +141,7 @@ type Task struct {
 // Postgres → CREATE INDEX "ix_task_title" ON "task" ("title")
 ```
 
-This holds for every index of the model: plain, unique, composite (column by column), partial, and the one on the soft-delete column. A field can hold a NULL when its Go type can read one: a pointer, a `sql.Null` type or another `Scanner`, a byte slice, a `bool`, or a field with a codec. The type decides, not the `notnull` tag, because it decides what the order term asks for as well.
+This holds for every index of the model: plain, unique, composite (column by column), partial, and the one on the soft-delete column. A field can hold a NULL when its Go type can read one: a pointer, a `sql.Null` type or another `Scanner`, a byte slice, or a field with a codec. The type decides, not the `notnull` tag, because it decides what the order term asks for as well.
 
 An index on the same columns with Postgres's own NULL order, made by hand or by another tool, is a [changed index](migrations.md#changed-indexes): it still enforces and finds the same rows, but a typed order on the column can't read it, so the query sorts the table instead. An index of a kind that keeps no order, such as a hash or GIN index, has no NULL order and is matched by its columns.
 

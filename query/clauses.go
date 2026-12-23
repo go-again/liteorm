@@ -325,7 +325,8 @@ func (b *SelectBuilder[T]) mayBeNull(col colRef) bool {
 // result struct whose columns match the projection's names/aliases). It is the
 // typed projection terminal — column-validated, dialect-quoted — and pairs with
 // GroupBy and the aggregate helpers (SumAs …) for grouped aggregates. For a
-// fully custom shape, Raw[R] remains the escape hatch.
+// fully custom shape, Raw[R] remains the escape hatch. Under strict scanning
+// (liteorm.WithStrictScan) the projection has to fill every readable field of R.
 func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) ([]R, error) {
 	if len(proj) == 0 {
 		return nil, fmt.Errorf("query: Into requires at least one projection expression")
@@ -352,7 +353,7 @@ func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) 
 	if err != nil {
 		return nil, err
 	}
-	return scan.All[R](rows)
+	return scan.All[R](rows, scan.CheckFor(b.sess, scan.CheckExact))
 }
 
 // Pluck projects a single typed column and returns its values as []V —

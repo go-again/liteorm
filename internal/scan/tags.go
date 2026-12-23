@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -82,9 +83,9 @@ func ResolveModelColumn(model reflect.Type, sf reflect.StructField) (ColumnInfo,
 	return ci, nil
 }
 
-// UnstorableError reports a model field that is neither a column nor an
-// association: a map with no codec, or a slice or fixed-size array with no codec,
-// which only a backend with native array columns stores.
+// UnstorableError reports a model field that no column can hold as it is: a map
+// or a struct with no codec, or a slice or fixed-size array with no codec, which
+// only a backend with native array columns stores.
 type UnstorableError struct {
 	Field string
 	Type  reflect.Type
@@ -98,22 +99,42 @@ func (e *UnstorableError) Error() string {
 		}
 		return fmt.Sprintf("field %s: only %s (Postgres) can hold a %s; elsewhere store it through a codec, such as codec:json, or skip the field with \"-\"", e.Field, column, e.Type)
 	}
+	if t := elemType(e.Type); plainStruct(t) {
+		return fmt.Sprintf("field %s: its tag names a column, but %s is neither a sql.Scanner nor a driver.Valuer, so a column cannot hold a %s; store it through a codec, such as codec:json, use a type of the driver's that scans the column, drop the column name if the field is an association, or skip the field with \"-\"", e.Field, t, e.Type)
+	}
 	return fmt.Sprintf("field %s: a column cannot hold a %s; store it through a codec, such as codec:json, or skip the field with \"-\"", e.Field, e.Type)
 }
 
 // NativeArray reports whether a backend with native array columns stores the
 // field as it is: a slice or a fixed-size array, which the driver binds and scans
-// as an array, and one of 16 bytes as a uuid.
+// as an array, and one of 16 bytes as a uuid. An array of plain structs is not
+// stored, since the driver can't convert its elements.
 func (e *UnstorableError) NativeArray() bool {
 	k := derefType(e.Type).Kind()
-	return k == reflect.Slice || k == reflect.Array
+	return (k == reflect.Slice || k == reflect.Array) && !plainStruct(elemType(e.Type))
+}
+
+// elemType returns the type t holds through any number of pointers, slices and
+// arrays, or t itself.
+func elemType(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
+		t = t.Elem()
+	}
+	return t
+}
+
+// plainStruct reports whether t is a struct no driver converts to or from a
+// column value: not time.Time, a sql.Scanner or a driver.Valuer.
+func plainStruct(t reflect.Type) bool {
+	return t.Kind() == reflect.Struct && t != timeType && !implementsScannerOrValuer(t)
 }
 
 // unstorable reports whether a column of Go type t, itself or through pointers,
-// needs a codec: a map, a slice other than one of bytes, or a fixed-size array,
-// which the drivers don't take even when it is one of bytes. A type that
-// implements sql.Scanner or driver.Valuer converts itself. A slice of structs
-// never gets here: IsRelationField makes it an association.
+// needs a codec: a map, a struct other than time.Time, a slice other than one of
+// bytes, or a fixed-size array, which the drivers don't take even when it is one
+// of bytes. A type that implements sql.Scanner or driver.Valuer converts itself. A
+// struct, or a slice of them, only gets here when its tag names a column:
+// otherwise IsRelationField makes it an association.
 func unstorable(t reflect.Type) bool {
 	if implementsScannerOrValuer(t) {
 		return false
@@ -124,6 +145,8 @@ func unstorable(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Map, reflect.Array:
 		return true
+	case reflect.Struct:
+		return t != timeType
 	case reflect.Slice:
 		return t.Elem().Kind() != reflect.Uint8
 	}
@@ -415,6 +438,41 @@ func hasCodec(sf reflect.StructField) bool {
 	return false
 }
 
+// relationOptions are the canonical keys only an association's tag carries.
+var relationOptions = map[OptKey]bool{
+	OptFK: true, OptReferences: true, OptM2M: true, OptJoinFK: true, OptJoinRef: true,
+	OptPolymorphic: true, OptPolymorphicID: true, OptPolymorphicType: true,
+	OptPolymorphicValue: true, OptConstraint: true,
+}
+
+// namesColumn reports whether sf's tags make it a column by naming one, under
+// the precedence ResolveColumn uses: `db:"at"`, `orm:"at,…"`, `orm:"column:at"`,
+// `gorm:"column:at"`. An orm tag token in the column-name position that is an
+// option names no column, and neither does a tag with a relation option (fk:,
+// m2m:, polymorphic:, …), which declares an association.
+func namesColumn(sf reflect.StructField) bool {
+	kind, tag := columnTag(sf)
+	name, rest := ParseList(tag)
+	switch kind {
+	case TagORM:
+		if k, _, ok := strings.Cut(name, ":"); ok && OptionKey(k) == OptColumn {
+			name, rest = "", kind.Split(tag)
+		} else if ok || IsFlagOption(name) {
+			name = ""
+		}
+		if name == "" {
+			name = lastOptions(kind, rest).value(OptColumn)
+		}
+	case TagGorm:
+		name = ""
+	}
+	if _, name = gormFallback(sf, ActiveNaming(), name); name == "" {
+		return false
+	}
+	kind, tag = LookupTag(sf)
+	return !slices.ContainsFunc(ParseOptions(kind.Split(tag)), func(o Option) bool { return relationOptions[o.Key] })
+}
+
 // structBase returns the struct type a field holds through pointers and slices,
 // or nil when it holds no struct, or holds a scalar struct: time.Time, or a type
 // implementing sql.Scanner or driver.Valuer.
@@ -435,19 +493,20 @@ func structBase(ft reflect.Type, throughSlices bool) reflect.Type {
 // IsRelationField reports whether a struct field is an association (a struct, a
 // pointer-to-struct, or a slice-of-struct that is not time.Time and does not
 // implement sql.Scanner/driver.Valuer) rather than a scalar column. A field
-// that names a codec is a column whatever its type, and a skipped field is
-// neither. The scanner skips associations; the orm schema treats them as
-// relations.
+// whose tag names a codec, or a column without a relation option, is a column
+// whatever its type, and a skipped field is neither. The scanner skips
+// associations; the orm schema treats them as relations.
 func IsRelationField(sf reflect.StructField) bool {
-	return structBase(sf.Type, true) != nil && !skipped(sf) && !hasCodec(sf)
+	return structBase(sf.Type, true) != nil && !skipped(sf) && !hasCodec(sf) && !namesColumn(sf)
 }
 
 // EmbeddedInfo reports whether a struct field should be flattened into the
 // parent (an anonymous struct embed, or a named struct tagged `embedded`), and
 // the column prefix to apply (`embeddedprefix:` or its alias `prefix:` in an orm
 // tag, gorm's `embeddedPrefix`). The prefix applies to an anonymous embed as
-// well. A named struct without the tag is a relation, not an embed; a skipped
-// field (`-`) and a field that names a codec are never flattened.
+// well. A named struct without the tag is a relation, not an embed; an anonymous
+// one whose tag gives a column name and no embed option is that column; a
+// skipped field (`-`) and a field that names a codec are never flattened.
 func EmbeddedInfo(sf reflect.StructField) (prefix string, embedded bool) {
 	if structBase(sf.Type, false) == nil || skipped(sf) || hasCodec(sf) {
 		return "", false
@@ -459,7 +518,9 @@ func EmbeddedInfo(sf reflect.StructField) (prefix string, embedded bool) {
 	if tag, ok := TagGorm.Lookup(sf); ok {
 		gorm = gormOptions(tag)
 	}
-	if !sf.Anonymous && !orm.has(OptEmbedded) && !gorm.has(OptEmbedded) {
+	tagged := orm.has(OptEmbedded) || gorm.has(OptEmbedded)
+	prefixed := orm.has(OptEmbeddedPrefix) || gorm.has(OptEmbeddedPrefix)
+	if !tagged && (!sf.Anonymous || !prefixed && namesColumn(sf)) {
 		return "", false
 	}
 	if orm.has(OptEmbeddedPrefix) {

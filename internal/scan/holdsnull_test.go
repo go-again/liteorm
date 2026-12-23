@@ -23,7 +23,7 @@ type nullKinds struct {
 func TestHoldsNull(t *testing.T) {
 	for col, want := range map[string]bool{
 		"id": false, "name": false, "age": false, "at": false,
-		"nick": true, "email": true, "score": true, "blob": true, "active": true,
+		"nick": true, "email": true, "score": true, "blob": true, "active": false,
 		"tags": true, "secret": true, "no_such_column": true,
 	} {
 		if got := HoldsNull[nullKinds](col); got != want {
