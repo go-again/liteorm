@@ -91,23 +91,24 @@ func (sqliteDialect) ReferencedIndexesQuery(table string) string {
 	fkCount := "(SELECT count(*) FROM pragma_foreign_key_list(m.name) k WHERE k.id = fk.id)"
 	return `SELECT il.name AS idx,
 	'(' || (SELECT group_concat("from", ', ') FROM (SELECT k."from" FROM pragma_foreign_key_list(m.name) k WHERE k.id = fk.id ORDER BY k.seq)) || ')' AS name,
-	m.name AS tbl
+	m.name AS tbl, n."to" AS col
 FROM sqlite_master m
 JOIN pragma_foreign_key_list(m.name) fk ON fk.seq = 0 AND fk."to" IS NOT NULL
+JOIN pragma_foreign_key_list(m.name) n ON n.id = fk.id
 JOIN pragma_index_list(` + t + `) il ON il."unique" = 1 AND il.partial = 0
 WHERE m.type = 'table' AND lower(fk."table") = lower(` + t + `)
 	AND (SELECT count(*) FROM pragma_index_info(il.name)) = ` + fkCount + `
 	AND NOT EXISTS (SELECT 1 FROM pragma_index_info(il.name) x WHERE x.name IS NULL OR lower(x.name) NOT IN (` + fkCols + `))
 	AND NOT ((SELECT count(*) FROM pragma_table_info(` + t + `) c WHERE c.pk > 0) = ` + fkCount + `
 		AND NOT EXISTS (SELECT 1 FROM pragma_table_info(` + t + `) c WHERE c.pk > 0 AND lower(c.name) NOT IN (` + fkCols + `)))
-ORDER BY m.name, fk.id, il.name`
+ORDER BY m.name, fk.id, il.name, n.seq`
 }
 
 // ReferencedIndexesQuery reads the index each foreign key depends on, conindid. A
 // foreign key a partition inherits is its parent's, so it is not listed again.
 func (postgresDialect) ReferencedIndexesQuery(table string) string {
 	return `SELECT i.relname::text AS idx, c.conname::text AS name,
-	CASE WHEN pg_table_is_visible(r.oid) THEN r.relname::text ELSE n.nspname || '.' || r.relname END AS tbl
+	CASE WHEN pg_table_is_visible(r.oid) THEN r.relname::text ELSE n.nspname || '.' || r.relname END AS tbl, NULL::text AS col
 FROM pg_constraint c
 JOIN pg_index ix ON ix.indexrelid = c.conindid AND NOT ix.indisprimary
 JOIN pg_class i ON i.oid = ix.indexrelid
@@ -117,26 +118,51 @@ WHERE c.contype = 'f' AND c.conislocal AND c.confrelid = to_regclass(quote_ident
 ORDER BY 3, 2`
 }
 
-// ReferencedIndexesQuery pairs each foreign key that references table with the
+// ReferencedIndexesQuery lists, for each foreign key that references table, the
 // unique indexes whose columns are exactly the referenced ones, in the same order.
-// InnoDB binds a foreign key to no index in particular: any of them serves it.
+// InnoDB binds a foreign key to no index in particular: any of them serves it. A
+// foreign key without one (a server setting may allow that) is served by the
+// indexes led by the referenced columns, and each foreign key of table itself by
+// those led by its referencing columns.
 func (mysqlDialect) ReferencedIndexesQuery(table string) string {
-	return `SELECT s.index_name AS idx, k.constraint_name AS name,
-	CASE WHEN k.table_schema = DATABASE() THEN k.table_name ELSE CONCAT(k.table_schema, '.', k.table_name) END AS tbl
-FROM information_schema.key_column_usage k
-JOIN information_schema.statistics s ON s.table_schema = k.referenced_table_schema AND s.table_name = k.referenced_table_name AND s.non_unique = 0
-WHERE k.referenced_table_schema = DATABASE() AND k.referenced_table_name = ` + mysqlLit(table) + `
-GROUP BY k.table_schema, k.table_name, k.constraint_name, s.index_name
-HAVING COUNT(DISTINCT k.ordinal_position) = COUNT(DISTINCT s.seq_in_index)
-	AND COUNT(DISTINCT k.ordinal_position) = SUM(CASE WHEN s.seq_in_index = k.ordinal_position AND s.column_name = k.referenced_column_name AND s.sub_part IS NULL THEN 1 ELSE 0 END)
-ORDER BY 3, 2, 1`
+	t := mysqlLit(table)
+	// served pairs each foreign key that where selects with the indexes of table
+	// led by its columns col, each whole, that having keeps.
+	served := func(where, col, having string) string {
+		return `SELECT k.table_schema AS fk_schema, k.table_name AS fk_table, k.constraint_name AS fk, s.index_name AS idx
+		FROM information_schema.key_column_usage k
+		JOIN information_schema.statistics s ON s.table_schema = DATABASE() AND s.table_name = ` + t + `
+		WHERE ` + where + `
+		GROUP BY k.table_schema, k.table_name, k.constraint_name, s.index_name
+		HAVING COUNT(DISTINCT k.ordinal_position) = SUM(CASE WHEN s.seq_in_index = k.ordinal_position AND s.column_name = ` + col + ` AND s.sub_part IS NULL THEN 1 ELSE 0 END)` + having
+	}
+	const (
+		unique  = " AND MIN(s.non_unique) = 0 AND COUNT(DISTINCT s.seq_in_index) = COUNT(DISTINCT k.ordinal_position)"
+		same    = "e.fk_schema = v.fk_schema AND e.fk_table = v.fk_table AND e.fk = v.fk"
+		columns = "\n\tJOIN information_schema.key_column_usage k ON k.table_schema = v.fk_schema AND k.table_name = v.fk_table AND k.constraint_name = v.fk"
+	)
+	parent := "k.referenced_table_schema = DATABASE() AND k.referenced_table_name = " + t
+	own := "k.table_schema = DATABASE() AND k.table_name = " + t + " AND k.referenced_table_name IS NOT NULL"
+	exact := served(parent, "k.referenced_column_name", unique)
+	return `SELECT r.idx AS idx, r.name AS name, r.tbl AS tbl, r.col AS col
+FROM (
+	SELECT v.idx AS idx, v.fk AS name, CASE WHEN k.table_schema = DATABASE() THEN k.table_name ELSE CONCAT(k.table_schema, '.', k.table_name) END AS tbl,
+		k.referenced_column_name AS col, k.ordinal_position AS pos
+	FROM (` + served(parent, "k.referenced_column_name", "") + `) v` + columns + `
+	WHERE EXISTS (SELECT 1 FROM (` + exact + `) e WHERE ` + same + ` AND e.idx = v.idx)
+		OR NOT EXISTS (SELECT 1 FROM (` + exact + `) e WHERE ` + same + `)
+	UNION ALL
+	SELECT v.idx, v.fk, NULL, k.column_name, k.ordinal_position
+	FROM (` + served(own, "k.column_name", "") + `) v` + columns + `
+) r
+ORDER BY r.tbl, r.name, r.idx, r.pos`
 }
 
 // ReferencedIndexesQuery reads the index each foreign key is bound to,
 // key_index_id.
 func (mssqlDialect) ReferencedIndexesQuery(table string) string {
 	return `SELECT i.name AS idx, fk.name AS name,
-	CASE WHEN r.schema_id = SCHEMA_ID() THEN r.name ELSE SCHEMA_NAME(r.schema_id) + '.' + r.name END AS tbl
+	CASE WHEN r.schema_id = SCHEMA_ID() THEN r.name ELSE SCHEMA_NAME(r.schema_id) + '.' + r.name END AS tbl, CAST(NULL AS NVARCHAR(1)) AS col
 FROM sys.foreign_keys fk
 JOIN sys.indexes i ON i.object_id = fk.referenced_object_id AND i.index_id = fk.key_index_id AND i.is_primary_key = 0
 JOIN sys.tables r ON r.object_id = fk.parent_object_id

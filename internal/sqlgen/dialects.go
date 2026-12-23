@@ -161,13 +161,17 @@ func (sqliteDialect) IndexesQuery(table string) string {
 // only the key columns count (the others locate the row); origin
 // tells a CREATE INDEX ('c') from a UNIQUE constraint ('u') and the primary key
 // ('pk', excluded). The partial predicate is the text after WHERE in the stored
-// CREATE INDEX statement (whitespace normalised in place, so offsets agree).
+// CREATE INDEX statement (whitespace normalised in place, so offsets agree). A
+// key part's collation is told when the statement names one; otherwise it is the
+// column's own, which an index created without one takes again.
 func (sqliteDialect) IndexDefinitionsQuery(table string) string {
 	flat := "replace(replace(replace(m.sql, char(10), ' '), char(13), ' '), char(9), ' ')"
 	return `SELECT il.name AS name, ii.seqno AS seq, ii.name AS col, NULL AS expr,
 	il."unique" AS uniq, CASE WHEN il.origin = 'u' THEN 1 ELSE 0 END AS cons,
 	CASE WHEN il.partial = 1 THEN trim(substr(m.sql, instr(upper(` + flat + `), ' WHERE ') + 7)) END AS pred, NULL AS nulls,
-	ii."desc" AS descending
+	ii."desc" AS descending,
+	CASE WHEN m.sql LIKE '%collate%' THEN 'COLLATE "' || replace(ii.coll, '"', '""') || '"' END AS opts,
+	NULL AS kind, NULL AS tail, NULL AS lost
 FROM pragma_index_list(` + sqlLit(table) + `) il
 JOIN pragma_index_xinfo(il.name) ii ON ii."key" = 1
 LEFT JOIN sqlite_master m ON m.type = 'index' AND m.name = il.name
@@ -469,7 +473,7 @@ func (postgresDialect) Features() dialect.Feature {
 		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAlterUniqueConstraint |
 		dialect.FeatAddColumnKeyword | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
 		dialect.FeatNestedComment | dialect.FeatNullsOrder | dialect.FeatNullsSortHigh |
-		dialect.FeatFoldsUnquotedIdentifiers
+		dialect.FeatFoldsUnquotedIdentifiers | dialect.FeatEscapeString
 }
 func (postgresDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, '$')
@@ -543,20 +547,44 @@ WHERE ix.indrelid = to_regclass(quote_ident(` + pgLit(table) + `))`
 // resolves to through the search_path (to_regclass, as DDL naming the table
 // does): key columns from indkey (0 = an expression, rendered by
 // pg_get_indexdef), the predicate from indpred, and constraint backing from
-// pg_constraint.
+// pg_constraint. A collation or an operator class is told when it is not the
+// column's default. NULLS NOT DISTINCT is read through to_jsonb, since a server
+// before Postgres 15 has no indnullsnotdistinct column; in a table constraint it
+// stands before the key, in an index after it.
 func (postgresDialect) IndexDefinitionsQuery(table string) string {
 	return `SELECT i.relname AS name, k.n AS seq,
 	CASE WHEN k.attnum > 0 THEN a.attname::text END AS col,
 	CASE WHEN k.attnum = 0 THEN pg_get_indexdef(ix.indexrelid, k.n::int, true) END AS expr,
 	CASE WHEN ix.indisunique THEN 1 ELSE 0 END AS uniq,
-	CASE WHEN EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = ix.indexrelid AND c.contype = 'u') THEN 1 ELSE 0 END AS cons,
+	CASE WHEN uc.oid IS NOT NULL THEN 1 ELSE 0 END AS cons,
 	pg_get_expr(ix.indpred, ix.indrelid) AS pred,
 	CASE WHEN pg_indexam_has_property(i.relam, 'can_order') THEN
 		CASE WHEN (ix.indoption[k.n - 1] & 1 <> 0) <> (ix.indoption[k.n - 1] & 2 <> 0) THEN 1 ELSE 0 END
 	END AS nulls,
-	CASE WHEN ix.indoption[k.n - 1] & 1 <> 0 THEN 1 ELSE 0 END AS descending
+	CASE WHEN ix.indoption[k.n - 1] & 1 <> 0 THEN 1 ELSE 0 END AS descending,
+	NULLIF(concat_ws(' ',
+		(SELECT 'COLLATE ' || CASE WHEN pg_collation_is_visible(o.oid) THEN '' ELSE quote_ident(n.nspname) || '.' END || quote_ident(o.collname)
+			FROM pg_collation o JOIN pg_namespace n ON n.oid = o.collnamespace WHERE o.oid = ix.indcollation[k.n - 1] AND o.oid <> a.attcollation),
+		(SELECT CASE WHEN pg_opclass_is_visible(o.oid) THEN '' ELSE quote_ident(n.nspname) || '.' END || quote_ident(o.opcname)
+			FROM pg_opclass o JOIN pg_namespace n ON n.oid = o.opcnamespace WHERE o.oid = ix.indclass[k.n - 1] AND NOT o.opcdefault)), '') AS opts,
+	CASE WHEN uc.oid IS NOT NULL AND x.nulls_equal THEN 'NULLS NOT DISTINCT' END AS kind,
+	NULLIF(concat_ws(' ',
+		(SELECT 'INCLUDE (' || string_agg(quote_ident(c.attname), ', ' ORDER BY n.n) || ')'
+			FROM unnest(ix.indkey::int2[]) WITH ORDINALITY AS n(attnum, n) JOIN pg_attribute c ON c.attrelid = ix.indrelid AND c.attnum = n.attnum
+			WHERE n.n > ix.indnkeyatts),
+		CASE WHEN uc.oid IS NULL AND x.nulls_equal THEN 'NULLS NOT DISTINCT' END,
+		'WITH (' || array_to_string(i.reloptions, ', ') || ')',
+		(SELECT CASE WHEN uc.oid IS NOT NULL THEN 'USING INDEX ' ELSE '' END || 'TABLESPACE ' || quote_ident(s.spcname) FROM pg_tablespace s WHERE s.oid = i.reltablespace),
+		CASE WHEN uc.condeferrable THEN 'DEFERRABLE' END, CASE WHEN uc.condeferred THEN 'INITIALLY DEFERRED' END), '') AS tail,
+	NULLIF(concat_ws(', ',
+		CASE WHEN ix.indisexclusion THEN 'exclusion constraint' END,
+		CASE WHEN ix.indisreplident THEN 'REPLICA IDENTITY setting' END,
+		CASE WHEN ix.indisclustered THEN 'CLUSTER setting' END,
+		(SELECT am.amname || ' access method' FROM pg_am am WHERE am.oid = i.relam AND am.amname <> 'btree')), '') AS lost
 FROM pg_index ix
 JOIN pg_class i ON i.oid = ix.indexrelid
+LEFT JOIN pg_constraint uc ON uc.conindid = ix.indexrelid AND uc.contype = 'u'
+CROSS JOIN LATERAL (SELECT COALESCE((to_jsonb(ix) ->> 'indnullsnotdistinct')::boolean, false) AS nulls_equal) x
 CROSS JOIN LATERAL unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, n)
 LEFT JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
 WHERE ix.indrelid = to_regclass(quote_ident(` + pgLit(table) + `))
@@ -705,7 +733,8 @@ func (mysqlDialect) IndexesQuery(table string) string {
 // partial indexes (pred is always NULL); a functional key part has a NULL
 // column and its text in EXPRESSION. A UNIQUE constraint is an ordinary unique
 // index here, so cons is 0. On a server without functional indexes there is no
-// EXPRESSION column, and expr is always NULL.
+// EXPRESSION column, and expr is always NULL. A FULLTEXT, SPATIAL or VECTOR index
+// has options the catalog doesn't tell, such as a parser.
 func (d mysqlDialect) IndexDefinitionsQuery(table string) string {
 	expr := "expression"
 	if d.NoFunctionalIndexes {
@@ -713,7 +742,9 @@ func (d mysqlDialect) IndexDefinitionsQuery(table string) string {
 	}
 	return `SELECT index_name AS name, seq_in_index AS seq, column_name AS col, ` + expr + ` AS expr,
 	CASE WHEN non_unique = 0 THEN 1 ELSE 0 END AS uniq, 0 AS cons, NULL AS pred, NULL AS nulls,
-	CASE WHEN collation = 'D' THEN 1 ELSE 0 END AS descending
+	CASE WHEN collation = 'D' THEN 1 ELSE 0 END AS descending,
+	CASE WHEN index_type IN ('BTREE', 'HASH') THEN CONCAT('(', sub_part, ')') END AS opts, NULL AS kind, NULL AS tail,
+	CASE WHEN index_type NOT IN ('BTREE', 'HASH') THEN CONCAT(index_type, ' index type') END AS lost
 FROM information_schema.statistics
 WHERE table_schema = DATABASE() AND table_name = ` + mysqlLit(table) + ` AND index_name <> 'PRIMARY'
 ORDER BY index_name, seq_in_index`
@@ -827,11 +858,25 @@ func (mssqlDialect) IndexesQuery(table string) string {
 }
 
 // IndexDefinitionsQuery reads sys.indexes / sys.index_columns (key columns only,
-// INCLUDE columns excluded); a filtered index carries its filter_definition.
+// INCLUDE columns told in tail); a filtered index carries its filter_definition.
+// STRING_AGG came with SQL Server 2017, so the INCLUDE columns are joined with FOR
+// XML.
 func (mssqlDialect) IndexDefinitionsQuery(table string) string {
 	return `SELECT i.name AS name, ic.key_ordinal AS seq, c.name AS col, CAST(NULL AS NVARCHAR(1)) AS expr,
 	CAST(i.is_unique AS INT) AS uniq, CAST(i.is_unique_constraint AS INT) AS cons, i.filter_definition AS pred, CAST(NULL AS INT) AS nulls,
-	CAST(ic.is_descending_key AS INT) AS descending
+	CAST(ic.is_descending_key AS INT) AS descending,
+	CAST(NULL AS NVARCHAR(1)) AS opts, CASE WHEN i.type = 1 THEN 'CLUSTERED' END AS kind,
+	'INCLUDE (' + STUFF((SELECT ', ' + QUOTENAME(n.name) FROM sys.index_columns x
+		JOIN sys.columns n ON n.object_id = x.object_id AND n.column_id = x.column_id
+		WHERE x.object_id = i.object_id AND x.index_id = i.index_id AND x.is_included_column = 1
+		ORDER BY x.index_column_id FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, '') + ')' AS tail,
+	NULLIF(STUFF(
+		CASE WHEN i.type NOT IN (1, 2) THEN ', ' + LOWER(i.type_desc) + ' index type' ELSE '' END +
+		CASE WHEN i.ignore_dup_key = 1 THEN ', IGNORE_DUP_KEY option' ELSE '' END +
+		CASE WHEN i.fill_factor NOT IN (0, 100) THEN ', fill factor' ELSE '' END +
+		CASE WHEN EXISTS (SELECT 1 FROM sys.partitions p WHERE p.object_id = i.object_id AND p.index_id = i.index_id AND p.data_compression > 0) THEN ', data compression' ELSE '' END +
+		CASE WHEN EXISTS (SELECT 1 FROM sys.data_spaces s WHERE s.data_space_id = i.data_space_id AND s.is_default = 0) THEN ', filegroup or partition scheme' ELSE '' END,
+	1, 2, ''), '') AS lost
 FROM sys.indexes i
 JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
 JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id

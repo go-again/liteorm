@@ -411,6 +411,17 @@ type indexSpec struct {
 	Where      string
 	Constraint bool // live only: backed by a table-level UNIQUE constraint
 	Opaque     bool // live only: has an expression key part that cannot be rebuilt
+	indexProperties
+}
+
+// indexProperties are what a live index has and no model index declares, as SQL of
+// the statement that creates it. They don't count when a live index is compared
+// with a model's; they are read to restore the index after it was replaced.
+type indexProperties struct {
+	opts []string // per key column, what follows it: a prefix length, a collation, an operator class
+	kind string   // what follows CREATE [UNIQUE], or UNIQUE in a constraint: CLUSTERED
+	tail string   // what follows the key: INCLUDE (…)
+	lost string   // the properties the catalog query can't render, by name
 }
 
 // nullOrder is where an index key column keeps NULLs. It is known only on a
@@ -441,6 +452,17 @@ func nullOrders(s *Schema, cols []string, d dialect.Dialect) []nullOrder {
 		}
 	}
 	return out
+}
+
+// sameDirection reports whether two indexes on the same columns keep each in the
+// same direction. A column without one is ascending.
+func sameDirection(a, b []bool) bool {
+	for i := range max(len(a), len(b)) {
+		if (i < len(a) && a[i]) != (i < len(b) && b[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // sameNullOrder reports whether two indexes on the same columns keep NULLs
@@ -486,7 +508,7 @@ func modelIndexSpecs(s *Schema, d dialect.Dialect) []indexSpec {
 		}
 		if ix.Unique && d.Features().Has(dialect.FeatUniqueNullsNotDistinct|dialect.FeatPartialIndex) {
 			for _, col := range nullableColumns(s, ix.Columns) {
-				if cond := string(d.QuoteIdent(nil, col)) + " IS NOT NULL"; !hasConjunct(ix.Where, cond, foldingOf(d)) {
+				if cond := string(d.QuoteIdent(nil, col)) + " IS NOT NULL"; !hasConjunct(ix.Where, cond, syntaxOf(d)) {
 					and(cond)
 				}
 			}
@@ -515,12 +537,12 @@ func nullableColumns(s *Schema, cols []string) []string {
 
 // hasConjunct reports whether cond is one of the conditions where joins with
 // AND.
-func hasConjunct(where, cond string, fold identFolding) bool {
+func hasConjunct(where, cond string, syn sqlSyntax) bool {
 	if where == "" {
 		return false
 	}
-	want := canonicalSQL(cond, fold)
-	return slices.ContainsFunc(splitTop(stripWrap(tokenizeSQL(where, fold)), "and"), func(t []sqlTok) bool {
+	want := canonicalSQL(cond, syn)
+	return slices.ContainsFunc(splitTop(stripWrap(tokenizeSQL(where, syn)), "and"), func(t []sqlTok) bool {
 		return canonExpr(rewriteTokens(t)) == want
 	})
 }
@@ -541,10 +563,32 @@ func createIndexSQL(d dialect.Dialect, spec indexSpec) (string, error) {
 }
 
 func indexKeyword(spec indexSpec) string {
+	words := make([]string, 0, 3)
 	if spec.Unique {
-		return "UNIQUE INDEX"
+		words = append(words, "UNIQUE")
 	}
-	return "INDEX"
+	if spec.kind != "" {
+		words = append(words, spec.kind)
+	}
+	return strings.Join(append(words, "INDEX"), " ")
+}
+
+// keyColumn renders spec's key column i with what follows its name, up to its
+// order.
+func (spec indexSpec) keyColumn(d dialect.Dialect, i int) string {
+	s := string(d.QuoteIdent(nil, spec.Columns[i]))
+	if i < len(spec.opts) && spec.opts[i] != "" {
+		s += " " + spec.opts[i]
+	}
+	return s
+}
+
+// tailSQL renders what stands between spec's key and its predicate.
+func (spec indexSpec) tailSQL() string {
+	if spec.tail == "" {
+		return ""
+	}
+	return " " + spec.tail
 }
 
 // keyOrder renders the order of spec's key column i as it follows the column: the
@@ -564,7 +608,8 @@ func (spec indexSpec) keyOrder(i int) string {
 	return ""
 }
 
-// indexKeySQL renders the parenthesised key of spec and its WHERE clause. On a
+// indexKeySQL renders the parenthesised key of spec, what follows it and its WHERE
+// clause. On a
 // dialect without partial indexes (dialect.FeatPartialIndex) but with functional
 // ones, a "<column> IS NULL" scope becomes functional key parts that yield NULL
 // (and so drop out of uniqueness) for rows outside the scope; any other
@@ -572,8 +617,8 @@ func (spec indexSpec) keyOrder(i int) string {
 func indexKeySQL(d dialect.Dialect, spec indexSpec) (string, error) {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
 	parts := make([]string, len(spec.Columns))
-	for i, c := range spec.Columns {
-		parts[i] = q(c)
+	for i := range spec.Columns {
+		parts[i] = spec.keyColumn(d, i)
 	}
 	where := ""
 	switch {
@@ -583,7 +628,7 @@ func indexKeySQL(d dialect.Dialect, spec indexSpec) (string, error) {
 	case !d.Features().Has(dialect.FeatFunctionalIndex):
 		return "", unsupported.Mark(fmt.Errorf("orm: index %q on %q has predicate %q, but this %s server has neither partial nor functional indexes", spec.Name, spec.Table, spec.Where, d.Name()))
 	default:
-		m := nullScope.FindStringSubmatch(canonicalSQL(spec.Where, foldingOf(d)))
+		m := nullScope.FindStringSubmatch(canonicalSQL(spec.Where, syntaxOf(d)))
 		if m == nil {
 			return "", unsupported.Mark(fmt.Errorf("orm: index %q on %q has predicate %q, but %s has no partial indexes", spec.Name, spec.Table, spec.Where, d.Name()))
 		}
@@ -594,7 +639,7 @@ func indexKeySQL(d dialect.Dialect, spec indexSpec) (string, error) {
 	for i := range parts {
 		parts[i] += spec.keyOrder(i)
 	}
-	return "(" + strings.Join(parts, ", ") + ")" + where, nil
+	return "(" + strings.Join(parts, ", ") + ")" + spec.tailSQL() + where, nil
 }
 
 // droppable reports whether d can drop the live index in place: any but one
@@ -646,9 +691,27 @@ func dropIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	return "DROP INDEX " + q(spec.Name) + ";"
 }
 
+// unrestorable says why no statement can restore the live index spec as it is, or
+// returns "".
+func unrestorable(d dialect.Dialect, spec indexSpec) string {
+	switch {
+	case spec.lost != "":
+		return "it has a property that can't be restored: " + spec.lost
+	case spec.Constraint: // has no predicate
+		return ""
+	case !oneExpression(d, spec.Where):
+		return "its predicate, as read from the catalog, is not one plain expression: " + spec.Where
+	}
+	if _, err := createIndexSQL(d, spec); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
 // recreateIndexSQL renders the statement restoring a live index (the down side
 // of a migration that replaces it) as the catalog describes it: its columns with
-// the order of each, its uniqueness and its predicate.
+// the order of each, its uniqueness, its predicate and its other properties. For
+// one it can't restore in full it is a comment saying why.
 func recreateIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
 	if spec.Opaque {
@@ -658,18 +721,24 @@ func recreateIndexSQL(d dialect.Dialect, spec indexSpec) string {
 		if !droppable(d, spec) {
 			return commentLine("restore the UNIQUE table constraint behind " + spec.Name + " by rebuilding " + spec.Table)
 		}
-		cols := make([]string, len(spec.Columns))
-		for i, c := range spec.Columns {
-			cols[i] = q(c) + spec.keyOrder(i)
-		}
-		return "ALTER TABLE " + q(spec.Table) + " ADD CONSTRAINT " + q(spec.Name) + " UNIQUE (" + strings.Join(cols, ", ") + ");"
 	}
-	if !oneExpression(d, spec.Where) {
-		return commentLine("restore index " + spec.Name + " on " + spec.Table + " manually: its predicate, as read from the catalog, is not one plain expression: " + spec.Where)
+	if why := unrestorable(d, spec); why != "" {
+		return commentLine("restore index " + spec.Name + " on " + spec.Table + " manually: " + why)
+	}
+	if spec.Constraint {
+		cols := make([]string, len(spec.Columns))
+		for i := range spec.Columns {
+			cols[i] = spec.keyColumn(d, i) + spec.keyOrder(i)
+		}
+		unique := "UNIQUE "
+		if spec.kind != "" {
+			unique += spec.kind + " "
+		}
+		return "ALTER TABLE " + q(spec.Table) + " ADD CONSTRAINT " + q(spec.Name) + " " + unique + "(" + strings.Join(cols, ", ") + ")" + spec.tailSQL() + ";"
 	}
 	stmt, err := createIndexSQL(d, spec)
-	if err != nil {
-		return commentLine("restore index " + spec.Name + " on " + spec.Table + " manually: " + err.Error())
+	if err != nil { // unrestorable has said so
+		return commentLine(err.Error())
 	}
 	return stmt + ";"
 }
@@ -680,16 +749,16 @@ func sameColumns(a, b []string) bool {
 }
 
 // samePredicate reports whether two predicates are equivalent: equal once both
-// are in canonicalSQL form under fold. An empty predicate (a full index) equals
+// are in canonicalSQL form under syn. An empty predicate (a full index) equals
 // only another empty one.
-func samePredicate(a, b string, fold identFolding) bool {
-	return canonicalSQL(a, fold) == canonicalSQL(b, fold)
+func samePredicate(a, b string, syn sqlSyntax) bool {
+	return canonicalSQL(a, syn) == canonicalSQL(b, syn)
 }
 
 // indexDifference says how the live index differs from the model's: its key
-// columns, uniqueness, predicate and order of NULLs, those that differ, with both
-// values.
-func indexDifference(live, model indexSpec, fold identFolding) string {
+// columns, uniqueness, predicate, direction and order of NULLs, those that differ,
+// with both values.
+func indexDifference(live, model indexSpec, syn sqlSyntax) string {
 	var parts []string
 	add := func(what, l, m string) { parts = append(parts, what+": live "+l+", model "+m) }
 	if !sameColumns(live.Columns, model.Columns) {
@@ -699,11 +768,20 @@ func indexDifference(live, model indexSpec, fold identFolding) string {
 		unique := map[bool]string{true: "unique", false: "not unique"}
 		add("uniqueness", unique[live.Unique], unique[model.Unique])
 	}
-	if !samePredicate(live.Where, model.Where, fold) {
+	if !samePredicate(live.Where, model.Where, syn) {
 		add("predicate", cmp.Or(live.Where, "none"), cmp.Or(model.Where, "none"))
 	}
-	if sameColumns(live.Columns, model.Columns) && !sameNullOrder(live.Nulls, model.Nulls) {
-		add("NULL order", live.nullPlacement(), model.nullPlacement())
+	if sameColumns(live.Columns, model.Columns) {
+		var order []string
+		if !sameDirection(live.Desc, model.Desc) {
+			order = append(order, "direction")
+		}
+		if !sameNullOrder(live.Nulls, model.Nulls) {
+			order = append(order, "NULL order")
+		}
+		if len(order) > 0 {
+			add(strings.Join(order, " and "), live.nullPlacement(), model.nullPlacement())
+		}
 	}
 	return strings.Join(parts, "; ")
 }

@@ -38,31 +38,48 @@ func (ireItem) TableName() string { return "ire_item" }
 
 // TestReplacedIndexIsRestored: the down side of a generated migration restores a
 // replaced index with its definition as it was: the columns, the direction and
-// NULL order of each, the uniqueness and the predicate.
+// NULL order of each, the uniqueness, the predicate, and the properties no model
+// index has: a collation, an operator class, a prefix length, INCLUDE columns, the
+// treatment of NULLs, a constraint's deferral and SQL Server's clustering.
 func TestReplacedIndexIsRestored(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
 		db, d := b.db, b.db.Dialect()
 		has := d.Features().Has
+		placesNulls := has(dialect.FeatNullsSortHigh | dialect.FeatNullsOrder)
+		includes := has(dialect.FeatPartialIndex) && has(dialect.FeatAlterUniqueConstraint)
+		clusters := has(dialect.FeatUniqueNullsNotDistinct)
 		t.Cleanup(func() { dropTables(t, db, "ire_item") })
 		for _, c := range []struct {
 			name string
 			live string // creates ire_pair
 			runs bool   // the server has what live uses
 			desc []bool // the direction of each live key column
+			down string // what the down side says of the index's properties
 		}{
-			{"Descending", "CREATE INDEX ire_pair ON ire_item (grp, score DESC)", true, []bool{false, true}},
-			{"UniqueDescending", "CREATE UNIQUE INDEX ire_pair ON ire_item (grp DESC, score)", true, []bool{true, false}},
-			{"PartialDescending", "CREATE INDEX ire_pair ON ire_item (grp DESC, score DESC) WHERE score > 0", has(dialect.FeatPartialIndex), []bool{true, true}},
+			{"Descending", "CREATE INDEX ire_pair ON ire_item (grp, score DESC)", true, []bool{false, true}, ""},
+			{"UniqueDescending", "CREATE UNIQUE INDEX ire_pair ON ire_item (grp DESC, score)", true, []bool{true, false}, ""},
+			{"PartialDescending", "CREATE INDEX ire_pair ON ire_item (grp DESC, score DESC) WHERE score > 0", has(dialect.FeatPartialIndex), []bool{true, true}, ""},
 			{"LiveRowsDescending", "CREATE UNIQUE INDEX ire_pair ON ire_item ((CASE WHEN deleted_at IS NULL THEN grp ELSE NULL END), (CASE WHEN deleted_at IS NULL THEN score ELSE NULL END) DESC)",
-				has(dialect.FeatFunctionalIndex) && !has(dialect.FeatPartialIndex), []bool{false, true}},
-			{"NullOrder", "CREATE INDEX ire_pair ON ire_item (grp DESC NULLS LAST, score NULLS FIRST)", has(dialect.FeatNullsSortHigh | dialect.FeatNullsOrder), []bool{true, false}},
-			{"DefaultNullOrder", "CREATE INDEX ire_pair ON ire_item (grp DESC, score)", has(dialect.FeatNullsSortHigh | dialect.FeatNullsOrder), []bool{true, false}},
-			{"Constraint", "ALTER TABLE ire_item ADD CONSTRAINT ire_pair UNIQUE (grp, score)", has(dialect.FeatAlterUniqueConstraint), []bool{false, false}},
+				has(dialect.FeatFunctionalIndex) && !has(dialect.FeatPartialIndex), []bool{false, true}, ""},
+			{"NullOrder", "CREATE INDEX ire_pair ON ire_item (grp DESC NULLS LAST, score NULLS FIRST)", placesNulls, []bool{true, false}, ""},
+			{"DefaultNullOrder", "CREATE INDEX ire_pair ON ire_item (grp DESC, score)", placesNulls, []bool{true, false}, ""},
+			{"Constraint", "ALTER TABLE ire_item ADD CONSTRAINT ire_pair UNIQUE (grp, score)", has(dialect.FeatAlterUniqueConstraint), []bool{false, false}, ""},
 			// A server that can place NULLs in an index takes no direction in a constraint,
 			// whose index keeps the default order.
 			{"ConstraintDescending", "ALTER TABLE ire_item ADD CONSTRAINT ire_pair UNIQUE (grp, score DESC)",
-				has(dialect.FeatAlterUniqueConstraint) && !has(dialect.FeatNullsOrder), []bool{false, true}},
+				has(dialect.FeatAlterUniqueConstraint) && !has(dialect.FeatNullsOrder), []bool{false, true}, ""},
+			{"Collation", "CREATE INDEX ire_pair ON ire_item (name COLLATE NOCASE DESC, grp)", has(dialect.FeatRegexp), []bool{true, false}, `COLLATE "NOCASE" DESC`},
+			{"OperatorClass", `CREATE INDEX ire_pair ON ire_item (name COLLATE "C" varchar_pattern_ops DESC, grp)`, placesNulls, []bool{true, false}, `COLLATE "C" varchar_pattern_ops DESC`},
+			{"PrefixLength", "CREATE UNIQUE INDEX ire_pair ON ire_item (name(10) DESC, grp)", has(dialect.FeatAlterTableIndexes), []bool{true, false}, "`name` (10) DESC"},
+			{"Include", "CREATE UNIQUE INDEX ire_pair ON ire_item (grp) INCLUDE (score, name) WHERE score > 0", includes, []bool{false}, "INCLUDE ("},
+			{"NullsNotDistinct", "CREATE UNIQUE INDEX ire_pair ON ire_item (grp, score DESC) INCLUDE (name) NULLS NOT DISTINCT WITH (fillfactor = 70) WHERE score > 0", placesNulls, []bool{false, true},
+				"INCLUDE (name) NULLS NOT DISTINCT WITH (fillfactor=70)"},
+			{"ConstraintProperties", "ALTER TABLE ire_item ADD CONSTRAINT ire_pair UNIQUE NULLS NOT DISTINCT (grp, score) INCLUDE (name) WITH (fillfactor = 70) DEFERRABLE INITIALLY DEFERRED", placesNulls, []bool{false, false},
+				`UNIQUE NULLS NOT DISTINCT ("grp", "score") INCLUDE (name) WITH (fillfactor=70) DEFERRABLE INITIALLY DEFERRED`},
+			{"Clustered", "CREATE UNIQUE CLUSTERED INDEX ire_pair ON ire_item (grp, score DESC)", clusters, []bool{false, true}, "CREATE UNIQUE CLUSTERED INDEX"},
+			{"ClusteredNotUnique", "CREATE CLUSTERED INDEX ire_pair ON ire_item (grp)", clusters, []bool{false}, "CREATE CLUSTERED INDEX"},
+			{"ClusteredConstraint", "ALTER TABLE ire_item ADD CONSTRAINT ire_pair UNIQUE CLUSTERED (grp, score)", clusters, []bool{false, false}, "UNIQUE CLUSTERED ("},
 		} {
 			t.Run(string(b.id)+"/"+c.name, func(t *testing.T) {
 				if !c.runs {
@@ -71,6 +88,11 @@ func TestReplacedIndexIsRestored(t *testing.T) {
 				dropTables(t, db, "ire_item")
 				if err := orm.AutoMigrate[ireBare](ctx, db); err != nil {
 					t.Fatal(err)
+				}
+				if clusters {
+					// A table has one clustered index, which is the primary key's by default.
+					execAll(t, db, "DROP TABLE ire_item",
+						"CREATE TABLE ire_item (id BIGINT IDENTITY(1,1) PRIMARY KEY NONCLUSTERED, grp BIGINT, score BIGINT, name VARCHAR(50), deleted_at DATETIME2)")
 				}
 				execAll(t, db, c.live)
 				before := indexKeyRows(t, db, "ire_item")
@@ -89,6 +111,9 @@ func TestReplacedIndexIsRestored(t *testing.T) {
 				}
 				if n := strings.Count(down, " DESC"); n != descending {
 					t.Errorf("down has %d descending columns, want %d:\n%s", n, descending, down)
+				}
+				if !strings.Contains(down, c.down) {
+					t.Errorf("down does not say %q:\n%s", c.down, down)
 				}
 				runMigrationSQL(t, db, up)
 				if ch, err := orm.Diff[ireItem](ctx, db); err != nil || !ch.Empty() {

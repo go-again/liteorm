@@ -126,12 +126,19 @@ func WithChangedIndexReport(fn func(IndexChange)) MigrateOption {
 // built, because live rows already break it, AutoMigrate returns the error and
 // the live index stays.
 //
-// An index a foreign key references is not replaced, since a foreign key needs a
-// unique index over exactly the columns it references and every row, and the
-// model's index is another one. When no other such index is left, AutoMigrate
-// returns an error naming the index and the foreign key, before it changes the
-// model's table. On a dialect without [dialect.ReferencedIndexIntrospector] the
-// server's own error is returned instead.
+// An index a foreign key needs is not replaced. A foreign key references a unique
+// index over exactly its referenced columns and every row, and on Postgres and SQL
+// Server that very index. MySQL and MariaDB also need an index that starts with the
+// referencing columns of each of the table's own foreign keys. When neither the
+// model's index nor another live one can take over, AutoMigrate returns an error
+// naming the index and the foreign key, before it changes the model's table. On a
+// dialect without [dialect.ReferencedIndexIntrospector] the server's own error is
+// returned instead.
+//
+// Nor is an index replaced that a migration's down side could not restore, because
+// it has a property LiteORM does not render, such as a Postgres access method other
+// than btree or a SQL Server fill factor. AutoMigrate then returns an error naming
+// the index and the property, before it changes the model's table.
 //
 // Only superseded indexes are replaced: a live index the model does not declare
 // at all is never dropped. A UNIQUE table constraint on SQLite can't be dropped
@@ -171,10 +178,10 @@ func (c *migrateConfig) recordOptErr(err error) {
 // both.
 //
 // Live indexes are matched by definition — the same ordered columns, uniqueness,
-// predicate and order of NULLs, under any name not taken by another model index
-// (see planIndexes). A live index with the model index's columns and uniqueness
-// but another predicate or order of NULLs, or with its name but another
-// definition, is left in place
+// predicate, directions and order of NULLs, under any name not taken by another
+// model index (see planIndexes). A model's index is ascending. A live index with
+// the model index's columns and uniqueness but another predicate, direction or
+// order of NULLs, or with its name but another definition, is left in place
 // and nothing is created over it — no index is ever created under a name a live
 // index holds. The table then keeps enforcing the live index, so AutoMigrate
 // logs one warning per such index on the session's logger, naming both indexes
@@ -408,15 +415,15 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 		}
 	}
 	for _, c := range idx.changed {
-		change := c.change(s.Table, foldingOf(d))
+		change := c.change(s.Table, syntaxOf(d))
 		if cfg.replaceChangedIndexes {
 			stmts, ok, err := replaceIndexSQL(d, c.live, c.spec)
 			if err != nil {
 				return err
 			}
 			if ok {
-				if fks := refs.drop(c.live.Name); len(fks) > 0 {
-					return fmt.Errorf("orm: table %s: %s; drop the foreign key first, or migrate without WithReplaceChangedIndexes to keep the index", s.Table, replaceRefusal(c, fks))
+				if r := refuseReplacement(d, c, refs); r.why != "" {
+					return fmt.Errorf("orm: table %s: %s; %s, or migrate without WithReplaceChangedIndexes to keep the index", s.Table, r.why, r.yourself)
 				}
 				p.stmts = append(p.stmts, stmts...)
 				p.replaced = append(p.replaced, change)
@@ -621,8 +628,8 @@ type plannedIndex struct {
 }
 
 // change describes a superseded pair on table.
-func (p plannedIndex) change(table string, fold identFolding) IndexChange {
-	return IndexChange{Table: table, Live: p.info, Model: p.model, Difference: indexDifference(p.live, p.spec, fold)}
+func (p plannedIndex) change(table string, syn sqlSyntax) IndexChange {
+	return IndexChange{Table: table, Live: p.info, Model: p.model, Difference: indexDifference(p.live, p.spec, syn)}
 }
 
 // indexPlan is the outcome of comparing the model's indexes with the live
@@ -641,7 +648,8 @@ type indexPlan struct {
 //
 //  1. Same-name exact match. A model index claims the live index with its name
 //     when that has the same ordered columns, uniqueness, an equivalent
-//     predicate (see canonicalSQL) and the same order of NULLs (see nullOrder).
+//     predicate (see canonicalSQL), the same directions (ascending) and the same
+//     order of NULLs (see nullOrder).
 //  2. Any-name exact match. A model index still unmatched claims an unclaimed
 //     live index with the same definition under another name. A live index
 //     named after another model index is reserved for that index: a first
@@ -654,8 +662,8 @@ type indexPlan struct {
 //     column), which can't be compared by definition, the model index counts
 //     as present and nothing is reported; otherwise the definitions differ.
 //     Failing a same-named one, it claims an unclaimed live index with its
-//     ordered columns and uniqueness but another predicate or order of NULLs,
-//     never one still reserved for another model index. A superseded pair is reported
+//     ordered columns and uniqueness but another predicate, direction or order of
+//     NULLs, never one still reserved for another model index. A superseded pair is reported
 //     (ChangedIndexes) and nothing is created.
 //  4. Create. A model index left without a claim is created. No live index
 //     holds its name: a model index unmatched after step 2 has its namesake
@@ -693,15 +701,15 @@ func planIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect
 	if err != nil {
 		return indexPlan{}, err
 	}
-	return claimIndexes(s.Table, s.Indexes, specs, live, foldingOf(d)), nil
+	return claimIndexes(s.Table, s.Indexes, specs, live, syntaxOf(d)), nil
 }
 
 // claimIndexes is planIndexes' claiming over introspected live indexes; specs
-// renders models one for one, and predicates compare under fold. The plan lists model indexes in models' order and
+// renders models one for one, and predicates compare under syn. The plan lists model indexes in models' order and
 // unclaimed live indexes in live's order.
-func claimIndexes(table string, models []Index, specs []indexSpec, live []IndexInfo, fold identFolding) indexPlan {
+func claimIndexes(table string, models []Index, specs []indexSpec, live []IndexInfo, syn sqlSyntax) indexPlan {
 	c := newIndexClaimer(table, models, specs, live)
-	c.fold = fold
+	c.syn = syn
 	c.claimByName()
 	c.claimByDefinition()
 	c.claimSuperseded()
@@ -715,7 +723,7 @@ type indexClaimer struct {
 	models []Index
 	specs  []indexSpec // models, rendered
 	live   []IndexInfo
-	fold   identFolding
+	syn    sqlSyntax
 	// modelOrder visits model indexes with a generated name first, the rest by
 	// name; liveOrder visits live indexes by name.
 	modelOrder, liveOrder []int
@@ -860,7 +868,7 @@ func (c *indexClaimer) sameName(i, j int) bool {
 }
 
 // sameShape reports whether live index j has model index i's ordered columns
-// and uniqueness, whatever its predicate and order of NULLs.
+// and uniqueness, whatever its predicate, directions and order of NULLs.
 func (c *indexClaimer) sameShape(i, j int) bool {
 	l := c.live[j]
 	return !l.Expression && l.Unique == c.specs[i].Unique && sameColumns(l.Columns, c.specs[i].Columns)
@@ -868,7 +876,8 @@ func (c *indexClaimer) sameShape(i, j int) bool {
 
 // exact reports whether live index j has model index i's definition.
 func (c *indexClaimer) exact(i, j int) bool {
-	return c.sameShape(i, j) && samePredicate(c.live[j].Where, c.specs[i].Where, c.fold) && sameNullOrder(c.live[j].nulls, c.specs[i].Nulls)
+	return c.sameShape(i, j) && samePredicate(c.live[j].Where, c.specs[i].Where, c.syn) &&
+		sameDirection(c.live[j].desc, c.specs[i].Desc) && sameNullOrder(c.live[j].nulls, c.specs[i].Nulls)
 }
 
 // generatedIndexName reports whether ix carries a name LiteORM gives an unnamed
@@ -916,6 +925,7 @@ func liveIndexSpec(table string, l IndexInfo) indexSpec {
 	return indexSpec{
 		Name: l.Name, Table: table, Columns: l.Columns, Unique: l.Unique, Where: l.Where,
 		Constraint: l.Constraint, Opaque: l.Expression, Nulls: l.nulls, Desc: l.desc,
+		indexProperties: l.properties,
 	}
 }
 
