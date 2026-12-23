@@ -145,15 +145,16 @@ const m2mKeyColumn = "__k"
 // (keyType), not an untyped destination, so it compares by value with the
 // owner's field whatever Go type the driver would otherwise pick for the column
 // (a Postgres uuid comes back as [16]byte, not the string the owner holds). Each
-// returned key is an addressable value of keyType, ready for relationKey.
-func scanM2M(rows liteorm.Rows, keyType, target reflect.Type) ([]reflect.Value, reflect.Value, error) {
+// returned key is an addressable value of keyType, ready for relationKey. The
+// target's columns are held to check.
+func scanM2M(rows liteorm.Rows, keyType, target reflect.Type, check scan.Check) ([]reflect.Value, reflect.Value, error) {
 	cols, err := rows.Columns()
 	if err != nil {
 		_ = rows.Close()
 		return nil, reflect.Value{}, err
 	}
 	tr := &typedKeyRows{Rows: rows, idx: slices.Index(cols, m2mKeyColumn), typ: keyType}
-	_, items, err := scan.AllKeyedReflect(tr, m2mKeyColumn, target)
+	_, items, err := scan.AllKeyedReflect(tr, m2mKeyColumn, target, check)
 	return tr.keys, items, err
 }
 

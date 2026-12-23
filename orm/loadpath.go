@@ -201,7 +201,7 @@ func fetchChildren(ctx context.Context, sess liteorm.Session, q string, args []a
 	if err != nil {
 		return reflect.Value{}, err
 	}
-	return scan.AllReflect(rows, target)
+	return scan.AllReflect(rows, target, scan.CheckFor(sess, scan.CheckExact))
 }
 
 // assignChildren hands each loaded child to the parents whose owner key
@@ -339,7 +339,7 @@ func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 		if err != nil {
 			return nil, err
 		}
-		k, got, err := scanM2M(rows, ownerType, rel.Target)
+		k, got, err := scanM2M(rows, ownerType, rel.Target, scan.CheckFor(sess, scan.CheckExact))
 		if err != nil {
 			return nil, err
 		}

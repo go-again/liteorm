@@ -398,7 +398,17 @@ func (b *SelectBuilder[T]) All(ctx context.Context) ([]T, error) {
 	if err != nil {
 		return nil, err
 	}
-	return scan.All[T](rows)
+	return scan.All[T](rows, b.columnCheck())
+}
+
+// columnCheck is the check strict scanning puts on the rows of b read as T. The
+// default select list is T's readable columns, so both sets have to match; a list
+// given to Project may leave fields out on purpose.
+func (b *SelectBuilder[T]) columnCheck() scan.Check {
+	if len(b.sel.Projection) > 0 {
+		return scan.CheckFor(b.sess, scan.CheckColumns)
+	}
+	return scan.CheckFor(b.sess, scan.CheckExact)
 }
 
 // Iter returns the query's rows as a sequence that streams them lazily. The
@@ -413,13 +423,14 @@ func (b *SelectBuilder[T]) Iter(ctx context.Context) iter.Seq2[T, error] {
 	if err != nil {
 		return errSeq[T](err)
 	}
+	check := b.columnCheck()
 	return func(yield func(T, error) bool) {
 		rows, err := b.sess.QueryContext(ctx, q, args...)
 		if err != nil {
 			errSeq[T](err)(yield)
 			return
 		}
-		scan.Iter[T](ctx, rows)(yield)
+		scan.Iter[T](ctx, rows, check)(yield)
 	}
 }
 
@@ -535,13 +546,33 @@ func errSeq[T any](err error) iter.Seq2[T, error] {
 	}
 }
 
-// Raw runs a raw SQL query and maps the rows into typed T (the escape hatch).
+// Raw runs a raw SQL query and returns its rows as typed T (the escape hatch).
+//
+// A struct T is filled by column name. A result column no field maps to is
+// discarded and a field with no result column keeps its zero value, unless the
+// session scans strictly (liteorm.WithStrictScan): then either is an error.
+//
+// Any other T, a time.Time and a type that implements sql.Scanner included, is
+// read from a single column, as Pluck reads one: a result of several columns is
+// an error, and so is a NULL a T cannot hold.
 func Raw[T any](ctx context.Context, sess liteorm.Session, query string, args ...any) ([]T, error) {
+	if !scan.OneColumn(reflect.TypeFor[T]()) {
+		return rowsOf[T](ctx, sess, query, args)
+	}
 	rows, err := sess.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
-	return scan.All[T](rows)
+	return scan.Scalars[T](rows)
+}
+
+// rowsOf runs a query and fills one struct T per row, by column name.
+func rowsOf[T any](ctx context.Context, sess liteorm.Session, query string, args []any) ([]T, error) {
+	rows, err := sess.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return scan.All[T](rows, scan.CheckFor(sess, scan.CheckExact))
 }
 
 // columnRef matches a select-list item that is a plain, optionally qualified,

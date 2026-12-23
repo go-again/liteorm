@@ -78,7 +78,7 @@ func TestScanSkipsUnreadableFields(t *testing.T) {
 		cols: []string{"id", "plain", "write_orm", "hidden", "no_read", "read_only"},
 		vals: [][]any{{int64(1), "p", "w", "h", "n", "r"}},
 	}
-	got, err := All[permRead](rows)
+	got, err := All[permRead](rows, CheckNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestPlanFlattensUnexportedEmbed(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	rows := &valueRows{cols: []string{"id", "created_at", "name"}, vals: [][]any{{int64(7), now, "n"}}}
-	got, err := All[withUnexportedEmbed](rows)
+	got, err := All[withUnexportedEmbed](rows, CheckNone)
 	if err != nil {
 		t.Fatal(err)
 	}

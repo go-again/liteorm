@@ -205,7 +205,7 @@ stats, _ := query.Raw[catStat](ctx, sess,
     `SELECT category, count(*) AS items FROM products GROUP BY category`)
 ```
 
-`Raw[T]` needs T to be a struct. For a single scalar, use `query.Pluck[T, V](ctx, b, col)` (a typed column) or `query.PluckExpr[T, V](ctx, b, "MAX(x)")` / `PluckExprFirst` (a raw expression) → `[]V` / `V`. For one row scanned by hand, `db.QueryRowContext(ctx, sql, args...).Scan(...)` (also on a `*BoundTx`).
+A `T` that is no row struct (a number, string, `bool`, `time.Time`, a pointer to one, a `sql.Scanner` type) reads a one-column result: `query.Raw[int64](ctx, sess, "SELECT ...")` → `[]int64`; several columns are an error. By default a result column without a field is discarded and a field without a column stays zero; with `liteorm.WithStrictScan(true)` on the DB both are errors for `Raw` into a struct, `Into` and whole-model reads (after `Project`, only the first). NULL into a plain `bool`/`string`/`int64`/`time.Time` is always an error: use a pointer or `sql.Null*`. For a single column of a typed query, use `query.Pluck[T, V](ctx, b, col)` (a typed column) or `query.PluckExpr[T, V](ctx, b, "MAX(x)")` / `PluckExprFirst` (a raw expression) → `[]V` / `V`. For one row scanned by hand, `db.QueryRowContext(ctx, sql, args...).Scan(...)` (also on a `*BoundTx`).
 
 ## Repo (CRUD)
 
@@ -246,7 +246,7 @@ del, _ := query.Delete[Product](sess).Filter(query.Col[string]("category").Eq("l
 - An unknown column in a `Filter` predicate is a build-time error, but a `Where("...")` raw fragment is not checked — typos in raw SQL fail at the DB.
 - In a raw fragment every `?` outside a string literal or quoted identifier is a placeholder, so Postgres's `jsonb` operators `?`, `?|`, `?&` can't appear there: use `jsonb_exists(col, ?)`, `jsonb_exists_any`, `jsonb_exists_all`, or a whole statement with `query.Raw`.
 - `query.Repo.Delete` and the JSONB/array operators differ from the orm front-end's soft delete — see the orm-models and pitfalls skills.
-- `query.Raw[T]` expects a struct; for a single-column scalar use `query.Pluck` / `query.PluckExpr` instead (they scan into `[]V`).
+- `query.Raw[T]` of a scalar `T` takes a one-column result; inside a typed query use `query.Pluck` / `query.PluckExpr` (they scan into `[]V`).
 
 ## Deeper
 
