@@ -93,7 +93,7 @@ CreatedAt time.Time `orm:"created_at,autocreatetime"`
 UpdatedAt time.Time `orm:"updated_at,autoupdatetime"`
 ```
 
-Under `GormNaming`, as in gorm, an untagged `CreatedAt` is stamped on create and an untagged `UpdatedAt` on create and update, when the field is a time or an integer; `autocreatetime:false` (or `autoupdatetime:false`) opts such a field out. A gorm tag opts out only with `false` or an empty value (`autoCreateTime:false`, `autoCreateTime:`), as in gorm: `autoCreateTime:0` or `autoCreateTime:off` stamps.
+Under `GormNaming` an untagged `CreatedAt` is stamped on create and an untagged `UpdatedAt` on create and update, when the field is a time or an integer; `autocreatetime:false` (or `autoupdatetime:false`) opts such a field out (a `gorm:` tag opts out in [fewer ways](from-gorm.md#how-gorm-tags-are-read)).
 
 ## Where to next
 

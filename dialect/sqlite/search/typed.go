@@ -20,10 +20,11 @@ import (
 
 // Hit is one search result: the loaded model and its relevance score.
 type Hit[T any] struct {
+	// Model is the loaded row.
 	Model T
 	// Score's meaning depends on the search: vector distance (smaller is nearer)
-	// for Vector, BM25 rank for FullText, and the reciprocal-rank-fusion score
-	// (larger is better) for Hybrid.
+	// for Vector, the BM25 rank (negative, smaller is better) for FullText, and
+	// the reciprocal-rank-fusion score (larger is better) for Hybrid.
 	Score float64
 }
 

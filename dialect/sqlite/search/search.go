@@ -69,8 +69,8 @@ func vecMetric(m Metric) (vec.Metric, error) {
 // the score is the raw distance (smaller is nearer); for Hybrid it is the
 // reciprocal-rank-fusion score (larger is better). Each search documents which.
 type Scored struct {
-	Key   int64
-	Score float64
+	Key   int64   // the model's primary key
+	Score float64 // Vector: distance, smaller is nearer; Hybrid: fused score, larger is better
 }
 
 // Vector is a sqlite-vec virtual table of fixed-dimension embeddings, keyed by

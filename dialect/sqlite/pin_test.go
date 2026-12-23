@@ -2,11 +2,14 @@ package sqlite_test
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
@@ -217,5 +220,172 @@ func TestPin_InheritsObservers(t *testing.T) {
 	_ = release()
 	if !rec.saw(viaPinConn) {
 		t.Error("observer did not see a statement run on the PinConn handle")
+	}
+}
+
+// pinners are the two functions that hand out a pinned handle.
+var pinners = map[string]func(context.Context, liteorm.Session) (*liteorm.DB, func() error, error){
+	"Pin": func(ctx context.Context, sess liteorm.Session) (*liteorm.DB, func() error, error) {
+		bound, _, release, err := sqlite.Pin(ctx, sess)
+		return bound, release, err
+	},
+	"PinConn": func(ctx context.Context, sess liteorm.Session) (*liteorm.DB, func() error, error) {
+		bound, _, release, err := sqlite.PinConn(ctx, sess)
+		return bound, release, err
+	},
+}
+
+// TestPin_ReleaseEndsWhatIsOpen: release returns at once whatever the pinned
+// handle left open. It closes rows, rolls back a transaction and reports only
+// the transaction, also when the context is done, and a one-connection pool is
+// usable afterwards.
+func TestPin_ReleaseEndsWhatIsOpen(t *testing.T) {
+	insert := func(ctx context.Context, s liteorm.Session) error {
+		_, err := s.ExecContext(ctx, "INSERT INTO t (v) VALUES ('left open')")
+		return err
+	}
+	leave := map[string]struct {
+		open    func(ctx context.Context, bound *liteorm.DB) error
+		wantErr bool
+		rows    int64
+	}{
+		"nothing": {open: func(ctx context.Context, b *liteorm.DB) error { return insert(ctx, b) }, rows: 2},
+		"rows": {open: func(ctx context.Context, b *liteorm.DB) error {
+			rows, err := b.QueryContext(ctx, "SELECT v FROM t")
+			if err == nil && !rows.Next() {
+				err = errors.New("no row to hold open")
+			}
+			return err
+		}, rows: 1},
+		"transaction": {open: func(ctx context.Context, b *liteorm.DB) error {
+			tx, err := b.Begin(ctx)
+			if err != nil {
+				return err
+			}
+			return insert(ctx, tx)
+		}, wantErr: true, rows: 1},
+		"read-only transaction": {open: func(ctx context.Context, b *liteorm.DB) error {
+			_, err := b.BeginTx(ctx, liteorm.TxOptions{ReadOnly: true})
+			return err
+		}, wantErr: true, rows: 1},
+		"transaction in RunPinned": {open: func(ctx context.Context, b *liteorm.DB) error {
+			return b.RunPinned(ctx, func(p *liteorm.DB) error {
+				_, err := p.Begin(ctx)
+				return err
+			})
+		}, wantErr: true, rows: 1},
+		"committed transaction": {open: func(ctx context.Context, b *liteorm.DB) error {
+			tx, err := b.Begin(ctx)
+			if err != nil {
+				return err
+			}
+			if err := insert(ctx, tx); err != nil {
+				return err
+			}
+			return tx.Commit(ctx)
+		}, rows: 2},
+	}
+	for pinner, pin := range pinners {
+		for name, tc := range leave {
+			t.Run(pinner+"/"+name, func(t *testing.T) {
+				ctx := context.Background()
+				db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "pin.db"), liteorm.WithPool(1, 1, 0))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, q := range []string{"CREATE TABLE t (v TEXT)", "INSERT INTO t (v) VALUES ('seed')"} {
+					if _, err := db.ExecContext(ctx, q); err != nil {
+						t.Fatal(err)
+					}
+				}
+				bound, release, err := pin(ctx, db)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := tc.open(ctx, bound); err != nil {
+					t.Fatal(err)
+				}
+				if err := releaseWithin(t, release); (err != nil) != tc.wantErr {
+					t.Errorf("release = %v, want an error: %v", err, tc.wantErr)
+				}
+				if n := scalarN(t, db, "SELECT count(*) FROM t"); n != tc.rows {
+					t.Errorf("%d rows after release, want %d", n, tc.rows)
+				}
+				if _, err := db.ExecContext(ctx, "INSERT INTO t (v) VALUES ('after')"); err != nil {
+					t.Errorf("write on the pool after release: %v", err)
+				}
+				_ = db.Close()
+			})
+		}
+	}
+}
+
+// releaseWithin calls release and fails the test if it does not return.
+func releaseWithin(t *testing.T, release func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- release() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(3 * time.Second):
+		t.Fatal("release did not return")
+		return nil
+	}
+}
+
+// TestPin_ReleaseWithDoneContext: a done context ends the transaction begun with
+// it, and does not keep release from ending one begun with another.
+func TestPin_ReleaseWithDoneContext(t *testing.T) {
+	for pinner, pin := range pinners {
+		t.Run(pinner, func(t *testing.T) {
+			db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "pin.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			bound, release, err := pin(ctx, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := bound.Begin(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			cancel()
+			if err := releaseWithin(t, release); err == nil {
+				t.Error("release did not report the transaction left open")
+			}
+			_ = db.Close()
+		})
+	}
+}
+
+// TestPin_UseAfterRelease: every use of the pinned handle after release is an
+// error wrapping sql.ErrConnDone, and so is a second release.
+func TestPin_UseAfterRelease(t *testing.T) {
+	ctx := context.Background()
+	for pinner, pin := range pinners {
+		t.Run(pinner, func(t *testing.T) {
+			db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "pin.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = db.Close() }()
+			bound, release, err := pin(ctx, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := release(); err != nil {
+				t.Fatal(err)
+			}
+			_, queryErr := bound.QueryContext(ctx, "SELECT 1")
+			_, execErr := bound.ExecContext(ctx, "CREATE TABLE t (v TEXT)")
+			_, beginErr := bound.Begin(ctx)
+			for name, err := range map[string]error{"QueryContext": queryErr, "ExecContext": execErr, "Begin": beginErr, "release": release()} {
+				if !errors.Is(err, sql.ErrConnDone) {
+					t.Errorf("%s after release = %v, want sql.ErrConnDone", name, err)
+				}
+			}
+		})
 	}
 }

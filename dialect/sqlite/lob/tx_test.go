@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -118,20 +119,28 @@ func TestLOB_InTx_DropAtomic(t *testing.T) {
 
 	// Drop the content in a rolled-back InTx → the object stays.
 	boom := errors.New("boom")
-	_ = lob.InTx(ctx, db, func(tx *lob.Tx) error {
-		got, _ := repo.Get(ctx, d.ID)
+	if err := lob.InTx(ctx, db, func(tx *lob.Tx) error {
+		got, err := repo.Get(ctx, d.ID)
+		if err != nil {
+			return err
+		}
 		if err := lob.DropTx(ctx, tx, &got, "Content"); err != nil {
 			return err
 		}
 		return boom
-	})
+	}); !errors.Is(err, boom) {
+		t.Fatalf("InTx err = %v, want boom", err)
+	}
 	if n := scalarInt(t, db, "SELECT count(*) FROM ovdocs_content_objects"); n != 1 {
 		t.Fatalf("after rolled-back DropTx, objects = %d, want 1 (kept)", n)
 	}
 
 	// Drop in a committed InTx → the object is gone.
 	if err := lob.InTx(ctx, db, func(tx *lob.Tx) error {
-		got, _ := repo.Get(ctx, d.ID)
+		got, err := repo.Get(ctx, d.ID)
+		if err != nil {
+			return err
+		}
 		return lob.DropTx(ctx, tx, &got, "Content")
 	}); err != nil {
 		t.Fatal(err)
@@ -264,14 +273,65 @@ func TestLOB_InTx_RollbackRestoresObjectID(t *testing.T) {
 
 	// A rolled-back DropTx puts the cleared id back.
 	before := d.Content
-	_ = lob.InTx(ctx, db, func(tx *lob.Tx) error {
+	if err := lob.InTx(ctx, db, func(tx *lob.Tx) error {
 		if err := lob.DropTx(ctx, tx, d, "Content"); err != nil {
 			return err
 		}
 		return boom
-	})
+	}); !errors.Is(err, boom) {
+		t.Fatalf("InTx err = %v, want boom", err)
+	}
 	if d.Content != before {
 		t.Fatalf("after rolled-back DropTx, d.Content = %v, want %v", d.Content, before)
+	}
+}
+
+// TestLOB_InTx_RollbackRestoresIDAfterTwoWrites: a row whose content changes
+// twice in one InTx gets back the object id it had before the transaction, not
+// the one between the two changes.
+func TestLOB_InTx_RollbackRestoresIDAfterTwoWrites(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	if err := orm.AutoMigrate[ovdoc](ctx, db); err != nil {
+		t.Fatalf("automigrate: %v", err)
+	}
+	fresh, stored := &ovdoc{}, &ovdoc{}
+	for _, d := range []*ovdoc{fresh, stored} {
+		if err := orm.NewRepo[ovdoc](db).Create(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := lob.WriteFrom(ctx, db, stored, "Content", strings.NewReader("old")); err != nil {
+		t.Fatal(err)
+	}
+	before := stored.Content
+
+	boom := errors.New("boom")
+	err := lob.InTx(ctx, db, func(tx *lob.Tx) error {
+		for range 2 {
+			if _, err := lob.WriteFromTx(ctx, tx, fresh, "Content", strings.NewReader("x")); err != nil {
+				return err
+			}
+		}
+		if err := lob.DropTx(ctx, tx, stored, "Content"); err != nil {
+			return err
+		}
+		if _, err := lob.WriteFromTx(ctx, tx, stored, "Content", strings.NewReader("new")); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("InTx err = %v, want boom", err)
+	}
+	if fresh.Content.Allocated() {
+		t.Errorf("after rollback, the row without content has object id %d, want none", fresh.Content.ID())
+	}
+	if stored.Content != before {
+		t.Errorf("after rollback, the row with content has object id %d, want %d", stored.Content.ID(), before.ID())
+	}
+	if b, err := lob.ReadAll(ctx, db, stored, "Content"); err != nil || string(b) != "old" {
+		t.Errorf("content after rollback = %q, %v; want %q", b, err, "old")
 	}
 }
 

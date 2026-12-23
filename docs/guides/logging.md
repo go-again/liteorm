@@ -24,7 +24,7 @@ db, _ := sqlite.Open(ctx, "app.db", liteorm.WithLogger(slog.New(devlog.NewHandle
 Output looks like:
 
 ```
-15:04:05.123 [liteorm] 35µs  INSERT INTO "widgets" ("name","price") VALUES (?, ?) RETURNING "id" args=["Gear", 500] (examples/blog/main.go:58)
+15:04:05.123 [liteorm] 35µs  INSERT INTO "widgets" ("name", "price") VALUES (?, ?) RETURNING "id" args=["Gear", 500] (examples/blog/main.go:58)
 15:04:05.123 [liteorm] 14µs  SELECT "widgets"."id", "widgets"."name" FROM "widgets" WHERE "price" > ? args=[300] (examples/blog/main.go:60)
 ```
 

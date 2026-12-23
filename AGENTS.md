@@ -56,7 +56,7 @@ log/              the slog handler behind liteorm's query logging
 - The embedded database studio (admin GUI, a stdlib `http.Handler`) is a **separate module and repository**, [`liteorm.org/studio`](https://pkg.go.dev/liteorm.org/studio) — it is not part of this repo. It depends only on the driver-free core (you pass it an opened `*liteorm.DB`).
 - `examples/*` — runnable, smoke-tested programs, each its own module.
 
-Dot-prefixed top-level dirs (`.plans/` for planning notes, plus local dependency-source mirrors) are local-only working state, gitignored; nothing in the module references them.
+Dot-prefixed top-level dirs (`.plans/` for planning notes, plus local dependency-source mirrors) are local-only working state, gitignored; no code, build step or shipped doc may depend on them.
 
 ## Fragile invariants you must not break
 

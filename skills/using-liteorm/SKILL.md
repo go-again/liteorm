@@ -1,6 +1,6 @@
 ---
 name: using-liteorm
-description: Use when starting with liteorm — picking the query (explicit) vs orm (declarative) front-end, opening a backend, doing first CRUD, or wiring transactions.
+description: Use when starting with liteorm — picking the query (explicit) vs orm (declarative) front-end, opening a backend, creating the schema, doing first CRUD, wiring transactions, testing against `:memory:`, or checking pool stats and query plans.
 ---
 
 # Using liteorm
@@ -39,20 +39,34 @@ defer db.Close()
 | MySQL | `mysql.Open(ctx, dsn, ...opts)` — forces `clientFoundRows` and `parseTime`; keep the driver's `loc` at its UTC default |
 | SQL Server | `mssql.Open(ctx, dsn, ...opts)` — binds every `time.Time` argument in UTC |
 
-`opts` are portable `liteorm.Option`s: `WithLogger`, `WithLogArgs`, `WithObserver`, and `WithPool(maxOpen, maxIdle, maxLifetime)` to size the connection pool on every backend (a zero value keeps the driver's or the DSN's setting; Postgres has no idle cap, so `maxIdle` has no effect there).
+`opts` are portable `liteorm.Option`s: `WithLogger(*slog.Logger)`, `WithLogArgs(bool)`, `WithObserver(...liteorm.Observer)`, and `WithPool(maxOpen, maxIdle, maxLifetime)` to size the connection pool on every backend (a zero value keeps the driver's or the DSN's setting; Postgres has no idle cap, so `maxIdle` has no effect there).
+
+## Create the schema
+
+`orm.AutoMigrate` creates a model's table and indexes, and later adds the columns and indexes the model gains. It needs only the struct, so a program that queries through `query` alone uses it too; hand-written SQL through `db.ExecContext` or the `migrate` runner works as well.
+
+```go
+type User struct {
+    ID    int64
+    Name  string
+    Email string `orm:"email,unique"`
+}
+func (User) TableName() string { return "users" }
+
+if err := orm.AutoMigrate[User](ctx, db); err != nil { // run it at every start
+    return err
+}
+// several models, referenced tables first:
+// orm.AutoMigrateAll(ctx, db, []any{User{}, Order{}})
+```
+
+It never drops a column or changes a type. An index in the database that differs from the model's is left as it is, with a logged warning; pass `orm.WithReplaceChangedIndexes()` to replace it. See the migrations skill.
 
 ## First CRUD
 
 `query` front-end:
 
 ```go
-type User struct {
-    ID    int64
-    Name  string
-    Email string
-}
-func (User) TableName() string { return "users" }
-
 repo := query.NewRepo[User](db)
 u := User{Name: "Ada", Email: "ada@x.io"}
 _ = repo.Insert(ctx, &u)          // PK read back into u via RETURNING
@@ -111,6 +125,10 @@ Inside `Transaction`/`TransactionRetry` don't call `Commit` or `Rollback` on the
 
 Nested `tx.Begin(ctx)` opens a savepoint; `Rollback` undoes just that savepoint. Ending a savepoint also ends any opened after it; an ended handle returns an error matching `sql.ErrTxDone`. You pick one front-end's `NewRepo`/`Select` per call but pass the same `tx` to both.
 
+## Ordering and NULLs
+
+`OrderBy` takes typed terms in both front-ends: `query.Select[User](db).OrderBy(query.Asc(query.Col[string]("name")))` and `orm.NewRepo[User](db).OrderBy(query.Desc(query.Col[int64]("id")))`. NULL sorts as the smallest value on every backend (first under `Asc`, last under `Desc`); chain `.NullsFirst()` / `.NullsLast()` to choose. A raw `query.OrderExpr("...")` keeps the server's own NULL order.
+
 ## One row of raw SQL
 
 `QueryRowContext` on a `*liteorm.DB` or `*liteorm.BoundTx` works like `database/sql`'s: errors wait for `Scan`, which returns `liteorm.ErrNoRows` when there is no row. The SQL is sent as written, so use the backend's placeholders (`?` on SQLite and MySQL, `$1` on Postgres, `@p1` on SQL Server).
@@ -139,9 +157,41 @@ liteorm.IsRetryable(err) // any of the three above: roll back and retry
 errors.Is(err, liteorm.ErrReadOnly)       // write in a read-only tx or database; not retryable
 errors.Is(err, liteorm.ErrInvalidArgument) // a uint64 above math.MaxInt64, NaN or ±Inf as an argument; refused before any SQL runs
 errors.Is(err, liteorm.ErrUnsupported)    // the backend/dialect can't do this (RETURNING on MySQL, DISTINCT ON off Postgres, …); refused before any SQL runs
+errors.Is(err, liteorm.ErrManagedTransaction) // Commit/Rollback on the tx a Transaction function was given
 ```
+
+## SQLite: one writer at a time
+
+`sqlite.Open` turns on WAL, a 5-second busy timeout and foreign keys, and begins read-write transactions with `BEGIN IMMEDIATE`. Readers never wait for the writer; writers queue for the busy timeout, then fail with `liteorm.ErrLockTimeout`. Keep write transactions short, don't call the network inside one, begin long reads with `db.BeginTx(ctx, liteorm.TxOptions{ReadOnly: true})`, and wrap contended writes in `TransactionRetry`. Inside a transaction, run everything on the `tx`: a write through `db` there waits for the transaction's own lock.
+
+## Test against SQLite
+
+Give each test its own in-memory database. `:memory:` is private to its handle and shared by the handle's connections, so tests can run in parallel:
+
+```go
+func newTestDB(t *testing.T) *liteorm.DB {
+    t.Helper()
+    db, err := sqlite.Open(t.Context(), ":memory:")
+    if err != nil {
+        t.Fatal(err)
+    }
+    t.Cleanup(func() { db.Close() })
+    if err := orm.AutoMigrate[User](t.Context(), db); err != nil {
+        t.Fatal(err)
+    }
+    return db
+}
+```
+
+With a shared, slow-to-migrate schema, begin a transaction per test, pass the `tx` to the code under test, and roll it back. Assert on the sentinels (`errors.Is(err, liteorm.ErrUnique)`), never on message text. Text comparison, decimals and lock behaviour differ between backends, so run what depends on them against the production one.
+
+## Check performance
+
+- `stats, ok := db.Stats()` returns a `liteorm.PoolStats`; a growing `WaitCount` / `WaitDuration` means the pool is too small or connections are held too long.
+- `plan, err := query.Select[User](db).Filter(...).ExplainPlan(ctx)` returns a `*liteorm.Plan` without running the query (`fmt.Println(plan)`); `liteorm.ExplainPlan(ctx, sess, sql, args...)` does it for your own SQL. `SCAN` on a large table means a missing index. SQLite only; elsewhere the error matches `liteorm.ErrUnsupported`, so run the server's own `EXPLAIN`.
+- Stream large results with `.Iter(ctx)`, and insert many rows with `query.NewRepo[T](db).InsertMany` or `orm.NewRepo[T](db).CreateInBatches`.
 
 ## Deeper
 
-- Guide: [../../docs/guides/query.md](../../docs/guides/query.md)
+- Guides: [query](../../docs/guides/query.md) · [orm](../../docs/guides/orm.md) · [concurrency](../../docs/guides/concurrency.md) · [testing](../../docs/guides/testing.md) · [performance](../../docs/guides/performance.md)
 - API: https://pkg.go.dev/liteorm.org

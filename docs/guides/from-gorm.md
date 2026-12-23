@@ -21,7 +21,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `clause.OnConflict{...}` upsert | `repo.Upsert(ctx, &v, query.OnConflict("col").DoUpdate("a", "b"))` |
 | `db.Preload("Posts")` | `orm.Load[User, Post](ctx, db, users, "Posts")` (one query, N+1-safe) |
 | `db.Preload("A.B")` | `orm.LoadPath[User](ctx, db, users, "A.B")` · or `orm.NewPreloader[User](db).With("A.B").Load(ctx, users)` |
-| `db.Model(&u).Association("Posts").Append(...)` | `orm.Assoc[User, Post](db, "Posts", &u)` → `Append`/`Replace`/`Delete`/`Clear`/`Count` |
+| `db.Model(&u).Association("Posts").Append(...)` | `rel, err := orm.Assoc[User, Post](db, "Posts", &u)` → `rel.Append`/`Replace`/`Delete`/`Clear`/`Count` |
 | `db.AutoMigrate(&A{}, &B{})` | `orm.AutoMigrateAll(ctx, db, []any{A{}, B{}})`, options after the models |
 | `db.Scopes(fn)` | `repo.Scopes(fn)` |
 | `db.Count(&n)` | `repo.Count(ctx)` |
@@ -35,7 +35,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 
 - **Table names are singular by default.** Out of the box `User` maps to table `user`, not `users`. To open a database gorm created, either switch to gorm's names with `orm.UseNamingStrategy(orm.GormNaming)` or pin each table with `func (User) TableName() string { return "users" }` — see [names: opening a gorm database](#names-opening-a-gorm-database).
 - **A changed table name keeps its data only when you declare the old one.** If a ported model ends up with a different table name than gorm gave it (a new `TableName()`, or a naming strategy other than gorm's), `AutoMigrate` would create an empty table next to the gorm one. Declare gorm's name and the existing table is renamed instead, rows, ids and foreign keys included: `func (User) PreviousTableNames() []string { return []string{"users"} }`, or `orm.AutoMigrate[User](ctx, db, orm.WithPreviousTableNames("users"))`. If a build already ran without the declaration and left an empty table under the new name, that empty table is dropped first; if the new table already holds rows it is an error, never a merge — see [Renaming a model's table](migrations.md#renaming-a-models-table).
-- **`gorm:"..."` tags are read as-is.** A gorm-tagged model keeps its column names; you don't have to convert tags to `orm:"..."`. Each value means what it means to gorm: a flag is set by a bare key or any value but an empty one and `false`, so `autoCreateTime:0` stamps and `primaryKey:` is no key, where an `orm` tag reads `0`, `off` and `no` as off. The one type change: a `gorm.DeletedAt` field becomes a `sql.NullTime` tagged `soft_delete` — the porter below does this for you.
+- **`gorm:"..."` tags are read as-is.** A gorm-tagged model keeps its column names; you don't have to convert tags to `orm:"..."`. Each value means what it means to gorm: a flag is set by a bare key or any value but an empty one and `false`, so `autoCreateTime:0` stamps and `primaryKey:` is no key, where an `orm` tag reads `0`, `off` and `no` as off; see [how gorm tags are read](#how-gorm-tags-are-read). The one type change: a `gorm.DeletedAt` field becomes a `sql.NullTime` tagged `soft_delete` — the porter below does this for you.
 - **In an `orm:"..."` tag the first token is the column name.** gorm's `gorm:"primaryKey;autoIncrement"` is all options; the `orm` equivalent is `orm:"id,pk,autoincrement"` (or `orm:",pk,autoincrement"` to keep the default name). A tag that starts with an option, such as `orm:"pk,autoincrement"` or `orm:"type:text"`, is rejected with a did-you-mean error before any SQL runs. For a column genuinely named like an option, write `orm:"column:index"` — see [the tag grammar](declaring-models.md#the-tag-grammar).
 - **Eager loading is explicit and N+1-safe.** There's no lazy loading; you call `orm.Load`/`LoadPath` for exactly the relations you want, and each is one batched query (the test suite asserts the query count). Touching an unloaded relation field gives the zero value, never a hidden query.
 - **Keyed `Update`/`Delete` return `ErrNoRows` on no match.** Updating a missing or out-of-scope (soft-deleted) row is `liteorm.ErrNoRows`, not a silent success — so a no-op is something you can detect. (gorm reports `RowsAffected` instead.) Reach a soft-deleted row on purpose with `IncludeDeleted()`.
@@ -76,6 +76,17 @@ type ALBSnippet struct { // table alb_snippets
 	TLSMode string // column tls_mode
 }
 ```
+
+## How gorm tags are read
+
+The keys of a `gorm:"..."` tag mean what they mean to gorm, and most have an `orm` option of the same name (see [the tag grammar](declaring-models.md#the-tag-grammar)). Where a value reads differently in the two tags, the gorm tag follows gorm:
+
+- **Flags.** A bare key sets a flag, and so does any value but an empty one and `false` (in any letter case): `autoCreateTime:0` stamps and `notNull:off` is `NOT NULL`, while `primaryKey:` and `primaryKey:false` are no key. In an `orm` tag `false`, `off`, `no` and `0` all turn a flag off. `gorm:"primaryKey;autoIncrement:false"` is therefore a caller-assigned integer key, like `orm:"id,pk,noauto"`.
+- **Indexes.** The `index` and `uniqueIndex` entries declare no index when the last `index` entry and the last `uniqueIndex` entry are each empty (`index:`), and an index's `unique` option makes it unique for any value but an empty one.
+- **Ignored fields.** `-` and `-:all` skip the field. `-:migration` keeps it as a [`nomigrate`](declaring-models.md#the-tag-grammar) column. Any other value, an empty one (`-:`) included, leaves the field as it is.
+- **Permissions.** `->` and `<-` mean the same in both tags: see [read and write permissions](declaring-models.md#read-and-write-permissions).
+- **Time stamps.** Under `GormNaming` an untagged `CreatedAt` or `UpdatedAt` is stamped by its name. `autoCreateTime:false` or `autoCreateTime:` opts the field out; `autoCreateTime:0` stamps.
+- **Unknown keys** are ignored, where an `orm` tag rejects them.
 
 ## The automated path
 

@@ -19,7 +19,7 @@ type Info struct {
 	Ratio       float64         // StoredBytes/Size (0 when empty; <1 means compressed or sparse)
 	ChunkSize   int64           // the object's chunk size
 	Compressed  bool            // whether the object is stored compressed
-	Level       orm.Compression // compression level used for future writes
+	Level       orm.Compression // the level set on this object by WithCompression or SetCompression, for its later writes; CompressionNone if none was, whatever the field's tag says
 }
 
 // Stat reports the storage profile of the row's content object — logical size,

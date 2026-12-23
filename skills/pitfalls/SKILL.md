@@ -1,6 +1,6 @@
 ---
 name: pitfalls
-description: Use when liteorm code behaves unexpectedly, or proactively before writing it, to avoid the common gotchas around loading, soft delete, types, and dialect-gated operators.
+description: Use when liteorm code behaves unexpectedly, or proactively before writing it, to avoid the common gotchas around loading, soft delete, types, transactions, SQLite's single writer, NULL ordering, changed indexes, and dialect-gated operators.
 ---
 
 # liteorm pitfalls
@@ -16,7 +16,7 @@ The gotchas that trip people up, with the fix.
 ## Soft delete
 
 - **Default reads exclude deleted rows.** Use `repo.IncludeDeleted()` or `repo.OnlyDeleted()` when you need them, and `ForceDelete` for a hard delete.
-- **The column must be a nullable time with the `soft_delete` tag** — `DeletedAt sql.NullTime \`orm:"deleted_at,soft_delete"\`` (`*time.Time` and `sql.Null[time.Time]` work too). A plain `time.Time` doesn't: Create writes its zero value instead of NULL, so every new row reads as deleted. Without the tag the field is an ordinary column.
+- **The column must be a nullable time with the `soft_delete` tag** — `DeletedAt sql.NullTime \`orm:"deleted_at,soft_delete"\`` (`*time.Time` and `sql.Null[time.Time]` work too). Any other type, a plain `time.Time` included, is a schema error. Without the tag the field is an ordinary column.
 - **Unique indexes on soft-delete models are partial** (`WHERE deleted_at IS NULL`), so a soft-deleted row frees its unique key for reuse. That's intended. Exception: MariaDB and MySQL before 8.0.13 have no partial or functional indexes, so there the unique index covers all rows and a soft-deleted row's value can't be reused.
 
 ## Types on SQLite
@@ -39,14 +39,31 @@ The gotchas that trip people up, with the fix.
 - **Pick one front-end's Session and pass a transaction to both.** Both `query` and `orm` take a `liteorm.Session`; `*liteorm.DB` and a `*BoundTx` both satisfy it. Write via `orm.NewRepo[T](tx)` and read via `query.Select[T](tx)` on the same tx freely.
 - **Don't end a transaction you didn't begin.** `Commit`/`Rollback` on the `tx` passed to a `liteorm.Transaction` function return `liteorm.ErrManagedTransaction` and the work is rolled back; return an error to roll back.
 - **Nested `tx.Begin(ctx)` is a savepoint** — its `Rollback` undoes only that savepoint, not the outer tx. Two open at once are a stack: ending the older ends the newer, whose handle then returns `sql.ErrTxDone`.
-- **Finish what a `db.RunPinned` callback begins.** A transaction it leaves open is rolled back and reported as an error; the pinned handle returns `sql.ErrConnDone` once the callback has returned.
+- **Finish what a pinned connection begins.** `db.RunPinned(ctx, func(pinned *liteorm.DB) error { … })` closes the rows and rolls back the transaction its callback leaves open, and reports the transaction as an error; the pinned handle returns `sql.ErrConnDone` once the callback has returned. The `release` func of `sqlite.Pin` / `sqlite.PinConn` does the same, so check its error.
 - **`uint64` above `math.MaxInt64`, NaN and ±Inf are refused** as arguments on every backend (`liteorm.ErrInvalidArgument`). Use a nullable field for "no value".
+
+## SQLite has one writer
+
+- **A write through `db` inside an open transaction waits for itself.** The transaction holds the write lock, so the other connection gives up after the busy timeout with `liteorm.ErrLockTimeout`. Pass the `tx` to everything the transaction does.
+- **Keep write transactions short.** `sqlite.Open` begins them with `BEGIN IMMEDIATE`, so the lock is held from `Begin` to `Commit`. Do slow work before, use `liteorm.TxOptions{ReadOnly: true}` for long reads (it never waits for the writer), and `liteorm.TransactionRetry` where writers collide.
+- **`sqlite.OpenConfig` applies only the pragmas you give it.** Pass `Pragmas: gosqlite.RecommendedPragmas()` (WAL, busy timeout, foreign keys), or start from it. `TxLock: "deferred"` brings back the read-then-write failure `liteorm.ErrSerialization`, which only re-running the transaction resolves.
+
+## Ordering
+
+- **NULL sorts as the smallest value on every backend** for `query.Asc` / `query.Desc`, in `query.Select` and in `orm`'s `Repo.OrderBy` alike; use `.NullsFirst()` / `.NullsLast()` to choose. `query.OrderExpr("...")` is sent as written, so there Postgres puts NULLs last under `ASC` and the others first.
+- **`LIMIT` without a total order is not stable paging.** End the `OrderBy` with the primary key.
+
+## Performance
+
+- **A slow query:** print `query.Select[T](db)….ExplainPlan(ctx)` (SQLite; `liteorm.ErrUnsupported` elsewhere) and look for a `SCAN` of a large table.
+- **Requests that hang under load:** check `stats, ok := db.Stats()`. A growing `WaitCount` means every connection is taken, often by rows never closed or a transaction never ended.
 
 ## Migrations
 
 - **AutoMigrate is additive only** — it never drops columns or alters types. Destructive changes go through `orm.GenerateMigration` + the migrate runner.
+- **A changed index is not replaced by default.** When a live index differs from the model's (other columns, order, uniqueness or predicate), `AutoMigrate` keeps it and logs a warning. Pass `orm.WithReplaceChangedIndexes()` to replace it, or `orm.WithChangedIndexReport(func(c orm.IndexChange) { … })` to be told of each one, for example to fail a deploy check.
 - **A dirty migration ledger blocks `Up`/`Rollback`** — fix the DB by hand, then `Force` to the correct version.
-- **Named indexes must be unique per schema on SQLite and Postgres.** Index names there are schema-wide, so `index:idx_x` reused on two tables makes `AutoMigrate` fail with "already exists" on every start (as under gorm). Include the table in explicit index names; generated `ux_`/`ix_<table>_<column>` names already do.
+- **Named indexes must be unique per schema on SQLite and Postgres.** Index names there are schema-wide, so `index:idx_x` reused on two tables makes `AutoMigrate` fail with "already exists" on every start. Include the table in explicit index names; generated `ux_`/`ix_<table>_<column>` names already do.
 
 ## Hooks
 
@@ -55,5 +72,5 @@ The gotchas that trip people up, with the fix.
 
 ## Deeper
 
-- Guide: [../../docs/guides/query.md](../../docs/guides/query.md)
+- Guides: [query](../../docs/guides/query.md) · [concurrency](../../docs/guides/concurrency.md) · [migrations](../../docs/guides/migrations.md) · [performance](../../docs/guides/performance.md)
 - API: https://pkg.go.dev/liteorm.org

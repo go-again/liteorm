@@ -1,6 +1,6 @@
 # Cheat sheet
 
-The whole surface on one screen. Each row links to the guide that explains it. For exact signatures, see [pkg.go.dev/liteorm.org](https://pkg.go.dev/liteorm.org).
+The surface on one page. Each section links to the guide that explains it. For exact signatures, see [pkg.go.dev/liteorm.org](https://pkg.go.dev/liteorm.org).
 
 ## Open a backend
 
@@ -14,6 +14,45 @@ defer db.Close()
 ```
 
 `*liteorm.DB` and a transaction (`db.Begin(ctx)`) are both a `liteorm.Session` — pass either to any front-end. See [Connecting](../guides/connecting.md) and [Backends](backends.md).
+
+Options, the same on every `Open` (see [Configuration](configuration.md)):
+
+| Option | Effect |
+| --- | --- |
+| `liteorm.WithLogger(l *slog.Logger)` | where statements are logged, at debug level; `devlog.NewHandler(os.Stderr, nil)` from `liteorm.org/log` is the colored development handler |
+| `liteorm.WithLogArgs(false)` | log the argument count, not the values |
+| `liteorm.WithObserver(obs...)` | `BeforeQuery` / `AfterQuery` around every statement, for tracing and metrics |
+| `liteorm.WithPool(maxOpen, maxIdle, maxLifetime)` | size the connection pool; `stats, ok := db.Stats()` reads its state |
+
+## Transactions
+
+```go
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { … })      // commits on nil, rolls back on an error or panic
+err = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 5}, fn)        // re-runs fn on a deadlock, serialization failure or lock timeout
+tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable, ReadOnly: true})
+sp, err := tx.Begin(ctx)                                                        // a nested Begin is a savepoint
+err = db.RunPinned(ctx, func(pinned *liteorm.DB) error { … })                   // several statements on one connection
+```
+
+End a transaction you began with `Commit(ctx)` or `Rollback(ctx)`; the closure helpers end theirs. See [Transactions](../guides/transactions.md) and [Concurrency & locking](../guides/concurrency.md).
+
+## Models
+
+```go
+type Post struct {
+	ID        int64                                       // a bare integer ID is the auto-increment key
+	AuthorID  int64        `orm:"author_id,index"`
+	Slug      string       `orm:"slug,unique,notnull"`    // the first token is the column name
+	Meta      Meta         `orm:"meta,codec:json"`        // a struct, slice or map stored in one column
+	CreatedAt time.Time    `orm:"created_at,autocreatetime"`
+	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	Comments  []Comment                                   // has-many through comments.post_id
+}
+
+func (Post) TableName() string { return "posts" }
+```
+
+Every tag option is in [the tag grammar](../guides/declaring-models.md#the-tag-grammar). Codecs: `json`, `gob` and `unixtime` are built in; register your own with `codec.Register(name, codec.Func(enc, dec))` (see [Field codecs](../guides/field-codecs.md)). Hooks: `BeforeCreate`, `AfterCreate` and the same pair for `Update`, `Delete` and `Save`, plus `AfterFind` (see [Hooks](../guides/hooks.md)).
 
 ## `orm.Repo[T]` — the declarative repository
 
@@ -34,7 +73,7 @@ Keyed `Update`/`Delete`/`Restore` return `liteorm.ErrNoRows` when no row matches
 
 ## Associations (orm)
 
-`orm.Load[P, C](ctx, sess, parents, "Field", opts...)` — one batched query, N+1-safe; `opts`: `LoadWhere("...", args...)`, `LoadOrderBy("...")`, `LoadIncludeDeleted()` (soft-deleted related rows are skipped otherwise). Nested: `orm.LoadPath[P](ctx, sess, roots, "A.B", opts...)` or `orm.NewPreloader[P](sess).With("A").With("B.C", opts...).Load(ctx, roots)`. Write the non-owner side with `orm.Assoc[P, C](sess, "Field", &owner)` → `Append`/`Delete`/`Replace`/`Clear`/`Count`; m2m primitives `orm.Attach`/`orm.Detach`. See [Associations](../guides/associations.md).
+`orm.Load[P, C](ctx, sess, parents, "Field", opts...)` — one batched query, N+1-safe; `opts`: `LoadWhere("...", args...)`, `LoadOrderBy("...")`, `LoadIncludeDeleted()` (soft-deleted related rows are skipped otherwise). Nested: `orm.LoadPath[P](ctx, sess, roots, "A.B", opts...)` or `orm.NewPreloader[P](sess).With("A").With("B.C", opts...).Load(ctx, roots)`. Write the non-owner side with `rel, err := orm.Assoc[P, C](sess, "Field", &owner)` → `rel.Append`/`Delete`/`Replace`/`Clear`/`Count`; m2m primitives `orm.Attach`/`orm.Detach`. See [Associations](../guides/associations.md).
 
 ## Schema & migrations
 
@@ -46,7 +85,7 @@ orm.AutoMigrateAll(ctx, sess, models, orm.WithChangedIndexReport(func(c orm.Inde
 orm.AutoMigrate[T](ctx, sess, orm.WithPreviousTableNames("old_name")) // adopt a renamed table (or a PreviousTableNames() method)
 ```
 
-Naming: `orm.UseNamingStrategy(orm.GormNaming)` (default `orm.NativeNaming`) gives gorm's exact column and table names; a field carrying a `gorm:` tag always gets gorm's column name (per field, not per model). Inferred relation keys accept the native or gorm name (`gpu_id` / `gp_uid`) and error if neither or both exist. `AutoMigrate` refuses to add a column that is another naming of an existing one. The first `orm:"..."` tag token is the column name (`orm:",pk"`, not `orm:"pk"`; `orm:"column:index"` for a name that is also an option).
+Naming: `orm.UseNamingStrategy(orm.GormNaming)` (default `orm.NativeNaming`) is for opening a database gorm created; a field carrying a `gorm:` tag takes gorm's column name whatever the setting (see [Conventions](../guides/conventions.md#column-naming)). `AutoMigrate` refuses to add a column that is another naming of an existing one. The first `orm:"..."` tag token is the column name (`orm:",pk"`, not `orm:"pk"`; `orm:"column:index"` for a name that is also an option).
 
 Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedIndexes, ChangedIndexes, RemovedIndexes}`; `orm.GenerateMigration[T]` → up/down SQL (executes nothing). Introspect: `orm.IntrospectColumns` / `IntrospectColumnsFull` / `IntrospectIndexes` / `IntrospectTables`. Runner — `migrate.New(sess)` → `Up`/`UpTo`/`Rollback`/`DownTo`/`Status`/`Version`/`Force`; `migrate.Load(fs.FS)`; `migrate.WritePair(dir, ver, name, up, down)` (never overwrites a file). See [Migrations](../guides/migrations.md).
 
@@ -72,15 +111,38 @@ Predicates: `query.Col[V]("col").Eq/Ne/Gt/Ge/Lt/Le/In/NotIn/Like/IsNull/IsNotNul
 
 CRUD: `query.NewRepo[T](sess)` → `Insert` · `InsertMany` (bulk) · `Get` · `Find(preds...)` · `Update` · `Delete` (both `ErrNoRows` when no row has the key) · `Upsert`. Multi-row writes: `query.Update[T](sess).Set/SetExpr(...).Where/Filter(...).Exec(ctx)` (returns affected count) and `query.Delete[T](sess)...Exec`. Escape hatches: `query.Raw[T](ctx, sess, sql, args...)` for rows into a struct, `db.QueryRowContext(ctx, sql, args...).Scan(&a, &b)` for one row by hand.
 
+## SQLite extras
+
+| Feature | Surface |
+| --- | --- |
+| [Search](../guides/sqlite-search.md) | declare `vec:"dim=384"` / `fts:""` tags or a `SearchIndexes()` method; `search.For[T](sess)` → `Vector(ctx, vec, k)` · `FullText(ctx, search.Term("go"), k)` · `Hybrid(ctx, vec, q, k)`, each returning `[]search.Hit[T]` · `search.Rebuild[T](ctx, sess)` · `sqlite.Regexp(col, re)` · `sqlite.Rowid()` |
+| [Large objects](../guides/large-objects.md) | an `orm.LOB` field; `lob.OpenWriter` · `lob.WriteFrom` · `lob.Read` · `lob.Drop` · `lob.InTx` · `lob.NewVersion` |
+| [Changesets](../guides/sqlite-changeset.md) | `changeset.Capture` · `Apply` · `Invert` · `Concat` |
+| [Encryption](../guides/encryption.md) | `sqlite.OpenEncrypted(ctx, path, key)` |
+| [Vault](../guides/vault.md) | `vault.Open(ctx, path)` · `vault.OpenConfig(ctx, cfg, vault.Options{…})`: a compressed and/or encrypted file |
+| [Remote](../guides/quicsql.md) | `sqlite.Open(ctx, "quicsql://…")` · `sqlite.WrapDB(sqlDB)` |
+| Driver access | `sqlite.Native(db)` · `sqlite.SQLDB(db)` · `sqlite.Pin(ctx, db)` / `sqlite.PinConn(ctx, db)`, which hand you one connection until you call `release` |
+
+On Postgres: `postgres.Listen`, `postgres.Notify`, `postgres.Pool` (see [Postgres features](../guides/postgres.md)).
+
 ## Errors
 
-```go
-liteorm.ErrNoRows · ErrUnique · ErrForeignKey · ErrNotNull · ErrCheck · ErrDeadlock · ErrSerialization · ErrLockTimeout · ErrReadOnly · ErrInvalidArgument · ErrUnsupported
-```
+| Sentinel | Raised by |
+| --- | --- |
+| `liteorm.ErrNoRows` (is `sql.ErrNoRows`) | a single-row read, or a write by key, that matched nothing |
+| `liteorm.ErrUnique` · `ErrForeignKey` · `ErrNotNull` · `ErrCheck` | a constraint |
+| `liteorm.ErrDeadlock` · `ErrSerialization` · `ErrLockTimeout` | contention: retry the transaction |
+| `liteorm.ErrReadOnly` · `ErrInvalidArgument` | a write that can't be accepted · a value the databases disagree on |
+| `liteorm.ErrManagedTransaction` | `Commit` or `Rollback` inside a `Transaction` function |
+| `liteorm.ErrUnsupported` | something the backend lacks; `ErrNoTransactions`, `ErrNoConnPinning` and `sqlite.ErrUnsupportedBackend` match it too |
+| `sql.ErrTxDone` · `sql.ErrConnDone` | a finished transaction · a released pinned handle |
+| `query.ErrUnfilteredWrite` | an `Update` or `Delete` builder with no filter |
+| `orm.ErrAdoptionContended` | `WithPreviousTableNames` while other sessions keep changing the tables |
+| `search.ErrNoIndex` · `lob.ErrNotAllocated` · `postgres.ErrListenerClosed` | a model without a search index · a large object never written · a closed `Listener` |
 
 Test with `errors.Is(err, …)` or the helpers: `liteorm.IsUniqueViolation` · `IsForeignKeyViolation` · `IsNotNullViolation` · `IsCheckViolation` · `IsNoRows` · `IsRetryable` (deadlock/serialization/lock timeout). See [Errors](../guides/errors.md).
 
 ## See also
 
-- [Getting started](../getting-started.md) · [Recipes](../guides/recipes.md) (common tasks) · [Coming from GORM](../guides/from-gorm.md)
+- [Getting started](../getting-started.md) · [Recipes](../guides/recipes.md) (common tasks) · [Coming from gorm](../guides/from-gorm.md)
 - [Backends](backends.md) · [Dialects](dialects.md)

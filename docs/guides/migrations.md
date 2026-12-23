@@ -283,7 +283,7 @@ Directives are strict, so a typo can't silently drop the opt-out. `Load` fails o
 
 | Format | Opt-out | Covers |
 | --- | --- | --- |
-| liteorm | `-- liteorm:no-transaction` | the file, or the section it heads |
+| LiteORM | `-- liteorm:no-transaction` | the file, or the section it heads |
 | goose | `-- +goose NO TRANSACTION` | both directions of the file |
 | sql-migrate | `-- +migrate Up notransaction` / `-- +migrate Down notransaction` | that direction |
 

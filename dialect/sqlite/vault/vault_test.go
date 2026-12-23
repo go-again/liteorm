@@ -3,6 +3,7 @@ package vault_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	gosqlite "gosqlite.org"
+	gvault "gosqlite.org/vfs/vault"
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite/vault"
 )
@@ -153,6 +155,96 @@ func TestVault_Snapshot(t *testing.T) {
 	defer db2.Close()
 	if got := count(t, db2); got != 500 {
 		t.Fatalf("snapshot count = %d, want 500", got)
+	}
+}
+
+// TestVault_AuthenticateOnReopen: a container records that it is authenticated,
+// so a reopen without Options.Authenticate still verifies it and still
+// authenticates what it writes. Authenticate on reopen adds the requirement
+// itself: it refuses a container that does not carry the mark.
+func TestVault_AuthenticateOnReopen(t *testing.T) {
+	key := bytes.Repeat([]byte{7}, 32)
+	open := func(path string, authenticate bool) (*liteorm.DB, error) {
+		cfg := gosqlite.Config{Path: path, Pragmas: gosqlite.RecommendedPragmas()}
+		return vault.OpenConfig(t.Context(), cfg, vault.Options{Key: key, Authenticate: authenticate})
+	}
+	create := func(authenticate bool) string {
+		path := filepath.Join(t.TempDir(), "auth.db.vault")
+		db, err := open(path, authenticate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, db, "hello", 30)
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	path := create(true)
+	for i, authenticate := range []bool{false, true} {
+		db, err := open(path, authenticate)
+		if err != nil {
+			t.Fatalf("reopen with Authenticate %v: %v", authenticate, err)
+		}
+		if got := count(t, db); got != 30+i {
+			t.Errorf("reopen with Authenticate %v: %d rows, want %d", authenticate, got, 30+i)
+		}
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO t (body) VALUES ('more')`); err != nil {
+			t.Errorf("write after a reopen with Authenticate %v: %v", authenticate, err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Damage one byte in each part of the file past the header blocks: both
+	// reopens find exactly the same damage.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readable := func(data []byte, authenticate bool) bool {
+		p := filepath.Join(t.TempDir(), "damaged.db.vault")
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		db, err := open(p, authenticate)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = db.Close() }()
+		rows, err := db.QueryContext(t.Context(), `SELECT body FROM t`)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+		}
+		return rows.Err() == nil
+	}
+	refused := 0
+	for off := 2 * 4096; off < len(raw); off += 4096 {
+		damaged := bytes.Clone(raw)
+		damaged[off+100] ^= 0xff
+		without, with := readable(damaged, false), readable(damaged, true)
+		if without != with {
+			t.Errorf("damage at %d: readable without Authenticate: %v, with it: %v", off+100, without, with)
+		}
+		if !with {
+			refused++
+		}
+	}
+	if refused == 0 {
+		t.Error("no damaged container was refused")
+	}
+
+	unmarked := create(false)
+	if db, err := open(unmarked, true); !errors.Is(err, gvault.ErrUnauthorized) {
+		if err == nil {
+			_ = db.Close()
+		}
+		t.Errorf("reopen of a container without the mark, with Authenticate = %v, want ErrUnauthorized", err)
 	}
 }
 

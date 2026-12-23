@@ -1,6 +1,6 @@
 # Configuration
 
-LiteORM is configured at `Open` time — there is no global default DB and no config file. Every backend's `Open` takes the same variadic `liteorm.Option` values, plus a backend-specific connection argument (a path, a DSN, or a config struct). This page catalogs the portable options and the per-backend config objects; for how to open each backend see [Backends](backends.md), and for the observability options in depth see [Observability](../guides/observability.md) and [Logging](../guides/logging.md).
+LiteORM is configured at `Open` time — there is no global default DB and no config file. Every backend's `Open` takes the same variadic `liteorm.Option` values, plus a backend-specific connection argument (a path, a DSN, or a config struct). This page catalogs the portable options, the per-backend config objects and [where every other option set is described](#options-of-the-other-packages); for how to open each backend see [Backends](backends.md), and for the observability options in depth see [Observability](../guides/observability.md) and [Logging](../guides/logging.md).
 
 ## Open-time options
 
@@ -45,7 +45,7 @@ This flag redacts the statement **log** only. An observer still receives the rea
 
 ### WithObserver
 
-An observer wraps statement execution with `BeforeQuery` / `AfterQuery`. Register one or more; they compose as an onion — `BeforeQuery` in registration order, `AfterQuery` in reverse — and fire on both the `*DB` and any transaction started from it. A context `BeforeQuery` derives covers the statement, up to `AfterQuery`; the rows are read under the caller's context.
+An observer wraps statement execution with `BeforeQuery` / `AfterQuery`. Register one or more; they compose as an onion — `BeforeQuery` in registration order, `AfterQuery` in reverse — and fire on the `*DB`, on any transaction started from it, and on a pinned handle (`RunPinned`, `sqlite.Pin`). A context `BeforeQuery` derives covers the statement, up to `AfterQuery`; the rows are read under the caller's context.
 
 ```go
 db, err := sqlite.Open(ctx, "app.db", liteorm.WithObserver(metrics, tracing))
@@ -61,13 +61,35 @@ See [Observability](../guides/observability.md) for full metrics and tracing rec
 db, err := postgres.Open(ctx, dsn, liteorm.WithPool(20, 5, 30*time.Minute))
 ```
 
-On the `database/sql` backends (SQLite, MySQL, SQL Server) the three values become `SetMaxOpenConns`, `SetMaxIdleConns` and `SetConnMaxLifetime`. On Postgres, `maxOpen` and `maxLifetime` become the pgx pool's `MaxConns` and `MaxConnLifetime`, overriding the DSN's `pool_max_conns` and `pool_max_conn_lifetime`; pgx keeps released connections idle up to the maximum and closes them after `pool_max_conn_idle_time`, so `maxIdle` does not apply. On SQLite the values override the pool fields of a `gosqlite.Config` passed to `OpenConfig`. A zero value keeps the setting the driver, the DSN or the config already has. Read the result back with `db.Stats()`. A backend that cannot size its pool logs a warning and keeps its default pool.
+On the `database/sql` backends (SQLite, MySQL, SQL Server) the three values become `SetMaxOpenConns`, `SetMaxIdleConns` and `SetConnMaxLifetime`. On Postgres, `maxOpen` and `maxLifetime` become the pgx pool's `MaxConns` and `MaxConnLifetime`, overriding the DSN's `pool_max_conns` and `pool_max_conn_lifetime`; pgx keeps released connections idle up to the maximum and closes them after `pool_max_conn_idle_time`, so `maxIdle` does not apply. On SQLite the values override the pool fields of a `gosqlite.Config` passed to `OpenConfig`. A zero value keeps the setting the driver, the DSN or the config already has. Read the result back with [`db.Stats()`](../guides/performance.md#connection-pool-visibility). A backend that cannot size its pool logs a warning and keeps its default pool.
 
 ## Backend connection arguments
 
 Each backend's `Open` takes the portable options above plus a connection argument that carries the backend's own configuration: a path or a `gosqlite.Config` for SQLite, a DSN for the server backends (TLS, timeouts, driver flags and Postgres pool sizing are DSN parameters; `WithPool` sizes the pool on every backend). [Connecting to a database](../guides/connecting.md) lists every entry point, including the encrypted, vault and wrapped SQLite variants, and [Backends](backends.md#opening-each-backend) the DSN shapes.
 
 On a local SQLite database (`Open`, `OpenConfig`, `OpenEncrypted`, `OpenEncryptedConfig` and the vault openers), a read-write transaction begins with `BEGIN IMMEDIATE` when `gosqlite.Config.TxLock` is empty; set it to `"deferred"` or `"exclusive"` to choose otherwise. A read-only transaction always begins deferred. See [SQLite's single-writer model](../guides/concurrency.md#sqlites-single-writer-model).
+
+## Options of the other packages
+
+Options that belong to one call or one type live in the package that uses them. Each set is explained in its guide:
+
+| Option set | Passed to | Options |
+| --- | --- | --- |
+| `liteorm.TxOptions` | `db.BeginTx` | `IsoLevel`, `ReadOnly`, `Deferrable` ([transactions](../guides/transactions.md#transaction-options)) |
+| `liteorm.RetryPolicy` | `liteorm.TransactionRetry` | `Max`, `Backoff` ([retrying](../guides/transactions.md#retrying-on-contention)) |
+| `orm.MigrateOption` | `orm.AutoMigrate`, `orm.AutoMigrateAll` | `WithForeignKeys` ([foreign keys](../guides/migrations.md#foreign-key-constraints-opt-in)) · `WithReplaceChangedIndexes`, `WithChangedIndexReport` ([changed indexes](../guides/migrations.md#changed-indexes)) · `WithPreviousTableNames` ([renaming a table](../guides/migrations.md#renaming-a-models-table)) · `WithLOBChunkSize`, `WithLOBCompression`, `WithLOBDedup` ([large objects](../guides/large-objects.md#per-database-overrides-operator-flags)) |
+| `orm.LoadOption` | `orm.Load`, `orm.LoadPath`, `Preloader.With` | `LoadWhere`, `LoadOrderBy`, `LoadIncludeDeleted` ([loading a relation](../guides/associations.md#loading-a-relation)) |
+| `orm.SearchIndex` methods | a model's `SearchIndexes()` | `WithName`, `WithSync`, `WithTokenizer`, `WithPrefix`, `WithDetail`, `WithWeights`, `WithMetric`, `WithEncoding` ([search indexes](../guides/sqlite-search.md#declaring-indexes-method-or-tags)) |
+| `migrate.Option` | `migrate.New` | `WithTable`, `WithRetryPolicy` ([the migration runner](../guides/migrations.md#the-migration-runner)) |
+| `devlog.Options` | `devlog.NewHandler` | `Level`, `NoColor`, `SlowThreshold`, `AbsPath` ([logging](../guides/logging.md#colored-development-output)); the `NO_COLOR` environment variable turns color off too |
+| `lob.ObjectOption` | `lob.OpenWriter`, `lob.WriteFrom`, `lob.Truncate` and the `Tx` forms | `WithCompression`, `WithVersioning` ([large objects](../guides/large-objects.md#more-operations)) |
+| `lob.VersionOption` | `lob.NewVersion` | `WithLabel` ([large objects](../guides/large-objects.md#more-operations)) |
+| `search.FusionOption` | `search.Hybrid` | `WithK`, `WithWeights` ([low-level search](../guides/sqlite-search.md#low-level-building-blocks)) |
+| `search.CorrectOption` | `Spellfix` corrections | `WithCorrectDistance`, `WithCorrectLimit` ([fuzzy correction](../guides/sqlite-search.md#fuzzy-correction-with-spellfix1)) |
+| `changeset.ApplyOption` | `changeset.Apply` | `WithConflictHandler`, `WithTableFilter` ([applying a changeset](../guides/sqlite-changeset.md#applying-a-changeset)) |
+| `vault.Options` | `vault.OpenConfig`, `vault.OpenSnapshotConfig` | compression level, keys, recipients, `Authenticate` ([vault](../guides/vault.md)) |
+
+Naming is the one process-wide setting: `orm.UseNamingStrategy` and `orm.RegisterPlural`, called once at startup before any model is used (see [conventions](../guides/conventions.md)).
 
 ## Reading configuration back
 
@@ -77,6 +99,10 @@ The constructed `*liteorm.DB` exposes what it was configured with, which is hand
 db.Logger()   // the *slog.Logger in use
 db.LogArgs()  // the WithLogArgs setting (true by default)
 db.Dialect()  // the backend's dialect
+db.Observers() // the registered observers
+db.Querier()  // the backend itself, to type-assert for a capability
+
+stats, ok := db.Stats() // the connection pool's state; ok is false for a backend that exposes none
 ```
 
 A transaction started from the DB (a `*liteorm.BoundTx`) carries the same logger, `LogArgs` setting, and observers, so statements inside a transaction log and are observed identically; it reports them through the same `Logger()`, `LogArgs()` and `Dialect()` methods.

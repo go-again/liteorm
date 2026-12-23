@@ -136,7 +136,7 @@ db, err := mysql.Open(ctx, dsn,
 )
 ```
 
-Without it, the MySQL and SQL Server backends keep `database/sql`'s default pool settings. Postgres also reads its pgxpool sizing from the DSN (`pool_max_conns`, `pool_min_conns`, …), which `WithPool` overrides where its values are non-zero, and `postgres.Pool` returns the pool. pgx has no idle cap — it keeps released connections idle up to the maximum and closes them after their idle time (`pool_max_conn_idle_time`) — so `maxIdle` has no effect on Postgres. `db.Stats()` reports the resulting pool on every backend. On SQLite, `OpenConfig` takes a `gosqlite.Config` for a custom VFS or explicit pragma and pool control; `WithPool` overrides its pool fields where its values are non-zero:
+Without it, the MySQL and SQL Server backends keep `database/sql`'s default pool settings. Postgres also reads its pgxpool sizing from the DSN (`pool_max_conns`, `pool_min_conns`, …), which `WithPool` overrides where its values are non-zero, and `postgres.Pool` returns the pool. pgx has no idle cap — it keeps released connections idle up to the maximum and closes them after their idle time (`pool_max_conn_idle_time`) — so `maxIdle` has no effect on Postgres. `stats, ok := db.Stats()` reports the resulting pool; `ok` is true on every bundled backend. On SQLite, `OpenConfig` takes a `gosqlite.Config` for a custom VFS or explicit pragma and pool control; `WithPool` overrides its pool fields where its values are non-zero:
 
 ```go
 db, err := sqlite.OpenConfig(ctx, gosqlite.Config{

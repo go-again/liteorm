@@ -73,7 +73,7 @@ type Pet struct {
 }
 ```
 
-`polymorphic:Owner` derives the two columns from the `Owner` prefix — `owner_id` and `owner_type` — and the type value written for each owner defaults to that owner's table name (`users`, `pets`). Override the columns with `polymorphicId` / `polymorphicType` and the constant with `polymorphicValue`; the gorm spellings are read too. Loading, `Count`, and the `Assoc` writes are all scoped to the owner type automatically, so a user's `Load` never sees a pet's toys. A slice field is polymorphic has-many; a single struct/pointer field is polymorphic has-one.
+`polymorphic:Owner` derives the two columns from the `Owner` prefix — `owner_id` and `owner_type` — and the type value written for each owner defaults to that owner's table name (`users`, `pets`). Override the columns with `polymorphicId` / `polymorphicType` and the constant with `polymorphicValue`. Loading, `Count`, and the `Assoc` writes are all scoped to the owner type automatically, so a user's `Load` never sees a pet's toys. A slice field is polymorphic has-many; a single struct/pointer field is polymorphic has-one.
 
 This is the forward direction (owner → its polymorphic children), which covers the common case. The inverse — a `Toy.Owner` field resolving back to *either* a `User` or a `Pet` at runtime — is out of scope: LiteORM's generics-first, no-runtime-dispatch design doesn't model it cleanly. Load the owner explicitly by its concrete type.
 
@@ -84,7 +84,7 @@ When your columns don't follow the convention, override per relation with tags:
 - `orm:"fk:<col>"` — the foreign-key column.
 - `orm:"references:<col>"` — the referenced (usually primary-key) column.
 
-The values may be column names or Go field names. `gorm` `foreignKey` / `references` / `many2many` tags are read too.
+The values may be column names or Go field names. In a `gorm:` tag the keys are `foreignKey`, `references` and `many2many`.
 
 A relation declared on an embedded struct (a shared base struct, exported or not) belongs to each model that embeds it, so its keys are inferred from that model: a `Comments []Comment` on a base struct embedded in `Post` joins on `comments.post_id`.
 

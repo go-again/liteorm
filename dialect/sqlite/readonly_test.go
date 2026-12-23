@@ -2,9 +2,11 @@ package sqlite_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
@@ -166,5 +168,91 @@ func TestReadOnlyTxCancelledContext(t *testing.T) {
 	_ = tx.Rollback(ctx) // the transaction may already be rolled back by the cancellation
 	if _, err := db.ExecContext(context.Background(), "INSERT INTO ro (n) VALUES (1)"); err != nil {
 		t.Fatalf("write after a cancelled read-only transaction: %v", err)
+	}
+}
+
+// TestReadOnlyTxReleasesConnectionWhenContextEnds: when its context ends, a
+// ReadOnly transaction ends without waiting for Rollback, even with rows open:
+// its connection is writable again, and back in a one-connection pool.
+func TestReadOnlyTxReleasesConnectionWhenContextEnds(t *testing.T) {
+	begin := func(t *testing.T, on *liteorm.DB) (*liteorm.BoundTx, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(context.Background())
+		tx, err := on.BeginTx(ctx, liteorm.TxOptions{ReadOnly: true})
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		rows, err := tx.QueryContext(ctx, "SELECT n FROM ro")
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		if !rows.Next() {
+			t.Error("no row to hold open")
+		}
+		return tx, cancel
+	}
+	open := func(t *testing.T) *liteorm.DB {
+		db := openReadOnlyTest(t)
+		if _, err := db.ExecContext(context.Background(), "INSERT INTO ro (n) VALUES (1), (2), (3)"); err != nil {
+			t.Fatal(err)
+		}
+		return db
+	}
+	for name, end := range map[string]func(*liteorm.BoundTx) error{
+		"commit":   func(tx *liteorm.BoundTx) error { return tx.Commit(context.Background()) },
+		"rollback": func(tx *liteorm.BoundTx) error { return tx.Rollback(context.Background()) },
+	} {
+		t.Run("pool/"+name, func(t *testing.T) {
+			db := open(t)
+			g, _ := sqlite.Native(db)
+			g.SetMaxOpenConns(1)
+			tx, cancel := begin(t, db)
+			cancel()
+			wctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			if _, err := db.ExecContext(wctx, "INSERT INTO ro (n) VALUES (4)"); err != nil {
+				t.Errorf("write while the cancelled transaction is not rolled back: %v", err)
+			}
+			if err := end(tx); !errors.Is(err, sql.ErrTxDone) {
+				t.Errorf("%s after the context ended = %v, want sql.ErrTxDone", name, err)
+			}
+			if s, _ := db.Stats(); s.InUse != 0 {
+				t.Errorf("%d connections in use after the transaction, want 0", s.InUse)
+			}
+		})
+	}
+	t.Run("pinned", func(t *testing.T) {
+		db := open(t)
+		err := db.RunPinned(context.Background(), func(p *liteorm.DB) error {
+			tx, cancel := begin(t, p)
+			cancel()
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				_, err := p.ExecContext(context.Background(), "INSERT INTO ro (n) VALUES (4)")
+				if err == nil || time.Now().After(deadline) {
+					_ = tx.Rollback(context.Background())
+					return err
+				}
+				time.Sleep(time.Millisecond)
+			}
+		})
+		if err != nil {
+			t.Errorf("write on the pinned connection after the context ended: %v", err)
+		}
+	})
+}
+
+// TestReadOnlyTxBeginWithDoneContext: BeginTx with a context that is already
+// done reports the context's own error and keeps no connection.
+func TestReadOnlyTxBeginWithDoneContext(t *testing.T) {
+	db := openReadOnlyTest(t)
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	if _, err := db.BeginTx(ctx, liteorm.TxOptions{ReadOnly: true}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("BeginTx = %v, want context.DeadlineExceeded", err)
+	}
+	if s, _ := db.Stats(); s.InUse != 0 {
+		t.Errorf("%d connections in use, want 0", s.InUse)
 	}
 }

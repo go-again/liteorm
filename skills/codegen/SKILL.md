@@ -50,7 +50,7 @@ SELECT id, name FROM users WHERE id = ?;
 ```
 
 ```go
-qs, _ := gen.ParseQueries(src)         // src is the .sql file contents
+qs, _ := gen.ParseQueries(string(src)) // src []byte is the .sql file's contents; it takes a string
 _ = gen.WriteQueries(out, "main", qs)  // emits GetUser(ctx, sess, id) (User, error)
 ```
 

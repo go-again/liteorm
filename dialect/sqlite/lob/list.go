@@ -16,9 +16,9 @@ import (
 // bytes. CreatedAt is zero for objects written before the store tracked creation
 // times.
 type Object struct {
-	ID        int64
-	CreatedAt time.Time
-	Size      int64
+	ID        int64     // the id a row's orm.LOB field holds
+	CreatedAt time.Time // when the object was created; zero if the store did not record it
+	Size      int64     // logical (uncompressed) length in bytes
 }
 
 // enumStore resolves the blobstore backing T's LOB field on a local SQLite
