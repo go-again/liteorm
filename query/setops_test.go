@@ -58,10 +58,71 @@ func TestRowLocking(t *testing.T) {
 	if q, _, _ := Select[tuser](mockSession{d: sqlgen.MySQL}).NoWait().buildSQL(); !strings.HasSuffix(q, " FOR UPDATE NOWAIT") {
 		t.Errorf("nowait: %q", q)
 	}
-	// SQLite and MSSQL have no FOR UPDATE — a clear build error.
-	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.MSSQL} {
-		if _, _, err := Select[tuser](mockSession{d: d}).ForUpdate().buildSQL(); err == nil {
-			t.Errorf("%s: row locking should error", d.Name())
+	// SQLite has no row locks — a clear build error.
+	if _, _, err := Select[tuser](mockSession{d: sqlgen.SQLite}).ForUpdate().buildSQL(); !errors.Is(err, liteorm.ErrUnsupported) {
+		t.Errorf("sqlite: row locking = %v, want ErrUnsupported", err)
+	}
+}
+
+// TestRowLockHint: on a dialect whose row lock is a table hint, the hint follows
+// the table the query reads, a table expression included, and a lock is refused on
+// a query that reads rows the hint would not cover: a join or a derived table.
+func TestRowLockHint(t *testing.T) {
+	ms := mockSession{d: sqlgen.MSSQL}
+	sel := func() *SelectBuilder[tuser] { return Select[tuser](ms).Project("id") }
+	for _, c := range []struct {
+		b    *SelectBuilder[tuser]
+		want string
+	}{
+		{sel().ForUpdate().Where("age > ?", 1).Limit(2), "SELECT id FROM [users] WITH (UPDLOCK, ROWLOCK) WHERE age > @p1 ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY"},
+		{sel().SkipLocked(), "SELECT id FROM [users] WITH (UPDLOCK, ROWLOCK, READPAST)"},
+		{sel().ForShare().NoWait(), "SELECT id FROM [users] WITH (REPEATABLEREAD, ROWLOCK, NOWAIT)"},
+		{sel().WithCTE("u", sel()).From("u").ForUpdate(), "WITH [u] AS (SELECT id FROM [users]) SELECT id FROM [u] WITH (UPDLOCK, ROWLOCK)"},
+		{sel().Filter(Exists(sel().ForUpdate())), "SELECT id FROM [users] WHERE EXISTS (SELECT id FROM [users] WITH (UPDLOCK, ROWLOCK))"},
+		{FromSubquery[tuser](ms, "s", sel().ForUpdate()).Project("id"), "SELECT id FROM (SELECT id FROM [users] WITH (UPDLOCK, ROWLOCK)) AS [s]"},
+	} {
+		if got, _, err := c.b.buildSQL(); err != nil || got != c.want {
+			t.Errorf("got  %s, %v\nwant %s", got, err, c.want)
+		}
+	}
+	const join = "a row lock on a query with a join"
+	const derived = "a row lock on a select from a subquery"
+	for want, bs := range map[string][]*SelectBuilder[tuser]{
+		join: {
+			sel().InnerJoin("orders", "orders.uid = users.id").ForUpdate(),
+			sel().ForShare().Join("CROSS JOIN orders"),
+			sel().Union(sel().CrossJoin("orders")).ForUpdate(),
+		},
+		derived: {
+			FromSubquery[tuser](ms, "s", sel()).ForUpdate(),
+			sel().Union(FromSubquery[tuser](ms, "s", sel()).Project("id")).ForUpdate(),
+		},
+	} {
+		for i, b := range bs {
+			if _, _, err := b.buildSQL(); !errors.Is(err, liteorm.ErrUnsupported) || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s, case %d: %v, want ErrUnsupported", want, i, err)
+			}
+		}
+	}
+	// Elsewhere the clause covers every table the query reads.
+	if q, _, err := Select[tuser](mockSession{d: sqlgen.Postgres}).CrossJoin("orders").ForUpdate().buildSQL(); err != nil || !strings.HasSuffix(q, " FOR UPDATE") {
+		t.Errorf("postgres join: %q, %v", q, err)
+	}
+}
+
+// TestSkipLockedGate: a server with row locks but no SKIP LOCKED refuses only
+// that, at build.
+func TestSkipLockedGate(t *testing.T) {
+	old := mockSession{d: sqlgen.MySQLFor(sqlgen.MySQLServer{NoSkipLocked: true})}
+	if _, _, err := Select[tuser](old).SkipLocked().buildSQL(); !errors.Is(err, liteorm.ErrUnsupported) || !strings.Contains(err.Error(), "SKIP LOCKED is not supported by the mysql dialect") {
+		t.Errorf("SkipLocked = %v, want ErrUnsupported naming SKIP LOCKED", err)
+	}
+	for name, b := range map[string]*SelectBuilder[tuser]{
+		"ForUpdate":              Select[tuser](old).ForUpdate(),
+		"SkipLocked then NoWait": Select[tuser](old).SkipLocked().NoWait(),
+	} {
+		if _, _, err := b.buildSQL(); err != nil {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
@@ -117,7 +178,7 @@ func TestCompoundRowLock(t *testing.T) {
 		{sqlgen.SQLite, "row locking (FOR UPDATE/SHARE) is not supported by the sqlite dialect", "row locking (FOR UPDATE/SHARE) is not supported by the sqlite dialect"},
 		{sqlgen.Postgres, "a row lock on a compound query (UNION, INTERSECT, EXCEPT) is not supported by the postgres dialect — " + subquery, "a row lock cannot be set on a UNION arm — " + subquery},
 		{sqlgen.MySQL, "", "a row lock cannot be set on a UNION arm — apply it to the whole compound"},
-		{sqlgen.MSSQL, "row locking (FOR UPDATE/SHARE) is not supported by the mssql dialect", "row locking (FOR UPDATE/SHARE) is not supported by the mssql dialect"},
+		{sqlgen.MSSQL, "", "a row lock cannot be set on a UNION arm — apply it to the whole compound"},
 	} {
 		a, b := arms(c.d)
 		_, _, err := a.ForUpdate().Union(b).buildSQL() // the lock may come before the arm or after it

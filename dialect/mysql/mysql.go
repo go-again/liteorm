@@ -30,8 +30,10 @@ import (
 // model's unique index as a plain unique index, and index introspection doesn't
 // read the missing information_schema.STATISTICS.EXPRESSION column. On one
 // without FOR SHARE (MariaDB, MySQL before 8.0) a shared row lock is spelled LOCK
-// IN SHARE MODE, and on one where JSON is an alias of LONGTEXT (MariaDB) a json
-// column and the longtext the catalog reports for it compare as one type.
+// IN SHARE MODE, on one without SKIP LOCKED (MariaDB before 10.6, MySQL before
+// 8.0) a locking read that asks for it is a build error, and on one where JSON is
+// an alias of LONGTEXT (MariaDB) a json column and the longtext the catalog
+// reports for it compare as one type.
 //
 // Open always enables the driver's clientFoundRows option, overriding a
 // clientFoundRows=false in dsn: a write's rows affected is the number of rows
@@ -140,6 +142,8 @@ type probes struct {
 	forShare func() (bool, error)
 	// jsonType: JSON is a type of its own, not an alias of LONGTEXT.
 	jsonType func() (bool, error)
+	// skipLocked: a locking read can skip locked rows.
+	skipLocked func() (bool, error)
 }
 
 // serverProbes asks the server behind db.
@@ -168,6 +172,12 @@ func serverProbes(ctx context.Context, db *sql.DB) probes {
 			}
 			return types[0].DatabaseTypeName() == "JSON", rows.Close()
 		},
+		skipLocked: func() (bool, error) {
+			if err := db.QueryRowContext(ctx, "SELECT 1 FROM DUAL FOR UPDATE SKIP LOCKED").Scan(new(int)); err != nil {
+				return lacks(err, erParseError)
+			}
+			return true, nil
+		},
 	}
 }
 
@@ -194,11 +204,13 @@ func probeDialect(p probes) (dialect.Dialect, error) {
 	}
 	forShare, shareErr := p.forShare()
 	jsonType, jsonErr := p.jsonType()
+	skipLocked, skipErr := p.skipLocked()
 	return sqlgen.MySQLFor(sqlgen.MySQLServer{
 		NoFunctionalIndexes: true,
 		NoForShare:          !forShare,
 		NoJSONType:          !jsonType,
-	}), errors.Join(err, shareErr, jsonErr)
+		NoSkipLocked:        !skipLocked,
+	}), errors.Join(err, shareErr, jsonErr, skipErr)
 }
 
 // functionalIndexQuery counts the EXPRESSION column of

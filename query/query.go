@@ -208,7 +208,7 @@ func (b *SelectBuilder[T]) Project(cols ...string) *SelectBuilder[T] {
 // produce the same column shape as the receiver. The receiver's ORDER BY,
 // LIMIT, OFFSET, row lock and WITH apply to the whole compound; an arm that
 // carries any of its own is a build error. A row lock then locks the rows of
-// every arm; it is gated by [dialect.FeatCompoundRowLock] (MySQL).
+// every arm; it is gated by [dialect.FeatCompoundRowLock] (MySQL, SQL Server).
 func (b *SelectBuilder[T]) Union(other *SelectBuilder[T]) *SelectBuilder[T] {
 	return b.union(other, false)
 }

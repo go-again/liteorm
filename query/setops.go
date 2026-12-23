@@ -91,17 +91,30 @@ func compoundLockAdvice(d dialect.Dialect) string {
 	return "the " + d.Name() + " dialect has no row locks"
 }
 
-// ForUpdate locks the selected rows for update (FOR UPDATE). Postgres and
-// MySQL only: it is gated by FeatRowLocking, a build error on SQLite and SQL
-// Server. On a compound query (Union and its siblings) it locks the rows of
-// every arm, and is gated by FeatCompoundRowLock: Postgres allows no row lock
-// there, so lock the rows in a separate select, or in a FromSubquery an arm
-// selects from.
+// ForUpdate locks the selected rows until the transaction ends: no other
+// transaction can update them or lock them for update. It renders FOR UPDATE, or
+// the table hint WITH (UPDLOCK, ROWLOCK) on a dialect with FeatRowLockHint (SQL
+// Server). It is gated by FeatRowLocking, a build error on SQLite.
+//
+// On a compound query (Union and its siblings) it locks the rows of every arm,
+// and is gated by FeatCompoundRowLock: Postgres allows no row lock there, so lock
+// the rows in a separate select, or in a FromSubquery an arm selects from.
+//
+// On a query with a join, Postgres and MySQL lock the rows of every joined table.
+// A table hint covers one table, so with FeatRowLockHint a lock on a query with a
+// join, or on one that selects from a FromSubquery, is a build error: lock each
+// table's rows in a select of its own, or set the lock on the subquery.
 func (b *SelectBuilder[T]) ForUpdate() *SelectBuilder[T] { return b.lock(sqlgen.LockUpdate) }
 
-// ForShare takes a shared lock on the selected rows (FOR SHARE, or LOCK IN SHARE
-// MODE on a dialect with FeatLockInShareMode): other transactions can read and
-// share-lock them but not update them. It is gated like ForUpdate.
+// ForShare takes a shared lock on the selected rows until the transaction ends:
+// other transactions can read and share-lock them but not update them. It renders
+// FOR SHARE, LOCK IN SHARE MODE on a dialect with FeatLockInShareMode, or the
+// table hint WITH (REPEATABLEREAD, ROWLOCK) on one with FeatRowLockHint. It is
+// gated like ForUpdate.
+//
+// A shared lock and one for update exclude each other, except with
+// FeatRowLockHint: SQL Server grants both on the same row, and makes the holder of
+// the update lock wait only when it writes.
 func (b *SelectBuilder[T]) ForShare() *SelectBuilder[T] { return b.lock(sqlgen.LockShare) }
 
 func (b *SelectBuilder[T]) lock(strength sqlgen.LockStrength) *SelectBuilder[T] {
@@ -114,9 +127,12 @@ func (b *SelectBuilder[T]) lock(strength sqlgen.LockStrength) *SelectBuilder[T] 
 }
 
 // SkipLocked makes a locking read skip rows already locked by another
-// transaction instead of blocking. It implies a lock, FOR UPDATE when neither
+// transaction instead of blocking. It implies a lock, for update when neither
 // ForUpdate nor ForShare was called. A read has one wait policy: when both
-// SkipLocked and NoWait are called, the last call wins.
+// SkipLocked and NoWait are called, the last call wins. It is gated by
+// FeatSkipLocked, which MySQL before 8.0 and MariaDB before 10.6 lack. SQL Server
+// refuses it with an update lock in a transaction at the serializable or snapshot
+// isolation level, and ends that transaction.
 func (b *SelectBuilder[T]) SkipLocked() *SelectBuilder[T] {
 	b.ensureLock().Wait = sqlgen.LockSkipLocked
 	return b
@@ -156,8 +172,35 @@ func (b *SelectBuilder[T]) checkFeatures(d dialect.Dialect) error {
 	if err := gateFeatures(b.requiredFeat, d); err != nil {
 		return err
 	}
-	if b.sel.Lock != nil && len(b.sel.Union) > 0 && !d.Features().Has(dialect.FeatCompoundRowLock) {
+	if b.sel.Lock != nil {
+		return b.checkLock(d)
+	}
+	return nil
+}
+
+// checkLock rejects a row lock that d, which has row locks, cannot take on the
+// rows the query reads.
+func (b *SelectBuilder[T]) checkLock(d dialect.Dialect) error {
+	f := d.Features()
+	if b.sel.Lock.Wait == sqlgen.LockSkipLocked && !f.Has(dialect.FeatSkipLocked) {
+		return unsupported.Mark(fmt.Errorf("query: SKIP LOCKED is not supported by the %s dialect", d.Name()))
+	}
+	if len(b.sel.Union) > 0 && !f.Has(dialect.FeatCompoundRowLock) {
 		return unsupported.Mark(fmt.Errorf("query: a row lock on a compound query (UNION, INTERSECT, EXCEPT) is not supported by the %s dialect — %s", d.Name(), compoundLockAdvice(d)))
+	}
+	if !f.Has(dialect.FeatRowLockHint) {
+		return nil
+	}
+	joined, derived := len(b.sel.Joins) > 0, b.sel.FromSubquery != nil
+	for _, arm := range b.sel.Union {
+		joined = joined || len(arm.Select.Joins) > 0
+		derived = derived || arm.Select.FromSubquery != nil
+	}
+	switch {
+	case joined:
+		return unsupported.Mark(fmt.Errorf("query: a row lock on a query with a join is not supported by the %s dialect — lock each table's rows in a select of its own", d.Name()))
+	case derived:
+		return unsupported.Mark(fmt.Errorf("query: a row lock on a select from a subquery is not supported by the %s dialect — set the lock on the subquery", d.Name()))
 	}
 	return nil
 }

@@ -18,22 +18,25 @@ func refuse(err error) func() (bool, error) { return func() (bool, error) { retu
 
 // servers are the answers of the servers the package supports.
 var servers = map[string]probes{
-	"MySQL 8.0.13+": {functionalIndexes: answer(true), forShare: refuse(errNotAsked), jsonType: refuse(errNotAsked)},
-	"MySQL 8.0.12":  {functionalIndexes: answer(false), forShare: answer(true), jsonType: answer(true)},
-	"MySQL 5.7":     {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(true)},
-	"MariaDB":       {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(false)},
+	"MySQL 8.0.13+": {functionalIndexes: answer(true), forShare: refuse(errNotAsked), jsonType: refuse(errNotAsked), skipLocked: refuse(errNotAsked)},
+	"MySQL 8.0.12":  {functionalIndexes: answer(false), forShare: answer(true), jsonType: answer(true), skipLocked: answer(true)},
+	"MySQL 5.7":     {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(true), skipLocked: answer(false)},
+	"MariaDB":       {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(false), skipLocked: answer(true)},
+	"MariaDB 10.5":  {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(false), skipLocked: answer(false)},
 }
 
 var errNotAsked = errors.New("a server with functional indexes needs no further probe")
 
 // Each server gets a dialect with the features it has: the spelling of a shared
-// lock, functional indexes, and whether json and longtext are one column type.
+// lock, functional indexes, whether json and longtext are one column type, and
+// SKIP LOCKED.
 func TestProbeDialect(t *testing.T) {
-	want := map[string]struct{ functional, shareMode, jsonIsText bool }{
+	want := map[string]struct{ functional, shareMode, jsonIsText, noSkip bool }{
 		"MySQL 8.0.13+": {functional: true},
 		"MySQL 8.0.12":  {},
-		"MySQL 5.7":     {shareMode: true},
+		"MySQL 5.7":     {shareMode: true, noSkip: true},
 		"MariaDB":       {shareMode: true, jsonIsText: true},
+		"MariaDB 10.5":  {shareMode: true, jsonIsText: true, noSkip: true},
 	}
 	for name, p := range servers {
 		d, err := probeDialect(p)
@@ -46,6 +49,12 @@ func TestProbeDialect(t *testing.T) {
 		}
 		if got := f.Has(dialect.FeatLockInShareMode); got != w.shareMode {
 			t.Errorf("%s: LOCK IN SHARE MODE = %v, want %v", name, got, w.shareMode)
+		}
+		if got := !f.Has(dialect.FeatSkipLocked); got != w.noSkip {
+			t.Errorf("%s: no SKIP LOCKED = %v, want %v", name, got, w.noSkip)
+		}
+		if !f.Has(dialect.FeatRowLocking) {
+			t.Errorf("%s: no row locks", name)
 		}
 		c := d.(dialect.ColumnTypeCanonicalizer)
 		json, _ := c.CanonicalColumnType("json")
@@ -66,13 +75,13 @@ func TestProbeDialect(t *testing.T) {
 // keeping the other probes from being asked.
 func TestProbeDialectFallsBack(t *testing.T) {
 	refused := errors.New("SELECT command denied")
-	d, err := probeDialect(probes{functionalIndexes: refuse(refused), forShare: answer(true), jsonType: answer(true)})
+	d, err := probeDialect(probes{functionalIndexes: refuse(refused), forShare: answer(true), jsonType: answer(true), skipLocked: answer(true)})
 	if !errors.Is(err, refused) || d != sqlgen.MySQLWithoutFunctionalIndexes {
 		t.Errorf("after a failed functional-index probe = %+v, %v; want the variant without functional indexes and the error", d, err)
 	}
-	d, err = probeDialect(probes{functionalIndexes: answer(false), forShare: refuse(refused), jsonType: refuse(refused)})
-	if !errors.Is(err, refused) || d != sqlgen.MySQLFor(sqlgen.MySQLServer{NoFunctionalIndexes: true, NoForShare: true, NoJSONType: true}) {
-		t.Errorf("after failed lock and JSON probes = %+v, %v; want a dialect without either and the error", d, err)
+	d, err = probeDialect(probes{functionalIndexes: answer(false), forShare: refuse(refused), jsonType: refuse(refused), skipLocked: refuse(refused)})
+	if !errors.Is(err, refused) || d != sqlgen.MySQLFor(sqlgen.MySQLServer{NoFunctionalIndexes: true, NoForShare: true, NoJSONType: true, NoSkipLocked: true}) {
+		t.Errorf("after failed lock and JSON probes = %+v, %v; want a dialect without any of them and the error", d, err)
 	}
 }
 
