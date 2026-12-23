@@ -44,6 +44,21 @@ db := sqlite.WrapDB(sql.OpenDB(sqldriver.OpenConnectorClient(qc, "app")))
 
 `Open` with a `quicsql://` DSN is `WrapDB` over `sql.Open("sqlite", dsn)` plus the first statement that checks the server answers, so reach for `WrapDB` only when you built the connection yourself. `WrapDB` does not connect: the first statement you run reaches the server. `sqlite.SQLDB(sess)` returns the underlying `*sql.DB` if you need the driver handle directly.
 
+`sqlite.WrapConn` adapts one `*sql.Conn` you took from that `*sql.DB`. The connection stays yours, and its `Close` waits for work still open on it, with no timeout: end every transaction and close all rows on the wrapped handle first. `RunPinned` on that handle does it for you, for the work of one function:
+
+```go
+sc, err := sqlDB.Conn(ctx)
+if err != nil {
+	return err
+}
+defer sc.Close()
+// Closes rows and rolls back a transaction the function left open, and
+// returns an error for the transaction.
+return sqlite.WrapConn(sc).RunPinned(ctx, func(db *liteorm.DB) error {
+	return work(ctx, db)
+})
+```
+
 ## Remote feature scope
 
 This is the one statement of what the SQLite subpackages do over a remote handle; the other guides link here. Everything not listed as remote returns `sqlite.ErrUnsupportedBackend` on a remote session.
