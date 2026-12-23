@@ -134,3 +134,20 @@ func TestPrefix_MatchesLiterally(t *testing.T) {
 		t.Errorf("Prefix inside And and Not = %v, %v; want [2]", both, err)
 	}
 }
+
+// InColumn takes the name of one column: FTS5 syntax in it can't widen or
+// replace the query, and a name the index has no column for is an error.
+func TestInColumn_NameIsLiteral(t *testing.T) {
+	ctx := context.Background()
+	db := openLocal(t)
+	seedArticles(t, db)
+	hits, err := search.For[article](db).FullText(ctx, search.InColumn("title", search.Term("fox")), 5)
+	if err != nil || len(hits) == 0 {
+		t.Fatalf("InColumn(title) = %v, %v; want hits", ids(hits), err)
+	}
+	for _, name := range []string{"title: fox OR body", "nosuch", ""} {
+		if hits, err := search.For[article](db).FullText(ctx, search.InColumn(name, search.Term("fox")), 5); err == nil {
+			t.Errorf("InColumn(%q) ran as a query and matched %v", name, ids(hits))
+		}
+	}
+}

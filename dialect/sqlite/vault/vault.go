@@ -80,6 +80,9 @@ func Open(ctx context.Context, path string, opts ...liteorm.Option) (*liteorm.DB
 // OpenConfig opens a live vault database from a full gosqlite.Config plus
 // Options. The container is queried in place and is durable per transaction;
 // cfg.Path must be on disk (in-memory is rejected) and cfg.VFS must be empty.
+// The vault applies page_size, mmap_size, journal_mode, auto_vacuum and
+// busy_timeout itself, so cfg.Pragmas.Extra and cfg.URIParams must not set them:
+// use the cfg.Pragmas fields, and Options.PageSize for the page size.
 //
 // ctx bounds the open, as gosqlite.org/vfs/vault's Open describes, and nothing
 // after it. A ctx that is already done fails OpenConfig before the container is

@@ -291,3 +291,35 @@ func TestVault_ReadWriteTransactionTakesWriteLock(t *testing.T) {
 		})
 	}
 }
+
+// TestVault_RefusesItsOwnPragmasInExtra: a pragma the vault applies itself is
+// refused in Pragmas.Extra, naming it, and the field for it is honoured.
+func TestVault_RefusesItsOwnPragmasInExtra(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "app.db.vault")
+	cfg := gosqlite.Config{Path: path, Pragmas: gosqlite.RecommendedPragmas()}
+	cfg.Pragmas.Extra = map[string]string{"busy_timeout": "10000"}
+	db, err := vault.OpenConfig(ctx, cfg, vault.Options{})
+	if err == nil {
+		_ = db.Close()
+		t.Fatal("Pragmas.Extra set busy_timeout")
+	}
+	if !strings.Contains(err.Error(), "busy_timeout") {
+		t.Errorf("error %q does not name the pragma", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused open left a file: %v", err)
+	}
+
+	cfg.Pragmas.Extra = nil
+	cfg.Pragmas.BusyTimeout = 10 * time.Second
+	db, err = vault.OpenConfig(ctx, cfg, vault.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var ms int
+	if err := db.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&ms); err != nil || ms != 10000 {
+		t.Errorf("busy_timeout = %d, %v; want 10000 from the field", ms, err)
+	}
+}

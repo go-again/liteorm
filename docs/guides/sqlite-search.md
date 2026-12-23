@@ -106,7 +106,7 @@ search.InColumn("title", search.Term("rocket"))         // restrict to one index
 search.RawQuery(`title:rocket NOT opera`)               // FTS5 query syntax, passed through
 ```
 
-Every builder but `RawQuery` matches its input literally, so text from a user is safe to pass: FTS5 syntax in it (quotes, `*`, `OR`, a `column:` filter) is not interpreted. `InColumn`'s column name is the exception: it must be a plain column name, never input. Several words in one `Prefix` must be adjacent and in order, and only the last is a prefix.
+Every builder but `RawQuery` matches its input literally, so text from a user is safe to pass: FTS5 syntax in it (quotes, `*`, `OR`, a `column:` filter) is not interpreted. The column name of `InColumn` is quoted too, and a name the index has no column for is an error from the search. Several words in one `Prefix` must be adjacent and in order, and only the last is a prefix.
 
 The vector metrics are `orm.Cosine` (the usual choice for normalized embeddings), `orm.L2` (Euclidean), `orm.L1` (Manhattan), and `orm.Hamming` (bit vectors). `orm.Metric`, `search.Metric` and `dialect.VectorMetric` are one type, so `search.Cosine` and `orm.Cosine` are the same value. A declared index (`orm.VectorIndex`, or a `vec:` tag without `metric`) defaults to `orm.Cosine`. The low-level `search.NewVector` and `search.OpenVector` take the metric as an argument, where the zero value is `search.L2`.
 

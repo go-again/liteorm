@@ -162,16 +162,6 @@ func cutFileScheme(dsn string) (string, bool) {
 	return dsn[len(uriScheme):], true
 }
 
-// localPath returns path in a form the driver opens in-process. The driver takes
-// a DSN with "://" anywhere in its path for a remote one; to the file system
-// repeated slashes are one, so "a://b.db" and "a:/b.db" name the same file.
-func localPath(path string) string {
-	for strings.Contains(path, "://") {
-		path = strings.ReplaceAll(path, "://", ":/")
-	}
-	return path
-}
-
 // OpenConfig opens SQLite from a full gosqlite.Config, for callers that need a
 // custom VFS or non-default pragmas/pool sizing. The returned liteorm.DB carries
 // the SQLite dialect. For at-rest encryption use OpenEncrypted or
@@ -203,7 +193,6 @@ func OpenConfig(ctx context.Context, cfg gosqlite.Config, opts ...liteorm.Option
 		return nil, fmt.Errorf("sqlite: open: %w", err)
 	}
 	cfg = withDefaultTxLock(cfg)
-	cfg.Path = localPath(cfg.Path)
 	if isPrivateMemory(cfg) {
 		return openMemory(ctx, cfg, opts...)
 	}
@@ -330,7 +319,6 @@ func OpenEncrypted(ctx context.Context, path string, key []byte, opts ...liteorm
 // returned handle owns cfg.VFSCloser otherwise and closes it after the cipher
 // VFS.
 func OpenEncryptedConfig(ctx context.Context, cfg gosqlite.Config, copts crypto.Options, opts ...liteorm.Option) (*liteorm.DB, error) {
-	cfg.Path = localPath(cfg.Path)
 	g, err := crypto.Open(ctx, withDefaultTxLock(cfg), copts)
 	if err != nil {
 		return nil, err
