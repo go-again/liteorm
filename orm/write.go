@@ -126,13 +126,13 @@ func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T
 // auto-increment key. On a conflict it updates oc's DoUpdate columns, or by
 // default every written column that is neither a conflict column nor
 // create-only (gorm "<-:create"); a DoUpdate column outside the written set, or
-// a create-only one, is an error. It fires the Create hook set
-// (Before/AfterCreate and Before/AfterSave), whose Event.Columns are the written
-// columns, and stamps auto timestamps. Because it is one statement, the hooks
-// fire the same way whether the row is inserted or updated. A generated key is
-// read back where the dialect supports it. Narrow the update with
-// OnConflict(cols...).DoUpdate(cols...) to preserve a column like created_at. A
-// nil v is an error.
+// a create-only one, is an error, and so is a conflict column the insert does
+// not write. It fires the Create hook set (Before/AfterCreate and
+// Before/AfterSave), whose Event.Columns are the written columns, and stamps
+// auto timestamps. Because it is one statement, the hooks fire the same way
+// whether the row is inserted or updated. A generated key is read back where the
+// dialect supports it. Narrow the update with OnConflict(cols...).DoUpdate(cols...)
+// to preserve a column like created_at. A nil v is an error.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) error {
 	if err := nilModel("Upsert", v); err != nil {
 		return err
