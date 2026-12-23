@@ -16,7 +16,8 @@ import (
 // UpdateBuilder builds a multi-row UPDATE over T's table — the WHERE-based
 // counterpart to Repo.Update (which updates one row by primary key). Set the
 // columns, scope it with Where/Filter, optionally correlate with another source
-// via From, then Exec (rows affected) or Returning (the changed rows as []T).
+// via From, then Exec (rows affected), Returning (the changed rows as []T) or
+// ReturningChanges (each changed row before and after).
 type UpdateBuilder[T any] struct {
 	sess         liteorm.Session
 	up           sqlgen.Update

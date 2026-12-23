@@ -258,6 +258,10 @@ const (
 	// locked (Postgres, SQL Server, MySQL since 8.0, MariaDB since 10.6). Without
 	// it, asking for that is a build error on a dialect with FeatRowLocking.
 	FeatSkipLocked
+	// FeatReturningOld: an UPDATE can return each row as it was before the
+	// statement beside the row after it: OUTPUT DELETED with FeatOutput (SQL
+	// Server), else RETURNING WITH (OLD AS …, NEW AS …) (Postgres since 18).
+	FeatReturningOld
 )
 
 // Has reports whether f includes all of the given feature bits.

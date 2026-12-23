@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/internal/invalidarg"
 	"liteorm.org/internal/pinned"
 	"liteorm.org/internal/savepoint"
@@ -29,7 +30,10 @@ import (
 
 // Open creates a pgx connection pool for dsn, connects to the server, and
 // returns a liteorm.DB on the Postgres dialect. A server that cannot be reached
-// or refuses the credentials is an error from Open, and the pool is closed.
+// or refuses the credentials is an error from Open, and the pool is closed. Open
+// also asks the server its version, for what only newer servers have
+// (dialect.FeatReturningOld); if that fails it logs a warning and takes the server
+// for an older one.
 //
 // Pool settings come from the DSN (pool_max_conns and the other pgxpool
 // parameters) and from liteorm.WithPool, which overrides the DSN's where its
@@ -61,7 +65,7 @@ func OpenConfig(ctx context.Context, cfg *pgxpool.Config, opts ...liteorm.Option
 	}
 	cfg = cfg.Copy()
 	c := &conn{cfg: cfg}
-	db := liteorm.New(c, sqlgen.Postgres, opts...) // applies WithPool to cfg
+	liteorm.New(c, sqlgen.Postgres, opts...) // applies WithPool to cfg
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -70,8 +74,30 @@ func OpenConfig(ctx context.Context, cfg *pgxpool.Config, opts ...liteorm.Option
 		pool.Close()
 		return nil, normalizeError(err)
 	}
+	d, probeErr := probeDialect(ctx, pool)
 	c.open(pool)
+	db := liteorm.New(c, d, opts...)
+	if probeErr != nil {
+		db.Logger().WarnContext(ctx, "postgres: server version probe failed; assuming the server cannot return the old rows of an UPDATE", "err", probeErr)
+	}
 	return db, nil
+}
+
+// returningOldVersion is the first server_version_num whose RETURNING can read
+// the row from before the statement.
+const returningOldVersion = 180000
+
+// probeDialect picks the dialect for the server q reaches. A failed probe never
+// fails Open: the dialect then has what every supported version does, and the
+// error is returned with it, for Open to log at warn level.
+func probeDialect(ctx context.Context, q interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}) (dialect.Dialect, error) {
+	var version int
+	if err := q.QueryRow(ctx, "SELECT current_setting('server_version_num')::int").Scan(&version); err != nil {
+		return sqlgen.Postgres, normalizeError(err)
+	}
+	return sqlgen.PostgresFor(sqlgen.PostgresServer{ReturningOld: version >= returningOldVersion}), nil
 }
 
 // pgxQuerier is the statement surface a pool, an acquired connection and a

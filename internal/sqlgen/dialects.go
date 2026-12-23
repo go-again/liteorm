@@ -50,6 +50,16 @@ var (
 	MySQLWithoutFunctionalIndexes dialect.Dialect = mysqlDialect{NoFunctionalIndexes: true}
 )
 
+// PostgresServer says what a Postgres server has beyond what every supported
+// version does, which is the zero value.
+type PostgresServer struct {
+	// ReturningOld: RETURNING can read the row from before an UPDATE.
+	ReturningOld bool
+}
+
+// PostgresFor returns the Postgres dialect for a server that has what s says.
+func PostgresFor(s PostgresServer) dialect.Dialect { return postgresDialect(s) }
+
 // MySQLServer says how a MySQL-family server differs from MySQL 8.0.13 and later,
 // which is the zero value.
 type MySQLServer struct {
@@ -463,11 +473,11 @@ var sqliteTypes = typeTable{classes: [goclass.Count]string{
 
 // --- Postgres -------------------------------------------------------------
 
-type postgresDialect struct{}
+type postgresDialect PostgresServer
 
 func (postgresDialect) Name() string { return "postgres" }
-func (postgresDialect) Features() dialect.Feature {
-	return dialect.FeatReturning | dialect.FeatInsertOnConflict | dialect.FeatCTE |
+func (d postgresDialect) Features() dialect.Feature {
+	f := dialect.FeatReturning | dialect.FeatInsertOnConflict | dialect.FeatCTE |
 		dialect.FeatJSON | dialect.FeatJSONB | dialect.FeatArray | dialect.FeatIdentity |
 		dialect.FeatRowLocking | dialect.FeatDistinctOn | dialect.FeatIntersectExcept |
 		dialect.FeatLateral | dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL |
@@ -476,6 +486,10 @@ func (postgresDialect) Features() dialect.Feature {
 		dialect.FeatAddColumnKeyword | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
 		dialect.FeatNestedComment | dialect.FeatNullsOrder | dialect.FeatNullsSortHigh |
 		dialect.FeatFoldsUnquotedIdentifiers | dialect.FeatEscapeString | dialect.FeatSkipLocked
+	if d.ReturningOld {
+		f |= dialect.FeatReturningOld
+	}
+	return f
 }
 func (postgresDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, '$')
@@ -783,7 +797,7 @@ type mssqlDialect struct{}
 
 func (mssqlDialect) Name() string { return "mssql" }
 func (mssqlDialect) Features() dialect.Feature {
-	return dialect.FeatOutput | dialect.FeatMerge | dialect.FeatOffsetFetch |
+	return dialect.FeatOutput | dialect.FeatReturningOld | dialect.FeatMerge | dialect.FeatOffsetFetch |
 		dialect.FeatIdentity | dialect.FeatIntersectExcept | dialect.FeatCTE |
 		dialect.FeatUpdateFrom | dialect.FeatTransactionalDDL | dialect.FeatPartialIndex |
 		dialect.FeatDropIndexOnTable | dialect.FeatAlterUniqueConstraint | dialect.FeatCaseInsensitiveTableNames |
