@@ -112,3 +112,60 @@ func TestPostgresTextFormColumns(t *testing.T) {
 		t.Errorf("typed destinations = %v, %v, %v, %v, %v", tagList, sizes, lasts, host, network)
 	}
 }
+
+// pgShape is the struct gen.FromDB derives for pg_shapes.
+type pgShape struct {
+	ID    int64   `db:"id,pk,noauto"`
+	Spot  string  `db:"spot"`
+	Area  *string `db:"area"`
+	Ring  *string `db:"ring"`
+	Flags string  `db:"flags"`
+	Words *string `db:"words"`
+}
+
+func (pgShape) TableName() string { return "pg_shapes" }
+
+// TestPostgresTextFormOtherTypes: geometric, bit-string and tsvector columns
+// generate string fields too, which read back the text Postgres prints.
+func TestPostgresTextFormOtherTypes(t *testing.T) {
+	ctx := context.Background()
+	backends := liveBackends(t)
+	i := slices.IndexFunc(backends, func(b liveDB) bool { return b.id == conformance.BackendPostgres })
+	if i < 0 {
+		t.Skip("set LITEORM_PG_DSN to run the Postgres text-form scenario")
+	}
+	db := backends[i].db
+	execAll(t, db, "DROP TABLE IF EXISTS pg_shapes",
+		`CREATE TABLE pg_shapes (id BIGINT PRIMARY KEY, spot POINT NOT NULL, area BOX, ring CIRCLE, flags VARBIT NOT NULL, words TSVECTOR)`)
+	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS pg_shapes") })
+
+	models, err := gen.FromDB(ctx, db, "pg_shapes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want, got []string
+	for f := range reflect.TypeFor[pgShape]().Fields() {
+		want = append(want, f.Name+" "+f.Type.String())
+	}
+	for _, f := range models[0].Fields {
+		got = append(got, f.GoName+" "+f.GoType)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("generated fields %q, want %q", got, want)
+	}
+
+	in := []pgShape{
+		{ID: 1, Spot: "(1,2)", Area: new("(3,4),(1,2)"), Ring: new("<(0,0),5>"), Flags: "1011", Words: new("'cat' 'sat'")},
+		{ID: 2, Spot: "(0,0)", Flags: ""},
+	}
+	if err := query.NewRepo[pgShape](db).InsertMany(ctx, in); err != nil {
+		t.Fatalf("bulk insert: %v", err)
+	}
+	out, err := query.Select[pgShape](db).OrderBy(query.Asc(query.Col[int64]("id"))).All(ctx)
+	if err != nil {
+		t.Fatalf("select: %v", err)
+	}
+	if !reflect.DeepEqual(out, in) {
+		t.Errorf("read %+v, want %+v", out, in)
+	}
+}
