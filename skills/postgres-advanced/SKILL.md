@@ -61,7 +61,9 @@ query.Select[Doc](db).Filter(query.Array[string]("tags").Has("go")).All(ctx)
 
 ## Array, range, interval and network-address fields
 
-A `string`/`*string` field reads and writes these built-in types as Postgres's text: `{a,"b c"}` (`text[]`), `[1,10)` (`int4range`), `1 day 02:00:00` (`interval`), `10.0.0.1` (`inet`, a full-length mask is left out), `10.0.0.0/8` (`cidr`). `Row.Scan` also reads the same columns into `[]string`/`[]int64`/`[]time.Time`, `time.Duration` (no days or months), `netip.Addr`/`netip.Prefix` and pgx's `pgtype` types. Keep `IntervalStyle` and `DateStyle` at the server defaults (`postgres`, `ISO`) for non-string destinations.
+A `string`/`*string` field reads and writes these built-in types as Postgres's text: `{a,"b c"}` (`text[]`), `[1,10)` (`int4range`), `1 day 02:00:00` (`interval`), `10.0.0.1` (`inet`, a full-length mask is left out), `10.0.0.0/8` (`cidr`). `Row.Scan` also reads the same columns into `[]string`/`[]int64`/`[]time.Time`, `time.Duration` (no days or months), `netip.Addr`/`netip.Prefix`/`net.IPNet` and pgx's `pgtype` types. Keep `IntervalStyle` and `DateStyle` at the server defaults (`postgres`, `ISO`) for non-string destinations.
+
+Model fields may be `netip.Addr` (AutoMigrate: `INET`), `netip.Prefix` and `net.IPNet` (`CIDR`; it refuses host bits, so tag `type:inet` for `10.0.0.7/24`), pointers to them, or slices of them (`INET[]`), with no codec or `type:`. The zero `Addr`/`Prefix` is NULL; use `*net.IPNet` for a nullable one. `net.IP`/`net.HardwareAddr` are `BYTEA` and `time.Duration` `BIGINT` unless tagged `type:inet`/`macaddr`/`interval`. Other backends refuse the three struct types without a codec.
 
 Geometric, `bit`/`varbit` and `tsvector` columns do not scan into a string: use `pgtype.Point`, `pgtype.Bits`, `pgtype.TSVector` …, or select `col::text`.
 

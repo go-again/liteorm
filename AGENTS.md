@@ -29,7 +29,7 @@ db.go             *DB and *BoundTx (both are Session)
 row.go            Row and QueryRowContext
 capability.go     LastInsertIder / BulkInserter + RowSource / StatsProvider / PoolSizer / ConnPinner (demand-driven)
 errors.go         normalized error sentinels
-dialect/          Dialect contract + Feature bitset + Field + optional capabilities (Introspector, IndexDefinitionIntrospector, TableRenamer, TableLocker, DatabaseLocker, SchemaChangeLocker, Savepointer, ColumnTypeAlterer, ColumnTypeCanonicalizer, …)
+dialect/          Dialect contract + Feature bitset + Field + optional capabilities (Introspector, IndexDefinitionIntrospector, TableRenamer, TableLocker, DatabaseLocker, SchemaChangeLocker, Savepointer, ColumnTypeAlterer, ColumnTypeCanonicalizer, NativeTypeMapper, …)
 internal/sqlgen/  the SQL generator: Select/Insert/Update/Delete + 4 dialect renderers
 internal/goclass/ Go type name → storage class (bool, narrow/wide int, float, bytes, time, text) for column types and rowid keys
 internal/scan/    per-T scan-plan cache (All[T] / Iter[T] / Into[T]) + iter.Seq2 streaming + shared tag resolver
