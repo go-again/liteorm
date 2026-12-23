@@ -38,6 +38,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
+	"liteorm.org/internal/typedarg"
 	"liteorm.org/orm"
 )
 
@@ -62,15 +63,50 @@ type Model struct {
 	imports map[string]string
 	// keys are the primary-key columns, recorded by FromDB.
 	keys map[string]bool
+	// sqlTypes holds the SQL type of each column whose field declares it (see
+	// declaredType), recorded by FromDB.
+	sqlTypes map[string]string
 }
 
-// dbTag returns the db tag of f's field in the model struct: its column, and
-// pk for a primary-key column.
-func (m Model) dbTag(f Field) string {
+// tag returns the struct tag of f's field in the model struct: a db tag with
+// its column, and pk for a primary-key column. A field that declares its SQL
+// type has an orm tag, as a db tag takes no type.
+func (m Model) tag(f Field) string {
+	key, opts := scan.TagDB, f.Column
 	if m.keys[f.Column] {
-		return f.Column + ",pk"
+		opts += ",pk"
 	}
-	return f.Column
+	if t := m.sqlTypes[f.Column]; t != "" {
+		key = scan.TagORM
+		opts += ",type:" + t
+		if scan.IsFlagOption(f.Column) || strings.Contains(f.Column, ":") {
+			opts = "column:" + opts // the first token would read as an option
+		}
+	}
+	return fmt.Sprintf("%s:%q", key, opts)
+}
+
+// declaredType returns the type a field on a column of the reported SQL type
+// declares on d, or "" for none: a DATETIME, SMALLDATETIME, VARCHAR or CHAR
+// column where d binds a value by its column's declared type. The value of an
+// untagged field is sent there in a wider type (DATETIMEOFFSET, NVARCHAR), which
+// a DATETIME column doesn't compare equal to and an index on a VARCHAR column
+// may not serve.
+func declaredType(d dialect.Dialect, sqlType string) string {
+	t, ok := d.(typedarg.Typer)
+	if !ok || t.ArgKind(sqlType) == typedarg.None {
+		return ""
+	}
+	name, _, sized := strings.Cut(strings.ToLower(sqlType), "(")
+	switch name {
+	case "datetime", "smalldatetime":
+		return sqlType
+	case "varchar", "char":
+		if sized { // a bare VARCHAR would declare one character
+			return sqlType
+		}
+	}
+	return ""
 }
 
 // FromType derives a Model from an existing Go struct via reflection and the
@@ -235,6 +271,11 @@ func typeExpr(t reflect.Type, m *Model) (string, bool) {
 // A key column is never a pointer. As for any orm model, an integer key that
 // is the table's only one is read as auto-increment; tag it noauto in a copy of
 // the model if the application assigns it.
+//
+// On SQL Server the field of a DATETIME, SMALLDATETIME, VARCHAR or CHAR column
+// declares that type (orm:"at,type:datetime", orm:"code,pk,type:varchar(20)"),
+// so its values are bound as the column's type and compare equal to what is
+// stored.
 func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Model, error) {
 	out := make([]Model, 0, len(tables))
 	var modelNames Idents
@@ -272,6 +313,12 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 			case known && !ci.NotNull && goType != "[]byte":
 				goType = "*" + goType
 			}
+			if t := declaredType(sess.Dialect(), ci.Type); t != "" {
+				if m.sqlTypes == nil {
+					m.sqlTypes = map[string]string{}
+				}
+				m.sqlTypes[c.Name] = t
+			}
 			m.Fields = append(m.Fields, Field{GoName: fieldNames.Unique(GoName(c.Name)), Column: c.Name, GoType: goType})
 		}
 		out = append(out, m)
@@ -296,7 +343,8 @@ func WriteColumns(w io.Writer, pkg string, models ...Model) error {
 // It checks the fields as WriteColumns does, and a field named TableName,
 // which would clash with the method, is an error too (FromDB names such a
 // column TableName2). Each field carries a db tag with its column, and pk for
-// a primary-key column FromDB found.
+// a primary-key column FromDB found; one whose SQL type FromDB declares carries
+// an orm tag, which has the type too.
 //
 // A column whose name a db tag can't carry (one with a comma, a backtick or
 // surrounding spaces, or named "-") is an error.
@@ -382,7 +430,7 @@ func emitStruct(b *strings.Builder, m Model) {
 	fmt.Fprintf(b, "// %s maps table %q.\n", m.GoName, m.Table)
 	fmt.Fprintf(b, "type %s struct {\n", m.GoName)
 	for _, f := range m.Fields {
-		fmt.Fprintf(b, "\t%s %s `db:%q`\n", f.GoName, f.GoType, m.dbTag(f))
+		fmt.Fprintf(b, "\t%s %s `%s`\n", f.GoName, f.GoType, m.tag(f))
 	}
 	b.WriteString("}\n\n")
 	fmt.Fprintf(b, "func (%s) %s() string { return %q }\n\n", m.GoName, modelTableNameMethod, m.Table)

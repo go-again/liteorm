@@ -1,0 +1,39 @@
+package conformance_test
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+
+	"liteorm.org/gen"
+)
+
+// TestMSSQLGeneratedModelDeclaresTypes: the model generated from a table
+// declares the DATETIME and single-byte text types of its columns, with their
+// lengths.
+func TestMSSQLGeneratedModelDeclaresTypes(t *testing.T) {
+	ctx := context.Background()
+	db := openMSSQL(t)
+	execAll(t, db, "DROP TABLE IF EXISTS gen_types",
+		"CREATE TABLE gen_types (code VARCHAR(20) NOT NULL PRIMARY KEY, at DATETIME NOT NULL, small SMALLDATETIME NULL, fixed CHAR(6) NOT NULL, body VARCHAR(MAX) NULL, [unique] VARCHAR(5) NOT NULL, at2 DATETIME2 NOT NULL, wide NVARCHAR(20) NOT NULL, old TEXT NULL, n INT NOT NULL)")
+	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS gen_types") })
+	models, err := gen.FromDB(ctx, db, "gen_types")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := gen.WriteModels(&buf, "models", models...); err != nil {
+		t.Fatal(err)
+	}
+	src := strings.Join(strings.Fields(buf.String()), " ")
+	for _, want := range []string{
+		"Code string `orm:\"code,pk,type:varchar(20)\"`", "At time.Time `orm:\"at,type:datetime\"`", "Small *time.Time `orm:\"small,type:smalldatetime\"`",
+		"Fixed string `orm:\"fixed,type:char(6)\"`", "Body *string `orm:\"body,type:varchar(max)\"`", "Unique string `orm:\"column:unique,type:varchar(5)\"`",
+		"At2 time.Time `db:\"at2\"`", "Wide string `db:\"wide\"`", "Old *string `db:\"old\"`", "N int64 `db:\"n\"`",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the generated model has no %s:\n%s", want, buf.String())
+		}
+	}
+}
