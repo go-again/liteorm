@@ -93,7 +93,7 @@ An assignment comes from the same typed column token as a predicate, and one `Se
 | --- | --- |
 | `.To(v)` | the value `v`, of the column's `V`; a field with a [codec](field-codecs.md) stores it encoded, exactly as an insert does |
 | `.ToNull()` | NULL |
-| `.ToExpr("price * ?", 1.1)` | a raw SQL expression with `?` placeholders; the expression itself is not checked |
+| `.ToExpr("price * ?", 1.1)` | a raw SQL expression with `?` markers; neither the expression nor its arguments are checked |
 | `.Inc(n)` / `.Dec(n)` | its value plus or minus `n`, computed in the database, so concurrent updates don't lose one another's change |
 
 ```go

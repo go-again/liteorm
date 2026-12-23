@@ -28,11 +28,28 @@ cheap, err := query.Raw[Product](ctx, db,
 	`SELECT * FROM products WHERE price < $1 ORDER BY price`, 40)
 ```
 
-The raw fragments below are different: they sit inside a builder query, so they take `?` markers on every backend and the builder renumbers them for the dialect.
+### One statement for every backend
+
+`query.RawWithMarkers[T]` is `Raw` for SQL whose parameters are `?` markers on every backend, as in a builder fragment. LiteORM renders them as the dialect's placeholders, so one text runs everywhere its SQL does. `query.ExecWithMarkers` is the same for a statement that returns no rows, with the result of the session's `ExecContext`:
+
+```go
+cheap, err := query.RawWithMarkers[Product](ctx, db,
+	`SELECT * FROM products WHERE price < ? ORDER BY price`, 40)
+
+res, err := query.ExecWithMarkers(ctx, db,
+	`UPDATE products SET stock = stock - ? WHERE id = ?`, 1, id)
+```
+
+| Use | When |
+| --- | --- |
+| `query.RawWithMarkers`, `query.ExecWithMarkers` | the statement runs on more than one backend, or you would rather not number placeholders |
+| `query.Raw`, the session's `ExecContext` | the statement is written for one backend, comes from a tool that already numbered its placeholders, or uses one parameter twice (`$1 … $1`) |
+
+The [rules for question marks](#question-marks-in-a-fragment) are those of a fragment. A statement whose markers are not as many as its arguments is an error, and isn't sent. Rows are read the same way by both, as the next sections describe.
 
 ### A single column
 
-When `T` is not a struct of columns, `Raw[T]` reads a one-column result straight into it: a number, a string, a `bool`, a `time.Time`, a pointer to one of them, or a type that implements `sql.Scanner`, such as `sql.NullString`:
+When `T` is not a struct of columns, `Raw[T]` or `RawWithMarkers[T]` reads a one-column result straight into it: a number, a string, a `bool`, a `time.Time`, a pointer to one of them, or a type that implements `sql.Scanner`, such as `sql.NullString`:
 
 ```go
 counts, err := query.Raw[int64](ctx, db, `SELECT count(*) FROM products`)
@@ -80,7 +97,7 @@ if errors.Is(err, liteorm.ErrNoRows) {
 
 ## Raw fragments inside a typed query
 
-You rarely need a fully raw statement. Most one-off SQL fits *inside* a typed builder as a fragment, so you keep the typed predicates, ordering, and scanning around it:
+You rarely need a fully raw statement. A raw fragment sits inside a builder query and takes `?` markers on every backend. Most one-off SQL fits *inside* a typed builder as a fragment, so you keep the typed predicates, ordering, and scanning around it:
 
 - `Where("frag", args...)` adds a raw, `AND`-joined predicate — for a condition that spans joined tables or uses SQL the typed predicates don't cover.
 - `OrderExpr("...")` and `RawExpr("...")` are raw terms for `OrderBy` and `GroupBy` (a collation, a function).
@@ -99,17 +116,17 @@ A raw fragment is **not** column-validated — a typo in a `Where` string fails 
 
 ### Question marks in a fragment
 
-Every `?` in a fragment stands for the next argument, except inside a string literal (`'really?'`) or a quoted identifier (`"ok?"`, `` `ok?` ``, and `[ok?]` where the dialect quotes with brackets), where it is part of the text. A column whose name holds a `?` works in the typed API and in a fragment that quotes it. A `?` in a comment still counts as a placeholder. A fragment, or a whole built statement, that contains a NUL byte is an error.
+Every `?` in a fragment stands for the next argument, except inside a string literal (`'really?'`), a quoted identifier (`"ok?"`, `` `ok?` ``, and `[ok?]` where the dialect quotes with brackets), or a comment, where it is part of the text. A Postgres dollar-quoted string (`$$ok?$$`) is a literal too, and what is a comment depends on the dialect: `#` starts one on MySQL, block comments nest on Postgres and SQL Server, and in an executable comment (`/*! … */` on MySQL and MariaDB, `/*M! … */` on MariaDB) a `?` is a marker, since the server runs that text. A quote inside a literal has to be doubled (`'it''s ?'`): MySQL's `\'` isn't recognised as one. A column whose name holds a `?` works in the typed API and in a fragment that quotes it. A fragment, or a whole built statement, that contains a NUL byte is an error.
 
-Postgres's `jsonb` operators `?`, `?|` and `?&` are spelled with the placeholder character, so a fragment can't contain them. Call the function behind the operator instead:
+Postgres's `jsonb` operators `?`, `?|` and `?&` are spelled with the marker character. Write the `?` of an operator twice:
 
 ```go
-sel.Where("jsonb_exists(data, ?)", "k")                    // data ?  'k'
-sel.Where("jsonb_exists_any(data, ?)", []string{"a", "b"}) // data ?| array['a','b']
-sel.Where("jsonb_exists_all(data, ?)", []string{"a", "b"}) // data ?& array['a','b']
+sel.Where("data ?? ?", "k")                 // data ? $1
+sel.Where("data ??| ?", []string{"a", "b"}) // data ?| $1
+sel.Where("data ??& ?", []string{"a", "b"}) // data ?& $1
 ```
 
-The functions don't use a GIN index on the column. When the query needs the index, write the whole statement with `query.Raw`, whose SQL is sent as written: there `?` is the operator and `$1` the placeholder. To test one key's value rather than its presence, the typed `query.JSON` predicates cover it (see [Postgres features](postgres.md#json-path-extraction-and-containment)).
+`??` works in every fragment and in `RawWithMarkers` and `ExecWithMarkers`. In `query.Raw`, whose SQL is sent as written, the operator is a single `?`. The operators use a GIN index on the column, which the functions behind them (`jsonb_exists` and the like) don't. To test one key's value rather than its presence, the typed `query.JSON` predicates cover it (see [Postgres features](postgres.md#json-path-extraction-and-containment)).
 
 ## No query hints — use Raw
 

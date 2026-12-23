@@ -18,7 +18,7 @@ Identifiers are handled separately and safely: table and column names are quoted
 
 ### The escape hatches still bind their args
 
-`Where("frag", args...)`, `Having`, join `ON` conditions, and `query.Raw[T]` let you drop to raw SQL. These still pass `args` as bind parameters — the safe way to include a value is a placeholder plus the value in `args`, exactly as with a typed predicate. Builder fragments take `?` markers on every backend (the builder renumbers them); `query.Raw[T]` sends its SQL untouched, so it takes the target dialect's placeholders (`$1` on Postgres, `@p1` on SQL Server, `?` on SQLite and MySQL):
+`Where("frag", args...)`, `Having`, join `ON` conditions, `query.Raw[T]` and `query.RawWithMarkers[T]` let you drop to raw SQL. These still pass `args` as bind parameters — the safe way to include a value is a placeholder plus the value in `args`, exactly as with a typed predicate. Builder fragments take `?` markers on every backend (the builder renumbers them); `query.Raw[T]` sends its SQL untouched, so it takes the target dialect's placeholders (`$1` on Postgres, `@p1` on SQL Server, `?` on SQLite and MySQL). `query.RawWithMarkers[T]` and `query.ExecWithMarkers` take a whole statement with `?` markers and refuse one whose markers are not as many as its arguments:
 
 ```go
 // Safe: the value is a bound argument.

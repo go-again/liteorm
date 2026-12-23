@@ -125,7 +125,7 @@ db, err := mssql.Open(ctx, "sqlserver://user:pass@host:1433?database=dbname&encr
 
 ### Columns that hold local time
 
-`DATETIME2`, `DATETIME`, `SMALLDATETIME`, `DATE` and `TIME` columns have no zone. LiteORM writes a `time.Time` to them in UTC and reads them as UTC. If another application fills your database with local times, name their zone with `mssql.WithLocation`, which does for SQL Server what the `loc` option of the DSN does for MySQL:
+`DATETIME2`, `DATETIME`, `SMALLDATETIME`, `DATE` and `TIME` columns have no zone. LiteORM writes a `time.Time` to them in UTC and reads them as UTC. Declare the type of a `DATE` or `TIME` column on its field (`orm:"day,type:date"`), so that a filter sends the date or the time of day alone (see [declared types](../reference/dialects.md#declared-types-on-sql-server)). If another application fills your database with local times, name their zone with `mssql.WithLocation`, which does for SQL Server what the `loc` option of the DSN does for MySQL:
 
 ```go
 berlin, err := time.LoadLocation("Europe/Berlin")
@@ -137,14 +137,26 @@ db, err := mssql.Open(ctx, dsn, mssql.WithLocation(berlin))
 
 A `time.Time` is then stored as its wall clock in Berlin, a stored value is read back as that wall clock in Berlin, and a filter on a time finds the rows that hold the same instant. The zero time is stored as `0001-01-01 00:00:00` in any zone. The hour a clock change repeats is ambiguous in such a column: both passes are stored alike, and read back as one of the two. The driver's `timezone` parameter applies to reading only, and `WithLocation` overrides it.
 
-A `DATETIMEOFFSET` column has its own offset, so it stores the instant with or without the option. To compare one while the option is set, pass the driver's type, because a plain `time.Time` in a comparison is sent as a wall clock without an offset:
+A `DATETIMEOFFSET` column has its own offset, so it stores the instant with or without the option. Declare the type on the field, and a filter on it compares instants:
+
+```go
+type Event struct {
+	ID     int64
+	SentAt time.Time `orm:"sent_at,type:datetimeoffset"`
+}
+
+events, err := query.Select[Event](db).Filter(query.Col[time.Time]("sent_at").Ge(since)).All(ctx)
+```
+
+Without the declared type, and in a raw fragment, which doesn't know its column, a `time.Time` that is compared is sent as a wall clock without an offset. That is right for every column without a zone and wrong for a `DATETIMEOFFSET` one, so pass the driver's type there:
 
 ```go
 import mssqldriver "github.com/microsoft/go-mssqldb"
 
-sent := query.Col[mssqldriver.DateTimeOffset]("sent_at")
-events, err := query.Select[Event](db).Filter(sent.Ge(mssqldriver.DateTimeOffset(since))).All(ctx)
+sel.Where("sent_at >= ?", mssqldriver.DateTimeOffset(since))
 ```
+
+The builders know whether a value is stored or compared. A `ToExpr` argument counts as stored, so inside an expression that compares it (`CASE WHEN due_at < ? …`) pass `mssqldriver.DateTime1(t)`, which is always sent as a wall clock. In a statement you write whole (`query.Raw`, `ExecContext`), the clause a parameter stands in decides: the parameters of a condition or a select list are compared, those of a `VALUES` or a `SET` are stored.
 
 ## Passing options at open time
 

@@ -205,6 +205,8 @@ stats, _ := query.Raw[catStat](ctx, sess,
     `SELECT category, count(*) AS items FROM products GROUP BY category`)
 ```
 
+`query.Raw` sends the SQL as written: use the backend's placeholders (`?` on SQLite and MySQL, `$1` on Postgres, `@p1` on SQL Server). For one text on every backend use `?` markers with `query.RawWithMarkers[T](ctx, sess, sql, args...)`, and `query.ExecWithMarkers(ctx, sess, sql, args...)` for a statement without rows; a marker count other than the argument count is an error before anything is sent.
+
 A `T` that is no row struct (a number, string, `bool`, `time.Time`, a pointer to one, a `sql.Scanner` type) reads a one-column result: `query.Raw[int64](ctx, sess, "SELECT ...")` → `[]int64`; several columns are an error. By default a result column without a field is discarded and a field without a column stays zero; with `liteorm.WithStrictScan(true)` on the DB both are errors for `Raw` into a struct, `Into` and whole-model reads (after `Project`, only the first). NULL into a plain `bool`/`string`/`int64`/`time.Time` is always an error: use a pointer or `sql.Null*`. For a single column of a typed query, use `query.Pluck[T, V](ctx, b, col)` (a typed column) or `query.PluckExpr[T, V](ctx, b, "MAX(x)")` / `PluckExprFirst` (a raw expression) → `[]V` / `V`. For one row scanned by hand, `db.QueryRowContext(ctx, sql, args...).Scan(...)` (also on a `*BoundTx`).
 
 ## Repo (CRUD)
@@ -246,7 +248,8 @@ del, _ := query.Delete[Product](sess).Filter(query.Col[string]("category").Eq("l
 ## Pitfalls
 
 - An unknown column in a `Filter` predicate is a build-time error, but a `Where("...")` raw fragment is not checked — typos in raw SQL fail at the DB.
-- In a raw fragment every `?` outside a string literal or quoted identifier is a placeholder, so Postgres's `jsonb` operators `?`, `?|`, `?&` can't appear there: use `jsonb_exists(col, ?)`, `jsonb_exists_any`, `jsonb_exists_all`, or a whole statement with `query.Raw`.
+- In a raw fragment, `RawWithMarkers` and `ExecWithMarkers`, every `?` outside a string literal, quoted identifier or comment is a marker. Write the `?` of an operator twice: `Where("data ?? ?", "k")`, `??|`, `??&` for Postgres's `jsonb` operators. In `query.Raw` it is a single `?`.
+- `query.JSON(col)` on a field that can't hold JSON (an integer, a time, a `[]string`) and `query.Array[E](col)` on a field that is no array of `E` are build errors; `.Unvalidated()` on either waives the check.
 - `query.Repo.Delete` and the JSONB/array operators differ from the orm front-end's soft delete — see the orm-models and pitfalls skills.
 - `query.Raw[T]` of a scalar `T` takes a one-column result; inside a typed query use `query.Pluck` / `query.PluckExpr` (they scan into `[]V`).
 

@@ -59,7 +59,7 @@ func Asc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.colRef, dir: as
 func Desc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.colRef, dir: descending} }
 
 // OrderExpr is the raw escape hatch for an ORDER BY term the typed helpers can't
-// express (a function, a collation). It is emitted verbatim.
+// express (a function, a collation). It is emitted as written (see RawExpr).
 func OrderExpr(raw string) OrderTerm { return OrderTerm{raw: raw} }
 
 // NullsFirst puts the rows whose column is NULL before the others, whatever the
@@ -156,7 +156,8 @@ func Name(col string) Expr {
 }
 
 // RawExpr is the raw escape hatch for a selectable/groupable expression; it is
-// emitted verbatim and not column-validated.
+// emitted as written, but for a ? operator, which may be spelled ??, and is not
+// column-validated.
 func RawExpr(raw string) Expr {
 	return plainExpr(nil, func(dialect.Dialect) string { return raw })
 }
