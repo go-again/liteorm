@@ -33,6 +33,16 @@ func (m mockSession) ExecContext(context.Context, string, ...any) (liteorm.Resul
 func (m mockSession) Dialect() dialect.Dialect { return m.d }
 func (m mockSession) Logger() *slog.Logger     { return slog.Default() }
 
+// renderFor renders p as a filter of T's table, with the values it binds.
+func renderFor[T any](t *testing.T, p Predicate, d dialect.Dialect) (string, []any) {
+	t.Helper()
+	out, err := renderPreds[T](nil, []Predicate{p}, tableName[T](), columnSet[T](), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out[0].SQL, out[0].Args
+}
+
 type tdoc struct {
 	ID   int64
 	Data string // JSON/JSONB column
@@ -292,7 +302,7 @@ func TestPredicateRenderQuotingPerDialect(t *testing.T) {
 		{sqlgen.MSSQL, `[name] = ?`},
 	}
 	for _, c := range cases {
-		got, args := p.render(c.d)
+		got, args := renderFor[tuser](t, p, c.d)
 		if got != c.want || len(args) != 1 || args[0] != "x" {
 			t.Errorf("%s: render = %q %v, want %q [x]", c.d.Name(), got, args, c.want)
 		}

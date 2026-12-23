@@ -74,11 +74,11 @@ A conflict column must be among the columns the upsert writes. One it leaves out
 
 ## Multi-row UPDATE and DELETE
 
-The `Repo` writes one row by primary key; `query.Update[T]` and `query.Delete[T]` are the builders for writing *many* rows by condition. `Set`/`SetExpr` assign columns, `Where`/`Filter` scope the statement, and `Exec` returns the number of rows affected: the rows the statement matched, on every backend, including rows whose values it left unchanged. A WHERE-less write is **refused** (add `Where("1 = 1")` to affect every row on purpose), and so is one whose typed filters all match every row, such as an empty `query.And()` or `NotIn()` of an empty list; both refusals wrap `query.ErrUnfilteredWrite`, so `errors.Is(err, query.ErrUnfilteredWrite)` tells them apart from a database error.
+The `Repo` writes one row by primary key; `query.Update[T]` and `query.Delete[T]` are the builders for writing *many* rows by condition. `Set` takes the assignments, `Where`/`Filter` scope the statement, and `Exec` returns the number of rows affected: the rows the statement matched, on every backend, including rows whose values it left unchanged. A WHERE-less write is **refused** (add `Where("1 = 1")` to affect every row on purpose), and so is one whose typed filters all match every row, such as an empty `query.And()` or `NotIn()` of an empty list; both refusals wrap `query.ErrUnfilteredWrite`, so `errors.Is(err, query.ErrUnfilteredWrite)` tells them apart from a database error.
 
 ```go
 deactivated, err := query.Update[Product](db).
-	Set("active", false).
+	Set(query.Col[bool]("active").To(false)).
 	Filter(query.Col[int64]("stock").Eq(0)).
 	Exec(ctx) // rows affected
 
@@ -87,25 +87,37 @@ discontinued, err := query.Delete[Product](db).
 	Exec(ctx)
 ```
 
-For the common atomic read-modify-write, `Inc`/`Dec` are typed sugar over `SetExpr` — the increment happens in the database, with the column quoted for the dialect:
+An assignment comes from the same typed column token as a predicate, and one `Set` takes any number of them (repeated `Set` calls add up):
+
+| Assignment | Sets the column to |
+| --- | --- |
+| `.To(v)` | the value `v`, of the column's `V`; a field with a [codec](field-codecs.md) stores it encoded, exactly as an insert does |
+| `.ToNull()` | NULL |
+| `.ToExpr("price * ?", 1.1)` | a raw SQL expression with `?` placeholders; the expression itself is not checked |
+| `.Inc(n)` / `.Dec(n)` | its value plus or minus `n`, computed in the database, so concurrent updates don't lose one another's change |
 
 ```go
 _, err := query.Update[Product](db).
-	Inc("stock", 1). // stock = stock + 1, atomically
+	Set(
+		query.Col[int64]("stock").Inc(1), // stock = stock + 1, atomically
+		query.Col[string]("note").ToNull(),
+	).
 	Filter(query.Col[int64]("id").Eq(id)).
 	Exec(ctx)
 ```
+
+Each assignment is checked against the model before any SQL runs: the column must be a field an update may write, `V` must [fit the field's type](query-reading.md#the-value-type), `Inc` and `Dec` need a numeric field, and `ToNull` needs one that can hold NULL (a pointer, a `sql.Null*` or other `sql.Scanner` type, a slice, a map) and isn't in the primary key. For a nullable column behind a field that can't hold NULL, `ToExpr("NULL")` writes one anyway; the model then can't read that row back.
 
 For a correlated DELETE, scope it with a subquery predicate (`InQuery` / `Exists`) — portable across every dialect. See [joins & subqueries](query-joins.md).
 
 ## UPDATE … FROM
 
-`From(source)` adds a correlated `UPDATE … FROM` — set columns from another table (or a `VALUES` list), which is also how you set many rows to *different* values in one statement. `SetExpr` assigns a raw expression rather than a bound value. Gated by `FeatUpdateFrom` (Postgres / SQLite / SQL Server; MySQL, which uses `UPDATE … JOIN`, raises a clear build error):
+`From(source)` adds a correlated `UPDATE … FROM` — set columns from another table (or a `VALUES` list), which is also how you set many rows to *different* values in one statement. `ToExpr` assigns a raw expression rather than a bound value. Gated by `FeatUpdateFrom` (Postgres / SQLite / SQL Server; MySQL, which uses `UPDATE … JOIN`, raises a clear build error):
 
 ```go
 // age += adjustments.delta, joined per row
 _, err := query.Update[Person](db).
-	SetExpr("age", "age + adj.delta").
+	Set(query.Col[int]("age").ToExpr("age + adj.delta")).
 	From("adjustments AS adj").
 	Where("people.id = adj.person_id").
 	Exec(ctx)
@@ -117,14 +129,14 @@ _, err := query.Update[Person](db).
 
 ```go
 restocked, err := query.Update[Product](db).
-	SetExpr("stock", "stock + ?", 100). // a raw expression, not just a value
+	Set(query.Col[int64]("stock").ToExpr("stock + ?", 100)). // a raw expression, not just a value
 	Filter(query.Col[string]("category").Eq("electronics")).
 	Returning(ctx) // []Product, the updated rows
 ```
 
 `Delete[T].Returning(ctx)` returns the deleted rows the same way.
 
-On SQL Server, `Returning` routes the `OUTPUT` rows `INTO` a table variable and selects them back in the same batch, so it works on a table with triggers (SQL Server rejects a bare `OUTPUT` there). Each column of the table variable takes the type a field's `type:` tag declares, when it declares one, so a column such as `UNIQUEIDENTIFIER` comes back exactly as a `Select` returns it. Otherwise the type follows the Go type of the stored value — for a field with a [codec](field-codecs.md), the codec's storage type (text, bytes or an integer), not the field's: integers, floats, booleans, `[]byte` and `time.Time` take their usual column types, and text and every other Go type take `NVARCHAR(MAX)`, so a returned value is never cut short whatever the column's declared size. A `time.Time` comes back through `DATETIME2`, so a `DATETIMEOFFSET` column loses its offset on this path; read such rows back with a `Select` instead.
+On SQL Server, `Returning` routes the `OUTPUT` rows `INTO` a table variable and selects them back in the same batch, so it works on a table with triggers (SQL Server rejects a bare `OUTPUT` there). Each column of the table variable takes the type a field's `type:` tag declares, when it declares one, so a column such as `UNIQUEIDENTIFIER` comes back exactly as a `Select` returns it; a declared `VARCHAR`, `CHAR` or `TEXT` takes `NVARCHAR(MAX)`, which holds the characters of any collation. Otherwise the type follows the Go type of the stored value — for a field with a [codec](field-codecs.md), the codec's storage type (text, bytes or an integer), not the field's: integers, floats, booleans, `[]byte` and `time.Time` take their usual column types, and text and every other Go type take `NVARCHAR(MAX)`, so a returned value is never cut short whatever the column's declared size. A `time.Time` comes back through `DATETIME2`, so a `DATETIMEOFFSET` column loses its offset on this path; read such rows back with a `Select` instead.
 
 ## See also
 

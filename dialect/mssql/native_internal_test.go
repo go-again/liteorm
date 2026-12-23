@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	mssqldriver "github.com/microsoft/go-mssqldb"
+
+	"liteorm.org/internal/typedarg"
 )
 
 // TestNativeValuer: only the types whose SQL type the Value does not tell reach
@@ -20,6 +22,7 @@ func TestNativeValuer(t *testing.T) {
 		{sql.NullInt32{}, true},
 		{mssqldriver.UniqueIdentifier{}, true},
 		{mssqldriver.NullUniqueIdentifier{}, true},
+		{typedarg.Arg{Kind: typedarg.VarChar, V: "x"}, true},
 		{sql.NullInt64{}, false},
 		{sql.NullString{}, false},
 		{sql.Null[int32]{}, false},

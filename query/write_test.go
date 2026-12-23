@@ -14,7 +14,7 @@ import (
 
 func TestUpdateBuilderRender(t *testing.T) {
 	sess := mockSession{d: sqlgen.SQLite}
-	up, err := Update[tuser](sess).Set("name", "x").Set("age", 5).Where("age < ?", 18).resolved()
+	up, err := Update[tuser](sess).Set(Col[string]("name").To("x"), Col[int]("age").To(5)).Where("age < ?", 18).resolved()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,18 +30,18 @@ func TestUpdateBuilderRender(t *testing.T) {
 	}
 }
 
-func TestUpdateSetExprAndFrom(t *testing.T) {
-	// SetExpr without From: a self-referential increment.
-	up, _ := Update[tuser](mockSession{d: sqlgen.SQLite}).SetExpr("age", "age + ?", 1).Where("name = ?", "x").resolved()
+func TestUpdateToExprAndFrom(t *testing.T) {
+	// ToExpr without From: a self-referential increment.
+	up, _ := Update[tuser](mockSession{d: sqlgen.SQLite}).Set(Col[int]("age").ToExpr("age + ?", 1)).Where("name = ?", "x").resolved()
 	q, args, _ := up.Build(sqlgen.SQLite)
 	if q != `UPDATE "users" SET "age" = age + ? WHERE name = ?` || len(args) != 2 || args[0] != 1 || args[1] != "x" {
-		t.Errorf("setexpr render: %q args=%v", q, args)
+		t.Errorf("ToExpr render: %q args=%v", q, args)
 	}
 
 	// UPDATE … FROM renders on the dialects that support it.
 	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MSSQL} {
 		up, err := Update[tuser](mockSession{d: d}).
-			SetExpr("name", "s.name").From("src AS s").Where("users.id = s.id").resolved()
+			Set(Col[string]("name").ToExpr("s.name")).From("src AS s").Where("users.id = s.id").resolved()
 		if err != nil {
 			t.Fatalf("%s: %v", d.Name(), err)
 		}
@@ -52,7 +52,7 @@ func TestUpdateSetExprAndFrom(t *testing.T) {
 	}
 	// MySQL doesn't support UPDATE … FROM — a clear build error.
 	if _, err := Update[tuser](mockSession{d: sqlgen.MySQL}).
-		SetExpr("name", "s.name").From("src s").Where("x = y").resolved(); err == nil {
+		Set(Col[string]("name").ToExpr("s.name")).From("src s").Where("x = y").resolved(); err == nil {
 		t.Error("UPDATE…FROM on MySQL should error")
 	}
 }
@@ -60,7 +60,7 @@ func TestUpdateSetExprAndFrom(t *testing.T) {
 func TestUpdateReturningOutputOrder(t *testing.T) {
 	// On MSSQL the OUTPUT clause sits after SET and before FROM.
 	up, _ := Update[tuser](mockSession{d: sqlgen.MSSQL}).
-		SetExpr("name", "s.name").From("src AS s").Where("users.id = s.id").resolved()
+		Set(Col[string]("name").ToExpr("s.name")).From("src AS s").Where("users.id = s.id").resolved()
 	up.Returning = []string{"id", "name"}
 	up.ReturningTypes = outputTypes[tuser](sqlgen.MSSQL, up.Returning)
 	q, _, err := up.Build(sqlgen.MSSQL)
@@ -74,8 +74,8 @@ func TestUpdateReturningOutputOrder(t *testing.T) {
 
 // TestOutputTypes: the table-variable column types come from the storage types
 // of the model's fields, with text unbounded: a codec'd field takes its codec's
-// storage type, and an explicit `type:` tag is used as written. Other dialects
-// need none.
+// storage type, and an explicit `type:` tag is used as written, but for a
+// single-byte text type. Other dialects need none.
 func TestOutputTypes(t *testing.T) {
 	type typed struct {
 		ID      int64
@@ -90,10 +90,12 @@ func TestOutputTypes(t *testing.T) {
 		Meta    map[string]any `orm:"meta,codec:json"`
 		Seen    time.Time      `orm:"seen,codec:unixtime"`
 		Ref     string         `orm:"ref,type:uniqueidentifier"`
+		Seen1   time.Time      `orm:"seen1,type:datetime"`
+		Code    string         `orm:"code,type:varchar(10)"`
 	}
-	cols := []string{"id", "name", "nick", "small", "ok", "data", "created", "extra", "tags", "meta", "seen", "ref"}
+	cols := []string{"id", "name", "nick", "small", "ok", "data", "created", "extra", "tags", "meta", "seen", "ref", "seen1", "code"}
 	got := outputTypes[typed](sqlgen.MSSQL, cols)
-	want := []string{"BIGINT", "NVARCHAR(MAX)", "NVARCHAR(MAX)", "INT", "BIT", "VARBINARY(MAX)", "DATETIME2", "NVARCHAR(MAX)", "VARBINARY(MAX)", "NVARCHAR(MAX)", "BIGINT", "uniqueidentifier"}
+	want := []string{"BIGINT", "NVARCHAR(MAX)", "NVARCHAR(MAX)", "INT", "BIT", "VARBINARY(MAX)", "DATETIME2", "NVARCHAR(MAX)", "VARBINARY(MAX)", "NVARCHAR(MAX)", "BIGINT", "uniqueidentifier", "datetime", "NVARCHAR(MAX)"}
 	if !slices.Equal(got, want) {
 		t.Errorf("outputTypes = %v, want %v", got, want)
 	}
@@ -104,20 +106,20 @@ func TestOutputTypes(t *testing.T) {
 
 func TestWriteWhereGuard(t *testing.T) {
 	sess := mockSession{d: sqlgen.SQLite}
-	if _, err := Update[tuser](sess).Set("name", "x").resolved(); err == nil {
+	if _, err := Update[tuser](sess).Set(Col[string]("name").To("x")).resolved(); err == nil {
 		t.Error("a WHERE-less UPDATE should be refused")
 	}
 	if _, err := Delete[tuser](sess).resolved(); err == nil {
 		t.Error("a WHERE-less DELETE should be refused")
 	}
 	// An explicit tautology opts in to affecting every row.
-	if _, err := Update[tuser](sess).Set("name", "x").Where("1 = 1").resolved(); err != nil {
+	if _, err := Update[tuser](sess).Set(Col[string]("name").To("x")).Where("1 = 1").resolved(); err != nil {
 		t.Errorf("Where(\"1 = 1\") should be allowed: %v", err)
 	}
 }
 
 func TestUpdateUnknownColumn(t *testing.T) {
-	if _, err := Update[tuser](mockSession{d: sqlgen.SQLite}).Set("nope", 1).Where("1=1").resolved(); err == nil {
+	if _, err := Update[tuser](mockSession{d: sqlgen.SQLite}).Set(Col[int]("nope").To(1)).Where("1=1").resolved(); err == nil {
 		t.Error("Set on an unknown column should error")
 	}
 }
@@ -165,7 +167,7 @@ func TestWriteTerminalsRunStatement(t *testing.T) {
 	}
 	for _, c := range cases {
 		s := &fakeSession{d: c.d}
-		up := Update[tuser](s).Set("name", "x").Filter(Col[int]("age").Lt(18))
+		up := Update[tuser](s).Set(Col[string]("name").To("x")).Filter(Col[int]("age").Lt(18))
 		del := Delete[tuser](s).Filter(Col[int]("age").Lt(18))
 		if _, err := up.Exec(ctx); err != nil {
 			t.Fatalf("%s update exec: %v", c.d.Name(), err)
@@ -198,10 +200,10 @@ func TestWriteTerminalsRunStatement(t *testing.T) {
 
 	// A resolve error (here a WHERE-less write) runs nothing.
 	s := &fakeSession{d: sqlgen.SQLite}
-	if _, err := Update[tuser](s).Set("name", "x").Exec(ctx); err == nil {
+	if _, err := Update[tuser](s).Set(Col[string]("name").To("x")).Exec(ctx); err == nil {
 		t.Error("WHERE-less UPDATE Exec should error")
 	}
-	if _, err := Update[tuser](s).Set("name", "x").Returning(ctx); err == nil {
+	if _, err := Update[tuser](s).Set(Col[string]("name").To("x")).Returning(ctx); err == nil {
 		t.Error("WHERE-less UPDATE Returning should error")
 	}
 	if _, err := Delete[tuser](s).Exec(ctx); err == nil {
@@ -227,12 +229,12 @@ func TestUnfilteredWriteSentinel(t *testing.T) {
 		err  error
 		want string
 	}{
-		"no WHERE UPDATE":     {second(Update[tuser](sess).Set("name", "x").resolved()), `query: refusing a WHERE-less UPDATE on "users"`},
+		"no WHERE UPDATE":     {second(Update[tuser](sess).Set(Col[string]("name").To("x")).resolved()), `query: refusing a WHERE-less UPDATE on "users"`},
 		"no WHERE DELETE":     {second(Delete[tuser](sess).resolved()), `query: refusing a WHERE-less DELETE on "users"`},
-		"every-row UPDATE":    {second(Update[tuser](sess).Set("name", "x").Filter(always).resolved()), `query: refusing a UPDATE on "users" whose filters match every row`},
+		"every-row UPDATE":    {second(Update[tuser](sess).Set(Col[string]("name").To("x")).Filter(always).resolved()), `query: refusing a UPDATE on "users" whose filters match every row`},
 		"every-row DELETE":    {second(Delete[tuser](sess).Filter(And()).resolved()), `query: refusing a DELETE on "users" whose filters match every row`},
 		"no WHERE Exec":       {second(Delete[tuser](sess).Exec(ctx)), `query: refusing a WHERE-less DELETE`},
-		"every-row Returning": {second(Update[tuser](sess).Set("name", "x").Filter(always).Returning(ctx)), `query: refusing a UPDATE`},
+		"every-row Returning": {second(Update[tuser](sess).Set(Col[string]("name").To("x")).Filter(always).Returning(ctx)), `query: refusing a UPDATE`},
 	} {
 		if !errors.Is(c.err, ErrUnfilteredWrite) {
 			t.Errorf("%s: %v does not wrap ErrUnfilteredWrite", name, c.err)

@@ -17,7 +17,7 @@ func TestAtomicIncrement(t *testing.T) {
 	u := &User{Name: "counter", Age: 0}
 	mustCreate(t, u)
 
-	n, err := query.Update[User](DB).SetExpr("age", "age + ?", 5).Where("id = ?", u.ID).Exec(ctx)
+	n, err := query.Update[User](DB).Set(query.Col[int]("age").ToExpr("age + ?", 5)).Where("id = ?", u.ID).Exec(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestAtomicIncrement(t *testing.T) {
 	}
 
 	// Decrement reads the just-written value, proving it is computed in the database.
-	if _, err := query.Update[User](DB).SetExpr("age", "age - ?", 2).Where("id = ?", u.ID).Exec(ctx); err != nil {
+	if _, err := query.Update[User](DB).Set(query.Col[int]("age").ToExpr("age - ?", 2)).Where("id = ?", u.ID).Exec(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := repo.Get(ctx, u.ID); got.Age != 3 {
@@ -45,7 +45,7 @@ func TestBulkExpressionUpdate(t *testing.T) {
 		mustCreate(t, &User{Name: "bulkexpr", Age: age})
 	}
 	n, err := query.Update[User](DB).
-		SetExpr("age", "age * ?", 10).
+		Set(query.Col[int]("age").ToExpr("age * ?", 10)).
 		Where("name = ?", "bulkexpr").
 		Exec(ctx)
 	if err != nil {

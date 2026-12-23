@@ -314,11 +314,7 @@ func (b *SelectBuilder[T]) renderClauses(sel *sqlgen.Select, cols map[string]boo
 // table is as its field is, and one of another source (an outer join's, say) may
 // always be.
 func (b *SelectBuilder[T]) mayBeNull(col colRef) bool {
-	own := b.sel.Table
-	if b.sel.FromSubquery != nil {
-		own = b.sel.FromAlias
-	}
-	return col.tbl != "" && col.tbl != own || scan.HoldsNull[T](col.name)
+	return col.tbl != "" && col.tbl != b.source() || scan.HoldsNull[T](col.name)
 }
 
 // Into runs b projected onto the given expressions and scans each row into R (a

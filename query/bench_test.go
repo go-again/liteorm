@@ -40,7 +40,7 @@ func BenchmarkUpdateBuild(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		up, err := Update[tuser](sess).
-			Set("name", "x").
+			Set(Col[string]("name").To("x")).
 			Filter(Col[int64]("id").Eq(1)).
 			resolved()
 		if err != nil {

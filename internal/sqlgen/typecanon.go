@@ -1,6 +1,10 @@
 package sqlgen
 
-import "strings"
+import (
+	"strings"
+
+	"liteorm.org/internal/typedarg"
+)
 
 // Column type canonicalization (dialect.ColumnTypeCanonicalizer). Each map folds
 // every spelling the dialect's ColumnType renders and every spelling its catalog
@@ -43,15 +47,35 @@ func (mssqlDialect) CanonicalColumnType(raw string) (string, bool) {
 	return canonicalColumnType(mssqlTypeCanon, raw)
 }
 
-// canonicalColumnType looks raw up in m after lower-casing it and dropping a
-// size or precision suffix such as "(255)", "(10,2)" or "(max)".
+// ArgKind reports the columns whose values the driver binds as another type than
+// the column's, given only their Go type: a time as DATETIMEOFFSET, and a string
+// as NVARCHAR.
+func (mssqlDialect) ArgKind(sqlType string) typedarg.Kind {
+	return mssqlArgKinds[typeName(sqlType)]
+}
+
+// mssqlArgKinds holds the SQL Server types ArgKind reports, by type name.
+var mssqlArgKinds = map[string]typedarg.Kind{
+	"datetime": typedarg.DateTime, "smalldatetime": typedarg.DateTime,
+	"varchar": typedarg.VarChar, "char varying": typedarg.VarChar, "character varying": typedarg.VarChar,
+	"char": typedarg.VarChar, "character": typedarg.VarChar,
+	"text": typedarg.VarChar,
+}
+
+// canonicalColumnType looks raw up in m by its type name.
 func canonicalColumnType(m map[string]string, raw string) (string, bool) {
-	t := strings.ToLower(strings.TrimSpace(raw))
-	if i := strings.IndexByte(t, '('); i >= 0 {
-		t = strings.TrimSpace(t[:i])
-	}
-	c, ok := m[t]
+	c, ok := m[typeName(raw)]
 	return c, ok
+}
+
+// typeName returns the name of the column type raw: lower-cased, and without a
+// size or precision suffix such as "(255)", "(10,2)" or "(max)".
+func typeName(raw string) string {
+	t := strings.ToLower(raw)
+	if i := strings.IndexByte(t, '('); i >= 0 {
+		t = t[:i]
+	}
+	return strings.TrimSpace(t)
 }
 
 var (

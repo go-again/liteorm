@@ -285,7 +285,7 @@ func (b *SelectBuilder[T]) resolved() (sqlgen.Select, error) {
 		return sel, nil
 	}
 	cols := columnSet[T]()
-	where, err := renderPreds[T](b.sel.Where, b.preds, cols, d)
+	where, err := renderPreds[T](b.sel.Where, b.preds, b.source(), cols, d)
 	if err != nil {
 		return sel, err
 	}
@@ -296,16 +296,29 @@ func (b *SelectBuilder[T]) resolved() (sqlgen.Select, error) {
 	return sel, nil
 }
 
+// source is the name the query's own rows go by: its table, or the alias of the
+// derived table it reads.
+func (b *SelectBuilder[T]) source() string {
+	if b.sel.FromSubquery != nil {
+		return b.sel.FromAlias
+	}
+	return b.sel.Table
+}
+
 // renderPreds appends the typed predicates to a copy of base — each validated
-// against the model's columns and rendered for the dialect — returning the
-// combined WHERE list. Shared by the Select, Update, and Delete builders.
-func renderPreds[T any](base []sqlgen.Expr, preds []Predicate, cols map[string]bool, d dialect.Dialect) ([]sqlgen.Expr, error) {
+// against the model's columns and rendered for the dialect, its values bound as
+// columns of table — returning the combined WHERE list. Shared by the Select,
+// Update, and Delete builders.
+func renderPreds[T any](base []sqlgen.Expr, preds []Predicate, table string, cols map[string]bool, d dialect.Dialect) ([]sqlgen.Expr, error) {
 	out := append([]sqlgen.Expr{}, base...)
 	for _, p := range preds {
 		if err := checkPred[T](p, cols, d); err != nil {
 			return nil, err
 		}
 		s, a := p.render(d)
+		if err := bindArgs[T](a, table, d); err != nil {
+			return nil, err
+		}
 		out = append(out, sqlgen.Expr{SQL: s, Args: a})
 	}
 	return out, nil

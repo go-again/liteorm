@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/typedarg"
 )
 
 type fakeResult struct{ n int64 }
@@ -90,6 +91,20 @@ func TestObserver_ExecCapturesEvent(t *testing.T) {
 	ev := o.aftr[0]
 	if ev.Op != OpExec || ev.SQL != "UPDATE t SET x=?" || len(ev.Args) != 1 || ev.Rows != 7 || ev.Err != nil {
 		t.Fatalf("event = %+v", ev)
+	}
+}
+
+// TestObserver_SeesPlainArguments: a value marked with its column's type for the
+// backend reaches an observer as the value itself.
+func TestObserver_SeesPlainArguments(t *testing.T) {
+	var seen []string
+	o := &recObserver{name: "o", seen: &seen}
+	db := New(&recConn{}, sqlgen.MSSQL, WithObserver(o))
+	if _, err := db.ExecContext(context.Background(), "x", typedarg.Arg{Kind: typedarg.VarChar, V: "a"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if args := o.aftr[0].Args; len(args) != 2 || args[0] != "a" || args[1] != 1 {
+		t.Errorf("Args = %#v, want the plain values", args)
 	}
 }
 

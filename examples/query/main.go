@@ -212,7 +212,7 @@ func run() error {
 	// ---- Multi-row UPDATE / DELETE builders (by condition, not by PK) ----
 	section("Multi-row UPDATE / DELETE")
 	bumped, err := query.Update[Product](db).
-		SetExpr("stock", "stock + ?", 10). // a raw expression
+		Set(query.Col[int]("stock").Inc(10)). // stock = stock + 10, in the database
 		Filter(query.Col[string]("category").Eq("books")).
 		Returning(ctx) // the updated rows, via RETURNING
 	if err != nil {

@@ -160,7 +160,7 @@ func TestWriteModelsKeysNullabilityAndTableName(t *testing.T) {
 	for _, f := range models[0].Fields {
 		typ := map[string]reflect.Type{"string": reflect.TypeFor[string](), "*string": reflect.TypeFor[*string](), "int64": reflect.TypeFor[int64](),
 			"*time.Time": reflect.TypeFor[*int64](), "[]byte": reflect.TypeFor[[]byte]()}[f.GoType]
-		fields = append(fields, reflect.StructField{Name: f.GoName, Type: typ, Tag: reflect.StructTag(`db:"` + models[0].dbTag(f) + `"`)})
+		fields = append(fields, reflect.StructField{Name: f.GoName, Type: typ, Tag: reflect.StructTag(models[0].tag(f))})
 	}
 	s, err := orm.SchemaOfType(reflect.StructOf(fields))
 	if err != nil {

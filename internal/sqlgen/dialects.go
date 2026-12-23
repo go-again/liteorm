@@ -815,9 +815,10 @@ func (mssqlDialect) AllColumnsFullQuery() string { return mssqlColumnsFull("") }
 // mssqlColumnsFull builds the rich-column query from the sys.* catalog; with an
 // empty objFilter it is the schema-wide form, otherwise scoped to one OBJECT_ID.
 // PK position comes from the table's primary-key index; default from its default
-// constraint.
+// constraint. The type of a VARCHAR or CHAR column carries its length, as MySQL
+// reports it: varchar(20), varchar(max).
 func mssqlColumnsFull(objFilter string) string {
-	sel := "c.name AS name, ty.name AS type, CASE WHEN c.is_nullable = 0 THEN 1 ELSE 0 END AS notnull, dc.definition AS dflt, COALESCE(ic.key_ordinal, 0) AS pk"
+	sel := "c.name AS name, " + mssqlTypeName + " AS type, CASE WHEN c.is_nullable = 0 THEN 1 ELSE 0 END AS notnull, dc.definition AS dflt, COALESCE(ic.key_ordinal, 0) AS pk"
 	where := "tab.is_ms_shipped = 0"
 	order := "tab.name, c.column_id"
 	if objFilter != "" {
@@ -836,6 +837,10 @@ LEFT JOIN sys.index_columns ic ON ic.object_id = c.object_id AND ic.index_id = i
 WHERE ` + where + `
 ORDER BY ` + order
 }
+
+// mssqlTypeName is the type of the column c, of type ty, for mssqlColumnsFull.
+const mssqlTypeName = "CASE WHEN ty.name IN ('varchar', 'char') THEN ty.name + '(' + CASE c.max_length WHEN -1 THEN 'max' ELSE CAST(c.max_length AS varchar(5)) END + ')' ELSE ty.name END"
+
 func (mssqlDialect) ForeignKeysQuery() string {
 	return `SELECT pt.name AS tbl, pc.name AS from_col, rt.name AS ref_table, rc.name AS ref_col
 FROM sys.foreign_key_columns fkc

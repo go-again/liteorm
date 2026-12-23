@@ -17,6 +17,7 @@ import (
 	"liteorm.org/internal/sqladapter"
 	"liteorm.org/internal/sqlerr"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/typedarg"
 	"liteorm.org/internal/unsupported"
 )
 
@@ -28,6 +29,13 @@ import (
 // sql.NullTime) — so a DATETIME2 column, which has no zone, stores the instant's
 // UTC wall clock and reads back as that instant in UTC, as on the other
 // backends. A DATETIMEOFFSET column stores the same instant with offset +00:00.
+//
+// The value of a field that declares its column's type (orm:"at,type:datetime")
+// is sent as that type where the default would be a wider one: a time as
+// DATETIME for datetime and smalldatetime, an ASCII string as VARCHAR for
+// varchar, char and text. So a time read from a DATETIME column, which keeps
+// 1/300 s, equals it in a filter. A raw fragment doesn't know its column: pass
+// the driver's DateTime1 or VarChar there.
 //
 // A connection is back at READ COMMITTED, SQL Server's default isolation level,
 // when a transaction begun with another TxOptions.IsoLevel ends.
@@ -44,7 +52,7 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 		Dialect:        sqlgen.MSSQL,
 		Normalize:      normalizeError,
 		Check:          checkTx,
-		Args:           sqladapter.UTCTimes,
+		Args:           func(args []any) []any { return bindDeclared(sqladapter.UTCTimes(args)) },
 		Native:         nativeValuer,
 		ResetIsolation: resetIsolation,
 	}
@@ -53,10 +61,11 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 
 // nativeValuer reports whether the driver declares a parameter of v's own SQL
 // type, which its Value alone does not tell: an integer narrower than BIGINT,
-// or a UNIQUEIDENTIFIER, whose Value is bytes.
+// or a UNIQUEIDENTIFIER, whose Value is bytes. An argument marked with its
+// column's type counts too: bindDeclared picks its parameter type.
 func nativeValuer(v driver.Valuer) bool {
 	switch v.(type) {
-	case sql.NullByte, sql.NullInt16, sql.NullInt32, mssqldriver.UniqueIdentifier, mssqldriver.NullUniqueIdentifier:
+	case sql.NullByte, sql.NullInt16, sql.NullInt32, mssqldriver.UniqueIdentifier, mssqldriver.NullUniqueIdentifier, typedarg.Arg:
 		return true
 	}
 	return false

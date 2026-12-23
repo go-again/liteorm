@@ -568,6 +568,7 @@ func Values[T any](v *T, cols []string) []any {
 // EncodeValues is the write-path twin of Values: it returns v's field values for
 // the given columns, applying each codec'd field's Encode so the bound value is
 // the stored representation. A nil pointer field stores NULL (it is not encoded).
+// A value for a column whose field declares its type is marked for d (MarkArg).
 // A codec error — including a named-but-unregistered codec — is returned.
 func EncodeValues[T any](d dialect.Dialect, v *T, cols []string) ([]any, error) {
 	p := planFor[T]()
@@ -596,6 +597,7 @@ func EncodeValues[T any](d dialect.Dialect, v *T, cols []string) ([]any, error) 
 		}
 		out[i] = enc
 	}
+	p.mark(d, cols, out)
 	return out, nil
 }
 

@@ -165,7 +165,7 @@ func TestUnvalidatedColumn(t *testing.T) {
 
 func TestUpdateIncDecRender(t *testing.T) {
 	lite := mockSession{d: sqlgen.SQLite}
-	up, err := Update[tuser](lite).Inc("age", 1).Where("id = ?", 1).resolved()
+	up, err := Update[tuser](lite).Set(Col[int]("age").Inc(1)).Where("id = ?", 1).resolved()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,11 +176,11 @@ func TestUpdateIncDecRender(t *testing.T) {
 	if !strings.Contains(q, `SET "age" = "age" + ?`) {
 		t.Errorf("inc: %s", q)
 	}
-	if len(args) != 2 || args[0] != int64(1) {
+	if len(args) != 2 || args[0] != 1 {
 		t.Errorf("inc args = %v, want [1 1]", args)
 	}
 
-	up, _ = Update[tuser](lite).Dec("age", 2).Where("id = ?", 1).resolved()
+	up, _ = Update[tuser](lite).Set(Col[int]("age").Dec(2)).Where("id = ?", 1).resolved()
 	q, _, _ = up.Build(sqlgen.SQLite)
 	if !strings.Contains(q, `SET "age" = "age" - ?`) {
 		t.Errorf("dec: %s", q)

@@ -70,7 +70,7 @@ func TestUpdateInc_InDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if _, err := query.Update[counter](db).Inc("n", 1).Where("id = ?", c.ID).Exec(ctx); err != nil {
+		if _, err := query.Update[counter](db).Set(query.Col[int64]("n").Inc(1)).Where("id = ?", c.ID).Exec(ctx); err != nil {
 			t.Fatalf("inc: %v", err)
 		}
 	}

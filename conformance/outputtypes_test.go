@@ -37,7 +37,7 @@ func TestMSSQLReturningStorageTypes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := query.Update[otDoc](db).Set("n", 1).Where("id = ?", doc.ID).Returning(ctx)
+	got, err := query.Update[otDoc](db).Set(query.Col[int64]("n").To(1)).Where("id = ?", doc.ID).Returning(ctx)
 	if err != nil {
 		t.Fatalf("UPDATE Returning: %v", err)
 	}

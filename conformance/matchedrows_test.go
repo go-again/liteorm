@@ -56,7 +56,7 @@ func TestMatchedRowsAllBackends(t *testing.T) {
 			if n := res.RowsAffected(); n != 1 {
 				t.Errorf("raw UPDATE of an unchanged row: RowsAffected = %d, want 1", n)
 			}
-			n, err := query.Update[mrRow](b.db).Set("name", "same").Where("id = ?", 1).Exec(ctx)
+			n, err := query.Update[mrRow](b.db).Set(query.Col[string]("name").To("same")).Where("id = ?", 1).Exec(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}

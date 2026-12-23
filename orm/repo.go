@@ -292,7 +292,7 @@ func softDeleteSet[T any](d dialect.Dialect, s *Schema, v *T, deletedAt any) ([]
 		return nil, err
 	}
 	set := make([]sqlgen.SetClause, 0, 1+len(cols))
-	set = append(set, sqlgen.SetClause{Column: s.SoftDelete.Column, Arg: deletedAt})
+	set = append(set, sqlgen.SetClause{Column: s.SoftDelete.Column, Arg: scan.MarkArg[T](d, s.SoftDelete.Column, deletedAt)})
 	for i, c := range cols {
 		set = append(set, sqlgen.SetClause{Column: c, Arg: vals[i]})
 	}
@@ -402,7 +402,7 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	if err != nil {
 		return zero, err
 	}
-	for _, e := range sqlgen.EqExprs(r.sess.Dialect(), s.pkColumns(), keys) {
+	for _, e := range keyExprs[T](r.sess.Dialect(), s, keys) {
 		q = q.Where(e.SQL, e.Args...)
 	}
 	out, err := q.Limit(1).All(ctx)
@@ -442,7 +442,11 @@ func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
 		if err != nil {
 			return nil, err
 		}
-		got, err := q.Where(inClause(r.sess.Dialect(), s.PK.Column, len(chunk)), chunk...).All(ctx)
+		args := make([]any, len(chunk))
+		for i, k := range chunk {
+			args[i] = scan.MarkArg[T](r.sess.Dialect(), s.PK.Column, k)
+		}
+		got, err := q.Where(inClause(r.sess.Dialect(), s.PK.Column, len(chunk)), args...).All(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -457,8 +461,14 @@ func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
 // pkWhere builds the WHERE expressions matching v's primary key — every column of
 // a composite key. The caller has already checked that s has a primary key.
 func pkWhere[T any](d dialect.Dialect, s *Schema, v *T) []sqlgen.Expr {
+	return keyExprs[T](d, s, scan.Values(v, s.pkColumns()))
+}
+
+// keyExprs builds the WHERE expressions matching the primary key keys, one value
+// per key column.
+func keyExprs[T any](d dialect.Dialect, s *Schema, keys []any) []sqlgen.Expr {
 	cols := s.pkColumns()
-	return sqlgen.EqExprs(d, cols, scan.Values(v, cols))
+	return sqlgen.EqExprs(d, cols, scan.MarkArgs[T](d, cols, keys))
 }
 
 // Find returns all rows matching the soft-delete scope and any read scopes

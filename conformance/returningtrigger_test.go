@@ -79,7 +79,8 @@ func TestUpdateDeleteReturningWithTrigger(t *testing.T) {
 			}
 
 			later := when.Add(time.Hour)
-			got, err := query.Update[rtItem](b.db).Set("body", long).Set("note", nil).Set("updated", later).Set("blob", []byte{9, 8, 7, 0}).
+			got, err := query.Update[rtItem](b.db).
+				Set(query.Col[string]("body").To(long), query.Col[string]("note").ToNull(), query.Col[time.Time]("updated").To(later), query.Col[[]byte]("blob").To([]byte{9, 8, 7, 0})).
 				Where("id <= ?", ids[1]).Returning(ctx)
 			if err != nil {
 				t.Fatalf("UPDATE Returning: %v", err)

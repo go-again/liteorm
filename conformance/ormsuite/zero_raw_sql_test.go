@@ -47,7 +47,7 @@ func TestZeroRawSQLPredicates(t *testing.T) {
 			t.Fatal(err)
 		}
 		for range 2 {
-			if _, err := query.Update[User](DB).Inc("age", 1).Where("id = ?", u.ID).Exec(ctx); err != nil {
+			if _, err := query.Update[User](DB).Set(query.Col[int]("age").Inc(1)).Where("id = ?", u.ID).Exec(ctx); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"slices"
 	"time"
+
+	"liteorm.org/internal/typedarg"
 )
 
 // UTCTimes is a Config.Args function that binds every time.Time argument in
@@ -18,8 +20,9 @@ func UTCTimes(args []any) []any {
 
 // RewriteTimes returns args with each argument that binds a time.Time replaced
 // by what rewrite returns for that time, where rewrite reports true: a
-// time.Time, a non-nil *time.Time, or a sql.NamedArg holding one. A
-// driver.Valuer whose value is a time (such as sql.NullTime) reaches a
+// time.Time, a non-nil *time.Time, a typedarg.Arg holding one, which keeps its
+// mark when its replacement is a time.Time, or a sql.NamedArg holding any of
+// these. A driver.Valuer whose value is a time (such as sql.NullTime) reaches a
 // Config.Args function as that time. It returns args itself when nothing
 // changes, and never modifies it.
 func RewriteTimes(args []any, rewrite func(time.Time) (any, bool)) []any {
@@ -55,6 +58,20 @@ func rewriteTime(a any, rewrite func(time.Time) (any, bool)) (any, bool) {
 		if r, ok := rewrite(*v); ok {
 			return r, true
 		}
+	case typedarg.Arg:
+		t, ok := v.V.(time.Time)
+		if !ok {
+			return a, false
+		}
+		r, ok := rewrite(t)
+		if !ok {
+			return a, false
+		}
+		if t, ok := r.(time.Time); ok {
+			v.V = t
+			return v, true
+		}
+		return r, true
 	case sql.NamedArg:
 		r, ok := rewriteTime(v.Value, rewrite)
 		if !ok {

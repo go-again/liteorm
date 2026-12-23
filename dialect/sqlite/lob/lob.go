@@ -254,7 +254,7 @@ func ensure[T any](ctx context.Context, sess liteorm.Session, c creator, rv refl
 func persistID[T any](ctx context.Context, sess liteorm.Session, rv reflect.Value, b binding, id int64) error {
 	pkv := rv.FieldByIndex(b.pkIndex).Interface()
 	pkRef := string(sess.Dialect().QuoteIdent(nil, b.pkCol))
-	_, err := query.Update[T](sess).Set(b.lf.Column, id).Where(pkRef+" = ?", pkv).Exec(ctx)
+	_, err := query.Update[T](sess).Set(query.Col[int64](b.lf.Column).To(id)).Where(pkRef+" = ?", pkv).Exec(ctx)
 	return err
 }
 

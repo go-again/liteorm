@@ -33,7 +33,7 @@ func TestWriteBuildersLive(t *testing.T) {
 
 	t.Run("Update Exec returns rows affected", func(t *testing.T) {
 		n, err := query.Update[Person](db).
-			Set("age", 0).
+			Set(query.Col[int64]("age").To(0)).
 			Filter(query.Col[int64]("age").Lt(18)).
 			Exec(ctx) // only Ada (12)
 		if err != nil || n != 1 {
@@ -43,7 +43,7 @@ func TestWriteBuildersLive(t *testing.T) {
 
 	t.Run("Update Returning yields the changed rows", func(t *testing.T) {
 		got, err := query.Update[Person](db).
-			SetExpr("age", "age + ?", 1).
+			Set(query.Col[int64]("age").ToExpr("age + ?", 1)).
 			Where("name = ?", "Bo").
 			Returning(ctx)
 		if err != nil {
@@ -57,7 +57,7 @@ func TestWriteBuildersLive(t *testing.T) {
 	t.Run("correlated UPDATE … FROM (set many rows from a source)", func(t *testing.T) {
 		// age += adjustments.delta, joined per person — different value per row.
 		n, err := query.Update[Person](db).
-			SetExpr("age", "age + adj.delta").
+			Set(query.Col[int64]("age").ToExpr("age + adj.delta")).
 			From("adjustments AS adj").
 			Where("people.id = adj.person_id").
 			Exec(ctx)
@@ -92,7 +92,7 @@ func TestWriteBuildersLive(t *testing.T) {
 	})
 
 	t.Run("WHERE-less write is refused", func(t *testing.T) {
-		if _, err := query.Update[Person](db).Set("age", 1).Exec(ctx); err == nil {
+		if _, err := query.Update[Person](db).Set(query.Col[int]("age").To(1)).Exec(ctx); err == nil {
 			t.Error("WHERE-less Update should error")
 		}
 		if _, err := query.Delete[Person](db).Exec(ctx); err == nil {

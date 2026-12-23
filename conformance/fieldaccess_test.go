@@ -218,7 +218,7 @@ func unreadableFieldsAreNotSelected(t *testing.T, db *liteorm.DB) {
 	if !feat.Has(dialect.FeatReturning) && !feat.Has(dialect.FeatOutput) {
 		return
 	}
-	changed, err := query.Update[FaDoc](db).Set("title", "t4").Filter(byTitle).Returning(ctx)
+	changed, err := query.Update[FaDoc](db).Set(query.Col[string]("title").To("t4")).Filter(byTitle).Returning(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

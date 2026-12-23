@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"liteorm.org/internal/typedarg"
 )
 
 // QueryOp is the kind of statement a QueryEvent describes.
@@ -107,7 +109,7 @@ func (o stmtObs) active(ctx context.Context) bool {
 // begin builds the event and runs the before-chain in registration order,
 // threading each observer's returned context forward.
 func (o stmtObs) begin(ctx context.Context, op QueryOp, query string, args []any) (context.Context, *QueryEvent) {
-	ev := &QueryEvent{Op: op, SQL: query, Args: args, Start: time.Now(), Rows: -1}
+	ev := &QueryEvent{Op: op, SQL: query, Args: typedarg.Plain(args), Start: time.Now(), Rows: -1}
 	for _, ob := range o.observers {
 		ctx = ob.BeforeQuery(ctx, ev)
 	}
