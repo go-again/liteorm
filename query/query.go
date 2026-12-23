@@ -372,7 +372,7 @@ func (b *SelectBuilder[T]) fragment(d dialect.Dialect) (string, []any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	return sel.Build(qmarkDialect{d})
+	return sel.Build(sqlgen.MarkerDialect{Dialect: d})
 }
 
 func (b *SelectBuilder[T]) buildSQL() (string, []any, error) {
@@ -559,6 +559,10 @@ func errSeq[T any](err error) iter.Seq2[T, error] {
 // Any other T, a time.Time and a type that implements sql.Scanner included, is
 // read from a single column, as Pluck reads one: a result of several columns is
 // an error, and so is a NULL a T cannot hold.
+//
+// The query is sent as written, so its placeholders are the backend's own: $1 on
+// Postgres, @p1 on SQL Server, ? on SQLite and MySQL. RawWithMarkers takes "?"
+// markers on every backend.
 func Raw[T any](ctx context.Context, sess liteorm.Session, query string, args ...any) ([]T, error) {
 	if !scan.OneColumn(reflect.TypeFor[T]()) {
 		return rowsOf[T](ctx, sess, query, args)
@@ -568,6 +572,30 @@ func Raw[T any](ctx context.Context, sess liteorm.Session, query string, args ..
 		return nil, err
 	}
 	return scan.Scalars[T](rows)
+}
+
+// RawWithMarkers is Raw for a query whose parameters are "?" markers on every
+// backend: they are rendered as the dialect's placeholders, as in a builder
+// fragment such as Where's. A ? in a string literal, a quoted identifier or a
+// comment is left as it is, and "??" writes a ? that is an operator, as in
+// `data ?? 'k'` for the jsonb operator of Postgres. A query with another number of
+// markers than args is an error, and is not sent.
+func RawWithMarkers[T any](ctx context.Context, sess liteorm.Session, query string, args ...any) ([]T, error) {
+	q, err := sqlgen.RenderMarkers(sess.Dialect(), query, args)
+	if err != nil {
+		return nil, err
+	}
+	return Raw[T](ctx, sess, q, args...)
+}
+
+// ExecWithMarkers runs a statement that returns no rows, as the session's
+// ExecContext does, with its parameters written as RawWithMarkers takes them.
+func ExecWithMarkers(ctx context.Context, sess liteorm.Session, query string, args ...any) (liteorm.Result, error) {
+	q, err := sqlgen.RenderMarkers(sess.Dialect(), query, args)
+	if err != nil {
+		return nil, err
+	}
+	return sess.ExecContext(ctx, q, args...)
 }
 
 // rowsOf runs a query and fills one struct T per row, by column name.

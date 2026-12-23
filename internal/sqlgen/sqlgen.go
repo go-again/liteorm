@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"math"
 	"strconv"
-	"strings"
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/typedarg"
@@ -52,7 +51,7 @@ type Select struct {
 	FromSubquery *Select // a derived-table FROM source: FROM (sub) AS FromAlias
 	FromAlias    string
 	Columns      []Column
-	Projection   []string // a raw select list (verbatim, no binds); overridden by ProjectionExprs
+	Projection   []string // a raw select list (no binds); overridden by ProjectionExprs
 	// ProjectionExprs is a select list whose items may carry "?" binds (e.g. a
 	// scalar subquery in SELECT). It renders before FROM so its binds number first;
 	// it takes precedence over Projection and Columns.
@@ -131,99 +130,6 @@ const (
 type Lock struct {
 	Strength LockStrength
 	Wait     LockWait
-}
-
-// appendFragment copies raw SQL into b, rewriting each '?' to the dialect
-// placeholder for parameter *n (1-based) and advancing *n. A '?' inside a string
-// literal or a quoted identifier is part of it and is copied as it is; anywhere
-// else, comments and operators included, it is a placeholder.
-func appendFragment(b []byte, d dialect.Dialect, frag string, n *int) []byte {
-	brackets := d.Features().Has(dialect.FeatBracketQuote)
-	comment := 0 // the end of the comment i is in: a quote there opens nothing
-	for i := 0; i < len(frag); {
-		if frag[i] == '?' {
-			b = d.AppendPlaceholder(b, *n)
-			*n++
-			i++
-			continue
-		}
-		l := 1
-		if i >= comment {
-			comment = i + commentLen(frag[i:])
-		}
-		if i >= comment {
-			l = max(quotedLen(frag, i, brackets), 1)
-		}
-		b = append(b, frag[i:i+l]...)
-		i += l
-	}
-	return b
-}
-
-// commentLen returns the length of the comment s starts with, 0 when it starts
-// with none: from -- to the end of the line, or from /* to */. A comment left
-// open runs to the end of s.
-func commentLen(s string) int {
-	end := ""
-	switch {
-	case strings.HasPrefix(s, "--"):
-		end = "\n"
-	case strings.HasPrefix(s, "/*"):
-		end = "*/"
-	default:
-		return 0
-	}
-	if i := strings.Index(s[2:], end); i >= 0 {
-		return 2 + i + len(end)
-	}
-	return len(s)
-}
-
-// quotedLen returns the length of the string literal or quoted identifier that
-// starts at frag[i], its quotes included, or 0 when none does. The closing quote
-// written twice stands for itself. In a Postgres escape string, E'…', a
-// backslash also escapes the character after it. A quote that is never closed
-// starts nothing. '[' opens an identifier only when brackets is set.
-func quotedLen(frag string, i int, brackets bool) int {
-	closeCh := frag[i]
-	switch closeCh {
-	case '\'', '"', '`':
-	case '[':
-		if !brackets {
-			return 0
-		}
-		closeCh = ']'
-	default:
-		return 0
-	}
-	escapes := frag[i] == '\'' && escapeString(frag[:i])
-	for j := i + 1; j < len(frag); j++ {
-		switch {
-		case escapes && frag[j] == '\\':
-			j++
-		case frag[j] != closeCh:
-		case j+1 < len(frag) && frag[j+1] == closeCh:
-			j++
-		default:
-			return j + 1 - i
-		}
-	}
-	return 0
-}
-
-// escapeString reports whether a string literal after before is an escape
-// string: before ends in an E that is a word of its own.
-func escapeString(before string) bool {
-	n := len(before)
-	if n == 0 || before[n-1]|0x20 != 'e' {
-		return false
-	}
-	return n == 1 || !wordByte(before[n-2])
-}
-
-// wordByte reports whether c can be part of an unquoted SQL word.
-func wordByte(c byte) bool {
-	return c == '_' || c == '$' || c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z' || c >= 0x80
 }
 
 // place gives args the role r on a dialect whose backend binds by it. args must
@@ -341,7 +247,7 @@ func (s Select) appendCore(b []byte, args []any, d dialect.Dialect, n *int, lock
 	switch {
 	case len(s.DistinctOn) > 0:
 		b = append(b, "DISTINCT ON ("...)
-		b = append(b, strings.Join(s.DistinctOn, ", ")...)
+		b = appendTexts(b, d, s.DistinctOn)
 		b = append(b, ") "...)
 	case s.Distinct:
 		b = append(b, "DISTINCT "...)
@@ -356,7 +262,7 @@ func (s Select) appendCore(b []byte, args []any, d dialect.Dialect, n *int, lock
 			args = append(args, e.Args...)
 		}
 	case len(s.Projection) > 0:
-		b = append(b, strings.Join(s.Projection, ", ")...)
+		b = appendTexts(b, d, s.Projection)
 	case len(s.Columns) == 0:
 		b = append(b, '*')
 	default:
@@ -388,7 +294,7 @@ func (s Select) appendCore(b []byte, args []any, d dialect.Dialect, n *int, lock
 
 	if len(s.GroupBy) > 0 {
 		b = append(b, " GROUP BY "...)
-		b = append(b, strings.Join(s.GroupBy, ", ")...)
+		b = appendTexts(b, d, s.GroupBy)
 	}
 
 	b, args = appendAndList(b, d, " HAVING ", s.Having, n, args)
@@ -418,7 +324,7 @@ func (s Select) appendTail(b []byte, d dialect.Dialect) []byte {
 	switch {
 	case len(s.OrderBy) > 0:
 		b = append(b, " ORDER BY "...)
-		b = append(b, strings.Join(s.OrderBy, ", ")...)
+		b = appendTexts(b, d, s.OrderBy)
 	case (s.HasLimit || s.HasOffset) && d.Features().Has(dialect.FeatOffsetFetch):
 		// OFFSET…FETCH requires an ORDER BY. A DISTINCT or compound select may
 		// order only by its select-list items, so it is ordered by the first one;
