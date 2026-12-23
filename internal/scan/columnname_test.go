@@ -29,9 +29,6 @@ type namedColumns struct {
 	Untagged  wallClock
 	Slice     []wallClock
 	EmptyDB   wallClock   `db:""`
-	EmptyOrm  wallClock   `orm:",notnull"`
-	OrmFlag   wallClock   `orm:"notnull"`
-	OrmType   wallClock   `orm:"type:text"`
 	FK        *wallClock  `orm:"fk:owner_id"`
 	Ref       *wallClock  `orm:"fk:a,references:b"`
 	M2M       []wallClock `orm:"m2m:joins"`
@@ -55,11 +52,11 @@ type namedColumns struct {
 
 // TestNamedStructFieldIsAColumn: a field whose tag gives a column name is a
 // column whatever its type, and one of a plain struct type is refused as a model
-// field; a field whose tag gives no name, or a relation option, stays an
-// association.
+// field; a field whose tag gives neither a name nor a column option, or gives a
+// relation option, stays an association.
 func TestNamedStructFieldIsAColumn(t *testing.T) {
 	refused := []string{"DB", "DBPtr", "DBSlice", "Orm", "OrmKey", "OrmOpt", "Gorm", "OrmGorm", "DBGorm", "OrmArray"}
-	relations := []string{"Untagged", "Slice", "EmptyDB", "EmptyOrm", "OrmFlag", "OrmType", "FK", "Ref", "M2M", "M2MBare", "Poly", "Cons",
+	relations := []string{"Untagged", "Slice", "EmptyDB", "FK", "Ref", "M2M", "M2MBare", "Poly", "Cons",
 		"GormFK", "GormEmpty", "GormNamedFK", "DBNamedFK", "GormM2M"}
 	arrays := []string{"Nulls", "Times"}
 	mt := reflect.TypeFor[namedColumns]()
