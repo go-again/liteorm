@@ -25,27 +25,27 @@ func TestSyncModeString(t *testing.T) {
 
 type syncTagAuto struct {
 	ID  int64
-	Emb []float32 `vec:"dim=4;sync=auto"`
+	Emb []float32 `orm:"-" vec:"dim=4;sync=auto"`
 }
 
 type syncTagTriggers struct {
 	ID  int64
-	Emb []float32 `vec:"dim=4;sync=triggers"`
+	Emb []float32 `orm:"-" vec:"dim=4;sync=triggers"`
 }
 
 type syncTagHooks struct {
 	ID  int64
-	Emb []float32 `vec:"dim=4;sync=hooks"`
+	Emb []float32 `orm:"-" vec:"dim=4;sync=hooks"`
 }
 
 type syncTagTrigger struct {
 	ID  int64
-	Emb []float32 `vec:"dim=4;sync=trigger"`
+	Emb []float32 `orm:"-" vec:"dim=4;sync=trigger"`
 }
 
 type syncTagHook struct {
 	ID  int64
-	Emb []float32 `vec:"dim=4;sync=hook"`
+	Emb []float32 `orm:"-" vec:"dim=4;sync=hook"`
 }
 
 // TestSyncModeTagTokens: a sync tag value is read back as the SyncMode whose

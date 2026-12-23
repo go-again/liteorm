@@ -59,10 +59,19 @@ func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
 // another column of model is a key through a gorm primaryKey, which is how gorm
 // reads such a model (its id field stays an ordinary column). Beside a key an
 // orm or db tag declares, the id column stays part of a composite key.
+//
+// A field whose type has no storable form is an *UnstorableError, returned with
+// the column identity it would have.
 func ResolveModelColumn(model reflect.Type, sf reflect.StructField) (ColumnInfo, error) {
 	ci, err := ResolveColumn(sf)
-	if err != nil || !ci.PK {
+	if err != nil || ci.Skip {
 		return ci, err
+	}
+	if ci.Codec == "" && unstorable(sf.Type) {
+		return ci, &UnstorableError{Field: sf.Name, Type: sf.Type}
+	}
+	if !ci.PK {
+		return ci, nil
 	}
 	_, opts := columnOptions(sf)
 	if opts.has(OptPK) || !gormKeyed(model, map[reflect.Type]bool{}) {
@@ -71,6 +80,31 @@ func ResolveModelColumn(model reflect.Type, sf reflect.StructField) (ColumnInfo,
 	ci.PK = false
 	ci.Auto = opts.on(OptAutoIncrement)
 	return ci, nil
+}
+
+// UnstorableError reports a model field that is neither a column nor an
+// association: a slice or map with no codec.
+type UnstorableError struct {
+	Field string
+	Type  reflect.Type
+}
+
+func (e *UnstorableError) Error() string {
+	return fmt.Sprintf("field %s: a column cannot hold a %s; store it through a codec, such as codec:json, or skip the field with \"-\"", e.Field, e.Type)
+}
+
+// unstorable reports whether a column of Go type t, itself or through pointers,
+// needs a codec: a map, or a slice other than one of bytes. A type that
+// implements sql.Scanner or driver.Valuer converts itself. A slice of structs
+// never gets here: IsRelationField makes it an association.
+func unstorable(t reflect.Type) bool {
+	if implementsScannerOrValuer(t) {
+		return false
+	}
+	if t = derefType(t); implementsScannerOrValuer(t) {
+		return false
+	}
+	return t.Kind() == reflect.Map || t.Kind() == reflect.Slice && t.Elem().Kind() != reflect.Uint8
 }
 
 // columnOptions returns the tag that decides sf's column (see columnTag) and

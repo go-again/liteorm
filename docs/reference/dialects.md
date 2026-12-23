@@ -30,7 +30,7 @@ A table name is quoted as one identifier, so schema-qualified table names (`audi
 
 ## Column types
 
-`AutoMigrate` gives each Go field type the column type below; a pointer, `sql.Null[T]` or `sql.NullX` field takes the type of what it holds, and a `type:` tag replaces it. Any other type (a named string type, a struct or slice without a codec) is text.
+`AutoMigrate` gives each Go field type the column type below; a pointer, `sql.Null[T]` or `sql.NullX` field takes the type of what it holds, and a `type:` tag replaces it. Any other type (a named string type, say) is text. A struct field without a [codec](../guides/field-codecs.md) is a relation, not a column, and so is a slice of structs. Any other slice (except `[]byte`) or map needs a codec, such as `codec:json`: without one the model is refused with an error naming the field, before any SQL runs, unless the type implements `driver.Valuer` or `sql.Scanner` or the field is skipped with `orm:"-"`.
 
 | Go type | SQLite | Postgres | MySQL | SQL Server |
 | --- | --- | --- | --- | --- |
