@@ -75,7 +75,9 @@ func Transaction(ctx context.Context, db *DB, fn func(tx *BoundTx) error) error 
 // wait before the next attempt, given the 1-based attempt number that just
 // failed; a nil Backoff retries immediately.
 type RetryPolicy struct {
-	Max     int
+	// Max is the most attempts made, the first included.
+	Max int
+	// Backoff returns the wait after the given attempt failed; nil waits not at all.
 	Backoff func(attempt int) time.Duration
 }
 

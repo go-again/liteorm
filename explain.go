@@ -13,16 +13,16 @@ import (
 // links resolved into a tree, with Detail the human-readable description (e.g.
 // "SEARCH users USING INDEX users_city (city=?)").
 type PlanNode struct {
-	ID       int
-	Parent   int
-	Detail   string
-	Children []PlanNode
+	ID       int        // the step's id in the EXPLAIN QUERY PLAN rows
+	Parent   int        // the id of the step this one is part of, 0 for a top-level step
+	Detail   string     // what the step does, in the database's words
+	Children []PlanNode // the steps this one is made of, in row order
 }
 
 // Plan is a query's execution plan — the forest of [PlanNode]s produced by
 // EXPLAIN QUERY PLAN. Its String renders the familiar sqlite-CLI tree.
 type Plan struct {
-	Nodes []PlanNode
+	Nodes []PlanNode // the top-level steps, in row order
 }
 
 // String renders the plan as an indented tree:

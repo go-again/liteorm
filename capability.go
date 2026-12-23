@@ -22,6 +22,7 @@ import (
 // database/sql-based backend do, and on SQL Server the method returns an error.
 // Gate on the dialect's feature, not on the type assertion.
 type LastInsertIder interface {
+	// LastInsertId returns the key the database assigned to the inserted row.
 	LastInsertId() (int64, error)
 }
 
@@ -65,6 +66,7 @@ type PoolStats struct {
 // pgx-pool Postgres backend. DB.Stats() type-asserts for it and reports whether
 // stats are available.
 type StatsProvider interface {
+	// Stats returns the pool's current statistics.
 	Stats() PoolStats
 }
 
@@ -75,6 +77,8 @@ type StatsProvider interface {
 // to stay as it is, and a backend whose pool is built after New returns applies
 // them when it builds it.
 type PoolSizer interface {
+	// SizePool sets the most open and idle connections and how long one is reused;
+	// a zero leaves that setting as it is.
 	SizePool(maxOpen, maxIdle int, maxLifetime time.Duration)
 }
 
@@ -90,6 +94,8 @@ type PoolSizer interface {
 // pinned Querier keeps the backend's fast paths (the Postgres one is a
 // BulkInserter too, so BulkInsert still uses COPY).
 type ConnPinner interface {
+	// RunOnConn calls fn with a Querier bound to one connection, taken from the
+	// pool for the duration of the call, and returns fn's error.
 	RunOnConn(ctx context.Context, fn func(q Querier) error) error
 }
 

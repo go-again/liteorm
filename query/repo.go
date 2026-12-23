@@ -309,9 +309,9 @@ const (
 // to UpsertDoUpdate only: a spec with UpsertDoNothing and update columns is an
 // error from Upsert.
 type OnConflictSpec struct {
-	Columns []string
-	Update  []string
-	Action  UpsertAction
+	Columns []string     // the conflict-target columns, each one the insert writes
+	Update  []string     // the columns to overwrite; empty for the default set
+	Action  UpsertAction // what to do with a conflicting row
 }
 
 // OnConflict names the conflict-target columns. Chain DoUpdate to pick the
