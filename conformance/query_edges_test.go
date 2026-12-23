@@ -88,7 +88,7 @@ func TestEmptyCombinatorsAllBackends(t *testing.T) {
 				if _, err := query.Delete[qpItem](b.db).Filter(p).Exec(ctx); err == nil {
 					t.Errorf("Delete Filter(%s): want the WHERE-less write refusal", name)
 				}
-				if _, err := query.Update[qpItem](b.db).Set("name", "z").Filter(p).Exec(ctx); err == nil {
+				if _, err := query.Update[qpItem](b.db).Set(query.Col[string]("name").To("z")).Filter(p).Exec(ctx); err == nil {
 					t.Errorf("Update Filter(%s): want the WHERE-less write refusal", name)
 				}
 			}
@@ -99,7 +99,7 @@ func TestEmptyCombinatorsAllBackends(t *testing.T) {
 			if err != nil || n != 1 {
 				t.Errorf("Delete Filter(And(id=5, And())) = %d, %v; want 1", n, err)
 			}
-			n, err = query.Update[qpItem](b.db).Set("name", "z").Where("1 = 1").Exec(ctx)
+			n, err = query.Update[qpItem](b.db).Set(query.Col[string]("name").To("z")).Where("1 = 1").Exec(ctx)
 			if err != nil || n != 4 {
 				t.Errorf("Update Where(1 = 1) = %d, %v; want 4", n, err)
 			}

@@ -3,6 +3,7 @@ module liteorm.org/conformance
 go 1.26.0
 
 require (
+	github.com/microsoft/go-mssqldb v1.12.0
 	gosqlite.org v0.16.0
 	liteorm.org v0.15.0
 	liteorm.org/dialect/mssql v0.15.0
@@ -25,7 +26,6 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0 // indirect
 	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
-	github.com/microsoft/go-mssqldb v1.12.0 // indirect
 	github.com/ncruces/go-strftime v1.2.2 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/shopspring/decimal v1.6.0 // indirect

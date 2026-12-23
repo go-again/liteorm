@@ -45,7 +45,7 @@ func TestEmptyCombinatorsAndTheWriteGuard(t *testing.T) {
 			t.Errorf("%s: truth %d, want %d", c.name, c.p.truth, c.want)
 		}
 		_, delErr := Delete[tuser](sess).Filter(c.p).resolved()
-		_, upErr := Update[tuser](sess).Set("name", "x").Filter(c.p).resolved()
+		_, upErr := Update[tuser](sess).Set(Col[string]("name").To("x")).Filter(c.p).resolved()
 		refused := c.want == truthAlways
 		for verb, err := range map[string]error{"DELETE": delErr, "UPDATE": upErr} {
 			if refused && (err == nil || !strings.Contains(err.Error(), "whose filters match every row")) {
@@ -92,7 +92,7 @@ func TestSubqueryBuildErrorSurfaces(t *testing.T) {
 	if _, err := Delete[tuser](sess).Filter(Col[int64]("id").InQuery(typo)).resolved(); err == nil || !strings.Contains(err.Error(), "typo") {
 		t.Errorf("Delete InQuery: err = %v, want the subquery's error", err)
 	}
-	if _, err := Update[tuser](sess).Set("name", "x").Filter(Exists(locked)).resolved(); err == nil || !strings.Contains(err.Error(), "row locking") {
+	if _, err := Update[tuser](sess).Set(Col[string]("name").To("x")).Filter(Exists(locked)).resolved(); err == nil || !strings.Contains(err.Error(), "row locking") {
 		t.Errorf("Update Exists: err = %v, want the subquery's error", err)
 	}
 	// The same subquery is valid where the dialect has the clause.

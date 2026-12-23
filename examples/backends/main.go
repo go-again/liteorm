@@ -177,8 +177,7 @@ func addStock(ctx context.Context, db *liteorm.DB, id int64, attempts *atomic.In
 			return err
 		}
 		n, err := query.Update[Item](tx).
-			Set("stock", it.Stock+1).
-			Inc("version", 1).
+			Set(query.Col[int64]("stock").To(it.Stock+1), query.Col[int64]("version").Inc(1)).
 			Filter(query.Col[int64]("id").Eq(id), query.Col[int64]("version").Eq(it.Version)).
 			Exec(ctx)
 		if err != nil {

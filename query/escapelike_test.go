@@ -32,7 +32,7 @@ func TestEscapeLike(t *testing.T) {
 		{Col[string]("name").HasPrefix("[x"), "~[x%"},
 		{Col[string]("name").HasSuffix("[x"), "%~[x"},
 	} {
-		q, args := c.p.render(sqlgen.MSSQL)
+		q, args := renderFor[tuser](t, c.p, sqlgen.MSSQL)
 		if q != "[name] LIKE ? ESCAPE '~'" || len(args) != 1 || args[0] != c.want {
 			t.Errorf("rendered %s %q, want the pattern %q", q, args, c.want)
 		}

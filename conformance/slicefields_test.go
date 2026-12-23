@@ -159,7 +159,7 @@ func checkUnstorable[T any](ctx context.Context, t *testing.T, db *liteorm.DB, o
 	t.Helper()
 	before := o.n
 	_, selErr := query.Select[T](db).All(ctx)
-	_, updErr := query.Update[T](db).Set("id", 1).Where("1 = 1").Exec(ctx)
+	_, updErr := query.Update[T](db).Set(query.Col[int64]("id").To(1)).Where("1 = 1").Exec(ctx)
 	_, delErr := query.Delete[T](db).Where("1 = 1").Exec(ctx)
 	for op, err := range map[string]error{
 		"AutoMigrate":       orm.AutoMigrate[T](ctx, db),

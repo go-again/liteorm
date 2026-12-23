@@ -73,7 +73,7 @@ func TestSelectOmitsUnreadableColumns(t *testing.T) {
 func TestReturningOmitsUnreadableColumns(t *testing.T) {
 	ctx := context.Background()
 	fs := &fakeSession{d: sqlgen.Postgres}
-	if _, err := Update[permUser](fs).Set("secret", "s").Where("id = ?", 1).Returning(ctx); err != nil {
+	if _, err := Update[permUser](fs).Set(Col[string]("secret").To("s")).Where("id = ?", 1).Returning(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := fs.queries[0]; !strings.HasSuffix(got, `RETURNING "id", "name"`) {

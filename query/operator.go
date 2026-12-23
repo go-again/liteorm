@@ -10,9 +10,10 @@ import "liteorm.org/dialect"
 // the calling package chooses, never input. When feat is non-zero the predicate
 // requires that dialect Feature: on a dialect without it the query fails when it
 // is built, as Match does without FeatMatch. The column is validated against the
-// model unless it is Unvalidated.
+// model unless it is Unvalidated. v is the operator's operand, not a value of the
+// column: its type is not checked against the field, and no codec applies to it.
 func OperatorPredicate[V any](col Column[V], op string, v V, feat dialect.Feature) Predicate {
-	p := col.cmp(op, v)
+	p := col.cmp(op, v, useOperand)
 	p.feat = feat
 	return p
 }

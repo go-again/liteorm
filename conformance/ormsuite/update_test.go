@@ -76,7 +76,7 @@ func TestMultiRowUpdateBuilder(t *testing.T) {
 		mustCreate(t, &User{Name: "mass-upd", Age: int64(i)})
 	}
 	n, err := query.Update[User](DB).
-		Set("active", true).
+		Set(query.Col[bool]("active").To(true)).
 		Where("name = ? AND age < ?", "mass-upd", 2).
 		Exec(ctx)
 	if err != nil {
@@ -85,12 +85,12 @@ func TestMultiRowUpdateBuilder(t *testing.T) {
 	if n != 2 {
 		t.Errorf("multi-row update affected %d, want 2", n)
 	}
-	// SetExpr (a raw expression) over the rest.
-	if _, err := query.Update[User](DB).SetExpr("age", "age + ?", 10).Where("name = ?", "mass-upd").Exec(ctx); err != nil {
+	// ToExpr (a raw expression) over the rest.
+	if _, err := query.Update[User](DB).Set(query.Col[int]("age").ToExpr("age + ?", 10)).Where("name = ?", "mass-upd").Exec(ctx); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := orm.NewRepo[User](DB).Where("name = ?", "mass-upd").OrderBy(query.Asc(query.Col[int64]("age"))).Find(ctx)
 	if len(got) != 4 || got[0].Age != 10 {
-		t.Errorf("SetExpr ages = %v, want starting at 10", userAges(got))
+		t.Errorf("ToExpr ages = %v, want starting at 10", userAges(got))
 	}
 }

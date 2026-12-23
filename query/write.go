@@ -9,6 +9,7 @@ import (
 	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/typedarg"
 	"liteorm.org/internal/unsupported"
 )
 
@@ -19,6 +20,7 @@ import (
 type UpdateBuilder[T any] struct {
 	sess         liteorm.Session
 	up           sqlgen.Update
+	set          []Assignment
 	preds        []Predicate
 	requiredFeat dialect.Feature
 	buildErr     error
@@ -29,30 +31,14 @@ func Update[T any](sess liteorm.Session) *UpdateBuilder[T] {
 	return &UpdateBuilder[T]{sess: sess, up: sqlgen.Update{Table: tableName[T]()}, buildErr: scan.ModelError[T](sess.Dialect())}
 }
 
-// Set assigns a column to a bound value.
-func (u *UpdateBuilder[T]) Set(col string, val any) *UpdateBuilder[T] {
-	u.up.Set = append(u.up.Set, sqlgen.SetClause{Column: col, Arg: val})
+// Set adds column assignments, each built from a typed column:
+//
+//	Set(query.Col[bool]("active").To(false), query.Col[int64]("version").Inc(1))
+//
+// See Assignment for the forms.
+func (u *UpdateBuilder[T]) Set(assignments ...Assignment) *UpdateBuilder[T] {
+	u.set = append(u.set, assignments...)
 	return u
-}
-
-// SetExpr assigns a column to a raw SQL expression (which may carry "?" markers) —
-// e.g. SetExpr("views", "views + 1") or, with From, SetExpr("price", "src.price").
-func (u *UpdateBuilder[T]) SetExpr(col, sqlExpr string, args ...any) *UpdateBuilder[T] {
-	u.up.Set = append(u.up.Set, sqlgen.SetClause{Column: col, SQL: sqlExpr, Args: args})
-	return u
-}
-
-// Inc atomically increments col by `by` in the UPDATE (col = col + by) — the typed
-// form of SetExpr("col", "col + 1"), with the column quoted for the dialect so the
-// read-modify-write happens in the database. Dec decrements. The column is still
-// validated against T at build time.
-func (u *UpdateBuilder[T]) Inc(col string, by int64) *UpdateBuilder[T] {
-	return u.SetExpr(col, quoteCol(u.sess.Dialect(), col)+" + ?", by)
-}
-
-// Dec atomically decrements col by `by` (col = col - by).
-func (u *UpdateBuilder[T]) Dec(col string, by int64) *UpdateBuilder[T] {
-	return u.SetExpr(col, quoteCol(u.sess.Dialect(), col)+" - ?", by)
 }
 
 // Where adds a raw AND-joined predicate fragment ("?" markers bound by args).
@@ -67,7 +53,7 @@ func (u *UpdateBuilder[T]) Filter(preds ...Predicate) *UpdateBuilder[T] {
 	return u
 }
 
-// From adds a correlated `FROM <source>` (UPDATE … FROM), so SetExpr and the
+// From adds a correlated `FROM <source>` (UPDATE … FROM), so ToExpr and the
 // WHERE may reference the source's columns. The source is raw SQL (a table, a
 // derived table, or a VALUES list) and may carry "?" markers. Gated by
 // FeatUpdateFrom (Postgres / SQLite / SQL Server; MySQL uses UPDATE … JOIN and
@@ -88,12 +74,14 @@ func (u *UpdateBuilder[T]) resolved() (sqlgen.Update, error) {
 		return up, err
 	}
 	cols := columnSet[T]()
-	for _, s := range u.up.Set {
-		if err := unknownCol[T](cols, s.Column); err != nil {
+	up.Set = make([]sqlgen.SetClause, len(u.set))
+	for i, a := range u.set {
+		var err error
+		if up.Set[i], err = clause[T](a, up.Table, cols, d); err != nil {
 			return up, err
 		}
 	}
-	where, err := renderPreds[T](u.up.Where, u.preds, cols, d)
+	where, err := renderPreds[T](u.up.Where, u.preds, up.Table, cols, d)
 	if err != nil {
 		return up, err
 	}
@@ -164,7 +152,7 @@ func (b *DeleteBuilder[T]) resolved() (sqlgen.Delete, error) {
 		return del, b.buildErr
 	}
 	d := b.sess.Dialect()
-	where, err := renderPreds[T](b.del.Where, b.preds, columnSet[T](), d)
+	where, err := renderPreds[T](b.del.Where, b.preds, b.del.Table, columnSet[T](), d)
 	if err != nil {
 		return del, err
 	}
@@ -281,9 +269,11 @@ func (unfilteredWriteError) Unwrap() error { return ErrUnfilteredWrite }
 // outputTypes returns, on an OUTPUT dialect, the SQL type of each returned
 // column for the table variable the rows are collected in. A field whose tag
 // declares a column type with `type:` gets that type, so the value comes back
-// exactly as a plain SELECT of the column returns it; any other field gets the
-// type for the Go type of its stored value (its codec's storage type, for a
-// field with a codec). It returns nil on other dialects.
+// exactly as a plain SELECT of the column returns it; one that declares a
+// single-byte text type gets the Unicode type for text instead, which keeps the
+// characters of a column whose collation is not the database's. Any other field
+// gets the type for the Go type of its stored value (its codec's storage type,
+// for a field with a codec). It returns nil on other dialects.
 func outputTypes[T any](d dialect.Dialect, cols []string) []string {
 	if !d.Features().Has(dialect.FeatOutput) {
 		return nil
@@ -292,6 +282,8 @@ func outputTypes[T any](d dialect.Dialect, cols []string) []string {
 	for i, col := range cols {
 		goType, sqlType, ok := scan.StorageType[T](col)
 		switch {
+		case scan.ArgKind[T](d, col) == typedarg.VarChar:
+			types[i] = sqlgen.OutputColumnType(d, "string")
 		case sqlType != "":
 			types[i] = sqlType
 		case ok:

@@ -57,6 +57,23 @@ func (t truth) not() truth {
 }
 
 // Column is a typed column token. Its operators take values of type V.
+//
+// A value is bound as the model stores the column. V must be the kind of value
+// the field holds, or the query fails when it is built: a bool, a string, an
+// integer, a float, a time, bytes, or a composite (a struct, map or slice). The
+// check looks through pointers, the sql.Null types and named types, and ignores
+// an integer's width and signedness; an integer V also fits a float field. V may
+// be anything when it, or the field's type, is any or converts itself
+// (driver.Valuer, sql.Scanner).
+//
+// For a field with a codec, V is compared with the field's type, not the stored
+// one, and the value is encoded: Eq, Ne, In and NotIn compare the encoded forms,
+// so they suit a codec that encodes equal values alike. Gt, Ge, Lt and Le need a
+// codec that stores integers, such as unixtime, and are a build error for any
+// other. Like, HasPrefix, HasSuffix and Contains match the stored text.
+//
+// None of this applies to a column that is Unvalidated, or qualified (Of) with
+// another table than the query's own: its values bind as they are.
 type Column[V any] struct{ colRef }
 
 // colRef is the value-type-erased identity of a Column: its name, optional
@@ -92,6 +109,7 @@ func (c Column[V]) Of(table string) Column[V] { c.tbl = table; return c }
 //
 //	Filter(query.Col[int]("scope").Unvalidated().Le(2)) // renders "scope" <= ?
 //
+// Its values bind as they are: no type is checked and no codec applies.
 // Everything else composes as usual: operators, Of, Expr, Asc/Desc, Pluck, the
 // aggregates (SumAs…, Sum…), window functions and window ordering, and InQuery.
 func (c Column[V]) Unvalidated() Column[V] { c.unvalidated = true; return c }
@@ -118,10 +136,20 @@ func (r colRef) sql(d dialect.Dialect) string {
 	return quoteCol(d, r.tbl) + "." + quoteCol(d, r.name)
 }
 
-func (c Column[V]) cmp(op string, v V) Predicate {
+func (c Column[V]) cmp(op string, v V, use argUse) Predicate {
+	return c.binary(" "+op+" ?", c.arg(v, use))
+}
+
+// like is the predicate `col <op>` binding a pattern.
+func (c Column[V]) like(op, pattern string) Predicate {
+	return c.binary(op, Column[string](c).arg(pattern, useOperand))
+}
+
+// binary is the predicate of the column followed by op, which binds arg.
+func (c Column[V]) binary(op string, arg colArg) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			return c.sql(d) + " " + op + " ?", []any{v}
+			return c.sql(d) + op, []any{arg}
 		},
 		cols: c.validated(),
 	}
@@ -129,34 +157,27 @@ func (c Column[V]) cmp(op string, v V) Predicate {
 
 // Eq tests col = v. A NULL column matches none of Eq, Ne, Gt, Ge, Lt and Le;
 // test it with IsNull.
-func (c Column[V]) Eq(v V) Predicate { return c.cmp("=", v) }
+func (c Column[V]) Eq(v V) Predicate { return c.cmp("=", v, useEqual) }
 
 // Ne tests col <> v.
-func (c Column[V]) Ne(v V) Predicate { return c.cmp("<>", v) }
+func (c Column[V]) Ne(v V) Predicate { return c.cmp("<>", v, useEqual) }
 
 // Gt tests col > v.
-func (c Column[V]) Gt(v V) Predicate { return c.cmp(">", v) }
+func (c Column[V]) Gt(v V) Predicate { return c.cmp(">", v, useOrder) }
 
 // Ge tests col >= v.
-func (c Column[V]) Ge(v V) Predicate { return c.cmp(">=", v) }
+func (c Column[V]) Ge(v V) Predicate { return c.cmp(">=", v, useOrder) }
 
 // Lt tests col < v.
-func (c Column[V]) Lt(v V) Predicate { return c.cmp("<", v) }
+func (c Column[V]) Lt(v V) Predicate { return c.cmp("<", v, useOrder) }
 
 // Le tests col <= v.
-func (c Column[V]) Le(v V) Predicate { return c.cmp("<=", v) }
+func (c Column[V]) Le(v V) Predicate { return c.cmp("<=", v, useOrder) }
 
 // Like matches a SQL LIKE pattern. The pattern is bound verbatim, so its % and _
 // are wildcards — use HasPrefix/HasSuffix/Contains when you want a literal needle
 // with its wildcards escaped.
-func (c Column[V]) Like(pattern string) Predicate {
-	return Predicate{
-		render: func(d dialect.Dialect) (string, []any) {
-			return c.sql(d) + " LIKE ?", []any{pattern}
-		},
-		cols: c.validated(),
-	}
-}
+func (c Column[V]) Like(pattern string) Predicate { return c.like(" LIKE ?", pattern) }
 
 // HasPrefix matches a column that starts with the literal prefix. Any LIKE
 // metacharacter (%, _, and [ on SQL Server) in the needle is escaped so it
@@ -174,12 +195,7 @@ func (c Column[V]) HasSuffix(suffix string) Predicate { return c.likeEsc("%" + e
 func (c Column[V]) Contains(sub string) Predicate { return c.likeEsc("%" + escapeLike(sub) + "%") }
 
 func (c Column[V]) likeEsc(pattern string) Predicate {
-	return Predicate{
-		render: func(d dialect.Dialect) (string, []any) {
-			return c.sql(d) + ` LIKE ? ESCAPE '~'`, []any{pattern}
-		},
-		cols: c.validated(),
-	}
+	return c.like(` LIKE ? ESCAPE '~'`, pattern)
 }
 
 // escapeLike escapes the LIKE metacharacters %, _ and [ (and the escape char ~) so
@@ -243,7 +259,7 @@ func (c Column[V]) inList(op string, vs []V) Predicate {
 					b.WriteString(", ")
 				}
 				b.WriteByte('?')
-				args[i] = v
+				args[i] = c.arg(v, useEqual)
 			}
 			b.WriteByte(')')
 			return b.String(), args
