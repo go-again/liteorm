@@ -94,7 +94,7 @@ func TestRawScalarErrors(t *testing.T) {
 // as a row by Returning.
 func TestReturningOfScannerModel(t *testing.T) {
 	sess := resultSession([]string{"x", "y"}, []any{int64(1), int64(2)})
-	got, err := Update[point](sess).SetExpr("x", "1").Where("y = 2").Returning(context.Background())
+	got, err := Update[point](sess).Set(Col[int64]("x").ToExpr("1")).Where("y = 2").Returning(context.Background())
 	if err != nil || !slices.Equal(got, []point{{1, 2}}) {
 		t.Errorf("Returning = %v, %v", got, err)
 	}

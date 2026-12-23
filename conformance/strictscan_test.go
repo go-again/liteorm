@@ -116,7 +116,7 @@ func TestStrictScanAllBackends(t *testing.T) {
 					t.Errorf("Raw of a scalar: %v", err)
 				}
 				if f := db.Dialect().Features(); f.Has(dialect.FeatReturning) || f.Has(dialect.FeatOutput) {
-					if got, err := query.Update[shelf](db).SetExpr("name", "'z'").Where("id = ?", s.ID).Returning(ctx); err != nil || len(got) != 1 {
+					if got, err := query.Update[shelf](db).Set(query.Col[string]("name").ToExpr("'z'")).Where("id = ?", s.ID).Returning(ctx); err != nil || len(got) != 1 {
 						t.Errorf("Returning = %+v, %v", got, err)
 					}
 				}

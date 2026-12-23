@@ -52,7 +52,7 @@ func TestStrictScan(t *testing.T) {
 		return err
 	}
 	returning := func(s strictSession) error {
-		_, err := Update[strictRow](s).SetExpr("name", "'a'").Where("id = 1").Returning(ctx)
+		_, err := Update[strictRow](s).Set(Col[string]("name").ToExpr("'a'")).Where("id = 1").Returning(ctx)
 		return err
 	}
 	pluck := func(s strictSession) error {
