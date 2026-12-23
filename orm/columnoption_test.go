@@ -2,8 +2,11 @@ package orm
 
 import (
 	"database/sql"
+	"net/netip"
 	"strings"
 	"testing"
+
+	"liteorm.org/internal/sqlgen"
 )
 
 type coTyped struct {
@@ -67,5 +70,28 @@ func TestSliceOfScannersIsAColumn(t *testing.T) {
 	s, err := SchemaOf[coNulls]()
 	if err != nil || len(s.Relations) != 0 || len(s.Fields) != 2 || s.Fields[1].Column != "names" {
 		t.Errorf("schema = %+v, %v; want the columns id and names", s, err)
+	}
+}
+
+type coNative struct {
+	Addr   netip.Addr `orm:"addr,pk"`
+	Subnet *netip.Prefix
+	Typed  netip.Prefix `orm:"typed,type:inet"`
+	Peers  []netip.Addr
+	Text   netip.Addr `orm:"text,codec:json"`
+}
+
+// TestNativeColumnTypes: a field of a type the dialect stores by itself gets the
+// dialect's column type for it, unless its tag declares one or names a codec.
+func TestNativeColumnTypes(t *testing.T) {
+	s, err := SchemaOf[coNative]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ddl := createTableSQL(s, sqlgen.Postgres, nil)
+	for _, want := range []string{`"addr" INET PRIMARY KEY`, `"subnet" CIDR`, `"typed" inet`, `"peers" INET[]`, `"text" TEXT`} {
+		if !strings.Contains(ddl, want) {
+			t.Errorf("DDL lacks %s:\n%s", want, ddl)
+		}
 	}
 }

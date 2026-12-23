@@ -92,6 +92,7 @@ type Field struct {
 	createUnit scan.AutoTimeUnit // the unit an integer AutoCreate field is stamped in
 	updateUnit scan.AutoTimeUnit // the unit an integer AutoUpdate field is stamped in
 	sqlType    string            // explicit type override (orm/gorm "type:"), else dialect-derived
+	goType     reflect.Type      // the Go field's type
 	dialField  dialect.Field
 	indexDecls []indexDecl // index memberships from the tag, grouped by resolveIndexes
 	idxErr     error       // an index tag that can't be honoured, surfaced by resolveIndexes
@@ -149,19 +150,21 @@ type Schema struct {
 	// implies on its column.
 	Indexes []Index
 
-	// arrayOnly is the first slice or fixed-size array field with no codec, which
-	// only a backend with native array columns stores; see storableOn.
-	arrayOnly error
+	// unstorable are the fields that only some backends store as they are; see
+	// storableOn.
+	unstorable []*scan.UnstorableError
 }
 
-// storableOn returns the error that makes s unusable on sess's backend: a slice or
-// fixed-size array field with no codec, where the backend has no native array
-// columns.
+// storableOn returns the error that makes s unusable on sess's backend: a field
+// with no codec whose type the backend has no column for, such as a slice where
+// there are no native array columns.
 func (s *Schema) storableOn(sess liteorm.Session) error {
-	if s.arrayOnly == nil || sess.Dialect().Features().Has(dialect.FeatArray) {
-		return nil
+	for _, ue := range s.unstorable {
+		if !ue.StoredOn(sess.Dialect()) {
+			return fmt.Errorf("orm: model %s: %w", s.Type.Name(), ue)
+		}
 	}
-	return s.arrayOnly
+	return nil
 }
 
 // CreateColumns returns the columns an insert writes: every writable field that
@@ -299,10 +302,8 @@ func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) erro
 			continue
 		}
 		ci, err := scan.ResolveModelColumn(s.Type, sf)
-		if ue, ok := errors.AsType[*scan.UnstorableError](err); ok && ue.NativeArray() {
-			if s.arrayOnly == nil {
-				s.arrayOnly = fmt.Errorf("orm: model %s: %w", s.Type.Name(), err)
-			}
+		if ue, ok := errors.AsType[*scan.UnstorableError](err); ok && ue.SomeBackend() {
+			s.unstorable = append(s.unstorable, ue)
 			err = nil
 		}
 		if err != nil {
@@ -405,6 +406,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		NoMigrate:  m.noMigrate,
 		Codec:      ci.Codec,
 		sqlType:    m.typeOverride,
+		goType:     sf.Type,
 		indexDecls: m.indexes,
 		idxErr:     m.indexErr,
 		dialField: dialect.Field{

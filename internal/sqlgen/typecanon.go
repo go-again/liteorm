@@ -93,6 +93,7 @@ var (
 		"timestamp without time zone": "timestamp", "timestamp": "timestamp",
 		"date": "date", "time": "time",
 		"json": "json", "jsonb": "jsonb", "uuid": "uuid",
+		"inet": "inet", "cidr": "cidr",
 	}
 	mysqlTypeCanon = map[string]string{
 		"bigint": "bigint",

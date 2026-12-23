@@ -71,8 +71,8 @@ func HoldsNullOf(t reflect.Type, col string) bool {
 }
 
 // readsNull reports whether NULL can be read into the field f: a pointer, a
-// slice, a map, an interface or a type that scans itself (the sql.Null types). A
-// codec decides instead of the type of its field
+// slice, a map, an interface, a type that scans itself (the sql.Null types), a
+// netip.Addr or a netip.Prefix. A codec decides instead of the type of its field
 // when it is a codec.NullDecoder, and stands between the field and the driver
 // otherwise, so that of the types that scan themselves only the sql.Null ones,
 // whose zero value is NULL, read it.
@@ -85,7 +85,7 @@ func (p *plan) readsNull(f *field) bool {
 		_, ok := nullDecoder(f.codec)
 		return ok
 	}
-	return reflect.PointerTo(t).Implements(scannerType)
+	return valueStructs[t].zeroIsNull || reflect.PointerTo(t).Implements(scannerType)
 }
 
 // zeroIsNull reports whether the zero value of t stands for NULL whoever scans

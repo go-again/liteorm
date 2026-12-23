@@ -78,8 +78,8 @@ func TestNamedStructFieldIsAColumn(t *testing.T) {
 		if !ok {
 			continue
 		}
-		if ue.NativeArray() != array {
-			t.Errorf("%s: NativeArray = %v, want %v", sf.Name, ue.NativeArray(), array)
+		if ue.SomeBackend() != array {
+			t.Errorf("%s: SomeBackend = %v, want %v", sf.Name, ue.SomeBackend(), array)
 		}
 		for _, want := range []string{"field " + sf.Name + ":", sf.Type.String(), "codec:json"} {
 			if !strings.Contains(err.Error(), want) {
