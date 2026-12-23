@@ -31,7 +31,9 @@ type Tx struct {
 	sc   *sql.Conn
 	// saved holds each object-id field OpenWriterTx, WriteFromTx or DropTx may change,
 	// with its value before the first change, so a rollback can put it back.
-	saved map[*orm.LOB]savedID
+	// tracked lists the fields in the order they were first changed.
+	saved   map[*orm.LOB]savedID
+	tracked []*orm.LOB
 }
 
 // savedID is an object-id field's value before the transaction changed it, and
@@ -54,6 +56,7 @@ func track(tx *Tx, rv reflect.Value, b binding) {
 	tx.saved[field] = savedID{prev: *field, stored: func(ctx context.Context, sess liteorm.Session) (int64, error) {
 		return storedID(ctx, sess, rv, b)
 	}}
+	tx.tracked = append(tx.tracked, field)
 }
 
 // restore puts every tracked field back to its value before the transaction.
@@ -68,7 +71,8 @@ func (tx *Tx) restore() {
 // changed is not what its row holds. One field settles it, since the
 // transaction is atomic. It is false when the rows can't be read.
 func (tx *Tx) notCommitted(ctx context.Context, sess liteorm.Session) bool {
-	for field, s := range tx.saved {
+	for _, field := range tx.tracked {
+		s := tx.saved[field]
 		if *field == s.prev {
 			continue
 		}
