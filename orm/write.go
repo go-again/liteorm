@@ -332,9 +332,9 @@ func (r *Repo[T]) Updates(ctx context.Context, v *T, cols ...string) error {
 // non-RETURNING dialect inserts the batch without reading keys back). Each chunk
 // is one multi-row INSERT — far fewer round trips than Create per row. A
 // batchSize <= 0 means one batch for all of vs. Either way a batch is capped so
-// its statement binds at most 900 values (900 / written columns rows), which
-// keeps it under every backend's bind-variable limit. A nil element is an error,
-// reported before anything is written.
+// its statement stays within the dialect's insert limits: 900 bound values on
+// SQLite, 10,000 on Postgres and MySQL, and 2,000 and at most 1,000 rows on SQL
+// Server. A nil element is an error, reported before anything is written.
 //
 // The call is all or nothing. On a *liteorm.DB, when vs takes more than one
 // statement (a hook-synced search sidecar's included), every batch runs in one
@@ -363,7 +363,7 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 	if err != nil {
 		return err
 	}
-	batchSize = sqlgen.RowsPerInsert(batchSize, len(vs), len(cols))
+	batchSize = sqlgen.RowsPerInsert(r.sess.Dialect(), batchSize, len(vs), len(cols))
 	// A row with no written column is inserted one statement at a time.
 	multi := len(vs) > batchSize || (len(cols) == 0 && len(vs) > 1)
 	return r.withSidecars(ctx, s, vs, multi, func(r *Repo[T]) error {

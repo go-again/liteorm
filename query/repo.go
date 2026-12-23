@@ -67,7 +67,7 @@ func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
 		return err
 	}
 	// Fallback: chunked multi-row VALUES (bounded to stay under bind-var limits).
-	maxRows := sqlgen.RowsPerInsert(0, len(vs), len(cols))
+	maxRows := sqlgen.RowsPerInsert(r.sess.Dialect(), 0, len(vs), len(cols))
 	if len(cols) == 0 {
 		maxRows = 1 // an INSERT of defaults writes one row
 	}
