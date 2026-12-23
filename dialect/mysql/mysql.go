@@ -24,11 +24,14 @@ import (
 
 // Open opens a MySQL database for the given DSN and returns a liteorm.DB on the
 // MySQL dialect. It works with MariaDB and MySQL servers of any version: Open
-// asks the server once whether it has functional indexes (MySQL 8.0.13+), and on
-// a server without them the dialect does not advertise
-// dialect.FeatFunctionalIndex — so AutoMigrate builds a soft-delete model's
-// unique index as a plain unique index, and index introspection doesn't read
-// the missing information_schema.STATISTICS.EXPRESSION column.
+// asks the server what it has, and the dialect follows. On a server without
+// functional indexes (MariaDB, MySQL before 8.0.13) the dialect does not
+// advertise dialect.FeatFunctionalIndex, so AutoMigrate builds a soft-delete
+// model's unique index as a plain unique index, and index introspection doesn't
+// read the missing information_schema.STATISTICS.EXPRESSION column. On one
+// without FOR SHARE (MariaDB, MySQL before 8.0) a shared row lock is spelled LOCK
+// IN SHARE MODE, and on one where JSON is an alias of LONGTEXT (MariaDB) a json
+// column and the longtext the catalog reports for it compare as one type.
 //
 // Open always enables the driver's clientFoundRows option, overriding a
 // clientFoundRows=false in dsn: a write's rows affected is the number of rows
@@ -60,12 +63,12 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 		_ = db.Close()
 		return nil, err
 	}
-	d, probeErr := probeDialect(db.QueryRowContext(ctx, serverProbeQuery).Scan)
+	d, probeErr := probeDialect(serverProbes(ctx, db))
 	out := liteorm.New(sqladapter.NewPool(db, sqladapter.Config{Dialect: d, Normalize: normalizeError, Args: bindZeroTime(cfg.Loc)}), d, opts...)
 	if probeErr != nil {
 		// Warn, not debug: on a server that does have functional indexes this
 		// makes AutoMigrate build stricter soft-delete unique indexes.
-		out.Logger().WarnContext(ctx, "mysql: server capability probe failed; assuming no functional indexes, so soft-delete unique indexes cover all rows", "err", probeErr)
+		out.Logger().WarnContext(ctx, "mysql: server capability probe failed; assuming what it didn't report is missing (without functional indexes, soft-delete unique indexes cover all rows)", "err", probeErr)
 	}
 	return out, nil
 }
@@ -112,39 +115,95 @@ func parseDSN(dsn string) (*driver.Config, error) {
 	return cfg, nil
 }
 
-// probeDialect picks the dialect variant from the result of serverProbeQuery,
-// read through scan. A failed probe never fails Open: it returns the variant
-// without functional indexes (valid on every server, but stricter for
-// soft-delete unique indexes) along with the error, which Open logs at warn
-// level.
-func probeDialect(scan func(dest ...any) error) (dialect.Dialect, error) {
-	var hasExpression int
-	var version string
-	if err := scan(&hasExpression, &version); err != nil {
-		return sqlgen.MySQLWithoutFunctionalIndexes, err
-	}
-	return dialectFor(hasExpression > 0, version), nil
+// probes are the questions probeDialect asks a server.
+type probes struct {
+	// functionalIndexes: the server has functional key parts.
+	functionalIndexes func() (bool, error)
+	// forShare: a locking read may be spelled FOR SHARE.
+	forShare func() (bool, error)
+	// jsonType: JSON is a type of its own, not an alias of LONGTEXT.
+	jsonType func() (bool, error)
 }
 
-// serverProbeQuery yields whether information_schema.STATISTICS has the
+// serverProbes asks the server behind db.
+func serverProbes(ctx context.Context, db *sql.DB) probes {
+	return probes{
+		functionalIndexes: func() (bool, error) {
+			var hasExpression int
+			var version string
+			if err := db.QueryRowContext(ctx, functionalIndexQuery).Scan(&hasExpression, &version); err != nil {
+				return false, err
+			}
+			return hasFunctionalIndexes(hasExpression > 0, version), nil
+		},
+		forShare: func() (bool, error) {
+			if err := db.QueryRowContext(ctx, "SELECT 1 FROM DUAL FOR SHARE").Scan(new(int)); err != nil {
+				return lacks(err, erParseError)
+			}
+			return true, nil
+		},
+		jsonType: func() (bool, error) {
+			rows, err := db.QueryContext(ctx, "SELECT JSON_ARRAY()")
+			if err != nil {
+				return lacks(err, erNoSuchFunction)
+			}
+			defer func() { _ = rows.Close() }()
+			types, err := rows.ColumnTypes()
+			if err != nil {
+				return false, err
+			}
+			return types[0].DatabaseTypeName() == "JSON", rows.Close()
+		},
+	}
+}
+
+// lacks is a probe's answer when its statement failed with err: a server error
+// numbered missing says the server doesn't have what was asked about, and any
+// other error leaves that unknown.
+func lacks(err error, missing uint16) (bool, error) {
+	var my *driver.MySQLError
+	if errors.As(err, &my) && my.Number == missing {
+		return false, nil
+	}
+	return false, err
+}
+
+// probeDialect picks the dialect for the server p asks. A server with functional
+// indexes (MySQL 8.0.13+) has the rest too, so it is asked nothing more. A failed
+// probe never fails Open: the dialect then lacks what the probe asked about,
+// which is valid on every server but stricter for soft-delete unique indexes,
+// and the error is returned with it, for Open to log at warn level.
+func probeDialect(p probes) (dialect.Dialect, error) {
+	functional, err := p.functionalIndexes()
+	if functional {
+		return sqlgen.MySQL, nil
+	}
+	forShare, shareErr := p.forShare()
+	jsonType, jsonErr := p.jsonType()
+	return sqlgen.MySQLFor(sqlgen.MySQLServer{
+		NoFunctionalIndexes: true,
+		NoForShare:          !forShare,
+		NoJSONType:          !jsonType,
+	}), errors.Join(err, shareErr, jsonErr)
+}
+
+// functionalIndexQuery yields whether information_schema.STATISTICS has the
 // EXPRESSION column (added in MySQL 8.0.13 with functional key parts) and the
 // server version string.
-const serverProbeQuery = `SELECT (SELECT COUNT(*) FROM information_schema.columns
+const functionalIndexQuery = `SELECT (SELECT COUNT(*) FROM information_schema.columns
 	WHERE table_schema = 'information_schema' AND table_name = 'STATISTICS' AND column_name = 'EXPRESSION'), VERSION()`
 
-// dialectFor picks the MySQL dialect variant for a server: the full one when it
-// reports STATISTICS.EXPRESSION and is not MariaDB (which has no functional
-// indexes), else the variant without functional indexes.
-func dialectFor(hasExpression bool, version string) dialect.Dialect {
-	if hasExpression && !strings.Contains(strings.ToLower(version), "mariadb") {
-		return sqlgen.MySQL
-	}
-	return sqlgen.MySQLWithoutFunctionalIndexes
+// hasFunctionalIndexes reports whether a server has functional key parts: it
+// reports STATISTICS.EXPRESSION and is not MariaDB, which has none either way.
+func hasFunctionalIndexes(hasExpression bool, version string) bool {
+	return hasExpression && !strings.Contains(strings.ToLower(version), "mariadb")
 }
 
 // MySQL and MariaDB server error numbers liteorm classifies.
 const (
 	erDupEntry             = 1062
+	erParseError           = 1064
+	erNoSuchFunction       = 1305
 	erNoReferencedRow      = 1452 // child row with no parent
 	erRowIsReferenced      = 1451 // parent row still referenced
 	erBadNull              = 1048
@@ -152,6 +211,7 @@ const (
 	erCheckViolated        = 3819 // MySQL 8
 	erMariaDBCheckViolated = 4025
 	erLockDeadlock         = 1213 // InnoDB rolled the transaction back
+	erCheckRead            = 1020 // MariaDB: the row changed after the transaction's snapshot; only the statement failed
 	erLockWaitTimeout      = 1205 // only the statement failed
 	erLockNowait           = 3572 // NOWAIT lock not acquired; only the statement failed
 	erReadOnlyTransaction  = 1792 // a write in a read-only transaction
@@ -170,6 +230,7 @@ var sentinelByNumber = map[uint16]error{
 	erCheckViolated:        liteorm.ErrCheck,
 	erMariaDBCheckViolated: liteorm.ErrCheck,
 	erLockDeadlock:         liteorm.ErrDeadlock,
+	erCheckRead:            liteorm.ErrSerialization,
 	erLockWaitTimeout:      liteorm.ErrLockTimeout,
 	erLockNowait:           liteorm.ErrLockTimeout,
 	erReadOnlyTransaction:  liteorm.ErrReadOnly,

@@ -49,7 +49,7 @@ Not every backend can produce every sentinel. Test for the ones relevant to your
 | `ErrNotNull` | `SQLITE_CONSTRAINT_NOTNULL` | `23502` | `1048`, `1364` | `515` |
 | `ErrCheck` | `SQLITE_CONSTRAINT_CHECK` | `23514` | `3819`, MariaDB `4025` | `547` (a CHECK conflict) |
 | `ErrDeadlock` | — | `40P01` | `1213` | `1205` |
-| `ErrSerialization` | `SQLITE_BUSY_SNAPSHOT` | `40001` | — | `3960`, `3961` |
+| `ErrSerialization` | `SQLITE_BUSY_SNAPSHOT` | `40001` | —, MariaDB `1020` | `3960`, `3961` |
 | `ErrLockTimeout` | `SQLITE_BUSY`, `SQLITE_LOCKED` | `55P03` | `1205`, `3572` | `1222` |
 | `ErrReadOnly` | `SQLITE_READONLY` and its extended codes | `25006` | `1792`, `1836`, `1874`, `1290` (`--read-only`, `--super-read-only`) | `3906` |
 
@@ -58,6 +58,8 @@ SQLite reports a busy database in two ways. `SQLITE_BUSY_SNAPSHOT` means a trans
 MySQL reports a NOT NULL column left out of an INSERT, when it has no default, as `1364` in strict mode (the default) and a NULL written to one as `1048`; both are `ErrNotNull`. SQL Server reports a foreign-key and a check conflict with the same number, `547`, and tells them apart only in the message: LiteORM reads the constraint kind from the T-SQL keyword the message names it by (`FOREIGN KEY` or `REFERENCE`, `CHECK`), which stays untranslated in every server language, ignoring the quoted constraint, table and column names.
 
 On SQL Server, `ErrSerialization` comes from a transaction under `SNAPSHOT` isolation: `3960` means it tried to update a row that another transaction changed and committed after the snapshot began, and `3961` means another transaction changed the definition of a table it reads. SQL Server rolls the transaction back in both cases; run the whole transaction again.
+
+On MariaDB, `ErrSerialization` means a transaction tried to change or lock a row that another transaction changed and committed after the first one's snapshot was taken (`1020`, "Record has changed since last read"). MariaDB checks for this at its default isolation level while `innodb_snapshot_isolation` is on, which is the default in its current releases; MySQL applies the change to the row's latest version instead. Only the statement fails and the transaction stays open; roll it back before you retry.
 
 `ErrLockTimeout` covers both a lock wait that outlasted the connection's timeout (Postgres `lock_timeout`, MySQL `innodb_lock_wait_timeout`, SQL Server `LOCK_TIMEOUT`, SQLite `busy_timeout`) and a `NOWAIT` locking read that found the row taken. On MySQL and SQL Server only the statement fails and the transaction stays open; roll it back before you retry.
 

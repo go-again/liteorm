@@ -32,12 +32,29 @@ var (
 	MySQL    dialect.Dialect = mysqlDialect{}
 	MSSQL    dialect.Dialect = mssqlDialect{}
 	// MySQLWithoutFunctionalIndexes is the MySQL dialect for a server without
-	// functional key parts or information_schema.STATISTICS.EXPRESSION — MariaDB
-	// and MySQL before 8.0.13. It renders the same SQL as MySQL but does not
-	// advertise dialect.FeatFunctionalIndex, and its index-definition query
-	// doesn't read the EXPRESSION column.
-	MySQLWithoutFunctionalIndexes dialect.Dialect = mysqlDialect{noFunctionalIndexes: true}
+	// functional key parts or information_schema.STATISTICS.EXPRESSION: MySQL
+	// just before 8.0.13. It renders the same SQL as MySQL but does not advertise
+	// dialect.FeatFunctionalIndex, and its index-definition query doesn't read the
+	// EXPRESSION column. MySQLFor describes a server that lacks more, such as
+	// MariaDB.
+	MySQLWithoutFunctionalIndexes dialect.Dialect = mysqlDialect{NoFunctionalIndexes: true}
 )
+
+// MySQLServer says what a MySQL-family server lacks. The zero value is MySQL
+// 8.0.13 and later.
+type MySQLServer struct {
+	// NoFunctionalIndexes: no functional key parts, and no
+	// information_schema.STATISTICS.EXPRESSION.
+	NoFunctionalIndexes bool
+	// NoForShare: a shared row lock is LOCK IN SHARE MODE, not FOR SHARE.
+	NoForShare bool
+	// NoJSONType: JSON is an alias of LONGTEXT, which is the type the catalog
+	// reports for a JSON column.
+	NoJSONType bool
+}
+
+// MySQLFor returns the MySQL dialect for a server that lacks what s says.
+func MySQLFor(s MySQLServer) dialect.Dialect { return mysqlDialect(s) }
 
 // quoteWith quotes ident using the given quote bytes, doubling an embedded
 // close byte (so ] -> ]] for brackets, " -> "" for double quotes, and a
@@ -559,9 +576,8 @@ func postgresType(f *dialect.Field) string {
 
 // --- MySQL ----------------------------------------------------------------
 
-// mysqlDialect renders MySQL SQL. noFunctionalIndexes marks a server without
-// functional key parts (MariaDB, MySQL before 8.0.13).
-type mysqlDialect struct{ noFunctionalIndexes bool }
+// mysqlDialect renders MySQL SQL for the server it describes.
+type mysqlDialect MySQLServer
 
 func (mysqlDialect) Name() string { return "mysql" }
 func (d mysqlDialect) Features() dialect.Feature {
@@ -571,8 +587,11 @@ func (d mysqlDialect) Features() dialect.Feature {
 		dialect.FeatAddColumnKeyword | dialect.FeatOffsetRequiresLimit |
 		dialect.FeatHashComment | dialect.FeatExecutableComment | dialect.FeatAlterTableIndexes |
 		dialect.FeatCompoundRowLock | dialect.FeatIntegerAvgIsDecimal
-	if !d.noFunctionalIndexes {
+	if !d.NoFunctionalIndexes {
 		f |= dialect.FeatFunctionalIndex
+	}
+	if d.NoForShare {
+		f |= dialect.FeatLockInShareMode
 	}
 	return f
 }
@@ -639,7 +658,7 @@ func (mysqlDialect) IndexesQuery(table string) string {
 // EXPRESSION column, and expr is always NULL.
 func (d mysqlDialect) IndexDefinitionsQuery(table string) string {
 	expr := "expression"
-	if d.noFunctionalIndexes {
+	if d.NoFunctionalIndexes {
 		expr = "NULL"
 	}
 	return `SELECT index_name AS name, seq_in_index AS seq, column_name AS col, ` + expr + ` AS expr,

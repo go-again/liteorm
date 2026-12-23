@@ -99,9 +99,9 @@ func compoundLockAdvice(d dialect.Dialect) string {
 // selects from.
 func (b *SelectBuilder[T]) ForUpdate() *SelectBuilder[T] { return b.lock(sqlgen.LockUpdate) }
 
-// ForShare takes a shared lock on the selected rows (FOR SHARE): other
-// transactions can read and share-lock them but not update them. It is gated
-// like ForUpdate.
+// ForShare takes a shared lock on the selected rows (FOR SHARE, or LOCK IN SHARE
+// MODE on a dialect with FeatLockInShareMode): other transactions can read and
+// share-lock them but not update them. It is gated like ForUpdate.
 func (b *SelectBuilder[T]) ForShare() *SelectBuilder[T] { return b.lock(sqlgen.LockShare) }
 
 func (b *SelectBuilder[T]) lock(strength sqlgen.LockStrength) *SelectBuilder[T] {

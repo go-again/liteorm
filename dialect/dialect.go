@@ -233,6 +233,10 @@ const (
 	// averages the column as a double. Unlike [FeatAggregateInColumnType] it says
 	// nothing about SUM, which widens.
 	FeatIntegerAvgIsDecimal
+	// FeatLockInShareMode: a shared row lock is spelled LOCK IN SHARE MODE, with
+	// the same wait policies after it (MariaDB, MySQL before 8.0). Without it a
+	// dialect with FeatRowLocking spells one FOR SHARE.
+	FeatLockInShareMode
 )
 
 // Has reports whether f includes all of the given feature bits.

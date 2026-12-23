@@ -25,8 +25,9 @@ var (
 	// (Postgres 40P01, MySQL 1213, SQL Server 1205). Retryable.
 	ErrDeadlock = errors.New("liteorm: deadlock detected")
 	// ErrSerialization: the database could not order this transaction with a
-	// concurrent one (Postgres 40001, SQL Server 3960 and 3961,
-	// SQLite SQLITE_BUSY_SNAPSHOT). Retryable.
+	// concurrent one (Postgres 40001, MariaDB 1020, SQL Server 3960 and 3961,
+	// SQLite SQLITE_BUSY_SNAPSHOT). Retryable. On MariaDB only the statement
+	// fails; the transaction stays open, so roll it back before retrying.
 	ErrSerialization = errors.New("liteorm: serialization failure")
 	// ErrLockTimeout: a statement gave up waiting for a lock another
 	// transaction holds — the connection's lock timeout ran out, or a NOWAIT
