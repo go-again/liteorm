@@ -102,6 +102,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `CREATE TABLE IF NOT EXISTS` | `FeatCreateTableIfNotExists` | yes | yes | yes | — |
 | Partial index (`WHERE`) | `FeatPartialIndex` | yes | yes | — | yes |
 | Functional index key parts | `FeatFunctionalIndex` | yes | yes | 8.0.13+ (not MariaDB) | — |
+| Descending index columns | `FeatDescendingIndex` | yes | yes | 8.0+, MariaDB 10.8+ | yes |
 | `DROP INDEX … ON <table>` | `FeatDropIndexOnTable` | — | — | yes | yes |
 | `ALTER TABLE … DROP`/`ADD CONSTRAINT` for UNIQUE constraints | `FeatAlterUniqueConstraint` | — (rebuild) | yes | — (unique index) | yes |
 | Several index changes in one `ALTER TABLE` | `FeatAlterTableIndexes` | — | — | yes | — |
@@ -130,6 +131,7 @@ A few notes on reading this table:
 - **Row locking** — `FOR UPDATE`/`FOR SHARE` (with optional `SKIP LOCKED`/`NOWAIT`) on Postgres and MySQL, and table hints on SQL Server, where a lock covers one table; SQLite has no row locks. On a `UNION` compound MySQL and SQL Server take a lock (`FeatCompoundRowLock`); see [pessimistic locking](../guides/concurrency.md#pessimistic-locking) for the Postgres form and for what differs on SQL Server.
 - **Partial and functional indexes** (`FeatPartialIndex`, `FeatFunctionalIndex`) — a soft-delete model's unique index is a partial index where the dialect has them, else a functional one, else (MariaDB, MySQL before 8.0.13, detected by `mysql.Open`) a plain unique index over all rows; see [soft delete](../guides/soft-delete.md#mariadb-and-mysql-before-8013-a-soft-deleted-value-cant-be-reused).
 - **INTERSECT / EXCEPT** — SQLite, Postgres, and SQL Server; left off MySQL (supported only since 8.0.31). **LATERAL** and **`DISTINCT ON`** are Postgres-only; **`UPDATE … FROM`** is everywhere except MySQL (which uses `UPDATE … JOIN`).
+- **Descending indexes** (`FeatDescendingIndex`) — `mysql.Open` detects them. A server without them accepts `DESC` and builds the column ascending, so a model that declares a [descending column](../guides/indexes-constraints.md#descending-columns) is an error there, before any DDL runs.
 - **LISTEN/NOTIFY** — Postgres-only; see [Postgres features](../guides/postgres.md).
 
 ### MariaDB
@@ -137,6 +139,7 @@ A few notes on reading this table:
 `mysql.Open` works with a MariaDB server: it asks the server what it has, and the dialect advertises that. `Dialect.Name()` is `"mysql"` on both, so test for a feature, not for the name. This is where MariaDB differs from MySQL:
 
 - **No functional indexes** (`FeatFunctionalIndex` is off), and like MySQL no partial ones. A soft-delete model's unique index covers all rows, so [a soft-deleted value can't be reused](../guides/soft-delete.md#mariadb-and-mysql-before-8013-a-soft-deleted-value-cant-be-reused), and an index with a `where:` predicate is refused before any DDL runs.
+- **Descending index columns** need MariaDB 10.8 (`FeatDescendingIndex` is off before it).
 - **No `FOR SHARE`** (`FeatLockInShareMode` is on). `ForShare()` renders `LOCK IN SHARE MODE`, with `SKIP LOCKED` or `NOWAIT` after it as usual. Before 10.6 there is no `SKIP LOCKED` either (`FeatSkipLocked` is off), and `SkipLocked()` is a build error.
 - **No JSON type.** `JSON` is an alias of `LONGTEXT` with a validity check. A `type:json` field works, and `Diff` counts the `longtext` the catalog reports as the same type; text that isn't valid JSON fails with `liteorm.ErrCheck`.
 - **Conflicting updates are refused.** At the default isolation level, with `innodb_snapshot_isolation` on (the default in current releases), changing or locking a row that another transaction changed since your snapshot fails with `liteorm.ErrSerialization`, where MySQL works on the row's latest version. It is retryable, so run read-then-write transactions through [`TransactionRetry`](../guides/transactions.md).

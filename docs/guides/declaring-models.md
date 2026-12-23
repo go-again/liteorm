@@ -86,8 +86,8 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `default:X` | column default `X` |
 | `check:EXPR` | a `CHECK` constraint |
 | `unique` | unique constraint / index on the column |
-| `index` | index the column (`index:name` for an explicit index name; fields sharing a name form one [composite index](indexes-constraints.md#composite-indexes), ordered by `index:name:priority`) |
-| `uniqueindex` | unique index on the column (`uniqueindex:name[:priority]` for a named, possibly composite, unique index) |
+| `index` | index the column (`index:name` for an explicit index name; fields sharing a name form one [composite index](indexes-constraints.md#composite-indexes), ordered by `index:name:priority`); a last `:desc` makes the column [descending](indexes-constraints.md#descending-columns), as in `index:name:desc` or `index::desc` |
+| `uniqueindex` | unique index on the column (`uniqueindex:name[:priority][:desc]` for a named, possibly composite, unique index) |
 | `nomigrate` | a column `AutoMigrate` never creates — read and written as usual, for a column managed outside it (a generated column, one owned by another tool); `Diff` and `GenerateMigration` never add, drop or retype it. It can't be the primary key or the soft-delete column, or carry an index; a [large-object](large-objects.md) field or a [search index](sqlite-search.md) over it works once the column exists |
 | **Reading and writing** | |
 | `autocreatetime` | stamp to now on Create (`autocreatetime:milli` / `:nano` on an integer field: the Unix time in milliseconds / nanoseconds); see [timestamp stamping](#timestamp-stamping) |

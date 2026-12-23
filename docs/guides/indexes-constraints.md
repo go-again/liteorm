@@ -13,6 +13,7 @@ Every constraint below is a column tag — an option in the comma-separated `orm
 | a unique column | `unique` |
 | a non-unique secondary index | `index` (or `index:name` to name it) |
 | a composite index | the same `index:name` on each field (`uniqueindex:name` for a unique one) |
+| a descending index column | `index::desc`, or `index:name:desc` to name the index ([descending columns](#descending-columns)) |
 | a `NOT NULL` column | `notnull` |
 | a `CHECK` constraint | `check:EXPR` |
 | a `DEFAULT` value | `default:VALUE` |
@@ -71,7 +72,7 @@ On a [soft-delete](soft-delete.md) model, `AutoMigrate` scopes every unique inde
 
 ## Secondary indexes
 
-`index` emits a plain `CREATE INDEX` named `ix_<table>_<column>`, or the name you give with `index:name`. Under `orm.UseNamingStrategy(orm.GormNaming)` an unnamed index — unique or not, the soft-delete column's included — takes gorm's name instead, `idx_<table>_<column>` (shortened with a hash suffix past 64 characters). A `ux_` or `ix_` name longer than 63 bytes, the most every backend keeps, is cut and ends in a hash of the full name, so it is the same on every run and backend:
+`index` emits a plain `CREATE INDEX` named `ix_<table>_<column>`, or the name you give with `index:name`. Under `orm.UseNamingStrategy(orm.GormNaming)` an unnamed index — unique or not, the soft-delete column's included — takes gorm's name instead, `idx_<table>_<column>` ([long ones](#long-index-names) are shortened). A `ux_` or `ix_` name longer than 63 bytes, the most every backend keeps, is cut and ends in a hash of the full name, so it is the same on every run and backend:
 
 ```go
 type Event struct {
@@ -84,11 +85,17 @@ type Event struct {
 
 A column tagged both `unique` and `index` gets only the unique index, which already serves lookups — when that unique index covers every row. A unique index that constrains only some rows, one with a `where:` predicate or one scoped to live rows on a [soft-delete](soft-delete.md) model, can't serve a lookup over all rows, so the plain index is created beside it. Under `GormNaming`, where both would be named `idx_<table>_<column>`, the unique index keeps that name and the plain one is `ix_<table>_<column>`.
 
+### Long index names
+
+gorm itself shortens an `idx_` name past 64 characters, to 64 that end in a hash of the full name. MySQL, MariaDB, SQL Server and SQLite keep all of them, so there `GormNaming` gives exactly gorm's name. Postgres keeps 63 bytes of an identifier and drops the rest, so two long names can become one, and the second `CREATE INDEX` fails. On Postgres LiteORM therefore cuts a gorm name longer than 63 bytes itself and ends it in a hash of the name, as it does with its own names. Such a name differs from the one gorm's index has in the catalog. That makes no difference to a database gorm created: `AutoMigrate` [matches the index by its definition](#existing-indexes-are-matched-by-definition), not by its name, and builds no second one.
+
+A name you give in a tag is used as you wrote it on every backend; keep it within 63 bytes.
+
 ## Composite indexes
 
 Fields that name the same index form **one** composite index over all of them. Columns are ordered by priority (lowest first), and fields with equal priority keep their declaration order; a field without a priority has priority 10, so it sorts after any field given a lower one.
 
-The native tag attaches the priority to the name with a colon — `index:<name>:<priority>` or `uniqueindex:<name>:<priority>` — because the `orm` tag is comma-separated and a separate option couldn't say which index it belongs to. The gorm tag uses gorm's own sub-option syntax, `index:<name>,priority:<n>`:
+The native tag attaches the priority, and a [direction](#descending-columns), to the name with colons — `index:<name>:<priority>` or `uniqueindex:<name>:<priority>` — because the `orm` tag is comma-separated and a separate option couldn't say which index it belongs to. The gorm tag uses gorm's own sub-option syntax, `index:<name>,priority:<n>`:
 
 ```go
 type ConfigVersion struct {
@@ -109,17 +116,44 @@ type Snippet struct {
 // → CREATE INDEX "idx_prio" ON "snippet" ("p2", "p1")
 ```
 
-A gorm tag may list several index entries on one field (`gorm:"index:idx_a;index:idx_b"`), putting the field in each index. Besides `priority`, the gorm index sub-options `unique` (`index:,unique` is an unnamed unique index), `class:UNIQUE`, `sort:asc` and `where:<predicate>` (a partial index; MySQL accepts only one form, see below) are honoured.
+A gorm tag may list several index entries on one field (`gorm:"index:idx_a;index:idx_b"`), putting the field in each index. Besides `priority`, the gorm index sub-options `unique` (`index:,unique` is an unnamed unique index), `class:UNIQUE`, `sort:asc`, `sort:desc` and `where:<predicate>` (a partial index; MySQL accepts only one form, see below) are honoured.
 
-In the native `orm` tag, an index sub-option given as its own comma-separated option (`index:idx,priority:2`, `index:idx,where:…`) is an error, since it can't say which index it belongs to: write the priority as `index:<name>:<priority>`, and use the gorm tag for a `where:` predicate.
+In the native `orm` tag, an index sub-option given as its own comma-separated option (`index:idx,priority:2`, `index:idx,where:…`) is an error, since it can't say which index it belongs to: write the priority and the direction as `index:<name>:<priority>:desc`, and use the gorm tag for a `where:` predicate.
 
 Anything that can't be honoured is an error when the model's schema is resolved, before `AutoMigrate` runs any DDL — so a model never migrates halfway:
 
 - one name used for a unique index on one field and a non-unique one on another;
-- two different `where:` predicates on one index name, or one field listed in an index twice with different priorities (an identical repeat, such as gorm's `unique;uniqueIndex`, is the same index);
-- a gorm index sub-option LiteORM doesn't support (`expression:`, `length:`, `type:`, `class:FULLTEXT`, `sort:desc`, …) — it is never folded into the index name;
+- two different `where:` predicates on one index name, or one field listed in an index twice with different priorities or directions (an identical repeat, such as gorm's `unique;uniqueIndex`, is the same index);
+- a gorm index sub-option LiteORM doesn't support (`expression:`, `length:`, `type:`, `class:FULLTEXT`, …) — it is never folded into the index name;
 - a value on `unique` other than `true`/`false` (name a unique index with `uniqueindex:<name>` instead);
-- on MySQL 8.0.13 and later, a `where:` predicate other than `<column> IS NULL`: MySQL has no partial indexes, and only that form can be built as a functional index; on MariaDB and MySQL before 8.0.13, any `where:` predicate. Both are reported by `AutoMigrate` before any DDL.
+- on MySQL 8.0.13 and later, a `where:` predicate other than `<column> IS NULL`: MySQL has no partial indexes, and only that form can be built as a functional index; on MariaDB and MySQL before 8.0.13, any `where:` predicate. Both are reported by `AutoMigrate` before any DDL;
+- a descending column on a server that has no descending indexes, MariaDB before 10.8 and MySQL before 8.0. It would accept the word and build the column ascending, so `AutoMigrate`, `Diff` and `GenerateMigration` return an error matching `liteorm.ErrUnsupported`, before any DDL.
+
+## Descending columns
+
+An index column is ascending unless its tag says otherwise. In the native tag the direction is the last part of the index option, `asc` or `desc`, after the name and the optional priority; `index::desc` and `uniqueindex::desc` are the field's own unnamed index. In the gorm tag it is `sort:desc`:
+
+```go
+type Reading struct {
+	ID     int64
+	Sensor int64     `orm:"sensor,index:ix_reading_latest:1"`
+	At     time.Time `orm:"at,index:ix_reading_latest:2:desc"`
+	Level  int64     `orm:"level,index::desc"`
+}
+// → CREATE INDEX "ix_reading_latest" ON "reading" ("sensor", "at" DESC)
+// → CREATE INDEX "ix_reading_level" ON "reading" ("level" DESC)
+
+type Sample struct {
+	ID     int64
+	Sensor int64     `gorm:"index:ix_sample_latest,priority:1"`
+	At     time.Time `gorm:"index:ix_sample_latest,priority:2,sort:desc"`
+}
+// → CREATE INDEX "ix_sample_latest" ON "sample" ("sensor", "at" DESC)
+```
+
+A database reads an index in both directions, so an index on one column needs no direction: the ascending one serves `Desc` as well. A direction matters in a composite index whose columns are ordered differently, as above, for `ORDER BY sensor, at DESC`. `index:desc` alone is an error, since it would name the index `desc`.
+
+The direction is part of the index's definition. When it changes in the model, the live index is a [changed index](migrations.md#changed-indexes).
 
 ## NULLs in a unique index
 
@@ -141,9 +175,11 @@ type Task struct {
 // Postgres → CREATE INDEX "ix_task_title" ON "task" ("title")
 ```
 
+A [descending](#descending-columns) column that can hold a NULL is `DESC NULLS LAST` there, which is what `Desc` asks for.
+
 This holds for every index of the model: plain, unique, composite (column by column), partial, and the one on the soft-delete column. A field can hold a NULL when its Go type can read one: a pointer, a `sql.Null` type or another `Scanner`, a byte slice, or a field with a codec. The type decides, not the `notnull` tag, because it decides what the order term asks for as well.
 
-Every index a model declares is ascending. An index on the same columns with a descending one (`due_at DESC`), on any backend, or with Postgres's own NULL order, made by hand or by another tool, is a [changed index](migrations.md#changed-indexes): it still enforces and finds the same rows, but a typed order may not be able to read it, so the query sorts the table instead. An index of a kind that keeps no order, such as a hash or GIN index, has no direction or NULL order and is matched by its columns.
+An index on the same columns with another direction than the model's, on any backend, or with Postgres's own NULL order, made by hand or by another tool, is a [changed index](migrations.md#changed-indexes): it still enforces and finds the same rows, but a typed order may not be able to read it, so the query sorts the table instead. An index of a kind that keeps no order, such as a hash or GIN index, has no direction or NULL order and is matched by its columns.
 
 ## Composite primary keys
 
@@ -182,15 +218,17 @@ On SQLite, enforcement also needs the `foreign_keys` pragma, which `sqlite.Open`
 
 ### Existing indexes are matched by definition
 
-Whether the live table "lacks" an index is decided by what the index is, not what it is called. A model index is satisfied by any live index on the table with the same columns in the same order, the same uniqueness, an equivalent predicate, no descending column and, on Postgres, the same [NULL order](#nulls-in-index-order) — whatever its name. Predicates are compared in a canonical form that ignores keyword case, the quoting and letter case of a column name where the database ignores them too (on Postgres `"Name"` and `name` are two columns, and stay different), whitespace between tokens, parentheses that can't change the meaning, and the way a catalog re-renders an expression: the casts Postgres adds itself, on a constant (`'a'::text`, `(0)::numeric`) or widening a column (`(kind)::text`, where a cast that can change the value, such as `x::integer`, counts), a negative constant stored as `'-1'::integer` or `(-1)`, `!=` vs `<>`, an `IN` list stored as `= ANY (ARRAY[…])`, as a chain of `=` joined by `OR`, or (with one element) as a plain `=`, `NOT IN` stored as `<>` joined by `AND`, and `BETWEEN` stored as a `>=` / `<=` pair. String literals are compared by their value, so on Postgres `E'a\\b'` equals the `'a\b'` the catalog stores. (With `standard_conforming_strings` off, Postgres prints a backslash doubled, and a predicate that holds one is reported as changed.) A predicate a backend re-renders in some other way is reported as changed on every `Diff`, never silently treated as equal; write it the way the catalog stores it to keep `Diff` quiet. A database created by another tool, with indexes named `idx_<table>_<column>`, therefore gets no duplicate `ix_`/`ux_` index next to each one. An index backing a `UNIQUE` table constraint counts too, so a unique column declared as a constraint is not indexed a second time; only the primary key's index is left out of matching.
+Whether the live table "lacks" an index is decided by what the index is, not what it is called. A model index is satisfied by any live index on the table with the same columns in the same order, the same uniqueness, an equivalent predicate, the same [directions](#descending-columns) and, on Postgres, the same [NULL order](#nulls-in-index-order) — whatever its name. Predicates are compared in a canonical form that ignores keyword case, the quoting and letter case of a column name where the database ignores them too (on Postgres `"Name"` and `name` are two columns, and stay different), whitespace between tokens, parentheses that can't change the meaning, and the way a catalog re-renders an expression: the casts Postgres adds itself, on a constant (`'a'::text`, `(0)::numeric`) or widening a column (`(kind)::text`, where a cast that can change the value, such as `x::integer`, counts), a negative constant stored as `'-1'::integer` or `(-1)`, `!=` vs `<>`, an `IN` list stored as `= ANY (ARRAY[…])`, as a chain of `=` joined by `OR`, or (with one element) as a plain `=`, `NOT IN` stored as `<>` joined by `AND`, and `BETWEEN` stored as a `>=` / `<=` pair. String literals are compared by their value, so on Postgres `E'a\\b'` equals the `'a\b'` the catalog stores. (With `standard_conforming_strings` off, Postgres prints a backslash doubled, and a predicate that holds one is reported as changed.) A predicate a backend re-renders in some other way is reported as changed on every `Diff`, never silently treated as equal; write it the way the catalog stores it to keep `Diff` quiet. A database created by another tool, with indexes named `idx_<table>_<column>`, therefore gets no duplicate `ix_`/`ux_` index next to each one. An index backing a `UNIQUE` table constraint counts too, so a unique column declared as a constraint is not indexed a second time; only the primary key's index is left out of matching.
 
-Some properties of a live index are not compared, because a model can't declare them: a collation or operator class of a key column, a prefix length on MySQL, `INCLUDE` columns, `NULLS NOT DISTINCT`, storage parameters, clustering. Such an index satisfies the model's when the rest matches, and `Diff` doesn't report the property. Two of them change which rows a unique index refuses: a prefix length (values that share the prefix collide) and `NULLS NOT DISTINCT` (two NULLs collide).
+Some properties of a live index are not compared, because a model can't declare them: a collation or operator class of a key column, a prefix length of a non-unique index on MySQL, `INCLUDE` columns, storage parameters, clustering. Such an index satisfies the model's when the rest matches, and `Diff` doesn't report the property.
+
+Two properties no model declares are compared, because they change which rows a unique index refuses: a **prefix length** on MySQL and MariaDB (`UNIQUE (email(10))`: two values that share their first ten characters collide) and **`NULLS NOT DISTINCT`** on Postgres (two NULLs collide). A unique index with either does not satisfy the model's. It is reported as [changed](migrations.md#changed-indexes), with the property named in the warning and in `IndexChange.Difference`, and it stays: `orm.WithReplaceChangedIndexes` doesn't replace it, because the model's index accepts rows this one refuses, and somebody may count on that. `IndexChange.Kept` says so. To replace it, run the statements `orm.GenerateMigration` writes commented out; to keep it without the warning, take the index out of the model (`Diff` then lists it in `RemovedIndexes`).
 
 If you drop an index in a migration of your own, run `AutoMigrate` again after it: an old index satisfies the model's until it is gone, so nothing was created next to it ([using hand-written migrations with AutoMigrate](migrations.md#using-hand-written-migrations-with-automigrate)).
 
 Two near-misses are reported instead of acted on, because creating the model's index would either duplicate the live one or fail on its name:
 
-- a live index with the same columns and uniqueness but a **different predicate** — typically a full unique index where a [soft-delete](soft-delete.md) model declares a partial one — a **descending column** or, on Postgres, a different [NULL order](#nulls-in-index-order);
+- a live index with the same columns and uniqueness but a **different predicate** — typically a full unique index where a [soft-delete](soft-delete.md) model declares a partial one — a different **direction** of a column, a **prefix length** or `NULLS NOT DISTINCT` on a unique index or, on Postgres, a different [NULL order](#nulls-in-index-order);
 - a live index with the model index's **name** but a different definition — for example a single-column leftover where the model now declares a composite index under that name.
 
 `AutoMigrate` leaves both in place and succeeds, logging a warning for each that names both indexes and how they differ. `orm.WithChangedIndexReport` hands them to your code, `orm.WithReplaceChangedIndexes` makes `AutoMigrate` replace them, `orm.Diff` lists them in `ChangedIndexes`, and `orm.GenerateMigration` emits the reviewable `DROP INDEX` + `CREATE INDEX` that converges the table (with a down script that restores the old index) — see [changed indexes](migrations.md#changed-indexes). A different column order is a different index, so it is created.
@@ -202,7 +240,21 @@ An index a foreign key needs is not replaced. When the changed index is the only
 
 To go on, either keep the index by giving the model the same definition or leaving the option out, or drop the foreign key in a migration and replace the index after it. The foreign key can come back only if a unique index over exactly its columns covers every row, which a soft-delete model's live-rows index does not: reference the primary key instead.
 
-An index that could not be restored is not replaced either. The down script of a generated migration recreates the live index as it was: its columns with their direction, NULL order, collation, operator class and prefix length, its uniqueness and predicate, `INCLUDE` columns, `NULLS NOT DISTINCT`, storage parameters, tablespace and deferral on Postgres, and clustering on SQL Server. (An index's comment, its visibility on MySQL and MariaDB, and its lock options on SQL Server are not read, so they don't come back.) For an index with a property that can't be restored, `AutoMigrate` with `orm.WithReplaceChangedIndexes` returns an error that names the index and the property before it changes the table, and `orm.GenerateMigration` writes the replacement commented out. These are:
+### A foreign key that references a non-unique key on MySQL
+
+MySQL has a setting, `restrict_fk_on_non_standard_key`, on by default, for a foreign key whose referenced columns are not exactly the columns of a unique index: one that references a plain index, or the first columns of a longer unique one. Such a key can only have been created with the setting off, or by a server without it. While the setting is on, MySQL refuses to change the *referenced* table at all, even to add a column or rename it, with an error that names neither the foreign key nor the setting (`Cannot drop index '<unknown key name>'`).
+
+`AutoMigrate` looks for such a foreign key before it changes an existing table. When the table needs a change, it returns an error that names the foreign key, the table it is on and the columns, and leaves the table as it is. Do one of these, then run it again:
+
+- create a unique index over exactly the referenced columns: MySQL accepts that `CREATE UNIQUE INDEX`, and `AutoMigrate` makes it itself when the model declares that index and needs no other change before it;
+- drop the foreign key;
+- turn the setting off for the server or the session (`SET SESSION restrict_fk_on_non_standard_key = OFF`, which needs a privilege).
+
+MariaDB has no such setting and is not affected.
+
+### Indexes that can't be restored
+
+An index that could not be restored is not replaced. The down script of a generated migration recreates the live index as it was: its columns with their direction, NULL order, collation, operator class and prefix length, its uniqueness and predicate, `INCLUDE` columns, `NULLS NOT DISTINCT`, storage parameters, tablespace and deferral on Postgres, and clustering on SQL Server. (An index's comment, its visibility on MySQL and MariaDB, and its lock options on SQL Server are not read, so they don't come back.) For an index with a property that can't be restored, `AutoMigrate` with `orm.WithReplaceChangedIndexes` returns an error that names the index and the property before it changes the table, and `orm.GenerateMigration` writes the replacement commented out. These are:
 
 | Backend | Properties that stop a replacement |
 | --- | --- |
