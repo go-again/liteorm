@@ -14,6 +14,16 @@ import (
 // sqlLit returns a single-quoted SQL string literal (single quotes doubled).
 func sqlLit(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
+// pgLit is sqlLit for Postgres, where a string holding a backslash is written as
+// an escape string: in it a backslash is always the escape character, whatever
+// standard_conforming_strings says.
+func pgLit(s string) string {
+	if !strings.Contains(s, `\`) {
+		return sqlLit(s)
+	}
+	return "E" + sqlLit(strings.ReplaceAll(s, `\`, `\\`))
+}
+
 // mysqlLit is sqlLit for MySQL, which also treats a backslash in a string
 // literal as an escape character unless sql_mode has NO_BACKSLASH_ESCAPES, so
 // backslashes are doubled too. The literal can't end early under either mode;
@@ -453,12 +463,12 @@ func (postgresDialect) DefaultSchema() string               { return "public" }
 // search_path, as IndexDefinitionsQuery does.
 func (postgresDialect) ColumnsQuery(table string) string {
 	return `SELECT column_name AS name, data_type AS type FROM information_schema.columns
-WHERE table_name = ` + sqlLit(table) + ` AND table_schema = (SELECT n.nspname FROM pg_class r
-	JOIN pg_namespace n ON n.oid = r.relnamespace WHERE r.oid = to_regclass(quote_ident(` + sqlLit(table) + `)))
+WHERE table_name = ` + pgLit(table) + ` AND table_schema = (SELECT n.nspname FROM pg_class r
+	JOIN pg_namespace n ON n.oid = r.relnamespace WHERE r.oid = to_regclass(quote_ident(` + pgLit(table) + `)))
 ORDER BY ordinal_position`
 }
 func (postgresDialect) ColumnsFullQuery(table string) string {
-	return pgColumnsFull("c.table_name = " + sqlLit(table))
+	return pgColumnsFull("c.table_name = " + pgLit(table))
 }
 func (postgresDialect) AllColumnsFullQuery() string { return pgColumnsFull("") }
 
@@ -503,7 +513,7 @@ func (d postgresDialect) LockTableSQL(table string, mode dialect.LockMode) strin
 
 func (postgresDialect) IndexesQuery(table string) string {
 	return `SELECT i.relname AS name FROM pg_index ix JOIN pg_class i ON i.oid = ix.indexrelid
-WHERE ix.indrelid = to_regclass(quote_ident(` + sqlLit(table) + `))`
+WHERE ix.indrelid = to_regclass(quote_ident(` + pgLit(table) + `))`
 }
 
 // IndexDefinitionsQuery reads pg_index for the table an unqualified reference
@@ -526,7 +536,7 @@ FROM pg_index ix
 JOIN pg_class i ON i.oid = ix.indexrelid
 CROSS JOIN LATERAL unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, n)
 LEFT JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
-WHERE ix.indrelid = to_regclass(quote_ident(` + sqlLit(table) + `))
+WHERE ix.indrelid = to_regclass(quote_ident(` + pgLit(table) + `))
 	AND NOT ix.indisprimary AND k.n <= ix.indnkeyatts
 ORDER BY i.relname, k.n`
 }
@@ -534,7 +544,7 @@ func (postgresDialect) ForeignKeyColumnsQuery(table string) string {
 	return `SELECT a.attname::text AS col
 FROM pg_constraint c
 JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
-WHERE c.contype = 'f' AND c.conrelid = to_regclass(quote_ident(` + sqlLit(table) + `))`
+WHERE c.contype = 'f' AND c.conrelid = to_regclass(quote_ident(` + pgLit(table) + `))`
 }
 func (postgresDialect) TablesQuery() string {
 	return "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"

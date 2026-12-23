@@ -59,6 +59,8 @@ func TestDDLFeatureFlags(t *testing.T) {
 			map[string]bool{"postgres": true, "mysql": true, "mysql-without-functional-indexes": true, "mssql": true}},
 		{"ReferencedIndexIntrospector", func(d dialect.Dialect) bool { _, ok := d.(dialect.ReferencedIndexIntrospector); return ok },
 			map[string]bool{"sqlite": true, "postgres": true, "mysql": true, "mysql-without-functional-indexes": true, "mssql": true}},
+		{"StringLiteralQuoter", func(d dialect.Dialect) bool { _, ok := d.(dialect.StringLiteralQuoter); return ok },
+			map[string]bool{"postgres": true, "mysql": true, "mysql-without-functional-indexes": true, "mssql": true}},
 		{"ColumnTypeCanonicalizer", func(d dialect.Dialect) bool { _, ok := d.(dialect.ColumnTypeCanonicalizer); return ok },
 			map[string]bool{"sqlite": true, "postgres": true, "mysql": true, "mysql-without-functional-indexes": true, "mssql": true}},
 	}

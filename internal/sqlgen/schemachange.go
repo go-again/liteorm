@@ -54,6 +54,11 @@ func (mssqlDialect) UnlockSchemaChangesSQL() string { return "" }
 
 // --- String literals (dialect.StringLiteralQuoter) ---------------------------
 
+// QuoteStringLiteral writes a string holding a backslash as an escape string,
+// E'…': in a plain literal the backslash is an ordinary character or an escape
+// character depending on standard_conforming_strings.
+func (postgresDialect) QuoteStringLiteral(s string) string { return pgLit(s) }
+
 // QuoteStringLiteral writes a string holding a backslash as a hexadecimal
 // literal of its UTF-8 bytes: in a quoted literal the backslash is an escape
 // character or an ordinary one depending on NO_BACKSLASH_ESCAPES in sql_mode.
@@ -108,7 +113,7 @@ JOIN pg_index ix ON ix.indexrelid = c.conindid AND NOT ix.indisprimary
 JOIN pg_class i ON i.oid = ix.indexrelid
 JOIN pg_class r ON r.oid = c.conrelid
 JOIN pg_namespace n ON n.oid = r.relnamespace
-WHERE c.contype = 'f' AND c.conislocal AND c.confrelid = to_regclass(quote_ident(` + sqlLit(table) + `))
+WHERE c.contype = 'f' AND c.conislocal AND c.confrelid = to_regclass(quote_ident(` + pgLit(table) + `))
 ORDER BY 3, 2`
 }
 

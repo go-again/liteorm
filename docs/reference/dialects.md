@@ -115,7 +115,7 @@ A difference that produces SQL text or a value, rather than a yes/no choice of s
 - **`ColumnTypeCanonicalizer`** — maps every spelling of a column type (as LiteORM's DDL writes it and as the catalog reports it) to one token, so schema diffing reports a type change only when the types really differ. All four dialects implement it; on a dialect without it, diffing reports no type changes.
 - **`ReferencedIndexIntrospector`** — the foreign keys that reference a table, with the indexes that serve each. All four dialects implement it; `AutoMigrate` uses it to refuse, before any change, to replace an index a foreign key needs. On a dialect without it the server's own error is returned.
 - **`SchemaChangeLocker`** — the lock under which `AutoMigrate` makes its changes, so that instances starting together make each one once (Postgres `pg_advisory_xact_lock`, MySQL `GET_LOCK`, SQL Server `sp_getapplock`). SQLite's own write lock covers the whole database, so it needs none.
-- **`StringLiteralQuoter`** — a string literal for column defaults where the standard `'…'` doesn't hold every string: MySQL (a backslash, which its SQL mode may read as an escape) and SQL Server (characters outside the database's code page).
+- **`StringLiteralQuoter`** — a string literal for column defaults where the standard `'…'` doesn't hold every string: Postgres and MySQL (a backslash, which `standard_conforming_strings` or the SQL mode may make an escape character) and SQL Server (characters outside the database's code page).
 
 ## Notable quirks
 
