@@ -350,7 +350,7 @@ type QueryPlanExplainer interface {
 // [IndexIntrospector], which lists names only) describing each index of an
 // existing table by definition, so auto-migrate can recognise an equivalent
 // index under any name. IndexDefinitionsQuery returns SQL yielding one row per
-// index key part, ordered by index name then key position, the FIXED eight-column
+// index key part, ordered by index name then key position, the FIXED nine-column
 // shape:
 //
 //	name  TEXT     -- index name
@@ -363,6 +363,7 @@ type QueryPlanExplainer interface {
 //	nulls INTEGER  -- 1 if the key part keeps NULL below every value (NULLS FIRST
 //	                  ascending, NULLS LAST descending), 0 if above; NULL if the
 //	                  index keeps no order, or the dialect lets none be chosen
+//	descending INTEGER -- 1 if the key part is kept in descending order, else 0
 //
 // Indexes backing the primary key are excluded; indexes backing UNIQUE
 // constraints are included.
@@ -373,7 +374,7 @@ type QueryPlanExplainer interface {
 // non-unique index a foreign key may need.
 type IndexDefinitionIntrospector interface {
 	// IndexDefinitionsQuery returns the SQL listing the key parts of table's indexes
-	// in the seven-column shape.
+	// in the nine-column shape.
 	IndexDefinitionsQuery(table string) string
 	// ForeignKeyColumnsQuery returns the SQL listing table's referencing columns.
 	ForeignKeyColumnsQuery(table string) string
@@ -770,4 +771,28 @@ type ColumnTypeCanonicalizer interface {
 	// CanonicalColumnType returns the token of the type raw spells, and whether the
 	// dialect recognises that spelling.
 	CanonicalColumnType(raw string) (canonical string, known bool)
+}
+
+// ReferencedIndexIntrospector is an optional capability for finding the foreign
+// keys that need an index of an existing table. A foreign key references a unique
+// index over exactly its referenced columns and every row, and does not work
+// without one. ReferencedIndexesQuery returns SQL yielding one row per foreign
+// key, of any table, that references table and per index of table that serves it,
+// the FIXED three-column shape:
+//
+//	idx  TEXT  -- the index name
+//	name TEXT  -- the foreign key's name, or its referencing columns in
+//	              parentheses, (a, b), where the database keeps no names
+//	tbl  TEXT  -- the referencing table, with its schema when that is another one
+//
+// A database that binds a foreign key to one index when it creates the key
+// (Postgres, SQL Server) reports that index only; elsewhere any index listed for a
+// foreign key can take over from another. A foreign key that the primary key
+// serves may be left out. The table is resolved the same way as by
+// [IndexDefinitionIntrospector]. Auto-migrate refuses to replace the last index a
+// foreign key has; on a dialect without this capability the server decides.
+type ReferencedIndexIntrospector interface {
+	// ReferencedIndexesQuery returns the SQL listing the foreign keys that reference
+	// table with the indexes that serve them.
+	ReferencedIndexesQuery(table string) string
 }

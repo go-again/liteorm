@@ -13,7 +13,7 @@ Reach for a codec instead of a `sql.Scanner`/`driver.Valuer` when you do not wan
 
 | Name | Column | Use |
 | --- | --- | --- |
-| `json` | TEXT | a struct/map/slice field as JSON (a struct, `*struct` or `[]struct` field with a codec is one column, never an association) |
+| `json` | TEXT | a struct/map/slice/array field as JSON (a struct, `*struct` or `[]struct` field with a codec is one column, never an association) |
 | `gob` | BLOB | any gob-encodable value |
 | `unixtime` | INTEGER | a `time.Time` as Unix seconds; zero `time.Time` ↔ `0`, nil or zero `*time.Time` → NULL |
 
@@ -25,6 +25,8 @@ type Document struct {
 orm.AutoMigrate[Document](ctx, db) // `meta` provisioned as TEXT
 orm.NewRepo[Document](db).Create(ctx, &Document{Meta: map[string]any{"k": "v"}})
 ```
+
+A map field needs a codec everywhere; a slice (other than `[]byte` or structs) or fixed-size array (`[16]byte` included) needs one everywhere but Postgres, where it maps to a native array column (`type:text[]`) or, for `[16]byte`, a `uuid` column (`type:uuid`). Without one every use of the model errors, naming the field, before any SQL runs.
 
 The migrated column type follows the codec's storage (TEXT/BLOB/INTEGER), not the Go type — `AutoMigrate` handles it. An explicit `type:` override wins.
 

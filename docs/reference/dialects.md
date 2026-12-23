@@ -30,7 +30,7 @@ A table name is quoted as one identifier, so schema-qualified table names (`audi
 
 ## Column types
 
-`AutoMigrate` gives each Go field type the column type below; a pointer, `sql.Null[T]` or `sql.NullX` field takes the type of what it holds, and a `type:` tag replaces it. Any other type (a named string type, say) is text. A struct field without a [codec](../guides/field-codecs.md) is a relation, not a column, and so is a slice of structs. Any other slice (except `[]byte`) or map needs a codec, such as `codec:json`: without one the model is refused with an error naming the field, before any SQL runs, unless the type implements `driver.Valuer` or `sql.Scanner` or the field is skipped with `orm:"-"`. On Postgres a slice needs no codec: it is a native array column, typed with a `type:` tag such as `type:text[]`.
+`AutoMigrate` gives each Go field type the column type below; a pointer, `sql.Null[T]` or `sql.NullX` field takes the type of what it holds, and a `type:` tag replaces it. Any other type (a named string type, say) is text. A struct field without a [codec](../guides/field-codecs.md) is a relation, not a column, and so is a slice of structs. Any other slice (except `[]byte`), a fixed-size array (`[16]byte` included) or a map needs a codec, such as `codec:json`: without one the model is refused with an error naming the field, before any SQL runs, unless the type implements `driver.Valuer` or `sql.Scanner` or the field is skipped with `orm:"-"`. On Postgres a slice or fixed-size array needs no codec: it is a native array column, typed with a `type:` tag such as `type:text[]`, and a `[16]byte` tagged `type:uuid` is a `uuid` column. The driver doesn't read a value into a pointer to a fixed-size array other than `*[16]byte`, so use a slice for a nullable array column.
 
 | Go type | SQLite | Postgres | MySQL | SQL Server |
 | --- | --- | --- | --- | --- |
@@ -114,8 +114,9 @@ A difference that produces SQL text or a value, rather than a yes/no choice of s
 - **`InsertLimiter`** — the most bind arguments and rows a multi-row `INSERT` carries, which sets how a bulk insert is split: 10,000 arguments on Postgres and MySQL, 2,000 arguments and 1,000 rows on SQL Server. A dialect without it (SQLite) gets 900 arguments.
 - **`ColumnTypeAlterer`** — the statement that changes a column's type in place (Postgres `ALTER COLUMN … TYPE`, MySQL `MODIFY COLUMN`, SQL Server `ALTER COLUMN`). SQLite cannot, so a generated migration notes that the table must be rebuilt.
 - **`ColumnTypeCanonicalizer`** — maps every spelling of a column type (as LiteORM's DDL writes it and as the catalog reports it) to one token, so schema diffing reports a type change only when the types really differ. All four dialects implement it; on a dialect without it, diffing reports no type changes.
+- **`ReferencedIndexIntrospector`** — the foreign keys that reference a table, with the indexes that serve each. All four dialects implement it; `AutoMigrate` uses it to refuse, before any change, to replace an index a foreign key needs. On a dialect without it the server's own error is returned.
 - **`SchemaChangeLocker`** — the lock under which `AutoMigrate` makes its changes, so that instances starting together make each one once (Postgres `pg_advisory_xact_lock`, MySQL `GET_LOCK`, SQL Server `sp_getapplock`). SQLite's own write lock covers the whole database, so it needs none.
-- **`StringLiteralQuoter`** — a string literal for column defaults where the standard `'…'` doesn't hold every string: MySQL (a backslash, which its SQL mode may read as an escape) and SQL Server (characters outside the database's code page).
+- **`StringLiteralQuoter`** — a string literal for column defaults where the standard `'…'` doesn't hold every string: Postgres and MySQL (a backslash, which `standard_conforming_strings` or the SQL mode may make an escape character) and SQL Server (characters outside the database's code page).
 
 ## Notable quirks
 

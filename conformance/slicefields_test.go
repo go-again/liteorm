@@ -3,6 +3,7 @@ package conformance_test
 import (
 	"context"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -19,14 +20,25 @@ type sliceField struct {
 	Tags []string
 }
 
+type arrayField struct {
+	ID   int64
+	Nums [3]int
+}
+
+type byteArrayField struct {
+	ID  int64
+	Key [16]byte
+}
+
 type mapField struct {
 	ID    int64
 	Attrs map[string]any `orm:"attrs,notnull"`
 }
 
 // TestSliceAndMapFieldsNeedCodecAllBackends: a model with a map field and no
-// codec is refused by both front-ends, before any SQL; so is one with a slice
-// field and no codec, except on a backend with native array columns.
+// codec is refused by both front-ends, before any SQL; so is one with a slice or
+// fixed-size array field and no codec, bytes included for an array, except on a
+// backend with native array columns.
 func TestSliceAndMapFieldsNeedCodecAllBackends(t *testing.T) {
 	ctx := context.Background()
 	o := &countObserver{}
@@ -34,6 +46,8 @@ func TestSliceAndMapFieldsNeedCodecAllBackends(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			if !b.db.Dialect().Features().Has(dialect.FeatArray) {
 				checkUnstorable(ctx, t, b.db, o, sliceField{Tags: []string{"a"}}, "Tags")
+				checkUnstorable(ctx, t, b.db, o, arrayField{Nums: [3]int{1, 2, 3}}, "Nums")
+				checkUnstorable(ctx, t, b.db, o, byteArrayField{Key: [16]byte{1}}, "Key")
 			}
 			checkUnstorable(ctx, t, b.db, o, mapField{Attrs: map[string]any{"a": 1}}, "Attrs")
 		})
@@ -90,6 +104,52 @@ func TestSliceFieldOnNativeArrays(t *testing.T) {
 			}
 			if ch, err := orm.Diff[arrayModel](ctx, db); err != nil || !ch.Empty() {
 				t.Fatalf("Diff after AutoMigrate = %+v, %v; want no changes", ch, err)
+			}
+		})
+	}
+}
+
+// fixedArrays has fixed-size arrays for native array columns, and one of 16 bytes
+// for a uuid column, as a value and through a pointer.
+type fixedArrays struct {
+	ID    [16]byte  `orm:"id,pk,type:uuid"`
+	Nums  [3]int    `orm:"nums,type:bigint[]"`
+	Names [2]string `orm:"names,type:text[]"`
+	Ref   *[16]byte `orm:"ref,type:uuid"`
+}
+
+// TestFixedArrayFieldOnNativeArrays: on a backend with native array columns a
+// fixed-size array field with no codec is an array column, and one of 16 bytes a
+// uuid column, through both front-ends.
+func TestFixedArrayFieldOnNativeArrays(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range singleConnBackends(t) {
+		if !b.db.Dialect().Features().Has(dialect.FeatArray) {
+			continue
+		}
+		t.Run(string(b.id), func(t *testing.T) {
+			db := b.db
+			dropTables(t, db, "fixed_arrays")
+			t.Cleanup(func() { dropTables(t, db, "fixed_arrays") })
+			if err := orm.AutoMigrate[fixedArrays](ctx, db); err != nil {
+				t.Fatalf("AutoMigrate: %v", err)
+			}
+			full := fixedArrays{ID: [16]byte{1, 0xff}, Nums: [3]int{1, 2, 3}, Names: [2]string{"a", "b"}, Ref: &[16]byte{2}}
+			if err := orm.NewRepo[fixedArrays](db).Create(ctx, &full); err != nil {
+				t.Fatalf("orm Create: %v", err)
+			}
+			bare := fixedArrays{ID: [16]byte{3}, Nums: [3]int{4, 5, 6}}
+			if err := query.NewRepo[fixedArrays](db).InsertMany(ctx, []fixedArrays{bare}); err != nil {
+				t.Fatalf("query InsertMany: %v", err)
+			}
+			for _, want := range []fixedArrays{full, bare} {
+				got, err := orm.NewRepo[fixedArrays](db).Get(ctx, want.ID)
+				if err != nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("Get = %+v, %v; want %+v", got, err, want)
+				}
+			}
+			if ch, err := orm.Diff[fixedArrays](ctx, db); err != nil || !ch.Empty() {
+				t.Errorf("Diff after AutoMigrate = %+v, %v; want no changes", ch, err)
 			}
 		})
 	}

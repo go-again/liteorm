@@ -74,7 +74,7 @@ The `jsonb` key-existence operators `?`, `?|` and `?&` have no typed form and ca
 
 ### Array operators
 
-`query.Array[E]` names a Postgres array column of element type `E`. All its operators are Postgres-only. A model field for such a column is a plain slice of the element type, such as `[]string`, which the driver binds and scans as an array; a `type:` tag (`orm:"tags,type:text[]"`) gives `AutoMigrate` the column type. Postgres is the only backend that stores a slice field without a [codec](field-codecs.md); on the others such a model is refused.
+`query.Array[E]` names a Postgres array column of element type `E`. All its operators are Postgres-only. A model field for such a column is a plain slice of the element type, such as `[]string`, which the driver binds and scans as an array; a `type:` tag (`orm:"tags,type:text[]"`) gives `AutoMigrate` the column type. A fixed-size array such as `[3]int64` works the same way for a column whose arrays all have that length. Postgres is the only backend that stores a slice or fixed-size array field without a [codec](field-codecs.md); on the others such a model is refused.
 
 ```go
 // tags @> ARRAY['go','sql'] — column contains all of these

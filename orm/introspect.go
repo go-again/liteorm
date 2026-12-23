@@ -229,6 +229,7 @@ type IndexInfo struct {
 	Expression bool
 
 	nulls []nullOrder // where each key part keeps NULLs, where the dialect tells
+	desc  []bool      // the key parts kept in descending order
 }
 
 // IntrospectIndexes describes every non-primary-key index on table via the
@@ -262,10 +263,11 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 		var (
 			name           string
 			seq, uniq, cns int64
+			desc           int64
 			col, expr, prd sql.NullString
 			nulls          sql.NullInt64
 		)
-		if err := rows.Scan(&name, &seq, &col, &expr, &uniq, &cns, &prd, &nulls); err != nil {
+		if err := rows.Scan(&name, &seq, &col, &expr, &uniq, &cns, &prd, &nulls, &desc); err != nil {
 			return nil, err
 		}
 		i, seen := pos[name]
@@ -282,6 +284,7 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 			}
 		}
 		out[i].nulls = append(out[i].nulls, order)
+		out[i].desc = append(out[i].desc, desc != 0)
 		switch {
 		case col.Valid && col.String != "":
 			out[i].Columns = append(out[i].Columns, col.String)
@@ -467,9 +470,11 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 // via AutoMigrate; destructive ones are emitted here for review). Added columns
 // become ADD/DROP; removed columns become a commented destructive DROP. Added
 // indexes become CREATE/DROP INDEX; a superseded live index becomes DROP of the
-// live index plus CREATE of the model's, and the down SQL restores it; a live
-// index the model doesn't declare becomes a commented destructive DROP. Down
-// statements are in reverse order of the up statements they undo.
+// live index plus CREATE of the model's, and the down SQL restores it, unless a
+// foreign key needs the live index (see WithReplaceChangedIndexes): then both are
+// commented out behind a note naming the foreign key; a live index the model
+// doesn't declare becomes a commented destructive DROP. Down statements are in
+// reverse order of the up statements they undo.
 func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, down string, err error) {
 	s, err := SchemaOf[T]()
 	if err == nil {
@@ -483,7 +488,13 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 		return "", "", err
 	}
 	d := sess.Dialect()
-	idx, err := indexSteps(d, s.Table, plan, ch.RemovedIndexes)
+	var refs referencedIndexes
+	if len(plan.changed) > 0 {
+		if refs, err = readReferencedIndexes(ctx, sess, s.Table); err != nil {
+			return "", "", err
+		}
+	}
+	idx, err := indexSteps(d, s.Table, plan, ch.RemovedIndexes, refs)
 	if err != nil {
 		return "", "", err
 	}
@@ -521,6 +532,17 @@ const (
 // undo.
 type migrationStep struct {
 	up, down string
+}
+
+// commented returns st with each line that is a statement commented out.
+func (st migrationStep) commented() migrationStep {
+	note := func(line string) string {
+		if strings.HasPrefix(line, sqlComment) {
+			return line
+		}
+		return commentLine(line)
+	}
+	return migrationStep{up: note(st.up), down: note(st.down)}
 }
 
 // renderMigration joins the steps' up lines in order and their down lines in
@@ -578,17 +600,26 @@ func columnSteps(d dialect.Dialect, s *Schema, ch Changes) []migrationStep {
 
 // indexSteps renders the index changes of plan: each superseded live index
 // dropped and the model's created in its place, then the model indexes to
-// create, then the live indexes the model drops (removed), commented out.
-func indexSteps(d dialect.Dialect, table string, plan indexPlan, removed []IndexInfo) ([]migrationStep, error) {
+// create, then the live indexes the model drops (removed), commented out. The
+// replacement of an index a foreign key in refs can't do without is commented out
+// too.
+func indexSteps(d dialect.Dialect, table string, plan indexPlan, removed []IndexInfo, refs referencedIndexes) ([]migrationStep, error) {
 	var steps []migrationStep
 	for _, c := range plan.changed {
 		create, err := createIndexSQL(d, c.spec)
 		if err != nil {
 			return nil, err
 		}
-		steps = append(steps,
-			migrationStep{up: dropIndexSQL(d, c.live), down: recreateIndexSQL(d, c.live)},
-			migrationStep{up: create + ";", down: dropIndexSQL(d, c.spec)})
+		drop := migrationStep{up: dropIndexSQL(d, c.live), down: recreateIndexSQL(d, c.live)}
+		add := migrationStep{up: create + ";", down: dropIndexSQL(d, c.spec)}
+		if droppable(d, c.live) {
+			if fks := refs.drop(c.live.Name); len(fks) > 0 {
+				steps = append(steps, migrationStep{up: commentLine(replaceRefusal(c, fks) + "; to replace it, drop the foreign key first, then run:")},
+					drop.commented(), add.commented())
+				continue
+			}
+		}
+		steps = append(steps, drop, add)
 	}
 	for _, c := range plan.create {
 		create, err := createIndexSQL(d, c.spec)

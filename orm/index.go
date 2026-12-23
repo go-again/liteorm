@@ -406,6 +406,7 @@ type indexSpec struct {
 	Table      string
 	Columns    []string
 	Nulls      []nullOrder // where each key column keeps NULLs; nil for unknown
+	Desc       []bool      // live only: the key columns kept in descending order
 	Unique     bool
 	Where      string
 	Constraint bool // live only: backed by a table-level UNIQUE constraint
@@ -546,17 +547,21 @@ func indexKeyword(spec indexSpec) string {
 	return "INDEX"
 }
 
-// keyParts renders spec's key columns, those that keep NULLs low with the
-// placement that asks for it.
-func (spec indexSpec) keyParts(d dialect.Dialect) []string {
-	parts := make([]string, len(spec.Columns))
-	for i, c := range spec.Columns {
-		parts[i] = string(d.QuoteIdent(nil, c))
-		if i < len(spec.Nulls) && spec.Nulls[i] == nullsLow {
-			parts[i] += " NULLS FIRST"
-		}
+// keyOrder renders the order of spec's key column i as it follows the column: the
+// direction, and the placement of NULLs where the column keeps them low. An
+// ascending column in the dialect's own order needs neither.
+func (spec indexSpec) keyOrder(i int) string {
+	desc := i < len(spec.Desc) && spec.Desc[i]
+	low := i < len(spec.Nulls) && spec.Nulls[i] == nullsLow
+	switch {
+	case desc && low:
+		return " DESC NULLS LAST"
+	case desc:
+		return " DESC"
+	case low:
+		return " NULLS FIRST"
 	}
-	return parts
+	return ""
 }
 
 // indexKeySQL renders the parenthesised key of spec and its WHERE clause. On a
@@ -566,7 +571,10 @@ func (spec indexSpec) keyParts(d dialect.Dialect) []string {
 // predicate, or any predicate on a dialect with neither, is an error.
 func indexKeySQL(d dialect.Dialect, spec indexSpec) (string, error) {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
-	parts := spec.keyParts(d)
+	parts := make([]string, len(spec.Columns))
+	for i, c := range spec.Columns {
+		parts[i] = q(c)
+	}
 	where := ""
 	switch {
 	case spec.Where == "":
@@ -583,7 +591,17 @@ func indexKeySQL(d dialect.Dialect, spec indexSpec) (string, error) {
 			parts[i] = "(CASE WHEN " + q(identName(m[1])) + " IS NULL THEN " + p + " ELSE NULL END)"
 		}
 	}
+	for i := range parts {
+		parts[i] += spec.keyOrder(i)
+	}
 	return "(" + strings.Join(parts, ", ") + ")" + where, nil
+}
+
+// droppable reports whether d can drop the live index in place: any but one
+// backing a UNIQUE table constraint where a table's constraints can't be changed
+// (SQLite, see dialect.FeatAlterUniqueConstraint).
+func droppable(d dialect.Dialect, live indexSpec) bool {
+	return !live.Constraint || d.Features().Has(dialect.FeatAlterUniqueConstraint)
 }
 
 // replaceIndexSQL renders the statements that replace the live index with the
@@ -592,7 +610,7 @@ func indexKeySQL(d dialect.Dialect, spec indexSpec) (string, error) {
 // statements are all-or-nothing only inside a transaction; with
 // dialect.FeatAlterTableIndexes they are one atomic statement.
 func replaceIndexSQL(d dialect.Dialect, live, model indexSpec) (stmts []string, ok bool, err error) {
-	if live.Constraint && !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
+	if !droppable(d, live) {
 		return nil, false, nil
 	}
 	if d.Features().Has(dialect.FeatAlterTableIndexes) {
@@ -617,7 +635,7 @@ func replaceIndexSQL(d dialect.Dialect, live, model indexSpec) (stmts []string, 
 func dropIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
 	if spec.Constraint {
-		if !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
+		if !droppable(d, spec) {
 			return commentLine("the UNIQUE table constraint behind " + spec.Name + " cannot be dropped in place — rebuild " + spec.Table + " without it")
 		}
 		return "ALTER TABLE " + q(spec.Table) + " DROP CONSTRAINT " + q(spec.Name) + ";"
@@ -629,19 +647,20 @@ func dropIndexSQL(d dialect.Dialect, spec indexSpec) string {
 }
 
 // recreateIndexSQL renders the statement restoring a live index (the down side
-// of a migration that replaces it).
+// of a migration that replaces it) as the catalog describes it: its columns with
+// the order of each, its uniqueness and its predicate.
 func recreateIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
 	if spec.Opaque {
 		return commentLine("restore expression index " + spec.Name + " on " + spec.Table + " manually")
 	}
 	if spec.Constraint {
-		if !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
+		if !droppable(d, spec) {
 			return commentLine("restore the UNIQUE table constraint behind " + spec.Name + " by rebuilding " + spec.Table)
 		}
 		cols := make([]string, len(spec.Columns))
 		for i, c := range spec.Columns {
-			cols[i] = q(c)
+			cols[i] = q(c) + spec.keyOrder(i)
 		}
 		return "ALTER TABLE " + q(spec.Table) + " ADD CONSTRAINT " + q(spec.Name) + " UNIQUE (" + strings.Join(cols, ", ") + ");"
 	}
@@ -689,15 +708,19 @@ func indexDifference(live, model indexSpec, fold identFolding) string {
 	return strings.Join(parts, "; ")
 }
 
-// nullPlacement describes where spec's key keeps NULLs, for a difference.
+// nullPlacement describes the order of spec's key columns with the place of NULLs
+// in each, for a difference.
 func (spec indexSpec) nullPlacement() string {
 	parts := slices.Clone(spec.Columns)
 	for i := range parts {
-		switch {
-		case i >= len(spec.Nulls) || spec.Nulls[i] == nullsUnknown:
-		case spec.Nulls[i] == nullsLow:
+		parts[i] += spec.keyOrder(i)
+		if i >= len(spec.Nulls) || spec.Nulls[i] != nullsHigh {
+			continue
+		}
+		// keyOrder leaves out the dialect's own placement.
+		if i < len(spec.Desc) && spec.Desc[i] {
 			parts[i] += " NULLS FIRST"
-		default:
+		} else {
 			parts[i] += " NULLS LAST"
 		}
 	}

@@ -26,8 +26,8 @@ type SchemaChangeLocker interface {
 // StringLiteralQuoter is an optional capability for a dialect where the
 // standard string literal, '…' with each quote doubled, does not hold every
 // string as it is. QuoteStringLiteral returns a literal that evaluates to
-// exactly s, whatever the server's SQL mode. Column defaults are rendered with
-// it.
+// exactly s, whatever the server's SQL mode or settings. Column defaults are
+// rendered with it.
 type StringLiteralQuoter interface {
 	// QuoteStringLiteral returns s as a SQL string literal.
 	QuoteStringLiteral(s string) string

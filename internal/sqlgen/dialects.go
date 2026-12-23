@@ -14,6 +14,16 @@ import (
 // sqlLit returns a single-quoted SQL string literal (single quotes doubled).
 func sqlLit(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
+// pgLit is sqlLit for Postgres, where a string holding a backslash is written as
+// an escape string: in it a backslash is always the escape character, whatever
+// standard_conforming_strings says.
+func pgLit(s string) string {
+	if !strings.Contains(s, `\`) {
+		return sqlLit(s)
+	}
+	return "E" + sqlLit(strings.ReplaceAll(s, `\`, `\\`))
+}
+
 // mysqlLit is sqlLit for MySQL, which also treats a backslash in a string
 // literal as an escape character unless sql_mode has NO_BACKSLASH_ESCAPES, so
 // backslashes are doubled too. The literal can't end early under either mode;
@@ -141,7 +151,8 @@ func (sqliteDialect) IndexesQuery(table string) string {
 	return "SELECT name FROM pragma_index_list(" + sqlLit(table) + ")"
 }
 
-// IndexDefinitionsQuery reads pragma_index_list / pragma_index_info; origin
+// IndexDefinitionsQuery reads pragma_index_list / pragma_index_xinfo, of which
+// only the key columns count (the others locate the row); origin
 // tells a CREATE INDEX ('c') from a UNIQUE constraint ('u') and the primary key
 // ('pk', excluded). The partial predicate is the text after WHERE in the stored
 // CREATE INDEX statement (whitespace normalised in place, so offsets agree).
@@ -149,9 +160,10 @@ func (sqliteDialect) IndexDefinitionsQuery(table string) string {
 	flat := "replace(replace(replace(m.sql, char(10), ' '), char(13), ' '), char(9), ' ')"
 	return `SELECT il.name AS name, ii.seqno AS seq, ii.name AS col, NULL AS expr,
 	il."unique" AS uniq, CASE WHEN il.origin = 'u' THEN 1 ELSE 0 END AS cons,
-	CASE WHEN il.partial = 1 THEN trim(substr(m.sql, instr(upper(` + flat + `), ' WHERE ') + 7)) END AS pred, NULL AS nulls
+	CASE WHEN il.partial = 1 THEN trim(substr(m.sql, instr(upper(` + flat + `), ' WHERE ') + 7)) END AS pred, NULL AS nulls,
+	ii."desc" AS descending
 FROM pragma_index_list(` + sqlLit(table) + `) il
-JOIN pragma_index_info(il.name) ii
+JOIN pragma_index_xinfo(il.name) ii ON ii."key" = 1
 LEFT JOIN sqlite_master m ON m.type = 'index' AND m.name = il.name
 WHERE il.origin <> 'pk'
 ORDER BY il.name, ii.seqno`
@@ -468,12 +480,12 @@ func (postgresDialect) DefaultSchema() string               { return "public" }
 // search_path, as IndexDefinitionsQuery does.
 func (postgresDialect) ColumnsQuery(table string) string {
 	return `SELECT column_name AS name, data_type AS type FROM information_schema.columns
-WHERE table_name = ` + sqlLit(table) + ` AND table_schema = (SELECT n.nspname FROM pg_class r
-	JOIN pg_namespace n ON n.oid = r.relnamespace WHERE r.oid = to_regclass(quote_ident(` + sqlLit(table) + `)))
+WHERE table_name = ` + pgLit(table) + ` AND table_schema = (SELECT n.nspname FROM pg_class r
+	JOIN pg_namespace n ON n.oid = r.relnamespace WHERE r.oid = to_regclass(quote_ident(` + pgLit(table) + `)))
 ORDER BY ordinal_position`
 }
 func (postgresDialect) ColumnsFullQuery(table string) string {
-	return pgColumnsFull("c.table_name = " + sqlLit(table))
+	return pgColumnsFull("c.table_name = " + pgLit(table))
 }
 func (postgresDialect) AllColumnsFullQuery() string { return pgColumnsFull("") }
 
@@ -518,7 +530,7 @@ func (d postgresDialect) LockTableSQL(table string, mode dialect.LockMode) strin
 
 func (postgresDialect) IndexesQuery(table string) string {
 	return `SELECT i.relname AS name FROM pg_index ix JOIN pg_class i ON i.oid = ix.indexrelid
-WHERE ix.indrelid = to_regclass(quote_ident(` + sqlLit(table) + `))`
+WHERE ix.indrelid = to_regclass(quote_ident(` + pgLit(table) + `))`
 }
 
 // IndexDefinitionsQuery reads pg_index for the table an unqualified reference
@@ -535,12 +547,13 @@ func (postgresDialect) IndexDefinitionsQuery(table string) string {
 	pg_get_expr(ix.indpred, ix.indrelid) AS pred,
 	CASE WHEN pg_indexam_has_property(i.relam, 'can_order') THEN
 		CASE WHEN (ix.indoption[k.n - 1] & 1 <> 0) <> (ix.indoption[k.n - 1] & 2 <> 0) THEN 1 ELSE 0 END
-	END AS nulls
+	END AS nulls,
+	CASE WHEN ix.indoption[k.n - 1] & 1 <> 0 THEN 1 ELSE 0 END AS descending
 FROM pg_index ix
 JOIN pg_class i ON i.oid = ix.indexrelid
 CROSS JOIN LATERAL unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, n)
 LEFT JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum
-WHERE ix.indrelid = to_regclass(quote_ident(` + sqlLit(table) + `))
+WHERE ix.indrelid = to_regclass(quote_ident(` + pgLit(table) + `))
 	AND NOT ix.indisprimary AND k.n <= ix.indnkeyatts
 ORDER BY i.relname, k.n`
 }
@@ -548,7 +561,7 @@ func (postgresDialect) ForeignKeyColumnsQuery(table string) string {
 	return `SELECT a.attname::text AS col
 FROM pg_constraint c
 JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
-WHERE c.contype = 'f' AND c.conrelid = to_regclass(quote_ident(` + sqlLit(table) + `))`
+WHERE c.contype = 'f' AND c.conrelid = to_regclass(quote_ident(` + pgLit(table) + `))`
 }
 func (postgresDialect) TablesQuery() string {
 	return "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"
@@ -662,7 +675,8 @@ func (d mysqlDialect) IndexDefinitionsQuery(table string) string {
 		expr = "NULL"
 	}
 	return `SELECT index_name AS name, seq_in_index AS seq, column_name AS col, ` + expr + ` AS expr,
-	CASE WHEN non_unique = 0 THEN 1 ELSE 0 END AS uniq, 0 AS cons, NULL AS pred, NULL AS nulls
+	CASE WHEN non_unique = 0 THEN 1 ELSE 0 END AS uniq, 0 AS cons, NULL AS pred, NULL AS nulls,
+	CASE WHEN collation = 'D' THEN 1 ELSE 0 END AS descending
 FROM information_schema.statistics
 WHERE table_schema = DATABASE() AND table_name = ` + mysqlLit(table) + ` AND index_name <> 'PRIMARY'
 ORDER BY index_name, seq_in_index`
@@ -779,7 +793,8 @@ func (mssqlDialect) IndexesQuery(table string) string {
 // INCLUDE columns excluded); a filtered index carries its filter_definition.
 func (mssqlDialect) IndexDefinitionsQuery(table string) string {
 	return `SELECT i.name AS name, ic.key_ordinal AS seq, c.name AS col, CAST(NULL AS NVARCHAR(1)) AS expr,
-	CAST(i.is_unique AS INT) AS uniq, CAST(i.is_unique_constraint AS INT) AS cons, i.filter_definition AS pred, CAST(NULL AS INT) AS nulls
+	CAST(i.is_unique AS INT) AS uniq, CAST(i.is_unique_constraint AS INT) AS cons, i.filter_definition AS pred, CAST(NULL AS INT) AS nulls,
+	CAST(ic.is_descending_key AS INT) AS descending
 FROM sys.indexes i
 JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
 JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id

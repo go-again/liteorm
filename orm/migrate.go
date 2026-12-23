@@ -126,6 +126,13 @@ func WithChangedIndexReport(fn func(IndexChange)) MigrateOption {
 // built, because live rows already break it, AutoMigrate returns the error and
 // the live index stays.
 //
+// An index a foreign key references is not replaced, since a foreign key needs a
+// unique index over exactly the columns it references and every row, and the
+// model's index is another one. When no other such index is left, AutoMigrate
+// returns an error naming the index and the foreign key, before it changes the
+// model's table. On a dialect without [dialect.ReferencedIndexIntrospector] the
+// server's own error is returned instead.
+//
 // Only superseded indexes are replaced: a live index the model does not declare
 // at all is never dropped. A UNIQUE table constraint on SQLite can't be dropped
 // in place, so it is left and reported like any changed index without this
@@ -394,6 +401,12 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 	if err != nil {
 		return err
 	}
+	var refs referencedIndexes
+	if cfg.replaceChangedIndexes && len(idx.changed) > 0 {
+		if refs, err = readReferencedIndexes(ctx, sess, s.Table); err != nil {
+			return err
+		}
+	}
 	for _, c := range idx.changed {
 		change := c.change(s.Table, foldingOf(d))
 		if cfg.replaceChangedIndexes {
@@ -402,6 +415,9 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 				return err
 			}
 			if ok {
+				if fks := refs.drop(c.live.Name); len(fks) > 0 {
+					return fmt.Errorf("orm: table %s: %s; drop the foreign key first, or migrate without WithReplaceChangedIndexes to keep the index", s.Table, replaceRefusal(c, fks))
+				}
 				p.stmts = append(p.stmts, stmts...)
 				p.replaced = append(p.replaced, change)
 				continue
@@ -899,7 +915,7 @@ func unmatchedIndexes(ctx context.Context, sess liteorm.Session, table string, u
 func liveIndexSpec(table string, l IndexInfo) indexSpec {
 	return indexSpec{
 		Name: l.Name, Table: table, Columns: l.Columns, Unique: l.Unique, Where: l.Where,
-		Constraint: l.Constraint, Opaque: l.Expression, Nulls: l.nulls,
+		Constraint: l.Constraint, Opaque: l.Expression, Nulls: l.nulls, Desc: l.desc,
 	}
 }
 

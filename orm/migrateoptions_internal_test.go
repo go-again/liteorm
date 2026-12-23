@@ -205,7 +205,8 @@ func TestDefaultLiteral(t *testing.T) {
 		want string
 	}{
 		{sqlgen.SQLite, `a\b's`, `'a\b''s'`},
-		{sqlgen.Postgres, `a\b's`, `'a\b''s'`},
+		{sqlgen.Postgres, `a\b's`, `E'a\\b''s'`},
+		{sqlgen.Postgres, `it's`, `'it''s'`},
 		{sqlgen.MSSQL, `a\b's`, `'a\b''s'`},
 		{sqlgen.MSSQL, `größe`, `N'größe'`},
 		{sqlgen.MySQL, `a\b's`, `_utf8mb4 0x615c622773`},
