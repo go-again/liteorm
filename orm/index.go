@@ -597,13 +597,20 @@ func indexKeySQL(d dialect.Dialect, spec indexSpec) (string, error) {
 	return "(" + strings.Join(parts, ", ") + ")" + where, nil
 }
 
+// droppable reports whether d can drop the live index in place: any but one
+// backing a UNIQUE table constraint where a table's constraints can't be changed
+// (SQLite, see dialect.FeatAlterUniqueConstraint).
+func droppable(d dialect.Dialect, live indexSpec) bool {
+	return !live.Constraint || d.Features().Has(dialect.FeatAlterUniqueConstraint)
+}
+
 // replaceIndexSQL renders the statements that replace the live index with the
 // model's. ok is false when d can't drop the live index in place (a UNIQUE
 // table constraint on SQLite). On a dialect with transactional DDL the
 // statements are all-or-nothing only inside a transaction; with
 // dialect.FeatAlterTableIndexes they are one atomic statement.
 func replaceIndexSQL(d dialect.Dialect, live, model indexSpec) (stmts []string, ok bool, err error) {
-	if live.Constraint && !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
+	if !droppable(d, live) {
 		return nil, false, nil
 	}
 	if d.Features().Has(dialect.FeatAlterTableIndexes) {
@@ -628,7 +635,7 @@ func replaceIndexSQL(d dialect.Dialect, live, model indexSpec) (stmts []string, 
 func dropIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
 	if spec.Constraint {
-		if !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
+		if !droppable(d, spec) {
 			return commentLine("the UNIQUE table constraint behind " + spec.Name + " cannot be dropped in place — rebuild " + spec.Table + " without it")
 		}
 		return "ALTER TABLE " + q(spec.Table) + " DROP CONSTRAINT " + q(spec.Name) + ";"
@@ -648,7 +655,7 @@ func recreateIndexSQL(d dialect.Dialect, spec indexSpec) string {
 		return commentLine("restore expression index " + spec.Name + " on " + spec.Table + " manually")
 	}
 	if spec.Constraint {
-		if !d.Features().Has(dialect.FeatAlterUniqueConstraint) {
+		if !droppable(d, spec) {
 			return commentLine("restore the UNIQUE table constraint behind " + spec.Name + " by rebuilding " + spec.Table)
 		}
 		cols := make([]string, len(spec.Columns))

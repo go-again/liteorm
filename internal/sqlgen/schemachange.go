@@ -72,3 +72,69 @@ func (mssqlDialect) QuoteStringLiteral(s string) string {
 	}
 	return sqlLit(s)
 }
+
+// --- Indexes foreign keys reference (dialect.ReferencedIndexIntrospector) ----
+
+// ReferencedIndexesQuery pairs each foreign key of the database with the unique,
+// full indexes of table whose columns are exactly the referenced ones, in any
+// order, which is what SQLite looks for when it checks the key. SQLite reports no
+// foreign-key names. A key that names no referenced columns references the
+// primary key.
+func (sqliteDialect) ReferencedIndexesQuery(table string) string {
+	t := sqlLit(table)
+	fkCols := "SELECT lower(k.\"to\") FROM pragma_foreign_key_list(m.name) k WHERE k.id = fk.id"
+	fkCount := "(SELECT count(*) FROM pragma_foreign_key_list(m.name) k WHERE k.id = fk.id)"
+	return `SELECT il.name AS idx,
+	'(' || (SELECT group_concat("from", ', ') FROM (SELECT k."from" FROM pragma_foreign_key_list(m.name) k WHERE k.id = fk.id ORDER BY k.seq)) || ')' AS name,
+	m.name AS tbl
+FROM sqlite_master m
+JOIN pragma_foreign_key_list(m.name) fk ON fk.seq = 0 AND fk."to" IS NOT NULL
+JOIN pragma_index_list(` + t + `) il ON il."unique" = 1 AND il.partial = 0
+WHERE m.type = 'table' AND lower(fk."table") = lower(` + t + `)
+	AND (SELECT count(*) FROM pragma_index_info(il.name)) = ` + fkCount + `
+	AND NOT EXISTS (SELECT 1 FROM pragma_index_info(il.name) x WHERE x.name IS NULL OR lower(x.name) NOT IN (` + fkCols + `))
+	AND NOT ((SELECT count(*) FROM pragma_table_info(` + t + `) c WHERE c.pk > 0) = ` + fkCount + `
+		AND NOT EXISTS (SELECT 1 FROM pragma_table_info(` + t + `) c WHERE c.pk > 0 AND lower(c.name) NOT IN (` + fkCols + `)))
+ORDER BY m.name, fk.id, il.name`
+}
+
+// ReferencedIndexesQuery reads the index each foreign key depends on, conindid. A
+// foreign key a partition inherits is its parent's, so it is not listed again.
+func (postgresDialect) ReferencedIndexesQuery(table string) string {
+	return `SELECT i.relname::text AS idx, c.conname::text AS name,
+	CASE WHEN pg_table_is_visible(r.oid) THEN r.relname::text ELSE n.nspname || '.' || r.relname END AS tbl
+FROM pg_constraint c
+JOIN pg_index ix ON ix.indexrelid = c.conindid AND NOT ix.indisprimary
+JOIN pg_class i ON i.oid = ix.indexrelid
+JOIN pg_class r ON r.oid = c.conrelid
+JOIN pg_namespace n ON n.oid = r.relnamespace
+WHERE c.contype = 'f' AND c.conislocal AND c.confrelid = to_regclass(quote_ident(` + sqlLit(table) + `))
+ORDER BY 3, 2`
+}
+
+// ReferencedIndexesQuery pairs each foreign key that references table with the
+// unique indexes whose columns are exactly the referenced ones, in the same order.
+// InnoDB binds a foreign key to no index in particular: any of them serves it.
+func (mysqlDialect) ReferencedIndexesQuery(table string) string {
+	return `SELECT s.index_name AS idx, k.constraint_name AS name,
+	CASE WHEN k.table_schema = DATABASE() THEN k.table_name ELSE CONCAT(k.table_schema, '.', k.table_name) END AS tbl
+FROM information_schema.key_column_usage k
+JOIN information_schema.statistics s ON s.table_schema = k.referenced_table_schema AND s.table_name = k.referenced_table_name AND s.non_unique = 0
+WHERE k.referenced_table_schema = DATABASE() AND k.referenced_table_name = ` + mysqlLit(table) + `
+GROUP BY k.table_schema, k.table_name, k.constraint_name, s.index_name
+HAVING COUNT(DISTINCT k.ordinal_position) = COUNT(DISTINCT s.seq_in_index)
+	AND COUNT(DISTINCT k.ordinal_position) = SUM(CASE WHEN s.seq_in_index = k.ordinal_position AND s.column_name = k.referenced_column_name AND s.sub_part IS NULL THEN 1 ELSE 0 END)
+ORDER BY 3, 2, 1`
+}
+
+// ReferencedIndexesQuery reads the index each foreign key is bound to,
+// key_index_id.
+func (mssqlDialect) ReferencedIndexesQuery(table string) string {
+	return `SELECT i.name AS idx, fk.name AS name,
+	CASE WHEN r.schema_id = SCHEMA_ID() THEN r.name ELSE SCHEMA_NAME(r.schema_id) + '.' + r.name END AS tbl
+FROM sys.foreign_keys fk
+JOIN sys.indexes i ON i.object_id = fk.referenced_object_id AND i.index_id = fk.key_index_id AND i.is_primary_key = 0
+JOIN sys.tables r ON r.object_id = fk.parent_object_id
+WHERE fk.referenced_object_id = OBJECT_ID(` + mssqlObject(table) + `)
+ORDER BY 3, 2`
+}

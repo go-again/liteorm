@@ -193,6 +193,8 @@ Two near-misses are reported instead of acted on, because creating the model's i
 
 `AutoMigrate` leaves both in place and succeeds, logging a warning for each that names both indexes and how they differ. `orm.WithChangedIndexReport` hands them to your code, `orm.WithReplaceChangedIndexes` makes `AutoMigrate` replace them, `orm.Diff` lists them in `ChangedIndexes`, and `orm.GenerateMigration` emits the reviewable `DROP INDEX` + `CREATE INDEX` that converges the table (with a down script that restores the old index) — see [changed indexes](migrations.md#changed-indexes). A different column order is a different index, so it is created.
 
+An index a foreign key references is not replaced. A foreign key needs a unique index over exactly the columns it references and every row, so when the changed index is the only one (as an index or a `UNIQUE` constraint, referenced from any table), `AutoMigrate` with `orm.WithReplaceChangedIndexes` returns an error that names the index and the foreign key before it changes the table, and `orm.GenerateMigration` writes the replacement commented out behind a note that says the same. To go on, either keep the index by giving the model the same definition or leaving the option out, or drop the foreign key in a migration and replace the index after it. The foreign key can come back only if a unique index over exactly its columns covers every row, which a soft-delete model's live-rows index does not: reference the primary key instead.
+
 Each live index is claimed by at most one model index, in a fixed order that doesn't depend on field, tag or catalog order:
 
 1. A model index takes the live index with its own name if the definitions match.

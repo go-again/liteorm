@@ -21,6 +21,9 @@ func tableQueries(d dialect.Dialect, table string) map[string]string {
 		out["IndexDefinitionsQuery"] = c.IndexDefinitionsQuery(table)
 		out["ForeignKeyColumnsQuery"] = c.ForeignKeyColumnsQuery(table)
 	}
+	if c, ok := d.(dialect.ReferencedIndexIntrospector); ok {
+		out["ReferencedIndexesQuery"] = c.ReferencedIndexesQuery(table)
+	}
 	return out
 }
 

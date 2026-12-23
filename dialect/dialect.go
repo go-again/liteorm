@@ -768,3 +768,27 @@ type ColumnTypeCanonicalizer interface {
 	// dialect recognises that spelling.
 	CanonicalColumnType(raw string) (canonical string, known bool)
 }
+
+// ReferencedIndexIntrospector is an optional capability for finding the foreign
+// keys that need an index of an existing table. A foreign key references a unique
+// index over exactly its referenced columns and every row, and does not work
+// without one. ReferencedIndexesQuery returns SQL yielding one row per foreign
+// key, of any table, that references table and per index of table that serves it,
+// the FIXED three-column shape:
+//
+//	idx  TEXT  -- the index name
+//	name TEXT  -- the foreign key's name, or its referencing columns in
+//	              parentheses, (a, b), where the database keeps no names
+//	tbl  TEXT  -- the referencing table, with its schema when that is another one
+//
+// A database that binds a foreign key to one index when it creates the key
+// (Postgres, SQL Server) reports that index only; elsewhere any index listed for a
+// foreign key can take over from another. A foreign key that the primary key
+// serves may be left out. The table is resolved the same way as by
+// [IndexDefinitionIntrospector]. Auto-migrate refuses to replace the last index a
+// foreign key has; on a dialect without this capability the server decides.
+type ReferencedIndexIntrospector interface {
+	// ReferencedIndexesQuery returns the SQL listing the foreign keys that reference
+	// table with the indexes that serve them.
+	ReferencedIndexesQuery(table string) string
+}
