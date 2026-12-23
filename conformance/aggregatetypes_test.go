@@ -18,8 +18,8 @@ type tallyRow struct {
 func (tallyRow) TableName() string { return "tally_rows" }
 
 // TestIntegerAggregatesAllBackends: the average of an integer column has its
-// fraction and the sum of a 32-bit one does not overflow, as a terminal, grouped
-// and over a window.
+// fraction, to full precision, and the sum of a 32-bit one does not overflow, as
+// a terminal, grouped and over a window.
 func TestIntegerAggregatesAllBackends(t *testing.T) {
 	ctx := context.Background()
 	const big = 2_000_000_000
@@ -41,6 +41,19 @@ func TestIntegerAggregatesAllBackends(t *testing.T) {
 			near("Avg(grp)", avg, 1.8, err)
 			avg, err = query.Avg(ctx, sel(), query.Col[float64]("ratio"))
 			near("Avg(ratio)", avg, 0.7, err)
+			third, err := query.Avg(ctx, sel().Where("id IN (1, 2, 5)"), query.Col[int32]("grp")) // (1+1+3)/3
+			near("Avg(grp) over three rows", third, 5.0/3, err)
+			thirds := query.Col[int32]("grp")
+			type meanRow struct{ Mean float64 }
+			for name, e := range map[string]query.Expr{
+				"AvgAs": query.AvgAs(thirds, "mean"), "WindowAvg": query.WindowAvg(thirds).Over(query.NewWindow(), "mean"),
+			} {
+				rows, err := query.Into[tallyRow, meanRow](ctx, sel().Where("id IN (1, 2, 5)"), e)
+				if err != nil || len(rows) == 0 {
+					t.Fatalf("%s = %v, %v", name, rows, err)
+				}
+				near(name+" over three rows", rows[0].Mean, 5.0/3, nil)
+			}
 			sum, err := query.Sum(ctx, sel(), query.Col[int64]("big"))
 			if err != nil || sum != 5*big {
 				t.Errorf("Sum(big) = %d, %v; want %d", sum, err, int64(5*big))

@@ -566,7 +566,8 @@ func (d mysqlDialect) Features() dialect.Feature {
 		dialect.FeatIdentity | dialect.FeatLastInsertID | dialect.FeatRowLocking |
 		dialect.FeatCreateTableIfNotExists | dialect.FeatRecursiveKeyword | dialect.FeatDropIndexOnTable |
 		dialect.FeatAddColumnKeyword | dialect.FeatOffsetRequiresLimit |
-		dialect.FeatHashComment | dialect.FeatExecutableComment | dialect.FeatAlterTableIndexes
+		dialect.FeatHashComment | dialect.FeatExecutableComment | dialect.FeatAlterTableIndexes |
+		dialect.FeatCompoundRowLock | dialect.FeatIntegerAvgIsDecimal
 	if !d.noFunctionalIndexes {
 		f |= dialect.FeatFunctionalIndex
 	}
@@ -679,8 +680,7 @@ func (mssqlDialect) Features() dialect.Feature {
 		dialect.FeatDropIndexOnTable | dialect.FeatAlterUniqueConstraint | dialect.FeatCaseInsensitiveTableNames |
 		dialect.FeatSnapshotIsolation | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
 		dialect.FeatNestedComment | dialect.FeatBracketQuote | dialect.FeatBatchSeparator |
-		dialect.FeatAggregateInColumnType |
-		dialect.FeatUniqueNullsNotDistinct
+		dialect.FeatAggregateInColumnType | dialect.FeatUniqueNullsNotDistinct | dialect.FeatCountBig
 }
 func (mssqlDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, "@p"...)

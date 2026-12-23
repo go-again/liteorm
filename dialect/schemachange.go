@@ -15,7 +15,11 @@ package dialect
 // Auto-migrate takes the lock before it changes a table. A dialect whose write
 // lock covers the whole database implements [DatabaseLocker] instead.
 type SchemaChangeLocker interface {
+	// LockSchemaChangesSQL returns the query that takes the lock and reports whether
+	// it did.
 	LockSchemaChangesSQL() string
+	// UnlockSchemaChangesSQL returns the statement that releases the lock, or ""
+	// when it ends with the transaction.
 	UnlockSchemaChangesSQL() string
 }
 
@@ -25,5 +29,6 @@ type SchemaChangeLocker interface {
 // exactly s, whatever the server's SQL mode. Column defaults are rendered with
 // it.
 type StringLiteralQuoter interface {
+	// QuoteStringLiteral returns s as a SQL string literal.
 	QuoteStringLiteral(s string) string
 }

@@ -74,7 +74,7 @@ The `jsonb` key-existence operators `?`, `?|` and `?&` have no typed form and ca
 
 ### Array operators
 
-`query.Array[E]` names a Postgres array column of element type `E`. All its operators are Postgres-only.
+`query.Array[E]` names a Postgres array column of element type `E`. All its operators are Postgres-only. A model field for such a column needs a [codec](field-codecs.md) or a type of its own that implements `sql.Scanner` and `driver.Valuer`; a result struct read with `query.Raw` or `query.Into` can use a plain slice such as `[]string`, which the driver scans.
 
 ```go
 // tags @> ARRAY['go','sql'] — column contains all of these

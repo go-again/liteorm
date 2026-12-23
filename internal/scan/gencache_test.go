@@ -26,6 +26,43 @@ func TestGenCacheNeverServesValueDerivedAcrossSwitch(t *testing.T) {
 	}
 }
 
+// TestGenCacheStampSurvivesConcurrentAdvance: a value whose derivation a switch
+// overtook is stored after another caller has already moved the cache to the new
+// generation, so nothing clears it any more; its stamp keeps it from being served.
+func TestGenCacheStampSurvivesConcurrentAdvance(t *testing.T) {
+	defer SetNaming(NativeNaming)
+	var c GenCache[string, string]
+	got := c.Get("k", func() string {
+		SetNaming(GormNaming)
+		c.Get("other", func() string { return "x" })
+		return "old"
+	})
+	if got != "old" {
+		t.Fatalf("first Get = %q, want the value it derived", got)
+	}
+	if got := c.Get("k", func() string { return "new" }); got != "new" {
+		t.Errorf("Get after the switch = %q, want a fresh value", got)
+	}
+}
+
+// TestGenCacheKeepsNewerEntry: a derivation that a switch overtook returns its own
+// value but does not replace the one another caller stored since for the same key.
+func TestGenCacheKeepsNewerEntry(t *testing.T) {
+	defer SetNaming(NativeNaming)
+	var c GenCache[string, string]
+	got := c.Get("k", func() string {
+		SetNaming(GormNaming)
+		c.Get("k", func() string { return "new" })
+		return "old"
+	})
+	if got != "old" {
+		t.Fatalf("overtaken Get = %q, want the value it derived", got)
+	}
+	if got := c.Get("k", func() string { return "derived again" }); got != "new" {
+		t.Errorf("Get after the switch = %q, want the newer entry still cached", got)
+	}
+}
+
 // TestGenCacheDropsOlderGenerations: entries of an older generation don't pile
 // up across switches.
 func TestGenCacheDropsOlderGenerations(t *testing.T) {
@@ -36,9 +73,7 @@ func TestGenCacheDropsOlderGenerations(t *testing.T) {
 	}
 	SetNaming(GormNaming)
 	c.Get(99, func() int { return 99 })
-	n := 0
-	c.m.Range(func(any, any) bool { n++; return true })
-	if n != 1 {
+	if n := c.Len(); n != 1 {
 		t.Errorf("cache holds %d entries after a switch, want only the new one", n)
 	}
 }

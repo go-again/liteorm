@@ -8,6 +8,9 @@
 package scan
 
 import (
+	"cmp"
+	"context"
+	"errors"
 	"fmt"
 	"iter"
 	"reflect"
@@ -44,7 +47,14 @@ type plan struct {
 	fields []field
 	byDB   map[string]int // db column name -> index into fields
 	err    error          // the first misshaped column tag, reported by every read and write
+	// unstorable is the first field whose type has no storable form. It makes the
+	// type unusable as a model, but not as the shape of a result, whose driver may
+	// scan a slice itself.
+	unstorable error
 }
+
+// modelErr is the error that makes p's type unusable as a model, or nil.
+func (p *plan) modelErr() error { return cmp.Or(p.err, p.unstorable) }
 
 // cache holds one scan plan per type, derived under the current naming
 // configuration.
@@ -86,6 +96,12 @@ func buildPlan(t reflect.Type) *plan {
 				continue
 			}
 			ci, err := ResolveModelColumn(t, sf)
+			if _, ok := errors.AsType[*UnstorableError](err); ok {
+				if p.unstorable == nil {
+					p.unstorable = fmt.Errorf("liteorm: model %s: %w", t.Name(), err)
+				}
+				err = nil
+			}
 			if err != nil {
 				if p.err == nil {
 					p.err = fmt.Errorf("liteorm: model %s: %w", t.Name(), err)
@@ -126,9 +142,11 @@ func (p *plan) compositeKeyNotAuto() {
 }
 
 // ModelError returns the error that makes T unusable as a model — a misshaped
-// column tag — or nil. Every scan and encode over T returns it; the query
-// front-end checks it before building SQL so nothing executes.
-func ModelError[T any]() error { return planFor[T]().err }
+// column tag, or a slice or map field with no codec — or nil. Every encode of T
+// returns it, as does every scan except for an unstorable field, which a result
+// type may have. The query front-end checks it before building SQL so nothing
+// executes.
+func ModelError[T any]() error { return planFor[T]().modelErr() }
 
 // codecFor resolves a codec name to its registered Codec. A named-but-
 // unregistered codec resolves to a lateCodec, which looks the name up again at
@@ -243,9 +261,11 @@ func All[T any](rows Rows) ([]T, error) {
 	return out, nil
 }
 
-// Iter streams rows as typed T values, lazily and early-stoppable. It streams
-// rows lazily and closes them when the loop ends.
-func Iter[T any](rows Rows) iter.Seq2[T, error] {
+// Iter streams rows as typed T values, lazily and early-stoppable, and closes
+// them when the loop ends. A driver goes on handing out the rows it has buffered
+// after ctx, the context the rows were queried with, is done; Iter does not: it
+// yields ctx's error in place of the next row and ends.
+func Iter[T any](ctx context.Context, rows Rows) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		defer func() { _ = rows.Close() }()
 		c, err := planFor[T]().cursor(rows)
@@ -257,6 +277,11 @@ func Iter[T any](rows Rows) iter.Seq2[T, error] {
 		for rows.Next() {
 			var v T
 			err := c.scan(reflect.ValueOf(&v).Elem())
+			if ctxErr := ctx.Err(); ctxErr != nil { // after the scan, which fails too once ctx is done
+				var z T
+				yield(z, ctxErr)
+				return
+			}
 			if !yield(v, err) {
 				return
 			}
@@ -491,8 +516,8 @@ func Values[T any](v *T, cols []string) []any {
 // A codec error — including a named-but-unregistered codec — is returned.
 func EncodeValues[T any](v *T, cols []string) ([]any, error) {
 	p := planFor[T]()
-	if p.err != nil {
-		return nil, p.err
+	if err := p.modelErr(); err != nil {
+		return nil, err
 	}
 	rv := reflect.ValueOf(v).Elem()
 	out := make([]any, len(cols))

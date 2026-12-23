@@ -23,7 +23,7 @@ func indexByName(s *orm.Schema, name string) (orm.SearchIndex, bool) {
 type vecTagModel struct {
 	ID        int64
 	Title     string
-	Embedding []float32 `vec:"dim=8;metric=cosine"`
+	Embedding []float32 `orm:"-" vec:"dim=8;metric=cosine"`
 }
 
 func (vecTagModel) TableName() string { return "vec_t" }
@@ -106,7 +106,7 @@ func TestSearchTags_FullText(t *testing.T) {
 func TestSearchTags_VectorMetricDefaultsCosine(t *testing.T) {
 	type m struct {
 		ID  int64
-		Emb []float32 `vec:"dim=4"`
+		Emb []float32 `orm:"-" vec:"dim=4"`
 	}
 	s, err := orm.SchemaOf[m]()
 	if err != nil {
@@ -167,7 +167,7 @@ func TestSearchMethod(t *testing.T) {
 type mergeModel struct {
 	ID        int64
 	Body      string    `fts:""`
-	Embedding []float32 `vec:"dim=4"` // default name mm2_vec, dim 4
+	Embedding []float32 `orm:"-" vec:"dim=4"` // default name mm2_vec, dim 4
 }
 
 func (mergeModel) TableName() string { return "mm2" }
@@ -283,21 +283,21 @@ func TestSearchValidation(t *testing.T) {
 	t.Run("missing dim", func(t *testing.T) {
 		type m struct {
 			ID  int64
-			Emb []float32 `vec:""`
+			Emb []float32 `orm:"-" vec:""`
 		}
 		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, "dim")
 	})
 	t.Run("unknown metric", func(t *testing.T) {
 		type m struct {
 			ID  int64
-			Emb []float32 `vec:"dim=4;metric=bogus"`
+			Emb []float32 `orm:"-" vec:"dim=4;metric=bogus"`
 		}
 		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, "metric")
 	})
 	t.Run("vec and fts on one field", func(t *testing.T) {
 		type m struct {
 			ID  int64
-			Emb []float32 `vec:"dim=4" fts:""`
+			Emb []float32 `orm:"-" vec:"dim=4" fts:""`
 		}
 		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, "both")
 	})
@@ -389,14 +389,14 @@ func TestSearchTagUnknownKey(t *testing.T) {
 	t.Run("vec", func(t *testing.T) {
 		type m struct {
 			ID  int64
-			Emb []float32 `vec:"dim=3;metrik=l1"`
+			Emb []float32 `orm:"-" vec:"dim=3;metrik=l1"`
 		}
 		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, `field "Emb": unknown vec tag key "metrik"`)
 	})
 	t.Run("vec takes no full-text key", func(t *testing.T) {
 		type m struct {
 			ID  int64
-			Emb []float32 `vec:"dim=3;tokenize=porter"`
+			Emb []float32 `orm:"-" vec:"dim=3;tokenize=porter"`
 		}
 		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, `unknown vec tag key "tokenize"`)
 	})
@@ -418,7 +418,7 @@ func TestSearchTagUnknownKey(t *testing.T) {
 
 type vecAllKeys struct {
 	ID  int64
-	Emb []float32 `vec:"dim=4;metric=l1;encoding=int8;table=emb_idx;sync=hooks"`
+	Emb []float32 `orm:"-" vec:"dim=4;metric=l1;encoding=int8;table=emb_idx;sync=hooks"`
 }
 
 func (vecAllKeys) TableName() string { return "vec_all_keys" }
@@ -527,7 +527,7 @@ func TestSearchMethodUnsupportedContentMode(t *testing.T) {
 
 type vecBadMetric struct {
 	ID  int64
-	Emb []float32
+	Emb []float32 `orm:"-"`
 }
 
 func (vecBadMetric) TableName() string { return "vec_bad_metric" }
@@ -559,7 +559,7 @@ func (ftsBadContent) SearchIndexes() []orm.SearchIndex {
 
 type vecBadEncoding struct {
 	ID  int64
-	Emb []float32
+	Emb []float32 `orm:"-"`
 }
 
 func (vecBadEncoding) TableName() string { return "vec_bad_encoding" }
@@ -569,7 +569,7 @@ func (vecBadEncoding) SearchIndexes() []orm.SearchIndex {
 
 type vecBadSync struct {
 	ID  int64
-	Emb []float32
+	Emb []float32 `orm:"-"`
 }
 
 func (vecBadSync) TableName() string { return "vec_bad_sync" }
@@ -579,7 +579,7 @@ func (vecBadSync) SearchIndexes() []orm.SearchIndex {
 
 type vecBadKind struct {
 	ID  int64
-	Emb []float32
+	Emb []float32 `orm:"-"`
 }
 
 func (vecBadKind) TableName() string { return "vec_bad_kind" }
@@ -594,7 +594,7 @@ func TestSearchUnknownOptionValues(t *testing.T) {
 	t.Run("encoding tag", func(t *testing.T) {
 		type m struct {
 			ID  int64
-			Emb []float32 `vec:"dim=4;encoding=int16"`
+			Emb []float32 `orm:"-" vec:"dim=4;encoding=int16"`
 		}
 		mustSchemaErr(t, func() (*orm.Schema, error) { return orm.SchemaOf[m]() }, `unknown vector encoding "int16"`)
 	})
@@ -653,7 +653,7 @@ func TestMetricString(t *testing.T) {
 type typedOptsMethod struct {
 	ID    int64
 	Title string
-	Emb   []float32
+	Emb   []float32 `orm:"-"`
 }
 
 func (typedOptsMethod) TableName() string { return "typed_opts_method" }

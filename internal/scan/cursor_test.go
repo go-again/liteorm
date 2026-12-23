@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"slices"
@@ -70,7 +71,7 @@ func TestReadersAgree(t *testing.T) {
 
 	rows = curRows()
 	var streamed []curModel
-	for v, e := range Iter[curModel](rows) {
+	for v, e := range Iter[curModel](t.Context(), rows) {
 		if e != nil {
 			err = e
 		}
@@ -175,7 +176,7 @@ func TestReadersReportPreludeErrors(t *testing.T) {
 func iterErr[T any](r Rows) error {
 	var last error
 	n := 0
-	for _, err := range Iter[T](r) {
+	for _, err := range Iter[T](context.Background(), r) {
 		last = err
 		n++
 	}

@@ -106,7 +106,7 @@ func (neStamped) TableName() string { return "ne_stamped" }
 
 type NeSearchBase struct {
 	ID  int64
-	Emb []float32 `vec:"dim=2;sync=hooks"`
+	Emb []float32 `orm:"-" vec:"dim=2;sync=hooks"`
 }
 
 type neSearch struct {

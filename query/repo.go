@@ -22,9 +22,10 @@ func NewRepo[T any](sess liteorm.Session) *Repo[T] { return &Repo[T]{sess: sess}
 
 // Insert inserts v, reading the generated primary key back via RETURNING (or a
 // plain exec where the dialect lacks it). v is updated in place on RETURNING.
-// It writes every creatable column: not the auto-increment key, and not a field
-// whose permissions exclude creates (orm readonly, gorm -> or <-:false,
-// update-only <-:update), which the database fills with its default.
+// It writes every creatable column: not the key the database assigns (a single
+// integer key not tagged noauto), whatever its field holds, and not a field whose
+// permissions exclude creates (orm readonly, gorm -> or <-:false, update-only
+// <-:update), which the database fills with its default.
 func (r *Repo[T]) Insert(ctx context.Context, v *T) error {
 	if err := nilModel("Insert", v); err != nil {
 		return err
@@ -66,7 +67,7 @@ func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
 		return err
 	}
 	// Fallback: chunked multi-row VALUES (bounded to stay under bind-var limits).
-	maxRows := sqlgen.RowsPerInsert(0, len(vs), len(cols))
+	maxRows := sqlgen.RowsPerInsert(r.sess.Dialect(), 0, len(vs), len(cols))
 	if len(cols) == 0 {
 		maxRows = 1 // an INSERT of defaults writes one row
 	}
@@ -132,10 +133,11 @@ func (s *sliceRowSource[T]) Err() error { return nil }
 // field's permissions (orm readonly, gorm -> or <-:false, create-only
 // <-:create). An explicit update column of a field that is not both creatable
 // and updatable is an error. It returns an error, before running anything, for
-// a shape that can't run: update columns with UpsertDoNothing; no columns left
-// to update; on SQL Server (MERGE) no conflict columns, or a conflict or update
-// column that isn't inserted (such as the auto-increment primary key); on MySQL
-// a DoNothing with no conflict column.
+// a shape that can't run: a conflict column the insert does not write, such as a
+// key the database assigns, which can never conflict (tag it noauto to write it,
+// or use a natural unique key); update columns with UpsertDoNothing; no columns
+// left to update; on SQL Server (MERGE) no conflict columns, or an update column
+// that isn't inserted; on MySQL a DoNothing with no conflict column.
 //
 // When T is an orm soft-delete model and oc.Columns are exactly the columns of
 // one of its unique indexes, which constrain only the rows that are not
@@ -307,9 +309,9 @@ const (
 // to UpsertDoUpdate only: a spec with UpsertDoNothing and update columns is an
 // error from Upsert.
 type OnConflictSpec struct {
-	Columns []string
-	Update  []string
-	Action  UpsertAction
+	Columns []string     // the conflict-target columns, each one the insert writes
+	Update  []string     // the columns to overwrite; empty for the default set
+	Action  UpsertAction // what to do with a conflicting row
 }
 
 // OnConflict names the conflict-target columns. Chain DoUpdate to pick the

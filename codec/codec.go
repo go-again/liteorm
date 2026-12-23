@@ -69,6 +69,7 @@ type Codec interface {
 // StorageTyper is an optional Codec extension controlling the migrated column
 // type. A codec that does not implement it stores as StoreText.
 type StorageTyper interface {
+	// StorageKind returns the column type family the codec's values are stored in.
 	StorageKind() StorageKind
 }
 

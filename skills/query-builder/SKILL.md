@@ -132,7 +132,7 @@ both, _ := cheap.Intersect(books).All(ctx) // + Except / IntersectAll / ExceptAl
 
 Compound arms must share the same column shape; the receiver's `OrderBy`/`Limit`/`Offset`/`WithCTE` apply to the whole compound, and an arm carrying its own is a build error. `Intersect`/`Except` work on SQLite/Postgres/SQL Server (a clear build error on MySQL).
 
-- **Row locking** (Postgres/MySQL, inside a tx): `.ForUpdate()` / `.ForShare()`, refined by `.SkipLocked()` or `.NoWait()` (one wait policy: the last call wins). The work-queue claim is `.OrderBy(query.Asc(query.Col[int64]("id"))).Limit(1).ForUpdate().SkipLocked().First(ctx)`. A clear build error on SQLite/SQL Server.
+- **Row locking** (Postgres/MySQL, inside a tx): `.ForUpdate()` / `.ForShare()`, refined by `.SkipLocked()` or `.NoWait()` (one wait policy: the last call wins). The work-queue claim is `.OrderBy(query.Asc(query.Col[int64]("id"))).Limit(1).ForUpdate().SkipLocked().First(ctx)`. A clear build error on SQLite/SQL Server. On a `Union` compound put the lock on the receiver, never an arm: MySQL locks every arm's rows; on Postgres it is a build error, so lock in a separate `ForUpdate` select or in a `FromSubquery` each arm selects from.
 - **`.DistinctOn(cols...)`** (Postgres): first row per distinct combination; pair with an `OrderBy` whose leading terms match. A clear build error elsewhere.
 
 Each of these gates honestly on `dialect.Feature`: an unsupported dialect fails loudly at build time, never emits surprising SQL.
@@ -213,9 +213,9 @@ repo := query.NewRepo[T](sess)
 
 | Method | Notes |
 | --- | --- |
-| `Insert(ctx, *v)` | Generated PK read back into v via RETURNING (or LastInsertId); every part of a composite key is written. A nil `*v` is an error for Insert/Upsert/Update. Writes creatable columns only: `readonly`, gorm `->`/`<-:false`/`<-:update` fields are left to their DB default (same for InsertMany/Upsert). |
+| `Insert(ctx, *v)` | A single integer PK is database-assigned: left out of the insert whatever its value, unless tagged `noauto`. Generated PK read back into v via RETURNING (or LastInsertId); every part of a composite key is written. A nil `*v` is an error for Insert/Upsert/Update. Writes creatable columns only: `readonly`, gorm `->`/`<-:false`/`<-:update` fields are left to their DB default (same for InsertMany/Upsert). |
 | `InsertMany(ctx, vs)` | Bulk: pgx CopyFrom where available, else chunked multi-row VALUES. All or nothing on a `*liteorm.DB` (several chunks run in one transaction); inside a tx, the caller commits. Does NOT read PKs back. |
-| `Upsert(ctx, *v, query.OnConflict("col").DoUpdate("c2","c3"))` | DoUpdate optional (defaults to the inserted non-conflict columns that are updatable; a DoUpdate col that is not both creatable and updatable errors); `.DoNothing()` ignores the conflict (portable INSERT OR IGNORE). On a soft-delete model whose conflict columns are a unique index's, targets live rows only (`ON CONFLICT (cols) WHERE deleted_at IS NULL`). An upsert that did nothing leaves the PK as it was. |
+| `Upsert(ctx, *v, query.OnConflict("col").DoUpdate("c2","c3"))` | Conflict columns must be written by the insert: a database-assigned PK is an error, so use a natural unique key, or tag the PK `noauto`. DoUpdate optional (defaults to the inserted non-conflict columns that are updatable; a DoUpdate col that is not both creatable and updatable errors); `.DoNothing()` ignores the conflict (portable INSERT OR IGNORE). On a soft-delete model whose conflict columns are a unique index's, targets live rows only (`ON CONFLICT (cols) WHERE deleted_at IS NULL`). An upsert that did nothing leaves the PK as it was. |
 | `Find(ctx, preds...)` | All rows matching the typed predicates. |
 | `Get(ctx, id)` | By primary key; `ErrNoRows` if missing. |
 | `Update(ctx, *v)` | Writes the updatable non-key columns (no primary-key column, not `readonly`, gorm `->`/`<-:false`/`<-:create`), keyed by PK. `ErrNoRows` when no row has the key; rewriting a row with its current values succeeds. |

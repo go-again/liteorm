@@ -216,8 +216,11 @@ func TestEventColumns_CreatePaths(t *testing.T) {
 		t.Fatalf("CreateInBatches ev.Columns = %v, want [name age]", colCreateCaptured)
 	}
 
+	if _, err := db.ExecContext(ctx, "CREATE UNIQUE INDEX ux_col_models_name ON col_models (name)"); err != nil {
+		t.Fatal(err)
+	}
 	colCreateCaptured = nil
-	if err := repo.Upsert(ctx, &colModel{ID: 99, Name: "b", Age: 2}, query.OnConflict("id").DoUpdate("name")); err != nil {
+	if err := repo.Upsert(ctx, &colModel{Name: "b", Age: 2}, query.OnConflict("name").DoUpdate("age")); err != nil {
 		t.Fatal(err)
 	}
 	if len(colCreateCaptured) == 0 {

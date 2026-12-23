@@ -126,13 +126,13 @@ func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T
 // auto-increment key. On a conflict it updates oc's DoUpdate columns, or by
 // default every written column that is neither a conflict column nor
 // create-only (gorm "<-:create"); a DoUpdate column outside the written set, or
-// a create-only one, is an error. It fires the Create hook set
-// (Before/AfterCreate and Before/AfterSave), whose Event.Columns are the written
-// columns, and stamps auto timestamps. Because it is one statement, the hooks
-// fire the same way whether the row is inserted or updated. A generated key is
-// read back where the dialect supports it. Narrow the update with
-// OnConflict(cols...).DoUpdate(cols...) to preserve a column like created_at. A
-// nil v is an error.
+// a create-only one, is an error, and so is a conflict column the insert does
+// not write. It fires the Create hook set (Before/AfterCreate and
+// Before/AfterSave), whose Event.Columns are the written columns, and stamps
+// auto timestamps. Because it is one statement, the hooks fire the same way
+// whether the row is inserted or updated. A generated key is read back where the
+// dialect supports it. Narrow the update with OnConflict(cols...).DoUpdate(cols...)
+// to preserve a column like created_at. A nil v is an error.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) error {
 	if err := nilModel("Upsert", v); err != nil {
 		return err
@@ -332,9 +332,9 @@ func (r *Repo[T]) Updates(ctx context.Context, v *T, cols ...string) error {
 // non-RETURNING dialect inserts the batch without reading keys back). Each chunk
 // is one multi-row INSERT — far fewer round trips than Create per row. A
 // batchSize <= 0 means one batch for all of vs. Either way a batch is capped so
-// its statement binds at most 900 values (900 / written columns rows), which
-// keeps it under every backend's bind-variable limit. A nil element is an error,
-// reported before anything is written.
+// its statement stays within the dialect's insert limits: 900 bound values on
+// SQLite, 10,000 on Postgres and MySQL, and 2,000 and at most 1,000 rows on SQL
+// Server. A nil element is an error, reported before anything is written.
 //
 // The call is all or nothing. On a *liteorm.DB, when vs takes more than one
 // statement (a hook-synced search sidecar's included), every batch runs in one
@@ -363,7 +363,7 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 	if err != nil {
 		return err
 	}
-	batchSize = sqlgen.RowsPerInsert(batchSize, len(vs), len(cols))
+	batchSize = sqlgen.RowsPerInsert(r.sess.Dialect(), batchSize, len(vs), len(cols))
 	// A row with no written column is inserted one statement at a time.
 	multi := len(vs) > batchSize || (len(cols) == 0 && len(vs) > 1)
 	return r.withSidecars(ctx, s, vs, multi, func(r *Repo[T]) error {

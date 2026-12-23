@@ -1,9 +1,12 @@
 package query
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/sqlgen"
 )
@@ -73,9 +76,59 @@ func TestCompoundArmLockRejected(t *testing.T) {
 	if _, _, err := young().Union(old().ForUpdate()).buildSQL(); err == nil {
 		t.Error("a row lock on a compound arm should error")
 	}
-	// The receiver may lock the whole compound.
-	if _, _, err := young().ForUpdate().Union(old()).buildSQL(); err != nil {
-		t.Errorf("locking the whole compound should be fine: %v", err)
+}
+
+// TestCompoundRowLock: a lock on a compound query is taken by every arm where an
+// arm can carry one, and is a build error that says what to do elsewhere, as is a
+// lock on an arm.
+func TestCompoundRowLock(t *testing.T) {
+	arms := func(d dialect.Dialect) (a, b *SelectBuilder[tuser]) {
+		return Select[tuser](mockSession{d: d}).Project("id").Where("age < ?", 18), Select[tuser](mockSession{d: d}).Project("id").Where("age > ?", 65)
+	}
+	a, b := arms(sqlgen.MySQL)
+	q, args, err := a.UnionAll(b).ForShare().SkipLocked().OrderBy(Asc(Col[int64]("id"))).Limit(3).buildSQL()
+	want := "(SELECT id FROM `users` WHERE age < ? FOR SHARE SKIP LOCKED) UNION ALL (SELECT id FROM `users` WHERE age > ? FOR SHARE SKIP LOCKED) ORDER BY `id` ASC LIMIT 3"
+	if err != nil || q != want || !slices.Equal(args, []any{18, 65}) {
+		t.Errorf("mysql: %s %v, %v\nwant %s", q, args, err, want)
+	}
+
+	subquery := "lock the rows in a separate SELECT … FOR UPDATE, or in a subquery (FromSubquery) the arm selects from"
+	for _, c := range []struct {
+		d             dialect.Dialect
+		compound, arm string // what each error says, "" for none
+	}{
+		{sqlgen.SQLite, "row locking (FOR UPDATE/SHARE) is not supported by the sqlite dialect", "row locking (FOR UPDATE/SHARE) is not supported by the sqlite dialect"},
+		{sqlgen.Postgres, "a row lock on a compound query (UNION, INTERSECT, EXCEPT) is not supported by the postgres dialect — " + subquery, "a row lock cannot be set on a UNION arm — " + subquery},
+		{sqlgen.MySQL, "", "a row lock cannot be set on a UNION arm — apply it to the whole compound"},
+		{sqlgen.MSSQL, "row locking (FOR UPDATE/SHARE) is not supported by the mssql dialect", "row locking (FOR UPDATE/SHARE) is not supported by the mssql dialect"},
+	} {
+		a, b := arms(c.d)
+		_, _, err := a.ForUpdate().Union(b).buildSQL() // the lock may come before the arm or after it
+		check := func(what, want string, unsupported bool) {
+			t.Helper()
+			switch {
+			case want == "" && err != nil:
+				t.Errorf("%s: %s: %v", c.d.Name(), what, err)
+			case want != "" && (err == nil || err.Error() != "query: "+want):
+				t.Errorf("%s: %s: err = %v, want %q", c.d.Name(), what, err, want)
+			case want != "" && errors.Is(err, liteorm.ErrUnsupported) != unsupported:
+				t.Errorf("%s: %s: %v: matches ErrUnsupported = %v", c.d.Name(), what, err, !unsupported)
+			}
+		}
+		check("compound", c.compound, true)
+		a, b = arms(c.d)
+		_, _, err = a.Union(b.ForUpdate()).buildSQL()
+		check("arm", c.arm, !c.d.Features().Has(dialect.FeatRowLocking))
+	}
+
+	// A subquery of an arm keeps its own lock, the form Postgres takes.
+	pg := mockSession{d: sqlgen.Postgres}
+	locked := func(alias string) *SelectBuilder[tuser] {
+		return FromSubquery[tuser](pg, alias, Select[tuser](pg).ForUpdate())
+	}
+	q, _, err = locked("a").Union(locked("b")).buildSQL()
+	if err != nil || strings.Count(q, `FROM "users" FOR UPDATE) AS `) != 2 {
+		t.Errorf("locked subqueries: %s, %v", q, err)
 	}
 }
 

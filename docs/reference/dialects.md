@@ -30,7 +30,7 @@ A table name is quoted as one identifier, so schema-qualified table names (`audi
 
 ## Column types
 
-`AutoMigrate` gives each Go field type the column type below; a pointer, `sql.Null[T]` or `sql.NullX` field takes the type of what it holds, and a `type:` tag replaces it. Any other type (a named string type, a struct or slice without a codec) is text.
+`AutoMigrate` gives each Go field type the column type below; a pointer, `sql.Null[T]` or `sql.NullX` field takes the type of what it holds, and a `type:` tag replaces it. Any other type (a named string type, say) is text. A struct field without a [codec](../guides/field-codecs.md) is a relation, not a column, and so is a slice of structs. Any other slice (except `[]byte`) or map needs a codec, such as `codec:json`: without one the model is refused with an error naming the field, before any SQL runs, unless the type implements `driver.Valuer` or `sql.Scanner` or the field is skipped with `orm:"-"`.
 
 | Go type | SQLite | Postgres | MySQL | SQL Server |
 | --- | --- | --- | --- | --- |
@@ -72,9 +72,12 @@ A dialect advertises a bitset of optional capabilities. The query builder consul
 - **NullsOrder** — `ORDER BY` accepts `NULLS FIRST` and `NULLS LAST` (SQLite, Postgres). Elsewhere an explicit placement is a sort key ahead of the column.
 - **NullsSortHigh** — a NULL sorts after every other value by default (Postgres); the others sort it first. The builder asks for the NULLs-first form there, so [an order is the same on every backend](../guides/query-reading.md#where-nulls-sort).
 - **AggregateInColumnType** — `AVG` and `SUM` compute in the column's own type, so an integer average is truncated and an `INT` sum can overflow (SQL Server). The builder casts the argument there.
+- **IntegerAvgIsDecimal** — `AVG` over an integer column is a decimal rounded to a few fraction digits (MySQL). The builder has it computed in double precision there.
+- **CountBig** — `COUNT` returns a 32-bit integer and fails past 2,147,483,647 rows, and `COUNT_BIG` returns a 64-bit one (SQL Server). The builder's counts render `COUNT_BIG` there.
 - **JSONB** — Postgres binary-JSON containment operators (`@>`, `<@`); narrower than JSON, which only means a native JSON type exists.
 - **Array** — native array column type and its operators (Postgres).
 - **RowLocking** — `SELECT … FOR UPDATE` / `FOR SHARE`, with `SKIP LOCKED` / `NOWAIT` (Postgres, MySQL). SQLite has no row locks, and SQL Server locks through table hints, so neither sets it.
+- **CompoundRowLock** — a row lock on a whole `UNION` compound, which locks the rows of every arm (MySQL). Postgres rejects one, so there it is a build error.
 - **DistinctOn** — `SELECT DISTINCT ON (cols)` (Postgres).
 - **IntersectExcept** — the `INTERSECT` and `EXCEPT` set operators (SQLite, Postgres, SQL Server; MySQL has them only from 8.0.31, so the flag is off there).
 - **Lateral** — a `LATERAL` join, whose subquery may reference columns of earlier `FROM` items (Postgres).
@@ -107,6 +110,7 @@ See the [backends reference](backends.md#capability-matrix) for the per-dialect 
 A difference that produces SQL text or a value, rather than a yes/no choice of shape, is an optional interface a dialect implements; LiteORM type-asserts it and falls back to the standard form when a dialect lacks it. Beyond introspection, table renaming and locking (see the [`dialect` package](https://pkg.go.dev/liteorm.org/dialect)):
 
 - **`Savepointer`** — the dialect's own savepoint statements for nested transactions. SQL Server implements it (`SAVE TRANSACTION` / `ROLLBACK TRANSACTION`, no release); the others use `SAVEPOINT` / `ROLLBACK TO SAVEPOINT` / `RELEASE SAVEPOINT`.
+- **`InsertLimiter`** — the most bind arguments and rows a multi-row `INSERT` carries, which sets how a bulk insert is split: 10,000 arguments on Postgres and MySQL, 2,000 arguments and 1,000 rows on SQL Server. A dialect without it (SQLite) gets 900 arguments.
 - **`ColumnTypeAlterer`** — the statement that changes a column's type in place (Postgres `ALTER COLUMN … TYPE`, MySQL `MODIFY COLUMN`, SQL Server `ALTER COLUMN`). SQLite cannot, so a generated migration notes that the table must be rebuilt.
 - **`ColumnTypeCanonicalizer`** — maps every spelling of a column type (as LiteORM's DDL writes it and as the catalog reports it) to one token, so schema diffing reports a type change only when the types really differ. All four dialects implement it; on a dialect without it, diffing reports no type changes.
 - **`SchemaChangeLocker`** — the lock under which `AutoMigrate` makes its changes, so that instances starting together make each one once (Postgres `pg_advisory_xact_lock`, MySQL `GET_LOCK`, SQL Server `sp_getapplock`). SQLite's own write lock covers the whole database, so it needs none.

@@ -186,12 +186,20 @@ func aggOf[V any](fn aggFunc, c Column[V]) aggregate {
 
 // sql renders the call. On a dialect whose AVG and SUM compute in the column's
 // own integer type, the column is cast first: to a float for the AVG of a
-// number, and to a 64-bit integer for the SUM of an integer. The Go type of the
-// column token decides, so the AVG of a decimal column read as text keeps the
-// database's decimal arithmetic.
+// number, and to a 64-bit integer for the SUM of an integer. On one whose AVG of
+// an integer is a rounded decimal, adding the floating-point zero 0E0 makes the
+// column a double, on every server version. The Go type of the column token
+// decides, so the AVG of a decimal column read as text keeps the database's
+// decimal arithmetic. COUNT is the dialect's 64-bit count.
 func (a aggregate) sql(d dialect.Dialect) string {
-	arg, goType := a.col.sql(d), ""
-	if d.Features().Has(dialect.FeatAggregateInColumnType) {
+	arg, goType, feats := a.col.sql(d), "", d.Features()
+	switch {
+	case a.fn == aggCount && feats.Has(dialect.FeatCountBig):
+		return "COUNT_BIG(" + arg + ")"
+	case a.fn == aggAvg && a.class.Integer() && feats.Has(dialect.FeatIntegerAvgIsDecimal):
+		return "AVG(" + arg + " + 0E0)"
+	}
+	if feats.Has(dialect.FeatAggregateInColumnType) {
 		switch {
 		case a.fn == aggAvg && (a.class.Integer() || a.class == goclass.Float):
 			goType = "float64"
@@ -228,7 +236,7 @@ func MinAs[V any](c Column[V], alias string) Expr { return aggExpr(aggMin, c, al
 func MaxAs[V any](c Column[V], alias string) Expr { return aggExpr(aggMax, c, alias) }
 
 // CountAs is the projection item COUNT(c) AS alias, counting the non-NULL
-// values of c (see SumAs).
+// values of c in 64 bits, as COUNT_BIG on SQL Server (see SumAs).
 func CountAs[V any](c Column[V], alias string) Expr { return aggExpr(aggCount, c, alias) }
 
 // GroupBy adds GROUP BY terms in call order: a typed column through
@@ -423,8 +431,8 @@ func Max[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) 
 	return scalarAgg[T, V](ctx, b, aggOf(aggMax, col))
 }
 
-// CountCol returns COUNT(col) over b's rows: the number of rows whose col is
-// not NULL (see Sum). Count counts every row.
+// CountCol returns COUNT(col) over b's rows (COUNT_BIG on SQL Server): the
+// number of rows whose col is not NULL (see Sum). Count counts every row.
 func CountCol[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (int64, error) {
 	return scalarAgg[T, int64](ctx, b, aggOf(aggCount, col))
 }

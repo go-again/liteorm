@@ -94,7 +94,7 @@ both, _ := a.Intersect(b).All(ctx)  // + IntersectAll
 only, _ := a.Except(b).All(ctx)     // + ExceptAll
 ```
 
-`INTERSECT` / `EXCEPT` are supported on SQLite, Postgres, and SQL Server; on MySQL they raise a clear build error, since the MySQL dialect doesn't enable them. An arm contributes only its `SELECT … WHERE … GROUP BY … HAVING`: an arm that carries its own `ORDER BY`, `LIMIT`, `OFFSET`, row lock or `WITH` is a build error rather than having it silently dropped. Apply them to the receiver, which applies them to the whole compound (a CTE declared on the receiver is visible to every arm).
+`INTERSECT` / `EXCEPT` are supported on SQLite, Postgres, and SQL Server; on MySQL they raise a clear build error, since the MySQL dialect doesn't enable them. An arm contributes only its `SELECT … WHERE … GROUP BY … HAVING`: an arm that carries its own `ORDER BY`, `LIMIT`, `OFFSET`, row lock or `WITH` is a build error rather than having it silently dropped. Apply them to the receiver, which applies them to the whole compound (a CTE declared on the receiver is visible to every arm). A row lock on the whole compound works on MySQL only; see [pessimistic locking](concurrency.md#pessimistic-locking).
 
 ## DISTINCT ON (Postgres)
 

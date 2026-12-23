@@ -36,31 +36,23 @@ func tableName[T any]() string {
 	return scan.TableNameOf(reflect.TypeFor[T]())
 }
 
-// colListKey caches a table-qualified column list per (type, table) — table
-// varies because a CTE/subquery aliases the same model under a different name.
-type colListKey struct {
-	t     reflect.Type
-	table string
-}
-
 // The column caches are stamped with the naming generation, so switching the
-// naming strategy never serves stale column names.
+// naming strategy never serves stale column names. They are keyed by the model
+// type alone: a FROM name or alias may be different on every call.
 var (
-	colListCache scan.GenCache[colListKey, []sqlgen.Column]   // read-only; callers reassign, never mutate elements
+	readColCache scan.GenCache[reflect.Type, []string]        // read-only
 	colSetCache  scan.GenCache[reflect.Type, map[string]bool] // read-only
 )
 
 // columnsOf returns T's SELECT list qualified by table: the columns reads fill,
 // without the fields that are not readable (which filters may still name).
 func columnsOf[T any](table string) []sqlgen.Column {
-	return colListCache.Get(colListKey{t: reflect.TypeFor[T](), table: table}, func() []sqlgen.Column {
-		cols := scan.ReadColumns[T]()
-		out := make([]sqlgen.Column, len(cols))
-		for i, c := range cols {
-			out[i] = sqlgen.Column{Table: table, Name: c}
-		}
-		return out
-	})
+	names := readColCache.Get(reflect.TypeFor[T](), scan.ReadColumns[T])
+	out := make([]sqlgen.Column, len(names))
+	for i, c := range names {
+		out[i] = sqlgen.Column{Table: table, Name: c}
+	}
+	return out
 }
 
 // SelectBuilder is a typed SELECT builder. T fixes the result type at compile time.
@@ -215,7 +207,8 @@ func (b *SelectBuilder[T]) Project(cols ...string) *SelectBuilder[T] {
 // Union appends `other` as a UNION arm (duplicate rows removed). other must
 // produce the same column shape as the receiver. The receiver's ORDER BY,
 // LIMIT, OFFSET, row lock and WITH apply to the whole compound; an arm that
-// carries any of its own is a build error.
+// carries any of its own is a build error. A row lock then locks the rows of
+// every arm; it is gated by [dialect.FeatCompoundRowLock] (MySQL).
 func (b *SelectBuilder[T]) Union(other *SelectBuilder[T]) *SelectBuilder[T] {
 	return b.union(other, false)
 }
@@ -412,7 +405,9 @@ func (b *SelectBuilder[T]) All(ctx context.Context) ([]T, error) {
 // query is built by Iter but runs when the sequence is ranged, so a sequence that
 // is never ranged holds no connection, and ranging it again runs the query again.
 // The rows are closed when the loop ends, early or not. An error, of building the
-// query included, is yielded with a zero T. Range the sequence on one goroutine.
+// query included, is yielded with a zero T. Once ctx is done no further row is
+// yielded, whatever the driver has buffered: the sequence ends with ctx's error,
+// unless every row was already read. Range the sequence on one goroutine.
 func (b *SelectBuilder[T]) Iter(ctx context.Context) iter.Seq2[T, error] {
 	q, args, err := b.buildSQL()
 	if err != nil {
@@ -424,7 +419,7 @@ func (b *SelectBuilder[T]) Iter(ctx context.Context) iter.Seq2[T, error] {
 			errSeq[T](err)(yield)
 			return
 		}
-		scan.Iter[T](rows)(yield)
+		scan.Iter[T](ctx, rows)(yield)
 	}
 }
 
@@ -513,18 +508,26 @@ func (b *SelectBuilder[T]) Count(ctx context.Context) (int64, error) {
 		inner := sel
 		inner.With = nil
 		inner.Projection = aliasColumnRefs(inner.Projection, b.sess.Dialect())
-		outer := sqlgen.Select{With: sel.With, FromSubquery: &inner, FromAlias: "_cnt", Projection: []string{"count(*)"}}
+		outer := sqlgen.Select{With: sel.With, FromSubquery: &inner, FromAlias: "_cnt", Projection: []string{countRows(b.sess.Dialect())}}
 		if rows, err = b.run(ctx, outer); err != nil {
 			return 0, err
 		}
 	} else {
-		sel.Projection = []string{"count(*)"}
+		sel.Projection = []string{countRows(b.sess.Dialect())}
 		sel.Columns = nil
 		if rows, err = b.run(ctx, sel); err != nil {
 			return 0, err
 		}
 	}
 	return scanScalar[int64](rows)
+}
+
+// countRows is the select item that counts rows in 64 bits on d.
+func countRows(d dialect.Dialect) string {
+	if d.Features().Has(dialect.FeatCountBig) {
+		return "COUNT_BIG(*)"
+	}
+	return "count(*)"
 }
 
 // Exists reports whether any row matches.

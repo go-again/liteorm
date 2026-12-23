@@ -2,7 +2,9 @@ package sqlgen
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/goclass"
@@ -38,9 +40,11 @@ func (a ConflictAction) String() string {
 // Conflict is the upsert spec for an INSERT. Columns are the conflict-target
 // columns; Update are the columns to overwrite on conflict. With
 // ConflictDoUpdate, Update must be non-empty; with ConflictDoNothing it must be
-// empty. On a MERGE dialect (SQL Server) Columns must be non-empty, and every
-// conflict and update column must be one of the inserted columns.
-// Insert.Build returns an error otherwise.
+// empty. Every conflict column must be one of the inserted columns: the insert
+// gives any other column a value of the database's choosing, so it would never
+// meet the row the caller means. On a MERGE dialect (SQL Server) Columns must be
+// non-empty, and every update column must be an inserted one too. Insert.Build
+// returns an error otherwise.
 type Conflict struct {
 	Columns []string
 	Update  []string
@@ -113,7 +117,8 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 }
 
 // validate rejects an INSERT with no rows, a row whose arity differs from the
-// column list, and an upsert that neither updates nor ignores. An INSERT with
+// column list, and an upsert that neither updates nor ignores or that names a
+// conflict column the insert does not write. An INSERT with
 // no columns writes one row of column defaults, so it takes exactly one row and
 // no conflict clause.
 func (ins Insert) validate() error {
@@ -145,6 +150,11 @@ func (ins Insert) validate() error {
 			}
 		default:
 			return fmt.Errorf("liteorm: upsert into %q: unknown conflict action %d", ins.Table, c.Action)
+		}
+		for _, col := range c.Columns {
+			if !slices.ContainsFunc(ins.Columns, func(w string) bool { return strings.EqualFold(w, col) }) {
+				return fmt.Errorf("liteorm: upsert into %q: the insert does not write conflict column %q, so it can never conflict on it; a key the database assigns is written only when its field is tagged noauto, or use the columns of a natural unique key", ins.Table, col)
+			}
 		}
 	}
 	return nil
@@ -213,8 +223,9 @@ func appendReturningTail(b []byte, d dialect.Dialect, cols []string, output bool
 
 // checkMerge rejects conflict shapes a MERGE cannot express. The MERGE matches
 // target rows on the conflict columns and copies values from the source row, so
-// it needs at least one conflict column, and every conflict and update column
-// must be one of the inserted columns (the source row has no others).
+// it needs at least one conflict column, and every update column must be one of
+// the inserted columns (the source row has no others), as validate already
+// requires of the conflict columns.
 func (ins Insert) checkMerge() error {
 	c := ins.OnConflict
 	if len(c.Columns) == 0 {
@@ -223,11 +234,6 @@ func (ins Insert) checkMerge() error {
 	inserted := make(map[string]bool, len(ins.Columns))
 	for _, col := range ins.Columns {
 		inserted[col] = true
-	}
-	for _, col := range c.Columns {
-		if !inserted[col] {
-			return fmt.Errorf("liteorm: upsert into %q: conflict column %q is not an inserted column", ins.Table, col)
-		}
 	}
 	if c.Action == ConflictDoUpdate {
 		for _, col := range c.Update {
