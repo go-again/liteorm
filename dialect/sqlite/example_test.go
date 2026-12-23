@@ -67,14 +67,14 @@ func ExampleOpen_orm() {
 		}
 	}
 
-	recent, err := books.Filter(query.Col[int]("year").Gt(1980)).OrderBy("year DESC").Find(ctx)
+	recent, err := books.Filter(query.Col[int]("year").Gt(1980)).OrderBy(query.Desc(query.Col[int]("year"))).Find(ctx)
 	if err != nil {
 		log.Fatal(err)
 	}
 	for _, b := range recent {
 		fmt.Println(b.Year, b.Title)
 	}
-	oldest, err := books.OrderBy("year").First(ctx)
+	oldest, err := books.OrderBy(query.Asc(query.Col[int]("year"))).First(ctx)
 	if err != nil {
 		log.Fatal(err)
 	}

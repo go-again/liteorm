@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
@@ -251,6 +252,176 @@ func TestMigrateCallerOwnedTx(t *testing.T) {
 	}
 }
 
+// TestMigrateStepError: the error of a failed step names the step once, by its
+// file or by its version and name, and still wraps the database's error.
+func TestMigrateStepError(t *testing.T) {
+	ctx := context.Background()
+	files, err := migrate.Load(fstest.MapFS{
+		"000001_people.up.sql":   {Data: []byte("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT UNIQUE)")},
+		"000001_people.down.sql": {Data: []byte("INSERT INTO people (name) VALUES ('ada'), ('ada')")},
+		"000002_seed.up.sql":     {Data: []byte("INSERT INTO people (name) VALUES ('ada'), ('ada')")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var built []migrate.Migration
+	for _, noTx := range []bool{false, true} {
+		built = []migrate.Migration{
+			{Version: 1, Name: "people", Up: files[0].Up, Down: files[0].Down, DownNoTx: noTx},
+			{Version: 2, Name: "seed", Up: files[1].Up, UpNoTx: noTx},
+		}
+		for _, c := range []struct {
+			name     string
+			migs     []migrate.Migration
+			up, down string
+		}{
+			{"files", files, "000002_seed.up.sql", "000001_people.down.sql"},
+			{"built", built, `migration 2 "seed" (up)`, `migration 1 "people" (down)`},
+		} {
+			t.Run(fmt.Sprintf("%s/noTx=%v", c.name, noTx), func(t *testing.T) {
+				db := openSQLite(t)
+				m := migrate.New(db)
+				check := func(call string, err error, label string) {
+					t.Helper()
+					if !errors.Is(err, liteorm.ErrUnique) {
+						t.Fatalf("%s = %v, want an error matching ErrUnique", call, err)
+					}
+					if msg := err.Error(); !strings.HasPrefix(msg, "migrate: "+label+": ") || strings.Count(msg, "migrate:") != 1 {
+						t.Errorf("%s = %q, want it to start with %q and say migrate: once", call, msg, "migrate: "+label+": ")
+					}
+				}
+				n, err := m.Up(ctx, c.migs)
+				if n != 1 {
+					t.Fatalf("Up applied %d steps, want 1", n)
+				}
+				check("Up", err, c.up)
+				if err := m.Force(ctx, 1); err != nil {
+					t.Fatal(err)
+				}
+				_, err = m.Rollback(ctx, c.migs)
+				check("Rollback", err, c.down)
+			})
+		}
+	}
+}
+
+// TestMigrateRollbackRefusesDirty: Rollback and DownTo leave a dirty ledger, and
+// the schema, as they are.
+func TestMigrateRollbackRefusesDirty(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	migs := []migrate.Migration{
+		{Version: 1, Name: "a", Up: "CREATE TABLE a (x INTEGER)", Down: "DROP TABLE a"},
+		{Version: 2, Name: "b", Up: "CREATE TABLE b (x INTEGER); THIS IS NOT SQL", UpNoTx: true, Down: "DROP TABLE b", DownNoTx: true},
+	}
+	m := migrate.New(db)
+	if _, err := m.Up(ctx, migs); err == nil {
+		t.Fatal("Up of a broken step should fail")
+	}
+	wantVersion(t, m, 2, true)
+	for name, run := range map[string]func() (int, error){
+		"Rollback": func() (int, error) { return m.Rollback(ctx, migs) },
+		"DownTo":   func() (int, error) { return m.DownTo(ctx, migs, 0) },
+	} {
+		n, err := run()
+		if de, ok := errors.AsType[*migrate.DirtyError](err); !ok || de.Version != 2 || n != 0 {
+			t.Errorf("%s on a dirty ledger = %d, %v; want 0 and a *DirtyError at 2", name, n, err)
+		}
+	}
+	wantVersion(t, m, 2, true)
+	if !sqliteObject(t, db, "b") {
+		t.Error("the down step ran on a dirty ledger")
+	}
+}
+
+// TestMigrateDirtyDuringRun: when another runner leaves the ledger dirty after
+// this one has read it as clean, the step's own transaction sees the flag and
+// refuses to run.
+func TestMigrateDirtyDuringRun(t *testing.T) {
+	ctx := context.Background()
+	migs := []migrate.Migration{
+		{Version: 1, Name: "a", Up: "CREATE TABLE a (x INTEGER)", Down: "DROP TABLE a"},
+		{Version: 2, Name: "b", Up: "CREATE TABLE b (x INTEGER)", Down: "DROP TABLE b"},
+	}
+	for name, c := range map[string]struct {
+		run  func(*migrate.Migrator) (int, error)
+		kept string // the object that shows the step did not run
+		want bool   // whether it should exist
+	}{
+		"Up":       {func(m *migrate.Migrator) (int, error) { return m.Up(ctx, migs) }, "b", false},
+		"Rollback": {func(m *migrate.Migrator) (int, error) { return m.Rollback(ctx, migs) }, "a", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Deferred transactions take no lock when they begin, which leaves
+			// the other runner room to write inside the window.
+			dsn := "file:" + filepath.Join(t.TempDir(), "dirty.db") + "?_txlock=deferred"
+			open := func(opts ...liteorm.Option) *liteorm.DB {
+				db, err := sqlite.Open(t.Context(), dsn, opts...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = db.Close() })
+				return db
+			}
+			other := open()
+			if _, err := migrate.New(other).UpTo(ctx, migs, 1); err != nil {
+				t.Fatal(err)
+			}
+			// The other runner's no-transaction step dies after this runner has
+			// read the ledger and before the step's first statement, the write
+			// that locks the ledger.
+			died := false
+			db := open(liteorm.WithObserver(statementHook(func(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
+				if !died && strings.HasPrefix(ev.SQL, "UPDATE") {
+					died = true
+					mustExec(t, other, "UPDATE schema_migrations SET version = 1, dirty = 1")
+				}
+				return ctx
+			})))
+			n, err := c.run(migrate.New(db))
+			if !died {
+				t.Fatal("the hook never ran")
+			}
+			if de, ok := errors.AsType[*migrate.DirtyError](err); !ok || de.Version != 1 || n != 0 {
+				t.Errorf("%s = %d, %v; want 0 and a *DirtyError at 1", name, n, err)
+			} else if strings.Count(err.Error(), "migrate:") != 1 {
+				t.Errorf("%s = %q, want one migrate: prefix", name, err)
+			}
+			if sqliteObject(t, db, c.kept) != c.want {
+				t.Errorf("the step ran on a dirty ledger")
+			}
+			wantVersion(t, migrate.New(other), 1, true)
+		})
+	}
+}
+
+// TestMigrateUnreadableDirtyFlag: a ledger whose dirty flag is no boolean stops
+// the run, and Force repairs it.
+func TestMigrateUnreadableDirtyFlag(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	mustExec(t, db, "CREATE TABLE schema_migrations (version INTEGER NOT NULL, dirty TEXT)",
+		"INSERT INTO schema_migrations (version, dirty) VALUES (1, 'half')")
+	migs := []migrate.Migration{
+		{Version: 1, Name: "a", Up: "CREATE TABLE a (x INTEGER)", Down: "DROP TABLE a"},
+		{Version: 2, Name: "b", Up: "CREATE TABLE b (x INTEGER)", Down: "DROP TABLE b"},
+	}
+	m := migrate.New(db)
+	if n, err := m.Up(ctx, migs); err == nil || n != 0 || !strings.Contains(err.Error(), `"half"`) {
+		t.Fatalf("Up = %d, %v; want 0 and an error quoting the flag", n, err)
+	}
+	if sqliteObject(t, db, "b") {
+		t.Fatal("a step ran on a ledger whose dirty flag is unreadable")
+	}
+	if err := m.Force(ctx, 1); err != nil {
+		t.Fatalf("Force = %v", err)
+	}
+	if n, err := m.Up(ctx, migs); err != nil || n != 1 {
+		t.Fatalf("Up after Force = %d, %v; want 1", n, err)
+	}
+	wantVersion(t, m, 2, false)
+}
+
 // TestMigrateNoTransactionOptOut: every opt-out form keeps the dirty-flag
 // protocol for its step, so a failure leaves the step's earlier statements
 // applied and the ledger dirty.
@@ -288,12 +459,23 @@ func TestMigrateNoTransactionOptOut(t *testing.T) {
 
 // TestMigrateConcurrentRunners: runners on separate pools against one fresh
 // SQLite file serialise on the ledger; each version is applied exactly once and
-// no runner sees a dirty ledger, a duplicate ledger table, or a busy error.
+// no runner sees a dirty ledger, a duplicate ledger table, or a busy error. It
+// holds whether a transaction takes the write lock when it begins (the default)
+// or at its first write (_txlock=deferred), where the order of the ledger write
+// and the ledger read decides.
 func TestMigrateConcurrentRunners(t *testing.T) {
 	const (
 		runners    = 4
 		versions   = 8
-		iterations = 20
+		iterations = 10
+		// The two ways to a busy error differ in how long they take. A runner
+		// that queues for the write lock waits in SQLite for up to the busy
+		// timeout; a runner that read the ledger before writing it fails at
+		// once, whatever the timeout. So the runners get one attempt each, which
+		// lets no wrong order through, and all the patience goes into the
+		// timeout: an iteration's steps take well under a second in total, and a
+		// minute leaves room for a host far slower than that.
+		busyTimeout = time.Minute
 	)
 	// A deliberately slow step widens the window in which runners overlap.
 	slow := "CREATE TABLE slow_%d AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 20000) SELECT x FROM c;\n"
@@ -306,60 +488,63 @@ func TestMigrateConcurrentRunners(t *testing.T) {
 		migs = append(migs, migrate.Migration{Version: uint64(v), Name: fmt.Sprint("v", v), Up: up})
 	}
 
-	for it := range iterations {
-		path := filepath.Join(t.TempDir(), fmt.Sprintf("race%d.db", it))
-		dbs := make([]*liteorm.DB, runners)
-		for i := range dbs {
-			db, err := sqlite.Open(t.Context(), path)
-			if err != nil {
-				t.Fatal(err)
+	for _, txlock := range []string{"immediate", "deferred"} {
+		t.Run(txlock, func(t *testing.T) {
+			for it := range iterations {
+				dsn := fmt.Sprintf("file:%s?_txlock=%s&_pragma=busy_timeout(%d)",
+					filepath.Join(t.TempDir(), fmt.Sprintf("race%d.db", it)), txlock, busyTimeout.Milliseconds())
+				dbs := make([]*liteorm.DB, runners)
+				for i := range dbs {
+					db, err := sqlite.Open(t.Context(), dsn)
+					if err != nil {
+						t.Fatal(err)
+					}
+					dbs[i] = db
+				}
+				closeAll := func() {
+					for _, db := range dbs {
+						_ = db.Close()
+					}
+				}
+				t.Cleanup(closeAll) // on an early failure; each iteration closes its own pools below
+				var wg sync.WaitGroup
+				start := make(chan struct{}) // release every runner at once so they overlap
+				counts := make([]int, runners)
+				errs := make([]error, runners)
+				for i, db := range dbs {
+					wg.Go(func() {
+						<-start
+						m := migrate.New(db, migrate.WithRetryPolicy(liteorm.RetryPolicy{Max: 1}))
+						counts[i], errs[i] = m.Up(context.Background(), slices.Clone(migs))
+					})
+				}
+				close(start)
+				wg.Wait()
+				total := 0
+				for i := range runners {
+					if errs[i] != nil {
+						t.Fatalf("iteration %d: runner %d: %v", it, i, errs[i])
+					}
+					total += counts[i]
+				}
+				if total != versions {
+					t.Fatalf("iteration %d: runners applied %d steps in total, want %d", it, total, versions)
+				}
+				type row struct {
+					N        int64 `db:"n"`
+					Distinct int64 `db:"d"`
+				}
+				out, err := query.Raw[row](context.Background(), dbs[0], "SELECT count(*) AS n, count(DISTINCT v) AS d FROM applied")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if out[0].N != versions || out[0].Distinct != versions {
+					t.Fatalf("iteration %d: applied log has %d rows (%d distinct), want %d", it, out[0].N, out[0].Distinct, versions)
+				}
+				wantVersion(t, migrate.New(dbs[0]), versions, false)
+				closeAll()
 			}
-			dbs[i] = db
-		}
-		closeAll := func() {
-			for _, db := range dbs {
-				_ = db.Close()
-			}
-		}
-		t.Cleanup(closeAll) // on an early failure; each iteration closes its own pools below
-		var wg sync.WaitGroup
-		start := make(chan struct{}) // release every runner at once so they overlap
-		counts := make([]int, runners)
-		errs := make([]error, runners)
-		for i, db := range dbs {
-			wg.Go(func() {
-				<-start
-				// One attempt only: the default retries would mask an ordering
-				// regression, which surfaces as an immediate busy error.
-				m := migrate.New(db, migrate.WithRetryPolicy(liteorm.RetryPolicy{Max: 1}))
-				counts[i], errs[i] = m.Up(context.Background(), slices.Clone(migs))
-			})
-		}
-		close(start)
-		wg.Wait()
-		total := 0
-		for i := range runners {
-			if errs[i] != nil {
-				t.Fatalf("iteration %d: runner %d: %v", it, i, errs[i])
-			}
-			total += counts[i]
-		}
-		if total != versions {
-			t.Fatalf("iteration %d: runners applied %d steps in total, want %d", it, total, versions)
-		}
-		type row struct {
-			N        int64 `db:"n"`
-			Distinct int64 `db:"d"`
-		}
-		out, err := query.Raw[row](context.Background(), dbs[0], "SELECT count(*) AS n, count(DISTINCT v) AS d FROM applied")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if out[0].N != versions || out[0].Distinct != versions {
-			t.Fatalf("iteration %d: applied log has %d rows (%d distinct), want %d", it, out[0].N, out[0].Distinct, versions)
-		}
-		wantVersion(t, migrate.New(dbs[0]), versions, false)
-		closeAll()
+		})
 	}
 }
 
@@ -512,6 +697,16 @@ func TestMigrateWaitsOutSlowStep(t *testing.T) {
 		{Version: 2, Name: "slow2", Up: "INSERT INTO applied (v) VALUES (2);\n" + fmt.Sprintf(slow, 2)},
 		{Version: 3, Name: "slow3", Up: "INSERT INTO applied (v) VALUES (3);\n" + fmt.Sprintf(slow, 3)},
 	}
+	// The waiting runner makes one attempt per busy timeout and backoff, so its
+	// patience is Max times at most a quarter of a second: over four minutes,
+	// against slow steps that take under a second on an idle host. The default
+	// 50 attempts last about twelve seconds, which a starved host can outrun.
+	retry := migrate.WithRetryPolicy(liteorm.RetryPolicy{
+		Max: 1000,
+		Backoff: func(attempt int) time.Duration {
+			return min(time.Duration(attempt)*10*time.Millisecond, 250*time.Millisecond)
+		},
+	})
 	// Create the ledger first so both runners contend on the slow steps.
 	if _, err := migrate.New(dbs[0]).UpTo(ctx, migs, 1); err != nil {
 		t.Fatal(err)
@@ -523,7 +718,7 @@ func TestMigrateWaitsOutSlowStep(t *testing.T) {
 	for i, db := range dbs {
 		wg.Go(func() {
 			<-start
-			counts[i], errs[i] = migrate.New(db).Up(ctx, slices.Clone(migs))
+			counts[i], errs[i] = migrate.New(db, retry).Up(ctx, slices.Clone(migs))
 		})
 	}
 	close(start)

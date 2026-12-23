@@ -227,6 +227,8 @@ type IndexInfo struct {
 	// decoding above). Such an index can't be compared by definition: AutoMigrate
 	// matches it by name only and never reports it as changed or removed.
 	Expression bool
+
+	nulls []nullOrder // where each key part keeps NULLs, where the dialect tells
 }
 
 // IntrospectIndexes describes every non-primary-key index on table via the
@@ -261,8 +263,9 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 			name           string
 			seq, uniq, cns int64
 			col, expr, prd sql.NullString
+			nulls          sql.NullInt64
 		)
-		if err := rows.Scan(&name, &seq, &col, &expr, &uniq, &cns, &prd); err != nil {
+		if err := rows.Scan(&name, &seq, &col, &expr, &uniq, &cns, &prd, &nulls); err != nil {
 			return nil, err
 		}
 		i, seen := pos[name]
@@ -271,6 +274,14 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 			pos[name] = i
 			out = append(out, IndexInfo{Name: name, Unique: uniq != 0, Constraint: cns != 0, Where: strings.TrimSpace(prd.String)})
 		}
+		order := nullsUnknown
+		if nulls.Valid {
+			order = nullsHigh
+			if nulls.Int64 != 0 {
+				order = nullsLow
+			}
+		}
+		out[i].nulls = append(out[i].nulls, order)
 		switch {
 		case col.Valid && col.String != "":
 			out[i].Columns = append(out[i].Columns, col.String)
@@ -339,7 +350,8 @@ type ColumnChange struct {
 
 // IndexChange is a live index the model supersedes: one with the model index's
 // columns and uniqueness but a different predicate (e.g. a full unique index
-// where the soft-delete model declares a partial one), or one with the model
+// where the soft-delete model declares a partial one) or, on Postgres, another
+// order of NULLs than typed ORDER BY terms ask for, or one with the model
 // index's name but a different definition. AutoMigrate leaves it in place and
 // logs a warning, unless WithReplaceChangedIndexes lets it replace the index.
 type IndexChange struct {
@@ -347,7 +359,8 @@ type IndexChange struct {
 	Live  IndexInfo // the index in the database
 	Model Index     // the model index that replaces it
 	// Difference says how Live differs from Model as the dialect builds it: the
-	// key columns, the uniqueness and the predicate, those that differ, such as
+	// key columns, the uniqueness, the predicate and the order of NULLs, those
+	// that differ, such as
 	// `predicate: live none, model "deleted_at" IS NULL`. Its wording is for
 	// people, not for parsing.
 	Difference string
@@ -355,13 +368,17 @@ type IndexChange struct {
 
 // Changes is a schema diff between the model T and the live table.
 type Changes struct {
-	Table   string         // the model's table
-	Added   []*Field       // in the model, missing in the DB (additive)
-	Removed []ColumnInfo   // in the DB, missing from the model (destructive to drop); Name and Type only
-	Changed []ColumnChange // present on both sides with a different type (reviewable)
+	Table   string       // the model's table
+	Added   []*Field     // in the model, missing in the DB (additive)
+	Removed []ColumnInfo // in the DB, missing from the model (destructive to drop); Name and Type only
+	// Changed are the columns present on both sides with a different type
+	// (reviewable; AutoMigrate leaves them alone). A table another tool created
+	// usually lists some, where that tool picked another type for the same Go
+	// type: datetime(3) for DATETIME(6), or varchar(n) for TEXT.
+	Changed []ColumnChange
 	// AddedIndexes are model indexes with no equivalent live index — what
 	// AutoMigrate creates. A live index is equivalent when it has the same
-	// ordered columns, uniqueness and predicate, under any name.
+	// ordered columns, uniqueness, predicate and order of NULLs, under any name.
 	AddedIndexes []Index
 	// ChangedIndexes are live indexes the model supersedes (reviewable only).
 	ChangedIndexes []IndexChange

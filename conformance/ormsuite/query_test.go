@@ -11,13 +11,14 @@ import (
 )
 
 func TestQueryFindFirstExists(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 	for i, n := range []string{"q-alice", "q-bob", "q-carol"} {
 		mustCreate(t, &User{Name: n, Age: int64(20 + i)})
 	}
 
-	got, err := repo.Where("name LIKE ?", "q-%").OrderBy("name ASC").Find(ctx)
+	got, err := repo.Where("name LIKE ?", "q-%").OrderBy(query.Asc(query.Col[string]("name"))).Find(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +26,7 @@ func TestQueryFindFirstExists(t *testing.T) {
 		t.Errorf("Find ordered = %v", userNames(got))
 	}
 
-	first, err := repo.Where("name LIKE ?", "q-%").OrderBy("name DESC").First(ctx)
+	first, err := repo.Where("name LIKE ?", "q-%").OrderBy(query.Desc(query.Col[string]("name"))).First(ctx)
 	if err != nil || first.Name != "q-carol" {
 		t.Errorf("First = %q err=%v, want q-carol", first.Name, err)
 	}
@@ -40,6 +41,7 @@ func TestQueryFindFirstExists(t *testing.T) {
 }
 
 func TestQueryTypedPredicatesAndPagination(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	for i := range 5 {
 		mustCreate(t, &User{Name: "page-user", Age: int64(i)})
@@ -62,7 +64,7 @@ func TestQueryTypedPredicatesAndPagination(t *testing.T) {
 
 	// Limit + Offset through the orm read surface.
 	page, err := orm.NewRepo[User](DB).
-		Where("name = ?", "page-user").OrderBy("age ASC").Limit(2).Offset(2).Find(ctx)
+		Where("name = ?", "page-user").OrderBy(query.Asc(query.Col[int64]("age"))).Limit(2).Offset(2).Find(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

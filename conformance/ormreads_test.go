@@ -526,7 +526,7 @@ func relationKeysAcrossGoTypes(t *testing.T, db *liteorm.DB) {
 	})
 
 	t.Run("BelongsTo", func(t *testing.T) {
-		items, err := orm.NewRepo[KeyItem](db).OrderBy("id").Find(ctx)
+		items, err := orm.NewRepo[KeyItem](db).OrderBy(query.Asc(query.Col[uint]("id"))).Find(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

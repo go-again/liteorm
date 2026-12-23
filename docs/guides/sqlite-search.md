@@ -194,7 +194,7 @@ The typed searcher above returns *ranked* models. When you instead want the SQLi
 ```go
 hit, err := orm.NewRepo[Vocab](db).
 	Filter(query.Match("word", term), query.Col[int]("scope").Le(2)).
-	OrderBy("distance ASC").
+	OrderBy(query.Asc(query.Col[int]("distance"))).
 	First(ctx)
 ```
 
@@ -216,7 +216,7 @@ hits, _ := sf.Correct(ctx, "kenedy", search.WithCorrectLimit(3)) // nearest firs
 
 `Correct` returns `[]Correction{Word, Distance, Score, MatchLen}`, bounded by `WithCorrectDistance(n)` / `WithCorrectLimit(n)`; `Size` reports the distinct word count, `Drop` removes the vocabulary, and `OpenSpellfix` attaches to an existing one. Importing the `search` package registers the spellfix1 module, so the handle works with no extra wiring.
 
-To instead fold a vocabulary match into a *larger* query — joining it against other tables, or adding filters — `query.Match("word", term)` works against the vtab directly (bind a model to the vocab table and `OrderBy("distance ASC")`), the same way you'd use any other predicate.
+To instead fold a vocabulary match into a *larger* query — joining it against other tables, or adding filters — `query.Match("word", term)` works against the vtab directly (bind a model to the vocab table and `OrderBy(query.Asc(query.Col[int]("distance")))`), the same way you'd use any other predicate.
 
 ## Regular-expression filters
 

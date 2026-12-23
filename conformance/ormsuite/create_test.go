@@ -10,6 +10,7 @@ import (
 )
 
 func TestCreate(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 
@@ -32,6 +33,7 @@ func TestCreate(t *testing.T) {
 }
 
 func TestCreateInBatches(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 
@@ -61,6 +63,7 @@ func TestCreateInBatches(t *testing.T) {
 }
 
 func TestSaveUpsertsByIdentity(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 
@@ -86,6 +89,7 @@ func TestSaveUpsertsByIdentity(t *testing.T) {
 }
 
 func TestFirstOrCreate(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 

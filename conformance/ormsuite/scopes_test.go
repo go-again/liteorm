@@ -19,6 +19,7 @@ func olderThan(age int64) orm.Scope[User] {
 }
 
 func TestReusableScopes(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 	mustCreate(t, &User{Name: "sc-young-active", Active: true, Age: 30})
@@ -28,7 +29,7 @@ func TestReusableScopes(t *testing.T) {
 	got, err := repo.
 		Where("name LIKE ?", "sc-%").
 		Scopes(activeOnly, olderThan(40)).
-		OrderBy("name ASC").
+		OrderBy(query.Asc(query.Col[string]("name"))).
 		Find(ctx)
 	if err != nil {
 		t.Fatal(err)

@@ -90,15 +90,39 @@ func (n Naming) Table(typeName string) string {
 // IndexName returns the name of a field's unnamed single-column index on
 // table: GORM's idx_<table>_<column> under GormNaming (the column derived from
 // the Go field name, as GORM does), else ux_<table>_<column> for a unique index
-// and ix_<table>_<column> otherwise.
+// and ix_<table>_<column> otherwise. A native name longer than 63 bytes, the
+// most every backend keeps, is cut and ends in an underscore and the first 8 hex
+// digits of the full name's SHA-1, so it depends on the full name alone and two
+// names that differ stay different.
 func (n Naming) IndexName(table, goName, column string, unique bool) string {
 	if n == GormNaming {
 		return GormIndexName(table, gormSnake(goName))
 	}
+	name := "ix_" + table + "_" + column
 	if unique {
-		return "ux_" + table + "_" + column
+		name = "ux_" + table + "_" + column
 	}
-	return "ix_" + table + "_" + column
+	if len(name) <= maxIndexName {
+		return name
+	}
+	hash := nameHash(name)
+	cut := maxIndexName - 1 - len(hash)
+	for !utf8.RuneStart(name[cut]) {
+		cut--
+	}
+	return name[:cut] + "_" + hash
+}
+
+// maxIndexName is the length limit of a generated native index name in bytes:
+// Postgres cuts a longer identifier silently, so two names could become one, and
+// MySQL refuses one of more than 64 characters.
+const maxIndexName = 63
+
+// nameHash is the suffix that tells shortened names apart: the first 8 hex
+// digits of the SHA-1 of the full name.
+func nameHash(name string) string {
+	sum := sha1.Sum([]byte(name))
+	return hex.EncodeToString(sum[:4])
 }
 
 // GormIndexName is GORM's default index name for column of table:
@@ -108,8 +132,7 @@ func (n Naming) IndexName(table, goName, column string, unique bool) string {
 func GormIndexName(table, column string) string {
 	name := strings.ReplaceAll("idx_"+table+"_"+column, ".", "_")
 	if utf8.RuneCountInString(name) > gormIdentifierMaxLength {
-		sum := sha1.Sum([]byte(name))
-		name = name[:gormIdentifierMaxLength-8] + hex.EncodeToString(sum[:])[:8]
+		name = name[:gormIdentifierMaxLength-8] + nameHash(name)
 	}
 	return name
 }

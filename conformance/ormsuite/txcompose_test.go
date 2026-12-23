@@ -22,6 +22,7 @@ func inviteTeam(ctx context.Context, sess liteorm.Session, names ...string) erro
 }
 
 func TestTransactionComposition(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 

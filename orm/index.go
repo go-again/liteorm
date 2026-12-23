@@ -20,7 +20,8 @@ import (
 type Index struct {
 	// Name is the index name: the explicit tag name, else ux_<table>_<column>
 	// (unique) or ix_<table>_<column> (non-unique) — GORM's idx_<table>_<column>
-	// under GormNaming.
+	// under GormNaming. A generated name too long for a backend is cut and ends in
+	// a hash of the full name.
 	Name string
 	// Columns are the indexed columns in key order: ascending priority, ties in
 	// field declaration order.
@@ -282,7 +283,7 @@ func groupIndexDecls(s *Schema, naming scan.Naming) ([]*indexGroup, error) {
 		for _, d := range f.indexDecls {
 			name := d.name
 			if name == "" {
-				name = naming.IndexName(s.Table, f.GoName, f.Column, d.unique)
+				name = generatedName(s.Table, f, d.unique, naming)
 			}
 			key := strings.ToLower(name)
 			g := byName[key]
@@ -311,6 +312,19 @@ func groupIndexDecls(s *Schema, naming scan.Naming) ([]*indexGroup, error) {
 		}
 	}
 	return groups, nil
+}
+
+// generatedName names the unnamed index of f on table. A plain index beside an
+// unnamed unique one on the same field takes its native name where naming gives
+// both one name (GormNaming's idx_<table>_<column>), since the two are separate
+// indexes.
+func generatedName(table string, f *Field, unique bool, naming scan.Naming) string {
+	name := naming.IndexName(table, f.GoName, f.Column, unique)
+	if !unique && name == naming.IndexName(table, f.GoName, f.Column, true) &&
+		slices.ContainsFunc(f.indexDecls, func(d indexDecl) bool { return d.name == "" && d.unique }) {
+		return scan.NativeNaming.IndexName(table, f.GoName, f.Column, false)
+	}
+	return name
 }
 
 // buildIndexes orders each group's columns by priority, ties in field order,
@@ -361,7 +375,7 @@ func addSoftDeleteIndex(s *Schema, naming scan.Naming) {
 	}) {
 		return
 	}
-	s.Indexes = append(s.Indexes, Index{Name: naming.IndexName(s.Table, sd.GoName, sd.Column, false), Columns: []string{sd.Column}, Implied: true})
+	s.Indexes = append(s.Indexes, Index{Name: generatedName(s.Table, sd, false, naming), Columns: []string{sd.Column}, Implied: true})
 }
 
 // markFieldIndexFlags sets each field's Unique (it alone carries a unique
@@ -391,10 +405,52 @@ type indexSpec struct {
 	Name       string
 	Table      string
 	Columns    []string
+	Nulls      []nullOrder // where each key column keeps NULLs; nil for unknown
 	Unique     bool
 	Where      string
 	Constraint bool // live only: backed by a table-level UNIQUE constraint
 	Opaque     bool // live only: has an expression key part that cannot be rebuilt
+}
+
+// nullOrder is where an index key column keeps NULLs. It is known only on a
+// dialect that sorts NULL high and can place it (dialect.FeatNullsSortHigh and
+// dialect.FeatNullsOrder), and there only for an index that keeps an order.
+type nullOrder uint8
+
+const (
+	nullsUnknown nullOrder = iota
+	nullsLow               // below every value: NULLS FIRST ascending, NULLS LAST descending
+	nullsHigh              // above every value, the dialect's own order
+)
+
+// nullOrders returns where the index on cols keeps NULLs on d, or nil where d
+// gives no choice. A column that can hold a NULL keeps it low, as a typed ORDER BY
+// term asks for (see query.OrderTerm), so the index serves the term in both
+// directions; any other column keeps the dialect's order, since a term on it
+// names none. Both ask scan.HoldsNull, so they agree.
+func nullOrders(s *Schema, cols []string, d dialect.Dialect) []nullOrder {
+	if !d.Features().Has(dialect.FeatNullsSortHigh | dialect.FeatNullsOrder) {
+		return nil
+	}
+	out := make([]nullOrder, len(cols))
+	for i, c := range cols {
+		out[i] = nullsHigh
+		if scan.HoldsNullOf(s.Type, c) {
+			out[i] = nullsLow
+		}
+	}
+	return out
+}
+
+// sameNullOrder reports whether two indexes on the same columns keep NULLs
+// alike. An unknown order equals any.
+func sameNullOrder(a, b []nullOrder) bool {
+	for i := range min(len(a), len(b)) {
+		if a[i] != b[i] && a[i] != nullsUnknown && b[i] != nullsUnknown {
+			return false
+		}
+	}
+	return true
 }
 
 // liveRowsScoped reports whether d can scope a unique index to rows that are not
@@ -437,18 +493,18 @@ func modelIndexSpecs(s *Schema, d dialect.Dialect) []indexSpec {
 		if ix.Unique && where == "("+ix.Where+")" {
 			where = ix.Where // nothing was added
 		}
-		out = append(out, indexSpec{Name: ix.Name, Table: s.Table, Columns: ix.Columns, Unique: ix.Unique, Where: where})
+		out = append(out, indexSpec{Name: ix.Name, Table: s.Table, Columns: ix.Columns, Nulls: nullOrders(s, ix.Columns, d), Unique: ix.Unique, Where: where})
 	}
 	return out
 }
 
-// nullableColumns returns those of cols that s declares neither NOT NULL nor as
-// part of the primary key.
+// nullableColumns returns those of cols whose column s does not make NOT NULL,
+// as it does each column of the primary key.
 func nullableColumns(s *Schema, cols []string) []string {
 	var out []string
 	for _, c := range cols {
 		if slices.ContainsFunc(s.Fields, func(f *Field) bool {
-			return strings.EqualFold(f.Column, c) && !f.NotNull && !f.PrimaryKey
+			return strings.EqualFold(f.Column, c) && !f.NotNull
 		}) {
 			out = append(out, c)
 		}
@@ -490,6 +546,19 @@ func indexKeyword(spec indexSpec) string {
 	return "INDEX"
 }
 
+// keyParts renders spec's key columns, those that keep NULLs low with the
+// placement that asks for it.
+func (spec indexSpec) keyParts(d dialect.Dialect) []string {
+	parts := make([]string, len(spec.Columns))
+	for i, c := range spec.Columns {
+		parts[i] = string(d.QuoteIdent(nil, c))
+		if i < len(spec.Nulls) && spec.Nulls[i] == nullsLow {
+			parts[i] += " NULLS FIRST"
+		}
+	}
+	return parts
+}
+
 // indexKeySQL renders the parenthesised key of spec and its WHERE clause. On a
 // dialect without partial indexes (dialect.FeatPartialIndex) but with functional
 // ones, a "<column> IS NULL" scope becomes functional key parts that yield NULL
@@ -497,10 +566,7 @@ func indexKeyword(spec indexSpec) string {
 // predicate, or any predicate on a dialect with neither, is an error.
 func indexKeySQL(d dialect.Dialect, spec indexSpec) (string, error) {
 	q := func(s string) string { return string(d.QuoteIdent(nil, s)) }
-	parts := make([]string, len(spec.Columns))
-	for i, c := range spec.Columns {
-		parts[i] = q(c)
-	}
+	parts := spec.keyParts(d)
 	where := ""
 	switch {
 	case spec.Where == "":
@@ -602,7 +668,8 @@ func samePredicate(a, b string, fold identFolding) bool {
 }
 
 // indexDifference says how the live index differs from the model's: its key
-// columns, uniqueness and predicate, those that differ, with both values.
+// columns, uniqueness, predicate and order of NULLs, those that differ, with both
+// values.
 func indexDifference(live, model indexSpec, fold identFolding) string {
 	var parts []string
 	add := func(what, l, m string) { parts = append(parts, what+": live "+l+", model "+m) }
@@ -616,5 +683,23 @@ func indexDifference(live, model indexSpec, fold identFolding) string {
 	if !samePredicate(live.Where, model.Where, fold) {
 		add("predicate", cmp.Or(live.Where, "none"), cmp.Or(model.Where, "none"))
 	}
+	if sameColumns(live.Columns, model.Columns) && !sameNullOrder(live.Nulls, model.Nulls) {
+		add("NULL order", live.nullPlacement(), model.nullPlacement())
+	}
 	return strings.Join(parts, "; ")
+}
+
+// nullPlacement describes where spec's key keeps NULLs, for a difference.
+func (spec indexSpec) nullPlacement() string {
+	parts := slices.Clone(spec.Columns)
+	for i := range parts {
+		switch {
+		case i >= len(spec.Nulls) || spec.Nulls[i] == nullsUnknown:
+		case spec.Nulls[i] == nullsLow:
+			parts[i] += " NULLS FIRST"
+		default:
+			parts[i] += " NULLS LAST"
+		}
+	}
+	return "(" + strings.Join(parts, ", ") + ")"
 }

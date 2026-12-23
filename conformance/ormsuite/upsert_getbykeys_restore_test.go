@@ -13,6 +13,7 @@ import (
 // TestORMUpsert covers orm.Repo.Upsert: insert, then a conflicting upsert updates
 // in place (no duplicate), in one statement.
 func TestORMUpsert(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[Language](DB)
 
@@ -33,6 +34,7 @@ func TestORMUpsert(t *testing.T) {
 
 // TestGetByKeys covers batch get by a list of primary keys.
 func TestGetByKeys(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 	var ids []int64
@@ -72,6 +74,7 @@ func TestGetByKeys(t *testing.T) {
 
 // TestRestore covers un-soft-deleting a row.
 func TestRestore(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 	u := &User{Name: "restore-me"}

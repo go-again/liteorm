@@ -72,6 +72,7 @@ func inWindow(v int64, from, to time.Time, perSecond int64) bool {
 }
 
 func TestIntegerAutoTimeUnits(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	migrateFresh(t, Stamp{})
 	repo := orm.NewRepo[Stamp](DB)
@@ -131,6 +132,7 @@ func TestIntegerAutoTimeUnits(t *testing.T) {
 }
 
 func TestAutoTimeByNameUnderGormNaming(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	orm.UseNamingStrategy(orm.GormNaming)
 	t.Cleanup(func() { orm.UseNamingStrategy(orm.NativeNaming) })
@@ -163,6 +165,7 @@ func TestAutoTimeByNameUnderGormNaming(t *testing.T) {
 }
 
 func TestAutoTimeNotByNameUnderNativeNaming(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	migrateFresh(t, NamedStamp{})
 	n := &NamedStamp{Name: "native"}
@@ -189,6 +192,7 @@ type GormFlagStamp struct {
 func (GormFlagStamp) TableName() string { return "gorm_flag_stamps" }
 
 func TestGormAutoTimeFlagValues(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	migrateFresh(t, GormFlagStamp{})
 	repo := orm.NewRepo[GormFlagStamp](DB)

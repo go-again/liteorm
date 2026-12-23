@@ -34,6 +34,7 @@ func seed(ctx context.Context, db *liteorm.DB, steps ...seedFunc) error {
 // TestFixturesSeedGraph seeds a company→users graph declaratively and asserts the
 // foreign keys were wired from earlier steps' generated ids.
 func TestFixturesSeedGraph(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	var acme, globex Company
 
@@ -72,6 +73,7 @@ func TestFixturesSeedGraph(t *testing.T) {
 
 // TestFixturesSeedIsAtomic proves a failing step rolls the whole fixture back.
 func TestFixturesSeedIsAtomic(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	boom := errors.New("boom")
 	err := seed(ctx, DB,

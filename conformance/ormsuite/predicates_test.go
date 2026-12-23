@@ -11,6 +11,7 @@ import (
 // In/NotIn (xorm builder.In), Or/Not (gorm Or/Not), Like, range, and IS NULL —
 // all column-validated and dialect-quoted.
 func TestTypedPredicates(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	for _, c := range []struct {
 		name string
@@ -56,6 +57,7 @@ func TestTypedPredicates(t *testing.T) {
 
 // TestDistinct covers SELECT DISTINCT projection (gorm/xorm Distinct).
 func TestDistinct(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	// Three users, two distinct ages.
 	mustCreate(t, &User{Name: "dist", Age: 5})

@@ -9,6 +9,7 @@ import (
 )
 
 func TestCount(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 	for i := range 5 {
@@ -23,6 +24,7 @@ func TestCount(t *testing.T) {
 }
 
 func TestGroupedCountViaInto(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	for i := range 5 {
 		mustCreate(t, &User{Name: "grp-count", Active: i%2 == 0}) // 3 active, 2 inactive

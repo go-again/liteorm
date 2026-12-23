@@ -1,6 +1,11 @@
 package orm
 
-import "testing"
+import (
+	"testing"
+
+	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
+)
 
 // Predicates that mean different things compare unequal: a quoted name whose
 // capitals or spaces count, and a cast that can change the value.
@@ -64,6 +69,35 @@ func TestCanonicalSQLFoldsEveryIdentifier(t *testing.T) {
 	}
 	if samePredicate(`"a b" = 1`, `a b = 1`, foldAll) {
 		t.Error("a quoted name with a space compares equal to two words")
+	}
+}
+
+// Only Postgres folds an unquoted name while it keeps a quoted one, so only
+// there are "Name" and name two columns.
+func TestFoldingOfDialect(t *testing.T) {
+	for _, c := range []struct {
+		d    dialect.Dialect
+		same bool
+	}{
+		{sqlgen.SQLite, true}, {sqlgen.Postgres, false}, {sqlgen.MySQL, true}, {sqlgen.MSSQL, true},
+	} {
+		if got := samePredicate(`"Name" IS NOT NULL`, `name IS NOT NULL`, foldingOf(c.d)); got != c.same {
+			t.Errorf(`%s: "Name" and name compare equal = %v, want %v`, c.d.Name(), got, c.same)
+		}
+	}
+}
+
+// An IN or BETWEEN inside parentheses is expanded there, never with the text
+// before the parenthesis as its left side.
+func TestCanonicalSQLNestedComparisons(t *testing.T) {
+	for in, want := range map[string]string{
+		`ok = (y BETWEEN 1 AND 2)`:   `ok = (y >= 1 and y <= 2)`,
+		`coalesce(x IN (1, 2), ok)`:  `coalesce(x = 1 or x = 2, ok)`,
+		`x BETWEEN 1 AND (y IN (2))`: `x >= 1 and x <= (y = 2)`,
+	} {
+		if got := canonicalSQL(in, foldAll); got != want {
+			t.Errorf("canonicalSQL(%s) = %q, want %q", in, got, want)
+		}
 	}
 }
 

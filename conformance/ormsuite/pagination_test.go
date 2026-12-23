@@ -11,6 +11,7 @@ import (
 // WHERE id > <last seen> ORDER BY id LIMIT n — the stable, offset-free pagination
 // pattern bun showcases for APIs.
 func TestCursorPagination(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	var ids []int64
 	for range 5 {
@@ -60,6 +61,7 @@ func TestCursorPagination(t *testing.T) {
 // TestOffsetPagination covers classic LIMIT/OFFSET paging (portable to MSSQL's
 // OFFSET…FETCH via the ordered query).
 func TestOffsetPagination(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	var ids []int64
 	for range 5 {

@@ -14,6 +14,7 @@ import (
 // the scan and its Limit caps the total, in primary-key order, whatever the
 // batch size.
 func TestFindInBatchesPagesOnce(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	var ids []int64
 	for range 10 {
@@ -41,6 +42,7 @@ func TestFindInBatchesPagesOnce(t *testing.T) {
 // the previous load assigned, so a pet or account removed in between, or a
 // company the user no longer points at, is gone from the parent.
 func TestLoadAgainDropsRemovedRelations(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	u := seedUser(t, "reload", Config{Account: true, Pets: 1, Company: true})
 	users := []User{*u}
@@ -71,6 +73,7 @@ func TestLoadAgainDropsRemovedRelations(t *testing.T) {
 // TestCreateInBatchesAllOrNothing: a database error in a later batch leaves no
 // row of the call written.
 func TestCreateInBatchesAllOrNothing(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[Language](DB)
 	mustCreate(t, &Language{Code: "ciba-taken", Name: "taken"})

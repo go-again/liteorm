@@ -182,7 +182,7 @@ func run() error {
 	section("Tenant-scoped reads (explicit scope, no hidden filter)")
 	members := orm.NewRepo[Member](db)
 	projects := orm.NewRepo[Project](db)
-	acmeMembers, _ := members.Scopes(membersOfOrg(acme.ID)).OrderBy("name ASC").Find(ctx)
+	acmeMembers, _ := members.Scopes(membersOfOrg(acme.ID)).OrderBy(query.Asc(query.Col[string]("name"))).Find(ctx)
 	globexMembers, _ := members.Scopes(membersOfOrg(globex.ID)).Find(ctx)
 	fmt.Printf("Acme members: %v\n", memberNames(acmeMembers))
 	fmt.Printf("Globex members: %v\n", memberNames(globexMembers))

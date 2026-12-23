@@ -405,7 +405,7 @@ func keyLookupsIgnorePaging(t *testing.T, db *liteorm.DB) {
 			t.Fatal(err)
 		}
 	}
-	paged := repo.Where("label <> ?", "none").Offset(5).Limit(1).OrderBy("label DESC")
+	paged := repo.Where("label <> ?", "none").Offset(5).Limit(1).OrderBy(query.Desc(query.Col[string]("label")))
 	got, err := paged.Get(ctx, int64(101))
 	if err != nil || got.ID != 101 {
 		t.Errorf("paged view Get = %+v, %v; want row 101", got, err)

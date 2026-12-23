@@ -13,6 +13,7 @@ import (
 // is the (tenant_id, user_id) pair: every row operation must match on both
 // columns, and the pair must be unique.
 func TestCompositePKCRUD(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[Membership](DB)
 

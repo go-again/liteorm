@@ -117,7 +117,7 @@ func run() error {
 	// comment count. The filtered read is the orm convenience layer; the Preloader
 	// loads the three relations in one batched query apiece — no N+1.
 	section("Homepage (published, newest first)")
-	home, err := posts.Where("published = ?", true).OrderBy("created_at DESC, id DESC").Find(ctx)
+	home, err := posts.Where("published = ?", true).OrderBy(query.Desc(query.Col[time.Time]("created_at")), query.Desc(query.Col[int64]("id"))).Find(ctx)
 	if err != nil {
 		return err
 	}

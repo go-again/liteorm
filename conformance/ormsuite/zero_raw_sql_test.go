@@ -14,6 +14,7 @@ import (
 // its rows with a "zrs-" sentinel so it does not collide with the shared suite data.
 
 func TestZeroRawSQLPredicates(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	users := orm.NewRepo[User](DB)
 

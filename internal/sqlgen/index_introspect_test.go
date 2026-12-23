@@ -45,6 +45,20 @@ func TestPostgresForeignKeyColumnsResolveTable(t *testing.T) {
 	}
 }
 
+// Every index-definition query ends its select list with the nulls column, which
+// only Postgres fills.
+func TestIndexDefinitionsNullOrder(t *testing.T) {
+	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MySQL, sqlgen.MySQLWithoutFunctionalIndexes, sqlgen.MSSQL} {
+		q := d.(dialect.IndexDefinitionIntrospector).IndexDefinitionsQuery("t")
+		if !strings.Contains(q, " AS nulls\nFROM ") {
+			t.Errorf("%s: the select list does not end in nulls:\n%s", d.Name(), q)
+		}
+		if got := strings.Contains(q, "indoption"); got != d.Features().Has(dialect.FeatNullsSortHigh) {
+			t.Errorf("%s: reads the key's NULL order = %v", d.Name(), got)
+		}
+	}
+}
+
 // sqlgen.MySQL reads STATISTICS.EXPRESSION only on a server that has it.
 func TestMySQLIndexDefinitionsQueryVariants(t *testing.T) {
 	modern := sqlgen.MySQL.(dialect.IndexDefinitionIntrospector).IndexDefinitionsQuery("t")

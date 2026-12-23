@@ -117,13 +117,13 @@ For row-at-a-time streaming instead, range over `query.Select[Post](db).Iter(ctx
 `Find` isn't all-or-nothing. The Repo carries a thin read surface — `Where`, `Filter`, `OrderBy`, `Limit`, `Offset` — that composes onto the query builder, plus the finishers `First`, `Count`, and `Exists`. Each returns a Repo view, so you chain them and the soft-delete scope still applies underneath. The key lookups `Get`, `GetByKeys`, `FirstOrCreate`, and `FirstOrInit` honor the same view, so a row the view filters out is not found. `FirstOrCreate` then inserts `v` as given — the view's filters aren't copied into it — so on a scoped view, set the fields the scope filters on yourself, or the new row can land outside the view:
 
 ```go
-recent, _ := posts.Where("views > ?", 100).OrderBy("created_at DESC").Limit(10).Find(ctx)
-top, _    := posts.OrderBy("views DESC").First(ctx)
+recent, _ := posts.Where("views > ?", 100).OrderBy(query.Desc(query.Col[time.Time]("created_at"))).Limit(10).Find(ctx)
+top, _    := posts.OrderBy(query.Desc(query.Col[int64]("views"))).First(ctx)
 n, _      := posts.Where("author_id = ?", ada.ID).Count(ctx)
 exists, _ := posts.Filter(query.Col[string]("slug").Eq("hello")).Exists(ctx)
 ```
 
-`Where` takes a raw fragment with `?` placeholders; `Filter` takes typed `query.Col[V]` predicates. When you need joins, unions, projections, or grouping, build a `query.Select[T]` on the same session directly — the Repo *composes* the [query](query.md) builder rather than forking it. For filters you reuse, package them as [scopes](scopes.md).
+`Where` takes a raw fragment with `?` placeholders; `Filter` takes typed `query.Col[V]` predicates. `OrderBy` takes the builder's order terms: `query.Asc` and `query.Desc` check the column against the model, quote it and put [NULLs in the same place on every backend](query-reading.md#where-nulls-sort), and `query.OrderExpr` passes a raw fragment through. When you need joins, unions, projections, or grouping, build a `query.Select[T]` on the same session directly — the Repo *composes* the [query](query.md) builder rather than forking it. For filters you reuse, package them as [scopes](scopes.md).
 
 ## Where to next
 

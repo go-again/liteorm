@@ -52,6 +52,7 @@ func OwnedByTenant(id int64) orm.Scope[Doc] {
 }
 
 func TestMultiTenantIsolation(t *testing.T) {
+	useDB(t)
 	const tenantA, tenantB int64 = 100, 200
 	docs := orm.NewRepo[Doc](DB)
 

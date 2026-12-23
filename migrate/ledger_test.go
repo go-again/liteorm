@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqlgen"
@@ -134,5 +135,45 @@ func TestCheckStepBlockBodies(t *testing.T) {
 				t.Fatalf("checkStep = %v, want a refusal mentioning %q", err, c.refuse)
 			}
 		})
+	}
+}
+
+// TestToBool: the dirty flag is read from every form a driver returns a boolean
+// column in, and a value it cannot read is an error rather than "clean".
+func TestToBool(t *testing.T) {
+	type flag bool
+	for _, c := range []struct {
+		in   any
+		want bool
+	}{
+		{true, true}, {false, false},
+		{int64(1), true}, {int64(0), false}, {int64(-1), true},
+		{int32(1), true}, {uint8(1), true}, {uint8(0), false},
+		{[]byte("1"), true}, {[]byte("0"), false}, {[]byte("true"), true},
+		{[]byte{1}, true}, {[]byte{0}, false}, // a raw bit
+		{"1", true}, {"0", false}, {"t", true}, {"f", false}, {"TRUE", true}, {"False", false},
+	} {
+		if got, err := toBool(c.in); err != nil || got != c.want {
+			t.Errorf("toBool(%#v) = %v, %v; want %v", c.in, got, err, c.want)
+		}
+	}
+	for _, in := range []any{nil, "", "dirty", []byte{}, []byte("yes"), []byte{2}, 1.0, flag(true), struct{}{}} {
+		if got, err := toBool(in); err == nil {
+			t.Errorf("toBool(%#v) = %v, want an error", in, got)
+		}
+	}
+}
+
+// TestDefaultRetryPolicy: without WithRetryPolicy, a runner keeps retrying a
+// step for the documented 50 attempts, waiting up to 250ms between them.
+func TestDefaultRetryPolicy(t *testing.T) {
+	m := New(liteorm.New(&recQuerier{}, sqlgen.SQLite))
+	if m.retry.Max != 50 {
+		t.Errorf("default Max = %d, want 50", m.retry.Max)
+	}
+	for attempt, want := range map[int]time.Duration{1: 10 * time.Millisecond, 25: 250 * time.Millisecond, 49: 250 * time.Millisecond} {
+		if got := m.retry.Backoff(attempt); got != want {
+			t.Errorf("default Backoff(%d) = %v, want %v", attempt, got, want)
+		}
 	}
 }

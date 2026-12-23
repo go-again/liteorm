@@ -609,6 +609,45 @@ func TestIndexPartialUniqueKeepsPlainIndex(t *testing.T) {
 	})
 }
 
+type ixUniqueDeletedAt struct {
+	ID        int64
+	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete,unique"`
+}
+
+func (ixUniqueDeletedAt) TableName() string { return "ix_unique_deleted_at" }
+
+// Under GormNaming, which gives a field's unique and plain index one name, a
+// field tagged both still gets the unique index alone when that covers every
+// row, and otherwise a plain index with a name of its own.
+func TestIndexUniqueAndPlainUnderGormNaming(t *testing.T) {
+	UseNamingStrategy(GormNaming)
+	t.Cleanup(func() { UseNamingStrategy(NativeNaming) })
+	for _, c := range []struct {
+		typ  reflect.Type
+		want []string
+	}{
+		{reflect.TypeFor[ixUniqueAndIndex](), []string{"idx_ix_unique_and_index_name unique"}},
+		{reflect.TypeFor[ixSoftUniqueAndIndex](), []string{
+			"idx_ix_soft_unique_and_index_email unique",
+			"ix_ix_soft_unique_and_index_email",
+			"idx_ix_soft_unique_and_index_deleted_at",
+		}},
+		{reflect.TypeFor[ixUniqueDeletedAt](), []string{"idx_ix_unique_deleted_at_deleted_at unique", "ix_ix_unique_deleted_at_deleted_at"}},
+	} {
+		var got []string
+		for _, ix := range indexesOf(t, c.typ) {
+			name := ix.Name
+			if ix.Unique {
+				name += " unique"
+			}
+			got = append(got, name)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: indexes = %q, want %q", c.typ, got, c.want)
+		}
+	}
+}
+
 // Malformed quoting never panics the canonicaliser or the index paths that use
 // it: an empty quoted identifier keeps its literal text as a token.
 func TestCanonicalSQLEmptyQuotedIdentifier(t *testing.T) {
@@ -749,6 +788,104 @@ func TestCanonicalSQLComparisonEdges(t *testing.T) {
 	for in, want := range cases {
 		if got := canonicalSQL(in, foldUnquoted); got != want {
 			t.Errorf("canonicalSQL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+type ixCompositeBesideUnique struct {
+	ID   int64
+	Code string `gorm:"uniqueIndex:ux_code;index:ix_code_name,priority:1;index:ix_code"`
+	Name string `gorm:"index:ix_code_name,priority:2"`
+}
+
+func (ixCompositeBesideUnique) TableName() string { return "ix_composite_beside_unique" }
+
+// A unique index on a column stands in for the plain index on that column
+// alone, not for a composite one that starts with it.
+func TestIndexCompositePlainKeptBesideUnique(t *testing.T) {
+	ixs := indexesOf(t, reflect.TypeFor[ixCompositeBesideUnique]())
+	if ix := findIndex(ixs, "ix_code_name"); ix == nil || !slices.Equal(ix.Columns, []string{"code", "name"}) {
+		t.Errorf("indexes = %+v, want ix_code_name over (code, name) kept", ixs)
+	}
+	if findIndex(ixs, "ix_code") != nil {
+		t.Errorf("indexes = %+v, want no plain index on code beside its unique one", ixs)
+	}
+}
+
+type ixNullable struct {
+	Region  string       `orm:"region,pk"`
+	Code    string       `orm:"code,pk,uniqueindex:ux_pk_part:1"`
+	Slot    *int64       `orm:"slot,uniqueindex:ux_pk_part:2"`
+	Rank    *int64       `orm:"rank,notnull,index:ix_rank_name:1"`
+	Name    string       `orm:"name,index:ix_rank_name:2"`
+	Expires sql.NullTime `gorm:"index:ix_expires,where:name <> ''"`
+}
+
+func (ixNullable) TableName() string { return "ix_nullable" }
+
+// Each dialect's indexes over columns that can be NULL: SQL Server's unique one
+// covers only the rows where every nullable column is set, never naming a
+// primary-key column, and Postgres's columns whose field can hold NULL are NULLS
+// FIRST, tagged notnull or not.
+func TestIndexNullableColumnsPerDialect(t *testing.T) {
+	s, err := SchemaOf[ixNullable]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		d    dialect.Dialect
+		want []string
+	}{
+		{sqlgen.SQLite, []string{
+			`CREATE UNIQUE INDEX "ux_pk_part" ON "ix_nullable" ("code", "slot")`,
+			`CREATE INDEX "ix_rank_name" ON "ix_nullable" ("rank", "name")`,
+			`CREATE INDEX "ix_expires" ON "ix_nullable" ("expires") WHERE name <> ''`,
+		}},
+		{sqlgen.Postgres, []string{
+			`CREATE UNIQUE INDEX "ux_pk_part" ON "ix_nullable" ("code", "slot" NULLS FIRST)`,
+			`CREATE INDEX "ix_rank_name" ON "ix_nullable" ("rank" NULLS FIRST, "name")`,
+			`CREATE INDEX "ix_expires" ON "ix_nullable" ("expires" NULLS FIRST) WHERE name <> ''`,
+		}},
+		{sqlgen.MSSQL, []string{
+			`CREATE UNIQUE INDEX [ux_pk_part] ON [ix_nullable] ([code], [slot]) WHERE [slot] IS NOT NULL`,
+			`CREATE INDEX [ix_rank_name] ON [ix_nullable] ([rank], [name])`,
+			`CREATE INDEX [ix_expires] ON [ix_nullable] ([expires]) WHERE name <> ''`,
+		}},
+	} {
+		got, err := indexSQL(s, c.d)
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v\n got %s\nwant %s", c.d.Name(), err, strings.Join(got, "\n     "), strings.Join(c.want, "\n     "))
+		}
+	}
+}
+
+// The difference of a superseded index names every part that differs, with both
+// values, and nothing else.
+func TestIndexDifference(t *testing.T) {
+	base := indexSpec{Columns: []string{"a", "b"}, Nulls: []nullOrder{nullsLow, nullsHigh}}
+	with := func(edit func(*indexSpec)) indexSpec {
+		s := base
+		edit(&s)
+		return s
+	}
+	for _, c := range []struct {
+		name string
+		live indexSpec
+		want string
+	}{
+		{"same", base, ""},
+		{"columns", with(func(s *indexSpec) { s.Columns = []string{"a"} }), "columns: live (a), model (a, b)"},
+		{"uniqueness", with(func(s *indexSpec) { s.Unique = true }), "uniqueness: live unique, model not unique"},
+		{"predicate", with(func(s *indexSpec) { s.Where = "a > 0" }), "predicate: live a > 0, model none"},
+		{"null order", with(func(s *indexSpec) { s.Nulls = []nullOrder{nullsHigh, nullsHigh} }),
+			"NULL order: live (a NULLS LAST, b NULLS LAST), model (a NULLS FIRST, b NULLS LAST)"},
+		{"unknown null order", with(func(s *indexSpec) { s.Nulls = []nullOrder{nullsUnknown, nullsUnknown} }), ""},
+		{"no null order", with(func(s *indexSpec) { s.Nulls = nil }), ""},
+		{"uniqueness and predicate", with(func(s *indexSpec) { s.Unique, s.Where = true, "a > 0" }),
+			"uniqueness: live unique, model not unique; predicate: live a > 0, model none"},
+	} {
+		if got := indexDifference(c.live, base, foldAll); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
 }

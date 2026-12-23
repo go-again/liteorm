@@ -12,6 +12,7 @@ import (
 // thing orm.Repo can't express, so you drop to the query builder on the same DB
 // (gorm Joins, xorm Join).
 func TestInnerJoin(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	acme := &Company{Name: "join-acme"}
 	mustCreate(t, acme)
@@ -41,6 +42,7 @@ func TestInnerJoin(t *testing.T) {
 
 // TestLeftJoin keeps the unmatched left row, with a NULL right side.
 func TestLeftJoin(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	mustCreate(t, &User{Name: "lj-orphan"}) // company_id 0 → no match
 

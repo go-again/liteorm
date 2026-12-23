@@ -11,6 +11,7 @@ import (
 // through ordinary columns — the Valuer/Scanner ("conversion") pattern works on
 // every backend without a native array/JSON column type.
 func TestCustomScalarTypes(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	events := orm.NewRepo[Event](DB)
 

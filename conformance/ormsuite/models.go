@@ -8,7 +8,8 @@
 //
 // The suite opens one backend per `go test` run (SQLite by default; set
 // LITEORM_DIALECT=postgres|mysql|mssql with the matching DSN env to run it
-// against a server database — see suite_test.go).
+// against a server database — see suite_test.go). Every test starts from empty
+// tables, so the suite can be repeated and run in any order.
 package ormsuite
 
 import (

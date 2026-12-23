@@ -488,7 +488,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 		}
 
 		// Where + OrderBy + Limit compose onto Find.
-		got, err := repo.Where("name <> ?", "al").OrderBy("name DESC").Limit(2).Find(ctx)
+		got, err := repo.Where("name <> ?", "al").OrderBy(query.Desc(query.Col[string]("name"))).Limit(2).Find(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -505,7 +505,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 		}
 
 		// First returns one row (or ErrNoRows).
-		first, err := repo.OrderBy("name ASC").First(ctx)
+		first, err := repo.OrderBy(query.Asc(query.Col[string]("name"))).First(ctx)
 		if err != nil || first.Name != "al" {
 			t.Errorf("First(order name) = %q err=%v, want al", first.Name, err)
 		}
@@ -514,7 +514,7 @@ func ormScenarios(t *testing.T, db *liteorm.DB) {
 		activeOnly := func(b *query.SelectBuilder[Account]) *query.SelectBuilder[Account] {
 			return b.Where("active = ?", true)
 		}
-		active, err := repo.Scopes(activeOnly).OrderBy("name ASC").Find(ctx)
+		active, err := repo.Scopes(activeOnly).OrderBy(query.Asc(query.Col[string]("name"))).Find(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

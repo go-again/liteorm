@@ -11,7 +11,7 @@ import "liteorm.org/dialect"
 //
 //	hit, err := orm.NewRepo[Vocab](db).
 //	    Filter(query.Match("word", term), query.Col[int]("scope").Le(2)).
-//	    OrderBy("distance ASC").
+//	    OrderBy(query.Asc(query.Col[int]("distance"))).
 //	    First(ctx)
 func Match(col, q string) Predicate {
 	return Predicate{

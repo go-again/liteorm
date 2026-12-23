@@ -132,7 +132,7 @@ func (sqliteDialect) IndexDefinitionsQuery(table string) string {
 	flat := "replace(replace(replace(m.sql, char(10), ' '), char(13), ' '), char(9), ' ')"
 	return `SELECT il.name AS name, ii.seqno AS seq, ii.name AS col, NULL AS expr,
 	il."unique" AS uniq, CASE WHEN il.origin = 'u' THEN 1 ELSE 0 END AS cons,
-	CASE WHEN il.partial = 1 THEN trim(substr(m.sql, instr(upper(` + flat + `), ' WHERE ') + 7)) END AS pred
+	CASE WHEN il.partial = 1 THEN trim(substr(m.sql, instr(upper(` + flat + `), ' WHERE ') + 7)) END AS pred, NULL AS nulls
 FROM pragma_index_list(` + sqlLit(table) + `) il
 JOIN pragma_index_info(il.name) ii
 LEFT JOIN sqlite_master m ON m.type = 'index' AND m.name = il.name
@@ -515,7 +515,10 @@ func (postgresDialect) IndexDefinitionsQuery(table string) string {
 	CASE WHEN k.attnum = 0 THEN pg_get_indexdef(ix.indexrelid, k.n::int, true) END AS expr,
 	CASE WHEN ix.indisunique THEN 1 ELSE 0 END AS uniq,
 	CASE WHEN EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = ix.indexrelid AND c.contype = 'u') THEN 1 ELSE 0 END AS cons,
-	pg_get_expr(ix.indpred, ix.indrelid) AS pred
+	pg_get_expr(ix.indpred, ix.indrelid) AS pred,
+	CASE WHEN pg_indexam_has_property(i.relam, 'can_order') THEN
+		CASE WHEN (ix.indoption[k.n - 1] & 1 <> 0) <> (ix.indoption[k.n - 1] & 2 <> 0) THEN 1 ELSE 0 END
+	END AS nulls
 FROM pg_index ix
 JOIN pg_class i ON i.oid = ix.indexrelid
 CROSS JOIN LATERAL unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, n)
@@ -640,7 +643,7 @@ func (d mysqlDialect) IndexDefinitionsQuery(table string) string {
 		expr = "NULL"
 	}
 	return `SELECT index_name AS name, seq_in_index AS seq, column_name AS col, ` + expr + ` AS expr,
-	CASE WHEN non_unique = 0 THEN 1 ELSE 0 END AS uniq, 0 AS cons, NULL AS pred
+	CASE WHEN non_unique = 0 THEN 1 ELSE 0 END AS uniq, 0 AS cons, NULL AS pred, NULL AS nulls
 FROM information_schema.statistics
 WHERE table_schema = DATABASE() AND table_name = ` + mysqlLit(table) + ` AND index_name <> 'PRIMARY'
 ORDER BY index_name, seq_in_index`
@@ -757,7 +760,7 @@ func (mssqlDialect) IndexesQuery(table string) string {
 // INCLUDE columns excluded); a filtered index carries its filter_definition.
 func (mssqlDialect) IndexDefinitionsQuery(table string) string {
 	return `SELECT i.name AS name, ic.key_ordinal AS seq, c.name AS col, CAST(NULL AS NVARCHAR(1)) AS expr,
-	CAST(i.is_unique AS INT) AS uniq, CAST(i.is_unique_constraint AS INT) AS cons, i.filter_definition AS pred
+	CAST(i.is_unique AS INT) AS uniq, CAST(i.is_unique_constraint AS INT) AS cons, i.filter_definition AS pred, CAST(NULL AS INT) AS nulls
 FROM sys.indexes i
 JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
 JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
