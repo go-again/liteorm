@@ -122,3 +122,12 @@ func TestIndexOptKeys(t *testing.T) {
 		t.Errorf("IndexOptionKey(%q) = %q, want %q", " Sort ", k, IndexOptSort)
 	}
 }
+
+// A sort value is asc or desc in any letter case.
+func TestParseIndexSort(t *testing.T) {
+	for v, want := range map[string][2]bool{"asc": {false, true}, " DESC ": {true, true}, "Desc": {true, true}, "": {}, "descending": {}} {
+		if desc, ok := ParseIndexSort(v); desc != want[0] || ok != want[1] {
+			t.Errorf("ParseIndexSort(%q) = %v, %v; want %v", v, desc, ok, want)
+		}
+	}
+}

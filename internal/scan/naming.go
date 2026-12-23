@@ -90,10 +90,9 @@ func (n Naming) Table(typeName string) string {
 // IndexName returns the name of a field's unnamed single-column index on
 // table: GORM's idx_<table>_<column> under GormNaming (the column derived from
 // the Go field name, as GORM does), else ux_<table>_<column> for a unique index
-// and ix_<table>_<column> otherwise. A native name longer than 63 bytes, the
-// most every backend keeps, is cut and ends in an underscore and the first 8 hex
-// digits of the full name's SHA-1, so it depends on the full name alone and two
-// names that differ stay different.
+// and ix_<table>_<column> otherwise. A native name fits every backend (see
+// FitIndexName); GORM's may be too long for one that keeps fewer than 64
+// characters, which shortens it by the same rule when it builds the index.
 func (n Naming) IndexName(table, goName, column string, unique bool) string {
 	if n == GormNaming {
 		return GormIndexName(table, gormSnake(goName))
@@ -102,11 +101,19 @@ func (n Naming) IndexName(table, goName, column string, unique bool) string {
 	if unique {
 		name = "ux_" + table + "_" + column
 	}
-	if len(name) <= maxIndexName {
+	return FitIndexName(name, maxIndexName)
+}
+
+// FitIndexName returns name when it is at most limit bytes long. A longer one is
+// cut, on a character boundary, and ends in an underscore and the first 8 hex
+// digits of the full name's SHA-1, so it depends on the full name alone and two
+// names that differ stay different.
+func FitIndexName(name string, limit int) string {
+	if len(name) <= limit {
 		return name
 	}
 	hash := nameHash(name)
-	cut := maxIndexName - 1 - len(hash)
+	cut := max(limit-1-len(hash), 0)
 	for !utf8.RuneStart(name[cut]) {
 		cut--
 	}

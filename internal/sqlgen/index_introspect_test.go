@@ -55,10 +55,10 @@ func TestIndexDefinitionsKeyOrder(t *testing.T) {
 			t.Errorf("%s: the select list does not have nulls and descending:\n%s", d.Name(), q)
 		}
 		rest := q[strings.Index(q, " AS descending"):]
-		for _, col := range []string{" AS opts,", " AS kind,", " AS tail,", " AS lost\nFROM "} {
+		for _, col := range []string{" AS opts,", " AS kind,", " AS tail,", " AS lost,", " AS rules\nFROM "} {
 			_, after, found := strings.Cut(rest, col)
 			if !found {
-				t.Errorf("%s: the select list does not end in opts, kind, tail and lost, in that order:\n%s", d.Name(), q)
+				t.Errorf("%s: the select list does not end in opts, kind, tail, lost and rules, in that order:\n%s", d.Name(), q)
 				break
 			}
 			rest = after
@@ -87,5 +87,32 @@ func TestMySQLIndexDefinitionsQueryVariants(t *testing.T) {
 	}
 	if sqlgen.MySQLWithoutFunctionalIndexes.Name() != "mysql" {
 		t.Error("the variant must still be the mysql dialect")
+	}
+}
+
+// Only a server that may restrict foreign keys to unique indexes is asked whether
+// one blocks the table's changes; every dialect reports the column.
+func TestReferencedIndexesBlocks(t *testing.T) {
+	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MySQL, sqlgen.MySQLWithoutFunctionalIndexes, sqlgen.MSSQL} {
+		q := d.(dialect.ReferencedIndexIntrospector).ReferencedIndexesQuery("t")
+		if !strings.Contains(q, " AS blocks\n") {
+			t.Errorf("%s: no blocks column:\n%s", d.Name(), q)
+		}
+		if got := strings.Contains(q, "restrict_fk_on_non_standard_key"); got != (d == sqlgen.MySQL) {
+			t.Errorf("%s: reads the server's restriction = %v", d.Name(), got)
+		}
+	}
+}
+
+// An index keeps a DESC column descending on every dialect but that of a MySQL-family
+// server that ignores the word.
+func TestDescendingIndexFeature(t *testing.T) {
+	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MySQL, sqlgen.MySQLWithoutFunctionalIndexes, sqlgen.MSSQL} {
+		if !d.Features().Has(dialect.FeatDescendingIndex) {
+			t.Errorf("%s: no FeatDescendingIndex", d.Name())
+		}
+	}
+	if sqlgen.MySQLFor(sqlgen.MySQLServer{NoDescendingIndexes: true}).Features().Has(dialect.FeatDescendingIndex) {
+		t.Error("a server that ignores DESC has FeatDescendingIndex")
 	}
 }

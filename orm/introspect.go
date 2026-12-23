@@ -271,9 +271,9 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 			col, expr, prd sql.NullString
 			nulls          sql.NullInt64
 
-			opts, kind, tail, lost sql.NullString
+			opts, kind, tail, lost, rule sql.NullString
 		)
-		if err := rows.Scan(&name, &seq, &col, &expr, &uniq, &cns, &prd, &nulls, &desc, &opts, &kind, &tail, &lost); err != nil {
+		if err := rows.Scan(&name, &seq, &col, &expr, &uniq, &cns, &prd, &nulls, &desc, &opts, &kind, &tail, &lost, &rule); err != nil {
 			return nil, err
 		}
 		i, seen := pos[name]
@@ -293,6 +293,9 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 		out[i].nulls = append(out[i].nulls, order)
 		out[i].desc = append(out[i].desc, desc != 0)
 		out[i].properties.opts = append(out[i].properties.opts, opts.String)
+		if rule.Valid && !slices.Contains(out[i].properties.rules, rule.String) {
+			out[i].properties.rules = append(out[i].properties.rules, rule.String)
+		}
 		switch {
 		case col.Valid && col.String != "":
 			out[i].Columns = append(out[i].Columns, col.String)
@@ -361,10 +364,12 @@ type ColumnChange struct {
 
 // IndexChange is a live index the model supersedes: one with the model index's
 // columns and uniqueness but a different predicate (e.g. a full unique index
-// where the soft-delete model declares a partial one), a descending key column or,
-// on Postgres, another order of NULLs than typed ORDER BY terms ask for, or one
-// with the model index's name but a different definition. AutoMigrate leaves it in place and
-// logs a warning, unless WithReplaceChangedIndexes lets it replace the index.
+// where the soft-delete model declares a partial one), another direction of a key
+// column, a rule no model declares (a unique index with a prefix length, or one with
+// NULLS NOT DISTINCT) or, on Postgres, another order of NULLs than typed ORDER BY
+// terms ask for, or one with the model index's name but a different definition.
+// AutoMigrate leaves it in place and logs a warning, unless WithReplaceChangedIndexes
+// lets it replace the index.
 type IndexChange struct {
 	Table string    // the table both indexes are on
 	Live  IndexInfo // the index in the database
@@ -375,6 +380,11 @@ type IndexChange struct {
 	// `predicate: live none, model "deleted_at" IS NULL`. Its wording is for
 	// people, not for parsing.
 	Difference string
+	// Kept says why WithReplaceChangedIndexes leaves Live in place too, for people as
+	// well: on SQLite it backs a UNIQUE table constraint, or it is a unique index that
+	// refuses other rows than Model, with a prefix length or NULLS NOT DISTINCT. It is
+	// empty for an index that option replaces, or refuses with an error.
+	Kept string
 }
 
 // Changes is a schema diff between the model T and the live table.
@@ -466,7 +476,7 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 		ch.AddedIndexes = append(ch.AddedIndexes, c.model)
 	}
 	for _, c := range plan.changed {
-		ch.ChangedIndexes = append(ch.ChangedIndexes, c.change(s.Table, syntaxOf(d)))
+		ch.ChangedIndexes = append(ch.ChangedIndexes, c.change(s.Table, d))
 	}
 	if ch.RemovedIndexes, err = unmatchedIndexes(ctx, sess, s.Table, plan.unclaimed); err != nil {
 		return Changes{}, indexPlan{}, err

@@ -78,6 +78,12 @@ func (mssqlDialect) QuoteStringLiteral(s string) string {
 	return sqlLit(s)
 }
 
+// --- Identifier length (dialect.IdentifierLimiter) ---------------------------
+
+// MaxIdentifierBytes is Postgres's own limit: it cuts a longer identifier without
+// an error, so two that differ past it become one.
+func (postgresDialect) MaxIdentifierBytes() int { return 63 }
+
 // --- Indexes foreign keys reference (dialect.ReferencedIndexIntrospector) ----
 
 // ReferencedIndexesQuery pairs each foreign key of the database with the unique,
@@ -91,7 +97,7 @@ func (sqliteDialect) ReferencedIndexesQuery(table string) string {
 	fkCount := "(SELECT count(*) FROM pragma_foreign_key_list(m.name) k WHERE k.id = fk.id)"
 	return `SELECT il.name AS idx,
 	'(' || (SELECT group_concat("from", ', ') FROM (SELECT k."from" FROM pragma_foreign_key_list(m.name) k WHERE k.id = fk.id ORDER BY k.seq)) || ')' AS name,
-	m.name AS tbl, n."to" AS col
+	m.name AS tbl, n."to" AS col, 0 AS blocks
 FROM sqlite_master m
 JOIN pragma_foreign_key_list(m.name) fk ON fk.seq = 0 AND fk."to" IS NOT NULL
 JOIN pragma_foreign_key_list(m.name) n ON n.id = fk.id
@@ -108,7 +114,7 @@ ORDER BY m.name, fk.id, il.name, n.seq`
 // foreign key a partition inherits is its parent's, so it is not listed again.
 func (postgresDialect) ReferencedIndexesQuery(table string) string {
 	return `SELECT i.relname::text AS idx, c.conname::text AS name,
-	CASE WHEN pg_table_is_visible(r.oid) THEN r.relname::text ELSE n.nspname || '.' || r.relname END AS tbl, NULL::text AS col
+	CASE WHEN pg_table_is_visible(r.oid) THEN r.relname::text ELSE n.nspname || '.' || r.relname END AS tbl, NULL::text AS col, 0 AS blocks
 FROM pg_constraint c
 JOIN pg_index ix ON ix.indexrelid = c.conindid AND NOT ix.indisprimary
 JOIN pg_class i ON i.oid = ix.indexrelid
@@ -123,8 +129,11 @@ ORDER BY 3, 2`
 // InnoDB binds a foreign key to no index in particular: any of them serves it. A
 // foreign key without one (a server setting may allow that) is served by the
 // indexes led by the referenced columns, and each foreign key of table itself by
-// those led by its referencing columns.
-func (mysqlDialect) ReferencedIndexesQuery(table string) string {
+// those led by its referencing columns. While the session has
+// restrict_fk_on_non_standard_key on, the server refuses every ALTER TABLE and
+// CREATE INDEX of a table referenced without a unique index, except one that adds
+// it. A server without functional indexes has no such setting.
+func (d mysqlDialect) ReferencedIndexesQuery(table string) string {
 	t := mysqlLit(table)
 	// served pairs each foreign key that where selects with the indexes of table
 	// led by its columns col, each whole, that having keeps.
@@ -144,15 +153,21 @@ func (mysqlDialect) ReferencedIndexesQuery(table string) string {
 	parent := "k.referenced_table_schema = DATABASE() AND k.referenced_table_name = " + t
 	own := "k.table_schema = DATABASE() AND k.table_name = " + t + " AND k.referenced_table_name IS NOT NULL"
 	exact := served(parent, "k.referenced_column_name", unique)
-	return `SELECT r.idx AS idx, r.name AS name, r.tbl AS tbl, r.col AS col
+	noExact := "NOT EXISTS (SELECT 1 FROM (" + exact + ") e WHERE " + same + ")"
+	blocks := "0"
+	if !d.NoFunctionalIndexes {
+		blocks = "CASE WHEN " + noExact + ` AND EXISTS (SELECT 1 FROM performance_schema.session_variables
+			WHERE variable_name = 'restrict_fk_on_non_standard_key' AND variable_value = 'ON') THEN 1 ELSE 0 END`
+	}
+	return `SELECT r.idx AS idx, r.name AS name, r.tbl AS tbl, r.col AS col, r.blocks AS blocks
 FROM (
 	SELECT v.idx AS idx, v.fk AS name, CASE WHEN k.table_schema = DATABASE() THEN k.table_name ELSE CONCAT(k.table_schema, '.', k.table_name) END AS tbl,
-		k.referenced_column_name AS col, k.ordinal_position AS pos
+		k.referenced_column_name AS col, k.ordinal_position AS pos, ` + blocks + ` AS blocks
 	FROM (` + served(parent, "k.referenced_column_name", "") + `) v` + columns + `
 	WHERE EXISTS (SELECT 1 FROM (` + exact + `) e WHERE ` + same + ` AND e.idx = v.idx)
-		OR NOT EXISTS (SELECT 1 FROM (` + exact + `) e WHERE ` + same + `)
+		OR ` + noExact + `
 	UNION ALL
-	SELECT v.idx, v.fk, NULL, k.column_name, k.ordinal_position
+	SELECT v.idx, v.fk, NULL, k.column_name, k.ordinal_position, 0
 	FROM (` + served(own, "k.column_name", "") + `) v` + columns + `
 ) r
 ORDER BY r.tbl, r.name, r.idx, r.pos`
@@ -162,7 +177,7 @@ ORDER BY r.tbl, r.name, r.idx, r.pos`
 // key_index_id.
 func (mssqlDialect) ReferencedIndexesQuery(table string) string {
 	return `SELECT i.name AS idx, fk.name AS name,
-	CASE WHEN r.schema_id = SCHEMA_ID() THEN r.name ELSE SCHEMA_NAME(r.schema_id) + '.' + r.name END AS tbl, CAST(NULL AS NVARCHAR(1)) AS col
+	CASE WHEN r.schema_id = SCHEMA_ID() THEN r.name ELSE SCHEMA_NAME(r.schema_id) + '.' + r.name END AS tbl, CAST(NULL AS NVARCHAR(1)) AS col, 0 AS blocks
 FROM sys.foreign_keys fk
 JOIN sys.indexes i ON i.object_id = fk.referenced_object_id AND i.index_id = fk.key_index_id AND i.is_primary_key = 0
 JOIN sys.tables r ON r.object_id = fk.parent_object_id

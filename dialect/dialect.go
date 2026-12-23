@@ -258,6 +258,12 @@ const (
 	// locked (Postgres, SQL Server, MySQL since 8.0, MariaDB since 10.6). Without
 	// it, asking for that is a build error on a dialect with FeatRowLocking.
 	FeatSkipLocked
+	// FeatDescendingIndex: an index keeps a key column declared DESC in descending
+	// order (SQLite, Postgres, SQL Server, MySQL since 8.0, MariaDB since 10.8). An
+	// older MySQL or MariaDB server accepts the word and builds the column
+	// ascending, so without this flag a model that declares a descending index
+	// column is an error when it is migrated or compared.
+	FeatDescendingIndex
 )
 
 // Has reports whether f includes all of the given feature bits.
@@ -372,7 +378,7 @@ type QueryPlanExplainer interface {
 // existing table by definition, so auto-migrate can recognise an equivalent
 // index under any name. IndexDefinitionsQuery returns SQL yielding one row per
 // index key part, ordered by index name then key position, the FIXED
-// thirteen-column shape:
+// fourteen-column shape:
 //
 //	name  TEXT     -- index name
 //	seq   INTEGER  -- position of the key part within the index
@@ -393,11 +399,15 @@ type QueryPlanExplainer interface {
 //	                  INCLUDE clause; or NULL
 //	lost  TEXT     -- what sets the index apart that no other column tells, named
 //	                  for a message, such as "hash access method"; or NULL
+//	rules TEXT     -- what makes a unique index refuse other rows than a plain
+//	                  unique index on the same key does, named for a message, such
+//	                  as "NULLS NOT DISTINCT"; or NULL
 //
-// The last four describe what a model index never has, for restoring the index
-// after another replaced it. kind, tail and lost are the same in every row of an
-// index. An index with a lost property can't be restored, so auto-migrate refuses
-// to replace it.
+// The last five describe what a model index never has. opts, kind and tail are for
+// restoring the index after another replaced it. kind, tail and lost are the same
+// in every row of an index; those of rules add up. An index with a lost
+// property can't be restored, so auto-migrate refuses to replace it. One with a
+// value in rules never equals a model's unique index and is not replaced by it.
 //
 // Indexes backing the primary key are excluded; indexes backing UNIQUE
 // constraints are included.
@@ -408,7 +418,7 @@ type QueryPlanExplainer interface {
 // non-unique index a foreign key may need.
 type IndexDefinitionIntrospector interface {
 	// IndexDefinitionsQuery returns the SQL listing the key parts of table's indexes
-	// in the thirteen-column shape.
+	// in the fourteen-column shape.
 	IndexDefinitionsQuery(table string) string
 	// ForeignKeyColumnsQuery returns the SQL listing table's referencing columns.
 	ForeignKeyColumnsQuery(table string) string
@@ -815,7 +825,7 @@ type ColumnTypeCanonicalizer interface {
 // ReferencedIndexesQuery returns SQL yielding, per foreign key that needs an index
 // of table and per index of table that serves it, one row for each column of the
 // foreign key in table, in order, or a single row where col is NULL, the FIXED
-// four-column shape:
+// five-column shape:
 //
 //	idx  TEXT  -- the index name
 //	name TEXT  -- the foreign key's name, or its referencing columns in
@@ -825,6 +835,9 @@ type ColumnTypeCanonicalizer interface {
 //	              referencing columns
 //	col  TEXT  -- the column of table: a referenced one, or a referencing one where
 //	              tbl is NULL; NULL when the foreign key is bound to idx
+//	blocks INTEGER -- 1 if the server refuses to change table at all until the
+//	              foreign key references a unique index over exactly its columns,
+//	              else 0
 //
 // The rows of one foreign key and index follow each other. A database that binds
 // a foreign key to one index when it creates the key (Postgres, SQL Server)
@@ -834,10 +847,20 @@ type ColumnTypeCanonicalizer interface {
 // index whose key starts with the referencing ones. A foreign key that the primary
 // key serves may be left out. The table is resolved the same way as by
 // [IndexDefinitionIntrospector]. Auto-migrate refuses to replace the last index a
-// foreign key has by one that can't take over; on a dialect without this
-// capability the server decides.
+// foreign key has by one that can't take over, and to change a table while a
+// foreign key blocks it; on a dialect without this capability the server decides.
 type ReferencedIndexIntrospector interface {
 	// ReferencedIndexesQuery returns the SQL listing the foreign keys that need an
 	// index of table with the indexes that serve them.
 	ReferencedIndexesQuery(table string) string
+}
+
+// IdentifierLimiter is an optional capability of a dialect whose database keeps
+// fewer than 64 characters of an identifier, the length of the longest index name
+// the orm generates (under GormNaming). Auto-migrate shortens a generated index
+// name that is longer; a name given in a tag is used as it is.
+type IdentifierLimiter interface {
+	// MaxIdentifierBytes returns the length, in bytes, of the longest identifier
+	// the database keeps whole.
+	MaxIdentifierBytes() int
 }

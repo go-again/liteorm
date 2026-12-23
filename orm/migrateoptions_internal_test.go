@@ -171,7 +171,11 @@ func TestUniqueIndexExemptsNulls(t *testing.T) {
 	}
 	wheres := func(d dialect.Dialect) map[string]string {
 		out := map[string]string{}
-		for _, spec := range modelIndexSpecs(s, d) {
+		specs, err := modelIndexSpecs(s, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, spec := range specs {
 			out[spec.Name] = spec.Where
 		}
 		return out

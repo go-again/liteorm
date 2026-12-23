@@ -83,7 +83,7 @@ func (ixUnsupported) TableName() string { return "ix_unsupported" }
 
 type ixUnsupportedSort struct {
 	ID int64
-	A  string `gorm:"uniqueIndex:idx_s,sort:desc"`
+	A  string `gorm:"uniqueIndex:idx_s,sort:random"`
 }
 
 func (ixUnsupportedSort) TableName() string { return "ix_unsupported_sort" }
@@ -331,7 +331,7 @@ func TestIndexWithoutFunctionalIndexes(t *testing.T) {
 	if want := "CREATE UNIQUE INDEX `ux_ix_soft_email` ON `ix_soft` (`email`)"; stmts[0] != want {
 		t.Errorf("soft-delete unique = %s, want %s", stmts[0], want)
 	}
-	if specs := modelIndexSpecs(s, sqlgen.MySQLWithoutFunctionalIndexes); specs[0].Where != "" {
+	if specs, err := modelIndexSpecs(s, sqlgen.MySQLWithoutFunctionalIndexes); err != nil || specs[0].Where != "" {
 		t.Errorf("model spec carries predicate %q; matching would report a full unique index as drift", specs[0].Where)
 	}
 	sub, _ := SchemaOf[ixGormSubOptions]()
@@ -964,6 +964,8 @@ func TestIndexDifference(t *testing.T) {
 		{"no direction", with(func(s *indexSpec) { s.Desc = []bool{false, false} }), ""},
 		{"unknown null order", with(func(s *indexSpec) { s.Nulls = []nullOrder{nullsUnknown, nullsUnknown} }), ""},
 		{"no null order", with(func(s *indexSpec) { s.Nulls = nil }), ""},
+		{"rule", with(func(s *indexSpec) { s.rules = []string{"prefix length a(10)", "prefix length b(5)"} }),
+			"uniqueness: live with prefix length a(10) and prefix length b(5), model without"},
 		{"uniqueness and predicate", with(func(s *indexSpec) { s.Unique, s.Where = true, "a > 0" }),
 			"uniqueness: live unique, model not unique; predicate: live a > 0, model none"},
 	} {

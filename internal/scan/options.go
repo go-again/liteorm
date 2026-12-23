@@ -181,9 +181,9 @@ func ParseGormIgnore(v string) (g GormIgnore, ok bool) {
 type IndexOptKey string
 
 // The gorm index options. A gorm tag honours priority, unique, class:UNIQUE,
-// where and sort:asc; the others have no LiteORM form. The comma-separated orm
-// tag attaches none of them to an index: a key position is written
-// index:<name>:<priority> there.
+// where and sort; the others have no LiteORM form. The comma-separated orm tag
+// attaches none of them to an index: a key position and a direction are written
+// index:<name>:<priority>:desc there.
 const (
 	IndexOptPriority   IndexOptKey = "priority"
 	IndexOptUnique     IndexOptKey = "unique"
@@ -198,11 +198,21 @@ const (
 )
 
 // The class and sort values LiteORM honours, in any letter case: an index of
-// class UNIQUE is a unique index, and every index is ascending.
+// class UNIQUE is a unique index, and a key column is ascending unless its sort is
+// desc.
 const (
 	IndexClassUnique = "unique"
 	IndexSortAsc     = "asc"
+	IndexSortDesc    = "desc"
 )
+
+// ParseIndexSort reads the sort value of an index key column. ok is false for one
+// that is neither asc nor desc.
+func ParseIndexSort(v string) (desc, ok bool) {
+	v = strings.TrimSpace(v)
+	desc = strings.EqualFold(v, IndexSortDesc)
+	return desc, desc || strings.EqualFold(v, IndexSortAsc)
+}
 
 // indexOptKeys is every IndexOptKey, in declaration order.
 var indexOptKeys = []IndexOptKey{

@@ -16,25 +16,36 @@ import (
 type referenceSession struct {
 	*catalogSession
 	refs [][4]string
+	// blocks says that every foreign key of another table blocks t's changes.
+	blocks bool
 }
 
 func (s referenceSession) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
 	if query == s.d.(dialect.ReferencedIndexIntrospector).ReferencedIndexesQuery("t") {
-		return &referenceRows{rows: s.refs}, nil
+		return &referenceRows{rows: s.refs, blocks: s.blocks}, nil
 	}
 	return s.catalogSession.QueryContext(ctx, query, args...)
 }
 
 type referenceRows struct {
 	nameTypeRows
-	rows [][4]string
-	i    int
+	rows   [][4]string
+	blocks bool
+	i      int
 }
 
 func (r *referenceRows) Next() bool { r.i++; return r.i <= len(r.rows) }
 func (r *referenceRows) Scan(dest ...any) error {
+	row := r.rows[r.i-1]
 	for k, d := range dest {
-		v := r.rows[r.i-1][k]
+		if n, ok := d.(*int64); ok {
+			*n = 0
+			if r.blocks && row[2] != "" {
+				*n = 1
+			}
+			continue
+		}
+		v := row[k]
 		switch d := d.(type) {
 		case *string:
 			*d = v
@@ -57,7 +68,7 @@ func TestReferencedIndexesReplace(t *testing.T) {
 		{"ix_de", "fk", "", "d"}, {"ix_de", "fk", "", "e"}, // the table's own
 		{"PRIMARY", "self", "t"}, {"ix_f", "self", "", "f"}, // a table that references itself
 		{"ix_g", "unbound", "child", "g"}, {"ix_g", "unbound", "child", "h"}, {"ix_gh", "unbound", "child", "g"}, {"ix_gh", "unbound", "child", "h"},
-	}}
+	}, false}
 	refs, err := readReferencedIndexes(context.Background(), sess, "t")
 	if err != nil {
 		t.Fatal(err)
@@ -106,5 +117,52 @@ func TestReferencedIndexesWithoutCapability(t *testing.T) {
 	refs, err := readReferencedIndexes(context.Background(), &catalogSession{d: bareDialect{sqlgen.SQLite}}, "t")
 	if err != nil || refs.replace("ux", indexSpec{Name: "new"}) != nil {
 		t.Errorf("readReferencedIndexes = %+v, %v; want none", refs, err)
+	}
+}
+
+// A foreign key that blocks a table's changes stops each one until a unique index
+// over exactly its columns is there; the change that adds it goes ahead.
+func TestReferencedIndexesBlocking(t *testing.T) {
+	refs := [][4]string{
+		{"ix_a", "fk_a", "child", "a"},
+		{"ix_bc", "fk_bc", "child", "b"}, {"ix_bc", "fk_bc", "child", "c"},
+		{"ix_d", "own", "", "d"},
+	}
+	index := func(columns string, unique bool, where string) *indexSpec {
+		return &indexSpec{Name: "new", Columns: strings.Fields(columns), Unique: unique, Where: where}
+	}
+	for _, c := range []struct {
+		name    string
+		refs    [][4]string
+		blocks  bool
+		changes []*indexSpec // nil adds a column
+		want    int          // how many foreign keys block one
+	}{
+		{"nothing to change", refs, true, nil, 0},
+		{"a column", refs, true, []*indexSpec{nil}, 2},
+		{"a column, on a server that doesn't mind", refs, false, []*indexSpec{nil}, 0},
+		{"the missing index", refs[:1], true, []*indexSpec{index("A", true, "")}, 0},
+		{"the missing index, then more", refs[:1], true, []*indexSpec{index("a", true, ""), index("z", false, "")}, 0},
+		{"a column, then the missing index", refs[:1], true, []*indexSpec{nil, index("a", true, "")}, 1},
+		{"one of two missing indexes", refs, true, []*indexSpec{index("a", true, "")}, 1},
+		{"an index that is not unique", refs[:1], true, []*indexSpec{index("a", false, "")}, 1},
+		{"a longer index", refs[:1], true, []*indexSpec{index("a z", true, "")}, 1},
+		{"other key order", refs[1:3], true, []*indexSpec{index("c b", true, "")}, 1},
+		{"some rows", refs[:1], true, []*indexSpec{index("a", true, "a > 0")}, 1},
+	} {
+		r, err := readReferencedIndexes(context.Background(), referenceSession{&catalogSession{d: sqlgen.SQLite}, c.refs, c.blocks}, "t")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := r.blocking(c.changes); len(got) != c.want {
+			t.Errorf("%s: blocked by %+v, want %d foreign keys", c.name, got, c.want)
+		}
+	}
+	r, _ := readReferencedIndexes(context.Background(), referenceSession{&catalogSession{d: sqlgen.SQLite}, refs, true}, "t")
+	msg := blockedBy(r.blocking([]*indexSpec{nil}))
+	for _, part := range []string{"foreign key fk_a of table child references (a)", "foreign key fk_bc of table child references (b, c)"} {
+		if !strings.Contains(msg, part) {
+			t.Errorf("the error does not say %q: %s", part, msg)
+		}
 	}
 }

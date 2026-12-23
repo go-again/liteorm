@@ -21,12 +21,17 @@ type Index struct {
 	// Name is the index name: the explicit tag name, else ux_<table>_<column>
 	// (unique) or ix_<table>_<column> (non-unique) — GORM's idx_<table>_<column>
 	// under GormNaming. A generated name too long for a backend is cut and ends in
-	// a hash of the full name.
+	// a hash of the full name: a native one in the schema, for every backend alike,
+	// and GORM's, which has up to 64 characters, when the index is built on a backend
+	// that keeps fewer (see dialect.IdentifierLimiter).
 	Name string
 	// Columns are the indexed columns in key order: ascending priority, ties in
 	// field declaration order.
 	Columns []string
-	Unique  bool // a unique index
+	// Desc says, in step with Columns, which columns the index keeps in descending
+	// order; nil when every one is ascending.
+	Desc   []bool
+	Unique bool // a unique index
 	// Where is an explicit partial-index predicate (raw SQL from a gorm
 	// `where:` index option), empty for none.
 	Where string
@@ -37,6 +42,8 @@ type Index struct {
 	// Implied marks the index soft delete adds on the soft-delete column (every
 	// default read filters on it); it is not declared by a tag.
 	Implied bool
+
+	generated bool // no tag gives Name
 }
 
 // defaultIndexPriority is the key position of a field that gives no priority,
@@ -48,6 +55,7 @@ type indexDecl struct {
 	name     string // explicit name; empty for the field's own single-column index
 	unique   bool
 	priority int
+	desc     bool
 	where    string
 }
 
@@ -68,15 +76,17 @@ func fieldIndexDecls(sf reflect.StructField) ([]indexDecl, error) {
 
 // ormIndexDecls parses the orm-tag index options:
 //
-//	unique                         single-column unique index
-//	index                          single-column index
-//	index:<name>[:<priority>]      member of the named (composite) index
-//	uniqueindex[:<name>[:<priority>]]
+//	unique                                   single-column unique index
+//	index                                    single-column index
+//	index:[<name>][:<priority>][:asc|:desc]  member of the named (composite) index
+//	uniqueindex[:[<name>][:<priority>][:asc|:desc]]
 //
-// The orm tag is comma-separated, so a key position is attached to the index
-// name with a colon (index:idx_cv_file:2) rather than given as its own option; a
-// standalone index sub-option (priority:, where:, …) is an error, since it
-// can't say which index it belongs to.
+// The orm tag is comma-separated, so a key position and a direction are attached
+// to the index name with a colon (index:idx_cv_file:2:desc) rather than given as
+// options of their own; a standalone index sub-option (priority:, where:, …) is an
+// error, since it can't say which index it belongs to. With an empty name
+// (index::desc) the direction is that of the field's own single-column index, which
+// has no key positions.
 func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 	_, opts := scan.ParseList(tag)
 	var out []indexDecl
@@ -89,33 +99,59 @@ func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 				return nil, err
 			}
 		case scan.OptIndex, scan.OptUniqueIndex:
-			d := indexDecl{unique: o.Key == scan.OptUniqueIndex, priority: defaultIndexPriority}
-			name, prio, hasPrio := strings.Cut(o.Value, ":")
-			d.name = strings.TrimSpace(name)
-			if hasPrio {
-				p, err := indexPriority(field, prio)
-				if err != nil {
-					return nil, err
-				}
-				if d.name == "" {
-					return nil, fmt.Errorf("orm: field %s: an index priority needs an index name (index:<name>:<priority>)", field)
-				}
-				d.priority = p
+			d, err := parseOrmIndexValue(field, o)
+			if err != nil {
+				return nil, err
 			}
 			out = append(out, d)
 		default:
 			if scan.IsIndexOption(o.Raw) {
-				return nil, fmt.Errorf("orm: field %s: %q is an index sub-option, which the comma-separated orm tag can't attach to an index — give a key position as index:<name>:<priority> (or uniqueindex:<name>:<priority>), and use the gorm tag for other index options", field, o)
+				return nil, fmt.Errorf("orm: field %s: %q is an index sub-option, which the comma-separated orm tag can't attach to an index — give a key position and a direction as index:<name>:<priority>:desc (or uniqueindex:<name>:<priority>:desc), and use the gorm tag for other index options", field, o)
 			}
 		}
 	}
 	return out, nil
 }
 
+// parseOrmIndexValue parses the value of an index or uniqueindex option of an orm
+// tag, [<name>][:<priority>][:asc|:desc]. A direction alone is an error: it would
+// name the index.
+func parseOrmIndexValue(field string, o scan.Option) (indexDecl, error) {
+	d := indexDecl{unique: o.Key == scan.OptUniqueIndex, priority: defaultIndexPriority}
+	name, rest, more := strings.Cut(o.Value, ":")
+	d.name = strings.TrimSpace(name)
+	if _, sort := scan.ParseIndexSort(d.name); sort && !more {
+		return indexDecl{}, fmt.Errorf("orm: field %s: %q would name the index %q; write %s::%s for the direction of the field's own index", field, o, d.name, o.Key, d.name)
+	}
+	if !more {
+		return d, nil
+	}
+	prio, sort, hasSort := strings.Cut(rest, ":")
+	if _, ok := scan.ParseIndexSort(prio); ok && !hasSort {
+		sort, hasSort = prio, true
+	} else {
+		p, err := indexPriority(field, prio)
+		if err != nil {
+			return indexDecl{}, err
+		}
+		if d.name == "" {
+			return indexDecl{}, fmt.Errorf("orm: field %s: an index priority needs an index name (index:<name>:<priority>)", field)
+		}
+		d.priority = p
+	}
+	if hasSort {
+		var ok bool
+		if d.desc, ok = scan.ParseIndexSort(sort); !ok {
+			return indexDecl{}, fmt.Errorf("orm: field %s: index direction %q is not asc or desc", field, sort)
+		}
+	}
+	return d, nil
+}
+
 // gormIndexDecls parses every `unique`, `index:` and `uniqueIndex:` entry of a
 // gorm tag. An index value is "<name>[,<option>...]"; the honoured options are
-// priority:<n>, unique, class:UNIQUE, where:<predicate> and sort:asc — any
-// other option is an error. As in GORM, the index entries declare nothing when
+// priority:<n>, unique, class:UNIQUE, where:<predicate>, sort:asc and sort:desc —
+// any other option is an error. As in GORM, the index entries declare nothing when
 // the last index and the last uniqueIndex entry are each empty (see
 // scan.GormIndexed).
 func gormIndexDecls(field, tag string) ([]indexDecl, error) {
@@ -149,9 +185,9 @@ func parseGormIndexValue(field, v string) (indexDecl, error) {
 	parts := splitEscaped(v, ',')
 	d := indexDecl{name: strings.TrimSpace(parts[0]), priority: defaultIndexPriority}
 	for _, opt := range parts[1:] {
-		ok, ov, hasValue := strings.Cut(strings.TrimSpace(opt), ":")
+		key, ov, hasValue := strings.Cut(strings.TrimSpace(opt), ":")
 		ov = strings.TrimSpace(ov)
-		switch scan.IndexOptionKey(ok) {
+		switch scan.IndexOptionKey(key) {
 		case "":
 		case scan.IndexOptPriority:
 			p, err := indexPriority(field, ov)
@@ -174,11 +210,12 @@ func parseGormIndexValue(field, v string) (indexDecl, error) {
 			}
 			d.where = ov
 		case scan.IndexOptSort:
-			if !strings.EqualFold(ov, scan.IndexSortAsc) {
-				return indexDecl{}, fmt.Errorf("orm: field %s: index sort order %q is not supported (indexes are ascending)", field, ov)
+			var ok bool
+			if d.desc, ok = scan.ParseIndexSort(ov); !ok {
+				return indexDecl{}, fmt.Errorf("orm: field %s: index sort order %q is not asc or desc", field, ov)
 			}
 		default:
-			return indexDecl{}, fmt.Errorf("orm: field %s: index option %q is not supported (supported: priority, unique, class:UNIQUE, where, sort:asc)", field, strings.TrimSpace(opt))
+			return indexDecl{}, fmt.Errorf("orm: field %s: index option %q is not supported (supported: priority, unique, class:UNIQUE, where, sort)", field, strings.TrimSpace(opt))
 		}
 	}
 	return d, nil
@@ -239,7 +276,7 @@ func indexPriority(field, v string) (int, error) {
 // set. Fields sharing an explicit name form one composite index ordered by
 // priority, ties in field order. A name used as both unique and non-unique, two
 // different predicates on one name, or a field listed in one index twice with
-// different priorities is an error — reported before any DDL runs; an identical
+// different priorities or directions is an error — reported before any DDL runs; an identical
 // repeated declaration is the same index.
 func resolveIndexes(s *Schema) error {
 	naming := scan.ActiveNaming()
@@ -261,12 +298,13 @@ type indexGroup struct {
 	declared string // first field naming the group, for error messages
 }
 
-// indexMember is one column of an indexGroup: its priority, and its place in
-// field order for ties.
+// indexMember is one column of an indexGroup: its priority, its place in field
+// order for ties, and its direction.
 type indexMember struct {
 	col      string
 	priority int
 	order    int
+	desc     bool
 }
 
 // groupIndexDecls groups the fields' index declarations by index name (case
@@ -288,7 +326,7 @@ func groupIndexDecls(s *Schema, naming scan.Naming) ([]*indexGroup, error) {
 			key := strings.ToLower(name)
 			g := byName[key]
 			if g == nil {
-				g = &indexGroup{Index: Index{Name: name, Unique: d.unique}, declared: f.GoName}
+				g = &indexGroup{Index: Index{Name: name, Unique: d.unique, generated: d.name == ""}, declared: f.GoName}
 				byName[key] = g
 				groups = append(groups, g)
 			}
@@ -305,9 +343,12 @@ func groupIndexDecls(s *Schema, naming scan.Naming) ([]*indexGroup, error) {
 				if g.members[j].priority != d.priority {
 					return nil, fmt.Errorf("orm: model %s: field %s is listed twice in index %q with different priorities", s.Table, f.GoName, name)
 				}
+				if g.members[j].desc != d.desc {
+					return nil, fmt.Errorf("orm: model %s: field %s is listed twice in index %q with different directions", s.Table, f.GoName, name)
+				}
 				continue // a repeated identical declaration (e.g. gorm unique;uniqueIndex)
 			}
-			g.members = append(g.members, indexMember{col: f.Column, priority: d.priority, order: order})
+			g.members = append(g.members, indexMember{col: f.Column, priority: d.priority, order: order, desc: d.desc})
 			order++
 		}
 	}
@@ -337,6 +378,11 @@ func buildIndexes(s *Schema, groups []*indexGroup) (unique, plain []Index) {
 		})
 		for _, m := range g.members {
 			g.Columns = append(g.Columns, m.col)
+		}
+		if slices.ContainsFunc(g.members, func(m indexMember) bool { return m.desc }) {
+			for _, m := range g.members {
+				g.Desc = append(g.Desc, m.desc)
+			}
 		}
 		g.LiveRowsOnly = g.Unique && s.SoftDelete != nil
 		if g.Unique {
@@ -375,7 +421,7 @@ func addSoftDeleteIndex(s *Schema, naming scan.Naming) {
 	}) {
 		return
 	}
-	s.Indexes = append(s.Indexes, Index{Name: generatedName(s.Table, sd, false, naming), Columns: []string{sd.Column}, Implied: true})
+	s.Indexes = append(s.Indexes, Index{Name: generatedName(s.Table, sd, false, naming), Columns: []string{sd.Column}, Implied: true, generated: true})
 }
 
 // markFieldIndexFlags sets each field's Unique (it alone carries a unique
@@ -406,7 +452,7 @@ type indexSpec struct {
 	Table      string
 	Columns    []string
 	Nulls      []nullOrder // where each key column keeps NULLs; nil for unknown
-	Desc       []bool      // live only: the key columns kept in descending order
+	Desc       []bool      // the key columns kept in descending order; nil for none
 	Unique     bool
 	Where      string
 	Constraint bool // live only: backed by a table-level UNIQUE constraint
@@ -414,14 +460,18 @@ type indexSpec struct {
 	indexProperties
 }
 
-// indexProperties are what a live index has and no model index declares, as SQL of
-// the statement that creates it. They don't count when a live index is compared
-// with a model's; they are read to restore the index after it was replaced.
+// indexProperties are what a live index has and no model index declares, the first
+// three as SQL of the statement that creates it, to restore the index after it was
+// replaced. Only rules counts when a live index is compared with a model's.
 type indexProperties struct {
 	opts []string // per key column, what follows it: a prefix length, a collation, an operator class
 	kind string   // what follows CREATE [UNIQUE], or UNIQUE in a constraint: CLUSTERED
 	tail string   // what follows the key: INCLUDE (…)
 	lost string   // the properties the catalog query can't render, by name
+
+	// rules are the properties that make a unique index refuse other rows than a
+	// plain one on the same key, by name: a prefix length, NULLS NOT DISTINCT.
+	rules []string
 }
 
 // nullOrder is where an index key column keeps NULLs. It is known only on a
@@ -488,10 +538,15 @@ func liveRowsScoped(d dialect.Dialect) bool {
 // modelIndexSpecs renders the model's indexes for d. A unique index admits any
 // number of rows with a NULL in the key on every dialect: where the server
 // counts NULLs as equal (dialect.FeatUniqueNullsNotDistinct), the index of a key
-// with nullable columns covers only the rows where each of them IS NOT NULL.
-func modelIndexSpecs(s *Schema, d dialect.Dialect) []indexSpec {
+// with nullable columns covers only the rows where each of them IS NOT NULL. A
+// descending column is an error on a server that would build it ascending (see
+// dialect.FeatDescendingIndex).
+func modelIndexSpecs(s *Schema, d dialect.Dialect) ([]indexSpec, error) {
 	out := make([]indexSpec, 0, len(s.Indexes))
 	for _, ix := range s.Indexes {
+		if i := slices.Index(ix.Desc, true); i >= 0 && !d.Features().Has(dialect.FeatDescendingIndex) {
+			return nil, unsupported.Mark(fmt.Errorf("orm: index %q on %q has the descending column %q, but this %s server ignores DESC in an index and would build it ascending; declare the column ascending", ix.Name, s.Table, ix.Columns[i], d.Name()))
+		}
 		where := ix.Where
 		and := func(cond string) {
 			if where == "" {
@@ -516,9 +571,19 @@ func modelIndexSpecs(s *Schema, d dialect.Dialect) []indexSpec {
 		if ix.Unique && where == "("+ix.Where+")" {
 			where = ix.Where // nothing was added
 		}
-		out = append(out, indexSpec{Name: ix.Name, Table: s.Table, Columns: ix.Columns, Nulls: nullOrders(s, ix.Columns, d), Unique: ix.Unique, Where: where})
+		out = append(out, indexSpec{Name: ix.nameOn(d), Table: s.Table, Columns: ix.Columns, Nulls: nullOrders(s, ix.Columns, d), Desc: ix.Desc, Unique: ix.Unique, Where: where})
 	}
-	return out
+	return out, nil
+}
+
+// nameOn returns the name ix is built under on d: a generated one is shortened to
+// what the database keeps whole, so that two long names stay two; a name given in a
+// tag is used as it is.
+func (ix Index) nameOn(d dialect.Dialect) string {
+	if l, ok := d.(dialect.IdentifierLimiter); ok && ix.generated {
+		return scan.FitIndexName(ix.Name, l.MaxIdentifierBytes())
+	}
+	return ix.Name
 }
 
 // nullableColumns returns those of cols whose column s does not make NOT NULL,
@@ -743,6 +808,20 @@ func recreateIndexSQL(d dialect.Dialect, spec indexSpec) string {
 	return stmt + ";"
 }
 
+// keptBecause says why the live index stays whatever the caller asks for, or
+// returns "": a UNIQUE table constraint can't be dropped in place on every dialect,
+// and a unique index with rules of its own refuses other rows than the model's
+// unique index, so replacing it would silently change which rows the table takes.
+func keptBecause(d dialect.Dialect, live, model indexSpec) string {
+	switch {
+	case !droppable(d, live):
+		return "a UNIQUE table constraint cannot be dropped in place"
+	case model.Unique && len(live.rules) > 0:
+		return "it refuses other rows than the model's unique index: " + strings.Join(live.rules, " and ")
+	}
+	return ""
+}
+
 // sameColumns reports whether two indexes key the same columns in the same order.
 func sameColumns(a, b []string) bool {
 	return slices.EqualFunc(a, b, strings.EqualFold)
@@ -756,8 +835,8 @@ func samePredicate(a, b string, syn sqlSyntax) bool {
 }
 
 // indexDifference says how the live index differs from the model's: its key
-// columns, uniqueness, predicate, direction and order of NULLs, those that differ,
-// with both values.
+// columns, uniqueness (with the rules a model's index never has), predicate,
+// direction and order of NULLs, those that differ, with both values.
 func indexDifference(live, model indexSpec, syn sqlSyntax) string {
 	var parts []string
 	add := func(what, l, m string) { parts = append(parts, what+": live "+l+", model "+m) }
@@ -767,6 +846,8 @@ func indexDifference(live, model indexSpec, syn sqlSyntax) string {
 	if live.Unique != model.Unique {
 		unique := map[bool]string{true: "unique", false: "not unique"}
 		add("uniqueness", unique[live.Unique], unique[model.Unique])
+	} else if len(live.rules) > 0 {
+		add("uniqueness", "with "+strings.Join(live.rules, " and "), "without")
 	}
 	if !samePredicate(live.Where, model.Where, syn) {
 		add("predicate", cmp.Or(live.Where, "none"), cmp.Or(model.Where, "none"))
