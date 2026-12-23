@@ -289,7 +289,7 @@ func TestPin_ReleaseEndsWhatIsOpen(t *testing.T) {
 		for name, tc := range leave {
 			t.Run(pinner+"/"+name, func(t *testing.T) {
 				ctx := context.Background()
-				db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "pin.db"), liteorm.WithPool(1, 1, 0))
+				db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "pin.db"), liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 1, MaxIdle: 1}))
 				if err != nil {
 					t.Fatal(err)
 				}

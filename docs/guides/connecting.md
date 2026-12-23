@@ -17,6 +17,15 @@ db, err = mysql.Open(ctx, "user:pass@tcp(host:3306)/db") // DSN
 db, err = mssql.Open(ctx, "sqlserver://…")               // DSN
 ```
 
+Each backend also opens from its driver's own configuration, for what a string can't carry (see [opening from a driver configuration](#opening-from-a-driver-configuration)):
+
+| Backend | From a string | From a driver configuration |
+| --- | --- | --- |
+| SQLite | `sqlite.Open(ctx, path)` | `sqlite.OpenConfig(ctx, gosqlite.Config{…})` |
+| Postgres | `postgres.Open(ctx, dsn)` | `postgres.OpenConfig(ctx, *pgxpool.Config)` |
+| MySQL, MariaDB | `mysql.Open(ctx, dsn)` | `mysql.OpenConfig(ctx, *mysql.Config)` |
+| SQL Server | `mssql.Open(ctx, dsn)` | `mssql.OpenConnector(ctx, driver.Connector)` |
+
 Always `defer db.Close()` once you have a handle, and check the error. One handle serves the whole program: share it between goroutines rather than opening one for each (see [sharing handles between goroutines](context-session.md#sharing-handles-between-goroutines)). Every backend connects before `Open` returns: Postgres, MySQL and SQL Server ping the server, a local SQLite open applies its pragmas on a first connection, and a remote [quicSQL](#remote-quicsql) DSN runs a first statement on the server. So a bad DSN, wrong credentials, an unreachable server or an unopenable file is an error from `Open`, not from the first query. The `ctx` passed to `Open` bounds that step: a context that is already done fails `Open` before anything is opened or created, and one that ends while `Open` connects stops it where the driver can stop: for a local SQLite database the file open and its pragmas run to completion, and the check statement after them is interrupted; a vault container's load and a vault snapshot's inflation stop between reads, leaving the file as it was. The handle does not keep the context; each later call takes its own. `sqlite.WrapDB`, which adapts a `*sql.DB` you opened yourself, does not connect.
 
 ## SQLite
@@ -114,6 +123,29 @@ import "liteorm.org/dialect/mssql"
 db, err := mssql.Open(ctx, "sqlserver://user:pass@host:1433?database=dbname&encrypt=true")
 ```
 
+### Columns that hold local time
+
+`DATETIME2`, `DATETIME`, `SMALLDATETIME`, `DATE` and `TIME` columns have no zone. LiteORM writes a `time.Time` to them in UTC and reads them as UTC. If another application fills your database with local times, name their zone with `mssql.WithLocation`, which does for SQL Server what the `loc` option of the DSN does for MySQL:
+
+```go
+berlin, err := time.LoadLocation("Europe/Berlin")
+if err != nil {
+	return err
+}
+db, err := mssql.Open(ctx, dsn, mssql.WithLocation(berlin))
+```
+
+A `time.Time` is then stored as its wall clock in Berlin, a stored value is read back as that wall clock in Berlin, and a filter on a time finds the rows that hold the same instant. The zero time is stored as `0001-01-01 00:00:00` in any zone. The hour a clock change repeats is ambiguous in such a column: both passes are stored alike, and read back as one of the two. The driver's `timezone` parameter applies to reading only, and `WithLocation` overrides it.
+
+A `DATETIMEOFFSET` column has its own offset, so it stores the instant with or without the option. To compare one while the option is set, pass the driver's type, because a plain `time.Time` in a comparison is sent as a wall clock without an offset:
+
+```go
+import mssqldriver "github.com/microsoft/go-mssqldb"
+
+sent := query.Col[mssqldriver.DateTimeOffset]("sent_at")
+events, err := query.Select[Event](db).Filter(sent.Ge(mssqldriver.DateTimeOffset(since))).All(ctx)
+```
+
 ## Passing options at open time
 
 Every `Open` variant takes a trailing `...liteorm.Option`, so cross-cutting concerns are configured the same way on every backend. The common ones attach a logger, attach an [observer](observability.md), or keep bound argument values out of the statement log:
@@ -130,15 +162,18 @@ These options apply to the connection and to every transaction opened from it. T
 
 ## Driver settings and pools
 
-The server backends take their driver configuration inside the DSN — TLS, timeouts and driver flags are DSN parameters, so there is no separate config struct to pass. The examples above turn on verified TLS (`sslmode=verify-full`, `tls=true`, `encrypt=true`); none of the drivers verifies the server certificate by default, so set these for any remote server. `sslmode=disable` or `encrypt=disable` is for a local development server only; see [Encryption in transit](security.md#encryption-in-transit) for each driver's default and private-CA settings. Size the connection pool of any backend with the portable `liteorm.WithPool(maxOpen, maxIdle, maxLifetime)` option: at most `maxOpen` connections open at once, at most `maxIdle` kept idle, and each closed once it has been open for `maxLifetime`. A zero value leaves that setting as it was:
+The server backends take their driver settings in the DSN: TLS, timeouts and driver flags are DSN parameters. The examples above turn on verified TLS (`sslmode=verify-full`, `tls=true`, `encrypt=true`); none of the drivers verifies the server certificate by default, so set these for any remote server. `sslmode=disable` or `encrypt=disable` is for a local development server only; see [Encryption in transit](security.md#encryption-in-transit) for each driver's default and private-CA settings. Size the connection pool of any backend with the portable `liteorm.WithPool` option. A field left at zero keeps the setting as it was:
 
 ```go
-db, err := mysql.Open(ctx, dsn,
-	liteorm.WithPool(20, 5, 30*time.Minute), // 20 open, 5 idle, recycled after 30 minutes
-)
+db, err := mysql.Open(ctx, dsn, liteorm.WithPool(liteorm.PoolLimits{
+	MaxOpen:     20,               // connections open at once
+	MaxIdle:     5,                // connections kept idle
+	MaxLifetime: 30 * time.Minute, // how long a connection is used
+	MaxIdleTime: 5 * time.Minute,  // how long one stays idle
+}))
 ```
 
-Without it, the MySQL and SQL Server backends keep `database/sql`'s default pool settings. Postgres also reads its pgxpool sizing from the DSN (`pool_max_conns`, `pool_min_conns`, …), which `WithPool` overrides where its values are non-zero, and `postgres.Pool` returns the pool. pgx has no idle cap — it keeps released connections idle up to the maximum and closes them after their idle time (`pool_max_conn_idle_time`) — so `maxIdle` has no effect on Postgres. `stats, ok := db.Stats()` reports the resulting pool; `ok` is true on every bundled backend. On SQLite, `OpenConfig` takes a `gosqlite.Config` for a custom VFS or explicit pragma and pool control; `WithPool` overrides its pool fields where its values are non-zero:
+Without it, the MySQL and SQL Server backends keep `database/sql`'s default pool settings. Postgres also reads its pgxpool sizing from the DSN (`pool_max_conns`, `pool_min_conns`, …), which `WithPool` overrides where its fields are non-zero, and `postgres.Pool` returns the pool. pgx has no idle cap — it keeps released connections idle up to the maximum and closes them after their idle time (`pool_max_conn_idle_time`, or `MaxIdleTime`) — so `MaxIdle` has no effect on Postgres. `stats, ok := db.Stats()` reports the resulting pool; `ok` is true on every bundled backend. On SQLite, `OpenConfig` takes a `gosqlite.Config` for a custom VFS or explicit pragma and pool control; `WithPool` overrides its pool fields where its own are non-zero:
 
 ```go
 db, err := sqlite.OpenConfig(ctx, gosqlite.Config{
@@ -147,13 +182,82 @@ db, err := sqlite.OpenConfig(ctx, gosqlite.Config{
 }, liteorm.WithLogger(logger))
 ```
 
+## Opening from a driver configuration
+
+Some settings don't fit in a DSN: a CA certificate embedded in the program, an access token or a password that is fetched for each connection, a custom dialer. `postgres.OpenConfig`, `mysql.OpenConfig` and `mssql.OpenConnector` take the driver's own configuration for these. `Open` parses its DSN and does the same, so everything this page says about `Open` holds for them too, `WithPool` and the settings LiteORM forces on (`clientFoundRows` and `parseTime` on MySQL) included. A configuration you pass is copied, never changed.
+
+On SQL Server, `msdsn.Parse` reads a DSN into a configuration to complete. This one trusts a CA that is embedded in the program:
+
+```go
+import (
+	mssqldriver "github.com/microsoft/go-mssqldb"
+	"github.com/microsoft/go-mssqldb/msdsn"
+
+	"liteorm.org/dialect/mssql"
+)
+
+//go:embed ca.pem
+var caPEM []byte
+
+cfg, err := msdsn.Parse("sqlserver://app@db.example.com:1433?database=app&encrypt=true")
+if err != nil {
+	return err
+}
+cfg.Password = password // as it is, with no escaping
+cfg.TLSConfig.RootCAs = x509.NewCertPool()
+cfg.TLSConfig.RootCAs.AppendCertsFromPEM(caPEM)
+
+db, err := mssql.OpenConnector(ctx, mssqldriver.NewConnectorConfig(cfg))
+```
+
+To log in with an access token, such as one for a managed identity in Azure, give the driver a function that returns one. It is called for each connection the pool opens, so a token that expired is replaced:
+
+```go
+connector, err := mssqldriver.NewConnectorWithAccessTokenProvider(
+	"sqlserver://db.example.com:1433?database=app&encrypt=true",
+	func(ctx context.Context) (string, error) { return tokens.Get(ctx) },
+)
+if err != nil {
+	return err
+}
+db, err := mssql.OpenConnector(ctx, connector)
+```
+
+A connector's `SessionInitSQL` runs each time a connection is taken from the pool, so it is where a session setting such as `SET LOCK_TIMEOUT 5000` belongs.
+
+On Postgres, start from `pgxpool.ParseConfig`, which pgx requires; `BeforeConnect` can set a password for each connection:
+
+```go
+cfg, err := pgxpool.ParseConfig("postgres://app@db.example.com:5432/app?sslmode=verify-full")
+if err != nil {
+	return err
+}
+cfg.BeforeConnect = func(ctx context.Context, cc *pgx.ConnConfig) error {
+	token, err := tokens.Get(ctx)
+	cc.Password = token
+	return err
+}
+db, err := postgres.OpenConfig(ctx, cfg)
+```
+
+On MySQL, start from the driver's `mysql.NewConfig` or `mysql.ParseDSN`:
+
+```go
+cfg := mysqldriver.NewConfig() // github.com/go-sql-driver/mysql
+cfg.User, cfg.Passwd = "app", password
+cfg.Net, cfg.Addr, cfg.DBName = "tcp", "db.example.com:3306", "app"
+cfg.TLS = &tls.Config{RootCAs: roots, ServerName: "db.example.com"}
+
+db, err := mysql.OpenConfig(ctx, cfg)
+```
+
 ## Reaching the driver
 
 Each backend hands back the driver handle behind a `*liteorm.DB` it opened, for what LiteORM does not wrap: `postgres.Pool(db)` returns the `*pgxpool.Pool`; `mysql.SQLDB(db)`, `mssql.SQLDB(db)` and `sqlite.SQLDB(db)` return the `*sql.DB` (reach the driver itself through `sql.Conn.Raw`); and `sqlite.Native(db)` returns the `*gosqlite.DB` of a database opened in-process, for the driver's own API. The second result is false for a session of another backend, a transaction or a pinned connection. The handle belongs to the `*liteorm.DB`, so close the `*liteorm.DB`, not the handle:
 
 ```go
 if sqlDB, ok := mysql.SQLDB(db); ok {
-	sqlDB.SetConnMaxIdleTime(time.Minute)
+	err = sqlDB.PingContext(ctx)
 }
 ```
 

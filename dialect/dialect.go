@@ -63,9 +63,10 @@ const (
 	// than FeatJSON, which only means a native JSON type exists (SQLite/MySQL
 	// have JSON but not these operators).
 	FeatJSONB
-	// FeatRowLocking: SELECT ... FOR UPDATE / FOR SHARE, with optional SKIP LOCKED
-	// / NOWAIT (Postgres, MySQL 8). SQLite has no row locks; MSSQL uses table hints
-	// instead, so neither advertises this.
+	// FeatRowLocking: a SELECT can lock the rows it reads, for update or shared,
+	// and fail at once on a locked one (Postgres, MySQL, SQL Server; not SQLite,
+	// which has no row locks). FeatRowLockHint and FeatLockInShareMode say how the
+	// lock is spelled, and FeatSkipLocked whether locked rows can be skipped.
 	FeatRowLocking
 	// FeatDistinctOn: SELECT DISTINCT ON (cols) (Postgres only).
 	FeatDistinctOn
@@ -220,7 +221,8 @@ const (
 	// FeatCompoundRowLock: each arm of a UNION, INTERSECT or EXCEPT may take a
 	// row lock of its own, in parentheses, (SELECT … FOR UPDATE) UNION (SELECT …
 	// FOR UPDATE) (MySQL). A lock on a compound query is then rendered on every
-	// arm, because one written after the last arm locks that arm's rows only.
+	// arm, because one written after the last arm locks that arm's rows only. With
+	// FeatRowLockHint each arm takes the hint, with no parentheses (SQL Server).
 	// Postgres allows no row lock in a compound, so there it is a build error.
 	FeatCompoundRowLock
 	// FeatCountBig: COUNT returns a 32-bit integer, and fails past it, while
@@ -246,6 +248,16 @@ const (
 	// next character, whatever a plain '…' does with it (Postgres). The catalog
 	// reports the string as a plain literal.
 	FeatEscapeString
+	// FeatRowLockHint: a row lock is a hint on the table, FROM t WITH (UPDLOCK,
+	// ROWLOCK), instead of a clause at the end of the SELECT (SQL Server). It
+	// covers that table alone, so a lock on a select with a join, or from a
+	// subquery, is a build error. An update lock and a shared one do not exclude
+	// each other; each still keeps other transactions from changing the row.
+	FeatRowLockHint
+	// FeatSkipLocked: a locking read can skip the rows another transaction holds
+	// locked (Postgres, SQL Server, MySQL since 8.0, MariaDB since 10.6). Without
+	// it, asking for that is a build error on a dialect with FeatRowLocking.
+	FeatSkipLocked
 )
 
 // Has reports whether f includes all of the given feature bits.

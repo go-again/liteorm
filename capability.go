@@ -73,13 +73,12 @@ type StatsProvider interface {
 // PoolSizer is implemented by backends whose connection pool can be sized: the
 // SQLite, MySQL and SQL Server backends size their database/sql pool, and the
 // Postgres backend the configuration it builds its pgx pool from. New calls
-// SizePool with the values of a WithPool option, each zero where the setting is
-// to stay as it is, and a backend whose pool is built after New returns applies
+// SizePool with the limits of a WithPool option, and a backend whose pool is built after New returns applies
 // them when it builds it.
 type PoolSizer interface {
-	// SizePool sets the most open and idle connections and how long one is reused;
-	// a zero leaves that setting as it is.
-	SizePool(maxOpen, maxIdle int, maxLifetime time.Duration)
+	// SizePool applies limits to the pool; no field is negative, and a zero one
+	// leaves that setting as it is.
+	SizePool(limits PoolLimits)
 }
 
 // ConnPinner is implemented by backends that can run work on one dedicated

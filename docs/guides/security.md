@@ -48,6 +48,8 @@ ms, err := mssql.Open(ctx, "sqlserver://app:secret@db.example.com:1433?database=
 
 DSNs in these docs that set `sslmode=disable` or `encrypt=disable` are for a local development server, such as a database in a container on your own machine; don't copy them to a remote host. `TrustServerCertificate=true` (SQL Server) and `tls=skip-verify` (MySQL) turn verification off and are equally for local development only.
 
+A CA certificate that is embedded in the program, or credentials fetched for each connection, don't fit in a DSN: open with the driver's configuration instead (see [opening from a driver configuration](connecting.md#opening-from-a-driver-configuration)).
+
 ## Encryption at rest
 
 For SQLite, LiteORM opens a transparent, page-level encrypted database: pass a key at open time and every page on disk is ciphertext. The whole file is encrypted, the key is a secret you source from a key-management service, and a wrong key fails rather than returning garbage.

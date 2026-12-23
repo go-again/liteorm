@@ -67,6 +67,8 @@ type MySQLServer struct {
 	// string in quotes, and the word NULL for a nullable column without one), not
 	// as its value.
 	SQLDefaults bool
+	// NoSkipLocked: a locking read cannot skip locked rows.
+	NoSkipLocked bool
 }
 
 // MySQLFor returns the MySQL dialect for a server that differs as s says.
@@ -473,7 +475,7 @@ func (postgresDialect) Features() dialect.Feature {
 		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAlterUniqueConstraint |
 		dialect.FeatAddColumnKeyword | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
 		dialect.FeatNestedComment | dialect.FeatNullsOrder | dialect.FeatNullsSortHigh |
-		dialect.FeatFoldsUnquotedIdentifiers | dialect.FeatEscapeString
+		dialect.FeatFoldsUnquotedIdentifiers | dialect.FeatEscapeString | dialect.FeatSkipLocked
 }
 func (postgresDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, '$')
@@ -643,6 +645,9 @@ func (d mysqlDialect) Features() dialect.Feature {
 	if d.MariaDBComments {
 		f |= dialect.FeatMariaDBExecutableComment
 	}
+	if !d.NoSkipLocked {
+		f |= dialect.FeatSkipLocked
+	}
 	return f
 }
 func (mysqlDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
@@ -784,7 +789,8 @@ func (mssqlDialect) Features() dialect.Feature {
 		dialect.FeatDropIndexOnTable | dialect.FeatAlterUniqueConstraint | dialect.FeatCaseInsensitiveTableNames |
 		dialect.FeatSnapshotIsolation | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
 		dialect.FeatNestedComment | dialect.FeatBracketQuote | dialect.FeatBatchSeparator |
-		dialect.FeatAggregateInColumnType | dialect.FeatUniqueNullsNotDistinct | dialect.FeatCountBig
+		dialect.FeatAggregateInColumnType | dialect.FeatUniqueNullsNotDistinct | dialect.FeatCountBig |
+		dialect.FeatRowLocking | dialect.FeatRowLockHint | dialect.FeatSkipLocked | dialect.FeatCompoundRowLock
 }
 func (mssqlDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, "@p"...)

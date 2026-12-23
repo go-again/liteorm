@@ -70,7 +70,9 @@ type Select struct {
 	Union           []CompoundTerm
 	// Lock is row-level locking (FOR UPDATE/SHARE) of the rows the statement reads.
 	// With Union arms it locks the rows of every arm, which only a dialect with
-	// dialect.FeatCompoundRowLock can do.
+	// dialect.FeatCompoundRowLock can do. On a dialect with
+	// dialect.FeatRowLockHint it locks the rows of Table alone, so the builder
+	// refuses it with Joins or FromSubquery.
 	Lock *Lock
 }
 
@@ -102,7 +104,7 @@ type CompoundTerm struct {
 }
 
 // LockStrength is the strength of a row lock, the keyword after FOR (see
-// appendLock for the other spelling of a shared lock).
+// appendLock and appendLockHint for the other spellings).
 type LockStrength string
 
 // The row-lock strengths.
@@ -286,11 +288,11 @@ func (s Select) anyRecursive() bool {
 // arms, the trailing ORDER BY/LIMIT and the row lock — everything except a
 // leading WITH. It is reused to render CTE bodies and derived-table subqueries
 // inline, so their placeholders flow through the same global counter n. A lock on
-// a compound is rendered on each arm, in parentheses: written after the last one
-// it would lock that arm's rows only.
+// a compound is rendered on each arm: written after the last one it would lock
+// that arm's rows only.
 func (s Select) appendSelect(b []byte, args []any, d dialect.Dialect, n *int) ([]byte, []any) {
 	if len(s.Union) == 0 {
-		b, args = s.appendCore(b, args, d, n)
+		b, args = s.appendCore(b, args, d, n, s.Lock)
 		return appendLock(s.appendTail(b, d), d, s.Lock), args
 	}
 	b, args = s.appendArm(b, args, d, n, s.Lock)
@@ -311,19 +313,20 @@ func (s Select) appendSelect(b []byte, args []any, d dialect.Dialect, n *int) ([
 }
 
 // appendArm renders s as one arm of a compound select, taking lock when it is
-// not nil.
+// not nil. An arm that ends in a lock clause is in parentheses.
 func (s Select) appendArm(b []byte, args []any, d dialect.Dialect, n *int, lock *Lock) ([]byte, []any) {
-	if lock == nil {
-		return s.appendCore(b, args, d, n)
+	if lock == nil || d.Features().Has(dialect.FeatRowLockHint) {
+		return s.appendCore(b, args, d, n, lock)
 	}
 	b = append(b, '(')
-	b, args = s.appendCore(b, args, d, n)
+	b, args = s.appendCore(b, args, d, n, lock)
 	return append(appendLock(b, d, lock), ')'), args
 }
 
 // appendCore renders SELECT…HAVING (the part each compound arm carries) using
-// the shared running placeholder counter n.
-func (s Select) appendCore(b []byte, args []any, d dialect.Dialect, n *int) ([]byte, []any) {
+// the shared running placeholder counter n. lock is the lock the rows take, which
+// the core carries only on a dialect that writes it as a table hint.
+func (s Select) appendCore(b []byte, args []any, d dialect.Dialect, n *int, lock *Lock) ([]byte, []any) {
 	b = append(b, "SELECT "...)
 	switch {
 	case len(s.DistinctOn) > 0:
@@ -362,7 +365,7 @@ func (s Select) appendCore(b []byte, args []any, d dialect.Dialect, n *int) ([]b
 		b = append(b, ") AS "...)
 		b = d.QuoteIdent(b, s.FromAlias)
 	} else {
-		b = d.QuoteIdent(b, s.Table)
+		b = appendLockHint(d.QuoteIdent(b, s.Table), d, lock)
 	}
 
 	for _, j := range s.Joins {
@@ -420,11 +423,11 @@ func (s Select) appendTail(b []byte, d dialect.Dialect) []byte {
 }
 
 // appendLock renders FOR UPDATE / FOR SHARE [SKIP LOCKED | NOWAIT], with FOR
-// SHARE as LOCK IN SHARE MODE under FeatLockInShareMode. Dialect support is gated
-// by the builder (FeatRowLocking), so this only renders for a dialect that
-// accepts the syntax.
+// SHARE as LOCK IN SHARE MODE under FeatLockInShareMode, and nothing under
+// FeatRowLockHint (see appendLockHint). Dialect support is gated by the builder
+// (FeatRowLocking), so this only renders for a dialect that accepts the syntax.
 func appendLock(b []byte, d dialect.Dialect, lock *Lock) []byte {
-	if lock == nil {
+	if lock == nil || d.Features().Has(dialect.FeatRowLockHint) {
 		return b
 	}
 	if lock.Strength == LockShare && d.Features().Has(dialect.FeatLockInShareMode) {
@@ -440,6 +443,29 @@ func appendLock(b []byte, d dialect.Dialect, lock *Lock) []byte {
 		b = append(b, " SKIP LOCKED"...)
 	}
 	return b
+}
+
+// appendLockHint renders lock as the hint that follows a table name under
+// FeatRowLockHint, and nothing elsewhere. UPDLOCK holds an update lock to the end
+// of the transaction, as REPEATABLEREAD does a shared one, whatever the
+// transaction's isolation level; ROWLOCK asks for row rather than page locks, so
+// that a neighbouring row stays free.
+func appendLockHint(b []byte, d dialect.Dialect, lock *Lock) []byte {
+	if lock == nil || !d.Features().Has(dialect.FeatRowLockHint) {
+		return b
+	}
+	if lock.Strength == LockShare {
+		b = append(b, " WITH (REPEATABLEREAD, ROWLOCK"...)
+	} else {
+		b = append(b, " WITH (UPDLOCK, ROWLOCK"...)
+	}
+	switch lock.Wait {
+	case LockNoWait:
+		b = append(b, ", NOWAIT"...)
+	case LockSkipLocked:
+		b = append(b, ", READPAST"...)
+	}
+	return append(b, ')')
 }
 
 // maxRowCount is the row count that stands for "every row" where a count must

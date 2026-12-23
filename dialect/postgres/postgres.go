@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"math"
 	"sync"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -46,6 +45,21 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 	if err != nil {
 		return nil, err
 	}
+	return OpenConfig(ctx, cfg, opts...)
+}
+
+// OpenConfig is Open for a pool configuration, for what a DSN cannot carry: a
+// *tls.Config with an embedded CA, a password fetched for each connection
+// (BeforeConnect), a tracer, or type registrations (AfterConnect). cfg must come
+// from pgxpool.ParseConfig, which an empty string satisfies; pgx panics on any
+// other. OpenConfig works on a copy, so cfg is never changed and can be used
+// again, and liteorm.WithPool overrides the copy's pool settings where its fields
+// are non-zero.
+func OpenConfig(ctx context.Context, cfg *pgxpool.Config, opts ...liteorm.Option) (*liteorm.DB, error) {
+	if cfg == nil {
+		return nil, errors.New("postgres: OpenConfig needs a configuration, got nil")
+	}
+	cfg = cfg.Copy()
 	c := &conn{cfg: cfg}
 	db := liteorm.New(c, sqlgen.Postgres, opts...) // applies WithPool to cfg
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
@@ -158,20 +172,24 @@ func (c *conn) open(pool *pgxpool.Pool) {
 	c.source, c.pool, c.cfg = newSource(pool), pool, nil
 }
 
-// SizePool applies the sizing of a liteorm.WithPool option to the configuration
-// the pool is built from, satisfying liteorm.PoolSizer: maxOpen as MaxConns
-// (capped at pgx's int32 range) and maxLifetime as MaxConnLifetime. pgx has no
-// idle cap, so maxIdle is not applied. A zero value leaves that setting as the
-// DSN has it. Once the pool is built it has no effect.
-func (c *conn) SizePool(maxOpen, maxIdle int, maxLifetime time.Duration) {
+// SizePool applies the limits of a liteorm.WithPool option to the configuration
+// the pool is built from, satisfying liteorm.PoolSizer: MaxOpen as MaxConns
+// (capped at pgx's int32 range), MaxLifetime as MaxConnLifetime and MaxIdleTime
+// as MaxConnIdleTime. pgx has no cap on idle connections, so MaxIdle is not
+// applied. A zero field leaves that setting as the configuration has it. Once the
+// pool is built it has no effect.
+func (c *conn) SizePool(limits liteorm.PoolLimits) {
 	if c.cfg == nil {
 		return
 	}
-	if maxOpen > 0 {
-		c.cfg.MaxConns = int32(min(maxOpen, math.MaxInt32))
+	if limits.MaxOpen > 0 {
+		c.cfg.MaxConns = int32(min(limits.MaxOpen, math.MaxInt32))
 	}
-	if maxLifetime > 0 {
-		c.cfg.MaxConnLifetime = maxLifetime
+	if limits.MaxLifetime > 0 {
+		c.cfg.MaxConnLifetime = limits.MaxLifetime
+	}
+	if limits.MaxIdleTime > 0 {
+		c.cfg.MaxConnIdleTime = limits.MaxIdleTime
 	}
 }
 
@@ -436,6 +454,9 @@ const (
 	stateSerialization       = "40001"
 	stateLockNotAvailable    = "55P03" // lock_timeout or NOWAIT
 	stateReadOnlyTransaction = "25006" // a read-only transaction or a hot standby
+	stateInsufficientPrivs   = "42501"
+	stateInvalidPassword     = "28P01"
+	stateInvalidAuth         = "28000" // no such role, a role that may not log in, or no pg_hba.conf entry
 )
 
 // sentinelByState maps a SQLSTATE to its liteorm sentinel.
@@ -448,6 +469,9 @@ var sentinelByState = map[string]error{
 	stateSerialization:       liteorm.ErrSerialization,
 	stateLockNotAvailable:    liteorm.ErrLockTimeout,
 	stateReadOnlyTransaction: liteorm.ErrReadOnly,
+	stateInsufficientPrivs:   liteorm.ErrPermission,
+	stateInvalidPassword:     liteorm.ErrAuth,
+	stateInvalidAuth:         liteorm.ErrAuth,
 }
 
 // normalizeError maps pgconn.PgError SQLSTATEs to liteorm sentinels, dual-wrapping

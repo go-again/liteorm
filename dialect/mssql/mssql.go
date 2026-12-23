@@ -2,6 +2,12 @@
 // (database/sql). It wires the MSSQL dialect (@pN placeholders, [bracket] quoting,
 // MERGE upsert, OUTPUT instead of RETURNING, OFFSET/FETCH pagination, SAVE
 // TRANSACTION savepoints) and normalizes mssql.Error numbers to liteorm sentinels.
+//
+// Open takes a DSN and OpenConnector a driver connector. SQL Server's datetime2,
+// datetime, smalldatetime, date and time columns have no zone. LiteORM stores a
+// time.Time in them as UTC and reads them as UTC; for a database that keeps local
+// time in them, open it with WithLocation, the counterpart of the loc parameter of
+// a MySQL DSN.
 package mssql
 
 import (
@@ -22,13 +28,15 @@ import (
 )
 
 // Open opens a SQL Server database for the given DSN (sqlserver://… or ADO form)
-// and returns a liteorm.DB on the MSSQL dialect.
+// and returns a liteorm.DB on the MSSQL dialect. OpenConnector takes a driver
+// connector instead.
 //
 // Every time.Time argument is bound in UTC — a time.Time, a non-nil *time.Time,
 // a sql.NamedArg holding one, or a driver.Valuer whose value is one (such as
 // sql.NullTime) — so a DATETIME2 column, which has no zone, stores the instant's
 // UTC wall clock and reads back as that instant in UTC, as on the other
 // backends. A DATETIMEOFFSET column stores the same instant with offset +00:00.
+// WithLocation is for a database whose zone-less columns hold local time.
 //
 // The value of a field that declares its column's type (orm:"at,type:datetime")
 // is sent as that type where the default would be a wider one: a time as
@@ -40,23 +48,55 @@ import (
 // A connection is back at READ COMMITTED, SQL Server's default isolation level,
 // when a transaction begun with another TxOptions.IsoLevel ends.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
-	db, err := sql.Open("sqlserver", dsn)
+	c, err := mssqldriver.NewConnector(dsn)
 	if err != nil {
 		return nil, err
 	}
+	return OpenConnector(ctx, c, opts...)
+}
+
+// OpenConnector is Open for a driver connector, for what a DSN cannot carry: a
+// *tls.Config with an embedded CA (mssql.NewConnectorConfig with a msdsn.Config),
+// a login by access token (mssql.NewConnectorWithAccessTokenProvider),
+// Connector.SessionInitSQL, or a password that a DSN would need escaped. c may be
+// a wrapper around the driver's connector, such as one that traces its calls.
+// Everything Open does holds.
+//
+// SQL Server resets a session when its connection is reused, and runs
+// SessionInitSQL after that, so it is the place for session settings such as SET
+// LOCK_TIMEOUT. It cannot set the isolation level: that is READ COMMITTED again
+// after a transaction with another one.
+func OpenConnector(ctx context.Context, c driver.Connector, opts ...liteorm.Option) (*liteorm.DB, error) {
+	if c == nil {
+		return nil, errors.New("mssql: OpenConnector needs a connector, got nil")
+	}
+	db := sql.OpenDB(c)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
-		return nil, err
+		return nil, normalizeError(err)
 	}
-	cfg := sqladapter.Config{
+	return liteorm.New(newPool(db), sqlgen.MSSQL, opts...), nil
+}
+
+// pool is the adapter of a database this package opened, which SQLDB and
+// WithLocation know it by.
+type pool struct {
+	*sqladapter.Pool
+	zone *zone
+}
+
+func newPool(db *sql.DB) *pool {
+	z := &zone{}
+	return &pool{zone: z, Pool: sqladapter.NewPool(db, sqladapter.Config{
 		Dialect:        sqlgen.MSSQL,
 		Normalize:      normalizeError,
 		Check:          checkTx,
-		Args:           func(args []any) []any { return bindDeclared(sqladapter.UTCTimes(args)) },
+		Args:           func(args []any) []any { return bindDeclared(z.args(args)) },
+		ArgsFor:        z.wallClocks,
+		ReadTime:       z.readTime,
 		Native:         nativeValuer,
 		ResetIsolation: resetIsolation,
-	}
-	return liteorm.New(sqladapter.NewPool(db, cfg), sqlgen.MSSQL, opts...), nil
+	})}
 }
 
 // nativeValuer reports whether the driver declares a parameter of v's own SQL
@@ -100,14 +140,11 @@ func SQLDB(sess liteorm.Session) (*sql.DB, bool) {
 	if !ok {
 		return nil, false
 	}
-	db, ok := sqladapter.RawDB(qp.Querier())
+	p, ok := qp.Querier().(*pool)
 	if !ok {
 		return nil, false
 	}
-	if _, ok := db.Driver().(*mssqldriver.Driver); !ok {
-		return nil, false
-	}
-	return db, true
+	return sqladapter.RawDB(p.Pool)
 }
 
 // SQL Server error numbers liteorm classifies.
@@ -121,6 +158,14 @@ const (
 	errLockTimeout        = 1222 // LOCK_TIMEOUT or a NOWAIT hint
 	errReadOnlyDatabase   = 3906
 	errConstraintConflict = 547 // a FOREIGN KEY or CHECK constraint (see constraintSentinel)
+	errObjectPermission   = 229
+	errColumnPermission   = 230
+	errStatementDenied    = 262 // CREATE TABLE, CREATE DATABASE, …
+	errActionDenied       = 297 // follows errStatePermission, which the driver then reports only in Error.All
+	errStatePermission    = 300 // VIEW SERVER STATE and the like
+	errDatabaseDenied     = 916 // the login has no user in the database
+	errAdminActionDenied  = 15247
+	errLoginFailed        = 18456
 )
 
 // sentinelByNumber maps a server error number to its liteorm sentinel.
@@ -133,6 +178,15 @@ var sentinelByNumber = map[int32]error{
 	errSnapshotDDL:      liteorm.ErrSerialization,
 	errLockTimeout:      liteorm.ErrLockTimeout,
 	errReadOnlyDatabase: liteorm.ErrReadOnly,
+
+	errObjectPermission:  liteorm.ErrPermission,
+	errColumnPermission:  liteorm.ErrPermission,
+	errStatementDenied:   liteorm.ErrPermission,
+	errActionDenied:      liteorm.ErrPermission,
+	errStatePermission:   liteorm.ErrPermission,
+	errDatabaseDenied:    liteorm.ErrPermission,
+	errAdminActionDenied: liteorm.ErrPermission,
+	errLoginFailed:       liteorm.ErrAuth,
 }
 
 // constraintSentinel tells apart the constraints that share error 547, which

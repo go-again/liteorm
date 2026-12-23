@@ -22,7 +22,7 @@ import (
 // the last one used and a connection that is not given back shows as a timeout.
 func singleConnBackends(t *testing.T, opts ...liteorm.Option) []liveDB {
 	t.Helper()
-	opts = append(opts, liteorm.WithPool(1, 1, 0))
+	opts = append(opts, liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 1, MaxIdle: 1}))
 	var out []liveDB
 	for _, b := range []struct {
 		id   conformance.BackendID
@@ -200,7 +200,7 @@ func TestCommitAfterContextDone(t *testing.T) {
 // statement; the connection then runs ordinary statements again.
 func TestRefusedSnapshotLeavesTheConnectionUsable(t *testing.T) {
 	ctx := context.Background()
-	db := openMSSQLSnapshot(t, false, liteorm.WithPool(1, 1, 0))
+	db := openMSSQLSnapshot(t, false, liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 1, MaxIdle: 1}))
 	execAll(t, db, "CREATE TABLE snapshot_rows (id INT PRIMARY KEY)")
 
 	tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.IsoSnapshot})

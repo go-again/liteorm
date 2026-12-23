@@ -27,7 +27,7 @@ func (otherDriver) Open(string) (driver.Conn, error) { return nil, errors.New("n
 // TestSQLDB: SQLDB hands back the *sql.DB of a MySQL session and refuses a
 // database/sql session over another driver. Neither connects.
 func TestSQLDB(t *testing.T) {
-	cfg, err := parseDSN("root:pw@tcp(127.0.0.1:1)/x")
+	cfg, err := mysqldriver.ParseDSN("root:pw@tcp(127.0.0.1:1)/x")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -30,10 +30,12 @@ import (
 // model's unique index as a plain unique index, and index introspection doesn't
 // read the missing information_schema.STATISTICS.EXPRESSION column. On one
 // without FOR SHARE (MariaDB, MySQL before 8.0) a shared row lock is spelled LOCK
-// IN SHARE MODE, and on one where JSON is an alias of LONGTEXT (MariaDB) a json
-// column and the longtext the catalog reports for it compare as one type. On one
-// that runs /*M! … */ comments (MariaDB) a migration runs them too, and a column
-// default the catalog reports as SQL (MariaDB) is introspected as MySQL reports it.
+// IN SHARE MODE, on one without SKIP LOCKED (MariaDB before 10.6, MySQL before
+// 8.0) a locking read that asks for it is a build error, and on one where JSON is
+// an alias of LONGTEXT (MariaDB) a json column and the longtext the catalog
+// reports for it compare as one type. On one that runs /*M! … */ comments
+// (MariaDB) a migration runs them too, and a column default the catalog reports
+// as SQL (MariaDB) is introspected as MySQL reports it.
 //
 // Open always enables the driver's clientFoundRows option, overriding a
 // clientFoundRows=false in dsn: a write's rows affected is the number of rows
@@ -52,10 +54,27 @@ import (
 // write 0000-00-00, which strict SQL mode refuses. That holds for DATETIME and
 // DATE columns; a TIMESTAMP column starts at 1970 and cannot hold it.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
-	cfg, err := parseDSN(dsn)
+	cfg, err := driver.ParseDSN(dsn)
 	if err != nil {
 		return nil, err
 	}
+	return OpenConfig(ctx, cfg, opts...)
+}
+
+// OpenConfig is Open for a driver configuration, for what a DSN cannot carry: a
+// *tls.Config with an embedded CA, a dial function, a hook that fetches a
+// password for each connection (mysql.BeforeConnect), or a password with
+// characters a DSN would need escaped. Start from the driver's mysql.NewConfig,
+// which sets its defaults.
+//
+// Everything Open does holds, the options it forces included: ClientFoundRows and
+// ParseTime are on whatever cfg says, and a nil Loc is UTC. OpenConfig works on a
+// copy, so cfg is never changed and can be used again.
+func OpenConfig(ctx context.Context, cfg *driver.Config, opts ...liteorm.Option) (*liteorm.DB, error) {
+	if cfg == nil {
+		return nil, errors.New("mysql: OpenConfig needs a configuration, got nil")
+	}
+	cfg = requiredConfig(cfg)
 	conn, err := driver.NewConnector(cfg)
 	if err != nil {
 		return nil, err
@@ -63,7 +82,7 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 	db := sql.OpenDB(conn)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
-		return nil, err
+		return nil, normalizeError(err)
 	}
 	d, probeErr := probeDialect(serverProbes(ctx, db))
 	out := liteorm.New(sqladapter.NewPool(db, sqladapter.Config{Dialect: d, Normalize: normalizeError, Args: bindZeroTime(cfg.Loc)}), d, opts...)
@@ -105,16 +124,16 @@ func SQLDB(sess liteorm.Session) (*sql.DB, bool) {
 	return db, true
 }
 
-// parseDSN parses dsn into a driver config with clientFoundRows and parseTime
-// forced on.
-func parseDSN(dsn string) (*driver.Config, error) {
-	cfg, err := driver.ParseDSN(dsn)
-	if err != nil {
-		return nil, err
-	}
+// requiredConfig returns a copy of cfg with the settings LiteORM depends on:
+// clientFoundRows and parseTime forced on, and a zone for times.
+func requiredConfig(cfg *driver.Config) *driver.Config {
+	cfg = cfg.Clone()
 	cfg.ClientFoundRows = true
 	cfg.ParseTime = true
-	return cfg, nil
+	if cfg.Loc == nil {
+		cfg.Loc = time.UTC
+	}
+	return cfg
 }
 
 // probes are the questions probeDialect asks a server.
@@ -129,6 +148,8 @@ type probes struct {
 	mariaDBComments func() (bool, error)
 	// sqlDefaults: the catalog reports a column's default as SQL, not its value.
 	sqlDefaults func() (bool, error)
+	// skipLocked: a locking read can skip locked rows.
+	skipLocked func() (bool, error)
 }
 
 // serverProbes asks the server behind db.
@@ -159,6 +180,12 @@ func serverProbes(ctx context.Context, db *sql.DB) probes {
 		},
 		mariaDBComments: func() (bool, error) { return probeCount(ctx, db, mariaDBCommentQuery) },
 		sqlDefaults:     func() (bool, error) { return probeCount(ctx, db, sqlDefaultsQuery) },
+		skipLocked: func() (bool, error) {
+			if err := db.QueryRowContext(ctx, "SELECT 1 FROM DUAL FOR UPDATE SKIP LOCKED").Scan(new(int)); err != nil {
+				return lacks(err, erParseError)
+			}
+			return true, nil
+		},
 	}
 }
 
@@ -194,13 +221,15 @@ func probeDialect(p probes) (dialect.Dialect, error) {
 	jsonType, jsonErr := p.jsonType()
 	mariaDBComments, commentErr := p.mariaDBComments()
 	sqlDefaults, defaultErr := p.sqlDefaults()
+	skipLocked, skipErr := p.skipLocked()
 	return sqlgen.MySQLFor(sqlgen.MySQLServer{
 		NoFunctionalIndexes: true,
 		NoForShare:          !forShare,
 		NoJSONType:          !jsonType,
 		MariaDBComments:     mariaDBComments,
 		SQLDefaults:         sqlDefaults,
-	}), errors.Join(err, shareErr, jsonErr, commentErr, defaultErr)
+		NoSkipLocked:        !skipLocked,
+	}), errors.Join(err, shareErr, jsonErr, commentErr, defaultErr, skipErr)
 }
 
 // functionalIndexQuery counts the EXPRESSION column of
@@ -238,6 +267,13 @@ const (
 	erReadOnlyMode         = 1836 // the server is in read-only mode
 	erInnoDBReadOnly       = 1874
 	erOptionPreventsStmt   = 1290 // a server option refused the statement (see isReadOnlyOption)
+	erDBAccessDenied       = 1044 // no privilege on the database, when connecting to it too
+	erTableAccessDenied    = 1142
+	erColumnAccessDenied   = 1143
+	erSpecificAccessDenied = 1227 // no server privilege, such as SUPER or CREATE USER
+	erProcAccessDenied     = 1370
+	erAccessDenied         = 1045 // a wrong password or an unknown user
+	erAccessDeniedNoPass   = 1698 // the user logs in without a password, by a method the connection does not use
 )
 
 // sentinelByNumber maps a server error number to its liteorm sentinel.
@@ -256,6 +292,13 @@ var sentinelByNumber = map[uint16]error{
 	erReadOnlyTransaction:  liteorm.ErrReadOnly,
 	erReadOnlyMode:         liteorm.ErrReadOnly,
 	erInnoDBReadOnly:       liteorm.ErrReadOnly,
+	erDBAccessDenied:       liteorm.ErrPermission,
+	erTableAccessDenied:    liteorm.ErrPermission,
+	erColumnAccessDenied:   liteorm.ErrPermission,
+	erSpecificAccessDenied: liteorm.ErrPermission,
+	erProcAccessDenied:     liteorm.ErrPermission,
+	erAccessDenied:         liteorm.ErrAuth,
+	erAccessDeniedNoPass:   liteorm.ErrAuth,
 }
 
 // isReadOnlyOption reports whether a 1290 error names --read-only or

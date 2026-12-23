@@ -1,9 +1,12 @@
 package mysql
 
 import (
+	"context"
 	"errors"
+	"net"
 	"strings"
 	"testing"
+	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"liteorm.org/dialect"
@@ -16,23 +19,25 @@ func refuse(err error) func() (bool, error) { return func() (bool, error) { retu
 
 // servers are the answers of the servers the package supports.
 var servers = map[string]probes{
-	"MySQL 8.0.13+": {functionalIndexes: answer(true), forShare: refuse(errNotAsked), jsonType: refuse(errNotAsked), mariaDBComments: refuse(errNotAsked), sqlDefaults: refuse(errNotAsked)},
-	"MySQL 8.0.12":  {functionalIndexes: answer(false), forShare: answer(true), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false)},
-	"MySQL 5.7":     {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false)},
-	"MariaDB":       {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(false), mariaDBComments: answer(true), sqlDefaults: answer(true)},
+	"MySQL 8.0.13+": {functionalIndexes: answer(true), forShare: refuse(errNotAsked), jsonType: refuse(errNotAsked), mariaDBComments: refuse(errNotAsked), sqlDefaults: refuse(errNotAsked), skipLocked: refuse(errNotAsked)},
+	"MySQL 8.0.12":  {functionalIndexes: answer(false), forShare: answer(true), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false), skipLocked: answer(true)},
+	"MySQL 5.7":     {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false), skipLocked: answer(false)},
+	"MariaDB":       {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(false), mariaDBComments: answer(true), sqlDefaults: answer(true), skipLocked: answer(true)},
+	"MariaDB 10.5":  {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(false), mariaDBComments: answer(true), sqlDefaults: answer(true), skipLocked: answer(false)},
 }
 
 var errNotAsked = errors.New("a server with functional indexes needs no further probe")
 
 // Each server gets a dialect with the features it has: the spelling of a shared
 // lock, functional indexes, whether json and longtext are one column type, whether
-// /*M! … */ is SQL, and how the catalog reports a default.
+// /*M! … */ is SQL, how the catalog reports a default, and SKIP LOCKED.
 func TestProbeDialect(t *testing.T) {
-	want := map[string]struct{ functional, shareMode, jsonIsText, mariaDB bool }{
+	want := map[string]struct{ functional, shareMode, jsonIsText, mariaDB, noSkip bool }{
 		"MySQL 8.0.13+": {functional: true},
 		"MySQL 8.0.12":  {},
-		"MySQL 5.7":     {shareMode: true},
+		"MySQL 5.7":     {shareMode: true, noSkip: true},
 		"MariaDB":       {shareMode: true, jsonIsText: true, mariaDB: true},
+		"MariaDB 10.5":  {shareMode: true, jsonIsText: true, mariaDB: true, noSkip: true},
 	}
 	for name, p := range servers {
 		d, err := probeDialect(p)
@@ -51,6 +56,12 @@ func TestProbeDialect(t *testing.T) {
 		}
 		if got := strings.Contains(d.(dialect.ColumnIntrospector).ColumnsFullQuery("t"), "REPLACE("); got != w.mariaDB {
 			t.Errorf("%s: decodes column defaults = %v, want %v", name, got, w.mariaDB)
+		}
+		if got := !f.Has(dialect.FeatSkipLocked); got != w.noSkip {
+			t.Errorf("%s: no SKIP LOCKED = %v, want %v", name, got, w.noSkip)
+		}
+		if !f.Has(dialect.FeatRowLocking) {
+			t.Errorf("%s: no row locks", name)
 		}
 		c := d.(dialect.ColumnTypeCanonicalizer)
 		json, _ := c.CanonicalColumnType("json")
@@ -71,13 +82,13 @@ func TestProbeDialect(t *testing.T) {
 // keeping the other probes from being asked.
 func TestProbeDialectFallsBack(t *testing.T) {
 	refused := errors.New("SELECT command denied")
-	d, err := probeDialect(probes{functionalIndexes: refuse(refused), forShare: answer(true), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false)})
+	d, err := probeDialect(probes{functionalIndexes: refuse(refused), forShare: answer(true), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false), skipLocked: answer(true)})
 	if !errors.Is(err, refused) || d != sqlgen.MySQLWithoutFunctionalIndexes {
 		t.Errorf("after a failed functional-index probe = %+v, %v; want the variant without functional indexes and the error", d, err)
 	}
-	d, err = probeDialect(probes{functionalIndexes: answer(false), forShare: refuse(refused), jsonType: refuse(refused), mariaDBComments: refuse(refused), sqlDefaults: refuse(refused)})
-	if !errors.Is(err, refused) || d != sqlgen.MySQLFor(sqlgen.MySQLServer{NoFunctionalIndexes: true, NoForShare: true, NoJSONType: true}) {
-		t.Errorf("after failed lock and JSON probes = %+v, %v; want a dialect without either and the error", d, err)
+	d, err = probeDialect(probes{functionalIndexes: answer(false), forShare: refuse(refused), jsonType: refuse(refused), mariaDBComments: refuse(refused), sqlDefaults: refuse(refused), skipLocked: refuse(refused)})
+	if !errors.Is(err, refused) || d != sqlgen.MySQLFor(sqlgen.MySQLServer{NoFunctionalIndexes: true, NoForShare: true, NoJSONType: true, NoSkipLocked: true}) {
+		t.Errorf("after failed probes = %+v, %v; want a dialect without any of them and the error", d, err)
 	}
 }
 
@@ -92,25 +103,52 @@ func TestLacks(t *testing.T) {
 	}
 }
 
-func TestParseDSNForcesClientFoundRowsAndParseTime(t *testing.T) {
+// Whatever a configuration says, the one a database is opened with counts matched
+// rows, parses times and has a zone for them, and the caller's is not changed.
+func TestRequiredConfig(t *testing.T) {
 	for _, dsn := range []string{
 		"root:pw@tcp(localhost:3306)/app",
 		"root:pw@tcp(localhost:3306)/app?clientFoundRows=false",
 		"root:pw@tcp(localhost:3306)/app?parseTime=false",
 		"root:pw@tcp(localhost:3306)/app?parseTime=true&clientFoundRows=true",
 	} {
-		cfg, err := parseDSN(dsn)
+		given, err := mysqldriver.ParseDSN(dsn)
 		if err != nil {
-			t.Fatalf("parseDSN(%q): %v", dsn, err)
+			t.Fatalf("ParseDSN(%q): %v", dsn, err)
 		}
+		before := given.FormatDSN()
+		cfg := requiredConfig(given)
 		if !cfg.ClientFoundRows {
-			t.Errorf("parseDSN(%q): ClientFoundRows = false, want true", dsn)
+			t.Errorf("%q: ClientFoundRows = false, want true", dsn)
 		}
 		if !cfg.ParseTime {
-			t.Errorf("parseDSN(%q): ParseTime = false, want true", dsn)
+			t.Errorf("%q: ParseTime = false, want true", dsn)
+		}
+		if after := given.FormatDSN(); after != before {
+			t.Errorf("%q: the caller's configuration changed to %q", dsn, after)
 		}
 	}
-	if _, err := parseDSN("root:pw@tcp(localhost:3306)/app?parseTime=maybe"); err == nil {
-		t.Error("parseDSN of a malformed DSN succeeded, want an error")
+	if cfg := requiredConfig(&mysqldriver.Config{}); cfg.Loc != time.UTC {
+		t.Errorf("Loc of a configuration without one = %v, want UTC", cfg.Loc)
+	}
+	ny := time.FixedZone("ny", -5*3600)
+	if cfg := requiredConfig(&mysqldriver.Config{Loc: ny}); cfg.Loc != ny {
+		t.Errorf("Loc = %v, want the configuration's", cfg.Loc)
+	}
+}
+
+// OpenConfig connects with the settings of the configuration, and refuses none.
+func TestOpenConfig(t *testing.T) {
+	dialed := errors.New("dialed")
+	cfg := mysqldriver.NewConfig()
+	cfg.DialFunc = func(context.Context, string, string) (net.Conn, error) { return nil, dialed }
+	if _, err := OpenConfig(t.Context(), cfg); !errors.Is(err, dialed) {
+		t.Errorf("OpenConfig = %v, want the error of the configuration's DialFunc", err)
+	}
+	if _, err := OpenConfig(t.Context(), nil); err == nil {
+		t.Error("OpenConfig(nil) succeeded")
+	}
+	if _, err := Open(t.Context(), "root:pw@tcp(localhost:3306)/app?parseTime=maybe"); err == nil {
+		t.Error("Open with a malformed DSN succeeded")
 	}
 }

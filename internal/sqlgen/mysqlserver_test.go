@@ -34,6 +34,31 @@ func TestLockInShareMode(t *testing.T) {
 	}
 }
 
+// A dialect with FeatRowLockHint writes the lock after the table instead, on a
+// select and on each arm of a compound, which then needs no parentheses.
+func TestLockHint(t *testing.T) {
+	sel := func(lock *Lock) Select {
+		return Select{Projection: []string{"id"}, Table: "t", Where: []Expr{{SQL: "n = ?", Args: []any{1}}}, Lock: lock}
+	}
+	union := sel(&Lock{Strength: LockShare, Wait: LockSkipLocked})
+	union.Union = []CompoundTerm{{Op: SetUnion, Select: sel(nil)}}
+	union.OrderBy = []string{"id"}
+	for _, c := range []struct {
+		sel  Select
+		want string
+	}{
+		{sel(nil), "SELECT id FROM [t] WHERE n = @p1"},
+		{sel(&Lock{Strength: LockUpdate}), "SELECT id FROM [t] WITH (UPDLOCK, ROWLOCK) WHERE n = @p1"},
+		{sel(&Lock{Strength: LockUpdate, Wait: LockSkipLocked}), "SELECT id FROM [t] WITH (UPDLOCK, ROWLOCK, READPAST) WHERE n = @p1"},
+		{sel(&Lock{Strength: LockShare, Wait: LockNoWait}), "SELECT id FROM [t] WITH (REPEATABLEREAD, ROWLOCK, NOWAIT) WHERE n = @p1"},
+		{union, "SELECT id FROM [t] WITH (REPEATABLEREAD, ROWLOCK, READPAST) WHERE n = @p1 UNION SELECT id FROM [t] WITH (REPEATABLEREAD, ROWLOCK, READPAST) WHERE n = @p2 ORDER BY id"},
+	} {
+		if got, _, err := c.sel.Build(MSSQL); err != nil || got != c.want {
+			t.Errorf("got  %s, %v\nwant %s", got, err, c.want)
+		}
+	}
+}
+
 // Where JSON is an alias of LONGTEXT, a json column and every text type are one
 // type, and the other types keep their own.
 func TestJSONAliasCanonicalType(t *testing.T) {
