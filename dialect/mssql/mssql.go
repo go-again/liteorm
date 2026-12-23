@@ -149,6 +149,14 @@ const (
 	errLockTimeout        = 1222 // LOCK_TIMEOUT or a NOWAIT hint
 	errReadOnlyDatabase   = 3906
 	errConstraintConflict = 547 // a FOREIGN KEY or CHECK constraint (see constraintSentinel)
+	errObjectPermission   = 229
+	errColumnPermission   = 230
+	errStatementDenied    = 262 // CREATE TABLE, CREATE DATABASE, …
+	errActionDenied       = 297 // follows errStatePermission, which the driver then reports only in Error.All
+	errStatePermission    = 300 // VIEW SERVER STATE and the like
+	errDatabaseDenied     = 916 // the login has no user in the database
+	errAdminActionDenied  = 15247
+	errLoginFailed        = 18456
 )
 
 // sentinelByNumber maps a server error number to its liteorm sentinel.
@@ -161,6 +169,15 @@ var sentinelByNumber = map[int32]error{
 	errSnapshotDDL:      liteorm.ErrSerialization,
 	errLockTimeout:      liteorm.ErrLockTimeout,
 	errReadOnlyDatabase: liteorm.ErrReadOnly,
+
+	errObjectPermission:  liteorm.ErrPermission,
+	errColumnPermission:  liteorm.ErrPermission,
+	errStatementDenied:   liteorm.ErrPermission,
+	errActionDenied:      liteorm.ErrPermission,
+	errStatePermission:   liteorm.ErrPermission,
+	errDatabaseDenied:    liteorm.ErrPermission,
+	errAdminActionDenied: liteorm.ErrPermission,
+	errLoginFailed:       liteorm.ErrAuth,
 }
 
 // constraintSentinel tells apart the constraints that share error 547, which

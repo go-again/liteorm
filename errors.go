@@ -47,6 +47,25 @@ var (
 	// query-only connection or a read-only file). Not retryable: the same write
 	// fails again until the transaction or database accepts writes.
 	ErrReadOnly = errors.New("liteorm: read-only transaction or database")
+	// ErrPermission: the connected user is not allowed to do what a statement
+	// asks, such as read a table or create one. Postgres 42501, MySQL and MariaDB
+	// 1044 (a database, also one named when connecting), 1142 (a table), 1143 (a
+	// column), 1227 (a privilege of the server) and 1370 (a routine), SQL Server
+	// 229 (an object), 230 (a column), 262 (a statement), 297 and 300 (the server's
+	// state), 916 (a database) and 15247 (an administrative action), and SQLite
+	// SQLITE_AUTH (an authorizer refused the statement). Some refusals do not say
+	// that they are one: SQL Server reports a DROP or ALTER without permission as
+	// an object that "does not exist or you do not have permission", which is not
+	// classified. Not retryable: the statement fails again until the permission is
+	// granted.
+	ErrPermission = errors.New("liteorm: permission denied")
+	// ErrAuth: the server refused the login: a wrong password, an unknown user, or
+	// a user who may not log in this way. It is what a backend's Open returns
+	// then, and what a statement returns when the pool has to open a connection
+	// after the credentials changed. Postgres 28P01 and 28000, MySQL and MariaDB
+	// 1045 and 1698, SQL Server 18456. SQLite has no logins and never returns it.
+	// Not retryable: the login fails again until the credentials are right.
+	ErrAuth = errors.New("liteorm: authentication failed")
 )
 
 // ErrInvalidArgument is wrapped by the error for a bind argument the databases

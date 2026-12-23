@@ -43,6 +43,8 @@ func TestNormalizeError_Codes(t *testing.T) {
 		{"READONLY_DBMOVED", 1032, liteorm.ErrReadOnly},
 		{"READONLY_CANTINIT", 1288, liteorm.ErrReadOnly},
 		{"READONLY_DIRECTORY", 1544, liteorm.ErrReadOnly},
+		{"AUTH", 23, liteorm.ErrPermission},
+		{"AUTH_USER", 279, liteorm.ErrPermission},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

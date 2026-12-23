@@ -38,6 +38,14 @@ func TestNormalizeError(t *testing.T) {
 	if !errors.As(normalizeError(mssqldriver.Error{Number: 3906}), &back) || back.Number != 3906 {
 		t.Error("3906: driver error not reachable via errors.As")
 	}
+	for _, n := range []int32{229, 230, 262, 297, 300, 916, 15247} {
+		check(n, "permission denied", liteorm.ErrPermission)
+	}
+	check(18456, "Login failed for user 'app'.", liteorm.ErrAuth)
+	// The message says that the object is missing or the permission is.
+	if err := normalizeError(mssqldriver.Error{Number: 3701}); errors.Is(err, liteorm.ErrPermission) {
+		t.Error("3701 (cannot drop: missing or no permission) must not map to ErrPermission")
+	}
 	check(547, "The INSERT statement conflicted with the CHECK constraint", liteorm.ErrCheck)
 	check(547, "The INSERT statement conflicted with the FOREIGN KEY constraint", liteorm.ErrForeignKey)
 	check(547, `The INSERT statement conflicted with the FOREIGN KEY constraint "FK_CHECK_x". The conflict occurred in database "db", table "dbo.p", column 'id'.`, liteorm.ErrForeignKey)

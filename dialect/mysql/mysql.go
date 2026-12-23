@@ -226,6 +226,13 @@ const (
 	erReadOnlyMode         = 1836 // the server is in read-only mode
 	erInnoDBReadOnly       = 1874
 	erOptionPreventsStmt   = 1290 // a server option refused the statement (see isReadOnlyOption)
+	erDBAccessDenied       = 1044 // no privilege on the database, when connecting to it too
+	erTableAccessDenied    = 1142
+	erColumnAccessDenied   = 1143
+	erSpecificAccessDenied = 1227 // no server privilege, such as SUPER or CREATE USER
+	erProcAccessDenied     = 1370
+	erAccessDenied         = 1045 // a wrong password or an unknown user
+	erAccessDeniedNoPass   = 1698 // the user logs in without a password, by a method the connection does not use
 )
 
 // sentinelByNumber maps a server error number to its liteorm sentinel.
@@ -244,6 +251,13 @@ var sentinelByNumber = map[uint16]error{
 	erReadOnlyTransaction:  liteorm.ErrReadOnly,
 	erReadOnlyMode:         liteorm.ErrReadOnly,
 	erInnoDBReadOnly:       liteorm.ErrReadOnly,
+	erDBAccessDenied:       liteorm.ErrPermission,
+	erTableAccessDenied:    liteorm.ErrPermission,
+	erColumnAccessDenied:   liteorm.ErrPermission,
+	erSpecificAccessDenied: liteorm.ErrPermission,
+	erProcAccessDenied:     liteorm.ErrPermission,
+	erAccessDenied:         liteorm.ErrAuth,
+	erAccessDeniedNoPass:   liteorm.ErrAuth,
 }
 
 // isReadOnlyOption reports whether a 1290 error names --read-only or

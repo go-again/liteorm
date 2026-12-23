@@ -454,6 +454,9 @@ const (
 	stateSerialization       = "40001"
 	stateLockNotAvailable    = "55P03" // lock_timeout or NOWAIT
 	stateReadOnlyTransaction = "25006" // a read-only transaction or a hot standby
+	stateInsufficientPrivs   = "42501"
+	stateInvalidPassword     = "28P01"
+	stateInvalidAuth         = "28000" // no such role, a role that may not log in, or no pg_hba.conf entry
 )
 
 // sentinelByState maps a SQLSTATE to its liteorm sentinel.
@@ -466,6 +469,9 @@ var sentinelByState = map[string]error{
 	stateSerialization:       liteorm.ErrSerialization,
 	stateLockNotAvailable:    liteorm.ErrLockTimeout,
 	stateReadOnlyTransaction: liteorm.ErrReadOnly,
+	stateInsufficientPrivs:   liteorm.ErrPermission,
+	stateInvalidPassword:     liteorm.ErrAuth,
+	stateInvalidAuth:         liteorm.ErrAuth,
 }
 
 // normalizeError maps pgconn.PgError SQLSTATEs to liteorm sentinels, dual-wrapping

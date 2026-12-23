@@ -544,6 +544,7 @@ const (
 	sqliteBusy     = 5
 	sqliteLocked   = 6
 	sqliteReadOnly = 8
+	sqliteAuth     = 23
 )
 
 // sentinelByExtendedCode maps an extended result code to its liteorm sentinel.
@@ -565,7 +566,8 @@ var sentinelByExtendedCode = map[int]error{
 var sentinelByPrimaryCode = map[int]error{
 	sqliteBusy:     liteorm.ErrLockTimeout, // the lock wait outlasted the busy timeout
 	sqliteLocked:   liteorm.ErrLockTimeout,
-	sqliteReadOnly: liteorm.ErrReadOnly, // a query-only connection or a read-only file
+	sqliteReadOnly: liteorm.ErrReadOnly,   // a query-only connection or a read-only file
+	sqliteAuth:     liteorm.ErrPermission, // the connection's authorizer refused the statement
 }
 
 // normalizeError maps SQLite constraint/lock errors to liteorm sentinels using

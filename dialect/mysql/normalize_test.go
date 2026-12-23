@@ -27,6 +27,13 @@ func TestNormalizeError(t *testing.T) {
 		{1792, liteorm.ErrReadOnly},
 		{1836, liteorm.ErrReadOnly},
 		{1874, liteorm.ErrReadOnly},
+		{1044, liteorm.ErrPermission},
+		{1142, liteorm.ErrPermission},
+		{1143, liteorm.ErrPermission},
+		{1227, liteorm.ErrPermission},
+		{1370, liteorm.ErrPermission},
+		{1045, liteorm.ErrAuth},
+		{1698, liteorm.ErrAuth},
 	}
 	// A lock wait timeout is not a deadlock: only the deadlock code maps to ErrDeadlock.
 	if got := normalizeError(&mysqldriver.MySQLError{Number: 1205}); errors.Is(got, liteorm.ErrDeadlock) {
