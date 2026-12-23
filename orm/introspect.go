@@ -20,11 +20,14 @@ import (
 // and Type only; [IntrospectColumnsFull] and [IntrospectAllColumnsFull] fill
 // every field where the dialect reports them.
 type ColumnInfo struct {
-	Name    string  // the column name
-	Type    string  // the column type as the catalog reports it
-	NotNull bool    // the column is NOT NULL
-	Default *string // the default's SQL; nil when the column has no default
-	PKPos   int     // the 1-based position in the primary key; 0 when not part of it
+	Name    string // the column name
+	Type    string // the column type as the catalog reports it
+	NotNull bool   // the column is NOT NULL
+	// Default is the default as the catalog reports it: its SQL, except that MySQL
+	// and MariaDB give a constant's value, without quotes. nil when the column has no
+	// default.
+	Default *string
+	PKPos   int // the 1-based position in the primary key; 0 when not part of it
 }
 
 // ForeignKey describes one foreign-key column discovered from the live catalog:
@@ -228,8 +231,9 @@ type IndexInfo struct {
 	// matches it by name only and never reports it as changed or removed.
 	Expression bool
 
-	nulls []nullOrder // where each key part keeps NULLs, where the dialect tells
-	desc  []bool      // the key parts kept in descending order
+	nulls      []nullOrder // where each key part keeps NULLs, where the dialect tells
+	desc       []bool      // the key parts kept in descending order
+	properties indexProperties
 }
 
 // IntrospectIndexes describes every non-primary-key index on table via the
@@ -266,15 +270,18 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 			desc           int64
 			col, expr, prd sql.NullString
 			nulls          sql.NullInt64
+
+			opts, kind, tail, lost sql.NullString
 		)
-		if err := rows.Scan(&name, &seq, &col, &expr, &uniq, &cns, &prd, &nulls, &desc); err != nil {
+		if err := rows.Scan(&name, &seq, &col, &expr, &uniq, &cns, &prd, &nulls, &desc, &opts, &kind, &tail, &lost); err != nil {
 			return nil, err
 		}
 		i, seen := pos[name]
 		if !seen {
 			i = len(out)
 			pos[name] = i
-			out = append(out, IndexInfo{Name: name, Unique: uniq != 0, Constraint: cns != 0, Where: strings.TrimSpace(prd.String)})
+			out = append(out, IndexInfo{Name: name, Unique: uniq != 0, Constraint: cns != 0, Where: strings.TrimSpace(prd.String),
+				properties: indexProperties{kind: kind.String, tail: tail.String, lost: lost.String}})
 		}
 		order := nullsUnknown
 		if nulls.Valid {
@@ -285,6 +292,7 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 		}
 		out[i].nulls = append(out[i].nulls, order)
 		out[i].desc = append(out[i].desc, desc != 0)
+		out[i].properties.opts = append(out[i].properties.opts, opts.String)
 		switch {
 		case col.Valid && col.String != "":
 			out[i].Columns = append(out[i].Columns, col.String)
@@ -300,7 +308,7 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 	}
 	for i := range out {
 		if e := exprs[out[i].Name]; len(e) == len(out[i].Columns) && out[i].Where == "" {
-			if cols, scope, ok := liveRowsKeys(e, foldingOf(sess.Dialect())); ok {
+			if cols, scope, ok := liveRowsKeys(e, syntaxOf(sess.Dialect())); ok {
 				out[i].Columns, out[i].Where = cols, scope+" IS NULL"
 			}
 		}
@@ -315,9 +323,9 @@ var liveRowsKey = regexp.MustCompile(`^case when \(?` + canonicalIdent + ` is nu
 
 // liveRowsKeys decodes an all-functional index whose every key part is the
 // live-rows CASE shape over one shared scope column.
-func liveRowsKeys(exprs []string, fold identFolding) (cols []string, scope string, ok bool) {
+func liveRowsKeys(exprs []string, syn sqlSyntax) (cols []string, scope string, ok bool) {
 	for _, e := range exprs {
-		m := liveRowsKey.FindStringSubmatch(canonicalSQL(e, fold))
+		m := liveRowsKey.FindStringSubmatch(canonicalSQL(e, syn))
 		if m == nil || (scope != "" && scope != m[1]) {
 			return nil, "", false
 		}
@@ -353,17 +361,17 @@ type ColumnChange struct {
 
 // IndexChange is a live index the model supersedes: one with the model index's
 // columns and uniqueness but a different predicate (e.g. a full unique index
-// where the soft-delete model declares a partial one) or, on Postgres, another
-// order of NULLs than typed ORDER BY terms ask for, or one with the model
-// index's name but a different definition. AutoMigrate leaves it in place and
+// where the soft-delete model declares a partial one), a descending key column or,
+// on Postgres, another order of NULLs than typed ORDER BY terms ask for, or one
+// with the model index's name but a different definition. AutoMigrate leaves it in place and
 // logs a warning, unless WithReplaceChangedIndexes lets it replace the index.
 type IndexChange struct {
 	Table string    // the table both indexes are on
 	Live  IndexInfo // the index in the database
 	Model Index     // the model index that replaces it
 	// Difference says how Live differs from Model as the dialect builds it: the
-	// key columns, the uniqueness, the predicate and the order of NULLs, those
-	// that differ, such as
+	// key columns, the uniqueness, the predicate, the direction and the order of
+	// NULLs, those that differ, such as
 	// `predicate: live none, model "deleted_at" IS NULL`. Its wording is for
 	// people, not for parsing.
 	Difference string
@@ -381,7 +389,8 @@ type Changes struct {
 	Changed []ColumnChange
 	// AddedIndexes are model indexes with no equivalent live index — what
 	// AutoMigrate creates. A live index is equivalent when it has the same
-	// ordered columns, uniqueness, predicate and order of NULLs, under any name.
+	// ordered columns, uniqueness, predicate, directions and order of NULLs, under
+	// any name.
 	AddedIndexes []Index
 	// ChangedIndexes are live indexes the model supersedes (reviewable only).
 	ChangedIndexes []IndexChange
@@ -457,7 +466,7 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 		ch.AddedIndexes = append(ch.AddedIndexes, c.model)
 	}
 	for _, c := range plan.changed {
-		ch.ChangedIndexes = append(ch.ChangedIndexes, c.change(s.Table, foldingOf(d)))
+		ch.ChangedIndexes = append(ch.ChangedIndexes, c.change(s.Table, syntaxOf(d)))
 	}
 	if ch.RemovedIndexes, err = unmatchedIndexes(ctx, sess, s.Table, plan.unclaimed); err != nil {
 		return Changes{}, indexPlan{}, err
@@ -470,11 +479,12 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 // via AutoMigrate; destructive ones are emitted here for review). Added columns
 // become ADD/DROP; removed columns become a commented destructive DROP. Added
 // indexes become CREATE/DROP INDEX; a superseded live index becomes DROP of the
-// live index plus CREATE of the model's, and the down SQL restores it, unless a
-// foreign key needs the live index (see WithReplaceChangedIndexes): then both are
-// commented out behind a note naming the foreign key; a live index the model
-// doesn't declare becomes a commented destructive DROP. Down statements are in
-// reverse order of the up statements they undo.
+// live index plus CREATE of the model's (one ALTER TABLE on a dialect with
+// dialect.FeatAlterTableIndexes), and the down SQL restores it, unless a foreign key
+// needs the live index or it has a property that can't be restored (see
+// WithReplaceChangedIndexes): then both are commented out behind a note saying why;
+// a live index the model doesn't declare becomes a commented destructive DROP. Down
+// statements are in reverse order of the up statements they undo.
 func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, down string, err error) {
 	s, err := SchemaOf[T]()
 	if err == nil {
@@ -600,26 +610,24 @@ func columnSteps(d dialect.Dialect, s *Schema, ch Changes) []migrationStep {
 
 // indexSteps renders the index changes of plan: each superseded live index
 // dropped and the model's created in its place, then the model indexes to
-// create, then the live indexes the model drops (removed), commented out. The
-// replacement of an index a foreign key in refs can't do without is commented out
-// too.
+// create, then the live indexes the model drops (removed), commented out. A
+// replacement that is refused (see refuseReplacement) is commented out too.
 func indexSteps(d dialect.Dialect, table string, plan indexPlan, removed []IndexInfo, refs referencedIndexes) ([]migrationStep, error) {
 	var steps []migrationStep
 	for _, c := range plan.changed {
-		create, err := createIndexSQL(d, c.spec)
+		replace, err := replacementSteps(d, c)
 		if err != nil {
 			return nil, err
 		}
-		drop := migrationStep{up: dropIndexSQL(d, c.live), down: recreateIndexSQL(d, c.live)}
-		add := migrationStep{up: create + ";", down: dropIndexSQL(d, c.spec)}
 		if droppable(d, c.live) {
-			if fks := refs.drop(c.live.Name); len(fks) > 0 {
-				steps = append(steps, migrationStep{up: commentLine(replaceRefusal(c, fks) + "; to replace it, drop the foreign key first, then run:")},
-					drop.commented(), add.commented())
-				continue
+			if r := refuseReplacement(d, c, refs); r.why != "" {
+				steps = append(steps, migrationStep{up: commentLine(r.why + "; " + r.script)})
+				for i, st := range replace {
+					replace[i] = st.commented()
+				}
 			}
 		}
-		steps = append(steps, drop, add)
+		steps = append(steps, replace...)
 	}
 	for _, c := range plan.create {
 		create, err := createIndexSQL(d, c.spec)
@@ -643,6 +651,36 @@ func indexSteps(d dialect.Dialect, table string, plan indexPlan, removed []Index
 		steps = append(steps, migrationStep{up: drop, down: restore})
 	}
 	return steps, nil
+}
+
+// replacementSteps renders the replacement of c's live index with the model's: one
+// statement each way on a dialect with dialect.FeatAlterTableIndexes, where an
+// index a foreign key needs can't be dropped before its successor exists, else a
+// DROP and a CREATE.
+func replacementSteps(d dialect.Dialect, c plannedIndex) ([]migrationStep, error) {
+	if !d.Features().Has(dialect.FeatAlterTableIndexes) || !droppable(d, c.live) {
+		create, err := createIndexSQL(d, c.spec)
+		if err != nil {
+			return nil, err
+		}
+		return []migrationStep{
+			{up: dropIndexSQL(d, c.live), down: recreateIndexSQL(d, c.live)},
+			{up: create + ";", down: dropIndexSQL(d, c.spec)},
+		}, nil
+	}
+	up, _, err := replaceIndexSQL(d, c.live, c.spec)
+	if err != nil {
+		return nil, err
+	}
+	st := migrationStep{up: up[0] + ";"}
+	if unrestorable(d, c.live) != "" {
+		st.down = recreateIndexSQL(d, c.live) // the note that says so
+	} else if down, _, err := replaceIndexSQL(d, c.spec, c.live); err != nil {
+		return nil, err
+	} else {
+		st.down = down[0] + ";"
+	}
+	return []migrationStep{st}, nil
 }
 
 // alterColumnTypeSQL renders the dialect's column-type ALTER

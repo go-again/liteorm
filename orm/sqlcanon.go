@@ -4,28 +4,37 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"liteorm.org/dialect"
 )
 
-// identFolding is how a dialect matches an identifier's letter case.
-type identFolding int
+// sqlSyntax is a set of the ways dialects differ in reading an expression.
+type sqlSyntax uint8
 
 const (
-	// foldUnquoted folds an unquoted identifier to lower case and keeps a quoted
-	// one as it is: "Name" and name are different columns
-	// (dialect.FeatFoldsUnquotedIdentifiers).
-	foldUnquoted identFolding = iota
 	// foldAll matches an identifier in any letter case, quoted or not.
-	foldAll
+	foldAll sqlSyntax = 1 << iota
+	// escapeStrings reads E'…' as a string in which a backslash escapes the next
+	// character (dialect.FeatEscapeString).
+	escapeStrings
+	// foldUnquoted, a syntax without foldAll, folds an unquoted identifier to lower
+	// case and keeps a quoted one as it is: "Name" and name are different columns
+	// (dialect.FeatFoldsUnquotedIdentifiers).
+	foldUnquoted sqlSyntax = 0
 )
 
-// foldingOf returns how d matches an identifier's letter case.
-func foldingOf(d dialect.Dialect) identFolding {
+// foldingOf returns how d reads an expression.
+func syntaxOf(d dialect.Dialect) sqlSyntax {
+	syn := foldAll
 	if d.Features().Has(dialect.FeatFoldsUnquotedIdentifiers) {
-		return foldUnquoted
+		syn = foldUnquoted
 	}
-	return foldAll
+	if d.Features().Has(dialect.FeatEscapeString) {
+		syn |= escapeStrings
+	}
+	return syn
 }
 
 // canonicalSQL renders a boolean SQL expression (an index predicate or key
@@ -35,9 +44,11 @@ func foldingOf(d dialect.Dialect) identFolding {
 //   - lowercases keywords and unquoted identifiers, and drops the quoting ("x",
 //     `x`, [x]) of an identifier that reads the same without it. Any other
 //     quoted identifier (one with a space, one that is a keyword, one whose
-//     capitals count under fold) stays quoted, as "x"; an empty or unterminated
+//     capitals count under syn) stays quoted, as "x"; an empty or unterminated
 //     quoted name keeps its source text. String literals are kept verbatim,
-//     spaces and case included;
+//     spaces and case included, but an escape string (E'a\\b', under
+//     escapeStrings) becomes the plain literal of its value, 'a\b', as Postgres
+//     reports it with standard_conforming_strings on;
 //   - drops the Postgres casts a catalog adds: every cast of a constant or of an
 //     array of constants ('a'::character varying, a quoted number cast to a
 //     numeric type becoming the number), and an unmodified cast of any other
@@ -56,8 +67,8 @@ func foldingOf(d dialect.Dialect) identFolding {
 // It is not a full SQL parser: expressions it can't see through keep their
 // structure, so two spellings it doesn't recognise as equal compare unequal
 // (reported as a difference, never silently merged).
-func canonicalSQL(s string, fold identFolding) string {
-	return canonExpr(rewriteTokens(tokenizeSQL(s, fold)))
+func canonicalSQL(s string, syn sqlSyntax) string {
+	return canonExpr(rewriteTokens(tokenizeSQL(s, syn)))
 }
 
 // oneExpression reports whether s, a predicate read from d's catalog, can stand
@@ -130,7 +141,7 @@ func lowerASCII(s string) string {
 	return string(b)
 }
 
-func tokenizeSQL(s string, fold identFolding) []sqlTok {
+func tokenizeSQL(s string, syn sqlSyntax) []sqlTok {
 	var out []sqlTok
 	quoted := func(i int, closeCh byte) (string, int) {
 		var b strings.Builder
@@ -158,11 +169,11 @@ func tokenizeSQL(s string, fold identFolding) []sqlTok {
 			i = j
 		case c == '"' || c == '`':
 			v, j := quoted(i, c)
-			out = append(out, identTok(v, s[i:min(j+1, len(s))], fold))
+			out = append(out, identTok(v, s[i:min(j+1, len(s))], syn))
 			i = j
 		case c == '[' && (len(out) == 0 || out[len(out)-1].s != "array") && !strings.HasPrefix(s[i:], "[]"):
 			v, j := quoted(i, ']')
-			out = append(out, identTok(v, s[i:min(j+1, len(s))], fold))
+			out = append(out, identTok(v, s[i:min(j+1, len(s))], syn))
 			i = j
 		case isWordByte(c):
 			j := i
@@ -173,6 +184,13 @@ func tokenizeSQL(s string, fold identFolding) []sqlTok {
 			if w == "n" && j < len(s) && s[j] == '\'' {
 				i = j - 1 // SQL Server N'…' literal: the prefix doesn't change the value
 				continue
+			}
+			if w == "e" && j < len(s) && s[j] == '\'' && syn&escapeStrings != 0 {
+				if v, end, ok := escapeString(s, j); ok {
+					out = append(out, sqlTok{s: "'" + strings.ReplaceAll(v, "'", "''") + "'", lit: true})
+					i = end
+					continue
+				}
 			}
 			out = append(out, sqlTok{s: w})
 			i = j - 1
@@ -191,6 +209,94 @@ func tokenizeSQL(s string, fold identFolding) []sqlTok {
 	return out
 }
 
+// escapeString decodes the string that opens at the quote s[i] of an E'…'
+// literal, and returns its value and the position of its closing quote. ok is false
+// for one Postgres refuses or reads by its version: an unterminated string, a
+// malformed \u or \U escape, a zero character, and \v.
+func escapeString(s string, i int) (value string, end int, ok bool) {
+	var b strings.Builder
+	var high rune // the first half of a surrogate pair, whose other half must follow
+	for i++; i < len(s); i++ {
+		c := s[i]
+		if high != 0 && (c != '\\' || i+1 >= len(s) || s[i+1] != 'u' && s[i+1] != 'U') {
+			return "", 0, false
+		}
+		if c == '\'' {
+			if i+1 >= len(s) || s[i+1] != '\'' {
+				return b.String(), i, true
+			}
+			i++ // a doubled quote is part of the text
+		}
+		if c != '\\' {
+			b.WriteByte(c)
+			continue
+		}
+		i++
+		if i >= len(s) {
+			break
+		}
+		// digits reads up to n digits of base from s[i:] and moves i to the last.
+		digits := func(n, base int) (rune, int) {
+			j := i
+			for j < min(len(s), i+n) {
+				if _, err := strconv.ParseUint(s[j:j+1], base, 8); err != nil {
+					break
+				}
+				j++
+			}
+			v, _ := strconv.ParseUint(s[i:j], base, 32) // no digits: 0
+			read := j - i
+			i = j - 1
+			return rune(v), read
+		}
+		switch c = s[i]; {
+		case c == 'v':
+			return "", 0, false
+		case strings.IndexByte("bfnrt", c) >= 0:
+			b.WriteByte("\b\f\n\r\t"[strings.IndexByte("bfnrt", c)])
+		case c >= '0' && c <= '7':
+			v, _ := digits(3, 8)
+			if byte(v) == 0 {
+				return "", 0, false
+			}
+			b.WriteByte(byte(v))
+		case c == 'x':
+			i++
+			v, read := digits(2, 16)
+			switch {
+			case read == 0: // no hexadecimal escape: the x itself
+				b.WriteByte('x')
+			case v == 0:
+				return "", 0, false
+			default:
+				b.WriteByte(byte(v))
+			}
+		case c == 'u' || c == 'U':
+			n := map[byte]int{'u': 4, 'U': 8}[c]
+			i++
+			v, read := digits(n, 16)
+			if high != 0 {
+				v, high = utf16.DecodeRune(high, v), 0
+				if v == utf8.RuneError {
+					return "", 0, false
+				}
+			} else if v >= 0xD800 && v < 0xDC00 {
+				high = v
+				if read == n {
+					continue
+				}
+			}
+			if read != n || v == 0 || !utf8.ValidRune(v) {
+				return "", 0, false
+			}
+			b.WriteRune(v)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return "", 0, false
+}
+
 // structuralWords are the words canonicalSQL reads as part of the expression's
 // structure, or as a constant. An identifier so named keeps its quotes.
 var structuralWords = []string{
@@ -199,14 +305,14 @@ var structuralWords = []string{
 }
 
 // identTok is the token of a quoted identifier: its bare name when an unquoted
-// word would mean the same identifier under fold, else the name in double
+// word would mean the same identifier under syn, else the name in double
 // quotes. An empty name ("" or an unterminated quote) keeps its source text, so
 // no token is ever empty.
-func identTok(name, src string, fold identFolding) sqlTok {
+func identTok(name, src string, syn sqlSyntax) sqlTok {
 	if name == "" {
 		return sqlTok{s: src}
 	}
-	if fold == foldAll {
+	if syn&foldAll != 0 {
 		name = lowerASCII(name)
 	}
 	if plainIdent(name) && !slices.Contains(structuralWords, name) {

@@ -31,7 +31,9 @@ import (
 // read the missing information_schema.STATISTICS.EXPRESSION column. On one
 // without FOR SHARE (MariaDB, MySQL before 8.0) a shared row lock is spelled LOCK
 // IN SHARE MODE, and on one where JSON is an alias of LONGTEXT (MariaDB) a json
-// column and the longtext the catalog reports for it compare as one type.
+// column and the longtext the catalog reports for it compare as one type. On one
+// that runs /*M! … */ comments (MariaDB) a migration runs them too, and a column
+// default the catalog reports as SQL (MariaDB) is introspected as MySQL reports it.
 //
 // Open always enables the driver's clientFoundRows option, overriding a
 // clientFoundRows=false in dsn: a write's rows affected is the number of rows
@@ -123,6 +125,10 @@ type probes struct {
 	forShare func() (bool, error)
 	// jsonType: JSON is a type of its own, not an alias of LONGTEXT.
 	jsonType func() (bool, error)
+	// mariaDBComments: the server runs the SQL of a /*M! … */ comment.
+	mariaDBComments func() (bool, error)
+	// sqlDefaults: the catalog reports a column's default as SQL, not its value.
+	sqlDefaults func() (bool, error)
 }
 
 // serverProbes asks the server behind db.
@@ -151,7 +157,16 @@ func serverProbes(ctx context.Context, db *sql.DB) probes {
 			}
 			return types[0].DatabaseTypeName() == "JSON", rows.Close()
 		},
+		mariaDBComments: func() (bool, error) { return probeCount(ctx, db, mariaDBCommentQuery) },
+		sqlDefaults:     func() (bool, error) { return probeCount(ctx, db, sqlDefaultsQuery) },
 	}
+}
+
+// probeCount is the answer of a probe whose query counts what it asks about.
+func probeCount(ctx context.Context, db *sql.DB, query string) (bool, error) {
+	var n int
+	err := db.QueryRowContext(ctx, query).Scan(&n)
+	return n > 0, err
 }
 
 // lacks is a probe's answer when its statement failed with err: a server error
@@ -177,11 +192,15 @@ func probeDialect(p probes) (dialect.Dialect, error) {
 	}
 	forShare, shareErr := p.forShare()
 	jsonType, jsonErr := p.jsonType()
+	mariaDBComments, commentErr := p.mariaDBComments()
+	sqlDefaults, defaultErr := p.sqlDefaults()
 	return sqlgen.MySQLFor(sqlgen.MySQLServer{
 		NoFunctionalIndexes: true,
 		NoForShare:          !forShare,
 		NoJSONType:          !jsonType,
-	}), errors.Join(err, shareErr, jsonErr)
+		MariaDBComments:     mariaDBComments,
+		SQLDefaults:         sqlDefaults,
+	}), errors.Join(err, shareErr, jsonErr, commentErr, defaultErr)
 }
 
 // functionalIndexQuery counts the EXPRESSION column of
@@ -189,6 +208,16 @@ func probeDialect(p probes) (dialect.Dialect, error) {
 // 8.0.13. MariaDB has neither.
 const functionalIndexQuery = `SELECT COUNT(*) FROM information_schema.columns
 	WHERE table_schema = 'information_schema' AND table_name = 'STATISTICS' AND column_name = 'EXPRESSION'`
+
+// mariaDBCommentQuery counts one where /*M! … */ is a comment to run.
+const mariaDBCommentQuery = "SELECT 0 /*M! + 1 */"
+
+// sqlDefaultsQuery counts the IS_GENERATED column of
+// information_schema.COLUMNS, which MariaDB 10.2 brought in with defaults that may
+// be expressions; since then COLUMN_DEFAULT is SQL, so a string is in quotes.
+// MySQL has no such column and reports a constant's value.
+const sqlDefaultsQuery = `SELECT COUNT(*) FROM information_schema.columns
+	WHERE table_schema = 'information_schema' AND table_name = 'COLUMNS' AND column_name = 'IS_GENERATED'`
 
 // MySQL and MariaDB server error numbers liteorm classifies.
 const (

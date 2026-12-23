@@ -237,6 +237,15 @@ const (
 	// the same wait policies after it (MariaDB, MySQL before 8.0). Without it a
 	// dialect with FeatRowLocking spells one FOR SHARE.
 	FeatLockInShareMode
+	// FeatMariaDBExecutableComment: a /*M! … */ comment holds SQL the server
+	// runs, optionally only from a server version on (/*M!100100 SET … */), as a
+	// /*! … */ comment does under [FeatExecutableComment] (MariaDB). Without it
+	// /*M! … */ is a plain comment, as on MySQL.
+	FeatMariaDBExecutableComment
+	// FeatEscapeString: E'…' is a string literal in which a backslash escapes the
+	// next character, whatever a plain '…' does with it (Postgres). The catalog
+	// reports the string as a plain literal.
+	FeatEscapeString
 )
 
 // Has reports whether f includes all of the given feature bits.
@@ -350,8 +359,8 @@ type QueryPlanExplainer interface {
 // [IndexIntrospector], which lists names only) describing each index of an
 // existing table by definition, so auto-migrate can recognise an equivalent
 // index under any name. IndexDefinitionsQuery returns SQL yielding one row per
-// index key part, ordered by index name then key position, the FIXED nine-column
-// shape:
+// index key part, ordered by index name then key position, the FIXED
+// thirteen-column shape:
 //
 //	name  TEXT     -- index name
 //	seq   INTEGER  -- position of the key part within the index
@@ -364,6 +373,19 @@ type QueryPlanExplainer interface {
 //	                  ascending, NULLS LAST descending), 0 if above; NULL if the
 //	                  index keeps no order, or the dialect lets none be chosen
 //	descending INTEGER -- 1 if the key part is kept in descending order, else 0
+//	opts  TEXT     -- the SQL between the column of the key part and its order: a
+//	                  prefix length, a collation, an operator class; or NULL
+//	kind  TEXT     -- the SQL after CREATE [UNIQUE], or after UNIQUE in a table
+//	                  constraint, such as CLUSTERED; or NULL
+//	tail  TEXT     -- the SQL between the key and the predicate, such as an
+//	                  INCLUDE clause; or NULL
+//	lost  TEXT     -- what sets the index apart that no other column tells, named
+//	                  for a message, such as "hash access method"; or NULL
+//
+// The last four describe what a model index never has, for restoring the index
+// after another replaced it. kind, tail and lost are the same in every row of an
+// index. An index with a lost property can't be restored, so auto-migrate refuses
+// to replace it.
 //
 // Indexes backing the primary key are excluded; indexes backing UNIQUE
 // constraints are included.
@@ -374,7 +396,7 @@ type QueryPlanExplainer interface {
 // non-unique index a foreign key may need.
 type IndexDefinitionIntrospector interface {
 	// IndexDefinitionsQuery returns the SQL listing the key parts of table's indexes
-	// in the nine-column shape.
+	// in the thirteen-column shape.
 	IndexDefinitionsQuery(table string) string
 	// ForeignKeyColumnsQuery returns the SQL listing table's referencing columns.
 	ForeignKeyColumnsQuery(table string) string
@@ -776,23 +798,34 @@ type ColumnTypeCanonicalizer interface {
 // ReferencedIndexIntrospector is an optional capability for finding the foreign
 // keys that need an index of an existing table. A foreign key references a unique
 // index over exactly its referenced columns and every row, and does not work
-// without one. ReferencedIndexesQuery returns SQL yielding one row per foreign
-// key, of any table, that references table and per index of table that serves it,
-// the FIXED three-column shape:
+// without one. Some databases (MySQL, MariaDB) also need an index on its
+// referencing columns, and may accept a non-unique index on the referenced ones.
+// ReferencedIndexesQuery returns SQL yielding, per foreign key that needs an index
+// of table and per index of table that serves it, one row for each column of the
+// foreign key in table, in order, or a single row where col is NULL, the FIXED
+// four-column shape:
 //
 //	idx  TEXT  -- the index name
 //	name TEXT  -- the foreign key's name, or its referencing columns in
 //	              parentheses, (a, b), where the database keeps no names
-//	tbl  TEXT  -- the referencing table, with its schema when that is another one
+//	tbl  TEXT  -- the referencing table, with its schema when that is another one;
+//	              NULL when the foreign key is table's own and needs idx on its
+//	              referencing columns
+//	col  TEXT  -- the column of table: a referenced one, or a referencing one where
+//	              tbl is NULL; NULL when the foreign key is bound to idx
 //
-// A database that binds a foreign key to one index when it creates the key
-// (Postgres, SQL Server) reports that index only; elsewhere any index listed for a
-// foreign key can take over from another. A foreign key that the primary key
-// serves may be left out. The table is resolved the same way as by
+// The rows of one foreign key and index follow each other. A database that binds
+// a foreign key to one index when it creates the key (Postgres, SQL Server)
+// reports that index only, and no other can take its place. Elsewhere any index
+// listed for a foreign key can take over from another, and so can a new one: a
+// unique index over exactly the referenced columns, or, where tbl is NULL, any
+// index whose key starts with the referencing ones. A foreign key that the primary
+// key serves may be left out. The table is resolved the same way as by
 // [IndexDefinitionIntrospector]. Auto-migrate refuses to replace the last index a
-// foreign key has; on a dialect without this capability the server decides.
+// foreign key has by one that can't take over; on a dialect without this
+// capability the server decides.
 type ReferencedIndexIntrospector interface {
-	// ReferencedIndexesQuery returns the SQL listing the foreign keys that reference
-	// table with the indexes that serve them.
+	// ReferencedIndexesQuery returns the SQL listing the foreign keys that need an
+	// index of table with the indexes that serve them.
 	ReferencedIndexesQuery(table string) string
 }

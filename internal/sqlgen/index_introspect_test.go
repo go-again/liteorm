@@ -45,13 +45,23 @@ func TestPostgresForeignKeyColumnsResolveTable(t *testing.T) {
 	}
 }
 
-// Every index-definition query ends its select list with the nulls column, which
-// only Postgres fills, and the descending column, which every dialect does.
+// Every index-definition query ends its select list with the order of the key part:
+// the nulls column, which only Postgres fills, and the descending column, which
+// every dialect does; then the properties a model index never has.
 func TestIndexDefinitionsKeyOrder(t *testing.T) {
 	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MySQL, sqlgen.MySQLWithoutFunctionalIndexes, sqlgen.MSSQL} {
 		q := d.(dialect.IndexDefinitionIntrospector).IndexDefinitionsQuery("t")
-		if !strings.Contains(q, " AS nulls,\n\t") || !strings.Contains(q, " AS descending\nFROM ") {
-			t.Errorf("%s: the select list does not end in nulls and descending:\n%s", d.Name(), q)
+		if !strings.Contains(q, " AS nulls,\n\t") || !strings.Contains(q, " AS descending,\n\t") {
+			t.Errorf("%s: the select list does not have nulls and descending:\n%s", d.Name(), q)
+		}
+		rest := q[strings.Index(q, " AS descending"):]
+		for _, col := range []string{" AS opts,", " AS kind,", " AS tail,", " AS lost\nFROM "} {
+			_, after, found := strings.Cut(rest, col)
+			if !found {
+				t.Errorf("%s: the select list does not end in opts, kind, tail and lost, in that order:\n%s", d.Name(), q)
+				break
+			}
+			rest = after
 		}
 		if strings.Contains(q, "NULL AS descending") {
 			t.Errorf("%s: the direction of a key part is not read:\n%s", d.Name(), q)

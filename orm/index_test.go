@@ -570,6 +570,57 @@ func TestIndexRecreateKeepsKeyOrder(t *testing.T) {
 	}
 }
 
+// A live index is restored with the properties no model index declares, each where
+// its dialect writes it, or with a comment when one of them can't be written.
+func TestIndexRecreateKeepsProperties(t *testing.T) {
+	desc := []bool{true, false}
+	for _, c := range []struct {
+		name string
+		d    dialect.Dialect
+		live indexSpec
+		want string
+	}{
+		{"key column", sqlgen.SQLite, indexSpec{Desc: desc, indexProperties: indexProperties{opts: []string{`COLLATE "NOCASE"`, ""}}},
+			`CREATE INDEX "ix" ON "t" ("a" COLLATE "NOCASE" DESC, "b");`},
+		{"tail", sqlgen.Postgres, indexSpec{Unique: true, Where: "(b > 0)", indexProperties: indexProperties{tail: "INCLUDE (c) NULLS NOT DISTINCT"}},
+			`CREATE UNIQUE INDEX "ix" ON "t" ("a", "b") INCLUDE (c) NULLS NOT DISTINCT WHERE (b > 0);`},
+		{"kind", sqlgen.MSSQL, indexSpec{Unique: true, indexProperties: indexProperties{kind: "CLUSTERED"}}, `CREATE UNIQUE CLUSTERED INDEX [ix] ON [t] ([a], [b]);`},
+		{"constraint", sqlgen.Postgres, indexSpec{Unique: true, Constraint: true, indexProperties: indexProperties{kind: "NULLS NOT DISTINCT", tail: "DEFERRABLE"}},
+			`ALTER TABLE "t" ADD CONSTRAINT "ix" UNIQUE NULLS NOT DISTINCT ("a", "b") DEFERRABLE;`},
+		{"lost", sqlgen.Postgres, indexSpec{indexProperties: indexProperties{lost: "hash access method"}},
+			`-- restore index ix on t manually: it has a property that can't be restored: hash access method`},
+		{"lost constraint", sqlgen.MSSQL, indexSpec{Unique: true, Constraint: true, indexProperties: indexProperties{lost: "fill factor"}},
+			`-- restore index ix on t manually: it has a property that can't be restored: fill factor`},
+	} {
+		c.live.Name, c.live.Table, c.live.Columns = "ix", "t", []string{"a", "b"}
+		if got := recreateIndexSQL(c.d, c.live); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
+		}
+	}
+}
+
+// A generated migration replaces an index in one statement each way on a dialect
+// that has one for it, else in a DROP and a CREATE.
+func TestReplacementSteps(t *testing.T) {
+	live := indexSpec{Name: "old", Table: "t", Columns: []string{"a"}, indexProperties: indexProperties{opts: []string{"(10)"}}}
+	c := plannedIndex{live: live, spec: indexSpec{Name: "ix", Table: "t", Columns: []string{"a", "b"}}}
+	steps, err := replacementSteps(sqlgen.MySQL, c)
+	if want := (migrationStep{
+		up:   "ALTER TABLE `t` DROP INDEX `old`, ADD INDEX `ix` (`a`, `b`);",
+		down: "ALTER TABLE `t` DROP INDEX `ix`, ADD INDEX `old` (`a` (10));",
+	}); err != nil || len(steps) != 1 || steps[0] != want {
+		t.Errorf("mysql: %+v, %v; want %+v", steps, err, want)
+	}
+	c.live.opts = nil
+	steps, err = replacementSteps(sqlgen.SQLite, c)
+	if want := []migrationStep{
+		{up: `DROP INDEX "old";`, down: `CREATE INDEX "old" ON "t" ("a");`},
+		{up: `CREATE INDEX "ix" ON "t" ("a", "b");`, down: `DROP INDEX "ix";`},
+	}; err != nil || !slices.Equal(steps, want) {
+		t.Errorf("sqlite: %+v, %v; want %+v", steps, err, want)
+	}
+}
+
 type ixSoftUniqueAndIndex struct {
 	ID        int64
 	Email     string       `orm:"email,unique,index"`
@@ -908,7 +959,9 @@ func TestIndexDifference(t *testing.T) {
 			"NULL order: live (a NULLS LAST, b NULLS LAST), model (a NULLS FIRST, b NULLS LAST)"},
 		{"null order of descending columns", with(func(s *indexSpec) {
 			s.Desc, s.Nulls = []bool{true, true}, []nullOrder{nullsHigh, nullsLow}
-		}), "NULL order: live (a DESC NULLS FIRST, b DESC NULLS LAST), model (a NULLS FIRST, b NULLS LAST)"},
+		}), "direction and NULL order: live (a DESC NULLS FIRST, b DESC NULLS LAST), model (a NULLS FIRST, b NULLS LAST)"},
+		{"direction", with(func(s *indexSpec) { s.Desc = []bool{false, true}; s.Nulls = nil }), "direction: live (a, b DESC), model (a NULLS FIRST, b NULLS LAST)"},
+		{"no direction", with(func(s *indexSpec) { s.Desc = []bool{false, false} }), ""},
 		{"unknown null order", with(func(s *indexSpec) { s.Nulls = []nullOrder{nullsUnknown, nullsUnknown} }), ""},
 		{"no null order", with(func(s *indexSpec) { s.Nulls = nil }), ""},
 		{"uniqueness and predicate", with(func(s *indexSpec) { s.Unique, s.Where = true, "a > 0" }),

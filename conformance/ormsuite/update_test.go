@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"liteorm.org/conformance"
 	"liteorm.org/orm"
 	"liteorm.org/query"
 )
@@ -18,13 +17,7 @@ func TestUpdateBumpsAutoTime(t *testing.T) {
 	mustCreate(t, u)
 	before, _ := repo.Get(ctx, u.ID) // the stored (column-precision) timestamp
 
-	// MySQL's DATETIME is second-precision, so sleep across a second boundary to
-	// make the bump observable there; sub-second dialects need only a moment.
-	sleep := 5 * time.Millisecond
-	if backend == conformance.BackendMySQL {
-		sleep = 1100 * time.Millisecond
-	}
-	time.Sleep(sleep)
+	time.Sleep(5 * time.Millisecond) // every backend's time column keeps microseconds
 
 	u.Age = 2
 	if err := repo.Update(ctx, u); err != nil {

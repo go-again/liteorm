@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -109,7 +110,8 @@ func TestNullableIndexes(t *testing.T) {
 				t.Fatal(err)
 			}
 			// The live indexes have the model's columns and the server's own NULL
-			// order; the ones descending with NULLs last already sort as the model's.
+			// order, but for old_deleted: read backwards it sorts as the model's, so
+			// only its direction differs.
 			execAll(t, db,
 				"CREATE INDEX old_nick ON inu_item (nick)",
 				"CREATE INDEX old_active ON inu_item (active DESC)",
@@ -120,21 +122,21 @@ func TestNullableIndexes(t *testing.T) {
 			} else {
 				execAll(t, db, "CREATE INDEX old_deleted ON inu_item (deleted_at DESC)")
 			}
-			var want []string
+			want := map[string]string{"old_active": "direction: ", "old_deleted": "direction: "}
 			if sortsHigh {
-				want = []string{"old_active", "old_nick"}
+				want["old_active"], want["old_nick"] = "direction and NULL order: ", "NULL order: "
 			}
 			log.warnings.Reset()
 			var got []string
 			err := orm.AutoMigrate[inuItem](ctx, db, orm.WithChangedIndexReport(func(c orm.IndexChange) {
 				got = append(got, c.Live.Name)
-				if !strings.Contains(c.Difference, "NULL order") {
-					t.Errorf("difference of %s = %q, want its NULL order", c.Live.Name, c.Difference)
+				if !strings.HasPrefix(c.Difference, want[c.Live.Name]) {
+					t.Errorf("difference of %s = %q, want its %s", c.Live.Name, c.Difference, want[c.Live.Name])
 				}
 			}))
 			slices.Sort(got)
-			if err != nil || !slices.Equal(got, want) {
-				t.Fatalf("AutoMigrate reported %q, %v; want %q", got, err, want)
+			if err != nil || !slices.Equal(got, slices.Sorted(maps.Keys(want))) {
+				t.Fatalf("AutoMigrate reported %q, %v; want %v", got, err, want)
 			}
 			if n := strings.Count(log.warnings.String(), "level=WARN"); n != len(want) {
 				t.Errorf("%d warnings, want %d:\n%s", n, len(want), log.warnings.String())
@@ -150,7 +152,7 @@ func TestNullableIndexes(t *testing.T) {
 				t.Fatal(err)
 			}
 			live := indexNames(t, db, "inu_item")
-			for _, name := range want {
+			for name := range want {
 				if _, kept := live[name]; kept {
 					t.Errorf("%s was not replaced: %v", name, live)
 				}
