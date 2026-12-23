@@ -2,6 +2,7 @@ package changeset_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -232,8 +233,12 @@ func TestCapture_EndsWhatIsLeftOpen(t *testing.T) {
 					err error
 				}
 				done := make(chan result, 1)
+				var used liteorm.Session
 				go func() {
-					cs, err := changeset.Capture(ctx, db, nil, tc.fn)
+					cs, err := changeset.Capture(ctx, db, nil, func(ctx context.Context, s liteorm.Session) error {
+						used = s
+						return tc.fn(ctx, s)
+					})
 					done <- result{cs, err}
 				}()
 				select {
@@ -243,6 +248,9 @@ func TestCapture_EndsWhatIsLeftOpen(t *testing.T) {
 					}
 				case <-time.After(3 * time.Second):
 					t.Fatal("Capture did not return")
+				}
+				if _, err := used.ExecContext(ctx, "DELETE FROM t"); !errors.Is(err, sql.ErrConnDone) {
+					t.Errorf("the session after Capture: %v, want sql.ErrConnDone", err)
 				}
 				if srv != nil && srv.Capturing() != 0 {
 					t.Errorf("%d connections left capturing", srv.Capturing())
