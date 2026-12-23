@@ -11,7 +11,8 @@ import (
 )
 
 // TestMigrateDialectScriptSyntax runs a migration written in each backend's own
-// script syntax: MySQL '#' comments and executable comments, nested block
+// script syntax: MySQL '#' comments and executable comments, MariaDB's own
+// executable comments (plain comments on MySQL), nested block
 // comments, Postgres array subscripts next to a ']' in a string, and SQL Server
 // GO batches holding a procedure body and a batch variable. Each statement must
 // reach the server whole, so every row the step inserts is there.
@@ -40,6 +41,11 @@ func TestMigrateDialectScriptSyntax(t *testing.T) {
 			if f.Has(dialect.FeatExecutableComment) {
 				up += "/*!40101 INSERT INTO script_rows (id, note) VALUES (3, 'exec') */;\n"
 				want = append(want, 3)
+				up += "/*M!100100 INSERT INTO script_rows (id, note) VALUES (8, 'mariadb') */;\n/*M! INSERT INTO script_rows (id, note) VALUES (9, 'any mariadb') */;\n" +
+					"/*M!999999 INSERT INTO script_rows (id, note) VALUES (98, 'a later server') */;\n"
+			}
+			if f.Has(dialect.FeatMariaDBExecutableComment) {
+				want = append(want, 8, 9)
 			}
 			if f.Has(dialect.FeatNestedComment) {
 				up += "/* outer /* inner */ ; INSERT INTO script_rows (id, note) VALUES (99, 'x'); */\nINSERT INTO script_rows (id, note) VALUES (4, 'nested');\n"

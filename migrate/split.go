@@ -31,6 +31,7 @@ type statement struct {
 type syntax struct {
 	hashComments   bool // '#' starts a line comment (FeatHashComment)
 	execComments   bool // /*! … */ is SQL the server runs (FeatExecutableComment)
+	mariaDBExec    bool // /*M! … */ is SQL the server runs (FeatMariaDBExecutableComment)
 	nestedComments bool // block comments nest (FeatNestedComment)
 	brackets       bool // [name] quotes an identifier (FeatBracketQuote)
 	batches        bool // a line holding only GO ends a batch (FeatBatchSeparator)
@@ -41,6 +42,7 @@ func syntaxOf(f dialect.Feature) syntax {
 	return syntax{
 		hashComments:   f.Has(dialect.FeatHashComment),
 		execComments:   f.Has(dialect.FeatExecutableComment),
+		mariaDBExec:    f.Has(dialect.FeatMariaDBExecutableComment),
 		nestedComments: f.Has(dialect.FeatNestedComment),
 		brackets:       f.Has(dialect.FeatBracketQuote),
 		batches:        f.Has(dialect.FeatBatchSeparator),
@@ -164,7 +166,7 @@ func bares(ps []piece) []string {
 
 // piece is one statement split found: sql is its text as it runs, from its
 // first token to its last, with the block comments inside it, so an optimizer
-// hint (/*+ … */) or a MySQL executable comment reaches the server, and
+// hint (/*+ … */) or an executable comment reaches the server, and
 // without its line comments, which no server needs (and MySQL reads only when
 // a space follows the --); bare is the same statement with every comment
 // replaced by a space (an executable comment by the SQL it holds), the form
@@ -194,8 +196,8 @@ func splitFlat(sql string, syn syntax) []piece {
 // ($tag$...$tag$), so function/trigger definitions survive intact. A statement
 // keeps the block comments inside it; its line comments, and comments before
 // its first token or after its last, are dropped, and a statement that is only
-// comments is none, apart from a MySQL executable comment (/*! … */, with
-// syn.execComments), which is SQL.
+// comments is none, apart from an executable comment (/*! … */ with
+// syn.execComments, /*M! … */ with syn.mariaDBExec), which is SQL.
 // With syn.batches, a line holding only GO (in any case, outside strings and
 // comments) also ends a statement; seps lists those lines, each from the start
 // of its line to its line break (or the end of sql).
@@ -333,14 +335,20 @@ func goLine(r []rune, i int) int {
 	return i
 }
 
-// executableComment reports whether the block comment c is a MySQL executable
-// comment (/*! … */, with syn.execComments), and returns the SQL it holds: the
-// text after the '!' and the optional server version, before the closing */.
+// executableComment reports whether the block comment c is an executable comment
+// (/*! … */ with syn.execComments, /*M! … */ with syn.mariaDBExec; the M is a
+// capital), and returns the SQL it holds: the text after the '!' and the optional
+// server version, before the closing */.
 func executableComment(c []rune, syn syntax) (string, bool) {
-	if !syn.execComments || len(c) < 3 || c[2] != '!' {
+	var inner []rune
+	switch {
+	case syn.execComments && hasRunePrefix(c, "/*!"):
+		inner = c[len("/*!"):]
+	case syn.mariaDBExec && hasRunePrefix(c, "/*M!"):
+		inner = c[len("/*M!"):]
+	default:
 		return "", false
 	}
-	inner := c[3:]
 	if len(inner) >= 2 && inner[len(inner)-2] == '*' && inner[len(inner)-1] == '/' {
 		inner = inner[:len(inner)-2]
 	}

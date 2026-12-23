@@ -237,6 +237,15 @@ const (
 	// the same wait policies after it (MariaDB, MySQL before 8.0). Without it a
 	// dialect with FeatRowLocking spells one FOR SHARE.
 	FeatLockInShareMode
+	// FeatMariaDBExecutableComment: a /*M! … */ comment holds SQL the server
+	// runs, optionally only from a server version on (/*M!100100 SET … */), as a
+	// /*! … */ comment does under [FeatExecutableComment] (MariaDB). Without it
+	// /*M! … */ is a plain comment, as on MySQL.
+	FeatMariaDBExecutableComment
+	// FeatEscapeString: E'…' is a string literal in which a backslash escapes the
+	// next character, whatever a plain '…' does with it (Postgres). The catalog
+	// reports the string as a plain literal.
+	FeatEscapeString
 )
 
 // Has reports whether f includes all of the given feature bits.

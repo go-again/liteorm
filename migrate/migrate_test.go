@@ -297,6 +297,7 @@ func TestSplitStatementsDialectSyntax(t *testing.T) {
 		sqlite   = syntaxOf(sqlgen.SQLite.Features())
 		postgres = syntaxOf(sqlgen.Postgres.Features())
 		mysql    = syntaxOf(sqlgen.MySQL.Features())
+		mariadb  = syntaxOf(sqlgen.MySQLFor(sqlgen.MySQLServer{MariaDBComments: true}).Features())
 		mssql    = syntaxOf(sqlgen.MSSQL.Features())
 	)
 	cases := []struct {
@@ -316,6 +317,12 @@ func TestSplitStatementsDialectSyntax(t *testing.T) {
 		{"executable comment on MySQL", mysql, "/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE */;\nCREATE TABLE a (x int) /*!50100 ENGINE=InnoDB */;",
 			[]string{"/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE */", "CREATE TABLE a (x int) /*!50100 ENGINE=InnoDB */"}},
 		{"executable comment is a comment elsewhere", postgres, "/*!40101 SET x=1 */;\nSELECT 1;", []string{"SELECT 1"}},
+		{"MariaDB executable comment on MariaDB", mariadb, "/*M!100100 CREATE TABLE a (x int) */;\nSELECT 1 /*M! + 1 */;",
+			[]string{"/*M!100100 CREATE TABLE a (x int) */", "SELECT 1 /*M! + 1 */"}},
+		{"MySQL's executable comment on MariaDB", mariadb, "/*!40101 SET @a = 1 */;", []string{"/*!40101 SET @a = 1 */"}},
+		{"MariaDB executable comment is a comment on MySQL", mysql, "/*M!100100 CREATE TABLE a (x int) */;\nSELECT 1 /*M! + 1 */;",
+			[]string{"SELECT 1"}},
+		{"the M of a MariaDB executable comment is a capital", mariadb, "/*m! SELECT 1 */; /*M SELECT 2 */; SELECT 3;", []string{"SELECT 3"}},
 		{"hash comment on MySQL", mysql, "# it's a note\nSELECT 1; # and; this\nSELECT 2;",
 			[]string{"SELECT 1", "SELECT 2"}},
 		{"hash is an operator on Postgres", postgres, "SELECT 5 # 3; SELECT 2;", []string{"SELECT 5 # 3", "SELECT 2"}},

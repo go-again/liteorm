@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
@@ -15,22 +16,23 @@ func refuse(err error) func() (bool, error) { return func() (bool, error) { retu
 
 // servers are the answers of the servers the package supports.
 var servers = map[string]probes{
-	"MySQL 8.0.13+": {functionalIndexes: answer(true), forShare: refuse(errNotAsked), jsonType: refuse(errNotAsked)},
-	"MySQL 8.0.12":  {functionalIndexes: answer(false), forShare: answer(true), jsonType: answer(true)},
-	"MySQL 5.7":     {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(true)},
-	"MariaDB":       {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(false)},
+	"MySQL 8.0.13+": {functionalIndexes: answer(true), forShare: refuse(errNotAsked), jsonType: refuse(errNotAsked), mariaDBComments: refuse(errNotAsked), sqlDefaults: refuse(errNotAsked)},
+	"MySQL 8.0.12":  {functionalIndexes: answer(false), forShare: answer(true), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false)},
+	"MySQL 5.7":     {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false)},
+	"MariaDB":       {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(false), mariaDBComments: answer(true), sqlDefaults: answer(true)},
 }
 
 var errNotAsked = errors.New("a server with functional indexes needs no further probe")
 
 // Each server gets a dialect with the features it has: the spelling of a shared
-// lock, functional indexes, and whether json and longtext are one column type.
+// lock, functional indexes, whether json and longtext are one column type, whether
+// /*M! … */ is SQL, and how the catalog reports a default.
 func TestProbeDialect(t *testing.T) {
-	want := map[string]struct{ functional, shareMode, jsonIsText bool }{
+	want := map[string]struct{ functional, shareMode, jsonIsText, mariaDB bool }{
 		"MySQL 8.0.13+": {functional: true},
 		"MySQL 8.0.12":  {},
 		"MySQL 5.7":     {shareMode: true},
-		"MariaDB":       {shareMode: true, jsonIsText: true},
+		"MariaDB":       {shareMode: true, jsonIsText: true, mariaDB: true},
 	}
 	for name, p := range servers {
 		d, err := probeDialect(p)
@@ -43,6 +45,12 @@ func TestProbeDialect(t *testing.T) {
 		}
 		if got := f.Has(dialect.FeatLockInShareMode); got != w.shareMode {
 			t.Errorf("%s: LOCK IN SHARE MODE = %v, want %v", name, got, w.shareMode)
+		}
+		if got := f.Has(dialect.FeatMariaDBExecutableComment); got != w.mariaDB {
+			t.Errorf("%s: runs /*M! */ comments = %v, want %v", name, got, w.mariaDB)
+		}
+		if got := strings.Contains(d.(dialect.ColumnIntrospector).ColumnsFullQuery("t"), "REPLACE("); got != w.mariaDB {
+			t.Errorf("%s: decodes column defaults = %v, want %v", name, got, w.mariaDB)
 		}
 		c := d.(dialect.ColumnTypeCanonicalizer)
 		json, _ := c.CanonicalColumnType("json")
@@ -63,11 +71,11 @@ func TestProbeDialect(t *testing.T) {
 // keeping the other probes from being asked.
 func TestProbeDialectFallsBack(t *testing.T) {
 	refused := errors.New("SELECT command denied")
-	d, err := probeDialect(probes{functionalIndexes: refuse(refused), forShare: answer(true), jsonType: answer(true)})
+	d, err := probeDialect(probes{functionalIndexes: refuse(refused), forShare: answer(true), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false)})
 	if !errors.Is(err, refused) || d != sqlgen.MySQLWithoutFunctionalIndexes {
 		t.Errorf("after a failed functional-index probe = %+v, %v; want the variant without functional indexes and the error", d, err)
 	}
-	d, err = probeDialect(probes{functionalIndexes: answer(false), forShare: refuse(refused), jsonType: refuse(refused)})
+	d, err = probeDialect(probes{functionalIndexes: answer(false), forShare: refuse(refused), jsonType: refuse(refused), mariaDBComments: refuse(refused), sqlDefaults: refuse(refused)})
 	if !errors.Is(err, refused) || d != sqlgen.MySQLFor(sqlgen.MySQLServer{NoFunctionalIndexes: true, NoForShare: true, NoJSONType: true}) {
 		t.Errorf("after failed lock and JSON probes = %+v, %v; want a dialect without either and the error", d, err)
 	}

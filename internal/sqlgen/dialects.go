@@ -50,8 +50,8 @@ var (
 	MySQLWithoutFunctionalIndexes dialect.Dialect = mysqlDialect{NoFunctionalIndexes: true}
 )
 
-// MySQLServer says what a MySQL-family server lacks. The zero value is MySQL
-// 8.0.13 and later.
+// MySQLServer says how a MySQL-family server differs from MySQL 8.0.13 and later,
+// which is the zero value.
 type MySQLServer struct {
 	// NoFunctionalIndexes: no functional key parts, and no
 	// information_schema.STATISTICS.EXPRESSION.
@@ -61,9 +61,15 @@ type MySQLServer struct {
 	// NoJSONType: JSON is an alias of LONGTEXT, which is the type the catalog
 	// reports for a JSON column.
 	NoJSONType bool
+	// MariaDBComments: the server runs the SQL of a /*M! … */ comment.
+	MariaDBComments bool
+	// SQLDefaults: information_schema.COLUMNS reports a column default as SQL (a
+	// string in quotes, and the word NULL for a nullable column without one), not
+	// as its value.
+	SQLDefaults bool
 }
 
-// MySQLFor returns the MySQL dialect for a server that lacks what s says.
+// MySQLFor returns the MySQL dialect for a server that differs as s says.
 func MySQLFor(s MySQLServer) dialect.Dialect { return mysqlDialect(s) }
 
 // quoteWith quotes ident using the given quote bytes, doubling an embedded
@@ -606,6 +612,9 @@ func (d mysqlDialect) Features() dialect.Feature {
 	if d.NoForShare {
 		f |= dialect.FeatLockInShareMode
 	}
+	if d.MariaDBComments {
+		f |= dialect.FeatMariaDBExecutableComment
+	}
 	return f
 }
 func (mysqlDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
@@ -630,9 +639,9 @@ FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name =
 // database — including primary keys, which it needs to edit/delete rows — with no
 // registered models. pk is the column's 1-based position in the PRIMARY key (0 if
 // not part of it), read from key_column_usage.
-func (mysqlDialect) ColumnsFullQuery(table string) string {
+func (d mysqlDialect) ColumnsFullQuery(table string) string {
 	return `SELECT c.column_name AS name, c.column_type AS type,
-	IF(c.is_nullable = 'NO', 1, 0) AS notnull, c.column_default AS dflt,
+	IF(c.is_nullable = 'NO', 1, 0) AS notnull, ` + d.columnDefault() + ` AS dflt,
 	COALESCE(k.ordinal_position, 0) AS pk
 FROM information_schema.columns c
 LEFT JOIN information_schema.key_column_usage k
@@ -642,11 +651,39 @@ WHERE c.table_schema = DATABASE() AND c.table_name = ` + mysqlLit(table) + `
 ORDER BY c.ordinal_position`
 }
 
+// columnDefault is the expression for the default of the column c describes, as
+// MySQL reports it: a constant's value, or an expression's SQL. A server that
+// reports SQL (SQLDefaults) writes a string in quotes with the backslash, the
+// line break and the carriage return escaped by a backslash and the quote doubled,
+// whatever sql_mode says, a binary string as x'…', and the current time as
+// current_timestamp(). The backslash is spelled CHAR(92), since what it means in a
+// literal depends on sql_mode, and an escaped one is held as a NUL, which the
+// server never writes, until the other escapes are undone.
+func (d mysqlDialect) columnDefault() string {
+	const col = "c.column_default"
+	if !d.SQLDefaults {
+		return col
+	}
+	char := func(code string) string { return "CHAR(" + code + " USING utf8mb4)" }
+	backslash, held := char("92"), char("0")
+	text := "SUBSTRING(" + col + ", 2, CHAR_LENGTH(" + col + ") - 2)"
+	for _, r := range [][2]string{
+		{char("92, 92"), held}, {"''''''", "''''"}, {char("92, 110"), char("10")}, {char("92, 114"), char("13")}, {held, backslash},
+	} {
+		text = "REPLACE(" + text + ", " + r[0] + ", " + r[1] + ")"
+	}
+	return `CASE WHEN ` + col + ` = 'NULL' THEN NULL
+		WHEN ` + col + ` LIKE '''%''' THEN ` + text + `
+		WHEN ` + col + ` LIKE 'x''%''' THEN CONCAT('0x', UPPER(SUBSTRING(` + col + `, 3, CHAR_LENGTH(` + col + `) - 3)))
+		WHEN ` + col + ` LIKE 'current_timestamp(%)' THEN REPLACE(UPPER(` + col + `), '()', '')
+		ELSE ` + col + ` END`
+}
+
 // AllColumnsFullQuery / ForeignKeysQuery return every table's columns / foreign
 // keys for the connected database in one query each (schema-wide).
-func (mysqlDialect) AllColumnsFullQuery() string {
+func (d mysqlDialect) AllColumnsFullQuery() string {
 	return `SELECT c.table_name AS tbl, c.column_name AS name, c.column_type AS type,
-	IF(c.is_nullable = 'NO', 1, 0) AS notnull, c.column_default AS dflt,
+	IF(c.is_nullable = 'NO', 1, 0) AS notnull, ` + d.columnDefault() + ` AS dflt,
 	COALESCE(k.ordinal_position, 0) AS pk
 FROM information_schema.columns c
 LEFT JOIN information_schema.key_column_usage k

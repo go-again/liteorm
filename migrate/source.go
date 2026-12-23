@@ -107,7 +107,7 @@ func Load(fsys fs.FS) ([]Migration, error) {
 
 // loadSyntax is how Load reads a body: the syntax under which the most text is
 // SQL (see validateStatements).
-var loadSyntax = syntax{execComments: true}
+var loadSyntax = syntax{execComments: true, mariaDBExec: true}
 
 // migrationFile is one migration file as read from disk, with the version, name
 // and direction its file name gives (dirNone for a single file).
@@ -166,8 +166,8 @@ func (m *Migration) addFile(f migrationFile) error {
 // a down body with no statements empty: with nothing to undo (empty, or only
 // comments, as WritePair writes for an irreversible step), the step is
 // irreversible. Load knows no dialect, so a down body counts as empty only when
-// no dialect would run anything in it: a MySQL executable comment (/*! … */) is
-// SQL, and so are a '#' line and a GO line, which Down then reads with the
+// no dialect would run anything in it: an executable comment (/*! … */ or
+// /*M! … */) is SQL, and so are a '#' line and a GO line, which Down then reads with the
 // session's dialect.
 func (m *Migration) validateStatements() error {
 	if _, err := parseStatements(m.Up, loadSyntax); err != nil {

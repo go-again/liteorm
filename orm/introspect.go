@@ -20,11 +20,14 @@ import (
 // and Type only; [IntrospectColumnsFull] and [IntrospectAllColumnsFull] fill
 // every field where the dialect reports them.
 type ColumnInfo struct {
-	Name    string  // the column name
-	Type    string  // the column type as the catalog reports it
-	NotNull bool    // the column is NOT NULL
-	Default *string // the default's SQL; nil when the column has no default
-	PKPos   int     // the 1-based position in the primary key; 0 when not part of it
+	Name    string // the column name
+	Type    string // the column type as the catalog reports it
+	NotNull bool   // the column is NOT NULL
+	// Default is the default as the catalog reports it: its SQL, except that MySQL
+	// and MariaDB give a constant's value, without quotes. nil when the column has no
+	// default.
+	Default *string
+	PKPos   int // the 1-based position in the primary key; 0 when not part of it
 }
 
 // ForeignKey describes one foreign-key column discovered from the live catalog:

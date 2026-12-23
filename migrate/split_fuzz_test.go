@@ -29,6 +29,7 @@ func FuzzSplit(f *testing.F) {
 		"/* a /* b */ ; c */ SELECT 1; SELECT ARRAY['a]'][1]; SELECT [x;y]",
 		"CREATE TABLE a (x int)\nGO\n  go  \r\nCREATE PROC p AS SELECT 1; SELECT 2\nGo\n'\nGO\n'; /*\nGO\n*/ GOTO x",
 		"/* unterminated /* nested */",
+		"/*M!100100 CREATE TABLE a (x int) */; /*M! ; */ SELECT 1 /*m! + 1 */ /*M! unterminated",
 		"SELECT a -- note; x\n, b /* c */ # d; e\nFROM t --f\n; SELECT 1 # g",
 	} {
 		f.Add(seed)
@@ -38,8 +39,9 @@ func FuzzSplit(f *testing.F) {
 		{brackets: true},                         // SQLite
 		{nestedComments: true},                   // Postgres
 		{hashComments: true, execComments: true}, // MySQL
-		{nestedComments: true, brackets: true, batches: true}, // SQL Server
-		{true, true, true, true, true},
+		{hashComments: true, execComments: true, mariaDBExec: true}, // MariaDB
+		{nestedComments: true, brackets: true, batches: true},       // SQL Server
+		{true, true, true, true, true, true},
 	}
 	f.Fuzz(func(t *testing.T, sql string) {
 		for _, syn := range syntaxes {
@@ -200,12 +202,15 @@ func splitReference(sql string, blocks bool, syn syntax) (stmts []piece, body in
 		case c == '/' && i+1 < n && r[i+1] == '*':
 			i = comment(i)
 			text := string(r[from:i])
-			if !syn.execComments || !strings.HasPrefix(text, "/*!") {
+			mark := "/*!"
+			if syn.mariaDBExec && strings.HasPrefix(text, "/*M!") {
+				mark = "/*M!"
+			} else if !syn.execComments || !strings.HasPrefix(text, mark) {
 				b.WriteRune(' ') // keep a token boundary where the comment was
 				run.WriteString(text)
 				continue
 			}
-			inner := strings.TrimLeft(strings.TrimSuffix(strings.TrimPrefix(text, "/*!"), "*/"), "0123456789")
+			inner := strings.TrimLeft(strings.TrimSuffix(strings.TrimPrefix(text, mark), "*/"), "0123456789")
 			b.WriteString(" " + inner + " ")
 			afterEnd = false
 		case c == '\'':
