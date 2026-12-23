@@ -38,6 +38,15 @@ Age int `gorm:"column:age;check:age BETWEEN 0 AND 150"`
 
 A gorm check may name its constraint, as in `check:age_range,age BETWEEN 0 AND 150`: a first comma-separated part of letters, digits, `_` and `-` is the name, and the rest is the expression the column's `CHECK` carries; the constraint is declared unnamed on every backend.
 
+A default on a column that isn't text reaches the server as written, and the backends don't accept the same spellings. These work on all four:
+
+| Column | Write | Refused |
+| --- | --- | --- |
+| boolean | `default:'1'`, `default:'0'` | `default:true` by SQL Server, `default:1` by Postgres |
+| `time.Time` | `default:(CURRENT_TIMESTAMP)` | `default:CURRENT_TIMESTAMP` by MySQL, whose column is `DATETIME(6)` |
+
+The database applies a default only when an `INSERT` leaves the column out. For a creation time that LiteORM itself writes, use [`autocreatetime`](declaring-models.md#timestamp-stamping) instead.
+
 ## Unique columns
 
 `unique` emits a `CREATE UNIQUE INDEX` named `ux_<table>_<column>`, run right after the `CREATE TABLE`:

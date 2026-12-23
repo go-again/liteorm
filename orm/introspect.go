@@ -368,10 +368,14 @@ type IndexChange struct {
 
 // Changes is a schema diff between the model T and the live table.
 type Changes struct {
-	Table   string         // the model's table
-	Added   []*Field       // in the model, missing in the DB (additive)
-	Removed []ColumnInfo   // in the DB, missing from the model (destructive to drop); Name and Type only
-	Changed []ColumnChange // present on both sides with a different type (reviewable)
+	Table   string       // the model's table
+	Added   []*Field     // in the model, missing in the DB (additive)
+	Removed []ColumnInfo // in the DB, missing from the model (destructive to drop); Name and Type only
+	// Changed are the columns present on both sides with a different type
+	// (reviewable; AutoMigrate leaves them alone). A table another tool created
+	// usually lists some, where that tool picked another type for the same Go
+	// type: datetime(3) for DATETIME(6), or varchar(n) for TEXT.
+	Changed []ColumnChange
 	// AddedIndexes are model indexes with no equivalent live index — what
 	// AutoMigrate creates. A live index is equivalent when it has the same
 	// ordered columns, uniqueness, predicate and order of NULLs, under any name.

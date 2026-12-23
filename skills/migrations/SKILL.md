@@ -72,7 +72,7 @@ up, down, _ := orm.GenerateMigration[User](ctx, sess)
 // an unmatched live index becomes a commented "-- destructive" DROP INDEX.
 ```
 
-`ch.Changed` reports columns whose type the model changed. Detection canonicalizes both sides before comparing, so cross-dialect spellings (`BIGSERIAL`/`bigint`, `VARCHAR(255)`/`varchar`, `TINYINT(1)`/`tinyint`) don't false-positive (width/precision ignored, except MySQL time precision and BLOB size: an old `DATETIME`/`BLOB` column vs the model's `DATETIME(6)`/`LONGBLOB` is a change); an un-canonicalizable type reports *no* change (conservative — a missed change is a safe no-op, a false one churns migrations). Type changes are never auto-applied. Index introspection: `orm.IntrospectIndexes(ctx, sess, table)` (`[]orm.IndexInfo`: name, ordered columns, unique, predicate, constraint-backed; all four built-in backends). A dialect without definition introspection falls back to name matching, and `IntrospectIndexes` then reports names alone.
+`ch.Changed` reports columns whose type the model changed. Detection canonicalizes both sides before comparing, so cross-dialect spellings (`BIGSERIAL`/`bigint`, `VARCHAR(255)`/`varchar`, `TINYINT(1)`/`tinyint`) don't false-positive (width/precision ignored, except MySQL time precision and BLOB size: an old `DATETIME`/`BLOB` column vs the model's `DATETIME(6)`/`LONGBLOB` is a change); an un-canonicalizable type reports *no* change (conservative — a missed change is a safe no-op, a false one churns migrations). A table another tool created usually lists some (`datetime(3)` vs `DATETIME(6)` on MySQL, `varchar(n)` vs `TEXT`): review them; `type:` in the tag makes the model agree. Type changes are never auto-applied. Index introspection: `orm.IntrospectIndexes(ctx, sess, table)` (`[]orm.IndexInfo`: name, ordered columns, unique, predicate, constraint-backed; all four built-in backends). A dialect without definition introspection falls back to name matching, and `IntrospectIndexes` then reports names alone.
 
 You review the SQL, then either run it yourself or feed it into the runner via `WritePair`.
 
@@ -154,7 +154,8 @@ Version is zero-padded to six digits; the name is slugified. It never overwrites
 
 - AutoMigrate never alters or drops — a type change or column removal needs `GenerateMigration` + the runner.
 - Changing `TableName()` (or the naming convention) without declaring the old name creates an empty table next to the data. Declare `PreviousTableNames()` / `WithPreviousTableNames`.
-- A dirty ledger blocks all `Up`/`UpTo`/`Rollback`/`DownTo`: fix the DB by hand, then `Force` to the correct version. With transactional steps it only arises from a no-transaction step or on MySQL.
+- A dirty ledger blocks all `Up`/`UpTo`/`Rollback`/`DownTo`: fix the DB by hand, then `Force` to the correct version. With transactional steps it only arises from a no-transaction step or on MySQL. A `dirty` value that is no boolean (e.g. `NULL`) is an error too; `Force` repairs it.
+- A step's error names the step (`migrate: 000002_seed.up.sql: …`, or version and name for a Go-built migration) and wraps the driver error: `errors.Is(err, liteorm.ErrUnique)` / `errors.As` work.
 - A migration file that issues its own `BEGIN`/`COMMIT`, or sets `PRAGMA foreign_keys`, needs `-- liteorm:no-transaction`; the runner refuses it otherwise.
 - A migration whose down has no statements (missing, empty, or only comments) is irreversible; `Rollback` and `DownTo` error instead of skipping it.
 - Two files defining one version (`001_a.up.sql` + `001_b.up.sql`, `001_a.sql` + `1_b.sql`, a single file next to a split pair, or an up/down pair with different names) are a `Load` error naming both files. A `.down.sql` with no `.up.sql` of its version is a `Load` error naming it.

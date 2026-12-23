@@ -161,6 +161,8 @@ if ch.Empty() {
 
 `Added` and `AddedIndexes` are what `AutoMigrate` would apply; `Removed`, `Changed` and `RemovedIndexes` are what it will never touch, and `ChangedIndexes` what it replaces only with `WithReplaceChangedIndexes`. Each `IndexChange` holds the table, both indexes and a readable `Difference`. `orm.IntrospectIndexes` returns the live side of the index comparison — each index's name, ordered columns, uniqueness, predicate, and whether it backs a `UNIQUE` constraint. Type-change detection canonicalizes both the model's type and the live catalog type before comparing, so cross-dialect spelling differences (`BIGSERIAL` vs `bigint`, `VARCHAR(255)` vs `varchar`, `TINYINT(1)` vs `tinyint`) don't register as spurious changes. Width and precision are ignored (`VARCHAR(100)` vs `VARCHAR(255)` is no change), except on MySQL, where a time column's fractional-seconds precision and the `BLOB` size are part of the type: a `DATETIME` or `BLOB` column for a field that `AutoMigrate` creates as `DATETIME(6)` or `LONGBLOB` is reported in `Changed` (see [column types](../reference/dialects.md#times)). It is deliberately conservative: when a type can't be canonicalized confidently it reports *no* change, because a missed change is a harmless reviewable no-op while a false one churns migrations.
 
+Expect entries in `Changed` for a table another tool created: that tool may pick a different type for the same Go field. On MySQL, for example, a `datetime(3)` column is reported against the model's `DATETIME(6)`, and on Postgres a `varchar(100)` one against `TEXT`. They are differences to review, not faults. `AutoMigrate` leaves these columns alone, and reads and writes work as before within the live type's limits. To make the model agree with the table, name the live type in the tag (`type:datetime(3)`); to change the table, uncomment the `ALTER` that `GenerateMigration` writes.
+
 ## Generating a reviewable migration
 
 `orm.GenerateMigration[T]` computes the diff and returns up/down SQL as strings. It does **not** execute anything — that is the whole point. Added columns become `ADD COLUMN` / `DROP COLUMN`; removed columns become a *commented* destructive `DROP`, and a type change becomes a *commented* dialect-specific `ALTER ... TYPE` (a manual-rebuild note on SQLite, which can't retype a column in place). So the up script is safe to run as-is and you opt in to the destructive parts by uncommenting after review. Text from the live catalog that goes into a comment (a column name, a type, a predicate) has its line breaks and control characters written as escapes, so it can't end the comment.
@@ -212,7 +214,12 @@ Each version is defined once. Two files for one direction of a version (two up f
 A file can also opt its step out of the per-step transaction; see [steps that can't run in a transaction](#steps-that-cant-run-in-a-transaction) for the directive and the goose and sql-migrate equivalents `Load` honours.
 
 ```go
-import "embed"
+import (
+	"embed"
+	"io/fs"
+
+	"liteorm.org/migrate"
+)
 
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
@@ -238,6 +245,8 @@ statuses, err := m.Status(ctx, migs) // []Status{Version, Name, Applied}
 ```
 
 `Up` and `UpTo` skip already-applied versions and run pending ones in version order. `Rollback` requires a `Down` script with at least one statement: an irreversible step (an empty `Down`, or one holding only comments) is refused with an error, and the ledger stays at that step. `DownTo` stops at the first irreversible step the same way.
+
+When a step fails, the error names it — by its file when it came from `Load`, as in `migrate: 000002_seed.up.sql: …`, otherwise by its version and name — and wraps the database's error, so `errors.Is(err, liteorm.ErrUnique)` or `errors.As` with your driver's error type still works.
 
 ### Versions below the ledger
 
@@ -374,6 +383,8 @@ if errors.As(err, &de) {
 ```
 
 `Force` sets the version and clears the dirty flag without running any SQL — it records "the database is at version N". Point it at `de.Version` if you finished the migration's work by hand, or at the previous version if you undid it. To check the ledger without changing anything, `m.Version(ctx)` returns the current version and dirty flag, and `m.Status(ctx, migs)` reports which migrations the ledger has reached (see [versions below the ledger](#versions-below-the-ledger)).
+
+A ledger whose `dirty` column holds something that isn't a boolean (`NULL`, or text a tool or a person wrote there) stops the run with an error quoting the value, since reading it as clean could run migrations on a half-changed schema. `Force` repairs it the same way.
 
 ## Using hand-written migrations with AutoMigrate
 
