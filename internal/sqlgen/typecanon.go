@@ -49,7 +49,8 @@ func (mssqlDialect) CanonicalColumnType(raw string) (string, bool) {
 
 // ArgKind reports the columns whose values the driver binds as another type than
 // the column's, given only their Go type: a time as DATETIMEOFFSET, and a string
-// as NVARCHAR.
+// as NVARCHAR. DATETIMEOFFSET is among them because a time that is compared may
+// go as a DATETIME2.
 func (mssqlDialect) ArgKind(sqlType string) typedarg.Kind {
 	return mssqlArgKinds[typeName(sqlType)]
 }
@@ -60,6 +61,7 @@ var mssqlArgKinds = map[string]typedarg.Kind{
 	"varchar": typedarg.VarChar, "char varying": typedarg.VarChar, "character varying": typedarg.VarChar,
 	"char": typedarg.VarChar, "character": typedarg.VarChar,
 	"text": typedarg.VarChar,
+	"date": typedarg.Date, "time": typedarg.TimeOfDay, "datetimeoffset": typedarg.Instant,
 }
 
 // canonicalColumnType looks raw up in m by its type name.

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"liteorm.org/dialect"
+	"liteorm.org/internal/typedarg"
 )
 
 // Column is a (optionally table-qualified) identifier in a SELECT list. Both
@@ -225,6 +226,14 @@ func wordByte(c byte) bool {
 	return c == '_' || c == '$' || c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z' || c >= 0x80
 }
 
+// place gives args the role r on a dialect whose backend binds by it. args must
+// be the statement's own slice, not one a caller passed in.
+func place(d dialect.Dialect, args []any, r typedarg.Role) {
+	if _, ok := d.(typedarg.Typer); ok {
+		typedarg.Place(args, r)
+	}
+}
+
 // finish returns the built statement and its args. A NUL byte in the text is an
 // error: a database that reads the text as a C string would silently drop the
 // clauses after it.
@@ -239,7 +248,7 @@ func finish(b []byte, args []any) (string, []any, error) {
 // has Union arms it renders `core UNION [ALL] core …` and applies the outer
 // ORDER BY/LIMIT to the whole compound. Placeholder numbering (n) is global
 // across the join, where, having, and every union arm — so a single "?"-based
-// model renders as $1,$2,… in order on Postgres.
+// model renders as $1,$2,… in order on Postgres. Every argument is compared.
 func (s Select) Build(d dialect.Dialect) (string, []any, error) {
 	var b []byte
 	var args []any
@@ -247,6 +256,7 @@ func (s Select) Build(d dialect.Dialect) (string, []any, error) {
 
 	b, args = s.appendWith(b, args, d, &n)
 	b, args = s.appendSelect(b, args, d, &n)
+	place(d, args, typedarg.Compared)
 	return finish(b, args)
 }
 

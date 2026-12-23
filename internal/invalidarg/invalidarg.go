@@ -13,6 +13,8 @@ import (
 	"reflect"
 	"slices"
 	"time"
+
+	"liteorm.org/internal/typedarg"
 )
 
 // Err is the sentinel re-exported as liteorm.ErrInvalidArgument.
@@ -20,8 +22,9 @@ var Err = errors.New("liteorm: invalid argument")
 
 // Resolve returns args as the driver gets them: each driver.Valuer, also one
 // behind a pointer or in a sql.NamedArg, is replaced by the driver.Value it
-// yields, so Value runs once per argument. It returns args itself when nothing
-// changes, and never modifies it.
+// yields, so Value runs once per argument. The value inside a typedarg.Arg is
+// resolved like any other, and keeps its marks. Resolve returns args itself when
+// nothing changes, and never modifies it.
 //
 // The driver gets the Valuer itself, and calls Value again, when it is a nil
 // pointer, when Value fails or yields nil or something else than a
@@ -88,6 +91,13 @@ func resolve(a any, native func(driver.Valuer) bool) (v any, changed bool, refus
 			return a, false, refusal
 		}
 		t.Value = v
+		return t, true, ""
+	case typedarg.Arg:
+		v, changed, refusal := resolve(t.V, native)
+		if !changed {
+			return a, false, refusal
+		}
+		t.V = v
 		return t, true, ""
 	case driver.Valuer:
 		if rv := reflect.ValueOf(t); rv.Kind() == reflect.Pointer && rv.IsNil() {

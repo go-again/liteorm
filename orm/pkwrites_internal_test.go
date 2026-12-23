@@ -9,6 +9,7 @@ import (
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/typedarg"
 )
 
 type pkSoftPair struct {
@@ -110,7 +111,7 @@ func TestKeyedWriteStatements(t *testing.T) {
 			_ = pair.ForceDelete(ctx, &pkSoftPair{Tenant: 1, Code: "c"})
 			var got []string
 			for i, q := range rec.stmts {
-				got = append(got, stmtLine(q, rec.args[i]))
+				got = append(got, stmtLine(q, typedarg.Plain(rec.args[i])))
 			}
 			if w := want[d.Name()]; strings.Join(got, "\n") != strings.Join(w, "\n") {
 				t.Errorf("statements:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(w, "\n"))

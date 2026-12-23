@@ -15,7 +15,7 @@ import (
 var declaredColumns = [][2]string{
 	{"code", "varchar(20)"}, {"at", "datetime"}, {"small", "smalldatetime"}, {"fixed", "char(6)"},
 	{"body", "varchar(max)"}, {"unique", "varchar(5)"}, {"a:b", "char(1)"}, {"first name", "varchar(9)"},
-	{"at2", "datetime2"}, {"atz", "datetimeoffset"}, {"wide", "nvarchar"}, {"old", "text"}, {"n", "int"}, {"bare", "varchar"},
+	{"at2", "datetime2"}, {"atz", "datetimeoffset"}, {"day", "date"}, {"clock", "time"}, {"wide", "nvarchar"}, {"old", "text"}, {"n", "int"}, {"bare", "varchar"},
 }
 
 func declaredModel(t *testing.T, d dialect.Dialect) Model {
@@ -47,7 +47,7 @@ func TestWriteModelsDeclaresTypes(t *testing.T) {
 	for _, want := range []string{
 		"`orm:\"code,pk,type:varchar(20)\"`", "`orm:\"at,type:datetime\"`", "`orm:\"small,type:smalldatetime\"`", "`orm:\"fixed,type:char(6)\"`",
 		"`orm:\"body,type:varchar(max)\"`", "`orm:\"column:unique,type:varchar(5)\"`", "`orm:\"column:a:b,type:char(1)\"`", "`orm:\"first name,type:varchar(9)\"`",
-		"`db:\"at2\"`", "`db:\"atz\"`", "`db:\"wide\"`", "`db:\"old\"`", "`db:\"n\"`", "`db:\"bare\"`",
+		"`db:\"at2\"`", "`orm:\"atz,type:datetimeoffset\"`", "`orm:\"day,type:date\"`", "`orm:\"clock,type:time\"`", "`db:\"wide\"`", "`db:\"old\"`", "`db:\"n\"`", "`db:\"bare\"`",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("output has no %s:\n%s", want, src)

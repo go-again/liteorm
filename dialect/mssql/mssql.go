@@ -23,7 +23,6 @@ import (
 	"liteorm.org/internal/sqladapter"
 	"liteorm.org/internal/sqlerr"
 	"liteorm.org/internal/sqlgen"
-	"liteorm.org/internal/typedarg"
 	"liteorm.org/internal/unsupported"
 )
 
@@ -40,10 +39,12 @@ import (
 //
 // The value of a field that declares its column's type (orm:"at,type:datetime")
 // is sent as that type where the default would be a wider one: a time as
-// DATETIME for datetime and smalldatetime, an ASCII string as VARCHAR for
-// varchar, char and text. So a time read from a DATETIME column, which keeps
-// 1/300 s, equals it in a filter. A raw fragment doesn't know its column: pass
-// the driver's DateTime1 or VarChar there.
+// DATETIME for datetime and smalldatetime, as DATE for date and as TIME for time,
+// and an ASCII string as VARCHAR for varchar, char and text. So a time read from a
+// DATETIME column, which keeps 1/300 s, equals it in a filter, and a TIME column,
+// which SQL Server compares with no other type, can be filtered at all. A raw
+// fragment doesn't know its column: pass the driver's DateTime1 or VarChar, or a
+// Date or Time of github.com/golang-sql/civil, there.
 //
 // A connection is back at READ COMMITTED, SQL Server's default isolation level,
 // when a transaction begun with another TxOptions.IsoLevel ends.
@@ -91,8 +92,7 @@ func newPool(db *sql.DB) *pool {
 		Dialect:        sqlgen.MSSQL,
 		Normalize:      normalizeError,
 		Check:          checkTx,
-		Args:           func(args []any) []any { return bindDeclared(z.args(args)) },
-		ArgsFor:        z.wallClocks,
+		ArgsFor:        z.bind,
 		ReadTime:       z.readTime,
 		Native:         nativeValuer,
 		ResetIsolation: resetIsolation,
@@ -101,11 +101,10 @@ func newPool(db *sql.DB) *pool {
 
 // nativeValuer reports whether the driver declares a parameter of v's own SQL
 // type, which its Value alone does not tell: an integer narrower than BIGINT,
-// or a UNIQUEIDENTIFIER, whose Value is bytes. An argument marked with its
-// column's type counts too: bindDeclared picks its parameter type.
+// or a UNIQUEIDENTIFIER, whose Value is bytes.
 func nativeValuer(v driver.Valuer) bool {
 	switch v.(type) {
-	case sql.NullByte, sql.NullInt16, sql.NullInt32, mssqldriver.UniqueIdentifier, mssqldriver.NullUniqueIdentifier, typedarg.Arg:
+	case sql.NullByte, sql.NullInt16, sql.NullInt32, mssqldriver.UniqueIdentifier, mssqldriver.NullUniqueIdentifier:
 		return true
 	}
 	return false

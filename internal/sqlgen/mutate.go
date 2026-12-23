@@ -8,6 +8,7 @@ import (
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/goclass"
+	"liteorm.org/internal/typedarg"
 	"liteorm.org/internal/unsupported"
 )
 
@@ -108,6 +109,7 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 	n := 1
 	b = append(b, " VALUES "...)
 	b, args := appendValues(b, d, ins.Rows, &n, nil)
+	place(d, args, typedarg.Written)
 	if ins.OnConflict != nil {
 		if b, err = appendUpsert(b, d, ins.OnConflict); err != nil {
 			return "", nil, err
@@ -288,11 +290,21 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 }
 
 // appendMergeSource renders the MERGE source, `USING (VALUES …) AS src (cols)`:
-// the inserted rows as a derived table named src.
+// the inserted rows as a derived table named src. The MERGE matches the target on
+// the conflict columns before it stores them, so their values are compared.
 func (ins Insert) appendMergeSource(b []byte, d dialect.Dialect) ([]byte, []any) {
 	n := 1
 	b = append(b, " USING (VALUES "...)
 	b, args := appendValues(b, d, ins.Rows, &n, nil)
+	place(d, args, typedarg.Written)
+	for ci, col := range ins.Columns {
+		if !slices.ContainsFunc(ins.OnConflict.Columns, func(c string) bool { return strings.EqualFold(c, col) }) {
+			continue
+		}
+		for i := ci; i < len(args); i += len(ins.Columns) {
+			place(d, args[i:i+1], typedarg.Compared)
+		}
+	}
 	b = append(b, ") AS src ("...)
 	b = appendCols(b, d, ins.Columns)
 	return append(b, ')'), args
@@ -506,7 +518,8 @@ type Update struct {
 	ReturningTypes []string
 }
 
-// Build renders u. Args bind in clause order: SET, then FROM, then WHERE.
+// Build renders u. Args bind in clause order: SET, then FROM, then WHERE. Those
+// of SET are written, an expression's included, and the others compared.
 func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 	if len(u.Set) == 0 {
 		return "", nil, fmt.Errorf("liteorm: UPDATE %q has no SET clauses", u.Table)
@@ -540,6 +553,7 @@ func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 			args = append(args, s.Arg)
 		}
 	}
+	written := len(args)
 	// T-SQL OUTPUT sits after SET and before FROM; RETURNING goes at the end.
 	if output {
 		b = appendOutputInto(b, d, u.Returning, "INSERTED.", insertedTable)
@@ -550,6 +564,8 @@ func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 		args = append(args, u.From.Args...)
 	}
 	b, args = appendWhere(b, d, u.Where, &n, args)
+	place(d, args[:written], typedarg.Written)
+	place(d, args[written:], typedarg.Compared)
 	return finish(appendReturningTail(b, d, u.Returning, output, insertedTable), args)
 }
 
@@ -563,7 +579,7 @@ type Delete struct {
 	ReturningTypes []string
 }
 
-// Build renders del.
+// Build renders del. Every argument is compared.
 func (del Delete) Build(d dialect.Dialect) (string, []any, error) {
 	output := len(del.Returning) > 0 && d.Features().Has(dialect.FeatOutput)
 	var b []byte
@@ -582,6 +598,7 @@ func (del Delete) Build(d dialect.Dialect) (string, []any, error) {
 		b = appendOutputInto(b, d, del.Returning, "DELETED.", deletedTable)
 	}
 	b, args = appendWhere(b, d, del.Where, &n, args)
+	place(d, args, typedarg.Compared)
 	return finish(appendReturningTail(b, d, del.Returning, output, deletedTable), args)
 }
 
