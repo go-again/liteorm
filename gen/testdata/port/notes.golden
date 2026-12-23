@@ -11,7 +11,6 @@ models.go:37:2: dropped unsupported gorm index option "length:3" (declare that i
 models.go:38:2: kept the gorm tag on Kind: its check: value contains a comma, which the comma-separated orm tag can't carry
 models.go:39:2: dropped the check constraint name "age_ok": the orm tag declares an unnamed CHECK
 models.go:40:2: kept the gorm tag on Live: its where: index predicate has no orm-tag form
-models.go:41:2: dropped unsupported gorm index option "sort:desc" (declare that index in a migration)
 models.go:41:2: dropped unsupported gorm index option "class:FULLTEXT" (declare that index in a migration)
 models.go:42:2: Made: dropped the unit of autocreatetime:milli: gorm ignores it on a time field, and orm rejects it there
 models.go:44:2: kept the gorm tag on Once: its create-only write permission has no orm-tag form

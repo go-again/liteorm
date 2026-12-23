@@ -904,7 +904,7 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 // (decimal(10,2)), or a create-only or update-only write permission (<-:create,
 // <-:update). The orm package reads each from the gorm tag. A field is ported
 // regardless when an index option the orm package rejects in either tag
-// (length, sort:desc, …) rules out keeping its gorm tag; the port drops that
+// (length, expression, …) rules out keeping its gorm tag; the port drops that
 // option and any comma-bearing value with a note, and writes a create-only or
 // update-only field on both.
 func gormTagKept(gormContent string) string {
@@ -980,12 +980,13 @@ func portPermissions(gormContent string) (opts []string, note string) {
 
 // portGormIndex translates one gorm index entry ("[<name>][,<option>...]") into
 // the orm-tag form: unique / index for an unnamed index, else
-// index:<name>[:<priority>] or uniqueindex:<name>[:<priority>]. The unique and
+// index:<name>[:<priority>] or uniqueindex:<name>[:<priority>]; a descending column
+// adds :desc to either, also after an empty name (index::desc). The unique and
 // class:UNIQUE options make it a unique index; options the orm tag cannot carry
 // (where, expression, length, …) are returned as dropped.
 func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 	parts := strings.Split(v, ",")
-	name, priority := strings.TrimSpace(parts[0]), ""
+	name, priority, desc := strings.TrimSpace(parts[0]), "", false
 	for _, p := range parts[1:] {
 		k, pv, hasValue := strings.Cut(strings.TrimSpace(p), ":")
 		pv = strings.TrimSpace(pv)
@@ -1004,7 +1005,8 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 				dropped = append(dropped, strings.TrimSpace(p))
 			}
 		case scan.IndexOptSort:
-			if !strings.EqualFold(pv, scan.IndexSortAsc) {
+			var ok bool
+			if desc, ok = scan.ParseIndexSort(pv); !ok {
 				dropped = append(dropped, strings.TrimSpace(p))
 			}
 		default:
@@ -1012,17 +1014,21 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 		}
 	}
 	switch {
-	case name == "" && unique:
+	case name != "" || desc:
+	case unique:
 		return string(scan.OptUnique), dropped
-	case name == "":
+	default:
 		return string(scan.OptIndex), dropped
 	}
 	opt = string(scan.OptIndex) + ":" + name
 	if unique {
 		opt = string(scan.OptUniqueIndex) + ":" + name
 	}
-	if priority != "" {
+	if name != "" && priority != "" {
 		opt += ":" + priority
+	}
+	if desc {
+		opt += ":" + scan.IndexSortDesc
 	}
 	return opt, dropped
 }

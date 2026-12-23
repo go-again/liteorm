@@ -44,7 +44,7 @@ type Rule struct {
 	Kind    Kind      `gorm:"check:kind_ok,kind IN ('a','b')"`
 	Age     int       `orm:"age,check:age > 0,default:1,notnull"`
 	Live    string    `gorm:"uniqueIndex:idx_live,where:gone IS NULL"`
-	Sort    string    `orm:"sort,index:idx_sort,unique"`
+	Sort    string    `orm:"sort,index:idx_sort:desc,unique"`
 	Made    time.Time `orm:"made,autocreatetime"`
 	Edited  time.Time `orm:"edited,autoupdatetime"`
 	Once    string    `gorm:"<-:create"`
