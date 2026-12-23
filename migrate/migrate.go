@@ -108,7 +108,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -222,27 +224,33 @@ func (m *Migrator) Version(ctx context.Context) (uint64, bool, error) {
 	if err := m.ensureLedger(ctx); err != nil {
 		return 0, false, err
 	}
-	v, dirty, _, err := m.readLedger(ctx, m.sess)
-	return v, dirty, err
+	v, flag, found, err := m.readLedger(ctx, m.sess)
+	if err != nil || !found {
+		return 0, false, err
+	}
+	dirty, err := toBool(flag)
+	if err != nil {
+		return 0, false, fmt.Errorf("migrate: column %q of ledger table %q: %w", ledgerDirty, m.table, err)
+	}
+	return v, dirty, nil
 }
 
-// readLedger reads the ledger row through sess. found is false when the table
-// holds no row.
-func (m *Migrator) readLedger(ctx context.Context, sess liteorm.Session) (version uint64, dirty, found bool, err error) {
+// readLedger reads the ledger row through sess, with the dirty flag as the
+// driver returned it (see toBool). found is false when the table holds no row.
+func (m *Migrator) readLedger(ctx context.Context, sess liteorm.Session) (version uint64, dirty any, found bool, err error) {
 	rows, err := sess.QueryContext(ctx, "SELECT "+ledgerVersion+", "+ledgerDirty+" FROM "+m.qi(m.table))
 	if err != nil {
-		return 0, false, false, err
+		return 0, nil, false, err
 	}
 	defer func() { _ = rows.Close() }()
 	if rows.Next() {
 		var v int64
-		var dirtyRaw any
-		if err := rows.Scan(&v, &dirtyRaw); err != nil {
-			return 0, false, false, err
+		if err := rows.Scan(&v, &dirty); err != nil {
+			return 0, nil, false, err
 		}
-		return uint64(v), toBool(dirtyRaw), true, rows.Err()
+		return uint64(v), dirty, true, rows.Err()
 	}
-	return 0, false, false, rows.Err()
+	return 0, nil, false, rows.Err()
 }
 
 // Up applies every pending migration in version order: each one numbered
@@ -254,7 +262,9 @@ func (m *Migrator) Up(ctx context.Context, migs []Migration) (int, error) {
 
 // UpTo applies pending migrations up to and including target. It returns how
 // many steps this call applied; a step another runner applied concurrently is
-// skipped and not counted.
+// skipped and not counted. The error of a step that failed names the step, by
+// its file or its version and name, and wraps the database's error, so
+// [errors.Is] and [errors.As] reach it.
 func (m *Migrator) UpTo(ctx context.Context, migs []Migration, target uint64) (int, error) {
 	sortMigs(migs)
 	cur, dirty, err := m.Version(ctx)
@@ -279,7 +289,7 @@ func (m *Migrator) UpTo(ctx context.Context, migs []Migration, target uint64) (i
 		}
 		seen, ran, err := m.runStep(ctx, cur, mig.Version, mig.Up, mig.UpNoTx)
 		if err != nil {
-			return applied, err
+			return applied, stepError(mig, dirUp, err)
 		}
 		switch {
 		case ran:
@@ -327,7 +337,7 @@ func (m *Migrator) Rollback(ctx context.Context, migs []Migration) (int, error) 
 		seen, ran, err := m.runStep(ctx, cur, prev, mig.Down, mig.DownNoTx)
 		switch {
 		case err != nil:
-			return 0, err
+			return 0, stepError(mig, dirDown, err)
 		case ran:
 			return 1, nil
 		case seen < cur: // another runner already rolled this step back
@@ -386,7 +396,8 @@ func (m *Migrator) Force(ctx context.Context, version uint64) error {
 // up step when to > from, a down step when to < from. It reports the ledger
 // version it observed and whether it ran the step; a step is not run (ran is
 // false, err nil) when, inside the step's transaction, the ledger no longer
-// reads from because another runner moved it.
+// reads from because another runner moved it. The caller names the step in the
+// error (see stepError).
 func (m *Migrator) runStep(ctx context.Context, from, to uint64, body string, noTx bool) (seen uint64, ran bool, err error) {
 	db, ok := m.stepDB(noTx)
 	if !ok {
@@ -411,7 +422,7 @@ func (m *Migrator) runStep(ctx context.Context, from, to uint64, body string, no
 			return err
 		}
 		if !found {
-			return fmt.Errorf("migrate: ledger table %q has no row", m.table)
+			return fmt.Errorf("ledger table %q has no row", m.table)
 		}
 		seen = v
 		if !marked { // the committed ledger was already dirty
@@ -554,6 +565,15 @@ func stepLabel(mig Migration, dir direction) string {
 		return file + " (" + dir.String() + ")"
 	}
 	return fmt.Sprintf("migration %d %q (%s)", mig.Version, mig.Name, dir)
+}
+
+// stepError names the step in the error it failed with and wraps that error. A
+// [DirtyError] is about the ledger, not the step, and is returned as it is.
+func stepError(mig Migration, dir direction, err error) error {
+	if _, dirty := errors.AsType[*DirtyError](err); dirty {
+		return err
+	}
+	return fmt.Errorf("migrate: %s: %w", stepLabel(mig, dir), err)
 }
 
 // beginWords are the words that, following BEGIN, make it a transaction start
@@ -818,18 +838,34 @@ func (m *Migrator) ledgerExists(ctx context.Context) (bool, error) {
 	return rows.Next(), rows.Err()
 }
 
-func toBool(v any) bool {
+// toBool reads the dirty flag as a driver returns it: a boolean, an integer, a
+// raw bit, or the text of either. Any other value is an error, because taking
+// it for "clean" would run migrations on a database that may need repair.
+func toBool(v any) (bool, error) {
 	switch x := v.(type) {
 	case bool:
-		return x
-	case int64:
-		return x != 0
-	case int:
-		return x != 0
+		return x, nil
 	case []byte:
-		return len(x) == 1 && x[0] == '1' || string(x) == "true"
+		if len(x) == 1 && x[0] <= 1 { // a BIT(1) column
+			return x[0] == 1, nil
+		}
+		return parseFlag(string(x))
 	case string:
-		return x == "1" || x == "true"
+		return parseFlag(x)
 	}
-	return false
+	switch rv := reflect.ValueOf(v); {
+	case rv.CanInt():
+		return rv.Int() != 0, nil
+	case rv.CanUint():
+		return rv.Uint() != 0, nil
+	}
+	return false, fmt.Errorf("cannot read %v (%T) as a boolean", v, v)
+}
+
+func parseFlag(s string) (bool, error) {
+	b, err := strconv.ParseBool(s)
+	if err != nil {
+		return false, fmt.Errorf("cannot read %q as a boolean", s)
+	}
+	return b, nil
 }

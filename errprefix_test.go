@@ -60,6 +60,9 @@ var wrappedDetails = map[string]bool{
 	"internal/scan/tags.go:checkDBOptions":   true, // via ResolveColumn, wrapped as "liteorm: model M: %w" and "orm: model M: %w"
 	"internal/scan/tags.go:ormColumnName":    true,
 	"internal/scan/scan.go:unregisteredErr":  true, // wrapped by EncodeValues and lateCodec.Decode
+	"migrate/migrate.go:Migrator.runStep":    true, // wrapped by stepError as "migrate: <step>: %w"
+	"migrate/migrate.go:toBool":              true, // wrapped by Version as "migrate: column ... of ledger table ...: %w"
+	"migrate/migrate.go:parseFlag":           true,
 	"migrate/source.go:errLateNoTx":          true, // wrapped as "migrate: <file>: %w"
 	"migrate/source.go:errPreambleSQL":       true,
 	"migrate/source.go:parseDirective":       true,
