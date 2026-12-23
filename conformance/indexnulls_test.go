@@ -24,7 +24,8 @@ type inuItem struct {
 	Rank      *int64         `gorm:"index:inu_grp_rank,priority:2"` // composite, second key nullable
 	Region    *string        `gorm:"type:varchar(50)"`
 	Name      string         `gorm:"type:varchar(50);index"` // can't hold NULL
-	Active    bool           `gorm:"index"`                  // reads NULL as false
+	Active    *bool          `gorm:"index"`                  // nullable, unlike a bool
+	Ready     bool           `gorm:"index"`                  // can't hold NULL either
 	DeletedAt sql.NullTime   `gorm:"softDelete"`             // the implied index
 }
 
@@ -47,7 +48,8 @@ type inuBare struct {
 	Rank      *int64
 	Region    *string `gorm:"type:varchar(50)"`
 	Name      string  `gorm:"type:varchar(50)"`
-	Active    bool
+	Active    *bool
+	Ready     bool
 	DeletedAt sql.NullTime
 }
 
@@ -78,6 +80,7 @@ func TestNullableIndexes(t *testing.T) {
 					"inu_grp_rank":           "(grp, rank NULLS FIRST)",
 					"ix_inu_item_name":       "(name)",
 					"ix_inu_item_active":     "(active NULLS FIRST)",
+					"ix_inu_item_ready":      "(ready)",
 					"ix_inu_item_deleted_at": "(deleted_at NULLS FIRST)",
 				})
 			}
@@ -197,8 +200,8 @@ func TestNullableIndexes(t *testing.T) {
 				t.Fatal(err)
 			}
 			execAll(t, db,
-				`INSERT INTO inu_item (nick, email, grp, rank, name, active)
-				 SELECT CASE WHEN g % 10 = 0 THEN NULL ELSE 'n' || g END, 'e' || g, g % 5, NULLIF(g % 1000, 0), 'x', true
+				`INSERT INTO inu_item (nick, email, grp, rank, name, active, ready)
+				 SELECT CASE WHEN g % 10 = 0 THEN NULL ELSE 'n' || g END, 'e' || g, g % 5, NULLIF(g % 1000, 0), 'x', true, true
 				 FROM generate_series(1, 20000) g`,
 				"ANALYZE inu_item")
 			nick, email := query.Col[*string]("nick"), query.Col[sql.NullString]("email")

@@ -418,16 +418,17 @@ func scanDest(fv reflect.Value) any {
 	return fv.Addr().Interface()
 }
 
-// boolScanner adapts an integer/bool/text driver value into a bool (or *bool) field.
+// boolScanner adapts an integer/bool/text driver value into a bool (or *bool)
+// field. NULL sets a *bool to nil and is an error for a bool, as it is for every
+// other type that cannot hold it.
 type boolScanner struct{ v reflect.Value }
 
 func (b boolScanner) Scan(src any) error {
 	if src == nil {
-		if b.v.Kind() == reflect.Pointer {
-			b.v.SetZero()
-		} else {
-			b.v.SetBool(false)
+		if b.v.Kind() != reflect.Pointer {
+			return fmt.Errorf("liteorm: converting NULL to %s is unsupported; use a *bool or a sql.NullBool", b.v.Type())
 		}
+		b.v.SetZero()
 		return nil
 	}
 	var bv bool
