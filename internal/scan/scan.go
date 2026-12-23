@@ -35,7 +35,6 @@ type field struct {
 	db    string
 	pk    bool
 	auto  bool
-	kind  reflect.Kind
 	codec codec.Codec // a field codec, or nil for a plain column
 	// access is the field's read and write permissions. A field reads never fill
 	// (orm writeonly, gorm ->:false) is left out of ReadColumns, and a value
@@ -126,7 +125,7 @@ func buildPlan(t reflect.Type) *plan {
 			}
 			name := colPrefix + ci.Name
 			p.byDB[name] = len(p.fields)
-			p.fields = append(p.fields, field{index: idx, db: name, kind: ft.Kind(), pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), access: FieldAccess(sf)})
+			p.fields = append(p.fields, field{index: idx, db: name, pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), access: FieldAccess(sf)})
 		}
 	}
 	walk(t, nil, "")
@@ -387,25 +386,45 @@ func (p *plan) dest(rv reflect.Value, c string, skip *any) any {
 	f := &p.fields[fi]
 	fv := fieldByIndexAlloc(rv, f.index)
 	if f.codec != nil {
-		return codecScanner{c: f.codec, dst: fv}
+		return codecScanner{p: p, f: f, dst: fv}
 	}
 	return scanDest(fv)
 }
 
 // codecScanner decodes a column value into a codec'd field. It is the read twin
 // of EncodeValues, and rides the same sql.Scanner path the bool adapter proves
-// works across every backend. A NULL column zeroes the field.
+// works across every backend. NULL is the codec's to read when it is a
+// codec.NullDecoder; otherwise it zeroes a field whose zero value stands for it
+// and is an error for any other, as it is for a field without a codec.
 type codecScanner struct {
-	c   codec.Codec
+	p   *plan
+	f   *field
 	dst reflect.Value
 }
 
 func (s codecScanner) Scan(src any) error {
-	if src == nil {
-		s.dst.SetZero()
-		return nil
+	if src != nil {
+		return s.f.codec.Decode(src, s.dst.Addr().Interface())
 	}
-	return s.c.Decode(src, s.dst.Addr().Interface())
+	if nd, ok := nullDecoder(s.f.codec); ok {
+		return nd.DecodeNull(s.dst.Addr().Interface())
+	}
+	if t := s.dst.Type(); !zeroIsNull(t) {
+		return fmt.Errorf("liteorm: column %q is NULL, which field %s, a %s, cannot hold; make it a *%s", s.f.db, s.p.typ.FieldByIndex(s.f.index).Name, t, t)
+	}
+	s.dst.SetZero()
+	return nil
+}
+
+// nullDecoder returns c as a codec.NullDecoder, if it is one.
+func nullDecoder(c codec.Codec) (codec.NullDecoder, bool) {
+	if l, ok := c.(lateCodec); ok {
+		if c, ok = codec.Get(l.name); !ok {
+			return nil, false
+		}
+	}
+	nd, ok := c.(codec.NullDecoder)
+	return nd, ok
 }
 
 // scanDest returns a scan target for a field, wrapping bool fields so a driver

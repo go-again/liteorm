@@ -122,25 +122,12 @@ func FieldType[T any](col string) (t reflect.Type, ok bool) {
 }
 
 // TakesNull reports whether the field of T's column col has a Go value for NULL,
-// so that a write of T could store one and a read gives it back: a pointer, a
-// slice, a map, an interface or a type that scans itself (the sql.Null types).
-// It is false for a primary key, and true for a column T does not have.
+// which a read of the column gives back (see readsNull). It is false for a primary
+// key, and true for a column T does not have.
 func TakesNull[T any](col string) bool {
 	p := planFor[T]()
 	i, ok := p.byDB[col]
-	if !ok {
-		return true
-	}
-	f := &p.fields[i]
-	if f.pk {
-		return false
-	}
-	t := p.typ.FieldByIndex(f.index).Type
-	switch t.Kind() {
-	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
-		return true
-	}
-	return reflect.PointerTo(t).Implements(scannerType)
+	return !ok || !p.fields[i].pk && p.readsNull(&p.fields[i])
 }
 
 // valueFamily groups the Go types whose values one column type holds.
