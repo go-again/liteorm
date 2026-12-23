@@ -109,7 +109,7 @@ defer cancel()
 rows, err := query.Select[Report](db).All(ctx) // aborts if it overruns 2s
 ```
 
-When the context is cancelled or its deadline passes, the in-flight query is cancelled and the call returns the context's error (`context.Canceled` or `context.DeadlineExceeded`). The same holds inside a transaction: cancelling the context aborts the current statement, and you then `Rollback`. Streaming reads honor it continuously — an [`Iter`](query-streaming.md) sequence stops yielding once the context is done, so a cancelled request doesn't keep pulling rows.
+When the context is cancelled or its deadline passes, the in-flight query is cancelled and the call returns the context's error (`context.Canceled` or `context.DeadlineExceeded`). The same holds inside a transaction: cancelling the context aborts the current statement, and you then `Rollback`. Streaming reads check it between rows: once the context is done, an [`Iter`](query-streaming.md) sequence yields no further row, not even one the driver has already buffered, but the context's error as its last pair, so a cancelled request doesn't keep pulling rows and the loop sees why it ended. A sequence whose rows were all read before that ends normally.
 
 Give long-running or user-facing work a bounded context so a slow or abandoned query can't hold a connection indefinitely.
 

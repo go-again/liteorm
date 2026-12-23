@@ -404,7 +404,9 @@ func (b *SelectBuilder[T]) All(ctx context.Context) ([]T, error) {
 // query is built by Iter but runs when the sequence is ranged, so a sequence that
 // is never ranged holds no connection, and ranging it again runs the query again.
 // The rows are closed when the loop ends, early or not. An error, of building the
-// query included, is yielded with a zero T. Range the sequence on one goroutine.
+// query included, is yielded with a zero T. Once ctx is done no further row is
+// yielded, whatever the driver has buffered: the sequence ends with ctx's error,
+// unless every row was already read. Range the sequence on one goroutine.
 func (b *SelectBuilder[T]) Iter(ctx context.Context) iter.Seq2[T, error] {
 	q, args, err := b.buildSQL()
 	if err != nil {
@@ -416,7 +418,7 @@ func (b *SelectBuilder[T]) Iter(ctx context.Context) iter.Seq2[T, error] {
 			errSeq[T](err)(yield)
 			return
 		}
-		scan.Iter[T](rows)(yield)
+		scan.Iter[T](ctx, rows)(yield)
 	}
 }
 

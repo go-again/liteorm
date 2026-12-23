@@ -8,6 +8,7 @@
 package scan
 
 import (
+	"context"
 	"fmt"
 	"iter"
 	"reflect"
@@ -243,9 +244,11 @@ func All[T any](rows Rows) ([]T, error) {
 	return out, nil
 }
 
-// Iter streams rows as typed T values, lazily and early-stoppable. It streams
-// rows lazily and closes them when the loop ends.
-func Iter[T any](rows Rows) iter.Seq2[T, error] {
+// Iter streams rows as typed T values, lazily and early-stoppable, and closes
+// them when the loop ends. A driver goes on handing out the rows it has buffered
+// after ctx, the context the rows were queried with, is done; Iter does not: it
+// yields ctx's error in place of the next row and ends.
+func Iter[T any](ctx context.Context, rows Rows) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		defer func() { _ = rows.Close() }()
 		c, err := planFor[T]().cursor(rows)
@@ -257,6 +260,11 @@ func Iter[T any](rows Rows) iter.Seq2[T, error] {
 		for rows.Next() {
 			var v T
 			err := c.scan(reflect.ValueOf(&v).Elem())
+			if ctxErr := ctx.Err(); ctxErr != nil { // after the scan, which fails too once ctx is done
+				var z T
+				yield(z, ctxErr)
+				return
+			}
 			if !yield(v, err) {
 				return
 			}
