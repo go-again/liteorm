@@ -24,7 +24,7 @@ func TestUTCTimesBindsEveryTimeInUTC(t *testing.T) {
 		int64(7),
 	}
 	orig := append([]any(nil), args...)
-	got, err := runner{args: UTCTimes}.bind(args)
+	got, err := runner{args: UTCTimes}.bind("", args)
 	if err != nil {
 		t.Fatal(err)
 	}

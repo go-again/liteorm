@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -49,6 +50,16 @@ type Config struct {
 	// driver.Valuer has been replaced by its value by then (see Native). It must
 	// not modify the slice it is given.
 	Args func(args []any) []any
+	// ArgsFor, when set, rewrites the arguments Args returned, given the
+	// statement they are for; a backend uses it where the way to bind a value
+	// depends on its place in the statement. Like Args, it must not modify the
+	// slice.
+	ArgsFor func(query string, args []any) []any
+	// ReadTime, when set, returns the function that converts each time.Time read
+	// from a column of a database type, named as sql.ColumnType.DatabaseTypeName
+	// does, or nil to read the driver's value. It is asked once per column of a
+	// result.
+	ReadTime func(databaseType string) func(time.Time) time.Time
 	// Native, when set, reports whether the driver binds a driver.Valuer by its
 	// Go type rather than by its Value alone, such as a type it declares a
 	// parameter type for. The driver gets such an argument as it is; any other
@@ -124,29 +135,34 @@ type sqlQuerier interface {
 // normalizing driver errors. It resolves or refuses the arguments as
 // internal/invalidarg does, then rewrites them through args when set.
 type runner struct {
-	x      sqlQuerier
-	norm   NormalizeFunc
-	args   func([]any) []any
-	native func(driver.Valuer) bool
+	x        sqlQuerier
+	norm     NormalizeFunc
+	args     func([]any) []any
+	argsFor  func(string, []any) []any
+	native   func(driver.Valuer) bool
+	readTime func(string) func(time.Time) time.Time
 }
 
 func newRunner(x sqlQuerier, cfg Config) runner {
-	return runner{x: x, norm: cfg.normalize(), args: cfg.Args, native: cfg.Native}
+	return runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, readTime: cfg.ReadTime}
 }
 
-func (r runner) bind(args []any) ([]any, error) {
+func (r runner) bind(query string, args []any) ([]any, error) {
 	args, err := invalidarg.Resolve(args, r.native)
-	if err != nil {
-		return nil, err
+	if err != nil || len(args) == 0 {
+		return args, err
 	}
-	if r.args == nil || len(args) == 0 {
-		return args, nil
+	if r.args != nil {
+		args = r.args(args)
 	}
-	return r.args(args), nil
+	if r.argsFor != nil {
+		args = r.argsFor(query, args)
+	}
+	return args, nil
 }
 
 func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
-	args, err := r.bind(args)
+	args, err := r.bind(query, args)
 	if err != nil {
 		return nil, err
 	}
@@ -154,11 +170,11 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	if err != nil {
 		return nil, r.norm(err)
 	}
-	return &rowsAdapter{rows: rows, norm: r.norm}, nil
+	return &rowsAdapter{rows: rows, norm: r.norm, readTime: r.readTime}, nil
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
-	args, err := r.bind(args)
+	args, err := r.bind(query, args)
 	if err != nil {
 		return nil, err
 	}
@@ -362,12 +378,13 @@ func txOpts(d dialect.Dialect, o liteorm.TxOptions) (*sql.TxOptions, error) {
 }
 
 type rowsAdapter struct {
-	rows *sql.Rows
-	norm NormalizeFunc
+	rows     *sql.Rows
+	norm     NormalizeFunc
+	readTime func(string) func(time.Time) time.Time // Config.ReadTime
+	times    timeColumns                            // what readTime returned for these rows
 }
 
 func (r *rowsAdapter) Next() bool                 { return r.rows.Next() }
-func (r *rowsAdapter) Scan(dest ...any) error     { return r.rows.Scan(dest...) }
 func (r *rowsAdapter) Columns() ([]string, error) { return r.rows.Columns() }
 func (r *rowsAdapter) Close() error               { return r.rows.Close() }
 func (r *rowsAdapter) Err() error                 { return r.norm(r.rows.Err()) }
@@ -382,7 +399,7 @@ func (r *rowsAdapter) Values() ([]any, error) {
 	for i := range vals {
 		ptrs[i] = &vals[i]
 	}
-	if err := r.rows.Scan(ptrs...); err != nil {
+	if err := r.Scan(ptrs...); err != nil {
 		return nil, err
 	}
 	return vals, nil

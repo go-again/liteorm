@@ -2,6 +2,12 @@
 // (database/sql). It wires the MSSQL dialect (@pN placeholders, [bracket] quoting,
 // MERGE upsert, OUTPUT instead of RETURNING, OFFSET/FETCH pagination, SAVE
 // TRANSACTION savepoints) and normalizes mssql.Error numbers to liteorm sentinels.
+//
+// Open takes a DSN and OpenConnector a driver connector. SQL Server's datetime2,
+// datetime, smalldatetime, date and time columns have no zone. LiteORM stores a
+// time.Time in them as UTC and reads them as UTC; for a database that keeps local
+// time in them, open it with WithLocation, the counterpart of the loc parameter of
+// a MySQL DSN.
 package mssql
 
 import (
@@ -29,6 +35,7 @@ import (
 // sql.NullTime) — so a DATETIME2 column, which has no zone, stores the instant's
 // UTC wall clock and reads back as that instant in UTC, as on the other
 // backends. A DATETIMEOFFSET column stores the same instant with offset +00:00.
+// WithLocation is for a database whose zone-less columns hold local time.
 //
 // A connection is back at READ COMMITTED, SQL Server's default isolation level,
 // when a transaction begun with another TxOptions.IsoLevel ends.
@@ -63,15 +70,22 @@ func OpenConnector(ctx context.Context, c driver.Connector, opts ...liteorm.Opti
 	return liteorm.New(newPool(db), sqlgen.MSSQL, opts...), nil
 }
 
-// pool is the adapter of a database this package opened, which SQLDB knows it by.
-type pool struct{ *sqladapter.Pool }
+// pool is the adapter of a database this package opened, which SQLDB and
+// WithLocation know it by.
+type pool struct {
+	*sqladapter.Pool
+	zone *zone
+}
 
 func newPool(db *sql.DB) *pool {
-	return &pool{sqladapter.NewPool(db, sqladapter.Config{
+	z := &zone{}
+	return &pool{zone: z, Pool: sqladapter.NewPool(db, sqladapter.Config{
 		Dialect:        sqlgen.MSSQL,
 		Normalize:      normalizeError,
 		Check:          checkTx,
-		Args:           sqladapter.UTCTimes,
+		Args:           z.args,
+		ArgsFor:        z.wallClocks,
+		ReadTime:       z.readTime,
 		Native:         nativeValuer,
 		ResetIsolation: resetIsolation,
 	})}
