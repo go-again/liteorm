@@ -11,7 +11,7 @@ import (
 )
 
 // textArray scans itself, so the model says nothing about what it holds.
-type textArray struct{ vals []string }
+type textArray struct{}
 
 func (*textArray) Scan(any) error { return nil }
 
