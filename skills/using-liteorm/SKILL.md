@@ -109,6 +109,8 @@ err = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 3}, func(tx *li
 })
 ```
 
+`liteorm.TransactionValue(ctx, db, func(tx *liteorm.BoundTx) (R, error) {…}) (R, error)` and `liteorm.TransactionRetryValue` are the same helpers for a function that returns a value: you get it once the transaction has committed, and the zero `R` with any error.
+
 Or drive it by hand:
 
 ```go
