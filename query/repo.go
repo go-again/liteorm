@@ -216,7 +216,7 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 		return zero, fmt.Errorf("query: Get on %T needs %d primary-key value(s), got %d", zero, len(pks), len(keys))
 	}
 	q := Select[T](r.sess)
-	for _, e := range sqlgen.EqExprs(r.sess.Dialect(), pks, keys) {
+	for _, e := range sqlgen.EqExprs(r.sess.Dialect(), pks, scan.MarkArgs[T](r.sess.Dialect(), pks, keys)) {
 		q = q.Where(e.SQL, e.Args...)
 	}
 	return q.First(ctx)
@@ -248,7 +248,7 @@ func (r *Repo[T]) Update(ctx context.Context, v *T) error {
 	up := sqlgen.Update{
 		Table: tableName[T](),
 		Set:   set,
-		Where: sqlgen.EqExprs(d, pks, scan.Values(v, pks)),
+		Where: sqlgen.EqExprs(d, pks, scan.MarkArgs[T](d, pks, scan.Values(v, pks))),
 	}
 	q, args, err := up.Build(d)
 	if err != nil {
@@ -273,7 +273,7 @@ func (r *Repo[T]) Delete(ctx context.Context, keys ...any) error {
 		return fmt.Errorf("query: Delete on %T needs %d primary-key value(s), got %d", zero, len(pks), len(keys))
 	}
 	d := r.sess.Dialect()
-	del := sqlgen.Delete{Table: tableName[T](), Where: sqlgen.EqExprs(d, pks, keys)}
+	del := sqlgen.Delete{Table: tableName[T](), Where: sqlgen.EqExprs(d, pks, scan.MarkArgs[T](d, pks, keys))}
 	q, args, err := del.Build(d)
 	if err != nil {
 		return err

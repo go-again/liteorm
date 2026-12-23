@@ -251,6 +251,6 @@ func (r *Repo[T]) FindInBatches(ctx context.Context, batchSize int, fn func(batc
 		}
 		limit -= len(batch)
 		last := batch[len(batch)-1]
-		cursor = scan.Values(&last, []string{pkCol})[0]
+		cursor = scan.MarkArg[T](r.sess.Dialect(), pkCol, scan.Values(&last, []string{pkCol})[0])
 	}
 }

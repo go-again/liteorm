@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"testing"
 	"time"
+
+	"liteorm.org/internal/typedarg"
 )
 
 func TestUTCTimesBindsEveryTimeInUTC(t *testing.T) {
@@ -47,6 +49,19 @@ func TestUTCTimesBindsEveryTimeInUTC(t *testing.T) {
 		if got[i] != args[i] {
 			t.Errorf("arg %d (%T) = %#v, want it unchanged", i, args[i], got[i])
 		}
+	}
+
+	marked := []any{typedarg.Arg{Kind: typedarg.DateTime, V: at}, typedarg.Arg{Kind: typedarg.VarChar, V: "x"}}
+	out := UTCTimes(marked)
+	if m, ok := out[0].(typedarg.Arg); !ok || m.Kind != typedarg.DateTime || m.V != any(at.UTC()) {
+		t.Errorf("a marked time bound as %#v, want it marked and in UTC", out[0])
+	}
+	if out[1] != marked[1] || marked[0].(typedarg.Arg).V != any(at) {
+		t.Errorf("UTCTimes = %#v from %#v, want the string unchanged and its input too", out, marked)
+	}
+	out = RewriteTimes(marked, func(time.Time) (any, bool) { return "text", true })
+	if out[0] != "text" {
+		t.Errorf("a marked time rewritten to a string = %#v, want the string", out[0])
 	}
 
 	utc := []any{at.UTC(), "x"}
