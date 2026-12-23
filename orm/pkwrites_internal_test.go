@@ -88,7 +88,7 @@ func TestKeyedWriteStatements(t *testing.T) {
 			`DELETE FROM [wr_softs] WHERE [id] = @p1 [7]`,
 			`UPDATE [wr_softs] SET [deleted_at] = @p1 WHERE [id] = @p2 [<nil> 7]`,
 			`SELECT [pk_soft_pairs].[tenant], [pk_soft_pairs].[code], [pk_soft_pairs].[name], [pk_soft_pairs].[deleted_at] FROM [pk_soft_pairs] WHERE [deleted_at] IS NULL AND [tenant] = @p1 AND [code] = @p2 ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY [1 c]`,
-			`SELECT count(*) FROM [pk_soft_pairs] WHERE [tenant] = @p1 AND [code] = @p2 [1 c]`,
+			`SELECT COUNT_BIG(*) FROM [pk_soft_pairs] WHERE [tenant] = @p1 AND [code] = @p2 [1 c]`,
 			`INSERT INTO [pk_soft_pairs] ([tenant], [code], [name], [deleted_at]) VALUES (@p1, @p2, @p3, @p4) [1 c n <nil>]`,
 			`UPDATE [pk_soft_pairs] SET [deleted_at] = @p1 WHERE [tenant] = @p2 AND [code] = @p3 AND [deleted_at] IS NULL [<now> 1 c]`,
 			`DELETE FROM [pk_soft_pairs] WHERE [tenant] = @p1 AND [code] = @p2 [1 c]`,

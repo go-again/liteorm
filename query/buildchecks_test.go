@@ -179,7 +179,7 @@ func TestCountWrapper(t *testing.T) {
 		t.Fatalf("Count = %d, %v", n, err)
 	}
 	want := `WITH [c] AS (SELECT [users].[id], [users].[name], [users].[age], [users].[email] FROM [users] WHERE [age] > @p1) ` +
-		`SELECT count(*) FROM (SELECT DISTINCT [c].[id], [c].[name], [c].[age], [c].[email] FROM [c] WHERE [name] <> @p2) AS [_cnt]`
+		`SELECT COUNT_BIG(*) FROM (SELECT DISTINCT [c].[id], [c].[name], [c].[age], [c].[email] FROM [c] WHERE [name] <> @p2) AS [_cnt]`
 	if f.queries[0] != want {
 		t.Errorf("Count ran\n%s\nwant\n%s", f.queries[0], want)
 	}
@@ -191,7 +191,7 @@ func TestCountWrapper(t *testing.T) {
 	if _, err := Select[tuser](f).Distinct().Project("users.id", `"t"."id"`, "count(*)", "age AS a", "[x]").Count(ctx); err != nil {
 		t.Fatal(err)
 	}
-	want = `SELECT count(*) FROM (SELECT DISTINCT users.id AS [_c1], "t"."id" AS [_c2], count(*), age AS a, [x] AS [_c5] FROM [users]) AS [_cnt]`
+	want = `SELECT COUNT_BIG(*) FROM (SELECT DISTINCT users.id AS [_c1], "t"."id" AS [_c2], count(*), age AS a, [x] AS [_c5] FROM [users]) AS [_cnt]`
 	if f.queries[0] != want {
 		t.Errorf("Count ran\n%s\nwant\n%s", f.queries[0], want)
 	}
