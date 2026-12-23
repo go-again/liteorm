@@ -20,7 +20,7 @@ cs, err := changeset.Capture(ctx, db, []string{"users", "orders"},
 )
 ```
 
-On a local database, rows the function leaves open are closed when it returns, and a transaction it leaves open is rolled back: `Capture` then returns an error and no changeset.
+Rows the function leaves open are closed when it returns, and a transaction it leaves open is rolled back: `Capture` then returns an error and no changeset.
 
 Pass an empty (or nil) table slice to record every table that has a primary key. The returned `cs` is a `[]byte` you can store, send over a wire, or apply elsewhere.
 

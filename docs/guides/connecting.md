@@ -102,6 +102,8 @@ db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname?tls=true")
 
 `Open` also always turns on `parseTime` (overriding `parseTime=false`), so `DATETIME` and `TIMESTAMP` columns scan into `time.Time`. The driver's `loc` option is the zone a `time.Time` is converted to when written and the zone a stored value is read back in; it defaults to UTC. Keep that default: the stored wall clock is then the instant, whatever the zone of the process or of the value you write. With `loc=Local`, the stored values depend on the zone of the process that wrote them.
 
+**MariaDB** uses the same package and DSN. `Open` asks the server what it supports and picks the SQL to match; see [MariaDB](../reference/backends.md#mariadb) for what it lacks.
+
 ## SQL Server
 
 The SQL Server backend runs over go-mssqldb via `database/sql`. The DSN is a `sqlserver://` URL:

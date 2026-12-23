@@ -3,14 +3,10 @@ package conformance_test
 import (
 	"context"
 	"database/sql"
-	"os"
-	"strings"
 	"testing"
 	"time"
 
 	liteorm "liteorm.org"
-	"liteorm.org/conformance"
-	"liteorm.org/dialect/mysql"
 	"liteorm.org/orm"
 	"liteorm.org/query"
 )
@@ -36,24 +32,13 @@ func TestZeroTimeAllBackends(t *testing.T) {
 // TestZeroTimeMySQLOptions: the round trip holds whatever zone the DSN's loc
 // names, on either side of UTC, and with arguments interpolated by the driver.
 func TestZeroTimeMySQLOptions(t *testing.T) {
-	dsn := os.Getenv("LITEORM_MYSQL_DSN")
-	if dsn == "" {
-		t.Skipf("set LITEORM_MYSQL_DSN to run the %s zero-time scenario", conformance.BackendMySQL)
-	}
-	sep := "?"
-	if strings.Contains(dsn, "?") {
-		sep = "&"
-	}
-	for _, opt := range []string{"loc=Asia%2FTokyo", "loc=America%2FNew_York", "interpolateParams=true"} {
-		t.Run(opt, func(t *testing.T) {
-			db, err := mysql.Open(t.Context(), dsn+sep+opt)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = db.Close() }()
-			zeroTimeRoundTrip(t, db)
-		})
-	}
+	eachMySQLServer(t, func(t *testing.T, dsn string) {
+		for _, opt := range []string{"loc=Asia%2FTokyo", "loc=America%2FNew_York", "interpolateParams=true"} {
+			t.Run(opt, func(t *testing.T) {
+				zeroTimeRoundTrip(t, openMySQLServer(t, withDSNOption(dsn, opt)))
+			})
+		}
+	})
 }
 
 func zeroTimeRoundTrip(t *testing.T, db *liteorm.DB) {

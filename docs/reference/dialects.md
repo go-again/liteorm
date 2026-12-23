@@ -78,6 +78,7 @@ A dialect advertises a bitset of optional capabilities. The query builder consul
 - **Array** — native array column type and its operators (Postgres).
 - **RowLocking** — `SELECT … FOR UPDATE` / `FOR SHARE`, with `SKIP LOCKED` / `NOWAIT` (Postgres, MySQL). SQLite has no row locks, and SQL Server locks through table hints, so neither sets it.
 - **CompoundRowLock** — a row lock on a whole `UNION` compound, which locks the rows of every arm (MySQL). Postgres rejects one, so there it is a build error.
+- **LockInShareMode** — a shared row lock is spelled `LOCK IN SHARE MODE` instead of `FOR SHARE` (MariaDB, MySQL before 8.0). `ForShare()` renders the server's spelling; `mysql.Open` detects it.
 - **DistinctOn** — `SELECT DISTINCT ON (cols)` (Postgres).
 - **IntersectExcept** — the `INTERSECT` and `EXCEPT` set operators (SQLite, Postgres, SQL Server; MySQL has them only from 8.0.31, so the flag is off there).
 - **Lateral** — a `LATERAL` join, whose subquery may reference columns of earlier `FROM` items (Postgres).

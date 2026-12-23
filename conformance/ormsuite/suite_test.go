@@ -19,7 +19,7 @@ import (
 )
 
 // DB is the backend under test, for the test that called useDB. SQLite is the
-// default; set LITEORM_DIALECT=postgres|mysql|mssql with the matching DSN env to
+// default; set LITEORM_DIALECT=postgres|mysql|mariadb|mssql with the matching DSN env to
 // run the whole suite against a server database instead.
 var DB *liteorm.DB
 
@@ -79,6 +79,9 @@ func openDB() (*liteorm.DB, conformance.BackendID, func() error, error) {
 		return db, id, db.Close, err
 	case conformance.BackendMySQL:
 		db, err := mysql.Open(ctx, mustDSN("LITEORM_MYSQL_DSN"))
+		return db, id, db.Close, err
+	case conformance.BackendMariaDB:
+		db, err := mysql.Open(ctx, mustDSN("LITEORM_MARIADB_DSN"))
 		return db, id, db.Close, err
 	case conformance.BackendMSSQL:
 		db, err := mssql.Open(ctx, mustDSN("LITEORM_MSSQL_DSN"))

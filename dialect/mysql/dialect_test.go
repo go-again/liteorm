@@ -4,50 +4,83 @@ import (
 	"errors"
 	"testing"
 
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/sqlgen"
 )
 
-func TestDialectFor(t *testing.T) {
-	cases := []struct {
-		hasExpression bool
-		version       string
-		functional    bool
-	}{
-		{true, "8.0.36", true},
-		{false, "8.0.12", false},
-		{false, "5.7.44-log", false},
-		{false, "10.11.6-MariaDB-0+deb12u1", false},
-		{true, "11.4.2-MariaDB", false}, // MariaDB has no functional key parts either way
+func answer(v bool) func() (bool, error) { return func() (bool, error) { return v, nil } }
+
+func refuse(err error) func() (bool, error) { return func() (bool, error) { return false, err } }
+
+// servers are the answers of the servers the package supports.
+var servers = map[string]probes{
+	"MySQL 8.0.13+": {functionalIndexes: answer(true), forShare: refuse(errNotAsked), jsonType: refuse(errNotAsked)},
+	"MySQL 8.0.12":  {functionalIndexes: answer(false), forShare: answer(true), jsonType: answer(true)},
+	"MySQL 5.7":     {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(true)},
+	"MariaDB":       {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(false)},
+}
+
+var errNotAsked = errors.New("a server with functional indexes needs no further probe")
+
+// Each server gets a dialect with the features it has: the spelling of a shared
+// lock, functional indexes, and whether json and longtext are one column type.
+func TestProbeDialect(t *testing.T) {
+	want := map[string]struct{ functional, shareMode, jsonIsText bool }{
+		"MySQL 8.0.13+": {functional: true},
+		"MySQL 8.0.12":  {},
+		"MySQL 5.7":     {shareMode: true},
+		"MariaDB":       {shareMode: true, jsonIsText: true},
 	}
-	for _, c := range cases {
-		d := dialectFor(c.hasExpression, c.version)
-		if got := d.Features().Has(dialect.FeatFunctionalIndex); got != c.functional {
-			t.Errorf("dialectFor(%v, %q): functional indexes = %v, want %v", c.hasExpression, c.version, got, c.functional)
+	for name, p := range servers {
+		d, err := probeDialect(p)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		f, w := d.Features(), want[name]
+		if got := f.Has(dialect.FeatFunctionalIndex); got != w.functional {
+			t.Errorf("%s: functional indexes = %v, want %v", name, got, w.functional)
+		}
+		if got := f.Has(dialect.FeatLockInShareMode); got != w.shareMode {
+			t.Errorf("%s: LOCK IN SHARE MODE = %v, want %v", name, got, w.shareMode)
+		}
+		c := d.(dialect.ColumnTypeCanonicalizer)
+		json, _ := c.CanonicalColumnType("json")
+		text, _ := c.CanonicalColumnType("longtext")
+		if got := json == text; got != w.jsonIsText {
+			t.Errorf("%s: json is longtext = %v, want %v", name, got, w.jsonIsText)
 		}
 		if d.Name() != "mysql" {
-			t.Errorf("dialectFor(%v, %q).Name() = %q", c.hasExpression, c.version, d.Name())
+			t.Errorf("%s: Name() = %q", name, d.Name())
 		}
 	}
-	if dialectFor(true, "8.0.36") != sqlgen.MySQL {
+	if d, _ := probeDialect(servers["MySQL 8.0.13+"]); d != sqlgen.MySQL {
 		t.Error("a modern MySQL server should get the default MySQL dialect")
 	}
 }
 
-// A failed capability probe falls back to the variant without functional
-// indexes instead of failing Open.
+// A failed probe leaves its feature out and is reported, without failing Open or
+// keeping the other probes from being asked.
 func TestProbeDialectFallsBack(t *testing.T) {
 	refused := errors.New("SELECT command denied")
-	d, err := probeDialect(func(...any) error { return refused })
+	d, err := probeDialect(probes{functionalIndexes: refuse(refused), forShare: answer(true), jsonType: answer(true)})
 	if !errors.Is(err, refused) || d != sqlgen.MySQLWithoutFunctionalIndexes {
-		t.Errorf("probeDialect after a failed probe = %v, %v; want the variant without functional indexes and the error", d, err)
+		t.Errorf("after a failed functional-index probe = %+v, %v; want the variant without functional indexes and the error", d, err)
 	}
-	d, err = probeDialect(func(dest ...any) error {
-		*dest[0].(*int), *dest[1].(*string) = 1, "8.0.36"
-		return nil
-	})
-	if err != nil || d != sqlgen.MySQL {
-		t.Errorf("probeDialect on MySQL 8.0.36 = %v, %v; want sqlgen.MySQL", d, err)
+	d, err = probeDialect(probes{functionalIndexes: answer(false), forShare: refuse(refused), jsonType: refuse(refused)})
+	if !errors.Is(err, refused) || d != sqlgen.MySQLFor(sqlgen.MySQLServer{NoFunctionalIndexes: true, NoForShare: true, NoJSONType: true}) {
+		t.Errorf("after failed lock and JSON probes = %+v, %v; want a dialect without either and the error", d, err)
+	}
+}
+
+// Only the server error a probe expects says that the feature is missing.
+func TestLacks(t *testing.T) {
+	down := errors.New("connection refused")
+	denied := &mysqldriver.MySQLError{Number: 1142}
+	for _, c := range []struct{ err, want error }{{&mysqldriver.MySQLError{Number: erParseError}, nil}, {denied, denied}, {down, down}} {
+		if ok, err := lacks(c.err, erParseError); ok || !errors.Is(err, c.want) {
+			t.Errorf("lacks(%v) = %v, %v; want false, %v", c.err, ok, err, c.want)
+		}
 	}
 }
 

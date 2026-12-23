@@ -91,6 +91,10 @@ func TestAdoptPreviousTableMySQL(t *testing.T) {
 	adoptScenario(t, db)
 }
 
+func TestAdoptPreviousTableMariaDB(t *testing.T) {
+	adoptScenario(t, openMariaDB(t))
+}
+
 func TestAdoptPreviousTableMSSQL(t *testing.T) {
 	dsn := os.Getenv("LITEORM_MSSQL_DSN")
 	if dsn == "" {

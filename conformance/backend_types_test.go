@@ -11,24 +11,60 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
+	"liteorm.org/conformance"
 	"liteorm.org/dialect/mysql"
 	"liteorm.org/orm"
 	"liteorm.org/query"
 )
 
-// openMySQL opens LITEORM_MYSQL_DSN, skipping the test when it is unset.
-func openMySQL(t *testing.T) *liteorm.DB {
+// openMariaDB opens LITEORM_MARIADB_DSN, skipping the test when it is unset.
+func openMariaDB(t *testing.T, opts ...liteorm.Option) *liteorm.DB {
 	t.Helper()
-	dsn := os.Getenv("LITEORM_MYSQL_DSN")
+	dsn := os.Getenv("LITEORM_MARIADB_DSN")
 	if dsn == "" {
-		t.Skip("set LITEORM_MYSQL_DSN to run the MySQL scenario")
+		t.Skip("set LITEORM_MARIADB_DSN to run the MariaDB scenario")
 	}
-	db, err := mysql.Open(context.Background(), dsn)
+	return openMySQLServer(t, dsn, opts...)
+}
+
+// openMySQLServer opens the MySQL or MariaDB server at dsn and closes it with
+// the test.
+func openMySQLServer(t *testing.T, dsn string, opts ...liteorm.Option) *liteorm.DB {
+	t.Helper()
+	db, err := mysql.Open(context.Background(), dsn, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	return db
+}
+
+// eachMySQLServer runs fn as a subtest with the DSN of the MySQL and of the
+// MariaDB server, for what the mysql package's DSN or the information_schema of
+// both decides. It skips the test when neither DSN is set.
+func eachMySQLServer(t *testing.T, fn func(t *testing.T, dsn string)) {
+	t.Helper()
+	ran := false
+	for _, s := range []struct {
+		id  conformance.BackendID
+		env string
+	}{{conformance.BackendMySQL, "LITEORM_MYSQL_DSN"}, {conformance.BackendMariaDB, "LITEORM_MARIADB_DSN"}} {
+		if dsn := os.Getenv(s.env); dsn != "" {
+			ran = true
+			t.Run(string(s.id), func(t *testing.T) { fn(t, dsn) })
+		}
+	}
+	if !ran {
+		t.Skip("set LITEORM_MYSQL_DSN or LITEORM_MARIADB_DSN to run the scenario")
+	}
+}
+
+// withDSNOption adds a driver option (name=value) to a MySQL DSN.
+func withDSNOption(dsn, option string) string {
+	if strings.Contains(dsn, "?") {
+		return dsn + "&" + option
+	}
+	return dsn + "?" + option
 }
 
 // mysqlColumnTypes returns column name → information_schema COLUMN_TYPE.
@@ -63,24 +99,16 @@ func (btEvent) TableName() string { return "bt_events" }
 // TestMySQLOpenForcesParseTime opens MySQL with parseTime=false in the DSN: a
 // time.Time column still scans, because Open always enables parseTime.
 func TestMySQLOpenForcesParseTime(t *testing.T) {
-	dsn := os.Getenv("LITEORM_MYSQL_DSN")
-	if dsn == "" {
-		t.Skip("set LITEORM_MYSQL_DSN to run the MySQL scenario")
-	}
+	eachMySQLServer(t, openForcesParseTime)
+}
+
+func openForcesParseTime(t *testing.T, dsn string) {
 	ctx := context.Background()
-	dsn = strings.NewReplacer("parseTime=true", "parseTime=false").Replace(dsn)
+	dsn = strings.ReplaceAll(dsn, "parseTime=true", "parseTime=false")
 	if !strings.Contains(dsn, "parseTime=false") {
-		if strings.Contains(dsn, "?") {
-			dsn += "&parseTime=false"
-		} else {
-			dsn += "?parseTime=false"
-		}
+		dsn = withDSNOption(dsn, "parseTime=false")
 	}
-	db, err := mysql.Open(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := openMySQLServer(t, dsn)
 	execAll(t, db, "DROP TABLE IF EXISTS bt_events")
 	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS bt_events") })
 	if err := orm.AutoMigrate[btEvent](ctx, db); err != nil {
@@ -113,8 +141,12 @@ func (btBlob) TableName() string { return "bt_blobs" }
 // table whose columns are the narrower DATETIME and BLOB, AutoMigrate leaves
 // them as they are, and Diff reports each as a changed column.
 func TestMySQLTimeAndBytesColumnTypes(t *testing.T) {
+	eachMySQLServer(t, timeAndBytesColumnTypes)
+}
+
+func timeAndBytesColumnTypes(t *testing.T, dsn string) {
 	ctx := context.Background()
-	db := openMySQL(t)
+	db := openMySQLServer(t, dsn)
 	execAll(t, db, "DROP TABLE IF EXISTS bt_blobs")
 	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS bt_blobs") })
 

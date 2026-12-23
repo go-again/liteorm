@@ -101,7 +101,8 @@ type CompoundTerm struct {
 	Select Select
 }
 
-// LockStrength is the strength of a row lock, the keyword after FOR.
+// LockStrength is the strength of a row lock, the keyword after FOR (see
+// appendLock for the other spelling of a shared lock).
 type LockStrength string
 
 // The row-lock strengths.
@@ -290,7 +291,7 @@ func (s Select) anyRecursive() bool {
 func (s Select) appendSelect(b []byte, args []any, d dialect.Dialect, n *int) ([]byte, []any) {
 	if len(s.Union) == 0 {
 		b, args = s.appendCore(b, args, d, n)
-		return appendLock(s.appendTail(b, d), s.Lock), args
+		return appendLock(s.appendTail(b, d), d, s.Lock), args
 	}
 	b, args = s.appendArm(b, args, d, n, s.Lock)
 	for _, u := range s.Union {
@@ -317,7 +318,7 @@ func (s Select) appendArm(b []byte, args []any, d dialect.Dialect, n *int, lock 
 	}
 	b = append(b, '(')
 	b, args = s.appendCore(b, args, d, n)
-	return append(appendLock(b, lock), ')'), args
+	return append(appendLock(b, d, lock), ')'), args
 }
 
 // appendCore renders SELECT…HAVING (the part each compound arm carries) using
@@ -418,15 +419,20 @@ func (s Select) appendTail(b []byte, d dialect.Dialect) []byte {
 	return appendLimitOffset(b, d, s.HasLimit, s.Limit, s.HasOffset, s.Offset)
 }
 
-// appendLock renders FOR UPDATE / FOR SHARE [SKIP LOCKED | NOWAIT]. Dialect
-// support is gated by the builder (FeatRowLocking), so this only renders for a
-// dialect that accepts the syntax.
-func appendLock(b []byte, lock *Lock) []byte {
+// appendLock renders FOR UPDATE / FOR SHARE [SKIP LOCKED | NOWAIT], with FOR
+// SHARE as LOCK IN SHARE MODE under FeatLockInShareMode. Dialect support is gated
+// by the builder (FeatRowLocking), so this only renders for a dialect that
+// accepts the syntax.
+func appendLock(b []byte, d dialect.Dialect, lock *Lock) []byte {
 	if lock == nil {
 		return b
 	}
-	b = append(b, " FOR "...)
-	b = append(b, lock.Strength...)
+	if lock.Strength == LockShare && d.Features().Has(dialect.FeatLockInShareMode) {
+		b = append(b, " LOCK IN SHARE MODE"...)
+	} else {
+		b = append(b, " FOR "...)
+		b = append(b, lock.Strength...)
+	}
 	switch lock.Wait {
 	case LockNoWait:
 		b = append(b, " NOWAIT"...)

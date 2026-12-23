@@ -32,6 +32,7 @@ func singleConnBackends(t *testing.T, opts ...liteorm.Option) []liveDB {
 		{conformance.BackendSQLite, filepath.Join(t.TempDir(), "single.db"), sqlite.Open},
 		{conformance.BackendPostgres, os.Getenv("LITEORM_PG_DSN"), postgres.Open},
 		{conformance.BackendMySQL, os.Getenv("LITEORM_MYSQL_DSN"), mysql.Open},
+		{conformance.BackendMariaDB, os.Getenv("LITEORM_MARIADB_DSN"), mysql.Open},
 		{conformance.BackendMSSQL, os.Getenv("LITEORM_MSSQL_DSN"), mssql.Open},
 	} {
 		if b.dsn == "" {
@@ -60,13 +61,16 @@ func sessionIsolation(t *testing.T, id conformance.BackendID, db *liteorm.DB) st
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	const innodbLevel = "SELECT trx_isolation_level FROM information_schema.innodb_trx WHERE trx_mysql_thread_id = CONNECTION_ID()"
+	innodb := id == conformance.BackendMySQL || id == conformance.BackendMariaDB
 	query := map[conformance.BackendID]string{
 		conformance.BackendSQLite:   "SELECT 'read_uncommitted=' || read_uncommitted FROM pragma_read_uncommitted",
 		conformance.BackendPostgres: "SELECT current_setting('transaction_isolation')",
-		conformance.BackendMySQL:    "SELECT trx_isolation_level FROM information_schema.innodb_trx WHERE trx_mysql_thread_id = CONNECTION_ID()",
+		conformance.BackendMySQL:    innodbLevel,
+		conformance.BackendMariaDB:  innodbLevel,
 		conformance.BackendMSSQL:    "SELECT CAST(transaction_isolation_level AS VARCHAR(10)) FROM sys.dm_exec_sessions WHERE session_id = @@SPID",
 	}[id]
-	if id == conformance.BackendMySQL {
+	if innodb {
 		// InnoDB lists a transaction once it has read a table.
 		if err := scanOne(ctx, tx, "SELECT COUNT(*) FROM isolation_rows", new(int)); err != nil {
 			t.Fatal(err)
@@ -75,7 +79,7 @@ func sessionIsolation(t *testing.T, id conformance.BackendID, db *liteorm.DB) st
 	var level string
 	err = scanOne(ctx, tx, query, &level)
 	for range 10 {
-		if id != conformance.BackendMySQL || !errors.Is(err, liteorm.ErrNoRows) {
+		if !innodb || !errors.Is(err, liteorm.ErrNoRows) {
 			break
 		}
 		// innodb_trx is a cached view, refreshed when unread for 100ms.
@@ -157,7 +161,7 @@ func TestIsolationLevelEndsWithTheTransaction(t *testing.T) {
 func TestCommitAfterContextDone(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range singleConnBackends(t) {
-		if b.id != conformance.BackendMySQL && b.id != conformance.BackendMSSQL {
+		if b.id == conformance.BackendSQLite || b.id == conformance.BackendPostgres {
 			continue
 		}
 		t.Run(string(b.id), func(t *testing.T) {

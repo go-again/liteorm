@@ -2,6 +2,8 @@ package changeset_test
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
 	"liteorm.org/dialect/sqlite/changeset"
+	"liteorm.org/dialect/sqlite/internal/remotefake"
 	"liteorm.org/query"
 )
 
@@ -160,41 +163,119 @@ func TestConcat(t *testing.T) {
 	}
 }
 
-// TestCapture_ReportsTransactionLeftOpen: a transaction the callback left open
-// is rolled back, so Capture reports it and returns no changeset of the changes
-// that were lost.
-func TestCapture_ReportsTransactionLeftOpen(t *testing.T) {
+// TestCapture_EndsWhatIsLeftOpen: Capture returns whatever its function left
+// open on the connection, on a local and on a remote session. It closes rows and
+// returns the changeset; it rolls back a transaction, whose changes are lost, and
+// returns an error and no changeset. The function's own error comes first. A
+// one-connection pool is usable afterwards, with no capture left on it.
+func TestCapture_EndsWhatIsLeftOpen(t *testing.T) {
 	ctx := context.Background()
-	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "open.db"))
+	errOwn := errors.New("the function's own error")
+	insert := func(ctx context.Context, s liteorm.Session) error {
+		_, err := s.ExecContext(ctx, "INSERT INTO t (v) VALUES ('captured')")
+		return err
+	}
+	begin := func(ctx context.Context, s liteorm.Session) error {
+		tx, err := s.(*liteorm.DB).Begin(ctx)
+		if err != nil {
+			return err
+		}
+		return insert(ctx, tx)
+	}
+	sessions := map[string]func(t *testing.T) (*liteorm.DB, *remotefake.Server){
+		"local": func(t *testing.T) (*liteorm.DB, *remotefake.Server) {
+			db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "open.db"), liteorm.WithPool(1, 1, 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return db, nil
+		},
+		"remote": func(t *testing.T) (*liteorm.DB, *remotefake.Server) {
+			sdb, srv, err := remotefake.Open(filepath.Join(t.TempDir(), "open.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return sqlite.WrapDB(sdb, liteorm.WithPool(1, 1, 0)), srv
+		},
+	}
+	for name, tc := range map[string]struct {
+		fn      func(ctx context.Context, s liteorm.Session) error
+		wantErr bool
+		wantIs  error
+		rows    int64 // in t afterwards, which starts with one
+	}{
+		"nothing": {fn: insert, rows: 2},
+		"rows": {fn: func(ctx context.Context, s liteorm.Session) error {
+			if err := insert(ctx, s); err != nil {
+				return err
+			}
+			rows, err := s.QueryContext(ctx, "SELECT v FROM t")
+			if err == nil && !rows.Next() {
+				err = errors.New("no row to hold open")
+			}
+			return err
+		}, rows: 2},
+		"transaction": {fn: begin, wantErr: true, rows: 1},
+		"transaction and an error": {fn: func(ctx context.Context, s liteorm.Session) error {
+			return errors.Join(begin(ctx, s), errOwn)
+		}, wantErr: true, wantIs: errOwn, rows: 1},
+	} {
+		for kind, open := range sessions {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				db, srv := open(t)
+				for _, q := range []string{"CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)", "INSERT INTO t (v) VALUES ('seed')"} {
+					if _, err := db.ExecContext(ctx, q); err != nil {
+						t.Fatal(err)
+					}
+				}
+				type result struct {
+					cs  []byte
+					err error
+				}
+				done := make(chan result, 1)
+				var used liteorm.Session
+				go func() {
+					cs, err := changeset.Capture(ctx, db, nil, func(ctx context.Context, s liteorm.Session) error {
+						used = s
+						return tc.fn(ctx, s)
+					})
+					done <- result{cs, err}
+				}()
+				select {
+				case r := <-done:
+					if (r.err != nil) != tc.wantErr || (len(r.cs) == 0) != tc.wantErr || !errors.Is(r.err, tc.wantIs) && tc.wantIs != nil {
+						t.Errorf("Capture = %d bytes, %v; want an error: %v (matching %v), and a changeset only without one", len(r.cs), r.err, tc.wantErr, tc.wantIs)
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatal("Capture did not return")
+				}
+				if _, err := used.ExecContext(ctx, "DELETE FROM t"); !errors.Is(err, sql.ErrConnDone) {
+					t.Errorf("the session after Capture: %v, want sql.ErrConnDone", err)
+				}
+				if srv != nil && srv.Capturing() != 0 {
+					t.Errorf("%d connections left capturing", srv.Capturing())
+				}
+				if _, err := db.ExecContext(ctx, "UPDATE t SET v = v"); err != nil {
+					t.Errorf("write on the pool after Capture: %v", err)
+				}
+				if n := countRows(t, db); n != tc.rows {
+					t.Errorf("%d rows after Capture, want %d", n, tc.rows)
+				}
+				_ = db.Close()
+			})
+		}
+	}
+}
+
+func countRows(t *testing.T, db *liteorm.DB) int64 {
+	t.Helper()
+	n, err := query.Select[leftRow](db).Count(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)"); err != nil {
-		t.Fatal(err)
-	}
-	type result struct {
-		cs  []byte
-		err error
-	}
-	done := make(chan result, 1)
-	go func() {
-		cs, err := changeset.Capture(ctx, db, nil, func(ctx context.Context, s liteorm.Session) error {
-			tx, err := s.(*liteorm.DB).Begin(ctx)
-			if err != nil {
-				return err
-			}
-			_, err = tx.ExecContext(ctx, "INSERT INTO t (v) VALUES ('lost')")
-			return err
-		})
-		done <- result{cs, err}
-	}()
-	select {
-	case r := <-done:
-		if r.err == nil || r.cs != nil {
-			t.Errorf("Capture = %d bytes, %v; want no changeset and an error", len(r.cs), r.err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("Capture did not return")
-	}
-	_ = db.Close()
+	return n
 }
+
+type leftRow struct{ ID int64 }
+
+func (leftRow) TableName() string { return "t" }

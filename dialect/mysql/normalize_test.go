@@ -21,6 +21,7 @@ func TestNormalizeError(t *testing.T) {
 		{3819, liteorm.ErrCheck},
 		{4025, liteorm.ErrCheck},
 		{1213, liteorm.ErrDeadlock},
+		{1020, liteorm.ErrSerialization},
 		{1205, liteorm.ErrLockTimeout},
 		{3572, liteorm.ErrLockTimeout},
 		{1792, liteorm.ErrReadOnly},

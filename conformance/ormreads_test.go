@@ -196,6 +196,10 @@ func TestORMReadsMySQL(t *testing.T) {
 	ormReadScenarios(t, db)
 }
 
+func TestORMReadsMariaDB(t *testing.T) {
+	ormReadScenarios(t, openMariaDB(t))
+}
+
 func TestORMReadsMSSQL(t *testing.T) {
 	dsn := os.Getenv("LITEORM_MSSQL_DSN")
 	if dsn == "" {

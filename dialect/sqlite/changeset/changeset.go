@@ -16,6 +16,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -120,8 +121,9 @@ func (a ConflictAction) driverAction() gosqlite.ConflictAction {
 // do not operate on the pinned capture handle (this holds for local and remote
 // sessions alike).
 //
-// fn ends the transactions it begins. On a local database one it left open is
-// rolled back, and Capture then returns an error and no changeset.
+// fn ends the transactions it begins. One it left open is rolled back, and Capture
+// then returns an error and no changeset; rows it left open are closed. Using the
+// session after fn has returned is an error wrapping sql.ErrConnDone.
 func Capture(ctx context.Context, sess liteorm.Session, tables []string, fn func(ctx context.Context, s liteorm.Session) error) (cs []byte, err error) {
 	db, remote, err := remoteOf(sess)
 	if err != nil {
@@ -297,12 +299,17 @@ func observeOptions(sess liteorm.Session) []liteorm.Option {
 	}
 }
 
+// errOpenTx reports a transaction the function of a remote capture did not end.
+var errOpenTx = errors.New("changeset: the Capture function returned without ending a transaction it began, which was rolled back")
+
 // endCaptureTimeout bounds the EndCapture that closes a remote capture.
 const endCaptureTimeout = 5 * time.Second
 
 // captureRemote pins one connection, starts a server-side SESSION capture on it,
 // runs fn against a liteorm handle bound to that same connection (so fn's writes
-// ride the pinned stream the SESSION records), then fetches the changeset.
+// ride the pinned stream the SESSION records), then fetches the changeset. What fn
+// left open is ended before that, because the changeset must not hold the changes
+// of a transaction that was rolled back, and conn.Close waits for open work.
 func captureRemote(ctx context.Context, db *sql.DB, tables []string, fn func(ctx context.Context, s liteorm.Session) error, opts ...liteorm.Option) (cs []byte, err error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -339,8 +346,16 @@ func captureRemote(ctx context.Context, db *sql.DB, tables []string, fn func(ctx
 		}
 	}()
 
-	if ferr := fn(ctx, sqlite.WrapConn(conn, opts...)); ferr != nil {
+	var ferr error
+	left := sqlite.WrapConn(conn, opts...).RunPinned(ctx, func(s *liteorm.DB) error {
+		ferr = fn(ctx, s)
+		return nil
+	})
+	if ferr != nil {
 		return nil, ferr
+	}
+	if left != nil {
+		return nil, errOpenTx
 	}
 	err = conn.Raw(func(dc any) error {
 		b, e := dc.(captureConn).CaptureChangeset(ctx) // captureConn asserted in StartCapture above

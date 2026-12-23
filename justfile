@@ -285,6 +285,7 @@ test-ormsuite:
     cd conformance && go test -count=1 ./ormsuite/
     cd conformance && LITEORM_DIALECT=postgres LITEORM_PG_DSN="{{ pg_dsn }}" go test -count=1 ./ormsuite/
     cd conformance && LITEORM_DIALECT=mysql LITEORM_MYSQL_DSN="{{ mysql_dsn }}" go test -count=1 ./ormsuite/
+    cd conformance && LITEORM_DIALECT=mariadb LITEORM_MARIADB_DSN="{{ mariadb_dsn }}" go test -count=1 ./ormsuite/
     cd conformance && LITEORM_DIALECT=mssql LITEORM_MSSQL_DSN="{{ mssql_dsn }}" go test -count=1 ./ormsuite/
 
 # Remove the database containers (the Docker daemon is left running).

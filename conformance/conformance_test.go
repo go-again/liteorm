@@ -86,6 +86,22 @@ func TestMySQL(t *testing.T) {
 	})
 }
 
+// TestMariaDB runs the suite against MariaDB when LITEORM_MARIADB_DSN is set.
+func TestMariaDB(t *testing.T) {
+	dsn := os.Getenv("LITEORM_MARIADB_DSN")
+	if dsn == "" {
+		t.Skip("set LITEORM_MARIADB_DSN to run the MariaDB conformance suite")
+	}
+	conformance.Run(t, conformance.Backend{
+		Name:   "mariadb",
+		Schema: mysqlSchema,
+		Reset:  "DROP TABLE IF EXISTS users",
+		Open: func() (*liteorm.DB, error) {
+			return mysql.Open(context.Background(), dsn)
+		},
+	})
+}
+
 // TestMSSQL runs the suite against SQL Server when LITEORM_MSSQL_DSN is set.
 func TestMSSQL(t *testing.T) {
 	dsn := os.Getenv("LITEORM_MSSQL_DSN")

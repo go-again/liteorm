@@ -17,9 +17,13 @@ func (postgresDialect) CanonicalColumnType(raw string) (string, bool) {
 // that a DATETIME, TIMESTAMP or TIME keeps its fractional-seconds precision
 // ("datetime" and "datetime(0)" are one type, "datetime(6)" another) and each
 // BLOB size is its own type, so a column too narrow for what liteorm declares
-// is reported as a change.
-func (mysqlDialect) CanonicalColumnType(raw string) (string, bool) {
+// is reported as a change. Where the server has no JSON type, JSON is the text
+// type it is an alias of.
+func (d mysqlDialect) CanonicalColumnType(raw string) (string, bool) {
 	c, ok := canonicalColumnType(mysqlTypeCanon, raw)
+	if d.NoJSONType && c == "json" {
+		return "text", true
+	}
 	if !ok || !mysqlTemporal[c] {
 		return c, ok
 	}

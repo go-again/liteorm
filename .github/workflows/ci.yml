@@ -166,10 +166,10 @@ jobs:
           done
 
   # Live tests: the Postgres package's own (LISTEN/NOTIFY, result formats), then
-  # the conformance suite, run against real Postgres, MySQL, MariaDB (which has no
-  # functional indexes) and SQL Server. The suite picks each dialect up from its
-  # DSN env var (skipping any that's unset); the orm suite picks one backend from
-  # LITEORM_DIALECT, so it runs once per server. Mirrors `just db-up &&
+  # the conformance suite, run against real Postgres, MySQL, MariaDB and SQL
+  # Server. The suite picks each server up from its DSN env var (skipping any
+  # that's unset); the orm suite picks one backend from LITEORM_DIALECT, so it
+  # runs once per server. Mirrors `just db-up &&
   # just test-live test-ormsuite`.
   conformance-live:
     name: conformance (live PG / MySQL / MariaDB / MSSQL)
@@ -229,5 +229,7 @@ jobs:
         run: cd conformance && LITEORM_DIALECT=postgres go test -count=1 -timeout 10m ./ormsuite/
       - name: orm suite (MySQL)
         run: cd conformance && LITEORM_DIALECT=mysql go test -count=1 -timeout 10m ./ormsuite/
+      - name: orm suite (MariaDB)
+        run: cd conformance && LITEORM_DIALECT=mariadb go test -count=1 -timeout 10m ./ormsuite/
       - name: orm suite (SQL Server)
         run: cd conformance && LITEORM_DIALECT=mssql go test -count=1 -timeout 10m ./ormsuite/

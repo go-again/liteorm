@@ -447,6 +447,10 @@ func TestAdoptReferencedCurrentMySQL(t *testing.T) {
 	adoptReferencedCurrentScenario(t, conformance.BackendMySQL, db)
 }
 
+func TestAdoptReferencedCurrentMariaDB(t *testing.T) {
+	adoptReferencedCurrentScenario(t, conformance.BackendMariaDB, openMariaDB(t))
+}
+
 func TestAdoptReferencedCurrentMSSQL(t *testing.T) {
 	dsn := os.Getenv("LITEORM_MSSQL_DSN")
 	if dsn == "" {

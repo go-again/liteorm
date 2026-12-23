@@ -224,21 +224,13 @@ func (p *Pool) Close() error { return p.db.Close() }
 // returns it to the pool, satisfying liteorm.ConnPinner. The Conn carries the
 // pool's Config. Rows and transactions fn left open are ended first, because
 // sql.Conn.Close waits for them.
-func (p *Pool) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) (err error) {
+func (p *Pool) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) error {
 	sc, err := p.db.Conn(ctx)
 	if err != nil {
 		return p.norm(err)
 	}
-	c := NewConn(sc, p.cfg)
-	c.scope = pinned.NewScope()
-	defer func() {
-		left := c.scope.End(ctx)
-		_ = sc.Close()
-		if err == nil {
-			err = left
-		}
-	}()
-	return fn(c)
+	defer func() { _ = sc.Close() }()
+	return NewConn(sc, p.cfg).RunOnConn(ctx, fn)
 }
 
 // Stats reports the database/sql connection-pool statistics, satisfying
@@ -277,10 +269,11 @@ func (p *Pool) SizePool(maxOpen, maxIdle int, maxLifetime time.Duration) {
 // Close: the connection belongs to whoever took it from the pool.
 type Conn struct {
 	beginner
-	scope *pinned.Scope // what a RunOnConn callback has open; nil for a Conn its owner releases
+	scope *pinned.Scope // what a RunOnConn callback has open; nil for a Conn from NewConn
 }
 
-// NewConn adapts sc under cfg.
+// NewConn adapts sc under cfg. The Conn tracks nothing it has open: before sc is
+// closed, its user ends that work, or runs it through RunOnConn.
 func NewConn(sc *sql.Conn, cfg Config) *Conn {
 	return &Conn{beginner: newBeginner(sc, cfg)}
 }
@@ -318,9 +311,21 @@ func (c *Conn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx,
 	return c.scope.Tx(ctx, tx)
 }
 
-// RunOnConn runs fn on the pinned connection itself.
-func (c *Conn) RunOnConn(_ context.Context, fn func(q liteorm.Querier) error) error {
-	return fn(c)
+// RunOnConn runs fn on the pinned connection itself, through a Conn that is
+// released when fn returns: the rows and transactions fn left open are ended,
+// and the connection stays with its owner. Within another RunOnConn callback fn
+// runs on c, and the outer call ends what it left open.
+func (c *Conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) (err error) {
+	if c.scope != nil {
+		return fn(c)
+	}
+	run := &Conn{beginner: c.beginner, scope: pinned.NewScope()}
+	defer func() {
+		if left := run.scope.End(ctx); err == nil {
+			err = left
+		}
+	}()
+	return fn(run)
 }
 
 // txOpts maps o to database/sql options. An unknown isolation level is an

@@ -143,8 +143,8 @@ func TestLongIndexNames(t *testing.T) {
 			q := func(s string) string { return string(db.Dialect().QuoteIdent(nil, s)) }
 			col := "a_column_with_a_name_that_is_really_quite_long_xxxxxxx"
 			full := "ix_ixn_long_item_" + col
-			if b.id == conformance.BackendMySQL {
-				full = full[:64] // the longest name MySQL takes
+			if b.id == conformance.BackendMySQL || b.id == conformance.BackendMariaDB {
+				full = full[:64] // the longest name the server takes
 			}
 			execAll(t, db, "CREATE INDEX "+q(full)+" ON "+q("ixn_long_item")+" ("+q(col)+")")
 			wantSettled[ixnLong](t, db, &log)

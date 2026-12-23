@@ -45,6 +45,9 @@ func liveBackends(t *testing.T) []liveDB {
 	if dsn := os.Getenv("LITEORM_MYSQL_DSN"); dsn != "" {
 		out = append(out, open(conformance.BackendMySQL, func() (*liteorm.DB, error) { return mysql.Open(ctx, dsn) }))
 	}
+	if dsn := os.Getenv("LITEORM_MARIADB_DSN"); dsn != "" {
+		out = append(out, open(conformance.BackendMariaDB, func() (*liteorm.DB, error) { return mysql.Open(ctx, dsn) }))
+	}
 	if dsn := os.Getenv("LITEORM_MSSQL_DSN"); dsn != "" {
 		out = append(out, open(conformance.BackendMSSQL, func() (*liteorm.DB, error) { return mssql.Open(ctx, dsn) }))
 	}
@@ -199,7 +202,7 @@ func (qcDoc) TableName() string { return "qc_docs" }
 // elsewhere.
 func TestJSONPathExtraction(t *testing.T) {
 	ctx := context.Background()
-	jsonType := map[conformance.BackendID]string{conformance.BackendSQLite: "TEXT", conformance.BackendPostgres: "JSONB", conformance.BackendMySQL: "JSON", conformance.BackendMSSQL: "NVARCHAR(MAX)"}
+	jsonType := map[conformance.BackendID]string{conformance.BackendSQLite: "TEXT", conformance.BackendPostgres: "JSONB", conformance.BackendMySQL: "JSON", conformance.BackendMariaDB: "JSON", conformance.BackendMSSQL: "NVARCHAR(MAX)"}
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db,

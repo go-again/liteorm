@@ -120,46 +120,48 @@ func TestInTx_CommitErrorBeforeItLanded(t *testing.T) {
 
 // TestInTx_CommitErrorWithUnchangedField: a content field whose id the
 // transaction did not change says nothing about whether the commit landed, so a
-// field that did change decides, whichever is looked at first.
+// field that did change decides, whether it was written first or last.
 func TestInTx_CommitErrorWithUnchangedField(t *testing.T) {
 	for name, landed := range map[string]bool{"landed": true, "not landed": false} {
-		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			db, faults := openFaulty(t)
-			fresh := createDoc(t, db)
-			const kept = 100 // enough that an unchanged field comes first
-			rows := make([]*doc, kept)
-			for i := range rows {
-				rows[i] = &doc{Name: "kept"}
-				if err := orm.NewRepo[doc](db).Create(ctx, rows[i]); err != nil {
+		for order, unchangedFirst := range map[string]bool{"unchanged first": true, "unchanged last": false} {
+			t.Run(name+"/"+order, func(t *testing.T) {
+				ctx := context.Background()
+				db, faults := openFaulty(t)
+				fresh := createDoc(t, db)
+				kept := &doc{Name: "kept"}
+				if err := orm.NewRepo[doc](db).Create(ctx, kept); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := lob.WriteFrom(ctx, db, rows[i], "Content", strings.NewReader("old")); err != nil {
+				if _, err := lob.WriteFrom(ctx, db, kept, "Content", strings.NewReader("old")); err != nil {
 					t.Fatal(err)
 				}
-			}
+				rows := []*doc{fresh, kept}
+				if unchangedFirst {
+					rows = []*doc{kept, fresh}
+				}
 
-			faults.set(commitFault(landed))
-			err := lob.InTx(ctx, db, func(tx *lob.Tx) error {
-				for _, row := range append(rows, fresh) {
-					if _, err := lob.WriteFromTx(ctx, tx, row, "Content", strings.NewReader("new")); err != nil {
+				faults.set(commitFault(landed))
+				err := lob.InTx(ctx, db, func(tx *lob.Tx) error {
+					for _, row := range rows {
+						if _, err := lob.WriteFromTx(ctx, tx, row, "Content", strings.NewReader("new")); err != nil {
+							return err
+						}
+					}
+					if !landed { // SQLite ended the transaction itself, so there is nothing to roll back
+						_, err := tx.Session().ExecContext(ctx, "ROLLBACK")
 						return err
 					}
+					return nil
+				})
+				faults.set(nil)
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("InTx err = %v, want COMMIT's error", err)
 				}
-				if !landed { // SQLite ended the transaction itself, so there is nothing to roll back
-					_, err := tx.Session().ExecContext(ctx, "ROLLBACK")
-					return err
+				if fresh.Content.Allocated() != landed || persistedID(t, db, fresh) != fresh.Content.ID() {
+					t.Errorf("struct id %d, row id %d; want the same id, allocated: %v", fresh.Content.ID(), persistedID(t, db, fresh), landed)
 				}
-				return nil
 			})
-			faults.set(nil)
-			if !errors.Is(err, context.Canceled) {
-				t.Fatalf("InTx err = %v, want COMMIT's error", err)
-			}
-			if fresh.Content.Allocated() != landed || persistedID(t, db, fresh) != fresh.Content.ID() {
-				t.Errorf("struct id %d, row id %d; want the same id, allocated: %v", fresh.Content.ID(), persistedID(t, db, fresh), landed)
-			}
-		})
+		}
 	}
 }
 

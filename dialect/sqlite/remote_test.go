@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"path/filepath"
@@ -148,4 +149,62 @@ func (downConn) QueryContext(context.Context, string, []driver.NamedValue) (driv
 }
 func (downConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
 	return nil, errUnreachable
+}
+
+// TestWrapConn_RunPinnedEndsWhatIsOpen: a WrapConn handle doesn't own its
+// connection, so work left open on it keeps sql.Conn.Close waiting; RunPinned on
+// the handle ends what its callback left open, reports a transaction, and leaves
+// the connection open for its owner, who can use it and close it.
+func TestWrapConn_RunPinnedEndsWhatIsOpen(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		open    func(p *liteorm.DB) error
+		wantErr bool
+	}{
+		"rows": {open: func(p *liteorm.DB) error {
+			rows, err := p.QueryContext(ctx, "SELECT 1")
+			if err == nil && !rows.Next() {
+				err = errors.New("no row to hold open")
+			}
+			return err
+		}},
+		"transaction": {open: func(p *liteorm.DB) error {
+			tx, err := p.Begin(ctx)
+			if err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, "INSERT INTO ro (n) VALUES (1)")
+			return err
+		}, wantErr: true},
+		"transaction in a nested RunPinned": {open: func(p *liteorm.DB) error {
+			return p.RunPinned(ctx, func(p *liteorm.DB) error {
+				_, err := p.Begin(ctx)
+				return err
+			})
+		}, wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, _ := sqlite.SQLDB(openRemoteFake(t))
+			sc, err := raw.Conn(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bound := sqlite.WrapConn(sc)
+			var used *liteorm.DB
+			err = bound.RunPinned(ctx, func(p *liteorm.DB) error {
+				used = p
+				return tc.open(p)
+			})
+			if (err != nil) != tc.wantErr {
+				t.Errorf("RunPinned = %v, want an error: %v", err, tc.wantErr)
+			}
+			if _, err := used.ExecContext(ctx, "SELECT 1"); !errors.Is(err, sql.ErrConnDone) {
+				t.Errorf("the callback's handle after RunPinned: %v, want sql.ErrConnDone", err)
+			}
+			if n := scalarN(t, bound, "SELECT count(*) FROM ro"); n != 0 {
+				t.Errorf("%d rows, want the transaction rolled back", n)
+			}
+			_ = releaseWithin(t, sc.Close)
+		})
+	}
 }

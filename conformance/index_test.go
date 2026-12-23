@@ -207,19 +207,11 @@ func TestIndexesMySQL(t *testing.T) {
 // TestIndexesMariaDB runs the index suite against MariaDB (no functional
 // indexes, no STATISTICS.EXPRESSION) when LITEORM_MARIADB_DSN is set.
 func TestIndexesMariaDB(t *testing.T) {
-	dsn := os.Getenv("LITEORM_MARIADB_DSN")
-	if dsn == "" {
-		t.Skip("set LITEORM_MARIADB_DSN to run the MariaDB index suite")
-	}
-	db, err := mysql.Open(context.Background(), dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := openMariaDB(t)
 	if db.Dialect().Features().Has(dialect.FeatFunctionalIndex) {
 		t.Fatal("LITEORM_MARIADB_DSN points at a server with functional indexes")
 	}
-	indexScenarios(t, conformance.BackendMySQL, db)
+	indexScenarios(t, conformance.BackendMariaDB, db)
 }
 
 func TestIndexesMSSQL(t *testing.T) {
