@@ -1,6 +1,6 @@
 ---
 name: postgres-advanced
-description: Use when working with Postgres-specific liteorm features — LISTEN/NOTIFY, or typed JSONB and array column operators.
+description: Use when working with Postgres-specific liteorm features — LISTEN/NOTIFY, typed JSONB and array column operators, or fields for array, range, interval and inet columns.
 ---
 
 # Postgres advanced
@@ -19,7 +19,7 @@ _ = postgres.Notify(ctx, db, "jobs", "payload-string")   // channel + payload bo
 l, err := postgres.Listen(ctx, db, "jobs")               // *Listener; sess must be a *liteorm.DB
 defer l.Close(ctx)                                        // UNLISTEN + return conn to pool
 for {
-    n, err := l.Receive(ctx)                              // blocks; err == ctx.Err() on cancel
+    n, err := l.Receive(ctx)                              // blocks; on cancel err wraps ctx.Err() (use errors.Is)
     if err != nil { return err }
     use(n.Channel, n.Payload, n.PID)                      // postgres.Notification{Channel, Payload string; PID uint32}
 }
@@ -58,6 +58,12 @@ Use them in a normal `Filter`:
 ```go
 query.Select[Doc](db).Filter(query.Array[string]("tags").Has("go")).All(ctx)
 ```
+
+## Array, range, interval and network-address fields
+
+A `string`/`*string` field reads and writes these built-in types as Postgres's text: `{a,"b c"}` (`text[]`), `[1,10)` (`int4range`), `1 day 02:00:00` (`interval`), `10.0.0.1` (`inet`, a full-length mask is left out), `10.0.0.0/8` (`cidr`). `Row.Scan` also reads the same columns into `[]string`/`[]int64`/`[]time.Time`, `time.Duration` (no days or months), `netip.Addr`/`netip.Prefix` and pgx's `pgtype` types. Keep `IntervalStyle` and `DateStyle` at the server defaults (`postgres`, `ISO`) for non-string destinations.
+
+Geometric, `bit`/`varbit` and `tsvector` columns do not scan into a string: use `pgtype.Point`, `pgtype.Bits`, `pgtype.TSVector` …, or select `col::text`.
 
 ## Pitfalls
 

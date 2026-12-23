@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -28,19 +30,51 @@ func openMSSQL(t *testing.T) *liteorm.DB {
 	return db
 }
 
+// openMSSQLSnapshot creates a database next to the one LITEORM_MSSQL_DSN names,
+// which allows snapshot isolation or not as allow says, and opens it. The
+// database is dropped when the test ends. It skips without a DSN.
+func openMSSQLSnapshot(t *testing.T, allow bool, opts ...liteorm.Option) *liteorm.DB {
+	t.Helper()
+	admin := openMSSQL(t)
+	dsn, err := url.Parse(os.Getenv("LITEORM_MSSQL_DSN"))
+	if err != nil || dsn.Scheme != "sqlserver" {
+		t.Fatal("LITEORM_MSSQL_DSN must be a sqlserver:// URL to open a second database with it")
+	}
+	var name string
+	if err := admin.QueryRowContext(t.Context(), "SELECT DB_NAME()").Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	setting := "OFF"
+	if allow {
+		setting = "ON"
+	}
+	name += "_snapshot_" + strings.ToLower(setting)
+	drop := "IF DB_ID('" + name + "') IS NOT NULL DROP DATABASE [" + name + "]"
+	execAll(t, admin, drop, "CREATE DATABASE ["+name+"]", "ALTER DATABASE ["+name+"] SET ALLOW_SNAPSHOT_ISOLATION "+setting)
+	t.Cleanup(func() {
+		if _, err := admin.ExecContext(context.Background(), drop); err != nil {
+			t.Errorf("drop the scratch database: %v", err)
+		}
+	})
+
+	q := dsn.Query()
+	q.Set("database", name)
+	dsn.RawQuery = q.Encode()
+	db, err := mssql.Open(t.Context(), dsn.String(), opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() }) // before the drop, which needs the database unused
+	return db
+}
+
 // TestMSSQLSnapshotUpdateConflict: under IsoSnapshot, a transaction that
 // updates a row another transaction changed and committed after its snapshot
-// began fails with ErrSerialization, which is retryable. It is skipped when the
-// database does not allow snapshot isolation (ALTER DATABASE … SET
-// ALLOW_SNAPSHOT_ISOLATION ON).
+// began fails with ErrSerialization, which is retryable.
 func TestMSSQLSnapshotUpdateConflict(t *testing.T) {
 	ctx := context.Background()
-	db := openMSSQL(t)
-	if queryInt(t, db, "SELECT snapshot_isolation_state FROM sys.databases WHERE name = DB_NAME()") != 1 {
-		t.Skip("the database does not allow snapshot isolation")
-	}
-	execAll(t, db, "DROP TABLE IF EXISTS snap_rows", "CREATE TABLE snap_rows (id INT PRIMARY KEY, n INT NOT NULL)", "INSERT INTO snap_rows (id, n) VALUES (1, 0)")
-	t.Cleanup(func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS snap_rows") })
+	db := openMSSQLSnapshot(t, true)
+	execAll(t, db, "CREATE TABLE snap_rows (id INT PRIMARY KEY, n INT NOT NULL)", "INSERT INTO snap_rows (id, n) VALUES (1, 0)")
 
 	// snapshotTx runs fn in a transaction at SNAPSHOT isolation, committing
 	// when fn succeeds.

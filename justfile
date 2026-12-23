@@ -198,12 +198,14 @@ examples:
 
 pg_port := env("LITEORM_PG_PORT", "15432")
 mysql_port := env("LITEORM_MYSQL_PORT", "13306")
+mariadb_port := env("LITEORM_MARIADB_PORT", "13307")
 mssql_port := env("LITEORM_MSSQL_PORT", "11433")
 
 # DSNs derive from the ports above.
 
 pg_dsn := "postgres://postgres:pw@localhost:" + pg_port + "/liteorm?sslmode=disable"
 mysql_dsn := "root:pw@tcp(localhost:" + mysql_port + ")/liteorm?parseTime=true"
+mariadb_dsn := "root:pw@tcp(localhost:" + mariadb_port + ")/liteorm?parseTime=true"
 mssql_dsn := "sqlserver://sa:Password123!@localhost:" + mssql_port + "?database=master&encrypt=disable"
 
 # SQL Server runs as Azure SQL Edge here because it is multi-arch and starts on
@@ -211,19 +213,21 @@ mssql_dsn := "sqlserver://sa:Password123!@localhost:" + mssql_port + "?database=
 # not run; CI (amd64) uses mssql/server:2022-latest. Both serve the same
 # protocol and T-SQL to the suite.
 
-# Start Postgres + MySQL + SQL Server and wait for ready.
+# Start Postgres + MySQL + MariaDB + SQL Server and wait for ready.
 db-up:
     #!/usr/bin/env bash
     set -euo pipefail
     docker info >/dev/null 2>&1 || { echo "Docker daemon not reachable — start Docker first."; exit 1; }
-    docker rm -f liteorm-pg liteorm-mysql liteorm-mssql >/dev/null 2>&1 || true
+    docker rm -f liteorm-pg liteorm-mysql liteorm-mariadb liteorm-mssql >/dev/null 2>&1 || true
     docker run -d --name liteorm-pg -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=liteorm -p {{ pg_port }}:5432 postgres:16 >/dev/null
     docker run -d --name liteorm-mysql -e MYSQL_ROOT_PASSWORD=pw -e MYSQL_DATABASE=liteorm -p {{ mysql_port }}:3306 mysql:8 >/dev/null
+    docker run -d --name liteorm-mariadb -e MARIADB_ROOT_PASSWORD=pw -e MARIADB_DATABASE=liteorm -p {{ mariadb_port }}:3306 mariadb:11 >/dev/null
     docker run -d --name liteorm-mssql -e 'ACCEPT_EULA=1' -e 'MSSQL_SA_PASSWORD=Password123!' -p {{ mssql_port }}:1433 mcr.microsoft.com/azure-sql-edge:latest >/dev/null
     echo "waiting for databases..."
-    # Postgres/MySQL: host-side TCP connect on the mapped port. Robust against
-    # MySQL's two-phase init (its setup server runs --skip-networking, so the
-    # mapped TCP port only opens once the real server accepts connections).
+    # Postgres/MySQL/MariaDB: host-side TCP connect on the mapped port. Robust
+    # against the two-phase init of MySQL and MariaDB (the setup server runs
+    # --skip-networking, so the mapped TCP port only opens once the real server
+    # accepts connections).
     wait_tcp() {
         for _ in $(seq 1 240); do
             if (exec 3<>/dev/tcp/127.0.0.1/"$2") 2>/dev/null; then echo "  $1 ready on :$2"; return 0; fi
@@ -245,25 +249,34 @@ db-up:
     }
     wait_tcp postgres {{ pg_port }}
     wait_tcp mysql {{ mysql_port }}
+    wait_tcp mariadb {{ mariadb_port }}
     wait_mssql
 
-# SQLite runs always; PG/MySQL/MSSQL via the DSNs. Run `just db-up` first.
+# SQLite runs always; the others via the DSNs. Run `just db-up` first. The
+# Postgres backend has live tests of its own (LISTEN/NOTIFY, result formats),
+# which run with the race detector because the Listener is used concurrently.
 
-# Run the conformance suite live against the running databases.
-test-live:
+# Run the live tests: the Postgres package's, then the conformance suite.
+test-live: test-live-postgres
     cd conformance && \
     LITEORM_PG_DSN="{{ pg_dsn }}" \
     LITEORM_MYSQL_DSN="{{ mysql_dsn }}" \
+    LITEORM_MARIADB_DSN="{{ mariadb_dsn }}" \
     LITEORM_MSSQL_DSN="{{ mssql_dsn }}" \
     go test -count=1 -timeout 5m ./...
 
 # Same, with the race detector (checkptr disabled — see test-race).
-test-live-race:
+test-live-race: test-live-postgres
     cd conformance && \
     LITEORM_PG_DSN="{{ pg_dsn }}" \
     LITEORM_MYSQL_DSN="{{ mysql_dsn }}" \
+    LITEORM_MARIADB_DSN="{{ mariadb_dsn }}" \
     LITEORM_MSSQL_DSN="{{ mssql_dsn }}" \
     go test -race -gcflags=all=-d=checkptr=0 -count=1 -timeout 10m ./...
+
+# Run the Postgres package's own live tests, with the race detector.
+test-live-postgres:
+    cd dialect/postgres && LITEORM_PG_DSN="{{ pg_dsn }}" go test -race -count=1 -timeout 5m ./...
 
 # Run the orm suite (conformance/ormsuite) against each backend in turn — SQLite,
 
@@ -276,7 +289,7 @@ test-ormsuite:
 
 # Remove the database containers (the Docker daemon is left running).
 db-down:
-    @docker rm -f liteorm-pg liteorm-mysql liteorm-mssql >/dev/null 2>&1 || true
+    @docker rm -f liteorm-pg liteorm-mysql liteorm-mariadb liteorm-mssql >/dev/null 2>&1 || true
     @echo "db containers removed"
 
 # Full CI parity: everything, in order.

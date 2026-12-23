@@ -15,10 +15,10 @@ func TestBindZeroTime(t *testing.T) {
 	set := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	var nilTime *time.Time
 	in := []any{
-		time.Time{}, &time.Time{}, sql.NullTime{Valid: true}, time.Time{}.In(time.FixedZone("", 3600)),
+		time.Time{}, &time.Time{}, sql.Named("p", time.Time{}), time.Time{}.In(time.FixedZone("", 3600)),
 		set, &set, sql.NullTime{}, nilTime, nil, 0, "",
 	}
-	want := []any{text, text, text, text, set, &set, sql.NullTime{}, nilTime, nil, 0, ""}
+	want := []any{text, text, sql.Named("p", text), text, set, &set, sql.NullTime{}, nilTime, nil, 0, ""}
 	if got := bindZeroTime(time.UTC)(in); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}

@@ -1,9 +1,12 @@
 package postgres
 
 import (
+	"database/sql"
 	"errors"
+	"fmt"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	liteorm "liteorm.org"
@@ -41,5 +44,10 @@ func TestNormalizeError(t *testing.T) {
 	}
 	if got := normalizeError(&pgconn.PgError{Code: "42P01"}); errors.Is(got, liteorm.ErrLockTimeout) || errors.Is(got, liteorm.ErrDeadlock) {
 		t.Error("an unmapped SQLSTATE must pass through")
+	}
+	for _, err := range []error{pgx.ErrTxClosed, fmt.Errorf("commit: %w", pgx.ErrTxClosed)} {
+		if got := normalizeError(err); !errors.Is(got, sql.ErrTxDone) || !errors.Is(got, pgx.ErrTxClosed) {
+			t.Errorf("%v → %v, want it to match sql.ErrTxDone and pgx.ErrTxClosed", err, got)
+		}
 	}
 }
