@@ -28,17 +28,6 @@ const ixnWideTable = "ixn_a_table_with_a_rather_long_name_for_truncation"
 
 func (ixnWide) TableName() string { return ixnWideTable }
 
-// ixnWideBare is ixnWide's table without its indexes.
-type ixnWideBare struct {
-	ID     int64
-	Alpha1 string `orm:"alpha_column_name_very_long_1"`
-	Alpha2 string `orm:"alpha_column_name_very_long_2"`
-	Beta1  string `orm:"beta_column_name_very_long_1"`
-	Beta2  string `orm:"beta_column_name_very_long_2"`
-}
-
-func (ixnWideBare) TableName() string { return ixnWideTable }
-
 // ixnLong has one generated name of 71 bytes, which a server that cuts or
 // accepts long names may already hold in full.
 type ixnLong struct {
