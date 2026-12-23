@@ -21,7 +21,8 @@ import (
 )
 
 // Open opens a SQL Server database for the given DSN (sqlserver://… or ADO form)
-// and returns a liteorm.DB on the MSSQL dialect.
+// and returns a liteorm.DB on the MSSQL dialect. OpenConnector takes a driver
+// connector instead.
 //
 // Every time.Time argument is bound in UTC — a time.Time, a non-nil *time.Time,
 // a sql.NamedArg holding one, or a driver.Valuer whose value is one (such as
@@ -32,23 +33,48 @@ import (
 // A connection is back at READ COMMITTED, SQL Server's default isolation level,
 // when a transaction begun with another TxOptions.IsoLevel ends.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
-	db, err := sql.Open("sqlserver", dsn)
+	c, err := mssqldriver.NewConnector(dsn)
 	if err != nil {
 		return nil, err
 	}
+	return OpenConnector(ctx, c, opts...)
+}
+
+// OpenConnector is Open for a driver connector, for what a DSN cannot carry: a
+// *tls.Config with an embedded CA (mssql.NewConnectorConfig with a msdsn.Config),
+// a login by access token (mssql.NewConnectorWithAccessTokenProvider),
+// Connector.SessionInitSQL, or a password that a DSN would need escaped. c may be
+// a wrapper around the driver's connector, such as one that traces its calls.
+// Everything Open does holds.
+//
+// SQL Server resets a session when its connection is reused, and runs
+// SessionInitSQL after that, so it is the place for session settings such as SET
+// LOCK_TIMEOUT. It cannot set the isolation level: that is READ COMMITTED again
+// after a transaction with another one.
+func OpenConnector(ctx context.Context, c driver.Connector, opts ...liteorm.Option) (*liteorm.DB, error) {
+	if c == nil {
+		return nil, errors.New("mssql: OpenConnector needs a connector, got nil")
+	}
+	db := sql.OpenDB(c)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
-		return nil, err
+		return nil, normalizeError(err)
 	}
-	cfg := sqladapter.Config{
+	return liteorm.New(newPool(db), sqlgen.MSSQL, opts...), nil
+}
+
+// pool is the adapter of a database this package opened, which SQLDB knows it by.
+type pool struct{ *sqladapter.Pool }
+
+func newPool(db *sql.DB) *pool {
+	return &pool{sqladapter.NewPool(db, sqladapter.Config{
 		Dialect:        sqlgen.MSSQL,
 		Normalize:      normalizeError,
 		Check:          checkTx,
 		Args:           sqladapter.UTCTimes,
 		Native:         nativeValuer,
 		ResetIsolation: resetIsolation,
-	}
-	return liteorm.New(sqladapter.NewPool(db, cfg), sqlgen.MSSQL, opts...), nil
+	})}
 }
 
 // nativeValuer reports whether the driver declares a parameter of v's own SQL
@@ -91,14 +117,11 @@ func SQLDB(sess liteorm.Session) (*sql.DB, bool) {
 	if !ok {
 		return nil, false
 	}
-	db, ok := sqladapter.RawDB(qp.Querier())
+	p, ok := qp.Querier().(*pool)
 	if !ok {
 		return nil, false
 	}
-	if _, ok := db.Driver().(*mssqldriver.Driver); !ok {
-		return nil, false
-	}
-	return db, true
+	return sqladapter.RawDB(p.Pool)
 }
 
 // SQL Server error numbers liteorm classifies.

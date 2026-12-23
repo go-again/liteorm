@@ -45,6 +45,21 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 	if err != nil {
 		return nil, err
 	}
+	return OpenConfig(ctx, cfg, opts...)
+}
+
+// OpenConfig is Open for a pool configuration, for what a DSN cannot carry: a
+// *tls.Config with an embedded CA, a password fetched for each connection
+// (BeforeConnect), a tracer, or type registrations (AfterConnect). cfg must come
+// from pgxpool.ParseConfig, which an empty string satisfies; pgx panics on any
+// other. OpenConfig works on a copy, so cfg is never changed and can be used
+// again, and liteorm.WithPool overrides the copy's pool settings where its fields
+// are non-zero.
+func OpenConfig(ctx context.Context, cfg *pgxpool.Config, opts ...liteorm.Option) (*liteorm.DB, error) {
+	if cfg == nil {
+		return nil, errors.New("postgres: OpenConfig needs a configuration, got nil")
+	}
+	cfg = cfg.Copy()
 	c := &conn{cfg: cfg}
 	db := liteorm.New(c, sqlgen.Postgres, opts...) // applies WithPool to cfg
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)

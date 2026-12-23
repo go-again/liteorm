@@ -50,10 +50,27 @@ import (
 // write 0000-00-00, which strict SQL mode refuses. That holds for DATETIME and
 // DATE columns; a TIMESTAMP column starts at 1970 and cannot hold it.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
-	cfg, err := parseDSN(dsn)
+	cfg, err := driver.ParseDSN(dsn)
 	if err != nil {
 		return nil, err
 	}
+	return OpenConfig(ctx, cfg, opts...)
+}
+
+// OpenConfig is Open for a driver configuration, for what a DSN cannot carry: a
+// *tls.Config with an embedded CA, a dial function, a hook that fetches a
+// password for each connection (mysql.BeforeConnect), or a password with
+// characters a DSN would need escaped. Start from the driver's mysql.NewConfig,
+// which sets its defaults.
+//
+// Everything Open does holds, the options it forces included: ClientFoundRows and
+// ParseTime are on whatever cfg says, and a nil Loc is UTC. OpenConfig works on a
+// copy, so cfg is never changed and can be used again.
+func OpenConfig(ctx context.Context, cfg *driver.Config, opts ...liteorm.Option) (*liteorm.DB, error) {
+	if cfg == nil {
+		return nil, errors.New("mysql: OpenConfig needs a configuration, got nil")
+	}
+	cfg = requiredConfig(cfg)
 	conn, err := driver.NewConnector(cfg)
 	if err != nil {
 		return nil, err
@@ -61,7 +78,7 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 	db := sql.OpenDB(conn)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
-		return nil, err
+		return nil, normalizeError(err)
 	}
 	d, probeErr := probeDialect(serverProbes(ctx, db))
 	out := liteorm.New(sqladapter.NewPool(db, sqladapter.Config{Dialect: d, Normalize: normalizeError, Args: bindZeroTime(cfg.Loc)}), d, opts...)
@@ -103,16 +120,16 @@ func SQLDB(sess liteorm.Session) (*sql.DB, bool) {
 	return db, true
 }
 
-// parseDSN parses dsn into a driver config with clientFoundRows and parseTime
-// forced on.
-func parseDSN(dsn string) (*driver.Config, error) {
-	cfg, err := driver.ParseDSN(dsn)
-	if err != nil {
-		return nil, err
-	}
+// requiredConfig returns a copy of cfg with the settings LiteORM depends on:
+// clientFoundRows and parseTime forced on, and a zone for times.
+func requiredConfig(cfg *driver.Config) *driver.Config {
+	cfg = cfg.Clone()
 	cfg.ClientFoundRows = true
 	cfg.ParseTime = true
-	return cfg, nil
+	if cfg.Loc == nil {
+		cfg.Loc = time.UTC
+	}
+	return cfg
 }
 
 // probes are the questions probeDialect asks a server.

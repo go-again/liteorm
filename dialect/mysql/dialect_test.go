@@ -1,8 +1,11 @@
 package mysql
 
 import (
+	"context"
 	"errors"
+	"net"
 	"testing"
+	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"liteorm.org/dialect"
@@ -84,25 +87,52 @@ func TestLacks(t *testing.T) {
 	}
 }
 
-func TestParseDSNForcesClientFoundRowsAndParseTime(t *testing.T) {
+// Whatever a configuration says, the one a database is opened with counts matched
+// rows, parses times and has a zone for them, and the caller's is not changed.
+func TestRequiredConfig(t *testing.T) {
 	for _, dsn := range []string{
 		"root:pw@tcp(localhost:3306)/app",
 		"root:pw@tcp(localhost:3306)/app?clientFoundRows=false",
 		"root:pw@tcp(localhost:3306)/app?parseTime=false",
 		"root:pw@tcp(localhost:3306)/app?parseTime=true&clientFoundRows=true",
 	} {
-		cfg, err := parseDSN(dsn)
+		given, err := mysqldriver.ParseDSN(dsn)
 		if err != nil {
-			t.Fatalf("parseDSN(%q): %v", dsn, err)
+			t.Fatalf("ParseDSN(%q): %v", dsn, err)
 		}
+		before := given.FormatDSN()
+		cfg := requiredConfig(given)
 		if !cfg.ClientFoundRows {
-			t.Errorf("parseDSN(%q): ClientFoundRows = false, want true", dsn)
+			t.Errorf("%q: ClientFoundRows = false, want true", dsn)
 		}
 		if !cfg.ParseTime {
-			t.Errorf("parseDSN(%q): ParseTime = false, want true", dsn)
+			t.Errorf("%q: ParseTime = false, want true", dsn)
+		}
+		if after := given.FormatDSN(); after != before {
+			t.Errorf("%q: the caller's configuration changed to %q", dsn, after)
 		}
 	}
-	if _, err := parseDSN("root:pw@tcp(localhost:3306)/app?parseTime=maybe"); err == nil {
-		t.Error("parseDSN of a malformed DSN succeeded, want an error")
+	if cfg := requiredConfig(&mysqldriver.Config{}); cfg.Loc != time.UTC {
+		t.Errorf("Loc of a configuration without one = %v, want UTC", cfg.Loc)
+	}
+	ny := time.FixedZone("ny", -5*3600)
+	if cfg := requiredConfig(&mysqldriver.Config{Loc: ny}); cfg.Loc != ny {
+		t.Errorf("Loc = %v, want the configuration's", cfg.Loc)
+	}
+}
+
+// OpenConfig connects with the settings of the configuration, and refuses none.
+func TestOpenConfig(t *testing.T) {
+	dialed := errors.New("dialed")
+	cfg := mysqldriver.NewConfig()
+	cfg.DialFunc = func(context.Context, string, string) (net.Conn, error) { return nil, dialed }
+	if _, err := OpenConfig(t.Context(), cfg); !errors.Is(err, dialed) {
+		t.Errorf("OpenConfig = %v, want the error of the configuration's DialFunc", err)
+	}
+	if _, err := OpenConfig(t.Context(), nil); err == nil {
+		t.Error("OpenConfig(nil) succeeded")
+	}
+	if _, err := Open(t.Context(), "root:pw@tcp(localhost:3306)/app?parseTime=maybe"); err == nil {
+		t.Error("Open with a malformed DSN succeeded")
 	}
 }
