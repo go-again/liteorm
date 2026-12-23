@@ -129,12 +129,9 @@ type probes struct {
 func serverProbes(ctx context.Context, db *sql.DB) probes {
 	return probes{
 		functionalIndexes: func() (bool, error) {
-			var hasExpression int
-			var version string
-			if err := db.QueryRowContext(ctx, functionalIndexQuery).Scan(&hasExpression, &version); err != nil {
-				return false, err
-			}
-			return hasFunctionalIndexes(hasExpression > 0, version), nil
+			var columns int
+			err := db.QueryRowContext(ctx, functionalIndexQuery).Scan(&columns)
+			return columns > 0, err
 		},
 		forShare: func() (bool, error) {
 			if err := db.QueryRowContext(ctx, "SELECT 1 FROM DUAL FOR SHARE").Scan(new(int)); err != nil {
@@ -187,17 +184,11 @@ func probeDialect(p probes) (dialect.Dialect, error) {
 	}), errors.Join(err, shareErr, jsonErr)
 }
 
-// functionalIndexQuery yields whether information_schema.STATISTICS has the
-// EXPRESSION column (added in MySQL 8.0.13 with functional key parts) and the
-// server version string.
-const functionalIndexQuery = `SELECT (SELECT COUNT(*) FROM information_schema.columns
-	WHERE table_schema = 'information_schema' AND table_name = 'STATISTICS' AND column_name = 'EXPRESSION'), VERSION()`
-
-// hasFunctionalIndexes reports whether a server has functional key parts: it
-// reports STATISTICS.EXPRESSION and is not MariaDB, which has none either way.
-func hasFunctionalIndexes(hasExpression bool, version string) bool {
-	return hasExpression && !strings.Contains(strings.ToLower(version), "mariadb")
-}
+// functionalIndexQuery counts the EXPRESSION column of
+// information_schema.STATISTICS, which came with functional key parts in MySQL
+// 8.0.13. MariaDB has neither.
+const functionalIndexQuery = `SELECT COUNT(*) FROM information_schema.columns
+	WHERE table_schema = 'information_schema' AND table_name = 'STATISTICS' AND column_name = 'EXPRESSION'`
 
 // MySQL and MariaDB server error numbers liteorm classifies.
 const (

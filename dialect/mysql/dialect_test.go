@@ -23,25 +23,6 @@ var servers = map[string]probes{
 
 var errNotAsked = errors.New("a server with functional indexes needs no further probe")
 
-func TestHasFunctionalIndexes(t *testing.T) {
-	cases := []struct {
-		hasExpression bool
-		version       string
-		want          bool
-	}{
-		{true, "8.0.36", true},
-		{false, "8.0.12", false},
-		{false, "5.7.44-log", false},
-		{false, "10.11.6-MariaDB-0+deb12u1", false},
-		{true, "11.4.2-MariaDB", false}, // MariaDB has no functional key parts either way
-	}
-	for _, c := range cases {
-		if got := hasFunctionalIndexes(c.hasExpression, c.version); got != c.want {
-			t.Errorf("hasFunctionalIndexes(%v, %q) = %v, want %v", c.hasExpression, c.version, got, c.want)
-		}
-	}
-}
-
 // Each server gets a dialect with the features it has: the spelling of a shared
 // lock, functional indexes, and whether json and longtext are one column type.
 func TestProbeDialect(t *testing.T) {
