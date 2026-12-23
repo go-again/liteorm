@@ -231,12 +231,12 @@ type escapedColumns struct {
 }
 
 func TestTagShapeValidation(t *testing.T) {
-	err := ModelError[badFlagFirst]()
+	err := ModelError[badFlagFirst](nil)
 	want := `liteorm: model badFlagFirst: field ID: the first orm tag token is the column name; did you mean orm:"id,pk,autoincrement"? (for a column named "pk", write orm:"column:pk,autoincrement")`
 	if err == nil || err.Error() != want {
 		t.Errorf("flag first:\n got %v\nwant %s", err, want)
 	}
-	err = ModelError[badValueFirst]()
+	err = ModelError[badValueFirst](nil)
 	want = `liteorm: model badValueFirst: field Body: the first orm tag token is the column name; did you mean orm:"body,type:text"?`
 	if err == nil || err.Error() != want {
 		t.Errorf("value first:\n got %v\nwant %s", err, want)
@@ -244,13 +244,13 @@ func TestTagShapeValidation(t *testing.T) {
 	if _, err := All[badFlagFirst](noRows{}); err == nil {
 		t.Error("All over a misshaped model should fail before reading rows")
 	}
-	if err := ModelError[typeColumn](); err != nil {
+	if err := ModelError[typeColumn](nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := Columns[typeColumn](false); !reflect.DeepEqual(got, []string{"id", "type", "size"}) {
 		t.Errorf("value-option names as columns = %v", got)
 	}
-	if err := ModelError[escapedColumns](); err != nil {
+	if err := ModelError[escapedColumns](nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := Columns[escapedColumns](false); !reflect.DeepEqual(got, []string{"id", "index", "pk"}) {

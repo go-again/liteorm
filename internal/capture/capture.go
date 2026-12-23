@@ -25,7 +25,7 @@ func Insert[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert,
 	if v == nil {
 		return fmt.Errorf("liteorm: insert: nil *%T", *new(T))
 	}
-	if err := scan.ModelError[T](); err != nil {
+	if err := scan.ModelError[T](sess.Dialect()); err != nil {
 		return err
 	}
 	d := sess.Dialect()
@@ -81,7 +81,7 @@ func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Ins
 	if i := slices.Index(vs, nil); i >= 0 {
 		return fmt.Errorf("liteorm: insert: element %d is a nil *%T", i, *new(T))
 	}
-	if err := scan.ModelError[T](); err != nil {
+	if err := scan.ModelError[T](sess.Dialect()); err != nil {
 		return err
 	}
 	if len(ins.Columns) == 0 && len(vs) > 1 && len(ins.Rows) == len(vs) {

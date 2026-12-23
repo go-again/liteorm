@@ -211,6 +211,9 @@ func (c *migrateConfig) recordOptErr(err error) {
 // and for what is atomic on which dialect.
 func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...MigrateOption) error {
 	s, err := SchemaOf[T]()
+	if err == nil {
+		err = s.storableOn(sess)
+	}
 	if err != nil {
 		return err
 	}
@@ -255,6 +258,9 @@ func AutoMigrateAll(ctx context.Context, sess liteorm.Session, models []any, opt
 	schemas := make([]*Schema, 0, len(models))
 	for _, m := range models {
 		s, err := SchemaOfType(reflect.TypeOf(m))
+		if err == nil {
+			err = s.storableOn(sess)
+		}
 		if err != nil {
 			return err
 		}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/dialect/postgres"
 	"liteorm.org/orm"
 	"liteorm.org/query"
@@ -23,15 +24,73 @@ type mapField struct {
 	Attrs map[string]any `orm:"attrs,notnull"`
 }
 
-// TestSliceAndMapFieldsNeedCodecAllBackends: a model with a slice or map field
-// and no codec is refused by both front-ends, before any SQL.
+// TestSliceAndMapFieldsNeedCodecAllBackends: a model with a map field and no
+// codec is refused by both front-ends, before any SQL; so is one with a slice
+// field and no codec, except on a backend with native array columns.
 func TestSliceAndMapFieldsNeedCodecAllBackends(t *testing.T) {
 	ctx := context.Background()
 	o := &countObserver{}
 	for _, b := range singleConnBackends(t, liteorm.WithObserver(o)) {
 		t.Run(string(b.id), func(t *testing.T) {
-			checkUnstorable(ctx, t, b.db, o, sliceField{Tags: []string{"a"}}, "Tags")
+			if !b.db.Dialect().Features().Has(dialect.FeatArray) {
+				checkUnstorable(ctx, t, b.db, o, sliceField{Tags: []string{"a"}}, "Tags")
+			}
 			checkUnstorable(ctx, t, b.db, o, mapField{Attrs: map[string]any{"a": 1}}, "Attrs")
+		})
+	}
+}
+
+type arrayModel struct {
+	ID   int64
+	Tags []string `orm:"tags,type:text[]"`
+	Nums []int64  `orm:"nums,type:bigint[]"`
+}
+
+// TestSliceFieldOnNativeArrays: on a backend with native array columns a slice
+// field with no codec is an array column through both front-ends: migrated,
+// written singly and in bulk, filtered with the array operators, updated and
+// read back.
+func TestSliceFieldOnNativeArrays(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range singleConnBackends(t) {
+		if !b.db.Dialect().Features().Has(dialect.FeatArray) {
+			continue
+		}
+		t.Run(string(b.id), func(t *testing.T) {
+			db := b.db
+			if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS array_model"); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), "DROP TABLE IF EXISTS array_model") })
+			if err := orm.AutoMigrate[arrayModel](ctx, db); err != nil {
+				t.Fatalf("AutoMigrate: %v", err)
+			}
+			one := arrayModel{Tags: []string{"go", "sql"}, Nums: []int64{1, 2}}
+			if err := orm.NewRepo[arrayModel](db).Create(ctx, &one); err != nil {
+				t.Fatalf("orm Create: %v", err)
+			}
+			if err := query.NewRepo[arrayModel](db).InsertMany(ctx, []arrayModel{{Tags: []string{"db"}, Nums: []int64{3}}, {Tags: nil, Nums: []int64{}}}); err != nil {
+				t.Fatalf("query InsertMany: %v", err)
+			}
+			got, err := query.Select[arrayModel](db).Filter(query.Array[string]("tags").Has("sql")).All(ctx)
+			if err != nil || len(got) != 1 || !slices.Equal(got[0].Tags, []string{"go", "sql"}) || !slices.Equal(got[0].Nums, []int64{1, 2}) {
+				t.Fatalf("Select with Array.Has = %+v, %v; want the first row", got, err)
+			}
+			one.Tags = append(one.Tags, "orm")
+			if err := orm.NewRepo[arrayModel](db).Update(ctx, &one); err != nil {
+				t.Fatalf("orm Update: %v", err)
+			}
+			back, err := orm.NewRepo[arrayModel](db).Get(ctx, one.ID)
+			if err != nil || !slices.Equal(back.Tags, []string{"go", "sql", "orm"}) {
+				t.Fatalf("Get = %+v, %v; want the updated tags", back, err)
+			}
+			n, err := query.Select[arrayModel](db).Filter(query.Array[int64]("nums").Overlaps(2, 3)).Count(ctx)
+			if err != nil || n != 2 {
+				t.Fatalf("Count with Array.Overlaps = %d, %v; want 2", n, err)
+			}
+			if ch, err := orm.Diff[arrayModel](ctx, db); err != nil || !ch.Empty() {
+				t.Fatalf("Diff after AutoMigrate = %+v, %v; want no changes", ch, err)
+			}
 		})
 	}
 }

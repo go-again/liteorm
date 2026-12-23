@@ -138,7 +138,7 @@ func (r *Repo[T]) selectBuilder() (*query.SelectBuilder[T], error) {
 // upTo: scopeFilter for key lookups, scopeOrder for lookups that keep the view's
 // order but not its paging, scopePage for everything.
 func (r *Repo[T]) viewBuilder(upTo scopeKind) (*query.SelectBuilder[T], error) {
-	s, err := SchemaOf[T]()
+	s, err := r.schema()
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +202,7 @@ func (r *Repo[T]) Exists(ctx context.Context) (bool, error) {
 // limit) run out or fn returns an error (which is propagated). A batchSize <= 0
 // defaults to 100.
 func (r *Repo[T]) FindInBatches(ctx context.Context, batchSize int, fn func(batch []T) error) error {
-	s, err := SchemaOf[T]()
+	s, err := r.schema()
 	if err != nil {
 		return err
 	}

@@ -26,7 +26,7 @@ type UpdateBuilder[T any] struct {
 
 // Update starts an UPDATE over T's table.
 func Update[T any](sess liteorm.Session) *UpdateBuilder[T] {
-	return &UpdateBuilder[T]{sess: sess, up: sqlgen.Update{Table: tableName[T]()}, buildErr: scan.ModelError[T]()}
+	return &UpdateBuilder[T]{sess: sess, up: sqlgen.Update{Table: tableName[T]()}, buildErr: scan.ModelError[T](sess.Dialect())}
 }
 
 // Set assigns a column to a bound value.
@@ -143,7 +143,7 @@ type DeleteBuilder[T any] struct {
 
 // Delete starts a DELETE over T's table.
 func Delete[T any](sess liteorm.Session) *DeleteBuilder[T] {
-	return &DeleteBuilder[T]{sess: sess, del: sqlgen.Delete{Table: tableName[T]()}, buildErr: scan.ModelError[T]()}
+	return &DeleteBuilder[T]{sess: sess, del: sqlgen.Delete{Table: tableName[T]()}, buildErr: scan.ModelError[T](sess.Dialect())}
 }
 
 // Where adds a raw AND-joined predicate fragment ("?" markers bound by args).

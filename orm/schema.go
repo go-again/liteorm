@@ -11,6 +11,7 @@ package orm
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	liteorm "liteorm.org"
 	"liteorm.org/codec"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
@@ -146,6 +148,19 @@ type Schema struct {
 	// unique indexes first, then non-unique ones, then the index soft delete
 	// implies on its column.
 	Indexes []Index
+
+	// arrayOnly is the first slice field with no codec, which only a backend
+	// with native array columns stores; see storableOn.
+	arrayOnly error
+}
+
+// storableOn returns the error that makes s unusable on sess's backend: a slice
+// field with no codec, where the backend has no native array columns.
+func (s *Schema) storableOn(sess liteorm.Session) error {
+	if s.arrayOnly == nil || sess.Dialect().Features().Has(dialect.FeatArray) {
+		return nil
+	}
+	return s.arrayOnly
 }
 
 // CreateColumns returns the columns an insert writes: every writable field that
@@ -283,6 +298,12 @@ func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) erro
 			continue
 		}
 		ci, err := scan.ResolveModelColumn(s.Type, sf)
+		if ue, ok := errors.AsType[*scan.UnstorableError](err); ok && ue.NativeArray() {
+			if s.arrayOnly == nil {
+				s.arrayOnly = fmt.Errorf("orm: model %s: %w", s.Type.Name(), err)
+			}
+			err = nil
+		}
 		if err != nil {
 			return fmt.Errorf("orm: model %s: %w", s.Type.Name(), err)
 		}

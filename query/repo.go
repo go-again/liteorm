@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
@@ -31,7 +32,7 @@ func (r *Repo[T]) Insert(ctx context.Context, v *T) error {
 		return err
 	}
 	cols := scan.CreateColumns[T]()
-	row, err := scan.EncodeValues(v, cols)
+	row, err := scan.EncodeValues(r.sess.Dialect(), v, cols)
 	if err != nil {
 		return err
 	}
@@ -57,13 +58,13 @@ func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
 	if len(vs) == 0 {
 		return nil
 	}
-	if err := scan.ModelError[T](); err != nil {
+	if err := scan.ModelError[T](r.sess.Dialect()); err != nil {
 		return err
 	}
 	cols := scan.CreateColumns[T]()
 	table := tableName[T]()
 	if bi, ok := bulkInserter(r.sess); ok && len(cols) > 0 {
-		_, err := bi.CopyFrom(ctx, table, cols, &sliceRowSource[T]{vs: vs, cols: cols})
+		_, err := bi.CopyFrom(ctx, table, cols, &sliceRowSource[T]{d: r.sess.Dialect(), vs: vs, cols: cols})
 		return err
 	}
 	// Fallback: chunked multi-row VALUES (bounded to stay under bind-var limits).
@@ -86,7 +87,7 @@ func insertChunks[T any](ctx context.Context, sess liteorm.Session, table string
 		end := min(start+maxRows, len(vs))
 		rows := make([][]any, 0, end-start)
 		for i := start; i < end; i++ {
-			row, err := scan.EncodeValues(&vs[i], cols)
+			row, err := scan.EncodeValues(sess.Dialect(), &vs[i], cols)
 			if err != nil {
 				return err
 			}
@@ -116,6 +117,7 @@ func bulkInserter(sess liteorm.Session) (liteorm.BulkInserter, bool) {
 }
 
 type sliceRowSource[T any] struct {
+	d    dialect.Dialect
 	vs   []T
 	cols []string
 	i    int
@@ -123,7 +125,7 @@ type sliceRowSource[T any] struct {
 
 func (s *sliceRowSource[T]) Next() bool { s.i++; return s.i <= len(s.vs) }
 func (s *sliceRowSource[T]) Values() ([]any, error) {
-	return scan.EncodeValues(&s.vs[s.i-1], s.cols)
+	return scan.EncodeValues(s.d, &s.vs[s.i-1], s.cols)
 }
 func (s *sliceRowSource[T]) Err() error { return nil }
 
@@ -161,7 +163,7 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
 			return fmt.Errorf("query: upsert has no columns to update")
 		}
 	}
-	row, err := scan.EncodeValues(v, cols)
+	row, err := scan.EncodeValues(r.sess.Dialect(), v, cols)
 	if err != nil {
 		return err
 	}
@@ -203,7 +205,7 @@ func (r *Repo[T]) Find(ctx context.Context, preds ...Predicate) ([]T, error) {
 // declaration order: Get(ctx, tenantID, code).
 func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	var zero T
-	if err := scan.ModelError[T](); err != nil {
+	if err := scan.ModelError[T](r.sess.Dialect()); err != nil {
 		return zero, err
 	}
 	pks, err := scan.RequirePK[T]("Get")
@@ -234,7 +236,7 @@ func (r *Repo[T]) Update(ctx context.Context, v *T) error {
 		return fmt.Errorf("query: %w", err)
 	}
 	cols := slices.DeleteFunc(scan.UpdateColumns[T](), func(c string) bool { return slices.Contains(pks, c) })
-	vals, err := scan.EncodeValues(v, cols)
+	vals, err := scan.EncodeValues(r.sess.Dialect(), v, cols)
 	if err != nil {
 		return err
 	}
@@ -260,7 +262,7 @@ func (r *Repo[T]) Update(ctx context.Context, v *T) error {
 // the key.
 func (r *Repo[T]) Delete(ctx context.Context, keys ...any) error {
 	var zero T
-	if err := scan.ModelError[T](); err != nil {
+	if err := scan.ModelError[T](r.sess.Dialect()); err != nil {
 		return err
 	}
 	pks, err := scan.RequirePK[T]("Delete")

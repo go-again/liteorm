@@ -52,7 +52,7 @@ func (b *SelectBuilder[T]) From(name string) *SelectBuilder[T] {
 // the row shape the subquery produces; its columns are qualified by alias. Derived
 // tables are universally supported, so this is not feature-gated.
 func FromSubquery[T any](sess liteorm.Session, alias string, sub Subquery) *SelectBuilder[T] {
-	b := &SelectBuilder[T]{sess: sess, buildErr: scan.ModelError[T]()}
+	b := &SelectBuilder[T]{sess: sess, buildErr: scan.ModelError[T](sess.Dialect())}
 	if b.buildErr != nil {
 		return b
 	}

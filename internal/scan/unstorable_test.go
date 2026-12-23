@@ -78,15 +78,31 @@ func TestUnstorableFieldInResultType(t *testing.T) {
 		ID   int64
 		Tags []string
 	}
-	if err := ModelError[result](); err == nil || !strings.Contains(err.Error(), "liteorm: model result: field Tags:") {
+	if err := ModelError[result](nil); err == nil || !strings.Contains(err.Error(), "liteorm: model result: field Tags:") {
 		t.Errorf("ModelError = %v, want it to name the model and the field", err)
 	}
-	if _, err := EncodeValues(&result{}, []string{"id"}); err == nil {
+	if _, err := EncodeValues(nil, &result{}, []string{"id"}); err == nil {
 		t.Error("EncodeValues of an unstorable model: no error")
 	}
 	rows := &valueRows{cols: []string{"id", "tags"}, vals: [][]any{{int64(1), []string{"a", "b"}}}}
 	got, err := All[result](rows)
 	if err != nil || len(got) != 1 || !reflect.DeepEqual(got[0], result{ID: 1, Tags: []string{"a", "b"}}) {
 		t.Errorf("All = %+v, %v; want the row the driver scanned", got, err)
+	}
+}
+
+// TestNativeArrayFields: only a slice is stored as it is by a backend with
+// native array columns; a map is not, through a pointer or otherwise.
+func TestNativeArrayFields(t *testing.T) {
+	for typ, want := range map[reflect.Type]bool{
+		reflect.TypeFor[[]string]():        true,
+		reflect.TypeFor[*[]int64]():        true,
+		reflect.TypeFor[[][]int32]():       true,
+		reflect.TypeFor[map[string]int]():  false,
+		reflect.TypeFor[*map[string]any](): false,
+	} {
+		if got := (&UnstorableError{Field: "F", Type: typ}).NativeArray(); got != want {
+			t.Errorf("%v: NativeArray = %v, want %v", typ, got, want)
+		}
 	}
 }

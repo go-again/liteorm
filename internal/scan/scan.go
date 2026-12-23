@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"liteorm.org/codec"
+	"liteorm.org/dialect"
 )
 
 // Rows is the minimal row cursor scan needs. liteorm.Rows satisfies it.
@@ -47,14 +48,22 @@ type plan struct {
 	fields []field
 	byDB   map[string]int // db column name -> index into fields
 	err    error          // the first misshaped column tag, reported by every read and write
-	// unstorable is the first field whose type has no storable form. It makes the
-	// type unusable as a model, but not as the shape of a result, whose driver may
-	// scan a slice itself.
-	unstorable error
+	// unstorable is the first field whose type has no storable form on any
+	// backend, and arrayOnly the first slice field, which only a backend with
+	// native array columns stores. Either makes the type unusable as a model
+	// where it applies, but not as the shape of a result, whose driver may scan a
+	// slice itself.
+	unstorable, arrayOnly error
 }
 
-// modelErr is the error that makes p's type unusable as a model, or nil.
-func (p *plan) modelErr() error { return cmp.Or(p.err, p.unstorable) }
+// modelErr is the error that makes p's type unusable as a model on d, or nil. A
+// nil d is a backend without native arrays.
+func (p *plan) modelErr(d dialect.Dialect) error {
+	if d != nil && d.Features().Has(dialect.FeatArray) {
+		return cmp.Or(p.err, p.unstorable)
+	}
+	return cmp.Or(p.err, p.unstorable, p.arrayOnly)
+}
 
 // cache holds one scan plan per type, derived under the current naming
 // configuration.
@@ -96,9 +105,13 @@ func buildPlan(t reflect.Type) *plan {
 				continue
 			}
 			ci, err := ResolveModelColumn(t, sf)
-			if _, ok := errors.AsType[*UnstorableError](err); ok {
-				if p.unstorable == nil {
-					p.unstorable = fmt.Errorf("liteorm: model %s: %w", t.Name(), err)
+			if ue, ok := errors.AsType[*UnstorableError](err); ok {
+				slot := &p.unstorable
+				if ue.NativeArray() {
+					slot = &p.arrayOnly
+				}
+				if *slot == nil {
+					*slot = fmt.Errorf("liteorm: model %s: %w", t.Name(), err)
 				}
 				err = nil
 			}
@@ -141,12 +154,13 @@ func (p *plan) compositeKeyNotAuto() {
 	}
 }
 
-// ModelError returns the error that makes T unusable as a model — a misshaped
-// column tag, or a slice or map field with no codec — or nil. Every encode of T
+// ModelError returns the error that makes T unusable as a model on d — a
+// misshaped column tag, a map field with no codec, or a slice field with no
+// codec where d has no native array columns — or nil. Every encode of T
 // returns it, as does every scan except for an unstorable field, which a result
 // type may have. The query front-end checks it before building SQL so nothing
 // executes.
-func ModelError[T any]() error { return planFor[T]().modelErr() }
+func ModelError[T any](d dialect.Dialect) error { return planFor[T]().modelErr(d) }
 
 // codecFor resolves a codec name to its registered Codec. A named-but-
 // unregistered codec resolves to a lateCodec, which looks the name up again at
@@ -514,9 +528,9 @@ func Values[T any](v *T, cols []string) []any {
 // the given columns, applying each codec'd field's Encode so the bound value is
 // the stored representation. A nil pointer field stores NULL (it is not encoded).
 // A codec error — including a named-but-unregistered codec — is returned.
-func EncodeValues[T any](v *T, cols []string) ([]any, error) {
+func EncodeValues[T any](d dialect.Dialect, v *T, cols []string) ([]any, error) {
 	p := planFor[T]()
-	if err := p.modelErr(); err != nil {
+	if err := p.modelErr(d); err != nil {
 		return nil, err
 	}
 	rv := reflect.ValueOf(v).Elem()

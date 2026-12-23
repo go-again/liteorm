@@ -400,6 +400,9 @@ func (c Changes) Empty() bool {
 // name (and ChangedIndexes stays empty); with neither, no index changes are reported.
 func Diff[T any](ctx context.Context, sess liteorm.Session) (Changes, error) {
 	s, err := SchemaOf[T]()
+	if err == nil {
+		err = s.storableOn(sess)
+	}
 	if err != nil {
 		return Changes{}, err
 	}
@@ -469,6 +472,9 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 // statements are in reverse order of the up statements they undo.
 func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, down string, err error) {
 	s, err := SchemaOf[T]()
+	if err == nil {
+		err = s.storableOn(sess)
+	}
 	if err != nil {
 		return "", "", err
 	}

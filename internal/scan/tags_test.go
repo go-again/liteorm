@@ -229,7 +229,7 @@ type unregisteredCodec struct {
 // encode with the column and the codec named once, under one prefix, and on
 // decode under the same prefix.
 func TestUnregisteredCodecError(t *testing.T) {
-	_, err := EncodeValues(&unregisteredCodec{}, []string{"data"})
+	_, err := EncodeValues(nil, &unregisteredCodec{}, []string{"data"})
 	want := `liteorm: encode column "data": codec "no-such-codec" is not registered (register it during init, before first use)`
 	if err == nil || err.Error() != want {
 		t.Errorf("EncodeValues = %v, want %q", err, want)

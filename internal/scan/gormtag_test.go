@@ -118,7 +118,7 @@ func TestPlanFlattensUnexportedEmbed(t *testing.T) {
 	if len(got) != 1 || got[0].ID != 7 || !got[0].CreatedAt.Equal(now) || got[0].Name != "n" {
 		t.Fatalf("All = %+v", got)
 	}
-	vals, err := EncodeValues(&got[0], []string{"id", "created_at", "name"})
+	vals, err := EncodeValues(nil, &got[0], []string{"id", "created_at", "name"})
 	if err != nil {
 		t.Fatal(err)
 	}

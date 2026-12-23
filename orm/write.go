@@ -28,7 +28,7 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 	if err := nilModel("Save", v); err != nil {
 		return err
 	}
-	s, err := SchemaOf[T]()
+	s, err := r.schema()
 	if err != nil {
 		return err
 	}
@@ -137,7 +137,7 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 	if err := nilModel("Upsert", v); err != nil {
 		return err
 	}
-	s, err := SchemaOf[T]()
+	s, err := r.schema()
 	if err != nil {
 		return err
 	}
@@ -246,7 +246,7 @@ func (r *Repo[T]) Restore(ctx context.Context, v *T) error {
 	if err := nilModel("Restore", v); err != nil {
 		return err
 	}
-	s, err := SchemaOf[T]()
+	s, err := r.schema()
 	if err != nil {
 		return err
 	}
@@ -283,7 +283,7 @@ func (r *Repo[T]) restoreRow(ctx context.Context, s *Schema, v *T) error {
 	if err := fireBeforeUpdate(ctx, ev); err != nil {
 		return err
 	}
-	set, err := softDeleteSet(s, v, nil)
+	set, err := softDeleteSet(r.sess.Dialect(), s, v, nil)
 	if err != nil {
 		return err
 	}
@@ -316,7 +316,7 @@ func (r *Repo[T]) Updates(ctx context.Context, v *T, cols ...string) error {
 	if err := nilModel("Updates", v); err != nil {
 		return err
 	}
-	s, err := SchemaOf[T]()
+	s, err := r.schema()
 	if err != nil {
 		return err
 	}
@@ -360,7 +360,7 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 			return fmt.Errorf("orm: CreateInBatches: element %d is a nil *%T", i, *new(T))
 		}
 	}
-	s, err := SchemaOf[T]()
+	s, err := r.schema()
 	if err != nil {
 		return err
 	}
@@ -389,7 +389,7 @@ func (r *Repo[T]) createBatches(ctx context.Context, s *Schema, cols []string, v
 			setAutoTimes(s, v, true)
 			ops[i] = ev
 			var err error
-			if rows[i], err = scan.EncodeValues(v, cols); err != nil {
+			if rows[i], err = scan.EncodeValues(r.sess.Dialect(), v, cols); err != nil {
 				return err
 			}
 		}

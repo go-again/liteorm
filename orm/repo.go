@@ -46,6 +46,16 @@ type Repo[T any] struct {
 // query.Select[T] on the same Session for joins, unions, and projections.
 func NewRepo[T any](sess liteorm.Session) *Repo[T] { return &Repo[T]{sess: sess} }
 
+// schema returns T's schema, or the error that makes T unusable on the Repo's
+// backend.
+func (r *Repo[T]) schema() (*Schema, error) {
+	s, err := SchemaOf[T]()
+	if err != nil {
+		return nil, err
+	}
+	return s, s.storableOn(r.sess)
+}
+
 // IncludeDeleted returns a Repo view that includes soft-deleted rows.
 func (r *Repo[T]) IncludeDeleted() *Repo[T] { c := *r; c.scope = scopeAll; return &c }
 
@@ -274,10 +284,10 @@ func autoUpdateColumns(s *Schema) []string {
 // softDeleteSet stamps v's autoupdatetime fields and returns the SET clauses of
 // a soft Delete or Restore: the soft-delete column set to deletedAt (nil for
 // Restore), then each autoupdatetime column with its stamped value.
-func softDeleteSet[T any](s *Schema, v *T, deletedAt any) ([]sqlgen.SetClause, error) {
+func softDeleteSet[T any](d dialect.Dialect, s *Schema, v *T, deletedAt any) ([]sqlgen.SetClause, error) {
 	setAutoTimes(s, v, false)
 	cols := autoUpdateColumns(s)
-	vals, err := scan.EncodeValues(v, cols)
+	vals, err := scan.EncodeValues(d, v, cols)
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +348,7 @@ func (r *Repo[T]) Create(ctx context.Context, v *T) error {
 	if err := nilModel("Create", v); err != nil {
 		return err
 	}
-	s, err := SchemaOf[T]()
+	s, err := r.schema()
 	if err != nil {
 		return err
 	}
@@ -359,7 +369,7 @@ func (r *Repo[T]) insert(ctx context.Context, s *Schema, v *T, cols []string, co
 		return err
 	}
 	setAutoTimes(s, v, true)
-	row, err := scan.EncodeValues(v, cols)
+	row, err := scan.EncodeValues(r.sess.Dialect(), v, cols)
 	if err != nil {
 		return err
 	}
@@ -378,7 +388,7 @@ func (r *Repo[T]) insert(ctx context.Context, s *Schema, v *T, cols []string, co
 // declaration order: Get(ctx, tenantID, code).
 func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	var zero T
-	s, err := SchemaOf[T]()
+	s, err := r.schema()
 	if err != nil {
 		return zero, err
 	}
@@ -416,7 +426,7 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 // come back in no particular order, and a key with no row in the view is simply
 // absent.
 func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
-	s, err := SchemaOf[T]()
+	s, err := r.schema()
 	if err != nil {
 		return nil, err
 	}
@@ -481,7 +491,7 @@ func (r *Repo[T]) update(ctx context.Context, verb string, v *T) error {
 	if err := nilModel(verb, v); err != nil {
 		return err
 	}
-	s, err := SchemaOf[T]()
+	s, err := r.schema()
 	if err != nil {
 		return err
 	}
@@ -504,7 +514,7 @@ func (r *Repo[T]) updateRow(ctx context.Context, s *Schema, v *T, cols []string)
 		return err
 	}
 	setAutoTimes(s, v, false)
-	vals, err := scan.EncodeValues(v, cols)
+	vals, err := scan.EncodeValues(r.sess.Dialect(), v, cols)
 	if err != nil {
 		return err
 	}
@@ -568,7 +578,7 @@ func (r *Repo[T]) delete(ctx context.Context, verb string, v *T, force bool) err
 	if err := nilModel(verb, v); err != nil {
 		return err
 	}
-	s, err := SchemaOf[T]()
+	s, err := r.schema()
 	if err != nil {
 		return err
 	}
@@ -605,7 +615,7 @@ func (r *Repo[T]) deleteRow(ctx context.Context, s *Schema, v *T, soft, force bo
 	var err error
 	if soft {
 		// A soft delete is an UPDATE, so it also bumps any autoUpdateTime column.
-		set, setErr := softDeleteSet(s, v, deletedAt)
+		set, setErr := softDeleteSet(r.sess.Dialect(), s, v, deletedAt)
 		if setErr != nil {
 			return setErr
 		}

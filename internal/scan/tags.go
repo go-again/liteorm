@@ -83,15 +83,23 @@ func ResolveModelColumn(model reflect.Type, sf reflect.StructField) (ColumnInfo,
 }
 
 // UnstorableError reports a model field that is neither a column nor an
-// association: a slice or map with no codec.
+// association: a map with no codec, or a slice with no codec, which only a
+// backend with native array columns stores.
 type UnstorableError struct {
 	Field string
 	Type  reflect.Type
 }
 
 func (e *UnstorableError) Error() string {
+	if e.NativeArray() {
+		return fmt.Sprintf("field %s: only a native array column (Postgres) can hold a %s; elsewhere store it through a codec, such as codec:json, or skip the field with \"-\"", e.Field, e.Type)
+	}
 	return fmt.Sprintf("field %s: a column cannot hold a %s; store it through a codec, such as codec:json, or skip the field with \"-\"", e.Field, e.Type)
 }
+
+// NativeArray reports whether a backend with native array columns stores the
+// field as it is: a slice, which the driver binds and scans as an array.
+func (e *UnstorableError) NativeArray() bool { return derefType(e.Type).Kind() == reflect.Slice }
 
 // unstorable reports whether a column of Go type t, itself or through pointers,
 // needs a codec: a map, or a slice other than one of bytes. A type that

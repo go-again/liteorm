@@ -74,7 +74,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `autocreatetime` | stamp to now on Create (`autocreatetime:milli` / `:nano` on an integer field: the Unix time in milliseconds / nanoseconds); see [timestamp stamping](#timestamp-stamping) |
 | `autoupdatetime` | stamp to now on Create, Update, soft Delete and Restore (`autoupdatetime:milli` / `:nano` as for `autocreatetime`) |
 | `soft_delete` | mark the soft-delete timestamp column, a `sql.NullTime`, `*time.Time` or `sql.Null[time.Time]` field (see [soft delete](soft-delete.md)) |
-| `codec:name` | run the field through a registered [field codec](field-codecs.md); a struct, `*struct` or `[]struct` field with a codec is one column, never an association, and a slice or map field other than `[]byte` needs one to be a column |
+| `codec:name` | run the field through a registered [field codec](field-codecs.md); a struct, `*struct` or `[]struct` field with a codec is one column, never an association, and a slice or map field other than `[]byte` needs one to be a column, except a slice on Postgres, which is an array column |
 | `readonly` | included in reads, excluded from INSERT/UPDATE |
 | `writeonly` | written but never read: the column is left out of the SELECT list, so a read leaves the field at its zero value (the column can still be filtered on) |
 | `->`, `<-` | finer read and write [permissions](#read-and-write-permissions): `<-:create` writes the column on insert only, `<-:update` on update only |
