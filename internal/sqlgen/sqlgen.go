@@ -486,3 +486,11 @@ func appendLimitOffset(b []byte, d dialect.Dialect, hasLimit bool, limit int, ha
 	}
 	return b
 }
+
+// CountRows is the select item that counts rows in 64 bits on d.
+func CountRows(d dialect.Dialect) string {
+	if d.Features().Has(dialect.FeatCountBig) {
+		return "COUNT_BIG(*)"
+	}
+	return "count(*)"
+}

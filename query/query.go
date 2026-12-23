@@ -73,7 +73,7 @@ func Select[T any](sess liteorm.Session) *SelectBuilder[T] {
 	return &SelectBuilder[T]{
 		sess:     sess,
 		sel:      sqlgen.Select{Table: tbl, Columns: columnsOf[T](tbl)},
-		buildErr: scan.ModelError[T](),
+		buildErr: scan.ModelError[T](sess.Dialect()),
 	}
 }
 
@@ -508,26 +508,18 @@ func (b *SelectBuilder[T]) Count(ctx context.Context) (int64, error) {
 		inner := sel
 		inner.With = nil
 		inner.Projection = aliasColumnRefs(inner.Projection, b.sess.Dialect())
-		outer := sqlgen.Select{With: sel.With, FromSubquery: &inner, FromAlias: "_cnt", Projection: []string{countRows(b.sess.Dialect())}}
+		outer := sqlgen.Select{With: sel.With, FromSubquery: &inner, FromAlias: "_cnt", Projection: []string{sqlgen.CountRows(b.sess.Dialect())}}
 		if rows, err = b.run(ctx, outer); err != nil {
 			return 0, err
 		}
 	} else {
-		sel.Projection = []string{countRows(b.sess.Dialect())}
+		sel.Projection = []string{sqlgen.CountRows(b.sess.Dialect())}
 		sel.Columns = nil
 		if rows, err = b.run(ctx, sel); err != nil {
 			return 0, err
 		}
 	}
 	return scanScalar[int64](rows)
-}
-
-// countRows is the select item that counts rows in 64 bits on d.
-func countRows(d dialect.Dialect) string {
-	if d.Features().Has(dialect.FeatCountBig) {
-		return "COUNT_BIG(*)"
-	}
-	return "count(*)"
 }
 
 // Exists reports whether any row matches.

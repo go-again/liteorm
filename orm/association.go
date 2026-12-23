@@ -453,7 +453,7 @@ func (a *Association[P, C]) Count(ctx context.Context) (int64, error) {
 		}
 		sel := sqlgen.Select{
 			Table:      a.rel.JoinTable,
-			Projection: []string{"count(*)"},
+			Projection: []string{sqlgen.CountRows(d)},
 			Where:      where,
 		}
 		q, args, err := sel.Build(d)
