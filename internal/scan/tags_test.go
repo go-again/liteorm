@@ -2,7 +2,9 @@ package scan
 
 import (
 	"database/sql"
+	"fmt"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -268,25 +270,37 @@ func TestGormIgnoreBareAndEmpty(t *testing.T) {
 	}
 }
 
-type lateCodecRow struct {
-	ID   int64
-	Data []string `db:"data,codec:scan-late-codec"`
-}
+// lateCodecRuns numbers the runs of TestCodecRegisteredAfterFirstUse, whose codec
+// stays registered for the life of the process.
+var lateCodecRuns atomic.Int64
 
 // TestCodecRegisteredAfterFirstUse: a codec registered after its model's plan
 // was first built is used from then on, so an init-order slip fails only the
-// calls made before the registration.
+// calls made before the registration. Each run has a codec name of its own, and
+// so a model type of its own.
 func TestCodecRegisteredAfterFirstUse(t *testing.T) {
-	if _, err := EncodeValues(&lateCodecRow{Data: []string{"a"}}, []string{"data"}); err == nil {
-		t.Fatal("EncodeValues before registration: no error")
+	name := fmt.Sprintf("scan-late-codec-%d", lateCodecRuns.Add(1))
+	model := reflect.StructOf([]reflect.StructField{
+		{Name: "Data", Type: reflect.TypeFor[[]string](), Tag: reflect.StructTag(`db:"data,codec:` + name + `"`)},
+	})
+	read := func() (reflect.Value, error) {
+		return AllReflect(&valueRows{cols: []string{"data"}, vals: [][]any{{`["a"]`}}}, model)
+	}
+	write := func() (any, error) { return planForType(model).fields[0].codec.Encode([]string{"a"}) }
+
+	if _, err := write(); err == nil {
+		t.Fatal("encode before registration: no error")
+	}
+	if _, err := read(); err == nil {
+		t.Fatal("read before registration: no error")
 	}
 	jsonCodec, _ := codec.Get("json")
-	codec.Register("scan-late-codec", jsonCodec)
-	got, err := EncodeValues(&lateCodecRow{Data: []string{"a"}}, []string{"data"})
-	if err != nil {
-		t.Fatalf("EncodeValues after registration: %v", err)
+	codec.Register(name, jsonCodec)
+	if got, err := write(); err != nil || got != `["a"]` {
+		t.Errorf("encoded = %#v, %v; want the JSON text", got, err)
 	}
-	if got[0] != `["a"]` {
-		t.Errorf("encoded = %#v, want the JSON text", got[0])
+	got, err := read()
+	if err != nil || got.Len() != 1 || !reflect.DeepEqual(got.Index(0).Field(0).Interface(), []string{"a"}) {
+		t.Errorf("read = %v, %v; want one row holding [a]", got, err)
 	}
 }
