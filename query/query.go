@@ -36,31 +36,23 @@ func tableName[T any]() string {
 	return scan.TableNameOf(reflect.TypeFor[T]())
 }
 
-// colListKey caches a table-qualified column list per (type, table) — table
-// varies because a CTE/subquery aliases the same model under a different name.
-type colListKey struct {
-	t     reflect.Type
-	table string
-}
-
 // The column caches are stamped with the naming generation, so switching the
-// naming strategy never serves stale column names.
+// naming strategy never serves stale column names. They are keyed by the model
+// type alone: a FROM name or alias may be different on every call.
 var (
-	colListCache scan.GenCache[colListKey, []sqlgen.Column]   // read-only; callers reassign, never mutate elements
+	readColCache scan.GenCache[reflect.Type, []string]        // read-only
 	colSetCache  scan.GenCache[reflect.Type, map[string]bool] // read-only
 )
 
 // columnsOf returns T's SELECT list qualified by table: the columns reads fill,
 // without the fields that are not readable (which filters may still name).
 func columnsOf[T any](table string) []sqlgen.Column {
-	return colListCache.Get(colListKey{t: reflect.TypeFor[T](), table: table}, func() []sqlgen.Column {
-		cols := scan.ReadColumns[T]()
-		out := make([]sqlgen.Column, len(cols))
-		for i, c := range cols {
-			out[i] = sqlgen.Column{Table: table, Name: c}
-		}
-		return out
-	})
+	names := readColCache.Get(reflect.TypeFor[T](), scan.ReadColumns[T])
+	out := make([]sqlgen.Column, len(names))
+	for i, c := range names {
+		out[i] = sqlgen.Column{Table: table, Name: c}
+	}
+	return out
 }
 
 // SelectBuilder is a typed SELECT builder. T fixes the result type at compile time.

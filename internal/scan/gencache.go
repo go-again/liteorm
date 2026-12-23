@@ -63,6 +63,14 @@ func (c *GenCache[K, V]) GetIf(k K, derive func() (V, bool)) V {
 	}
 }
 
+// Len returns how many values the cache holds, those of an older generation not
+// yet dropped included.
+func (c *GenCache[K, V]) Len() int {
+	n := 0
+	c.m.Range(func(any, any) bool { n++; return true })
+	return n
+}
+
 // advance records generation g and, the first time a newer one is seen, drops
 // every cached entry.
 func (c *GenCache[K, V]) advance(g uint64) {
