@@ -11,6 +11,7 @@ import (
 // TestFirstOrInit covers the non-persisting load-or-prepare verb: a match is
 // loaded; a miss leaves the caller's defaults in place and writes nothing.
 func TestFirstOrInit(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 

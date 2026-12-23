@@ -1,6 +1,8 @@
 package orm
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -73,23 +75,27 @@ func TestDuplicateColumnIsSchemaError(t *testing.T) {
 	}
 }
 
-// lateCodecModel names a codec registered only after its schema was first
-// resolved.
-type lateCodecModel struct {
-	ID   int64
-	Tags []string `orm:"tags,codec:schemacheck-late"`
-}
+// lateCodecs counts the codecs TestSchemaErrorIsNotCached has registered. Both
+// the codec registry and the schema cache last for the process, so each run of
+// the test needs a codec name and a model type no earlier run used.
+var lateCodecs int
 
 // A schema that fails because a codec is not registered yet is not cached: once
 // the codec is registered, the next resolution succeeds and types the column by
 // the codec's storage.
 func TestSchemaErrorIsNotCached(t *testing.T) {
-	if _, err := SchemaOf[lateCodecModel](); err == nil || !strings.Contains(err.Error(), "not registered") {
+	lateCodecs++
+	name := fmt.Sprintf("schemacheck-late-%d", lateCodecs)
+	model := reflect.StructOf([]reflect.StructField{
+		{Name: "ID", Type: reflect.TypeFor[int64]()},
+		{Name: "Tags", Type: reflect.TypeFor[[]string](), Tag: reflect.StructTag(`orm:"tags,codec:` + name + `"`)},
+	})
+	if _, err := SchemaOfType(model); err == nil || !strings.Contains(err.Error(), "not registered") {
 		t.Fatalf("before registration: err = %v, want a not-registered error", err)
 	}
 	jsonCodec, _ := codec.Get("json")
-	codec.Register("schemacheck-late", jsonCodec)
-	s, err := SchemaOf[lateCodecModel]()
+	codec.Register(name, jsonCodec)
+	s, err := SchemaOfType(model)
 	if err != nil {
 		t.Fatalf("after registration: %v", err)
 	}

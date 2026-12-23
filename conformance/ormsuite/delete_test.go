@@ -10,6 +10,7 @@ import (
 )
 
 func TestSoftDeleteTriState(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 	u := &User{Name: "del-soft"}
@@ -30,6 +31,7 @@ func TestSoftDeleteTriState(t *testing.T) {
 }
 
 func TestForceDelete(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 	u := &User{Name: "del-force"}
@@ -44,6 +46,7 @@ func TestForceDelete(t *testing.T) {
 }
 
 func TestMultiRowDeleteBuilder(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	for range 4 {
 		mustCreate(t, &Company{Name: "del-co"})

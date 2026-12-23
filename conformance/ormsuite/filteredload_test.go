@@ -10,6 +10,7 @@ import (
 // TestFilteredEagerLoad covers LoadWhere/LoadOrderBy: the batched children query
 // is filtered and ordered, still in one query (N+1-safe).
 func TestFilteredEagerLoad(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	u := &User{Name: "fl-owner"}
 	mustCreate(t, u)

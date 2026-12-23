@@ -19,6 +19,7 @@ func olderThan(age int64) orm.Scope[User] {
 }
 
 func TestReusableScopes(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 	mustCreate(t, &User{Name: "sc-young-active", Active: true, Age: 30})

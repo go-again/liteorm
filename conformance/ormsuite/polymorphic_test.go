@@ -11,6 +11,7 @@ import (
 // through (owner_id, owner_type): each owner sees only its own toys, and the
 // Assoc handle stamps and clears both columns.
 func TestPolymorphicAssociation(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	toys := orm.NewRepo[Toy](DB)
 

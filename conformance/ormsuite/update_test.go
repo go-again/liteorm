@@ -11,6 +11,7 @@ import (
 )
 
 func TestUpdateBumpsAutoTime(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 	u := &User{Name: "upd-time", Age: 1}
@@ -39,6 +40,7 @@ func TestUpdateBumpsAutoTime(t *testing.T) {
 }
 
 func TestUpdatesSelectOmit(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 	u := &User{Name: "upd-cols", Age: 1, Active: true}
@@ -68,6 +70,7 @@ func TestUpdatesSelectOmit(t *testing.T) {
 }
 
 func TestMultiRowUpdateBuilder(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	for i := range 4 {
 		mustCreate(t, &User{Name: "mass-upd", Age: int64(i)})

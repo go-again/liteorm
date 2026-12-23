@@ -11,6 +11,7 @@ import (
 // A soft Delete leaves the caller's struct holding the deletion time it wrote,
 // which is the value the row reads back with.
 func TestSoftDeleteStampsTheStruct(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 	u := &User{Name: "del-stamp"}
@@ -33,6 +34,7 @@ func TestSoftDeleteStampsTheStruct(t *testing.T) {
 // Linking a target that was never created (zero key) is an error, and no target
 // in the call is linked.
 func TestAssociationAppendZeroKeyTarget(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	u := seedUser(t, "assoc-zero", Config{})
 	p := &Pet{Name: "az-p1"}
@@ -64,6 +66,7 @@ func TestAssociationAppendZeroKeyTarget(t *testing.T) {
 // Linking to an owner that was never created is an error, and the target keeps
 // the owner it has.
 func TestAssociationAppendZeroKeyOwner(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	u := seedUser(t, "assoc-zero-owner", Config{})
 	p := &Pet{Name: "azo-p1"}
@@ -93,6 +96,7 @@ func TestAssociationAppendZeroKeyOwner(t *testing.T) {
 // Append leaves the target's nullable foreign key set in memory, so a later
 // Update of the same struct keeps the link.
 func TestAssociationAppendThenUpdateKeepsLink(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	p := &Pet{Name: "atu-pet"}
 	mustCreate(t, p)

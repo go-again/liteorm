@@ -11,6 +11,7 @@ import (
 )
 
 func TestQueryFindFirstExists(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 	for i, n := range []string{"q-alice", "q-bob", "q-carol"} {
@@ -40,6 +41,7 @@ func TestQueryFindFirstExists(t *testing.T) {
 }
 
 func TestQueryTypedPredicatesAndPagination(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	for i := range 5 {
 		mustCreate(t, &User{Name: "page-user", Age: int64(i)})

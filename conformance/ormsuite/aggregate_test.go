@@ -10,6 +10,7 @@ import (
 // TestScalarAggregates covers the whole-set aggregate terminals (xorm's
 // Sum/Sums/Count, gorm's aggregate selects).
 func TestScalarAggregates(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	for _, age := range []int64{10, 20, 30, 40} {
 		mustCreate(t, &User{Name: "agg", Age: age})
@@ -41,6 +42,7 @@ func TestScalarAggregates(t *testing.T) {
 // TestGroupedAggregateHaving covers GROUP BY + aggregate + HAVING (gorm
 // group_by/having).
 func TestGroupedAggregateHaving(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	mustCreate(t, &User{Name: "hav", Active: true, Age: 10})
 	mustCreate(t, &User{Name: "hav", Active: true, Age: 20})
@@ -69,6 +71,7 @@ func TestGroupedAggregateHaving(t *testing.T) {
 
 // TestPluckColumn projects a single column into a slice (gorm Pluck / xorm Cols).
 func TestPluckColumn(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	for _, age := range []int64{3, 1, 2} {
 		mustCreate(t, &User{Name: "pluck", Age: age})

@@ -11,6 +11,7 @@ import (
 // TestFindInBatches walks the matching rows in fixed-size chunks, in primary-key
 // order, covering every row exactly once (gorm/xorm batched scan).
 func TestFindInBatches(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 	var want []int64
@@ -48,6 +49,7 @@ func TestFindInBatches(t *testing.T) {
 
 // TestFindInBatchesAbortsOnError stops and propagates when the callback errors.
 func TestFindInBatchesAbortsOnError(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 	for range 5 {
@@ -70,6 +72,7 @@ func TestFindInBatchesAbortsOnError(t *testing.T) {
 // TestFindInBatchesSinglePKGuard rejects a composite-PK model (keyset needs one
 // ordered key).
 func TestFindInBatchesSinglePKGuard(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	err := orm.NewRepo[Membership](DB).FindInBatches(ctx, 10, func([]Membership) error { return nil })
 	if err == nil {

@@ -19,6 +19,7 @@ func fresh(t *testing.T, id int64) []User {
 }
 
 func TestBelongsTo(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	u := seedUser(t, "bt", Config{Company: true})
 	list := fresh(t, u.ID)
@@ -31,6 +32,7 @@ func TestBelongsTo(t *testing.T) {
 }
 
 func TestHasOne(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	u := seedUser(t, "ho", Config{Account: true})
 	list := fresh(t, u.ID)
@@ -43,6 +45,7 @@ func TestHasOne(t *testing.T) {
 }
 
 func TestHasMany(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	u := seedUser(t, "hm", Config{Pets: 3})
 	list := fresh(t, u.ID)
@@ -55,6 +58,7 @@ func TestHasMany(t *testing.T) {
 }
 
 func TestSelfReferentialTeam(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	u := seedUser(t, "team", Config{Team: 2})
 	list := fresh(t, u.ID)
@@ -67,6 +71,7 @@ func TestSelfReferentialTeam(t *testing.T) {
 }
 
 func TestManyToMany(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	u := seedUser(t, "m2m", Config{Languages: 2})
 	list := fresh(t, u.ID)
@@ -79,6 +84,7 @@ func TestManyToMany(t *testing.T) {
 }
 
 func TestAssociationWrites(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	u := seedUser(t, "assoc-w", Config{})
 

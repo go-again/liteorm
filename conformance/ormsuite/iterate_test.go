@@ -12,6 +12,7 @@ import (
 // instead of materializing a slice — liteorm's answer to xorm's Iterate/Rows and
 // gorm's FindInBatches, but as an idiomatic Go 1.23 range loop.
 func TestIterateStreaming(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	for i := 1; i <= 5; i++ {
 		mustCreate(t, &User{Name: "iter", Age: int64(i)})

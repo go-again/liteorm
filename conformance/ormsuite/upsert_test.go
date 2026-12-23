@@ -8,6 +8,7 @@ import (
 )
 
 func TestUpsertOnConflict(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := query.NewRepo[Language](DB)
 
@@ -35,6 +36,7 @@ func TestUpsertOnConflict(t *testing.T) {
 }
 
 func TestUpsertDoNothing(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := query.NewRepo[Language](DB)
 

@@ -11,6 +11,7 @@ import (
 // TestAtomicIncrement updates a column from its own value in SQL — the
 // concurrency-safe counter pattern (gorm's gorm.Expr("age + ?"), xorm's Incr).
 func TestAtomicIncrement(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 	u := &User{Name: "counter", Age: 0}
@@ -38,6 +39,7 @@ func TestAtomicIncrement(t *testing.T) {
 
 // TestBulkExpressionUpdate applies a computed update to many rows at once.
 func TestBulkExpressionUpdate(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	for _, age := range []int64{1, 2, 3} {
 		mustCreate(t, &User{Name: "bulkexpr", Age: age})

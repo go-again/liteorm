@@ -11,6 +11,7 @@ import (
 // one call (the suite's own TestMain already relies on it), and rejects a
 // non-struct argument with a clear error.
 func TestAutoMigrateAll(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 
 	// Re-running over the already-migrated suite models is an additive no-op.

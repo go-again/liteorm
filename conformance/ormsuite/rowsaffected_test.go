@@ -13,6 +13,7 @@ import (
 // a wrong PK, or a soft-deleted row that is out of the default scope — returns
 // liteorm.ErrNoRows instead of silently succeeding.
 func TestKeyedWriteNoMatchIsErrNoRows(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	repo := orm.NewRepo[User](DB)
 

@@ -18,6 +18,7 @@ func exists(t *testing.T, name string) bool {
 }
 
 func TestTransactionCommitRollback(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 
 	tx, err := DB.Begin(ctx)
@@ -45,6 +46,7 @@ func TestTransactionCommitRollback(t *testing.T) {
 }
 
 func TestTransactionSavepointAndInterop(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	tx, err := DB.Begin(ctx)
 	if err != nil {

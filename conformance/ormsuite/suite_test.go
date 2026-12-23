@@ -18,14 +18,40 @@ import (
 	"liteorm.org/orm"
 )
 
-// DB is the backend under test, opened once by TestMain and shared by every test
-// (gorm's tests work the same way). SQLite is the default; set
-// LITEORM_DIALECT=postgres|mysql|mssql with the matching DSN env to run the whole
-// suite against a server database instead.
+// DB is the backend under test, for the test that called useDB. SQLite is the
+// default; set LITEORM_DIALECT=postgres|mysql|mssql with the matching DSN env to
+// run the whole suite against a server database instead.
 var DB *liteorm.DB
 
-// backend is the backend DB runs on.
-var backend conformance.BackendID
+// suiteDB is the database TestMain opened, and backend the backend it runs on.
+var (
+	suiteDB *liteorm.DB
+	backend conformance.BackendID
+)
+
+// suiteTables are the tables of the shared models, referencing tables first.
+var suiteTables = []string{"user_languages", "accounts", "pets", "users", "languages", "companies", "memberships", "toys", "events", "docs"}
+
+// useDB empties the suite's tables and sets DB for the running test. Every test
+// calls it first, so none sees rows of another test or of an earlier run (-count,
+// -cpu); DB is nil outside a test that did, so a test that forgets fails. The
+// tests share the tables and so never run in parallel.
+func useDB(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	if err := liteorm.Transaction(ctx, suiteDB, func(tx *liteorm.BoundTx) error {
+		for _, table := range suiteTables {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("empty the suite's tables: %v", err)
+	}
+	DB = suiteDB
+	t.Cleanup(func() { DB = nil })
+}
 
 func TestMain(m *testing.M) {
 	db, id, cleanup, err := openDB()
@@ -33,7 +59,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "ormsuite: open:", err)
 		os.Exit(1)
 	}
-	DB, backend = db, id
+	suiteDB, backend = db, id
 	if err := migrateAll(context.Background(), db); err != nil {
 		fmt.Fprintln(os.Stderr, "ormsuite: migrate:", err)
 		cleanup()
@@ -79,7 +105,7 @@ func mustDSN(env string) string {
 // migrateAll drops and recreates the suite's tables, so a server database starts
 // from a clean schema each run.
 func migrateAll(ctx context.Context, db *liteorm.DB) error {
-	for _, t := range []string{"user_languages", "accounts", "pets", "users", "languages", "companies", "memberships", "toys", "events", "docs"} {
+	for _, t := range suiteTables {
 		_, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS "+t)
 	}
 	// One-liner migration of the whole model set, in dependency order (referenced

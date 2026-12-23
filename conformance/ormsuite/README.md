@@ -43,7 +43,7 @@ It complements the scenario-style `conformance` suite next door: that one proves
 
 ## Shared models and helpers
 
-The suite shares one model set (`User` with `Account`, `Pets`, `Company`, `Manager`, `Team`, `Languages`, `Toys`), a `Config`-driven `GetUser`/`seedUser` builder, `AssertEqual`/`AssertObjEqual`/`CheckUser` helpers, and a `TestMain`-opened `DB`. The tests follow liteorm's explicit semantics:
+The suite shares one model set (`User` with `Account`, `Pets`, `Company`, `Manager`, `Team`, `Languages`, `Toys`), a `Config`-driven `GetUser`/`seedUser` builder, `AssertEqual`/`AssertObjEqual`/`CheckUser` helpers, and a `TestMain`-opened `DB`. Every test starts with `useDB(t)`, which empties the shared tables and hands the test its `DB`, so tests pass alone, in any order and repeated (`-count=3 -cpu=1,4`). They share the tables, so they don't run in parallel. The tests follow liteorm's explicit semantics:
 
 - **Writes never cascade a graph.** `seedUser` persists a user's associations explicitly (create the company, then the user, then the account and pets, then attach languages) — there is no implicit save of the whole object tree.
 - **No lazy loading.** A relation is materialized only by an explicit `Load`/`Preloader` call; the preload tests assert each level costs exactly one batched query.

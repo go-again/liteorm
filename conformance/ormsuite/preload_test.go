@@ -8,6 +8,7 @@ import (
 )
 
 func TestPreloadNestedPath(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	// user → Manager (belongs-to self) → Company (belongs-to) — a two-level path.
 	co := &Company{Name: "preload-co"}
@@ -28,6 +29,7 @@ func TestPreloadNestedPath(t *testing.T) {
 }
 
 func TestPreloaderMultiplePaths(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
 	u := seedUser(t, "preload-multi", Config{Account: true, Pets: 2, Languages: 2})
 	list := fresh(t, u.ID)

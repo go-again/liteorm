@@ -31,10 +31,9 @@ func (h *Hooked) BeforeCreate(_ context.Context, ev *orm.Event[Hooked]) error {
 var _ orm.BeforeCreateHook[Hooked] = (*Hooked)(nil)
 
 func TestHooks(t *testing.T) {
+	useDB(t)
 	ctx := context.Background()
-	if err := orm.AutoMigrate[Hooked](ctx, DB); err != nil {
-		t.Fatal(err)
-	}
+	migrateFresh(t, Hooked{})
 	repo := orm.NewRepo[Hooked](DB)
 
 	h := &Hooked{Name: "widget"}
