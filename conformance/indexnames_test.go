@@ -11,6 +11,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/conformance"
+	"liteorm.org/dialect"
 	"liteorm.org/orm"
 )
 
@@ -197,6 +198,86 @@ func TestUniqueAndIndexOnOneColumn(t *testing.T) {
 					wantSettled[ixnBothSoft](t, b.db, &log)
 				})
 			}
+		})
+	}
+}
+
+// ixnGorm has four unnamed indexes whose GORM names have 64 characters. Each pair
+// differs in the last character alone.
+type ixnGorm struct {
+	ID                     int64
+	ColumnWithARatherLongA int64 `gorm:"index"`
+	ColumnWithARatherLongB int64 `gorm:"index"`
+	ColumnWithARatherLongC int64 `gorm:"uniqueIndex"`
+	ColumnWithARatherLongD int64 `gorm:"uniqueIndex"`
+}
+
+const ixnGormTable = "a_table_with_quite_a_long_name_x"
+
+func (ixnGorm) TableName() string { return ixnGormTable }
+
+// ixnGormBare is its table without indexes.
+type ixnGormBare struct {
+	ID                     int64
+	ColumnWithARatherLongA int64
+	ColumnWithARatherLongB int64
+	ColumnWithARatherLongC int64
+	ColumnWithARatherLongD int64
+}
+
+func (ixnGormBare) TableName() string { return ixnGormTable }
+
+// TestLongGormIndexNames: under GormNaming an index has GORM's own name where the
+// server keeps all of it, and one that stays apart from the others where it doesn't.
+// An index GORM made, under the name as the server cut it, still satisfies the model.
+func TestLongGormIndexNames(t *testing.T) {
+	ctx := context.Background()
+	orm.UseNamingStrategy(orm.GormNaming)
+	t.Cleanup(func() { orm.UseNamingStrategy(orm.NativeNaming) })
+	var log statementLog
+	for _, b := range liveBackendsWith(t, filepath.Join(t.TempDir(), "ixn.db"), log.options()...) {
+		db := b.db
+		_, limited := db.Dialect().(dialect.IdentifierLimiter)
+		t.Cleanup(func() { dropTables(t, db, ixnGormTable) })
+		gormName := func(column string) string { return "idx_" + ixnGormTable + "_column_with_a_rather_long_" + column }
+		t.Run(string(b.id)+"/Create", func(t *testing.T) {
+			dropTables(t, db, ixnGormTable)
+			ch, err := orm.Diff[ixnGorm](ctx, db)
+			if err != nil || len(ch.AddedIndexes) != 4 {
+				t.Fatalf("Diff = %+v, %v; want four indexes to add", ch, err)
+			}
+			if err := orm.AutoMigrate[ixnGorm](ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			live := indexNames(t, db, ixnGormTable)
+			if len(live) != 4 {
+				t.Errorf("%d live indexes, want 4: %v", len(live), live)
+			}
+			for _, ix := range ch.AddedIndexes {
+				if _, ok := live[ix.Name]; !ok {
+					t.Errorf("Diff names %q, which is no live index: %v", ix.Name, live)
+				}
+			}
+			for _, column := range []string{"a", "b", "c", "d"} {
+				if _, ok := live[gormName(column)]; ok == limited {
+					t.Errorf("an index has GORM's name %q = %v, want %v", gormName(column), ok, !limited)
+				}
+			}
+			wantSettled[ixnGorm](t, db, &log)
+		})
+		t.Run(string(b.id)+"/Existing", func(t *testing.T) {
+			dropTables(t, db, ixnGormTable)
+			if err := orm.AutoMigrate[ixnGormBare](ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			execAll(t, db, "CREATE INDEX "+gormName("a")+" ON "+ixnGormTable+" (column_with_a_rather_long_a)")
+			if err := orm.AutoMigrate[ixnGorm](ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			if live := indexNames(t, db, ixnGormTable); len(live) != 4 {
+				t.Errorf("%d live indexes, want GORM's and three more: %v", len(live), live)
+			}
+			wantSettled[ixnGorm](t, db, &log)
 		})
 	}
 }
