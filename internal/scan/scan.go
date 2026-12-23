@@ -49,10 +49,10 @@ type plan struct {
 	byDB   map[string]int // db column name -> index into fields
 	err    error          // the first misshaped column tag, reported by every read and write
 	// unstorable is the first field whose type has no storable form on any
-	// backend, and arrayOnly the first slice field, which only a backend with
-	// native array columns stores. Either makes the type unusable as a model
-	// where it applies, but not as the shape of a result, whose driver may scan a
-	// slice itself.
+	// backend, and arrayOnly the first slice or fixed-size array field, which only
+	// a backend with native array columns stores. Either makes the type unusable
+	// as a model where it applies, but not as the shape of a result, whose driver
+	// may scan the field itself.
 	unstorable, arrayOnly error
 }
 
@@ -155,8 +155,8 @@ func (p *plan) compositeKeyNotAuto() {
 }
 
 // ModelError returns the error that makes T unusable as a model on d — a
-// misshaped column tag, a map field with no codec, or a slice field with no
-// codec where d has no native array columns — or nil. Every encode of T
+// misshaped column tag, a map field with no codec, or a slice or fixed-size array
+// field with no codec where d has no native array columns — or nil. Every encode of T
 // returns it, as does every scan except for an unstorable field, which a result
 // type may have. The query front-end checks it before building SQL so nothing
 // executes.

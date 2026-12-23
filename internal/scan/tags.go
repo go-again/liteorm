@@ -83,8 +83,8 @@ func ResolveModelColumn(model reflect.Type, sf reflect.StructField) (ColumnInfo,
 }
 
 // UnstorableError reports a model field that is neither a column nor an
-// association: a map with no codec, or a slice with no codec, which only a
-// backend with native array columns stores.
+// association: a map with no codec, or a slice or fixed-size array with no codec,
+// which only a backend with native array columns stores.
 type UnstorableError struct {
 	Field string
 	Type  reflect.Type
@@ -92,17 +92,26 @@ type UnstorableError struct {
 
 func (e *UnstorableError) Error() string {
 	if e.NativeArray() {
-		return fmt.Sprintf("field %s: only a native array column (Postgres) can hold a %s; elsewhere store it through a codec, such as codec:json, or skip the field with \"-\"", e.Field, e.Type)
+		column := "a native array column"
+		if t := derefType(e.Type); t.Kind() == reflect.Array && t.Elem().Kind() == reflect.Uint8 {
+			column = "a native array or uuid column"
+		}
+		return fmt.Sprintf("field %s: only %s (Postgres) can hold a %s; elsewhere store it through a codec, such as codec:json, or skip the field with \"-\"", e.Field, column, e.Type)
 	}
 	return fmt.Sprintf("field %s: a column cannot hold a %s; store it through a codec, such as codec:json, or skip the field with \"-\"", e.Field, e.Type)
 }
 
 // NativeArray reports whether a backend with native array columns stores the
-// field as it is: a slice, which the driver binds and scans as an array.
-func (e *UnstorableError) NativeArray() bool { return derefType(e.Type).Kind() == reflect.Slice }
+// field as it is: a slice or a fixed-size array, which the driver binds and scans
+// as an array, and one of 16 bytes as a uuid.
+func (e *UnstorableError) NativeArray() bool {
+	k := derefType(e.Type).Kind()
+	return k == reflect.Slice || k == reflect.Array
+}
 
 // unstorable reports whether a column of Go type t, itself or through pointers,
-// needs a codec: a map, or a slice other than one of bytes. A type that
+// needs a codec: a map, a slice other than one of bytes, or a fixed-size array,
+// which the drivers don't take even when it is one of bytes. A type that
 // implements sql.Scanner or driver.Valuer converts itself. A slice of structs
 // never gets here: IsRelationField makes it an association.
 func unstorable(t reflect.Type) bool {
@@ -112,7 +121,13 @@ func unstorable(t reflect.Type) bool {
 	if t = derefType(t); implementsScannerOrValuer(t) {
 		return false
 	}
-	return t.Kind() == reflect.Map || t.Kind() == reflect.Slice && t.Elem().Kind() != reflect.Uint8
+	switch t.Kind() {
+	case reflect.Map, reflect.Array:
+		return true
+	case reflect.Slice:
+		return t.Elem().Kind() != reflect.Uint8
+	}
+	return false
 }
 
 // columnOptions returns the tag that decides sf's column (see columnTag) and
