@@ -68,7 +68,8 @@ up, down, _ := orm.GenerateMigration[User](ctx, sess)
 // removed cols become a commented "-- destructive" DROP; a type change becomes a
 // commented "-- reviewable type change" ALTER (a rebuild note on SQLite).
 // Added indexes become CREATE/DROP INDEX; a superseded live index becomes
-// DROP INDEX <live> + CREATE INDEX <model> (down restores the live one);
+// DROP INDEX <live> + CREATE INDEX <model> (down restores the live one,
+// DESC columns and NULL order included);
 // an unmatched live index becomes a commented "-- destructive" DROP INDEX.
 ```
 

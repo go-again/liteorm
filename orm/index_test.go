@@ -543,6 +543,33 @@ func TestIndexDropAndRecreateSQL(t *testing.T) {
 	}
 }
 
+// A live index is restored with the direction and NULL order of each key column,
+// in the position each dialect writes them; the default order is not spelled out.
+func TestIndexRecreateKeepsKeyOrder(t *testing.T) {
+	desc := []bool{true, false}
+	for _, c := range []struct {
+		name string
+		d    dialect.Dialect
+		live indexSpec
+		want string
+	}{
+		{"sqlite", sqlgen.SQLite, indexSpec{Desc: desc}, `CREATE INDEX "ix" ON "t" ("a" DESC, "b");`},
+		{"mysql", sqlgen.MySQL, indexSpec{Desc: desc}, "CREATE INDEX `ix` ON `t` (`a` DESC, `b`);"},
+		{"mysql live rows", sqlgen.MySQL, indexSpec{Desc: desc, Unique: true, Where: "`gone` IS NULL"},
+			"CREATE UNIQUE INDEX `ix` ON `t` ((CASE WHEN `gone` IS NULL THEN `a` ELSE NULL END) DESC, (CASE WHEN `gone` IS NULL THEN `b` ELSE NULL END));"},
+		{"mssql partial", sqlgen.MSSQL, indexSpec{Desc: desc, Where: "([b]>(0))"}, `CREATE INDEX [ix] ON [t] ([a] DESC, [b]) WHERE ([b]>(0));`},
+		{"mssql constraint", sqlgen.MSSQL, indexSpec{Desc: desc, Unique: true, Constraint: true}, `ALTER TABLE [t] ADD CONSTRAINT [ix] UNIQUE ([a] DESC, [b]);`},
+		{"postgres defaults", sqlgen.Postgres, indexSpec{Desc: desc, Nulls: []nullOrder{nullsHigh, nullsHigh}}, `CREATE INDEX "ix" ON "t" ("a" DESC, "b");`},
+		{"postgres nulls low", sqlgen.Postgres, indexSpec{Desc: desc, Nulls: []nullOrder{nullsLow, nullsLow}}, `CREATE INDEX "ix" ON "t" ("a" DESC NULLS LAST, "b" NULLS FIRST);`},
+		{"no order known", sqlgen.Postgres, indexSpec{}, `CREATE INDEX "ix" ON "t" ("a", "b");`},
+	} {
+		c.live.Name, c.live.Table, c.live.Columns = "ix", "t", []string{"a", "b"}
+		if got := recreateIndexSQL(c.d, c.live); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
+		}
+	}
+}
+
 type ixSoftUniqueAndIndex struct {
 	ID        int64
 	Email     string       `orm:"email,unique,index"`
@@ -879,6 +906,9 @@ func TestIndexDifference(t *testing.T) {
 		{"predicate", with(func(s *indexSpec) { s.Where = "a > 0" }), "predicate: live a > 0, model none"},
 		{"null order", with(func(s *indexSpec) { s.Nulls = []nullOrder{nullsHigh, nullsHigh} }),
 			"NULL order: live (a NULLS LAST, b NULLS LAST), model (a NULLS FIRST, b NULLS LAST)"},
+		{"null order of descending columns", with(func(s *indexSpec) {
+			s.Desc, s.Nulls = []bool{true, true}, []nullOrder{nullsHigh, nullsLow}
+		}), "NULL order: live (a DESC NULLS FIRST, b DESC NULLS LAST), model (a NULLS FIRST, b NULLS LAST)"},
 		{"unknown null order", with(func(s *indexSpec) { s.Nulls = []nullOrder{nullsUnknown, nullsUnknown} }), ""},
 		{"no null order", with(func(s *indexSpec) { s.Nulls = nil }), ""},
 		{"uniqueness and predicate", with(func(s *indexSpec) { s.Unique, s.Where = true, "a > 0" }),

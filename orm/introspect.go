@@ -229,6 +229,7 @@ type IndexInfo struct {
 	Expression bool
 
 	nulls []nullOrder // where each key part keeps NULLs, where the dialect tells
+	desc  []bool      // the key parts kept in descending order
 }
 
 // IntrospectIndexes describes every non-primary-key index on table via the
@@ -262,10 +263,11 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 		var (
 			name           string
 			seq, uniq, cns int64
+			desc           int64
 			col, expr, prd sql.NullString
 			nulls          sql.NullInt64
 		)
-		if err := rows.Scan(&name, &seq, &col, &expr, &uniq, &cns, &prd, &nulls); err != nil {
+		if err := rows.Scan(&name, &seq, &col, &expr, &uniq, &cns, &prd, &nulls, &desc); err != nil {
 			return nil, err
 		}
 		i, seen := pos[name]
@@ -282,6 +284,7 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 			}
 		}
 		out[i].nulls = append(out[i].nulls, order)
+		out[i].desc = append(out[i].desc, desc != 0)
 		switch {
 		case col.Valid && col.String != "":
 			out[i].Columns = append(out[i].Columns, col.String)

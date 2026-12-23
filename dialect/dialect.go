@@ -346,7 +346,7 @@ type QueryPlanExplainer interface {
 // [IndexIntrospector], which lists names only) describing each index of an
 // existing table by definition, so auto-migrate can recognise an equivalent
 // index under any name. IndexDefinitionsQuery returns SQL yielding one row per
-// index key part, ordered by index name then key position, the FIXED eight-column
+// index key part, ordered by index name then key position, the FIXED nine-column
 // shape:
 //
 //	name  TEXT     -- index name
@@ -359,6 +359,7 @@ type QueryPlanExplainer interface {
 //	nulls INTEGER  -- 1 if the key part keeps NULL below every value (NULLS FIRST
 //	                  ascending, NULLS LAST descending), 0 if above; NULL if the
 //	                  index keeps no order, or the dialect lets none be chosen
+//	descending INTEGER -- 1 if the key part is kept in descending order, else 0
 //
 // Indexes backing the primary key are excluded; indexes backing UNIQUE
 // constraints are included.
@@ -369,7 +370,7 @@ type QueryPlanExplainer interface {
 // non-unique index a foreign key may need.
 type IndexDefinitionIntrospector interface {
 	// IndexDefinitionsQuery returns the SQL listing the key parts of table's indexes
-	// in the seven-column shape.
+	// in the nine-column shape.
 	IndexDefinitionsQuery(table string) string
 	// ForeignKeyColumnsQuery returns the SQL listing table's referencing columns.
 	ForeignKeyColumnsQuery(table string) string

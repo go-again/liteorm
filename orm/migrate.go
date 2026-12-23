@@ -899,7 +899,7 @@ func unmatchedIndexes(ctx context.Context, sess liteorm.Session, table string, u
 func liveIndexSpec(table string, l IndexInfo) indexSpec {
 	return indexSpec{
 		Name: l.Name, Table: table, Columns: l.Columns, Unique: l.Unique, Where: l.Where,
-		Constraint: l.Constraint, Opaque: l.Expression, Nulls: l.nulls,
+		Constraint: l.Constraint, Opaque: l.Expression, Nulls: l.nulls, Desc: l.desc,
 	}
 }
 

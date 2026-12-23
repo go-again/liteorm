@@ -46,12 +46,15 @@ func TestPostgresForeignKeyColumnsResolveTable(t *testing.T) {
 }
 
 // Every index-definition query ends its select list with the nulls column, which
-// only Postgres fills.
-func TestIndexDefinitionsNullOrder(t *testing.T) {
+// only Postgres fills, and the descending column, which every dialect does.
+func TestIndexDefinitionsKeyOrder(t *testing.T) {
 	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MySQL, sqlgen.MySQLWithoutFunctionalIndexes, sqlgen.MSSQL} {
 		q := d.(dialect.IndexDefinitionIntrospector).IndexDefinitionsQuery("t")
-		if !strings.Contains(q, " AS nulls\nFROM ") {
-			t.Errorf("%s: the select list does not end in nulls:\n%s", d.Name(), q)
+		if !strings.Contains(q, " AS nulls,\n\t") || !strings.Contains(q, " AS descending\nFROM ") {
+			t.Errorf("%s: the select list does not end in nulls and descending:\n%s", d.Name(), q)
+		}
+		if strings.Contains(q, "NULL AS descending") {
+			t.Errorf("%s: the direction of a key part is not read:\n%s", d.Name(), q)
 		}
 		if got := strings.Contains(q, "indoption"); got != d.Features().Has(dialect.FeatNullsSortHigh) {
 			t.Errorf("%s: reads the key's NULL order = %v", d.Name(), got)
