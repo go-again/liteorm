@@ -105,6 +105,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | Several index changes in one `ALTER TABLE` | `FeatAlterTableIndexes` | — | — | yes | — |
 | A unique index admits one NULL only | `FeatUniqueNullsNotDistinct` | — | — | — | yes |
 | Unquoted identifiers fold case, quoted ones don't | `FeatFoldsUnquotedIdentifiers` | — | yes | — | — |
+| `E'…'` strings in an index predicate | `FeatEscapeString` | — | yes | — | — |
 | `ADD COLUMN` keyword | `FeatAddColumnKeyword` | yes | yes | yes | — (`ADD`) |
 | Autoincrement after `PRIMARY KEY` | `FeatAutoIncrementAfterPrimaryKey` | yes | — | — | — |
 | Case-insensitive table names | `FeatCaseInsensitiveTableNames` | yes | — | — | yes |
@@ -112,6 +113,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `INSERT … DEFAULT VALUES` (a model with only an auto-increment key) | `FeatInsertDefaultValues` | yes | yes | — (`() VALUES ()`) | yes |
 | Migration scripts: `#` line comments | `FeatHashComment` | — | — (an operator) | yes | — |
 | Migration scripts: `/*! … */` executable comments | `FeatExecutableComment` | — | — | yes | — |
+| Migration scripts: `/*M! … */` executable comments | `FeatMariaDBExecutableComment` | — | — | MariaDB only | — |
 | Migration scripts: nested block comments | `FeatNestedComment` | — | yes | — | yes |
 | Migration scripts: `[name]` identifiers | `FeatBracketQuote` | yes | — (array subscripts) | — | yes |
 | Migration scripts: `GO` batch separators | `FeatBatchSeparator` | — | — | — | yes |
@@ -137,7 +139,8 @@ A few notes on reading this table:
 - **No JSON type.** `JSON` is an alias of `LONGTEXT` with a validity check. A `type:json` field works, and `Diff` counts the `longtext` the catalog reports as the same type; text that isn't valid JSON fails with `liteorm.ErrCheck`.
 - **Conflicting updates are refused.** At the default isolation level, with `innodb_snapshot_isolation` on (the default in current releases), changing or locking a row that another transaction changed since your snapshot fails with `liteorm.ErrSerialization`, where MySQL works on the row's latest version. It is retryable, so run read-then-write transactions through [`TransactionRetry`](../guides/transactions.md).
 - **Trailing spaces.** The default collation ignores them when it compares text; see [comparing text](#comparing-text).
-- **`/*M! … */` comments.** The [migration runner](../guides/migrations.md) runs the SQL in a `/*! … */` comment, but treats MariaDB's own `/*M! … */` form as an ordinary comment and doesn't run it. Write that SQL as a plain statement.
+- **`/*M! … */` comments** (`FeatMariaDBExecutableComment` is on). The [migration runner](../guides/migrations.md) runs the SQL in MariaDB's own `/*M! … */` form as well as in `/*! … */`. MySQL takes the `/*M! … */` form for an ordinary comment, so in a script for both servers it holds what only MariaDB should run.
+- **Column defaults.** MariaDB's catalog reports a default as SQL (`'draft'`, `NULL`, `current_timestamp()`), where MySQL reports the value. `orm.IntrospectColumnsFull` returns MySQL's form on both: `draft`, no default, `CURRENT_TIMESTAMP`.
 
 MariaDB's own `RETURNING` isn't used: as on MySQL, generated keys come from `LastInsertId`.
 
