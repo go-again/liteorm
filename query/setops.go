@@ -49,7 +49,7 @@ func (b *SelectBuilder[T]) compound(other *SelectBuilder[T], op sqlgen.SetOp, al
 	var armErr error
 	switch {
 	case sel.Lock != nil:
-		armErr = fmt.Errorf("query: a row lock cannot be set on a %s arm — apply it to the whole compound", op)
+		armErr = fmt.Errorf("query: a row lock cannot be set on a %s arm — %s", op, compoundLockAdvice(b.sess.Dialect()))
 	case len(sel.OrderBy) > 0 || sel.HasLimit || sel.HasOffset:
 		armErr = fmt.Errorf("query: a %s arm cannot carry its own ORDER BY, LIMIT or OFFSET — apply them to the whole compound", op)
 	case len(sel.With) > 0:
@@ -78,9 +78,23 @@ func (b *SelectBuilder[T]) DistinctOn(cols ...Expr) *SelectBuilder[T] {
 	return b
 }
 
+// compoundLockAdvice says how to lock the rows of a compound query on d.
+func compoundLockAdvice(d dialect.Dialect) string {
+	switch f := d.Features(); {
+	case f.Has(dialect.FeatCompoundRowLock):
+		return "apply it to the whole compound"
+	case f.Has(dialect.FeatRowLocking):
+		return "lock the rows in a separate SELECT … FOR UPDATE, or in a subquery (FromSubquery) the arm selects from"
+	}
+	return "the " + d.Name() + " dialect has no row locks"
+}
+
 // ForUpdate locks the selected rows for update (FOR UPDATE). Postgres and
 // MySQL only: it is gated by FeatRowLocking, a build error on SQLite and SQL
-// Server.
+// Server. On a compound query (Union and its siblings) it locks the rows of
+// every arm, and is gated by FeatCompoundRowLock: Postgres allows no row lock
+// there, so lock the rows in a separate select, or in a FromSubquery an arm
+// selects from.
 func (b *SelectBuilder[T]) ForUpdate() *SelectBuilder[T] { return b.lock(sqlgen.LockUpdate) }
 
 // ForShare takes a shared lock on the selected rows (FOR SHARE): other
@@ -137,7 +151,13 @@ func gateFeatures(required dialect.Feature, d dialect.Dialect) error {
 }
 
 func (b *SelectBuilder[T]) checkFeatures(d dialect.Dialect) error {
-	return gateFeatures(b.requiredFeat, d)
+	if err := gateFeatures(b.requiredFeat, d); err != nil {
+		return err
+	}
+	if b.sel.Lock != nil && len(b.sel.Union) > 0 && !d.Features().Has(dialect.FeatCompoundRowLock) {
+		return unsupported.Mark(fmt.Errorf("query: a row lock on a compound query (UNION, INTERSECT, EXCEPT) is not supported by the %s dialect — %s", d.Name(), compoundLockAdvice(d)))
+	}
+	return nil
 }
 
 func featLabel(f dialect.Feature) string {

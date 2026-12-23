@@ -68,7 +68,10 @@ type Select struct {
 	HasLimit        bool
 	HasOffset       bool
 	Union           []CompoundTerm
-	Lock            *Lock // row-level locking (FOR UPDATE/SHARE), applied to the whole statement
+	// Lock is row-level locking (FOR UPDATE/SHARE) of the rows the statement reads.
+	// With Union arms it locks the rows of every arm, which only a dialect with
+	// dialect.FeatCompoundRowLock can do.
+	Lock *Lock
 }
 
 // CTE is one named common table expression in a WITH clause. Recursive marks the
@@ -279,11 +282,17 @@ func (s Select) anyRecursive() bool {
 }
 
 // appendSelect renders the core SELECT, its compound (UNION/INTERSECT/EXCEPT)
-// arms, and the trailing ORDER BY/LIMIT/lock — everything except a leading WITH.
-// It is reused to render CTE bodies and derived-table subqueries inline, so their
-// placeholders flow through the same global counter n.
+// arms, the trailing ORDER BY/LIMIT and the row lock — everything except a
+// leading WITH. It is reused to render CTE bodies and derived-table subqueries
+// inline, so their placeholders flow through the same global counter n. A lock on
+// a compound is rendered on each arm, in parentheses: written after the last one
+// it would lock that arm's rows only.
 func (s Select) appendSelect(b []byte, args []any, d dialect.Dialect, n *int) ([]byte, []any) {
-	b, args = s.appendCore(b, args, d, n)
+	if len(s.Union) == 0 {
+		b, args = s.appendCore(b, args, d, n)
+		return appendLock(s.appendTail(b, d), s.Lock), args
+	}
+	b, args = s.appendArm(b, args, d, n, s.Lock)
 	for _, u := range s.Union {
 		op := u.Op
 		if op == "" {
@@ -295,10 +304,20 @@ func (s Select) appendSelect(b []byte, args []any, d dialect.Dialect, n *int) ([
 		if u.All {
 			b = append(b, "ALL "...)
 		}
-		b, args = u.Select.appendCore(b, args, d, n)
+		b, args = u.Select.appendArm(b, args, d, n, s.Lock)
 	}
-	b = s.appendTail(b, d)
-	return b, args
+	return s.appendTail(b, d), args
+}
+
+// appendArm renders s as one arm of a compound select, taking lock when it is
+// not nil.
+func (s Select) appendArm(b []byte, args []any, d dialect.Dialect, n *int, lock *Lock) ([]byte, []any) {
+	if lock == nil {
+		return s.appendCore(b, args, d, n)
+	}
+	b = append(b, '(')
+	b, args = s.appendCore(b, args, d, n)
+	return append(appendLock(b, lock), ')'), args
 }
 
 // appendCore renders SELECT…HAVING (the part each compound arm carries) using
@@ -380,8 +399,7 @@ func appendAndList(b []byte, d dialect.Dialect, keyword string, exprs []Expr, n 
 	return b, args
 }
 
-// appendTail renders ORDER BY / LIMIT / OFFSET / locking, which bind to the whole
-// compound.
+// appendTail renders ORDER BY / LIMIT / OFFSET, which bind to the whole compound.
 func (s Select) appendTail(b []byte, d dialect.Dialect) []byte {
 	switch {
 	case len(s.OrderBy) > 0:
@@ -397,8 +415,7 @@ func (s Select) appendTail(b []byte, d dialect.Dialect) []byte {
 			b = append(b, " ORDER BY (SELECT NULL)"...)
 		}
 	}
-	b = appendLimitOffset(b, d, s.HasLimit, s.Limit, s.HasOffset, s.Offset)
-	return appendLock(b, s.Lock)
+	return appendLimitOffset(b, d, s.HasLimit, s.Limit, s.HasOffset, s.Offset)
 }
 
 // appendLock renders FOR UPDATE / FOR SHARE [SKIP LOCKED | NOWAIT]. Dialect
