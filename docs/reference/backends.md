@@ -82,7 +82,10 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `NULLS FIRST` / `NULLS LAST` in `ORDER BY` | `FeatNullsOrder` | yes | yes | — | — |
 | NULL sorts as the largest value by default (the builder reverses it) | `FeatNullsSortHigh` | — | yes | — | — |
 | `AVG`/`SUM` compute in the column's type (the builder casts the argument) | `FeatAggregateInColumnType` | — | — | — | yes |
+| `AVG` of integers is a rounded decimal (the builder computes it in double precision) | `FeatIntegerAvgIsDecimal` | — | — | yes | — |
+| `COUNT` is 32-bit (the builder renders `COUNT_BIG`) | `FeatCountBig` | — | — | — | yes |
 | Row locking (`FOR UPDATE`/`SHARE`, `SKIP LOCKED`) | `FeatRowLocking` | — | yes | yes | — |
+| Row lock on a whole `UNION` compound | `FeatCompoundRowLock` | — | — | yes | — |
 | `DISTINCT ON` | `FeatDistinctOn` | — | yes | — | — |
 | `INTERSECT` / `EXCEPT` | `FeatIntersectExcept` | yes | yes | — | yes |
 | `LATERAL` join | `FeatLateral` | — | yes | — | — |
@@ -117,7 +120,7 @@ A few notes on reading this table:
 - **Output** — `RETURNING` (SQLite, Postgres) and `OUTPUT` (SQL Server) let an insert, update or delete return rows; MySQL has neither and uses `LastInsertId` for generated keys. On SQL Server every statement that returns rows (an insert reading generated keys back, and `Update`/`Delete` `Returning`) routes `OUTPUT … INTO` a table variable and selects it, so it also works on a table with triggers.
 - **Recursive CTEs** — every backend runs them; `FeatRecursiveKeyword` only says whether the `RECURSIVE` keyword is spelled, and the builder omits it on SQL Server.
 - **JSON vs JSONB** — a native JSON column (`FeatJSON`) is broader than the JSON operators. Key extraction with `->` / `->>` and a bound key (`FeatJSONPath`, behind `query.JSON(...).Key(...)` comparisons) runs on SQLite and Postgres; MySQL's `->>` takes a `'$.path'` literal instead and SQL Server has no such operator, so the comparison is rejected at build time there. The `@>` / `<@` containment operators (`FeatJSONB`) are Postgres-only.
-- **Row locking** — `FOR UPDATE`/`FOR SHARE` (with optional `SKIP LOCKED`/`NOWAIT`) on Postgres and MySQL 8+; SQLite has no row locks and SQL Server uses table hints instead, so neither advertises it.
+- **Row locking** — `FOR UPDATE`/`FOR SHARE` (with optional `SKIP LOCKED`/`NOWAIT`) on Postgres and MySQL 8+; SQLite has no row locks and SQL Server uses table hints instead, so neither advertises it. On a `UNION` compound only MySQL takes a lock (`FeatCompoundRowLock`); see [pessimistic locking](../guides/concurrency.md#pessimistic-locking) for the Postgres form.
 - **Partial and functional indexes** (`FeatPartialIndex`, `FeatFunctionalIndex`) — a soft-delete model's unique index is a partial index where the dialect has them, else a functional one, else (MariaDB, MySQL before 8.0.13, detected by `mysql.Open`) a plain unique index over all rows; see [soft delete](../guides/soft-delete.md#mariadb-and-mysql-before-8013-a-soft-deleted-value-cant-be-reused).
 - **INTERSECT / EXCEPT** — SQLite, Postgres, and SQL Server; left off MySQL (supported only since 8.0.31). **LATERAL** and **`DISTINCT ON`** are Postgres-only; **`UPDATE … FROM`** is everywhere except MySQL (which uses `UPDATE … JOIN`).
 - **LISTEN/NOTIFY** — Postgres-only; see [Postgres features](../guides/postgres.md).

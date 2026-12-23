@@ -217,6 +217,22 @@ const (
 	// columns (Postgres). Elsewhere a column name matches in any letter case,
 	// quoted or not.
 	FeatFoldsUnquotedIdentifiers
+	// FeatCompoundRowLock: each arm of a UNION, INTERSECT or EXCEPT may take a
+	// row lock of its own, in parentheses, (SELECT … FOR UPDATE) UNION (SELECT …
+	// FOR UPDATE) (MySQL). A lock on a compound query is then rendered on every
+	// arm, because one written after the last arm locks that arm's rows only.
+	// Postgres allows no row lock in a compound, so there it is a build error.
+	FeatCompoundRowLock
+	// FeatCountBig: COUNT returns a 32-bit integer, and fails past it, while
+	// COUNT_BIG counts in 64 bits (SQL Server). The query builder then renders
+	// COUNT_BIG. Without it COUNT is 64-bit.
+	FeatCountBig
+	// FeatIntegerAvgIsDecimal: AVG over an integer column is a decimal rounded to
+	// a few fractional digits, so the average of 1, 0 and 0 is 0.3333 (MySQL,
+	// whose div_precision_increment sets how many). The query builder then
+	// averages the column as a double. Unlike [FeatAggregateInColumnType] it says
+	// nothing about SUM, which widens.
+	FeatIntegerAvgIsDecimal
 )
 
 // Has reports whether f includes all of the given feature bits.
@@ -225,12 +241,12 @@ func (f Feature) Has(bits Feature) bool { return f&bits == bits }
 // Field describes a planned column for type mapping and DDL generation. Name
 // identifies the column; the remaining fields drive ColumnType/AutoIncrement.
 type Field struct {
-	Name          string
+	Name          string // column name
 	GoType        string // canonical Go type, e.g. "int64", "string", "time.Time"
-	Nullable      bool
-	PrimaryKey    bool
-	AutoIncrement bool
-	Size          int // text length; 0 is the dialect's default, negative is no limit
+	Nullable      bool   // the column may hold NULL
+	PrimaryKey    bool   // the column is the primary key, or part of a composite one
+	AutoIncrement bool   // the database assigns the column's value on insert
+	Size          int    // text length; 0 is the dialect's default, negative is no limit
 }
 
 // Introspector is implemented by dialects that can describe an existing table's
@@ -239,6 +255,7 @@ type Field struct {
 // same name in another schema is not read. It powers auto-migrate's additive
 // column sync and the diff→migration generator.
 type Introspector interface {
+	// ColumnsQuery returns the SQL listing table's columns as (name, type) rows.
 	ColumnsQuery(table string) string
 }
 
@@ -250,6 +267,7 @@ type Introspector interface {
 // whose name is missing is created; dropping one is left to a reviewable
 // migration.
 type IndexIntrospector interface {
+	// IndexesQuery returns the SQL listing table's index names.
 	IndexesQuery(table string) string
 }
 
@@ -258,6 +276,7 @@ type IndexIntrospector interface {
 // per table with a single `name` column. It powers schema browsers and admin
 // tooling such as liteorm.org/studio.
 type TableLister interface {
+	// TablesQuery returns the SQL listing the base table names.
 	TablesQuery() string
 }
 
@@ -273,6 +292,8 @@ type TableLister interface {
 //
 // so a single driver-neutral scan reads it on every dialect that implements it.
 type ColumnIntrospector interface {
+	// ColumnsFullQuery returns the SQL describing table's columns in the five-column
+	// shape.
 	ColumnsFullQuery(table string) string
 }
 
@@ -289,6 +310,8 @@ type ColumnIntrospector interface {
 //	dflt    TEXT     -- default expression, or NULL
 //	pk      INTEGER  -- 0 if not part of the primary key, else its 1-based position
 type AllColumnsIntrospector interface {
+	// AllColumnsFullQuery returns the SQL describing every table's columns in the
+	// six-column shape.
 	AllColumnsFullQuery() string
 }
 
@@ -302,6 +325,8 @@ type AllColumnsIntrospector interface {
 //	ref_table  TEXT  -- the referenced table
 //	ref_col    TEXT  -- the referenced column
 type ForeignKeyIntrospector interface {
+	// ForeignKeysQuery returns the SQL listing every foreign-key column in the
+	// four-column shape.
 	ForeignKeysQuery() string
 }
 
@@ -313,6 +338,7 @@ type ForeignKeyIntrospector interface {
 // so a single driver-neutral scan reads it (and it works unchanged over a remote
 // backend, being ordinary SQL).
 type QueryPlanExplainer interface {
+	// QueryPlanSQL returns the SQL that yields the plan of stmt instead of running it.
 	QueryPlanSQL(stmt string) string
 }
 
@@ -339,7 +365,10 @@ type QueryPlanExplainer interface {
 // same way as IndexDefinitionsQuery. Schema diffing uses it to leave alone a
 // non-unique index a foreign key may need.
 type IndexDefinitionIntrospector interface {
+	// IndexDefinitionsQuery returns the SQL listing the key parts of table's indexes
+	// in the seven-column shape.
 	IndexDefinitionsQuery(table string) string
+	// ForeignKeyColumnsQuery returns the SQL listing table's referencing columns.
 	ForeignKeyColumnsQuery(table string) string
 }
 
@@ -514,7 +543,7 @@ func ParseVectorEncoding(tok string) (VectorEncoding, error) {
 // backend, so the dialect package needs no dependency on orm. The zero value of
 // each option is its default.
 type SearchSpec struct {
-	Kind     SearchKind
+	Kind     SearchKind // full-text or vector; selects which options below apply
 	Name     string     // sidecar table name
 	Table    string     // base table the sidecar mirrors
 	Columns  []string   // indexed columns (text columns for full-text; the embedding column for vector)
@@ -523,15 +552,15 @@ type SearchSpec struct {
 	Sync     SearchSync // resolved sync strategy
 
 	// Full-text options.
-	Tokenizer string
-	Prefix    []int
-	Detail    FTSDetail
-	Content   FTSContent
+	Tokenizer string     // FTS5 tokenizer with its arguments, e.g. "porter unicode61"; "" is the FTS5 default
+	Prefix    []int      // prefix lengths, in characters, to build prefix indexes for; none when empty
+	Detail    FTSDetail  // how much position information the index stores
+	Content   FTSContent // where the indexed text lives
 
 	// Vector options.
-	Dim      int
-	Metric   VectorMetric
-	Encoding VectorEncoding
+	Dim      int            // number of components in an embedding
+	Metric   VectorMetric   // distance function the sidecar ranks by
+	Encoding VectorEncoding // element type the sidecar stores
 }
 
 // RowidKeyed reports whether the sidecar is keyed by the table's implicit integer
@@ -599,6 +628,18 @@ type Dialect interface {
 	DefaultSchema() string
 }
 
+// InsertLimiter is an optional capability stating how much one multi-row INSERT
+// may carry, which is what bulk inserts are split by. A dialect without it gets a
+// conservative cap of 900 bind arguments and no row cap.
+type InsertLimiter interface {
+	// MaxInsertArgs is the most bind arguments a multi-row INSERT carries. It
+	// lies below the server's own limit for a statement.
+	MaxInsertArgs() int
+	// MaxInsertRows is the most rows one VALUES list holds, or 0 when only the
+	// bind arguments limit it.
+	MaxInsertRows() int
+}
+
 // TableRenamer is an optional capability for renaming a table in place.
 // RenameTableSQL returns the single statement that renames table from to to in
 // the connected schema, keeping its rows, primary-key/identity sequence, indexes
@@ -606,6 +647,7 @@ type Dialect interface {
 // and SQL Server all re-point those references as part of the rename). It powers
 // auto-migrate's adoption of a table under its previous name.
 type TableRenamer interface {
+	// RenameTableSQL returns the statement that renames table from to to.
 	RenameTableSQL(from, to string) string
 }
 
@@ -651,6 +693,8 @@ func (m LockMode) String() string {
 // (its first write in a transaction already takes the database's write lock;
 // see DatabaseLocker), so only row-locking dialects implement it.
 type TableLocker interface {
+	// LockTableSQL returns the statement that locks table in the given mode until the
+	// transaction ends.
 	LockTableSQL(table string, mode LockMode) string
 }
 
@@ -662,6 +706,8 @@ type TableLocker interface {
 // they committed. Auto-migrate takes it before adopting a table under its
 // previous name.
 type DatabaseLocker interface {
+	// LockDatabaseSQL returns the statement that takes the database's write lock
+	// until the transaction ends.
 	LockDatabaseSQL() string
 }
 
@@ -671,6 +717,8 @@ type DatabaseLocker interface {
 // schema — the ones an unqualified table name resolves to first. Auto-migrate
 // uses it to check which previous table names exist before adopting one.
 type SchemaTableLister interface {
+	// SchemaTablesQuery returns the SQL listing the base table names of the default
+	// schema.
 	SchemaTablesQuery() string
 }
 
@@ -682,8 +730,12 @@ type SchemaTableLister interface {
 // returns "" when the dialect has no release statement (on SQL Server a
 // savepoint lasts until its transaction ends).
 type Savepointer interface {
+	// SavepointSQL returns the statement that sets the savepoint.
 	SavepointSQL(name string) string
+	// RollbackToSavepointSQL returns the statement that rolls back to the savepoint.
 	RollbackToSavepointSQL(name string) string
+	// ReleaseSavepointSQL returns the statement that releases the savepoint, or ""
+	// when the dialect has none.
 	ReleaseSavepointSQL(name string) string
 }
 
@@ -693,6 +745,7 @@ type Savepointer interface {
 // cannot change a column's type in place (SQLite) does not implement it, and a
 // generated migration carries a rebuild note instead.
 type ColumnTypeAlterer interface {
+	// AlterColumnTypeSQL returns the statement that changes column's type to newType.
 	AlterColumnTypeSQL(table, column, newType string) string
 }
 
@@ -707,5 +760,7 @@ type ColumnTypeAlterer interface {
 // its model type are known and their tokens differ; on a dialect without this
 // capability it reports no type changes.
 type ColumnTypeCanonicalizer interface {
+	// CanonicalColumnType returns the token of the type raw spells, and whether the
+	// dialect recognises that spelling.
 	CanonicalColumnType(raw string) (canonical string, known bool)
 }
