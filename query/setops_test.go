@@ -78,6 +78,23 @@ func TestCompoundArmLockRejected(t *testing.T) {
 	}
 }
 
+// TestCompoundArmIsCompound: an arm that is itself a compound is a build error,
+// not a compound that drops the inner arms; chaining on the receiver works.
+func TestCompoundArmIsCompound(t *testing.T) {
+	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MySQL, sqlgen.MSSQL} {
+		s := mockSession{d: d}
+		age := func(n int) *SelectBuilder[tuser] { return Select[tuser](s).Filter(Col[int]("age").Eq(n)) }
+		_, _, err := age(1).Union(age(2).Union(age(3))).buildSQL()
+		if err == nil || !strings.Contains(err.Error(), "cannot itself be a compound") {
+			t.Errorf("%s: nested compound arm: %v, want a build error", d.Name(), err)
+		}
+		q, args, err := age(1).Union(age(2)).Union(age(3)).buildSQL()
+		if err != nil || len(args) != 3 || strings.Count(q, "UNION") != 2 {
+			t.Errorf("%s: chained compound = %q %v, %v; want three arms", d.Name(), q, args, err)
+		}
+	}
+}
+
 // TestCompoundRowLock: a lock on a compound query is taken by every arm where an
 // arm can carry one, and is a build error that says what to do elsewhere, as is a
 // lock on an arm.

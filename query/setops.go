@@ -54,6 +54,8 @@ func (b *SelectBuilder[T]) compound(other *SelectBuilder[T], op sqlgen.SetOp, al
 		armErr = fmt.Errorf("query: a %s arm cannot carry its own ORDER BY, LIMIT or OFFSET — apply them to the whole compound", op)
 	case len(sel.With) > 0:
 		armErr = fmt.Errorf("query: a %s arm cannot carry its own WITH — declare the common table expression on the receiver", op)
+	case len(sel.Union) > 0:
+		armErr = fmt.Errorf("query: a %s arm cannot itself be a compound — chain the arms on the receiver (a.Union(b).Union(c)), or select from the inner compound with FromSubquery", op)
 	}
 	if armErr != nil {
 		if b.buildErr == nil {
