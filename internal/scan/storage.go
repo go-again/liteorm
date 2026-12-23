@@ -18,13 +18,12 @@ func StorageType[T any](col string) (goType reflect.Type, sqlType string, ok boo
 	if !ok {
 		return nil, "", false
 	}
-	f := p.fields[i]
-	sf := p.typ.FieldByIndex(f.index)
-	goType = sf.Type
+	f := &p.fields[i]
+	goType = f.typ
 	if f.codec != nil {
 		goType = storageGoType(codec.StorageKindOf(f.codec))
 	}
-	return goType, declaredType(sf), true
+	return goType, f.sqlType, true
 }
 
 // storageGoType maps a codec storage kind to the Go type of its stored values.
@@ -68,7 +67,7 @@ func HoldsNullOf(t reflect.Type, col string) bool {
 	if !ok {
 		return true
 	}
-	f := p.fields[i]
+	f := &p.fields[i]
 	if f.pk {
 		return false
 	}
@@ -79,5 +78,5 @@ func HoldsNullOf(t reflect.Type, col string) bool {
 	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
 		return true
 	}
-	return reflect.PointerTo(p.typ.FieldByIndex(f.index).Type).Implements(scannerType)
+	return reflect.PointerTo(f.typ).Implements(scannerType)
 }

@@ -73,15 +73,15 @@ func (u *UpdateBuilder[T]) resolved() (sqlgen.Update, error) {
 	if err := gateFeatures(u.requiredFeat, d); err != nil {
 		return up, err
 	}
-	cols := columnSet[T]()
+	fields := scan.FieldsOf[T]()
 	up.Set = make([]sqlgen.SetClause, len(u.set))
-	for i, a := range u.set {
+	for i := range u.set {
 		var err error
-		if up.Set[i], err = clause[T](a, up.Table, cols, d); err != nil {
+		if up.Set[i], err = clause[T](&u.set[i], up.Table, fields, d); err != nil {
 			return up, err
 		}
 	}
-	where, err := renderPreds[T](u.up.Where, u.preds, up.Table, cols, d)
+	where, err := renderPreds[T](u.up.Where, u.preds, up.Table, fields, d)
 	if err != nil {
 		return up, err
 	}
@@ -152,7 +152,7 @@ func (b *DeleteBuilder[T]) resolved() (sqlgen.Delete, error) {
 		return del, b.buildErr
 	}
 	d := b.sess.Dialect()
-	where, err := renderPreds[T](b.del.Where, b.preds, b.del.Table, columnSet[T](), d)
+	where, err := renderPreds[T](b.del.Where, b.preds, b.del.Table, scan.FieldsOf[T](), d)
 	if err != nil {
 		return del, err
 	}

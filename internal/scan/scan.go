@@ -32,11 +32,14 @@ type Rows interface {
 
 type field struct {
 	index []int
+	typ   reflect.Type
 	db    string
 	pk    bool
 	auto  bool
 	kind  reflect.Kind
 	codec codec.Codec // a field codec, or nil for a plain column
+	// sqlType is the column type the field's tag declares, "" for none.
+	sqlType string
 	// access is the field's read and write permissions. A field reads never fill
 	// (orm writeonly, gorm ->:false) is left out of ReadColumns, and a value
 	// arriving for it is discarded; it stays filterable.
@@ -54,6 +57,7 @@ type plan struct {
 	// as a model where it applies, but not as the shape of a result, whose driver
 	// may scan the field itself.
 	unstorable, arrayOnly error
+	declares              bool // whether any field declares a column type
 }
 
 // modelErr is the error that makes p's type unusable as a model on d, or nil. A
@@ -77,6 +81,10 @@ func planFor[T any]() *plan {
 // runtime. It backs the reflection-based loaders (nested eager load) that cannot
 // name the target as a type parameter.
 func planForType(t reflect.Type) *plan {
+	// Every bound value looks its column up here, so a hit makes no closure.
+	if p, ok := cache.Lookup(t); ok {
+		return p
+	}
 	return cache.Get(t, func() *plan { return buildPlan(t) })
 }
 
@@ -126,11 +134,12 @@ func buildPlan(t reflect.Type) *plan {
 			}
 			name := colPrefix + ci.Name
 			p.byDB[name] = len(p.fields)
-			p.fields = append(p.fields, field{index: idx, db: name, kind: ft.Kind(), pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), access: FieldAccess(sf)})
+			p.fields = append(p.fields, field{index: idx, typ: ft, db: name, kind: ft.Kind(), pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), sqlType: declaredType(sf), access: FieldAccess(sf)})
 		}
 	}
 	walk(t, nil, "")
 	p.compositeKeyNotAuto()
+	p.declares = slices.ContainsFunc(p.fields, func(f field) bool { return f.sqlType != "" })
 	return p
 }
 

@@ -33,19 +33,19 @@ type colArg struct {
 	use argUse
 }
 
-func (c Column[V]) arg(v V, use argUse) colArg {
-	return colArg{col: c.colRef, typ: reflect.TypeFor[V](), v: v, use: use}
+func (c Column[V]) arg(v V, use argUse) *colArg {
+	return &colArg{col: c.colRef, typ: reflect.TypeFor[V](), v: v, use: use}
 }
 
-// bindArgs replaces each colArg of args, the arguments of a predicate over T
-// read from table, with the value to bind.
-func bindArgs[T any](args []any, table string, d dialect.Dialect) error {
+// bindArgs replaces each colArg of args, the arguments of a predicate over a
+// model of the given fields read from table, with the value to bind.
+func bindArgs(args []any, fields scan.Fields, table string, d dialect.Dialect) error {
 	for i, a := range args {
-		ca, ok := a.(colArg)
+		ca, ok := a.(*colArg)
 		if !ok {
 			continue
 		}
-		v, err := bindArg[T](ca, table, d)
+		v, err := bindArg(ca, fields, table, d)
 		if err != nil {
 			return err
 		}
@@ -57,31 +57,39 @@ func bindArgs[T any](args []any, table string, d dialect.Dialect) error {
 // bindArg returns the value to bind for a: checked against the type of the
 // column's field, encoded by its codec and marked for its declared type. A value
 // of a column of another source than table, or of one that is Unvalidated, binds
-// as it is, since T says nothing about it.
-func bindArg[T any](a colArg, table string, d dialect.Dialect) (any, error) {
+// as it is, since the model says nothing about it.
+func bindArg(a *colArg, fields scan.Fields, table string, d dialect.Dialect) (any, error) {
 	if a.col.unvalidated || a.col.tbl != "" && a.col.tbl != table {
 		return a.v, nil
 	}
-	if a.use == useOperand {
-		return scan.MarkArg[T](d, a.col.name, a.v), nil
+	f, ok := fields.Of(a.col.name)
+	if !ok {
+		return a.v, nil
 	}
-	if err := checkType[T](a.col, a.typ, table); err != nil {
+	return bindField(f, a, table, d)
+}
+
+// bindField is bindArg for a value of the column's field f.
+func bindField(f scan.ColumnField, a *colArg, table string, d dialect.Dialect) (any, error) {
+	if a.use == useOperand {
+		return f.Mark(d, a.v), nil
+	}
+	if err := checkType(f, a.col, a.typ, table); err != nil {
 		return nil, err
 	}
-	if kind, ok := scan.CodecStorage[T](a.col.name); ok && a.use == useOrder && kind != codec.StoreInteger {
+	if kind, ok := f.CodecStorage(); ok && a.use == useOrder && kind != codec.StoreInteger {
 		return nil, fmt.Errorf("query: column %q of table %q cannot be compared for order: its field is stored through a codec as %s, which does not order as its values do; use Where to compare the stored form", a.col.name, table, kind)
 	}
-	return scan.EncodeArg[T](d, a.col.name, a.v)
+	return f.Encode(d, a.v)
 }
 
 // checkType rejects a column token whose V is another kind of value than the
-// field of T it names (see Column).
-func checkType[T any](col colRef, v reflect.Type, table string) error {
-	ft, ok := scan.FieldType[T](col.name)
-	if !ok || scan.KindsMatch(v, ft) {
+// field f it names (see Column).
+func checkType(f scan.ColumnField, col colRef, v reflect.Type, table string) error {
+	if scan.KindsMatch(v, f.Type()) {
 		return nil
 	}
-	return fmt.Errorf("query: column %q of table %q is a %s field, which a Col[%s] value does not fit; use a column token of the field's type (or Col[any], which is not checked)", col.name, table, ft, v)
+	return fmt.Errorf("query: column %q of table %q is a %s field, which a Col[%s] value does not fit; use a column token of the field's type (or Col[any], which is not checked)", col.name, table, f.Type(), v)
 }
 
 // isNull reports whether v binds as NULL.

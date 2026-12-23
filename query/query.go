@@ -36,13 +36,11 @@ func tableName[T any]() string {
 	return scan.TableNameOf(reflect.TypeFor[T]())
 }
 
-// The column caches are stamped with the naming generation, so switching the
-// naming strategy never serves stale column names. They are keyed by the model
-// type alone: a FROM name or alias may be different on every call.
-var (
-	readColCache scan.GenCache[reflect.Type, []string]        // read-only
-	colSetCache  scan.GenCache[reflect.Type, map[string]bool] // read-only
-)
+// readColCache holds the columns reads of a model fill, read-only. It is stamped
+// with the naming generation, so switching the naming strategy never serves stale
+// column names, and keyed by the model type alone: a FROM name or alias may be
+// different on every call.
+var readColCache scan.GenCache[reflect.Type, []string]
 
 // columnsOf returns T's SELECT list qualified by table: the columns reads fill,
 // without the fields that are not readable (which filters may still name).
@@ -248,21 +246,6 @@ func checkPaging(sel sqlgen.Select) error {
 	return nil
 }
 
-// columnSet returns the model's columns for predicate validation, cached per type
-// (the returned map is read-only — callers only test membership). It holds every
-// column, including those the SELECT list leaves out because reads never fill
-// them, so a filter, an ordering or an explicit Pluck may name any of them.
-func columnSet[T any]() map[string]bool {
-	return colSetCache.Get(reflect.TypeFor[T](), func() map[string]bool {
-		cols := scan.Columns[T](false)
-		m := make(map[string]bool, len(cols))
-		for _, c := range cols {
-			m[c] = true
-		}
-		return m
-	})
-}
-
 // resolved returns a copy of the select with typed predicates validated against
 // T's columns and rendered into the WHERE list, and the typed ORDER BY / GROUP BY
 // terms validated and rendered into their clauses.
@@ -284,13 +267,13 @@ func (b *SelectBuilder[T]) resolved() (sqlgen.Select, error) {
 		sel.Where = append([]sqlgen.Expr{}, b.sel.Where...)
 		return sel, nil
 	}
-	cols := columnSet[T]()
-	where, err := renderPreds[T](b.sel.Where, b.preds, b.source(), cols, d)
+	fields := scan.FieldsOf[T]()
+	where, err := renderPreds[T](b.sel.Where, b.preds, b.source(), fields, d)
 	if err != nil {
 		return sel, err
 	}
 	sel.Where = where
-	if err := b.renderClauses(&sel, cols, d); err != nil {
+	if err := b.renderClauses(&sel, fields, d); err != nil {
 		return sel, err
 	}
 	return sel, nil
@@ -306,17 +289,17 @@ func (b *SelectBuilder[T]) source() string {
 }
 
 // renderPreds appends the typed predicates to a copy of base — each validated
-// against the model's columns and rendered for the dialect, its values bound as
+// against the model's fields and rendered for the dialect, its values bound as
 // columns of table — returning the combined WHERE list. Shared by the Select,
 // Update, and Delete builders.
-func renderPreds[T any](base []sqlgen.Expr, preds []Predicate, table string, cols map[string]bool, d dialect.Dialect) ([]sqlgen.Expr, error) {
+func renderPreds[T any](base []sqlgen.Expr, preds []Predicate, table string, fields scan.Fields, d dialect.Dialect) ([]sqlgen.Expr, error) {
 	out := append([]sqlgen.Expr{}, base...)
 	for _, p := range preds {
-		if err := checkPred[T](p, cols, d); err != nil {
+		if err := checkPred[T](p, fields, d); err != nil {
 			return nil, err
 		}
 		s, a := p.render(d)
-		if err := bindArgs[T](a, table, d); err != nil {
+		if err := bindArgs(a, fields, table, d); err != nil {
 			return nil, err
 		}
 		out = append(out, sqlgen.Expr{SQL: s, Args: a})
@@ -328,13 +311,13 @@ func renderPreds[T any](base []sqlgen.Expr, preds []Predicate, table string, col
 // unknown column, unsupported dialect feature, a subquery that can't be built).
 // The dialect may be nil to skip the dialect checks (dialect-independent column
 // validation for subqueries).
-func checkPred[T any](p Predicate, cols map[string]bool, d dialect.Dialect) error {
+func checkPred[T any](p Predicate, fields scan.Fields, d dialect.Dialect) error {
 	if p.err != nil {
 		return p.err
 	}
 	for _, c := range p.cols {
-		if !cols[c] {
-			return fmt.Errorf("query: unknown column %q on table %q", c, tableName[T]())
+		if !fields.Has(c) {
+			return unknownColErr[T](c)
 		}
 	}
 	if d == nil {
@@ -354,9 +337,9 @@ func (b *SelectBuilder[T]) validateColumns() error {
 	if b.buildErr != nil {
 		return b.buildErr
 	}
-	cols := columnSet[T]()
+	fields := scan.FieldsOf[T]()
 	for _, p := range b.preds {
-		if err := checkPred[T](p, cols, nil); err != nil {
+		if err := checkPred[T](p, fields, nil); err != nil {
 			return err
 		}
 	}

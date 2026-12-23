@@ -71,8 +71,8 @@ func (c Column[V]) assign(kind assignKind, v any) Assignment {
 	return Assignment{col: c.colRef, kind: kind, typ: reflect.TypeFor[V](), val: v}
 }
 
-// clause resolves a against T, whose columns are known, for an UPDATE of table.
-func clause[T any](a Assignment, table string, known map[string]bool, d dialect.Dialect) (sqlgen.SetClause, error) {
+// clause resolves a against T, whose fields are given, for an UPDATE of table.
+func clause[T any](a *Assignment, table string, fields scan.Fields, d dialect.Dialect) (sqlgen.SetClause, error) {
 	set := sqlgen.SetClause{Column: a.col.name}
 	if a.kind == 0 {
 		return set, errors.New("query: empty Assignment: build one from a column, as in Col[string](\"name\").To(\"x\")")
@@ -80,20 +80,21 @@ func clause[T any](a Assignment, table string, known map[string]bool, d dialect.
 	if a.col.tbl != "" && a.col.tbl != table {
 		return set, fmt.Errorf("query: an UPDATE of %q cannot assign column %q of %q", table, a.col.name, a.col.tbl)
 	}
-	if err := unknownCol[T](known, a.col.validated()...); err != nil {
-		return set, err
+	f, ok := fields.Of(a.col.name)
+	if !ok && !a.col.unvalidated {
+		return set, unknownColErr[T](a.col.name)
 	}
 	var err error
 	switch a.kind {
 	case assignNull:
-		err = checkNull[T](a, table, true)
+		err = checkNull(a, f, table)
 	case assignExpr:
 		if a.sql == "" {
 			return set, fmt.Errorf("query: ToExpr on column %q of table %q has no expression", a.col.name, table)
 		}
 		set.SQL, set.Args = a.sql, a.args
 	case assignInc, assignDec:
-		if err = checkNumeric[T](a, table); err == nil {
+		if err = checkNumeric(a, f, table); err == nil {
 			op := " + ?"
 			if a.kind == assignDec {
 				op = " - ?"
@@ -101,42 +102,46 @@ func clause[T any](a Assignment, table string, known map[string]bool, d dialect.
 			set.SQL, set.Args = a.col.sql(d)+op, []any{a.val}
 		}
 	default:
-		arg := colArg{col: a.col, typ: a.typ, v: a.val, use: useEqual}
-		if set.Arg, err = bindArg[T](arg, table, d); err == nil {
-			err = checkNull[T](a, table, isNull(a.val))
+		if a.col.unvalidated {
+			set.Arg = a.val
+			break
+		}
+		set.Arg, err = bindField(f, &colArg{col: a.col, typ: a.typ, v: a.val, use: useEqual}, table, d)
+		if err == nil && isNull(a.val) {
+			err = checkNull(a, f, table)
 		}
 	}
 	return set, err
 }
 
-// checkNull rejects NULL for a column of T whose field has no value for it.
-func checkNull[T any](a Assignment, table string, null bool) error {
-	if !null || a.col.unvalidated || scan.TakesNull[T](a.col.name) {
+// checkNull rejects NULL for a column whose field has no value for it.
+func checkNull(a *Assignment, f scan.ColumnField, table string) error {
+	if a.col.unvalidated || f.TakesNull() {
 		return nil
 	}
 	return fmt.Errorf("query: column %q of table %q cannot be set to NULL: its field cannot hold one (make it a pointer or a sql.Null type)", a.col.name, table)
 }
 
-// checkNumeric rejects an Inc or Dec of a column of T that is not a plain
+// checkNumeric rejects an Inc or Dec of a column that is not a plain
 // number, or by something that is not one.
-func checkNumeric[T any](a Assignment, table string) error {
+func checkNumeric(a *Assignment, f scan.ColumnField, table string) error {
 	if !scan.IsNumeric(a.typ) || isNull(a.val) {
 		return fmt.Errorf("query: Inc and Dec change column %q of table %q by a number, not a %s", a.col.name, table, describe(a))
 	}
 	if a.col.unvalidated {
 		return nil
 	}
-	if _, ok := scan.CodecStorage[T](a.col.name); ok {
+	if _, ok := f.CodecStorage(); ok {
 		return fmt.Errorf("query: Inc and Dec cannot change column %q of table %q: its field is stored through a codec", a.col.name, table)
 	}
-	if ft, ok := scan.FieldType[T](a.col.name); ok && !scan.IsNumeric(ft) {
-		return fmt.Errorf("query: Inc and Dec cannot change column %q of table %q: its field is a %s", a.col.name, table, ft)
+	if !scan.IsNumeric(f.Type()) {
+		return fmt.Errorf("query: Inc and Dec cannot change column %q of table %q: its field is a %s", a.col.name, table, f.Type())
 	}
-	return checkType[T](a.col, a.typ, table)
+	return checkType(f, a.col, a.typ, table)
 }
 
 // describe names the operand of an Inc or Dec in an error.
-func describe(a Assignment) string {
+func describe(a *Assignment) string {
 	if isNull(a.val) {
 		return "NULL"
 	}

@@ -146,10 +146,10 @@ func (c Column[V]) like(op, pattern string) Predicate {
 }
 
 // binary is the predicate of the column followed by op, which binds arg.
-func (c Column[V]) binary(op string, arg colArg) Predicate {
+func (c Column[V]) binary(op string, arg *colArg) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			return c.sql(d) + op, []any{arg}
+			return arg.col.sql(d) + op, []any{arg}
 		},
 		cols: c.validated(),
 	}
