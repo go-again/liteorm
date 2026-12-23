@@ -1,6 +1,6 @@
 # Configuration
 
-LiteORM is configured at `Open` time — there is no global default DB and no config file. Every backend's `Open` takes the same variadic `liteorm.Option` values, plus a backend-specific connection argument (a path, a DSN, or a config struct). This page catalogs the portable options, the per-backend config objects and [where every other option set is described](#options-of-the-other-packages); for how to open each backend see [Backends](backends.md), and for the observability options in depth see [Observability](../guides/observability.md) and [Logging](../guides/logging.md).
+LiteORM is configured at `Open` time — there is no global default DB and no config file. Every backend's `Open` takes the same variadic `liteorm.Option` values, plus a backend-specific connection argument (a path, a DSN, or the driver's own configuration). This page catalogs the portable options, the per-backend config objects and [where every other option set is described](#options-of-the-other-packages); for how to open each backend see [Backends](backends.md), and for the observability options in depth see [Observability](../guides/observability.md) and [Logging](../guides/logging.md).
 
 ## Open-time options
 
@@ -11,7 +11,7 @@ The options are functions of type `liteorm.Option`. They are portable — the sa
 | `WithLogger` | `WithLogger(l *slog.Logger) Option` | Sets the `slog.Logger` for statement logging. Every statement logs at debug level, so logging is silent unless `l` is enabled for `slog.LevelDebug`. A `nil` logger is replaced with a discard handler. | `slog.Default()` |
 | `WithLogArgs` | `WithLogArgs(v bool) Option` | Controls whether bind-argument values appear in statement logs. Pass `false` to log only the argument count when values may be sensitive. Redacts the log only — not observers. | `true` |
 | `WithObserver` | `WithObserver(o ...Observer) Option` | Registers observers invoked around every statement on the DB and on any transaction started from it — the seam for tracing, metrics, or audit. Multiple `WithObserver` options accumulate in registration order. Observers run independently of the log level. | none |
-| `WithPool` | `WithPool(maxOpen, maxIdle int, maxLifetime time.Duration) Option` | Sizes the connection pool: at most `maxOpen` open connections, at most `maxIdle` idle ones, each closed after `maxLifetime`. A zero or negative value leaves that setting as it was. `maxIdle` has no effect on Postgres, whose pgx pool has no idle cap. The last `WithPool` wins. | the driver's pool settings |
+| `WithPool` | `WithPool(limits PoolLimits) Option` | Sizes the connection pool: at most `MaxOpen` open connections and `MaxIdle` idle ones, each closed after `MaxLifetime`, or after `MaxIdleTime` without use. A zero or negative field leaves that setting as it was. `MaxIdle` has no effect on Postgres, whose pgx pool has no idle cap. The last `WithPool` wins. | the driver's pool settings |
 
 ### WithLogger
 
@@ -58,14 +58,22 @@ See [Observability](../guides/observability.md) for full metrics and tracing rec
 `WithPool` sizes the backend's connection pool the same way on every backend, so pool limits need no driver-specific code:
 
 ```go
-db, err := postgres.Open(ctx, dsn, liteorm.WithPool(20, 5, 30*time.Minute))
+db, err := postgres.Open(ctx, dsn, liteorm.WithPool(liteorm.PoolLimits{
+	MaxOpen:     20,
+	MaxLifetime: 30 * time.Minute,
+	MaxIdleTime: 5 * time.Minute,
+}))
 ```
 
-On the `database/sql` backends (SQLite, MySQL, SQL Server) the three values become `SetMaxOpenConns`, `SetMaxIdleConns` and `SetConnMaxLifetime`. On Postgres, `maxOpen` and `maxLifetime` become the pgx pool's `MaxConns` and `MaxConnLifetime`, overriding the DSN's `pool_max_conns` and `pool_max_conn_lifetime`; pgx keeps released connections idle up to the maximum and closes them after `pool_max_conn_idle_time`, so `maxIdle` does not apply. On SQLite the values override the pool fields of a `gosqlite.Config` passed to `OpenConfig`. A zero value keeps the setting the driver, the DSN or the config already has. Read the result back with [`db.Stats()`](../guides/performance.md#connection-pool-visibility). A backend that cannot size its pool logs a warning and keeps its default pool.
+On the `database/sql` backends (SQLite, MySQL, SQL Server) the fields become `SetMaxOpenConns`, `SetMaxIdleConns`, `SetConnMaxLifetime` and `SetConnMaxIdleTime`. On Postgres, `MaxOpen`, `MaxLifetime` and `MaxIdleTime` become the pgx pool's `MaxConns`, `MaxConnLifetime` and `MaxConnIdleTime`, overriding the DSN's `pool_max_conns`, `pool_max_conn_lifetime` and `pool_max_conn_idle_time`; pgx has no cap on idle connections, so `MaxIdle` does not apply. On SQLite the fields override the pool fields of a `gosqlite.Config` passed to `OpenConfig`. A zero field keeps the setting the driver, the DSN or the config already has. Read the result back with [`db.Stats()`](../guides/performance.md#connection-pool-visibility). A backend that cannot size its pool logs a warning and keeps its default pool.
+
+### Options of one backend
+
+`mssql.WithLocation(loc *time.Location)` is for SQL Server only. It names the zone in which the database's zone-less columns hold their times, UTC without it; see [columns that hold local time](../guides/connecting.md#columns-that-hold-local-time). On another backend's handle it logs a warning and has no effect.
 
 ## Backend connection arguments
 
-Each backend's `Open` takes the portable options above plus a connection argument that carries the backend's own configuration: a path or a `gosqlite.Config` for SQLite, a DSN for the server backends (TLS, timeouts, driver flags and Postgres pool sizing are DSN parameters; `WithPool` sizes the pool on every backend). [Connecting to a database](../guides/connecting.md) lists every entry point, including the encrypted, vault and wrapped SQLite variants, and [Backends](backends.md#opening-each-backend) the DSN shapes.
+Each backend's `Open` takes the portable options above plus a connection argument that carries the backend's own configuration: a path or a `gosqlite.Config` for SQLite; for the server backends a DSN or the driver's configuration, through `postgres.OpenConfig`, `mysql.OpenConfig` and `mssql.OpenConnector` (TLS, timeouts, driver flags and Postgres pool sizing are DSN parameters; `WithPool` sizes the pool on every backend). [Connecting to a database](../guides/connecting.md) lists every entry point, including the encrypted, vault and wrapped SQLite variants, and [Backends](backends.md#opening-each-backend) the DSN shapes.
 
 On a local SQLite database (`Open`, `OpenConfig`, `OpenEncrypted`, `OpenEncryptedConfig` and the vault openers), a read-write transaction begins with `BEGIN IMMEDIATE` when `gosqlite.Config.TxLock` is empty; set it to `"deferred"` or `"exclusive"` to choose otherwise. A read-only transaction always begins deferred. See [SQLite's single-writer model](../guides/concurrency.md#sqlites-single-writer-model).
 

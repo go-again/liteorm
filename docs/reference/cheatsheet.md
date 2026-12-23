@@ -7,6 +7,7 @@ The surface on one page. Each section links to the guide that explains it. For e
 ```go
 db, err := sqlite.Open(ctx, "app.db") // also sqlite.OpenEncrypted(ctx, path, key), sqlite.OpenConfig(ctx, cfg)
 // or: postgres.Open(ctx, dsn) (native pgx) · mysql.Open(ctx, dsn) · mssql.Open(ctx, dsn)
+// from a driver configuration: postgres.OpenConfig · mysql.OpenConfig · mssql.OpenConnector
 if err != nil {
 	return err
 }
@@ -22,7 +23,8 @@ Options, the same on every `Open` (see [Configuration](configuration.md)):
 | `liteorm.WithLogger(l *slog.Logger)` | where statements are logged, at debug level; `devlog.NewHandler(os.Stderr, nil)` from `liteorm.org/log` is the colored development handler |
 | `liteorm.WithLogArgs(false)` | log the argument count, not the values |
 | `liteorm.WithObserver(obs...)` | `BeforeQuery` / `AfterQuery` around every statement, for tracing and metrics |
-| `liteorm.WithPool(maxOpen, maxIdle, maxLifetime)` | size the connection pool; `stats, ok := db.Stats()` reads its state |
+| `liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 20, …})` | size the connection pool (`MaxOpen`, `MaxIdle`, `MaxLifetime`, `MaxIdleTime`); `stats, ok := db.Stats()` reads its state |
+| `mssql.WithLocation(loc)` | SQL Server only: the zone of the times in zone-less columns, UTC without it |
 
 ## Transactions
 
@@ -133,6 +135,7 @@ On Postgres: `postgres.Listen`, `postgres.Notify`, `postgres.Pool` (see [Postgre
 | `liteorm.ErrUnique` · `ErrForeignKey` · `ErrNotNull` · `ErrCheck` | a constraint |
 | `liteorm.ErrDeadlock` · `ErrSerialization` · `ErrLockTimeout` | contention: retry the transaction |
 | `liteorm.ErrReadOnly` · `ErrInvalidArgument` | a write that can't be accepted · a value the databases disagree on |
+| `liteorm.ErrPermission` · `ErrAuth` | the user may not do that · the server refused the login |
 | `liteorm.ErrManagedTransaction` | `Commit` or `Rollback` inside a `Transaction` function |
 | `liteorm.ErrUnsupported` | something the backend lacks; `ErrNoTransactions`, `ErrNoConnPinning` and `sqlite.ErrUnsupportedBackend` match it too |
 | `sql.ErrTxDone` · `sql.ErrConnDone` | a finished transaction · a released pinned handle |

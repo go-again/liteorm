@@ -48,7 +48,7 @@ db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname?tls=true")
 
 The DSN is the go-sql-driver/mysql format. `Open` always turns on `clientFoundRows` (overriding `clientFoundRows=false`), so rows affected counts the rows a write matched, including rows rewritten with their current values, as on every other backend. It also always turns on `parseTime` (overriding `parseTime=false`), so `DATETIME` and `TIMESTAMP` columns scan into `time.Time`. The driver's `loc` option (UTC by default) is the zone times are written and read in; keep UTC so the stored wall clock is the instant. The zero `time.Time` is stored as `0001-01-01 00:00:00` and reads back as the zero time, as on the other backends.
 
-The same package opens MariaDB; see [MariaDB](#mariadb).
+`mysql.OpenConfig` takes the driver's `*mysql.Config` instead of a DSN. The same package opens MariaDB; see [MariaDB](#mariadb).
 
 ### SQL Server
 
@@ -60,7 +60,7 @@ import "liteorm.org/dialect/mssql"
 db, err := mssql.Open(ctx, "sqlserver://user:pass@host:1433?database=dbname&encrypt=true")
 ```
 
-The DSN is the go-mssqldb format: a `sqlserver://` URL or the ADO-style `server=…;user id=…;password=…;database=…` form.
+The DSN is the go-mssqldb format: a `sqlserver://` URL or the ADO-style `server=…;user id=…;password=…;database=…` form. `mssql.OpenConnector` takes a connector of the driver instead, for a login by access token or an embedded CA (see [opening from a driver configuration](../guides/connecting.md#opening-from-a-driver-configuration)), and `mssql.WithLocation` names the zone of a database whose zone-less columns hold local time.
 
 ## Capability matrix
 
@@ -86,8 +86,10 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | `AVG`/`SUM` compute in the column's type (the builder casts the argument) | `FeatAggregateInColumnType` | — | — | — | yes |
 | `AVG` of integers is a rounded decimal (the builder computes it in double precision) | `FeatIntegerAvgIsDecimal` | — | — | yes | — |
 | `COUNT` is 32-bit (the builder renders `COUNT_BIG`) | `FeatCountBig` | — | — | — | yes |
-| Row locking (`FOR UPDATE`/`SHARE`, `SKIP LOCKED`) | `FeatRowLocking` | — | yes | yes | — |
-| Row lock on a whole `UNION` compound | `FeatCompoundRowLock` | — | — | yes | — |
+| Row locking (`ForUpdate`, `ForShare`, `NoWait`) | `FeatRowLocking` | — | yes | yes | yes |
+| A row lock is a table hint, on one table | `FeatRowLockHint` | — | — | — | yes |
+| Skipping locked rows (`SkipLocked`) | `FeatSkipLocked` | — | yes | 8.0+, MariaDB 10.6+ | yes |
+| Row lock on a whole `UNION` compound | `FeatCompoundRowLock` | — | — | yes | yes |
 | A shared row lock is spelled `LOCK IN SHARE MODE` | `FeatLockInShareMode` | — | — | before 8.0, and MariaDB | — |
 | `DISTINCT ON` | `FeatDistinctOn` | — | yes | — | — |
 | `INTERSECT` / `EXCEPT` | `FeatIntersectExcept` | yes | yes | — | yes |
@@ -123,7 +125,7 @@ A few notes on reading this table:
 - **Output** — `RETURNING` (SQLite, Postgres) and `OUTPUT` (SQL Server) let an insert, update or delete return rows; MySQL has neither and uses `LastInsertId` for generated keys. On SQL Server every statement that returns rows (an insert reading generated keys back, and `Update`/`Delete` `Returning`) routes `OUTPUT … INTO` a table variable and selects it, so it also works on a table with triggers.
 - **Recursive CTEs** — every backend runs them; `FeatRecursiveKeyword` only says whether the `RECURSIVE` keyword is spelled, and the builder omits it on SQL Server.
 - **JSON vs JSONB** — a native JSON column (`FeatJSON`) is broader than the JSON operators. Key extraction with `->` / `->>` and a bound key (`FeatJSONPath`, behind `query.JSON(...).Key(...)` comparisons) runs on SQLite and Postgres; MySQL's `->>` takes a `'$.path'` literal instead and SQL Server has no such operator, so the comparison is rejected at build time there. The `@>` / `<@` containment operators (`FeatJSONB`) are Postgres-only.
-- **Row locking** — `FOR UPDATE`/`FOR SHARE` (with optional `SKIP LOCKED`/`NOWAIT`) on Postgres and MySQL 8+; SQLite has no row locks and SQL Server uses table hints instead, so neither advertises it. On a `UNION` compound only MySQL takes a lock (`FeatCompoundRowLock`); see [pessimistic locking](../guides/concurrency.md#pessimistic-locking) for the Postgres form.
+- **Row locking** — `FOR UPDATE`/`FOR SHARE` (with optional `SKIP LOCKED`/`NOWAIT`) on Postgres and MySQL, and table hints on SQL Server, where a lock covers one table; SQLite has no row locks. On a `UNION` compound MySQL and SQL Server take a lock (`FeatCompoundRowLock`); see [pessimistic locking](../guides/concurrency.md#pessimistic-locking) for the Postgres form and for what differs on SQL Server.
 - **Partial and functional indexes** (`FeatPartialIndex`, `FeatFunctionalIndex`) — a soft-delete model's unique index is a partial index where the dialect has them, else a functional one, else (MariaDB, MySQL before 8.0.13, detected by `mysql.Open`) a plain unique index over all rows; see [soft delete](../guides/soft-delete.md#mariadb-and-mysql-before-8013-a-soft-deleted-value-cant-be-reused).
 - **INTERSECT / EXCEPT** — SQLite, Postgres, and SQL Server; left off MySQL (supported only since 8.0.31). **LATERAL** and **`DISTINCT ON`** are Postgres-only; **`UPDATE … FROM`** is everywhere except MySQL (which uses `UPDATE … JOIN`).
 - **LISTEN/NOTIFY** — Postgres-only; see [Postgres features](../guides/postgres.md).
@@ -133,7 +135,7 @@ A few notes on reading this table:
 `mysql.Open` works with a MariaDB server: it asks the server what it has, and the dialect advertises that. `Dialect.Name()` is `"mysql"` on both, so test for a feature, not for the name. This is where MariaDB differs from MySQL:
 
 - **No functional indexes** (`FeatFunctionalIndex` is off), and like MySQL no partial ones. A soft-delete model's unique index covers all rows, so [a soft-deleted value can't be reused](../guides/soft-delete.md#mariadb-and-mysql-before-8013-a-soft-deleted-value-cant-be-reused), and an index with a `where:` predicate is refused before any DDL runs.
-- **No `FOR SHARE`** (`FeatLockInShareMode` is on). `ForShare()` renders `LOCK IN SHARE MODE`, with `SKIP LOCKED` or `NOWAIT` after it as usual.
+- **No `FOR SHARE`** (`FeatLockInShareMode` is on). `ForShare()` renders `LOCK IN SHARE MODE`, with `SKIP LOCKED` or `NOWAIT` after it as usual. Before 10.6 there is no `SKIP LOCKED` either (`FeatSkipLocked` is off), and `SkipLocked()` is a build error.
 - **No JSON type.** `JSON` is an alias of `LONGTEXT` with a validity check. A `type:json` field works, and `Diff` counts the `longtext` the catalog reports as the same type; text that isn't valid JSON fails with `liteorm.ErrCheck`.
 - **Conflicting updates are refused.** At the default isolation level, with `innodb_snapshot_isolation` on (the default in current releases), changing or locking a row that another transaction changed since your snapshot fails with `liteorm.ErrSerialization`, where MySQL works on the row's latest version. It is retryable, so run read-then-write transactions through [`TransactionRetry`](../guides/transactions.md).
 - **Trailing spaces.** The default collation ignores them when it compares text; see [comparing text](#comparing-text).

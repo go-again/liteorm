@@ -35,11 +35,11 @@ defer db.Close()
 | Backend | Open |
 | --- | --- |
 | SQLite | `sqlite.Open(ctx, path, ...opts)` (a path, `":memory:"` or a `file:` URI whose parameters configure the driver; an unknown parameter is an error) — also `sqlite.OpenEncrypted(ctx, path, key)`, `sqlite.OpenConfig(ctx, cfg)`; binds every `time.Time` argument in UTC |
-| Postgres | `postgres.Open(ctx, dsn, ...opts)` |
-| MySQL | `mysql.Open(ctx, dsn, ...opts)` — forces `clientFoundRows` and `parseTime`; keep the driver's `loc` at its UTC default |
-| SQL Server | `mssql.Open(ctx, dsn, ...opts)` — binds every `time.Time` argument in UTC |
+| Postgres | `postgres.Open(ctx, dsn, ...opts)`, or `postgres.OpenConfig(ctx, cfg)` with a `*pgxpool.Config` from `pgxpool.ParseConfig` |
+| MySQL | `mysql.Open(ctx, dsn, ...opts)` — forces `clientFoundRows` and `parseTime`; keep the driver's `loc` at its UTC default; `mysql.OpenConfig(ctx, cfg)` takes the driver's `*mysql.Config` |
+| SQL Server | `mssql.Open(ctx, dsn, ...opts)` — binds every `time.Time` argument in UTC; `mssql.WithLocation(loc)` for a database whose `DATETIME2`/`DATETIME` columns hold local time; `mssql.OpenConnector(ctx, connector)` takes a driver connector (access token, embedded CA) |
 
-`opts` are portable `liteorm.Option`s: `WithLogger(*slog.Logger)`, `WithLogArgs(bool)`, `WithObserver(...liteorm.Observer)`, and `WithPool(maxOpen, maxIdle, maxLifetime)` to size the connection pool on every backend (a zero value keeps the driver's or the DSN's setting; Postgres has no idle cap, so `maxIdle` has no effect there).
+`opts` are portable `liteorm.Option`s: `WithLogger(*slog.Logger)`, `WithLogArgs(bool)`, `WithObserver(...liteorm.Observer)`, and `WithPool(liteorm.PoolLimits{MaxOpen, MaxIdle, MaxLifetime, MaxIdleTime})` to size the connection pool on every backend (a zero field keeps the driver's or the DSN's setting; Postgres has no idle cap, so `MaxIdle` has no effect there).
 
 ## Create the schema
 
@@ -155,6 +155,8 @@ errors.Is(err, liteorm.ErrSerialization)
 errors.Is(err, liteorm.ErrLockTimeout)
 liteorm.IsRetryable(err) // any of the three above: roll back and retry
 errors.Is(err, liteorm.ErrReadOnly)       // write in a read-only tx or database; not retryable
+errors.Is(err, liteorm.ErrPermission)     // the user may not do what the statement asks
+errors.Is(err, liteorm.ErrAuth)           // the server refused the login (from Open)
 errors.Is(err, liteorm.ErrInvalidArgument) // a uint64 above math.MaxInt64, NaN or ±Inf as an argument; refused before any SQL runs
 errors.Is(err, liteorm.ErrUnsupported)    // the backend/dialect can't do this (RETURNING on MySQL, DISTINCT ON off Postgres, …); refused before any SQL runs
 errors.Is(err, liteorm.ErrManagedTransaction) // Commit/Rollback on the tx a Transaction function was given

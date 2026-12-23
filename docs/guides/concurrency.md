@@ -36,9 +36,9 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 
 `SkipLocked` and `NoWait` both imply a lock, defaulting to `FOR UPDATE` when you didn't call `ForUpdate`/`ForShare` first. `SkipLocked` makes the read quietly omit rows another transaction already holds — ideal for handing out work without contention. `NoWait` makes the read fail fast with `liteorm.ErrLockTimeout` instead of blocking, so a caller can back off rather than queue. A read has one wait policy: if you call both, the last call wins.
 
-Row locking is a Postgres and MySQL feature (`FeatRowLocking`), MariaDB included, where `ForShare` renders `LOCK IN SHARE MODE`. On SQLite and SQL Server (which locks through table hints instead) these methods raise a clear build error rather than silently doing nothing — see the [single-writer note](#sqlites-single-writer-model) for why SQLite has no need of them.
+Postgres, MySQL, MariaDB and SQL Server lock rows (`FeatRowLocking`). MariaDB spells a shared lock `LOCK IN SHARE MODE`, and SQL Server takes locks as [table hints](#row-locks-on-sql-server); the builder renders what the server wants. On SQLite these methods raise a clear build error rather than silently doing nothing — see the [single-writer note](#sqlites-single-writer-model) for why it has no need of them. `SkipLocked` also needs a server that has `SKIP LOCKED` (`FeatSkipLocked`), which MariaDB before 10.6 and MySQL before 8.0 lack: `mysql.Open` asks the server, and there it is a build error too.
 
-On a `UNION` compound the lock goes on the whole compound, never on a single arm. MySQL then locks the rows of every arm. Postgres allows no row lock on a compound (`FeatCompoundRowLock` is off there), so it is a build error: lock the rows in a separate `SELECT … FOR UPDATE` first, in the same transaction, or in a subquery each arm selects from:
+On a `UNION` compound the lock goes on the whole compound, never on a single arm. MySQL and SQL Server then lock the rows of every arm. Postgres allows no row lock on a compound (`FeatCompoundRowLock` is off there), so it is a build error: lock the rows in a separate `SELECT … FOR UPDATE` first, in the same transaction, or in a subquery each arm selects from:
 
 ```go
 locked := func(alias, status string) *query.SelectBuilder[Job] {
@@ -47,6 +47,24 @@ locked := func(alias, status string) *query.SelectBuilder[Job] {
 }
 jobs, err := locked("a", "pending").UnionAll(locked("b", "failed")).All(ctx)
 ```
+
+### Row locks on SQL Server
+
+SQL Server has no `FOR UPDATE`. A lock is a hint on the table, held until the transaction ends like the clause elsewhere:
+
+| Method | Renders |
+| --- | --- |
+| `ForUpdate()` | `FROM [jobs] WITH (UPDLOCK, ROWLOCK)` |
+| `ForShare()` | `FROM [jobs] WITH (REPEATABLEREAD, ROWLOCK)` |
+| `SkipLocked()` | adds `READPAST` |
+| `NoWait()` | adds `NOWAIT` |
+
+The code of a locking read is the same, with these differences in what it does:
+
+- **A lock covers one table.** On a query with a join, or on one that selects from a `FromSubquery`, it is a build error. Lock each table's rows in a select of its own, in the same transaction, or set the lock on the subquery.
+- **`ForShare` doesn't hold off `ForUpdate`.** Both keep other transactions from changing the row, and two `ForUpdate` reads exclude each other, but a row can be locked by one `ForShare` and one `ForUpdate` at a time. The holder of the update lock then waits when it writes. Use `ForUpdate` in every transaction that must take turns.
+- **`SkipLocked` with an update lock needs `REPEATABLE READ` or lower.** In a transaction at the serializable or snapshot level the server refuses `READPAST` and ends the transaction. The default level, `READ COMMITTED`, is fine.
+- **Rows the server reads can stay locked too.** With `Limit`, order by an indexed column, such as the primary key. For any other order the server reads and locks every matching row to sort them, and leaves nothing for the next worker.
 
 ## A work queue with SkipLocked
 
@@ -139,7 +157,7 @@ Under `serializable` or `repeatable read` isolation the database may abort a tra
 
 SQLite doesn't offer `FOR UPDATE` because it doesn't need it: a SQLite database has at most one writer at a time. A write transaction takes a database-wide write lock, so row-level locking would be redundant — the whole file is already serialized. This is why the locking methods raise a build error on the SQLite dialect rather than pretending to lock.
 
-The practical consequences: enable WAL mode so readers don't block the writer (and vice versa), and set a `busy_timeout` so a writer that finds the lock held waits briefly instead of failing instantly with `SQLITE_BUSY`. `sqlite.Open` does both, and begins every read-write transaction with `BEGIN IMMEDIATE`, which takes the write lock when the transaction starts. That is what lets the busy timeout cover a transaction that reads and then writes: a deferred `BEGIN` takes the write lock only at the first write, and if another connection committed after the transaction's first read, SQLite fails the write at once with `SQLITE_BUSY_SNAPSHOT` (`liteorm.ErrSerialization`), since waiting cannot help. A read-only transaction (`liteorm.TxOptions{ReadOnly: true}`) begins deferred and never waits for the writer. To choose another mode, set `TxLock` in the `gosqlite.Config` you pass to `sqlite.OpenConfig`. Even so, a contended SQLite write can outwait the busy timeout and fail with `liteorm.ErrLockTimeout`, which `IsRetryable` accepts, so wrapping write paths in `TransactionRetry` is a reasonable belt-and-suspenders even on SQLite. When you outgrow a single writer, the same code — locking reads included — runs against Postgres or MySQL unchanged.
+The practical consequences: enable WAL mode so readers don't block the writer (and vice versa), and set a `busy_timeout` so a writer that finds the lock held waits briefly instead of failing instantly with `SQLITE_BUSY`. `sqlite.Open` does both, and begins every read-write transaction with `BEGIN IMMEDIATE`, which takes the write lock when the transaction starts. That is what lets the busy timeout cover a transaction that reads and then writes: a deferred `BEGIN` takes the write lock only at the first write, and if another connection committed after the transaction's first read, SQLite fails the write at once with `SQLITE_BUSY_SNAPSHOT` (`liteorm.ErrSerialization`), since waiting cannot help. A read-only transaction (`liteorm.TxOptions{ReadOnly: true}`) begins deferred and never waits for the writer. To choose another mode, set `TxLock` in the `gosqlite.Config` you pass to `sqlite.OpenConfig`. Even so, a contended SQLite write can outwait the busy timeout and fail with `liteorm.ErrLockTimeout`, which `IsRetryable` accepts, so wrapping write paths in `TransactionRetry` is a reasonable belt-and-suspenders even on SQLite. When you outgrow a single writer, the same code — locking reads included — runs against a server backend unchanged.
 
 ## See also
 

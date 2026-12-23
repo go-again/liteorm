@@ -42,6 +42,13 @@ The gotchas that trip people up, with the fix.
 - **Finish what a pinned connection begins.** `db.RunPinned(ctx, func(pinned *liteorm.DB) error { … })` closes the rows and rolls back the transaction its callback leaves open, and reports the transaction as an error; the pinned handle returns `sql.ErrConnDone` once the callback has returned. The `release` func of `sqlite.Pin` / `sqlite.PinConn` does the same, so check its error.
 - **`uint64` above `math.MaxInt64`, NaN and ±Inf are refused** as arguments on every backend (`liteorm.ErrInvalidArgument`). Use a nullable field for "no value".
 
+## Row locks on SQL Server
+
+- **A lock covers one table.** `ForUpdate`/`ForShare` on a select with a join or from a `FromSubquery` is a build error; lock each table's rows in its own select, on the same `tx`.
+- **`ForShare` and `ForUpdate` don't exclude each other there.** Transactions that must take turns all use `ForUpdate`.
+- **`SkipLocked` in a serializable or snapshot transaction fails and ends the transaction.** Use the default level.
+- **A queue's `Limit` needs an indexed `OrderBy`,** such as the primary key. Otherwise the server locks every row it sorts, and the other workers find none.
+
 ## SQLite has one writer
 
 - **A write through `db` inside an open transaction waits for itself.** The transaction holds the write lock, so the other connection gives up after the busy timeout with `liteorm.ErrLockTimeout`. Pass the `tx` to everything the transaction does.
