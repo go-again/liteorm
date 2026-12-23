@@ -31,20 +31,20 @@ func TestWithPool_SizesSQLitePools(t *testing.T) {
 		}
 	}
 
-	db, err := sqlite.Open(t.Context(), filepath.Join(dir, "file.db"), liteorm.WithPool(5, 2, time.Minute))
+	db, err := sqlite.Open(t.Context(), filepath.Join(dir, "file.db"), liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 5, MaxIdle: 2, MaxLifetime: time.Minute}))
 	maxOpen("file", db, err, 5)
-	db, err = sqlite.Open(t.Context(), ":memory:", liteorm.WithPool(4, 1, 0))
+	db, err = sqlite.Open(t.Context(), ":memory:", liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 4, MaxIdle: 1}))
 	maxOpen("memory", db, err, 4)
 
 	cfg := gosqlite.Config{Path: filepath.Join(dir, "cfg.db"), MaxOpenConns: 3}
-	db, err = sqlite.OpenConfig(t.Context(), cfg, liteorm.WithPool(0, 1, 0))
+	db, err = sqlite.OpenConfig(t.Context(), cfg, liteorm.WithPool(liteorm.PoolLimits{MaxIdle: 1}))
 	maxOpen("config, zero maxOpen", db, err, 3)
-	db, err = sqlite.OpenConfig(t.Context(), cfg, liteorm.WithPool(6, 0, 0))
+	db, err = sqlite.OpenConfig(t.Context(), cfg, liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 6}))
 	maxOpen("config, maxOpen 6", db, err, 6)
 
 	sdb, _, err := remotefake.Open(filepath.Join(dir, "remote.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	maxOpen("remote", sqlite.WrapDB(sdb, liteorm.WithPool(2, 1, 0)), nil, 2)
+	maxOpen("remote", sqlite.WrapDB(sdb, liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 2, MaxIdle: 1})), nil, 2)
 }

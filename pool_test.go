@@ -13,30 +13,30 @@ import (
 // sizerConn is a Querier whose pool records the sizing New asks for.
 type sizerConn struct {
 	noTxConn
-	calls            int
-	maxOpen, maxIdle int
-	maxLifetime      time.Duration
+	calls  int
+	limits PoolLimits
 }
 
-func (c *sizerConn) SizePool(maxOpen, maxIdle int, maxLifetime time.Duration) {
+func (c *sizerConn) SizePool(limits PoolLimits) {
 	c.calls++
-	c.maxOpen, c.maxIdle, c.maxLifetime = maxOpen, maxIdle, maxLifetime
+	c.limits = limits
 }
 
-// TestWithPool: New hands WithPool's values to a PoolSizer backend, a negative
-// value as zero (the driver default), and does not size the pool without the
-// option. The last WithPool wins.
+// TestWithPool: New hands WithPool's limits to a PoolSizer backend, a negative
+// one as zero (the driver default), and does not size the pool without the
+// option. The last WithPool wins, whole.
 func TestWithPool(t *testing.T) {
 	c := &sizerConn{}
-	New(c, sqlgen.MySQL, WithPool(1, 1, time.Second), WithPool(8, 3, time.Minute))
-	if c.calls != 1 || c.maxOpen != 8 || c.maxIdle != 3 || c.maxLifetime != time.Minute {
-		t.Fatalf("SizePool calls = %d with (%d, %d, %v), want one call with (8, 3, 1m)", c.calls, c.maxOpen, c.maxIdle, c.maxLifetime)
+	want := PoolLimits{MaxOpen: 8, MaxIdle: 3, MaxIdleTime: time.Minute}
+	New(c, sqlgen.MySQL, WithPool(PoolLimits{MaxOpen: 1, MaxIdle: 1, MaxLifetime: time.Second}), WithPool(want))
+	if c.calls != 1 || c.limits != want {
+		t.Fatalf("SizePool calls = %d with %+v, want one call with %+v", c.calls, c.limits, want)
 	}
 
 	c = &sizerConn{}
-	New(c, sqlgen.MySQL, WithPool(-1, -2, -time.Second))
-	if c.calls != 1 || c.maxOpen != 0 || c.maxIdle != 0 || c.maxLifetime != 0 {
-		t.Fatalf("negative values: SizePool got (%d, %d, %v), want zeros", c.maxOpen, c.maxIdle, c.maxLifetime)
+	New(c, sqlgen.MySQL, WithPool(PoolLimits{MaxOpen: -1, MaxIdle: -2, MaxLifetime: -time.Second, MaxIdleTime: -1}))
+	if c.calls != 1 || c.limits != (PoolLimits{}) {
+		t.Fatalf("negative values: SizePool got %+v, want zeros", c.limits)
 	}
 
 	c = &sizerConn{}
@@ -51,7 +51,7 @@ func TestWithPool(t *testing.T) {
 func TestWithPool_UnsupportedBackendWarns(t *testing.T) {
 	var buf bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
-	New(noTxConn{}, sqlgen.MySQL, WithLogger(log), WithPool(4, 0, 0))
+	New(noTxConn{}, sqlgen.MySQL, WithLogger(log), WithPool(PoolLimits{MaxOpen: 4}))
 	if !strings.Contains(buf.String(), "level=WARN") || !strings.Contains(buf.String(), "WithPool") {
 		t.Fatalf("log = %q, want a warning naming WithPool", buf.String())
 	}

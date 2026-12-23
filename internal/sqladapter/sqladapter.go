@@ -12,7 +12,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
-	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -251,17 +250,20 @@ func (p *Pool) Stats() liteorm.PoolStats {
 	}
 }
 
-// SizePool applies the sizing of a liteorm.WithPool option to the *sql.DB,
-// satisfying liteorm.PoolSizer. A zero value leaves that setting as it is.
-func (p *Pool) SizePool(maxOpen, maxIdle int, maxLifetime time.Duration) {
-	if maxOpen > 0 {
-		p.db.SetMaxOpenConns(maxOpen)
+// SizePool applies the limits of a liteorm.WithPool option to the *sql.DB,
+// satisfying liteorm.PoolSizer. A zero field leaves that setting as it is.
+func (p *Pool) SizePool(limits liteorm.PoolLimits) {
+	if limits.MaxOpen > 0 {
+		p.db.SetMaxOpenConns(limits.MaxOpen)
 	}
-	if maxIdle > 0 {
-		p.db.SetMaxIdleConns(maxIdle)
+	if limits.MaxIdle > 0 {
+		p.db.SetMaxIdleConns(limits.MaxIdle)
 	}
-	if maxLifetime > 0 {
-		p.db.SetConnMaxLifetime(maxLifetime)
+	if limits.MaxLifetime > 0 {
+		p.db.SetConnMaxLifetime(limits.MaxLifetime)
+	}
+	if limits.MaxIdleTime > 0 {
+		p.db.SetConnMaxIdleTime(limits.MaxIdleTime)
 	}
 }
 

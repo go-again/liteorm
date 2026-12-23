@@ -184,7 +184,7 @@ func TestCapture_EndsWhatIsLeftOpen(t *testing.T) {
 	}
 	sessions := map[string]func(t *testing.T) (*liteorm.DB, *remotefake.Server){
 		"local": func(t *testing.T) (*liteorm.DB, *remotefake.Server) {
-			db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "open.db"), liteorm.WithPool(1, 1, 0))
+			db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "open.db"), liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 1, MaxIdle: 1}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -195,7 +195,7 @@ func TestCapture_EndsWhatIsLeftOpen(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			return sqlite.WrapDB(sdb, liteorm.WithPool(1, 1, 0)), srv
+			return sqlite.WrapDB(sdb, liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 1, MaxIdle: 1})), srv
 		},
 	}
 	for name, tc := range map[string]struct {

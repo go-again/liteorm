@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"math"
 	"sync"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -158,20 +157,24 @@ func (c *conn) open(pool *pgxpool.Pool) {
 	c.source, c.pool, c.cfg = newSource(pool), pool, nil
 }
 
-// SizePool applies the sizing of a liteorm.WithPool option to the configuration
-// the pool is built from, satisfying liteorm.PoolSizer: maxOpen as MaxConns
-// (capped at pgx's int32 range) and maxLifetime as MaxConnLifetime. pgx has no
-// idle cap, so maxIdle is not applied. A zero value leaves that setting as the
-// DSN has it. Once the pool is built it has no effect.
-func (c *conn) SizePool(maxOpen, maxIdle int, maxLifetime time.Duration) {
+// SizePool applies the limits of a liteorm.WithPool option to the configuration
+// the pool is built from, satisfying liteorm.PoolSizer: MaxOpen as MaxConns
+// (capped at pgx's int32 range), MaxLifetime as MaxConnLifetime and MaxIdleTime
+// as MaxConnIdleTime. pgx has no cap on idle connections, so MaxIdle is not
+// applied. A zero field leaves that setting as the configuration has it. Once the
+// pool is built it has no effect.
+func (c *conn) SizePool(limits liteorm.PoolLimits) {
 	if c.cfg == nil {
 		return
 	}
-	if maxOpen > 0 {
-		c.cfg.MaxConns = int32(min(maxOpen, math.MaxInt32))
+	if limits.MaxOpen > 0 {
+		c.cfg.MaxConns = int32(min(limits.MaxOpen, math.MaxInt32))
 	}
-	if maxLifetime > 0 {
-		c.cfg.MaxConnLifetime = maxLifetime
+	if limits.MaxLifetime > 0 {
+		c.cfg.MaxConnLifetime = limits.MaxLifetime
+	}
+	if limits.MaxIdleTime > 0 {
+		c.cfg.MaxConnIdleTime = limits.MaxIdleTime
 	}
 }
 

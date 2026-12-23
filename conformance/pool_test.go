@@ -37,7 +37,7 @@ func TestWithPool_Live(t *testing.T) {
 			if dsn == "" {
 				t.Skipf("set %s to run the %s pool scenario", b.env, b.id)
 			}
-			db, err := b.open(ctx, dsn, liteorm.WithPool(7, 1, time.Minute))
+			db, err := b.open(ctx, dsn, liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 7, MaxIdle: 1, MaxLifetime: time.Minute}))
 			if err != nil {
 				t.Fatal(err)
 			}

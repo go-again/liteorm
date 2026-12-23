@@ -22,7 +22,7 @@ import (
 type DB struct {
 	handle
 	q    Querier
-	pool *poolSize // the WithPool request, applied by New
+	pool *PoolLimits // the WithPool request, applied by New
 }
 
 // handle is what a DB and every handle derived from it (a transaction, a
@@ -95,26 +95,32 @@ func WithObserver(o ...Observer) Option {
 	return func(db *DB) { db.observers = append(db.observers, o...) }
 }
 
-// WithPool sizes the backend's connection pool: at most maxOpen connections
-// open at once, at most maxIdle of them kept idle, and each connection closed
-// once it has been open for maxLifetime. A zero or negative value leaves that
-// setting as the driver (or the backend's own configuration, such as a
-// gosqlite.Config or a Postgres DSN) has it. The last WithPool given wins.
-//
-// The SQLite, Postgres, MySQL and SQL Server backends honour it. The pgx pool
-// behind Postgres has no idle cap — it keeps released connections idle up to
-// maxOpen and closes them after their idle time — so maxIdle has no effect
-// there. A backend that cannot size its pool (it is not a PoolSizer) logs a
-// warning and opens with its default pool.
-func WithPool(maxOpen, maxIdle int, maxLifetime time.Duration) Option {
-	size := poolSize{maxOpen: max(maxOpen, 0), maxIdle: max(maxIdle, 0), maxLifetime: max(maxLifetime, 0)}
-	return func(db *DB) { db.pool = &size }
+// PoolLimits are the limits WithPool sets on a backend's connection pool. A zero
+// or negative field leaves that setting as the driver, or the backend's own
+// configuration (a gosqlite.Config, a pgxpool.Config, a Postgres DSN), has it.
+type PoolLimits struct {
+	MaxOpen     int           // the most connections open at once
+	MaxIdle     int           // the most connections kept idle
+	MaxLifetime time.Duration // how long a connection is reused before it is closed
+	MaxIdleTime time.Duration // how long a connection may stay idle before it is closed
 }
 
-// poolSize is a WithPool request; a zero field leaves the setting as it is.
-type poolSize struct {
-	maxOpen, maxIdle int
-	maxLifetime      time.Duration
+// WithPool limits the backend's connection pool. The last WithPool given wins,
+// whole: its zero fields do not keep what an earlier one set.
+//
+// The SQLite, Postgres, MySQL and SQL Server backends honour it. The pgx pool
+// behind Postgres has no cap on idle connections, so MaxIdle has no effect
+// there: it keeps released connections, up to MaxOpen, until MaxIdleTime closes
+// them. A backend that cannot size its pool (it is not a PoolSizer) logs a
+// warning and opens with its default pool.
+func WithPool(limits PoolLimits) Option {
+	limits = PoolLimits{
+		MaxOpen:     max(limits.MaxOpen, 0),
+		MaxIdle:     max(limits.MaxIdle, 0),
+		MaxLifetime: max(limits.MaxLifetime, 0),
+		MaxIdleTime: max(limits.MaxIdleTime, 0),
+	}
+	return func(db *DB) { db.pool = &limits }
 }
 
 // New wraps a backend Querier + Dialect into a DB. Backends call this from Open.
@@ -128,7 +134,7 @@ func New(q Querier, d dialect.Dialect, opts ...Option) *DB {
 	if p := db.pool; p != nil {
 		db.pool = nil
 		if ps, ok := q.(PoolSizer); ok {
-			ps.SizePool(p.maxOpen, p.maxIdle, p.maxLifetime)
+			ps.SizePool(*p)
 		} else {
 			db.log.Warn("liteorm: the backend cannot size its connection pool; WithPool has no effect", "backend", fmt.Sprintf("%T", q))
 		}

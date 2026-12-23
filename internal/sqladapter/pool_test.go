@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	liteorm "liteorm.org"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -34,12 +35,12 @@ func TestPool_SizePool(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	p := NewPool(db, Config{Dialect: sqlgen.MySQL})
 
-	p.SizePool(0, 0, 0)
+	p.SizePool(liteorm.PoolLimits{})
 	if got := p.Stats().MaxOpenConnections; got != 0 {
 		t.Fatalf("zero values: MaxOpenConnections = %d, want the default 0 (unlimited)", got)
 	}
 
-	p.SizePool(7, 1, 0)
+	p.SizePool(liteorm.PoolLimits{MaxOpen: 7, MaxIdle: 1})
 	if got := p.Stats().MaxOpenConnections; got != 7 {
 		t.Fatalf("MaxOpenConnections = %d, want 7", got)
 	}
@@ -58,7 +59,7 @@ func TestPool_SizePool(t *testing.T) {
 		t.Fatalf("MaxIdleClosed = %d after releasing 3 connections with an idle cap of 1, want 2", got)
 	}
 
-	p.SizePool(0, 0, time.Millisecond)
+	p.SizePool(liteorm.PoolLimits{MaxLifetime: time.Millisecond})
 	if got := p.Stats().MaxOpenConnections; got != 7 {
 		t.Fatalf("a zero maxOpen changed MaxOpenConnections to %d, want 7 kept", got)
 	}
@@ -70,5 +71,26 @@ func TestPool_SizePool(t *testing.T) {
 	_ = c.Close()
 	if got := p.Stats().MaxLifetimeClosed; got < 1 {
 		t.Fatalf("MaxLifetimeClosed = %d after a connection outlived its lifetime, want at least 1", got)
+	}
+}
+
+// TestPool_SizePoolIdleTime: an idle connection is closed once it has been idle
+// for MaxIdleTime.
+func TestPool_SizePoolIdleTime(t *testing.T) {
+	db := sql.OpenDB(stubConnector{})
+	defer func() { _ = db.Close() }()
+	p := NewPool(db, Config{Dialect: sqlgen.MySQL})
+	p.SizePool(liteorm.PoolLimits{MaxIdleTime: time.Millisecond})
+	c, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+	// database/sql looks for idle connections to close at most once a second.
+	for deadline := time.Now().Add(5 * time.Second); p.Stats().MaxIdleTimeClosed == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("a connection idle past MaxIdleTime was not closed")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
