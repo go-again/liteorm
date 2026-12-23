@@ -32,7 +32,7 @@ The last five come from LiteORM, not from a database error. `ErrManagedTransacti
 `ErrUnsupported` is the one to test in portable code: a request the backend or dialect can't carry out fails with an error that names the dialect and the missing feature and matches `liteorm.ErrUnsupported` under `errors.Is`. That covers `ErrNoTransactions` and `ErrNoConnPinning`, a builder clause or predicate the dialect lacks (`RETURNING` on MySQL, `DISTINCT ON` outside Postgres, a JSONB or array operator), an upsert on a dialect with no upsert syntax, an isolation level, `ReadOnly` or `Deferrable` the backend can't begin (`ReadOnly` on SQL Server or on a remote SQLite session), schema introspection or table adoption on a dialect without it, `liteorm.ExplainPlan` on a dialect with no plan form, an index predicate on a server with neither partial nor functional indexes, a migration step that needs one connection on a backend that can't pin one, and a SQLite-only operation on a session that can't carry it (`sqlite.ErrUnsupportedBackend`). It also matches the standard library's `errors.ErrUnsupported`. These errors are refusals, raised before any SQL runs, so retrying doesn't help; take another path on that backend:
 
 ```go
-rows, err := query.Update[User](db).Set("status", "archived").Filter(query.Col[int64]("id").Eq(id)).Returning(ctx)
+rows, err := query.Update[User](db).Set(query.Col[string]("status").To("archived")).Filter(query.Col[int64]("id").Eq(id)).Returning(ctx)
 if errors.Is(err, liteorm.ErrUnsupported) {
 	// this dialect has no RETURNING: update, then read the rows back
 }

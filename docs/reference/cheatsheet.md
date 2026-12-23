@@ -109,7 +109,7 @@ Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedInd
 
 Predicates: `query.Col[V]("col").Eq/Ne/Gt/Ge/Lt/Le/In/NotIn/Like/IsNull/IsNotNull` · `query.And/Or/Not` · `Exists`/`NotExists` · `query.JSON(...).Key(...)` (key extraction on SQLite and Postgres; `.ContainsJSON` on Postgres) / Postgres `query.Array[E](...)` (`ContainsAll` · `ContainedBy` · `Overlaps` · `Has`).
 
-CRUD: `query.NewRepo[T](sess)` → `Insert` · `InsertMany` (bulk) · `Get` · `Find(preds...)` · `Update` · `Delete` (both `ErrNoRows` when no row has the key) · `Upsert`. Multi-row writes: `query.Update[T](sess).Set/SetExpr(...).Where/Filter(...).Exec(ctx)` (returns affected count) and `query.Delete[T](sess)...Exec`. Escape hatches: `query.Raw[T](ctx, sess, sql, args...)` for rows into a struct, `db.QueryRowContext(ctx, sql, args...).Scan(&a, &b)` for one row by hand.
+CRUD: `query.NewRepo[T](sess)` → `Insert` · `InsertMany` (bulk) · `Get` · `Find(preds...)` · `Update` · `Delete` (both `ErrNoRows` when no row has the key) · `Upsert`. Multi-row writes: `query.Update[T](sess).Set(assignments...).Where/Filter(...).Exec(ctx)` (returns affected count), with `query.Col[V]("col").To(v)/ToNull()/ToExpr(sql, args...)/Inc(n)/Dec(n)` as assignments, and `query.Delete[T](sess)...Exec`. Escape hatches: `query.Raw[T](ctx, sess, sql, args...)` for rows into a struct, `db.QueryRowContext(ctx, sql, args...).Scan(&a, &b)` for one row by hand.
 
 ## SQLite extras
 

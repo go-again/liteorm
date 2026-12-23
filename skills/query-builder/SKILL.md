@@ -45,7 +45,7 @@ rows, _ := query.Into[Order, Stat](ctx,
 
 ## Typed predicates
 
-`query.Col[V]("name")` gives a `Column[V]`; its operators take values of type `V`.
+`query.Col[V]("name")` gives a `Column[V]`; its operators take values of type `V`. `V` must fit the field's type, or the query fails before any SQL runs: `Col[string]` on a bool or integer field is an error. Any integer type fits an integer or float field, a pointer or `sql.Null*` counts as its base type, `Col[any]` and `driver.Valuer`/`sql.Scanner` types are not checked. On a field with a codec, `Eq`/`Ne`/`In`/`NotIn` compare with the encoded value, `Gt`/`Ge`/`Lt`/`Le` work only when the codec stores integers (`unixtime`) and are an error otherwise, and `Like` and its relatives match the stored text.
 
 ```go
 query.Col[string]("category").Eq("books")
@@ -230,12 +230,14 @@ _ = repo.Upsert(ctx, &seen, query.OnConflict("url").DoNothing()) // first writer
 
 ## Multi-row UPDATE / DELETE
 
-The Repo writes one row by PK; `query.Update[T]` / `query.Delete[T]` write **many by condition**. `Set(col, v)` / `SetExpr(col, "raw", args...)` / `Inc(col, n)` / `Dec(col, n)`, `Where`/`Filter`, then `Exec(ctx) (int64 affected)` or `Returning(ctx) ([]T)` (the changed rows, via RETURNING/OUTPUT — errors on MySQL). A **WHERE-less write is refused**, as is one whose typed filters all match every row (use `Where("1 = 1")` to mean every row); the error wraps `query.ErrUnfilteredWrite`.
+The Repo writes one row by PK; `query.Update[T]` / `query.Delete[T]` write **many by condition**. `Set(assignments...)`, `Where`/`Filter`, then `Exec(ctx) (int64 affected)` or `Returning(ctx) ([]T)` (the changed rows, via RETURNING/OUTPUT — errors on MySQL). A **WHERE-less write is refused**, as is one whose typed filters all match every row (use `Where("1 = 1")` to mean every row); the error wraps `query.ErrUnfilteredWrite`.
+
+Assignments come from the typed column: `query.Col[V]("c").To(v)` (codec applied, as in an insert), `.ToNull()`, `.ToExpr("raw", args...)`, `.Inc(n)`, `.Dec(n)`. All are checked before any SQL runs: an updatable column, `V` that fits the field's type, a numeric field for `Inc`/`Dec`, and for `ToNull` a field that can hold NULL (pointer, `sql.Null*`/Scanner, slice, map; never a key).
 
 ```go
-n, _ := query.Update[Product](sess).Set("active", false).Filter(query.Col[int64]("stock").Eq(0)).Exec(ctx)
-_, _ = query.Update[Product](sess).Inc("view_count", 1).Filter(query.Col[int64]("id").Eq(id)).Exec(ctx) // atomic col = col + 1
-rows, _ := query.Update[Product](sess).SetExpr("stock", "stock + ?", 100).Where("category = ?", "x").Returning(ctx)
+n, _ := query.Update[Product](sess).Set(query.Col[bool]("active").To(false)).Filter(query.Col[int64]("stock").Eq(0)).Exec(ctx)
+_, _ = query.Update[Product](sess).Set(query.Col[int64]("view_count").Inc(1)).Filter(query.Col[int64]("id").Eq(id)).Exec(ctx) // atomic col = col + 1
+rows, _ := query.Update[Product](sess).Set(query.Col[int64]("stock").ToExpr("stock + ?", 100)).Where("category = ?", "x").Returning(ctx)
 del, _ := query.Delete[Product](sess).Filter(query.Col[string]("category").Eq("legacy")).Exec(ctx)
 ```
 

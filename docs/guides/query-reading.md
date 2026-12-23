@@ -37,6 +37,10 @@ Multiple predicates passed to `Filter` — or stacked across several `Filter` ca
 
 On SQLite, `query.Match(col, q)` adds the `MATCH` operator for FTS5 / spellfix1 / sqlite-vec virtual tables (see [SQLite search](sqlite-search.md)); it composes in `Filter` like any predicate but is rejected at build time on other dialects. Typed JSON/JSONB and array predicates come from `query.JSON(...)` and `query.Array[E](...)` — see [Postgres features](postgres.md).
 
+### The value type
+
+`V` must fit the type of the field the column maps to; `query.Col[string]("active")` on a `bool` field is an error before any SQL runs, on every backend. A pointer or `sql.Null*` type counts as the type it wraps, on either side, and a named type as its underlying kind. Any integer type fits an integer field whatever its width or sign, and an integer fits a float field, though a float doesn't fit an integer field. Not checked are `query.Col[any]`, a type that implements `driver.Valuer` or `sql.Scanner` (on either side, so `query.Col[string]` works on a `uuid.UUID` field), the operand of `Like` and the other pattern operators, `IsNull`, `EqCol` and `InQuery`, and a column marked `.Unvalidated()` or qualified with another table. On a field with a [codec](field-codecs.md#notes) `V` is compared with the field's Go type, and the value is encoded before it is compared.
+
 ### Waiving column validation
 
 A predicate's column is checked against your model's fields — a typo is a build-time error. For a column that exists on the underlying table but isn't a model field (a virtual table's HIDDEN constraint columns, the implicit `rowid`/`oid`), chain `.Unvalidated()` to skip only that check; the column stays typed and dialect-quoted:

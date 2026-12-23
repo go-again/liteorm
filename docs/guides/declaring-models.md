@@ -61,7 +61,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `autoincrement` (or `auto`) | auto-increment the key |
 | `noauto` | suppress the auto-increment a bare integer PK gets by convention |
 | **Column definition** ([indexes & constraints](indexes-constraints.md)) | |
-| `type:T` | explicit SQL column type, overriding the [dialect default](../reference/dialects.md#column-types) |
+| `type:T` | explicit SQL column type, overriding the [dialect default](../reference/dialects.md#column-types). On SQL Server it also decides how values are bound: declare `datetime`, `smalldatetime`, `varchar(n)`, `char(n)` or `text` for a column of that type, whether or not `AutoMigrate` created it (see [declared types on SQL Server](../reference/dialects.md#declared-types-on-sql-server)) |
 | `size:N` | text length on the dialects that size text columns (MySQL, SQL Server), 255 when absent; `size:max` or a negative size is text with no limit (`LONGTEXT`, `NVARCHAR(MAX)`); any other value that is not an integer is a schema error, in a gorm tag too. A size past the longest the sized type holds takes the text type that holds it: over 4000 is `NVARCHAR(MAX)` on SQL Server, and on MySQL over 16383 (a utf8mb4 `VARCHAR`'s limit) is `MEDIUMTEXT`, over 4194303 `LONGTEXT`. The `VARCHAR` columns of a MySQL row share a 65,535-byte limit, so several long ones may need `size:max` |
 | `notnull` | `NOT NULL` |
 | `default:X` | column default `X` |

@@ -76,11 +76,11 @@ See [All, Iter or FindInBatches](query-streaming.md#all-iter-or-findinbatches).
 
 ## Atomically increment a column
 
-Compute the new value in SQL — no read-modify-write race. `Inc`/`Dec` are the typed form; `SetExpr` handles any other expression:
+Compute the new value in SQL — no read-modify-write race. `Inc`/`Dec` cover the common case; `ToExpr` handles any other expression:
 
 ```go
-_, err := query.Update[Post](db).Inc("views", 1).Where("id = ?", id).Exec(ctx)
-// arbitrary expression: .SetExpr("views", "views + ?", 1)
+_, err := query.Update[Post](db).Set(query.Col[int64]("views").Inc(1)).Where("id = ?", id).Exec(ctx)
+// arbitrary expression: .Set(query.Col[int64]("views").ToExpr("views * ?", 2))
 ```
 
 ## Eager-load only some related rows
