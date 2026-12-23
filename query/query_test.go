@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -112,11 +113,11 @@ func TestJSONAndArrayPredicates(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasSuffix(q, `WHERE "tags" @> ARRAY[$1, $2]`) {
+		if !strings.HasSuffix(q, `WHERE "tags" @> $1`) {
 			t.Errorf("pg array contains: %s", q)
 		}
-		if len(args) != 2 {
-			t.Errorf("args = %v", args)
+		if len(args) != 1 || !reflect.DeepEqual(args[0], []string{"go", "db"}) {
+			t.Errorf("args = %v, want the elements as one array argument", args)
 		}
 		q, _, err = Select[tdoc](pg).Filter(Array[string]("tags").Has("go")).buildSQL()
 		if err != nil {

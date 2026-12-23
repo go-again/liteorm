@@ -167,34 +167,23 @@ func (a ArrayColumn[E]) arrayOp(op string, elems []E) Predicate {
 					return "cardinality(" + quoteCol(d, a.name) + ") = 0", nil
 				}
 			}
-			var b strings.Builder
-			b.WriteString(quoteCol(d, a.name))
-			b.WriteByte(' ')
-			b.WriteString(op)
-			b.WriteString(" ARRAY[")
-			args := make([]any, len(elems))
-			for i, e := range elems {
-				if i > 0 {
-					b.WriteString(", ")
-				}
-				b.WriteByte('?')
-				args[i] = e
-			}
-			b.WriteByte(']')
-			return b.String(), args
+			// One parameter holding the whole slice: the server types it as
+			// the column's array type, where ARRAY[?, ?] of untyped
+			// parameters would be text[] whatever the column holds.
+			return quoteCol(d, a.name) + " " + op + " ?", []any{elems}
 		},
 		cols: []string{a.name},
 		feat: dialect.FeatArray,
 	}
 }
 
-// ContainsAll tests that the array column contains all of elems (col @> ARRAY[...]).
+// ContainsAll tests that the array column contains all of elems (col @> elems).
 func (a ArrayColumn[E]) ContainsAll(elems ...E) Predicate { return a.arrayOp("@>", elems) }
 
-// ContainedBy tests that every element of the column is in elems (col <@ ARRAY[...]).
+// ContainedBy tests that every element of the column is in elems (col <@ elems).
 func (a ArrayColumn[E]) ContainedBy(elems ...E) Predicate { return a.arrayOp("<@", elems) }
 
-// Overlaps tests that the column and elems share at least one element (col && ARRAY[...]).
+// Overlaps tests that the column and elems share at least one element (col && elems).
 func (a ArrayColumn[E]) Overlaps(elems ...E) Predicate { return a.arrayOp("&&", elems) }
 
 // Has tests element membership: v = ANY(col).
