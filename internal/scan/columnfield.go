@@ -115,8 +115,8 @@ func (c ColumnField) NotJSON() string {
 // NotArrayOf says why the column is not an array with elements of type elem, or
 // "" when it may be. It may when the field is a slice or a fixed-size array whose
 // elements, or those of its innermost arrays, elem matches (see KindsMatch), when
-// it is a type that converts itself, and when it is anything else but declares an
-// array column type.
+// it is a string, which holds the array as the server's text, or a type that
+// converts itself, and when it is anything else but declares an array column type.
 func (c ColumnField) NotArrayOf(elem reflect.Type) string {
 	declared := strings.HasSuffix(c.f.sqlType, "]") || strings.Contains(strings.ToLower(c.f.sqlType), " array")
 	if kind, ok := c.CodecStorage(); ok {
@@ -126,7 +126,7 @@ func (c ColumnField) NotArrayOf(elem reflect.Type) string {
 		return "its field is stored through a codec as " + kind.String()
 	}
 	t := nullBase(c.f.typ)
-	if familyOf(t) == familyUnknown {
+	if f := familyOf(t); f == familyUnknown || f == familyString {
 		return ""
 	}
 	if !isList(t) || !declared && t.Elem().Kind() == reflect.Uint8 {

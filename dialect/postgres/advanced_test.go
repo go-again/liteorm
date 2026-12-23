@@ -15,7 +15,7 @@ import (
 type pgDoc struct {
 	ID   int64
 	Data string // jsonb, scanned back as its text
-	Tags string `orm:"tags,type:text[]"` // scanned back as its text
+	Tags string // text[], as its text
 }
 
 func (pgDoc) TableName() string { return "pgdocs" }

@@ -18,32 +18,31 @@ func (*textArray) Scan(any) error { return nil }
 type fitLabel string
 
 type fitModel struct {
-	ID      int64
-	Text    string
-	Bytes   []byte
-	Raw     json.RawMessage
-	Null    sql.NullString
-	Any     any
-	Own     textArray
-	Meta    map[string]any `orm:"meta,codec:json"`
-	List    []string       `orm:"list,codec:json"`
-	Gob     map[string]any `orm:"gob,codec:gob"`
-	Unix    time.Time      `orm:"unix,codec:unixtime"`
-	Doc     int64          `orm:"doc,type:JSONB"`
-	Flag    bool
-	Score   *float64
-	At      time.Time
-	Tags    []string
-	Labels  []fitLabel
-	Nums    []int64
-	Grid    [][]int32
-	Pair    [2]int64
-	Times   []time.Time
-	Blobs   [][]byte
-	TagText string         `orm:"tag_text,type:text[]"`
-	Bits    []byte         `orm:"bits,type:smallint[]"`
-	Coded   []string       `orm:"coded,codec:json,type:text[]"`
-	Wide    sql.Null[bool] `orm:"wide"`
+	ID     int64
+	Text   string
+	Bytes  []byte
+	Raw    json.RawMessage
+	Null   sql.NullString
+	Any    any
+	Own    textArray
+	Meta   map[string]any `orm:"meta,codec:json"`
+	List   []string       `orm:"list,codec:json"`
+	Gob    map[string]any `orm:"gob,codec:gob"`
+	Unix   time.Time      `orm:"unix,codec:unixtime"`
+	Doc    int64          `orm:"doc,type:JSONB"`
+	Flag   bool
+	Score  *float64
+	At     time.Time
+	Tags   []string
+	Labels []fitLabel
+	Nums   []int64
+	Grid   [][]int32
+	Pair   [2]int64
+	Times  []time.Time
+	Blobs  [][]byte
+	Bits   []byte         `orm:"bits,type:smallint[]"`
+	Coded  []string       `orm:"coded,codec:json,type:text[]"`
+	Wide   sql.Null[bool] `orm:"wide"`
 }
 
 func (fitModel) TableName() string { return "fits" }
@@ -96,20 +95,22 @@ func TestJSONAndArrayColumnsFitTheField(t *testing.T) {
 		"any element":          {"nums", Array[any]("nums").Has(1), ""},
 		"scans itself":         {"own", Array[string]("own").Has("x"), ""},
 		"interface":            {"any", Array[string]("any").Has("x"), ""},
-		"declared text":        {"tag_text", Array[string]("tag_text").Has("x"), ""},
+		"text of an array":     {"text", Array[int64]("text").Has(1), ""},
+		"nullable text":        {"null", Array[string]("null").Has("x"), ""},
 		"declared bytes":       {"bits", Array[int16]("bits").Has(1), ""},
 		"declared and encoded": {"coded", Array[string]("coded").Has("x"), ""},
 		"other elements":       {"tags", Array[int64]("tags").ContainsAll(1), "its field is a []string, whose elements a int64 does not fit"},
 		"no elements":          {"tags", Array[int64]("tags").ContainedBy(), "its field is a []string, whose elements a int64 does not fit"},
 		"other nested":         {"grid", Array[string]("grid").Has("x"), "its field is a [][]int32, whose elements a string does not fit"},
-		"scalar":               {"text", Array[string]("text").Has("x"), "its field is a string"},
+		"scalar":               {"flag", Array[bool]("flag").Has(true), "its field is a bool"},
+		"time":                 {"at", Array[time.Time]("at").Has(time.Time{}), "its field is a time.Time"},
 		"bytes":                {"bytes", Array[byte]("bytes").Has(1), "its field is a []uint8"},
 		"encoded":              {"list", Array[string]("list").Has("x"), "its field is stored through a codec as text"},
-		"in a combination":     {"text", Or(Array[string]("tags").Has("x"), Not(Array[string]("text").Has("x"))), "its field is a string"},
+		"in a combination":     {"id", Or(Array[string]("tags").Has("x"), Not(Array[int64]("id").Has(1))), "its field is a int64"},
 	} {
 		checkFit(t, "Array "+name, c.col, build(c.p), c.why, c.why == "")
 	}
-	checkFit(t, "Array unvalidated", "text", build(Array[string]("text").Unvalidated().Has("x")), "", true)
+	checkFit(t, "Array unvalidated", "id", build(Array[string]("id").Unvalidated().Has("x")), "", true)
 
 	// Unvalidated also reaches a column the model does not have.
 	q, _, err := Select[fitModel](pg).Filter(JSON("other").Unvalidated().Key("k").Eq("v"), Array[string]("more").Unvalidated().Has("x")).buildSQL()

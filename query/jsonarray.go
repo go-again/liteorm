@@ -181,9 +181,10 @@ type ArrayColumn[E any] struct{ col colRef }
 //
 // The model's field for the column must be a slice or a fixed-size array whose
 // elements are the kind of value E is (see Column), or the query fails when it is
-// built. A field of a type that converts itself (driver.Valuer, sql.Scanner) is
-// not checked, nor is one that is no slice but declares an array column type, as
-// in type:text[]. Unvalidated waives the check.
+// built. A string field, which holds the array as the server writes it, says
+// nothing about the elements and fits any E, and so do a type that converts itself
+// (driver.Valuer, sql.Scanner) and any other field that is no slice but declares an
+// array column type, as in type:text[]. Unvalidated waives the check.
 func Array[E any](name string) ArrayColumn[E] { return ArrayColumn[E]{col: colRef{name: name}} }
 
 // Unvalidated waives the checks of the column against the model: that the model
