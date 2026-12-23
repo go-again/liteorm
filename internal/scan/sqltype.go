@@ -42,13 +42,22 @@ func (p *plan) argKind(d dialect.Dialect, col string) typedarg.Kind {
 	return typedarg.None
 }
 
+// markArg returns v, a value of column col, marked for the column type its field
+// declares and put in the zone it declares.
+func (p *plan) markArg(d dialect.Dialect, col string, v any) any {
+	if i, ok := p.byDB[col]; ok && p.fields[i].zone != nil {
+		return typedarg.MarkWallClock(p.argKind(d, col), p.fields[i].zone, v)
+	}
+	return typedarg.Mark(p.argKind(d, col), v)
+}
+
 // mark marks each of vals, the values of the columns cols, in place.
 func (p *plan) mark(d dialect.Dialect, cols []string, vals []any) {
-	if _, ok := d.(typedarg.Typer); !ok || len(p.declared()) == 0 {
+	if _, ok := d.(typedarg.Typer); !p.zoned && (!ok || len(p.declared()) == 0) {
 		return
 	}
 	for i, c := range cols {
-		vals[i] = typedarg.Mark(p.argKind(d, c), vals[i])
+		vals[i] = p.markArg(d, c, vals[i])
 	}
 }
 
@@ -58,9 +67,9 @@ func (p *plan) mark(d dialect.Dialect, cols []string, vals []any) {
 func ArgKind[T any](d dialect.Dialect, col string) typedarg.Kind { return planFor[T]().argKind(d, col) }
 
 // MarkArg returns v, a value compared with or stored in T's column col, marked
-// for the column type its field declares. It applies no codec.
+// for the column type and the zone its field declares. It applies no codec.
 func MarkArg[T any](d dialect.Dialect, col string, v any) any {
-	return typedarg.Mark(planFor[T]().argKind(d, col), v)
+	return planFor[T]().markArg(d, col, v)
 }
 
 // MarkArgs is MarkArg for one value per column of cols; it returns a new slice.
@@ -72,8 +81,8 @@ func MarkArgs[T any](d dialect.Dialect, cols []string, vals []any) []any {
 }
 
 // EncodeArg returns v as an insert would bind it into T's column col: encoded by
-// the field's codec, if it has one, and marked for the column type the field
-// declares. For a codec v is first converted to the field's own type, through
+// the field's codec, if it has one, and marked for the column type and the zone
+// the field declares. For a codec v is first converted to the field's own type, through
 // pointers and sql.Null wrappers; a value the field could not hold is an error.
 // A nil pointer or an invalid sql.Null is NULL. The value of a column T does not
 // have is returned as it is.
@@ -96,7 +105,7 @@ func EncodeArg[T any](d dialect.Dialect, col string, v any) (any, error) {
 			return nil, fmt.Errorf("liteorm: encode column %q: %w", col, err)
 		}
 	}
-	return typedarg.Mark(p.argKind(d, col), v), nil
+	return p.markArg(d, col, v), nil
 }
 
 // CodecStorage returns the storage kind of the codec of T's column col; ok is

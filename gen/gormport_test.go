@@ -60,6 +60,7 @@ func TestPortGormContent(t *testing.T) {
 		{"Title", "column:title", false, "title"},
 		{"Tags", "column:tags;serializer:json", false, "tags,codec:json"},
 		{"Seen", "serializer:unixtime", false, "seen,codec:unixtime"},
+		{"Starts", "column:starts;type:datetime;tz:Europe/Berlin", false, "starts,type:datetime,tz:Europe/Berlin"},
 		{"Sep", `default:'a\;b'`, false, "sep,default:'a;b'"},
 		{"Rule", `column:rule;check:rule <> 'x\;y';not null`, false, "rule,check:rule <> 'x;y',notnull"},
 		// A repeated option takes its last value, as gorm reads it; a serializer

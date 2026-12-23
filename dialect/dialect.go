@@ -276,6 +276,7 @@ type Field struct {
 	PrimaryKey    bool   // the column is the primary key, or part of a composite one
 	AutoIncrement bool   // the database assigns the column's value on insert
 	Size          int    // text length; 0 is the dialect's default, negative is no limit
+	NoZone        bool   // a time column holds the wall clock of some zone, so its type must have none
 }
 
 // Introspector is implemented by dialects that can describe an existing table's

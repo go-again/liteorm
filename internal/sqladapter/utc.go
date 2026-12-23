@@ -23,8 +23,9 @@ func UTCTimes(args []any) []any {
 // time.Time, a non-nil *time.Time, a typedarg.Arg holding one, which keeps its
 // mark when its replacement is a time.Time, or a sql.NamedArg holding any of
 // these. A driver.Valuer whose value is a time (such as sql.NullTime) reaches a
-// Config.Args function as that time. It returns args itself when nothing
-// changes, and never modifies it.
+// Config.Args function as that time. An argument marked as a wall clock stays as
+// it is (see WallClockText). It returns args itself when nothing changes, and
+// never modifies it.
 func RewriteTimes(args []any, rewrite func(time.Time) (any, bool)) []any {
 	var out []any
 	for i, a := range args {
@@ -60,7 +61,7 @@ func rewriteTime(a any, rewrite func(time.Time) (any, bool)) (any, bool) {
 		}
 	case typedarg.Arg:
 		t, ok := v.V.(time.Time)
-		if !ok {
+		if !ok || v.WallClock {
 			return a, false
 		}
 		r, ok := rewrite(t)

@@ -58,6 +58,7 @@ func errLiteral(call *ast.CallExpr) (*ast.BasicLit, bool) {
 // index), so the detail itself carries neither. Keys are file:declaration.
 var wrappedDetails = map[string]bool{
 	"internal/scan/tags.go:checkDBOptions":   true, // via ResolveColumn, wrapped as "liteorm: model M: %w" and "orm: model M: %w"
+	"internal/scan/zone.go:columnZone":       true, // via ResolveModelColumn, wrapped as "liteorm: model M: %w"
 	"internal/scan/tags.go:ormColumnName":    true,
 	"internal/scan/sqltype.go:convertInto":   true, // wrapped by EncodeArg as "liteorm: encode column ...: %w"
 	"internal/scan/scan.go:unregisteredErr":  true, // wrapped by EncodeValues and lateCodec.Decode

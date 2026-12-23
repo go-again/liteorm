@@ -39,10 +39,20 @@ func bindDeclared(args []any) []any {
 // converts it or refuses it: the driver moves a time outside DATETIME's years to
 // the nearest one inside, and sends a VARCHAR's bytes as they are, so a string
 // beyond ASCII would be read in the code page of the database.
+//
+// A time marked as a wall clock goes as it reads, in a type without an offset: a
+// DATETIME as above, else a DATETIME2. It suits every column without a zone, to
+// store and to compare.
 func driverArg(m typedarg.Arg) any {
+	if t, ok := typedarg.WallClockOf(m); ok {
+		if m.Kind == typedarg.DateTime && holdsDateTime(t) {
+			return mssqldriver.DateTime1(t)
+		}
+		return wallClock(t)
+	}
 	switch v := m.V.(type) {
 	case time.Time:
-		if m.Kind == typedarg.DateTime && v.Year() >= minDateTimeYear && v.Year() <= maxDateTimeYear {
+		if m.Kind == typedarg.DateTime && holdsDateTime(v) {
 			return mssqldriver.DateTime1(v)
 		}
 	case string:
@@ -58,6 +68,11 @@ const (
 	minDateTimeYear = 1753
 	maxDateTimeYear = 9999
 )
+
+// holdsDateTime reports whether t is in the years a DATETIME holds.
+func holdsDateTime(t time.Time) bool {
+	return t.Year() >= minDateTimeYear && t.Year() <= maxDateTimeYear
+}
 
 func isASCII(s string) bool {
 	return !strings.ContainsFunc(s, func(r rune) bool { return r >= utf8.RuneSelf })

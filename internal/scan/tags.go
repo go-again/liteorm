@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 )
 
 // ColumnInfo is the column identity liteorm derives from a struct field's tags.
@@ -15,7 +16,8 @@ type ColumnInfo struct {
 	PK    bool
 	Auto  bool
 	Skip  bool
-	Codec string // a field codec name (from `codec:`/`serializer:`), empty for none
+	Codec string         // a field codec name (from `codec:`/`serializer:`), empty for none
+	Zone  *time.Location // the zone of a time column's wall clocks (from `tz:`), nil for none; ResolveModelColumn sets it
 }
 
 // ResolveColumn derives a field's column identity from its tags, in precedence
@@ -66,6 +68,9 @@ func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
 func ResolveModelColumn(model reflect.Type, sf reflect.StructField) (ColumnInfo, error) {
 	ci, err := ResolveColumn(sf)
 	if err != nil || ci.Skip {
+		return ci, err
+	}
+	if ci.Zone, err = columnZone(sf); err != nil {
 		return ci, err
 	}
 	if ci.Codec == "" && unstorable(sf.Type) {

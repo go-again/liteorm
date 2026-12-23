@@ -14,6 +14,9 @@ import (
 func TestBindDeclared(t *testing.T) {
 	at := time.Date(2026, 12, 22, 10, 0, 0, 123e6, time.UTC)
 	early := time.Date(1752, 12, 31, 0, 0, 0, 0, time.UTC)
+	wall := func(k typedarg.Kind, t time.Time) any {
+		return typedarg.MarkWallClock(k, time.FixedZone("", 3600), t)
+	}
 	for name, c := range map[string]struct{ in, want any }{
 		"datetime":           {typedarg.Arg{Kind: typedarg.DateTime, V: at}, mssqldriver.DateTime1(at)},
 		"before DATETIME":    {typedarg.Arg{Kind: typedarg.DateTime, V: early}, early},
@@ -22,6 +25,10 @@ func TestBindDeclared(t *testing.T) {
 		"empty varchar":      {typedarg.Arg{Kind: typedarg.VarChar, V: ""}, mssqldriver.VarChar("")},
 		"beyond ASCII":       {typedarg.Arg{Kind: typedarg.VarChar, V: "é"}, "é"},
 		"invalid UTF-8":      {typedarg.Arg{Kind: typedarg.VarChar, V: "a\xff"}, "a\xff"},
+		"wall clock":         {wall(typedarg.None, at), wallClock(at.Add(time.Hour))},
+		"wall, datetime":     {wall(typedarg.DateTime, at), mssqldriver.DateTime1(at.Add(time.Hour))},
+		"wall, early":        {wall(typedarg.DateTime, early), wallClock(early.Add(time.Hour))},
+		"wall, zero time":    {wall(typedarg.None, time.Time{}), wallClock(time.Time{})},
 		"an unmarked time":   {at, at},
 		"an unmarked string": {"abc", "abc"},
 	} {

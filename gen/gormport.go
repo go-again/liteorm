@@ -780,6 +780,7 @@ var portKinds = map[scan.OptKey]portKind{
 	scan.OptSize:           portValue,
 	scan.OptCheck:          portValue,
 	scan.OptCodec:          portValue,
+	scan.OptTZ:             portValue,
 	scan.OptEmbeddedPrefix: portValue,
 	scan.OptM2M:            portValue,
 	scan.OptFK:             portValue,

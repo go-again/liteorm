@@ -49,6 +49,7 @@ type Post struct {
 	Slug      string       `orm:"slug,unique,notnull"`    // the first token is the column name
 	Meta      Meta         `orm:"meta,codec:json"`        // a struct, slice or map stored in one column
 	CreatedAt time.Time    `orm:"created_at,autocreatetime"`
+	StartsAt  time.Time    `orm:"starts_at,tz:America/Chicago"` // the column holds Chicago's local time
 	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
 	Comments  []Comment                                   // has-many through comments.post_id
 }

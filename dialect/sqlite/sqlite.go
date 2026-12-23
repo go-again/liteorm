@@ -480,8 +480,12 @@ var localConfig sqladapter.Config
 func init() {
 	// Assigned here, not in the declaration, because beginLocal refers back to
 	// localConfig.
-	localConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Begin: beginLocal, Args: sqladapter.UTCTimes}
+	localConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Begin: beginLocal, Args: bindTimes, Native: sqladapter.KeepMarks}
 }
+
+// bindTimes binds every time.Time in UTC, and a wall clock (a value of a field
+// with a tz option) as text without a zone: the driver would write one into it.
+func bindTimes(args []any) []any { return sqladapter.UTCTimes(sqladapter.WallClockText(args)) }
 
 // beginLocal begins a transaction on src, the pool or a pinned connection. A
 // ReadOnly transaction refuses writes (see beginReadOnly); on the pool it holds

@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"liteorm.org/codec"
 	"liteorm.org/dialect"
@@ -36,7 +37,8 @@ type field struct {
 	pk    bool
 	auto  bool
 	kind  reflect.Kind
-	codec codec.Codec // a field codec, or nil for a plain column
+	codec codec.Codec    // a field codec, or nil for a plain column
+	zone  *time.Location // the zone a time column's wall clocks are in, or nil
 	// access is the field's read and write permissions. A field reads never fill
 	// (orm writeonly, gorm ->:false) is left out of ReadColumns, and a value
 	// arriving for it is discarded; it stays filterable.
@@ -48,6 +50,7 @@ type plan struct {
 	fields []field
 	byDB   map[string]int // db column name -> index into fields
 	err    error          // the first misshaped column tag, reported by every read and write
+	zoned  bool           // a field has a zone
 	// unstorable is the first field whose type has no storable form on any
 	// backend, and arrayOnly the first slice or fixed-size array field, which only
 	// a backend with native array columns stores. Either makes the type unusable
@@ -126,7 +129,8 @@ func buildPlan(t reflect.Type) *plan {
 			}
 			name := colPrefix + ci.Name
 			p.byDB[name] = len(p.fields)
-			p.fields = append(p.fields, field{index: idx, db: name, kind: ft.Kind(), pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), access: FieldAccess(sf)})
+			p.zoned = p.zoned || ci.Zone != nil
+			p.fields = append(p.fields, field{index: idx, db: name, kind: ft.Kind(), pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), zone: ci.Zone, access: FieldAccess(sf)})
 		}
 	}
 	walk(t, nil, "")
@@ -389,6 +393,9 @@ func (p *plan) dest(rv reflect.Value, c string, skip *any) any {
 	if f.codec != nil {
 		return codecScanner{c: f.codec, dst: fv}
 	}
+	if f.zone != nil {
+		return zoneScanner{zone: f.zone, dst: fv}
+	}
 	return scanDest(fv)
 }
 
@@ -568,7 +575,8 @@ func Values[T any](v *T, cols []string) []any {
 // EncodeValues is the write-path twin of Values: it returns v's field values for
 // the given columns, applying each codec'd field's Encode so the bound value is
 // the stored representation. A nil pointer field stores NULL (it is not encoded).
-// A value for a column whose field declares its type is marked for d (MarkArg).
+// A value for a column whose field declares its type or zone is marked for d
+// (MarkArg).
 // A codec error — including a named-but-unregistered codec — is returned.
 func EncodeValues[T any](d dialect.Dialect, v *T, cols []string) ([]any, error) {
 	p := planFor[T]()

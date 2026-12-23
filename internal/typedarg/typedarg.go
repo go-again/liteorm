@@ -53,6 +53,10 @@ type Typer interface {
 type Arg struct {
 	Kind Kind
 	V    driver.Value // a time.Time for DateTime, a string for VarChar
+	// WallClock says that the column stores V, a time.Time, as the date and time
+	// of day V shows (see MarkWallClock), whatever zone the backend keeps other
+	// times in.
+	WallClock bool
 }
 
 // Value returns the argument without its mark.

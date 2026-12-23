@@ -634,6 +634,9 @@ func postgresType(f *dialect.Field) string {
 	if f.AutoIncrement {
 		return "BIGSERIAL"
 	}
+	if f.NoZone && goclass.Of(f.GoType) == goclass.Time {
+		return "TIMESTAMP"
+	}
 	return postgresTypes.columnType(f)
 }
 

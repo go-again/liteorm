@@ -16,12 +16,12 @@ func TestMark(t *testing.T) {
 		v    any
 		want any
 	}{
-		"time":          {DateTime, at, Arg{DateTime, at}},
-		"pointer":       {DateTime, &at, Arg{DateTime, at}},
-		"NullTime":      {DateTime, sql.NullTime{Time: at, Valid: true}, Arg{DateTime, at}},
-		"string":        {VarChar, "x", Arg{VarChar, "x"}},
-		"named string":  {VarChar, code("x"), Arg{VarChar, "x"}},
-		"string ptr":    {VarChar, &s, Arg{VarChar, "x"}},
+		"time":          {DateTime, at, Arg{Kind: DateTime, V: at}},
+		"pointer":       {DateTime, &at, Arg{Kind: DateTime, V: at}},
+		"NullTime":      {DateTime, sql.NullTime{Time: at, Valid: true}, Arg{Kind: DateTime, V: at}},
+		"string":        {VarChar, "x", Arg{Kind: VarChar, V: "x"}},
+		"named string":  {VarChar, code("x"), Arg{Kind: VarChar, V: "x"}},
+		"string ptr":    {VarChar, &s, Arg{Kind: VarChar, V: "x"}},
 		"no kind":       {None, at, at},
 		"NULL":          {DateTime, nil, nil},
 		"invalid Null":  {DateTime, sql.NullTime{}, sql.NullTime{}},
@@ -38,7 +38,7 @@ func TestMark(t *testing.T) {
 }
 
 func TestPlain(t *testing.T) {
-	args := []any{1, Arg{VarChar, "x"}}
+	args := []any{1, Arg{Kind: VarChar, V: "x"}}
 	got := Plain(args)
 	if got[0] != 1 || got[1] != "x" {
 		t.Errorf("Plain = %#v", got)

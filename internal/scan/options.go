@@ -30,6 +30,7 @@ const (
 	OptType           OptKey = "type"
 	OptSize           OptKey = "size"
 	OptCheck          OptKey = "check"
+	OptTZ             OptKey = "tz" // the zone a time column without one holds its times in
 	OptCodec          OptKey = "codec"
 	OptAutoCreateTime OptKey = "autocreatetime"
 	OptAutoUpdateTime OptKey = "autoupdatetime"
@@ -114,7 +115,7 @@ var knownOptions = map[OptKey]bool{
 	OptSoftDelete: true, OptDefault: true, OptType: true, OptSize: true,
 	OptCheck: true, OptCodec: true, OptAutoCreateTime: true, OptAutoUpdateTime: true,
 	OptReadOnly: true, OptWriteOnly: true, OptEmbedded: true, OptEmbeddedPrefix: true,
-	OptNoMigrate: true, OptReadPerm: true, OptWritePerm: true,
+	OptNoMigrate: true, OptReadPerm: true, OptWritePerm: true, OptTZ: true,
 
 	OptFK: true, OptReferences: true, OptM2M: true, OptJoinFK: true, OptJoinRef: true,
 	OptPolymorphic: true, OptPolymorphicID: true, OptPolymorphicType: true,

@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	liteorm "liteorm.org"
@@ -25,6 +26,7 @@ import (
 	"liteorm.org/internal/savepoint"
 	"liteorm.org/internal/sqlerr"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/typedarg"
 	"liteorm.org/internal/unsupported"
 )
 
@@ -366,10 +368,29 @@ func pgTxOpts(o liteorm.TxOptions) (pgx.TxOptions, error) {
 
 // rowsAdapter wraps pgx.Rows as liteorm.Rows. CommandTag/FieldDescriptions/Conn
 // are deliberately NOT exposed; Columns maps field-description names.
-type rowsAdapter struct{ rows pgx.Rows }
+type rowsAdapter struct {
+	rows    pgx.Rows
+	checked bool // the columns fit the destinations of the first Scan
+}
 
-func (r *rowsAdapter) Next() bool             { return r.rows.Next() }
-func (r *rowsAdapter) Scan(dest ...any) error { return r.rows.Scan(dest...) }
+func (r *rowsAdapter) Next() bool { return r.rows.Next() }
+
+// Scan scans the current row. A TIMESTAMPTZ column is read as an instant in the
+// process's zone, so a destination that takes a wall clock refuses it.
+func (r *rowsAdapter) Scan(dest ...any) error {
+	if !r.checked {
+		for i, fd := range r.rows.FieldDescriptions() {
+			if i == len(dest) {
+				break
+			}
+			if _, ok := dest[i].(typedarg.WallClockScanner); ok && fd.DataTypeOID == pgtype.TimestamptzOID {
+				return typedarg.ZonedColumnError(fd.Name, "timestamptz")
+			}
+		}
+		r.checked = true
+	}
+	return r.rows.Scan(dest...)
+}
 func (r *rowsAdapter) Columns() ([]string, error) {
 	fds := r.rows.FieldDescriptions()
 	cols := make([]string, len(fds))

@@ -109,7 +109,7 @@ db, err := mysql.Open(ctx, "user:pass@tcp(host:3306)/dbname?tls=true")
 
 `Open` always turns on the driver's `clientFoundRows` option, and overrides `clientFoundRows=false` in the DSN: a write's rows affected is the number of rows it matched, counting a row rewritten with its current values, as on every other backend. LiteORM depends on that count, so an `Update` of an unchanged row succeeds rather than returning `liteorm.ErrNoRows`.
 
-`Open` also always turns on `parseTime` (overriding `parseTime=false`), so `DATETIME` and `TIMESTAMP` columns scan into `time.Time`. The driver's `loc` option is the zone a `time.Time` is converted to when written and the zone a stored value is read back in; it defaults to UTC. Keep that default: the stored wall clock is then the instant, whatever the zone of the process or of the value you write. With `loc=Local`, the stored values depend on the zone of the process that wrote them.
+`Open` also always turns on `parseTime` (overriding `parseTime=false`), so `DATETIME` and `TIMESTAMP` columns scan into `time.Time`. The driver's `loc` option is the zone a `time.Time` is converted to when written and the zone a stored value is read back in; it defaults to UTC. Keep that default: the stored wall clock is then the instant, whatever the zone of the process or of the value you write. With `loc=Local`, the stored values depend on the zone of the process that wrote them. For a single column that holds local time, give its field a [`tz:` option](declaring-models.md#a-column-in-another-time-zone) instead.
 
 **MariaDB** uses the same package and DSN. `Open` asks the server what it supports and picks the SQL to match; see [MariaDB](../reference/backends.md#mariadb) for what it lacks.
 
@@ -136,6 +136,8 @@ db, err := mssql.Open(ctx, dsn, mssql.WithLocation(berlin))
 ```
 
 A `time.Time` is then stored as its wall clock in Berlin, a stored value is read back as that wall clock in Berlin, and a filter on a time finds the rows that hold the same instant. The zero time is stored as `0001-01-01 00:00:00` in any zone. The hour a clock change repeats is ambiguous in such a column: both passes are stored alike, and read back as one of the two. The driver's `timezone` parameter applies to reading only, and `WithLocation` overrides it.
+
+`WithLocation` is for the whole database. When the columns are in different zones, or only some hold local time, name the zone on the field: `orm:"starts_at,tz:America/Chicago"`. That works on every backend and takes precedence over `WithLocation`; see [a column in another time zone](declaring-models.md#a-column-in-another-time-zone).
 
 A `DATETIMEOFFSET` column has its own offset, so it stores the instant with or without the option. To compare one while the option is set, pass the driver's type, because a plain `time.Time` in a comparison is sent as a wall clock without an offset:
 

@@ -59,7 +59,7 @@ func bindArgs[T any](args []any, table string, d dialect.Dialect) error {
 // of a column of another source than table, or of one that is Unvalidated, binds
 // as it is, since T says nothing about it.
 func bindArg[T any](a colArg, table string, d dialect.Dialect) (any, error) {
-	if a.col.unvalidated || a.col.tbl != "" && a.col.tbl != table {
+	if !a.col.of(table) {
 		return a.v, nil
 	}
 	if a.use == useOperand {

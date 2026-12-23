@@ -90,6 +90,12 @@ type colRef struct {
 	unvalidated bool
 }
 
+// of reports whether r is a column of the query's model, read from table: not
+// one of another source, nor one the model may lack.
+func (r colRef) of(table string) bool {
+	return !r.unvalidated && (r.tbl == "" || r.tbl == table)
+}
+
 // Col names a typed column, e.g. Col[string]("email").Eq("a@b.c").
 func Col[V any](name string) Column[V] { return Column[V]{colRef{name: name}} }
 

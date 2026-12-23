@@ -369,7 +369,16 @@ func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]
 	if err != nil {
 		return nil, err
 	}
-	return scan.Scalars[V](rows)
+	return scan.Scalars[V](inColumnZone[T, V](rows, col.colRef, b.source()))
+}
+
+// inColumnZone returns rows, a result of the values of col as V, read in the
+// zone of col's tz option if col is a column of T, read from table.
+func inColumnZone[T, V any](rows scan.Rows, col colRef, table string) scan.Rows {
+	if !col.of(table) {
+		return rows
+	}
+	return scan.InColumnZone[T, V](rows, col.name)
 }
 
 // PluckExpr projects a single raw scalar expression — not a typed column — and
@@ -455,5 +464,5 @@ func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], agg aggre
 	if err != nil {
 		return zero, err
 	}
-	return scanScalar[R](rows)
+	return scanScalar[R](inColumnZone[T, R](rows, agg.col, b.source()))
 }
