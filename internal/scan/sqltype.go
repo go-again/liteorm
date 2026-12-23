@@ -71,6 +71,21 @@ func MarkArgs[T any](d dialect.Dialect, cols []string, vals []any) []any {
 	return out
 }
 
+// MarkArgsOf returns vals, each a value compared with or stored in column col of
+// the struct type t, marked for the column type its field declares. It returns vals
+// itself when there is nothing to mark, and never modifies it.
+func MarkArgsOf(d dialect.Dialect, t reflect.Type, col string, vals []any) []any {
+	k := planForType(t).argKind(d, col)
+	if k == typedarg.None {
+		return vals
+	}
+	out := make([]any, len(vals))
+	for i, v := range vals {
+		out[i] = typedarg.Mark(k, v)
+	}
+	return out
+}
+
 // EncodeArg returns v as an insert would bind it into T's column col: encoded by
 // the field's codec, if it has one, and marked for the column type the field
 // declares. For a codec v is first converted to the field's own type, through
