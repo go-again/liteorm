@@ -3,6 +3,7 @@ package scan
 import (
 	"fmt"
 	"reflect"
+	"strings"
 
 	"liteorm.org/codec"
 	"liteorm.org/dialect"
@@ -89,6 +90,63 @@ func (c ColumnField) Encode(d dialect.Dialect, v any) (any, error) {
 // Mark returns v marked for the column type the field declares. It applies no
 // codec.
 func (c ColumnField) Mark(d dialect.Dialect, v any) any { return typedarg.Mark(c.f.argKind(d), v) }
+
+// NotJSON says why the column does not hold JSON, or "" when it may. It may when
+// the field declares a JSON column type, when its codec stores text, and when it
+// is a string or bytes, which hold JSON as it is written, or a type that converts
+// itself.
+func (c ColumnField) NotJSON() string {
+	if len(c.f.sqlType) >= 4 && strings.EqualFold(c.f.sqlType[:4], "json") {
+		return ""
+	}
+	if kind, ok := c.CodecStorage(); ok {
+		if kind == codec.StoreText {
+			return ""
+		}
+		return "its field is stored through a codec as " + kind.String()
+	}
+	switch familyOf(c.f.typ) {
+	case familyUnknown, familyString, familyBytes:
+		return ""
+	}
+	return "its field is a " + c.f.typ.String()
+}
+
+// NotArrayOf says why the column is not an array with elements of type elem, or
+// "" when it may be. It may when the field is a slice or a fixed-size array whose
+// elements, or those of its innermost arrays, elem matches (see KindsMatch), when
+// it is a type that converts itself, and when it is anything else but declares an
+// array column type.
+func (c ColumnField) NotArrayOf(elem reflect.Type) string {
+	declared := strings.HasSuffix(c.f.sqlType, "]") || strings.Contains(strings.ToLower(c.f.sqlType), " array")
+	if kind, ok := c.CodecStorage(); ok {
+		if declared {
+			return ""
+		}
+		return "its field is stored through a codec as " + kind.String()
+	}
+	t := nullBase(c.f.typ)
+	if familyOf(t) == familyUnknown {
+		return ""
+	}
+	if !isList(t) || !declared && t.Elem().Kind() == reflect.Uint8 {
+		if declared {
+			return ""
+		}
+		return "its field is a " + c.f.typ.String()
+	}
+	for et := nullBase(t.Elem()); ; et = nullBase(et.Elem()) {
+		if KindsMatch(elem, et) {
+			return ""
+		}
+		if !isList(et) {
+			return "its field is a " + c.f.typ.String() + ", whose elements a " + elem.String() + " does not fit"
+		}
+	}
+}
+
+// isList reports whether t is a slice or a fixed-size array.
+func isList(t reflect.Type) bool { return t.Kind() == reflect.Slice || t.Kind() == reflect.Array }
 
 // argKind returns the kind d gives the field's values, by the column type the
 // field declares.

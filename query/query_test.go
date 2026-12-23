@@ -47,7 +47,7 @@ func renderFor[T any](t *testing.T, p Predicate, d dialect.Dialect) (string, []a
 type tdoc struct {
 	ID   int64
 	Data string // JSON/JSONB column
-	Tags string // Postgres array column
+	Tags string `orm:"tags,type:text[]"`
 }
 
 func (tdoc) TableName() string { return "docs" }

@@ -308,7 +308,8 @@ func renderPreds[T any](base []sqlgen.Expr, preds []Predicate, table string, fie
 }
 
 // checkPred runs the per-predicate validity checks (captured construction error,
-// unknown column, unsupported dialect feature, a subquery that can't be built).
+// unknown column or one whose field does not suit the predicate, unsupported
+// dialect feature, a subquery that can't be built).
 // The dialect may be nil to skip the dialect checks (dialect-independent column
 // validation for subqueries).
 func checkPred[T any](p Predicate, fields scan.Fields, d dialect.Dialect) error {
@@ -318,6 +319,13 @@ func checkPred[T any](p Predicate, fields scan.Fields, d dialect.Dialect) error 
 	for _, c := range p.cols {
 		if !fields.Has(c) {
 			return unknownColErr[T](c)
+		}
+	}
+	for _, c := range p.fits {
+		if f, ok := fields.Of(c.col); ok {
+			if why := c.misfit(f); why != "" {
+				return fmt.Errorf("query: column %q of table %q %s", c.col, tableName[T](), why)
+			}
 		}
 	}
 	if d == nil {
