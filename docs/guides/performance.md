@@ -93,7 +93,7 @@ db, err := sqlite.OpenConfig(ctx, gosqlite.Config{
 	Pragmas: gosqlite.Pragmas{
 		JournalMode: gosqlite.JournalWAL,
 		BusyTimeout: 10 * time.Second,
-		Synchronous: gosqlite.SynchronousNormal, // WAL-safe, faster than FULL
+		Synchronous: gosqlite.SynchronousNormal, // WAL-safe, faster than FULL; an authenticated vault refuses it
 		ForeignKeys: true,
 		TempStore:   gosqlite.TempStoreMemory,
 	},

@@ -185,7 +185,7 @@ type near struct {
 nearest, err := query.Raw[near](ctx, db, q, args...)
 ```
 
-See the [`fts`](https://pkg.go.dev/gosqlite.org/fts) and [`vec`](https://pkg.go.dev/gosqlite.org/vec) package docs for the other options (`WithSnippet`, `WithHighlight`, `WithRanking`, `WithOrderBy`). This path needs the database opened in-process; over a remote handle, use `search.For[T]`.
+A `vec.WithFilter` must be one vec0 applies while it searches, such as a comparison on a metadata or partition column, or `rowid IN (…)` with two or more keys; any other filter fails the query. See the [`fts`](https://pkg.go.dev/gosqlite.org/fts) and [`vec`](https://pkg.go.dev/gosqlite.org/vec) package docs for the other options (`WithSnippet`, `WithHighlight`, `WithRanking`, `WithOrderBy`). This path needs the database opened in-process; over a remote handle, use `search.For[T]`.
 
 ## The MATCH operator in a composed query
 
