@@ -88,7 +88,7 @@ func OpenConfig(ctx context.Context, cfg *driver.Config, opts ...liteorm.Option)
 		return nil, normalizeError(err)
 	}
 	d, probeErr := probeDialect(serverProbes(ctx, db))
-	out := liteorm.New(sqladapter.NewPool(db, sqladapter.Config{Dialect: d, Normalize: normalizeError, Args: bindZeroTime(cfg.Loc)}), d, opts...)
+	out := liteorm.New(sqladapter.NewPool(db, sqladapter.Config{Dialect: d, Normalize: normalizeError, Args: bindZeroTime(cfg.Loc), Native: sqladapter.KeepMarks}), d, opts...)
 	if probeErr != nil {
 		// Warn, not debug: on a server that does have functional indexes this
 		// makes AutoMigrate build stricter soft-delete unique indexes.
@@ -99,11 +99,12 @@ func OpenConfig(ctx context.Context, cfg *driver.Config, opts ...liteorm.Option)
 
 // bindZeroTime returns a sqladapter.Config.Args function that binds the zero
 // time.Time as the text of its wall clock in loc, the zone the driver writes and
-// reads times in. The driver binds every other time itself.
+// reads times in, and a wall clock (a value of a field with a tz option) as its
+// text. The driver binds every other time itself.
 func bindZeroTime(loc *time.Location) func([]any) []any {
 	text := time.Time{}.In(loc).Format(time.DateTime)
 	return func(args []any) []any {
-		return sqladapter.RewriteTimes(args, func(t time.Time) (any, bool) { return text, t.IsZero() })
+		return sqladapter.RewriteTimes(sqladapter.WallClockText(args), func(t time.Time) (any, bool) { return text, t.IsZero() })
 	}
 }
 

@@ -59,7 +59,7 @@ func bindArgs(args []any, fields scan.Fields, table string, d dialect.Dialect) e
 // of a column of another source than table, or of one that is Unvalidated, binds
 // as it is, since the model says nothing about it.
 func bindArg(a *colArg, fields scan.Fields, table string, d dialect.Dialect) (any, error) {
-	if a.col.unvalidated || a.col.tbl != "" && a.col.tbl != table {
+	if !a.col.of(table) {
 		return a.v, nil
 	}
 	f, ok := fields.Of(a.col.name)

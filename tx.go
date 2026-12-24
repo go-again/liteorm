@@ -8,11 +8,11 @@ import (
 )
 
 // ErrManagedTransaction is returned by Commit and Rollback on the transaction
-// that Transaction or TransactionRetry passes to its callback, and by the helper
-// itself when the callback called either and still returned nil. The helper ends
-// that transaction: return nil from the callback to commit it, or an error to
-// roll it back. A nested transaction the callback begins on it is the
-// callback's own to end.
+// that Transaction, TransactionRetry or one of their Value forms passes to its
+// callback, and by the helper itself when the callback called either and still
+// returned nil. The helper ends that transaction: return nil from the callback to
+// commit it, or an error to roll it back. A nested transaction the callback
+// begins on it is the callback's own to end.
 var ErrManagedTransaction = errors.New("liteorm: the callback must not end its transaction: return nil to commit it or an error to roll it back")
 
 // managedTx records whether a Transaction callback tried to end its transaction.
@@ -42,10 +42,35 @@ func (m *managedTx) refuse() error {
 //		}
 //		return orm.NewRepo[Account](tx).Update(ctx, &to)
 //	})
+//
+// To get a value out of fn, use TransactionValue.
 func Transaction(ctx context.Context, db *DB, fn func(tx *BoundTx) error) error {
+	_, err := TransactionValue(ctx, db, noValue(fn))
+	return err
+}
+
+// noValue is fn as the function of a Value form, with nothing to return.
+func noValue(fn func(tx *BoundTx) error) func(tx *BoundTx) (struct{}, error) {
+	return func(tx *BoundTx) (struct{}, error) { return struct{}{}, fn(tx) }
+}
+
+// TransactionValue is Transaction for a function that returns a value: it
+// returns fn's value once the transaction has committed. When fn fails, or the
+// commit does, the value is the zero R whatever fn returned, since what it
+// describes was rolled back.
+//
+//	order, err := liteorm.TransactionValue(ctx, db, func(tx *liteorm.BoundTx) (Order, error) {
+//		o := Order{CustomerID: id}
+//		if err := orm.NewRepo[Order](tx).Create(ctx, &o); err != nil {
+//			return o, err // rolls back; the caller gets a zero Order
+//		}
+//		return o, reserveStock(ctx, tx, o)
+//	})
+func TransactionValue[R any](ctx context.Context, db *DB, fn func(tx *BoundTx) (R, error)) (R, error) {
+	var zero R
 	own, err := db.Begin(ctx)
 	if err != nil {
-		return err
+		return zero, err
 	}
 	managed := &managedTx{}
 	tx := &BoundTx{handle: own.handle, tx: own.tx, managed: managed}
@@ -58,19 +83,22 @@ func Transaction(ctx context.Context, db *DB, fn func(tx *BoundTx) error) error 
 			_ = own.Rollback(ctx)
 		}
 	}()
-	err = fn(tx)
+	v, err := fn(tx)
 	returned = true
 	if err == nil && managed.refused {
 		err = ErrManagedTransaction
 	}
 	if err != nil {
 		_ = own.Rollback(ctx)
-		return err
+		return zero, err
 	}
-	return own.Commit(ctx)
+	if err := own.Commit(ctx); err != nil {
+		return zero, err
+	}
+	return v, nil
 }
 
-// RetryPolicy configures TransactionRetry. Max is the maximum number of attempts (a value
+// RetryPolicy configures TransactionRetry and TransactionRetryValue. Max is the maximum number of attempts (a value
 // <= 0 is treated as 1, a single attempt). Backoff, when set, returns how long to
 // wait before the next attempt, given the 1-based attempt number that just
 // failed; a nil Backoff retries immediately.
@@ -92,15 +120,22 @@ type RetryPolicy struct {
 // TransactionRetry stops and returns an error matching both ctx.Err() and the
 // last attempt's error.
 func TransactionRetry(ctx context.Context, db *DB, p RetryPolicy, fn func(tx *BoundTx) error) error {
+	_, err := TransactionRetryValue(ctx, db, p, noValue(fn))
+	return err
+}
+
+// TransactionRetryValue is TransactionRetry for a function that returns a value:
+// it returns the value of the attempt that committed, or the zero R with an
+// error.
+func TransactionRetryValue[R any](ctx context.Context, db *DB, p RetryPolicy, fn func(tx *BoundTx) (R, error)) (R, error) {
 	attempts := p.Max
 	if attempts <= 0 {
 		attempts = 1
 	}
-	var err error
 	for attempt := 1; ; attempt++ {
-		err = Transaction(ctx, db, fn)
+		v, err := TransactionValue(ctx, db, fn)
 		if err == nil || !IsRetryable(err) || attempt >= attempts {
-			return err
+			return v, err
 		}
 		if p.Backoff != nil {
 			timer := time.NewTimer(p.Backoff(attempt))
@@ -111,7 +146,7 @@ func TransactionRetry(ctx context.Context, db *DB, p RetryPolicy, fn func(tx *Bo
 			}
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return fmt.Errorf("%w; the last attempt failed: %w", ctxErr, err)
+			return v, fmt.Errorf("%w; the last attempt failed: %w", ctxErr, err)
 		}
 	}
 }

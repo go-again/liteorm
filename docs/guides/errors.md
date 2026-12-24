@@ -22,7 +22,7 @@ All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 | `liteorm.ErrPermission` | the connected user is not allowed to do what the statement asks (not retryable) |
 | `liteorm.ErrAuth` | the server refused the login (not retryable) |
 | `liteorm.ErrInvalidArgument` | a bind argument the databases disagree on: an unsigned integer above `math.MaxInt64`, or a floating-point NaN or infinity |
-| `liteorm.ErrManagedTransaction` | `Commit` or `Rollback` on the transaction that `Transaction` or `TransactionRetry` passed to your function, which the helper ends itself |
+| `liteorm.ErrManagedTransaction` | `Commit` or `Rollback` on the transaction that `Transaction` or `TransactionRetry` (or its `Value` form) passed to your function, which the helper ends itself |
 | `liteorm.ErrUnsupported` | the backend or the dialect cannot perform the operation (matched by the two below and by LiteORM's errors for a feature the backend or dialect lacks) |
 | `liteorm.ErrNoTransactions` | `Begin`, `BeginTx`, `Transaction` or `TransactionRetry` on a backend that does not support transactions |
 | `liteorm.ErrNoConnPinning` | `DB.RunPinned` on a backend that cannot pin a connection |

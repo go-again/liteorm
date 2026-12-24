@@ -99,6 +99,10 @@ type Arg struct {
 	// V is the argument. With a Kind it is a time.Time, or a string for VarChar;
 	// without one it is whatever the caller passed.
 	V any
+	// WallClock says that the column stores V, a time.Time, as the date and time
+	// of day V shows (see MarkWallClock), whatever zone the backend keeps other
+	// times in.
+	WallClock bool
 }
 
 // Value returns the argument without its marks.

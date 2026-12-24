@@ -264,6 +264,10 @@ const (
 	// ascending, so without this flag a model that declares a descending index
 	// column is an error when it is migrated or compared.
 	FeatDescendingIndex
+	// FeatReturningOld: an UPDATE can return each row as it was before the
+	// statement beside the row after it: OUTPUT DELETED with FeatOutput (SQL
+	// Server), else RETURNING WITH (OLD AS …, NEW AS …) (Postgres since 18).
+	FeatReturningOld
 )
 
 // Has reports whether f includes all of the given feature bits.
@@ -278,6 +282,7 @@ type Field struct {
 	PrimaryKey    bool   // the column is the primary key, or part of a composite one
 	AutoIncrement bool   // the database assigns the column's value on insert
 	Size          int    // text length; 0 is the dialect's default, negative is no limit
+	NoZone        bool   // a time column holds the wall clock of some zone, so its type must have none
 }
 
 // Introspector is implemented by dialects that can describe an existing table's

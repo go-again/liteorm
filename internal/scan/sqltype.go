@@ -22,13 +22,22 @@ func (p *plan) argKind(d dialect.Dialect, col string) typedarg.Kind {
 	return p.fields[i].argKind(d)
 }
 
+// markArg returns v, a value of column col, marked for the column type its field
+// declares and put in the zone it declares.
+func (p *plan) markArg(d dialect.Dialect, col string, v any) any {
+	if i, ok := p.byDB[col]; ok {
+		return p.fields[i].mark(d, v)
+	}
+	return v
+}
+
 // mark marks each of vals, the values of the columns cols, in place.
 func (p *plan) mark(d dialect.Dialect, cols []string, vals []any) {
-	if _, ok := d.(typedarg.Typer); !ok || !p.declares {
+	if _, ok := d.(typedarg.Typer); !p.zoned && (!ok || !p.declares) {
 		return
 	}
 	for i, c := range cols {
-		vals[i] = typedarg.Mark(p.argKind(d, c), vals[i])
+		vals[i] = p.markArg(d, c, vals[i])
 	}
 }
 
@@ -38,9 +47,9 @@ func (p *plan) mark(d dialect.Dialect, cols []string, vals []any) {
 func ArgKind[T any](d dialect.Dialect, col string) typedarg.Kind { return planFor[T]().argKind(d, col) }
 
 // MarkArg returns v, a value compared with or stored in T's column col, marked
-// for the column type its field declares. It applies no codec.
+// for the column type and the zone its field declares. It applies no codec.
 func MarkArg[T any](d dialect.Dialect, col string, v any) any {
-	return typedarg.Mark(planFor[T]().argKind(d, col), v)
+	return planFor[T]().markArg(d, col, v)
 }
 
 // MarkArgs is MarkArg for one value per column of cols; it returns a new slice.
@@ -52,16 +61,17 @@ func MarkArgs[T any](d dialect.Dialect, cols []string, vals []any) []any {
 }
 
 // MarkArgsOf returns vals, each a value compared with or stored in column col of
-// the struct type t, marked for the column type its field declares. It returns vals
-// itself when there is nothing to mark, and never modifies it.
+// the struct type t, marked for the column type and the zone its field declares.
+// It returns vals itself when there is nothing to mark, and never modifies it.
 func MarkArgsOf(d dialect.Dialect, t reflect.Type, col string, vals []any) []any {
-	k := planForType(t).argKind(d, col)
-	if k == typedarg.None {
+	p := planForType(t)
+	i, ok := p.byDB[col]
+	if !ok || p.fields[i].zone == nil && p.argKind(d, col) == typedarg.None {
 		return vals
 	}
 	out := make([]any, len(vals))
-	for i, v := range vals {
-		out[i] = typedarg.Mark(k, v)
+	for j, v := range vals {
+		out[j] = p.markArg(d, col, v)
 	}
 	return out
 }

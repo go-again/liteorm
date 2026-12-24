@@ -98,6 +98,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `autoupdatetime` | stamp to now on Create, Update, soft Delete and Restore (`autoupdatetime:milli` / `:nano` as for `autocreatetime`) |
 | `soft_delete` | mark the soft-delete timestamp column, a `sql.NullTime`, `*time.Time` or `sql.Null[time.Time]` field (see [soft delete](soft-delete.md)) |
 | `codec:name` | run the field through a registered [field codec](field-codecs.md); a struct, `*struct` or `[]struct` field with a codec is one column, never an association, and a slice or map field other than `[]byte` needs one to be a column, except a slice on Postgres, which is an array column |
+| `tz:NAME` | the column holds local time of the zone `NAME`, an IANA name such as `America/Chicago`; see [a column in another time zone](#a-column-in-another-time-zone) |
 | `readonly` | included in reads, excluded from INSERT/UPDATE |
 | `writeonly` | written but never read: the column is left out of the SELECT list, so a read leaves the field at its zero value (the column can still be filtered on) |
 | `->`, `<-` | finer read and write [permissions](#read-and-write-permissions): `<-:create` writes the column on insert only, `<-:update` on update only |
@@ -156,6 +157,28 @@ Under `GormNaming`, a `CreatedAt` field without an `autocreatetime` option is st
 - Stamping happens after the `Before*` [hooks](hooks.md) run and before the row is encoded, so a `BeforeCreate` hook that sets the created time keeps it, while an updated time a hook sets is overwritten.
 - The field is stamped in memory either way, but under a `Select` [write scope](crud.md#partial-writes-updates-select-omit) its column is written only when you name it.
 - `Upsert` updates every written column on a conflict by default, `created_at` included; narrow it with `DoUpdate` to keep the original created time.
+
+### A column in another time zone
+
+A column without a zone, such as SQL Server's `DATETIME2` or MySQL's `DATETIME`, holds a date and a time of day, and LiteORM reads and writes it [as UTC](../reference/dialects.md#times). When another application fills one with local time, name the zone on the field:
+
+```go
+type Shift struct {
+	ID       int64
+	StartsAt time.Time    `orm:"starts_at,tz:America/Chicago"`
+	EndsAt   sql.NullTime `orm:"ends_at,tz:America/Chicago"`
+	LoggedAt time.Time    `orm:"logged_at"` // UTC, as without the option
+}
+```
+
+The field holds the instant, and the column its date and time of day in Chicago: `22:30` in the column reads as a `time.Time` of 22:30 in Chicago, and any time you store is written as Chicago's clock showed it, whatever zone the value is in. Every write and read of the model does this in both front-ends, and so do typed predicates and assignments (`query.Col[time.Time]("starts_at").Ge(t)`), `Pluck`, `Min` and `Max`. NULL stays NULL, and the zero time is stored as `0001-01-01 00:00:00`. `gorm:"tz:America/Chicago"` means the same.
+
+- The field is a time: `time.Time`, `sql.NullTime`, `sql.Null[time.Time]` or a pointer to one. On any other field the option is a schema error, as it is beside a codec, with a `type:` that has a zone (`timestamptz`, `datetimeoffset`), and with a name that is no zone. `Local` is refused, because it would make the stored data depend on the machine.
+- The column has no zone. `AutoMigrate` creates it as `TIMESTAMP` on Postgres, where other times are `TIMESTAMPTZ`, and as the usual type elsewhere. Reading a hand-made `TIMESTAMPTZ` or `DATETIMEOFFSET` column into the field is an error naming the column: such a column stores the instant, so leave the option out.
+- It takes precedence for its column over a zone set for the whole database ([`mssql.WithLocation`](connecting.md#columns-that-hold-local-time), MySQL's `loc`, SQLite's `_timezone`). When every column is in one zone, that setting is the shorter way.
+- A result struct of its own, such as the `R` of `query.Into` or the `T` of `query.Raw`, needs the option on its field too. An argument of a raw fragment (`Where("starts_at > ?", t)`) and the result of `PluckExpr` belong to no field, so they stay in the database's zone; use a typed predicate.
+- When clocks go back, an hour repeats. Both passes are stored alike, so a time in it may read back as the other one, an hour away. A column that has to tell them apart should hold UTC.
+- Zone names come from the time zone database of the system. Where there is none, as in a minimal container image, import `time/tzdata` in your program to build it in.
 
 The index and constraint options (`unique`, `index`, `notnull`, `check`, foreign keys) are covered in depth, with composite and partial indexes, in [indexes & constraints](indexes-constraints.md).
 

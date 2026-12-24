@@ -213,3 +213,60 @@ func TestTxRetry_ContextEndsBetweenAttempts(t *testing.T) {
 		})
 	}
 }
+
+// TestTransactionValue: the function's value comes back with a commit, and the
+// zero value with every failure, whatever the function returned beside it.
+func TestTransactionValue(t *testing.T) {
+	ctx := context.Background()
+	boom := errors.New("boom")
+	seven := func(tx *BoundTx) (int, error) { return 7, nil }
+	for _, c := range []struct {
+		name         string
+		conn         *recConn
+		fn           func(tx *BoundTx) (int, error)
+		want         int
+		wantErr      error
+		commit, back int
+	}{
+		{"commit", &recConn{}, seven, 7, nil, 1, 0},
+		{"error", &recConn{}, func(*BoundTx) (int, error) { return 7, boom }, 0, boom, 0, 1},
+		{"commit fails", &recConn{commitFailsFor: 1}, seven, 0, ErrSerialization, 0, 0},
+		{"ended by the function", &recConn{}, func(tx *BoundTx) (int, error) { _ = tx.Commit(ctx); return 7, nil }, 0, ErrManagedTransaction, 0, 1},
+	} {
+		got, err := TransactionValue(ctx, New(c.conn, sqlgen.SQLite), c.fn)
+		if got != c.want || !errors.Is(err, c.wantErr) {
+			t.Errorf("%s: %d, %v; want %d, %v", c.name, got, err, c.want, c.wantErr)
+		}
+		if c.conn.rolledback != c.back || c.name != "commit fails" && c.conn.committed != c.commit {
+			t.Errorf("%s: committed=%d rolledback=%d, want %d/%d", c.name, c.conn.committed, c.conn.rolledback, c.commit, c.back)
+		}
+	}
+}
+
+// TestTransactionRetryValue: the value is that of the attempt that committed; once
+// the attempts run out, or ctx ends between them, it is zero.
+func TestTransactionRetryValue(t *testing.T) {
+	calls := 0
+	attempt := func(*BoundTx) (int, error) {
+		calls++
+		if calls < 3 {
+			return calls, ErrDeadlock
+		}
+		return calls, nil
+	}
+	db := New(&recConn{}, sqlgen.SQLite)
+	if got, err := TransactionRetryValue(context.Background(), db, RetryPolicy{Max: 5}, attempt); got != 3 || err != nil {
+		t.Errorf("third attempt succeeds: %d, %v; want 3", got, err)
+	}
+	calls = 0
+	if got, err := TransactionRetryValue(context.Background(), db, RetryPolicy{Max: 2}, attempt); got != 0 || !errors.Is(err, ErrDeadlock) || calls != 2 {
+		t.Errorf("out of attempts: %d, %v after %d calls; want 0 and the deadlock after 2", got, err, calls)
+	}
+	calls = 0
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	got, err := TransactionRetryValue(ctx, db, RetryPolicy{Max: 5, Backoff: func(int) time.Duration { cancel(); return time.Hour }}, attempt)
+	if got != 0 || !errors.Is(err, context.Canceled) || !errors.Is(err, ErrDeadlock) || calls != 1 {
+		t.Errorf("ctx ends: %d, %v after %d calls; want 0, both errors, 1 call", got, err, calls)
+	}
+}

@@ -232,7 +232,7 @@ _ = repo.Upsert(ctx, &seen, query.OnConflict("url").DoNothing()) // first writer
 
 ## Multi-row UPDATE / DELETE
 
-The Repo writes one row by PK; `query.Update[T]` / `query.Delete[T]` write **many by condition**. `Set(assignments...)`, `Where`/`Filter`, then `Exec(ctx) (int64 affected)` or `Returning(ctx) ([]T)` (the changed rows, via RETURNING/OUTPUT — errors on MySQL). A **WHERE-less write is refused**, as is one whose typed filters all match every row (use `Where("1 = 1")` to mean every row); the error wraps `query.ErrUnfilteredWrite`.
+The Repo writes one row by PK; `query.Update[T]` / `query.Delete[T]` write **many by condition**. `Set(assignments...)`, `Where`/`Filter`, then `Exec(ctx) (int64 affected)` or `Returning(ctx) ([]T)` (the changed rows, via RETURNING/OUTPUT — errors on MySQL). `Update` also has `ReturningChanges(ctx) ([]query.Change[T])`, each row `Before` and `After` in one statement (SQL Server and Postgres 18+, `dialect.FeatReturningOld`; `ErrUnsupported` elsewhere). A **WHERE-less write is refused**, as is one whose typed filters all match every row (use `Where("1 = 1")` to mean every row); the error wraps `query.ErrUnfilteredWrite`.
 
 Assignments come from the typed column: `query.Col[V]("c").To(v)` (codec applied, as in an insert), `.ToNull()`, `.ToExpr("raw", args...)`, `.Inc(n)`, `.Dec(n)`. All are checked before any SQL runs: an updatable column, `V` that fits the field's type, a numeric field for `Inc`/`Dec`, and for `ToNull` a field that can hold NULL (pointer, `sql.Null*`/Scanner, slice, map; never a key).
 

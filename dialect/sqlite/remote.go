@@ -49,9 +49,8 @@ func WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB {
 var errRemoteReadOnly = unsupported.Mark(errors.New("sqlite: read-only transactions are not supported on a remote session"))
 
 // remoteConfig adapts a remote session: its transactions begin as database/sql
-// ones, after checkRemoteTx, and every time.Time argument is bound in UTC, as
-// on a local database.
-var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Check: checkRemoteTx, Args: sqladapter.UTCTimes}
+// ones, after checkRemoteTx, and times are bound as on a local database.
+var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Check: checkRemoteTx, Args: bindTimes, Native: sqladapter.KeepMarks}
 
 // checkRemoteTx refuses transaction options a remote session cannot honour.
 func checkRemoteTx(o liteorm.TxOptions) error {

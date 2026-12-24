@@ -477,7 +477,7 @@ func wholeSet(sel *sqlgen.Select) {
 
 // scanScalar reads the first column of the first row of rows and closes them.
 // No row, or NULL, yields R's zero value.
-func scanScalar[R any](rows liteorm.Rows) (R, error) {
+func scanScalar[R any](rows scan.Rows) (R, error) {
 	defer func() { _ = rows.Close() }()
 	var v sql.Null[R]
 	if rows.Next() {

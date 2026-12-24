@@ -77,9 +77,9 @@ func (c ColumnField) Encode(d dialect.Dialect, v any) (any, error) {
 	return c.Mark(d, v), nil
 }
 
-// Mark returns v marked for the column type the field declares. It applies no
-// codec.
-func (c ColumnField) Mark(d dialect.Dialect, v any) any { return typedarg.Mark(c.f.argKind(d), v) }
+// Mark returns v marked for the column type the field declares and put in the
+// zone it declares. It applies no codec.
+func (c ColumnField) Mark(d dialect.Dialect, v any) any { return c.f.mark(d, v) }
 
 // NotJSON says why the column does not hold JSON, or "" when it may. It may when
 // the field declares a JSON column type, when its codec stores text, and when it
@@ -148,4 +148,13 @@ func (f *field) argKind(d dialect.Dialect) typedarg.Kind {
 		return t.ArgKind(f.sqlType)
 	}
 	return typedarg.None
+}
+
+// mark returns v marked for the column type f declares and, for a field with a
+// zone, as a wall clock in that zone.
+func (f *field) mark(d dialect.Dialect, v any) any {
+	if f.zone != nil {
+		return typedarg.MarkWallClock(f.argKind(d), f.zone, v)
+	}
+	return typedarg.Mark(f.argKind(d), v)
 }

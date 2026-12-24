@@ -18,6 +18,9 @@ import (
 func TestBindDeclared(t *testing.T) {
 	at := time.Date(2026, 12, 22, 10, 0, 0, 123_456_789, time.UTC)
 	early := time.Date(1752, 12, 31, 0, 0, 0, 0, time.UTC)
+	wall := func(k typedarg.Kind, t time.Time) any {
+		return typedarg.MarkWallClock(k, time.FixedZone("", 3600), t)
+	}
 	for name, c := range map[string]struct{ in, want any }{
 		"datetime":           {typedarg.Arg{Kind: typedarg.DateTime, V: at}, mssqldriver.DateTime1(at)},
 		"before DATETIME":    {typedarg.Arg{Kind: typedarg.DateTime, V: early}, early},
@@ -32,6 +35,12 @@ func TestBindDeclared(t *testing.T) {
 		"named":              {sql.Named("p", typedarg.Arg{Kind: typedarg.VarChar, V: "abc"}), sql.Named("p", mssqldriver.VarChar("abc"))},
 		"a driver type":      {typedarg.Arg{Role: typedarg.Compared, V: mssqldriver.VarChar("é")}, mssqldriver.VarChar("é")},
 		"a NULL":             {typedarg.Arg{Role: typedarg.Written, V: sql.NullTime{}}, sql.NullTime{}},
+		"wall clock":         {wall(typedarg.None, at), civil.DateTimeOf(at.Add(time.Hour))},
+		"wall, datetime":     {wall(typedarg.DateTime, at), mssqldriver.DateTime1(at.Add(time.Hour))},
+		"wall, early":        {wall(typedarg.DateTime, early), civil.DateTimeOf(early.Add(time.Hour))},
+		"wall, date":         {wall(typedarg.Date, at), civil.Date{Year: 2026, Month: 12, Day: 22}},
+		"wall, time":         {wall(typedarg.TimeOfDay, at), civil.Time{Hour: 11, Nanosecond: 123_456_789}},
+		"wall, zero time":    {wall(typedarg.None, time.Time{}), civil.DateTimeOf(time.Time{})},
 		"an unmarked time":   {at, at},
 		"an unmarked string": {"abc", "abc"},
 	} {
@@ -133,5 +142,26 @@ func TestBindInZone(t *testing.T) {
 	d1 := z.bind(stores, []any{mssqldriver.DateTime1(at)})[0].(mssqldriver.DateTime1)
 	if got := time.Time(d1).Format("15:04"); got != "10:00" {
 		t.Errorf("DateTime1 shows %s, want the zone's wall clock 10:00", got)
+	}
+}
+
+// TestBindWallClockIgnoresZone: a time marked as a wall clock goes as the date and
+// time of day it shows, stored or compared, whatever zone WithLocation sets.
+func TestBindWallClockIgnoresZone(t *testing.T) {
+	chicago, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Skip(err)
+	}
+	at := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+	want := civil.DateTimeOf(at.In(chicago))
+	z := &zone{loc: newYork(t)}
+	for _, r := range []typedarg.Role{typedarg.Written, typedarg.Compared, typedarg.Unknown} {
+		args := []any{typedarg.MarkWallClock(typedarg.None, chicago, at)}
+		if r != typedarg.Unknown {
+			typedarg.Place(args, r)
+		}
+		if got := z.bind("SELECT 1 WHERE x = @p1", args); got[0] != want {
+			t.Errorf("role %v: bound %#v, want %#v", r, got[0], want)
+		}
 	}
 }

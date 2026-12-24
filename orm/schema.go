@@ -411,7 +411,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		idxErr:     m.indexErr,
 		dialField: dialect.Field{
 			Name: col, GoType: goType, PrimaryKey: ci.PK,
-			AutoIncrement: ci.Auto, Nullable: !notNull, Size: m.size,
+			AutoIncrement: ci.Auto, Nullable: !notNull, Size: m.size, NoZone: ci.Zone != nil,
 		},
 	}
 	s.Fields = append(s.Fields, f)

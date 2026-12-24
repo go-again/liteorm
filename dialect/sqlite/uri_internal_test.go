@@ -23,6 +23,7 @@ func TestParseFileURI(t *testing.T) {
 		{dsn: "file:app.db?mode=ro&cache=shared&_txlock=deferred", path: "app.db", mode: gosqlite.ModeReadOnly, cache: gosqlite.CacheShared, txlock: "deferred", params: "_strict=1"},
 		{dsn: "file:app.db?_pragma=main.Journal_Mode=DELETE&_strict=0", path: "app.db", params: "_pragma=main.Journal_Mode%3DDELETE&_strict=0", noWAL: true},
 		{dsn: "file:app.db?_journal=MEMORY&_time_format=sqlite", path: "app.db", params: "_journal=MEMORY&_strict=1&_time_format=sqlite", noWAL: true},
+		{dsn: "file:app.db?_timezone=UTC&_timezone=UTC&mode=ro&mode=ro", path: "app.db", mode: gosqlite.ModeReadOnly, params: "_strict=1&_timezone=UTC"},
 		{dsn: "file::memory:", path: ":memory:", params: "_strict=1"},
 	}
 	for _, c := range cases {
@@ -48,6 +49,8 @@ func TestParseFileURI(t *testing.T) {
 		"file://example.com/app.db",
 		"file:?mode=memory",
 		"file:app.db?mode=ro&mode=rw",
+		"file:app.db?_timezone=UTC&_timezone=Europe/Paris",
+		"file:app.db?_loc=UTC&_timezone=UTC",
 		"file:app.db?%zz",
 		"file:app%zz.db",
 	} {

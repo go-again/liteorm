@@ -71,3 +71,21 @@ func TestTextSizeLimits(t *testing.T) {
 		}
 	}
 }
+
+// TestNoZoneType: a time column that must have no zone is a TIMESTAMP on
+// Postgres, whose usual type has one; the other dialects' usual type has none,
+// and the option changes no column of another class.
+func TestNoZoneType(t *testing.T) {
+	for d, want := range map[dialect.Dialect][2]string{
+		Postgres: {"TIMESTAMPTZ", "TIMESTAMP"}, SQLite: {"TIMESTAMP", "TIMESTAMP"},
+		MySQL: {"DATETIME(6)", "DATETIME(6)"}, MSSQL: {"DATETIME2", "DATETIME2"},
+	} {
+		got := [2]string{d.ColumnType(&dialect.Field{GoType: "time.Time"}), d.ColumnType(&dialect.Field{GoType: "time.Time", NoZone: true})}
+		if got != want {
+			t.Errorf("%s: a time column is %q, want %q", d.Name(), got, want)
+		}
+		if typ := d.ColumnType(&dialect.Field{GoType: "int64", NoZone: true}); typ != d.ColumnType(&dialect.Field{GoType: "int64"}) {
+			t.Errorf("%s: int64 without a zone = %q", d.Name(), typ)
+		}
+	}
+}

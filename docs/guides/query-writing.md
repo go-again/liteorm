@@ -138,6 +138,22 @@ restocked, err := query.Update[Product](db).
 
 On SQL Server, `Returning` routes the `OUTPUT` rows `INTO` a table variable and selects them back in the same batch, so it works on a table with triggers (SQL Server rejects a bare `OUTPUT` there). Each column of the table variable takes the type a field's `type:` tag declares, when it declares one, so a column such as `UNIQUEIDENTIFIER` comes back exactly as a `Select` returns it; a declared `VARCHAR`, `CHAR` or `TEXT` takes `NVARCHAR(MAX)`, which holds the characters of any collation. Otherwise the type follows the Go type of the stored value — for a field with a [codec](field-codecs.md), the codec's storage type (text, bytes or an integer), not the field's: integers, floats, booleans, `[]byte` and `time.Time` take their usual column types, and text and every other Go type take `NVARCHAR(MAX)`, so a returned value is never cut short whatever the column's declared size. A `time.Time` comes back through `DATETIME2`, so a `DATETIMEOFFSET` column loses its offset on this path; read such rows back with a `Select` instead.
 
+### Old and new values
+
+For an audit log you need the row as it was, too. `ReturningChanges(ctx)` runs an update and returns a `[]query.Change[T]`, each changed row `Before` and `After`, from the one statement, so no other transaction's write can fall between the two:
+
+```go
+changes, err := query.Update[Product](db).
+	Set(query.Col[int64]("price").Inc(100)).
+	Filter(query.Col[string]("category").Eq("electronics")).
+	ReturningChanges(ctx)
+for _, c := range changes {
+	log.Printf("product %d: price %d -> %d", c.After.ID, c.Before.Price, c.After.Price)
+}
+```
+
+Both halves read the columns `Returning` reads, through the same codecs. It needs `dialect.FeatReturningOld`: SQL Server (`OUTPUT DELETED, INSERTED`, through a table variable as above) and Postgres 18 or later (`RETURNING OLD, NEW`), which `postgres.Open` detects. On any other backend it returns an error matching `liteorm.ErrUnsupported` and writes nothing; there, read the rows in a transaction, with [`ForUpdate`](concurrency.md#pessimistic-locking) where the backend has it, and then update them.
+
 ## See also
 
 - [Reading data](query-reading.md) — the predicates that scope these writes.

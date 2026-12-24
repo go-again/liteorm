@@ -509,6 +509,10 @@ type SetClause struct {
 // ends with a SELECT of it, as Insert does, because a bare OUTPUT is rejected on
 // a table with an enabled trigger. ReturningTypes must then hold one SQL type
 // per Returning column (see OutputColumnType).
+//
+// With Changes the statement returns the Returning columns twice, first as they
+// were before the UPDATE and then as they are after it, under the same names. It
+// needs a dialect with FeatReturningOld.
 type Update struct {
 	Table          string
 	Set            []SetClause
@@ -516,6 +520,7 @@ type Update struct {
 	Where          []Expr
 	Returning      []string
 	ReturningTypes []string
+	Changes        bool
 }
 
 // Build renders u. Args bind in clause order: SET, then FROM, then WHERE. Those
@@ -524,6 +529,9 @@ func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 	if len(u.Set) == 0 {
 		return "", nil, fmt.Errorf("liteorm: UPDATE %q has no SET clauses", u.Table)
 	}
+	if u.Changes && !d.Features().Has(dialect.FeatReturningOld) {
+		return "", nil, unsupported.Mark(fmt.Errorf("liteorm: UPDATE %q cannot return its old rows on dialect %q", u.Table, d.Name()))
+	}
 	output := len(u.Returning) > 0 && d.Features().Has(dialect.FeatOutput)
 	var b []byte
 	var args []any
@@ -531,7 +539,12 @@ func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 
 	if output {
 		var err error
-		if b, err = appendOutputTable(b, d, "UPDATE", u.Table, insertedTable, u.Returning, u.ReturningTypes); err != nil {
+		if u.Changes {
+			b, err = appendChangesTable(b, d, u.Table, u.Returning, u.ReturningTypes)
+		} else {
+			b, err = appendOutputTable(b, d, "UPDATE", u.Table, insertedTable, u.Returning, u.ReturningTypes)
+		}
+		if err != nil {
 			return "", nil, err
 		}
 	}
@@ -555,7 +568,10 @@ func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 	}
 	written := len(args)
 	// T-SQL OUTPUT sits after SET and before FROM; RETURNING goes at the end.
-	if output {
+	switch {
+	case output && u.Changes:
+		b = appendChangesInto(b, d, u.Returning)
+	case output:
 		b = appendOutputInto(b, d, u.Returning, "INSERTED.", insertedTable)
 	}
 	if u.From != nil {
@@ -566,6 +582,9 @@ func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 	b, args = appendWhere(b, d, u.Where, &n, args)
 	place(d, args[:written], typedarg.Written)
 	place(d, args[written:], typedarg.Compared)
+	if u.Changes {
+		return finish(appendChangesTail(b, d, u.Returning, output), args)
+	}
 	return finish(appendReturningTail(b, d, u.Returning, output, insertedTable), args)
 }
 

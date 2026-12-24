@@ -322,17 +322,7 @@ func Phrase(tokens ...string) Query { return fts.Phrase(tokens...) }
 // matched literally. When s holds several words they must be adjacent and in
 // order, and the last is the prefix: "quick br" matches "quick brown". An s
 // with no word in it matches nothing.
-func Prefix(s string) Query { return prefix(s) }
-
-// prefix renders FTS5's quoted prefix form, "s"*.
-type prefix string
-
-func (p prefix) Build() string {
-	if p == "" {
-		return `""` // FTS5 has no empty prefix; an empty string matches nothing
-	}
-	return fts.Term(string(p)).Build() + "*"
-}
+func Prefix(s string) Query { return fts.Prefix(s) }
 
 // And matches the documents every query matches.
 func And(qs ...Query) Query { return fts.And(qs...) }
@@ -347,8 +337,9 @@ func Not(positive Query, negatives ...Query) Query { return fts.Not(positive, ne
 // distance of 0 or less is FTS5's default of 10.
 func Near(distance int, terms ...string) Query { return fts.Near(distance, terms...) }
 
-// InColumn limits q to one indexed column. name is written into the FTS5
-// expression unquoted, so it must be a plain column name, never input.
+// InColumn limits q to one indexed column. FTS5 syntax characters in name are
+// matched literally; a name that is not a column of the index is an error from
+// the search.
 func InColumn(name string, q Query) Query { return fts.Column(name, q) }
 
 // RawQuery passes s through as FTS5 query syntax, unescaped.

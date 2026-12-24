@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -30,10 +31,12 @@ var presetPragmaFlags = map[string]string{
 // The path is percent-decoded; an authority, if present, must be empty or
 // "localhost". mode, cache, vfs and _txlock become the Config fields of those
 // names. A pragma the URI sets, through _pragma or a shorthand flag such as
-// _journal_mode or _fk, replaces the preset's value for it. Every other
-// parameter is passed to the driver as written, which validates it: _strict=1
-// is added unless the URI sets _strict, so the driver rejects a parameter it
-// does not know rather than ignoring it.
+// _journal_mode or _fk, replaces the preset's value for it. A parameter other
+// than _pragma has one value: repeating the same value is harmless, a different
+// one is an error, and so is setting both _loc and _timezone, two names of one
+// parameter. Every other parameter is passed to the driver as written, which
+// validates it: _strict=1 is added unless the URI sets _strict, so the driver
+// rejects a parameter it does not know rather than ignoring it.
 func parseFileURI(dsn string) (gosqlite.Config, error) {
 	rest, _ := cutFileScheme(dsn)
 	rest, _, _ = strings.Cut(rest, "#")
@@ -57,9 +60,9 @@ func parseFileURI(dsn string) (gosqlite.Config, error) {
 		return gosqlite.Config{}, fmt.Errorf("sqlite: file: URI query: %w", err)
 	}
 	cfg := gosqlite.Config{Path: path, Pragmas: gosqlite.RecommendedPragmas()}
-	for _, key := range []string{"mode", "cache", "vfs", gosqlite.FlagTxLock} {
-		vs, ok := q[key]
-		if !ok {
+	for _, key := range slices.Sorted(maps.Keys(q)) {
+		vs := q[key]
+		if key == gosqlite.FlagPragma {
 			continue
 		}
 		if slices.ContainsFunc(vs, func(v string) bool { return v != vs[0] }) {
@@ -72,10 +75,16 @@ func parseFileURI(dsn string) (gosqlite.Config, error) {
 			cfg.Cache = gosqlite.CacheMode(vs[0])
 		case "vfs":
 			cfg.VFS = vs[0]
-		default:
+		case gosqlite.FlagTxLock:
 			cfg.TxLock = vs[0]
+		default:
+			q[key] = vs[:1]
+			continue
 		}
 		q.Del(key)
+	}
+	if q.Has(gosqlite.FlagLoc) && q.Has(gosqlite.FlagTimezone) {
+		return gosqlite.Config{}, fmt.Errorf("sqlite: file: URI sets both %s and %s, two names of one parameter", gosqlite.FlagLoc, gosqlite.FlagTimezone)
 	}
 	for _, p := range q[gosqlite.FlagPragma] {
 		clearPresetPragma(&cfg.Pragmas, pragmaName(p))

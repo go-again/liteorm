@@ -32,6 +32,7 @@ Options, the same on every `Open` (see [Configuration](configuration.md)):
 ```go
 err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { … })      // commits on nil, rolls back on an error or panic
 err = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 5}, fn)        // re-runs fn on a deadlock, serialization failure or lock timeout
+v, err := liteorm.TransactionValue(ctx, db, func(tx *liteorm.BoundTx) (V, error) { … }) // returns fn's value once committed; TransactionRetryValue retries
 tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable, ReadOnly: true})
 sp, err := tx.Begin(ctx)                                                        // a nested Begin is a savepoint
 err = db.RunPinned(ctx, func(pinned *liteorm.DB) error { … })                   // several statements on one connection
@@ -48,6 +49,7 @@ type Post struct {
 	Slug      string       `orm:"slug,unique,notnull"`    // the first token is the column name
 	Meta      Meta         `orm:"meta,codec:json"`        // a struct, slice or map stored in one column
 	CreatedAt time.Time    `orm:"created_at,autocreatetime"`
+	StartsAt  time.Time    `orm:"starts_at,tz:America/Chicago"` // the column holds Chicago's local time
 	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
 	Comments  []Comment                                   // has-many through comments.post_id
 }

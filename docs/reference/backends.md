@@ -70,6 +70,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | --- | --- | --- | --- | --- | --- |
 | Upsert clause | `FeatInsertOnConflict` / `FeatOnDuplicateKey` / `FeatMerge` | `ON CONFLICT` | `ON CONFLICT` | `ON DUPLICATE KEY` | `MERGE` |
 | Insert/update output | `FeatReturning` / `FeatOutput` | `RETURNING` | `RETURNING` | — | `OUTPUT` |
+| Old row from an update (`ReturningChanges`) | `FeatReturningOld` | — | 18+ | — | yes |
 | `LastInsertId` | `FeatLastInsertID` | yes | — (use `RETURNING`) | yes | — (use `OUTPUT`) |
 | Common table expressions | `FeatCTE` | yes | yes | yes | yes |
 | `WITH RECURSIVE` keyword | `FeatRecursiveKeyword` | yes | yes | yes | — (plain `WITH`) |
@@ -206,7 +207,7 @@ Everything else is an optional interface. LiteORM type-asserts for each one and 
 
 | Interface | On | Enables | Without it |
 | --- | --- | --- | --- |
-| `Beginner` | the `Querier` | `Begin`, `BeginTx`, `Transaction`, `TransactionRetry` | `liteorm.ErrNoTransactions` |
+| `Beginner` | the `Querier` | `Begin`, `BeginTx`, `Transaction`, `TransactionRetry` and their `Value` forms | `liteorm.ErrNoTransactions` |
 | `ConnPinner` | the `Querier` | `DB.RunPinned`, and what needs one connection, such as a migration step outside a transaction | `liteorm.ErrNoConnPinning` |
 | `BulkInserter` | the `Querier` | `InsertMany` of `query.Repo` on a `*liteorm.DB` streams its rows, as a `RowSource`, to `CopyFrom` | multi-row `INSERT` statements, as in a transaction on any backend |
 | `LastInsertIder` | the `Result` | reading a generated key back where the dialect has `FeatLastInsertID` and neither `RETURNING` nor `OUTPUT` | the model's key stays as it was |

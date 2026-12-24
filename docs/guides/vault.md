@@ -30,6 +30,8 @@ The compression ladder is `CompressionFastest` → `Fast` → `Default` → `Bet
 
 `Key` is the raw cipher key: 32 bytes for the default Adiantum cipher, 64 bytes for AES-XTS. Derive one from a passphrase with `gosqlite.org/vfs/crypto`'s `DeriveKey`. For shared access without a single shared key, set `Options.Recipients` — a random data key is wrapped per recipient via `gosqlite.org/crypto/keyring`, and any holder of a matching identity (passed in `Options.Identities`) can open the database; `Key` and `Recipients` are create-time and mutually exclusive.
 
+The vault applies `page_size`, `mmap_size`, `journal_mode`, `auto_vacuum` and `busy_timeout` itself and refuses them in `Pragmas.Extra` and `URIParams`. Set them with the fields of `gosqlite.Config.Pragmas`, and the page size with `Options.PageSize`.
+
 ## Access control and tamper evidence
 
 `vault.Options` is gosqlite's `vault.Options`; these fields go beyond plain encryption, and the [`gosqlite.org/vfs/vault`](https://pkg.go.dev/gosqlite.org/vfs/vault) docs describe each in full:

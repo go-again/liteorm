@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"liteorm.org/dialect"
 )
@@ -19,7 +20,8 @@ type ColumnInfo struct {
 	PK    bool
 	Auto  bool
 	Skip  bool
-	Codec string // a field codec name (from `codec:`/`serializer:`), empty for none
+	Codec string         // a field codec name (from `codec:`/`serializer:`), empty for none
+	Zone  *time.Location // the zone of a time column's wall clocks (from `tz:`), nil for none; ResolveModelColumn sets it
 }
 
 // ResolveColumn derives a field's column identity from its tags, in precedence
@@ -70,6 +72,9 @@ func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
 func ResolveModelColumn(model reflect.Type, sf reflect.StructField) (ColumnInfo, error) {
 	ci, err := ResolveColumn(sf)
 	if err != nil || ci.Skip {
+		return ci, err
+	}
+	if ci.Zone, err = columnZone(sf); err != nil {
 		return ci, err
 	}
 	if ci.Codec == "" && unstorable(sf.Type) {
@@ -513,7 +518,7 @@ var columnOnlyOptions = map[OptKey]bool{
 	OptColumn: true, OptPK: true, OptAutoIncrement: true, OptNoAuto: true,
 	OptNotNull: true, OptUnique: true, OptUniqueIndex: true, OptIndex: true,
 	OptSoftDelete: true, OptDefault: true, OptType: true, OptSize: true,
-	OptCheck: true, OptCodec: true, OptAutoCreateTime: true, OptAutoUpdateTime: true,
+	OptCheck: true, OptCodec: true, OptAutoCreateTime: true, OptAutoUpdateTime: true, OptTZ: true,
 }
 
 // declaresRelation reports whether sf's orm tag, else its gorm tag, has a

@@ -76,11 +76,18 @@ func (z *zone) bindArg(a any, mark typedarg.Arg, compared func() bool) (any, boo
 // The driver moves a time outside DATETIME's years to the nearest one inside, so
 // for a DATETIME column such a time goes as it would for any other, and the server
 // refuses to store it.
+//
+// A time marked as a wall clock is already in its column's zone, so it goes as it
+// reads, whatever the role and the zone: by its declared type as above, else as a
+// DATETIME2.
 func (z *zone) bindTime(t time.Time, mark typedarg.Arg, compared func() bool) any {
+	if wall, ok := typedarg.WallClockOf(mark); ok {
+		return bindWallClock(wall, mark.Kind)
+	}
 	t = z.in(t)
 	switch mark.Kind {
 	case typedarg.DateTime:
-		if t.Year() >= minDateTimeYear && t.Year() <= maxDateTimeYear {
+		if holdsDateTime(t) {
 			return mssqldriver.DateTime1(t)
 		}
 	case typedarg.Date:
@@ -94,6 +101,22 @@ func (z *zone) bindTime(t time.Time, mark typedarg.Arg, compared func() bool) an
 		return civil.DateTimeOf(t)
 	}
 	return t
+}
+
+// bindWallClock returns what the driver gets for t, the date and time of day a
+// column of kind k stores, read in UTC: a type without an offset.
+func bindWallClock(t time.Time, k typedarg.Kind) any {
+	switch k {
+	case typedarg.DateTime:
+		if holdsDateTime(t) {
+			return mssqldriver.DateTime1(t)
+		}
+	case typedarg.Date:
+		return civil.DateOf(t)
+	case typedarg.TimeOfDay:
+		return civil.TimeOf(t)
+	}
+	return civil.DateTimeOf(t)
 }
 
 // statement is the text of a statement the builders may not have written, read for
@@ -123,6 +146,11 @@ const (
 	minDateTimeYear = 1753
 	maxDateTimeYear = 9999
 )
+
+// holdsDateTime reports whether t is in the years a DATETIME holds.
+func holdsDateTime(t time.Time) bool {
+	return t.Year() >= minDateTimeYear && t.Year() <= maxDateTimeYear
+}
 
 // isASCII reports whether s can go as a VARCHAR unchanged: the driver sends its
 // bytes as they are, so a string beyond ASCII would be read in the code page of the

@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"slices"
 	"time"
+
+	"liteorm.org/internal/typedarg"
 )
 
 // timeColumns are the conversions Config.ReadTime gives for the columns of one
@@ -28,7 +30,11 @@ func (r *rowsAdapter) Scan(dest ...any) error {
 		}
 		convert := make([]func(time.Time) time.Time, len(types))
 		for i, t := range types {
-			convert[i] = r.readTime(t.DatabaseTypeName())
+			name := t.DatabaseTypeName()
+			convert[i] = r.readTime(name)
+			if name == offsetType && i < len(dest) && scansWallClock(dest[i]) {
+				return typedarg.ZonedColumnError(t.Name(), name)
+			}
 		}
 		r.times.asked = true
 		if slices.ContainsFunc(convert, func(f func(time.Time) time.Time) bool { return f != nil }) {
@@ -41,11 +47,21 @@ func (r *rowsAdapter) Scan(dest ...any) error {
 	}
 	dest = slices.Clone(dest)
 	for i, f := range r.times.convert {
-		if f != nil {
+		if f != nil && !scansWallClock(dest[i]) {
 			dest[i] = &timeDest{dest: dest[i], convert: f}
 		}
 	}
 	return r.rows.Scan(dest...)
+}
+
+// offsetType is the database type whose times have an offset of their own.
+const offsetType = "DATETIMEOFFSET"
+
+// scansWallClock reports whether dest puts the times it is given in a zone
+// itself.
+func scansWallClock(dest any) bool {
+	_, ok := dest.(typedarg.WallClockScanner)
+	return ok
 }
 
 // timeDest is a scan destination that converts the time it is given and stores it
