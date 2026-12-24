@@ -91,7 +91,7 @@ reclaimed, err := gvault.Checkpoint(g, "app.db")
 
 ## Upgrading the container format
 
-When the container format changes, a file in the older format is refused with "vault: unsupported container version" and left unchanged. No reader for an older format is kept, since one would let someone without the key downgrade a file to it. Export each vault before you upgrade, with the release that wrote it: `gosqlite.Serialize(ctx, g.DB)`, on the `*gosqlite.DB` that `sqlite.Native` returns, gives the database as an ordinary SQLite file, held in memory and unencrypted. After upgrading, write those bytes to a file, open it with `sqlite.Open` and a new vault with `vault.Open`, and copy one into the other with gosqlite's online backup, `(*gosqlite.Conn).Backup`. Give the new vault the same `Options.PageSize`.
+When the container format changes, a file in the older format is refused with "vault: unsupported container version" and left unchanged. No reader for an older format is kept, since one would let someone without the key downgrade a file to it. Export each vault before you upgrade, with the release that wrote it: `gosqlite.Serialize(ctx, g.DB)`, on the `*gosqlite.DB` that `sqlite.Native` returns, gives the database as an ordinary SQLite file, held in memory and unencrypted. After upgrading, write those bytes to a file and open it with `sqlite.Open`, open a new vault with `vault.OpenConfig` and the options you use, with the same `Options.PageSize`, and copy the file into the vault with gosqlite's online backup: borrow a connection from each side (`g.DB.Conn(ctx)`, then `Raw` and `gosqlite.AsConn`) and call `dst.Backup("main", src, "main")`, `Step(-1)` and `Finish()`.
 
 ## See also
 
