@@ -1164,11 +1164,11 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 // value — matching how gorm treats a bare `default:` on a string field (e.g. gorm
 // `default:user` or `default:#fff`), so models ported from gorm migrate without
 // rewriting their tags. The value is left verbatim when it is already a quoted
-// literal or a parenthesized expression (the escape hatch for a SQL expression
-// default), and for non-string columns (numbers, booleans, CURRENT_TIMESTAMP, …).
+// literal, a parenthesized expression (the escape hatch for a SQL expression
+// default) or NULL, and for non-string columns (numbers, booleans, CURRENT_TIMESTAMP, …).
 func defaultLiteral(f *Field, d dialect.Dialect) string {
 	v := f.Default
-	if f.dialField.GoType != "string" || v != "" && (v[0] == '\'' || v[0] == '(') {
+	if f.dialField.GoType != "string" || v != "" && (v[0] == '\'' || v[0] == '(') || strings.EqualFold(strings.TrimSpace(v), "null") {
 		return v
 	}
 	return sqlgen.StringLiteral(d, v)

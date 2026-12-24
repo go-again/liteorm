@@ -44,7 +44,8 @@ func (a ConflictAction) String() string {
 // empty. Every conflict column must be one of the inserted columns: the insert
 // gives any other column a value of the database's choosing, so it would never
 // meet the row the caller means. On a MERGE dialect (SQL Server) Columns must be
-// non-empty, and every update column must be an inserted one too. Insert.Build
+// non-empty, and every update column must be an inserted one too, or one
+// of Insert.Unset. Insert.Build
 // returns an error otherwise.
 type Conflict struct {
 	Columns []string
@@ -69,10 +70,14 @@ type Conflict struct {
 // SELECT of it, because a bare OUTPUT is rejected on a table with an enabled
 // trigger. The table variable's columns are typed by ReturningTypes, which must
 // then hold one SQL type per Returning column (from Dialect.ColumnType).
+//
+// Unset names columns of the table the rows give no value for, so that they get
+// their defaults. An upsert may update one of them, to its default.
 type Insert struct {
 	Table          string
 	Columns        []string
 	Rows           [][]any
+	Unset          []string
 	OnConflict     *Conflict
 	Returning      []string
 	ReturningTypes []string
@@ -227,7 +232,8 @@ func appendReturningTail(b []byte, d dialect.Dialect, cols []string, output bool
 // target rows on the conflict columns and copies values from the source row, so
 // it needs at least one conflict column, and every update column must be one of
 // the inserted columns (the source row has no others), as validate already
-// requires of the conflict columns.
+// requires of the conflict columns, or an Unset one, which is updated to its
+// default.
 func (ins Insert) checkMerge() error {
 	c := ins.OnConflict
 	if len(c.Columns) == 0 {
@@ -239,7 +245,7 @@ func (ins Insert) checkMerge() error {
 	}
 	if c.Action == ConflictDoUpdate {
 		for _, col := range c.Update {
-			if !inserted[col] {
+			if !inserted[col] && !slices.Contains(ins.Unset, col) {
 				return fmt.Errorf("liteorm: upsert into %q: update column %q is not an inserted column", ins.Table, col)
 			}
 		}
@@ -275,7 +281,7 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 	}
 	if c.Action == ConflictDoUpdate {
 		b = append(b, " WHEN MATCHED THEN UPDATE SET "...)
-		b = mergeSet.append(b, d, c.Update)
+		b = ins.appendMergeSet(b, d)
 	}
 	b = ins.appendMergeInsert(b, d)
 	if returning {
@@ -287,6 +293,24 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 		b = appendOutputSelect(b, d, ins.Returning, insertedTable)
 	}
 	return finish(b, args)
+}
+
+// appendMergeSet renders the assignments of the WHEN MATCHED arm: each update column
+// takes the value of the source row, or its default when the source has none.
+func (ins Insert) appendMergeSet(b []byte, d dialect.Dialect) []byte {
+	for i, col := range ins.OnConflict.Update {
+		if i > 0 {
+			b = append(b, ", "...)
+		}
+		if slices.Contains(ins.Unset, col) {
+			b = append(b, "tgt."...)
+			b = d.QuoteIdent(b, col)
+			b = append(b, " = DEFAULT"...)
+			continue
+		}
+		b = mergeSet.append(b, d, []string{col})
+	}
+	return b
 }
 
 // appendMergeSource renders the MERGE source, `USING (VALUES …) AS src (cols)`:

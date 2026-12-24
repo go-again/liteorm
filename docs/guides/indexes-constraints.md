@@ -31,7 +31,7 @@ type User struct {
 func (User) TableName() string { return "users" }
 ```
 
-`notnull` renders `NOT NULL` on the column, `default:` renders `DEFAULT` (a string default is quoted as a SQL literal; wrap a SQL expression in parentheses to pass it through verbatim), and `check:` renders an inline `CHECK (expr)`. Because the native `orm` tag is comma-separated, a `check:` or `default:` expression that itself contains a comma is truncated — use the semicolon-separated `gorm` tag for those:
+`notnull` renders `NOT NULL` on the column, `default:` renders `DEFAULT` (a string default is quoted as a SQL literal; wrap a SQL expression in parentheses to pass it through verbatim; in a gorm tag a value that holds a call, `gen_random_uuid()`, is an expression without them, as in gorm, and `null` is NULL in both tags), and `check:` renders an inline `CHECK (expr)`. Because the native `orm` tag is comma-separated, a `check:` or `default:` expression that itself contains a comma is truncated — use the semicolon-separated `gorm` tag for those:
 
 ```go
 Age int `gorm:"column:age;check:age BETWEEN 0 AND 150"`
@@ -46,7 +46,7 @@ A default on a column that isn't text reaches the server as written, and the bac
 | boolean | `default:'1'`, `default:'0'` | `default:true` by SQL Server, `default:1` by Postgres |
 | `time.Time` | `default:(CURRENT_TIMESTAMP)` | `default:CURRENT_TIMESTAMP` by MySQL, whose column is `DATETIME(6)` |
 
-The database applies a default only when an `INSERT` leaves the column out. For a creation time that LiteORM itself writes, use [`autocreatetime`](declaring-models.md#timestamp-stamping) instead.
+The database applies a default only when an `INSERT` leaves the column out, and LiteORM writes every field. For a zero value to mean the default, add [`omitzero`](declaring-models.md#zero-values-and-defaults) (a `default:` in a gorm tag has it on). For a creation time that LiteORM itself writes, use [`autocreatetime`](declaring-models.md#timestamp-stamping) instead.
 
 ## Unique columns
 

@@ -217,6 +217,8 @@ func TestDefaultLiteral(t *testing.T) {
 		{sqlgen.MySQL, `it's`, `'it''s'`},
 		{sqlgen.MySQL, ``, `''`},
 		{sqlgen.MySQL, `'raw\n'`, `'raw\n'`},
+		{sqlgen.Postgres, `null`, `null`},
+		{sqlgen.Postgres, `'null'`, `'null'`},
 		{sqlgen.MySQL, `(UPPER('a\b'))`, `(UPPER('a\b'))`},
 	} {
 		f.Default = tc.def

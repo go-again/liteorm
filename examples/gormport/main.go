@@ -44,7 +44,7 @@ type PortedUser struct {
 	ID        int64
 	Email     string       `orm:"email,unique,notnull" json:"email"`
 	Name      string       `orm:"name,size:120"`
-	IsAdmin   bool         `orm:"is_admin,default:false"`
+	IsAdmin   bool         `orm:"is_admin,default:false,omitzero"`
 	CreatedAt time.Time    `orm:"created_at,autocreatetime"`
 	UpdatedAt time.Time    `orm:"updated_at,autoupdatetime"`
 	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`

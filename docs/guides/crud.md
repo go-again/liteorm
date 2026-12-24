@@ -74,6 +74,8 @@ found, err := posts.FirstOrInit(ctx, &p, query.Col[string]("slug").Eq("hello"))
 
 An insert writes the model's own row only. When a relation field holds values it would leave out (a non-empty has-many, has-one or many-to-many, or a belongs-to struct whose foreign key is zero), `Create`, `Upsert`, `CreateInBatches`, and `Save` and `FirstOrCreate` when they insert, return an error that names the field, before any SQL. Create the related rows yourself and pass the field to `Omit`; see [writing associations](associations.md#writing-associations).
 
+A field with a `default:` in a gorm tag, or with `default:` and `omitzero` in an `orm` tag, stores its default when an insert finds it zero, and holds the stored value afterwards; see [zero values and defaults](declaring-models.md#zero-values-and-defaults).
+
 ## Partial writes: Updates, Select, Omit
 
 `Updates` writes only the columns you name (matched by column or Go field name) — it is `Select(cols...).Update` — and with no columns it is a full `Update`. `Select` and `Omit` return a scoped Repo *view* that narrows which columns any write touches, so one struct can drive a partial write without zeroing the columns you leave out. They scope writes only: a read through the view still loads every column; to load fewer columns, project the read with `query.Select[T](sess).Project(...)`:

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
-	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/query"
@@ -155,7 +154,7 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 		return err
 	}
 	return r.withSidecars(ctx, s, []*T{v}, false, func(r *Repo[T]) error {
-		return r.insert(ctx, "Upsert", s, v, cols, conflict)
+		return r.insert(ctx, "Upsert", s, v, cols, upsert{conflict, len(oc.Update) > 0})
 	})
 }
 
@@ -333,10 +332,10 @@ func (r *Repo[T]) Updates(ctx context.Context, v *T, cols ...string) error {
 // CreateInBatches inserts vs in chunks of batchSize, firing Before/AfterCreate
 // hooks and stamping auto timestamps for every row, and reading generated primary
 // keys back into each element where the dialect supports RETURNING/OUTPUT (a
-// non-RETURNING dialect inserts the batch without reading keys back). Each chunk
-// is one multi-row INSERT — far fewer round trips than Create per row. A
-// batchSize <= 0 means one batch for all of vs. Either way a batch is capped so
-// its statement stays within the dialect's insert limits: 900 bound values on
+// non-RETURNING dialect inserts the batch without reading keys, or defaults the
+// server computes, back). Each chunk is one multi-row INSERT — far fewer round
+// trips than Create per row. A batchSize <= 0 means one batch for all of vs. Either
+// way a batch is capped so its statement stays within the dialect's insert limits: 900 bound values on
 // SQLite, 10,000 on Postgres and MySQL, and 2,000 and at most 1,000 rows on SQL
 // Server. A nil element is an error, reported before anything is written, and so is
 // an element with a relation field that Create would refuse.
@@ -379,8 +378,9 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 		}
 	}
 	batchSize = sqlgen.RowsPerInsert(r.sess.Dialect(), batchSize, len(vs), len(cols))
-	// A row with no written column is inserted one statement at a time.
-	multi := len(vs) > batchSize || (len(cols) == 0 && len(vs) > 1)
+	// A row with no written column is inserted one statement at a time, and rows that
+	// write different columns take a statement for each set.
+	multi := len(vs) > batchSize || len(vs) > 1 && (len(cols) == 0 || s.serverDefaults(cols))
 	return r.withSidecars(ctx, s, vs, multi, func(r *Repo[T]) error {
 		return r.createBatches(ctx, s, cols, vs, batchSize)
 	})
@@ -390,7 +390,7 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 func (r *Repo[T]) createBatches(ctx context.Context, s *Schema, cols []string, vs []*T, batchSize int) error {
 	n := 0 // elements of the batches before this one
 	for batch := range slices.Chunk(vs, batchSize) {
-		rows := make([][]any, len(batch))
+		rows := make([]insertValues, len(batch))
 		ops := make([]*Event[T], len(batch))
 		for i, v := range batch {
 			ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
@@ -400,16 +400,13 @@ func (r *Repo[T]) createBatches(ctx context.Context, s *Schema, cols []string, v
 			if err := r.checkRelations(batchVerb(n+i), s, v); err != nil {
 				return err
 			}
-			setAutoTimes(s, v, true)
 			ops[i] = ev
 			var err error
-			if rows[i], err = scan.EncodeValues(r.sess.Dialect(), v, cols); err != nil {
+			if rows[i], err = r.insertValues(s, v, cols); err != nil {
 				return err
 			}
 		}
-
-		ins := sqlgen.Insert{Table: s.Table, Columns: cols, Rows: rows}
-		if err := capture.InsertMany(ctx, r.sess, ins, batch); err != nil {
+		if err := r.insertRows(ctx, s, batch, rows); err != nil {
 			return err
 		}
 
@@ -426,12 +423,12 @@ func (r *Repo[T]) createBatches(ctx context.Context, s *Schema, cols []string, v
 // batchVerb names element i of a CreateInBatches call for an error.
 func batchVerb(i int) string { return fmt.Sprintf("CreateInBatches: element %d", i) }
 
-// snapshotAutoKeys records the auto-increment key of each element of vs and
-// returns a function that puts the recorded values back, undoing the keys read
-// back from rows a rolled-back transaction removed. It returns nil when s has
-// no auto-increment key.
-func snapshotAutoKeys[T any](s *Schema, vs []*T) func() {
-	if s.PK == nil || !s.PK.AutoIncrement {
+// snapshotKeys records the primary key of each element of vs that the database
+// generates, an auto-increment one or one left to its default, and returns a function
+// that puts the recorded values back, undoing the keys read back from rows a
+// rolled-back transaction removed. It returns nil when s has no such key.
+func snapshotKeys[T any](s *Schema, vs []*T) func() {
+	if s.PK == nil || !s.PK.AutoIncrement && !s.PK.OmitZero {
 		return nil
 	}
 	fields := make([]reflect.Value, 0, len(vs))

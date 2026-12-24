@@ -123,7 +123,7 @@ type gfPortedSnippet struct {
 	DeletedAt sql.NullTime `orm:"deleted_at,index"`
 	Name      string       `orm:"name,unique"`
 	Email     string       `orm:"email,unique"`
-	TLSMode   string       `orm:"tls_mode,notnull,default:''"`
+	TLSMode   string       `orm:"tls_mode,notnull,default:'',omitzero"`
 	Host      string       `orm:"host,index"`
 	FileType  string       `orm:"file_type,index:idx_cv_file"`
 	FileName  string       `orm:"file_name,index:idx_cv_file"`

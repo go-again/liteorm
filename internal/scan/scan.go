@@ -10,6 +10,7 @@ package scan
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"iter"
@@ -384,6 +385,58 @@ func Into[T any](rows Rows, v *T) error {
 	return c.scan(reflect.ValueOf(v).Elem())
 }
 
+// IntoSkipNull is Into for the defaults of a row just inserted. The row is written by
+// then, so a NULL is no error: it leaves the field as it is.
+func IntoSkipNull[T any](rows Rows, v *T) error {
+	c, err := planFor[T]().cursor(rows, CheckNone)
+	if err != nil {
+		return err
+	}
+	rv := reflect.ValueOf(v).Elem()
+	var set []func()
+	for i, col := range c.cols {
+		dest := c.p.dest(rv, col, &c.skip)
+		switch d := dest.(type) {
+		case boolScanner:
+			dest = nullSkipper{d}
+		case codecScanner:
+			if _, ok := nullDecoder(d.f.codec); !ok {
+				dest = nullSkipper{d}
+			}
+		case *any, sql.Scanner:
+		default:
+			// A pointer to the field's type takes the NULL, and its value moves to
+			// the field after the scan.
+			fv := reflect.ValueOf(dest).Elem()
+			p := reflect.New(reflect.PointerTo(fv.Type()))
+			dest = p.Interface()
+			set = append(set, func() {
+				if !p.Elem().IsNil() {
+					fv.Set(p.Elem().Elem())
+				}
+			})
+		}
+		c.dest[i] = dest
+	}
+	if err := rows.Scan(c.dest...); err != nil {
+		return err
+	}
+	for _, f := range set {
+		f()
+	}
+	return nil
+}
+
+// nullSkipper scans every value but a NULL, which it leaves out.
+type nullSkipper struct{ sql.Scanner }
+
+func (s nullSkipper) Scan(src any) error {
+	if src == nil {
+		return nil
+	}
+	return s.Scanner.Scan(src)
+}
+
 // dest returns the scan target for column c of a row read into rv: the field's
 // address (through its codec, if any), or skip for a column no readable field
 // maps to.
@@ -714,6 +767,31 @@ func PrimaryKeyValue[T any](v *T) (any, bool) {
 		}
 	}
 	return nil, false
+}
+
+// SortByPrimaryKey sorts vs by their integer primary key, ascending.
+func SortByPrimaryKey[T any](vs []T) {
+	key := func(v *T) int64 {
+		k, _ := PrimaryKeyValue(v)
+		rv := reflect.Indirect(reflect.ValueOf(k))
+		if rv.CanUint() {
+			return int64(rv.Uint())
+		}
+		return rv.Int()
+	}
+	slices.SortFunc(vs, func(a, b T) int { return cmp.Compare(key(&a), key(&b)) })
+}
+
+// CopyColumns sets the fields of dst that hold the columns cols to those of src.
+func CopyColumns[T any](dst, src *T, cols []string) {
+	p := planFor[T]()
+	to, from := reflect.ValueOf(dst).Elem(), reflect.ValueOf(src).Elem()
+	for _, c := range cols {
+		if fi, ok := p.byDB[c]; ok {
+			index := p.fields[fi].index
+			fieldByIndexAlloc(to, index).Set(fieldByIndexAlloc(from, index))
+		}
+	}
 }
 
 func fieldByIndexAlloc(v reflect.Value, index []int) reflect.Value {

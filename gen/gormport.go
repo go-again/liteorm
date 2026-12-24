@@ -610,6 +610,7 @@ func mergeOrmContent(existing, ported string, column bool) string {
 	for _, part := range exParts {
 		set[conflictKey(part)] = true
 	}
+	set[scan.OptOmitZero] = set[scan.OptOmitZero] || set[scan.OptDefault] // it says how the ported default is used
 	opts := slices.DeleteFunc(poParts, func(part string) bool { return set[conflictKey(part)] })
 	opts = append(opts, exParts...)
 	if !column {
@@ -850,7 +851,7 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 	var column string
 	var opts []string
 	var notes []string
-	var hasPerm bool
+	var hasPerm, hasDefault bool
 	off := map[scan.OptKey]bool{} // the flags the tag turns off
 	add := func(o string) { opts = append(opts, o) }
 	addKey := func(k scan.OptKey) { // a flag can come from two sources: the type and the tag, or -:migration and nomigrate
@@ -897,6 +898,15 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 			}
 		case scan.OptReadPerm, scan.OptWritePerm:
 			hasPerm = true
+		case scan.OptOmitZero: // the orm package's own key, on for a default
+			off[e.key] = !e.on()
+		case scan.OptDefault:
+			v := strings.TrimSpace(e.value)
+			hasDefault = v != ""
+			if strings.Contains(v, "(") && strings.Contains(v, ")") && v[0] != '(' && v[0] != '\'' {
+				v = "(" + v + ")" // GORM takes it for an expression, the orm tag for text on a string field
+			}
+			add(string(e.key) + ":" + v)
 		case scan.OptEmbedded: // GORM embeds the field whatever the value
 			addKey(e.key)
 		case scan.OptAutoCreateTime, scan.OptAutoUpdateTime:
@@ -931,6 +941,10 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 		add(string(scan.OptPK) + ":false")
 	case off[scan.OptAutoIncrement] && (isID || slices.Contains(opts, string(scan.OptPK))):
 		addKey(scan.OptNoAuto)
+	}
+	if hasDefault && !off[scan.OptOmitZero] { // GORM stores the default for a zero value
+		i := slices.IndexFunc(opts, func(o string) bool { return strings.HasPrefix(o, string(scan.OptDefault)+":") })
+		opts = slices.Insert(opts, i+1, string(scan.OptOmitZero))
 	}
 	if hasPerm {
 		permOpts, permNote := portPermissions(gormContent)

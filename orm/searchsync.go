@@ -19,7 +19,7 @@ func (r *Repo[T]) withSidecars(ctx context.Context, s *Schema, vs []*T, multi bo
 	multi = multi || hookSynced(s, r.sess.Dialect())
 	var restore func()
 	if _, onDB := r.sess.(*liteorm.DB); onDB && multi {
-		restore = snapshotAutoKeys(s, vs)
+		restore = snapshotKeys(s, vs)
 	}
 	err := atomically(ctx, r.sess, multi, func(sess liteorm.Session) error {
 		in := *r

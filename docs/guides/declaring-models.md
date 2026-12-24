@@ -51,7 +51,7 @@ A field whose type is a struct, a pointer to one or a slice of them is read by i
 
 The first row that fits decides, except that an anonymous embed whose tag names a column or has a column option, with no `embedded`, prefix or relation option, is that column.
 
-The column options are `pk`, `autoincrement`, `noauto`, `notnull`, `unique`, `uniqueindex`, `index`, `soft_delete`, `default:`, `type:`, `size:`, `check:`, `autocreatetime` and `autoupdatetime`, in any spelling an `orm` or `gorm` tag takes; one that is turned off (`notnull:false`) or lacks its value (`type:`) doesn't count. The [permissions](#read-and-write-permissions) (`readonly`, `writeonly`, `->`, `<-`) and `nomigrate` (gorm `-:migration`) say nothing about which of the two a field is, so an association keeps them.
+The column options are `pk`, `autoincrement`, `noauto`, `notnull`, `unique`, `uniqueindex`, `index`, `soft_delete`, `default:`, `omitzero`, `type:`, `size:`, `check:`, `autocreatetime` and `autoupdatetime`, in any spelling an `orm` or `gorm` tag takes; one that is turned off (`notnull:false`) or lacks its value (`type:`) doesn't count. The [permissions](#read-and-write-permissions) (`readonly`, `writeonly`, `->`, `<-`) and `nomigrate` (gorm `-:migration`) say nothing about which of the two a field is, so an association keeps them.
 
 A column of a struct type that implements neither `sql.Scanner` nor `driver.Valuer` can't be read or written, so every use of such a model is an error naming the field and its type. Give the field a codec, use a type of the database driver's that scans the column (see [SQL Server's date and time types](../reference/dialects.md#sql-server-date-and-time-types)), or, when it is meant as an association, drop the column name and the column options from its tag. The struct you give [`query.Raw`](query-raw.md) is no model, and the driver decides what it can scan there: pgx reads a `jsonb` column into a plain struct, for example, while the other drivers return an error.
 
@@ -71,7 +71,7 @@ Because the first token is always the name, an option in that position is a mist
 orm: model T: field ID: the first orm tag token is the column name; did you mean orm:"id,pk,autoincrement"? (for a column named "pk", write orm:"column:pk,autoincrement")
 ```
 
-The check covers a first token that is a bare flag option (`pk`, `primarykey`, `auto`, `autoincrement`, `noauto`, `notnull`, `unique`, `uniqueindex`, `index`, `soft_delete`, `autocreatetime`, `autoupdatetime`, `readonly`, `writeonly`, `embedded`, `nomigrate`) and one containing `:` (`orm:"type:text"`). A bare value option (`type`, `default`, `size`, `check`, `codec`) is a legitimate column name, so `orm:"type"` names a column `type`. For a column genuinely named like a flag, use the `column:` form: `orm:"column:index"` or `orm:"column:pk,notnull"`.
+The check covers a first token that is a bare flag option (`pk`, `primarykey`, `auto`, `autoincrement`, `noauto`, `notnull`, `unique`, `uniqueindex`, `index`, `soft_delete`, `omitzero`, `autocreatetime`, `autoupdatetime`, `readonly`, `writeonly`, `embedded`, `nomigrate`) and one containing `:` (`orm:"type:text"`). A bare value option (`type`, `default`, `size`, `check`, `codec`) is a legitimate column name, so `orm:"type"` names a column `type`. For a column genuinely named like a flag, use the `column:` form: `orm:"column:index"` or `orm:"column:pk,notnull"`.
 
 | Tag option | Effect |
 | --- | --- |
@@ -88,6 +88,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `size:N` | text length on the dialects that size text columns (MySQL, SQL Server), 255 when absent; `size:max` or a negative size is text with no limit (`LONGTEXT`, `NVARCHAR(MAX)`); any other value that is not an integer is a schema error, in a gorm tag too. A size past the longest the sized type holds takes the text type that holds it: over 4000 is `NVARCHAR(MAX)` on SQL Server, and on MySQL over 16383 (a utf8mb4 `VARCHAR`'s limit) is `MEDIUMTEXT`, over 4194303 `LONGTEXT`. The `VARCHAR` columns of a MySQL row share a 65,535-byte limit, so several long ones may need `size:max` |
 | `notnull` | `NOT NULL` |
 | `default:X` | column default `X` |
+| `omitzero` | an insert stores the column's default when the field holds its zero value (see [zero values and defaults](#zero-values-and-defaults)); on for every `default:` in a gorm tag |
 | `check:EXPR` | a `CHECK` constraint |
 | `unique` | unique constraint / index on the column |
 | `index` | index the column (`index:name` for an explicit index name; fields sharing a name form one [composite index](indexes-constraints.md#composite-indexes), ordered by `index:name:priority`); a last `:desc` makes the column [descending](indexes-constraints.md#descending-columns), as in `index:name:desc` or `index::desc`, and a last `:length=<n>` limits the index to a [prefix of the value](indexes-constraints.md#prefix-lengths) on MySQL |
@@ -145,6 +146,31 @@ A `check:` or `default:` value that contains a comma must use the gorm tag form 
 The two combine: `->:false` with `<-` is write-only. An insert includes those of `Save` and `Upsert`, and an `Upsert` conflict leaves a create-only column alone. A field that is neither read nor written is still migrated.
 
 A field that is not read is left out of the SELECT list, so a read leaves it at its zero value; it can still be filtered on, ordered by and plucked by name. Both front-ends honour these permissions: `query.Repo` writes the same columns the `orm` repository does, leaving a field that is not creatable out of `Insert`, `InsertMany` and `Upsert`, and one that is not updatable out of `Update` and an upsert's update.
+
+### Zero values and defaults
+
+An insert writes every field as it is, the zero value included: `Active: false` is stored as false whatever `default:` says, and the default is for rows written by others. With `omitzero` a zero value stands for "not set", so an insert stores the default instead and the field holds the stored value afterwards:
+
+```go
+type Account struct {
+	ID     int64
+	Active bool   `orm:"active,default:'1',omitzero"`                // false is stored as true
+	Role   string `orm:"role,default:member,omitzero"`               // "" is stored as "member"
+	Token  string `orm:"token,default:(gen_random_uuid()),omitzero"` // computed by the server
+	Email  string `gorm:"default:null"`                              // "" is stored as NULL
+}
+```
+
+**In a gorm tag every non-empty `default:` works this way**, as it does in gorm. Add `omitzero:false` to the gorm tag to store zero values as they are.
+
+- The rule covers `Create`, `Upsert`, `CreateInBatches`, and `Save` and `FirstOrCreate` when they insert, for the columns the insert writes. An update stores the zero value, and so do the inserts of the `query` front-end.
+- A field that must be able to store its zero value beside a default needs a type that tells the two apart. A pointer or a `sql.Null` type takes the default only when it is nil or invalid; `new(false)` is stored as false.
+- A constant default is written by the insert itself. An expression, a time or date, or the default of a field with a codec is the server's to compute: the column is left out of the `INSERT` and its value read back, through `RETURNING` or `OUTPUT` in the same statement, on MySQL and MariaDB with a `SELECT` by the primary key after it. There `CreateInBatches` doesn't read such values back, as it doesn't the generated keys, and neither does an insert whose key is itself left to the server.
+- `default:null` stores NULL. Reading that NULL into a plain `string` or number is an error, as for [any NULL](#a-struct-is-a-table), so make the field a pointer if the rows are read back.
+- A zero primary key with a server default (`gorm:"primaryKey;default:gen_random_uuid()"`) gets the generated key.
+- An `autocreatetime` or `autoupdatetime` field is stamped first, so its default is never used.
+- In a batch, consecutive rows that leave out the same columns share an `INSERT`; the batch stays all or nothing.
+- An `Upsert` that updates a row leaves a column out of the update when the insert left it to the server, unless `DoUpdate` names it. A zero conflict column left to the server can't conflict, so the row is inserted.
 
 ### Timestamp stamping
 

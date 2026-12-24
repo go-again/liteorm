@@ -34,7 +34,12 @@ func TestPortGormContent(t *testing.T) {
 		{"Num", "primaryKey:false;autoIncrement:false;not null:false;unique:false", false, ""},
 		{"Made", "autoCreateTime:false;autoUpdateTime:milli", false, "made,autoupdatetime:milli"},
 		{"Part", "embedded:false", false, "part,embedded"},
-		{"Name", "not null;size:255;default:anon", false, "name,notnull,size:255,default:anon"},
+		{"Name", "not null;size:255;default:anon", false, "name,notnull,size:255,default:anon,omitzero"},
+		{"Name", "default:anon;size:9;omitzero:false", false, "name,default:anon,size:9"},
+		{"Name", "omitzero;default:null", false, "name,default:null,omitzero"},
+		{"Name", "default:;omitzero", false, "name,default:"},
+		{"Key", "default:gen_random_uuid()", false, "key,default:(gen_random_uuid()),omitzero"},
+		{"Key", "default:'f(x)'", false, "key,default:'f(x)',omitzero"},
 		{"Secret", "->:false;<-", false, "secret,writeonly"},
 		{"Token", "->:false;<-:create", false, "token,writeonly"},
 		{"Bio", "<-:false", false, "bio,readonly"},
@@ -62,13 +67,13 @@ func TestPortGormContent(t *testing.T) {
 		{"Tags", "column:tags;serializer:json", false, "tags,codec:json"},
 		{"Seen", "serializer:unixtime", false, "seen,codec:unixtime"},
 		{"Starts", "column:starts;type:datetime;tz:Europe/Berlin", false, "starts,type:datetime,tz:Europe/Berlin"},
-		{"Sep", `default:'a\;b'`, false, "sep,default:'a;b'"},
+		{"Sep", `default:'a\;b'`, false, "sep,default:'a;b',omitzero"},
 		{"Rule", `column:rule;check:rule <> 'x\;y';not null`, false, "rule,check:rule <> 'x;y',notnull"},
 		// A repeated option takes its last value, as gorm reads it; a serializer
 		// beats a codec; every index entry is an index of its own.
 		{"Num", "primaryKey;primaryKey:false", false, ""},
 		{"Num", "not null;not null:false;unique;unique:false", false, ""},
-		{"Name", "size:10;size:20;default:a;default:b", false, "name,size:20,default:b"},
+		{"Name", "size:10;size:20;default:a;default:b", false, "name,size:20,default:b,omitzero"},
 		{"Tags", "serializer:json;codec:gob", false, "tags,codec:json"},
 		{"Tags", "codec:gob;serializer:json;serializer:gob", false, "tags,codec:gob"},
 		{"Idx", "index:a;index:b", false, "idx,index:a,index:b"},
@@ -1623,6 +1628,21 @@ func TestRewriteTagBacktick(t *testing.T) {
 		})
 		if got.Get("json") != "n`x" || !strings.Contains(got.Get("orm")+got.Get("gorm"), "default:a`b") {
 			t.Errorf("%s reads back as %q", name, got)
+		}
+	}
+}
+
+// The ported default brings omitzero with it; an existing orm tag's own default keeps
+// its own meaning.
+func TestMergeOrmContentDefault(t *testing.T) {
+	for _, c := range []struct{ existing, ported, want string }{
+		{"name,size:9", "name,default:a,omitzero", "name,default:a,omitzero,size:9"},
+		{"name,default:b", "name,default:a,omitzero", "name,default:b"},
+		{"name,default:b,omitzero", "name,default:a,omitzero", "name,default:b,omitzero"},
+		{"name,omitzero:false", "name,default:a,omitzero", "name,default:a,omitzero:false"},
+	} {
+		if got := mergeOrmContent(c.existing, c.ported, true); got != c.want {
+			t.Errorf("%q with %q = %q, want %q", c.existing, c.ported, got, c.want)
 		}
 	}
 }

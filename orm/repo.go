@@ -10,7 +10,6 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
-	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/query"
@@ -351,6 +350,10 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope deletedScope, alias
 // rule is the same for every insert: Upsert, CreateInBatches, and Save and
 // FirstOrCreate when they insert.
 //
+// Every insert stores the column's default for a zero field with OmitZero (see Field)
+// and sets the field to it. A default only the server can compute is left out of the
+// INSERT and read back, by the primary key where the INSERT returns no row.
+//
 // When T has a hook-synced vector index (see SyncHooks), Create, Upsert, Update,
 // Updates, Save, Restore, ForceDelete and a hard Delete on a *liteorm.DB run the
 // hooks, the row's write and the sidecar's in one transaction, which Event.Sess
@@ -372,13 +375,13 @@ func (r *Repo[T]) Create(ctx context.Context, v *T) error {
 		return err
 	}
 	return r.withSidecars(ctx, s, []*T{v}, false, func(r *Repo[T]) error {
-		return r.insert(ctx, "Create", s, v, cols, nil)
+		return r.insert(ctx, "Create", s, v, cols, upsert{})
 	})
 }
 
 // insert writes v's columns cols as one row, updating the row it conflicts with
-// when conflict is set, between the create hooks.
-func (r *Repo[T]) insert(ctx context.Context, verb string, s *Schema, v *T, cols []string, conflict *sqlgen.Conflict) error {
+// when u is set, between the create hooks.
+func (r *Repo[T]) insert(ctx context.Context, verb string, s *Schema, v *T, cols []string, u upsert) error {
 	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
 	if err := fireBeforeCreate(ctx, ev); err != nil {
 		return err
@@ -386,13 +389,11 @@ func (r *Repo[T]) insert(ctx context.Context, verb string, s *Schema, v *T, cols
 	if err := r.checkRelations(verb, s, v); err != nil {
 		return err
 	}
-	setAutoTimes(s, v, true)
-	row, err := scan.EncodeValues(r.sess.Dialect(), v, cols)
+	w, err := r.insertValues(s, v, cols)
 	if err != nil {
 		return err
 	}
-	ins := sqlgen.Insert{Table: s.Table, Columns: cols, Rows: [][]any{row}, OnConflict: conflict}
-	if err := capture.Insert(ctx, r.sess, ins, v); err != nil {
+	if err := r.insertRow(ctx, s, v, w, u); err != nil {
 		return err
 	}
 	return fireAfterCreate(ctx, ev)

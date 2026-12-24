@@ -71,10 +71,15 @@ type Field struct {
 	IndexName     string // name of the first non-unique index the column is part of
 	HasDefault    bool   // the column declares a default (Default)
 	Default       string // the column default's SQL, when HasDefault
-	SoftDelete    bool   // the column is the model's soft-delete timestamp
-	AutoCreate    bool   // set to now() on Create when zero (autocreatetime)
-	AutoUpdate    bool   // set to now() on Create, Update, soft Delete and Restore (autoupdatetime)
-	Check         string // CHECK constraint expression, if any
+	// OmitZero: an insert whose value for the field is the zero value stores the
+	// column's default instead, and the field gets it. It is the omitzero option of
+	// an orm tag, and what a default in a gorm tag means unless the tag has
+	// omitzero:false. It is never set without a default or on an auto-increment key.
+	OmitZero   bool
+	SoftDelete bool   // the column is the model's soft-delete timestamp
+	AutoCreate bool   // set to now() on Create when zero (autocreatetime)
+	AutoUpdate bool   // set to now() on Create, Update, soft Delete and Restore (autoupdatetime)
+	Check      string // CHECK constraint expression, if any
 	// Readable, Creatable, Updatable and Writable are the field's read and write
 	// permissions (orm "readonly"/"writeonly", gorm "->"/"<-"). Reads leave a field
 	// that is not Readable at its zero value; filters on it stay valid. Creatable:
@@ -82,20 +87,21 @@ type Field struct {
 	// Save and FirstOrCreate) write it; Updatable: updates write it. Writable is
 	// Creatable || Updatable. CreateColumns and UpdateColumns also leave out an
 	// auto-increment column, and UpdateColumns a primary key, whatever these say.
-	Readable   bool
-	Creatable  bool
-	Updatable  bool
-	Writable   bool
-	Size       int               // text length ("size:"); 0 is the dialect's default, negative ("size:max") is no limit
-	NoMigrate  bool              // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
-	Codec      string            // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
-	createUnit scan.AutoTimeUnit // the unit an integer AutoCreate field is stamped in
-	updateUnit scan.AutoTimeUnit // the unit an integer AutoUpdate field is stamped in
-	sqlType    string            // explicit type override (orm/gorm "type:"), else dialect-derived
-	goType     reflect.Type      // the Go field's type
-	dialField  dialect.Field
-	indexDecls []indexDecl // index memberships from the tag, grouped by resolveIndexes
-	idxErr     error       // an index tag that can't be honoured, surfaced by resolveIndexes
+	Readable    bool
+	Creatable   bool
+	Updatable   bool
+	Writable    bool
+	Size        int               // text length ("size:"); 0 is the dialect's default, negative ("size:max") is no limit
+	NoMigrate   bool              // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
+	Codec       string            // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
+	createUnit  scan.AutoTimeUnit // the unit an integer AutoCreate field is stamped in
+	updateUnit  scan.AutoTimeUnit // the unit an integer AutoUpdate field is stamped in
+	sqlType     string            // explicit type override (orm/gorm "type:"), else dialect-derived
+	goType      reflect.Type      // the Go field's type
+	dialField   dialect.Field
+	indexDecls  []indexDecl // index memberships from the tag, grouped by resolveIndexes
+	zeroDefault zeroDefault // the parsed Default, when OmitZero
+	idxErr      error       // an index tag that can't be honoured, surfaced by resolveIndexes
 }
 
 // Relation is an association. For has-many/belongs-to, OwnerKey/TargetKey are the
@@ -400,6 +406,9 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 	if g, ok := scan.GenericTypeName(m.typeOverride, goType); ok {
 		goType, m.typeOverride = g, ""
 	}
+	if m.gormTag && goType == "string" {
+		m.def = gormTextDefault(m.def)
+	}
 	f := &Field{
 		GoName: sf.Name, Column: col, Index: idx,
 		PrimaryKey: ci.PK, AutoIncrement: ci.Auto, NotNull: notNull,
@@ -419,6 +428,9 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 			AutoIncrement: ci.Auto, Nullable: !notNull, Size: m.size, NoZone: ci.Zone != nil,
 		},
 	}
+	if m.omitZero && !f.AutoIncrement {
+		f.OmitZero, f.zeroDefault = true, parseZeroDefault(f)
+	}
 	s.Fields = append(s.Fields, f)
 	if f.PrimaryKey {
 		s.PKs = append(s.PKs, f)
@@ -427,6 +439,17 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		s.SoftDelete = f
 	}
 	return nil
+}
+
+// gormTextDefault returns the default v of a text column's gorm tag in the form an orm
+// tag gives it. GORM takes a value with parentheses in it for an expression, where the
+// orm tag needs parentheses around it.
+func gormTextDefault(v string) string {
+	t := strings.TrimSpace(v)
+	if strings.Contains(t, "(") && strings.Contains(t, ")") && t[0] != '(' && t[0] != '\'' {
+		return "(" + t + ")"
+	}
+	return v
 }
 
 // fieldPath names the field at index in t by its Go path through any embedded
@@ -507,6 +530,7 @@ func tableName(t reflect.Type) string { return scan.TableNameOf(t) }
 
 type fieldMeta struct {
 	notNull, softDelete, hasDef, noMigrate bool
+	omitZero, gormTag                      bool
 	autoCreate, autoUpdate                 autoTime
 	access                                 scan.Access
 	def, typeOverride, check               string
@@ -547,6 +571,8 @@ const sizeMax = "max"
 func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 	m := fieldMeta{access: scan.FieldAccess(sf)}
 	kind, opts := columnOptions(sf)
+	m.gormTag = kind == scan.TagGorm
+	m.omitZero = m.gormTag
 	for _, o := range opts {
 		switch o.Key {
 		case scan.OptNotNull:
@@ -555,6 +581,8 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 			m.softDelete = kind.Flag(o)
 		case scan.OptDefault:
 			m.hasDef, m.def = true, o.Value
+		case scan.OptOmitZero:
+			m.omitZero = kind.Flag(o)
 		case scan.OptType:
 			m.typeOverride = o.Value
 		case scan.OptSize:
@@ -594,6 +622,12 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 				m.noMigrate = true
 			}
 		}
+	}
+	if m.omitZero && strings.TrimSpace(m.def) == "" {
+		if !m.gormTag {
+			return m, fmt.Errorf("field %s: omitzero needs a default: to store for a zero value", sf.Name)
+		}
+		m.omitZero = false
 	}
 	m.indexes, m.indexErr = fieldIndexDecls(sf)
 	return m, nil

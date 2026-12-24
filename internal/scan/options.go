@@ -27,6 +27,7 @@ const (
 	OptIndex          OptKey = "index"
 	OptSoftDelete     OptKey = "soft_delete"
 	OptDefault        OptKey = "default"
+	OptOmitZero       OptKey = "omitzero" // an insert stores the default for a zero value
 	OptType           OptKey = "type"
 	OptSize           OptKey = "size"
 	OptCheck          OptKey = "check"
@@ -105,14 +106,14 @@ var flagOptions = map[OptKey]bool{
 	OptPK: true, OptAutoIncrement: true, OptNoAuto: true, OptNotNull: true,
 	OptUnique: true, OptUniqueIndex: true, OptIndex: true, OptSoftDelete: true,
 	OptAutoCreateTime: true, OptAutoUpdateTime: true, OptReadOnly: true,
-	OptWriteOnly: true, OptEmbedded: true, OptNoMigrate: true,
+	OptWriteOnly: true, OptEmbedded: true, OptNoMigrate: true, OptOmitZero: true,
 }
 
 // knownOptions is every canonical key the orm tag accepts.
 var knownOptions = map[OptKey]bool{
 	OptColumn: true, OptPK: true, OptAutoIncrement: true, OptNoAuto: true,
 	OptNotNull: true, OptUnique: true, OptUniqueIndex: true, OptIndex: true,
-	OptSoftDelete: true, OptDefault: true, OptType: true, OptSize: true,
+	OptSoftDelete: true, OptDefault: true, OptOmitZero: true, OptType: true, OptSize: true,
 	OptCheck: true, OptCodec: true, OptAutoCreateTime: true, OptAutoUpdateTime: true,
 	OptReadOnly: true, OptWriteOnly: true, OptEmbedded: true, OptEmbeddedPrefix: true,
 	OptNoMigrate: true, OptReadPerm: true, OptWritePerm: true, OptTZ: true,

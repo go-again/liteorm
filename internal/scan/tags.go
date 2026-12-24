@@ -517,7 +517,7 @@ var relationOptions = map[OptKey]bool{
 var columnOnlyOptions = map[OptKey]bool{
 	OptColumn: true, OptPK: true, OptAutoIncrement: true, OptNoAuto: true,
 	OptNotNull: true, OptUnique: true, OptUniqueIndex: true, OptIndex: true,
-	OptSoftDelete: true, OptDefault: true, OptType: true, OptSize: true,
+	OptSoftDelete: true, OptDefault: true, OptOmitZero: true, OptType: true, OptSize: true,
 	OptCheck: true, OptCodec: true, OptAutoCreateTime: true, OptAutoUpdateTime: true, OptTZ: true,
 }
 
