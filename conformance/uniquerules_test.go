@@ -88,14 +88,14 @@ func TestUniqueIndexRules(t *testing.T) {
 					t.Errorf("the migration does not say why it leaves the index:\n%s", up)
 				}
 				for name, opts := range map[string][]orm.MigrateOption{"default": nil, "replacing": {orm.WithReplaceChangedIndexes()}} {
-					log.warnings.Reset()
+					log.logged.Reset()
 					var reported []orm.IndexChange
 					opts = append(opts, orm.WithChangedIndexReport(func(ic orm.IndexChange) { reported = append(reported, ic) }))
 					if err := orm.AutoMigrate[urlItem](ctx, db, opts...); err != nil {
 						t.Fatalf("%s: %v", name, err)
 					}
-					if len(reported) != 1 || reported[0].Kept == "" || strings.Count(log.warnings.String(), c.property) != 2 { // the difference and the reason
-						t.Errorf("%s: reported %+v and logged %s", name, reported, log.warnings.String())
+					if len(reported) != 1 || reported[0].Kept == "" || strings.Count(log.logged.String(), c.property) != 2 { // the difference and the reason
+						t.Errorf("%s: reported %+v and logged %s", name, reported, log.logged.String())
 					}
 				}
 				if after := indexKeyRows(t, db, "url_item"); !slices.EqualFunc(after, before, equalRows) {

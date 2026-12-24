@@ -189,7 +189,8 @@ func (c *migrateConfig) recordOptErr(err error) {
 // model index's name but another definition is left in place and nothing is created
 // over it — no index is ever created under a name a live index holds. The table then keeps enforcing the live index, so AutoMigrate
 // logs one warning per such index on the session's logger, naming both indexes
-// and how they differ; WithChangedIndexReport hands each to a function,
+// and how they differ, or one line at Info where only the order of NULLs differs,
+// which changes no rule; WithChangedIndexReport hands each to a function,
 // WithReplaceChangedIndexes replaces it, Diff reports the pair and
 // GenerateMigration emits the SQL that replaces it.
 //
@@ -335,9 +336,13 @@ func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg mig
 		sess.Logger().LogAttrs(ctx, slog.LevelInfo, "orm: replaced a live index that differed from the model", c.logAttrs()...)
 	}
 	for _, c := range plan.changed {
-		sess.Logger().LogAttrs(ctx, slog.LevelWarn, "orm: a live index differs from the model and was left in place", c.logAttrs()...)
+		level := slog.LevelWarn
+		if c.nullOrderOnly {
+			level = slog.LevelInfo
+		}
+		sess.Logger().LogAttrs(ctx, level, "orm: a live index differs from the model and was left in place", c.logAttrs()...)
 		for _, fn := range cfg.changedIndexFuncs {
-			fn(c)
+			fn(c.IndexChange)
 		}
 	}
 	// Loud error if a LOB field is present but no provisioner is registered (the
@@ -366,8 +371,15 @@ type schemaPlan struct {
 	// sidecar that exists, which restore a missing sync trigger. They are no
 	// reason to take a lock.
 	refresh  []string
-	changed  []IndexChange // superseded live indexes left in place
+	changed  []keptIndex   // superseded live indexes left in place
 	replaced []IndexChange // superseded live indexes stmts replaces
+}
+
+// keptIndex is a superseded live index left in place.
+type keptIndex struct {
+	IndexChange
+	// nullOrderOnly: it enforces the model's rule, and only keeps NULLs elsewhere.
+	nullOrderOnly bool
 }
 
 // planSchema reads the catalog and plans, without changing anything, what s's
@@ -436,7 +448,7 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 	for _, c := range idx.changed {
 		change := c.change(s.Table, d)
 		if !cfg.replaceChangedIndexes || change.Kept != "" {
-			p.changed = append(p.changed, change)
+			p.changed = append(p.changed, keptIndex{change, c.nullOrderOnly(d)})
 			continue
 		}
 		stmts, _, err := replaceIndexSQL(d, c.live, c.spec)
@@ -652,6 +664,13 @@ type plannedIndex struct {
 // change describes a superseded pair on table.
 func (p plannedIndex) change(table string, d dialect.Dialect) IndexChange {
 	return IndexChange{Table: table, Live: p.info, Model: p.model, Difference: indexDifference(p.live, p.spec, syntaxOf(d)), Kept: keptBecause(d, p.live, p.spec)}
+}
+
+// nullOrderOnly reports whether the pair differs in the order of NULLs and nothing else.
+func (p plannedIndex) nullOrderOnly(d dialect.Dialect) bool {
+	live := p.live
+	live.Nulls = p.spec.Nulls
+	return !sameNullOrder(p.live.Nulls, p.spec.Nulls) && indexDifference(live, p.spec, syntaxOf(d)) == ""
 }
 
 // indexPlan is the outcome of comparing the model's indexes with the live

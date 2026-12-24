@@ -476,8 +476,8 @@ type ColumnChange struct {
 // (NULLS NOT DISTINCT) or, on Postgres, another order of NULLs than typed ORDER BY
 // terms ask for, or one with the model index's name but a different definition,
 // such as one of another kind than CREATE INDEX builds (see IndexInfo.Columns).
-// AutoMigrate leaves it in place and logs a warning, unless WithReplaceChangedIndexes
-// lets it replace the index.
+// AutoMigrate leaves it in place and logs a warning, or an Info line where only the
+// order of NULLs differs, unless WithReplaceChangedIndexes lets it replace the index.
 type IndexChange struct {
 	Table string    // the table both indexes are on
 	Live  IndexInfo // the index in the database

@@ -65,9 +65,9 @@ func (ixnBothSoft) TableName() string { return "ixn_both_soft" }
 // statementLog records what a handle does: the statements it executes, the last
 // query it runs, and its warnings.
 type statementLog struct {
-	execs    []string
-	query    liteorm.QueryEvent
-	warnings bytes.Buffer
+	execs  []string
+	query  liteorm.QueryEvent
+	logged bytes.Buffer // from Info up
 }
 
 func (l *statementLog) BeforeQuery(ctx context.Context, ev *liteorm.QueryEvent) context.Context {
@@ -83,7 +83,7 @@ func (l *statementLog) AfterQuery(context.Context, *liteorm.QueryEvent) {}
 
 // options makes a handle record into l.
 func (l *statementLog) options() []liteorm.Option {
-	h := slog.NewTextHandler(&l.warnings, &slog.HandlerOptions{Level: slog.LevelWarn})
+	h := slog.NewTextHandler(&l.logged, &slog.HandlerOptions{Level: slog.LevelInfo})
 	return []liteorm.Option{liteorm.WithObserver(l), liteorm.WithLogger(slog.New(h))}
 }
 
@@ -93,13 +93,13 @@ func wantSettled[T any](t *testing.T, db *liteorm.DB, log *statementLog) {
 	t.Helper()
 	ctx := context.Background()
 	log.execs = nil
-	log.warnings.Reset()
+	log.logged.Reset()
 	report := orm.WithChangedIndexReport(func(c orm.IndexChange) { t.Errorf("changed index reported: %+v", c) })
 	if err := orm.AutoMigrate[T](ctx, db, report); err != nil {
 		t.Fatalf("second AutoMigrate: %v", err)
 	}
-	if len(log.execs) > 0 || log.warnings.Len() > 0 {
-		t.Errorf("second AutoMigrate ran %q and logged:\n%s", log.execs, log.warnings.String())
+	if len(log.execs) > 0 || log.logged.Len() > 0 {
+		t.Errorf("second AutoMigrate ran %q and logged:\n%s", log.execs, log.logged.String())
 	}
 	ch, err := orm.Diff[T](ctx, db)
 	if err != nil || !ch.Empty() {

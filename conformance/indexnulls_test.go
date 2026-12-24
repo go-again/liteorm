@@ -129,7 +129,7 @@ func TestNullableIndexes(t *testing.T) {
 			if !db.Dialect().Features().Has(dialect.FeatDescendingIndex) {
 				clear(want) // the server builds a DESC column ascending, as the model's
 			}
-			log.warnings.Reset()
+			log.logged.Reset()
 			var got []string
 			err := orm.AutoMigrate[inuItem](ctx, db, orm.WithChangedIndexReport(func(c orm.IndexChange) {
 				got = append(got, c.Live.Name)
@@ -141,8 +141,20 @@ func TestNullableIndexes(t *testing.T) {
 			if err != nil || !slices.Equal(got, slices.Sorted(maps.Keys(want))) {
 				t.Fatalf("AutoMigrate reported %q, %v; want %v", got, err, want)
 			}
-			if n := strings.Count(log.warnings.String(), "level=WARN"); n != len(want) {
-				t.Errorf("%d warnings, want %d:\n%s", n, len(want), log.warnings.String())
+			// Another order of NULLs alone is no warning.
+			for line := range strings.Lines(log.logged.String()) {
+				for name, difference := range want {
+					level := "level=WARN"
+					if strings.HasPrefix(difference, "NULL order") {
+						level = "level=INFO"
+					}
+					if strings.Contains(line, "live_index="+name+" ") && !strings.Contains(line, level) {
+						t.Errorf("want %s for %s: %s", level, name, line)
+					}
+				}
+			}
+			if n := strings.Count(log.logged.String(), "live_index="); n != len(want) {
+				t.Errorf("%d lines, want %d:\n%s", n, len(want), log.logged.String())
 			}
 			up, down, err := orm.GenerateMigration[inuItem](ctx, db)
 			if err != nil {
