@@ -287,6 +287,12 @@ const (
 	// its own runs between SET IDENTITY_INSERT table ON and OFF (SQL Server).
 	// Elsewhere such a column takes a value like any other.
 	FeatIdentityInsert
+	// FeatSequentialSet: the assignments of a statement run one after another, so
+	// that an expression reads the new value of a column assigned before it (MySQL
+	// and MariaDB). Elsewhere every expression reads the row as it was before the
+	// statement. With this flag an assignment that is given a column to read is
+	// written before the assignment of that column.
+	FeatSequentialSet
 )
 
 // Has reports whether f includes all of the given feature bits.

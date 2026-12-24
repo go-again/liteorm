@@ -22,6 +22,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | (un-delete by hand) | `repo.Restore(ctx, &u)` |
 | `db.FirstOrCreate` / `FirstOrInit` | `repo.FirstOrCreate(ctx, &v, conds...)` / `repo.FirstOrInit(ctx, &v, conds...)` |
 | `clause.OnConflict{...}` upsert | `repo.Upsert(ctx, &v, query.OnConflict("col").DoUpdate("a", "b"))` |
+| `clause.OnConflict{DoUpdates: clause.Assignments(map[string]any{"n": gorm.Expr("t.n + EXCLUDED.n")})}` | `n := query.Col[int64]("n")`, then `query.OnConflict("col").Set(n.ToExpr("? + ?", n, n.Proposed()))`, one form for every backend |
 | `db.Preload("Posts")` | `orm.Load[User, Post](ctx, db, users, "Posts")` (one query, N+1-safe) |
 | `db.Preload("A.B")` | `orm.LoadPath[User](ctx, db, users, "A.B")` · or `orm.NewPreloader[User](db).With("A.B").Load(ctx, users)` |
 | `db.Model(&u).Association("Posts").Append(...)` | `rel, err := orm.Assoc[User, Post](db, "Posts", &u)` → `rel.Append`/`Replace`/`Delete`/`Clear`/`Count` |

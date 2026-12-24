@@ -146,37 +146,50 @@ func (s *sliceRowSource[T]) Err() error { return nil }
 // soft-deleted, the conflict target is limited to those live rows: the upsert
 // updates the live row, and a soft-deleted row with the same value is left
 // alone while a new row goes in.
+//
+// oc.Set assigns what isn't the proposed value of a column, such as a counter that
+// grows by it.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
 	if err := nilModel("Upsert", v); err != nil {
 		return err
 	}
-	cols := scan.CreateColumns[T]()
-	update := oc.Update
-	if oc.Action == UpsertDoUpdate {
-		updatable := scan.UpdateColumns[T]()
-		if len(update) == 0 {
-			update = slices.DeleteFunc(subtract(cols, oc.Columns), func(c string) bool { return !slices.Contains(updatable, c) })
-		} else if err := checkUpsertUpdate[T](update, cols, updatable); err != nil {
-			return err
-		}
-		if len(update) == 0 {
-			return fmt.Errorf("query: upsert has no columns to update")
-		}
-	}
-	row, err := scan.EncodeValues(r.sess.Dialect(), v, cols)
+	ins, err := r.upsert(oc)
 	if err != nil {
 		return err
 	}
-	ins := sqlgen.Insert{
-		Table:   tableName[T](),
-		Columns: cols,
-		Rows:    [][]any{row},
-		OnConflict: &sqlgen.Conflict{
-			Columns: oc.Columns, Update: update, Action: oc.Action,
-			SoftDeleteColumn: scan.LiveRowsConflictColumn(reflect.TypeFor[T](), oc.Columns),
-		},
+	row, err := scan.EncodeValues(r.sess.Dialect(), v, ins.Columns)
+	if err != nil {
+		return err
 	}
+	ins.Rows = [][]any{row}
 	return capture.Insert(ctx, r.sess, ins, v)
+}
+
+// upsert returns the INSERT of the upsert oc, without its rows.
+func (r *Repo[T]) upsert(oc OnConflictSpec) (sqlgen.Insert, error) {
+	cols, table := scan.CreateColumns[T](), tableName[T]()
+	ins := sqlgen.Insert{Table: table, Columns: cols}
+	set, err := conflictSet(oc.Assignments, table, scan.FieldsOf[T](), scan.UpdateColumns[T](), r.sess.Dialect())
+	if err != nil {
+		return ins, err
+	}
+	update := oc.Update
+	if oc.Action == UpsertDoUpdate {
+		updatable := scan.UpdateColumns[T]()
+		if len(update) == 0 && len(set) == 0 {
+			update = slices.DeleteFunc(subtract(cols, oc.Columns), func(c string) bool { return !slices.Contains(updatable, c) })
+		} else if err := checkUpsertUpdate[T](update, cols, updatable); err != nil {
+			return ins, err
+		}
+		if len(update)+len(set) == 0 {
+			return ins, fmt.Errorf("query: upsert has no columns to update")
+		}
+	}
+	ins.OnConflict = &sqlgen.Conflict{
+		Columns: oc.Columns, Update: update, Set: set, Action: oc.Action,
+		SoftDeleteColumn: scan.LiveRowsConflictColumn(reflect.TypeFor[T](), oc.Columns),
+	}
+	return ins, nil
 }
 
 // checkUpsertUpdate rejects an explicit upsert update column whose field's
@@ -307,24 +320,41 @@ const (
 )
 
 // OnConflictSpec describes an upsert conflict target and what to do on a
-// conflict. Build it with OnConflict and DoUpdate or DoNothing. Update applies
-// to UpsertDoUpdate only: a spec with UpsertDoNothing and update columns is an
-// error from Upsert.
+// conflict. Build it with OnConflict and DoUpdate, Set or DoNothing. Update and
+// Assignments apply to UpsertDoUpdate only: a spec with UpsertDoNothing and either of
+// them is an error from Upsert.
 type OnConflictSpec struct {
-	Columns []string     // the conflict-target columns, each one the insert writes
-	Update  []string     // the columns to overwrite; empty for the default set
-	Action  UpsertAction // what to do with a conflicting row
+	Columns     []string     // the conflict-target columns, each one the insert writes
+	Update      []string     // the columns to overwrite; empty for the default set, or for none when there are Assignments
+	Assignments []Assignment // what else to change in the existing row; see Set
+	Action      UpsertAction // what to do with a conflicting row
 }
 
 // OnConflict names the conflict-target columns. Chain DoUpdate to pick the
-// columns to overwrite, or DoNothing to ignore the conflicting row; with neither,
-// every written column that is not a conflict column is updated (Repo.Upsert
+// columns to overwrite, Set to assign other values, or DoNothing to ignore the
+// conflicting row; with none of them, every written column that is not a conflict column is updated (Repo.Upsert
 // also skips a column its field's permissions keep out of updates).
 func OnConflict(cols ...string) OnConflictSpec { return OnConflictSpec{Columns: cols} }
 
-// DoUpdate sets the columns to overwrite on conflict.
+// DoUpdate sets the columns to overwrite on conflict with the values the insert
+// proposes.
 func (o OnConflictSpec) DoUpdate(cols ...string) OnConflictSpec {
 	o.Update = cols
+	return o
+}
+
+// Set adds assignments to make in the existing row on conflict, each built from a
+// typed column as for UpdateBuilder.Set. Inc and Dec change the existing value, and
+// Column.Proposed names the one the insert proposes in an expression:
+//
+//	hits := query.Col[int64]("hits")
+//	query.OnConflict("day", "page").Set(hits.ToExpr("? + ?", hits, hits.Proposed()))
+//
+// Only the columns assigned change, with those of DoUpdate if it is chained too; a
+// column that both name is an error. A column that updates don't write, by its
+// field's permissions or as a key the database assigns, is an error as well.
+func (o OnConflictSpec) Set(assignments ...Assignment) OnConflictSpec {
+	o.Assignments = slices.Concat(o.Assignments, assignments)
 	return o
 }
 
@@ -333,7 +363,7 @@ func (o OnConflictSpec) DoUpdate(cols ...string) OnConflictSpec {
 // it renders a no-op ON DUPLICATE KEY UPDATE; on SQL Server, a MERGE with no WHEN
 // MATCHED arm. A skipped insert returns no generated key.
 func (o OnConflictSpec) DoNothing() OnConflictSpec {
-	o.Update = nil
+	o.Update, o.Assignments = nil, nil
 	o.Action = UpsertDoNothing
 	return o
 }

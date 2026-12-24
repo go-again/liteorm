@@ -18,7 +18,8 @@ func (d noUpsertDialect) Features() dialect.Feature {
 // TestUpsertUnsupported: an upsert on a dialect with no upsert syntax is an
 // error naming the dialect that matches liteorm.ErrUnsupported.
 func TestUpsertUnsupported(t *testing.T) {
-	_, err := appendUpsert(nil, noUpsertDialect{SQLite}, &Conflict{Columns: []string{"id"}})
+	n := 1
+	_, _, err := Insert{OnConflict: &Conflict{Columns: []string{"id"}}}.appendUpsert(nil, noUpsertDialect{SQLite}, &n, nil)
 	if want := `liteorm: dialect "sqlite" has no upsert support`; err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %q", err, want)
 	}

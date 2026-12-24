@@ -4,13 +4,16 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 
 	"liteorm.org/dialect"
+	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 )
 
-// Assignment is one column assignment of an UPDATE, for UpdateBuilder.Set. Build
+// Assignment is one column assignment of an UPDATE, for UpdateBuilder.Set, or of
+// the update an upsert makes on a conflict, for OnConflictSpec.Set. Build
 // it from a typed column, Col or a generated one: To sets a value, ToNull sets
 // NULL, ToExpr sets an SQL expression, and Inc and Dec change a number in place.
 //
@@ -53,6 +56,18 @@ func (c Column[V]) ToNull() Assignment { return c.assign(assignNull, nil) }
 // ToExpr("price * ?", 1.1), or, with UpdateBuilder.From, ToExpr("src.price").
 // The expression and args are used as written: no codec applies and no type is
 // checked.
+//
+// A column among args is written into the expression as its name instead of being
+// bound: Col[int64]("total").ToExpr("? * ?", qty, price), where qty and price are
+// columns. It is the value of the row before the statement, on every backend and
+// whatever the order of the assignments. In an upsert, Column.Proposed is the value
+// the insert would have stored:
+//
+//	hits.ToExpr("? + ?", hits, hits.Proposed())
+//
+// Name the columns of an upsert's expression this way. In the text itself a bare
+// name is ambiguous on some backends, and MySQL and MariaDB read there the new value
+// of a column that an earlier assignment has set.
 func (c Column[V]) ToExpr(sql string, args ...any) Assignment {
 	a := c.assign(assignExpr, nil)
 	a.sql, a.args = sql, args
@@ -67,22 +82,72 @@ func (c Column[V]) Inc(by V) Assignment { return c.assign(assignInc, by) }
 // Dec subtracts by from the column (col = col - by), as Inc adds it.
 func (c Column[V]) Dec(by V) Assignment { return c.assign(assignDec, by) }
 
+// ProposedColumn is a column of the row an upsert would have inserted, had it not
+// met an existing one. Build it with Column.Proposed and pass it to Column.ToExpr in
+// an assignment of OnConflictSpec.Set. Anywhere else it is an error.
+type ProposedColumn struct{ col colRef }
+
+// Proposed is the value that the insert of an upsert proposes for the column. In
+// OnConflictSpec.Set, the column itself is the value of the existing row:
+//
+//	hits.ToExpr("? + ?", hits, hits.Proposed())
+//
+// To store the proposed value as it is, name the column in OnConflictSpec.DoUpdate.
+// The insert must write the column.
+func (c Column[V]) Proposed() ProposedColumn { return ProposedColumn{c.colRef} }
+
+// asRef returns r as an argument that names the column in an expression.
+func (r colRef) asRef() (ref sqlgen.ColumnRef, col colRef) {
+	return sqlgen.ColumnRef{Table: r.tbl, Column: r.name}, r
+}
+
+func (p ProposedColumn) asRef() (ref sqlgen.ColumnRef, col colRef) {
+	return sqlgen.ColumnRef{Table: p.col.tbl, Column: p.col.name, Proposed: true}, p.col
+}
+
+// exprArgs returns args with each column in them, a Column or a ProposedColumn, as a
+// reference to it, checked against the
+// fields of the model of table.
+func exprArgs(args []any, table string, fields scan.Fields) ([]any, error) {
+	var out []any
+	for i, a := range args {
+		c, ok := a.(interface {
+			asRef() (sqlgen.ColumnRef, colRef)
+		})
+		if !ok {
+			continue
+		}
+		ref, col := c.asRef()
+		if !col.unvalidated && !fields.Has(col.name) {
+			return nil, unknownColumn(col.name, table)
+		}
+		if out == nil {
+			out = slices.Clone(args)
+		}
+		out[i] = ref
+	}
+	if out == nil {
+		return args, nil
+	}
+	return out, nil
+}
+
 func (c Column[V]) assign(kind assignKind, v any) Assignment {
 	return Assignment{col: c.colRef, kind: kind, typ: reflect.TypeFor[V](), val: v}
 }
 
-// clause resolves a against T, whose fields are given, for an UPDATE of table.
-func clause[T any](a *Assignment, table string, fields scan.Fields, d dialect.Dialect) (sqlgen.SetClause, error) {
+// clause resolves a, for an update of table, against the fields of its model.
+func clause(a *Assignment, table string, fields scan.Fields, d dialect.Dialect) (sqlgen.SetClause, error) {
 	set := sqlgen.SetClause{Column: a.col.name}
 	if a.kind == 0 {
 		return set, errors.New("query: empty Assignment: build one from a column, as in Col[string](\"name\").To(\"x\")")
 	}
 	if a.col.tbl != "" && a.col.tbl != table {
-		return set, fmt.Errorf("query: an UPDATE of %q cannot assign column %q of %q", table, a.col.name, a.col.tbl)
+		return set, fmt.Errorf("query: an update of %q cannot assign column %q of %q", table, a.col.name, a.col.tbl)
 	}
 	f, ok := fields.Of(a.col.name)
 	if !ok && !a.col.unvalidated {
-		return set, unknownColErr[T](a.col.name)
+		return set, unknownColumn(a.col.name, table)
 	}
 	var err error
 	switch a.kind {
@@ -92,14 +157,16 @@ func clause[T any](a *Assignment, table string, fields scan.Fields, d dialect.Di
 		if a.sql == "" {
 			return set, fmt.Errorf("query: ToExpr on column %q of table %q has no expression", a.col.name, table)
 		}
-		set.SQL, set.Args = a.sql, a.args
+		set.SQL = a.sql
+		set.Args, err = exprArgs(a.args, table, fields)
 	case assignInc, assignDec:
 		if err = checkNumeric(a, f, table); err == nil {
-			op := " + ?"
+			set.SQL = "? + ?"
 			if a.kind == assignDec {
-				op = " - ?"
+				set.SQL = "? - ?"
 			}
-			set.SQL, set.Args = a.col.sql(d)+op, []any{a.val}
+			ref, _ := a.col.asRef()
+			set.Args = []any{ref, a.val}
 		}
 	default:
 		if a.col.unvalidated {
@@ -146,4 +213,26 @@ func describe(a *Assignment) string {
 		return "NULL"
 	}
 	return a.typ.String()
+}
+
+func init() {
+	capture.SetConflictSet(func(assignments any, table string, fields scan.Fields, updatable []string, d dialect.Dialect) ([]sqlgen.SetClause, error) {
+		return conflictSet(assignments.([]Assignment), table, fields, updatable, d)
+	})
+}
+
+// conflictSet resolves set, what an upsert into table assigns on a conflict, against
+// the fields of its model, of which updates may write the columns updatable.
+func conflictSet(set []Assignment, table string, fields scan.Fields, updatable []string, d dialect.Dialect) ([]sqlgen.SetClause, error) {
+	out := make([]sqlgen.SetClause, len(set))
+	for i := range set {
+		var err error
+		if out[i], err = clause(&set[i], table, fields, d); err != nil {
+			return nil, err
+		}
+		if col := set[i].col; !col.unvalidated && !slices.Contains(updatable, col.name) {
+			return nil, fmt.Errorf("query: upsert on %q cannot update column %q: it is a key the database assigns, or its field is not updatable", table, col.name)
+		}
+	}
+	return out, nil
 }

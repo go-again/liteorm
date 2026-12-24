@@ -65,3 +65,33 @@ func TestRepoUpsertDoNothingWithUpdateColumns(t *testing.T) {
 		t.Errorf("statements ran: %q", fs.queries)
 	}
 }
+
+// TestOnConflictSet: Set adds to the assignments of a copy of the spec, limits the
+// update to them and the DoUpdate columns, and DoNothing drops them.
+func TestOnConflictSet(t *testing.T) {
+	ctx := context.Background()
+	age := Col[int]("age")
+	base := OnConflict("name").Set(age.Inc(1))
+	first, second := base.Set(Col[string]("email").To("a")), base.Set(Col[string]("email").To("b"))
+	for _, c := range []struct {
+		oc   OnConflictSpec
+		want string
+	}{
+		{base, `DO UPDATE SET "age" = "users"."age" + ?`},
+		{first, `DO UPDATE SET "age" = "users"."age" + ?, "email" = ?`},
+		{base.DoUpdate("email"), `DO UPDATE SET "email" = EXCLUDED."email", "age" = "users"."age" + ?`},
+		{base.DoNothing(), `DO NOTHING`},
+	} {
+		f := &fakeSession{d: sqlgen.SQLite, affected: 1}
+		if err := NewRepo[tuser](f).Upsert(ctx, &tuser{Name: "x"}, c.oc); err != nil {
+			t.Errorf("%s: %v", c.want, err)
+			continue
+		}
+		if len(f.queries) != 1 || !strings.Contains(f.queries[0], c.want) {
+			t.Errorf("got  %q\nwant %s", f.queries, c.want)
+		}
+	}
+	if first.Assignments[1].val != "a" || second.Assignments[1].val != "b" {
+		t.Error("two specs built from one share their assignments")
+	}
+}

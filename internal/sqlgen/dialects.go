@@ -672,7 +672,8 @@ func (d mysqlDialect) Features() dialect.Feature {
 		dialect.FeatCreateTableIfNotExists | dialect.FeatRecursiveKeyword | dialect.FeatDropIndexOnTable |
 		dialect.FeatAddColumnKeyword | dialect.FeatOffsetRequiresLimit |
 		dialect.FeatHashComment | dialect.FeatExecutableComment | dialect.FeatAlterTableIndexes |
-		dialect.FeatCompoundRowLock | dialect.FeatIntegerAvgIsDecimal | dialect.FeatIndexPrefixLength
+		dialect.FeatCompoundRowLock | dialect.FeatIntegerAvgIsDecimal | dialect.FeatIndexPrefixLength |
+		dialect.FeatSequentialSet
 	if !d.NoFunctionalIndexes {
 		f |= dialect.FeatFunctionalIndex
 	}

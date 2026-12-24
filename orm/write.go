@@ -10,6 +10,7 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
+	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/query"
@@ -134,8 +135,11 @@ func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T
 // auto timestamps. Because it is one statement, the hooks fire the same way
 // whether the row is inserted or updated. A generated key is read back where the
 // dialect supports it. Narrow the update with OnConflict(cols...).DoUpdate(cols...)
-// to preserve a column like created_at. A nil v is an error, and so is a relation
-// field that Create would refuse.
+// to preserve a column like created_at, and assign another value than the proposed
+// one, such as a counter that grows by it, with Set: it changes only the columns it
+// assigns, with those of DoUpdate, whatever Select or Omit say, so name an
+// autoupdatetime column in DoUpdate to write it too. A nil v is an error, and so is
+// a relation field that Create would refuse.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) error {
 	if err := nilModel("Upsert", v); err != nil {
 		return err
@@ -148,17 +152,30 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 	if err != nil {
 		return err
 	}
-	conflict, err := upsertConflict[T](cols, createOnlyColumns(s), oc)
+	u, err := r.upsert("Upsert", s, cols, oc)
 	if err != nil {
 		return err
 	}
-	conflict.SoftDeleteColumn = liveRowsConflictColumn(s, oc.Columns)
 	if err := r.checkRelations("Upsert", s, v); err != nil {
 		return err
 	}
 	return r.withSidecars(ctx, s, []*T{v}, false, func(r *Repo[T]) error {
-		return r.insert(ctx, "Upsert", s, v, cols, upsert{conflict, len(oc.Update) > 0})
+		return r.insert(ctx, "Upsert", s, v, cols, u)
 	})
+}
+
+// upsert returns how an insert of the columns cols treats a conflicting row under
+// oc. verb names the caller in an error.
+func (r *Repo[T]) upsert(verb string, s *Schema, cols []string, oc query.OnConflictSpec) (upsert, error) {
+	conflict, err := upsertConflict[T](verb, cols, createOnlyColumns(s), oc)
+	if err != nil {
+		return upsert{}, err
+	}
+	if conflict.Set, err = capture.ConflictSet[T](oc.Assignments, s.Table, r.sess.Dialect()); err != nil {
+		return upsert{}, err
+	}
+	conflict.SoftDeleteColumn = liveRowsConflictColumn(s, oc.Columns)
+	return upsert{conflict, len(oc.Update)+len(oc.Assignments) > 0}, nil
 }
 
 func init() {
@@ -190,31 +207,38 @@ func liveRowsConflictColumn(s *Schema, cols []string) string {
 }
 
 // upsertConflict resolves oc against the written columns: a DoNothing spec
-// takes no update columns, an explicit update list must be a subset of them
-// naming no create-only column, and the default update list is every written
-// column that is neither a conflict column nor create-only.
-func upsertConflict[T any](cols, createOnly []string, oc query.OnConflictSpec) (*sqlgen.Conflict, error) {
+// takes no update columns or assignments, an explicit update list must be a subset
+// of them naming no create-only column, and the default update list is every written
+// column that is neither a conflict column nor create-only, or none when oc has
+// assignments, which are left to the caller. verb names the caller in an error.
+func upsertConflict[T any](verb string, cols, createOnly []string, oc query.OnConflictSpec) (*sqlgen.Conflict, error) {
 	c := &sqlgen.Conflict{Columns: oc.Columns, Action: oc.Action}
 	switch oc.Action {
 	case query.UpsertDoUpdate:
 	case query.UpsertDoNothing:
 		if len(oc.Update) > 0 {
-			return nil, fmt.Errorf("orm: Upsert on %T: DoNothing takes no update columns, got %q", *new(T), oc.Update)
+			return nil, fmt.Errorf("orm: %s on %T: DoNothing takes no update columns, got %q", verb, *new(T), oc.Update)
+		}
+		if len(oc.Assignments) > 0 {
+			return nil, fmt.Errorf("orm: %s on %T: DoNothing takes no assignments, got %d", verb, *new(T), len(oc.Assignments))
 		}
 		return c, nil
 	default:
-		return nil, fmt.Errorf("orm: Upsert on %T: unknown upsert action %d", *new(T), oc.Action)
+		return nil, fmt.Errorf("orm: %s on %T: unknown upsert action %d", verb, *new(T), oc.Action)
 	}
 	if len(oc.Update) > 0 {
 		for _, u := range oc.Update {
 			if !slices.Contains(cols, u) {
-				return nil, fmt.Errorf("orm: Upsert on %T: update column %q is not written (unknown, readonly, auto-increment, or excluded by Select/Omit)", *new(T), u)
+				return nil, fmt.Errorf("orm: %s on %T: update column %q is not written (unknown, readonly, auto-increment, or excluded by Select/Omit)", verb, *new(T), u)
 			}
 			if slices.Contains(createOnly, u) {
-				return nil, fmt.Errorf("orm: Upsert on %T: update column %q is written on create only", *new(T), u)
+				return nil, fmt.Errorf("orm: %s on %T: update column %q is written on create only", verb, *new(T), u)
 			}
 		}
 		c.Update = oc.Update
+		return c, nil
+	}
+	if len(oc.Assignments) > 0 {
 		return c, nil
 	}
 	for _, col := range cols {
@@ -223,7 +247,7 @@ func upsertConflict[T any](cols, createOnly []string, oc query.OnConflictSpec) (
 		}
 	}
 	if len(c.Update) == 0 {
-		return nil, fmt.Errorf("orm: Upsert on %T has no columns to update", *new(T))
+		return nil, fmt.Errorf("orm: %s on %T has no columns to update", verb, *new(T))
 	}
 	return c, nil
 }

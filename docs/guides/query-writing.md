@@ -62,6 +62,17 @@ restock := Product{Name: "USB Cable", Category: "electronics", Price: 8.49, Stoc
 err := repo.Upsert(ctx, &restock, query.OnConflict("name").DoUpdate("stock", "price"))
 ```
 
+To store something other than the proposed value, chain `.Set(...)` with the [assignments](#multi-row-update-and-delete) of a multi-row `Update`. In an expression, a column passed as an argument is the value of the existing row, and its `.Proposed()` the value the insert would have stored, so a counter adds up without any backend's own SQL for the two rows:
+
+```go
+hits := query.Col[int64]("hits")
+err := repo.Upsert(ctx, &hour, query.OnConflict("day", "page").
+	DoUpdate("seen_at").                              // the proposed value
+	Set(hits.ToExpr("? + ?", hits, hits.Proposed()))) // the existing one plus the proposed one
+```
+
+Only the columns that `Set` and `DoUpdate` name change; naming one in both is an error, and so is assigning a column that updates don't write, by its permissions or as a key the database assigns. `Inc` and `Dec` change the existing value by a fixed number. Pass the columns of an expression as arguments rather than writing their names into the text: a bare name is ambiguous on Postgres, and MySQL reads there the new value of a column set earlier in the list.
+
 To *ignore* a conflicting row instead of updating it — the typed form of `INSERT OR IGNORE`, and the canonical SQL `ON CONFLICT DO NOTHING` — chain `.DoNothing()`. It is portable: a no-op `ON DUPLICATE KEY UPDATE` on MySQL, a `MERGE` with no matched arm on SQL Server. A skipped insert returns no generated key. The spec records the choice in its `Action` field, `query.UpsertDoUpdate` (the default) or `query.UpsertDoNothing`; a spec built by hand with `UpsertDoNothing` and update columns is an error from `Upsert`.
 
 ```go
@@ -93,7 +104,7 @@ An assignment comes from the same typed column token as a predicate, and one `Se
 | --- | --- |
 | `.To(v)` | the value `v`, of the column's `V`; a field with a [codec](field-codecs.md) stores it encoded, exactly as an insert does |
 | `.ToNull()` | NULL |
-| `.ToExpr("price * ?", 1.1)` | a raw SQL expression with `?` markers; neither the expression nor its arguments are checked |
+| `.ToExpr("price * ?", 1.1)` | a raw SQL expression with `?` markers; neither the expression nor its arguments are checked. A column token as an argument, `total.ToExpr("? * ?", qty, price)`, is written as the column's quoted name and checked against the model |
 | `.Inc(n)` / `.Dec(n)` | its value plus or minus `n`, computed in the database, so concurrent updates don't lose one another's change |
 
 ```go
@@ -107,6 +118,8 @@ _, err := query.Update[Product](db).
 ```
 
 Each assignment is checked against the model before any SQL runs: the column must be a field an update may write, `V` must [fit the field's type](query-reading.md#the-value-type), `Inc` and `Dec` need a numeric field, and `ToNull` needs one that can hold NULL (a pointer, a `sql.Null*` or other `sql.Scanner` type, a slice, a map) and isn't in the primary key. For a nullable column behind a field that can't hold NULL, `ToExpr("NULL")` writes one anyway; the model then can't read that row back.
+
+A column passed to `ToExpr` as an argument, and the one `Inc` and `Dec` change, is the value from before the statement, whatever the order of the assignments. MySQL and MariaDB run them one after another, so there LiteORM puts an expression that reads a column before the assignment of that column; two assignments that read each other's column, a swap, are an error matching `liteorm.ErrUnsupported` there. In the text of an expression a name means what the backend takes it for.
 
 For a correlated DELETE, scope it with a subquery predicate (`InQuery` / `Exists`) — portable across every dialect. See [joins & subqueries](query-joins.md).
 

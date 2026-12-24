@@ -258,8 +258,10 @@ func unknownCol[T any](fields scan.Fields, cols ...string) error {
 	return nil
 }
 
-func unknownColErr[T any](col string) error {
-	return fmt.Errorf("query: unknown column %q on table %q", col, tableName[T]())
+func unknownColErr[T any](col string) error { return unknownColumn(col, tableName[T]()) }
+
+func unknownColumn(col, table string) error {
+	return fmt.Errorf("query: unknown column %q on table %q", col, table)
 }
 
 // clauseExpr renders an Expr used in a GROUP BY / DISTINCT ON position (a

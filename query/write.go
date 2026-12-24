@@ -78,7 +78,7 @@ func (u *UpdateBuilder[T]) resolved() (sqlgen.Update, error) {
 	up.Set = make([]sqlgen.SetClause, len(u.set))
 	for i := range u.set {
 		var err error
-		if up.Set[i], err = clause[T](&u.set[i], up.Table, fields, d); err != nil {
+		if up.Set[i], err = clause(&u.set[i], up.Table, fields, d); err != nil {
 			return up, err
 		}
 	}
