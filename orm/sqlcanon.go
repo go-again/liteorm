@@ -19,6 +19,10 @@ const (
 	// escapeStrings reads E'…' as a string in which a backslash escapes the next
 	// character (dialect.FeatEscapeString).
 	escapeStrings
+	// backslashEscapes reads a backslash in a '…' string as an escape of the
+	// next character, so the literal is compared by its value
+	// (dialect.FeatBackslashEscapes).
+	backslashEscapes
 	// foldUnquoted, a syntax without foldAll, folds an unquoted identifier to lower
 	// case and keeps a quoted one as it is: "Name" and name are different columns
 	// (dialect.FeatFoldsUnquotedIdentifiers).
@@ -33,6 +37,9 @@ func syntaxOf(d dialect.Dialect) sqlSyntax {
 	}
 	if d.Features().Has(dialect.FeatEscapeString) {
 		syn |= escapeStrings
+	}
+	if d.Features().Has(dialect.FeatBackslashEscapes) {
+		syn |= backslashEscapes
 	}
 	return syn
 }
@@ -79,12 +86,18 @@ func oneExpression(d dialect.Dialect, s string) bool {
 	if d.Features().Has(dialect.FeatBracketQuote) {
 		quotes['['] = ']'
 	}
+	backslashes := d.Features().Has(dialect.FeatBackslashEscapes)
 	depth := 0
 	for i := 0; i < len(s); i++ {
 		if end, ok := quotes[s[i]]; ok {
+			escapes := backslashes && end != '`' // a backslash escapes in a '…' or "…" string
 			for i++; ; i++ {
 				if i >= len(s) {
 					return false // an unterminated quote
+				}
+				if escapes && s[i] == '\\' {
+					i++
+					continue
 				}
 				if s[i] != end {
 					continue
@@ -147,6 +160,11 @@ func tokenizeSQL(s string, syn sqlSyntax) []sqlTok {
 		var b strings.Builder
 		j := i + 1
 		for ; j < len(s); j++ {
+			if closeCh == '"' && syn&backslashEscapes != 0 && s[j] == '\\' && j+1 < len(s) {
+				b.WriteString(s[j : j+2]) // where "…" is a string, \" does not close it
+				j++
+				continue
+			}
 			if s[j] == closeCh {
 				if j+1 < len(s) && s[j+1] == closeCh {
 					b.WriteByte(closeCh)
@@ -163,6 +181,14 @@ func tokenizeSQL(s string, syn sqlSyntax) []sqlTok {
 		c := s[i]
 		switch {
 		case c == ' ' || c >= '\t' && c <= '\r':
+		case c == '\'' && syn&backslashEscapes != 0:
+			if v, end, ok := backslashString(s, i); ok {
+				out = append(out, sqlTok{s: sqlLiteral(v), lit: true})
+				i = end
+				continue
+			}
+			out = append(out, sqlTok{s: s[i:], lit: true}) // a literal left open
+			i = len(s)
 		case c == '\'':
 			_, j := quoted(i, '\'')
 			out = append(out, sqlTok{s: s[i:min(j+1, len(s))], lit: true})
@@ -207,6 +233,44 @@ func tokenizeSQL(s string, syn sqlSyntax) []sqlTok {
 		}
 	}
 	return out
+}
+
+// sqlLiteral is the standard literal of v, '…' with each quote doubled.
+func sqlLiteral(v string) string { return "'" + strings.ReplaceAll(v, "'", "''") + "'" }
+
+// backslashString decodes the string literal that opens at the quote s[i] under
+// backslash escapes (MySQL), and returns its value and the position of its
+// closing quote; ok is false for a literal left open. A doubled quote is a
+// quote; \0, \b, \n, \r, \t and \Z are NUL, backspace, line feed, carriage
+// return, tab and Ctrl-Z; \% and \_ keep their backslash, as LIKE reads them;
+// any other escaped character stands for itself.
+func backslashString(s string, i int) (value string, end int, ok bool) {
+	var b strings.Builder
+	for i++; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\'':
+			if i+1 >= len(s) || s[i+1] != '\'' {
+				return b.String(), i, true
+			}
+			i++ // a doubled quote is part of the text
+			b.WriteByte(c)
+		case c != '\\':
+			b.WriteByte(c)
+		case i+1 >= len(s):
+			return "", 0, false
+		default:
+			i++
+			if k := strings.IndexByte("0bnrtZ", s[i]); k >= 0 {
+				b.WriteByte("\x00\b\n\r\t\x1a"[k])
+			} else {
+				if s[i] == '%' || s[i] == '_' {
+					b.WriteByte('\\')
+				}
+				b.WriteByte(s[i])
+			}
+		}
+	}
+	return "", 0, false
 }
 
 // escapeString decodes the string that opens at the quote s[i] of an E'…'

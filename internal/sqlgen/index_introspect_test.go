@@ -75,7 +75,7 @@ func TestIndexDefinitionsKeyOrder(t *testing.T) {
 // sqlgen.MySQL reads STATISTICS.EXPRESSION only on a server that has it.
 func TestMySQLIndexDefinitionsQueryVariants(t *testing.T) {
 	modern := sqlgen.MySQL.(dialect.IndexDefinitionIntrospector).IndexDefinitionsQuery("t")
-	if !strings.Contains(modern, "expression AS expr") {
+	if !strings.Contains(modern, "(expression, CHAR(92, 92 USING utf8mb4)") || !strings.Contains(modern, ") AS expr,") {
 		t.Errorf("sqlgen.MySQL query should read EXPRESSION:\n%s", modern)
 	}
 	legacy := sqlgen.MySQLWithoutFunctionalIndexes.(dialect.IndexDefinitionIntrospector).IndexDefinitionsQuery("t")

@@ -770,12 +770,13 @@ func (mysqlDialect) IndexesQuery(table string) string {
 
 // IndexDefinitionsQuery reads information_schema.statistics. MySQL has no
 // partial indexes (pred is always NULL); a functional key part has a NULL
-// column and its text in EXPRESSION. A UNIQUE constraint is an ordinary unique
+// column and its text in EXPRESSION, decoded by mysqlExpressionText. A UNIQUE
+// constraint is an ordinary unique
 // index here, so cons is 0. On a server without functional indexes there is no
 // EXPRESSION column, and expr is always NULL. A FULLTEXT, SPATIAL or VECTOR index
 // has options the catalog doesn't tell, such as a parser.
 func (d mysqlDialect) IndexDefinitionsQuery(table string) string {
-	expr := "expression"
+	expr := mysqlExpressionText("expression")
 	if d.NoFunctionalIndexes {
 		expr = "NULL"
 	}
@@ -789,6 +790,26 @@ FROM information_schema.statistics
 WHERE table_schema = DATABASE() AND table_name = ` + mysqlLit(table) + ` AND index_name <> 'PRIMARY'
 ORDER BY index_name, seq_in_index`
 }
+
+// mysqlExpressionText is the SQL of the functional key part col holds:
+// information_schema.STATISTICS.EXPRESSION reports it escaped as the body of a
+// string literal, with a backslash before each backslash, quote, line feed and
+// carriage return, whatever sql_mode says. The escapes are undone with the
+// characters spelled CHAR(…), since what a backslash means in a literal depends
+// on sql_mode, and an escaped backslash is held as a NUL, which an expression
+// never holds, until the others are undone.
+func mysqlExpressionText(col string) string {
+	char := func(codes string) string { return "CHAR(" + codes + " USING utf8mb4)" }
+	held := char("0")
+	for _, r := range [][2]string{
+		{char("92, 92"), held}, {char("92, 39"), "''''"}, {char("92, 34"), `'"'`},
+		{char("92, 110"), char("10")}, {char("92, 114"), char("13")}, {held, char("92")},
+	} {
+		col = "REPLACE(" + col + ", " + r[0] + ", " + r[1] + ")"
+	}
+	return col
+}
+
 func (mysqlDialect) ForeignKeyColumnsQuery(table string) string {
 	return `SELECT column_name AS col FROM information_schema.key_column_usage
 WHERE table_schema = DATABASE() AND table_name = ` + mysqlLit(table) + ` AND referenced_table_name IS NOT NULL`

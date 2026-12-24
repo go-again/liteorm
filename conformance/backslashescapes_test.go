@@ -30,7 +30,19 @@ type backslashSession struct {
 // backslashSessions opens each MySQL and MariaDB server whose DSN is set twice:
 // as the DSN says, and with the DSN parameter sql_mode adding
 // NO_BACKSLASH_ESCAPES, which the driver sets on every connection of the pool.
+// It skips the test when no such DSN is set.
 func backslashSessions(t *testing.T) []backslashSession {
+	t.Helper()
+	out := openBackslashSessions(t)
+	if len(out) == 0 {
+		t.Skip("set LITEORM_MYSQL_DSN or LITEORM_MARIADB_DSN to run the backslash escape scenarios")
+	}
+	return out
+}
+
+// openBackslashSessions is backslashSessions with opts, and none when no DSN is
+// set.
+func openBackslashSessions(t *testing.T, opts ...liteorm.Option) []backslashSession {
 	t.Helper()
 	ctx := context.Background()
 	noEscapes := "sql_mode=" + url.QueryEscape("CONCAT(@@sql_mode, ',NO_BACKSLASH_ESCAPES')")
@@ -52,16 +64,13 @@ func backslashSessions(t *testing.T) []backslashSession {
 			if plain {
 				name, open = name+"/no_backslash_escapes", dsn+sep+noEscapes
 			}
-			db, err := mysql.Open(ctx, open)
+			db, err := mysql.Open(ctx, open, opts...)
 			if err != nil {
 				t.Fatalf("open %s: %v", name, err)
 			}
 			t.Cleanup(func() { _ = db.Close() })
 			out = append(out, backslashSession{name: name, db: db, plain: plain})
 		}
-	}
-	if len(out) == 0 {
-		t.Skip("set LITEORM_MYSQL_DSN or LITEORM_MARIADB_DSN to run the backslash escape scenarios")
 	}
 	return out
 }
