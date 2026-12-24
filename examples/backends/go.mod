@@ -3,11 +3,11 @@ module liteorm.org/examples/backends
 go 1.26.0
 
 require (
-	liteorm.org v0.15.0
-	liteorm.org/dialect/mssql v0.15.0
-	liteorm.org/dialect/mysql v0.15.0
-	liteorm.org/dialect/postgres v0.15.0
-	liteorm.org/dialect/sqlite v0.15.0
+	liteorm.org v0.16.0
+	liteorm.org/dialect/mssql v0.16.0
+	liteorm.org/dialect/mysql v0.16.0
+	liteorm.org/dialect/postgres v0.16.0
+	liteorm.org/dialect/sqlite v0.16.0
 )
 
 require (

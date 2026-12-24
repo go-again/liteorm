@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/golang-sql/civil v0.0.0-20220223132316-b832511892a9
 	github.com/microsoft/go-mssqldb v1.12.0
-	liteorm.org v0.15.0
+	liteorm.org v0.16.0
 )
 
 require (

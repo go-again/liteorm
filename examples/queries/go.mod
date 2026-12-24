@@ -3,9 +3,9 @@ module liteorm.org/examples/queries
 go 1.26.0
 
 require (
-	liteorm.org v0.15.0
-	liteorm.org/dialect/sqlite v0.15.0
-	liteorm.org/gen v0.15.0
+	liteorm.org v0.16.0
+	liteorm.org/dialect/sqlite v0.16.0
+	liteorm.org/gen v0.16.0
 )
 
 require (

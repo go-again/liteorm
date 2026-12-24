@@ -30,11 +30,11 @@ use (
 // version the modules require, so a build never fetches an intra-repo module
 // (dev/pin.py moves these versions with the requires; just work-check checks them).
 replace (
-	liteorm.org v0.15.0 => .
-	liteorm.org/dialect/mssql v0.15.0 => ./dialect/mssql
-	liteorm.org/dialect/mysql v0.15.0 => ./dialect/mysql
-	liteorm.org/dialect/postgres v0.15.0 => ./dialect/postgres
-	liteorm.org/dialect/sqlite v0.15.0 => ./dialect/sqlite
-	liteorm.org/dialect/sqlite/vault v0.15.0 => ./dialect/sqlite/vault
-	liteorm.org/gen v0.15.0 => ./gen
+	liteorm.org v0.16.0 => .
+	liteorm.org/dialect/mssql v0.16.0 => ./dialect/mssql
+	liteorm.org/dialect/mysql v0.16.0 => ./dialect/mysql
+	liteorm.org/dialect/postgres v0.16.0 => ./dialect/postgres
+	liteorm.org/dialect/sqlite v0.16.0 => ./dialect/sqlite
+	liteorm.org/dialect/sqlite/vault v0.16.0 => ./dialect/sqlite/vault
+	liteorm.org/gen v0.16.0 => ./gen
 )

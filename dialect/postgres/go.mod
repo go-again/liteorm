@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/jackc/pgx/v5 v5.13.0
-	liteorm.org v0.15.0
+	liteorm.org v0.16.0
 )
 
 require (

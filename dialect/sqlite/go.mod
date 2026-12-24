@@ -6,7 +6,7 @@ require (
 	gosqlite.org v0.17.0
 	gosqlite.org/blobstore v0.17.0
 	gosqlite.org/vfs/crypto v0.17.0
-	liteorm.org v0.15.0
+	liteorm.org v0.16.0
 )
 
 require (

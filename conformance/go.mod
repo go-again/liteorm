@@ -6,12 +6,12 @@ require (
 	github.com/golang-sql/civil v0.0.0-20220223132316-b832511892a9
 	github.com/microsoft/go-mssqldb v1.12.0
 	gosqlite.org v0.17.0
-	liteorm.org v0.15.0
-	liteorm.org/dialect/mssql v0.15.0
-	liteorm.org/dialect/mysql v0.15.0
-	liteorm.org/dialect/postgres v0.15.0
-	liteorm.org/dialect/sqlite v0.15.0
-	liteorm.org/gen v0.15.0
+	liteorm.org v0.16.0
+	liteorm.org/dialect/mssql v0.16.0
+	liteorm.org/dialect/mysql v0.16.0
+	liteorm.org/dialect/postgres v0.16.0
+	liteorm.org/dialect/sqlite v0.16.0
+	liteorm.org/gen v0.16.0
 )
 
 require (

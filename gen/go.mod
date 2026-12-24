@@ -2,4 +2,4 @@ module liteorm.org/gen
 
 go 1.26.0
 
-require liteorm.org v0.15.0
+require liteorm.org v0.16.0

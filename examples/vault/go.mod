@@ -4,8 +4,8 @@ go 1.26.0
 
 require (
 	gosqlite.org v0.17.0
-	liteorm.org v0.15.0
-	liteorm.org/dialect/sqlite/vault v0.15.0
+	liteorm.org v0.16.0
+	liteorm.org/dialect/sqlite/vault v0.16.0
 )
 
 require (
@@ -23,7 +23,7 @@ require (
 	gosqlite.org/crypto/keyring v0.17.0 // indirect
 	gosqlite.org/vfs/crypto v0.17.0 // indirect
 	gosqlite.org/vfs/vault v0.17.0 // indirect
-	liteorm.org/dialect/sqlite v0.15.0 // indirect
+	liteorm.org/dialect/sqlite v0.16.0 // indirect
 	lukechampine.com/adiantum v1.1.1 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
