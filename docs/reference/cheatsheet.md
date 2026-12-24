@@ -25,6 +25,7 @@ Options, the same on every `Open` (see [Configuration](configuration.md)):
 | `liteorm.WithObserver(obs...)` | `BeforeQuery` / `AfterQuery` around every statement, for tracing and metrics |
 | `liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 20, …})` | size the connection pool (`MaxOpen`, `MaxIdle`, `MaxLifetime`, `MaxIdleTime`); `stats, ok := db.Stats()` reads its state |
 | `liteorm.WithStrictScan(true)` | a read into a struct fails on a result column without a field, or a field without a column |
+| `liteorm.WithClock(now)` | the clock behind automatic timestamps and soft deletes; `db.Now()` and `tx.Now()` read it |
 | `mssql.WithLocation(loc)` | SQL Server only: the zone of the times in zone-less columns, UTC without it |
 
 ## Transactions

@@ -99,6 +99,7 @@ Tag translation (a sample):
 | --- | --- |
 | Nested create: `db.Create(&order)` also inserts `order.Items` | An insert writes one row. A non-empty has-many/has-one/m2m field, or a belongs-to struct with a zero foreign key, is an error naming the field, before any SQL. In a `liteorm.Transaction`: create the belongs-to target and set its key, `repo.Omit("Items").Create(ctx, &order)`, then set each item's foreign key and create the items (m2m: create the targets, then `orm.Assoc(...).Append`). |
 | `Where("id IN ?", ids)` / `IN (?)` / `NOT IN ?` with a slice | The same text works. Differs: `NOT IN` an empty slice matches every row (gorm's `NOT IN (NULL)` matches none), and a slice bound to a `?` that is not after an `IN` is one value (an array for `= ANY(?)` on Postgres). |
+| `gorm.Config{NowFunc: now}`, `db.NowFunc()` | `liteorm.WithClock(now)` as an `Open` option, `db.Now()` / `tx.Now()`. Without it LiteORM stamps UTC, gorm local time. |
 | Lazy association loading | None. Call `orm.Load[P,C](ctx, sess, parents, "Field")` explicitly — it's N+1-safe (one query per call). |
 | `Preload("A").Preload("B")` | Separate `orm.Load` calls; for a nested path use `orm.LoadPath(ctx, sess, roots, "A.B")` (or `Preloader.With("A.B")`) — one batched query per segment. |
 | Soft delete hidden automatically + `Unscoped()` | Default reads also hide deleted rows, but the opt-outs are explicit: `IncludeDeleted()` / `OnlyDeleted()` / `ForceDelete`. |

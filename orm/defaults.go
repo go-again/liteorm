@@ -123,7 +123,7 @@ type insertValues struct {
 // default only the server knows is left out of the ones to write. It returns the
 // encoded values of the rest of cols.
 func (r *Repo[T]) insertValues(s *Schema, v *T, cols []string) (insertValues, error) {
-	setAutoTimes(s, v, true)
+	setAutoTimes(s, v, sessionNow(r.sess), true)
 	var unset, null []string
 	rv := reflect.ValueOf(v).Elem()
 	for _, f := range s.Fields {

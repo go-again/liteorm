@@ -283,7 +283,7 @@ func withRemote(ctx context.Context, db *sql.DB, fn func(changesetConn) error) e
 	return remote.WithConn(ctx, db, errRemoteUnsupported, fn)
 }
 
-// observeOptions carries the session's logger, observers, WithLogArgs and
+// observeOptions carries the session's logger, observers, clock, WithLogArgs and
 // WithStrictScan settings onto the WrapConn-bound capture handle, so statements fn
 // runs during a remote capture are logged, observed and scanned the same way as on
 // the source DB (matching how Pin propagates them on the local path).
@@ -297,6 +297,7 @@ func observeOptions(sess liteorm.Session) []liteorm.Option {
 		liteorm.WithLogArgs(db.LogArgs()),
 		liteorm.WithObserver(db.Observers()...),
 		liteorm.WithStrictScan(db.StrictScan()),
+		liteorm.WithClock(db.Now),
 	}
 }
 

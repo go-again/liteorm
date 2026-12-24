@@ -27,11 +27,12 @@ type DB struct {
 
 // handle is what a DB and every handle derived from it (a transaction, a
 // savepoint, a pinned connection) share: the dialect, the per-statement
-// observability and the scan setting. A derived handle copies it whole.
+// observability, the scan setting and the clock. A derived handle copies it whole.
 type handle struct {
 	d dialect.Dialect
 	stmtObs
-	strictScan bool // the WithStrictScan setting
+	strictScan bool             // the WithStrictScan setting
+	clock      func() time.Time // the WithClock setting; nil is the real clock
 }
 
 // query runs a query on q, invoking the observers around it and logging it

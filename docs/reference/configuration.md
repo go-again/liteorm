@@ -12,6 +12,7 @@ The options are functions of type `liteorm.Option`. They are portable — the sa
 | `WithLogArgs` | `WithLogArgs(v bool) Option` | Controls whether bind-argument values appear in statement logs. Pass `false` to log only the argument count when values may be sensitive. Redacts the log only — not observers. | `true` |
 | `WithObserver` | `WithObserver(o ...Observer) Option` | Registers observers invoked around every statement on the DB and on any transaction started from it — the seam for tracing, metrics, or audit. Multiple `WithObserver` options accumulate in registration order. Observers run independently of the log level. | none |
 | `WithPool` | `WithPool(limits PoolLimits) Option` | Sizes the connection pool: at most `MaxOpen` open connections and `MaxIdle` idle ones, each closed after `MaxLifetime`, or after `MaxIdleTime` without use. A zero or negative field leaves that setting as it was. `MaxIdle` has no effect on Postgres, whose pgx pool has no idle cap. The last `WithPool` wins. | the driver's pool settings |
+| `WithClock` | `WithClock(now func() time.Time) Option` | The clock of the times LiteORM writes on its own: `autocreatetime`, `autoupdatetime` and soft deletes. | the current time, in UTC |
 | `WithStrictScan` | `WithStrictScan(v bool) Option` | With `true`, a read into a struct fails when a result column maps to no readable field, or a readable field has no result column. | `false` |
 
 ### WithLogger
@@ -68,6 +69,18 @@ db, err := postgres.Open(ctx, dsn, liteorm.WithPool(liteorm.PoolLimits{
 
 On the `database/sql` backends (SQLite, MySQL, SQL Server) the fields become `SetMaxOpenConns`, `SetMaxIdleConns`, `SetConnMaxLifetime` and `SetConnMaxIdleTime`. On Postgres, `MaxOpen`, `MaxLifetime` and `MaxIdleTime` become the pgx pool's `MaxConns`, `MaxConnLifetime` and `MaxConnIdleTime`, overriding the DSN's `pool_max_conns`, `pool_max_conn_lifetime` and `pool_max_conn_idle_time`; pgx has no cap on idle connections, so `MaxIdle` does not apply. On SQLite the fields override the pool fields of a `gosqlite.Config` passed to `OpenConfig`. A zero field keeps the setting the driver, the DSN or the config already has. Read the result back with [`db.Stats()`](../guides/performance.md#connection-pool-visibility). A backend that cannot size its pool logs a warning and keeps its default pool.
 
+### WithClock
+
+The `orm` package stamps `autocreatetime` and `autoupdatetime` fields and soft deletes with the current time in UTC. `WithClock` replaces that clock, to fix the time in a test, to round it, or to use another source:
+
+```go
+db, err := sqlite.Open(ctx, "app.db", liteorm.WithClock(func() time.Time {
+	return time.Now().UTC().Truncate(time.Second)
+}))
+```
+
+`db.Now()` reads the clock, and so does `Now()` of a transaction, so the rest of your code can share it. The model's field holds the time as the function returns it, in whatever zone; the instant is what the [column stores](dialects.md#times). The function may be called from several goroutines at once. Defaults the database computes (`default:CURRENT_TIMESTAMP`) use the server's clock, and statement timing in logs and observers the real one.
+
 ### Options of one backend
 
 `mssql.WithLocation(loc *time.Location)` is for SQL Server only. It names the zone in which the database's zone-less columns hold their times, UTC without it; see [columns that hold local time](../guides/connecting.md#columns-that-hold-local-time). On another backend's handle it logs a warning and has no effect.
@@ -116,6 +129,7 @@ The constructed `*liteorm.DB` exposes what it was configured with, which is hand
 db.Logger()   // the *slog.Logger in use
 db.LogArgs()  // the WithLogArgs setting (true by default)
 db.StrictScan() // the WithStrictScan setting (false by default)
+db.Now()      // the current time of the WithClock clock
 db.Dialect()  // the backend's dialect
 db.Observers() // the registered observers
 db.Querier()  // the backend itself, to type-assert for a capability
@@ -123,7 +137,7 @@ db.Querier()  // the backend itself, to type-assert for a capability
 stats, ok := db.Stats() // the connection pool's state; ok is false for a backend that exposes none
 ```
 
-A transaction started from the DB (a `*liteorm.BoundTx`) carries the same logger, `LogArgs` and `StrictScan` settings, and observers, so statements inside a transaction log, are observed and scan identically; it reports them through the same `Logger()`, `LogArgs()`, `StrictScan()` and `Dialect()` methods.
+A transaction started from the DB (a `*liteorm.BoundTx`) carries the same logger, clock, `LogArgs` and `StrictScan` settings, and observers, so statements inside a transaction log, are observed and scan identically; it reports them through the same `Logger()`, `LogArgs()`, `StrictScan()`, `Now()` and `Dialect()` methods.
 
 ## See also
 

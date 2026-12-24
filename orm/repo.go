@@ -184,6 +184,15 @@ func filterCols(cols []string, keep func(string) bool) []string {
 	return out
 }
 
+// sessionNow returns the current time of sess's clock (see liteorm.WithClock), or
+// of the real one, in UTC, for a session that has none.
+func sessionNow(sess liteorm.Session) time.Time {
+	if c, ok := sess.(interface{ Now() time.Time }); ok {
+		return c.Now()
+	}
+	return time.Now().UTC()
+}
+
 // setAutoTimes stamps v's autocreatetime and autoupdatetime fields: an
 // autoupdatetime field is always set to now (on create and on update); an
 // autocreatetime field is set only on create and only when it is still zero, so
@@ -191,8 +200,7 @@ func filterCols(cols []string, keep func(string) bool) []string {
 // integer field the Unix time in its unit (on create, the autocreatetime unit
 // of a field that has both). A field inside a nil embedded struct pointer is
 // zero: the embed is allocated so the field can be stamped.
-func setAutoTimes[T any](s *Schema, v *T, onCreate bool) {
-	now := time.Now().UTC()
+func setAutoTimes[T any](s *Schema, v *T, now time.Time, onCreate bool) {
 	rv := reflect.ValueOf(v).Elem()
 	for _, f := range s.Fields {
 		create := onCreate && f.AutoCreate
@@ -285,10 +293,10 @@ func autoUpdateColumns(s *Schema) []string {
 }
 
 // softDeleteSet stamps v's autoupdatetime fields and returns the SET clauses of
-// a soft Delete or Restore: the soft-delete column set to deletedAt (nil for
+// a soft Delete or Restore at now: the soft-delete column set to deletedAt (nil for
 // Restore), then each autoupdatetime column with its stamped value.
-func softDeleteSet[T any](d dialect.Dialect, s *Schema, v *T, deletedAt any) ([]sqlgen.SetClause, error) {
-	setAutoTimes(s, v, false)
+func softDeleteSet[T any](d dialect.Dialect, s *Schema, v *T, now time.Time, deletedAt any) ([]sqlgen.SetClause, error) {
+	setAutoTimes(s, v, now, false)
 	cols := autoUpdateColumns(s)
 	vals, err := scan.EncodeValues(d, v, cols)
 	if err != nil {
@@ -542,7 +550,7 @@ func (r *Repo[T]) updateRow(ctx context.Context, s *Schema, v *T, cols []string)
 	if err := fireBeforeUpdate(ctx, ev); err != nil {
 		return err
 	}
-	setAutoTimes(s, v, false)
+	setAutoTimes(s, v, sessionNow(r.sess), false)
 	vals, err := scan.EncodeValues(r.sess.Dialect(), v, cols)
 	if err != nil {
 		return err
@@ -638,13 +646,13 @@ func (r *Repo[T]) deleteRow(ctx context.Context, s *Schema, v *T, soft, force bo
 		}
 	}
 
-	deletedAt := time.Now().UTC()
+	deletedAt := sessionNow(r.sess)
 	var stmt string
 	var args []any
 	var err error
 	if soft {
 		// A soft delete is an UPDATE, so it also bumps any autoUpdateTime column.
-		set, setErr := softDeleteSet(r.sess.Dialect(), s, v, deletedAt)
+		set, setErr := softDeleteSet(d, s, v, deletedAt, deletedAt)
 		if setErr != nil {
 			return setErr
 		}

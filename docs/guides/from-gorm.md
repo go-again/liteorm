@@ -28,6 +28,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `db.Count(&n)` | `repo.Count(ctx)` |
 | `db.Transaction(func(tx) { ... })` | `liteorm.Transaction(ctx, db, func(tx) error { ... })` (auto commit/rollback; `TransactionRetry` adds retry-on-contention) |
 | `db.Raw(sql).Scan(&out)` | `query.Raw[T](ctx, db, sql, args...)` |
+| `gorm.Config{NowFunc: now}` / `db.NowFunc()` | `liteorm.WithClock(now)` in `Open` / `db.Now()` (without a clock gorm uses local time, LiteORM UTC) |
 | `gorm:"serializer:json"` field | works as-is, a struct or slice-of-struct field included, or `orm:"col,codec:json"` (what the porter writes) — see [field codecs](field-codecs.md) |
 | `gorm:"-:migration"` field | works as-is, or `orm:"col,nomigrate"`: read and written, never created by `AutoMigrate` |
 | `gorm:"->"`, `gorm:"<-:create"`, `gorm:"<-:update"` permissions | work as-is: read-only, written on create only, written on update only; `orm:"col,readonly"` / `orm:"col,writeonly"` are the read-only and write-only forms |

@@ -125,6 +125,17 @@ err := seed(ctx, db,
 
 There's no separate fixtures package to learn — a fixture is plain Go that inserts rows through the same repositories your application uses. The runnable [`examples/fixtures`](../../examples/fixtures) program builds out this pattern end to end.
 
+## Fix the time
+
+Automatic timestamps and soft deletes take the time of the handle's clock. Open the test database with [`liteorm.WithClock`](../reference/configuration.md#withclock) to make them predictable, and move the time yourself:
+
+```go
+now := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+db, err := sqlite.Open(ctx, ":memory:", liteorm.WithClock(func() time.Time { return now }))
+// …
+now = now.Add(time.Hour) // the next write is an hour later
+```
+
 ## Assert on normalized errors
 
 Don't match a driver's error string — it differs per backend and is brittle. LiteORM normalizes constraint and not-found failures into [sentinel errors](errors.md) you test with `errors.Is`, so a test asserting "this insert violates a unique constraint" describes the behavior portably:
