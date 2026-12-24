@@ -32,7 +32,7 @@ type LoadOption func(*loadOpts)
 // LoadWhere restricts the loaded children with a raw predicate fragment, e.g.
 // LoadWhere("published_at IS NOT NULL") or LoadWhere("status = ?", "active").
 func LoadWhere(frag string, args ...any) LoadOption {
-	return func(o *loadOpts) { o.where = append(o.where, sqlgen.Expr{SQL: frag, Args: args}) }
+	return func(o *loadOpts) { o.where = append(o.where, sqlgen.Expr{SQL: frag, Args: args, Raw: true}) }
 }
 
 // LoadOrderBy orders the loaded children, e.g. LoadOrderBy("created_at DESC").

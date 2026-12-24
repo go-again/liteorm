@@ -393,7 +393,7 @@ func inColumnZone[T, V any](rows scan.Rows, col colRef, table string) scan.Rows 
 // column-validated) and may carry "?" markers bound by args; it honors the
 // builder's filters/order/limit.
 func PluckExpr[T any, V any](ctx context.Context, b *SelectBuilder[T], expr string, args ...any) ([]V, error) {
-	rows, err := b.queryProjected(ctx, []sqlgen.Expr{{SQL: expr, Args: args}})
+	rows, err := b.queryProjected(ctx, []sqlgen.Expr{{SQL: expr, Args: args, Raw: true}})
 	if err != nil {
 		return nil, err
 	}

@@ -107,7 +107,7 @@ func TestFragmentDialectComments(t *testing.T) {
 	mark := func(d dialect.Dialect, text string) int {
 		n := 0
 		for n < 10 {
-			if _, err := sqlgen.RenderMarkers(d, text, make([]any, n)); err == nil {
+			if _, _, err := sqlgen.RenderMarkers(d, text, make([]any, n)); err == nil {
 				return n
 			}
 			n++
@@ -174,10 +174,10 @@ func TestFragmentBackslashEscapes(t *testing.T) {
 	}
 	// The count of markers a whole statement has.
 	const stmt = `SELECT 'it\'s ?' FROM t WHERE id = ?`
-	if _, err := sqlgen.RenderMarkers(sqlgen.MySQL, stmt, []any{1}); err != nil {
+	if _, _, err := sqlgen.RenderMarkers(sqlgen.MySQL, stmt, []any{1}); err != nil {
 		t.Errorf("one marker under backslash escapes: %v", err)
 	}
-	if _, err := sqlgen.RenderMarkers(plain.Dialect, stmt, []any{1, 2}); err != nil {
+	if _, _, err := sqlgen.RenderMarkers(plain.Dialect, stmt, []any{1, 2}); err != nil {
 		t.Errorf("two markers under NO_BACKSLASH_ESCAPES: %v", err)
 	}
 }

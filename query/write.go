@@ -44,7 +44,7 @@ func (u *UpdateBuilder[T]) Set(assignments ...Assignment) *UpdateBuilder[T] {
 
 // Where adds a raw AND-joined predicate fragment ("?" markers bound by args).
 func (u *UpdateBuilder[T]) Where(frag string, args ...any) *UpdateBuilder[T] {
-	u.up.Where = append(u.up.Where, sqlgen.Expr{SQL: frag, Args: args})
+	u.up.Where = append(u.up.Where, sqlgen.Expr{SQL: frag, Args: args, Raw: true})
 	return u
 }
 
@@ -60,7 +60,7 @@ func (u *UpdateBuilder[T]) Filter(preds ...Predicate) *UpdateBuilder[T] {
 // FeatUpdateFrom (Postgres / SQLite / SQL Server; MySQL uses UPDATE … JOIN and
 // raises a clear build error).
 func (u *UpdateBuilder[T]) From(source string, args ...any) *UpdateBuilder[T] {
-	u.up.From = &sqlgen.Expr{SQL: source, Args: args}
+	u.up.From = &sqlgen.Expr{SQL: source, Args: args, Raw: true}
 	u.requiredFeat |= dialect.FeatUpdateFrom
 	return u
 }
@@ -87,7 +87,7 @@ func (u *UpdateBuilder[T]) resolved() (sqlgen.Update, error) {
 		return up, err
 	}
 	up.Where = where
-	if err := requireWhere[T]("UPDATE", u.up.Where, u.preds); err != nil {
+	if err := requireWhere[T]("UPDATE", u.up.Where, u.preds, d); err != nil {
 		return up, err
 	}
 	return up, nil
@@ -137,7 +137,7 @@ func Delete[T any](sess liteorm.Session) *DeleteBuilder[T] {
 
 // Where adds a raw AND-joined predicate fragment ("?" markers bound by args).
 func (b *DeleteBuilder[T]) Where(frag string, args ...any) *DeleteBuilder[T] {
-	b.del.Where = append(b.del.Where, sqlgen.Expr{SQL: frag, Args: args})
+	b.del.Where = append(b.del.Where, sqlgen.Expr{SQL: frag, Args: args, Raw: true})
 	return b
 }
 
@@ -158,7 +158,7 @@ func (b *DeleteBuilder[T]) resolved() (sqlgen.Delete, error) {
 		return del, err
 	}
 	del.Where = where
-	if err := requireWhere[T]("DELETE", b.del.Where, b.preds); err != nil {
+	if err := requireWhere[T]("DELETE", b.del.Where, b.preds, d); err != nil {
 		return del, err
 	}
 	return del, nil
@@ -237,21 +237,23 @@ func returningRows[T any](ctx context.Context, sess liteorm.Session, w writeBuil
 
 // ErrUnfilteredWrite is wrapped by the error an UPDATE or DELETE builder
 // returns, before running anything, when the statement would write every row:
-// it has no Where or Filter, or its typed filters all match every row (an empty
-// And, NOT IN of an empty list). An explicit Where("1 = 1") writes every row on
-// purpose.
+// it has no Where or Filter, or each of them is known to match every row: an
+// empty And, or a column that is NOT IN an empty list, in a Filter or as the
+// whole text of a Where. An explicit Where("1 = 1") writes every row on purpose.
 var ErrUnfilteredWrite = errors.New("query: unfiltered write")
 
 // requireWhere refuses a WHERE-less UPDATE/DELETE — a guard against an accidental
-// whole-table write. Typed filters that are all true for every row (an empty
-// And, NOT IN of an empty list) count as no WHERE, so an empty filter list never
-// writes the whole table. An explicit raw Where("1 = 1") opts in.
-func requireWhere[T any](verb string, raw []sqlgen.Expr, preds []Predicate) error {
-	if len(raw) > 0 {
-		return nil
-	}
-	if len(preds) == 0 {
+// whole-table write. Filters that are all true for every row (an empty And, NOT
+// IN of an empty list) count as no WHERE, so an empty filter list never writes the
+// whole table. An explicit raw Where("1 = 1") opts in.
+func requireWhere[T any](verb string, raw []sqlgen.Expr, preds []Predicate, d dialect.Dialect) error {
+	if len(raw) == 0 && len(preds) == 0 {
 		return unfilteredWriteError{fmt.Errorf("query: refusing a WHERE-less %s on %q — add a Where/Filter (use Where(\"1 = 1\") to affect every row on purpose)", verb, tableName[T]())}
+	}
+	for _, e := range raw {
+		if !e.MatchesAll(d) {
+			return nil
+		}
 	}
 	for _, p := range preds {
 		if p.truth != truthAlways {

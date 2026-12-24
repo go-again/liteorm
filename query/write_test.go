@@ -234,6 +234,8 @@ func TestUnfilteredWriteSentinel(t *testing.T) {
 		"every-row UPDATE":    {second(Update[tuser](sess).Set(Col[string]("name").To("x")).Filter(always).resolved()), `query: refusing a UPDATE on "users" whose filters match every row`},
 		"every-row DELETE":    {second(Delete[tuser](sess).Filter(And()).resolved()), `query: refusing a DELETE on "users" whose filters match every row`},
 		"no WHERE Exec":       {second(Delete[tuser](sess).Exec(ctx)), `query: refusing a WHERE-less DELETE`},
+		"every-row Where":     {second(Delete[tuser](sess).Where("id NOT IN ?", []int64{}).resolved()), `query: refusing a DELETE on "users" whose filters match every row`},
+		"every-row mix":       {second(Delete[tuser](sess).Where("(id NOT IN (?))", []int64{}).Filter(always).resolved()), `query: refusing a DELETE on "users" whose filters match every row`},
 		"every-row Returning": {second(Update[tuser](sess).Set(Col[string]("name").To("x")).Filter(always).Returning(ctx)), `query: refusing a UPDATE`},
 	} {
 		if !errors.Is(c.err, ErrUnfilteredWrite) {
@@ -245,6 +247,16 @@ func TestUnfilteredWriteSentinel(t *testing.T) {
 	}
 	if _, err := Delete[tuser](sess).Filter(Col[int64]("id").Eq(1)).resolved(); errors.Is(err, ErrUnfilteredWrite) {
 		t.Errorf("a filtered DELETE: %v", err)
+	}
+	for _, b := range []*DeleteBuilder[tuser]{
+		Delete[tuser](sess).Where("id NOT IN ?", []int64{1}),
+		Delete[tuser](sess).Where("id NOT IN ?", []int64{}).Where("age > ?", 3),
+		Delete[tuser](sess).Where("id NOT IN ?", []int64{}).Filter(Col[int64]("id").Eq(1)),
+		Delete[tuser](sess).Where("1 = 1"),
+	} {
+		if _, err := b.resolved(); err != nil {
+			t.Errorf("a filtered DELETE: %v", err)
+		}
 	}
 }
 

@@ -34,10 +34,12 @@ func (c Column) appendTo(b []byte, d dialect.Dialect) []byte {
 // Expr is a raw SQL fragment carrying positional "?" markers plus their args.
 // The builder rewrites each "?" to the dialect's placeholder and appends args
 // in order — this is how a single "?"-based fragment renders as $n (pg) or
-// @pN (mssql).
+// @pN (mssql). Raw says that the caller of a builder wrote it, so a list bound
+// after an IN is written out (see ExpandLists).
 type Expr struct {
 	SQL  string
 	Args []any
+	Raw  bool
 }
 
 // Select is a SELECT statement model. Identifiers in Columns and Table are
@@ -258,8 +260,7 @@ func (s Select) appendCore(b []byte, args []any, d dialect.Dialect, n *int, lock
 			if i > 0 {
 				b = append(b, ", "...)
 			}
-			b = appendFragment(b, d, e.SQL, n)
-			args = append(args, e.Args...)
+			b, args = e.appendTo(b, args, d, n)
 		}
 	case len(s.Projection) > 0:
 		b = appendTexts(b, d, s.Projection)
@@ -286,8 +287,7 @@ func (s Select) appendCore(b []byte, args []any, d dialect.Dialect, n *int, lock
 
 	for _, j := range s.Joins {
 		b = append(b, ' ')
-		b = appendFragment(b, d, j.SQL, n)
-		args = append(args, j.Args...)
+		b, args = j.appendTo(b, args, d, n)
 	}
 
 	b, args = appendAndList(b, d, " WHERE ", s.Where, n, args)
@@ -313,8 +313,7 @@ func appendAndList(b []byte, d dialect.Dialect, keyword string, exprs []Expr, n 
 		if i > 0 {
 			b = append(b, " AND "...)
 		}
-		b = appendFragment(b, d, e.SQL, n)
-		args = append(args, e.Args...)
+		b, args = e.appendTo(b, args, d, n)
 	}
 	return b, args
 }

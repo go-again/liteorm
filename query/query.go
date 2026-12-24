@@ -77,8 +77,14 @@ func Select[T any](sess liteorm.Session) *SelectBuilder[T] {
 
 // Where adds a raw AND-joined predicate; frag carries positional "?" markers.
 // It is the escape hatch; prefer Filter with typed Column predicates.
+//
+// In every raw fragment that takes args, a slice or array bound to the whole
+// right side of an IN, as in Where("id IN ?", ids), "id IN (?)" or either with
+// NOT IN, becomes one parameter per element. An empty one is the empty set, as in
+// In and NotIn of no values. Anywhere else, as in "id = ANY(?)", a slice is bound
+// as one value, and so is a []byte or a driver.Valuer everywhere.
 func (b *SelectBuilder[T]) Where(frag string, args ...any) *SelectBuilder[T] {
-	b.sel.Where = append(b.sel.Where, sqlgen.Expr{SQL: frag, Args: args})
+	b.sel.Where = append(b.sel.Where, sqlgen.Expr{SQL: frag, Args: args, Raw: true})
 	return b
 }
 
@@ -96,14 +102,14 @@ func (b *SelectBuilder[T]) Distinct() *SelectBuilder[T] {
 
 // Having adds a raw HAVING predicate (AND-joined); frag carries "?" markers.
 func (b *SelectBuilder[T]) Having(frag string, args ...any) *SelectBuilder[T] {
-	b.sel.Having = append(b.sel.Having, sqlgen.Expr{SQL: frag, Args: args})
+	b.sel.Having = append(b.sel.Having, sqlgen.Expr{SQL: frag, Args: args, Raw: true})
 	return b
 }
 
 // Join adds a raw join clause, e.g. "JOIN orders ON orders.user_id = users.id".
 // The clause may carry "?" markers bound by args (rare in ON, but supported).
 func (b *SelectBuilder[T]) Join(clause string, args ...any) *SelectBuilder[T] {
-	b.sel.Joins = append(b.sel.Joins, sqlgen.Expr{SQL: clause, Args: args})
+	b.sel.Joins = append(b.sel.Joins, sqlgen.Expr{SQL: clause, Args: args, Raw: true})
 	return b
 }
 
@@ -578,24 +584,25 @@ func Raw[T any](ctx context.Context, sess liteorm.Session, query string, args ..
 // backend: they are rendered as the dialect's placeholders, as in a builder
 // fragment such as Where's. A ? in a string literal, a quoted identifier or a
 // comment is left as it is, and "??" writes a ? that is an operator, as in
-// `data ?? 'k'` for the jsonb operator of Postgres. A query with another number of
+// `data ?? 'k'` for the jsonb operator of Postgres. A slice after an IN becomes
+// one parameter per element, as it does in Where. A query with another number of
 // markers than args is an error, and is not sent.
 func RawWithMarkers[T any](ctx context.Context, sess liteorm.Session, query string, args ...any) ([]T, error) {
-	q, err := sqlgen.RenderMarkers(sess.Dialect(), query, args)
+	q, bound, err := sqlgen.RenderMarkers(sess.Dialect(), query, args)
 	if err != nil {
 		return nil, err
 	}
-	return Raw[T](ctx, sess, q, args...)
+	return Raw[T](ctx, sess, q, bound...)
 }
 
 // ExecWithMarkers runs a statement that returns no rows, as the session's
 // ExecContext does, with its parameters written as RawWithMarkers takes them.
 func ExecWithMarkers(ctx context.Context, sess liteorm.Session, query string, args ...any) (liteorm.Result, error) {
-	q, err := sqlgen.RenderMarkers(sess.Dialect(), query, args)
+	q, bound, err := sqlgen.RenderMarkers(sess.Dialect(), query, args)
 	if err != nil {
 		return nil, err
 	}
-	return sess.ExecContext(ctx, q, args...)
+	return sess.ExecContext(ctx, q, bound...)
 }
 
 // rowsOf runs a query and fills one struct T per row, by column name.

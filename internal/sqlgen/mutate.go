@@ -582,8 +582,7 @@ func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 		b = d.QuoteIdent(b, s.Column)
 		b = append(b, " = "...)
 		if s.SQL != "" {
-			b = appendFragment(b, d, s.SQL, &n)
-			args = append(args, s.Args...)
+			b, args = Expr{SQL: s.SQL, Args: s.Args, Raw: true}.appendTo(b, args, d, &n)
 		} else {
 			b = d.AppendPlaceholder(b, n)
 			n++
@@ -600,8 +599,7 @@ func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 	}
 	if u.From != nil {
 		b = append(b, " FROM "...)
-		b = appendFragment(b, d, u.From.SQL, &n)
-		args = append(args, u.From.Args...)
+		b, args = u.From.appendTo(b, args, d, &n)
 	}
 	b, args = appendWhere(b, d, u.Where, &n, args)
 	place(d, args[:written], typedarg.Written)

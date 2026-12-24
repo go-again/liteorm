@@ -74,7 +74,7 @@ A conflict column must be among the columns the upsert writes. One it leaves out
 
 ## Multi-row UPDATE and DELETE
 
-The `Repo` writes one row by primary key; `query.Update[T]` and `query.Delete[T]` are the builders for writing *many* rows by condition. `Set` takes the assignments, `Where`/`Filter` scope the statement, and `Exec` returns the number of rows affected: the rows the statement matched, on every backend, including rows whose values it left unchanged. A WHERE-less write is **refused** (add `Where("1 = 1")` to affect every row on purpose), and so is one whose typed filters all match every row, such as an empty `query.And()` or `NotIn()` of an empty list; both refusals wrap `query.ErrUnfilteredWrite`, so `errors.Is(err, query.ErrUnfilteredWrite)` tells them apart from a database error.
+The `Repo` writes one row by primary key; `query.Update[T]` and `query.Delete[T]` are the builders for writing *many* rows by condition. `Set` takes the assignments, `Where`/`Filter` scope the statement, and `Exec` returns the number of rows affected: the rows the statement matched, on every backend, including rows whose values it left unchanged. A WHERE-less write is **refused** (add `Where("1 = 1")` to affect every row on purpose), and so is one whose typed filters all match every row, such as an empty `query.And()` or `NotIn()` of an empty list, or whose `Where` is only a column `NOT IN ?` of one; both refusals wrap `query.ErrUnfilteredWrite`, so `errors.Is(err, query.ErrUnfilteredWrite)` tells them apart from a database error.
 
 ```go
 deactivated, err := query.Update[Product](db).

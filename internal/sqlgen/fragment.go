@@ -18,17 +18,18 @@ type MarkerDialect struct{ dialect.Dialect }
 func (MarkerDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 
 // RenderMarkers renders text, a whole statement whose parameters are "?" markers,
-// for d, as a fragment of a built statement is rendered. args are its arguments:
-// a number of markers other than theirs is an error, unless one is a
-// sql.NamedArg, which the statement names itself.
-func RenderMarkers(d dialect.Dialect, text string, args []any) (string, error) {
+// for d, as a raw fragment of a built statement is rendered, and returns it with
+// the arguments to bind. args are its arguments: a number of markers other than
+// theirs is an error, unless one is a sql.NamedArg, which the statement names
+// itself.
+func RenderMarkers(d dialect.Dialect, text string, args []any) (string, []any, error) {
 	n := 1
-	b := appendFragment(make([]byte, 0, len(text)+2*len(args)), d, text, &n)
-	if n-1 != len(args) && !hasNamedArg(args) {
-		return "", fmt.Errorf("liteorm: the statement has %d ? markers for %d arguments (a ? that is an operator is written ??)", n-1, len(args))
+	b, bound := Expr{SQL: text, Args: args, Raw: true}.appendTo(make([]byte, 0, len(text)+2*len(args)), nil, d, &n)
+	if n-1 != len(bound) && !hasNamedArg(args) {
+		// Expanding a list adds as many markers as arguments.
+		return "", nil, fmt.Errorf("liteorm: the statement has %d ? markers for %d arguments (a ? that is an operator is written ??)", n-1-len(bound)+len(args), len(args))
 	}
-	q, _, err := finish(b, args)
-	return q, err
+	return finish(b, bound)
 }
 
 func hasNamedArg(args []any) bool {
@@ -38,6 +39,14 @@ func hasNamedArg(args []any) bool {
 		}
 	}
 	return false
+}
+
+// appendTo appends the fragment to b and its arguments to args.
+func (e Expr) appendTo(b []byte, args []any, d dialect.Dialect, n *int) ([]byte, []any) {
+	if e.Raw {
+		e.SQL, e.Args = ExpandLists(d, e.SQL, e.Args)
+	}
+	return appendFragment(b, d, e.SQL, n), append(args, e.Args...)
 }
 
 // appendFragment copies raw SQL into b, rewriting each '?' marker to the dialect

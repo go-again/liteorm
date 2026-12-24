@@ -128,6 +128,23 @@ sel.Where("data ??& ?", []string{"a", "b"}) // data ?& $1
 
 `??` works in every fragment and in `RawWithMarkers` and `ExecWithMarkers`. In `query.Raw`, whose SQL is sent as written, the operator is a single `?`. The operators use a GIN index on the column, which the functions behind them (`jsonb_exists` and the like) don't. To test one key's value rather than its presence, the typed `query.JSON` predicates cover it (see [Postgres features](postgres.md#json-path-extraction-and-containment)).
 
+### A list after IN
+
+A slice or an array bound to the marker after `IN` or `NOT IN`, with or without parentheses, is written out as one parameter per element:
+
+```go
+sel.Where("status IN ?", []string{"open", "new"})    // status IN ($1, $2)
+sel.Where("id NOT IN (?) AND kind = ?", ids, "book") // id NOT IN ($1, $2, $3) AND kind = $4
+```
+
+An empty list compares with nothing, as the typed `In()` and `NotIn()` do: `IN` matches no row and `NOT IN` every row, a NULL included. An `Update` or `Delete` whose only condition is a column `NOT IN` an empty list is refused like a WHERE-less one.
+
+This happens in every fragment that takes arguments: `Where` of a query, an update, a delete and a `Repo`, `Having`, the joins, `PluckExpr` and `PluckExprFirst`, `ToExpr`, `UpdateBuilder.From`, `orm.LoadWhere`, and in `RawWithMarkers` and `ExecWithMarkers`. `query.Raw` and the session's own `QueryContext` and `ExecContext` send their arguments as they are.
+
+Only a marker that is the whole right side of an `IN` takes a list. Anywhere else the slice is bound as one value, so on Postgres `id = ANY(?)` still binds an array. A `[]byte` and a type that implements `driver.Valuer` are values everywhere. An element that is a slice itself is a row of values, for the databases that compare rows: `(a, b) IN ?` with `[][]any{{1, "x"}, {2, "y"}}` is `(a, b) IN (($1, $2), ($3, $4))`.
+
+Each element is a parameter, and a database limits how many a statement can have: about 2,100 on SQL Server, 32,766 on SQLite, 65,535 on Postgres, MySQL and MariaDB. The typed `In` has the same limit. A longer list is an error of the database: split it, or on Postgres bind it as one array with `= ANY(?)`.
+
 ## No query hints — use Raw
 
 The builder deliberately has no API for engine-specific query hints (index hints, `FORCE INDEX`, optimizer directives, and the like). They're non-portable by nature, so rather than model them per dialect, LiteORM leaves them to `Raw` — write the full statement with the hint inline and scan it into your struct. The same goes for any other backend-specific syntax the typed API doesn't expose.

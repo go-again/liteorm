@@ -106,6 +106,7 @@ func (b *SelectBuilder[T]) joinSub(kind JoinKind, alias string, sub Subquery, on
 	}
 	clause += "(" + frag + ") AS " + string(d.QuoteIdent(nil, alias))
 	if on != "" {
+		on, args = sqlgen.ExpandLists(d, on, args)
 		clause += " ON " + on
 	}
 	b.sel.Joins = append(b.sel.Joins, sqlgen.Expr{SQL: clause, Args: slices.Concat(subArgs, args)})

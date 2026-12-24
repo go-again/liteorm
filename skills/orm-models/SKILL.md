@@ -89,6 +89,7 @@ onlyDel, _ := repo.OnlyDeleted().Find(ctx)
 
 recent, _ := repo.Where("views > ?", 100).OrderBy(query.Desc(query.Col[time.Time]("created_at"))).Limit(10).Find(ctx)
 n, _      := repo.Where("author_id = ?", id).Count(ctx)
+some, _   := repo.Where("id IN ?", ids).Find(ctx) // a slice after IN is one parameter per element
 // reusable scope: func(b *query.SelectBuilder[Post]) *query.SelectBuilder[Post]
 mine, _   := repo.Scopes(Published, OwnedBy(id)).Find(ctx)
 
