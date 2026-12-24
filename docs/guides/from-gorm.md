@@ -47,6 +47,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 - **No cascade saves.** A write persists one model; you save associations explicitly (create the rows, then wire them with `orm.Assoc`). Where gorm's `Create` would also insert the rows in a has-many, has-one or many-to-many field, or the struct of a belongs-to whose key is zero, LiteORM's returns an error that names the field, so a ported call never drops them silently. Create those rows yourself and name the field in `Omit("Items")`, as in gorm; see [writing associations](associations.md#writing-associations).
 - **A zero value takes its `default:`, as in gorm.** On a field with a gorm tag, an insert stores the default for `false`, `0` or `""` and the field gets the stored value; `default:null` stores NULL. Use a pointer to store a zero value, or add LiteORM's `omitzero:false` to the tag. Two differences from gorm: an automatically stamped time is stamped rather than left to its default, and MySQL returns a default the server computes to `Create` too. An `orm:"..."` tag has to ask for this with `omitzero`, which the porter writes. See [zero values and defaults](declaring-models.md#zero-values-and-defaults).
 - **A `NULL` in a plain field is an error, unless you ask for gorm's zero value.** gorm reads a `NULL` into a `string`, `int` or `time.Time` field as its zero value; LiteORM refuses it. A database gorm migrated often has such rows: `AutoMigrate` adds a new field's column as nullable, so every row older than the field holds `NULL` there, and a test on a fresh database never shows it. Open the database with [`liteorm.WithNullAsZero`](../reference/configuration.md#withnullaszero) to read them as gorm does, and as in gorm a full update then writes the zero value back; or make the field a pointer where the difference matters. A single column read with `Pluck` is an error in both.
+- **Times in SQLite are stored in UTC.** gorm's SQLite drivers store the server's local time as text, so comparing old rows with a bound time in SQL goes wrong without an error. [Times in a SQLite database](#times-in-a-sqlite-database) has the two ways out.
 - **Context first.** `ctx` is the first argument everywhere, instead of `db.WithContext(ctx)`.
 - **Two front-ends.** For anything beyond CRUD — joins, unions, window functions, CTEs — drop to the explicit [`query`](query.md) builder on the *same* `Session`/transaction, rather than bending the ORM. A value fetched one way feeds the other.
 - **`type:bytes`, `type:string` and `type:uint` work as in gorm.** They name a kind of value and give the column the type a `[]byte`, `string` or unsigned integer field has on the backend. gorm's other generic names, `bool`, `int`, `float` and `time`, go to the server as they are written, as any other `type:`: `float` is a single-precision column on MySQL, and Postgres's `time` holds a time of day. Leave the `type:` out to get the column type of the Go field.
@@ -84,6 +85,57 @@ type ALBSnippet struct { // table alb_snippets
 	TLSMode string // column tls_mode
 }
 ```
+
+## Times in a SQLite database
+
+SQLite has no time type. It keeps the text a driver writes and compares times as text, so two times compare correctly only when they are written in one format and one zone. A gorm driver writes a `time.Time` in the zone it has in Go, which for `time.Now()` and gorm's own timestamps is the server's; LiteORM writes every time in UTC. The same instant, noon in New York:
+
+| Written by | Text in the column |
+| --- | --- |
+| `gorm.io/driver/sqlite` (`mattn/go-sqlite3`), `glebarez/sqlite`, `libtnb/sqlite` | `2024-07-01 12:00:00-04:00` |
+| `ncruces/go-sqlite3/gormlite` | `2024-07-01T12:00:00-04:00` |
+| LiteORM | `2024-07-01 16:00:00 +0000 UTC` |
+| LiteORM with `_time_format=sqlite` | `2024-07-01 16:00:00+00:00` |
+
+LiteORM reads all of them as the right instant, so a ported program looks fine. A comparison or an `ORDER BY` in SQL over old rows goes wrong without an error, though: `expires_at <= ?` is off by the zone's offset, and `=` never matches. The other way round, `mattn/go-sqlite3` reads LiteORM's default text as the zero time, without an error, and `gormlite` fails on it, so a database the gorm version of the program may open again needs `_time_format=sqlite`, which all of these drivers read. Decide what to do before the ported program first writes to the database, or its rows mix with the old ones.
+
+**Convert the rows once.** This is the lasting fix: the database holds UTC, as any other LiteORM database does, and works whatever zone the server is in. Open it with the format every driver reads, and write each time back as it was read:
+
+```go
+db, err := sqlite.Open(ctx, "file:app.db?_time_format=sqlite") // now and from here on
+
+err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	clients, err := query.Select[Client](tx).All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range clients {
+		_, err := query.Update[Client](tx).Filter(query.Col[uint]("id").Eq(c.ID)).
+			Set(query.Col[time.Time]("created_at").To(c.CreatedAt), query.Col[*time.Time]("last_used").To(c.LastUsed)).
+			Exec(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+})
+```
+
+Do it for every table with a time column, soft-deleted rows included, and before anything else writes. `query.Update` leaves an `UpdatedAt` alone, where `Repo.Updates` would stamp it. The gorm version of the program still reads the converted rows, but its own comparisons over them are then the ones that go wrong.
+
+**Or keep writing what gorm wrote.** For the drivers of the first row of the table, open the database with the zone and the format they used:
+
+```go
+db, err := sqlite.Open(ctx, "file:app.db?_timezone=Local&_time_format=sqlite")
+```
+
+Both parameters are needed: with the zone alone, `=` and times less than a second apart still go wrong. New rows then match the old ones, and the gorm version of the program can open the database again. It also keeps what was wrong with the old behaviour:
+
+- The zone has to stay the one the rows were written in. When the server's zone changes, comparisons with the older rows are off by the difference, as they were with gorm. A fixed name, `_timezone=America/New_York`, at least keeps LiteORM's side from changing with the machine.
+- In a zone with daylight saving time, times in the hour that repeats in autumn don't sort by instant.
+- A value the program wrote in another zone, such as `time.Now().UTC()`, keeps its own offset in the old rows and compares wrongly with the rest.
+
+There is no such setting for the format of `gormlite`; convert those rows.
 
 ## How gorm tags are read
 
