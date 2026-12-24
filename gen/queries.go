@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"liteorm.org/dialect"
 )
 
 // This file is the SQL→typed-Go codegen mode (the schema→models mode lives in
@@ -27,7 +29,9 @@ import (
 // generated file imports when used). The :exec family needs no result
 // directive. Without -- liteorm:arg directives, the arguments are named arg1,
 // arg2, … and typed any, one per bind parameter: the highest $N, or else the
-// number of ? markers, outside strings, quoted identifiers and comments.
+// number of ? markers, outside strings, quoted identifiers and comments. A
+// backslash escapes a quote only in an E'…' string, unless [WithDialectFeatures]
+// gives dialect.FeatBackslashEscapes, as MySQL SQL needs.
 // Argument names are made unique in the generated function (see [EmitQuery]).
 // SQL that a raw string cannot hold, such as MySQL's backtick-quoted
 // identifiers, is emitted as an interpreted string literal.
@@ -74,8 +78,33 @@ var (
 	argRe    = regexp.MustCompile(`^--\s*liteorm:arg\s+(\w+)(?:\s+(.+?))?\s*$`)
 )
 
+// ParseOption sets how [ParseQueries] reads SQL.
+type ParseOption func(*parseConfig)
+
+// parseConfig is what the ParseOptions set.
+type parseConfig struct {
+	features dialect.Feature // the lexing features of the backend the SQL is for
+}
+
+// WithDialectFeatures reads the SQL as the backend with features f lexes it,
+// where that changes the arguments a query has. With
+// dialect.FeatBackslashEscapes (MySQL and MariaDB, unless the session's
+// sql_mode has NO_BACKSLASH_ESCAPES) a backslash escapes the next character of
+// a '…' or "…" string, so the ? in 'it\'s ?' is no marker. Without it a
+// backslash is an ordinary character there, as on SQLite. With an opened
+// session, pass sess.Dialect().Features().
+func WithDialectFeatures(f dialect.Feature) ParseOption {
+	return func(c *parseConfig) { c.features = f }
+}
+
 // ParseQueries parses sqlc-annotated SQL into Query values, in source order.
-func ParseQueries(src string) ([]Query, error) {
+// The SQL is read without backslash escapes unless [WithDialectFeatures] says
+// the backend has them.
+func ParseQueries(src string, opts ...ParseOption) ([]Query, error) {
+	var cfg parseConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
 	var out []Query
 	var cur *Query
 	var body []string
@@ -85,7 +114,7 @@ func ParseQueries(src string) ([]Query, error) {
 			return nil
 		}
 		cur.SQL = strings.TrimRight(strings.TrimSpace(strings.Join(body, "\n")), ";")
-		if err := finalize(cur); err != nil {
+		if err := finalize(cur, cfg); err != nil {
 			return err
 		}
 		out = append(out, *cur)
@@ -131,14 +160,14 @@ func ParseQueries(src string) ([]Query, error) {
 
 // finalize validates a query and fills in argument names/types from the
 // placeholder count when directives are absent.
-func finalize(q *Query) error {
+func finalize(q *Query, cfg parseConfig) error {
 	if q.SQL == "" {
 		return fmt.Errorf("gen: query %q has no SQL", q.Name)
 	}
 	if (q.Cmd == CmdOne || q.Cmd == CmdMany) && q.Result == "" {
 		return fmt.Errorf("gen: query %q (:%s) needs a `-- liteorm:result <Type>` directive", q.Name, q.Cmd)
 	}
-	n := placeholderCount(q.SQL)
+	n := placeholderCount(q.SQL, cfg.features.Has(dialect.FeatBackslashEscapes))
 	for len(q.Args) < n {
 		q.Args = append(q.Args, QueryArg{Type: "any"})
 	}
@@ -157,9 +186,10 @@ func finalize(q *Query) error {
 // placeholderCount returns the number of bind parameters: the highest $N for
 // Postgres-style SQL, else the count of ? markers. Markers inside strings,
 // quoted identifiers, comments and dollar-quoted bodies are not parameters. When
-// $N appears, ? is not counted, as it is then the Postgres jsonb operator.
-func placeholderCount(sql string) int {
-	hi, questions := scanPlaceholders(sql)
+// $N appears, ? is not counted, as it is then the Postgres jsonb operator. With
+// backslashes, strings are read with backslash escapes (see scanPlaceholders).
+func placeholderCount(sql string, backslashes bool) int {
+	hi, questions := scanPlaceholders(sql, backslashes)
 	if hi > 0 {
 		return hi
 	}
@@ -173,7 +203,9 @@ func placeholderCount(sql string) int {
 // escapes a quote; "…" and `…` are quoted identifiers; -- and /* … */ are
 // comments; $tag$ … $tag$ is a dollar-quoted body. A […] identifier (SQLite,
 // SQL Server) hides a ?, but not a $N, which is a Postgres array subscript there.
-func scanPlaceholders(sql string) (hi, questions int) {
+// With backslashes (MySQL's backslash escapes), a backslash escapes the next
+// character of every '…' string, and "…" is a string read the same way.
+func scanPlaceholders(sql string, backslashes bool) (hi, questions int) {
 	inBracket := false
 	for i := 0; i < len(sql); {
 		c := sql[i]
@@ -182,15 +214,15 @@ func scanPlaceholders(sql string) (hi, questions int) {
 			i = indexFrom(sql, i, "\n")
 		case c == '/' && strings.HasPrefix(sql[i:], "/*"):
 			i = indexFrom(sql, i+2, "*/") + 2
-		case c == '\'':
-			escapes := i > 0 && (sql[i-1] == 'E' || sql[i-1] == 'e') && (i == 1 || !isWordByte(sql[i-2]))
+		case c == '\'', c == '"' && backslashes:
+			escapes := backslashes || i > 0 && (sql[i-1] == 'E' || sql[i-1] == 'e') && (i == 1 || !isWordByte(sql[i-2]))
 			for i++; i < len(sql); i++ {
 				if escapes && sql[i] == '\\' {
 					i++
 					continue
 				}
-				if sql[i] == '\'' {
-					if i+1 < len(sql) && sql[i+1] == '\'' {
+				if sql[i] == c {
+					if i+1 < len(sql) && sql[i+1] == c {
 						i++
 						continue
 					}

@@ -12,6 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
 )
 
 const sampleSQL = `
@@ -112,7 +115,7 @@ func TestParseQueriesErrors(t *testing.T) {
 
 func TestPlaceholderCountDollar(t *testing.T) {
 	// Postgres-style: highest $N wins, even out of order / repeated.
-	if n := placeholderCount("SELECT $2, $1, $1 FROM t"); n != 2 {
+	if n := placeholderCount("SELECT $2, $1, $1 FROM t", false); n != 2 {
 		t.Errorf("dollar placeholder count = %d, want 2", n)
 	}
 }
@@ -137,7 +140,7 @@ func TestPlaceholderCountSkipsQuotedTextAndComments(t *testing.T) {
 		{"-- name: x\nSELECT 1", 0},
 	}
 	for _, c := range cases {
-		if got := placeholderCount(c.sql); got != c.want {
+		if got := placeholderCount(c.sql, false); got != c.want {
 			t.Errorf("placeholderCount(%q) = %d, want %d", c.sql, got, c.want)
 		}
 	}
@@ -371,6 +374,46 @@ func TestWriteFileRejectsRedeclaration(t *testing.T) {
 		}
 		if err == nil || !strings.Contains(err.Error(), "declares "+name+" more than once") || buf.Len() != 0 {
 			t.Errorf("%q: WriteFile = %v (wrote %d bytes), want a redeclaration of %s", body, err, buf.Len(), name)
+		}
+	}
+}
+
+// With dialect.FeatBackslashEscapes a backslash escapes a quote in a '…' or
+// "…" string, so the arguments of a MySQL query are counted as the server reads
+// its markers; without it, as on SQLite, the backslash is text.
+func TestParseQueriesBackslashEscapes(t *testing.T) {
+	for _, c := range []struct {
+		sql            string
+		escapes, plain int
+	}{
+		// Read without escapes, a literal left open runs to the end.
+		{`SELECT CONCAT('it\'s ?', ?)`, 1, 1},
+		{`SELECT CONCAT('it\'s ?', ?), 'a?'`, 1, 2},
+		{`SELECT CONCAT("it\"s ?", ?), "a?"`, 1, 2},
+		{`SELECT CONCAT('C:\', ?, 'x')`, 0, 1},
+		{`SELECT 'a\'b', ?, 'c\'d'`, 1, 0},
+		{`SELECT '\\', ?`, 1, 1},
+		{`SELECT E'\'?', ?`, 1, 1},
+		{"SELECT `a\\` FROM t WHERE x = ?", 1, 1},
+	} {
+		src := "-- name: Q :exec\n" + c.sql + ";\n"
+		for _, run := range []struct {
+			name string
+			opts []ParseOption
+			want int
+		}{
+			{"backslash escapes", []ParseOption{WithDialectFeatures(dialect.FeatBackslashEscapes)}, c.escapes},
+			{"MySQL", []ParseOption{WithDialectFeatures(sqlgen.MySQL.Features())}, c.escapes},
+			{"no option", nil, c.plain},
+			{"SQLite", []ParseOption{WithDialectFeatures(sqlgen.SQLite.Features())}, c.plain},
+		} {
+			qs, err := ParseQueries(src, run.opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(qs[0].Args); got != run.want {
+				t.Errorf("%s: %s has %d arguments, want %d", run.name, c.sql, got, run.want)
+			}
 		}
 	}
 }
