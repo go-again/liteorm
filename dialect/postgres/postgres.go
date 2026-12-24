@@ -370,13 +370,15 @@ func pgTxOpts(o liteorm.TxOptions) (pgx.TxOptions, error) {
 // are deliberately NOT exposed; Columns maps field-description names.
 type rowsAdapter struct {
 	rows    pgx.Rows
-	checked bool // the columns fit the destinations of the first Scan
+	checked bool  // the columns fit the destinations of the first Scan
+	bytea   []int // the BYTEA columns; set with checked
 }
 
 func (r *rowsAdapter) Next() bool { return r.rows.Next() }
 
 // Scan scans the current row. A TIMESTAMPTZ column is read as an instant in the
-// process's zone, so a destination that takes a wall clock refuses it.
+// process's zone, so a destination that takes a wall clock refuses it. A BYTEA
+// column is read into a string as its bytes, which pgx refuses.
 func (r *rowsAdapter) Scan(dest ...any) error {
 	if !r.checked {
 		for i, fd := range r.rows.FieldDescriptions() {
@@ -386,8 +388,14 @@ func (r *rowsAdapter) Scan(dest ...any) error {
 			if _, ok := dest[i].(typedarg.WallClockScanner); ok && fd.DataTypeOID == pgtype.TimestamptzOID {
 				return typedarg.ZonedColumnError(fd.Name, "timestamptz")
 			}
+			if fd.DataTypeOID == pgtype.ByteaOID {
+				r.bytea = append(r.bytea, i)
+			}
 		}
 		r.checked = true
+	}
+	if len(r.bytea) > 0 {
+		dest = byteaDests(dest, r.bytea)
 	}
 	return r.rows.Scan(dest...)
 }

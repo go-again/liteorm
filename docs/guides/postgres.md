@@ -143,6 +143,8 @@ A `CIDR` column refuses a prefix with bits set to the right of its mask, such as
 
 `net.IP` and `net.HardwareAddr` are byte slices and `time.Duration` is an integer, so they have a column on every backend: `BYTEA` and `BIGINT` on Postgres. A `type:` tag puts them in the Postgres type instead: `orm:"ip,type:inet"`, `orm:"mac,type:macaddr"`, `orm:"length,type:interval"`. Either way a `NULL` reads into `net.IP` and `net.HardwareAddr` as the nil slice, as on every backend.
 
+A `BYTEA` column also reads into a `string` or `*string`, which gets the bytes as they are, as from the binary types of the other backends.
+
 ## See also
 
 - [Backends reference](../reference/backends.md) — capability matrix and DSN shapes.

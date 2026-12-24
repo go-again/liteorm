@@ -1,7 +1,11 @@
 package postgres
 
 import (
+	"database/sql"
 	"database/sql/driver"
+	"fmt"
+	"reflect"
+	"slices"
 	"sync"
 
 	"github.com/jackc/pgx/v5"
@@ -45,6 +49,58 @@ var resultFormats = sync.OnceValue(func() pgx.QueryResultFormatsByOID {
 // formats.
 func withResultFormats(args []any) []any {
 	return append([]any{resultFormats()}, args...)
+}
+
+// byteaString scans a BYTEA value into a string, or through pointers to one, of
+// which NULL sets the outermost to nil.
+type byteaString struct{ dst reflect.Value }
+
+func (b *byteaString) ScanBytes(v []byte) error {
+	dst := b.dst
+	if v == nil {
+		if dst.Kind() != reflect.Pointer {
+			return fmt.Errorf("postgres: cannot scan NULL into *%s", dst.Type())
+		}
+		dst.SetZero()
+		return nil
+	}
+	for dst.Kind() == reflect.Pointer {
+		dst.Set(reflect.New(dst.Type().Elem()))
+		dst = dst.Elem()
+	}
+	dst.SetString(string(v))
+	return nil
+}
+
+// byteaDests returns dest with each destination of the columns cols that is a string,
+// or a pointer to one, replaced by a byteaString. A destination that scans itself
+// stays. It never modifies dest.
+func byteaDests(dest []any, cols []int) []any {
+	out := dest
+	for _, i := range cols {
+		if i >= len(dest) {
+			break
+		}
+		if _, ok := dest[i].(sql.Scanner); ok || dest[i] == nil {
+			continue
+		}
+		dst := reflect.ValueOf(dest[i])
+		if dst.Kind() != reflect.Pointer || dst.IsNil() {
+			continue
+		}
+		t := dst.Type().Elem()
+		for t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		if t.Kind() != reflect.String {
+			continue
+		}
+		if &out[0] == &dest[0] {
+			out = slices.Clone(dest)
+		}
+		out[i] = &byteaString{dst.Elem()}
+	}
+	return out
 }
 
 // goTypes looks up the Go types pgx has a Postgres type for. Its first lookup

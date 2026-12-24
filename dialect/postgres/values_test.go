@@ -2,9 +2,11 @@ package postgres_test
 
 import (
 	"context"
+	"database/sql"
 	"net"
 	"net/netip"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +61,14 @@ func TestTypedDestinations(t *testing.T) {
 		{"'08:00:2b:01:02:03'::macaddr", "08:00:2b:01:02:03"},
 		{"'08:00:2b:01:02:03'::macaddr", mac},
 		{"'08:00:2b:01:02:03:04:05'::macaddr8", "08:00:2b:01:02:03:04:05"},
+		{`'\x6130ff'::bytea`, []byte("a0\xff")},
+		{`'\x6130ff'::bytea`, "a0\xff"},
+		{`'\x'::bytea`, ""},
+		{`'\x6130'::bytea`, byteaText("a0")},
+		{`'\x6130'::bytea`, new("a0")},
+		{"NULL::bytea", (*string)(nil)},
+		{`'\x6130'::bytea`, sql.NullString{String: "a0", Valid: true}},
+		{"NULL::bytea", sql.NullString{}},
 	} {
 		got := reflect.New(reflect.TypeOf(c.want))
 		if err := db.QueryRowContext(t.Context(), "SELECT "+c.expr).Scan(got.Interface()); err != nil {
@@ -68,6 +78,37 @@ func TestTypedDestinations(t *testing.T) {
 		if v := got.Elem().Interface(); !reflect.DeepEqual(v, c.want) {
 			t.Errorf("%s = %#v, want %#v", c.expr, v, c.want)
 		}
+	}
+}
+
+type byteaText string
+
+// A BYTEA column fills the strings of each row, and is NULL only for a pointer.
+func TestByteaIntoString(t *testing.T) {
+	db := openPG(t)
+	rows, err := db.QueryContext(t.Context(), `SELECT * FROM (VALUES (1, 'a'::bytea, 'x'), (2, 'b'::bytea, 'y'), (3, NULL, 'z')) v`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got string
+	var n int
+	var raw, last string
+	for i := 0; rows.Next(); i++ {
+		err := rows.Scan(&n, &raw, &last)
+		if i == 2 {
+			if err == nil || !strings.Contains(err.Error(), "cannot scan NULL into *string") {
+				t.Errorf("NULL into a string: err = %v", err)
+			}
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got += raw + last
+	}
+	if got != "axby" {
+		t.Errorf("read %q, want axby", got)
 	}
 }
 
