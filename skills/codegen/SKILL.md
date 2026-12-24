@@ -51,6 +51,7 @@ SELECT id, name FROM users WHERE id = ?;
 
 ```go
 qs, _ := gen.ParseQueries(string(src)) // src []byte is the .sql file's contents; it takes a string
+// MySQL SQL with backslash escapes ('it\'s ?'): gen.ParseQueries(string(src), gen.WithDialectFeatures(dialect.FeatBackslashEscapes))
 _ = gen.WriteQueries(out, "main", qs)  // emits GetUser(ctx, sess, id) (User, error)
 ```
 
