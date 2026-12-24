@@ -116,6 +116,20 @@ func TestListAfterIn(t *testing.T) {
 				if ids := got("(id, name) IN ?", [][]any{{1, "a"}, {2, "x"}, {3, "c"}}); !slices.Equal(ids, []int64{1, 3}) {
 					t.Errorf("rows = %v", ids)
 				}
+				for frag, want := range map[string][]int64{
+					"(id, name) IN ?":             nil,
+					"(id, name) NOT IN (?)":       {1, 2, 3, 4},
+					"NOT (id, name, weight) IN ?": {1, 2, 3, 4},
+				} {
+					for _, empty := range []any{[][]any{}, [][2]string(nil)} {
+						if ids := got(frag+" AND box_id = ?", empty, box.ID); !slices.Equal(ids, want) {
+							t.Errorf("%s of no rows = %v, want %v", frag, ids, want)
+						}
+					}
+				}
+				if _, err := query.Delete[laItem](b.db).Where("(id, name) NOT IN ?", [][]any{}).Exec(ctx); !errors.Is(err, query.ErrUnfilteredWrite) {
+					t.Errorf("a delete of all rows: %v", err)
+				}
 			}
 			if b.db.Dialect().Features().Has(dialect.FeatArray) {
 				if ids := got("id = ANY(?) AND id IN ?", []int64{1, 2, 3}, []int64{2, 3, 4}); !slices.Equal(ids, []int64{2, 3}) {

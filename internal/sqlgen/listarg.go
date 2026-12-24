@@ -38,7 +38,7 @@ func ExpandLists(d dialect.Dialect, text string, args []any) (string, []any) {
 		next = at + 1
 		if list.Len() == 0 {
 			b.WriteString(text[from:m.start])
-			b.WriteString(emptySet(d, m.not))
+			b.WriteString(emptySet(d, m.not, m.cols))
 		} else {
 			b.WriteString(text[from:m.open])
 			b.WriteByte('(')
@@ -76,24 +76,27 @@ func appendList(b *strings.Builder, args []any, list reflect.Value) []any {
 }
 
 // emptySet is the end of a condition, from its IN or NOT IN on, that is false for
-// IN and true for NOT IN whatever is to the left of it, NULL included. A database
-// with arrays types the column of a subquery before it compares it, so it gets an
-// empty array, which takes the type of the left side.
-func emptySet(d dialect.Dialect, not bool) string {
+// IN and true for NOT IN whatever is to the left of it, NULL included. cols is the
+// number of values to the left, which the columns of a subquery have to match. A
+// database with arrays types those columns before it compares them, so it gets an
+// empty array, which takes the type of the left side, a row's included.
+func emptySet(d dialect.Dialect, not bool, cols int) string {
 	array := d.Features().Has(dialect.FeatArray)
 	switch {
 	case array && not:
 		return "<> ALL ('{}')"
 	case array:
 		return "= ANY ('{}')"
-	case not:
-		return "NOT IN (SELECT NULL WHERE 1=0)"
 	}
-	return "IN (SELECT NULL WHERE 1=0)"
+	set := "IN (SELECT NULL" + strings.Repeat(", NULL", cols-1) + " WHERE 1=0)"
+	if not {
+		return "NOT " + set
+	}
+	return set
 }
 
-// MatchesAll reports whether e is nothing but a column that is NOT IN an empty
-// list, which is true for every row.
+// MatchesAll reports whether e is nothing but a column, or a row of columns, that is
+// NOT IN an empty list, which is true for every row.
 func (e Expr) MatchesAll(d dialect.Dialect) bool {
 	markers := listMarkers(e.SQL, d.Features())
 	if !e.Raw || len(markers) != 1 || !markers[0].in || !markers[0].not {
@@ -110,7 +113,27 @@ func (e Expr) MatchesAll(d dialect.Dialect) bool {
 	for strings.HasPrefix(left, "(") && strings.HasSuffix(right, ")") {
 		left, right = strings.TrimSpace(left[1:]), strings.TrimSpace(right[:len(right)-1])
 	}
-	return right == "" && columnRef(left, d.Features())
+	if markers[0].cols > 1 {
+		for strings.HasPrefix(left, "(") && strings.HasSuffix(left, ")") {
+			left = strings.TrimSpace(left[1 : len(left)-1])
+		}
+	}
+	return right == "" && columnRefs(left, d.Features())
+}
+
+// columnRefs reports whether s is a column name or several, separated by commas.
+func columnRefs(s string, feats dialect.Feature) bool {
+	for i := 0; i < len(s); {
+		switch n := OpaqueLen(s, i, feats); {
+		case n > 0:
+			i += n
+		case s[i] == ',':
+			return columnRef(strings.TrimSpace(s[:i]), feats) && columnRefs(strings.TrimSpace(s[i+1:]), feats)
+		default:
+			i++
+		}
+	}
+	return columnRef(s, feats)
 }
 
 // columnRef reports whether s is a column name, quoted or not, qualified or not.
@@ -161,6 +184,8 @@ type listMarker struct {
 	n   int  // its number, from 0
 	in  bool // it is all there is to the right of an IN
 	not bool // of a NOT IN
+	// cols is the number of values to the left of the IN, 2 for (a, b).
+	cols int
 	// text[start:end] is the operator with its right side, IN ? or NOT IN (?), and
 	// text[open:end] the right side alone.
 	start, open, end int
@@ -192,10 +217,56 @@ func listMarkers(text string, feats dialect.Feature) []listMarker {
 				op--
 			}
 			m.start = toks[op].start
+			m.cols = rowWidth(text, toks[:op])
 		}
 		out = append(out, m)
 	}
 	return out
+}
+
+// beforeRow are the words that a row of values can follow in a condition. After any
+// other word, a parenthesis holds the arguments of a function.
+var beforeRow = []string{"AND", "OR", "XOR", "NOT", "WHERE", "HAVING", "ON", "CASE", "WHEN", "THEN", "ELSE", "SELECT", "BY", "ROW"}
+
+// rowWidth returns the number of values of the expression that toks, tokens of
+// text, end in: the elements of (a, b), and 1 for anything but a row.
+func rowWidth(text string, toks []token) int {
+	str := func(i int) string { return text[toks[i].start:toks[i].end] }
+	end := len(toks) - 1
+	if end < 0 || str(end) != ")" {
+		return 1
+	}
+	depth, open, cols := 0, end, 1
+	for ; open >= 0; open-- {
+		switch s := str(open); {
+		case s == ")":
+			depth++
+		case s == "(":
+			depth--
+		case s == "," && depth == 1:
+			cols++
+		}
+		if depth == 0 {
+			break
+		}
+	}
+	if open < 0 {
+		return 1
+	}
+	if open > 0 {
+		before := toks[open-1]
+		name := before.word || strings.IndexByte("\"`[", text[before.start]) >= 0
+		if name && !slices.ContainsFunc(beforeRow, func(w string) bool { return strings.EqualFold(w, str(open-1)) }) {
+			return 1
+		}
+	}
+	switch first := str(open + 1); {
+	case strings.EqualFold(first, "SELECT"), strings.EqualFold(first, "WITH"):
+		return 1
+	case cols == 1 && first == "(":
+		return rowWidth(text, toks[open+1:end])
+	}
+	return cols
 }
 
 // token is a piece of SQL text: a word, a quoted string or name, or one other

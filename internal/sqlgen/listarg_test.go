@@ -97,6 +97,40 @@ func TestExpandEmptyList(t *testing.T) {
 	}
 }
 
+// TestExpandEmptyListRow: the empty set has as many columns as the row to the left
+// of the IN has values. The arguments of a function are no row.
+func TestExpandEmptyListRow(t *testing.T) {
+	const one, two, three = "IN (SELECT NULL WHERE 1=0)", "IN (SELECT NULL, NULL WHERE 1=0)", "IN (SELECT NULL, NULL, NULL WHERE 1=0)"
+	for left, want := range map[string]string{
+		"(a, b)":                          two,
+		"a = 1 AND (a, b) NOT":            two,
+		"NOT (a, b)":                      two,
+		"CASE WHEN (a, b)":                two,
+		"ROW(a, b)":                       two,
+		"((a, b))":                        two,
+		"((a), b /* , c */)":              two,
+		"(f(a, 1), 'x, y', \"c, )\")":     three,
+		"(a)":                             one,
+		"((a + b))":                       one,
+		"coalesce(a, b)":                  one,
+		"s.f(a, b)":                       one,
+		"`f`(a, b)":                       one,
+		"a = 1 OR (coalesce(a, b))":       one,
+		"(SELECT max(x), 1 FROM t)":       one,
+		"(a = 1 AND (coalesce(a, b)) + b": one,
+		"":                                one,
+		"a, b)":                           one,
+	} {
+		if got, _ := sqlgen.ExpandLists(sqlgen.MySQL, left+" IN ?", []any{[]int{}}); got != left+" "+want {
+			t.Errorf("%s: %s, want %s", left, got[len(left):], want)
+		}
+	}
+	const frag = "(a, b) NOT IN ?"
+	if got, _ := sqlgen.ExpandLists(sqlgen.Postgres, frag, []any{[][]any{}}); got != "(a, b) <> ALL ('{}')" {
+		t.Errorf("Postgres: %s", got)
+	}
+}
+
 // TestExpandListsNumbering: the parameters after a list are numbered past it,
 // across the clauses of a statement and out of a subquery.
 func TestExpandListsNumbering(t *testing.T) {
@@ -142,6 +176,11 @@ func TestMatchesAll(t *testing.T) {
 		"id NOT IN ?":              true,
 		" t.id not in ( ? ) ":      true,
 		`("t"."id" NOT IN ?)`:      true,
+		"(a, b) NOT IN ?":          true,
+		`((t.a, "b,c") NOT IN ?)`:  true,
+		"((a, b)) NOT IN (?)":      true,
+		"(a, 1 + b) NOT IN ?":      false,
+		"f(a, b) NOT IN ?":         false,
 		"id IN ?":                  false,
 		"NOT id NOT IN ?":          false,
 		"a = 1 AND id NOT IN ?":    false,

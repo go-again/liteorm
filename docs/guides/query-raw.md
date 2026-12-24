@@ -137,7 +137,7 @@ sel.Where("status IN ?", []string{"open", "new"})    // status IN ($1, $2)
 sel.Where("id NOT IN (?) AND kind = ?", ids, "book") // id NOT IN ($1, $2, $3) AND kind = $4
 ```
 
-An empty list compares with nothing, as the typed `In()` and `NotIn()` do: `IN` matches no row and `NOT IN` every row, a NULL included. An `Update` or `Delete` whose only condition is a column `NOT IN` an empty list is refused like a WHERE-less one.
+An empty list compares with nothing, as the typed `In()` and `NotIn()` do: `IN` matches no row and `NOT IN` every row, a NULL included; so does a row of columns, `(a, b) IN ?`, on the backends that have them (SQL Server doesn't). An `Update` or `Delete` whose only condition is a column, or such a row, `NOT IN` an empty list is refused like a WHERE-less one.
 
 This happens in every fragment that takes arguments: `Where` of a query, an update, a delete and a `Repo`, `Having`, the joins, `PluckExpr` and `PluckExprFirst`, `ToExpr`, `UpdateBuilder.From`, `orm.LoadWhere`, and in `RawWithMarkers` and `ExecWithMarkers`. `query.Raw` and the session's own `QueryContext` and `ExecContext` send their arguments as they are.
 
