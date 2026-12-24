@@ -393,14 +393,17 @@ func scatter(parents []reflect.Value, rel *Relation, perParent [][]reflect.Value
 		if rel.Kind.ToMany() {
 			// Replace, not append: loading a relation is idempotent, so a re-load
 			// (or an overlapping preload path) never accumulates duplicate rows.
-			sl := reflect.MakeSlice(fv.Type(), 0, len(kids))
-			for _, k := range kids {
-				sl = reflect.Append(sl, k)
+			sl := reflect.MakeSlice(fv.Type(), len(kids), len(kids))
+			for j, k := range kids {
+				el := sl.Index(j)
+				if el.Kind() == reflect.Pointer { // []*C: each parent gets a child of its own
+					el.Set(reflect.New(el.Type().Elem()))
+					el = el.Elem()
+				}
+				el.Set(k)
+				handles = append(handles, el)
 			}
 			fv.Set(sl)
-			for j := range fv.Len() {
-				handles = append(handles, fv.Index(j))
-			}
 		} else if fv.Kind() == reflect.Pointer {
 			nv := reflect.New(fv.Type().Elem())
 			nv.Elem().Set(kids[0])
