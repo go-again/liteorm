@@ -24,10 +24,10 @@ import (
 )
 
 // Open opens a MySQL database for the given DSN and returns a liteorm.DB on the
-// MySQL dialect. It works with MariaDB and MySQL servers of any version: Open
-// asks the server what it has, and the dialect follows. On a server without
-// functional indexes (MariaDB, MySQL before 8.0.13) the dialect does not
-// advertise dialect.FeatFunctionalIndex, so AutoMigrate builds a soft-delete
+// MySQL dialect. It supports MySQL 8.0 and MariaDB 10.11 and later, the versions its
+// driver supports. Open doesn't check the version; it asks the server what it
+// has, and the dialect follows. On a server without functional indexes (MariaDB,
+// MySQL before 8.0.13) the dialect does not advertise dialect.FeatFunctionalIndex, so AutoMigrate builds a soft-delete
 // model's unique index as a plain unique index, and index introspection doesn't
 // read the missing information_schema.STATISTICS.EXPRESSION column. On one
 // without FOR SHARE (MariaDB, MySQL before 8.0) a shared row lock is spelled LOCK

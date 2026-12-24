@@ -50,6 +50,8 @@ The DSN is the go-sql-driver/mysql format. `Open` always turns on `clientFoundRo
 
 `mysql.OpenConfig` takes the driver's `*mysql.Config` instead of a DSN. The same package opens MariaDB; see [MariaDB](#mariadb).
 
+**Server versions.** The oldest servers LiteORM supports are MySQL 8.0 and MariaDB 10.11, as those are the oldest its driver supports. The live tests run on these two and on a current release of each. `Open` doesn't check the version: an older server may connect and even work, but nobody tests that, and a statement that needs something it lacks, such as a CTE or a window function on MySQL 5.7, fails when it runs.
+
 ### SQL Server
 
 The SQL Server backend runs over microsoft/go-mssqldb via `database/sql`.
@@ -141,7 +143,7 @@ A few notes on reading this table:
 
 ### MariaDB
 
-`mysql.Open` works with a MariaDB server: it asks the server what it has, and the dialect advertises that. `Dialect.Name()` is `"mysql"` on both, so test for a feature, not for the name. This is where MariaDB differs from MySQL:
+`mysql.Open` works with a MariaDB server ([of a supported version](#mysql)): it asks the server what it has, and the dialect advertises that. `Dialect.Name()` is `"mysql"` on both, so test for a feature, not for the name. This is where MariaDB differs from MySQL:
 
 - **No functional indexes** (`FeatFunctionalIndex` is off), and like MySQL no partial ones. A soft-delete model's unique index covers all rows, so [a soft-deleted value can't be reused](../guides/soft-delete.md#mariadb-and-mysql-before-8013-a-soft-deleted-value-cant-be-reused), and an index with a `where:` predicate is refused before any DDL runs.
 - **Descending index columns** need MariaDB 10.8 (`FeatDescendingIndex` is off before it).
