@@ -69,6 +69,8 @@ type MySQLServer struct {
 	SQLDefaults bool
 	// NoSkipLocked: a locking read cannot skip locked rows.
 	NoSkipLocked bool
+	// NoDescendingIndexes: DESC in an index is accepted and ignored.
+	NoDescendingIndexes bool
 }
 
 // MySQLFor returns the MySQL dialect for a server that differs as s says.
@@ -145,7 +147,7 @@ func (sqliteDialect) Features() dialect.Feature {
 		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAddColumnKeyword |
 		dialect.FeatAutoIncrementAfterPrimaryKey | dialect.FeatCaseInsensitiveTableNames | dialect.FeatFullJoin |
 		dialect.FeatInsertDefaultValues | dialect.FeatOffsetRequiresLimit | dialect.FeatBracketQuote |
-		dialect.FeatRegexp | dialect.FeatJSONKeyIsPath | dialect.FeatNullsOrder
+		dialect.FeatRegexp | dialect.FeatJSONKeyIsPath | dialect.FeatNullsOrder | dialect.FeatDescendingIndex
 }
 func (sqliteDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (sqliteDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '"', '"', ident) }
@@ -173,7 +175,7 @@ func (sqliteDialect) IndexDefinitionsQuery(table string) string {
 	CASE WHEN il.partial = 1 THEN trim(substr(m.sql, instr(upper(` + flat + `), ' WHERE ') + 7)) END AS pred, NULL AS nulls,
 	ii."desc" AS descending,
 	CASE WHEN m.sql LIKE '%collate%' THEN 'COLLATE "' || replace(ii.coll, '"', '""') || '"' END AS opts,
-	NULL AS kind, NULL AS tail, NULL AS lost
+	NULL AS kind, NULL AS tail, NULL AS lost, NULL AS rules
 FROM pragma_index_list(` + sqlLit(table) + `) il
 JOIN pragma_index_xinfo(il.name) ii ON ii."key" = 1
 LEFT JOIN sqlite_master m ON m.type = 'index' AND m.name = il.name
@@ -475,7 +477,8 @@ func (postgresDialect) Features() dialect.Feature {
 		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAlterUniqueConstraint |
 		dialect.FeatAddColumnKeyword | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
 		dialect.FeatNestedComment | dialect.FeatNullsOrder | dialect.FeatNullsSortHigh |
-		dialect.FeatFoldsUnquotedIdentifiers | dialect.FeatEscapeString | dialect.FeatSkipLocked
+		dialect.FeatFoldsUnquotedIdentifiers | dialect.FeatEscapeString | dialect.FeatSkipLocked |
+		dialect.FeatDescendingIndex
 }
 func (postgresDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, '$')
@@ -582,7 +585,8 @@ func (postgresDialect) IndexDefinitionsQuery(table string) string {
 		CASE WHEN ix.indisexclusion THEN 'exclusion constraint' END,
 		CASE WHEN ix.indisreplident THEN 'REPLICA IDENTITY setting' END,
 		CASE WHEN ix.indisclustered THEN 'CLUSTER setting' END,
-		(SELECT am.amname || ' access method' FROM pg_am am WHERE am.oid = i.relam AND am.amname <> 'btree')), '') AS lost
+		(SELECT am.amname || ' access method' FROM pg_am am WHERE am.oid = i.relam AND am.amname <> 'btree')), '') AS lost,
+	CASE WHEN ix.indisunique AND x.nulls_equal THEN 'NULLS NOT DISTINCT' END AS rules
 FROM pg_index ix
 JOIN pg_class i ON i.oid = ix.indexrelid
 LEFT JOIN pg_constraint uc ON uc.conindid = ix.indexrelid AND uc.contype = 'u'
@@ -647,6 +651,9 @@ func (d mysqlDialect) Features() dialect.Feature {
 	}
 	if !d.NoSkipLocked {
 		f |= dialect.FeatSkipLocked
+	}
+	if !d.NoDescendingIndexes {
+		f |= dialect.FeatDescendingIndex
 	}
 	return f
 }
@@ -749,7 +756,8 @@ func (d mysqlDialect) IndexDefinitionsQuery(table string) string {
 	CASE WHEN non_unique = 0 THEN 1 ELSE 0 END AS uniq, 0 AS cons, NULL AS pred, NULL AS nulls,
 	CASE WHEN collation = 'D' THEN 1 ELSE 0 END AS descending,
 	CASE WHEN index_type IN ('BTREE', 'HASH') THEN CONCAT('(', sub_part, ')') END AS opts, NULL AS kind, NULL AS tail,
-	CASE WHEN index_type NOT IN ('BTREE', 'HASH') THEN CONCAT(index_type, ' index type') END AS lost
+	CASE WHEN index_type NOT IN ('BTREE', 'HASH') THEN CONCAT(index_type, ' index type') END AS lost,
+	CASE WHEN non_unique = 0 THEN CONCAT('prefix length ', column_name, '(', sub_part, ')') END AS rules
 FROM information_schema.statistics
 WHERE table_schema = DATABASE() AND table_name = ` + mysqlLit(table) + ` AND index_name <> 'PRIMARY'
 ORDER BY index_name, seq_in_index`
@@ -790,7 +798,8 @@ func (mssqlDialect) Features() dialect.Feature {
 		dialect.FeatSnapshotIsolation | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
 		dialect.FeatNestedComment | dialect.FeatBracketQuote | dialect.FeatBatchSeparator |
 		dialect.FeatAggregateInColumnType | dialect.FeatUniqueNullsNotDistinct | dialect.FeatCountBig |
-		dialect.FeatRowLocking | dialect.FeatRowLockHint | dialect.FeatSkipLocked | dialect.FeatCompoundRowLock
+		dialect.FeatRowLocking | dialect.FeatRowLockHint | dialect.FeatSkipLocked | dialect.FeatCompoundRowLock |
+		dialect.FeatDescendingIndex
 }
 func (mssqlDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, "@p"...)
@@ -870,6 +879,9 @@ func (mssqlDialect) IndexesQuery(table string) string {
 
 // IndexDefinitionsQuery reads sys.indexes / sys.index_columns (key columns only,
 // INCLUDE columns told in tail); a filtered index carries its filter_definition.
+// The partitioning column of an index that doesn't name it is listed with ordinal 0
+// and is no key column, but every column of an XML or spatial index has that
+// ordinal.
 // STRING_AGG came with SQL Server 2017, so the INCLUDE columns are joined with FOR
 // XML.
 func (mssqlDialect) IndexDefinitionsQuery(table string) string {
@@ -887,9 +899,10 @@ func (mssqlDialect) IndexDefinitionsQuery(table string) string {
 		CASE WHEN i.fill_factor NOT IN (0, 100) THEN ', fill factor' ELSE '' END +
 		CASE WHEN EXISTS (SELECT 1 FROM sys.partitions p WHERE p.object_id = i.object_id AND p.index_id = i.index_id AND p.data_compression > 0) THEN ', data compression' ELSE '' END +
 		CASE WHEN EXISTS (SELECT 1 FROM sys.data_spaces s WHERE s.data_space_id = i.data_space_id AND s.is_default = 0) THEN ', filegroup or partition scheme' ELSE '' END,
-	1, 2, ''), '') AS lost
+	1, 2, ''), '') AS lost, CAST(NULL AS NVARCHAR(1)) AS rules
 FROM sys.indexes i
 JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
+	AND (ic.key_ordinal > 0 OR i.type NOT IN (1, 2))
 JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
 WHERE i.object_id = OBJECT_ID(` + mssqlObject(table) + `) AND i.is_primary_key = 0 AND i.name IS NOT NULL
 ORDER BY i.name, ic.key_ordinal`

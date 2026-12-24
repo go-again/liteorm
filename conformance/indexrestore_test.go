@@ -49,6 +49,7 @@ func TestReplacedIndexIsRestored(t *testing.T) {
 		placesNulls := has(dialect.FeatNullsSortHigh | dialect.FeatNullsOrder)
 		includes := has(dialect.FeatPartialIndex) && has(dialect.FeatAlterUniqueConstraint)
 		clusters := has(dialect.FeatUniqueNullsNotDistinct)
+		descends := has(dialect.FeatDescendingIndex)
 		t.Cleanup(func() { dropTables(t, db, "ire_item") })
 		for _, c := range []struct {
 			name string
@@ -57,8 +58,8 @@ func TestReplacedIndexIsRestored(t *testing.T) {
 			desc []bool // the direction of each live key column
 			down string // what the down side says of the index's properties
 		}{
-			{"Descending", "CREATE INDEX ire_pair ON ire_item (grp, score DESC)", true, []bool{false, true}, ""},
-			{"UniqueDescending", "CREATE UNIQUE INDEX ire_pair ON ire_item (grp DESC, score)", true, []bool{true, false}, ""},
+			{"Descending", "CREATE INDEX ire_pair ON ire_item (grp, score DESC)", descends, []bool{false, true}, ""},
+			{"UniqueDescending", "CREATE UNIQUE INDEX ire_pair ON ire_item (grp DESC, score)", descends, []bool{true, false}, ""},
 			{"PartialDescending", "CREATE INDEX ire_pair ON ire_item (grp DESC, score DESC) WHERE score > 0", has(dialect.FeatPartialIndex), []bool{true, true}, ""},
 			{"LiveRowsDescending", "CREATE UNIQUE INDEX ire_pair ON ire_item ((CASE WHEN deleted_at IS NULL THEN grp ELSE NULL END), (CASE WHEN deleted_at IS NULL THEN score ELSE NULL END) DESC)",
 				has(dialect.FeatFunctionalIndex) && !has(dialect.FeatPartialIndex), []bool{false, true}, ""},
@@ -71,7 +72,8 @@ func TestReplacedIndexIsRestored(t *testing.T) {
 				has(dialect.FeatAlterUniqueConstraint) && !has(dialect.FeatNullsOrder), []bool{false, true}, ""},
 			{"Collation", "CREATE INDEX ire_pair ON ire_item (name COLLATE NOCASE DESC, grp)", has(dialect.FeatRegexp), []bool{true, false}, `COLLATE "NOCASE" DESC`},
 			{"OperatorClass", `CREATE INDEX ire_pair ON ire_item (name COLLATE "C" varchar_pattern_ops DESC, grp)`, placesNulls, []bool{true, false}, `COLLATE "C" varchar_pattern_ops DESC`},
-			{"PrefixLength", "CREATE UNIQUE INDEX ire_pair ON ire_item (name(10) DESC, grp)", has(dialect.FeatAlterTableIndexes), []bool{true, false}, "`name` (10) DESC"},
+			{"PrefixLength", "CREATE UNIQUE INDEX ire_pair ON ire_item (name(10), grp)", has(dialect.FeatAlterTableIndexes), []bool{false, false}, "`name` (10), "},
+			{"PrefixLengthDescending", "CREATE UNIQUE INDEX ire_pair ON ire_item (name(10) DESC, grp)", descends && has(dialect.FeatAlterTableIndexes), []bool{true, false}, "`name` (10) DESC"},
 			{"Include", "CREATE UNIQUE INDEX ire_pair ON ire_item (grp) INCLUDE (score, name) WHERE score > 0", includes, []bool{false}, "INCLUDE ("},
 			{"NullsNotDistinct", "CREATE UNIQUE INDEX ire_pair ON ire_item (grp, score DESC) INCLUDE (name) NULLS NOT DISTINCT WITH (fillfactor = 70) WHERE score > 0", placesNulls, []bool{false, true},
 				"INCLUDE (name) NULLS NOT DISTINCT WITH (fillfactor=70)"},

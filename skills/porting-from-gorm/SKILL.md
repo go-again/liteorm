@@ -64,6 +64,7 @@ Tag translation (a sample):
 | (no `column:`) | gorm's column name, e.g. `tls_mode` for `TLSMode` |
 | `unique` / `uniqueIndex` (unnamed) | `unique` |
 | `uniqueIndex:n` / `uniqueIndex:n,priority:p` | `uniqueindex:n` / `uniqueindex:n:p` |
+| `index:n,priority:p,sort:desc` / `index:,sort:desc` | `index:n:p:desc` / `index::desc` |
 | `index:n` / `index:n,priority:p` | `index:n` / `index:n:p` |
 | `index:` / `uniqueIndex:` entries when the last of each is empty | dropped with a note: gorm declares no index (`index:;index:n` keeps both) |
 | `where:` index predicate (the field's only unportable index option) | the field keeps its gorm tag (read natively), with a note |
@@ -71,7 +72,7 @@ Tag translation (a sample):
 | `check:<name>,<expr>` (gorm's named check) | `check:<expr>`, with a note: the CHECK is declared unnamed (the orm package does the same for the gorm tag) |
 | `\;` inside a value (`default:'a\;b'`) | a literal `;` (`default:'a;b'`) |
 | an option given twice (`size:10;size:20`, `primaryKey;primaryKey:false`) | its last value, as gorm reads it (`size:20`; no key); a `serializer:` beats a `codec:`; each `index`/`uniqueIndex` entry stays an index |
-| other index options (`length:`, `type:`, `sort:desc`, `expression:`, `class:` other than `UNIQUE`) | dropped with a note — orm rejects them in either tag; declare that index in a migration |
+| other index options (`length:`, `type:`, `expression:`, `class:` other than `UNIQUE`) | dropped with a note — orm rejects them in either tag; declare that index in a migration |
 | `not null` | `notnull` |
 | `default:v` / `size:n` / `type:t` / `check:e` | `default:v` / `size:n` / `type:t` / `check:e` (`size:max` or a negative size = no limit, any other non-integer is a schema error, in either tag; no `size:` = 255 characters on MySQL and SQL Server, where gorm has no limit) |
 | `<-:false` / `->` (read-only) | `readonly` |
@@ -102,7 +103,7 @@ Tag translation (a sample):
 | Existing gorm database whose table name now differs (new `TableName()`, or not using `GormNaming`) | Declare gorm's name so `AutoMigrate` renames that table instead of creating an empty one: `func (User) PreviousTableNames() []string { return []string{"users"} }`, or `orm.AutoMigrate[User](ctx, db, orm.WithPreviousTableNames("users"))`. An empty new table left by an earlier run is dropped first; a new table with rows → error, never a merge. |
 | Every tag token is an option (`primaryKey;autoIncrement`) | In `orm:"..."` the first token is the column name: `orm:"id,pk,autoincrement"` or `orm:",pk,autoincrement"`. `orm:"pk,autoincrement"` / `orm:"type:text"` fail with a did-you-mean error before any DDL. A column named like an option: `orm:"column:index"`. |
 | Shared `index:<name>` / `uniqueIndex:<name>` = one composite index | Same: one composite index, ordered by `priority:` then field order. Unsupported index sub-options are a schema error, never part of the name. |
-| Index names `idx_<table>_<col>` | Under `GormNaming`, the same `idx_<table>_<col>` (hash-shortened past 64 characters, as gorm). Under the default naming `ix_`/`ux_<table>_<col>`, but `AutoMigrate` matches live indexes by definition (columns, order, uniqueness, predicate; on Postgres also the NULL order), so gorm's indexes — and the index behind a gorm `unique` constraint — are adopted, not duplicated. |
+| Index names `idx_<table>_<col>` | Under `GormNaming`, the same `idx_<table>_<col>` (hash-shortened past 64 characters, as gorm; on Postgres past the 63 bytes it keeps, so such a name differs from gorm's). Under the default naming `ix_`/`ux_<table>_<col>`, but `AutoMigrate` matches live indexes by definition (columns, order, direction, uniqueness, predicate; on Postgres also the NULL order), so gorm's indexes — and the index behind a gorm `unique` constraint — are adopted, not duplicated. |
 | `uniqueIndex` / `unique` is a full unique index; a soft-deleted row keeps its value | On a `soft_delete` model it is partial (`WHERE deleted_at IS NULL`; functional on MySQL 8.0.13+), so a soft-deleted value is reusable — except on MariaDB / older MySQL, where it is a plain full unique index, as in gorm, and a soft-deleted row's value can't be reused. An upgraded gorm database keeps gorm's full index until converged: `AutoMigrate` logs a warning and `orm.Diff` reports it in `ChangedIndexes`. `orm.WithReplaceChangedIndexes()` replaces it (a `unique` constraint too, except on SQLite, which needs a table rebuild); `orm.GenerateMigration` emits the SQL to review. |
 | A unique index on SQL Server accepts one NULL | A nullable column's unique index is filtered (`WHERE col IS NOT NULL`) and accepts any number; gorm's plain one is a changed index. Tag a unique column that a foreign key references `not null`. |
 | A Postgres index on a nullable column sorts NULLs last | The model's is `NULLS FIRST`, so typed `query.Asc`/`Desc` can read it; gorm's one (`idx_<t>_deleted_at` included) is a changed index: one warning each until `orm.WithReplaceChangedIndexes()` rebuilds it. |

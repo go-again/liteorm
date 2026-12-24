@@ -73,7 +73,8 @@ type PreviousTableNamer interface {
 // (both are named after the table, so the rename would orphan them; drop sidecars
 // with DropSearchIndexes), and for a model with a polymorphic relation whose type
 // value defaults to the table name while child rows still carry the previous name
-// (pin it with `polymorphicValue:<previous name>` on the relation). Once the
+// (pin it with `polymorphicValue:<previous name>` on the relation). It also refuses
+// a table MySQL would not rename because of a foreign key (see AutoMigrate). Once the
 // rename has happened the previous table no longer exists, so later runs are a
 // no-op and the option can stay in place.
 func WithPreviousTableNames(names ...string) MigrateOption {
@@ -418,6 +419,15 @@ func adoptionBlockers(ctx context.Context, sess liteorm.Session, s *Schema, a *a
 		if live, ok := namingVariant(f, have, claimed); ok {
 			return fmt.Errorf("orm: cannot adopt %q as %q: %w", a.from, a.to, namingCollisionError(a.from, f, live))
 		}
+	}
+	// A server that refuses to change the table refuses to rename it too, after an
+	// empty current table was dropped where DDL is not transactional.
+	refs, err := readReferencedIndexes(ctx, sess, a.from)
+	if err != nil {
+		return err
+	}
+	if fks := refs.blocking([]*indexSpec{nil}); len(fks) > 0 {
+		return fmt.Errorf("orm: cannot adopt %q as %q: %s", a.from, a.to, blockedBy(fks))
 	}
 	for _, n := range slices.Sorted(maps.Keys(s.Relations)) {
 		rel := s.Relations[n]

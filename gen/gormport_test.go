@@ -49,6 +49,7 @@ func TestPortGormContent(t *testing.T) {
 		{"P1", "index:idx_prio,priority:2", false, "p1,index:idx_prio:2"},
 		{"A", "uniqueIndex:idx_a_b", false, "a,uniqueindex:idx_a_b"},
 		{"B", "uniqueIndex:idx_a_b,priority:1,sort:asc", false, "b,uniqueindex:idx_a_b:1"},
+		{"Due", "index:idx_due,priority:2,sort:desc", false, "due,index:idx_due:2:desc"},
 		{"Code", "index:,unique", false, "code,unique"},
 		{"Owner", "index:idx_a;index:idx_b,class:UNIQUE", false, "owner,index:idx_a,uniqueindex:idx_b"},
 		{"Ignore", "-", false, "-"},
@@ -1050,7 +1051,7 @@ func TestPortSourceKeepsGormTagForInexpressibleIndex(t *testing.T) {
 	}
 }
 
-// A gorm index option the orm package doesn't honour (length, type, sort:desc,
+// A gorm index option the orm package doesn't honour (length, type, another sort,
 // class other than UNIQUE, expression) is dropped with a note, so the ported
 // model still resolves; only a field whose sole unportable option is where:
 // keeps its gorm tag.
@@ -1058,7 +1059,7 @@ func TestPortSourceDropsOptionsOrmRejects(t *testing.T) {
 	src := []byte("package m\n\ntype Account struct {\n" +
 		"\tID    int64\n" +
 		"\tName  string `gorm:\"index:idx_name,length:10\"`\n" +
-		"\tCode  string `gorm:\"uniqueIndex:idx_code,sort:desc\"`\n" +
+		"\tCode  string `gorm:\"uniqueIndex:idx_code,sort:random\"`\n" +
 		"\tKind  string `gorm:\"index:idx_kind,type:btree\"`\n" +
 		"\tText  string `gorm:\"index:idx_text,class:FULLTEXT\"`\n" +
 		"\tLow   string `gorm:\"index:idx_low,expression:lower(low)\"`\n" +
@@ -1085,7 +1086,7 @@ func TestPortSourceDropsOptionsOrmRejects(t *testing.T) {
 			dropped++
 		}
 	}
-	if dropped != 7 { // length, sort:desc, type, class, expression, and Mixed's where + length
+	if dropped != 7 { // length, sort:random, type, class, expression, and Mixed's where + length
 		t.Errorf("notes = %+v, want a dropped-option note for each unportable option", notes)
 	}
 }

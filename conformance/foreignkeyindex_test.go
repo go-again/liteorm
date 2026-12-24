@@ -177,6 +177,9 @@ func TestReplaceReferencedPlainIndex(t *testing.T) {
 func TestReplaceReferencedDescendingIndex(t *testing.T) {
 	for _, b := range liveBackends(t) {
 		db, has := b.db, b.db.Dialect().Features().Has
+		if !has(dialect.FeatDescendingIndex) {
+			continue
+		}
 		bound := has(dialect.FeatAlterUniqueConstraint)
 		t.Run(string(b.id), func(t *testing.T) {
 			dropTables(t, db, "fki_child", "fki_parent")

@@ -141,9 +141,11 @@ func WithChangedIndexReport(fn func(IndexChange)) MigrateOption {
 // the index and the property, before it changes the model's table.
 //
 // Only superseded indexes are replaced: a live index the model does not declare
-// at all is never dropped. A UNIQUE table constraint on SQLite can't be dropped
-// in place, so it is left and reported like any changed index without this
-// option.
+// at all is never dropped. Two are left and reported like any changed index without
+// this option, with the reason in [IndexChange].Kept: a UNIQUE table constraint on
+// SQLite, which can't be dropped in place, and a unique index with a prefix length
+// (MySQL, MariaDB) or NULLS NOT DISTINCT (Postgres), since the model's unique index
+// refuses other rows.
 func WithReplaceChangedIndexes() MigrateOption {
 	return func(c *migrateConfig) { c.replaceChangedIndexes = true }
 }
@@ -179,11 +181,11 @@ func (c *migrateConfig) recordOptErr(err error) {
 //
 // Live indexes are matched by definition — the same ordered columns, uniqueness,
 // predicate, directions and order of NULLs, under any name not taken by another
-// model index (see planIndexes). A model's index is ascending. A live index with
-// the model index's columns and uniqueness but another predicate, direction or
-// order of NULLs, or with its name but another definition, is left in place
-// and nothing is created over it — no index is ever created under a name a live
-// index holds. The table then keeps enforcing the live index, so AutoMigrate
+// model index (see planIndexes). A live index with the model index's columns and
+// uniqueness but another predicate, direction or order of NULLs, a unique one with
+// a prefix length or NULLS NOT DISTINCT, which no model declares, or one with the
+// model index's name but another definition is left in place and nothing is created
+// over it — no index is ever created under a name a live index holds. The table then keeps enforcing the live index, so AutoMigrate
 // logs one warning per such index on the session's logger, naming both indexes
 // and how they differ; WithChangedIndexReport hands each to a function,
 // WithReplaceChangedIndexes replaces it, Diff reports the pair and
@@ -198,7 +200,14 @@ func (c *migrateConfig) recordOptErr(err error) {
 // soft-deleted row's value can't be reused there. A soft-delete model also gets
 // a plain index on its soft-delete column. A model whose index tags can't be
 // honoured fails schema resolution, so AutoMigrate returns the error before
-// running any DDL.
+// running any DDL. So does one with a descending index column on a server that
+// would build it ascending (without dialect.FeatDescendingIndex: MariaDB before
+// 10.8, MySQL before 8.0).
+//
+// MySQL with restrict_fk_on_non_standard_key on, its default, refuses to change a
+// table that a foreign key references by columns without a unique index over exactly
+// them, even to add a column. AutoMigrate then returns an error naming the foreign
+// key before it changes the table.
 //
 // A unique index admits any number of rows with NULL in its key. SQL Server
 // counts NULLs as equal (dialect.FeatUniqueNullsNotDistinct), so there the index
@@ -337,10 +346,14 @@ func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg mig
 
 // logAttrs describes the change for a log record.
 func (c IndexChange) logAttrs() []slog.Attr {
-	return []slog.Attr{
+	attrs := []slog.Attr{
 		slog.String("table", c.Table), slog.String("live_index", c.Live.Name),
 		slog.String("model_index", c.Model.Name), slog.String("difference", c.Difference),
 	}
+	if c.Kept != "" {
+		attrs = append(attrs, slog.String("kept", c.Kept))
+	}
+	return attrs
 }
 
 // schemaPlan is what one model's tables need to match it.
@@ -386,7 +399,8 @@ func planSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrat
 // syncTable plans the model columns the live table (existing) lacks, the model
 // indexes it has no equivalent of and, when cfg asks for it, the replacement of
 // the live indexes the model supersedes. It refuses the whole table if one
-// column would duplicate another under its other naming.
+// column would duplicate another under its other naming, or if the server refuses to
+// change the table because of a foreign key that references it.
 func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Schema, existing []ColumnInfo, cfg migrateConfig) error {
 	d := sess.Dialect()
 	have := map[string]bool{}
@@ -399,9 +413,12 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 			return namingCollisionError(s.Table, f, live)
 		}
 	}
+	// built is the index each statement creates, nil for one that adds a column.
+	var built []*indexSpec
 	for _, f := range s.Fields {
 		if !f.NoMigrate && !have[strings.ToLower(f.Column)] {
 			p.stmts = append(p.stmts, addColumnSQL(s.Table, f, d))
+			built = append(built, nil)
 		}
 	}
 	idx, err := planIndexes(ctx, sess, s, d)
@@ -409,28 +426,27 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 		return err
 	}
 	var refs referencedIndexes
-	if cfg.replaceChangedIndexes && len(idx.changed) > 0 {
+	if len(built) > 0 || len(idx.create) > 0 || cfg.replaceChangedIndexes && len(idx.changed) > 0 {
 		if refs, err = readReferencedIndexes(ctx, sess, s.Table); err != nil {
 			return err
 		}
 	}
 	for _, c := range idx.changed {
-		change := c.change(s.Table, syntaxOf(d))
-		if cfg.replaceChangedIndexes {
-			stmts, ok, err := replaceIndexSQL(d, c.live, c.spec)
-			if err != nil {
-				return err
-			}
-			if ok {
-				if r := refuseReplacement(d, c, refs); r.why != "" {
-					return fmt.Errorf("orm: table %s: %s; %s, or migrate without WithReplaceChangedIndexes to keep the index", s.Table, r.why, r.yourself)
-				}
-				p.stmts = append(p.stmts, stmts...)
-				p.replaced = append(p.replaced, change)
-				continue
-			}
+		change := c.change(s.Table, d)
+		if !cfg.replaceChangedIndexes || change.Kept != "" {
+			p.changed = append(p.changed, change)
+			continue
 		}
-		p.changed = append(p.changed, change)
+		stmts, _, err := replaceIndexSQL(d, c.live, c.spec)
+		if err != nil {
+			return err
+		}
+		if r := refuseReplacement(d, c, refs); r.why != "" {
+			return fmt.Errorf("orm: table %s: %s; %s, or migrate without WithReplaceChangedIndexes to keep the index", s.Table, r.why, r.yourself)
+		}
+		p.stmts = append(p.stmts, stmts...)
+		p.replaced = append(p.replaced, change)
+		built = append(built, &c.spec)
 	}
 	for _, c := range idx.create {
 		stmt, err := createIndexSQL(d, c.spec)
@@ -438,6 +454,10 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 			return err
 		}
 		p.stmts = append(p.stmts, stmt)
+		built = append(built, &c.spec)
+	}
+	if fks := refs.blocking(built); len(fks) > 0 {
+		return fmt.Errorf("orm: table %s: %s", s.Table, blockedBy(fks))
 	}
 	return nil
 }
@@ -628,8 +648,8 @@ type plannedIndex struct {
 }
 
 // change describes a superseded pair on table.
-func (p plannedIndex) change(table string, syn sqlSyntax) IndexChange {
-	return IndexChange{Table: table, Live: p.info, Model: p.model, Difference: indexDifference(p.live, p.spec, syn)}
+func (p plannedIndex) change(table string, d dialect.Dialect) IndexChange {
+	return IndexChange{Table: table, Live: p.info, Model: p.model, Difference: indexDifference(p.live, p.spec, syntaxOf(d)), Kept: keptBecause(d, p.live, p.spec)}
 }
 
 // indexPlan is the outcome of comparing the model's indexes with the live
@@ -648,8 +668,8 @@ type indexPlan struct {
 //
 //  1. Same-name exact match. A model index claims the live index with its name
 //     when that has the same ordered columns, uniqueness, an equivalent
-//     predicate (see canonicalSQL), the same directions (ascending) and the same
-//     order of NULLs (see nullOrder).
+//     predicate (see canonicalSQL), the same directions and the same order of NULLs
+//     (see nullOrder), and no rule of its own (see indexProperties).
 //  2. Any-name exact match. A model index still unmatched claims an unclaimed
 //     live index with the same definition under another name. A live index
 //     named after another model index is reserved for that index: a first
@@ -662,9 +682,9 @@ type indexPlan struct {
 //     column), which can't be compared by definition, the model index counts
 //     as present and nothing is reported; otherwise the definitions differ.
 //     Failing a same-named one, it claims an unclaimed live index with its
-//     ordered columns and uniqueness but another predicate, direction or order of
-//     NULLs, never one still reserved for another model index. A superseded pair is reported
-//     (ChangedIndexes) and nothing is created.
+//     ordered columns and uniqueness but another predicate, direction, order of
+//     NULLs or rule, never one still reserved for another model index. A superseded
+//     pair is reported (ChangedIndexes) and nothing is created.
 //  4. Create. A model index left without a claim is created. No live index
 //     holds its name: a model index unmatched after step 2 has its namesake
 //     reserved for it, so step 3 claims that live index for it.
@@ -680,7 +700,14 @@ type indexPlan struct {
 // changed or unclaimed indexes (a name says nothing about the definition, nor
 // whether the index backs the primary key); dialects with neither plan nothing.
 func planIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect.Dialect) (indexPlan, error) {
-	specs := modelIndexSpecs(s, d)
+	specs, err := modelIndexSpecs(s, d)
+	if err != nil {
+		return indexPlan{}, err
+	}
+	models := slices.Clone(s.Indexes)
+	for i := range models {
+		models[i].Name = specs[i].Name
+	}
 	if _, ok := d.(dialect.IndexDefinitionIntrospector); !ok {
 		var plan indexPlan
 		if _, ok := d.(dialect.IndexIntrospector); !ok {
@@ -692,7 +719,7 @@ func planIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect
 		}
 		for i, spec := range specs {
 			if !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, spec.Name) }) {
-				plan.create = append(plan.create, plannedIndex{model: s.Indexes[i], spec: spec})
+				plan.create = append(plan.create, plannedIndex{model: models[i], spec: spec})
 			}
 		}
 		return plan, nil
@@ -701,7 +728,7 @@ func planIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect
 	if err != nil {
 		return indexPlan{}, err
 	}
-	return claimIndexes(s.Table, s.Indexes, specs, live, syntaxOf(d)), nil
+	return claimIndexes(s.Table, models, specs, live, syntaxOf(d)), nil
 }
 
 // claimIndexes is planIndexes' claiming over introspected live indexes; specs
@@ -874,10 +901,11 @@ func (c *indexClaimer) sameShape(i, j int) bool {
 	return !l.Expression && l.Unique == c.specs[i].Unique && sameColumns(l.Columns, c.specs[i].Columns)
 }
 
-// exact reports whether live index j has model index i's definition.
+// exact reports whether live index j has model index i's definition, and no rule of
+// its own that the model's lacks (see indexProperties).
 func (c *indexClaimer) exact(i, j int) bool {
 	return c.sameShape(i, j) && samePredicate(c.live[j].Where, c.specs[i].Where, c.syn) &&
-		sameDirection(c.live[j].desc, c.specs[i].Desc) && sameNullOrder(c.live[j].nulls, c.specs[i].Nulls)
+		sameDirection(c.live[j].desc, c.specs[i].Desc) && sameNullOrder(c.live[j].nulls, c.specs[i].Nulls) && len(c.live[j].properties.rules) == 0
 }
 
 // generatedIndexName reports whether ix carries a name LiteORM gives an unnamed
@@ -888,7 +916,7 @@ func generatedIndexName(table string, ix Index) bool {
 		return false
 	}
 	col := ix.Columns[0]
-	return strings.EqualFold(ix.Name, scan.NativeNaming.IndexName(table, "", col, ix.Unique)) ||
+	return ix.generated || strings.EqualFold(ix.Name, scan.NativeNaming.IndexName(table, "", col, ix.Unique)) ||
 		strings.EqualFold(ix.Name, scan.GormIndexName(table, col))
 }
 
@@ -1103,7 +1131,10 @@ func columnType(f *Field, d dialect.Dialect) string {
 // indexSQL renders the CREATE statement of every model index (the
 // table-creation path runs them all).
 func indexSQL(s *Schema, d dialect.Dialect) ([]string, error) {
-	specs := modelIndexSpecs(s, d)
+	specs, err := modelIndexSpecs(s, d)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]string, len(specs))
 	for i, spec := range specs {
 		stmt, err := createIndexSQL(d, spec)

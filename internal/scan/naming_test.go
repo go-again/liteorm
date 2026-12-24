@@ -387,3 +387,21 @@ func TestNativeIndexNameLength(t *testing.T) {
 		t.Errorf("6 long names shorten to %d different ones: %v", len(seen), seen)
 	}
 }
+
+// FitIndexName keeps a name that fits and cuts a longer one to the limit, on a
+// character boundary, with a hash that keeps two of them apart.
+func TestFitIndexName(t *testing.T) {
+	for _, limit := range []int{20, 63, 64, 128} {
+		fits := strings.Repeat("n", limit)
+		if got := FitIndexName(fits, limit); got != fits {
+			t.Errorf("limit %d: a name of that length became %q", limit, got)
+		}
+		a, b := FitIndexName(fits+"1", limit), FitIndexName(fits+"2", limit)
+		if len(a) != limit || len(b) != limit || a == b {
+			t.Errorf("limit %d: %q and %q, want two names of %d bytes", limit, a, b, limit)
+		}
+		if got := FitIndexName(strings.Repeat("é", limit), limit); len(got) > limit || !utf8.ValidString(got) {
+			t.Errorf("limit %d: %q (%d bytes) is no valid name within it", limit, got, len(got))
+		}
+	}
+}

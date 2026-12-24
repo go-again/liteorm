@@ -33,6 +33,13 @@ func TestPortGormIndexOptions(t *testing.T) {
 		"ix,class:unique,priority:1": "uniqueindex:ix:1",
 		",unique":                    "unique",
 		"":                           "index",
+		"ix,sort:DESC":               "index:ix:desc",
+		"ix,priority:2,sort:desc":    "index:ix:2:desc",
+		"ix,unique,sort:desc":        "uniqueindex:ix:desc",
+		",sort:desc":                 "index::desc",
+		",sort:desc,unique":          "uniqueindex::desc",
+		",sort:asc,priority:3":       "index",
+		",sort:desc,priority:3":      "index::desc",
 	} {
 		if got, dropped := portGormIndex(false, v); got != want || len(dropped) > 0 {
 			t.Errorf("portGormIndex(%q) = %q, %q; want %q", v, got, dropped, want)

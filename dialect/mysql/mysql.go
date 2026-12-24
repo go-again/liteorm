@@ -35,7 +35,10 @@ import (
 // an alias of LONGTEXT (MariaDB) a json column and the longtext the catalog
 // reports for it compare as one type. On one that runs /*M! … */ comments
 // (MariaDB) a migration runs them too, and a column default the catalog reports
-// as SQL (MariaDB) is introspected as MySQL reports it.
+// as SQL (MariaDB) is introspected as MySQL reports it. On one that ignores DESC in
+// an index (MariaDB before 10.8, MySQL before 8.0) the dialect does not advertise
+// dialect.FeatDescendingIndex, and AutoMigrate refuses a model that declares a
+// descending index column.
 //
 // Open always enables the driver's clientFoundRows option, overriding a
 // clientFoundRows=false in dsn: a write's rows affected is the number of rows
@@ -150,6 +153,8 @@ type probes struct {
 	sqlDefaults func() (bool, error)
 	// skipLocked: a locking read can skip locked rows.
 	skipLocked func() (bool, error)
+	// descendingIndexes: a MariaDB server keeps a DESC index column descending.
+	descendingIndexes func() (bool, error)
 }
 
 // serverProbes asks the server behind db.
@@ -185,6 +190,13 @@ func serverProbes(ctx context.Context, db *sql.DB) probes {
 				return lacks(err, erParseError)
 			}
 			return true, nil
+		},
+		descendingIndexes: func() (bool, error) {
+			has, err := probeCount(ctx, db, descendingIndexQuery)
+			if err != nil {
+				return lacks(err, erUnknownTable)
+			}
+			return has, nil
 		},
 	}
 }
@@ -222,6 +234,7 @@ func probeDialect(p probes) (dialect.Dialect, error) {
 	mariaDBComments, commentErr := p.mariaDBComments()
 	sqlDefaults, defaultErr := p.sqlDefaults()
 	skipLocked, skipErr := p.skipLocked()
+	descending, descErr := hasDescendingIndexes(p, forShare)
 	return sqlgen.MySQLFor(sqlgen.MySQLServer{
 		NoFunctionalIndexes: true,
 		NoForShare:          !forShare,
@@ -229,7 +242,18 @@ func probeDialect(p probes) (dialect.Dialect, error) {
 		MariaDBComments:     mariaDBComments,
 		SQLDefaults:         sqlDefaults,
 		NoSkipLocked:        !skipLocked,
-	}), errors.Join(err, shareErr, jsonErr, commentErr, defaultErr, skipErr)
+		NoDescendingIndexes: !descending,
+	}), errors.Join(err, shareErr, jsonErr, commentErr, defaultErr, skipErr, descErr)
+}
+
+// hasDescendingIndexes reports whether the server p asks keeps an index column
+// declared DESC in descending order. MySQL does since the release that brought in
+// FOR SHARE, which MariaDB lacks, so only a server without that is asked.
+func hasDescendingIndexes(p probes, forShare bool) (bool, error) {
+	if forShare {
+		return true, nil
+	}
+	return p.descendingIndexes()
 }
 
 // functionalIndexQuery counts the EXPRESSION column of
@@ -248,10 +272,18 @@ const mariaDBCommentQuery = "SELECT 0 /*M! + 1 */"
 const sqlDefaultsQuery = `SELECT COUNT(*) FROM information_schema.columns
 	WHERE table_schema = 'information_schema' AND table_name = 'COLUMNS' AND column_name = 'IS_GENERATED'`
 
+// descendingIndexQuery counts the JSON_HB value of MariaDB's histogram_type
+// variable, which came in the same release, 10.8, as descending index columns: an
+// older server takes the word DESC in an index and ignores it, so only the
+// catalog tells. MySQL has no information_schema.SYSTEM_VARIABLES.
+const descendingIndexQuery = `SELECT COUNT(*) FROM information_schema.system_variables
+	WHERE variable_name = 'HISTOGRAM_TYPE' AND enum_value_list LIKE '%JSON_HB%'`
+
 // MySQL and MariaDB server error numbers liteorm classifies.
 const (
 	erDupEntry             = 1062
 	erParseError           = 1064
+	erUnknownTable         = 1109 // no such table in information_schema
 	erNoSuchFunction       = 1305
 	erNoReferencedRow      = 1452 // child row with no parent
 	erRowIsReferenced      = 1451 // parent row still referenced
