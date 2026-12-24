@@ -106,7 +106,7 @@ func opaqueLen(text string, i int, feats dialect.Feature) int {
 	case '-', '/', '#':
 		return commentLen(text[i:], feats)
 	case '\'', '"', '`', '[':
-		return quotedLen(text, i, feats.Has(dialect.FeatBracketQuote))
+		return quotedLen(text, i, feats)
 	case '$':
 		return dollarQuotedLen(text, i)
 	}
@@ -147,18 +147,20 @@ func commentLen(s string, feats dialect.Feature) int {
 
 // quotedLen returns the length of the string literal or quoted identifier that
 // starts at frag[i], its quotes included, or 0 when none does. The closing quote
-// written twice stands for itself. In a Postgres escape string, E'…', a
-// backslash also escapes the character after it. A quote that is never closed
-// starts nothing. '[' opens an identifier only when brackets is set.
-func quotedLen(frag string, i int, brackets bool) int {
+// written twice stands for itself. A backslash also escapes the character after
+// it in a Postgres escape string, E'…', and, under FeatBackslashEscapes, in
+// every '…' or "…" string. A quote that is never closed starts nothing. '['
+// opens an identifier only under FeatBracketQuote.
+func quotedLen(frag string, i int, feats dialect.Feature) int {
 	closeCh := frag[i]
 	if closeCh == '[' {
-		if !brackets {
+		if !feats.Has(dialect.FeatBracketQuote) {
 			return 0
 		}
 		closeCh = ']'
 	}
-	escapes := frag[i] == '\'' && escapeString(frag[:i])
+	escapes := closeCh == '\'' && escapeString(frag[:i]) ||
+		(closeCh == '\'' || closeCh == '"') && feats.Has(dialect.FeatBackslashEscapes)
 	for j := i + 1; j < len(frag); j++ {
 		switch {
 		case escapes && frag[j] == '\\':
