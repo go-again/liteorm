@@ -2,6 +2,7 @@ package sqlgen
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"strconv"
@@ -24,12 +25,15 @@ func pgLit(s string) string {
 	return "E" + sqlLit(strings.ReplaceAll(s, `\`, `\\`))
 }
 
-// mysqlLit is sqlLit for MySQL, which also treats a backslash in a string
-// literal as an escape character unless sql_mode has NO_BACKSLASH_ESCAPES, so
-// backslashes are doubled too. The literal can't end early under either mode;
-// under NO_BACKSLASH_ESCAPES a value with a backslash matches nothing.
+// mysqlLit is MySQL's literal for s, one that reads as s whether or not
+// sql_mode has NO_BACKSLASH_ESCAPES: a string holding a backslash is written as
+// a hexadecimal literal of its UTF-8 bytes, and any other as sqlLit, which only
+// doubles its quotes.
 func mysqlLit(s string) string {
-	return "'" + strings.NewReplacer(`\`, `\\`, "'", "''").Replace(s) + "'"
+	if strings.Contains(s, `\`) {
+		return "_utf8mb4 0x" + hex.EncodeToString([]byte(s))
+	}
+	return sqlLit(s)
 }
 
 // The four render-only dialects. Each implements dialect.Dialect. SQLite is the

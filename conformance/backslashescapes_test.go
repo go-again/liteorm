@@ -14,6 +14,7 @@ import (
 	"liteorm.org/dialect"
 	"liteorm.org/dialect/mysql"
 	"liteorm.org/migrate"
+	"liteorm.org/orm"
 	"liteorm.org/query"
 )
 
@@ -144,5 +145,51 @@ func TestBackslashEscapedMigration(t *testing.T) {
 				t.Errorf("notes = %q, %v; want %q", got, err, want)
 			}
 		})
+	}
+}
+
+// TestBackslashTableName: a table whose name holds a backslash, with string
+// defaults that hold backslashes and quotes, is created, found again and read
+// back the same whether or not the session's backslashes escape: the catalog
+// lookups and the defaults are written as literals both modes read alike, so a
+// second AutoMigrate and Diff find nothing to change.
+func TestBackslashTableName(t *testing.T) {
+	ctx := context.Background()
+	for _, s := range backslashSessions(t) {
+		for path, provision := range map[string]func(*testing.T, *liteorm.DB){
+			"CreateTable": func(*testing.T, *liteorm.DB) {},
+			"AddColumn": func(t *testing.T, db *liteorm.DB) {
+				if err := orm.AutoMigrate[slpBare](ctx, db); err != nil {
+					t.Fatalf("AutoMigrate of the table without the columns: %v", err)
+				}
+			},
+		} {
+			t.Run(s.name+"/"+path, func(t *testing.T) {
+				sessionEscapes(t, s)
+				dropTables(t, s.db, "`slp\\item`")
+				t.Cleanup(func() { dropTables(t, s.db, "`slp\\item`") })
+				provision(t, s.db)
+				for _, run := range []string{"first", "second"} {
+					if err := orm.AutoMigrate[slpItem](ctx, s.db); err != nil {
+						t.Fatalf("%s AutoMigrate: %v", run, err)
+					}
+				}
+				if ch, err := orm.Diff[slpItem](ctx, s.db); err != nil || !ch.Empty() {
+					t.Errorf("Diff after AutoMigrate = %+v, %v; want no changes", ch, err)
+				}
+				if ixs, err := orm.IntrospectIndexes(ctx, s.db, `slp\item`); err != nil || len(ixs) == 0 {
+					t.Errorf("IntrospectIndexes = %+v, %v; want the model's index", ixs, err)
+				}
+				execAll(t, s.db, "INSERT INTO `slp\\item` (note, kind) VALUES ('n', 'k')")
+				row, err := query.Select[slpItem](s.db).First(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := slpItem{ID: row.ID, Note: "n", Path: `C:\new\'dir'`, Trailing: `a\`, Quote: "it's", Kind: "k"}
+				if row != want {
+					t.Errorf("row = %+v\nwant  %+v", row, want)
+				}
+			})
+		}
 	}
 }
