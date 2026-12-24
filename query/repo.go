@@ -67,33 +67,39 @@ func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
 		_, err := bi.CopyFrom(ctx, table, cols, &sliceRowSource[T]{d: r.sess.Dialect(), vs: vs, cols: cols})
 		return err
 	}
-	// Fallback: chunked multi-row VALUES (bounded to stay under bind-var limits).
-	maxRows := sqlgen.RowsPerInsert(r.sess.Dialect(), 0, len(vs), len(cols))
-	if len(cols) == 0 {
+	return r.insertRows(ctx, sqlgen.Insert{Table: table, Columns: cols}, vs)
+}
+
+// insertRows runs ins for the rows vs in multi-row statements, each bounded to stay
+// under the dialect's insert limits. On a *liteorm.DB several statements run in one
+// transaction.
+func (r *Repo[T]) insertRows(ctx context.Context, ins sqlgen.Insert, vs []T) error {
+	maxRows := sqlgen.RowsPerInsert(r.sess.Dialect(), 0, len(vs), len(ins.Columns))
+	if len(ins.Columns) == 0 {
 		maxRows = 1 // an INSERT of defaults writes one row
 	}
 	if db, ok := r.sess.(*liteorm.DB); ok && len(vs) > maxRows {
 		return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
-			return insertChunks(ctx, tx, table, cols, vs, maxRows)
+			return insertChunks(ctx, tx, ins, vs, maxRows)
 		})
 	}
-	return insertChunks(ctx, r.sess, table, cols, vs, maxRows)
+	return insertChunks(ctx, r.sess, ins, vs, maxRows)
 }
 
-// insertChunks inserts vs into table with one multi-row INSERT per maxRows
-// rows, in order, stopping at the first error.
-func insertChunks[T any](ctx context.Context, sess liteorm.Session, table string, cols []string, vs []T, maxRows int) error {
+// insertChunks runs ins for the rows vs, one multi-row statement per maxRows of
+// them, in order, stopping at the first error.
+func insertChunks[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, vs []T, maxRows int) error {
 	for start := 0; start < len(vs); start += maxRows {
 		end := min(start+maxRows, len(vs))
 		rows := make([][]any, 0, end-start)
 		for i := start; i < end; i++ {
-			row, err := scan.EncodeValues(sess.Dialect(), &vs[i], cols)
+			row, err := scan.EncodeValues(sess.Dialect(), &vs[i], ins.Columns)
 			if err != nil {
 				return err
 			}
 			rows = append(rows, row)
 		}
-		ins := sqlgen.Insert{Table: table, Columns: cols, Rows: rows}
+		ins.Rows = rows
 		q, args, err := ins.Build(sess.Dialect())
 		if err != nil {
 			return err
@@ -163,6 +169,29 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
 	}
 	ins.Rows = [][]any{row}
 	return capture.Insert(ctx, r.sess, ins, v)
+}
+
+// UpsertMany upserts vs in bulk, each row as Upsert does, with multi-row
+// statements, and with DoNothing it inserts the rows that conflict with none. It
+// does not read primary keys back (use Upsert per row when you need the
+// generated id). It is all or nothing on a *liteorm.DB, as InsertMany is.
+//
+// No two elements of vs may have the same values in the conflict columns. SQLite,
+// MySQL and MariaDB treat such elements in turn, but Postgres refuses to update one
+// row twice in a statement, and SQL Server to insert or update it twice, so that
+// even with DoNothing a new row given twice is an error there.
+func (r *Repo[T]) UpsertMany(ctx context.Context, vs []T, oc OnConflictSpec) error {
+	if len(vs) == 0 {
+		return nil
+	}
+	if err := scan.ModelError[T](r.sess.Dialect()); err != nil {
+		return err
+	}
+	ins, err := r.upsert(oc)
+	if err != nil {
+		return err
+	}
+	return r.insertRows(ctx, ins, vs)
 }
 
 // upsert returns the INSERT of the upsert oc, without its rows.

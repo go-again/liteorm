@@ -1,6 +1,6 @@
 ---
 name: query-builder
-description: Use when writing explicit typed queries with liteorm's query front-end — Select[T] and typed Col predicates, joins, GROUP BY/HAVING, unions and set ops, subqueries/EXISTS, CTEs, window functions, Pluck/aggregates, row locking, JSON/array operators, multi-row Update/Delete builders, Iter streaming, Raw, or the query.Repo CRUD (Insert/InsertMany/Upsert).
+description: Use when writing explicit typed queries with liteorm's query front-end — Select[T] and typed Col predicates, joins, GROUP BY/HAVING, unions and set ops, subqueries/EXISTS, CTEs, window functions, Pluck/aggregates, row locking, JSON/array operators, multi-row Update/Delete builders, Iter streaming, Raw, or the query.Repo CRUD (Insert/InsertMany/Upsert/UpsertMany).
 ---
 
 # query builder
@@ -222,6 +222,7 @@ repo := query.NewRepo[T](sess)
 | `Insert(ctx, *v)` | A single integer PK is database-assigned: left out of the insert whatever its value, unless tagged `noauto` (`omitzero` keys and those of gorm-tagged models too: only orm inserts write those). Generated PK read back into v via RETURNING (or LastInsertId); every part of a composite key is written. A nil `*v` is an error for Insert/Upsert/Update. Writes creatable columns only: `readonly`, gorm `->`/`<-:false`/`<-:update` fields are left to their DB default (same for InsertMany/Upsert). |
 | `InsertMany(ctx, vs)` | Bulk: pgx CopyFrom where available, else chunked multi-row VALUES. All or nothing on a `*liteorm.DB` (several chunks run in one transaction); inside a tx, the caller commits. Does NOT read PKs back. |
 | `Upsert(ctx, *v, query.OnConflict("col").DoUpdate("c2","c3"))` | Conflict columns must be written by the insert: a database-assigned PK is an error, so use a natural unique key, or tag the PK `noauto`. DoUpdate optional (defaults to the inserted non-conflict columns that are updatable; a DoUpdate col that is not both creatable and updatable errors); `.DoNothing()` ignores the conflict (portable INSERT OR IGNORE). On a soft-delete model whose conflict columns are a unique index's, targets live rows only (`ON CONFLICT (cols) WHERE deleted_at IS NULL`). An upsert that did nothing leaves the PK as it was. `.Set(assignments...)` stores something else than the inserted value: `n.ToExpr("? + ?", n, n.Proposed())` with `n := query.Col[int64]("n")` is stored + inserted on every backend (never write `EXCLUDED`/`VALUES()`/bare names); only the columns of `Set` and `DoUpdate` change, one in both is an error. |
+| `UpsertMany(ctx, vs, oc)` | Bulk `Upsert` in multi-row statements, all or nothing like `InsertMany`; `.DoNothing()` = bulk insert that skips existing rows. No PKs read back. Two rows with the same conflict values in one call fail on Postgres/SQL Server: merge them first. |
 | `Find(ctx, preds...)` | All rows matching the typed predicates. |
 | `Get(ctx, id)` | By primary key; `ErrNoRows` if missing. |
 | `Update(ctx, *v)` | Writes the updatable non-key columns (no primary-key column, not `readonly`, gorm `->`/`<-:false`/`<-:create`), keyed by PK. `ErrNoRows` when no row has the key; rewriting a row with its current values succeeds. |

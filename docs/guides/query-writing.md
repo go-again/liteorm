@@ -83,6 +83,12 @@ On a [soft-delete](soft-delete.md) model, a unique column constrains only the ro
 
 A conflict column must be among the columns the upsert writes. One it leaves out, such as the key the database assigns, can never conflict, so naming it is an error on every backend: upsert on a natural unique key instead, or tag the key `noauto` when you assign it yourself. For a portable upsert, always name the conflict columns: SQL Server's `MERGE` needs at least one to match rows on, and MySQL needs one for `.DoNothing()`. `Upsert` returns an error for a shape the backend can't express rather than sending invalid SQL.
 
+`UpsertMany(ctx, vs, oc)` upserts a slice with multi-row statements, chunked as [`InsertMany`](#bulk-insert) chunks them and all or nothing in the same way. With `.DoNothing()` it is a bulk insert that skips the rows that exist. It reads no primary keys back. No two rows of the slice may have the same values in the conflict columns: Postgres refuses to update a row twice in one statement and SQL Server to insert or update it twice, while SQLite and MySQL take such rows in turn. Add them up first:
+
+```go
+err := repo.UpsertMany(ctx, hours, query.OnConflict("day", "page").Set(hits.ToExpr("? + ?", hits, hits.Proposed())))
+```
+
 ## Multi-row UPDATE and DELETE
 
 The `Repo` writes one row by primary key; `query.Update[T]` and `query.Delete[T]` are the builders for writing *many* rows by condition. `Set` takes the assignments, `Where`/`Filter` scope the statement, and `Exec` returns the number of rows affected: the rows the statement matched, on every backend, including rows whose values it left unchanged. A WHERE-less write is **refused** (add `Where("1 = 1")` to affect every row on purpose), and so is one whose typed filters all match every row, such as an empty `query.And()` or `NotIn()` of an empty list, or whose `Where` is only a column `NOT IN ?` of one; both refusals wrap `query.ErrUnfilteredWrite`, so `errors.Is(err, query.ErrUnfilteredWrite)` tells them apart from a database error.

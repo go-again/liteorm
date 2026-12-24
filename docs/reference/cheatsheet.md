@@ -70,7 +70,7 @@ Every tag option is in [the tag grammar](../guides/declaring-models.md#the-tag-g
 | Group | Methods |
 | --- | --- |
 | Create | `Create` · `CreateInBatches(vs, n)` |
-| Insert-or-update | `Save` (by identity) · `Upsert(v, query.OnConflict(...).DoUpdate(...))` or `.DoNothing()` or `.Set(assignments...)` · `FirstOrCreate(v, conds...)` · `FirstOrInit(v, conds...)` (no write) |
+| Insert-or-update | `Save` (by identity) · `Upsert(v, query.OnConflict(...).DoUpdate(...))` or `.DoNothing()` or `.Set(assignments...)` · `UpsertInBatches(vs, oc, n)` · `FirstOrCreate(v, conds...)` · `FirstOrInit(v, conds...)` (no write) |
 | Read by key | `Get(keys...)` (→ `ErrNoRows`) · `GetByKeys(keys...)` (batch, single-PK) |
 | Read (scoped) | `Find` · `First` · `Count` · `Exists` · `FindInBatches(n, fn)` |
 | Read scopes (chain, return a view) | `Where` · `Filter(preds...)` · `OrderBy(query.Asc/Desc/OrderExpr)` · `Limit` · `Offset` · `Scopes(...)` · `IncludeDeleted` · `OnlyDeleted` |
@@ -118,7 +118,7 @@ Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedInd
 
 Predicates: `query.Col[V]("col").Eq/Ne/Gt/Ge/Lt/Le/In/NotIn/Like/IsNull/IsNotNull` · `query.And/Or/Not` · `Exists`/`NotExists` · `query.JSON(...).Key(...)` (key extraction on SQLite and Postgres; `.ContainsJSON` on Postgres) / Postgres `query.Array[E](...)` (`ContainsAll` · `ContainedBy` · `Overlaps` · `Has`).
 
-CRUD: `query.NewRepo[T](sess)` → `Insert` · `InsertMany` (bulk) · `Get` · `Find(preds...)` · `Update` · `Delete` (both `ErrNoRows` when no row has the key) · `Upsert`. Multi-row writes: `query.Update[T](sess).Set(assignments...).Where/Filter(...).Exec(ctx)` (returns affected count), with `query.Col[V]("col").To(v)/ToNull()/ToExpr(sql, args...)/Inc(n)/Dec(n)` as assignments, in an upsert's `OnConflict(...).Set(...)` too (a column token among `ToExpr`'s arguments is the stored value, `col.Proposed()` the one being inserted), and `query.Delete[T](sess)...Exec`. Escape hatches: `query.Raw[T](ctx, sess, sql, args...)` for rows into a struct (the backend's placeholders), `query.RawWithMarkers[T]` and `query.ExecWithMarkers` for a whole statement with `?` markers on every backend, `db.QueryRowContext(ctx, sql, args...).Scan(&a, &b)` for one row by hand.
+CRUD: `query.NewRepo[T](sess)` → `Insert` · `InsertMany` (bulk) · `Get` · `Find(preds...)` · `Update` · `Delete` (both `ErrNoRows` when no row has the key) · `Upsert` · `UpsertMany` (bulk). Multi-row writes: `query.Update[T](sess).Set(assignments...).Where/Filter(...).Exec(ctx)` (returns affected count), with `query.Col[V]("col").To(v)/ToNull()/ToExpr(sql, args...)/Inc(n)/Dec(n)` as assignments, in an upsert's `OnConflict(...).Set(...)` too (a column token among `ToExpr`'s arguments is the stored value, `col.Proposed()` the one being inserted), and `query.Delete[T](sess)...Exec`. Escape hatches: `query.Raw[T](ctx, sess, sql, args...)` for rows into a struct (the backend's placeholders), `query.RawWithMarkers[T]` and `query.ExecWithMarkers` for a whole statement with `?` markers on every backend, `db.QueryRowContext(ctx, sql, args...).Scan(&a, &b)` for one row by hand.
 
 ## SQLite extras
 

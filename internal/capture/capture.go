@@ -94,14 +94,17 @@ func generated(ins sqlgen.Insert, pk string, hasPK bool) []string {
 // ascending and assigned in input order; this relies on the database assigning
 // auto-increment keys in row order within one statement. When ins writes the key
 // itself, only ins.Unset columns are read back, and both sides are matched by the key.
-// The statement must return exactly one key per row (so it cannot carry a DO NOTHING conflict
-// clause); any other count is an error, reported after the statement has run.
+// The statement must return exactly one key per row; any other count is an error,
+// reported after the statement has run.
 // A non-integer generated key can only be captured for a single-row batch, and
 // a larger batch is rejected before anything runs.
 //
 // An INSERT with no columns writes one row of defaults, so a batch of them runs
 // one Insert per row instead. So does one with Unset columns to read back and no
 // generated integer key to tell the returned rows apart by.
+//
+// An upsert reads nothing back: the rows it returns, fewer than vs when it skips
+// some, are in no order and don't say which element each belongs to.
 func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, vs []*T) error {
 	if i := slices.Index(vs, nil); i >= 0 {
 		return fmt.Errorf("liteorm: insert: element %d is a nil *%T", i, *new(T))
@@ -113,7 +116,8 @@ func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Ins
 	pk, hasPK := autoKey[T](&ins)
 	hasPK = hasPK || pk != "" && len(ins.Unset) > 0 // the returned rows are told apart by it
 	intKey := hasPK && integerKey[T]()
-	single := len(ins.Columns) == 0 || len(ins.Unset) > 0 && !intKey && ReturnsWrittenRows(d)
+	readBack := ReturnsWrittenRows(d) && ins.OnConflict == nil
+	single := len(ins.Columns) == 0 || len(ins.Unset) > 0 && !intKey && readBack
 	if single && len(vs) > 1 && len(ins.Rows) == len(vs) {
 		for i, v := range vs {
 			one := ins
@@ -124,7 +128,7 @@ func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Ins
 		}
 		return nil
 	}
-	if read := generated(ins, pk, hasPK); len(read) > 0 && ReturnsWrittenRows(d) {
+	if read := generated(ins, pk, hasPK); len(read) > 0 && readBack {
 		if hasPK && !intKey && len(vs) > 1 {
 			return fmt.Errorf("liteorm: cannot match %d generated %q keys of a non-integer type to the rows of one INSERT into %q; insert one row at a time", len(vs), pk, ins.Table)
 		}

@@ -43,6 +43,10 @@ _ = orm.NewRepo[Language](db).Upsert(ctx, &Language{Code: "en", Name: "English"}
 
 // ignore a conflicting row instead of updating it — portable INSERT OR IGNORE:
 _ = orm.NewRepo[Visit](db).Upsert(ctx, &Visit{URL: u}, query.OnConflict("url").DoNothing())
+
+// add to a counter: the stored value plus the one passed, for a batch in one statement
+n := query.Col[int64]("n")
+_ = query.NewRepo[Tally](db).UpsertMany(ctx, tallies, query.OnConflict("key").Set(n.ToExpr("? + ?", n, n.Proposed())))
 ```
 
 ## Fetch many rows by primary key

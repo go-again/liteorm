@@ -16,7 +16,7 @@ type Event[T any] struct {
 	Model *T              // the model being written or read; a Before hook's changes to it are written
 	// Columns is the set of columns the write touches — the resolved write set
 	// after any Select/Omit. It is populated on the create and update paths
-	// (Create, Update, Upsert, CreateInBatches, and Restore's soft-delete column
+	// (Create, Update, Upsert, CreateInBatches, UpsertInBatches, and Restore's soft-delete column
 	// followed by its autoupdatetime columns) so a hook can see what is being
 	// written, and is nil on read and delete hooks. It is read-only advisory:
 	// mutating it does not change which columns are written.
@@ -39,7 +39,7 @@ type Event[T any] struct {
 // hydrates a row, on the orm repository read paths.
 type (
 	// BeforeCreateHook fires before a row is inserted (Create, CreateInBatches,
-	// Upsert, and the insert of Save and FirstOrCreate), after BeforeSave.
+	// Upsert, UpsertInBatches, and the insert of Save and FirstOrCreate), after BeforeSave.
 	BeforeCreateHook[T any] interface {
 		BeforeCreate(ctx context.Context, ev *Event[T]) error
 	}

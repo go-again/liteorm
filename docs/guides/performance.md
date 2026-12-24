@@ -40,7 +40,7 @@ err := query.NewRepo[Product](db).InsertMany(ctx, products)     // COPY on Postg
 err = orm.NewRepo[Product](db).CreateInBatches(ctx, ptrs, 1000) // hooks and timestamps per row, all or nothing
 ```
 
-`InsertMany` on a `*liteorm.DB` and `CreateInBatches` are both all or nothing: a slice that takes several `INSERT`s runs them in one transaction. See [bulk insert](query-writing.md#bulk-insert) and [batches](crud.md#batches-createinbatches-and-findinbatches) for the chunking, atomicity and key read-back rules.
+`InsertMany` on a `*liteorm.DB` and `CreateInBatches` are both all or nothing: a slice that takes several `INSERT`s runs them in one transaction. See [bulk insert](query-writing.md#bulk-insert) and [batches](crud.md#batches-createinbatches-and-findinbatches) for the chunking, atomicity and key read-back rules. `UpsertMany` and `UpsertInBatches` do the same for [upserts](query-writing.md#upsert).
 
 ## Connection-pool visibility
 

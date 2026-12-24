@@ -83,7 +83,7 @@ func TestOnConflictSet(t *testing.T) {
 		{base.DoNothing(), `DO NOTHING`},
 	} {
 		f := &fakeSession{d: sqlgen.SQLite, affected: 1}
-		if err := NewRepo[tuser](f).Upsert(ctx, &tuser{Name: "x"}, c.oc); err != nil {
+		if err := NewRepo[tuser](f).UpsertMany(ctx, []tuser{{Name: "x"}, {Name: "y"}}, c.oc); err != nil {
 			t.Errorf("%s: %v", c.want, err)
 			continue
 		}

@@ -273,15 +273,24 @@ func (r *Repo[T]) insertRow(ctx context.Context, s *Schema, v *T, w insertValues
 }
 
 // insertRows inserts the rows of vs in order, consecutive ones that write the same
-// columns in one statement.
-func (r *Repo[T]) insertRows(ctx context.Context, s *Schema, vs []*T, rows []insertValues) error {
+// columns in one statement. With u it updates the rows they conflict with, one
+// statement for each row when a search sidecar needs the keys.
+func (r *Repo[T]) insertRows(ctx context.Context, s *Schema, vs []*T, rows []insertValues, u upsert) error {
+	if u.Conflict != nil && hookSynced(s, r.sess.Dialect()) {
+		for i, v := range vs {
+			if err := r.insertRow(ctx, s, v, rows[i], u); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	for start := 0; start < len(rows); {
 		w := rows[start]
 		end := start + 1
 		for end < len(rows) && slices.Equal(rows[end].unset, w.unset) {
 			end++
 		}
-		ins := sqlgen.Insert{Table: s.Table, Columns: w.cols, Unset: w.unset}
+		ins := sqlgen.Insert{Table: s.Table, Columns: w.cols, Unset: w.unset, OnConflict: u.without(w.unset)}
 		for _, row := range rows[start:end] {
 			ins.Rows = append(ins.Rows, row.vals)
 		}

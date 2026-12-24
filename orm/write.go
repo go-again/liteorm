@@ -164,6 +164,25 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 	})
 }
 
+// UpsertInBatches upserts vs in chunks of batchSize, each row as Upsert does, with
+// one multi-row statement for each chunk. With DoNothing it inserts the rows that
+// conflict with none. The hooks, the auto timestamps, the size of a batch and what a
+// failure undoes are as with CreateInBatches.
+//
+// It doesn't read back the keys the database assigns, nor the defaults it computes:
+// the rows a statement returns don't say which element each belongs to. An element
+// keeps the key it has, also in its After hooks. A model with a hook-synced search
+// sidecar (see SyncHooks), which needs the keys, is upserted row by row, and gets
+// them.
+//
+// No two elements of vs may have the same values in the conflict columns. SQLite,
+// MySQL and MariaDB treat such elements in turn, but Postgres refuses to update one
+// row twice in a statement, and SQL Server to insert or update it twice, so that
+// even with DoNothing a new row given twice is an error there.
+func (r *Repo[T]) UpsertInBatches(ctx context.Context, vs []*T, oc query.OnConflictSpec, batchSize int) error {
+	return r.insertInBatches(ctx, "UpsertInBatches", vs, &oc, batchSize)
+}
+
 // upsert returns how an insert of the columns cols treats a conflicting row under
 // oc. verb names the caller in an error.
 func (r *Repo[T]) upsert(verb string, s *Schema, cols []string, oc query.OnConflictSpec) (upsert, error) {
@@ -383,12 +402,18 @@ func (r *Repo[T]) Updates(ctx context.Context, v *T, cols ...string) error {
 // row is written. On a transaction session the batches run in the caller's
 // transaction, which decides what a failure undoes.
 func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) error {
+	return r.insertInBatches(ctx, "CreateInBatches", vs, nil, batchSize)
+}
+
+// insertInBatches is CreateInBatches, and with oc UpsertInBatches. verb names the
+// caller in an error.
+func (r *Repo[T]) insertInBatches(ctx context.Context, verb string, vs []*T, oc *query.OnConflictSpec, batchSize int) error {
 	if len(vs) == 0 {
 		return nil
 	}
 	for i, v := range vs {
 		if v == nil {
-			return fmt.Errorf("orm: CreateInBatches: element %d is a nil *%T", i, *new(T))
+			return fmt.Errorf("orm: %s: element %d is a nil *%T", verb, i, *new(T))
 		}
 	}
 	s, err := r.schema()
@@ -399,20 +424,27 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 	if err != nil {
 		return err
 	}
+	var u upsert
+	if oc != nil {
+		if u, err = r.upsert(verb, s, cols, *oc); err != nil {
+			return err
+		}
+	}
 	for i, v := range vs {
-		if err := r.checkRelations(batchVerb(i), s, v); err != nil {
+		if err := r.checkRelations(batchElement(verb, i), s, v); err != nil {
 			return err
 		}
 	}
 	batchSize = sqlgen.RowsPerInsert(r.sess.Dialect(), batchSize, len(vs), len(cols))
 	multi := len(vs) > batchSize || severalStatements(s, vs, cols)
 	return r.withSidecars(ctx, s, vs, multi, func(r *Repo[T]) error {
-		return r.createBatches(ctx, s, cols, vs, batchSize)
+		return r.insertBatches(ctx, verb, s, cols, vs, u, batchSize)
 	})
 }
 
-// createBatches inserts vs in batches of batchSize rows on r's session.
-func (r *Repo[T]) createBatches(ctx context.Context, s *Schema, cols []string, vs []*T, batchSize int) error {
+// insertBatches inserts vs in batches of batchSize rows on r's session, updating the
+// rows they conflict with when u is set.
+func (r *Repo[T]) insertBatches(ctx context.Context, verb string, s *Schema, cols []string, vs []*T, u upsert, batchSize int) error {
 	n := 0 // elements of the batches before this one
 	for batch := range slices.Chunk(vs, batchSize) {
 		rows := make([]insertValues, len(batch))
@@ -422,7 +454,7 @@ func (r *Repo[T]) createBatches(ctx context.Context, s *Schema, cols []string, v
 			if err := fireBeforeCreate(ctx, ev); err != nil {
 				return err
 			}
-			if err := r.checkRelations(batchVerb(n+i), s, v); err != nil {
+			if err := r.checkRelations(batchElement(verb, n+i), s, v); err != nil {
 				return err
 			}
 			ops[i] = ev
@@ -431,7 +463,7 @@ func (r *Repo[T]) createBatches(ctx context.Context, s *Schema, cols []string, v
 				return err
 			}
 		}
-		if err := r.insertRows(ctx, s, batch, rows); err != nil {
+		if err := r.insertRows(ctx, s, batch, rows, u); err != nil {
 			return err
 		}
 
@@ -445,8 +477,8 @@ func (r *Repo[T]) createBatches(ctx context.Context, s *Schema, cols []string, v
 	return nil
 }
 
-// batchVerb names element i of a CreateInBatches call for an error.
-func batchVerb(i int) string { return fmt.Sprintf("CreateInBatches: element %d", i) }
+// batchElement names element i of a call of the batch write verb for an error.
+func batchElement(verb string, i int) string { return fmt.Sprintf("%s: element %d", verb, i) }
 
 // snapshotKeys records the primary key of each element of vs that the database
 // generates, an auto-increment one or one left to its default, and returns a function

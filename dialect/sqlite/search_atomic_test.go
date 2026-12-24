@@ -82,6 +82,10 @@ func TestSearchSidecarWriteIsAtomic(t *testing.T) {
 			d := &atomicDoc{Slug: "a", Embedding: emb}
 			return []*atomicDoc{d}, r.Upsert(ctx, d, query.OnConflict("slug"))
 		}},
+		{"UpsertInBatches", func(r *orm.Repo[atomicDoc], _ *atomicDoc) ([]*atomicDoc, error) {
+			ds := []*atomicDoc{{Slug: "a", Embedding: emb}, {Slug: "b", Embedding: emb}}
+			return ds, r.UpsertInBatches(ctx, ds, query.OnConflict("slug"), 2)
+		}},
 		{"Update", func(r *orm.Repo[atomicDoc], kept *atomicDoc) ([]*atomicDoc, error) {
 			kept.Slug = "changed"
 			return nil, r.Update(ctx, kept)
@@ -147,5 +151,37 @@ func TestSearchSidecarWriteInCallersTransaction(t *testing.T) {
 	}
 	if n := len(atomicRows(t, db)); n != 1 {
 		t.Errorf("after the rollback: %d rows, want 1", n)
+	}
+}
+
+// TestSearchSidecarUpsertInBatches: a batch upsert keys each sidecar entry by its own
+// row, one that existed included.
+func TestSearchSidecarUpsertInBatches(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "batch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := orm.AutoMigrate[atomicDoc](ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	repo := orm.NewRepo[atomicDoc](db)
+	kept := &atomicDoc{Slug: "kept", Embedding: []float32{1, 0, 0}}
+	if err := repo.Create(ctx, kept); err != nil {
+		t.Fatal(err)
+	}
+	ds := []*atomicDoc{{Slug: "a", Embedding: []float32{0, 1, 0}}, {Slug: "kept", Embedding: []float32{0, 0, 1}}}
+	if err := repo.UpsertInBatches(ctx, ds, query.OnConflict("slug").DoUpdate("slug"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if ds[0].ID == 0 || ds[1].ID != kept.ID {
+		t.Errorf("keys %d and %d, want a new one and %d", ds[0].ID, ds[1].ID, kept.ID)
+	}
+	for _, d := range ds {
+		n, err := query.Raw[int](ctx, db, "SELECT count(*) FROM atomic_docs_vec WHERE rowid = ? AND vec_distance_l2(embedding, ?) = 0", d.ID, vblob(d.Embedding...))
+		if err != nil || len(n) != 1 || n[0] != 1 {
+			t.Errorf("%s: %v sidecar entries with its embedding, %v; want 1", d.Slug, n, err)
+		}
 	}
 }

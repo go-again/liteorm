@@ -187,6 +187,7 @@ The front-ends hide most differences between the backends. The ones below remain
 ### Writes and raw SQL
 
 - **An upsert that changes nothing.** When the conflicting row already holds the values an `Upsert` writes, SQLite, Postgres and SQL Server read its key back into the model and MySQL leaves the model's key as it was. Look the row up by its unique column when you need its key.
+- **A row twice in one bulk upsert.** When two rows of an `UpsertMany` or `UpsertInBatches` have the same values in the conflict columns, SQLite and MySQL apply them in turn. Postgres returns an error unless the upsert is a `DoNothing`. SQL Server returns one too, and also for a `DoNothing` when the row is new.
 - **Integer division in raw SQL.** In an expression you write (`PluckExpr`, `Raw`, a `Where` fragment), `7 / 2` is `3` on SQLite, Postgres and SQL Server and `3.5` on MySQL. Write `7 / 2.0` for the fraction; MySQL's `7 DIV 2` gives the integer.
 
 ### Closing

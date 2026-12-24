@@ -163,7 +163,7 @@ type Account struct {
 
 **In a gorm tag every non-empty `default:` works this way**, as it does in gorm. Add `omitzero:false` to the gorm tag to store zero values as they are.
 
-- The rule covers `Create`, `Upsert`, `CreateInBatches`, and `Save` and `FirstOrCreate` when they insert, for the columns the insert writes. An update stores the zero value, and so do the inserts of the `query` front-end.
+- The rule covers `Create`, `Upsert`, their batch forms, and `Save` and `FirstOrCreate` when they insert, for the columns the insert writes. An update stores the zero value, and so do the inserts of the `query` front-end.
 - A field that must be able to store its zero value beside a default needs a type that tells the two apart. A pointer or a `sql.Null` type takes the default only when it is nil or invalid; `new(false)` is stored as false.
 - A constant default is written by the insert itself. An expression, a time or date, or the default of a field with a codec is the server's to compute: the column is left out of the `INSERT` and its value read back, through `RETURNING` or `OUTPUT` in the same statement, on MySQL and MariaDB with a `SELECT` by the primary key after it. There `CreateInBatches` doesn't read such values back, as it doesn't the generated keys, and neither does an insert whose key is itself left to the server.
 - `default:null` stores NULL. Reading that NULL into a plain `string` or number is an error, as for [any NULL](#a-struct-is-a-table) without `WithNullAsZero`, so make the field a pointer if the rows are read back.
@@ -178,7 +178,7 @@ type Account struct {
 
 Under `GormNaming`, a `CreatedAt` field without an `autocreatetime` option is stamped as if it had one, and so is an `UpdatedAt` field without an `autoupdatetime` option, when the field is a time or an integer (in seconds). An explicit option wins: `autocreatetime:false` opts the field out. `NativeNaming` stamps only tagged fields.
 
-- An `autocreatetime` field is stamped on every insert — `Create`, `CreateInBatches`, `Upsert`, and the insert path of `Save` and `FirstOrCreate` — but only when it is still zero (a zero `time.Time`, an invalid `sql.NullTime` or `sql.Null[time.Time]`, a zero integer, a nil pointer), so a value you set yourself is kept.
+- An `autocreatetime` field is stamped on every insert — `Create`, `CreateInBatches`, `Upsert`, `UpsertInBatches`, and the insert path of `Save` and `FirstOrCreate` — but only when it is still zero (a zero `time.Time`, an invalid `sql.NullTime` or `sql.Null[time.Time]`, a zero integer, a nil pointer), so a value you set yourself is kept.
 - An `autoupdatetime` field is stamped on every insert and every update (`Update`, `Updates`, the update path of `Save`), overwriting its value, and also on a soft `Delete` and on `Restore`, which are `UPDATE`s.
 - Stamping happens after the `Before*` [hooks](hooks.md) run and before the row is encoded, so a `BeforeCreate` hook that sets the created time keeps it, while an updated time a hook sets is overwritten.
 - The field is stamped in memory either way, but under a `Select` [write scope](crud.md#partial-writes-updates-select-omit) its column is written only when you name it.

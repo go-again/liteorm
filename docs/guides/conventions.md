@@ -79,7 +79,7 @@ err = users.Create(ctx, &u)                        // u.ID is 0: the database as
 
 So a bare `ID` in a model without gorm tags is never written.
 
-- It covers every insert of the `orm` package: `Create`, `CreateInBatches`, `Upsert`, and `FirstOrCreate` and `Save` when they insert. `Save` of a set key that no row has inserts the row, as for a caller-assigned key, where it is `liteorm.ErrNoRows` for a key only the database assigns. `Omit("ID")` leaves the key to the database for one call. The [`query`](query-writing.md) front-end never writes an auto-increment key.
+- It covers every insert of the `orm` package: `Create`, `CreateInBatches`, `Upsert`, `UpsertInBatches`, and `FirstOrCreate` and `Save` when they insert. `Save` of a set key that no row has inserts the row, as for a caller-assigned key, where it is `liteorm.ErrNoRows` for a key only the database assigns. `Omit("ID")` leaves the key to the database for one call. The [`query`](query-writing.md) front-end never writes an auto-increment key.
 - A batch can mix set and zero keys. Each run of rows of one kind is a statement of its own, and the batch is still all or nothing.
 - An `Upsert` can name the key as its conflict column. When a set key meets a conflict on another column, the row keeps its own key and the struct gets it.
 - **On Postgres a key you set doesn't advance the table's sequence**, so a later generated key can collide with it (`liteorm.ErrUnique`). After writing keys of your own, move the sequence past them: `SELECT setval(pg_get_serial_sequence('user', 'id'), (SELECT MAX(id) FROM "user"))`. SQLite, MySQL, MariaDB and SQL Server continue after the largest key by themselves.

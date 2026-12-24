@@ -86,7 +86,7 @@ type Field struct {
 	// Readable, Creatable, Updatable and Writable are the field's read and write
 	// permissions (orm "readonly"/"writeonly", gorm "->"/"<-"). Reads leave a field
 	// that is not Readable at its zero value; filters on it stay valid. Creatable:
-	// inserts (Create, CreateInBatches, Upsert, the insert of
+	// inserts (Create, CreateInBatches, Upsert, UpsertInBatches, the insert of
 	// Save and FirstOrCreate) write it; Updatable: updates write it. Writable is
 	// Creatable || Updatable. CreateColumns also leaves out an auto-increment column
 	// without OmitZero, and UpdateColumns every auto-increment and primary-key

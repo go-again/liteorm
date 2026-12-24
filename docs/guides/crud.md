@@ -107,6 +107,12 @@ err := posts.CreateInBatches(ctx, []*Post{&p1, &p2, &p3}, 100)
 
 `CreateInBatches` is all or nothing. On a `*liteorm.DB`, when the slice takes more than one statement (or the model has a hook-synced [vector index](sqlite-search.md#how-writes-stay-in-sync)), every chunk runs in one transaction: an error from a hook or from the database rolls back the chunks already inserted, so none of the rows is written, and each element's generated key is reset to what it was before the call. The hooks still run per row, inside that transaction, with `ev.Sess` set to it, so a hook's own writes roll back too. A single chunk is one statement, atomic by itself; as with `Create`, an `After*` hook error is returned after its rows are written. Inside your own transaction the chunks run on that transaction, and your commit or rollback decides.
 
+`UpsertInBatches` is the same for [upserts](#save-upsert-and-find-or-create): it takes the `OnConflict` spec before the chunk size, and with `.DoNothing()` it skips the rows that exist. It fires the create hooks and stamps the times of every element, but reads no generated keys or defaults back, since the rows a statement returns don't say which element each belongs to; use `Upsert` per row when you need them. (A model with a hook-synced vector index is upserted row by row and gets its keys.) No two elements may have the same values in the conflict columns, which Postgres and SQL Server refuse in one statement:
+
+```go
+err := posts.UpsertInBatches(ctx, ps, query.OnConflict("slug").DoUpdate("title", "body"), 100)
+```
+
 For a large result set you don't want to hold in memory, `FindInBatches` walks the table in keyset-ordered chunks, calling your function once per batch. It honors the current scopes and the soft-delete filter and requires a single-column primary key. It imposes its own primary-key order, so a view's `OrderBy` does not apply, and it pages the scan as a whole: a view's `Offset(n)` skips the first `n` matching rows once, and its `Limit(n)` caps the total number of rows handed to your function across all batches (`Limit(0)` hands none). It stops when the rows or the limit run out, or your function returns an error:
 
 ```go
