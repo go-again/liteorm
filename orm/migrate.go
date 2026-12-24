@@ -895,10 +895,11 @@ func (c *indexClaimer) sameName(i, j int) bool {
 }
 
 // sameShape reports whether live index j has model index i's ordered columns
-// and uniqueness, whatever its predicate, directions and order of NULLs.
+// and uniqueness, whatever its predicate, directions and order of NULLs. A live
+// index without key columns has no shape a model index has.
 func (c *indexClaimer) sameShape(i, j int) bool {
 	l := c.live[j]
-	return !l.Expression && l.Unique == c.specs[i].Unique && sameColumns(l.Columns, c.specs[i].Columns)
+	return !l.Expression && !l.keyless && l.Unique == c.specs[i].Unique && sameColumns(l.Columns, c.specs[i].Columns)
 }
 
 // exact reports whether live index j has model index i's definition, and no rule of
@@ -921,9 +922,9 @@ func generatedIndexName(table string, ix Index) bool {
 }
 
 // unmatchedIndexes returns the unclaimed live indexes Diff reports for review:
-// all but expression indexes and non-unique indexes whose first column is a
+// all but expression indexes and non-unique indexes whose first key column is a
 // foreign-key column, which a foreign key may need (MySQL creates one for every
-// foreign key). Only Diff and GenerateMigration need it; AutoMigrate never
+// foreign key). An index without key columns serves no foreign key. Only Diff and GenerateMigration need it; AutoMigrate never
 // looks at unclaimed indexes.
 func unmatchedIndexes(ctx context.Context, sess liteorm.Session, table string, unclaimed []IndexInfo) ([]IndexInfo, error) {
 	var out []IndexInfo
@@ -932,7 +933,7 @@ func unmatchedIndexes(ctx context.Context, sess liteorm.Session, table string, u
 		if l.Expression {
 			continue
 		}
-		if !l.Unique {
+		if !l.Unique && !l.keyless {
 			if fkCols == nil {
 				var err error
 				if fkCols, err = foreignKeyColumns(ctx, sess, table); err != nil {

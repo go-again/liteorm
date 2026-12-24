@@ -937,20 +937,21 @@ func (mssqlDialect) IndexesQuery(table string) string {
 
 // IndexDefinitionsQuery reads sys.indexes / sys.index_columns (key columns only,
 // INCLUDE columns told in tail); a filtered index carries its filter_definition.
-// The partitioning column of an index that doesn't name it is listed with ordinal 0
-// and is no key column, but every column of an XML or spatial index has that
-// ordinal.
+// The partitioning column of a rowstore index that doesn't name it is listed with
+// ordinal 0 and is no key column. An XML, spatial or columnstore index has no key
+// columns: each of its columns has that ordinal (and a columnstore index's is
+// flagged as included), and is listed in column order with a NULL seq.
 // STRING_AGG came with SQL Server 2017, so the INCLUDE columns are joined with FOR
 // XML.
 func (mssqlDialect) IndexDefinitionsQuery(table string) string {
-	return `SELECT i.name AS name, ic.key_ordinal AS seq, c.name AS col, CAST(NULL AS NVARCHAR(1)) AS expr,
+	return `SELECT i.name AS name, NULLIF(ic.key_ordinal, 0) AS seq, c.name AS col, CAST(NULL AS NVARCHAR(1)) AS expr,
 	CAST(i.is_unique AS INT) AS uniq, CAST(i.is_unique_constraint AS INT) AS cons, i.filter_definition AS pred, CAST(NULL AS INT) AS nulls,
 	CAST(ic.is_descending_key AS INT) AS descending,
 	CAST(NULL AS NVARCHAR(1)) AS opts, CASE WHEN i.type = 1 THEN 'CLUSTERED' END AS kind,
-	'INCLUDE (' + STUFF((SELECT ', ' + QUOTENAME(n.name) FROM sys.index_columns x
+	CASE WHEN i.type IN (1, 2) THEN 'INCLUDE (' + STUFF((SELECT ', ' + QUOTENAME(n.name) FROM sys.index_columns x
 		JOIN sys.columns n ON n.object_id = x.object_id AND n.column_id = x.column_id
 		WHERE x.object_id = i.object_id AND x.index_id = i.index_id AND x.is_included_column = 1
-		ORDER BY x.index_column_id FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, '') + ')' AS tail,
+		ORDER BY x.index_column_id FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, '') + ')' END AS tail,
 	NULLIF(STUFF(
 		CASE WHEN i.type NOT IN (1, 2) THEN ', ' + LOWER(i.type_desc) + ' index type' ELSE '' END +
 		CASE WHEN i.ignore_dup_key = 1 THEN ', IGNORE_DUP_KEY option' ELSE '' END +
@@ -959,11 +960,11 @@ func (mssqlDialect) IndexDefinitionsQuery(table string) string {
 		CASE WHEN EXISTS (SELECT 1 FROM sys.data_spaces s WHERE s.data_space_id = i.data_space_id AND s.is_default = 0) THEN ', filegroup or partition scheme' ELSE '' END,
 	1, 2, ''), '') AS lost, CAST(NULL AS NVARCHAR(1)) AS rules
 FROM sys.indexes i
-JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
+JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
 	AND (ic.key_ordinal > 0 OR i.type NOT IN (1, 2))
 JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
 WHERE i.object_id = OBJECT_ID(` + mssqlObject(table) + `) AND i.is_primary_key = 0 AND i.name IS NOT NULL
-ORDER BY i.name, ic.key_ordinal`
+ORDER BY i.name, ic.key_ordinal, ic.index_column_id`
 }
 func (mssqlDialect) ForeignKeyColumnsQuery(table string) string {
 	return `SELECT c.name AS col

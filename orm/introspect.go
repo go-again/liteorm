@@ -286,7 +286,11 @@ func introspectIndexNames(ctx context.Context, sess liteorm.Session, table strin
 type IndexInfo struct {
 	Name string // the index name
 	// Columns are the key columns in order. An expression key part that is not
-	// a plain column appears as "(<expression>)".
+	// a plain column appears as "(<expression>)". An index without key columns,
+	// such as a SQL Server columnstore or XML index, lists the columns it covers,
+	// in table order; it never equals a model index, so AutoMigrate creates a model
+	// index on the same columns beside it, and Diff reports it with RemovedIndexes,
+	// or with ChangedIndexes when it has a model index's name.
 	Columns []string
 	Unique  bool // a unique index
 	// Where is the partial-index predicate as the catalog reports it, empty for
@@ -305,6 +309,7 @@ type IndexInfo struct {
 
 	nulls      []nullOrder // where each key part keeps NULLs, where the dialect tells
 	desc       []bool      // the key parts kept in descending order
+	keyless    bool        // the index has no key columns (see Columns)
 	properties indexProperties
 }
 
@@ -338,7 +343,8 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 	for rows.Next() {
 		var (
 			name           string
-			seq, uniq, cns int64
+			seq            sql.NullInt64
+			uniq, cns      int64
 			desc           int64
 			col, expr, prd sql.NullString
 			nulls          sql.NullInt64
@@ -362,6 +368,7 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 				order = nullsLow
 			}
 		}
+		out[i].keyless = out[i].keyless || !seq.Valid
 		out[i].nulls = append(out[i].nulls, order)
 		out[i].desc = append(out[i].desc, desc != 0)
 		out[i].properties.opts = append(out[i].properties.opts, opts.String)
@@ -478,7 +485,8 @@ type Changes struct {
 	ChangedIndexes []IndexChange
 	// RemovedIndexes are live indexes no model index matches (destructive to
 	// drop, so only ever emitted commented out). An expression index, and a
-	// non-unique index leading with a foreign-key column, are not listed.
+	// non-unique index whose first key column is a foreign-key column, are not
+	// listed.
 	RemovedIndexes []IndexInfo
 }
 

@@ -398,11 +398,13 @@ type QueryPlanExplainer interface {
 // [IndexIntrospector], which lists names only) describing each index of an
 // existing table by definition, so auto-migrate can recognise an equivalent
 // index under any name. IndexDefinitionsQuery returns SQL yielding one row per
-// index key part, ordered by index name then key position, the FIXED
-// fourteen-column shape:
+// index key part, or per column of an index without key columns, ordered by index
+// name then key position, the FIXED fourteen-column shape:
 //
 //	name  TEXT     -- index name
-//	seq   INTEGER  -- position of the key part within the index
+//	seq   INTEGER  -- position of the key part within the index; NULL for each
+//	                  column of an index without key columns, such as a
+//	                  columnstore or XML index
 //	col   TEXT     -- key column, or NULL for an expression key part
 //	expr  TEXT     -- the expression of an expression key part, else NULL
 //	uniq  INTEGER  -- 1 if the index is unique, else 0
@@ -424,8 +426,9 @@ type QueryPlanExplainer interface {
 //	                  unique index on the same key does, named for a message, such
 //	                  as "NULLS NOT DISTINCT"; or NULL
 //
-// The last five describe what a model index never has. opts, kind and tail are for
-// restoring the index after another replaced it. kind, tail and lost are the same
+// An index without key columns never equals a model index. The last five
+// describe what a model index never has. opts, kind and tail are for restoring
+// the index after another replaced it. kind, tail and lost are the same
 // in every row of an index; those of rules add up. An index with a lost
 // property can't be restored, so auto-migrate refuses to replace it. One with a
 // value in rules never equals a model's unique index and is not replaced by it.

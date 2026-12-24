@@ -231,3 +231,40 @@ func TestClaimIndexesPlanOrder(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// A live index without key columns, such as a columnstore index, never equals a
+// model index, nor has its shape: a model index over its columns is created and
+// the live one is left unclaimed; one with its name supersedes it.
+func TestClaimIndexesKeyless(t *testing.T) {
+	models := []Index{
+		{Name: "ix_ab", Columns: []string{"a", "b"}},
+		{Name: "store", Columns: []string{"a"}},
+	}
+	specs := make([]indexSpec, len(models))
+	for i, ix := range models {
+		specs[i] = indexSpec{Name: ix.Name, Table: "t", Columns: ix.Columns}
+	}
+	for _, c := range []struct {
+		live []IndexInfo
+		want string
+	}{
+		{[]IndexInfo{{Name: "cs", Columns: []string{"a", "b"}, keyless: true}}, "create=[ix_ab store] changed=[] unclaimed=[cs]"},
+		{[]IndexInfo{{Name: "store", Columns: []string{"a"}, keyless: true}}, "create=[ix_ab] changed=[store<-store] unclaimed=[]"},
+		{[]IndexInfo{{Name: "cs", Columns: []string{"a", "b"}}}, "create=[store] changed=[] unclaimed=[]"},
+	} {
+		plan := claimIndexes("t", models, specs, c.live, foldAll)
+		var created, changed, unclaimed []string
+		for _, p := range plan.create {
+			created = append(created, p.model.Name)
+		}
+		for _, p := range plan.changed {
+			changed = append(changed, p.model.Name+"<-"+p.info.Name)
+		}
+		for _, l := range plan.unclaimed {
+			unclaimed = append(unclaimed, l.Name)
+		}
+		if got := fmt.Sprintf("create=%v changed=%v unclaimed=%v", created, changed, unclaimed); got != c.want {
+			t.Errorf("%+v:\ngot  %s\nwant %s", c.live, got, c.want)
+		}
+	}
+}
