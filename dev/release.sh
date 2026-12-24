@@ -8,9 +8,10 @@
 # Steps: require a clean tree and unused tags; pin every intra-repo liteorm.org
 # require in every workspace module, and go.work's matching replaces, to VERSION
 # (dev/pin.py), so the workspace keeps building from the checkout; tidy and check every
-# module; run the build, test, lint and example gates; commit the version changes;
-# tag each publishable module at that one commit, in dependency order (the root
-# as VERSION, a submodule as <dir>/VERSION).
+# module; run the build, test, lint and example gates; commit the version changes,
+# or, when HEAD already requires VERSION everywhere, keep HEAD as it is; tag each
+# publishable module at that one commit, in dependency order (the root as VERSION,
+# a submodule as <dir>/VERSION).
 #
 # One commit carries every tag. A module's go.mod requires its siblings at
 # VERSION, and the go command fetches each of those from its own tag, so the
@@ -66,12 +67,18 @@ if ! git diff --quiet -- . ':(exclude)*go.mod' ':(exclude)*go.sum' ':(exclude)go
 fi
 
 msg="release $v: require the liteorm.org modules at $v"
+pinned=false # HEAD already requires VERSION everywhere: tag it without a commit
+git diff --quiet HEAD -- && pinned=true
 push="git push --atomic origin $branch ${tags[*]}"
 
 if [ "$mode" = "-dry-run" ]; then
     echo
     echo "→ dry run: nothing committed or tagged. The release would run:"
-    echo "    git commit -am '$msg'"
+    if $pinned; then
+        echo "    (no commit: $(git rev-parse --short HEAD) already requires $v)"
+    else
+        echo "    git commit -am '$msg'"
+    fi
     for t in "${tags[@]}"; do echo "    git tag $t"; done
     echo "  then, to publish:"
     echo "    $push"
@@ -80,13 +87,21 @@ if [ "$mode" = "-dry-run" ]; then
     exit 0
 fi
 
-git commit -qam "$msg"
+if $pinned; then
+    echo "→ $(git rev-parse --short HEAD) already requires $v; tagging it without a commit"
+else
+    git commit -qam "$msg"
+fi
 for t in "${tags[@]}"; do git tag "$t"; done
 echo
-echo "→ committed $(git rev-parse --short HEAD) and tagged: ${tags[*]}"
+echo "→ tagged $(git rev-parse --short HEAD): ${tags[*]}"
 echo
 echo "Nothing is pushed. To publish (one atomic push of the branch and every tag):"
 echo "    $push"
 echo "then, once the module proxy serves the tags:"
 echo "    just release-verify $v"
-echo "To abandon instead: git tag -d ${tags[*]} && git reset --hard HEAD~1"
+if $pinned; then
+    echo "To abandon instead: git tag -d ${tags[*]}"
+else
+    echo "To abandon instead: git tag -d ${tags[*]} && git reset --hard HEAD~1"
+fi
