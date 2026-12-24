@@ -34,6 +34,8 @@ Options, the same on every `Open` (see [Configuration](configuration.md)):
 err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { … })      // commits on nil, rolls back on an error or panic
 err = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 5}, fn)        // re-runs fn on a deadlock, serialization failure or lock timeout
 v, err := liteorm.TransactionValue(ctx, db, func(tx *liteorm.BoundTx) (V, error) { … }) // returns fn's value once committed; TransactionRetryValue retries
+err = liteorm.Transaction(ctx, db, fn, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable}) // options go last, in every form
+err = liteorm.Transaction(ctx, tx, fn)                                          // on a transaction: a savepoint, which takes no options
 tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable, ReadOnly: true})
 sp, err := tx.Begin(ctx)                                                        // a nested Begin is a savepoint
 err = db.RunPinned(ctx, func(pinned *liteorm.DB) error { … })                   // several statements on one connection

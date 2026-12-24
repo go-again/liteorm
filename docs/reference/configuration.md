@@ -105,7 +105,7 @@ Options that belong to one call or one type live in the package that uses them. 
 
 | Option set | Passed to | Options |
 | --- | --- | --- |
-| `liteorm.TxOptions` | `db.BeginTx` | `IsoLevel`, `ReadOnly`, `Deferrable` ([transactions](../guides/transactions.md#transaction-options)) |
+| `liteorm.TxOptions` | `db.BeginTx`, `liteorm.Transaction` and its `Value` and `Retry` forms | `IsoLevel`, `ReadOnly`, `Deferrable` ([transactions](../guides/transactions.md#transaction-options)) |
 | `liteorm.RetryPolicy` | `liteorm.TransactionRetry` | `Max`, `Backoff` ([retrying](../guides/transactions.md#retrying-on-contention)) |
 | `orm.MigrateOption` | `orm.AutoMigrate`, `orm.AutoMigrateAll` | `WithForeignKeys` ([foreign keys](../guides/migrations.md#foreign-key-constraints-opt-in)) · `WithReplaceChangedIndexes`, `WithChangedIndexReport` ([changed indexes](../guides/migrations.md#changed-indexes)) · `WithPreviousTableNames` ([renaming a table](../guides/migrations.md#renaming-a-models-table)) · `WithLOBChunkSize`, `WithLOBCompression`, `WithLOBDedup` ([large objects](../guides/large-objects.md#per-database-overrides-operator-flags)) |
 | `orm.LoadOption` | `orm.Load`, `orm.LoadPath`, `Preloader.With` | `LoadWhere`, `LoadOrderBy`, `LoadIncludeDeleted` ([loading a relation](../guides/associations.md#loading-a-relation)) |

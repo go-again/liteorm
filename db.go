@@ -2,6 +2,7 @@ package liteorm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"liteorm.org/dialect"
+	"liteorm.org/internal/unsupported"
 )
 
 // DB is the primary handle: a backend Querier paired with its Dialect and a
@@ -259,6 +261,16 @@ func (t *BoundTx) Begin(ctx context.Context) (*BoundTx, error) {
 		return nil, err
 	}
 	return &BoundTx{handle: t.handle, tx: inner}, nil
+}
+
+// BeginTx opens a nested transaction as Begin does. A savepoint runs with the
+// isolation level and the access mode of the transaction it is in, so options
+// other than the zero TxOptions are an error that matches ErrUnsupported.
+func (t *BoundTx) BeginTx(ctx context.Context, opts TxOptions) (*BoundTx, error) {
+	if opts != (TxOptions{}) {
+		return nil, unsupported.Mark(errors.New("liteorm: a nested transaction is a savepoint and takes no options: set them where the outermost transaction begins"))
+	}
+	return t.Begin(ctx)
 }
 
 // Commit commits the transaction (or releases the savepoint). On the transaction

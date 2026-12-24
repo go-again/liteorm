@@ -41,6 +41,7 @@ The gotchas that trip people up, with the fix.
 
 - **Pick one front-end's Session and pass a transaction to both.** Both `query` and `orm` take a `liteorm.Session`; `*liteorm.DB` and a `*BoundTx` both satisfy it. Write via `orm.NewRepo[T](tx)` and read via `query.Select[T](tx)` on the same tx freely.
 - **Don't end a transaction you didn't begin.** `Commit`/`Rollback` on the `tx` passed to a `liteorm.Transaction` function return `liteorm.ErrManagedTransaction` and the work is rolled back; return an error to roll back.
+- **`liteorm.TransactionRetry(ctx, tx, …)` on a transaction doesn't retry.** A deadlock or a serialization failure ends or dooms the whole transaction, so return the error and let the outermost `TransactionRetry` run it all again.
 - **Nested `tx.Begin(ctx)` is a savepoint** — its `Rollback` undoes only that savepoint, not the outer tx. Two open at once are a stack: ending the older ends the newer, whose handle then returns `sql.ErrTxDone`.
 - **Finish what a pinned connection begins.** `db.RunPinned(ctx, func(pinned *liteorm.DB) error { … })` closes the rows and rolls back the transaction its callback leaves open, and reports the transaction as an error; the pinned handle returns `sql.ErrConnDone` once the callback has returned. The `release` func of `sqlite.Pin` / `sqlite.PinConn` does the same, so check its error.
 - **`uint64` above `math.MaxInt64`, NaN and ±Inf are refused** as arguments on every backend (`liteorm.ErrInvalidArgument`). Use a nullable field for "no value".

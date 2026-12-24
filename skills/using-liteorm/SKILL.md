@@ -111,6 +111,8 @@ err = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 3}, func(tx *li
 
 `liteorm.TransactionValue(ctx, db, func(tx *liteorm.BoundTx) (R, error) {…}) (R, error)` and `liteorm.TransactionRetryValue` are the same helpers for a function that returns a value: you get it once the transaction has committed, and the zero `R` with any error.
 
+All four forms take a `liteorm.TxOptions` as a last argument (`liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable}`), and a `*BoundTx` in place of the `*DB` (parameter type `liteorm.Transactor`): the function then runs in a savepoint, options are an error, and a retry form runs it once, since only the outermost transaction can be retried.
+
 Or drive it by hand:
 
 ```go

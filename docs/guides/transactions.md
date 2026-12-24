@@ -80,6 +80,16 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 
 The helper ends the transaction, so the function must not. Calling `Commit` or `Rollback` on the `tx` it was given returns `liteorm.ErrManagedTransaction`, and the transaction is then rolled back whatever the function returns: `Transaction` never reports success for work the function meant to end early. To roll back, return an error. A nested transaction the function opens with `tx.Begin` is its own to commit or roll back.
 
+[Options](#transaction-options) go last, on `Transaction` and on each of the forms below:
+
+```go
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	return transfer(ctx, tx, from, to, amount)
+}, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable})
+```
+
+The second argument is a `liteorm.Transactor`, which is a `*DB` or a `*BoundTx`; on a transaction the function runs in a [savepoint](#a-transaction-inside-another).
+
 ### Returning a value
 
 `liteorm.TransactionValue` is the same helper for a function that returns a value beside its error, so a result needs no variable outside the closure:
@@ -115,7 +125,7 @@ err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{
 
 Each attempt is a new transaction, so the function must be safe to run more than once: read your inputs and compute inside the closure rather than closing over state a previous attempt changed.
 
-Test for contention with `IsRetryable` rather than one sentinel, because which one you get depends on the backend: a contended SQLite write is a lock timeout (`ErrLockTimeout`, once the `busy_timeout` runs out), since read-write transactions take the write lock when they begin, and a serialization failure only on a database opened with the deferred transaction lock, when a transaction that started by reading tries to write after another connection committed (see [SQLite's single-writer model](concurrency.md#sqlites-single-writer-model)); Postgres and MariaDB report a serialization failure where MySQL and SQL Server report a deadlock or a lock timeout. `TransactionRetry` begins each attempt at the backend's default isolation level; a transaction you begin yourself with `db.BeginTx` (for example at `IsoSerializable`) is retried with the same `IsRetryable` test in a loop of your own. To retry an [optimistic-locking](concurrency.md#optimistic-locking-with-a-version-column) conflict too, return a retryable error such as `liteorm.ErrSerialization` from the closure on a stale write.
+Test for contention with `IsRetryable` rather than one sentinel, because which one you get depends on the backend: a contended SQLite write is a lock timeout (`ErrLockTimeout`, once the `busy_timeout` runs out), since read-write transactions take the write lock when they begin, and a serialization failure only on a database opened with the deferred transaction lock, when a transaction that started by reading tries to write after another connection committed (see [SQLite's single-writer model](concurrency.md#sqlites-single-writer-model)); Postgres and MariaDB report a serialization failure where MySQL and SQL Server report a deadlock or a lock timeout. `TransactionRetry` begins each attempt with the options you pass it, such as `liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable}`; a transaction you begin yourself with `db.BeginTx` is retried with the same `IsRetryable` test in a loop of your own. To retry an [optimistic-locking](concurrency.md#optimistic-locking-with-a-version-column) conflict too, return a retryable error such as `liteorm.ErrSerialization` from the closure on a stale write.
 
 ## Nested transactions are savepoints
 
@@ -147,6 +157,27 @@ tx.Commit(ctx)
 ```
 
 After this runs, `Keeper` is persisted and `Doomed` is not.
+
+### A transaction inside another
+
+`Transaction` and `TransactionValue` take a transaction as well as a database, so a function that needs its work to be atomic can ask for a transaction whether or not its caller has one open. Take a `liteorm.Transactor` and pass it on:
+
+```go
+func Register(ctx context.Context, db liteorm.Transactor, u *User) error {
+	return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+		if err := orm.NewRepo[User](tx).Create(ctx, u); err != nil {
+			return err
+		}
+		return orm.NewRepo[Profile](tx).Create(ctx, &Profile{UserID: u.ID})
+	})
+}
+```
+
+Called with a `*DB`, `Register` commits its own transaction. Called with a `*BoundTx`, it runs in a savepoint: an error undoes what it did and leaves the caller's transaction as it was, and what it stored is committed with that one. The rollback runs even when the context has ended. If it fails, the error says so, and the caller should roll back too.
+
+A savepoint has the isolation level and the access mode of its transaction, so a `TxOptions` with anything set is an error that matches `liteorm.ErrUnsupported`, from `tx.BeginTx` as well.
+
+`TransactionRetry` on a transaction runs its function once and returns the error. A deadlock or a serialization failure concerns the whole transaction, and on some backends it has already ended it (MySQL rolls all of it back), so only the outermost `TransactionRetry` can run the work again. Return a retryable error from the outer function rather than going on after it.
 
 ## query and orm interoperate on one transaction
 

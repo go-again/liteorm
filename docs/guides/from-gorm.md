@@ -27,6 +27,8 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `db.Scopes(fn)` | `repo.Scopes(fn)` |
 | `db.Count(&n)` | `repo.Count(ctx)` |
 | `db.Transaction(func(tx) { ... })` | `liteorm.Transaction(ctx, db, func(tx) error { ... })` (auto commit/rollback; `TransactionRetry` adds retry-on-contention) |
+| `db.Transaction(fn, &sql.TxOptions{Isolation: sql.LevelSerializable})` | `liteorm.Transaction(ctx, db, fn, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable})` |
+| `tx.Transaction(fn)` in a transaction | `liteorm.Transaction(ctx, tx, fn)`: a savepoint, as in gorm; options there are an error, which gorm ignores |
 | `db.Raw(sql).Scan(&out)` | `query.Raw[T](ctx, db, sql, args...)` |
 | `gorm.Config{NowFunc: now}` / `db.NowFunc()` | `liteorm.WithClock(now)` in `Open` / `db.Now()` (without a clock gorm uses local time, LiteORM UTC) |
 | `gorm:"serializer:json"` field | works as-is, a struct or slice-of-struct field included, or `orm:"col,codec:json"` (what the porter writes) — see [field codecs](field-codecs.md) |
