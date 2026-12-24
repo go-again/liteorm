@@ -151,6 +151,8 @@ The porter only sees the source you give it. Port a package's model files togeth
 
 A struct counts as a model when it carries a gorm tag, embeds `gorm.Model`, has a `gorm.DeletedAt` or `ID` field, anonymously embeds a struct that does (`type APIUser struct{ Base; APIKey string }` with the `ID` in `Base`), or is the type of a relation field of another model in the ported source. A struct stored in a column, through its tags or its own `Scan` or `Value` method, is not a model for being a field's type.
 
+The porter can't tell a table from a struct that only looks like one, so review its output. A plain API struct with an `ID` field in the files you port, such as a response type, counts as a model too: it gains a `TableName()`, the key's `omitzero` and the options of its timestamps. They do nothing as long as no `Repo` uses the struct, but they mislead a reader. Remove them, or leave such structs out of the source you port.
+
 Only an anonymous embed promotes methods, and that shapes where `TableName()` goes:
 
 - A struct that inherits a `TableName()` through an anonymous embed, at any depth, keeps it. As in Go, the shallowest depth decides, and two methods at that depth promote neither, so the struct gets gorm's default table name written out. gorm used the promoted method (`type UserWithRole struct{ User; Role string }` reads `User`'s table), so the porter adds none and notes where the name comes from.

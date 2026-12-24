@@ -74,7 +74,8 @@ type edit struct {
 // A top-level struct counts as a model when it carries a gorm tag, embeds
 // gorm.Model, has a gorm.DeletedAt or ID field, embeds anonymously a struct that
 // does (type APIUser struct{ Base; … }), or is the type of a relation field of
-// another model. An embed through a type alias (type Alias = Base) is an embed
+// another model. A plain API struct with an ID field therefore counts as one too, so
+// review the output. An embed through a type alias (type Alias = Base) is an embed
 // of the aliased type. Only an anonymous embed promotes methods, so only a struct
 // embedded anonymously may go without a TableName: it gets one only when every
 // struct embedding it declares or gets its own, which shadows the promoted
