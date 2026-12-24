@@ -141,7 +141,7 @@ query.Select[Host](db).Filter(query.Col[netip.Prefix]("subnet").Eq(netip.MustPar
 
 A `CIDR` column refuses a prefix with bits set to the right of its mask, such as `10.0.0.7/24`; declare `type:inet` for a field that holds one, or call `Masked` on the prefix. The other backends have no such columns, so there a model with one of these fields and no codec is an error naming the field, before any SQL runs; with `codec:json` it works on every backend.
 
-`net.IP` and `net.HardwareAddr` are byte slices and `time.Duration` is an integer, so they have a column on every backend: `BYTEA` and `BIGINT` on Postgres. A `type:` tag puts them in the Postgres type instead: `orm:"ip,type:inet"`, `orm:"mac,type:macaddr"`, `orm:"length,type:interval"`.
+`net.IP` and `net.HardwareAddr` are byte slices and `time.Duration` is an integer, so they have a column on every backend: `BYTEA` and `BIGINT` on Postgres. A `type:` tag puts them in the Postgres type instead: `orm:"ip,type:inet"`, `orm:"mac,type:macaddr"`, `orm:"length,type:interval"`. Either way a `NULL` reads into `net.IP` and `net.HardwareAddr` as the nil slice, as on every backend.
 
 ## See also
 

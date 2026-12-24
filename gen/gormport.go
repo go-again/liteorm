@@ -245,7 +245,7 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 		content = dropAutoTimeUnits(content)
 	}
 	use := fieldUse(field)
-	column := use == useSerialized || use == useRelation && !p.decls.isRelation(field, gormContent)
+	column := use == useSerialized || use == useRelation && !p.decls.isRelation(field)
 	if !column && content != scan.ColumnSkip {
 		// Every token of an embed's or relation's orm tag is an option.
 		_, content, _ = strings.Cut(content, ",")
@@ -256,7 +256,7 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 	if column && byName != "" && content != scan.ColumnSkip {
 		content = joinOptions(cmp.Or(content, scan.GormNaming.Column(fieldName)), byName)
 	}
-	if isModel && use == useRelation && content != scan.ColumnSkip && !explicitRelationKeys(gormContent) {
+	if isModel && !column && use == useRelation && content != scan.ColumnSkip && !explicitRelationKeys(gormContent) {
 		if fk := relationFK(model, st, field, p.decls); fk != "" {
 			content = joinOptions(content, string(scan.OptFK)+":"+fk)
 		}
@@ -508,20 +508,74 @@ func (d *typeDecls) embeddedIDNotes(model string, st *ast.StructType) []string {
 }
 
 // isRelation reports whether a named field holding no codec and not embedded
-// is an association rather than a column: its type is a struct declared in the
-// ported files, or its gorm tag declares relation keys.
-func (d *typeDecls) isRelation(field *ast.Field, gormContent string) bool {
-	if d.structs[d.typeName(field.Type)] != nil && columnKind(field.Type, d) != scalarColumn {
-		return true
+// is an association rather than a column, by the rule orm reads the field's
+// original tags with (scan.RelationFromTags): a relation option (foreignKey,
+// many2many, …) makes it an association unless its type holds no struct, and
+// failing that a column name or an option only a column takes (column:, type:,
+// not null, …) makes it a column. Tags that decide neither leave it to the
+// type: a struct declared in the ported files, or a pointer or slice of one, is
+// an association unless it has a Scan or Value method there.
+func (d *typeDecls) isRelation(field *ast.Field) bool {
+	var raw string
+	if field.Tag != nil {
+		raw, _ = strconv.Unquote(field.Tag.Value)
 	}
-	return slices.ContainsFunc(gormEntries(gormContent), func(e gormEntry) bool { return relationKeys[e.key] })
+	if relation, decided := scan.RelationFromTags(reflect.StructTag(raw)); decided {
+		return relation && !d.holdsNoStruct(field.Type)
+	}
+	name := d.typeName(field.Type)
+	return d.structs[name] != nil && !d.converts[name] && columnKind(field.Type, d) != scalarColumn
 }
 
-// relationKeys are the gorm options that only a relation field carries.
-var relationKeys = map[scan.OptKey]bool{
-	scan.OptFK: true, scan.OptReferences: true, scan.OptM2M: true, scan.OptJoinFK: true,
-	scan.OptJoinRef: true, scan.OptPolymorphic: true, scan.OptPolymorphicID: true,
-	scan.OptPolymorphicType: true, scan.OptPolymorphicValue: true, scan.OptConstraint: true,
+// holdsNoStruct reports whether a field type is known to hold no struct that
+// stands for a row, so that orm reads it as a column whatever its tags: a
+// type that converts itself (one the porter knows, such as time.Time and the
+// sql.Null types, or one with a Scan or Value method in the ported source), or
+// a pointer to one, or a predeclared type, time.Time or json.RawMessage, through
+// pointers and slices.
+func (d *typeDecls) holdsNoStruct(t ast.Expr) bool {
+	whole := d.unalias(t)
+	for star, ok := whole.(*ast.StarExpr); ok; star, ok = whole.(*ast.StarExpr) {
+		whole = d.unalias(star.X)
+	}
+	switch x := whole.(type) {
+	case *ast.SelectorExpr:
+		if knownScalars[selectorName(x)] {
+			return true
+		}
+	case *ast.Ident:
+		if d.converts[x.Name] {
+			return true
+		}
+	}
+	for {
+		switch x := d.unalias(t).(type) {
+		case *ast.StarExpr:
+			t = x.X
+		case *ast.ArrayType:
+			if x.Len != nil {
+				return false
+			}
+			t = x.Elt
+		case *ast.Ident:
+			return basicTypes[x.Name]
+		case *ast.SelectorExpr:
+			name := selectorName(x)
+			return name == "time.Time" || name == "json.RawMessage"
+		default:
+			return false
+		}
+	}
+}
+
+// selectorName returns a qualified type name as written, such as "sql.NullString",
+// or "" for a selector on anything but a package name.
+func selectorName(sel *ast.SelectorExpr) string {
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	return pkg.Name + "." + sel.Sel.Name
 }
 
 // joinOptions joins non-empty orm tag parts with commas.
@@ -1160,6 +1214,7 @@ type typeDecls struct {
 	adds      map[string]bool              // memo for addsTableName
 	imports   map[string]map[string]string // struct -> its file's imports, local name -> path
 	hasMethod map[string]bool              // types with a TableName method in the ported source
+	converts  map[string]bool              // types with a Scan or Value method in the ported source
 	aliases   map[string]ast.Expr          // type aliases (type A = B), by name -> target type
 	declared  map[string]token.Pos         // every top-level type, by name -> its (last) declaration
 	dups      []dupType                    // type names declared more than once
@@ -1179,12 +1234,12 @@ func collectTypes(files []*ast.File) *typeDecls {
 		structs: map[string]*ast.TypeSpec{}, others: map[string]bool{},
 		declEnd: map[string]token.Pos{}, models: map[*ast.StructType]string{},
 		mixins: map[*ast.StructType]string{}, embedders: map[string][]string{},
-		hasMethod: map[string]bool{}, adds: map[string]bool{},
+		hasMethod: map[string]bool{}, converts: map[string]bool{}, adds: map[string]bool{},
 		imports: map[string]map[string]string{}, aliases: map[string]ast.Expr{},
 		declared: map[string]token.Pos{}, traits: map[string]bool{},
 	}
-	receivers := d.indexDecls(files)
-	d.resolveAliases(receivers)
+	tableNames, converters := d.indexDecls(files)
+	d.resolveAliases(tableNames, converters)
 	serialized := d.classifyFields()
 	d.seedModels(serialized)
 	d.closeOverRelations()
@@ -1193,8 +1248,9 @@ func collectTypes(files []*ast.File) *typeDecls {
 }
 
 // indexDecls records every top-level type declaration, and returns the types
-// declaring a TableName method, possibly through an alias.
-func (d *typeDecls) indexDecls(files []*ast.File) (receivers []string) {
+// declaring a TableName method and those declaring a Scan or Value method,
+// possibly through an alias.
+func (d *typeDecls) indexDecls(files []*ast.File) (tableNames, converters []string) {
 	for _, f := range files {
 		imports := fileImports(f)
 		for _, decl := range f.Decls {
@@ -1207,15 +1263,21 @@ func (d *typeDecls) indexDecls(files []*ast.File) (receivers []string) {
 					d.indexType(spec.(*ast.TypeSpec), decl.End(), imports)
 				}
 			case *ast.FuncDecl:
-				if decl.Name.Name == "TableName" && decl.Recv != nil && len(decl.Recv.List) == 1 {
-					if name := baseIdent(decl.Recv.List[0].Type); name != "" {
-						receivers = append(receivers, name)
-					}
+				if decl.Recv == nil || len(decl.Recv.List) != 1 {
+					continue
+				}
+				name := baseIdent(decl.Recv.List[0].Type)
+				switch {
+				case name == "":
+				case decl.Name.Name == "TableName":
+					tableNames = append(tableNames, name)
+				case decl.Name.Name == "Scan" || decl.Name.Name == "Value":
+					converters = append(converters, name)
 				}
 			}
 		}
 	}
-	return receivers
+	return tableNames, converters
 }
 
 // indexType records one type spec of a declaration ending at declEnd, in a file
@@ -1241,15 +1303,19 @@ func (d *typeDecls) indexType(ts *ast.TypeSpec, declEnd token.Pos, imports map[s
 
 // resolveAliases drops alias chains that never end (invalid Go, but parseable),
 // so following an alias always terminates, then credits each TableName receiver
-// (func (A) TableName() with type A = Base) to the type it stands for.
-func (d *typeDecls) resolveAliases(receivers []string) {
+// (func (A) TableName() with type A = Base) and each Scan or Value receiver to
+// the type it stands for.
+func (d *typeDecls) resolveAliases(tableNames, converters []string) {
 	for name := range d.aliases {
 		if d.aliasLoops(name) {
 			delete(d.aliases, name)
 		}
 	}
-	for _, r := range receivers {
+	for _, r := range tableNames {
 		d.hasMethod[d.typeName(&ast.Ident{Name: r})] = true
+	}
+	for _, r := range converters {
+		d.converts[d.typeName(&ast.Ident{Name: r})] = true
 	}
 }
 
@@ -1328,7 +1394,7 @@ func (d *typeDecls) closeOverRelations() {
 		queue = queue[1:]
 		for _, field := range st.Fields.List {
 			name := d.typeName(field.Type)
-			if d.structs[name] == nil || fieldUse(field) != useRelation || d.isModel(name) {
+			if d.structs[name] == nil || fieldUse(field) != useRelation || !d.isRelation(field) || d.isModel(name) {
 				continue
 			}
 			d.models[d.structType(name)] = name

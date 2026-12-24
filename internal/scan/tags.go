@@ -598,22 +598,43 @@ func structBase(ft reflect.Type, throughSlices bool) reflect.Type {
 // IsRelationField reports whether a struct field is an association rather than a
 // column: a struct, a pointer to one or a slice of them, whose struct type stands
 // for a row, not for one value as time.Time, a sql.Scanner, a driver.Valuer and
-// the types of valueStructs do. The tag can decide otherwise: a relation option
-// (fk:, m2m:, …) makes the field an association, also a slice of a type that
-// converts itself, and without one a column name, or an option only a column takes
-// (notnull, type:, …), makes it a column. A field that names a codec is a column
-// whatever its type and options, and a skipped field is neither. The scanner skips
-// associations; the orm schema treats them as relations.
+// the types of valueStructs do. The tag can decide otherwise (see
+// RelationFromTags): a relation option (fk:, m2m:, …) makes the field an
+// association, also a slice of a type that converts itself, and without one a
+// column name, or an option only a column takes (notnull, type:, …), makes it a
+// column. A field that names a codec is a column whatever its type and options,
+// and a skipped field is neither. The scanner skips associations; the orm schema
+// treats them as relations.
 func IsRelationField(sf reflect.StructField) bool {
 	base := structBase(sf.Type, true)
-	if base == nil || skipped(sf) || hasCodec(sf) {
+	if base == nil {
 		return false
 	}
-	if declaresRelation(sf) {
-		return true
+	if relation, decided := RelationFromTags(sf.Tag); decided {
+		return relation
 	}
 	_, value := valueStructs[base]
-	return !value && !implementsScannerOrValuer(base) && !declaresColumn(sf)
+	return !value && !implementsScannerOrValuer(base)
+}
+
+// RelationFromTags reports what the db, orm and gorm tags of a field that holds
+// a struct say about whether it is an association: decided is false when they
+// leave it to the field's type. A skip or a codec makes the field no
+// association; a relation option makes it one; failing that, a column name or an
+// option only a column takes makes it a column. IsRelationField applies it to a
+// field whose type holds a struct; the gorm porter applies it to a field it reads
+// from source.
+func RelationFromTags(tag reflect.StructTag) (relation, decided bool) {
+	sf := reflect.StructField{Tag: tag}
+	switch {
+	case skipped(sf), hasCodec(sf):
+		return false, true
+	case declaresRelation(sf):
+		return true, true
+	case declaresColumn(sf):
+		return false, true
+	}
+	return false, false
 }
 
 // EmbeddedInfo reports whether a struct field should be flattened into the

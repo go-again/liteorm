@@ -71,10 +71,13 @@ func HoldsNullOf(t reflect.Type, col string) bool {
 
 // readsNull reports whether NULL can be read into the field f: a pointer, a
 // slice, a map, an interface, a type that scans itself (the sql.Null types), a
-// netip.Addr or a netip.Prefix. A codec decides instead of the type of its field
-// when it is a codec.NullDecoder, and stands between the field and the driver
-// otherwise, so that of the types that scan themselves only the sql.Null ones,
-// whose zero value is NULL, read it.
+// netip.Addr or a netip.Prefix. A slice of bytes of any type, []byte, net.IP,
+// net.HardwareAddr, json.RawMessage or a program's own, reads NULL as the nil
+// slice on every backend; another slice or a map reads it on the backends that
+// store the type. A codec decides instead of the type of its field when it is a
+// codec.NullDecoder, and stands between the field and the driver otherwise, so
+// that of the types that scan themselves only the sql.Null ones, whose zero
+// value is NULL, read it.
 func (f *field) readsNull() bool {
 	t := f.typ
 	if zeroIsNull(t) {

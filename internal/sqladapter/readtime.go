@@ -18,12 +18,10 @@ type timeColumns struct {
 }
 
 // Scan scans the current row, converting the times of the columns that
-// Config.ReadTime names.
+// Config.ReadTime names, and reading NULL into a named byte-slice type (see
+// bytesDest).
 func (r *rowsAdapter) Scan(dest ...any) error {
-	if r.readTime == nil {
-		return r.rows.Scan(dest...)
-	}
-	if !r.times.asked {
+	if r.readTime != nil && !r.times.asked {
 		types, err := r.rows.ColumnTypes()
 		if err != nil {
 			return err
@@ -41,17 +39,29 @@ func (r *rowsAdapter) Scan(dest ...any) error {
 			r.times.convert = convert
 		}
 	}
-	// database/sql reports a count of destinations other than the columns'.
-	if len(dest) != len(r.times.convert) {
-		return r.rows.Scan(dest...)
+	convert := r.times.convert
+	if len(dest) != len(convert) { // database/sql reports a count of destinations other than the columns'
+		convert = nil
 	}
-	dest = slices.Clone(dest)
-	for i, f := range r.times.convert {
-		if f != nil && !scansWallClock(dest[i]) {
-			dest[i] = &timeDest{dest: dest[i], convert: f}
+	var out []any // dest with its wrapped destinations, once there is one
+	for i, d := range dest {
+		var w any
+		if convert != nil && convert[i] != nil && !scansWallClock(d) {
+			w = &timeDest{dest: d, convert: convert[i]}
+		} else if b, ok := namedBytes(d); ok {
+			w = bytesDest{b}
+		} else {
+			continue
 		}
+		if out == nil {
+			out = slices.Clone(dest)
+		}
+		out[i] = w
 	}
-	return r.rows.Scan(dest...)
+	if out == nil {
+		out = dest
+	}
+	return r.rows.Scan(out...)
 }
 
 // offsetType is the database type whose times have an offset of their own.
