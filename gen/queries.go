@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"liteorm.org/dialect"
+	"liteorm.org/internal/sqlgen"
 )
 
 // This file is the SQL→typed-Go codegen mode (the schema→models mode lives in
@@ -29,9 +30,10 @@ import (
 // generated file imports when used). The :exec family needs no result
 // directive. Without -- liteorm:arg directives, the arguments are named arg1,
 // arg2, … and typed any, one per bind parameter: the highest $N, or else the
-// number of ? markers, outside strings, quoted identifiers and comments. A
-// backslash escapes a quote only in an E'…' string, unless [WithDialectFeatures]
-// gives dialect.FeatBackslashEscapes, as MySQL SQL needs.
+// number of ? markers, outside strings, quoted identifiers and comments, read
+// as the runtime reads a fragment's markers. [WithDialectFeatures] names the
+// backend's lexing: MySQL's backslash escapes, '#' comments and executable
+// comments, and nested block comments.
 // Argument names are made unique in the generated function (see [EmitQuery]).
 // SQL that a raw string cannot hold, such as MySQL's backtick-quoted
 // identifiers, is emitted as an interpreted string literal.
@@ -87,12 +89,21 @@ type parseConfig struct {
 }
 
 // WithDialectFeatures reads the SQL as the backend with features f lexes it,
-// where that changes the arguments a query has. With
-// dialect.FeatBackslashEscapes (MySQL and MariaDB, unless the session's
-// sql_mode has NO_BACKSLASH_ESCAPES) a backslash escapes the next character of
-// a '…' or "…" string, so the ? in 'it\'s ?' is no marker. Without it a
-// backslash is an ordinary character there, as on SQLite. With an opened
-// session, pass sess.Dialect().Features().
+// where that changes the arguments a query has, as LiteORM reads a fragment's ?
+// markers for that backend:
+//
+//   - dialect.FeatBackslashEscapes (MySQL and MariaDB, unless the session's
+//     sql_mode has NO_BACKSLASH_ESCAPES): a backslash escapes the next character
+//     of a '…' or "…" string, so the ? in 'it\'s ?' is no marker;
+//   - dialect.FeatHashComment (MySQL): '#' starts a comment to the end of the
+//     line;
+//   - dialect.FeatExecutableComment (MySQL) and
+//     dialect.FeatMariaDBExecutableComment (MariaDB): a /*! … */ or /*M! … */
+//     comment is SQL the server runs, so its markers count;
+//   - dialect.FeatNestedComment (Postgres, SQL Server): block comments nest.
+//
+// Without the option none of these holds, as on SQLite. A […] identifier hides
+// a ? whatever f says. With an opened session, pass sess.Dialect().Features().
 func WithDialectFeatures(f dialect.Feature) ParseOption {
 	return func(c *parseConfig) { c.features = f }
 }
@@ -167,7 +178,7 @@ func finalize(q *Query, cfg parseConfig) error {
 	if (q.Cmd == CmdOne || q.Cmd == CmdMany) && q.Result == "" {
 		return fmt.Errorf("gen: query %q (:%s) needs a `-- liteorm:result <Type>` directive", q.Name, q.Cmd)
 	}
-	n := placeholderCount(q.SQL, cfg.features.Has(dialect.FeatBackslashEscapes))
+	n := placeholderCount(q.SQL, cfg.features)
 	for len(q.Args) < n {
 		q.Args = append(q.Args, QueryArg{Type: "any"})
 	}
@@ -185,11 +196,11 @@ func finalize(q *Query, cfg parseConfig) error {
 
 // placeholderCount returns the number of bind parameters: the highest $N for
 // Postgres-style SQL, else the count of ? markers. Markers inside strings,
-// quoted identifiers, comments and dollar-quoted bodies are not parameters. When
-// $N appears, ? is not counted, as it is then the Postgres jsonb operator. With
-// backslashes, strings are read with backslash escapes (see scanPlaceholders).
-func placeholderCount(sql string, backslashes bool) int {
-	hi, questions := scanPlaceholders(sql, backslashes)
+// quoted identifiers, comments and dollar-quoted bodies are not parameters, read
+// as a dialect with features feats reads them (see scanPlaceholders). When $N
+// appears, ? is not counted, as it is then the Postgres jsonb operator.
+func placeholderCount(sql string, feats dialect.Feature) int {
+	hi, questions := scanPlaceholders(sql, feats)
 	if hi > 0 {
 		return hi
 	}
@@ -197,93 +208,47 @@ func placeholderCount(sql string, backslashes bool) int {
 }
 
 // scanPlaceholders walks sql outside quoted text and comments, returning the
-// highest $N parameter and the number of ? markers. It reads quotes and
-// comments the way the migration splitter does: '…' strings end at a quote that
-// is not doubled, and in a Postgres escape string (E'…') a backslash also
-// escapes a quote; "…" and `…` are quoted identifiers; -- and /* … */ are
-// comments; $tag$ … $tag$ is a dollar-quoted body. A […] identifier (SQLite,
-// SQL Server) hides a ?, but not a $N, which is a Postgres array subscript there.
-// With backslashes (MySQL's backslash escapes), a backslash escapes the next
-// character of every '…' string, and "…" is a string read the same way.
-func scanPlaceholders(sql string, backslashes bool) (hi, questions int) {
+// highest $N parameter and the number of ? markers. Strings, quoted
+// identifiers, comments and dollar-quoted bodies are skipped as the runtime
+// skips them in a fragment (sqlgen.OpaqueLen), for a dialect with features
+// feats: with none, '…' and "…" end at a quote that is not doubled (in an E'…'
+// string a backslash also escapes one), -- and /* … */ are comments, and
+// $tag$ … $tag$ is a dollar-quoted body. A […] identifier (SQLite, SQL Server)
+// hides a ? whatever feats says, but not a $N, which is a Postgres array
+// subscript there.
+func scanPlaceholders(sql string, feats dialect.Feature) (hi, questions int) {
 	inBracket := false
 	for i := 0; i < len(sql); {
-		c := sql[i]
-		switch {
-		case c == '-' && strings.HasPrefix(sql[i:], "--"):
-			i = indexFrom(sql, i, "\n")
-		case c == '/' && strings.HasPrefix(sql[i:], "/*"):
-			i = indexFrom(sql, i+2, "*/") + 2
-		case c == '\'', c == '"' && backslashes:
-			escapes := backslashes || i > 0 && (sql[i-1] == 'E' || sql[i-1] == 'e') && (i == 1 || !isWordByte(sql[i-2]))
-			for i++; i < len(sql); i++ {
-				if escapes && sql[i] == '\\' {
-					i++
-					continue
-				}
-				if sql[i] == c {
-					if i+1 < len(sql) && sql[i+1] == c {
-						i++
-						continue
-					}
-					break
-				}
-			}
+		switch c := sql[i]; c {
+		case '[', ']':
+			inBracket = c == '['
 			i++
-		case c == '"' || c == '`':
-			i = indexFrom(sql, i+1, string(c)) + 1
-		case c == '[':
-			inBracket = true
-			i++
-		case c == ']':
-			inBracket = false
-			i++
-		case c == '?':
+			continue
+		case '?':
 			if !inBracket {
 				questions++
 			}
 			i++
-		case c == '$':
-			if i > 0 && (isWordByte(sql[i-1]) || sql[i-1] == '$') {
-				i++ // continues an identifier (t$1) or a tag
-				continue
-			}
+			continue
+		}
+		if n := sqlgen.OpaqueLen(sql, i, feats&^dialect.FeatBracketQuote); n > 0 {
+			i += n
+			continue
+		}
+		if sql[i] == '$' && (i == 0 || !isWordByte(sql[i-1]) && sql[i-1] != '$') {
 			j := i + 1
 			for j < len(sql) && sql[j] >= '0' && sql[j] <= '9' {
 				j++
 			}
-			if j > i+1 {
-				if n, err := strconv.Atoi(sql[i+1 : j]); err == nil {
-					hi = max(hi, n)
-				}
-				i = j
-				continue
+			if n, err := strconv.Atoi(sql[i+1 : j]); err == nil {
+				hi = max(hi, n)
 			}
-			for j < len(sql) && isWordByte(sql[j]) {
-				j++
-			}
-			if j < len(sql) && sql[j] == '$' { // a $tag$ … $tag$ body
-				tag := sql[i : j+1]
-				i = indexFrom(sql, j+1, tag) + len(tag)
-				continue
-			}
-			i++
-		default:
-			i++
+			i = max(j, i+1)
+			continue
 		}
+		i++
 	}
 	return hi, questions
-}
-
-// indexFrom returns the index of sub in s at or after i, or len(s) when absent.
-func indexFrom(s string, i int, sub string) int {
-	if i >= len(s) {
-		return len(s)
-	}
-	if j := strings.Index(s[i:], sub); j >= 0 {
-		return i + j
-	}
-	return len(s)
 }
 
 func isWordByte(c byte) bool {

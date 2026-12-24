@@ -115,7 +115,7 @@ func TestParseQueriesErrors(t *testing.T) {
 
 func TestPlaceholderCountDollar(t *testing.T) {
 	// Postgres-style: highest $N wins, even out of order / repeated.
-	if n := placeholderCount("SELECT $2, $1, $1 FROM t", false); n != 2 {
+	if n := placeholderCount("SELECT $2, $1, $1 FROM t", 0); n != 2 {
 		t.Errorf("dollar placeholder count = %d, want 2", n)
 	}
 }
@@ -140,7 +140,7 @@ func TestPlaceholderCountSkipsQuotedTextAndComments(t *testing.T) {
 		{"-- name: x\nSELECT 1", 0},
 	}
 	for _, c := range cases {
-		if got := placeholderCount(c.sql, false); got != c.want {
+		if got := placeholderCount(c.sql, 0); got != c.want {
 			t.Errorf("placeholderCount(%q) = %d, want %d", c.sql, got, c.want)
 		}
 	}
@@ -386,8 +386,9 @@ func TestParseQueriesBackslashEscapes(t *testing.T) {
 		sql            string
 		escapes, plain int
 	}{
-		// Read without escapes, a literal left open runs to the end.
-		{`SELECT CONCAT('it\'s ?', ?)`, 1, 1},
+		// Read without escapes, 'it\' is the literal, and the quote after the
+		// marker, never closed, opens nothing.
+		{`SELECT CONCAT('it\'s ?', ?)`, 1, 2},
 		{`SELECT CONCAT('it\'s ?', ?), 'a?'`, 1, 2},
 		{`SELECT CONCAT("it\"s ?", ?), "a?"`, 1, 2},
 		{`SELECT CONCAT('C:\', ?, 'x')`, 0, 1},
@@ -413,6 +414,45 @@ func TestParseQueriesBackslashEscapes(t *testing.T) {
 			}
 			if got := len(qs[0].Args); got != run.want {
 				t.Errorf("%s: %s has %d arguments, want %d", run.name, c.sql, got, run.want)
+			}
+		}
+	}
+}
+
+// WithDialectFeatures also says what is a comment, as the runtime's ? marker
+// scanner reads it: '#' starts one on MySQL, a /*! … */ (and on MariaDB a
+// /*M! … */) comment is SQL the server runs, so its markers count, and block
+// comments nest on Postgres.
+func TestParseQueriesDialectComments(t *testing.T) {
+	mariadb := sqlgen.MySQLFor(sqlgen.MySQLServer{MariaDBComments: true}).Features()
+	for _, c := range []struct {
+		sql                            string
+		none, mysql, mariadb, postgres int
+	}{
+		{"SELECT ? # why?\n, ?", 3, 2, 2, 3},
+		{"SELECT ? # it's\n, ?", 2, 2, 2, 2}, // without '#' comments the quote, never closed, opens nothing
+		{"SELECT ? /*! + ? */", 1, 2, 2, 1},
+		{"SELECT ? /*M! + ? */", 1, 1, 2, 1},
+		{"SELECT $1 /* a /* $3 */ $4 */ FROM t", 4, 4, 4, 1},
+		{"SELECT ? -- why?\n, ? /* and? */", 2, 2, 2, 2},
+	} {
+		src := "-- name: Q :exec\n" + c.sql + ";\n"
+		for _, run := range []struct {
+			name string
+			opts []ParseOption
+			want int
+		}{
+			{"no option", nil, c.none},
+			{"MySQL", []ParseOption{WithDialectFeatures(sqlgen.MySQL.Features())}, c.mysql},
+			{"MariaDB", []ParseOption{WithDialectFeatures(mariadb)}, c.mariadb},
+			{"Postgres", []ParseOption{WithDialectFeatures(sqlgen.Postgres.Features())}, c.postgres},
+		} {
+			qs, err := ParseQueries(src, run.opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(qs[0].Args); got != run.want {
+				t.Errorf("%s: %q has %d arguments, want %d", run.name, c.sql, got, run.want)
 			}
 		}
 	}

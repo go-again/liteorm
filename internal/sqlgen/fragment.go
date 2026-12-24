@@ -83,7 +83,7 @@ func appendSQL(b []byte, d dialect.Dialect, text string, mark func([]byte) []byt
 	from := 0 // text[from:i] is still to be copied
 	for i := 0; i < len(text); {
 		if text[i] != '?' {
-			i += max(opaqueLen(text, i, feats), 1)
+			i += max(OpaqueLen(text, i, feats), 1)
 			continue
 		}
 		b = append(b, text[from:i]...)
@@ -99,9 +99,15 @@ func appendSQL(b []byte, d dialect.Dialect, text string, mark func([]byte) []byt
 	return append(b, text[from:]...)
 }
 
-// opaqueLen returns the length of the comment, string literal or quoted
-// identifier that starts at text[i], or 0 when none does.
-func opaqueLen(text string, i int, feats dialect.Feature) int {
+// OpaqueLen returns the length of the comment, string literal, quoted
+// identifier or dollar-quoted string that starts at text[i], or 0 when none
+// does, read as a dialect with features feats reads it: the comments of
+// FeatHashComment and FeatNestedComment, no comment where FeatExecutableComment
+// or FeatMariaDBExecutableComment make it SQL the server runs, '[' quoting
+// under FeatBracketQuote, and a backslash escape under FeatBackslashEscapes. A
+// quote that is never closed starts nothing. A '?' inside what it skips is
+// text, not a marker; the query codegen counts parameters with it too.
+func OpaqueLen(text string, i int, feats dialect.Feature) int {
 	switch text[i] {
 	case '-', '/', '#':
 		return commentLen(text[i:], feats)
