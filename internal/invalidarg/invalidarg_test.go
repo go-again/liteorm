@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"liteorm.org/internal/typedarg"
 )
 
 type score float64
@@ -136,3 +138,30 @@ func TestResolve_Values(t *testing.T) {
 		t.Error("Resolve copied arguments it does not change")
 	}
 }
+
+// TestResolve_Marked: the value inside a mark is resolved and checked like any
+// other, once, and keeps the mark.
+func TestResolve_Marked(t *testing.T) {
+	v := &counting{}
+	args, err := Resolve([]any{typedarg.Arg{Role: typedarg.Compared, V: v}, sql.Named("p", typedarg.Arg{V: v})}, nil)
+	if err != nil || v.calls != 2 {
+		t.Fatalf("Resolve: %v after %d calls of Value, want one per argument", err, v.calls)
+	}
+	if want := (typedarg.Arg{Role: typedarg.Compared, V: "v"}); args[0] != want {
+		t.Errorf("resolved to %#v, want %#v", args[0], want)
+	}
+	if n := args[1].(sql.NamedArg); n.Value != (typedarg.Arg{V: "v"}) {
+		t.Errorf("resolved to %#v", n)
+	}
+	if _, err := Resolve([]any{typedarg.Arg{V: ratio{math.NaN()}}}, nil); !errors.Is(err, Err) {
+		t.Errorf("a marked NaN: %v, want %v", err, Err)
+	}
+	native := func(driver.Valuer) bool { return true }
+	if args, _ := Resolve([]any{typedarg.Arg{V: v}}, native); args[0] != (typedarg.Arg{V: v}) {
+		t.Errorf("a native type was resolved to %#v", args[0])
+	}
+}
+
+type counting struct{ calls int }
+
+func (c *counting) Value() (driver.Value, error) { c.calls++; return "v", nil }

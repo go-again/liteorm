@@ -36,13 +36,11 @@ func tableName[T any]() string {
 	return scan.TableNameOf(reflect.TypeFor[T]())
 }
 
-// The column caches are stamped with the naming generation, so switching the
-// naming strategy never serves stale column names. They are keyed by the model
-// type alone: a FROM name or alias may be different on every call.
-var (
-	readColCache scan.GenCache[reflect.Type, []string]        // read-only
-	colSetCache  scan.GenCache[reflect.Type, map[string]bool] // read-only
-)
+// readColCache holds the columns reads of a model fill, read-only. It is stamped
+// with the naming generation, so switching the naming strategy never serves stale
+// column names, and keyed by the model type alone: a FROM name or alias may be
+// different on every call.
+var readColCache scan.GenCache[reflect.Type, []string]
 
 // columnsOf returns T's SELECT list qualified by table: the columns reads fill,
 // without the fields that are not readable (which filters may still name).
@@ -248,21 +246,6 @@ func checkPaging(sel sqlgen.Select) error {
 	return nil
 }
 
-// columnSet returns the model's columns for predicate validation, cached per type
-// (the returned map is read-only — callers only test membership). It holds every
-// column, including those the SELECT list leaves out because reads never fill
-// them, so a filter, an ordering or an explicit Pluck may name any of them.
-func columnSet[T any]() map[string]bool {
-	return colSetCache.Get(reflect.TypeFor[T](), func() map[string]bool {
-		cols := scan.Columns[T](false)
-		m := make(map[string]bool, len(cols))
-		for _, c := range cols {
-			m[c] = true
-		}
-		return m
-	})
-}
-
 // resolved returns a copy of the select with typed predicates validated against
 // T's columns and rendered into the WHERE list, and the typed ORDER BY / GROUP BY
 // terms validated and rendered into their clauses.
@@ -284,13 +267,13 @@ func (b *SelectBuilder[T]) resolved() (sqlgen.Select, error) {
 		sel.Where = append([]sqlgen.Expr{}, b.sel.Where...)
 		return sel, nil
 	}
-	cols := columnSet[T]()
-	where, err := renderPreds[T](b.sel.Where, b.preds, b.source(), cols, d)
+	fields := scan.FieldsOf[T]()
+	where, err := renderPreds[T](b.sel.Where, b.preds, b.source(), fields, d)
 	if err != nil {
 		return sel, err
 	}
 	sel.Where = where
-	if err := b.renderClauses(&sel, cols, d); err != nil {
+	if err := b.renderClauses(&sel, fields, d); err != nil {
 		return sel, err
 	}
 	return sel, nil
@@ -306,17 +289,17 @@ func (b *SelectBuilder[T]) source() string {
 }
 
 // renderPreds appends the typed predicates to a copy of base — each validated
-// against the model's columns and rendered for the dialect, its values bound as
+// against the model's fields and rendered for the dialect, its values bound as
 // columns of table — returning the combined WHERE list. Shared by the Select,
 // Update, and Delete builders.
-func renderPreds[T any](base []sqlgen.Expr, preds []Predicate, table string, cols map[string]bool, d dialect.Dialect) ([]sqlgen.Expr, error) {
+func renderPreds[T any](base []sqlgen.Expr, preds []Predicate, table string, fields scan.Fields, d dialect.Dialect) ([]sqlgen.Expr, error) {
 	out := append([]sqlgen.Expr{}, base...)
 	for _, p := range preds {
-		if err := checkPred[T](p, cols, d); err != nil {
+		if err := checkPred[T](p, fields, d); err != nil {
 			return nil, err
 		}
 		s, a := p.render(d)
-		if err := bindArgs[T](a, table, d); err != nil {
+		if err := bindArgs(a, fields, table, d); err != nil {
 			return nil, err
 		}
 		out = append(out, sqlgen.Expr{SQL: s, Args: a})
@@ -325,16 +308,24 @@ func renderPreds[T any](base []sqlgen.Expr, preds []Predicate, table string, col
 }
 
 // checkPred runs the per-predicate validity checks (captured construction error,
-// unknown column, unsupported dialect feature, a subquery that can't be built).
+// unknown column or one whose field does not suit the predicate, unsupported
+// dialect feature, a subquery that can't be built).
 // The dialect may be nil to skip the dialect checks (dialect-independent column
 // validation for subqueries).
-func checkPred[T any](p Predicate, cols map[string]bool, d dialect.Dialect) error {
+func checkPred[T any](p Predicate, fields scan.Fields, d dialect.Dialect) error {
 	if p.err != nil {
 		return p.err
 	}
 	for _, c := range p.cols {
-		if !cols[c] {
-			return fmt.Errorf("query: unknown column %q on table %q", c, tableName[T]())
+		if !fields.Has(c) {
+			return unknownColErr[T](c)
+		}
+	}
+	for _, c := range p.fits {
+		if f, ok := fields.Of(c.col); ok {
+			if why := c.misfit(f); why != "" {
+				return fmt.Errorf("query: column %q of table %q %s", c.col, tableName[T](), why)
+			}
 		}
 	}
 	if d == nil {
@@ -354,9 +345,9 @@ func (b *SelectBuilder[T]) validateColumns() error {
 	if b.buildErr != nil {
 		return b.buildErr
 	}
-	cols := columnSet[T]()
+	fields := scan.FieldsOf[T]()
 	for _, p := range b.preds {
-		if err := checkPred[T](p, cols, nil); err != nil {
+		if err := checkPred[T](p, fields, nil); err != nil {
 			return err
 		}
 	}
@@ -381,7 +372,7 @@ func (b *SelectBuilder[T]) fragment(d dialect.Dialect) (string, []any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	return sel.Build(qmarkDialect{d})
+	return sel.Build(sqlgen.MarkerDialect{Dialect: d})
 }
 
 func (b *SelectBuilder[T]) buildSQL() (string, []any, error) {
@@ -568,6 +559,10 @@ func errSeq[T any](err error) iter.Seq2[T, error] {
 // Any other T, a time.Time and a type that implements sql.Scanner included, is
 // read from a single column, as Pluck reads one: a result of several columns is
 // an error, and so is a NULL a T cannot hold.
+//
+// The query is sent as written, so its placeholders are the backend's own: $1 on
+// Postgres, @p1 on SQL Server, ? on SQLite and MySQL. RawWithMarkers takes "?"
+// markers on every backend.
 func Raw[T any](ctx context.Context, sess liteorm.Session, query string, args ...any) ([]T, error) {
 	if !scan.OneColumn(reflect.TypeFor[T]()) {
 		return rowsOf[T](ctx, sess, query, args)
@@ -577,6 +572,30 @@ func Raw[T any](ctx context.Context, sess liteorm.Session, query string, args ..
 		return nil, err
 	}
 	return scan.Scalars[T](rows)
+}
+
+// RawWithMarkers is Raw for a query whose parameters are "?" markers on every
+// backend: they are rendered as the dialect's placeholders, as in a builder
+// fragment such as Where's. A ? in a string literal, a quoted identifier or a
+// comment is left as it is, and "??" writes a ? that is an operator, as in
+// `data ?? 'k'` for the jsonb operator of Postgres. A query with another number of
+// markers than args is an error, and is not sent.
+func RawWithMarkers[T any](ctx context.Context, sess liteorm.Session, query string, args ...any) ([]T, error) {
+	q, err := sqlgen.RenderMarkers(sess.Dialect(), query, args)
+	if err != nil {
+		return nil, err
+	}
+	return Raw[T](ctx, sess, q, args...)
+}
+
+// ExecWithMarkers runs a statement that returns no rows, as the session's
+// ExecContext does, with its parameters written as RawWithMarkers takes them.
+func ExecWithMarkers(ctx context.Context, sess liteorm.Session, query string, args ...any) (liteorm.Result, error) {
+	q, err := sqlgen.RenderMarkers(sess.Dialect(), query, args)
+	if err != nil {
+		return nil, err
+	}
+	return sess.ExecContext(ctx, q, args...)
 }
 
 // rowsOf runs a query and fills one struct T per row, by column name.

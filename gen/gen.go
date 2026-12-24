@@ -87,11 +87,13 @@ func (m Model) tag(f Field) string {
 }
 
 // declaredType returns the type a field on a column of the reported SQL type
-// declares on d, or "" for none: a DATETIME, SMALLDATETIME, VARCHAR or CHAR
-// column where d binds a value by its column's declared type. The value of an
-// untagged field is sent there in a wider type (DATETIMEOFFSET, NVARCHAR), which
-// a DATETIME column doesn't compare equal to and an index on a VARCHAR column
-// may not serve.
+// declares on d, or "" for none: a DATETIME, SMALLDATETIME, DATE, TIME,
+// DATETIMEOFFSET, VARCHAR or CHAR column where d binds a value by its column's
+// declared type. The value of an untagged field is sent there in a wider type
+// (DATETIMEOFFSET, NVARCHAR), which a DATETIME or DATE column doesn't compare equal
+// to, a TIME column can't be compared with and an index on a VARCHAR column may not
+// serve; or, for a DATETIMEOFFSET column in a database with a location, without its
+// offset.
 func declaredType(d dialect.Dialect, sqlType string) string {
 	t, ok := d.(typedarg.Typer)
 	if !ok || t.ArgKind(sqlType) == typedarg.None {
@@ -99,7 +101,7 @@ func declaredType(d dialect.Dialect, sqlType string) string {
 	}
 	name, _, sized := strings.Cut(strings.ToLower(sqlType), "(")
 	switch name {
-	case "datetime", "smalldatetime":
+	case "datetime", "smalldatetime", "date", "time", "datetimeoffset":
 		return sqlType
 	case "varchar", "char":
 		if sized { // a bare VARCHAR would declare one character

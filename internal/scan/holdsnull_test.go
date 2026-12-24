@@ -47,8 +47,15 @@ func TestHoldsNull(t *testing.T) {
 		if col == "secret" { // reads leave it out, but its type has no NULL to write
 			want = false
 		}
-		if got := TakesNull[nullKinds](col); got != want {
+		if got := takesNull[nullKinds](col); got != want {
 			t.Errorf("TakesNull(%q) = %v, want %v", col, got, want)
 		}
 	}
+}
+
+// takesNull reports ColumnField.TakesNull for T's column col, and true for a
+// column T does not have.
+func takesNull[T any](col string) bool {
+	cf, ok := FieldsOf[T]().Of(col)
+	return !ok || cf.TakesNull()
 }

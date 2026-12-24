@@ -1,10 +1,12 @@
-// Package typedarg marks a bind argument with the kind of column it goes to,
-// for a backend whose driver has to be told more than the argument's Go type to
-// bind it the way the column stores it. The core knows the column and the
-// backend knows the driver type, so a mark names neither: it is a [Kind].
+// Package typedarg marks a bind argument with what the core knows about its place
+// in a statement, for a backend whose driver has to be told more than the
+// argument's Go type to bind it right: the kind of column it goes to, a [Kind],
+// and whether the statement stores it or compares it, a [Role]. The backend knows
+// the driver type, so a mark names none.
 package typedarg
 
 import (
+	"database/sql"
 	"database/sql/driver"
 	"slices"
 	"strconv"
@@ -23,9 +25,16 @@ const (
 	DateTime
 	// VarChar is a text column of single-byte characters (CHAR, VARCHAR, TEXT).
 	VarChar
+	// Date is a column that stores a calendar date and no time of day (DATE).
+	Date
+	// TimeOfDay is a column that stores a time of day and no date (TIME).
+	TimeOfDay
+	// Instant is a column that stores a time with its offset from UTC
+	// (DATETIMEOFFSET).
+	Instant
 )
 
-// String returns the kind's token: "none", "datetime" or "varchar".
+// String returns the kind's token, such as "none", "datetime" or "varchar".
 func (k Kind) String() string {
 	switch k {
 	case None:
@@ -34,33 +43,72 @@ func (k Kind) String() string {
 		return "datetime"
 	case VarChar:
 		return "varchar"
+	case Date:
+		return "date"
+	case TimeOfDay:
+		return "time"
+	case Instant:
+		return "instant"
 	}
 	return "Kind(" + strconv.Itoa(int(k)) + ")"
 }
 
+// Role is what a statement does with an argument.
+type Role uint8
+
+const (
+	// Unknown is the role of an argument of SQL the builders did not write, or of
+	// one no builder has placed yet.
+	Unknown Role = iota
+	// Compared is an argument the statement reads: one of a condition, a join, a
+	// select list or a derived table.
+	Compared
+	// Written is an argument the statement stores in a column: an inserted value or
+	// one of an assignment.
+	Written
+)
+
+// String returns "unknown", "compared" or "written".
+func (r Role) String() string {
+	switch r {
+	case Unknown:
+		return "unknown"
+	case Compared:
+		return "compared"
+	case Written:
+		return "written"
+	}
+	return "Role(" + strconv.Itoa(int(r)) + ")"
+}
+
 // Typer is implemented by a dialect whose backend binds an argument by the
-// column it goes to. The arguments of a dialect that is not a Typer are never
-// marked.
+// column it goes to and by its role. The arguments of a dialect that is not a
+// Typer are never marked.
 type Typer interface {
 	// ArgKind returns the kind of a column declared with sqlType, a column type
 	// as written in a model's tag or reported by the catalog.
 	ArgKind(sqlType string) Kind
 }
 
-// Arg is an argument marked with the kind of its column. As a driver.Valuer it
-// yields the value itself, so a backend that does not look for marks binds the
-// argument as if it had none.
+// Arg is an argument with its marks. As a driver.Valuer it yields the value
+// itself, so a backend that does not look for marks binds the argument as if it
+// had none.
 type Arg struct {
 	Kind Kind
-	V    driver.Value // a time.Time for DateTime, a string for VarChar
+	Role Role
+	// V is the argument. With a Kind it is a time.Time, or a string for VarChar;
+	// without one it is whatever the caller passed.
+	V any
 }
 
-// Value returns the argument without its mark.
-func (a Arg) Value() (driver.Value, error) { return a.V, nil }
+// Value returns the argument without its marks.
+func (a Arg) Value() (driver.Value, error) {
+	return driver.DefaultParameterConverter.ConvertValue(a.V)
+}
 
 // Mark returns v marked with k. A value the kind says nothing about is returned
 // as it is: a NULL, one whose Value method fails, and one that does not bind as
-// a time (DateTime) or a string (VarChar).
+// a string (VarChar) or a time (the other kinds).
 func Mark(k Kind, v any) any {
 	if k == None {
 		return v
@@ -71,7 +119,7 @@ func Mark(k Kind, v any) any {
 	}
 	ok := false
 	switch k {
-	case DateTime:
+	case DateTime, Date, TimeOfDay, Instant:
 		_, ok = dv.(time.Time)
 	case VarChar:
 		_, ok = dv.(string)
@@ -82,22 +130,62 @@ func Mark(k Kind, v any) any {
 	return Arg{Kind: k, V: dv}
 }
 
+// Place gives each of args the role r, in place: a marked argument keeps its
+// kind, and one inside a sql.NamedArg is marked there. A value of a basic type
+// other than time.Time is left as it is, since its role changes nothing. Any
+// other type may bind as a time through its Value method, which is not called to
+// find out.
+func Place(args []any, r Role) {
+	for i, a := range args {
+		args[i] = place(a, r)
+	}
+}
+
+func place(a any, r Role) any {
+	switch v := a.(type) {
+	case nil, bool, string, []byte,
+		int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64,
+		float32, float64:
+		return a
+	case Arg:
+		v.Role = r
+		return v
+	case sql.NamedArg:
+		v.Value = place(v.Value, r)
+		return v
+	}
+	return Arg{Role: r, V: a}
+}
+
 // Plain returns args without their marks. It returns args itself when none is
 // marked, and never modifies it.
 func Plain(args []any) []any {
 	var out []any
 	for i, a := range args {
-		m, ok := a.(Arg)
-		if !ok {
+		v, marked := plain(a)
+		if !marked {
 			continue
 		}
 		if out == nil {
 			out = slices.Clone(args)
 		}
-		out[i] = m.V
+		out[i] = v
 	}
 	if out == nil {
 		return args
 	}
 	return out
+}
+
+// plain returns a without its marks, and whether it had any.
+func plain(a any) (any, bool) {
+	switch v := a.(type) {
+	case Arg:
+		return v.V, true
+	case sql.NamedArg:
+		inner, marked := plain(v.Value)
+		v.Value = inner
+		return v, marked
+	}
+	return a, false
 }

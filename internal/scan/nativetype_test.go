@@ -77,8 +77,8 @@ func TestNativeTypeNulls(t *testing.T) {
 		NetPtr *net.IPNet
 	}
 	for col, want := range map[string]bool{"host": true, "prefix": true, "net": false, "net_ptr": true} {
-		if HoldsNull[model](col) != want || TakesNull[model](col) != want {
-			t.Errorf("%s: HoldsNull = %v, TakesNull = %v, want %v", col, HoldsNull[model](col), TakesNull[model](col), want)
+		if HoldsNull[model](col) != want || takesNull[model](col) != want {
+			t.Errorf("%s: HoldsNull = %v, TakesNull = %v, want %v", col, HoldsNull[model](col), takesNull[model](col), want)
 		}
 	}
 	for typ, want := range map[reflect.Type]bool{reflect.TypeFor[netip.Addr](): true, reflect.TypeFor[*net.IPNet](): true, reflect.TypeFor[wallClock](): false} {

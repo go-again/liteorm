@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"liteorm.org/dialect"
+	"liteorm.org/internal/scan"
 )
 
 // Predicate is a typed, dialect-quoted WHERE/HAVING condition built from Column
@@ -15,6 +16,8 @@ import (
 type Predicate struct {
 	render func(d dialect.Dialect) (sql string, args []any)
 	cols   []string
+	// fits check that the field of a column suits the predicate (see fieldCheck).
+	fits []fieldCheck
 	// feat, when non-zero, is a dialect Feature the predicate requires (e.g.
 	// FeatJSONB for jsonb containment, FeatArray for array operators). The query
 	// builder rejects the predicate on a dialect that lacks it, so a
@@ -30,6 +33,13 @@ type Predicate struct {
 	subs []Subquery
 	// truth is the predicate's value when it is the same for every row.
 	truth truth
+}
+
+// fieldCheck is a check of the field a column names, beyond that it exists.
+type fieldCheck struct {
+	col string
+	// misfit says why the field does not suit the predicate, "" when it does.
+	misfit func(scan.ColumnField) string
 }
 
 // truth is what a predicate evaluates to when that does not depend on the row:
@@ -146,10 +156,10 @@ func (c Column[V]) like(op, pattern string) Predicate {
 }
 
 // binary is the predicate of the column followed by op, which binds arg.
-func (c Column[V]) binary(op string, arg colArg) Predicate {
+func (c Column[V]) binary(op string, arg *colArg) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			return c.sql(d) + op, []any{arg}
+			return arg.col.sql(d) + op, []any{arg}
 		},
 		cols: c.validated(),
 	}
@@ -300,6 +310,7 @@ func Not(p Predicate) Predicate {
 			return "NOT (" + s + ")", a
 		},
 		cols:  p.cols,
+		fits:  p.fits,
 		feat:  p.feat,
 		err:   p.err,
 		subs:  p.subs,
@@ -312,11 +323,13 @@ func combine(op string, ps []Predicate) Predicate {
 		return ps[0]
 	}
 	var cols []string
+	var fits []fieldCheck
 	var feat dialect.Feature
 	var firstErr error
 	var subs []Subquery
 	for _, p := range ps {
 		cols = append(cols, p.cols...)
+		fits = append(fits, p.fits...)
 		feat |= p.feat
 		if firstErr == nil {
 			firstErr = p.err
@@ -344,6 +357,7 @@ func combine(op string, ps []Predicate) Predicate {
 			return "(" + strings.Join(parts, " "+op+" ") + ")", args
 		},
 		cols:  cols,
+		fits:  fits,
 		feat:  feat,
 		err:   firstErr,
 		subs:  subs,

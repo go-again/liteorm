@@ -1,0 +1,211 @@
+package sqlgen
+
+import (
+	"database/sql"
+	"fmt"
+	"strings"
+
+	"liteorm.org/dialect"
+)
+
+// MarkerDialect renders for the dialect it wraps, but leaves every bind
+// parameter a "?" marker. A subquery renders through it, and the text is then a
+// fragment of the enclosing statement, whose one pass numbers every parameter in
+// order. A literal '?' stays spelled "??" for that pass.
+type MarkerDialect struct{ dialect.Dialect }
+
+// AppendPlaceholder appends the marker.
+func (MarkerDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
+
+// RenderMarkers renders text, a whole statement whose parameters are "?" markers,
+// for d, as a fragment of a built statement is rendered. args are its arguments:
+// a number of markers other than theirs is an error, unless one is a
+// sql.NamedArg, which the statement names itself.
+func RenderMarkers(d dialect.Dialect, text string, args []any) (string, error) {
+	n := 1
+	b := appendFragment(make([]byte, 0, len(text)+2*len(args)), d, text, &n)
+	if n-1 != len(args) && !hasNamedArg(args) {
+		return "", fmt.Errorf("liteorm: the statement has %d ? markers for %d arguments (a ? that is an operator is written ??)", n-1, len(args))
+	}
+	q, _, err := finish(b, args)
+	return q, err
+}
+
+func hasNamedArg(args []any) bool {
+	for _, a := range args {
+		if _, ok := a.(sql.NamedArg); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// appendFragment copies raw SQL into b, rewriting each '?' marker to the dialect
+// placeholder for parameter *n (1-based) and advancing *n. "??" is not a marker:
+// it writes one '?', which spells an operator. A '?' in a string literal, a quoted
+// identifier or a comment is part of it and is copied as it is.
+func appendFragment(b []byte, d dialect.Dialect, frag string, n *int) []byte {
+	return appendSQL(b, d, frag, func(b []byte) []byte {
+		b = d.AppendPlaceholder(b, *n)
+		*n++
+		return b
+	})
+}
+
+// appendTexts copies raw SQL that has no parameters into b, the texts separated by
+// commas. "??" writes one '?' as in a fragment, and so does '?', which can only be
+// an operator here.
+func appendTexts(b []byte, d dialect.Dialect, texts []string) []byte {
+	for i, t := range texts {
+		if i > 0 {
+			b = append(b, ", "...)
+		}
+		b = appendSQL(b, d, t, func(b []byte) []byte { return appendQuestionMark(b, d) })
+	}
+	return b
+}
+
+// appendQuestionMark appends a literal '?' of the SQL text.
+func appendQuestionMark(b []byte, d dialect.Dialect) []byte {
+	if _, ok := d.(MarkerDialect); ok {
+		b = append(b, '?')
+	}
+	return append(b, '?')
+}
+
+// appendSQL copies text into b, calling mark for each '?' that stands alone in the
+// code, outside literals, quoted identifiers and comments.
+func appendSQL(b []byte, d dialect.Dialect, text string, mark func([]byte) []byte) []byte {
+	if strings.IndexByte(text, '?') < 0 {
+		return append(b, text...)
+	}
+	feats := d.Features()
+	from := 0 // text[from:i] is still to be copied
+	for i := 0; i < len(text); {
+		if text[i] != '?' {
+			i += max(opaqueLen(text, i, feats), 1)
+			continue
+		}
+		b = append(b, text[from:i]...)
+		i++
+		if i < len(text) && text[i] == '?' {
+			i++
+			b = appendQuestionMark(b, d)
+		} else {
+			b = mark(b)
+		}
+		from = i
+	}
+	return append(b, text[from:]...)
+}
+
+// opaqueLen returns the length of the comment, string literal or quoted
+// identifier that starts at text[i], or 0 when none does.
+func opaqueLen(text string, i int, feats dialect.Feature) int {
+	switch text[i] {
+	case '-', '/', '#':
+		return commentLen(text[i:], feats)
+	case '\'', '"', '`', '[':
+		return quotedLen(text, i, feats.Has(dialect.FeatBracketQuote))
+	case '$':
+		return dollarQuotedLen(text, i)
+	}
+	return 0
+}
+
+// commentLen returns the length of the comment s starts with, 0 when it starts
+// with none: from -- (or # under FeatHashComment) to the end of the line, or from
+// /* to */, counting nested ones under FeatNestedComment. A comment left open runs
+// to the end of s. One whose text the server runs is no comment.
+func commentLen(s string, feats dialect.Feature) int {
+	switch {
+	case strings.HasPrefix(s, "--"), s[0] == '#' && feats.Has(dialect.FeatHashComment):
+		if i := strings.IndexByte(s, '\n'); i >= 0 {
+			return i + 1
+		}
+		return len(s)
+	case !strings.HasPrefix(s, "/*"),
+		feats.Has(dialect.FeatExecutableComment) && strings.HasPrefix(s, "/*!"),
+		feats.Has(dialect.FeatMariaDBExecutableComment) && strings.HasPrefix(s, "/*M!"):
+		return 0
+	}
+	depth := 1
+	for i := 2; i < len(s); i++ {
+		switch {
+		case strings.HasPrefix(s[i:], "*/"):
+			i++
+			if depth--; depth == 0 {
+				return i + 1
+			}
+		case feats.Has(dialect.FeatNestedComment) && strings.HasPrefix(s[i:], "/*"):
+			i++
+			depth++
+		}
+	}
+	return len(s)
+}
+
+// quotedLen returns the length of the string literal or quoted identifier that
+// starts at frag[i], its quotes included, or 0 when none does. The closing quote
+// written twice stands for itself. In a Postgres escape string, E'…', a
+// backslash also escapes the character after it. A quote that is never closed
+// starts nothing. '[' opens an identifier only when brackets is set.
+func quotedLen(frag string, i int, brackets bool) int {
+	closeCh := frag[i]
+	if closeCh == '[' {
+		if !brackets {
+			return 0
+		}
+		closeCh = ']'
+	}
+	escapes := frag[i] == '\'' && escapeString(frag[:i])
+	for j := i + 1; j < len(frag); j++ {
+		switch {
+		case escapes && frag[j] == '\\':
+			j++
+		case frag[j] != closeCh:
+		case j+1 < len(frag) && frag[j+1] == closeCh:
+			j++
+		default:
+			return j + 1 - i
+		}
+	}
+	return 0
+}
+
+// escapeString reports whether a string literal after before is an escape
+// string: before ends in an E that is a word of its own.
+func escapeString(before string) bool {
+	n := len(before)
+	if n == 0 || before[n-1]|0x20 != 'e' {
+		return false
+	}
+	return n == 1 || !wordByte(before[n-2])
+}
+
+// dollarQuotedLen returns the length of the Postgres dollar-quoted string, $$…$$
+// or $tag$…$tag$, that starts at frag[i], or 0 when none does. A '$' that goes on
+// a word or starts a numbered parameter opens none, and neither does a tag that
+// is not repeated.
+func dollarQuotedLen(frag string, i int) int {
+	if i > 0 && wordByte(frag[i-1]) {
+		return 0
+	}
+	end := i + 1
+	for end < len(frag) && frag[end] != '$' && wordByte(frag[end]) {
+		end++
+	}
+	if end == len(frag) || frag[end] != '$' || frag[i+1] >= '0' && frag[i+1] <= '9' {
+		return 0
+	}
+	tag := frag[i : end+1]
+	if j := strings.Index(frag[end+1:], tag); j >= 0 {
+		return len(tag) + j + len(tag)
+	}
+	return 0
+}
+
+// wordByte reports whether c can be part of an unquoted SQL word.
+func wordByte(c byte) bool {
+	return c == '_' || c == '$' || c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z' || c >= 0x80
+}

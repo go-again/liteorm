@@ -223,14 +223,16 @@ type declared struct {
 func (declared) TableName() string { return "declared" }
 
 // TestDeclaredTypesMarkArguments: on a dialect whose backend binds by the
-// column's declared type, every value of such a column is marked with it: in
-// filters, assignments, inserts and key lookups. Any other dialect gets the plain
+// column's declared type, every value of such a column is marked with it and with
+// its role: in filters, assignments, inserts and key lookups. Any other dialect gets the plain
 // values.
 func TestDeclaredTypesMarkArguments(t *testing.T) {
 	ctx := context.Background()
 	at := time.Date(2026, 1, 2, 3, 4, 5, 123e6, time.UTC)
-	dt := func(v time.Time) any { return typedarg.Arg{Kind: typedarg.DateTime, V: v} }
-	vc := func(s string) any { return typedarg.Arg{Kind: typedarg.VarChar, V: s} }
+	const written, compared = typedarg.Written, typedarg.Compared
+	tm := func(r typedarg.Role) any { return typedarg.Arg{Role: r, V: at} }
+	dt := func(r typedarg.Role) any { return typedarg.Arg{Kind: typedarg.DateTime, Role: r, V: at} }
+	vc := func(r typedarg.Role, s string) any { return typedarg.Arg{Kind: typedarg.VarChar, Role: r, V: s} }
 	row := declared{Code: "a", At: at, Gone: sql.NullTime{Time: at, Valid: true}, Tags: []string{"x"}, Note: "n", When: at}
 	run := map[string]struct {
 		do   func(s *fakeSession) error
@@ -242,25 +244,25 @@ func TestDeclaredTypesMarkArguments(t *testing.T) {
 				Col[string]("note").Eq("n"), Col[time.Time]("when").Eq(at), Col[string]("code").Of("other").Eq("a"),
 			).Where("at = ?", at).All(ctx)
 			return err
-		}, []any{at, dt(at), vc("a"), vc("b"), vc("a%"), "n", at, "a"}},
+		}, []any{tm(compared), dt(compared), vc(compared, "a"), vc(compared, "b"), vc(compared, "a%"), "n", tm(compared), "a"}},
 		"assignments": {func(s *fakeSession) error {
 			_, err := Update[declared](s).Set(Col[time.Time]("at").To(at), Col[time.Time]("gone").To(at), Col[[]string]("tags").To([]string{"x"}), Col[time.Time]("gone").ToNull()).
 				Filter(Col[string]("code").Eq("a")).Exec(ctx)
 			return err
-		}, []any{dt(at), dt(at), vc(`["x"]`), nil, vc("a")}},
+		}, []any{dt(written), dt(written), vc(written, `["x"]`), nil, vc(compared, "a")}},
 		"insert": {func(s *fakeSession) error { return NewRepo[declared](s).Insert(ctx, &row) },
-			[]any{vc("a"), dt(at), dt(at), vc(`["x"]`), "n", at}},
+			[]any{vc(written, "a"), dt(written), dt(written), vc(written, `["x"]`), "n", tm(written)}},
 		"insert many": {func(s *fakeSession) error { return NewRepo[declared](s).InsertMany(ctx, []declared{row}) },
-			[]any{vc("a"), dt(at), dt(at), vc(`["x"]`), "n", at}},
+			[]any{vc(written, "a"), dt(written), dt(written), vc(written, `["x"]`), "n", tm(written)}},
 		"upsert": {func(s *fakeSession) error { return NewRepo[declared](s).Upsert(ctx, &row, OnConflict("code")) },
-			[]any{vc("a"), dt(at), dt(at), vc(`["x"]`), "n", at}},
+			[]any{vc(compared, "a"), dt(written), dt(written), vc(written, `["x"]`), "n", tm(written)}},
 		"update": {func(s *fakeSession) error { return NewRepo[declared](s).Update(ctx, &row) },
-			[]any{dt(at), dt(at), vc(`["x"]`), "n", at, vc("a")}},
-		"delete": {func(s *fakeSession) error { return NewRepo[declared](s).Delete(ctx, "a") }, []any{vc("a")}},
+			[]any{dt(written), dt(written), vc(written, `["x"]`), "n", tm(written), vc(compared, "a")}},
+		"delete": {func(s *fakeSession) error { return NewRepo[declared](s).Delete(ctx, "a") }, []any{vc(compared, "a")}},
 		"get": {func(s *fakeSession) error {
 			_, _ = NewRepo[declared](s).Get(ctx, "a") // no row
 			return nil
-		}, []any{vc("a")}},
+		}, []any{vc(compared, "a")}},
 	}
 	for name, c := range run {
 		s := &fakeSession{d: sqlgen.MSSQL, affected: 1}

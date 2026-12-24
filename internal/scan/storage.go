@@ -18,13 +18,12 @@ func StorageType[T any](col string) (goType reflect.Type, sqlType string, ok boo
 	if !ok {
 		return nil, "", false
 	}
-	f := p.fields[i]
-	sf := p.typ.FieldByIndex(f.index)
-	goType = sf.Type
+	f := &p.fields[i]
+	goType = f.typ
 	if f.codec != nil {
 		goType = storageGoType(codec.StorageKindOf(f.codec))
 	}
-	return goType, declaredType(sf), true
+	return goType, f.sqlType, true
 }
 
 // storageGoType maps a codec storage kind to the Go type of its stored values.
@@ -67,7 +66,7 @@ func HoldsNullOf(t reflect.Type, col string) bool {
 		return true
 	}
 	f := &p.fields[i]
-	return !f.pk && (!f.access.Read || p.readsNull(f))
+	return !f.pk && (!f.access.Read || f.readsNull())
 }
 
 // readsNull reports whether NULL can be read into the field f: a pointer, a
@@ -76,8 +75,8 @@ func HoldsNullOf(t reflect.Type, col string) bool {
 // when it is a codec.NullDecoder, and stands between the field and the driver
 // otherwise, so that of the types that scan themselves only the sql.Null ones,
 // whose zero value is NULL, read it.
-func (p *plan) readsNull(f *field) bool {
-	t := p.typ.FieldByIndex(f.index).Type
+func (f *field) readsNull() bool {
+	t := f.typ
 	if zeroIsNull(t) {
 		return true
 	}

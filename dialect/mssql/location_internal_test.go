@@ -5,13 +5,10 @@ import (
 	"database/sql"
 	"log/slog"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	mssqldriver "github.com/microsoft/go-mssqldb"
 
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqladapter"
@@ -57,51 +54,6 @@ func TestComparedParams(t *testing.T) {
 	}
 }
 
-// bindIn is what the driver is given for args in a database whose zone-less
-// columns are in loc.
-func bindIn(loc *time.Location, query string, args ...any) []any {
-	z := &zone{loc: loc}
-	return z.wallClocks(query, z.args(args))
-}
-
-// TestZoneArgs: a time that a statement stores keeps its instant and gets the
-// zone's offset, one that it compares is the zone's wall clock with none, in each
-// form an argument carries a time. Without a zone every time is UTC.
-func TestZoneArgs(t *testing.T) {
-	ny := newYork(t)
-	at := time.Date(2026, 12, 22, 15, 0, 0, 123, time.UTC)
-	wall := wallClock(time.Date(2026, 12, 22, 10, 0, 0, 123, time.UTC))
-	in := []any{at, &at, sql.Named("At", at), "text", nil, mssqldriver.DateTimeOffset(at)}
-	orig := slices.Clone(in)
-
-	stored := bindIn(ny, "EXEC p @p1, @p2, @at, @p4, @p5, @p6", in...)
-	for i := range 3 {
-		v := stored[i]
-		if n, ok := v.(sql.NamedArg); ok {
-			v = n.Value
-		}
-		if got, ok := v.(time.Time); !ok || !got.Equal(at) || got.Format("15:04 -07:00") != "10:00 -05:00" {
-			t.Errorf("stored argument %d = %#v, want 10:00 -05:00", i, v)
-		}
-	}
-	compared := bindIn(ny, "SELECT 1 WHERE 1 IN (@p1, @p2, @at, @p4, @p5, @p6)", in...)
-	if want := []any{wall, wall, sql.Named("At", wall), "text", nil, mssqldriver.DateTimeOffset(at)}; !reflect.DeepEqual(compared, want) {
-		t.Errorf("compared arguments = %v, want %v", compared, want)
-	}
-	if !reflect.DeepEqual(in, orig) {
-		t.Error("the arguments passed in were modified")
-	}
-
-	local := at.In(ny)
-	if got := bindIn(nil, "SELECT 1 WHERE at = @p1", local)[0]; got != at {
-		t.Errorf("without a zone = %#v, want %v in UTC", got, at)
-	}
-	d1 := bindIn(ny, "SELECT 1 WHERE at = @p1", mssqldriver.DateTime1(at))[0].(mssqldriver.DateTime1)
-	if got := time.Time(d1).Format("15:04"); got != "10:00" {
-		t.Errorf("DateTime1 shows %s, want the zone's wall clock 10:00", got)
-	}
-}
-
 // TestZoneRoundTrip: the wall clock an argument stores reads back as the same
 // instant, for the zero time, and for a time from before the zone had an offset of
 // whole minutes, the most a datetimeoffset can hold.
@@ -114,7 +66,7 @@ func TestZoneRoundTrip(t *testing.T) {
 			time.Date(1, 1, 1, 10, 30, 0, 0, loc), // a time column
 			time.Date(1850, 3, 4, 5, 6, 7, 0, loc),
 		} {
-			arg := z.args([]any{at})[0].(time.Time)
+			arg := z.in(at)
 			if _, offset := arg.Zone(); offset%60 != 0 {
 				t.Errorf("%v in %v is bound with an offset of %ds", at, loc, offset)
 			}

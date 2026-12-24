@@ -3,10 +3,12 @@ package query
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
 	"liteorm.org/dialect"
+	"liteorm.org/internal/scan"
 )
 
 // This file adds typed JSON and array predicates. JSON path extraction (-> /
@@ -22,12 +24,35 @@ import (
 // containment (ContainsJSON). A comparison through at least one Key needs
 // FeatJSONPath (SQLite, Postgres); on MySQL and SQL Server it is rejected when
 // the query is built.
-func JSON(name string) JSONPath { return JSONPath{col: name} }
+//
+// The model's field for the column must be one that can hold JSON, or the query
+// fails when it is built: a field that declares a json or jsonb column type, one
+// whose codec stores text, a string or bytes, or a type that converts itself
+// (driver.Valuer, sql.Scanner). Unvalidated waives the check.
+func JSON(name string) JSONPath { return JSONPath{col: colRef{name: name}} }
 
 // JSONPath is a JSON column plus a (possibly empty) object-key path.
 type JSONPath struct {
-	col  string
+	col  colRef
 	keys []string
+}
+
+// Unvalidated waives the checks of the column against the model: that the model
+// has it, and that its field can hold JSON (see Column.Unvalidated).
+func (p JSONPath) Unvalidated() JSONPath { p.col.unvalidated = true; return p }
+
+// fits is the check of the column's field.
+func (p JSONPath) fits() []fieldCheck {
+	if p.col.unvalidated {
+		return nil
+	}
+	return []fieldCheck{{p.col.name, func(f scan.ColumnField) string {
+		why := f.NotJSON()
+		if why == "" {
+			return ""
+		}
+		return "is not a JSON column: " + why + "; declare its column type, as in type:jsonb, or name it Unvalidated"
+	}}}
 }
 
 // Key drills one level into an object. Chain Key calls to walk nested objects:
@@ -43,7 +68,7 @@ func (p JSONPath) Key(k string) JSONPath {
 // it is just the quoted column.
 func (p JSONPath) extractText(d dialect.Dialect) (string, []any) {
 	var b strings.Builder
-	b.WriteString(quoteCol(d, p.col))
+	b.WriteString(p.col.sql(d))
 	args := make([]any, 0, len(p.keys))
 	for i, k := range p.keys {
 		if i == len(p.keys)-1 {
@@ -86,7 +111,8 @@ func (p JSONPath) textCmp(op string, v any) Predicate {
 			expr, args := p.extractText(d)
 			return expr + " " + op + " ?", append(args, v)
 		},
-		cols: []string{p.col},
+		cols: p.col.validated(),
+		fits: p.fits(),
 		feat: p.feat(),
 	}
 }
@@ -122,7 +148,8 @@ func (p JSONPath) In(vs ...any) Predicate {
 			b.WriteByte(')')
 			return b.String(), append(args, vs...)
 		},
-		cols: []string{p.col},
+		cols: p.col.validated(),
+		fits: p.fits(),
 		feat: p.feat(),
 	}
 }
@@ -133,24 +160,51 @@ func (p JSONPath) In(vs ...any) Predicate {
 func (p JSONPath) ContainsJSON(value any) Predicate {
 	enc, err := json.Marshal(value)
 	if err != nil {
-		err = fmt.Errorf("query: encode the ContainsJSON value for column %q: %w", p.col, err)
+		err = fmt.Errorf("query: encode the ContainsJSON value for column %q: %w", p.col.name, err)
 	}
 	return Predicate{
 		err: err,
 		render: func(d dialect.Dialect) (string, []any) {
-			return quoteCol(d, p.col) + " @> ?", []any{string(enc)}
+			return p.col.sql(d) + " @> ?", []any{string(enc)}
 		},
-		cols: []string{p.col},
+		cols: p.col.validated(),
+		fits: p.fits(),
 		feat: dialect.FeatJSONB,
 	}
 }
 
 // ArrayColumn is a Postgres array column of element type E. Its operators are
 // Postgres-only (FeatArray).
-type ArrayColumn[E any] struct{ name string }
+type ArrayColumn[E any] struct{ col colRef }
 
 // Array names a Postgres array column, e.g. Array[string]("tags").
-func Array[E any](name string) ArrayColumn[E] { return ArrayColumn[E]{name: name} }
+//
+// The model's field for the column must be a slice or a fixed-size array whose
+// elements are the kind of value E is (see Column), or the query fails when it is
+// built. A string field, which holds the array as the server writes it, says
+// nothing about the elements and fits any E, and so do a type that converts itself
+// (driver.Valuer, sql.Scanner) and any other field that is no slice but declares an
+// array column type, as in type:text[]. Unvalidated waives the check.
+func Array[E any](name string) ArrayColumn[E] { return ArrayColumn[E]{col: colRef{name: name}} }
+
+// Unvalidated waives the checks of the column against the model: that the model
+// has it, and that its field is an array of E (see Column.Unvalidated).
+func (a ArrayColumn[E]) Unvalidated() ArrayColumn[E] { a.col.unvalidated = true; return a }
+
+// fits is the check of the column's field.
+func (a ArrayColumn[E]) fits() []fieldCheck {
+	if a.col.unvalidated {
+		return nil
+	}
+	elem := reflect.TypeFor[E]()
+	return []fieldCheck{{a.col.name, func(f scan.ColumnField) string {
+		why := f.NotArrayOf(elem)
+		if why == "" {
+			return ""
+		}
+		return "is not an array of " + elem.String() + ": " + why + "; use the field's element type, declare its column type, as in type:text[], or name it Unvalidated"
+	}}}
+}
 
 func (a ArrayColumn[E]) arrayOp(op string, elems []E) Predicate {
 	return Predicate{
@@ -164,15 +218,16 @@ func (a ArrayColumn[E]) arrayOp(op string, elems []E) Predicate {
 				case "&&":
 					return "1=0", nil // nothing overlaps the empty set
 				default: // "<@": col ⊆ ∅ iff col is empty
-					return "cardinality(" + quoteCol(d, a.name) + ") = 0", nil
+					return "cardinality(" + a.col.sql(d) + ") = 0", nil
 				}
 			}
 			// One parameter holding the whole slice: the server types it as
 			// the column's array type, where ARRAY[?, ?] of untyped
 			// parameters would be text[] whatever the column holds.
-			return quoteCol(d, a.name) + " " + op + " ?", []any{elems}
+			return a.col.sql(d) + " " + op + " ?", []any{elems}
 		},
-		cols: []string{a.name},
+		cols: a.col.validated(),
+		fits: a.fits(),
 		feat: dialect.FeatArray,
 	}
 }
@@ -190,9 +245,10 @@ func (a ArrayColumn[E]) Overlaps(elems ...E) Predicate { return a.arrayOp("&&", 
 func (a ArrayColumn[E]) Has(v E) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			return "? = ANY(" + quoteCol(d, a.name) + ")", []any{v}
+			return "? = ANY(" + a.col.sql(d) + ")", []any{v}
 		},
-		cols: []string{a.name},
+		cols: a.col.validated(),
+		fits: a.fits(),
 		feat: dialect.FeatArray,
 	}
 }

@@ -229,12 +229,13 @@ func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 		return err
 	}
 	cols := []string{rel.OwnerFK, rel.TargetFK}
+	owners, keys := markLink[P, C](d, rel, ownerKey, keys)
 	return atomically(ctx, sess, len(keys) > 1, func(sess liteorm.Session) error {
 		for _, tk := range keys {
 			ins := sqlgen.Insert{
 				Table:      rel.JoinTable,
 				Columns:    cols,
-				Rows:       [][]any{{ownerKey, tk}},
+				Rows:       [][]any{{owners[0], tk}},
 				OnConflict: &sqlgen.Conflict{Columns: cols, Action: sqlgen.ConflictDoNothing},
 			}
 			q, args, err := ins.Build(d)
@@ -265,14 +266,17 @@ func Detach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 	if i := slices.Index(targets, nil); i >= 0 {
 		return nilTarget[C](op, i)
 	}
-	ownerKey := reflect.ValueOf(owner).Elem().FieldByIndex(okField.Index).Interface()
+	keys := make([]any, len(targets))
+	for i, tgt := range targets {
+		keys[i] = reflect.ValueOf(tgt).Elem().FieldByIndex(tkField.Index).Interface()
+	}
+	owners, keys := markLink[P, C](d, rel, reflect.ValueOf(owner).Elem().FieldByIndex(okField.Index).Interface(), keys)
 	ofk := string(d.QuoteIdent(nil, rel.OwnerFK))
 	tfk := string(d.QuoteIdent(nil, rel.TargetFK))
-	return atomically(ctx, sess, len(targets) > 1, func(sess liteorm.Session) error {
-		for _, tgt := range targets {
-			tk := reflect.ValueOf(tgt).Elem().FieldByIndex(tkField.Index).Interface()
+	return atomically(ctx, sess, len(keys) > 1, func(sess liteorm.Session) error {
+		for _, tk := range keys {
 			del := sqlgen.Delete{Table: rel.JoinTable, Where: []sqlgen.Expr{
-				{SQL: ofk + " = ? AND " + tfk + " = ?", Args: []any{ownerKey, tk}},
+				{SQL: ofk + " = ? AND " + tfk + " = ?", Args: []any{owners[0], tk}},
 			}}
 			q, args, err := del.Build(d)
 			if err != nil {
@@ -284,6 +288,14 @@ func Detach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 		}
 		return nil
 	})
+}
+
+// markLink marks the keys of a link of the many-to-many relation rel for the
+// columns of its join table, whose types are those of the keys they reference. It
+// returns the owner's key as a slice of one.
+func markLink[P any, C any](d dialect.Dialect, rel *Relation, owner any, targets []any) (owners, keys []any) {
+	return scan.MarkArgsOf(d, reflect.TypeFor[P](), rel.OwnerKey, []any{owner}),
+		scan.MarkArgsOf(d, reflect.TypeFor[C](), rel.TargetKey, targets)
 }
 
 func (s *Schema) fieldByColumn(col string) *Field {

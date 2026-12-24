@@ -1,0 +1,151 @@
+package scan
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+
+	"liteorm.org/codec"
+	"liteorm.org/dialect"
+	"liteorm.org/internal/typedarg"
+)
+
+// Fields are the fields of a model by the column each belongs to, those that are
+// not readable included. A statement gets them once and looks up every column it
+// names in them.
+type Fields struct{ p *plan }
+
+// FieldsOf returns the fields of T.
+func FieldsOf[T any]() Fields { return Fields{planFor[T]()} }
+
+// Has reports whether the model has the column col.
+func (fs Fields) Has(col string) bool {
+	_, ok := fs.p.byDB[col]
+	return ok
+}
+
+// Of returns the field of the column col; ok is false when the model has no such
+// column.
+func (fs Fields) Of(col string) (cf ColumnField, ok bool) {
+	i, ok := fs.p.byDB[col]
+	if !ok {
+		return ColumnField{}, false
+	}
+	return ColumnField{&fs.p.fields[i]}, true
+}
+
+// ColumnField is the field a column of a model belongs to, for checking and
+// encoding the values a statement binds to the column.
+type ColumnField struct{ f *field }
+
+// Type returns the field's Go type.
+func (c ColumnField) Type() reflect.Type { return c.f.typ }
+
+// CodecStorage returns the storage kind of the field's codec; ok is false when
+// it has none.
+func (c ColumnField) CodecStorage() (kind codec.StorageKind, ok bool) {
+	if c.f.codec == nil {
+		return codec.StoreText, false
+	}
+	return codec.StorageKindOf(c.f.codec), true
+}
+
+// TakesNull reports whether the field has a Go value for NULL, which a read of
+// the column gives back (see readsNull), so that a write of the model could store
+// one. It is false for a primary key.
+func (c ColumnField) TakesNull() bool { return !c.f.pk && c.f.readsNull() }
+
+// Encode returns v as an insert would bind it into the column: encoded by the
+// field's codec, if it has one, and marked for the column type the field
+// declares. For a codec v is first converted to the field's own type, through
+// pointers and sql.Null wrappers; a value the field could not hold is an error.
+// A nil pointer or an invalid sql.Null is NULL.
+func (c ColumnField) Encode(d dialect.Dialect, v any) (any, error) {
+	if c.f.codec != nil {
+		fv := reflect.New(c.f.typ).Elem()
+		null, err := assign(fv, v)
+		if err != nil {
+			return nil, fmt.Errorf("liteorm: encode column %q: %w", c.f.db, err)
+		}
+		if null {
+			return nil, nil
+		}
+		if v, err = c.f.codec.Encode(fv.Interface()); err != nil {
+			return nil, fmt.Errorf("liteorm: encode column %q: %w", c.f.db, err)
+		}
+	}
+	return c.Mark(d, v), nil
+}
+
+// Mark returns v marked for the column type the field declares. It applies no
+// codec.
+func (c ColumnField) Mark(d dialect.Dialect, v any) any { return typedarg.Mark(c.f.argKind(d), v) }
+
+// NotJSON says why the column does not hold JSON, or "" when it may. It may when
+// the field declares a JSON column type, when its codec stores text, and when it
+// is a string or bytes, which hold JSON as it is written, or a type that converts
+// itself.
+func (c ColumnField) NotJSON() string {
+	if len(c.f.sqlType) >= 4 && strings.EqualFold(c.f.sqlType[:4], "json") {
+		return ""
+	}
+	if kind, ok := c.CodecStorage(); ok {
+		if kind == codec.StoreText {
+			return ""
+		}
+		return "its field is stored through a codec as " + kind.String()
+	}
+	switch familyOf(c.f.typ) {
+	case familyUnknown, familyString, familyBytes:
+		return ""
+	}
+	return "its field is a " + c.f.typ.String()
+}
+
+// NotArrayOf says why the column is not an array with elements of type elem, or
+// "" when it may be. It may when the field is a slice or a fixed-size array whose
+// elements, or those of its innermost arrays, elem matches (see KindsMatch), when
+// it is a string, which holds the array as the server's text, or a type that
+// converts itself, and when it is anything else but declares an array column type.
+func (c ColumnField) NotArrayOf(elem reflect.Type) string {
+	declared := strings.HasSuffix(c.f.sqlType, "]") || strings.Contains(strings.ToLower(c.f.sqlType), " array")
+	if kind, ok := c.CodecStorage(); ok {
+		if declared {
+			return ""
+		}
+		return "its field is stored through a codec as " + kind.String()
+	}
+	t := nullBase(c.f.typ)
+	if f := familyOf(t); f == familyUnknown || f == familyString {
+		return ""
+	}
+	if !isList(t) || !declared && t.Elem().Kind() == reflect.Uint8 {
+		if declared {
+			return ""
+		}
+		return "its field is a " + c.f.typ.String()
+	}
+	for et := nullBase(t.Elem()); ; et = nullBase(et.Elem()) {
+		if KindsMatch(elem, et) {
+			return ""
+		}
+		if !isList(et) {
+			return "its field is a " + c.f.typ.String() + ", whose elements a " + elem.String() + " does not fit"
+		}
+	}
+}
+
+// isList reports whether t is a slice or a fixed-size array.
+func isList(t reflect.Type) bool { return t.Kind() == reflect.Slice || t.Kind() == reflect.Array }
+
+// argKind returns the kind d gives the field's values, by the column type the
+// field declares.
+func (f *field) argKind(d dialect.Dialect) typedarg.Kind {
+	if f.sqlType == "" {
+		return typedarg.None
+	}
+	if t, ok := d.(typedarg.Typer); ok {
+		return t.ArgKind(f.sqlType)
+	}
+	return typedarg.None
+}

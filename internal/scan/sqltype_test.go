@@ -57,7 +57,7 @@ func TestEncodeArgGivesTheFieldType(t *testing.T) {
 		{"plain", 5, 5},
 		{"nope", 5, 5},
 	} {
-		got, err := EncodeArg[encoded](sqlgen.SQLite, c.col, c.v)
+		got, err := encodeFor[encoded](c.col, c.v)
 		if err != nil || got != c.want {
 			t.Errorf("EncodeArg(%s, %#v) = %#v, %v; want %#v", c.col, c.v, got, err, c.want)
 		}
@@ -66,7 +66,7 @@ func TestEncodeArgGivesTheFieldType(t *testing.T) {
 		v    any
 		want string
 	}{{300, "overflows a field of type scan.level"}, {uint8(200), "overflows"}, {"x", "is not a value of the field"}, {1.5, "is not a value of the field"}} {
-		if _, err := EncodeArg[encoded](sqlgen.SQLite, "lvl", c.v); err == nil || !strings.Contains(err.Error(), c.want) || !strings.HasPrefix(err.Error(), "liteorm: encode column") {
+		if _, err := encodeFor[encoded]("lvl", c.v); err == nil || !strings.Contains(err.Error(), c.want) || !strings.HasPrefix(err.Error(), "liteorm: encode column") {
 			t.Errorf("EncodeArg(lvl, %#v): err = %v, want it to contain %q", c.v, err, c.want)
 		}
 	}
@@ -104,4 +104,12 @@ func TestMarkArgsCopies(t *testing.T) {
 	if got := MarkArgs[keyed](nil, []string{"code"}, in); got[0] != "a" {
 		t.Errorf("MarkArgs with no dialect = %#v", got)
 	}
+}
+
+func encodeFor[T any](col string, v any) (any, error) {
+	f, ok := FieldsOf[T]().Of(col)
+	if !ok {
+		return v, nil
+	}
+	return f.Encode(sqlgen.SQLite, v)
 }

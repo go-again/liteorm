@@ -22,6 +22,17 @@ type genEntry[V any] struct {
 	v   V
 }
 
+// Lookup returns the value cached for k under the current generation; ok is
+// false when there is none.
+func (c *GenCache[K, V]) Lookup(k K) (v V, ok bool) { return c.at(k, Generation()) }
+
+func (c *GenCache[K, V]) at(k K, g uint64) (v V, ok bool) {
+	if e, ok := c.m.Load(k); ok && e.(*genEntry[V]).gen == g {
+		return e.(*genEntry[V]).v, true
+	}
+	return v, false
+}
+
 // Get returns the value for k under the current generation, calling derive to
 // build it when none is cached. Concurrent callers may both derive; one value
 // wins and the others are discarded.
@@ -37,8 +48,8 @@ func (c *GenCache[K, V]) Get(k K, derive func() V) V {
 func (c *GenCache[K, V]) GetIf(k K, derive func() (V, bool)) V {
 	g := Generation()
 	c.advance(g)
-	if e, ok := c.m.Load(k); ok && e.(*genEntry[V]).gen == g {
-		return e.(*genEntry[V]).v
+	if v, ok := c.at(k, g); ok {
+		return v
 	}
 	v, keep := derive()
 	if !keep {

@@ -5,46 +5,26 @@ import (
 	"fmt"
 	"reflect"
 
-	"liteorm.org/codec"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/typedarg"
 )
 
-// declaredTypes caches, per model type, the column types its fields declare with
-// `type:`, by column name; nil for a model that declares none. Read-only.
-var declaredTypes GenCache[reflect.Type, map[string]string]
-
-// declared returns the column types p's fields declare, by column name.
-func (p *plan) declared() map[string]string {
-	return declaredTypes.Get(p.typ, func() map[string]string {
-		var m map[string]string
-		for i := range p.fields {
-			f := &p.fields[i]
-			if t := declaredType(p.typ.FieldByIndex(f.index)); t != "" {
-				if m == nil {
-					m = map[string]string{}
-				}
-				m[f.db] = t
-			}
-		}
-		return m
-	})
-}
-
 // argKind returns the kind d gives the values of column col, by the column type
 // its field declares.
 func (p *plan) argKind(d dialect.Dialect, col string) typedarg.Kind {
-	if t, ok := d.(typedarg.Typer); ok {
-		if sqlType := p.declared()[col]; sqlType != "" {
-			return t.ArgKind(sqlType)
-		}
+	if !p.declares {
+		return typedarg.None
 	}
-	return typedarg.None
+	i, ok := p.byDB[col]
+	if !ok {
+		return typedarg.None
+	}
+	return p.fields[i].argKind(d)
 }
 
 // mark marks each of vals, the values of the columns cols, in place.
 func (p *plan) mark(d dialect.Dialect, cols []string, vals []any) {
-	if _, ok := d.(typedarg.Typer); !ok || len(p.declared()) == 0 {
+	if _, ok := d.(typedarg.Typer); !ok || !p.declares {
 		return
 	}
 	for i, c := range cols {
@@ -71,63 +51,19 @@ func MarkArgs[T any](d dialect.Dialect, cols []string, vals []any) []any {
 	return out
 }
 
-// EncodeArg returns v as an insert would bind it into T's column col: encoded by
-// the field's codec, if it has one, and marked for the column type the field
-// declares. For a codec v is first converted to the field's own type, through
-// pointers and sql.Null wrappers; a value the field could not hold is an error.
-// A nil pointer or an invalid sql.Null is NULL. The value of a column T does not
-// have is returned as it is.
-func EncodeArg[T any](d dialect.Dialect, col string, v any) (any, error) {
-	p := planFor[T]()
-	i, ok := p.byDB[col]
-	if !ok {
-		return v, nil
+// MarkArgsOf returns vals, each a value compared with or stored in column col of
+// the struct type t, marked for the column type its field declares. It returns vals
+// itself when there is nothing to mark, and never modifies it.
+func MarkArgsOf(d dialect.Dialect, t reflect.Type, col string, vals []any) []any {
+	k := planForType(t).argKind(d, col)
+	if k == typedarg.None {
+		return vals
 	}
-	if f := &p.fields[i]; f.codec != nil {
-		fv := reflect.New(p.typ.FieldByIndex(f.index).Type).Elem()
-		null, err := assign(fv, v)
-		if err != nil {
-			return nil, fmt.Errorf("liteorm: encode column %q: %w", col, err)
-		}
-		if null {
-			return nil, nil
-		}
-		if v, err = f.codec.Encode(fv.Interface()); err != nil {
-			return nil, fmt.Errorf("liteorm: encode column %q: %w", col, err)
-		}
+	out := make([]any, len(vals))
+	for i, v := range vals {
+		out[i] = typedarg.Mark(k, v)
 	}
-	return typedarg.Mark(p.argKind(d, col), v), nil
-}
-
-// CodecStorage returns the storage kind of the codec of T's column col; ok is
-// false when the column has no codec.
-func CodecStorage[T any](col string) (kind codec.StorageKind, ok bool) {
-	p := planFor[T]()
-	i, ok := p.byDB[col]
-	if !ok || p.fields[i].codec == nil {
-		return codec.StoreText, false
-	}
-	return codec.StorageKindOf(p.fields[i].codec), true
-}
-
-// FieldType returns the Go type of the field of T's column col; ok is false when
-// T has no such column.
-func FieldType[T any](col string) (t reflect.Type, ok bool) {
-	p := planFor[T]()
-	i, ok := p.byDB[col]
-	if !ok {
-		return nil, false
-	}
-	return p.typ.FieldByIndex(p.fields[i].index).Type, true
-}
-
-// TakesNull reports whether the field of T's column col has a Go value for NULL,
-// which a read of the column gives back (see readsNull). It is false for a primary
-// key, and true for a column T does not have.
-func TakesNull[T any](col string) bool {
-	p := planFor[T]()
-	i, ok := p.byDB[col]
-	return !ok || !p.fields[i].pk && p.readsNull(&p.fields[i])
+	return out
 }
 
 // valueFamily groups the Go types whose values one column type holds.
@@ -182,6 +118,9 @@ func familyOf(t reflect.Type) valueFamily {
 // holds it. A type that converts itself (driver.Valuer, sql.Scanner) or is an
 // interface matches anything.
 func KindsMatch(v, field reflect.Type) bool {
+	if v == field {
+		return true
+	}
 	vf, ff := familyOf(v), familyOf(field)
 	return vf == ff || vf == familyUnknown || ff == familyUnknown || vf == familyInteger && ff == familyFloat
 }

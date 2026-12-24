@@ -59,7 +59,7 @@ func Asc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.colRef, dir: as
 func Desc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.colRef, dir: descending} }
 
 // OrderExpr is the raw escape hatch for an ORDER BY term the typed helpers can't
-// express (a function, a collation). It is emitted verbatim.
+// express (a function, a collation). It is emitted as written (see RawExpr).
 func OrderExpr(raw string) OrderTerm { return OrderTerm{raw: raw} }
 
 // NullsFirst puts the rows whose column is NULL before the others, whatever the
@@ -156,7 +156,8 @@ func Name(col string) Expr {
 }
 
 // RawExpr is the raw escape hatch for a selectable/groupable expression; it is
-// emitted verbatim and not column-validated.
+// emitted as written, but for a ? operator, which may be spelled ??, and is not
+// column-validated.
 func RawExpr(raw string) Expr {
 	return plainExpr(nil, func(dialect.Dialect) string { return raw })
 }
@@ -247,25 +248,29 @@ func (b *SelectBuilder[T]) GroupBy(exprs ...Expr) *SelectBuilder[T] {
 	return b
 }
 
-// unknownCol returns an error naming the first of cols not present in known.
-func unknownCol[T any](known map[string]bool, cols ...string) error {
+// unknownCol returns an error naming the first of cols that fields does not have.
+func unknownCol[T any](fields scan.Fields, cols ...string) error {
 	for _, c := range cols {
-		if !known[c] {
-			return fmt.Errorf("query: unknown column %q on table %q", c, tableName[T]())
+		if !fields.Has(c) {
+			return unknownColErr[T](c)
 		}
 	}
 	return nil
+}
+
+func unknownColErr[T any](col string) error {
+	return fmt.Errorf("query: unknown column %q on table %q", col, tableName[T]())
 }
 
 // clauseExpr renders an Expr used in a GROUP BY / DISTINCT ON position (a
 // []string clause that can't carry binds): it surfaces the expression's
 // construction error and rejects a parameterized expression (e.g. a scalar
 // subquery) rather than silently emitting a placeholder with no argument.
-func clauseExpr[T any](f Expr, what string, cols map[string]bool, d dialect.Dialect) (string, error) {
+func clauseExpr[T any](f Expr, what string, fields scan.Fields, d dialect.Dialect) (string, error) {
 	if f.err != nil {
 		return "", f.err
 	}
-	if err := unknownCol[T](cols, f.cols...); err != nil {
+	if err := unknownCol[T](fields, f.cols...); err != nil {
 		return "", err
 	}
 	if err := buildSubqueries(f.subs, d); err != nil {
@@ -281,16 +286,16 @@ func clauseExpr[T any](f Expr, what string, cols map[string]bool, d dialect.Dial
 // renderClauses validates and renders the typed DISTINCT ON / GROUP BY / ORDER BY
 // terms into sel, against T's columns. It is called from resolved after
 // predicates.
-func (b *SelectBuilder[T]) renderClauses(sel *sqlgen.Select, cols map[string]bool, d dialect.Dialect) error {
+func (b *SelectBuilder[T]) renderClauses(sel *sqlgen.Select, fields scan.Fields, d dialect.Dialect) error {
 	for _, f := range b.distinctOn {
-		s, err := clauseExpr[T](f, "DISTINCT ON", cols, d)
+		s, err := clauseExpr[T](f, "DISTINCT ON", fields, d)
 		if err != nil {
 			return err
 		}
 		sel.DistinctOn = append(sel.DistinctOn, s)
 	}
 	for _, f := range b.groupExprs {
-		s, err := clauseExpr[T](f, "GROUP BY", cols, d)
+		s, err := clauseExpr[T](f, "GROUP BY", fields, d)
 		if err != nil {
 			return err
 		}
@@ -301,7 +306,7 @@ func (b *SelectBuilder[T]) renderClauses(sel *sqlgen.Select, cols map[string]boo
 			return err
 		}
 		if t.raw == "" {
-			if err := unknownCol[T](cols, t.col.validated()...); err != nil {
+			if err := unknownCol[T](fields, t.col.validated()...); err != nil {
 				return err
 			}
 		}
@@ -327,13 +332,13 @@ func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) 
 	if len(proj) == 0 {
 		return nil, fmt.Errorf("query: Into requires at least one projection expression")
 	}
-	cols := columnSet[T]()
+	fields := scan.FieldsOf[T]()
 	d := b.sess.Dialect()
 	for _, f := range proj {
 		if f.err != nil {
 			return nil, f.err
 		}
-		if err := unknownCol[T](cols, f.cols...); err != nil {
+		if err := unknownCol[T](fields, f.cols...); err != nil {
 			return nil, err
 		}
 		if err := buildSubqueries(f.subs, d); err != nil {
@@ -361,7 +366,7 @@ func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]
 	if f.err != nil {
 		return nil, f.err
 	}
-	if err := unknownCol[T](columnSet[T](), f.cols...); err != nil {
+	if err := unknownCol[T](scan.FieldsOf[T](), f.cols...); err != nil {
 		return nil, err
 	}
 	s, a := f.render(b.sess.Dialect())
@@ -436,7 +441,7 @@ func CountCol[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column
 
 func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], agg aggregate) (R, error) {
 	var zero R
-	if err := unknownCol[T](columnSet[T](), agg.col.validated()...); err != nil {
+	if err := unknownCol[T](scan.FieldsOf[T](), agg.col.validated()...); err != nil {
 		return zero, err
 	}
 	sel, err := b.resolved()

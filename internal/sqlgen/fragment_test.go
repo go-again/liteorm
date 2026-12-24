@@ -19,8 +19,8 @@ func where(t *testing.T, d dialect.Dialect, frag string) string {
 	return w
 }
 
-// TestFragmentPlaceholders: a '?' in a string literal or a quoted identifier
-// stays as written, and every other '?' is a placeholder.
+// TestFragmentPlaceholders: a '?' in a string literal, a quoted identifier or a
+// comment stays as written, and every other '?' is a placeholder.
 func TestFragmentPlaceholders(t *testing.T) {
 	for _, c := range []struct{ frag, postgres, mssql string }{
 		{`note = '?' AND id = ?`, `note = '?' AND id = $1`, `note = '?' AND id = @p1`},
@@ -42,6 +42,15 @@ func TestFragmentPlaceholders(t *testing.T) {
 		{`it's = ?`, `it's = $1`, `it's = @p1`},
 		{"a = 1 -- don't\n AND id = ? AND q = 'x'", "a = 1 -- don't\n AND id = $1 AND q = 'x'", "a = 1 -- don't\n AND id = @p1 AND q = 'x'"},
 		{`/* don't */ id = ? AND q = 'x'`, `/* don't */ id = $1 AND q = 'x'`, `/* don't */ id = @p1 AND q = 'x'`},
+		{"a = 1 -- why?\n AND id = ?", "a = 1 -- why?\n AND id = $1", "a = 1 -- why?\n AND id = @p1"},
+		{`/* a? /* b? */ c? */ id = ?`, `/* a? /* b? */ c? */ id = $1`, `/* a? /* b? */ c? */ id = @p1`},
+		{`id = ? /* open?`, `id = $1 /* open?`, `id = @p1 /* open?`},
+		{`a - ? / ? = ?`, `a - $1 / $2 = $3`, `a - @p1 / @p2 = @p3`},
+		// A dollar-quoted string; a numbered parameter or a word with a $ is none.
+		{`p = $$it's ?$$ AND id = ?`, `p = $$it's ?$$ AND id = $1`, `p = $$it's ?$$ AND id = @p1`},
+		{`p = $t$a? $$ b?$t$ AND id = ?`, `p = $t$a? $$ b?$t$ AND id = $1`, `p = $t$a? $$ b?$t$ AND id = @p1`},
+		{`a$b$ = ? AND a$b$ = ?`, `a$b$ = $1 AND a$b$ = $2`, `a$b$ = @p1 AND a$b$ = @p2`},
+		{`p = $x AND id = ?`, `p = $x AND id = $1`, `p = $x AND id = @p1`},
 		{`q = '--' AND id = ?`, `q = '--' AND id = $1`, `q = '--' AND id = @p1`},
 	} {
 		if got := where(t, sqlgen.Postgres, c.frag); got != c.postgres {
@@ -53,6 +62,75 @@ func TestFragmentPlaceholders(t *testing.T) {
 		for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.MySQL} {
 			if got := where(t, d, c.frag); got != c.frag {
 				t.Errorf("%s: %s\n got %s\nwant it unchanged", d.Name(), c.frag, got)
+			}
+		}
+	}
+}
+
+// TestFragmentLiteralQuestionMark: "??" writes one '?' of the SQL itself, in
+// every clause, and in a literal, a quoted identifier or a comment it is two.
+func TestFragmentLiteralQuestionMark(t *testing.T) {
+	for frag, want := range map[string]string{
+		`data ?? 'k' AND id = ?`:       `data ? 'k' AND id = $1`,
+		`data ??| ? AND data ??& ?`:    `data ?| $1 AND data ?& $2`,
+		`data ?? ?`:                    `data ? $1`,
+		`data ???`:                     `data ?$1`,
+		`a = '??' AND "??" = ? /*??*/`: `a = '??' AND "??" = $1 /*??*/`,
+	} {
+		if got := where(t, sqlgen.Postgres, frag); got != want {
+			t.Errorf("%s\n got %s\nwant %s", frag, got, want)
+		}
+		// Text rendered with markers renders the same in the statement around it.
+		if got := where(t, sqlgen.Postgres, where(t, sqlgen.MarkerDialect{Dialect: sqlgen.Postgres}, frag)); got != want {
+			t.Errorf("nested: %s\n got %s\nwant %s", frag, got, want)
+		}
+	}
+	// A list without parameters takes the operator in either spelling.
+	for _, op := range []string{"?", "??"} {
+		s := sqlgen.Select{Table: "t", DistinctOn: []string{"a " + op + " 'k'"}, Projection: []string{"b " + op + " 'k'", "c"},
+			GroupBy: []string{"d " + op + " 'k'"}, OrderBy: []string{"e " + op + " 'k'", "f"}, Where: []sqlgen.Expr{{SQL: "id = ?", Args: []any{1}}}}
+		want := `SELECT DISTINCT ON (a ? 'k') b ? 'k', c FROM "t" WHERE id = $1 GROUP BY d ? 'k' ORDER BY e ? 'k', f`
+		if got, _, err := s.Build(sqlgen.Postgres); err != nil || got != want {
+			t.Errorf("lists with %s: %v\n got %s\nwant %s", op, err, got, want)
+		}
+		if got, _, err := s.Build(sqlgen.MarkerDialect{Dialect: sqlgen.Postgres}); err != nil || strings.Count(got, "??") != 4 {
+			t.Errorf("nested lists with %s: %v, %s", op, err, got)
+		}
+	}
+}
+
+// TestFragmentDialectComments: what is a comment depends on the dialect. '#'
+// starts one on MySQL, where the server runs a /*! … */ and MariaDB a /*M! … */
+// too.
+func TestFragmentDialectComments(t *testing.T) {
+	mark := func(d dialect.Dialect, text string) int {
+		n := 0
+		for n < 10 {
+			if _, err := sqlgen.RenderMarkers(d, text, make([]any, n)); err == nil {
+				return n
+			}
+			n++
+		}
+		return -1
+	}
+	for _, c := range []struct {
+		text                                    string
+		postgres, sqlite, mysql, mariadb, mssql int
+	}{
+		{"a = ? # b?\n AND c = ?", 3, 3, 2, 2, 3},
+		{`a = ? /*! AND b = ? */`, 1, 1, 2, 2, 1},
+		{`a = ? /*M! AND b = ? */`, 1, 1, 1, 2, 1},
+		{`a = ? /* b? /* c? */ d = ? */`, 1, 2, 2, 2, 1},
+	} {
+		for name, x := range map[string]struct {
+			d    dialect.Dialect
+			want int
+		}{
+			"postgres": {sqlgen.Postgres, c.postgres}, "sqlite": {sqlgen.SQLite, c.sqlite}, "mysql": {sqlgen.MySQL, c.mysql},
+			"mariadb": {sqlgen.MySQLFor(sqlgen.MySQLServer{MariaDBComments: true}), c.mariadb}, "mssql": {sqlgen.MSSQL, c.mssql},
+		} {
+			if got := mark(x.d, c.text); got != x.want {
+				t.Errorf("%s: %q has %d markers, want %d", name, c.text, got, x.want)
 			}
 		}
 	}

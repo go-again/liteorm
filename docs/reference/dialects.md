@@ -13,7 +13,7 @@ Each dialect writes bind-variable placeholders in its native style. Predicates, 
 | Postgres | `$1`, `$2`, … |
 | SQL Server | `@p1`, `@p2`, … |
 
-Raw SQL is passed to the driver untouched: when you write a whole statement for a backend (`query.Raw`, `ExecContext`/`QueryContext` on a session, a generated query), use that backend's placeholder style.
+Raw SQL is passed to the driver untouched: when you write a whole statement for a backend (`query.Raw`, `ExecContext`/`QueryContext` on a session, a generated query), use that backend's placeholder style. `query.RawWithMarkers` and `query.ExecWithMarkers` take a whole statement with `?` markers on every backend (see [raw SQL](../guides/query-raw.md#one-statement-for-every-backend)).
 
 ## Identifier quoting
 
@@ -56,9 +56,19 @@ SQLite stores a `time.Time` in its `TIMESTAMP` column as text. LiteORM binds eve
 
 #### Declared types on SQL Server
 
-By default a `time.Time` is sent to SQL Server as a `DATETIMEOFFSET` and a string as `NVARCHAR`. A hand-made `DATETIME` column keeps time in steps of 1/300 second, and SQL Server compares it with the wider type at the wider precision, so a time read from the column (`.123`) doesn't equal the stored one (`.1233333`). A string sent as `NVARCHAR` compares correctly with a `VARCHAR` column but can keep SQL Server from seeking its index. Declare the column's type on the field, `orm:"updated_at,type:datetime"` or `orm:"code,type:varchar(20)"`, and LiteORM sends the value as that type in inserts, updates, upserts, typed predicates and lookups by primary key: a time in a `DATETIME` or `SMALLDATETIME` column is sent as `DATETIME`, so the value read back matches in `Eq`, a range filter or an optimistic lock, and a string in a `VARCHAR`, `CHAR` or `TEXT` column is sent as `VARCHAR`. A string with a character outside ASCII is still sent as `NVARCHAR`, which keeps every character the column's code page has, and a time outside the years `DATETIME` holds (1753 to 9999) as `DATETIMEOFFSET`, which such a column refuses to store. [`gen.FromDB`](../guides/codegen.md#models-from-a-live-database) writes these tags for you.
+By default a `time.Time` is sent to SQL Server as a `DATETIMEOFFSET` and a string as `NVARCHAR`. A hand-made `DATETIME` column keeps time in steps of 1/300 second, and SQL Server compares it with the wider type at the wider precision, so a time read from the column (`.123`) doesn't equal the stored one (`.1233333`). A string sent as `NVARCHAR` compares correctly with a `VARCHAR` column but can keep SQL Server from seeking its index. Declare the column's type on the field, `orm:"updated_at,type:datetime"` or `orm:"code,type:varchar(20)"`, and LiteORM sends the value as that type in inserts, updates, upserts, typed predicates and lookups by primary key: a time in a `DATETIME` or `SMALLDATETIME` column is sent as `DATETIME`, so the value read back matches in `Eq`, a range filter or an optimistic lock, and a string in a `VARCHAR`, `CHAR` or `TEXT` column is sent as `VARCHAR`. Associations do the same for the keys they bind, in a join table as in the models' own. A string with a character outside ASCII is still sent as `NVARCHAR`, which keeps every character the column's code page has, and a time outside the years `DATETIME` holds (1753 to 9999) as `DATETIMEOFFSET`, which such a column refuses to store. [`gen.FromDB`](../guides/codegen.md#models-from-a-live-database) writes these tags for you.
 
-A raw fragment (`Where("updated_at = ?", t)`, `ToExpr`, `query.Raw`) doesn't know which column its argument meets. Pass the driver's own type there: `mssql.DateTime1(t)` or `mssql.VarChar(s)`, from `github.com/microsoft/go-mssqldb`. `DateTime1` moves a time outside those years to the nearest one, and `VarChar` is for ASCII text.
+Three more types take their values as they are declared:
+
+| Declared type | A `time.Time` is sent as |
+| --- | --- |
+| `date` | its date, a `DATE` |
+| `time`, `time(n)` | its time of day, a `TIME` |
+| `datetimeoffset`, `datetimeoffset(n)` | the instant, also in a comparison under [`mssql.WithLocation`](../guides/connecting.md#columns-that-hold-local-time) |
+
+The date and the time of day are those in UTC, or in the zone of `WithLocation`. Declare them for every `DATE` and `TIME` column a query filters on: SQL Server refuses to compare a `TIME` column with a value that has a date, and compares a `DATE` column with midnight of its day, which a time later that day never equals. A `TIME(n)` column with fewer than seven fraction digits rounds what it stores, so filter it by the value read back.
+
+A raw fragment (`Where("updated_at = ?", t)`, `ToExpr`, `query.Raw`) doesn't know which column its argument meets. Pass a type that says so: `mssql.DateTime1(t)`, `mssql.DateTimeOffset(t)` or `mssql.VarChar(s)`, from `github.com/microsoft/go-mssqldb`, or `civil.DateOf(t.UTC())` and `civil.TimeOf(t.UTC())`, from `github.com/golang-sql/civil`, which keep the date or time of day `t` shows in its own zone. `DateTime1` moves a time outside those years to the nearest one, and `VarChar` is for ASCII text.
 
 A MySQL table created with `DATETIME` (whole seconds, rounded) or `BLOB` (64 KiB) columns for these fields keeps them: `AutoMigrate` never changes a column's type, and `Diff` reports each such column in `Changed`, from `datetime` to `DATETIME(6)` or from `blob` to `LONGBLOB`, so `GenerateMigration` writes the commented `MODIFY COLUMN` to review.
 

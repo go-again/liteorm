@@ -56,6 +56,8 @@ JSONB containment and the array operators live in the `liteorm.org/query` packag
 
 `query.JSON` names a JSON/JSONB column. Drill into object keys with `Key`, then compare the extracted text or test containment. Path extraction (`->` / `->>`, `FeatJSONPath`) runs on SQLite and Postgres only, and is rejected at build time on MySQL and SQL Server; the `@>` containment operator (`ContainsJSON`) is Postgres-only. A key is the literal name of an object member on both, so `Key("a.b")` reads the member named `a.b`, not a path; chain `Key` to go deeper. A value `ContainsJSON` can't encode is a build error.
 
+The column's field must be one that can hold JSON, or the query fails when it is built, naming the column. A field can when it declares the type (`orm:"data,type:jsonb"`), when its [codec](field-codecs.md) stores text (`codec:json`), when it is a `string` or `[]byte`, and when its type converts itself (`driver.Valuer`, `sql.Scanner`). For a column the model doesn't describe that way, or doesn't have, chain `Unvalidated`: `query.JSON("data").Unvalidated().Key("city")`.
+
 ```go
 import "liteorm.org/query"
 
@@ -70,11 +72,13 @@ query.JSON("data").Key("name").Like("Ada%")
 query.JSON("data").ContainsJSON(map[string]any{"active": true})
 ```
 
-The `jsonb` key-existence operators `?`, `?|` and `?&` have no typed form and can't be written in a raw fragment, where `?` is the placeholder; see [question marks in a fragment](query-raw.md#question-marks-in-a-fragment).
+The `jsonb` key-existence operators `?`, `?|` and `?&` have no typed form. In a raw fragment, where `?` is the marker of an argument, write the operator's `?` twice, as in `Where("data ?? ?", "k")`; see [question marks in a fragment](query-raw.md#question-marks-in-a-fragment).
 
 ### Array operators
 
 `query.Array[E]` names a Postgres array column of element type `E`. All its operators are Postgres-only. A model field for such a column is a plain slice of the element type, such as `[]string`, which the driver binds and scans as an array; a `type:` tag (`orm:"tags,type:text[]"`) gives `AutoMigrate` the column type. A fixed-size array such as `[3]int64` works the same way for a column whose arrays all have that length. Postgres is the only backend that stores a slice or fixed-size array field without a [codec](field-codecs.md); on the others such a model is refused.
+
+`E` must fit the elements of the field's slice as a column token's value type [fits its field](query-reading.md#the-value-type), so `query.Array[int64]` on a `[]string` field is a build error, and so is `query.Array` on a field that is no array, such as an `int64`. A `string` field holds the array as Postgres's text and fits any `E`. `Unvalidated` waives the check.
 
 ```go
 // tags @> ARRAY['go','sql'] — column contains all of these

@@ -9,7 +9,8 @@ import "strings"
 // both ways counts as compared.
 //
 // It reads keywords, not grammar: it knows which clause a parameter is in, not
-// what it is compared with.
+// what it is compared with. It is for SQL a caller wrote: an argument of a
+// statement the builders render carries its role.
 func comparedParams(query string) map[string]bool {
 	params := map[string]bool{}
 	// A parenthesis or a CASE opened inside a clause returns to that clause when

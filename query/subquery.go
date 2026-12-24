@@ -21,14 +21,6 @@ type Subquery interface {
 	featUnion() dialect.Feature
 }
 
-// qmarkDialect wraps a dialect so bind parameters render as "?" instead of the
-// dialect's native placeholder. A subquery renders through it; the enclosing
-// query then renumbers every "?" (its own and the subquery's) in one pass, so
-// Postgres still gets $1,$2,… in order.
-type qmarkDialect struct{ dialect.Dialect }
-
-func (qmarkDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
-
 // InQuery renders `col IN (subquery)`; the subquery must Project one column.
 func (c Column[V]) InQuery(sub Subquery) Predicate { return c.inSub("IN", sub) }
 

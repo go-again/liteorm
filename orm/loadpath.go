@@ -167,12 +167,12 @@ func relationQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any
 	sel := sqlgen.Select{
 		Table:   cs.Table,
 		Columns: readColumnsOf(rel.Target, cs.Table),
-		Where:   []sqlgen.Expr{{SQL: inClause(d, rel.TargetKey, len(ownerVals)), Args: ownerVals}},
+		Where:   []sqlgen.Expr{{SQL: inClause(d, rel.TargetKey, len(ownerVals)), Args: scan.MarkArgsOf(d, cs.Type, rel.TargetKey, ownerVals)}},
 	}
 	if rel.PolymorphicType != "" { // constrain to this owner type — the table is shared
 		sel.Where = append(sel.Where, sqlgen.Expr{
 			SQL:  string(d.QuoteIdent(nil, rel.PolymorphicType)) + " = ?",
-			Args: []any{rel.PolymorphicValue},
+			Args: scan.MarkArgsOf(d, cs.Type, rel.PolymorphicType, []any{rel.PolymorphicValue}),
 		})
 	}
 	if pred, ok := softDeletePredicate(d, cs, opts.scope, ""); ok {
@@ -331,7 +331,9 @@ func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 	var keys []reflect.Value
 	items := reflect.MakeSlice(reflect.SliceOf(rel.Target), 0, 0)
 	for chunk := range slices.Chunk(ownerVals, inListChunk(0)) {
-		sqlStr, args, err := m2mQuery(sess.Dialect(), rel, cs, chunk, scope)
+		// The join table's column has the type of the key it references.
+		marked := scan.MarkArgsOf(sess.Dialect(), ps.Type, rel.OwnerKey, chunk)
+		sqlStr, args, err := m2mQuery(sess.Dialect(), rel, cs, marked, scope)
 		if err != nil {
 			return nil, err
 		}

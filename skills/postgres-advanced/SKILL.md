@@ -40,11 +40,13 @@ query.JSON("data").Key("role").In("admin", "owner")             // Eq Ne Like In
 query.JSON("data").ContainsJSON(map[string]any{"active": true}) // jsonb @> (value JSON-encoded)
 ```
 
-Path extraction (`Eq`/`Ne`/`Like`/`In`) works on SQLite too; `ContainsJSON` (`@>`) is Postgres-only. The key-existence operators `?`, `?|`, `?&` can't be written in a raw fragment (`?` is the placeholder): use `Where("jsonb_exists(data, ?)", "k")`, `jsonb_exists_any`, `jsonb_exists_all`.
+Path extraction (`Eq`/`Ne`/`Like`/`In`) works on SQLite too; `ContainsJSON` (`@>`) is Postgres-only. For the key-existence operators `?`, `?|`, `?&` write the operator's `?` twice in a raw fragment: `Where("data ?? ?", "k")`, `Where("data ??| ?", []string{"a", "b"})`.
+
+The field must be able to hold JSON (`type:jsonb`, `codec:json`, a `string`, `[]byte`, or a `Scanner`/`Valuer`), else the query is a build error; `query.JSON("data").Unvalidated()` waives it.
 
 ## Array operators
 
-`query.Array[E]("col")` for a Postgres array column — all operators are Postgres-only.
+`query.Array[E]("col")` for a Postgres array column — all operators are Postgres-only. `E` must fit the elements of the field's slice (a `string` field, the array as text, fits any `E`); a mismatch is a build error unless `.Unvalidated()`.
 
 ```go
 query.Array[string]("tags").ContainsAll("go", "db") // col @> ARRAY[...]   (has all)

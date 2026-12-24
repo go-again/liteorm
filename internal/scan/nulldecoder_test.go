@@ -34,7 +34,7 @@ func TestNullDecoder(t *testing.T) {
 	if _, err := read("bad"); !errors.Is(err, failed) {
 		t.Errorf("err = %v, want the codec's", err)
 	}
-	if !HoldsNull[nullDecoded]("noon") || !TakesNull[nullDecoded]("noon") {
+	if !HoldsNull[nullDecoded]("noon") || !takesNull[nullDecoded]("noon") {
 		t.Error("the field of a NullDecoder does not hold NULL")
 	}
 }

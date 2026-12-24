@@ -1,0 +1,132 @@
+package mssql
+
+import (
+	"database/sql"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/golang-sql/civil"
+	mssqldriver "github.com/microsoft/go-mssqldb"
+
+	"liteorm.org/internal/typedarg"
+)
+
+// bind is the sqladapter.Config.ArgsFor function: it returns args with each value
+// the driver would bind by its Go type alone replaced by the type its place in query
+// asks for, and without marks. It returns args itself when nothing changes, and
+// never modifies it.
+func (z *zone) bind(query string, args []any) []any {
+	var out []any
+	st := statement{query: query}
+	for i, a := range args {
+		v, changed := z.bindArg(a, typedarg.Arg{}, func() bool { return st.compares(paramName(a, i)) })
+		if !changed {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(args)
+		}
+		out[i] = v
+	}
+	if out == nil {
+		return args
+	}
+	return out
+}
+
+// bindArg returns what the driver gets for a, marked as mark says, and whether that
+// may differ from a. compared tells the role of an argument without one.
+func (z *zone) bindArg(a any, mark typedarg.Arg, compared func() bool) (any, bool) {
+	switch v := a.(type) {
+	case typedarg.Arg:
+		inner, _ := z.bindArg(v.V, v, compared)
+		return inner, true
+	case sql.NamedArg:
+		inner, changed := z.bindArg(v.Value, mark, compared)
+		v.Value = inner
+		return v, changed
+	case time.Time:
+		return z.bindTime(v, mark, compared), true
+	case *time.Time:
+		if v != nil {
+			return z.bindTime(*v, mark, compared), true
+		}
+	case mssqldriver.DateTime1:
+		if z.loc != nil {
+			return mssqldriver.DateTime1(z.in(time.Time(v))), true
+		}
+	case string:
+		if mark.Kind == typedarg.VarChar && isASCII(v) {
+			return mssqldriver.VarChar(v), true
+		}
+	}
+	return a, false
+}
+
+// bindTime returns what the driver gets for t, by the declared type of its column
+// first and by its role next. By default that is t with its offset in the zone, a
+// DATETIMEOFFSET, of which a zone-less column stores the wall clock and a
+// DATETIMEOFFSET column the instant. A zone-less column compared with one is taken
+// to be in UTC, so with a zone set, a compared time goes as its wall clock, a
+// DATETIME2.
+//
+// The driver moves a time outside DATETIME's years to the nearest one inside, so
+// for a DATETIME column such a time goes as it would for any other, and the server
+// refuses to store it.
+func (z *zone) bindTime(t time.Time, mark typedarg.Arg, compared func() bool) any {
+	t = z.in(t)
+	switch mark.Kind {
+	case typedarg.DateTime:
+		if t.Year() >= minDateTimeYear && t.Year() <= maxDateTimeYear {
+			return mssqldriver.DateTime1(t)
+		}
+	case typedarg.Date:
+		return civil.DateOf(t)
+	case typedarg.TimeOfDay:
+		return civil.TimeOf(t)
+	case typedarg.Instant:
+		return t
+	}
+	if z.loc != nil && (mark.Role == typedarg.Compared || mark.Role == typedarg.Unknown && compared()) {
+		return civil.DateTimeOf(t)
+	}
+	return t
+}
+
+// statement is the text of a statement the builders may not have written, read for
+// the parameters it compares once an argument needs to know.
+type statement struct {
+	query    string
+	compared map[string]bool
+}
+
+func (s *statement) compares(param string) bool {
+	if s.compared == nil {
+		s.compared = comparedParams(s.query)
+	}
+	return s.compared[param]
+}
+
+// paramName is the name, in lower case, a statement refers to args[i] by.
+func paramName(arg any, i int) string {
+	if n, ok := arg.(sql.NamedArg); ok && n.Name != "" {
+		return strings.ToLower(n.Name)
+	}
+	return "p" + strconv.Itoa(i+1)
+}
+
+// The years a DATETIME holds.
+const (
+	minDateTimeYear = 1753
+	maxDateTimeYear = 9999
+)
+
+// isASCII reports whether s can go as a VARCHAR unchanged: the driver sends its
+// bytes as they are, so a string beyond ASCII would be read in the code page of the
+// database.
+func isASCII(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool { return r >= utf8.RuneSelf })
+}

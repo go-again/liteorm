@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	liteorm "liteorm.org"
+	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/query"
 )
@@ -59,6 +60,21 @@ func Assoc[P any, C any](sess liteorm.Session, field string, owner *P) (*Associa
 
 func (a *Association[P, C]) qi(col string) string {
 	return string(a.sess.Dialect().QuoteIdent(nil, col))
+}
+
+// marked returns v, a value of the target's column col, marked for the type the
+// column's field declares. A many-to-many link is marked by markLink instead.
+func (a *Association[P, C]) marked(col string, v any) any {
+	return scan.MarkArgsOf(a.sess.Dialect(), a.cs.Type, col, []any{v})[0]
+}
+
+// markedSet returns set with each value marked for its column.
+func (a *Association[P, C]) markedSet(set []sqlgen.SetClause) []sqlgen.SetClause {
+	out := slices.Clone(set)
+	for i, c := range out {
+		out[i].Arg = a.marked(c.Column, c.Arg)
+	}
+	return out
 }
 
 // ownerKeyVal reads the owner's referenced-key value (the PK the relation joins
@@ -257,7 +273,7 @@ func (a *Association[P, C]) polymorphicWhere(where string, args []any) (string, 
 	if a.rel.PolymorphicType == "" {
 		return where, args
 	}
-	return where + " AND " + a.qi(a.rel.PolymorphicType) + " = ?", append(args, a.rel.PolymorphicValue)
+	return where + " AND " + a.qi(a.rel.PolymorphicType) + " = ?", append(args, a.marked(a.rel.PolymorphicType, a.rel.PolymorphicValue))
 }
 
 // Append links targets to the owner. For many-to-many it inserts junction rows
@@ -288,11 +304,12 @@ func (a *Association[P, C]) link(ctx context.Context, op string, targets []*C) e
 	d := a.sess.Dialect()
 	set := a.linkColumns(ownerKey)
 	size := inListChunk(len(set))
+	pkVals = scan.MarkArgsOf(d, a.cs.Type, a.cs.PK.Column, pkVals)
 	err = atomically(ctx, a.sess, len(pkVals) > size, func(sess liteorm.Session) error {
 		for chunk := range slices.Chunk(pkVals, size) {
 			up := sqlgen.Update{
 				Table: a.cs.Table,
-				Set:   set,
+				Set:   a.markedSet(set),
 				Where: []sqlgen.Expr{{SQL: inClause(d, a.cs.PK.Column, len(chunk)), Args: chunk}},
 			}
 			q, args, err := up.Build(d)
@@ -345,6 +362,8 @@ func (a *Association[P, C]) Delete(ctx context.Context, targets ...*C) error {
 		extra++
 	}
 	size := inListChunk(len(a.detachSet()) + extra)
+	ownerKey = a.marked(a.rel.TargetKey, ownerKey)
+	pkVals = scan.MarkArgsOf(d, a.cs.Type, a.cs.PK.Column, pkVals)
 	err = atomically(ctx, a.sess, len(pkVals) > size, func(sess liteorm.Session) error {
 		for chunk := range slices.Chunk(pkVals, size) {
 			where := a.qi(a.rel.TargetKey) + " = ? AND " + inClause(d, a.cs.PK.Column, len(chunk))
@@ -352,7 +371,7 @@ func (a *Association[P, C]) Delete(ctx context.Context, targets ...*C) error {
 			where, args = a.polymorphicWhere(where, args)
 			up := sqlgen.Update{
 				Table: a.cs.Table,
-				Set:   a.detachSet(),
+				Set:   a.markedSet(a.detachSet()),
 				Where: []sqlgen.Expr{{SQL: where, Args: args}},
 			}
 			q, qargs, err := up.Build(d)
@@ -382,9 +401,10 @@ func (a *Association[P, C]) Clear(ctx context.Context) error {
 	}
 	d := a.sess.Dialect()
 	if a.rel.Kind == RelManyToMany {
+		owners, _ := markLink[P, C](d, a.rel, ownerKey, nil)
 		del := sqlgen.Delete{
 			Table: a.rel.JoinTable,
-			Where: []sqlgen.Expr{{SQL: a.qi(a.rel.OwnerFK) + " = ?", Args: []any{ownerKey}}},
+			Where: []sqlgen.Expr{{SQL: a.qi(a.rel.OwnerFK) + " = ?", Args: owners}},
 		}
 		q, args, err := del.Build(d)
 		if err != nil {
@@ -393,10 +413,10 @@ func (a *Association[P, C]) Clear(ctx context.Context) error {
 		_, err = a.sess.ExecContext(ctx, q, args...)
 		return err
 	}
-	where, wargs := a.polymorphicWhere(a.qi(a.rel.TargetKey)+" = ?", []any{ownerKey})
+	where, wargs := a.polymorphicWhere(a.qi(a.rel.TargetKey)+" = ?", []any{a.marked(a.rel.TargetKey, ownerKey)})
 	up := sqlgen.Update{
 		Table: a.cs.Table,
-		Set:   a.detachSet(),
+		Set:   a.markedSet(a.detachSet()),
 		Where: []sqlgen.Expr{{SQL: where, Args: wargs}},
 	}
 	q, args, err := up.Build(d)
@@ -446,7 +466,8 @@ func (a *Association[P, C]) Count(ctx context.Context) (int64, error) {
 	d := a.sess.Dialect()
 	pred, live := softDeletePredicate(d, a.cs, scopeLive, "")
 	if a.rel.Kind == RelManyToMany {
-		where := []sqlgen.Expr{{SQL: a.qi(a.rel.OwnerFK) + " = ?", Args: []any{ownerKey}}}
+		owners, _ := markLink[P, C](d, a.rel, ownerKey, nil)
+		where := []sqlgen.Expr{{SQL: a.qi(a.rel.OwnerFK) + " = ?", Args: owners}}
 		if live { // count only links whose target row is live
 			where = append(where, sqlgen.Expr{SQL: a.qi(a.rel.TargetFK) + " IN (SELECT " +
 				a.qi(a.rel.TargetKey) + " FROM " + a.qi(a.cs.Table) + " WHERE " + pred + ")"})
@@ -473,9 +494,9 @@ func (a *Association[P, C]) Count(ctx context.Context) (int64, error) {
 		}
 		return n, rows.Err()
 	}
-	qb := query.Select[C](a.sess).Where(a.qi(a.rel.TargetKey)+" = ?", ownerKey)
+	qb := query.Select[C](a.sess).Where(a.qi(a.rel.TargetKey)+" = ?", a.marked(a.rel.TargetKey, ownerKey))
 	if a.rel.PolymorphicType != "" {
-		qb = qb.Where(a.qi(a.rel.PolymorphicType)+" = ?", a.rel.PolymorphicValue)
+		qb = qb.Where(a.qi(a.rel.PolymorphicType)+" = ?", a.marked(a.rel.PolymorphicType, a.rel.PolymorphicValue))
 	}
 	if live {
 		qb = qb.Where(pred)
