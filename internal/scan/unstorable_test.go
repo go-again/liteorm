@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"liteorm.org/internal/sqlgen"
 )
 
 type csvList []string
@@ -121,8 +123,15 @@ func TestNativeArrayFields(t *testing.T) {
 		reflect.TypeFor[map[string]int]():  false,
 		reflect.TypeFor[*map[string]any](): false,
 	} {
-		if got := (&UnstorableError{Field: "F", Type: typ}).NativeArray(); got != want {
-			t.Errorf("%v: NativeArray = %v, want %v", typ, got, want)
+		ue := &UnstorableError{Field: "F", Type: typ}
+		if got := ue.SomeBackend(); got != want {
+			t.Errorf("%v: SomeBackend = %v, want %v", typ, got, want)
+		}
+		if got := ue.StoredOn(sqlgen.Postgres); got != want {
+			t.Errorf("%v: StoredOn(Postgres) = %v, want %v", typ, got, want)
+		}
+		if ue.StoredOn(sqlgen.SQLite) || ue.StoredOn(nil) {
+			t.Errorf("%v: stored without native arrays", typ)
 		}
 	}
 }

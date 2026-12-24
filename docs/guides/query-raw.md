@@ -32,7 +32,7 @@ The raw fragments below are different: they sit inside a builder query, so they 
 
 ### A single column
 
-When `T` is not a struct of columns, `Raw[T]` reads a one-column result straight into it: a number, a string, a `bool`, a `time.Time`, a pointer to one of them, or a type that implements `sql.Scanner`, such as `sql.NullString`:
+When `T` is not a struct of columns, `Raw[T]` reads a one-column result straight into it: a number, a string, a `bool`, a `time.Time`, a pointer to one of them, or a type that implements `sql.Scanner`, such as `sql.NullString` (on Postgres also a `netip.Addr`, `netip.Prefix` or `net.IPNet`):
 
 ```go
 counts, err := query.Raw[int64](ctx, db, `SELECT count(*) FROM products`)

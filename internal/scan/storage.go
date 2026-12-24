@@ -54,11 +54,9 @@ func declaredType(sf reflect.StructField) string {
 }
 
 // HoldsNull reports whether column col of T can be NULL in a row a read of T
-// accepts. It is false for a primary key and for a field whose Go type has no
-// NULL (a string, a number, a bool, a time.Time), since scanning NULL into one
-// fails. It is true for everything else: a pointer, a sql.Null* or other
-// sql.Scanner, a []byte, a field with a codec (which reads NULL as its zero
-// value), a field reads don't fill, and a column T does not have.
+// accepts. It is false for a primary key and for a field that can't read NULL (see
+// readsNull), since a read of one fails, and true for any other field, one reads
+// don't fill included, and for a column T does not have.
 func HoldsNull[T any](col string) bool { return HoldsNullOf(reflect.TypeFor[T](), col) }
 
 // HoldsNullOf is HoldsNull for a model type known only at runtime.
@@ -68,16 +66,34 @@ func HoldsNullOf(t reflect.Type, col string) bool {
 	if !ok {
 		return true
 	}
-	f := p.fields[i]
-	if f.pk {
-		return false
-	}
-	if f.codec != nil || !f.access.Read {
+	f := &p.fields[i]
+	return !f.pk && (!f.access.Read || p.readsNull(f))
+}
+
+// readsNull reports whether NULL can be read into the field f: a pointer, a
+// slice, a map, an interface, a type that scans itself (the sql.Null types), a
+// netip.Addr or a netip.Prefix. A codec decides instead of the type of its field
+// when it is a codec.NullDecoder, and stands between the field and the driver
+// otherwise, so that of the types that scan themselves only the sql.Null ones,
+// whose zero value is NULL, read it.
+func (p *plan) readsNull(f *field) bool {
+	t := p.typ.FieldByIndex(f.index).Type
+	if zeroIsNull(t) {
 		return true
 	}
-	switch f.kind {
-	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
+	if f.codec != nil {
+		_, ok := nullDecoder(f.codec)
+		return ok
+	}
+	return valueStructs[t].zeroIsNull || reflect.PointerTo(t).Implements(scannerType)
+}
+
+// zeroIsNull reports whether the zero value of t stands for NULL whoever scans
+// it: a nil pointer, slice, map or interface, or an invalid sql.Null.
+func zeroIsNull(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
 		return true
 	}
-	return reflect.PointerTo(p.typ.FieldByIndex(f.index).Type).Implements(scannerType)
+	return isNullWrapper(t)
 }

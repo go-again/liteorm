@@ -82,9 +82,13 @@ func (p *plan) mismatch(cols []string, check Check) error {
 
 // OneColumn reports whether a value of type t is read from a single result
 // column rather than from a row of them: every type but a struct that is neither
-// time.Time nor a sql.Scanner, itself or through pointers.
+// time.Time, a type some driver scans by itself (see valueStructs) nor a
+// sql.Scanner, itself or through pointers.
 func OneColumn(t reflect.Type) bool {
 	if t = derefType(t); t.Kind() != reflect.Struct || t == timeType {
+		return true
+	}
+	if _, ok := valueStructs[t]; ok {
 		return true
 	}
 	return reflect.PointerTo(t).Implements(scannerType)

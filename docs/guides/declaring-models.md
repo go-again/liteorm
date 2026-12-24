@@ -6,7 +6,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 
 ## A struct is a table
 
-Each exported scalar field becomes a column; the field's Go type picks the SQL type via the dialect (the [column types](../reference/dialects.md#column-types) reference lists them per backend). Relation fields (a struct, pointer-to-struct, or slice of another model) are not columns — they're [associations](associations.md), resolved separately; [a struct field's tag](#struct-fields-column-or-association) can make it a column instead. A map, a slice of anything else but bytes, or a fixed-size array such as `[3]int` or `[16]byte` needs a [codec](field-codecs.md); on Postgres a slice or fixed-size array may also map to a native array column, and a `[16]byte` to a `uuid` column. With no tag, the column name is the snake_case of the field name, so `AuthorID` maps to `author_id` and `CreatedAt` to `created_at`. A run of capitals stays one word (`TLSMode` → `tlsmode`) unless the field itself carries a `gorm:` tag or `orm.GormNaming` is on, which give `tls_mode` — see [column naming](conventions.md#column-naming).
+Each exported scalar field becomes a column; the field's Go type picks the SQL type via the dialect (the [column types](../reference/dialects.md#column-types) reference lists them per backend). Relation fields (a struct, pointer-to-struct, or slice of another model) are not columns — they're [associations](associations.md), resolved separately; [a struct field's tag](#struct-fields-column-or-association) can make it a column instead. A map, a slice of anything else but bytes, or a fixed-size array such as `[3]int` or `[16]byte` needs a [codec](field-codecs.md); on Postgres a slice or fixed-size array may also map to a native array column, a `[16]byte` to a `uuid` column, and a `netip.Addr`, `netip.Prefix` or `net.IPNet` to a [network-address column](postgres.md#network-address-fields). With no tag, the column name is the snake_case of the field name, so `AuthorID` maps to `author_id` and `CreatedAt` to `created_at`. A run of capitals stays one word (`TLSMode` → `tlsmode`) unless the field itself carries a `gorm:` tag or `orm.GormNaming` is on, which give `tls_mode` — see [column naming](conventions.md#column-naming).
 
 ```go
 import (
@@ -32,7 +32,7 @@ func (Post) TableName() string { return "posts" }
 
 An unexported field is ignored, except an anonymous embed of an unexported struct type, which flattens like any [embed](#embedded-structs). To skip an exported field, tag it `orm:"-"` (or `db:"-"`, or `gorm:"-"`).
 
-A field reads a `NULL` only when its Go type can hold one: a pointer, a `sql.Null` type or another `Scanner`, a byte slice, or a field with a codec. A `NULL` in the column of a plain `string`, `int64`, `bool` or `time.Time` is an error, so "unknown" is never mistaken for a value. A column is nullable unless its field is tagged `notnull` (or is a key), so for a column whose rows may hold `NULL`, existing rows of a table that gains the column included, use `*bool` or `sql.NullBool`, or give the field `notnull` and a `default:`.
+A field reads a `NULL` only when its Go type can hold one: a pointer, a slice, a map, a `sql.Null` type or another `Scanner`. A `NULL` in the column of a plain `string`, `int64`, `bool` or `time.Time` is an error, and so is one in the column of a struct or another plain value stored through a [codec](field-codecs.md#notes), so "unknown" is never mistaken for a value. A column is nullable unless its field is tagged `notnull` (or is a key), so for a column whose rows may hold `NULL`, existing rows of a table that gains the column included, use `*bool` or `sql.NullBool`, or give the field `notnull` and a `default:`.
 
 ## Struct fields: column or association
 
@@ -41,15 +41,19 @@ A field whose type is a struct, a pointer to one or a slice of them is read by i
 | The field | What it is |
 | --- | --- |
 | a `time.Time`, or a type that implements `sql.Scanner` or `driver.Valuer` (`sql.NullTime`, a UUID type) | a column |
+| a `netip.Addr`, `netip.Prefix` or `net.IPNet` | a column, [on Postgres](postgres.md#network-address-fields); elsewhere it needs a codec |
 | has a [codec](field-codecs.md) (`orm:"meta,codec:json"`, `gorm:"serializer:json"`) | a column |
 | an anonymous embed, or tagged `embedded` | [flattened](#embedded-structs) into the table's columns |
 | its tag has a relation option (`fk:`, `references:`, `m2m:`, `polymorphic:`, `constraint:` and their gorm spellings) | an [association](associations.md) |
-| its tag names a column (`db:"at"`, `orm:"at,notnull"`, `gorm:"column:at"`) | a column |
+| a slice of one of the types in the first two rows (`[]sql.NullString`, `[]time.Time`) | a column, like [any other slice](postgres.md#array-operators): an array on Postgres; elsewhere it needs a codec |
+| its tag names a column (`db:"at"`, `orm:"at,notnull"`, `gorm:"column:at"`) or has a column option (`orm:",notnull"`, `gorm:"type:datetime"`) | a column |
 | anything else | an [association](associations.md) |
 
-The first row that fits decides, except that an anonymous embed whose tag names a column, with no `embedded` or prefix option, is that column.
+The first row that fits decides, except that an anonymous embed whose tag names a column or has a column option, with no `embedded`, prefix or relation option, is that column.
 
-A column of a struct type that implements neither `sql.Scanner` nor `driver.Valuer` can't be read or written, so every use of such a model is an error naming the field and its type. Give the field a codec, use a type of the database driver's that scans the column (see [SQL Server's date and time types](../reference/dialects.md#sql-server-date-and-time-types)), or, when it is meant as an association, drop the column name from its tag. The struct you give [`query.Raw`](query-raw.md) is no model, and the driver decides what it can scan there: pgx reads a `jsonb` column into a plain struct, for example, while the other drivers return an error.
+The column options are `pk`, `autoincrement`, `noauto`, `notnull`, `unique`, `uniqueindex`, `index`, `soft_delete`, `default:`, `type:`, `size:`, `check:`, `autocreatetime` and `autoupdatetime`, in any spelling an `orm` or `gorm` tag takes; one that is turned off (`notnull:false`) or lacks its value (`type:`) doesn't count. The [permissions](#read-and-write-permissions) (`readonly`, `writeonly`, `->`, `<-`) and `nomigrate` (gorm `-:migration`) say nothing about which of the two a field is, so an association keeps them.
+
+A column of a struct type that implements neither `sql.Scanner` nor `driver.Valuer` can't be read or written, so every use of such a model is an error naming the field and its type. Give the field a codec, use a type of the database driver's that scans the column (see [SQL Server's date and time types](../reference/dialects.md#sql-server-date-and-time-types)), or, when it is meant as an association, drop the column name and the column options from its tag. The struct you give [`query.Raw`](query-raw.md) is no model, and the driver decides what it can scan there: pgx reads a `jsonb` column into a plain struct, for example, while the other drivers return an error.
 
 ## The tag grammar
 
@@ -184,7 +188,7 @@ An embed may be a pointer (`*Timestamps`). When it is nil, its columns read and 
 
 Every field maps to its own column: two fields that resolve to one column name, in any letter case — an outer field shadowing a promoted one, two explicit tags naming the same column, or an embed prefix that lands on an existing column — are a schema error naming both fields, reported before anything runs.
 
-A named struct field *without* the `embedded` tag is an association, or a column when its tag names one, not an embed (see [struct fields](#struct-fields-column-or-association)). A struct field with a [codec](field-codecs.md) (`codec:json`) is one column, embedded or not. An embed tagged `-` (`orm:"-"`, `db:"-"`, `gorm:"-"`) is skipped entirely: none of its columns are mapped.
+A named struct field *without* the `embedded` tag is an association, or a column when its tag makes it one, not an embed (see [struct fields](#struct-fields-column-or-association)). A struct field with a [codec](field-codecs.md) (`codec:json`) is one column, embedded or not. An embed tagged `-` (`orm:"-"`, `db:"-"`, `gorm:"-"`) is skipped entirely: none of its columns are mapped.
 
 ## The table name
 

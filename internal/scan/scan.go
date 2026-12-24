@@ -35,7 +35,6 @@ type field struct {
 	db    string
 	pk    bool
 	auto  bool
-	kind  reflect.Kind
 	codec codec.Codec // a field codec, or nil for a plain column
 	// access is the field's read and write permissions. A field reads never fill
 	// (orm writeonly, gorm ->:false) is left out of ReadColumns, and a value
@@ -48,21 +47,24 @@ type plan struct {
 	fields []field
 	byDB   map[string]int // db column name -> index into fields
 	err    error          // the first misshaped column tag, reported by every read and write
-	// unstorable is the first field whose type has no storable form on any
-	// backend, and arrayOnly the first slice or fixed-size array field, which only
-	// a backend with native array columns stores. Either makes the type unusable
-	// as a model where it applies, but not as the shape of a result, whose driver
-	// may scan the field itself.
-	unstorable, arrayOnly error
+	// unstorable are the fields whose type not every backend stores, in field
+	// order. One the backend doesn't store makes the type unusable as a model there,
+	// but not as the shape of a result, whose driver may scan the field itself.
+	unstorable []*UnstorableError
 }
 
 // modelErr is the error that makes p's type unusable as a model on d, or nil. A
-// nil d is a backend without native arrays.
+// nil d is a backend with no column types of its own.
 func (p *plan) modelErr(d dialect.Dialect) error {
-	if d != nil && d.Features().Has(dialect.FeatArray) {
-		return cmp.Or(p.err, p.unstorable)
+	if p.err != nil {
+		return p.err
 	}
-	return cmp.Or(p.err, p.unstorable, p.arrayOnly)
+	for _, ue := range p.unstorable {
+		if !ue.StoredOn(d) {
+			return fmt.Errorf("liteorm: model %s: %w", p.typ.Name(), ue)
+		}
+	}
+	return nil
 }
 
 // cache holds one scan plan per type, derived under the current naming
@@ -106,13 +108,7 @@ func buildPlan(t reflect.Type) *plan {
 			}
 			ci, err := ResolveModelColumn(t, sf)
 			if ue, ok := errors.AsType[*UnstorableError](err); ok {
-				slot := &p.unstorable
-				if ue.NativeArray() {
-					slot = &p.arrayOnly
-				}
-				if *slot == nil {
-					*slot = fmt.Errorf("liteorm: model %s: %w", t.Name(), err)
-				}
+				p.unstorable = append(p.unstorable, ue)
 				err = nil
 			}
 			if err != nil {
@@ -126,7 +122,7 @@ func buildPlan(t reflect.Type) *plan {
 			}
 			name := colPrefix + ci.Name
 			p.byDB[name] = len(p.fields)
-			p.fields = append(p.fields, field{index: idx, db: name, kind: ft.Kind(), pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), access: FieldAccess(sf)})
+			p.fields = append(p.fields, field{index: idx, db: name, pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), access: FieldAccess(sf)})
 		}
 	}
 	walk(t, nil, "")
@@ -155,11 +151,10 @@ func (p *plan) compositeKeyNotAuto() {
 }
 
 // ModelError returns the error that makes T unusable as a model on d — a
-// misshaped column tag, a map or struct column with no codec, or a slice or
-// fixed-size array field with no codec where d has no native array columns — or
-// nil. Every encode of T returns it, as does every scan except for an unstorable
-// field, which a result type may have. The query front-end checks it before
-// building SQL so nothing executes.
+// misshaped column tag, or a field with no codec whose type d doesn't store (see
+// UnstorableError) — or nil. Every encode of T returns it, as does every scan
+// except for an unstorable field, which a result type may have. The query
+// front-end checks it before building SQL so nothing executes.
 func ModelError[T any](d dialect.Dialect) error { return planFor[T]().modelErr(d) }
 
 // codecFor resolves a codec name to its registered Codec. A named-but-
@@ -387,25 +382,45 @@ func (p *plan) dest(rv reflect.Value, c string, skip *any) any {
 	f := &p.fields[fi]
 	fv := fieldByIndexAlloc(rv, f.index)
 	if f.codec != nil {
-		return codecScanner{c: f.codec, dst: fv}
+		return codecScanner{p: p, f: f, dst: fv}
 	}
 	return scanDest(fv)
 }
 
 // codecScanner decodes a column value into a codec'd field. It is the read twin
 // of EncodeValues, and rides the same sql.Scanner path the bool adapter proves
-// works across every backend. A NULL column zeroes the field.
+// works across every backend. NULL is the codec's to read when it is a
+// codec.NullDecoder; otherwise it zeroes a field whose zero value stands for it
+// and is an error for any other, as it is for a field without a codec.
 type codecScanner struct {
-	c   codec.Codec
+	p   *plan
+	f   *field
 	dst reflect.Value
 }
 
 func (s codecScanner) Scan(src any) error {
-	if src == nil {
-		s.dst.SetZero()
-		return nil
+	if src != nil {
+		return s.f.codec.Decode(src, s.dst.Addr().Interface())
 	}
-	return s.c.Decode(src, s.dst.Addr().Interface())
+	if nd, ok := nullDecoder(s.f.codec); ok {
+		return nd.DecodeNull(s.dst.Addr().Interface())
+	}
+	if t := s.dst.Type(); !zeroIsNull(t) {
+		return fmt.Errorf("liteorm: column %q is NULL, which field %s, a %s, cannot hold; make it a *%s", s.f.db, s.p.typ.FieldByIndex(s.f.index).Name, t, t)
+	}
+	s.dst.SetZero()
+	return nil
+}
+
+// nullDecoder returns c as a codec.NullDecoder, if it is one.
+func nullDecoder(c codec.Codec) (codec.NullDecoder, bool) {
+	if l, ok := c.(lateCodec); ok {
+		if c, ok = codec.Get(l.name); !ok {
+			return nil, false
+		}
+	}
+	nd, ok := c.(codec.NullDecoder)
+	return nd, ok
 }
 
 // scanDest returns a scan target for a field, wrapping bool fields so a driver

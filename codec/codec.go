@@ -61,9 +61,20 @@ type Codec interface {
 	// Encode converts a Go field value to the value stored in the column.
 	Encode(v any) (any, error)
 	// Decode parses a stored column value into the field. dst is a pointer to
-	// the field (a *FieldType). A nil src (a NULL column) is handled by the
-	// caller, which zeroes the field, so Decode is not called for it.
+	// the field (a *FieldType). It is never called for a NULL column, which reads
+	// as nil into a field that can hold it (a pointer, a slice, a map, an interface
+	// or, as its invalid value, a sql.Null type) and is an error for any other
+	// field, unless the codec is a [NullDecoder].
 	Decode(src any, dst any) error
+}
+
+// NullDecoder is an optional Codec extension for a codec that gives NULL a
+// meaning of its own, such as a default. Its fields then accept NULL whatever
+// their type.
+type NullDecoder interface {
+	// DecodeNull sets the field to the value a NULL column stands for. dst is a
+	// pointer to the field, as in Decode.
+	DecodeNull(dst any) error
 }
 
 // StorageTyper is an optional Codec extension controlling the migrated column

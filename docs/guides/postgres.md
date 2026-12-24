@@ -105,7 +105,7 @@ type Booking struct {
 }
 ```
 
-`Row.Scan` also reads these columns into Go values: `[]string`, `[]int64`, `[]time.Time` and the like for an array, `time.Duration` for an interval without days or months, `netip.Addr` and `netip.Prefix` for an address, and the `pgtype` types of pgx (`pgtype.Interval`, `pgtype.Range[pgtype.Int4]`).
+`Row.Scan` also reads these columns into Go values: `[]string`, `[]int64`, `[]time.Time` and the like for an array, `time.Duration` for an interval without days or months, the [types below](#network-address-fields) for an address, and the `pgtype` types of pgx (`pgtype.Interval`, `pgtype.Range[pgtype.Int4]`).
 
 ```go
 var tags []string
@@ -113,6 +113,31 @@ err := db.QueryRowContext(ctx, "SELECT tags FROM bookings WHERE id = $1", id).Sc
 ```
 
 These columns come back in the text format, which follows the session's settings. Keep `IntervalStyle` at `postgres` to scan an interval into anything but a string, and `DateStyle` at an `ISO` style to do so with an array or range of dates or timestamps; both are the server's defaults.
+
+### Network-address fields
+
+The driver stores three struct types of the standard library by itself, so on Postgres a model field of one, a pointer to one or a slice of them needs no [codec](field-codecs.md), and `AutoMigrate` gives it a column type without a `type:` tag:
+
+| Go type | Column type | `NULL` |
+| --- | --- | --- |
+| `netip.Addr` | `INET` | the zero `Addr`, which is not a valid address |
+| `netip.Prefix` | `CIDR` | the zero `Prefix`, which is not a valid prefix |
+| `net.IPNet` | `CIDR` | none: a `NULL` is an error, and the zero `IPNet` can't be written; use `*net.IPNet` |
+| a slice of one of them | an array, such as `INET[]` | nil |
+
+```go
+type Host struct {
+	Addr   netip.Addr   `orm:"addr,pk"` // inet
+	Subnet netip.Prefix                 // cidr
+	Peers  []netip.Addr                 // inet[]
+}
+
+query.Select[Host](db).Filter(query.Col[netip.Prefix]("subnet").Eq(netip.MustParsePrefix("10.0.0.0/24")))
+```
+
+A `CIDR` column refuses a prefix with bits set to the right of its mask, such as `10.0.0.7/24`; declare `type:inet` for a field that holds one, or call `Masked` on the prefix. The other backends have no such columns, so there a model with one of these fields and no codec is an error naming the field, before any SQL runs; with `codec:json` it works on every backend.
+
+`net.IP` and `net.HardwareAddr` are byte slices and `time.Duration` is an integer, so they have a column on every backend: `BYTEA` and `BIGINT` on Postgres. A `type:` tag puts them in the Postgres type instead: `orm:"ip,type:inet"`, `orm:"mac,type:macaddr"`, `orm:"length,type:interval"`.
 
 ## See also
 

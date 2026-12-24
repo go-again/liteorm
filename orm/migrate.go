@@ -1085,9 +1085,17 @@ func defaultLiteral(f *Field, d dialect.Dialect) string {
 	return sqlgen.StringLiteral(d, v)
 }
 
+// columnType returns f's column type on d: the declared one, else the one d has of
+// its own for the field's Go type (dialect.NativeTypeMapper), else the one of its
+// storage class.
 func columnType(f *Field, d dialect.Dialect) string {
 	if f.sqlType != "" {
 		return f.sqlType
+	}
+	if f.Codec == "" {
+		if t, ok := scan.NativeColumnType(d, f.goType); ok {
+			return t
+		}
 	}
 	return d.ColumnType(&f.dialField)
 }
