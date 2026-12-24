@@ -21,6 +21,8 @@ type Post struct {
 func (Post) TableName() string { return "posts" }
 ```
 
+In JSON a `*time.Time` is `null` or the time, while a `sql.NullTime` is an object with the fields `Time` and `Valid`, so prefer the pointer in a model you marshal.
+
 That single tag changes the behavior of `Delete`, of every read on the model's repository, and of every eager load that targets the model.
 
 ## Deleting and the default scope

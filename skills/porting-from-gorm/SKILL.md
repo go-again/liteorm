@@ -38,7 +38,7 @@ orm.UseNamingStrategy(orm.GormNaming) // once at startup, before any model is us
 
 ## Step 2 — rewrite to native tags (optional, drops gorm dep)
 
-`gen.PortSource` rewrites `gorm:"..."` → `orm:"..."` on Go source, and `gorm.DeletedAt` → `sql.NullTime` + a `soft_delete` tag.
+`gen.PortSource` rewrites `gorm:"..."` → `orm:"..."` on Go source, and `gorm.DeletedAt` → `*time.Time` + a `soft_delete` tag.
 
 ```go
 out, notes, err := gen.PortSource(src /* []byte of the model file */)
@@ -92,7 +92,7 @@ Tag translation (a sample):
 | `foreignKey:c` / `references:c` | `fk:c` / `references:c` |
 | `serializer:json` (or `gob`, `unixtime`, a registered codec) | `codec:json` |
 | `gorm.Model` embed (also through a local alias, `type M = gorm.Model`) | reported with suggested explicit fields (ID + timestamps + soft delete) |
-| `gorm.DeletedAt` (also through a local alias) | `sql.NullTime` + `soft_delete`; an alias declaration is left for you to remove |
+| `gorm.DeletedAt` (also through a local alias) | `*time.Time` + `soft_delete`; an alias declaration is left for you to remove |
 
 ## Step 3 — adjust for what differs
 
@@ -112,7 +112,7 @@ Tag translation (a sample):
 | Lazy association loading | None. Call `orm.Load[P,C](ctx, sess, parents, "Field")` explicitly — it's N+1-safe (one query per call). |
 | `Preload("A").Preload("B")` | Separate `orm.Load` calls; for a nested path use `orm.LoadPath(ctx, sess, roots, "A.B")` (or `Preloader.With("A.B")`) — one batched query per segment. |
 | Soft delete hidden automatically + `Unscoped()` | Default reads also hide deleted rows, but the opt-outs are explicit: `IncludeDeleted()` / `OnlyDeleted()` / `ForceDelete`. |
-| `gorm.DeletedAt` field type | `sql.NullTime` with the `soft_delete` tag. |
+| `gorm.DeletedAt` field type | `*time.Time` with the `soft_delete` tag: same JSON (`null` or the time; `sql.NullTime` marshals to an object). `x.Valid` → `x != nil`, `x.Time` → `*x`, `gorm.DeletedAt{}` → `nil`, all found by the compiler. Not found by it: `==` now compares pointers, and `json:",omitempty"` drops the field of a live row where gorm wrote `null`. |
 | Pluralized table names by default | Opt-in: `orm.UseNamingStrategy(orm.GormNaming)` gives gorm's exact table and column names globally. Otherwise `snake_case(TypeName)` singular, or pin with `TableName()`. (`orm.UseNamingStrategy(orm.NativePluralNaming)` pluralizes native snake_case — not gorm-exact for acronyms.) |
 | Existing gorm database whose table name now differs (new `TableName()`, or not using `GormNaming`) | Declare gorm's name so `AutoMigrate` renames that table instead of creating an empty one: `func (User) PreviousTableNames() []string { return []string{"users"} }`, or `orm.AutoMigrate[User](ctx, db, orm.WithPreviousTableNames("users"))`. An empty new table left by an earlier run is dropped first; a new table with rows → error, never a merge. |
 | Every tag token is an option (`primaryKey;autoIncrement`) | In `orm:"..."` the first token is the column name: `orm:"id,pk,autoincrement"` or `orm:",pk,autoincrement"`. `orm:"pk,autoincrement"` / `orm:"type:text"` fail with a did-you-mean error before any DDL. A column named like an option: `orm:"column:index"`. |
@@ -133,7 +133,7 @@ Tag translation (a sample):
 - After porting, accessing a relation field without `orm.Load` returns zero — there is no lazy fetch to fall back on.
 - Upgrading an existing gorm database: if a model's table name changed in the port, `AutoMigrate` creates an empty table beside gorm's unless you declare the old name (`PreviousTableNames()` / `WithPreviousTableNames`). Before the first upgrade run, compare each model's `Table` (from `orm.SchemaOf[T]()`) with the live names from `orm.IntrospectTables`.
 - `orm.UseNamingStrategy` has to run before any model is used, `AutoMigrate` included; with several entry points (server, command, tests) put it in an `init` of the models' package.
-- Don't forget the `database/sql` import for the rewritten `sql.NullTime` field.
+- The rewritten `*time.Time` field needs the `time` import; run `goimports`.
 - Hand-writing `orm:"pk"` (gorm habit) is an error, not a column named `pk` — put the column name (or nothing) first: `orm:",pk"`.
 - Under the default strategy, an untagged field of a gorm model is named natively even when its neighbours carry gorm tags (`APIKey string` → `apikey`, not gorm's `api_key`). Use `GormNaming`, name the column, or run the porter; otherwise `AutoMigrate` against gorm's table errors rather than adding the column.
 - After the first `AutoMigrate` on an upgraded gorm database, run `orm.Diff` once: `ChangedIndexes` lists the gorm unique indexes that still differ from a fresh liteorm database (full vs partial under soft delete), and `RemovedIndexes` the gorm indexes no model index matches (e.g. per-column uniques replaced by a composite one). Converge the changed ones with `orm.WithReplaceChangedIndexes()` or `orm.GenerateMigration`, not with a hand-written list of `DROP INDEX`: gorm's index satisfies the model while `AutoMigrateAll` runs, so a migration that drops it afterwards leaves the table with neither index until `AutoMigrateAll` runs again (if you must drop by hand, call it again when the runner's `Up` returns `n > 0`). Otherwise upgraded and fresh databases will disagree on whether a soft-deleted value can be reused.

@@ -183,7 +183,7 @@ func TestPortSource(t *testing.T) {
 		"`orm:\"id,pk,omitzero\"`",                      // uint id → pk (autoincrement is implicit for int pk)
 		"`orm:\"email,unique,notnull\" json:\"email\"`", // gorm→orm, json preserved
 		"`orm:\"name,size:255\"`",
-		"DeletedAt sql.NullTime",               // type rewritten
+		"DeletedAt *time.Time",                 // type rewritten
 		"orm:\"deleted_at,index,soft_delete\"", // tag gains soft_delete
 		"`orm:\"m2m:user_roles\"`",
 	}
@@ -957,7 +957,7 @@ type Gadget struct {
 	}
 	s := strings.Join(strings.Fields(string(out)), " ")
 	for _, w := range []string{
-		"Gone sql.NullTime `orm:\"gone,soft_delete\"`",
+		"Gone *time.Time `orm:\"gone,soft_delete\"`",
 		"func (Widget) TableName() string { return \"widgets\" }",
 	} {
 		if !strings.Contains(s, w) {
@@ -970,7 +970,7 @@ type Gadget struct {
 	if n, ok := noteWith(notes, "Widget embeds M"); ok {
 		t.Errorf("alias of gorm.Model reported as an unseen embed: %q", n.Message)
 	}
-	if _, ok := noteWith(notes, "field type DA (= gorm.DeletedAt) rewritten to sql.NullTime"); !ok {
+	if _, ok := noteWith(notes, "field type DA (= gorm.DeletedAt) rewritten to *time.Time"); !ok {
 		t.Errorf("no rewrite note for the DeletedAt alias; notes: %v", notes)
 	}
 }
@@ -1692,5 +1692,30 @@ func TestMergeOrmContentDefault(t *testing.T) {
 		if got := mergeOrmContent(c.existing, c.ported, true); got != c.want {
 			t.Errorf("%q with %q = %q, want %q", c.existing, c.ported, got, c.want)
 		}
+	}
+}
+
+// TestPortDeletedAtOmitEmpty: an omitempty, which has no effect on a gorm.DeletedAt,
+// is noted when the field becomes a pointer.
+func TestPortDeletedAtOmitEmpty(t *testing.T) {
+	src := "package models\n\ntype A struct {\n\tID uint\n\tDeletedAt gorm.DeletedAt `json:\"deleted_at,omitempty\"`\n}\n\ntype B struct {\n\tID uint\n\tDeletedAt gorm.DeletedAt `json:\"omitempty\"`\n}\n"
+	out, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(out), "DeletedAt *time.Time"); n != 2 {
+		t.Errorf("%d fields became *time.Time, want 2:\n%s", n, out)
+	}
+	found := 0
+	for _, n := range notes {
+		if strings.HasPrefix(n.Message, "json omitempty") {
+			found++
+			if !strings.HasPrefix(n.Pos, "5:") {
+				t.Errorf("the note is at %s, want the field of A", n.Pos)
+			}
+		}
+	}
+	if found != 1 {
+		t.Errorf("%d notes on omitempty, want 1; notes: %v", found, notes)
 	}
 }

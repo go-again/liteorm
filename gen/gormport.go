@@ -30,7 +30,7 @@ import (
 // …) and -:migration (orm's nomigrate); a note reports each setting the orm tag
 // can only approximate. Two things the porter
 // rewrites or flags specially: the gorm.DeletedAt field type (rewritten to
-// sql.NullTime + a soft_delete tag) and the gorm.Model embed (reported with the
+// *time.Time + a soft_delete tag, whose JSON is null or the time, as gorm's is) and the gorm.Model embed (reported with the
 // suggested explicit fields).
 //
 // A ported model has no gorm tags left, apart from a field that keeps its gorm
@@ -147,7 +147,7 @@ type porter struct {
 	decls     *typeDecls
 	edits     map[string][]edit // by file name
 	notes     []Note
-	retypedIn []string // files whose gorm.DeletedAt fields became sql.NullTime
+	retypedIn []string // files whose gorm.DeletedAt fields became *time.Time
 }
 
 // note records an observation at position at.
@@ -169,7 +169,7 @@ func (p *porter) replace(start, end token.Pos, text string) {
 
 // fieldPlan is how one struct field ports. The zero value leaves it alone.
 type fieldPlan struct {
-	softDelete bool   // the type is gorm.DeletedAt and becomes sql.NullTime
+	softDelete bool   // the type is gorm.DeletedAt and becomes *time.Time
 	retag      bool   // the tag is replaced by tag
 	tag        string // the new tag literal, "" for none
 	notes      []string
@@ -188,7 +188,7 @@ func (p *porter) portStruct(st *ast.StructType) {
 				p.note(field.Pos(), "replace embedded gorm.Model with explicit fields: ID int64 `orm:\"id,omitzero\"`; "+
 					"CreatedAt time.Time `orm:\"created_at,autocreatetime\"`; "+
 					"UpdatedAt time.Time `orm:\"updated_at,autoupdatetime\"`; "+
-					"DeletedAt sql.NullTime `orm:\"deleted_at,soft_delete\"`")
+					"DeletedAt *time.Time `orm:\"deleted_at,soft_delete\"`")
 			}
 			continue
 		}
@@ -732,17 +732,22 @@ func (p *porter) applyField(field *ast.Field, plan fieldPlan) {
 	}
 }
 
-// retypeDeletedAt rewrites a gorm.DeletedAt field's type to sql.NullTime.
+// retypeDeletedAt rewrites a gorm.DeletedAt field's type to *time.Time, which
+// marshals to the same JSON, null or the time.
 func (p *porter) retypeDeletedAt(field *ast.Field) {
-	p.replace(field.Type.Pos(), field.Type.End(), "sql.NullTime")
+	p.replace(field.Type.Pos(), field.Type.End(), "*time.Time")
 	if file := p.fset.Position(field.Pos()).Filename; !slices.Contains(p.retypedIn, file) {
 		p.retypedIn = append(p.retypedIn, file)
 	}
-	msg := `field type gorm.DeletedAt rewritten to sql.NullTime (ensure the "database/sql" import is present)`
+	const how = `rewritten to *time.Time, nil while the row is live: replace x.Valid by x != nil, x.Time by *x and gorm.DeletedAt{} by nil in code that uses it`
+	msg := "field type gorm.DeletedAt " + how + ` (ensure the "time" import is present)`
 	if id, ok := field.Type.(*ast.Ident); ok {
-		msg = fmt.Sprintf(`field type %s (= gorm.DeletedAt) rewritten to sql.NullTime (ensure the "database/sql" import is present; remove the alias %s once nothing else uses it)`, id.Name, id.Name)
+		msg = fmt.Sprintf(`field type %s (= gorm.DeletedAt) %s (ensure the "time" import is present; remove the alias %s once nothing else uses it)`, id.Name, how, id.Name)
 	}
 	p.note(field.Type.Pos(), msg)
+	if content, ok := tagLookup(field, "json"); ok && slices.Contains(strings.Split(content, ",")[1:], "omitempty") {
+		p.note(field.Tag.Pos(), `json omitempty now leaves the field out while the row is live, where gorm.DeletedAt wrote null: remove omitempty to keep the null`)
+	}
 }
 
 // tableNameEdits adds the TableName methods the ported models need, and notes
@@ -783,7 +788,7 @@ func (p *porter) importsNote() {
 		target = strings.Join(p.retypedIn, ", ")
 	}
 	p.notes = append(p.notes, Note{"imports",
-		"run `goimports -w` on " + target + ": gorm.io/gorm is likely now unused and database/sql is required"})
+		"run `goimports -w` on " + target + ": gorm.io/gorm is likely now unused and time is required"})
 }
 
 // applyEdits returns src with edits, which must not overlap, applied and the
@@ -1290,7 +1295,7 @@ type gormType string
 
 const (
 	gormModel     gormType = "Model"     // gorm.Model, embedded: a note asks for its fields spelled out
-	gormDeletedAt gormType = "DeletedAt" // gorm.DeletedAt: retyped to sql.NullTime
+	gormDeletedAt gormType = "DeletedAt" // gorm.DeletedAt: retyped to *time.Time
 )
 
 // isGormType reports whether t is gorm.<name>, written directly or through a

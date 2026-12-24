@@ -1,12 +1,11 @@
 // Command gormport demonstrates the gorm→liteorm codegen porter: it rewrites a
 // gorm-tagged model's `gorm:"…"` tags into liteorm-native `orm:"…"` tags (and
-// the gorm.DeletedAt type into sql.NullTime), prints the result and a report,
+// the gorm.DeletedAt type into *time.Time), prints the result and a report,
 // then proves a model using the ported tags works live with the orm front-end.
 package main
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"log"
 	"os"
@@ -38,16 +37,16 @@ type User struct {
 }
 `
 
-// PortedUser is what the porter produces (orm tags + sql.NullTime), copied here
+// PortedUser is what the porter produces (orm tags + *time.Time), copied here
 // so we can run it live below. Note the dropped gorm.io/gorm import.
 type PortedUser struct {
 	ID        int64
-	Email     string       `orm:"email,unique,notnull" json:"email"`
-	Name      string       `orm:"name,size:120"`
-	IsAdmin   bool         `orm:"is_admin,default:false,omitzero"`
-	CreatedAt time.Time    `orm:"created_at,autocreatetime"`
-	UpdatedAt time.Time    `orm:"updated_at,autoupdatetime"`
-	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	Email     string     `orm:"email,unique,notnull" json:"email"`
+	Name      string     `orm:"name,size:120"`
+	IsAdmin   bool       `orm:"is_admin,default:false,omitzero"`
+	CreatedAt time.Time  `orm:"created_at,autocreatetime"`
+	UpdatedAt time.Time  `orm:"updated_at,autoupdatetime"`
+	DeletedAt *time.Time `orm:"deleted_at,soft_delete"`
 }
 
 func (PortedUser) TableName() string { return "users" }

@@ -89,7 +89,7 @@ This path does parse SQL (sqlc does it), so result/arg types are inferred — no
 
 ## Gorm tag porter (PortSource / PortPackage)
 
-Rewrite `gorm:"..."` struct tags into native `orm:"..."` tags (and `gorm.DeletedAt` → `sql.NullTime` + `soft_delete`) on Go source, so a gorm codebase can drop the gorm dependency. It edits only tag literals and that one field type; everything else stays byte-for-byte.
+Rewrite `gorm:"..."` struct tags into native `orm:"..."` tags (and `gorm.DeletedAt` → `*time.Time` + `soft_delete`) on Go source, so a gorm codebase can drop the gorm dependency. It edits only tag literals and that one field type; everything else stays byte-for-byte.
 
 ```go
 out, notes, err := gen.PortSource(src /* []byte of Go source */)

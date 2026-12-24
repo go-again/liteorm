@@ -18,11 +18,11 @@ type APIUser struct {
 	Roles      []Role     `orm:"m2m:user_roles,joinfk:UserID,joinref:RoleID"`
 	Place      geo.Point
 	HTTPPlace  geo.Point
-	Home       Audit        `orm:"embedded,embeddedprefix:home_"`
-	Extra      Payload      `orm:"extra,codec:json"`
-	Meta       Payload      `orm:"meta,codec:json"`
-	Gone       sql.NullTime `orm:"gone,soft_delete"`
-	RemovedAt  sql.NullTime `orm:"removed_at,soft_delete"`
+	Home       Audit      `orm:"embedded,embeddedprefix:home_"`
+	Extra      Payload    `orm:"extra,codec:json"`
+	Meta       Payload    `orm:"meta,codec:json"`
+	Gone       *time.Time `orm:"gone,soft_delete"`
+	RemovedAt  *time.Time `orm:"removed_at,soft_delete"`
 }
 
 // TableName returns the table GORM created for APIUser.

@@ -134,7 +134,7 @@ This complements the annotation-based generator: the plugin is zero-annotation b
 
 ## The gorm porter
 
-`gen.PortSource` (one file) and `gen.PortPackage` (the files of one package, ported together) are source-to-source rewriters, not a runtime emulator. They parse Go source, rewrite `gorm:"..."` struct tags into LiteORM's native `orm:"..."` tags, and rewrite the `gorm.DeletedAt` field type to `sql.NullTime` (tagged `soft_delete`) — so a gorm codebase can drop the `gorm.io/gorm` dependency and keep idiomatic, LiteORM-native models. Only tag literals and the `DeletedAt` type are touched, and `TableName()` methods are added; all other formatting is preserved.
+`gen.PortSource` (one file) and `gen.PortPackage` (the files of one package, ported together) are source-to-source rewriters, not a runtime emulator. They parse Go source, rewrite `gorm:"..."` struct tags into LiteORM's native `orm:"..."` tags, and rewrite the `gorm.DeletedAt` field type to `*time.Time` (tagged `soft_delete`), whose JSON is `null` or the time, as before — so a gorm codebase can drop the `gorm.io/gorm` dependency and keep idiomatic, LiteORM-native models. Only tag literals and the `DeletedAt` type are touched, and `TableName()` methods are added; all other formatting is preserved.
 
 The output keeps gorm's names. A ported model has no gorm tags left (apart from a field that keeps its gorm tag, below), so LiteORM names it with its default naming, which differs from gorm's for runs of capitals (`TLSMode` is `tlsmode` natively, `tls_mode` in gorm) and for table names (singular natively, gorm's plurals in gorm). The porter writes gorm's name out wherever the two differ:
 

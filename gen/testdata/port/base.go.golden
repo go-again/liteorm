@@ -10,9 +10,9 @@ import (
 
 // Base carries the key of several models.
 type Base struct {
-	ID        uint         `orm:"id,pk,autoincrement,omitzero"`
-	TLSMode   string       `orm:"tls_mode"`
-	DeletedAt sql.NullTime `orm:"deleted_at,index,soft_delete" json:"deleted_at"`
+	ID        uint       `orm:"id,pk,autoincrement,omitzero"`
+	TLSMode   string     `orm:"tls_mode"`
+	DeletedAt *time.Time `orm:"deleted_at,index,soft_delete" json:"deleted_at"`
 }
 
 type Alias = Base
