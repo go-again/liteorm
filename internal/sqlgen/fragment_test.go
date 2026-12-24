@@ -1,6 +1,7 @@
 package sqlgen_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -133,6 +134,51 @@ func TestFragmentDialectComments(t *testing.T) {
 				t.Errorf("%s: %q has %d markers, want %d", name, c.text, got, x.want)
 			}
 		}
+	}
+}
+
+// numbered renders the dialect it wraps with numbered placeholders, $1, $2, …,
+// so a test sees which '?' of a fragment became which parameter.
+type numbered struct{ dialect.Dialect }
+
+func (numbered) AppendPlaceholder(b []byte, n int) []byte {
+	return strconv.AppendInt(append(b, '$'), int64(n), 10)
+}
+
+// TestFragmentBackslashEscapes: under dialect.FeatBackslashEscapes a backslash
+// escapes the next character of a '…' or "…" string, so an escaped quote does
+// not end it; without the flag (NO_BACKSLASH_ESCAPES) the backslash is text and
+// the quote closes the literal.
+func TestFragmentBackslashEscapes(t *testing.T) {
+	escapes := numbered{sqlgen.MySQL}
+	plain := numbered{sqlgen.MySQLFor(sqlgen.MySQLServer{NoBackslashEscapes: true})}
+	if !sqlgen.MySQL.Features().Has(dialect.FeatBackslashEscapes) || plain.Features().Has(dialect.FeatBackslashEscapes) {
+		t.Fatal("FeatBackslashEscapes is not set by MySQLServer.NoBackslashEscapes")
+	}
+	for _, c := range []struct{ frag, escapes, plain string }{
+		{`note = 'it\'s ?' AND id = ?`, `note = 'it\'s ?' AND id = $1`, `note = 'it\'s $1' AND id = $2`},
+		{`note = 'a\\' AND id = ? AND q = 'x'`, `note = 'a\\' AND id = $1 AND q = 'x'`, `note = 'a\\' AND id = $1 AND q = 'x'`},
+		{`note = '\\\'' AND id = ? AND q = 'x'`, `note = '\\\'' AND id = $1 AND q = 'x'`, `note = '\\\'' AND id = ? AND q = 'x'`},
+		{`note = 'it''s \'?' AND id = ?`, `note = 'it''s \'?' AND id = $1`, `note = 'it''s \'$1' AND id = $2`},
+		{`note = "it\"s ?" AND id = ?`, `note = "it\"s ?" AND id = $1`, `note = "it\"s $1" AND id = $2`},
+		// A backtick identifier takes no escapes.
+		{"`a\\` = ? AND q = 'x'", "`a\\` = $1 AND q = 'x'", "`a\\` = $1 AND q = 'x'"},
+		{"`a\\` = ? AND `b` = ?", "`a\\` = $1 AND `b` = $2", "`a\\` = $1 AND `b` = $2"},
+	} {
+		if got := where(t, escapes, c.frag); got != c.escapes {
+			t.Errorf("backslash escapes: %s\n got %s\nwant %s", c.frag, got, c.escapes)
+		}
+		if got := where(t, plain, c.frag); got != c.plain {
+			t.Errorf("NO_BACKSLASH_ESCAPES: %s\n got %s\nwant %s", c.frag, got, c.plain)
+		}
+	}
+	// The count of markers a whole statement has.
+	const stmt = `SELECT 'it\'s ?' FROM t WHERE id = ?`
+	if _, err := sqlgen.RenderMarkers(sqlgen.MySQL, stmt, []any{1}); err != nil {
+		t.Errorf("one marker under backslash escapes: %v", err)
+	}
+	if _, err := sqlgen.RenderMarkers(plain.Dialect, stmt, []any{1, 2}); err != nil {
+		t.Errorf("two markers under NO_BACKSLASH_ESCAPES: %v", err)
 	}
 }
 

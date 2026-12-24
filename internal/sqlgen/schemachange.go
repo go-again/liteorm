@@ -1,7 +1,6 @@
 package sqlgen
 
 import (
-	"encoding/hex"
 	"strings"
 
 	"liteorm.org/dialect"
@@ -62,12 +61,7 @@ func (postgresDialect) QuoteStringLiteral(s string) string { return pgLit(s) }
 // QuoteStringLiteral writes a string holding a backslash as a hexadecimal
 // literal of its UTF-8 bytes: in a quoted literal the backslash is an escape
 // character or an ordinary one depending on NO_BACKSLASH_ESCAPES in sql_mode.
-func (mysqlDialect) QuoteStringLiteral(s string) string {
-	if strings.Contains(s, `\`) {
-		return "_utf8mb4 0x" + hex.EncodeToString([]byte(s))
-	}
-	return sqlLit(s)
-}
+func (mysqlDialect) QuoteStringLiteral(s string) string { return mysqlLit(s) }
 
 // QuoteStringLiteral prefixes a string with a non-ASCII character with N: a
 // plain literal holds only the characters of the database's code page.

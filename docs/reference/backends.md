@@ -110,6 +110,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | A unique index admits one NULL only | `FeatUniqueNullsNotDistinct` | — | — | — | yes |
 | Unquoted identifiers fold case, quoted ones don't | `FeatFoldsUnquotedIdentifiers` | — | yes | — | — |
 | `E'…'` strings in an index predicate | `FeatEscapeString` | — | yes | — | — |
+| Backslash escapes in `'…'` and `"…"` strings (`?` markers, migration scripts) | `FeatBackslashEscapes` | — | — | yes, unless `sql_mode` has `NO_BACKSLASH_ESCAPES` | — |
 | `ADD COLUMN` keyword | `FeatAddColumnKeyword` | yes | yes | yes | — (`ADD`) |
 | Autoincrement after `PRIMARY KEY` | `FeatAutoIncrementAfterPrimaryKey` | yes | — | — | — |
 | Case-insensitive table names | `FeatCaseInsensitiveTableNames` | yes | — | — | yes |

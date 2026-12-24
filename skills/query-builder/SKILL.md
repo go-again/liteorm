@@ -248,7 +248,7 @@ del, _ := query.Delete[Product](sess).Filter(query.Col[string]("category").Eq("l
 ## Pitfalls
 
 - An unknown column in a `Filter` predicate is a build-time error, but a `Where("...")` raw fragment is not checked — typos in raw SQL fail at the DB.
-- In a raw fragment, `RawWithMarkers` and `ExecWithMarkers`, every `?` outside a string literal, quoted identifier or comment is a marker. Write the `?` of an operator twice: `Where("data ?? ?", "k")`, `??|`, `??&` for Postgres's `jsonb` operators. In `query.Raw` it is a single `?`.
+- In a raw fragment, `RawWithMarkers` and `ExecWithMarkers`, every `?` outside a string literal, quoted identifier or comment is a marker. On MySQL/MariaDB a backslash escapes inside `'…'` and `"…"` (`'it\'s ?'` is one literal), unless the session's `sql_mode` has `NO_BACKSLASH_ESCAPES`, which `mysql.Open` reads once (`dialect.FeatBackslashEscapes`): set the mode via the server config or the DSN `sql_mode` parameter, never a later `SET SESSION`. A doubled quote (`'it''s ?'`) reads the same everywhere. Write the `?` of an operator twice: `Where("data ?? ?", "k")`, `??|`, `??&` for Postgres's `jsonb` operators. In `query.Raw` it is a single `?`.
 - `query.JSON(col)` on a field that can't hold JSON (an integer, a time, a `[]string`) and `query.Array[E](col)` on a field that is no array of `E` are build errors; `.Unvalidated()` on either waives the check.
 - `query.Repo.Delete` and the JSONB/array operators differ from the orm front-end's soft delete — see the orm-models and pitfalls skills.
 - `query.Raw[T]` of a scalar `T` takes a one-column result; inside a typed query use `query.Pluck` / `query.PluckExpr` (they scan into `[]V`).

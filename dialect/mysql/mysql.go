@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	driver "github.com/go-sql-driver/mysql"
@@ -39,6 +40,15 @@ import (
 // an index (MariaDB before 10.8, MySQL before 8.0) the dialect does not advertise
 // dialect.FeatDescendingIndex, and AutoMigrate refuses a model that declares a
 // descending index column.
+//
+// Open also reads the session's sql_mode. Unless it has NO_BACKSLASH_ESCAPES, a
+// backslash escapes the next character in a string literal, and the dialect
+// advertises dialect.FeatBackslashEscapes: the ? markers of a fragment or of
+// query.RawWithMarkers, and the statements of a migration, are found with
+// 'it\'s' read as one literal. The mode is read from one connection when Open
+// runs, and holds for every connection of the pool, so set it where each
+// connection gets it, in the server's configuration or with the DSN parameter
+// sql_mode, not with a later SET SESSION.
 //
 // Open always enables the driver's clientFoundRows option, overriding a
 // clientFoundRows=false in dsn: a write's rows affected is the number of rows
@@ -144,6 +154,9 @@ func requiredConfig(cfg *driver.Config) *driver.Config {
 type probes struct {
 	// functionalIndexes: the server has functional key parts.
 	functionalIndexes func() (bool, error)
+	// noBackslashEscapes: the session's sql_mode has NO_BACKSLASH_ESCAPES, so a
+	// backslash in a string literal is an ordinary character.
+	noBackslashEscapes func() (bool, error)
 	// forShare: a locking read may be spelled FOR SHARE.
 	forShare func() (bool, error)
 	// jsonType: JSON is a type of its own, not an alias of LONGTEXT.
@@ -158,13 +171,22 @@ type probes struct {
 	descendingIndexes func() (bool, error)
 }
 
-// serverProbes asks the server behind db.
+// serverProbes asks the server behind db. The first query, which every server
+// is asked, answers two probes: functional indexes and the session's sql_mode.
 func serverProbes(ctx context.Context, db *sql.DB) probes {
+	first := sync.OnceValues(func() (firstAnswer, error) {
+		var a firstAnswer
+		err := db.QueryRowContext(ctx, functionalIndexQuery).Scan(&a.columns, &a.sqlMode)
+		return a, err
+	})
 	return probes{
 		functionalIndexes: func() (bool, error) {
-			var columns int
-			err := db.QueryRowContext(ctx, functionalIndexQuery).Scan(&columns)
-			return columns > 0, err
+			a, err := first()
+			return a.columns > 0, err
+		},
+		noBackslashEscapes: func() (bool, error) {
+			a, err := first()
+			return hasSQLMode(a.sqlMode, "NO_BACKSLASH_ESCAPES"), err
 		},
 		forShare: func() (bool, error) {
 			if err := db.QueryRowContext(ctx, "SELECT 1 FROM DUAL FOR SHARE").Scan(new(int)); err != nil {
@@ -202,6 +224,24 @@ func serverProbes(ctx context.Context, db *sql.DB) probes {
 	}
 }
 
+// firstAnswer is what functionalIndexQuery reads: the number of
+// information_schema.STATISTICS.EXPRESSION columns and the session's sql_mode.
+type firstAnswer struct {
+	columns int
+	sqlMode string
+}
+
+// hasSQLMode reports whether mode, a sql_mode value (a comma-separated list of
+// mode names), has the mode name.
+func hasSQLMode(mode, name string) bool {
+	for m := range strings.SplitSeq(mode, ",") {
+		if strings.EqualFold(strings.TrimSpace(m), name) {
+			return true
+		}
+	}
+	return false
+}
+
 // probeCount is the answer of a probe whose query counts what it asks about.
 func probeCount(ctx context.Context, db *sql.DB, query string) (bool, error) {
 	var n int
@@ -220,15 +260,22 @@ func lacks(err error, missing uint16) (bool, error) {
 	return false, err
 }
 
-// probeDialect picks the dialect for the server p asks. A server with functional
-// indexes (MySQL 8.0.13+) has the rest too, so it is asked nothing more. A failed
-// probe never fails Open: the dialect then lacks what the probe asked about,
-// which is valid on every server but stricter for soft-delete unique indexes,
-// and the error is returned with it, for Open to log at warn level.
+// probeDialect picks the dialect for the server p asks. Every server is asked
+// for its functional indexes and the session's sql_mode; one with functional
+// indexes (MySQL 8.0.13+) has the rest too, so it is asked nothing more. A
+// failed probe never fails Open: the dialect then lacks what the probe asked
+// about, which is valid on every server but stricter for soft-delete unique
+// indexes, and the error is returned with it, for Open to log at warn level. A
+// sql_mode that could not be read is taken to lack NO_BACKSLASH_ESCAPES, as the
+// server's default mode does.
 func probeDialect(p probes) (dialect.Dialect, error) {
 	functional, err := p.functionalIndexes()
+	noBackslash, modeErr := p.noBackslashEscapes()
+	if errors.Is(modeErr, err) {
+		modeErr = nil // one query answers both probes
+	}
 	if functional {
-		return sqlgen.MySQL, nil
+		return sqlgen.MySQLFor(sqlgen.MySQLServer{NoBackslashEscapes: noBackslash}), modeErr
 	}
 	forShare, shareErr := p.forShare()
 	jsonType, jsonErr := p.jsonType()
@@ -244,7 +291,8 @@ func probeDialect(p probes) (dialect.Dialect, error) {
 		SQLDefaults:         sqlDefaults,
 		NoSkipLocked:        !skipLocked,
 		NoDescendingIndexes: !descending,
-	}), errors.Join(err, shareErr, jsonErr, commentErr, defaultErr, skipErr, descErr)
+		NoBackslashEscapes:  noBackslash,
+	}), errors.Join(err, modeErr, shareErr, jsonErr, commentErr, defaultErr, skipErr, descErr)
 }
 
 // hasDescendingIndexes reports whether the server p asks keeps an index column
@@ -259,8 +307,9 @@ func hasDescendingIndexes(p probes, forShare bool) (bool, error) {
 
 // functionalIndexQuery counts the EXPRESSION column of
 // information_schema.STATISTICS, which came with functional key parts in MySQL
-// 8.0.13. MariaDB has neither.
-const functionalIndexQuery = `SELECT COUNT(*) FROM information_schema.columns
+// 8.0.13 (MariaDB has neither), and reads the session's sql_mode beside it, so
+// the probe of the mode adds no round trip.
+const functionalIndexQuery = `SELECT COUNT(*), @@SESSION.sql_mode FROM information_schema.columns
 	WHERE table_schema = 'information_schema' AND table_name = 'STATISTICS' AND column_name = 'EXPRESSION'`
 
 // mariaDBCommentQuery counts one where /*M! … */ is a comment to run.

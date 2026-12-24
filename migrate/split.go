@@ -27,7 +27,7 @@ type statement struct {
 // syntax is the dialect-specific part of how the splitter reads SQL, from the
 // dialect's lexing feature flags. The zero value reads none of it: no '#'
 // comments, no executable comments, no nested comments, no bracket-quoted
-// identifiers and no GO batches.
+// identifiers, no GO batches and no backslash escapes outside E'…'.
 type syntax struct {
 	hashComments   bool // '#' starts a line comment (FeatHashComment)
 	execComments   bool // /*! … */ is SQL the server runs (FeatExecutableComment)
@@ -35,6 +35,7 @@ type syntax struct {
 	nestedComments bool // block comments nest (FeatNestedComment)
 	brackets       bool // [name] quotes an identifier (FeatBracketQuote)
 	batches        bool // a line holding only GO ends a batch (FeatBatchSeparator)
+	backslashes    bool // a backslash escapes the next character of a '…' or "…" string (FeatBackslashEscapes)
 }
 
 // syntaxOf returns the syntax of a dialect with features f.
@@ -46,6 +47,7 @@ func syntaxOf(f dialect.Feature) syntax {
 		nestedComments: f.Has(dialect.FeatNestedComment),
 		brackets:       f.Has(dialect.FeatBracketQuote),
 		batches:        f.Has(dialect.FeatBatchSeparator),
+		backslashes:    f.Has(dialect.FeatBackslashEscapes),
 	}
 }
 
@@ -189,8 +191,9 @@ func splitFlat(sql string, syn syntax) []piece {
 }
 
 // split splits SQL into statements on top-level ';'. It is quote- and
-// comment-aware: it ignores ';' inside single-quoted strings, quoted
-// identifiers ("..." / `...`, and [...] with syn.brackets), line (`--`, and
+// comment-aware: it ignores ';' inside single-quoted strings (and "…" strings
+// with syn.backslashes), quoted identifiers ("..." / `...`, and [...] with
+// syn.brackets), line (`--`, and
 // '#' with syn.hashComments) and block (`/* */`, nested with
 // syn.nestedComments) comments, and Postgres dollar-quoted bodies
 // ($tag$...$tag$), so function/trigger definitions survive intact. A statement
@@ -215,7 +218,9 @@ func splitFlat(sql string, syn syntax) []piece {
 // parentheses followed, comments aside, by anything but a string or a dollar
 // quote). A dollar-quoted or single-quoted body (E'…' included), or none (a
 // Postgres trigger's EXECUTE FUNCTION), is read exactly. Inside a Postgres
-// escape string (E'…' or e'…') a backslash escapes the next character; other
+// escape string (E'…' or e'…') a backslash escapes the next character, and so
+// it does in every '…' and "…" string with syn.backslashes (MySQL without
+// NO_BACKSLASH_ESCAPES, where "…" is a string, not an identifier); other
 // strings escape a quote only by doubling it.
 func split(sql string, blocks bool, syn syntax) (stmts []piece, body int, seps []span) {
 	var b, run strings.Builder // the statement's bare and run text
@@ -271,9 +276,9 @@ func split(sql string, blocks bool, syn syntax) (stmts []piece, body int, seps [
 				b.WriteRune(' ') // keep a token boundary where the comment was
 				token = false
 			}
-		case c == '\'':
+		case c == '\'', c == '"' && syn.backslashes:
 			st.afterEnd = false
-			i = scanString(r, i, &b)
+			i = scanString(r, i, c == '\'' && escapeString(r, i) || syn.backslashes, &b)
 		case c == '"' || c == '`' || c == '[' && syn.brackets:
 			st.afterEnd = false
 			i = scanQuotedIdent(r, i, &b)
@@ -448,13 +453,13 @@ func scanBlockComment(r []rune, i int, syn syntax) int {
 	return len(r)
 }
 
-// scanString copies the single-quoted string at r[i] to b and returns the
-// position after it. A doubled quote is part of the string, and so is a
-// backslash-escaped character in a Postgres escape string (E'…').
-func scanString(r []rune, i int, b *strings.Builder) int {
+// scanString copies the string at r[i], quoted with the quote r[i] is, to b and
+// returns the position after it. A doubled quote is part of the string, and
+// with escapes so is a backslash and the character after it.
+func scanString(r []rune, i int, escapes bool, b *strings.Builder) int {
 	n := len(r)
-	escapes := escapeString(r, i)
-	b.WriteRune(r[i])
+	quote := r[i]
+	b.WriteRune(quote)
 	i++
 	for i < n {
 		b.WriteRune(r[i])
@@ -463,8 +468,8 @@ func scanString(r []rune, i int, b *strings.Builder) int {
 			i += 2
 			continue
 		}
-		if r[i] == '\'' {
-			if i+1 < n && r[i+1] == '\'' { // escaped ''
+		if r[i] == quote {
+			if i+1 < n && r[i+1] == quote { // a doubled quote
 				b.WriteRune(r[i+1])
 				i += 2
 				continue

@@ -180,3 +180,69 @@ func FuzzCanonicalSQL(f *testing.F) {
 		}
 	})
 }
+
+// Under dialect.FeatBackslashEscapes a backslash escapes the next character of
+// a string literal (MySQL), so a literal is compared by its value: 'it\'s'
+// equals 'it”s'. Without the flag (NO_BACKSLASH_ESCAPES, and every other
+// dialect) the backslash is part of the text.
+func TestCanonicalSQLBackslashEscapes(t *testing.T) {
+	mysql := syntaxOf(sqlgen.MySQL)
+	plain := syntaxOf(sqlgen.MySQLFor(sqlgen.MySQLServer{NoBackslashEscapes: true}))
+	if mysql&backslashEscapes == 0 || plain&backslashEscapes != 0 || syntaxOf(sqlgen.Postgres)&backslashEscapes != 0 {
+		t.Fatal("backslashEscapes does not follow dialect.FeatBackslashEscapes")
+	}
+	for _, c := range []struct{ escaped, plain string }{
+		{`x = 'it\'s'`, `x = 'it''s'`},
+		{`x = 'a\"b' AND y = 1`, `x = 'a"b' AND y = 1`},
+		{`x = 'tab\tline\n'`, "x = 'tab\tline\n'"},
+		{`x = '\q\%\_'`, `x = 'q\%\_'`},
+		{`x = _utf8mb4'it\'s; ok'`, `x = _utf8mb4'it''s; ok'`},
+	} {
+		if !samePredicate(c.escaped, c.plain, mysql) {
+			t.Errorf("samePredicate(%s, %s) = false: %q vs %q", c.escaped, c.plain, canonicalSQL(c.escaped, mysql), canonicalSQL(c.plain, mysql))
+		}
+		if samePredicate(c.escaped, c.plain, plain) {
+			t.Errorf("under NO_BACKSLASH_ESCAPES, samePredicate(%s, %s) = true", c.escaped, c.plain)
+		}
+	}
+	// A literal is rendered as the standard literal of its value.
+	for in, want := range map[string]string{`x = 'a\\b'`: `x = 'a\b'`, `x = '\\'`: `x = '\'`, `x = 'it\'s'`: `x = 'it''s'`} {
+		if got := canonicalSQL(in, mysql); got != want {
+			t.Errorf("canonicalSQL(%s) = %s, want %s", in, got, want)
+		}
+		if got := canonicalSQL(in, plain); got == want {
+			t.Errorf("under NO_BACKSLASH_ESCAPES, canonicalSQL(%s) = %s", in, got)
+		}
+	}
+	// A literal left open keeps its text.
+	if got := canonicalSQL(`x = 'open\'`, mysql); got != `x = 'open\'` {
+		t.Errorf("canonicalSQL of an open literal = %q", got)
+	}
+	// A backtick identifier takes no escapes.
+	if got := canonicalSQL("`a\\b` IS NULL", mysql); got != `"a\b" is null` {
+		t.Errorf("a backtick identifier with a backslash: %q", got)
+	}
+}
+
+// oneExpression reads a literal the way the session does: under backslash
+// escapes 'it\'s; x' holds no statement separator, and under
+// NO_BACKSLASH_ESCAPES the literal ends at the second quote.
+func TestOneExpressionBackslashEscapes(t *testing.T) {
+	plain := sqlgen.MySQLFor(sqlgen.MySQLServer{NoBackslashEscapes: true})
+	for _, c := range []struct {
+		s            string
+		mysql, noEsc bool
+	}{
+		{`note <> 'it\'s; x'`, true, false},
+		{`note <> "it\"s; x"`, true, false},
+		{`note <> 'C:\' AND id > 0`, false, true},
+		{`note <> 'it''s; x'`, true, true},
+	} {
+		if got := oneExpression(sqlgen.MySQL, c.s); got != c.mysql {
+			t.Errorf("oneExpression(MySQL, %s) = %v, want %v", c.s, got, c.mysql)
+		}
+		if got := oneExpression(plain, c.s); got != c.noEsc {
+			t.Errorf("oneExpression(NO_BACKSLASH_ESCAPES, %s) = %v, want %v", c.s, got, c.noEsc)
+		}
+	}
+}

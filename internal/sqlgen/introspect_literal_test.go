@@ -1,6 +1,7 @@
 package sqlgen_test
 
 import (
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -27,14 +28,21 @@ func tableQueries(d dialect.Dialect, table string) map[string]string {
 	return out
 }
 
-// TestMySQLIntrospectionLiteralEscapesBackslash: MySQL reads a backslash in a
-// string literal as an escape, so a table name's backslashes are doubled along
-// with its quotes and the literal can't end early.
-func TestMySQLIntrospectionLiteralEscapesBackslash(t *testing.T) {
-	for _, d := range []dialect.Dialect{sqlgen.MySQL, sqlgen.MySQLWithoutFunctionalIndexes} {
+// TestMySQLIntrospectionLiteralReadsInEveryMode: a table name holding a
+// backslash is a hexadecimal literal, which reads the same whether or not
+// sql_mode has NO_BACKSLASH_ESCAPES; any other name is a plain literal with its
+// quotes doubled.
+func TestMySQLIntrospectionLiteralReadsInEveryMode(t *testing.T) {
+	plain := sqlgen.MySQLFor(sqlgen.MySQLServer{NoBackslashEscapes: true})
+	for _, d := range []dialect.Dialect{sqlgen.MySQL, sqlgen.MySQLWithoutFunctionalIndexes, plain} {
 		for name, q := range tableQueries(d, `t\' OR 1=1 -- \`) {
-			if !strings.Contains(q, `'t\\'' OR 1=1 -- \\'`) {
-				t.Errorf("%s: table literal not escaped:\n%s", name, q)
+			if strings.Contains(q, "OR 1=1") || !strings.Contains(q, "_utf8mb4 0x"+hex.EncodeToString([]byte(`t\' OR 1=1 -- \`))) {
+				t.Errorf("%s: table not a hexadecimal literal:\n%s", name, q)
+			}
+		}
+		for name, q := range tableQueries(d, "it's") {
+			if !strings.Contains(q, "'it''s'") || strings.Contains(q, "_utf8mb4 0x") {
+				t.Errorf("%s: want the table as a plain literal:\n%s", name, q)
 			}
 		}
 	}

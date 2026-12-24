@@ -31,17 +31,19 @@ func FuzzSplit(f *testing.F) {
 		"/* unterminated /* nested */",
 		"/*M!100100 CREATE TABLE a (x int) */; /*M! ; */ SELECT 1 /*m! + 1 */ /*M! unterminated",
 		"SELECT a -- note; x\n, b /* c */ # d; e\nFROM t --f\n; SELECT 1 # g",
+		`SELECT 'it\'s; x', "a\"; b", 'c\\'; SELECT E'\'; y', ` + "`d\\`" + `; SELECT '\\\'';`,
 	} {
 		f.Add(seed)
 	}
 	syntaxes := []syntax{
-		{},                                       // no dialect
-		{brackets: true},                         // SQLite
-		{nestedComments: true},                   // Postgres
-		{hashComments: true, execComments: true}, // MySQL
-		{hashComments: true, execComments: true, mariaDBExec: true}, // MariaDB
-		{nestedComments: true, brackets: true, batches: true},       // SQL Server
-		{true, true, true, true, true, true},
+		{},                     // no dialect
+		{brackets: true},       // SQLite
+		{nestedComments: true}, // Postgres
+		{hashComments: true, execComments: true, backslashes: true},                    // MySQL
+		{hashComments: true, execComments: true},                                       // MySQL with NO_BACKSLASH_ESCAPES
+		{hashComments: true, execComments: true, mariaDBExec: true, backslashes: true}, // MariaDB
+		{nestedComments: true, brackets: true, batches: true},                          // SQL Server
+		{true, true, true, true, true, true, true},
 	}
 	f.Fuzz(func(t *testing.T, sql string) {
 		for _, syn := range syntaxes {
@@ -213,9 +215,9 @@ func splitReference(sql string, blocks bool, syn syntax) (stmts []piece, body in
 			inner := strings.TrimLeft(strings.TrimSuffix(strings.TrimPrefix(text, mark), "*/"), "0123456789")
 			b.WriteString(" " + inner + " ")
 			afterEnd = false
-		case c == '\'':
+		case c == '\'' || c == '"' && syn.backslashes:
 			afterEnd = false
-			escapes := escapeString(r, i)
+			escapes := c == '\'' && escapeString(r, i) || syn.backslashes
 			b.WriteRune(c)
 			i++
 			for i < n {
@@ -225,8 +227,8 @@ func splitReference(sql string, blocks bool, syn syntax) (stmts []piece, body in
 					i += 2
 					continue
 				}
-				if r[i] == '\'' {
-					if i+1 < n && r[i+1] == '\'' { // escaped ''
+				if r[i] == c {
+					if i+1 < n && r[i+1] == c { // a doubled quote
 						b.WriteRune(r[i+1])
 						i += 2
 						continue

@@ -299,6 +299,8 @@ func TestSplitStatementsDialectSyntax(t *testing.T) {
 		mysql    = syntaxOf(sqlgen.MySQL.Features())
 		mariadb  = syntaxOf(sqlgen.MySQLFor(sqlgen.MySQLServer{MariaDBComments: true}).Features())
 		mssql    = syntaxOf(sqlgen.MSSQL.Features())
+		// plainMySQL is a MySQL session whose sql_mode has NO_BACKSLASH_ESCAPES.
+		plainMySQL = syntaxOf(sqlgen.MySQLFor(sqlgen.MySQLServer{NoBackslashEscapes: true}).Features())
 	)
 	cases := []struct {
 		name string
@@ -341,6 +343,15 @@ func TestSplitStatementsDialectSyntax(t *testing.T) {
 			[]string{"SELECT '\nGO\n'", "SELECT 2", "GOTO x", "GO 5"}},
 		{"GO is a word elsewhere", postgres, "SELECT 1\nGO\n;", []string{"SELECT 1\nGO"}},
 		{"comment-only batch", mssql, "-- nothing\nGO\nSELECT 1\nGO\n", []string{"SELECT 1"}},
+		{"a backslash escapes a quote on MySQL", mysql, `INSERT INTO t VALUES ('it\'s; ok', "a \"b; c\"", 'a\\'); SELECT 'x;y';`,
+			[]string{`INSERT INTO t VALUES ('it\'s; ok', "a \"b; c\"", 'a\\')`, "SELECT 'x;y'"}},
+		{"an escaped backslash before a quote on MySQL", mysql, `SELECT '\\\'; x'; SELECT 2;`, []string{`SELECT '\\\'; x'`, "SELECT 2"}},
+		{"a backslash escapes a quote on MariaDB", mariadb, `SELECT 'it\'s; ok'; SELECT 2;`, []string{`SELECT 'it\'s; ok'`, "SELECT 2"}},
+		{"a backslash is text under NO_BACKSLASH_ESCAPES", plainMySQL, `SELECT 'C:\'; SELECT 'it''s; ok'; SELECT "a\"; SELECT 2;`,
+			[]string{`SELECT 'C:\'`, "SELECT 'it''s; ok'", `SELECT "a\"`, "SELECT 2"}},
+		{"a backslash is text on Postgres outside E strings", postgres, `SELECT 'C:\'; SELECT E'it\'s; ok';`,
+			[]string{`SELECT 'C:\'`, `SELECT E'it\'s; ok'`}},
+		{"a backtick identifier takes no escapes on MySQL", mysql, "SELECT `a\\`; SELECT 2;", []string{"SELECT `a\\`", "SELECT 2"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
