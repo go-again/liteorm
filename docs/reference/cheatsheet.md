@@ -23,7 +23,7 @@ Options, the same on every `Open` (see [Configuration](configuration.md)):
 | `liteorm.WithLogger(l *slog.Logger)` | where statements are logged, at debug level; `devlog.NewHandler(os.Stderr, nil)` from `liteorm.org/log` is the colored development handler |
 | `liteorm.WithLogArgs(false)` | log the argument count, not the values |
 | `liteorm.WithObserver(obs...)` | `BeforeQuery` / `AfterQuery` around every statement, for tracing and metrics |
-| `liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 20, …})` | size the connection pool (`MaxOpen`, `MaxIdle`, `MaxLifetime`, `MaxIdleTime`); `stats, ok := db.Stats()` reads its state |
+| `liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 20, …})` | size the connection pool (`MaxOpen`, `MaxIdle`, `MaxLifetime`, `MaxIdleTime`); `stats, ok := db.Stats()` reads its state, `db.Ping(ctx)` checks that the database answers |
 | `liteorm.WithStrictScan(true)` | a read into a struct fails on a result column without a field, or a field without a column |
 | `liteorm.WithNullAsZero(true)` | a `NULL` reads as the zero value of a struct field that can't hold one, instead of failing |
 | `liteorm.WithClock(now)` | the clock behind automatic timestamps and soft deletes; `db.Now()` and `tx.Now()` read it |
@@ -144,7 +144,7 @@ On Postgres: `postgres.Listen`, `postgres.Notify`, `postgres.Pool` (see [Postgre
 | `liteorm.ErrReadOnly` · `ErrInvalidArgument` | a write that can't be accepted · a value the databases disagree on |
 | `liteorm.ErrPermission` · `ErrAuth` | the user may not do that · the server refused the login |
 | `liteorm.ErrManagedTransaction` | `Commit` or `Rollback` inside a `Transaction` function |
-| `liteorm.ErrUnsupported` | something the backend lacks; `ErrNoTransactions`, `ErrNoConnPinning` and `sqlite.ErrUnsupportedBackend` match it too |
+| `liteorm.ErrUnsupported` | something the backend lacks; `ErrNoTransactions`, `ErrNoConnPinning`, `ErrNoPing` and `sqlite.ErrUnsupportedBackend` match it too |
 | `sql.ErrTxDone` · `sql.ErrConnDone` | a finished transaction · a released pinned handle |
 | `query.ErrUnfilteredWrite` | an `Update` or `Delete` builder with no filter |
 | `orm.ErrAdoptionContended` | `WithPreviousTableNames` while other sessions keep changing the tables |

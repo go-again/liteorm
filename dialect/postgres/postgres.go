@@ -139,11 +139,12 @@ func (r runner) ExecContext(ctx context.Context, query string, args ...any) (lit
 }
 
 // pgxSource is the surface a pool and an acquired connection share: statements,
-// transactions and COPY.
+// transactions, COPY and a ping.
 type pgxSource interface {
 	pgxQuerier
 	BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error)
 	CopyFrom(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error)
+	Ping(ctx context.Context) error
 }
 
 // source is a runner over a pool or an acquired connection that also begins
@@ -154,6 +155,9 @@ type source struct {
 }
 
 func newSource(src pgxSource) source { return source{runner: runner{x: src}, src: src} }
+
+// Ping sends the server an empty statement, satisfying liteorm.Pinger.
+func (s source) Ping(ctx context.Context) error { return normalizeError(s.src.Ping(ctx)) }
 
 func (s source) Begin(ctx context.Context) (liteorm.Tx, error) {
 	return s.BeginTx(ctx, liteorm.TxOptions{})
@@ -276,6 +280,15 @@ func (h *heldConn) Exec(ctx context.Context, query string, args ...any) (pgconn.
 		return pgconn.CommandTag{}, pinned.ErrReleased
 	}
 	return h.pc.Exec(ctx, query, args...)
+}
+
+func (h *heldConn) Ping(ctx context.Context) error {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.pc == nil {
+		return pinned.ErrReleased
+	}
+	return h.pc.Ping(ctx)
 }
 
 func (h *heldConn) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
@@ -558,6 +571,8 @@ var (
 	_ liteorm.BulkInserter  = (*pinnedConn)(nil)
 	_ liteorm.StatsProvider = (*conn)(nil)
 	_ liteorm.PoolSizer     = (*conn)(nil)
+	_ liteorm.Pinger        = (*conn)(nil)
+	_ liteorm.Pinger        = (*pinnedConn)(nil)
 	_ liteorm.Tx            = (*txAdapter)(nil)
 	_ liteorm.Rows          = (*rowsAdapter)(nil)
 	_ liteorm.Result        = result{}

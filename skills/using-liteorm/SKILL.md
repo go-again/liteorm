@@ -194,6 +194,7 @@ With a shared, slow-to-migrate schema, begin a transaction per test, pass the `t
 ## Check performance
 
 - `stats, ok := db.Stats()` returns a `liteorm.PoolStats`; a growing `WaitCount` / `WaitDuration` means the pool is too small or connections are held too long.
+- `db.Ping(ctx)` is one real round trip, for a health check (not logged, not observed; give it a deadline).
 - `plan, err := query.Select[User](db).Filter(...).ExplainPlan(ctx)` returns a `*liteorm.Plan` without running the query (`fmt.Println(plan)`); `liteorm.ExplainPlan(ctx, sess, sql, args...)` does it for your own SQL. `SCAN` on a large table means a missing index. SQLite only; elsewhere the error matches `liteorm.ErrUnsupported`, so run the server's own `EXPLAIN`.
 - Stream large results with `.Iter(ctx)`, and insert many rows with `query.NewRepo[T](db).InsertMany` or `orm.NewRepo[T](db).CreateInBatches`.
 

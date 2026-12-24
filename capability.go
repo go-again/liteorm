@@ -12,7 +12,7 @@ import (
 // can, and the front-ends type-assert for it and fall back otherwise. SQLite and
 // MySQL results carry a usable LastInsertIder; the Postgres backend implements BulkInserter
 // (native COPY) and adds LISTEN/NOTIFY; every bundled backend implements
-// StatsProvider, PoolSizer and ConnPinner. RETURNING/OUTPUT is reached directly via
+// StatsProvider, PoolSizer, Pinger and ConnPinner. RETURNING/OUTPUT is reached directly via
 // QueryContext, gated by the dialect's Feature bits, so it needs no interface.
 
 // LastInsertIder is the last-insert id of a write's Result. It is meaningful
@@ -81,6 +81,14 @@ type PoolSizer interface {
 	SizePool(limits PoolLimits)
 }
 
+// Pinger is implemented by backends that can check their connection to the
+// database. Every bundled backend does, on its pool and on a pinned connection.
+type Pinger interface {
+	// Ping makes one round trip to the database, opening a connection if there is
+	// none, and returns the error of a database that doesn't answer.
+	Ping(ctx context.Context) error
+}
+
 // ConnPinner is implemented by backends that can run work on one dedicated
 // connection of their pool. RunOnConn takes a connection, calls fn with a
 // Querier bound to exactly that connection (a Beginner too, so transactions
@@ -101,6 +109,10 @@ type ConnPinner interface {
 // ErrNoConnPinning is returned by DB.RunPinned when the backend does not
 // implement ConnPinner. It matches ErrUnsupported.
 var ErrNoConnPinning = unsupported.Mark(errors.New("liteorm: backend cannot pin a connection"))
+
+// ErrNoPing is returned by DB.Ping when the backend does not implement Pinger. It
+// matches ErrUnsupported.
+var ErrNoPing = unsupported.Mark(errors.New("liteorm: backend cannot ping its database"))
 
 // ErrNoTransactions is returned by DB.Begin, DB.BeginTx and everything built on
 // them (Transaction, TransactionRetry) when the backend does not implement

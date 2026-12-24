@@ -12,7 +12,7 @@
 // A backend implements [Querier] (with [Rows] and [Result]) and, where its
 // database can, [Beginner] and [Tx] and the capability interfaces
 // ([LastInsertIder], [BulkInserter] with [RowSource], [StatsProvider],
-// [PoolSizer], [ConnPinner]); the front-ends type-assert for each capability
+// [PoolSizer], [Pinger], [ConnPinner]); the front-ends type-assert for each capability
 // and fall back without it. [New] wraps the backend's Querier and dialect into
 // a *DB. A backend package that derives a handle from a session (a pinned
 // connection, a native accessor) reads its plumbing through [DB.Querier],

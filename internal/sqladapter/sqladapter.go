@@ -203,6 +203,18 @@ func newBeginner(src sqlBeginner, cfg Config) beginner {
 	return beginner{runner: newRunner(src, cfg), src: src, cfg: cfg}
 }
 
+// Ping runs SELECT 1, satisfying liteorm.Pinger. PingContext is no substitute: it
+// sends nothing when the driver has no Ping of its own.
+func (b beginner) Ping(ctx context.Context) error {
+	rows, err := b.x.QueryContext(ctx, "SELECT 1")
+	if err != nil {
+		return b.norm(err)
+	}
+	defer func() { _ = rows.Close() }()
+	rows.Next()
+	return b.norm(rows.Err())
+}
+
 func (b beginner) Begin(ctx context.Context) (liteorm.Tx, error) {
 	return b.BeginTx(ctx, liteorm.TxOptions{})
 }
@@ -220,7 +232,7 @@ func (b beginner) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.
 }
 
 // Pool adapts a *sql.DB connection pool to the core contracts and the
-// ConnPinner, StatsProvider and PoolSizer capabilities. A backend that holds more than the
+// ConnPinner, StatsProvider, PoolSizer and Pinger capabilities. A backend that holds more than the
 // *sql.DB (a driver handle, its own Close) embeds it.
 type Pool struct {
 	beginner
@@ -312,6 +324,13 @@ func (c *Conn) ExecContext(ctx context.Context, query string, args ...any) (lite
 		return nil, err
 	}
 	return c.beginner.ExecContext(ctx, query, args...)
+}
+
+func (c *Conn) Ping(ctx context.Context) error {
+	if err := c.scope.Check(); err != nil {
+		return err
+	}
+	return c.beginner.Ping(ctx)
 }
 
 func (c *Conn) Begin(ctx context.Context) (liteorm.Tx, error) {
@@ -540,9 +559,11 @@ var (
 	_ liteorm.ConnPinner     = (*Pool)(nil)
 	_ liteorm.StatsProvider  = (*Pool)(nil)
 	_ liteorm.PoolSizer      = (*Pool)(nil)
+	_ liteorm.Pinger         = (*Pool)(nil)
 	_ liteorm.Querier        = (*Conn)(nil)
 	_ liteorm.Beginner       = (*Conn)(nil)
 	_ liteorm.ConnPinner     = (*Conn)(nil)
+	_ liteorm.Pinger         = (*Conn)(nil)
 	_ liteorm.Tx             = (*txAdapter)(nil)
 	_ liteorm.Tx             = (*savepointTx)(nil)
 	_ liteorm.Rows           = (*rowsAdapter)(nil)

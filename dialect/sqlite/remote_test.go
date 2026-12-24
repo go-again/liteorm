@@ -112,7 +112,8 @@ func registerTestSchemes(t *testing.T) {
 
 // TestOpen_RemoteConnects: Open with a remote DSN connects before it returns,
 // as every other backend's Open does, so an unreachable server is an error
-// from Open, not from the first query. A reachable one opens.
+// from Open, not from the first query, and from Ping on a handle that didn't
+// connect. A reachable one opens.
 func TestOpen_RemoteConnects(t *testing.T) {
 	registerTestSchemes(t)
 	db, err := sqlite.Open(t.Context(), "liteormtest-down://nowhere.invalid:7777/app")
@@ -122,6 +123,16 @@ func TestOpen_RemoteConnects(t *testing.T) {
 	}
 	if !errors.Is(err, errUnreachable) {
 		t.Errorf("err = %v, want the connection error", err)
+	}
+
+	sdb, err := sql.Open(gosqlite.DriverName, "liteormtest-down://nowhere.invalid:7777/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	down := sqlite.WrapDB(sdb)
+	defer func() { _ = down.Close() }()
+	if err := down.Ping(t.Context()); !errors.Is(err, errUnreachable) {
+		t.Errorf("Ping = %v, want the connection error", err)
 	}
 
 	db, err = sqlite.Open(t.Context(), "liteormtest-up://localhost:7777/app")

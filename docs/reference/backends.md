@@ -215,6 +215,7 @@ Everything else is an optional interface. LiteORM type-asserts for each one and 
 | `BulkInserter` | the `Querier` | `InsertMany` of `query.Repo` on a `*liteorm.DB` streams its rows, as a `RowSource`, to `CopyFrom` | multi-row `INSERT` statements, as in a transaction on any backend |
 | `LastInsertIder` | the `Result` | reading a generated key back where the dialect has `FeatLastInsertID` and neither `RETURNING` nor `OUTPUT` | the model's key stays as it was |
 | `StatsProvider` | the `Querier` | `DB.Stats` | `Stats` returns `false` as its second result |
+| `Pinger` | the `Querier` | `DB.Ping` | `liteorm.ErrNoPing` |
 | `PoolSizer` | the `Querier` | the `WithPool` option, applied inside `New` | a logged warning; the pool keeps its size |
 | `io.Closer` | the `Querier` | `DB.Close` | `Close` does nothing |
 

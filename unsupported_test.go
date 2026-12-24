@@ -28,6 +28,8 @@ func TestErrUnsupported(t *testing.T) {
 	}{
 		{"ErrNoTransactions", ErrNoTransactions, "liteorm: backend does not support transactions"},
 		{"ErrNoConnPinning", ErrNoConnPinning, "liteorm: backend cannot pin a connection"},
+		{"ErrNoPing", ErrNoPing, "liteorm: backend cannot ping its database"},
+		{"Ping", db.Ping(ctx), "liteorm: backend cannot ping its database"},
 		{"Begin", beginErr, "liteorm: backend does not support transactions"},
 		{"BeginTx", beginTxErr, "liteorm: backend does not support transactions"},
 		{"Transaction", Transaction(ctx, db, func(*BoundTx) error { return nil }), "liteorm: backend does not support transactions"},

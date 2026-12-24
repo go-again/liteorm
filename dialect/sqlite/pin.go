@@ -60,6 +60,13 @@ func (c *pinnedConn) ExecContext(ctx context.Context, query string, args ...any)
 	return c.Conn.ExecContext(ctx, query, args...)
 }
 
+func (c *pinnedConn) Ping(ctx context.Context) error {
+	if c.scope.Check() != nil {
+		return errPinReleased
+	}
+	return c.Conn.Ping(ctx)
+}
+
 func (c *pinnedConn) Begin(ctx context.Context) (liteorm.Tx, error) {
 	return c.BeginTx(ctx, liteorm.TxOptions{})
 }
@@ -87,4 +94,5 @@ var (
 	_ liteorm.Querier    = (*pinnedConn)(nil)
 	_ liteorm.Beginner   = (*pinnedConn)(nil)
 	_ liteorm.ConnPinner = (*pinnedConn)(nil)
+	_ liteorm.Pinger     = (*pinnedConn)(nil)
 )

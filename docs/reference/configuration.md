@@ -153,6 +153,7 @@ db.Observers() // the registered observers
 db.Querier()  // the backend itself, to type-assert for a capability
 
 stats, ok := db.Stats() // the connection pool's state; ok is false for a backend that exposes none
+err := db.Ping(ctx)     // one round trip to the database, for a health check
 ```
 
 A transaction started from the DB (a `*liteorm.BoundTx`) carries the same logger, clock, `LogArgs`, `StrictScan` and `NullAsZero` settings, and observers, so statements inside a transaction log, are observed and scan identically; it reports them through the same `Logger()`, `LogArgs()`, `StrictScan()`, `NullAsZero()`, `Now()` and `Dialect()` methods.

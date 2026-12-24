@@ -210,6 +210,19 @@ func (db *DB) Stats() (PoolStats, bool) {
 	return PoolStats{}, false
 }
 
+// Ping checks that the database answers, with one round trip on a connection of the
+// pool: a health check, or a wait at startup for a server that isn't ready yet.
+// Bound how long it may take with ctx. It is no statement, so it reaches neither
+// the observers nor the statement log. It returns ErrNoPing if the backend is not a
+// Pinger.
+func (db *DB) Ping(ctx context.Context) error {
+	p, ok := db.q.(Pinger)
+	if !ok {
+		return ErrNoPing
+	}
+	return p.Ping(ctx)
+}
+
 // Close closes the backend if it is an io.Closer.
 func (db *DB) Close() error {
 	if c, ok := db.q.(io.Closer); ok {

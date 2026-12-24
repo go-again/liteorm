@@ -582,5 +582,6 @@ var (
 	_ liteorm.Beginner      = (*conn)(nil)
 	_ liteorm.ConnPinner    = (*conn)(nil)
 	_ liteorm.StatsProvider = (*conn)(nil)
+	_ liteorm.Pinger        = (*conn)(nil)
 	_ io.Closer             = (*conn)(nil)
 )

@@ -265,13 +265,27 @@ cfg.TLS = &tls.Config{RootCAs: roots, ServerName: "db.example.com"}
 db, err := mysql.OpenConfig(ctx, cfg)
 ```
 
+## Checking the connection
+
+`Open` returns only once the database has answered. After that, `db.Ping(ctx)` asks again, for a health endpoint or a loop that waits for a server to come back:
+
+```go
+ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+defer cancel()
+if err := db.Ping(ctx); err != nil {
+	http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+}
+```
+
+It is a real round trip on a connection of the pool, on every backend, so it also fails when the pool has no connection to give before `ctx` ends. SQLite answers in-process, without reading the file. A ping is not logged and doesn't reach the observers. On SQL Server the driver waits up to five more seconds for a server that has stopped answering before it gives up the connection.
+
 ## Reaching the driver
 
 Each backend hands back the driver handle behind a `*liteorm.DB` it opened, for what LiteORM does not wrap: `postgres.Pool(db)` returns the `*pgxpool.Pool`; `mysql.SQLDB(db)`, `mssql.SQLDB(db)` and `sqlite.SQLDB(db)` return the `*sql.DB` (reach the driver itself through `sql.Conn.Raw`); and `sqlite.Native(db)` returns the `*gosqlite.DB` of a database opened in-process, for the driver's own API. The second result is false for a session of another backend, a transaction or a pinned connection. The handle belongs to the `*liteorm.DB`, so close the `*liteorm.DB`, not the handle:
 
 ```go
 if sqlDB, ok := mysql.SQLDB(db); ok {
-	err = sqlDB.PingContext(ctx)
+	sqlDB.SetMaxIdleConns(0)
 }
 ```
 
