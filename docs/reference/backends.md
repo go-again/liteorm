@@ -104,6 +104,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | Partial index (`WHERE`) | `FeatPartialIndex` | yes | yes | — | yes |
 | Functional index key parts | `FeatFunctionalIndex` | yes | yes | 8.0.13+ (not MariaDB) | — |
 | Descending index columns | `FeatDescendingIndex` | yes | yes | 8.0+, MariaDB 10.8+ | yes |
+| [Prefix lengths](../guides/indexes-constraints.md#prefix-lengths) in an index (`length=n`, ignored elsewhere) | `FeatIndexPrefixLength` | — | — | yes | — |
 | `DROP INDEX … ON <table>` | `FeatDropIndexOnTable` | — | — | yes | yes |
 | `ALTER TABLE … DROP`/`ADD CONSTRAINT` for UNIQUE constraints | `FeatAlterUniqueConstraint` | — (rebuild) | yes | — (unique index) | yes |
 | Several index changes in one `ALTER TABLE` | `FeatAlterTableIndexes` | — | — | yes | — |

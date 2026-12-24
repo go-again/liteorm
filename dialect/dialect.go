@@ -277,6 +277,12 @@ const (
 	// in which only a doubled quote stands for a quote; an E'…' string is
 	// [FeatEscapeString].
 	FeatBackslashEscapes
+	// FeatIndexPrefixLength: an index can hold only the first N characters of a
+	// text column, or bytes of a binary one, KEY (col(N)), and must do so for a
+	// column whose type has no length limit (MySQL and MariaDB). The length: option
+	// of a model's index takes effect only on a dialect with this flag; elsewhere the
+	// index holds the whole column.
+	FeatIndexPrefixLength
 )
 
 // Has reports whether f includes all of the given feature bits.
@@ -424,7 +430,8 @@ type QueryPlanExplainer interface {
 //	                  index keeps no order, or the dialect lets none be chosen
 //	descending INTEGER -- 1 if the key part is kept in descending order, else 0
 //	opts  TEXT     -- the SQL between the column of the key part and its order: a
-//	                  prefix length, a collation, an operator class; or NULL
+//	                  collation, an operator class or, on a dialect with
+//	                  [FeatIndexPrefixLength], a prefix length as "(N)"; or NULL
 //	kind  TEXT     -- the SQL after CREATE [UNIQUE], or after UNIQUE in a table
 //	                  constraint, such as CLUSTERED; or NULL
 //	tail  TEXT     -- the SQL between the key and the predicate, such as an
@@ -437,7 +444,7 @@ type QueryPlanExplainer interface {
 //
 // An index of another kind than CREATE INDEX builds never equals a model index,
 // which is always of that kind. The last five
-// describe what a model index never has. opts, kind and tail are for restoring
+// describe what a model index never has, except for a prefix length. opts, kind and tail are for restoring
 // the index after another replaced it. kind, tail and lost are the same
 // in every row of an index; those of rules add up. An index with a lost
 // property can't be restored, so auto-migrate refuses to replace it. One with a

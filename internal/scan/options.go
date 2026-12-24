@@ -182,9 +182,9 @@ func ParseGormIgnore(v string) (g GormIgnore, ok bool) {
 type IndexOptKey string
 
 // The gorm index options. A gorm tag honours priority, unique, class:UNIQUE,
-// where and sort; the others have no LiteORM form. The comma-separated orm tag
-// attaches none of them to an index: a key position and a direction are written
-// index:<name>:<priority>:desc there.
+// where, sort and length; the others have no LiteORM form. The comma-separated orm
+// tag attaches none of them to an index: a key position, a direction and a length
+// are written index:<name>:<priority>:desc:length=<n> there.
 const (
 	IndexOptPriority   IndexOptKey = "priority"
 	IndexOptUnique     IndexOptKey = "unique"
@@ -213,6 +213,14 @@ func ParseIndexSort(v string) (desc, ok bool) {
 	v = strings.TrimSpace(v)
 	desc = strings.EqualFold(v, IndexSortDesc)
 	return desc, desc || strings.EqualFold(v, IndexSortAsc)
+}
+
+// ParseIndexLength reads the length value of an index key column: how many of its
+// first characters (bytes, in a binary column) the index holds, 0 for the whole
+// column. ok is false for one that is not a whole number.
+func ParseIndexLength(v string) (n int, ok bool) {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	return n, err == nil && n >= 0
 }
 
 // indexOptKeys is every IndexOptKey, in declaration order.

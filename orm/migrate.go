@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"maps"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	liteorm "liteorm.org"
@@ -143,9 +145,9 @@ func WithChangedIndexReport(fn func(IndexChange)) MigrateOption {
 // Only superseded indexes are replaced: a live index the model does not declare
 // at all is never dropped. Two are left and reported like any changed index without
 // this option, with the reason in [IndexChange].Kept: a UNIQUE table constraint on
-// SQLite, which can't be dropped in place, and a unique index with a prefix length
-// (MySQL, MariaDB) or NULLS NOT DISTINCT (Postgres), since the model's unique index
-// refuses other rows.
+// SQLite, which can't be dropped in place, and a unique index with NULLS NOT
+// DISTINCT (Postgres), or with a prefix length (MySQL, MariaDB) where the model
+// declares none, since the model's unique index refuses other rows.
 func WithReplaceChangedIndexes() MigrateOption {
 	return func(c *migrateConfig) { c.replaceChangedIndexes = true }
 }
@@ -180,10 +182,10 @@ func (c *migrateConfig) recordOptErr(err error) {
 // both.
 //
 // Live indexes are matched by definition — the same ordered columns, uniqueness,
-// predicate, directions and order of NULLs, under any name not taken by another
+// predicate, directions, prefix lengths and order of NULLs, under any name not taken by another
 // model index (see planIndexes). A live index with the model index's columns and
-// uniqueness but another predicate, direction or order of NULLs, a unique one with
-// a prefix length or NULLS NOT DISTINCT, which no model declares, or one with the
+// uniqueness but another predicate, direction, prefix length or order of NULLs, a
+// unique one with NULLS NOT DISTINCT, which no model declares, or one with the
 // model index's name but another definition is left in place and nothing is created
 // over it — no index is ever created under a name a live index holds. The table then keeps enforcing the live index, so AutoMigrate
 // logs one warning per such index on the session's logger, naming both indexes
@@ -668,8 +670,8 @@ type indexPlan struct {
 //
 //  1. Same-name exact match. A model index claims the live index with its name
 //     when that has the same ordered columns, uniqueness, an equivalent
-//     predicate (see canonicalSQL), the same directions and the same order of NULLs
-//     (see nullOrder), and no rule of its own (see indexProperties). A live index
+//     predicate (see canonicalSQL), the same directions, the same prefix lengths
+//     (see samePrefix) and the same order of NULLs (see nullOrder), and no rule of its own (see indexProperties). A live index
 //     of another kind than CREATE INDEX builds (see IndexInfo.Columns) never
 //     matches, in this step or the next, and is claimed by none in step 3 but
 //     the model index with its name.
@@ -685,8 +687,8 @@ type indexPlan struct {
 //     column), which can't be compared by definition, the model index counts
 //     as present and nothing is reported; otherwise the definitions differ.
 //     Failing a same-named one, it claims an unclaimed live index with its
-//     ordered columns and uniqueness but another predicate, direction, order of
-//     NULLs or rule, never one still reserved for another model index. A superseded
+//     ordered columns and uniqueness but another predicate, direction, prefix
+//     length, order of NULLs or rule, never one still reserved for another model index. A superseded
 //     pair is reported (ChangedIndexes) and nothing is created.
 //  4. Create. A model index left without a claim is created. No live index
 //     holds its name: a model index unmatched after step 2 has its namesake
@@ -731,8 +733,61 @@ func planIndexes(ctx context.Context, sess liteorm.Session, s *Schema, d dialect
 	if err != nil {
 		return indexPlan{}, err
 	}
+	if err := dropFullPrefixes(ctx, sess, s.Table, specs, live); err != nil {
+		return indexPlan{}, err
+	}
 	return claimIndexes(s.Table, models, specs, live, syntaxOf(d)), nil
 }
+
+// dropFullPrefixes clears each prefix length in specs that reaches the length of its
+// live column: the server indexes such a column whole and reports no prefix length.
+// It reads the columns only when a live index holds whole a column that a model
+// index declares a prefix length for.
+func dropFullPrefixes(ctx context.Context, sess liteorm.Session, table string, specs []indexSpec, live []IndexInfo) error {
+	whole := func(col string) bool {
+		return slices.ContainsFunc(live, func(l IndexInfo) bool {
+			for i, c := range l.Columns {
+				if strings.EqualFold(c, col) && l.prefix[i] == 0 {
+					return true
+				}
+			}
+			return false
+		})
+	}
+	var width map[string]int
+	for s, spec := range specs {
+		if spec.Where != "" {
+			continue // key parts are expressions, which keep the length they were given
+		}
+		for i, n := range spec.Prefix {
+			if n == 0 || !whole(spec.Columns[i]) {
+				continue
+			}
+			if width == nil {
+				cols, err := IntrospectColumnsFull(ctx, sess, table)
+				if err != nil {
+					return err
+				}
+				width = make(map[string]int, len(cols))
+				for _, c := range cols {
+					if m := limitedType.FindStringSubmatch(c.Type); m != nil {
+						width[strings.ToLower(c.Name)], _ = strconv.Atoi(m[1])
+					}
+				}
+			}
+			if w := width[strings.ToLower(spec.Columns[i])]; w > 0 && n >= w {
+				spec.Prefix = slices.Clone(spec.Prefix) // the schema's
+				spec.Prefix[i] = 0
+				specs[s] = spec
+			}
+		}
+	}
+	return nil
+}
+
+// limitedType matches a catalog type whose only parameter is a length in
+// characters or bytes, varchar(255) or varbinary(16).
+var limitedType = regexp.MustCompile(`(?i)(?:char|binary)\((\d+)\)`)
 
 // claimIndexes is planIndexes' claiming over introspected live indexes; specs
 // renders models one for one, and predicates compare under syn. The plan lists model indexes in models' order and
@@ -898,7 +953,8 @@ func (c *indexClaimer) sameName(i, j int) bool {
 }
 
 // sameShape reports whether live index j has model index i's ordered columns
-// and uniqueness, whatever its predicate, directions and order of NULLs. A live
+// and uniqueness, whatever its predicate, directions, prefix lengths and order of
+// NULLs. A live
 // index of another kind than CREATE INDEX builds has no shape a model index has.
 func (c *indexClaimer) sameShape(i, j int) bool {
 	l := c.live[j]
@@ -909,7 +965,7 @@ func (c *indexClaimer) sameShape(i, j int) bool {
 // its own that the model's lacks (see indexProperties).
 func (c *indexClaimer) exact(i, j int) bool {
 	return c.sameShape(i, j) && samePredicate(c.live[j].Where, c.specs[i].Where, c.syn) &&
-		sameDirection(c.live[j].desc, c.specs[i].Desc) && sameNullOrder(c.live[j].nulls, c.specs[i].Nulls) && len(c.live[j].properties.rules) == 0
+		sameDirection(c.live[j].desc, c.specs[i].Desc) && samePrefix(liveIndexSpec(c.table, c.live[j]), c.specs[i]) && sameNullOrder(c.live[j].nulls, c.specs[i].Nulls) && len(c.live[j].properties.rules) == 0
 }
 
 // generatedIndexName reports whether ix carries a name LiteORM gives an unnamed
@@ -957,7 +1013,7 @@ func unmatchedIndexes(ctx context.Context, sess liteorm.Session, table string, u
 func liveIndexSpec(table string, l IndexInfo) indexSpec {
 	return indexSpec{
 		Name: l.Name, Table: table, Columns: l.Columns, Unique: l.Unique, Where: l.Where,
-		Constraint: l.Constraint, Opaque: l.Expression, OtherKind: l.otherKind, Nulls: l.nulls, Desc: l.desc,
+		Constraint: l.Constraint, Opaque: l.Expression, OtherKind: l.otherKind, Nulls: l.nulls, Desc: l.desc, Prefix: l.prefix,
 		indexProperties: l.properties,
 	}
 }

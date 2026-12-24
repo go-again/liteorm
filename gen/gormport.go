@@ -959,7 +959,7 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 // (decimal(10,2)), or a create-only or update-only write permission (<-:create,
 // <-:update). The orm package reads each from the gorm tag. A field is ported
 // regardless when an index option the orm package rejects in either tag
-// (length, expression, …) rules out keeping its gorm tag; the port drops that
+// (expression, collate, …) rules out keeping its gorm tag; the port drops that
 // option and any comma-bearing value with a note, and writes a create-only or
 // update-only field on both.
 func gormTagKept(gormContent string) string {
@@ -1036,12 +1036,12 @@ func portPermissions(gormContent string) (opts []string, note string) {
 // portGormIndex translates one gorm index entry ("[<name>][,<option>...]") into
 // the orm-tag form: unique / index for an unnamed index, else
 // index:<name>[:<priority>] or uniqueindex:<name>[:<priority>]; a descending column
-// adds :desc to either, also after an empty name (index::desc). The unique and
-// class:UNIQUE options make it a unique index; options the orm tag cannot carry
-// (where, expression, length, …) are returned as dropped.
+// adds :desc to either and a prefix length :length=<n>, also after an empty name
+// (index::desc). The unique and class:UNIQUE options make it a unique index; options
+// the orm tag cannot carry (where, expression, …) are returned as dropped.
 func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 	parts := strings.Split(v, ",")
-	name, priority, desc := strings.TrimSpace(parts[0]), "", false
+	name, priority, desc, length := strings.TrimSpace(parts[0]), "", false, 0
 	for _, p := range parts[1:] {
 		k, pv, hasValue := strings.Cut(strings.TrimSpace(p), ":")
 		pv = strings.TrimSpace(pv)
@@ -1064,12 +1064,17 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 			if desc, ok = scan.ParseIndexSort(pv); !ok {
 				dropped = append(dropped, strings.TrimSpace(p))
 			}
+		case scan.IndexOptLength:
+			var ok bool
+			if length, ok = scan.ParseIndexLength(pv); !ok {
+				dropped = append(dropped, strings.TrimSpace(p))
+			}
 		default:
 			dropped = append(dropped, strings.TrimSpace(p))
 		}
 	}
 	switch {
-	case name != "" || desc:
+	case name != "" || desc || length > 0:
 	case unique:
 		return string(scan.OptUnique), dropped
 	default:
@@ -1084,6 +1089,9 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 	}
 	if desc {
 		opt += ":" + scan.IndexSortDesc
+	}
+	if length > 0 {
+		opt += ":" + string(scan.IndexOptLength) + "=" + strconv.Itoa(length)
 	}
 	return opt, dropped
 }

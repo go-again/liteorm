@@ -314,6 +314,7 @@ type IndexInfo struct {
 
 	nulls      []nullOrder // where each key part keeps NULLs, where the dialect tells
 	desc       []bool      // the key parts kept in descending order
+	prefix     []int       // the prefix length of each key part, 0 for the whole column
 	otherKind  bool        // the index is of another kind than CREATE INDEX builds (see Columns)
 	properties indexProperties
 }
@@ -341,6 +342,7 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 	if err != nil {
 		return nil, err
 	}
+	prefixes := sess.Dialect().Features().Has(dialect.FeatIndexPrefixLength)
 	defer func() { _ = rows.Close() }()
 	var out []IndexInfo
 	pos := map[string]int{}
@@ -376,6 +378,12 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 		out[i].otherKind = out[i].otherKind || !seq.Valid
 		out[i].nulls = append(out[i].nulls, order)
 		out[i].desc = append(out[i].desc, desc != 0)
+		prefix := 0
+		if m := prefixLength.FindStringSubmatch(opts.String); m != nil && prefixes {
+			prefix, _ = strconv.Atoi(m[1])
+			opts.String = ""
+		}
+		out[i].prefix = append(out[i].prefix, prefix)
 		out[i].properties.opts = append(out[i].properties.opts, opts.String)
 		if rule.Valid && !slices.Contains(out[i].properties.rules, rule.String) {
 			out[i].properties.rules = append(out[i].properties.rules, rule.String)
@@ -395,8 +403,8 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 	}
 	for i := range out {
 		if e := exprs[out[i].Name]; len(e) == len(out[i].Columns) && out[i].Where == "" {
-			if cols, scope, ok := liveRowsKeys(e, syntaxOf(sess.Dialect())); ok {
-				out[i].Columns, out[i].Where = cols, scope+" IS NULL"
+			if cols, prefix, scope, ok := liveRowsKeys(e, syntaxOf(sess.Dialect())); ok {
+				out[i].Columns, out[i].prefix, out[i].Where = cols, prefix, scope+" IS NULL"
 			}
 		}
 		out[i].Expression = slices.ContainsFunc(out[i].Columns, func(c string) bool { return strings.HasPrefix(c, "(") })
@@ -404,22 +412,37 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 	return out, nil
 }
 
+// prefixLength matches the opts value of a key part with a prefix length.
+var prefixLength = regexp.MustCompile(`^\((\d+)\)$`)
+
 // liveRowsKey matches a canonical CASE WHEN <scope> IS NULL THEN <col> ELSE
-// NULL END key part — a column constrained only while <scope> is NULL.
-var liveRowsKey = regexp.MustCompile(`^case when \(?` + canonicalIdent + ` is null\)? then \(?` + canonicalIdent + `\)? else null end$`)
+// NULL END key part — a column constrained only while <scope> is NULL — and
+// liveRowsPrefixKey one that yields LEFT(<col>, <n>).
+var (
+	liveRowsKey       = regexp.MustCompile(`^case when \(?` + canonicalIdent + ` is null\)? then \(?` + canonicalIdent + `\)? else null end$`)
+	liveRowsPrefixKey = regexp.MustCompile(`^case when \(?` + canonicalIdent + ` is null\)? then \(?left ?\( ?` + canonicalIdent + ` ?, ?(\d+) ?\)\)? else null end$`)
+)
 
 // liveRowsKeys decodes an all-functional index whose every key part is the
-// live-rows CASE shape over one shared scope column.
-func liveRowsKeys(exprs []string, syn sqlSyntax) (cols []string, scope string, ok bool) {
+// live-rows CASE shape over one shared scope column. prefix is the prefix length of
+// each column, 0 for a whole one.
+func liveRowsKeys(exprs []string, syn sqlSyntax) (cols []string, prefix []int, scope string, ok bool) {
 	for _, e := range exprs {
-		m := liveRowsKey.FindStringSubmatch(canonicalSQL(e, syn))
+		sql, n := canonicalSQL(e, syn), 0
+		m := liveRowsKey.FindStringSubmatch(sql)
+		if m == nil {
+			if m = liveRowsPrefixKey.FindStringSubmatch(sql); m != nil {
+				n, _ = strconv.Atoi(m[3])
+			}
+		}
 		if m == nil || (scope != "" && scope != m[1]) {
-			return nil, "", false
+			return nil, nil, "", false
 		}
 		scope = m[1]
 		cols = append(cols, identName(m[2]))
+		prefix = append(prefix, n)
 	}
-	return cols, scope, len(cols) > 0
+	return cols, prefix, scope, len(cols) > 0
 }
 
 // tryIntrospect lists the columns of table for AutoMigrate. No columns and no
@@ -449,8 +472,8 @@ type ColumnChange struct {
 // IndexChange is a live index the model supersedes: one with the model index's
 // columns and uniqueness but a different predicate (e.g. a full unique index
 // where the soft-delete model declares a partial one), another direction of a key
-// column, a rule no model declares (a unique index with a prefix length, or one with
-// NULLS NOT DISTINCT) or, on Postgres, another order of NULLs than typed ORDER BY
+// column, another prefix length (see Index.PrefixLengths), a rule no model declares
+// (NULLS NOT DISTINCT) or, on Postgres, another order of NULLs than typed ORDER BY
 // terms ask for, or one with the model index's name but a different definition,
 // such as one of another kind than CREATE INDEX builds (see IndexInfo.Columns).
 // AutoMigrate leaves it in place and logs a warning, unless WithReplaceChangedIndexes
@@ -467,7 +490,8 @@ type IndexChange struct {
 	Difference string
 	// Kept says why WithReplaceChangedIndexes leaves Live in place too, for people as
 	// well: on SQLite it backs a UNIQUE table constraint, or it is a unique index that
-	// refuses other rows than Model, with a prefix length or NULLS NOT DISTINCT. It is
+	// refuses other rows than Model, with NULLS NOT DISTINCT or a prefix length where
+	// Model declares none. It is
 	// empty for an index that option replaces, or refuses with an error.
 	Kept string
 }

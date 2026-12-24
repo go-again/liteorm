@@ -22,10 +22,11 @@ type referencingKey struct {
 }
 
 // servedBy reports whether an index created as spec serves k. One with a predicate
-// does not: it covers some rows, or its key parts are expressions.
+// does not: it covers some rows, or its key parts are expressions. Nor does one
+// that holds only a prefix of one of k's columns.
 func (k referencingKey) servedBy(spec indexSpec) bool {
 	switch {
-	case len(k.cols) == 0 || spec.Where != "":
+	case len(k.cols) == 0 || spec.Where != "" || !spec.wholeColumns(len(k.cols)):
 		return false
 	case k.table == "":
 		return len(spec.Columns) >= len(k.cols) && sameColumns(spec.Columns[:len(k.cols)], k.cols)

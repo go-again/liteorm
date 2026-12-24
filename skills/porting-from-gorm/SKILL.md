@@ -72,7 +72,8 @@ Tag translation (a sample):
 | `check:<name>,<expr>` (gorm's named check) | `check:<expr>`, with a note: the CHECK is declared unnamed (the orm package does the same for the gorm tag) |
 | `\;` inside a value (`default:'a\;b'`) | a literal `;` (`default:'a;b'`) |
 | an option given twice (`size:10;size:20`, `primaryKey;primaryKey:false`) | its last value, as gorm reads it (`size:20`; no key); a `serializer:` beats a `codec:`; each `index`/`uniqueIndex` entry stays an index |
-| other index options (`length:`, `type:`, `expression:`, `class:` other than `UNIQUE`) | dropped with a note — orm rejects them in either tag; declare that index in a migration |
+| `index:n,length:9` | `index:n:length=9` (unnamed: `index::length=9`): a prefix index on MySQL/MariaDB, the whole column elsewhere |
+| other index options (`type:`, `expression:`, `class:` other than `UNIQUE`) | dropped with a note — orm rejects them in either tag; declare that index in a migration |
 | `not null` | `notnull` |
 | `default:v` / `size:n` / `type:t` / `check:e` | `default:v` / `size:n` / `type:t` / `check:e` (`size:max` or a negative size = no limit, any other non-integer is a schema error, in either tag; no `size:` = 255 characters on MySQL and SQL Server, where gorm has no limit); `type:bytes`/`string`/`uint` give the column type of a `[]byte`/`string`/unsigned field as in gorm, while `type:int`/`float`/`bool`/`time` are taken as SQL types: drop them |
 | `<-:false` / `->` (read-only) | `readonly` |

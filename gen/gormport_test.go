@@ -127,7 +127,7 @@ func TestPortSourceResolvesLikeOriginal(t *testing.T) {
 }
 
 func TestPortGormIndexDropsUnsupportedOptions(t *testing.T) {
-	got, notes := portGormContent("Name", "index:idx_n,where:deleted_at IS NULL,length:10", false)
+	got, notes := portGormContent("Name", "index:idx_n,where:deleted_at IS NULL,collate:nocase", false)
 	if got != "name,index:idx_n" {
 		t.Errorf("ported = %q", got)
 	}
@@ -1052,19 +1052,19 @@ func TestPortSourceKeepsGormTagForInexpressibleIndex(t *testing.T) {
 	}
 }
 
-// A gorm index option the orm package doesn't honour (length, type, another sort,
+// A gorm index option the orm package doesn't honour (collate, type, another sort,
 // class other than UNIQUE, expression) is dropped with a note, so the ported
 // model still resolves; only a field whose sole unportable option is where:
 // keeps its gorm tag.
 func TestPortSourceDropsOptionsOrmRejects(t *testing.T) {
 	src := []byte("package m\n\ntype Account struct {\n" +
 		"\tID    int64\n" +
-		"\tName  string `gorm:\"index:idx_name,length:10\"`\n" +
+		"\tName  string `gorm:\"index:idx_name,collate:nocase\"`\n" +
 		"\tCode  string `gorm:\"uniqueIndex:idx_code,sort:random\"`\n" +
 		"\tKind  string `gorm:\"index:idx_kind,type:btree\"`\n" +
 		"\tText  string `gorm:\"index:idx_text,class:FULLTEXT\"`\n" +
 		"\tLow   string `gorm:\"index:idx_low,expression:lower(low)\"`\n" +
-		"\tMixed string `gorm:\"uniqueIndex:idx_mixed,where:mixed <> '',length:5\"`\n" +
+		"\tMixed string `gorm:\"uniqueIndex:idx_mixed,where:mixed <> '',collate:nocase\"`\n" +
 		"\tLive  string `gorm:\"uniqueIndex:idx_live,where:live <> ''\"`\n" +
 		"}\n")
 	out, notes, err := PortSource(src)
@@ -1087,7 +1087,7 @@ func TestPortSourceDropsOptionsOrmRejects(t *testing.T) {
 			dropped++
 		}
 	}
-	if dropped != 7 { // length, sort:random, type, class, expression, and Mixed's where + length
+	if dropped != 7 { // collate, sort:random, type, class, expression, and Mixed's where + collate
 		t.Errorf("notes = %+v, want a dropped-option note for each unportable option", notes)
 	}
 }
@@ -1210,7 +1210,7 @@ func TestPortSourceKeepsGormTagForCommaValues(t *testing.T) {
 		"\tKind  string  `gorm:\"check:kind IN ('a','b')\"`\n" +
 		"\tName  string  `gorm:\"size:40\"`\n" +
 		"\tAge   int64   `gorm:\"check:age_range,age > 0\"`\n" +
-		"\tTotal float64 `gorm:\"type:decimal(10,2);index:idx_total,length:3\"`\n" +
+		"\tTotal float64 `gorm:\"type:decimal(10,2);index:idx_total,collate:nocase\"`\n" +
 		"}\n")
 	out, notes, err := PortSource(src)
 	if err != nil {
@@ -1221,7 +1221,7 @@ func TestPortSourceKeepsGormTagForCommaValues(t *testing.T) {
 		"`gorm:\"check:kind IN ('a','b')\"`",
 		"`orm:\"name,size:40\"`",
 		"`orm:\"age,check:age > 0\"`",     // gorm's named check ports its expression
-		"`orm:\"total,index:idx_total\"`", // length: rules out keeping the tag; the type is dropped
+		"`orm:\"total,index:idx_total\"`", // collate: rules out keeping the tag; the type is dropped
 	} {
 		if !strings.Contains(string(out), w) {
 			t.Errorf("ported source missing %s\n%s", w, out)
@@ -1256,9 +1256,9 @@ func TestPortSourceKeepsGormTagForCommaValues(t *testing.T) {
 // (check:<name>,<expr>) ports its expression; the orm tag has no constraint
 // name.
 func TestPortGormContentCommaValues(t *testing.T) {
-	got, notes := portGormContent("Price", "type:decimal(10,2);index:idx_p,length:3", false)
+	got, notes := portGormContent("Price", "type:decimal(10,2);index:idx_p,collate:nocase", false)
 	if got != "price,index:idx_p" || len(notes) != 2 {
-		t.Errorf("ported %q with notes %q, want \"price,index:idx_p\" and notes for the type and length", got, notes)
+		t.Errorf("ported %q with notes %q, want \"price,index:idx_p\" and notes for the type and the collate option", got, notes)
 	}
 	got, notes = portGormContent("Age", "check:age_range,age > 0", false)
 	if got != "age,check:age > 0" || len(notes) != 1 || !strings.Contains(notes[0], "age_range") {
@@ -1274,7 +1274,7 @@ func TestGormTagKeptForms(t *testing.T) {
 		"<-:create":                       "create-only write permission",
 		"->:false;<-:create":              "create-only write permission",
 		"<-:update;size:10":               "update-only write permission",
-		"<-:create;index:idx_x,length:3":  "",
+		"<-:create;index:idx_x,collate:c": "",
 		"<-:create,update":                "",
 		"check:,a > 0":                    "",
 	} {

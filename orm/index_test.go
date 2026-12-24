@@ -76,7 +76,7 @@ func (ixWhereClash) TableName() string { return "ix_where_clash" }
 
 type ixUnsupported struct {
 	ID int64
-	A  string `gorm:"index:idx_u,length:10"`
+	A  string `gorm:"index:idx_u,collate:nocase"`
 }
 
 func (ixUnsupported) TableName() string { return "ix_unsupported" }
@@ -232,7 +232,7 @@ func TestIndexResolutionErrors(t *testing.T) {
 	}{
 		{reflect.TypeFor[ixClash](), "unique on one field and non-unique"},
 		{reflect.TypeFor[ixWhereClash](), "conflicting where"},
-		{reflect.TypeFor[ixUnsupported](), `"length:10" is not supported`},
+		{reflect.TypeFor[ixUnsupported](), `"collate:nocase" is not supported`},
 		{reflect.TypeFor[ixUnsupportedSort](), "sort order"},
 		{reflect.TypeFor[ixDupColumn](), "listed twice"},
 	}
@@ -507,14 +507,14 @@ func TestCanonicalSQLPostgresTypeForms(t *testing.T) {
 }
 
 func TestLiveRowsKeys(t *testing.T) {
-	cols, scope, ok := liveRowsKeys([]string{
+	cols, prefix, scope, ok := liveRowsKeys([]string{
 		"(case when (`deleted_at` is null) then `a` else NULL end)",
-		"(case when (`deleted_at` is null) then `b` else NULL end)",
+		"(case when (`deleted_at` is null) then left(`b`,10) else NULL end)",
 	}, foldAll)
-	if !ok || scope != "deleted_at" || !reflect.DeepEqual(cols, []string{"a", "b"}) {
-		t.Errorf("liveRowsKeys = %v, %q, %v", cols, scope, ok)
+	if !ok || scope != "deleted_at" || !reflect.DeepEqual(cols, []string{"a", "b"}) || !reflect.DeepEqual(prefix, []int{0, 10}) {
+		t.Errorf("liveRowsKeys = %v, %v, %q, %v", cols, prefix, scope, ok)
 	}
-	if _, _, ok := liveRowsKeys([]string{"lower(`name`)"}, foldAll); ok {
+	if _, _, _, ok := liveRowsKeys([]string{"lower(`name`)"}, foldAll); ok {
 		t.Error("an arbitrary expression must not decode")
 	}
 }

@@ -672,7 +672,7 @@ func (d mysqlDialect) Features() dialect.Feature {
 		dialect.FeatCreateTableIfNotExists | dialect.FeatRecursiveKeyword | dialect.FeatDropIndexOnTable |
 		dialect.FeatAddColumnKeyword | dialect.FeatOffsetRequiresLimit |
 		dialect.FeatHashComment | dialect.FeatExecutableComment | dialect.FeatAlterTableIndexes |
-		dialect.FeatCompoundRowLock | dialect.FeatIntegerAvgIsDecimal
+		dialect.FeatCompoundRowLock | dialect.FeatIntegerAvgIsDecimal | dialect.FeatIndexPrefixLength
 	if !d.NoFunctionalIndexes {
 		f |= dialect.FeatFunctionalIndex
 	}
@@ -830,7 +830,7 @@ func (d mysqlDialect) IndexDefinitionsQuery(table string) string {
 	CASE WHEN collation = 'D' THEN 1 ELSE 0 END AS descending,
 	CASE WHEN index_type IN ('BTREE', 'HASH') THEN CONCAT('(', sub_part, ')') END AS opts, NULL AS kind, NULL AS tail,
 	CASE WHEN index_type NOT IN ('BTREE', 'HASH') THEN CONCAT(index_type, ' index type') END AS lost,
-	CASE WHEN non_unique = 0 THEN CONCAT('prefix length ', column_name, '(', sub_part, ')') END AS rules
+	NULL AS rules
 FROM information_schema.statistics
 WHERE table_schema = DATABASE() AND table_name = ` + mysqlLit(table) + ` AND index_name <> 'PRIMARY'
 ORDER BY index_name, seq_in_index`

@@ -7,14 +7,14 @@ models.go:25:12: field type gorm.DeletedAt rewritten to sql.NullTime (ensure the
 models.go:35:2: replace embedded gorm.Model with explicit fields: ID int64; CreatedAt time.Time `orm:"created_at,autocreatetime"`; UpdatedAt time.Time `orm:"updated_at,autoupdatetime"`; DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
 models.go:36:2: kept the gorm tag on Price: its type:, default: values contain commas, which the comma-separated orm tag can't carry
 models.go:37:2: dropped gorm tag key "type:decimal(10,2)": its value contains a comma, which the comma-separated orm tag can't carry (declare it in a migration)
-models.go:37:2: dropped unsupported gorm index option "length:3" (declare that index in a migration)
+models.go:37:2: dropped unsupported gorm index option "collate:nocase" (declare that index in a migration)
 models.go:38:2: kept the gorm tag on Kind: its check: value contains a comma, which the comma-separated orm tag can't carry
 models.go:39:2: dropped the check constraint name "age_ok": the orm tag declares an unnamed CHECK
 models.go:40:2: kept the gorm tag on Live: its where: index predicate has no orm-tag form
 models.go:41:2: dropped unsupported gorm index option "class:FULLTEXT" (declare that index in a migration)
 models.go:42:2: Made: dropped the unit of autocreatetime:milli: gorm ignores it on a time field, and orm rejects it there
 models.go:44:2: kept the gorm tag on Once: its create-only write permission has no orm-tag form
-models.go:45:2: dropped unsupported gorm index option "length:3" (declare that index in a migration)
+models.go:45:2: dropped unsupported gorm index option "collate:nocase" (declare that index in a migration)
 models.go:45:2: gorm's <-:create is written on create only; the orm tag has no create-only form, so the ported field is written on create and update
 models.go:47:2: gorm neither reads nor writes a field tagged ->:false that no <- makes writable; ported as readonly,writeonly (add <- to the gorm tag before porting to have it written)
 models.go:52:2: dropped unsupported gorm tag key "-:sometimes"

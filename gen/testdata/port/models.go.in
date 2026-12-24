@@ -34,7 +34,7 @@ type Role struct {
 type Rule struct {
 	gorm.Model
 	Price   float64   `gorm:"type:decimal(10,2);default:'a,b'"`
-	Total   float64   `gorm:"type:decimal(10,2);index:idx_total,length:3"`
+	Total   float64   `gorm:"type:decimal(10,2);index:idx_total,collate:nocase"`
 	Kind    Kind      `gorm:"check:kind_ok,kind IN ('a','b')"`
 	Age     int       `gorm:"check:age_ok,age > 0;default:1;notNull"`
 	Live    string    `gorm:"uniqueIndex:idx_live,where:gone IS NULL"`
@@ -42,7 +42,7 @@ type Rule struct {
 	Made    time.Time `gorm:"autoCreateTime:milli"`
 	Edited  time.Time `gorm:"autoUpdateTime"`
 	Once    string    `gorm:"<-:create"`
-	OnceIdx string    `gorm:"<-:create;index:idx_once,length:3"`
+	OnceIdx string    `gorm:"<-:create;index:idx_once,collate:nocase"`
 	Read    string    `gorm:"->"`
 	Hidden  string    `gorm:"->:false"`
 	Write   string    `gorm:"->:false;<-"`

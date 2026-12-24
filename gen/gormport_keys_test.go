@@ -28,18 +28,23 @@ func TestPortGormIndexOptions(t *testing.T) {
 		}
 	}
 	for v, want := range map[string]string{
-		"ix,priority:2":              "index:ix:2",
-		"ix,Unique":                  "uniqueindex:ix",
-		"ix,class:unique,priority:1": "uniqueindex:ix:1",
-		",unique":                    "unique",
-		"":                           "index",
-		"ix,sort:DESC":               "index:ix:desc",
-		"ix,priority:2,sort:desc":    "index:ix:2:desc",
-		"ix,unique,sort:desc":        "uniqueindex:ix:desc",
-		",sort:desc":                 "index::desc",
-		",sort:desc,unique":          "uniqueindex::desc",
-		",sort:asc,priority:3":       "index",
-		",sort:desc,priority:3":      "index::desc",
+		"ix,priority:2":                     "index:ix:2",
+		"ix,Unique":                         "uniqueindex:ix",
+		"ix,class:unique,priority:1":        "uniqueindex:ix:1",
+		",unique":                           "unique",
+		"":                                  "index",
+		"ix,sort:DESC":                      "index:ix:desc",
+		"ix,priority:2,sort:desc":           "index:ix:2:desc",
+		"ix,unique,sort:desc":               "uniqueindex:ix:desc",
+		",sort:desc":                        "index::desc",
+		",sort:desc,unique":                 "uniqueindex::desc",
+		",sort:asc,priority:3":              "index",
+		",sort:desc,priority:3":             "index::desc",
+		"ix,length:10":                      "index:ix:length=10",
+		"ix,length:0":                       "index:ix",
+		",length:10":                        "index::length=10",
+		",unique,length:10":                 "uniqueindex::length=10",
+		"ix,length:10,priority:2,sort:desc": "index:ix:2:desc:length=10",
 	} {
 		if got, dropped := portGormIndex(false, v); got != want || len(dropped) > 0 {
 			t.Errorf("portGormIndex(%q) = %q, %q; want %q", v, got, dropped, want)
@@ -50,8 +55,8 @@ func TestPortGormIndexOptions(t *testing.T) {
 	if r := gormTagKept("index:ix,WHERE:a > 0"); r == "" {
 		t.Error("a where: predicate does not keep the gorm tag")
 	}
-	if r := gormTagKept("index:ix,where:a > 0,length:10"); r != "" {
-		t.Errorf("a length option keeps the gorm tag: %s", r)
+	if r := gormTagKept("index:ix,where:a > 0,collate:nocase"); r != "" {
+		t.Errorf("a collate option keeps the gorm tag: %s", r)
 	}
 }
 
