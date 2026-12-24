@@ -32,7 +32,7 @@ func (Post) TableName() string { return "posts" }
 
 An unexported field is ignored, except an anonymous embed of an unexported struct type, which flattens like any [embed](#embedded-structs). To skip an exported field, tag it `orm:"-"` (or `db:"-"`, or `gorm:"-"`).
 
-A field reads a `NULL` only when its Go type can hold one: a pointer, a slice, a map, a `sql.Null` type or another `Scanner`. A `NULL` in the column of a plain `string`, `int64`, `bool` or `time.Time` is an error, and so is one in the column of a struct or another plain value stored through a [codec](field-codecs.md#notes), so "unknown" is never mistaken for a value. A column is nullable unless its field is tagged `notnull` (or is a key), so for a column whose rows may hold `NULL`, existing rows of a table that gains the column included, use `*bool` or `sql.NullBool`, or give the field `notnull` and a `default:`.
+A field reads a `NULL` only when its Go type can hold one: a pointer, a slice, a map, a `sql.Null` type or another `Scanner`. A byte slice of any type, `[]byte`, `net.IP`, `net.HardwareAddr`, `json.RawMessage` or a `type Blob []byte` of your own, reads `NULL` as the nil slice on every backend. A `NULL` in the column of a plain `string`, `int64`, `bool` or `time.Time` is an error, and so is one in the column of a struct or another plain value stored through a [codec](field-codecs.md#notes), so "unknown" is never mistaken for a value. A column is nullable unless its field is tagged `notnull` (or is a key), so for a column whose rows may hold `NULL`, existing rows of a table that gains the column included, use `*bool` or `sql.NullBool`, or give the field `notnull` and a `default:`.
 
 ## Struct fields: column or association
 

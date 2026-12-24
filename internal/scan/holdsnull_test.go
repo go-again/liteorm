@@ -2,9 +2,13 @@ package scan
 
 import (
 	"database/sql"
+	"encoding/json"
+	"net"
 	"testing"
 	"time"
 )
+
+type namedBlob []byte
 
 type nullKinds struct {
 	ID     int64
@@ -15,6 +19,10 @@ type nullKinds struct {
 	Email  sql.NullString
 	Score  sql.Null[float64]
 	Blob   []byte
+	IP     net.IP
+	MAC    net.HardwareAddr
+	Doc    json.RawMessage
+	Named  namedBlob
 	Active bool
 	Tags   []string `orm:"tags,codec:json"`
 	Secret string   `orm:"secret,writeonly"`
@@ -32,11 +40,12 @@ type nullKinds struct {
 }
 
 // TestHoldsNull: a field with a codec holds NULL when its type has a value for it,
-// as one without does.
+// as one without does; a byte slice of any type holds it as the nil slice.
 func TestHoldsNull(t *testing.T) {
 	for col, want := range map[string]bool{
 		"id": false, "name": false, "age": false, "at": false,
 		"nick": true, "email": true, "score": true, "blob": true, "active": false,
+		"ip": true, "mac": true, "doc": true, "named": true,
 		"tags": true, "secret": true, "no_such_column": true,
 		"point": false, "pair": false, "seen": false, "own": false,
 		"point_ptr": true, "attrs": true, "any": true, "wrapped": true, "set": true,
