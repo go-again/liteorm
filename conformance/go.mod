@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/golang-sql/civil v0.0.0-20220223132316-b832511892a9
 	github.com/microsoft/go-mssqldb v1.12.0
-	gosqlite.org v0.16.1
+	gosqlite.org v0.17.0
 	liteorm.org v0.15.0
 	liteorm.org/dialect/mssql v0.15.0
 	liteorm.org/dialect/mysql v0.15.0
@@ -33,8 +33,8 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
-	gosqlite.org/blobstore v0.16.1 // indirect
-	gosqlite.org/vfs/crypto v0.16.1 // indirect
+	gosqlite.org/blobstore v0.17.0 // indirect
+	gosqlite.org/vfs/crypto v0.17.0 // indirect
 	lukechampine.com/adiantum v1.1.1 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect

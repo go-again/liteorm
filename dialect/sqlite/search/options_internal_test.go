@@ -13,7 +13,7 @@ func TestVectorOptions(t *testing.T) {
 	metrics := map[dialect.VectorMetric]vec.Metric{
 		dialect.VectorMetricL2:      vec.L2,
 		dialect.VectorMetricCosine:  vec.Cosine,
-		dialect.VectorMetricL1:      vec.Dot, // gosqlite/vec's name for L1
+		dialect.VectorMetricL1:      vec.L1,
 		dialect.VectorMetricHamming: vec.Hamming,
 	}
 	for m, want := range metrics {

@@ -52,8 +52,8 @@ const (
 	Hamming = dialect.VectorMetricHamming
 )
 
-// vecMetrics maps each Metric to its gosqlite/vec form, which spells L1 as Dot.
-var vecMetrics = map[Metric]vec.Metric{L2: vec.L2, Cosine: vec.Cosine, L1: vec.Dot, Hamming: vec.Hamming}
+// vecMetrics maps each Metric to its gosqlite/vec form.
+var vecMetrics = map[Metric]vec.Metric{L2: vec.L2, Cosine: vec.Cosine, L1: vec.L1, Hamming: vec.Hamming}
 
 // vecMetric converts m to its gosqlite/vec form; a value outside the set is an
 // error.
