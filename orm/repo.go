@@ -355,8 +355,8 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope deletedScope, alias
 // belongs-to field that is set while its foreign key is zero. The error comes before
 // any SQL and names the field; after a Before hook that set the field, it comes
 // before the INSERT. Omit(field) inserts the row without it, as does a Select. The
-// rule is the same for every insert: Upsert, CreateInBatches, and Save and
-// FirstOrCreate when they insert.
+// rule is the same for Upsert, CreateInBatches, UpsertInBatches, and Save and
+// FirstOrCreate when they insert. CreateWithRelations inserts the related rows too.
 //
 // Every insert stores the column's default for a zero field with OmitZero (see Field)
 // and sets the field to it. A default only the server can compute is left out of the

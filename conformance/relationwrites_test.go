@@ -57,9 +57,12 @@ func TestInsertWithRelations(t *testing.T) {
 				"Save":            posts.Save(ctx, withComments("a")),
 				"Upsert":          posts.Upsert(ctx, withComments("a"), oc),
 				"CreateInBatches": posts.CreateInBatches(ctx, []*rwcPost{{Title: "b"}, withComments("a")}, 1),
+				"UpsertInBatches": posts.UpsertInBatches(ctx, []*rwcPost{{Title: "b"}, withComments("a")}, oc, 1),
 			} {
 				if err == nil || !strings.Contains(err.Error(), "leave the field out with Omit(") {
 					t.Errorf("%s: err = %v", verb, err)
+				} else if works := verb != "belongs-to"; strings.Contains(err.Error(), "CreateWithRelations") != works {
+					t.Errorf("%s: err = %v; want it to name CreateWithRelations: %v", verb, err, works)
 				}
 			}
 			if n, err := posts.Count(ctx); err != nil || n != 0 {
@@ -88,6 +91,17 @@ func TestInsertWithRelations(t *testing.T) {
 			got, err := posts.Find(ctx)
 			if err != nil || len(got) != 1 || got[0].Title != "changed" || got[0].AuthorID != ada.ID {
 				t.Errorf("rows %+v, %v", got, err)
+			}
+
+			// The keys of a model without gorm tags are the database's to assign, those of
+			// the related rows too.
+			graph := &rwcPost{ID: 5000, Title: "graph", AuthorID: ada.ID, Author: &ada, Comments: []rwcComment{{ID: 6000, PostID: 7000}}}
+			if err := posts.CreateWithRelations(ctx, graph); err != nil {
+				t.Fatal(err)
+			}
+			comments, err := orm.NewRepo[rwcComment](db).Find(ctx)
+			if err != nil || len(comments) != 1 || comments[0] != graph.Comments[0] || comments[0].PostID != graph.ID || graph.ID == 5000 || comments[0].ID == 6000 {
+				t.Errorf("comments %+v, %v; structs %+v", comments, err, graph)
 			}
 		})
 	}

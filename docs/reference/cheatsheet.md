@@ -69,7 +69,7 @@ Every tag option is in [the tag grammar](../guides/declaring-models.md#the-tag-g
 
 | Group | Methods |
 | --- | --- |
-| Create | `Create` · `CreateInBatches(vs, n)` |
+| Create | `Create` · `CreateInBatches(vs, n)` · `CreateWithRelations(v)` (with the rows in its has-many, has-one and many-to-many fields) |
 | Insert-or-update | `Save` (by identity) · `Upsert(v, query.OnConflict(...).DoUpdate(...))` or `.DoNothing()` or `.Set(assignments...)` · `UpsertInBatches(vs, oc, n)` · `FirstOrCreate(v, conds...)` · `FirstOrInit(v, conds...)` (no write) |
 | Read by key | `Get(keys...)` (→ `ErrNoRows`) · `GetByKeys(keys...)` (batch, single-PK) |
 | Read (scoped) | `Find` · `First` · `Count` · `Exists` · `FindInBatches(n, fn)` |

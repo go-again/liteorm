@@ -11,7 +11,8 @@ The gotchas that trip people up, with the fix.
 
 - **No lazy loading.** Accessing `post.Comments` without first calling `orm.Load` gives a zero/empty value, not the rows. Load explicitly: `orm.Load[Post, Comment](ctx, sess, posts, "Comments")`. It is N+1-safe — exactly one query per call regardless of parent count.
 - **Nested eager load uses a dotted path.** `orm.LoadPath[Post](ctx, sess, posts, "Author.Company")` (or `Preloader.With("A.B")`) walks it in one call — one batched query per segment, still N+1-safe. A single `orm.Load` loads just one relation level.
-- **Inserts don't cascade, and say so.** `Create` with a filled `post.Comments` (or `post.Author` with `AuthorID` zero) is an error naming the field: create those rows yourself and use `repo.Omit("Comments").Create(ctx, &post)`.
+- **Inserts don't cascade, and say so.** `Create` with a filled `post.Comments` (or `post.Author` with `AuthorID` zero) is an error naming the field: use `repo.CreateWithRelations(ctx, &post)`, or create those rows yourself and use `repo.Omit("Comments").Create(ctx, &post)`. A belongs-to is never created for you.
+- **Don't retry with structs from a rolled-back transaction.** They keep the keys they were given, so in `CreateWithRelations` a many-to-many target that was new now stands for an existing row and fails with `ErrNoRows`. Build the values inside the `TransactionRetry` callback.
 - **`orm.Attach` for m2m links** — inserting into a join table is a separate call; `Load` reads, `Attach` writes.
 
 ## Keys

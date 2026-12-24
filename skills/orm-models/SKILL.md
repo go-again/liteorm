@@ -64,6 +64,7 @@ repo := orm.NewRepo[Post](sess)
 | Method | Notes |
 | --- | --- |
 | `Create(ctx, *v)` | Insert; fires Before/AfterCreate; stamps autoCreate/autoUpdate times; PK read back. |
+| `CreateWithRelations(ctx, *v)` | Insert `v` and the rows in its has-many/has-one/m2m fields; see Associations. |
 | `Get(ctx, id)` | By PK, honoring the soft-delete scope and every Where/Filter/Scopes on the view (not its OrderBy/Limit/Offset); `ErrNoRows` if missing or out of view. Composite key: one value per column, `Get(ctx, a, b)`. |
 | `GetByKeys(ctx, keys...)` | Batch get by a list of primary keys (one `WHERE pk IN (...)`); honors the soft-delete scope and every Where/Filter/Scopes (not OrderBy/Limit/Offset); single-PK only. |
 | `Find(ctx)` | All rows in the current scope. |
@@ -129,7 +130,17 @@ _ = orm.LoadPath[Category](ctx, sess, roots, "Children.Children") // bounded-dep
 
 A self-referential segment may repeat; depth equals the number of segments (no unbounded recursion). An unknown segment is a hard error. `LoadPath(ctx, sess, roots, path, orm.LoadIncludeDeleted())` and `Preloader.With(path, orm.LoadIncludeDeleted())` include deleted rows at every segment; `LoadWhere`/`LoadOrderBy` are rejected by `LoadPath` (use `Load` for one filtered level).
 
-An insert (`Create`, `Upsert`, `CreateInBatches`, `Save`/`FirstOrCreate` when they insert) writes one row and refuses, before any SQL, a model with a non-empty has-many/has-one/m2m field or a belongs-to struct whose foreign key is zero: write those rows yourself in a transaction and call `repo.Omit("Comments").Create(...)`. A `Select` scope and every update skip the check.
+An insert (`Create`, `Upsert`, `CreateInBatches`, `Save`/`FirstOrCreate` when they insert) writes one row and refuses, before any SQL, a model with a non-empty has-many/has-one/m2m field or a belongs-to struct whose foreign key is zero.
+
+`repo.CreateWithRelations(ctx, &post)` inserts a **new** row with everything in its has-many/has-one/m2m fields, down to the leaves, in one transaction, and fills FKs and keys. It only inserts:
+
+- has-many/has-one child: always inserted; a set key that is taken is `ErrUnique`.
+- m2m target: zero key → inserted + linked; set key → linked only, must exist (`ErrNoRows`), its other fields ignored.
+- belongs-to: not followed; set its foreign key first.
+- `Omit` takes columns/relations of the root only; `Select` is an error. One statement per row, so use `Omit` + `CreateInBatches` for long lists.
+- In a caller's transaction the structs keep their keys after a rollback: under `TransactionRetry` build them inside the callback.
+
+Otherwise write the rows yourself in a transaction and call `repo.Omit("Comments").Create(...)`. A `Select` scope and every update skip the check.
 
 Write a relation whose FK is not on the owner (has-many, has-one, or many-to-many) with the `orm.Assoc` handle — never cascade-saves, links by existing PKs:
 

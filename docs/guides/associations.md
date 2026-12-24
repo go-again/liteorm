@@ -177,24 +177,63 @@ When you'd rather drive the levels yourself, chain single `Load` calls off the s
 
 ## Writing associations
 
-A write saves one row, never the graph behind it. So that related values are not lost silently, an insert refuses a model whose relation fields hold something it would leave out: a has-many, has-one (polymorphic ones too) or many-to-many field that is not empty, or a belongs-to struct that is set while its foreign key is zero. The error comes before any SQL and names the field. Write the rows yourself, in one [transaction](transactions.md), and tell the insert to leave the field alone with `Omit`:
+A write saves one row, never the graph behind it. So that related values are not lost silently, an insert refuses a model whose relation fields hold something it would leave out: a has-many, has-one (polymorphic ones too) or many-to-many field that is not empty, or a belongs-to struct that is set while its foreign key is zero. The error comes before any SQL and names the field.
+
+### Creating a row with its related rows
+
+`CreateWithRelations` inserts a new row together with the rows its has-many, has-one and many-to-many fields hold, then those of their fields, down to the leaves:
+
+```go
+post := Post{
+	AuthorID: ada.ID,
+	Title:    "Hello",
+	Slug:     "hello",
+	Tags:     []Tag{{ID: goTag.ID}, {Name: "new"}},     // links the first, creates and links the second
+	Comments: []Comment{{Body: "First"}, {Body: "Me too"}}, // creates both, with PostID set
+}
+err := orm.NewRepo[Post](db).CreateWithRelations(ctx, &post)
+```
+
+It runs in one transaction, fills in the foreign keys (and the type column of a polymorphic relation), and leaves the new keys in the structs on every backend. It only ever inserts: no existing row is changed, skipped or taken from another owner.
+
+| Field | Zero key | Set key |
+| --- | --- | --- |
+| has-many, has-one | inserted with a generated key | inserted as [`Create` writes a set key](conventions.md#setting-the-key-of-a-new-row); one that is taken is `liteorm.ErrUnique` |
+| many-to-many | inserted, then linked | linked only: the row must exist, soft-deleted or not, or the error matches `liteorm.ErrNoRows`. The struct's other fields are neither written nor looked at |
+| belongs-to | not followed | not followed. A struct that is set while its foreign key is zero is an error, unless that key is the one the owner fills in |
+
+- **Order.** The rows go level by level: the owner, all its children, then theirs, each level in the order of the fields. A row that refers to a sibling of its parent, by a key you set, therefore finds it written. Junction rows come last.
+- **Hooks.** The create [hooks](hooks.md) and the automatic times run for each inserted row, just before and after its own statement: a `Before*` hook sees the foreign key of its owner, and an `After*` hook runs before the row's children exist. Linked rows fire none.
+- **Errors** name the row, as in `Post.Comments[1]`, and wrap the database's error. A nil element, a has-many or has-one child with two owners, and a foreign key that can't hold the owner's key are errors before any SQL.
+- **Shared pointers.** A many-to-many target reached twice through one pointer is inserted once and linked each time, so graphs that point back at their owner work. Two structs with equal content are two rows.
+- **`Omit`** leaves out columns and relations of the model itself; those of the related rows can't be named. `Select` is an error.
+- **Search indexes.** A related row's hook-synced [search index](sqlite-search.md#how-writes-stay-in-sync) is written with it, in the same transaction.
+
+Every row takes a statement of its own. For a long list, name the field in `Omit` and insert it with `CreateInBatches`; `CreateWithRelations` has no version for a slice of owners either, so loop in a transaction.
+
+When the call fails on a `*liteorm.DB`, no row is written and the structs get their old keys back. In your own transaction your rollback decides, and the structs keep the keys they were given, as with `Create`. **So don't reuse them in a retry**: a tag that was inserted before the rollback now has a key, stands for an existing row and fails with `liteorm.ErrNoRows`. Under `TransactionRetry`, build the values inside the callback.
+
+### Writing the rows yourself
+
+To update or move related rows, or to insert them in batches, write each side on its own in one [transaction](transactions.md), and tell the insert to leave the field alone with `Omit`:
 
 ```go
 err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 	if err := orm.NewRepo[Post](tx).Omit("Comments").Create(ctx, &post); err != nil {
 		return err
 	}
+	comments := make([]*Comment, len(post.Comments))
 	for i := range post.Comments {
 		post.Comments[i].PostID = post.ID
-		if err := orm.NewRepo[Comment](tx).Create(ctx, &post.Comments[i]); err != nil {
-			return err
-		}
+		comments[i] = &post.Comments[i]
 	}
-	return nil
+	return orm.NewRepo[Comment](tx).CreateInBatches(ctx, comments, 500)
 })
 ```
 
-The rule holds for `Create`, `Upsert`, `CreateInBatches`, and `Save` and `FirstOrCreate` when they insert. It is checked again after the `Before*` [hooks](hooks.md), which may set a field; those that ran SQL have run it by then. A belongs-to struct whose foreign key is set is fine: only the key is written. A write narrowed with `Select` says which columns it writes, so it isn't checked. `Update` and `Updates` never raise the error: a model loaded with its relations is saved as it is.
+The refusal holds for `Create`, `Upsert`, `CreateInBatches`, `UpsertInBatches`, and `Save` and `FirstOrCreate` when they insert. It is checked again after the `Before*` [hooks](hooks.md), which may set a field; those that ran SQL have run it by then. A belongs-to struct whose foreign key is set is fine: only the key is written. A write narrowed with `Select` says which columns it writes, so it isn't checked. `Update` and `Updates` never raise the error: a model loaded with its relations is saved as it is.
+
+### Linking existing rows
 
 `orm.Assoc[Owner, Target](sess, fieldName, &owner)` opens a typed write handle over any relation whose foreign key is *not* on the owner — has-many, has-one, or many-to-many — with the operations you'd reach for: `Append`, `Delete`, `Replace`, `Clear`, and `Count`. Create the rows on both sides first (so they have primary keys); the handle links them, it never cascade-saves a graph. `Append`, `Replace` and `orm.Attach` check this before they write anything: a nil owner or target, or one whose key is still zero, is an error naming the association (and the target's position), and no target in the call is linked (`Replace` leaves the existing links in place).
 

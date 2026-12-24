@@ -21,6 +21,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 | --- | --- |
 | `Create` | the create set |
 | `CreateInBatches` | the create set, for every row: each batch runs every row's `Before*` hooks, then one multi-row `INSERT`, then every row's `After*` hooks; on a `*liteorm.DB` a call of several batches runs in one transaction, so a hook error rolls back every batch |
+| `CreateWithRelations` | the create set, for each row it inserts, around that row's own `INSERT`: the owner's `After*` hooks run before its children are written. None for a many-to-many target it only links |
 | `Upsert` | the create set, whether the row was inserted or updated (it is one statement) |
 | `UpsertInBatches` | the create set, for every row, as `CreateInBatches`; a generated key isn't read back, so an `After*` hook sees the key the element had |
 | `Save` | the set of the write it runs: the create set when it inserts, the update set when it updates |
@@ -55,7 +56,7 @@ Declare hooks on a pointer receiver, as above. A method on the value receiver (`
 
 - `ev.Model` — the typed `*T` being operated on. Mutate it in a `Before*` hook to change what gets persisted (the slug example above), or read it in an `After*` / `AfterFind` hook.
 - `ev.Sess` — the executing `liteorm.Session`. When the write runs inside a transaction, this is that transaction, so anything you do through it commits or rolls back atomically with the write — see [transactions](transactions.md).
-- `ev.Columns` — on the create and update paths (`Create`, `CreateInBatches`, `Upsert`, `UpsertInBatches`, `Update`, `Updates`, `Save`, and `Restore`, where it is the soft-delete column followed by any `autoupdatetime` columns), the resolved set of columns the write touches (after any `Select`/`Omit`); nil on read and delete hooks. It is advisory: changing it doesn't change which columns are written. An audit hook can record exactly which columns changed without diffing the row by hand.
+- `ev.Columns` — on the create and update paths (`Create`, `CreateInBatches`, `CreateWithRelations`, `Upsert`, `UpsertInBatches`, `Update`, `Updates`, `Save`, and `Restore`, where it is the soft-delete column followed by any `autoupdatetime` columns), the resolved set of columns the write touches (after any `Select`/`Omit`); nil on read and delete hooks. It is advisory: changing it doesn't change which columns are written. An audit hook can record exactly which columns changed without diffing the row by hand.
 
 ```go
 func (p *Post) AfterCreate(ctx context.Context, ev *orm.Event[Post]) error {

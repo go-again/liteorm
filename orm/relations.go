@@ -392,7 +392,7 @@ func (r *Repo[T]) checkRelations(verb string, s *Schema, v *T) error {
 		}
 		field := s.Type.Name() + "." + rel.GoName
 		if rel.Kind != RelBelongsTo {
-			return fmt.Errorf("orm: %s: %s (%s) is set, but an insert writes no related rows: create them on their own and link them, or leave the field out with Omit(%q)",
+			return fmt.Errorf("orm: %s: %s (%s) is set, but an insert writes no related rows: CreateWithRelations inserts a new row with them, or create them on their own, link them and leave the field out with Omit(%q)",
 				verb, field, rel.Kind, rel.GoName)
 		}
 		if fk := s.fieldByColumn(rel.OwnerKey); fk != nil && zeroKey(rv, fk) {

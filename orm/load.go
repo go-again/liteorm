@@ -228,26 +228,33 @@ func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 	if err != nil {
 		return err
 	}
-	cols := []string{rel.OwnerFK, rel.TargetFK}
 	owners, keys := markLink[P, C](d, rel, ownerKey, keys)
 	return atomically(ctx, sess, len(keys) > 1, func(sess liteorm.Session) error {
-		for _, tk := range keys {
-			ins := sqlgen.Insert{
-				Table:      rel.JoinTable,
-				Columns:    cols,
-				Rows:       [][]any{{owners[0], tk}},
-				OnConflict: &sqlgen.Conflict{Columns: cols, Action: sqlgen.ConflictDoNothing},
-			}
-			q, args, err := ins.Build(d)
-			if err != nil {
-				return err
-			}
-			if _, err := sess.ExecContext(ctx, q, args...); err != nil {
+		for _, key := range keys {
+			if err := insertLink(ctx, sess, rel, owners[0], key); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// insertLink inserts the row of the many-to-many relation rel that links the keys owner
+// and target, unless there is one.
+func insertLink(ctx context.Context, sess liteorm.Session, rel *Relation, owner, target any) error {
+	cols := []string{rel.OwnerFK, rel.TargetFK}
+	ins := sqlgen.Insert{
+		Table:      rel.JoinTable,
+		Columns:    cols,
+		Rows:       [][]any{{owner, target}},
+		OnConflict: &sqlgen.Conflict{Columns: cols, Action: sqlgen.ConflictDoNothing},
+	}
+	q, args, err := ins.Build(sess.Dialect())
+	if err != nil {
+		return err
+	}
+	_, err = sess.ExecContext(ctx, q, args...)
+	return err
 }
 
 // Detach removes many-to-many links from owner to each target. Removing a link

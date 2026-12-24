@@ -3,9 +3,11 @@ package orm
 import (
 	"context"
 	"reflect"
+	"strings"
 	"sync"
 
 	liteorm "liteorm.org"
+	"liteorm.org/internal/scan"
 )
 
 // Event is the handle passed to a hook: the executing session and the typed
@@ -16,8 +18,8 @@ type Event[T any] struct {
 	Model *T              // the model being written or read; a Before hook's changes to it are written
 	// Columns is the set of columns the write touches — the resolved write set
 	// after any Select/Omit. It is populated on the create and update paths
-	// (Create, Update, Upsert, CreateInBatches, UpsertInBatches, and Restore's soft-delete column
-	// followed by its autoupdatetime columns) so a hook can see what is being
+	// (Create, Update, Upsert, CreateInBatches, UpsertInBatches, CreateWithRelations, and
+	// Restore's soft-delete column followed by its autoupdatetime columns) so a hook can see what is being
 	// written, and is nil on read and delete hooks. It is read-only advisory:
 	// mutating it does not change which columns are written.
 	Columns []string
@@ -39,7 +41,8 @@ type Event[T any] struct {
 // hydrates a row, on the orm repository read paths.
 type (
 	// BeforeCreateHook fires before a row is inserted (Create, CreateInBatches,
-	// Upsert, UpsertInBatches, and the insert of Save and FirstOrCreate), after BeforeSave.
+	// CreateWithRelations, Upsert, UpsertInBatches, and the insert of Save and
+	// FirstOrCreate), after BeforeSave.
 	BeforeCreateHook[T any] interface {
 		BeforeCreate(ctx context.Context, ev *Event[T]) error
 	}
@@ -203,4 +206,82 @@ func fireAfterDelete[T any](ctx context.Context, ev *Event[T]) error {
 		return nil
 	}
 	return any(ev.Model).(AfterDeleteHook[T]).AfterDelete(ctx, ev)
+}
+
+// createHooks are the create hooks of a model type known only at runtime. A hook the
+// model doesn't have is nil.
+type createHooks struct {
+	event                                            reflect.Type // the model's Event, nil without a hook
+	beforeSave, beforeCreate, afterCreate, afterSave reflect.Value
+}
+
+var createHookCache scan.GenCache[reflect.Type, createHooks]
+
+// createHooksOf returns the create hooks of the model type t: the methods of *t that
+// implement BeforeCreateHook[t] and its siblings.
+func createHooksOf(t reflect.Type) createHooks {
+	return createHookCache.Get(t, func() (h createHooks) {
+		pt := reflect.PointerTo(t)
+		hook := func(m reflect.Method, ok bool) reflect.Value {
+			if !ok || !isHook(m.Type, pt) {
+				return reflect.Value{}
+			}
+			h.event = m.Type.In(2).Elem()
+			return m.Func
+		}
+		// The names are constants, so that the linker still drops the methods nothing calls.
+		h.beforeSave = hook(pt.MethodByName("BeforeSave"))
+		h.beforeCreate = hook(pt.MethodByName("BeforeCreate"))
+		h.afterCreate = hook(pt.MethodByName("AfterCreate"))
+		h.afterSave = hook(pt.MethodByName("AfterSave"))
+		return h
+	})
+}
+
+var (
+	contextType  = reflect.TypeFor[context.Context]()
+	errorType    = reflect.TypeFor[error]()
+	eventPkgPath = reflect.TypeFor[Event[struct{}]]().PkgPath()
+)
+
+// isHook reports whether m, the type of a method of model with its receiver, is
+// func(model, context.Context, *Event[T]) error, where model is *T. The event of a
+// method promoted from an embedded struct is that struct's, so it is no hook of model.
+func isHook(m, model reflect.Type) bool {
+	if m.NumIn() != 3 || m.NumOut() != 1 || m.In(1) != contextType || m.Out(0) != errorType || m.In(2).Kind() != reflect.Pointer {
+		return false
+	}
+	ev := m.In(2).Elem()
+	if ev.PkgPath() != eventPkgPath || !strings.HasPrefix(ev.Name(), "Event[") {
+		return false
+	}
+	f, ok := ev.FieldByName("Model")
+	return ok && f.Type == model
+}
+
+// newEvent returns the *Event the hooks of an insert of the columns cols of the model
+// value rv get, or the zero Value when the model has none.
+func (h createHooks) newEvent(sess liteorm.Session, rv reflect.Value, cols []string) reflect.Value {
+	if h.event == nil {
+		return reflect.Value{}
+	}
+	ev := reflect.New(h.event)
+	ev.Elem().FieldByName("Sess").Set(reflect.ValueOf(sess))
+	ev.Elem().FieldByName("Model").Set(rv.Addr())
+	ev.Elem().FieldByName("Columns").Set(reflect.ValueOf(cols))
+	return ev
+}
+
+// run calls the ones of hooks that the model has with ev, up to the first error.
+func (h createHooks) run(ctx context.Context, ev reflect.Value, hooks ...reflect.Value) error {
+	for _, hook := range hooks {
+		if !hook.IsValid() {
+			continue
+		}
+		out := hook.Call([]reflect.Value{ev.Elem().FieldByName("Model"), reflect.ValueOf(ctx), ev})
+		if err, _ := reflect.TypeAssert[error](out[0]); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	_ "gosqlite.org/vec"
@@ -151,6 +152,63 @@ func TestSearchSidecarWriteInCallersTransaction(t *testing.T) {
 	}
 	if n := len(atomicRows(t, db)); n != 1 {
 		t.Errorf("after the rollback: %d rows, want 1", n)
+	}
+}
+
+type atomicShelf struct {
+	ID   int64
+	Docs []shelvedDoc `orm:"fk:shelf_id"`
+}
+
+type shelvedDoc struct {
+	ID        int64
+	ShelfID   int64     `orm:"shelf_id"`
+	Embedding []float32 `orm:"-"`
+}
+
+func (shelvedDoc) SearchIndexes() []orm.SearchIndex {
+	return []orm.SearchIndex{orm.VectorIndex("Embedding", 3)}
+}
+
+// TestSearchSidecarCreateWithRelations: the sidecar entry of a related row is written
+// with it, and one that fails leaves no row of the call.
+func TestSearchSidecarCreateWithRelations(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "shelves.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := orm.AutoMigrateAll(ctx, db, []any{atomicShelf{}, shelvedDoc{}}); err != nil {
+		t.Fatal(err)
+	}
+	shelves := orm.NewRepo[atomicShelf](db)
+	shelf := &atomicShelf{Docs: []shelvedDoc{{Embedding: []float32{1, 0, 0}}, {Embedding: []float32{0, 1, 0}}}}
+	if err := shelves.CreateWithRelations(ctx, shelf); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range shelf.Docs {
+		n, err := query.Raw[int](ctx, db, "SELECT count(*) FROM shelved_doc_vec WHERE rowid = ? AND vec_distance_l2(embedding, ?) = 0", d.ID, vblob(d.Embedding...))
+		if err != nil || len(n) != 1 || n[0] != 1 {
+			t.Errorf("doc %d: %v sidecar entries with its embedding, %v; want 1", d.ID, n, err)
+		}
+	}
+
+	if _, err := db.ExecContext(ctx, "DROP TABLE shelved_doc_vec"); err != nil {
+		t.Fatal(err)
+	}
+	lost := &atomicShelf{Docs: []shelvedDoc{{Embedding: []float32{0, 0, 1}}}}
+	if err := shelves.CreateWithRelations(ctx, lost); err == nil || !strings.Contains(err.Error(), "atomicShelf.Docs[0]: ") {
+		t.Errorf("err = %v, want one that names the doc", err)
+	}
+	if lost.ID != 0 || lost.Docs[0].ID != 0 || lost.Docs[0].ShelfID != 0 {
+		t.Errorf("the structs hold keys of rows that were rolled back: %+v", lost)
+	}
+	if n, err := shelves.Count(ctx); err != nil || n != 1 {
+		t.Errorf("%d shelves, %v; want 1", n, err)
+	}
+	if n, err := orm.NewRepo[shelvedDoc](db).Count(ctx); err != nil || n != 2 {
+		t.Errorf("%d docs, %v; want 2", n, err)
 	}
 }
 

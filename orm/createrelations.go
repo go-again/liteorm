@@ -1,0 +1,493 @@
+package orm
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"slices"
+
+	liteorm "liteorm.org"
+	"liteorm.org/internal/scan"
+	"liteorm.org/internal/sqlgen"
+)
+
+// CreateWithRelations inserts v and the rows its relation fields hold: those of the
+// has-many, has-one and many-to-many fields, then those of their fields, down to the
+// leaves. It fills in the foreign keys and links the many-to-many rows, in one
+// transaction.
+//
+// It only ever inserts. No existing row is changed, skipped or taken from another
+// owner:
+//
+//   - A has-many or has-one child is inserted, with its foreign key (and the type
+//     column of a polymorphic one) set to its owner. A key it sets is written as
+//     Create would, so a key that is taken is liteorm.ErrUnique.
+//   - A many-to-many target with a zero key is inserted and linked. One with a set key
+//     is linked only: the row must exist, or the error matches liteorm.ErrNoRows, and
+//     the other fields of the struct are neither written nor looked at.
+//   - A belongs-to is not followed. As with Create, its foreign key must be set.
+//
+// The rows are written level by level: v, all its children, then theirs, each level in
+// the order of the fields. Every row is a statement of its own, so each struct has its
+// key afterwards on every backend, and an error names its row, as in
+// "Flag.Segments[1].Constraints[0]". The create hooks fire for each row inserted, before
+// its children exist, and a Before hook sees the key of its owner. A hook-synced search
+// index (see SyncHooks) of any of the rows is written in the same transaction. For large
+// lists, name the field in Omit and use CreateInBatches.
+//
+// A struct reached twice through the same pointer is one row: a many-to-many target is
+// linked each time, and a second owner for a has-many or has-one child is an error.
+//
+// Omit leaves out columns and relation fields of v; those of its related rows can't be
+// named. Select is an error.
+//
+// On a *liteorm.DB a failure leaves no row written, and the structs get back the primary
+// and foreign keys they had before the call. In a caller's transaction the caller decides
+// what a failure undoes, and the structs keep the keys of the rows inserted, also when the
+// transaction is rolled back later. In a second call such a many-to-many target stands for
+// a row that exists, which it no longer does: build the values inside the callback of a
+// transaction that is retried.
+func (r *Repo[T]) CreateWithRelations(ctx context.Context, v *T) error {
+	const verb = "CreateWithRelations"
+	if err := nilModel(verb, v); err != nil {
+		return err
+	}
+	if len(r.selectCols) > 0 {
+		return fmt.Errorf("orm: %s: Select names the columns of a single row; use Omit to leave out a column or relation of %T", verb, *v)
+	}
+	s, err := r.schema()
+	if err != nil {
+		return err
+	}
+	cols, err := r.createColumns(s)
+	if err != nil {
+		return err
+	}
+	root := &graphRow{rv: reflect.ValueOf(v).Elem(), s: s, cols: cols, path: s.Type.Name()}
+	g := &graphInsert{omit: r.omitCols, root: root, owned: map[structID]bool{}}
+	if err := g.check(); err != nil {
+		return err
+	}
+	err = atomically(ctx, r.sess, true, func(sess liteorm.Session) error {
+		g.sess = sess
+		return g.insert(ctx)
+	})
+	if _, onDB := r.sess.(*liteorm.DB); err != nil && onDB {
+		g.restoreKeys()
+	}
+	return err
+}
+
+// graphInsert is one CreateWithRelations call: the walk over the rows to insert, and
+// what it has written.
+type graphInsert struct {
+	sess  liteorm.Session
+	omit  []string // the columns and relations of the root to leave out
+	root  *graphRow
+	owned map[structID]bool // the structs that are a has-many or has-one child somewhere
+	saved []savedKey
+}
+
+// structID identifies a struct in memory. A struct shares its address with its first
+// field, so the type is part of it.
+type structID struct {
+	addr uintptr
+	typ  reflect.Type
+}
+
+func idOf(rv reflect.Value) structID { return structID{rv.Addr().Pointer(), rv.Type()} }
+
+// graphRow is a row to insert. rel is the has-many or has-one relation that makes it a
+// child of owner, nil for the root and for a many-to-many target.
+type graphRow struct {
+	rv    reflect.Value
+	s     *Schema
+	cols  []string
+	path  string // where it is, such as Flag.Segments[1]
+	owner *graphRow
+	rel   *Relation
+}
+
+// graphLink is the junction rows of one many-to-many field.
+type graphLink struct {
+	owner   *graphRow
+	rel     *Relation
+	s       *Schema // the target's
+	targets []reflect.Value
+	paths   []string
+}
+
+// savedKey is a key field of a row and its value before the call.
+type savedKey struct {
+	rv    reflect.Value
+	index []int
+	value reflect.Value // invalid when the field sat in a nil embedded pointer
+}
+
+// errf is an error about the row or field at path.
+func (g *graphInsert) errf(path, format string, args ...any) error {
+	return fmt.Errorf("orm: CreateWithRelations: %s: "+format, append([]any{path}, args...)...)
+}
+
+// related returns the structs that the field of rel holds in row, and their paths. A
+// field in Omit, or inside a nil embedded pointer, holds none; a nil element is an error.
+func (g *graphInsert) related(row *graphRow, rel *Relation) (rvs []reflect.Value, paths []string, err error) {
+	if row == g.root && slices.Contains(g.omit, rel.GoName) {
+		return nil, nil, nil
+	}
+	fv, err := row.rv.FieldByIndexErr(rel.Index)
+	if err != nil || !holdsRelated(fv) {
+		return nil, nil, nil
+	}
+	path := row.path + "." + rel.GoName
+	fv = reflect.Indirect(fv)
+	if fv.Kind() != reflect.Slice {
+		return []reflect.Value{fv}, []string{path}, nil
+	}
+	for i := range fv.Len() {
+		at := fmt.Sprintf("%s[%d]", path, i)
+		el := fv.Index(i)
+		if el.Kind() == reflect.Pointer {
+			if el.IsNil() {
+				return nil, nil, g.errf(at, "nil *%s", rel.Target)
+			}
+			el = el.Elem()
+		}
+		rvs, paths = append(rvs, el), append(paths, at)
+	}
+	return rvs, paths, nil
+}
+
+// child is the row for rv, which the field of rel holds in owner at path.
+func (g *graphInsert) child(owner *graphRow, rel *Relation, rv reflect.Value, path string) (*graphRow, error) {
+	s, err := schemaOf(rel.Target)
+	if err != nil {
+		return nil, err
+	}
+	row := &graphRow{rv: rv, s: s, cols: s.CreateColumns(), path: path}
+	if rel.Kind != RelManyToMany {
+		row.owner, row.rel = owner, rel
+	}
+	return row, nil
+}
+
+// check walks the graph as it stands and returns the errors that need no database.
+func (g *graphInsert) check() error {
+	seen := map[structID]bool{idOf(g.root.rv): true}
+	for queue := []*graphRow{g.root}; len(queue) > 0; queue = queue[1:] {
+		row := queue[0]
+		if err := g.checkRow(row); err != nil {
+			return err
+		}
+		for _, rel := range row.s.relations {
+			if rel.Kind == RelBelongsTo {
+				continue
+			}
+			rvs, paths, err := g.related(row, rel)
+			if err != nil {
+				return err
+			}
+			for i, rv := range rvs {
+				child, err := g.child(row, rel, rv, paths[i])
+				if err != nil {
+					return err
+				}
+				id := idOf(rv)
+				if rel.Kind != RelManyToMany {
+					if g.owned[id] || id == idOf(g.root.rv) {
+						return g.errTwice(child)
+					}
+					g.owned[id] = true
+				} else if !zeroKey(rv, child.s.PK) {
+					continue // linked only
+				}
+				if !seen[id] {
+					seen[id] = true
+					queue = append(queue, child)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (g *graphInsert) errTwice(row *graphRow) error {
+	return g.errf(row.path, "this %s is in the graph already, and a row has one owner", row.s.Type.Name())
+}
+
+// checkRow returns an error when inserting row would lose what a field of it says: a
+// belongs-to whose foreign key is zero, or the link to its owner.
+func (g *graphInsert) checkRow(row *graphRow) error {
+	for _, rel := range row.s.relations {
+		if rel.Kind != RelBelongsTo || row.rel != nil && rel.OwnerKey == row.rel.TargetKey {
+			continue // not one, or the foreign key is the one the owner fills in
+		}
+		if held, paths, err := g.related(row, rel); err != nil || len(held) == 0 {
+			continue
+		} else if fk := row.s.fieldByColumn(rel.OwnerKey); fk != nil && zeroKey(row.rv, fk) {
+			return g.errf(paths[0], "a belongs-to is not followed, and its foreign key %s is zero: create the %s first and set %s to its key, or leave the field empty",
+				fk.GoName, rel.Target.Name(), fk.GoName)
+		}
+	}
+	if row.rel == nil {
+		return nil
+	}
+	if !slices.Contains(row.cols, row.rel.TargetKey) {
+		return g.errf(row.path, "an insert doesn't write the foreign key %q of %s", row.rel.TargetKey, row.s.Type.Name())
+	}
+	fk, key := row.s.fieldByColumn(row.rel.TargetKey), ownerKey(row.owner, row.rel)
+	dst := reflect.New(row.s.Type).Elem()
+	if key.IsZero() { // assigned on insert: check that the types fit
+		if key.Kind() == reflect.Pointer {
+			key = reflect.New(key.Type().Elem()).Elem()
+		}
+		if _, valuer := asValuer(key); valuer || key.Kind() == reflect.String {
+			return nil // its zero may be no key at all
+		}
+	}
+	if err := assignKey(allocFieldByIndex(dst, fk.Index), key); err != nil {
+		return g.errf(row.path, "field %s: %w", fk.GoName, err)
+	}
+	return nil
+}
+
+// ownerKey is the key of owner that the relation rel refers to, zero when it sits in a
+// nil embedded pointer.
+func ownerKey(owner *graphRow, rel *Relation) reflect.Value {
+	f := owner.s.fieldByColumn(rel.OwnerKey)
+	fv, err := owner.rv.FieldByIndexErr(f.Index)
+	if err != nil {
+		return reflect.Zero(owner.s.Type.FieldByIndex(f.Index).Type)
+	}
+	return fv
+}
+
+// insert writes the rows level by level, reading the relation fields of each after its
+// hooks have run, and then the junction rows.
+func (g *graphInsert) insert(ctx context.Context) error {
+	var links []*graphLink
+	queued := map[structID]bool{idOf(g.root.rv): true}
+	for queue := []*graphRow{g.root}; len(queue) > 0; {
+		for _, row := range queue {
+			if err := g.insertRow(ctx, row); err != nil {
+				return err
+			}
+		}
+		var next []*graphRow
+		for _, row := range queue {
+			for _, rel := range row.s.relations {
+				if rel.Kind == RelBelongsTo {
+					continue
+				}
+				rvs, paths, err := g.related(row, rel)
+				if err != nil {
+					return err
+				}
+				if len(rvs) == 0 {
+					continue
+				}
+				link := &graphLink{owner: row, rel: rel, targets: rvs, paths: paths}
+				for i, rv := range rvs {
+					child, err := g.child(row, rel, rv, paths[i])
+					if err != nil {
+						return err
+					}
+					link.s = child.s
+					id := idOf(rv)
+					if rel.Kind != RelManyToMany {
+						if queued[id] {
+							return g.errTwice(child)
+						}
+					} else if queued[id] || g.owned[id] || !zeroKey(rv, child.s.PK) {
+						continue // inserted in its own place, or there already
+					}
+					queued[id] = true
+					next = append(next, child)
+				}
+				if rel.Kind == RelManyToMany {
+					links = append(links, link)
+				}
+			}
+		}
+		queue = next
+	}
+	for _, l := range links {
+		if err := g.link(ctx, l, queued); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// insertRow points row at its owner and inserts it between its hooks.
+func (g *graphInsert) insertRow(ctx context.Context, row *graphRow) error {
+	for _, pk := range row.s.PKs {
+		g.saveKey(row.rv, pk)
+	}
+	if row.rel != nil {
+		if err := g.setOwner(row); err != nil {
+			return err
+		}
+	}
+	hooks := createHooksOf(row.s.Type)
+	ev := hooks.newEvent(g.sess, row.rv, row.cols)
+	fail := func(err error) error { return g.errf(row.path, "%w", err) }
+	if err := hooks.run(ctx, ev, hooks.beforeSave, hooks.beforeCreate); err != nil {
+		return fail(err)
+	}
+	if err := g.checkRow(row); err != nil { // a hook may have set a field
+		return err
+	}
+	w, err := newInsertValues(g.sess, row.s, row.rv, row.cols)
+	if err != nil {
+		return fail(err)
+	}
+	if err := insertRow(ctx, g.sess, row.s, row.rv, w, upsert{}); err != nil {
+		return fail(err)
+	}
+	if err := hooks.run(ctx, ev, hooks.afterCreate, hooks.afterSave); err != nil {
+		return fail(err)
+	}
+	if err := syncSearchUpsert(ctx, g.sess, row.rv); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+// setOwner stores the key of row's owner in its foreign key and, for a polymorphic
+// relation, the owner's type.
+func (g *graphInsert) setOwner(row *graphRow) error {
+	key := ownerKey(row.owner, row.rel)
+	if key.IsZero() {
+		return g.errf(row.path, "its owner has a zero %s to refer to", row.owner.s.fieldByColumn(row.rel.OwnerKey).GoName)
+	}
+	set := func(col string, v reflect.Value) error {
+		f := row.s.fieldByColumn(col)
+		g.saveKey(row.rv, f)
+		if err := assignKey(allocFieldByIndex(row.rv, f.Index), v); err != nil {
+			return g.errf(row.path, "field %s: %w", f.GoName, err)
+		}
+		return nil
+	}
+	if err := set(row.rel.TargetKey, key); err != nil {
+		return err
+	}
+	if row.rel.PolymorphicType != "" {
+		return set(row.rel.PolymorphicType, reflect.ValueOf(row.rel.PolymorphicValue))
+	}
+	return nil
+}
+
+// link checks that the targets of l this call didn't insert exist, and inserts the
+// junction rows.
+func (g *graphInsert) link(ctx context.Context, l *graphLink, inserted map[structID]bool) error {
+	keys := make([]any, len(l.targets))
+	var existing []int
+	for i, rv := range l.targets {
+		fv, err := rv.FieldByIndexErr(l.s.PK.Index)
+		if err != nil || fv.IsZero() {
+			return g.errf(l.paths[i], "the %s was not inserted, and has a zero key", l.s.Type.Name())
+		}
+		keys[i] = fv.Interface()
+		if !inserted[idOf(rv)] {
+			existing = append(existing, i)
+		}
+	}
+	if err := g.checkExist(ctx, l, keys, existing); err != nil {
+		return err
+	}
+	d := g.sess.Dialect()
+	owner := scan.MarkArgOf(d, l.owner.s.Type, l.rel.OwnerKey, ownerKey(l.owner, l.rel).Interface())
+	for i, key := range scan.MarkArgsOf(d, l.s.Type, l.rel.TargetKey, keys) {
+		if err := insertLink(ctx, g.sess, l.rel, owner, key); err != nil {
+			return g.errf(l.paths[i], "%w", err)
+		}
+	}
+	return nil
+}
+
+// checkExist returns an error naming the first of the targets at the positions existing
+// whose key no row has, in any soft-delete state.
+func (g *graphInsert) checkExist(ctx context.Context, l *graphLink, keys []any, existing []int) error {
+	var distinct []any
+	seen := map[any]bool{}
+	for _, i := range existing {
+		k, err := relationKey(reflect.ValueOf(keys[i]))
+		if err != nil {
+			return g.errf(l.paths[i], "%w", err)
+		}
+		if !seen[k] {
+			seen[k] = true
+			distinct = append(distinct, keys[i])
+		}
+	}
+	for chunk := range slices.Chunk(distinct, inListChunk(0)) {
+		n, err := g.countRows(ctx, l, chunk)
+		if err != nil {
+			return g.errf(l.owner.path+"."+l.rel.GoName, "%w", err)
+		}
+		if n == len(chunk) {
+			continue
+		}
+		// Some key has no row, or two are equal to the server. Ask for each.
+		for _, i := range existing {
+			n, err := g.countRows(ctx, l, keys[i:i+1])
+			if err != nil {
+				return g.errf(l.paths[i], "%w", err)
+			}
+			if n == 0 {
+				return g.errf(l.paths[i], "no %s has the key %v; create it first, or clear the key to insert it: %w", l.s.Type.Name(), keys[i], liteorm.ErrNoRows)
+			}
+		}
+		return nil
+	}
+	return nil
+}
+
+// countRows returns how many rows of l's target table have one of keys.
+func (g *graphInsert) countRows(ctx context.Context, l *graphLink, keys []any) (int, error) {
+	d := g.sess.Dialect()
+	sel := sqlgen.Select{
+		Table:   l.s.Table,
+		Columns: []sqlgen.Column{{Name: l.rel.TargetKey}},
+		Where:   []sqlgen.Expr{{SQL: inClause(d, l.rel.TargetKey, len(keys)), Args: scan.MarkArgsOf(d, l.s.Type, l.rel.TargetKey, keys)}},
+	}
+	q, args, err := sel.Build(d)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := g.sess.QueryContext(ctx, q, args...)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	n := 0
+	for rows.Next() {
+		n++
+	}
+	return n, rows.Err()
+}
+
+// saveKey records the value of rv's key field f.
+func (g *graphInsert) saveKey(rv reflect.Value, f *Field) {
+	saved := savedKey{rv: rv, index: f.Index}
+	if fv, err := rv.FieldByIndexErr(f.Index); err == nil {
+		saved.value = reflect.New(fv.Type()).Elem()
+		saved.value.Set(fv)
+	}
+	g.saved = append(g.saved, saved)
+}
+
+// restoreKeys puts the recorded keys back.
+func (g *graphInsert) restoreKeys() {
+	for _, k := range slices.Backward(g.saved) {
+		fv, err := k.rv.FieldByIndexErr(k.index)
+		switch {
+		case err != nil:
+		case k.value.IsValid():
+			fv.Set(k.value)
+		default:
+			fv.SetZero()
+		}
+	}
+}
