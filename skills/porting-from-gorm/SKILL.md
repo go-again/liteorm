@@ -125,6 +125,7 @@ Tag translation (a sample):
 | SQLite journal mode untouched | `sqlite.Open` switches the file to WAL for good. Keep it with `file:app.db?_journal_mode=DELETE`, or whatever the file has with `?_pragma=journal_mode`. |
 | NULL into a plain `string`/`int`/`time.Time` field reads as the zero value | An error. Every column gorm's `AutoMigrate` added later is NULL in the older rows, so an existing gorm database needs `liteorm.WithNullAsZero(true)` at `Open` (or pointer fields); a fresh test database doesn't show it. A full `Update` writes the zero back, as in gorm. |
 | `gorm.Model`'s `DeletedAt` carries `index` | `soft_delete` implies the same index; gorm's `idx_<t>_deleted_at` is adopted (see the Postgres NULL order above). A soft-delete table without one gets it on the next `AutoMigrate` (an index build at startup on large tables). |
+| A soft delete writes only `DeletedAt` | `Delete` and `Restore` also stamp the `autoupdatetime` fields, so `UpdatedAt` of a deleted row is the time of the delete. |
 | Hooks as methods, `BeforeCreate(tx *gorm.DB) error` (silent if mis-signed) | Also methods, also silent if mis-signed, with a new signature: `func (u *User) BeforeCreate(ctx context.Context, ev *orm.Event[User]) error`. Pin each one so a wrong signature fails the build: `var _ orm.BeforeCreateHook[User] = (*User)(nil)` (see orm-models skill). |
 
 ## Pitfalls
