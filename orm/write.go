@@ -18,11 +18,12 @@ import (
 // Save writes v whether or not its row exists yet. When v's primary key is
 // incomplete (any key part is zero) or the model has none, it inserts v (Create).
 // When every key part is set, it updates the row with that key (Update), and if
-// no row has that key and the key is caller-assigned (not auto-increment), it
-// inserts v instead. Only the hooks of the write that runs fire: Before/After
-// Create or Before/After Update, each with Before/AfterSave. An auto-increment
-// key that matches no row, or a row outside the soft-delete scope, is
-// liteorm.ErrNoRows. A nil v is an error.
+// no row has that key and an insert writes the key, it inserts v instead. An insert
+// writes a key the caller assigns, and an auto-increment one with OmitZero (see
+// Field). Only the hooks of the write that runs fire: Before/After Create or
+// Before/After Update, each with Before/AfterSave. A set key that only the database
+// assigns and that matches no row is liteorm.ErrNoRows, and so is a row outside the
+// soft-delete scope. A nil v is an error.
 func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 	if err := nilModel("Save", v); err != nil {
 		return err
@@ -31,20 +32,22 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 	if err != nil {
 		return err
 	}
-	if _, err := r.createColumns(s); err != nil {
+	written, err := r.createColumns(s)
+	if err != nil {
 		return err
 	}
 	if len(s.PKs) == 0 {
 		return r.Create(ctx, v)
 	}
 	cols := s.pkColumns()
-	auto := slices.ContainsFunc(s.PKs, func(pk *Field) bool { return pk.AutoIncrement })
+	// An insert that doesn't write the auto-increment key would store v under another one.
+	generated := s.PK != nil && s.PK.AutoIncrement && !slices.Contains(written, s.PK.Column)
 	keys := scan.Values(v, cols)
 	if slices.ContainsFunc(keys, isZeroValue) {
 		return r.Create(ctx, v)
 	}
-	if !auto {
-		// A caller-assigned key may name a row that does not exist yet. Probe for it
+	if !generated {
+		// A key the insert writes may name a row that does not exist yet. Probe for it
 		// in any soft-delete state, so the hooks of only the write that runs fire and
 		// a soft-deleted row is not inserted twice.
 		q := query.Select[T](r.sess)
@@ -121,13 +124,13 @@ func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T
 // Upsert inserts v, or on a conflict with oc's columns updates the existing row,
 // in a single INSERT ... ON CONFLICT statement (a MERGE on SQL Server), unlike
 // FirstOrCreate's lookup-then-insert. It writes the same columns Create does: the
-// writable fields, narrowed by Select/Omit, never a readonly field or the
-// auto-increment key. On a conflict it updates oc's DoUpdate columns, or by
-// default every written column that is neither a conflict column nor
-// create-only (gorm "<-:create"); a DoUpdate column outside the written set, or
-// a create-only one, is an error, and so is a conflict column the insert does
-// not write. It fires the Create hook set (Before/AfterCreate and
-// Before/AfterSave), whose Event.Columns are the written columns, and stamps
+// writable fields, narrowed by Select/Omit, never a readonly field, and the
+// auto-increment key only when it has OmitZero (see Field) and is set. On a conflict it
+// updates oc's DoUpdate columns, or by default every written column that is neither a
+// conflict column, nor create-only (gorm "<-:create"), nor an auto-increment key; a
+// DoUpdate column outside the written set, or a create-only or auto-increment one, is
+// an error, and so is a conflict column the insert does not write. It fires the Create
+// hook set (Before/AfterCreate and Before/AfterSave), whose Event.Columns are the written columns, and stamps
 // auto timestamps. Because it is one statement, the hooks fire the same way
 // whether the row is inserted or updated. A generated key is read back where the
 // dialect supports it. Narrow the update with OnConflict(cols...).DoUpdate(cols...)
@@ -226,11 +229,11 @@ func upsertConflict[T any](cols, createOnly []string, oc query.OnConflictSpec) (
 }
 
 // createOnlyColumns returns the columns of s an update never writes but a
-// create does (gorm "<-:create").
+// create does: the create-only ones (gorm "<-:create") and an auto-increment key.
 func createOnlyColumns(s *Schema) []string {
 	var out []string
 	for _, f := range s.Fields {
-		if f.Creatable && !f.Updatable {
+		if f.Creatable && (!f.Updatable || f.AutoIncrement) {
 			out = append(out, f.Column)
 		}
 	}
@@ -378,9 +381,7 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 		}
 	}
 	batchSize = sqlgen.RowsPerInsert(r.sess.Dialect(), batchSize, len(vs), len(cols))
-	// A row with no written column is inserted one statement at a time, and rows that
-	// write different columns take a statement for each set.
-	multi := len(vs) > batchSize || len(vs) > 1 && (len(cols) == 0 || s.serverDefaults(cols))
+	multi := len(vs) > batchSize || severalStatements(s, vs, cols)
 	return r.withSidecars(ctx, s, vs, multi, func(r *Repo[T]) error {
 		return r.createBatches(ctx, s, cols, vs, batchSize)
 	})

@@ -1,8 +1,10 @@
 package orm
 
 import (
+	"context"
 	"database/sql"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -153,3 +155,119 @@ func TestOmitZeroStatements(t *testing.T) {
 		t.Errorf("MERGE is %s", sess.stmts[0])
 	}
 }
+
+// Which models have an auto-increment key that an insert writes when it is set.
+func TestOmitZeroKey(t *testing.T) {
+	type base struct {
+		ID uint `gorm:"primaryKey"`
+	}
+	for _, tc := range []struct {
+		model any
+		want  []string // CreateColumns
+	}{
+		{struct{ ID uint }{}, nil},
+		{struct {
+			ID uint `orm:"id,pk"`
+		}{}, nil},
+		{struct {
+			ID uint `orm:"id,omitzero"`
+		}{}, []string{"id"}},
+		{struct {
+			Code *int32 `orm:"code,pk,omitzero"`
+		}{}, []string{"code"}},
+		{struct {
+			ID uint `orm:"id,pk,default:7,omitzero"`
+		}{}, []string{"id"}},
+		{struct {
+			ID uint `gorm:"primaryKey;autoIncrement"`
+		}{}, []string{"id"}},
+		{struct{ base }{}, []string{"id"}},
+		{struct {
+			ID uint `gorm:"primaryKey;omitzero:false"`
+		}{}, nil},
+		{struct {
+			ID uint `gorm:"primaryKey;->"`
+		}{}, nil},
+		{struct {
+			ID uint `gorm:"primaryKey" orm:"id,pk"`
+		}{}, nil},
+	} {
+		s, err := SchemaOfType(reflect.TypeOf(tc.model))
+		if err != nil {
+			t.Errorf("%T: %v", tc.model, err)
+			continue
+		}
+		if got := s.CreateColumns(); !slices.Equal(got, tc.want) || len(s.UpdateColumns()) > 0 {
+			t.Errorf("%T: an insert writes %q and an update %q, want %q and none", tc.model, got, s.UpdateColumns(), tc.want)
+		}
+	}
+
+	s, err := SchemaOfType(reflect.TypeOf(struct {
+		A int `gorm:"primaryKey"`
+		B int `gorm:"primaryKey"`
+	}{}))
+	if err != nil || s.PKs[0].OmitZero || s.PKs[1].OmitZero {
+		t.Errorf("a composite key has OmitZero: %v", err)
+	}
+	for _, model := range []any{
+		struct {
+			A int `orm:"a,pk,omitzero"`
+			B int `orm:"b,pk"`
+		}{},
+		struct {
+			ID string `orm:"id,pk,omitzero"`
+		}{},
+		struct {
+			ID int `orm:"id,pk,noauto,omitzero"`
+		}{},
+	} {
+		if _, err := SchemaOfType(reflect.TypeOf(model)); err == nil || !strings.Contains(err.Error(), "omitzero needs a default:") {
+			t.Errorf("%T: %v, want an error", model, err)
+		}
+	}
+}
+
+// Whether a batch may take several statements, which decides that it runs in a
+// transaction: rows that set the key and rows that leave it to the database do.
+func TestSeveralStatements(t *testing.T) {
+	type key struct {
+		ID   int64 `orm:"id,omitzero"`
+		Name string
+	}
+	s, err := SchemaOf[key]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols := s.CreateColumns()
+	for _, tc := range []struct {
+		vs   []*key
+		cols []string
+		want bool
+	}{
+		{[]*key{{ID: 1}}, cols, false},
+		{[]*key{{ID: 1}, {ID: 2}}, cols, false},
+		{[]*key{{}, {}}, cols, false},
+		{[]*key{{ID: 1}, {}}, cols, true},
+		{[]*key{{ID: 1}, {}}, []string{"name"}, false},
+		{[]*key{{}, {}}, []string{"id"}, true}, // each row is one of defaults
+		{[]*key{{ID: 1}, {ID: 2}}, []string{"id"}, false},
+	} {
+		if got := severalStatements(s, tc.vs, tc.cols); got != tc.want {
+			t.Errorf("%d rows of %q: %v, want %v", len(tc.vs), tc.cols, got, tc.want)
+		}
+	}
+	hs, err := SchemaOf[ozHooked]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !severalStatements(hs, []*ozHooked{{}, {}}, hs.CreateColumns()) {
+		t.Error("a Before hook may set a key, and the batch would run outside a transaction")
+	}
+}
+
+type ozHooked struct {
+	ID   int64 `orm:"id,omitzero"`
+	Name string
+}
+
+func (h *ozHooked) BeforeCreate(context.Context, *Event[ozHooked]) error { return nil }

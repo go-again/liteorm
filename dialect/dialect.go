@@ -283,6 +283,10 @@ const (
 	// of a model's index takes effect only on a dialect with this flag; elsewhere the
 	// index holds the whole column.
 	FeatIndexPrefixLength
+	// FeatIdentityInsert: a statement that gives an auto-increment column a value of
+	// its own runs between SET IDENTITY_INSERT table ON and OFF (SQL Server).
+	// Elsewhere such a column takes a value like any other.
+	FeatIdentityInsert
 )
 
 // Has reports whether f includes all of the given feature bits.

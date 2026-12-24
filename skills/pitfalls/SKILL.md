@@ -14,6 +14,10 @@ The gotchas that trip people up, with the fix.
 - **Inserts don't cascade, and say so.** `Create` with a filled `post.Comments` (or `post.Author` with `AuthorID` zero) is an error naming the field: create those rows yourself and use `repo.Omit("Comments").Create(ctx, &post)`.
 - **`orm.Attach` for m2m links** — inserting into a join table is a separate call; `Load` reads, `Attach` writes.
 
+## Keys
+
+- **A value in an auto-increment key is ignored by an insert.** `Create(ctx, &User{ID: 5})` stores the next generated key and puts it in the struct. Tag the key `orm:"id,pk,omitzero"` (or with any gorm tag) to have set keys written, for seeds, imports and fixtures. On Postgres, move the sequence past them afterwards; see the orm-models skill.
+
 ## Soft delete
 
 - **Default reads exclude deleted rows.** Use `repo.IncludeDeleted()` or `repo.OnlyDeleted()` when you need them, and `ForceDelete` for a hard delete.

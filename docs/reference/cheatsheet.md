@@ -48,7 +48,7 @@ End a transaction you began with `Commit(ctx)` or `Rollback(ctx)`; the closure h
 
 ```go
 type Post struct {
-	ID        int64                                       // a bare integer ID is the auto-increment key
+	ID        int64                                       // a bare integer ID is the auto-increment key; `orm:"id,omitzero"` writes a key that is set
 	AuthorID  int64        `orm:"author_id,index"`
 	Slug      string       `orm:"slug,unique,notnull"`    // the first token is the column name
 	Meta      Meta         `orm:"meta,codec:json"`        // a struct, slice or map stored in one column

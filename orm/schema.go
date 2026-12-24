@@ -74,7 +74,9 @@ type Field struct {
 	// OmitZero: an insert whose value for the field is the zero value stores the
 	// column's default instead, and the field gets it. It is the omitzero option of
 	// an orm tag, and what a default in a gorm tag means unless the tag has
-	// omitzero:false. It is never set without a default or on an auto-increment key.
+	// omitzero:false. On the auto-increment primary key it needs no default: the
+	// database assigns the key when the field is zero, and an insert writes a key
+	// that is set. It is never set on any other column without a default.
 	OmitZero   bool
 	SoftDelete bool   // the column is the model's soft-delete timestamp
 	AutoCreate bool   // set to now() on Create when zero (autocreatetime)
@@ -85,8 +87,9 @@ type Field struct {
 	// that is not Readable at its zero value; filters on it stay valid. Creatable:
 	// inserts (Create, CreateInBatches, Upsert, the insert of
 	// Save and FirstOrCreate) write it; Updatable: updates write it. Writable is
-	// Creatable || Updatable. CreateColumns and UpdateColumns also leave out an
-	// auto-increment column, and UpdateColumns a primary key, whatever these say.
+	// Creatable || Updatable. CreateColumns also leaves out an auto-increment column
+	// without OmitZero, and UpdateColumns every auto-increment and primary-key
+	// column, whatever these say.
 	Readable    bool
 	Creatable   bool
 	Updatable   bool
@@ -101,6 +104,7 @@ type Field struct {
 	dialField   dialect.Field
 	indexDecls  []indexDecl // index memberships from the tag, grouped by resolveIndexes
 	zeroDefault zeroDefault // the parsed Default, when OmitZero
+	omitZeroSet bool        // an orm tag gives an auto-increment key omitzero and no default
 	idxErr      error       // an index tag that can't be honoured, surfaced by resolveIndexes
 }
 
@@ -176,11 +180,12 @@ func (s *Schema) storableOn(sess liteorm.Session) error {
 }
 
 // CreateColumns returns the columns an insert writes: every writable field that
-// is not auto-increment and not update-only. Read-only fields (orm "readonly",
-// gorm "->" or "<-:false") and gorm update-only fields ("<-:update") are left
-// out.
+// is not auto-increment and not update-only. An auto-increment key with OmitZero is
+// among them, since an insert writes it when it is set. Read-only fields (orm
+// "readonly", gorm "->" or "<-:false") and gorm update-only fields ("<-:update") are
+// left out.
 func (s *Schema) CreateColumns() []string {
-	return s.writeColumns(func(f *Field) bool { return f.Creatable })
+	return s.writeColumns(func(f *Field) bool { return f.Creatable && (!f.AutoIncrement || f.OmitZero) })
 }
 
 // UpdateColumns returns the columns an update writes: every writable field that
@@ -188,15 +193,15 @@ func (s *Schema) CreateColumns() []string {
 // (orm "readonly", gorm "->" or "<-:false") and gorm create-only fields
 // ("<-:create") are left out.
 func (s *Schema) UpdateColumns() []string {
-	return s.writeColumns(func(f *Field) bool { return !f.PrimaryKey && f.Updatable })
+	return s.writeColumns(func(f *Field) bool { return !f.AutoIncrement && !f.PrimaryKey && f.Updatable })
 }
 
-// writeColumns returns the writable, non-auto-increment columns whose field
-// satisfies keep, in declaration order.
+// writeColumns returns the writable columns whose field satisfies keep, in
+// declaration order.
 func (s *Schema) writeColumns(keep func(*Field) bool) []string {
 	var out []string
 	for _, f := range s.Fields {
-		if !f.AutoIncrement && f.Writable && keep(f) {
+		if f.Writable && keep(f) {
 			out = append(out, f.Column)
 		}
 	}
@@ -265,6 +270,12 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 		// A composite key is never auto-increment — its parts are caller-assigned.
 		// (The bare-`int64`-PK convention marks them auto; undo that for composites.)
 		for _, pk := range s.PKs {
+			if pk.AutoIncrement && pk.OmitZero {
+				if pk.omitZeroSet {
+					return nil, fmt.Errorf("orm: model %s: field %s: omitzero needs a default: on part of a composite key", t.Name(), pk.GoName)
+				}
+				pk.OmitZero = false
+			}
 			pk.AutoIncrement = false
 			pk.dialField.AutoIncrement = false
 		}
@@ -428,8 +439,16 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 			AutoIncrement: ci.Auto, Nullable: !notNull, Size: m.size, NoZone: ci.Zone != nil,
 		},
 	}
-	if m.omitZero && !f.AutoIncrement {
-		f.OmitZero, f.zeroDefault = true, parseZeroDefault(f)
+	switch {
+	case !m.omitZero:
+	case f.AutoIncrement && f.PrimaryKey:
+		f.OmitZero, f.omitZeroSet = true, !m.gormTag && strings.TrimSpace(m.def) == "" // zeroDefault stays defaultExpr: the server's to assign
+	case strings.TrimSpace(m.def) != "":
+		if !f.AutoIncrement {
+			f.OmitZero, f.zeroDefault = true, parseZeroDefault(f)
+		}
+	case !m.gormTag:
+		return fmt.Errorf("orm: model %s: field %s: omitzero needs a default: to store for a zero value, or an auto-increment primary key", s.Type.Name(), sf.Name)
 	}
 	s.Fields = append(s.Fields, f)
 	if f.PrimaryKey {
@@ -622,12 +641,6 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 				m.noMigrate = true
 			}
 		}
-	}
-	if m.omitZero && strings.TrimSpace(m.def) == "" {
-		if !m.gormTag {
-			return m, fmt.Errorf("field %s: omitzero needs a default: to store for a zero value", sf.Name)
-		}
-		m.omitZero = false
 	}
 	m.indexes, m.indexErr = fieldIndexDecls(sf)
 	return m, nil

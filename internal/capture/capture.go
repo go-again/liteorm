@@ -18,7 +18,8 @@ import (
 // Insert runs ins and writes the generated primary key, and on a dialect that
 // returns written rows the ins.Unset columns too, back into v, using the
 // best mechanism the dialect supports: RETURNING (Postgres/SQLite) or OUTPUT
-// (SQL Server) read back via a query, else LastInsertId (MySQL/SQLite). An
+// (SQL Server) read back via a query, else LastInsertId (MySQL/SQLite). A key that
+// ins writes itself is v's already, and is read back only by an upsert. An
 // upsert that updates the conflicting row reads back that row's key. An insert
 // skipped by a DO NOTHING conflict, or an upsert that leaves the row as it was,
 // returns no key and leaves v's key unchanged.
@@ -30,7 +31,7 @@ func Insert[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert,
 		return err
 	}
 	d := sess.Dialect()
-	pk, hasPK := scan.AutoPrimaryKey[T]()
+	pk, hasPK := autoKey[T](&ins)
 	if read := generated(ins, pk, hasPK); len(read) > 0 && ReturnsWrittenRows(d) {
 		_, err := returning[T](ctx, sess, ins, read, func(rows liteorm.Rows, i int) error {
 			if i > 0 {
@@ -61,10 +62,22 @@ func Insert[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert,
 	return nil
 }
 
-// generated returns the columns the database gives a value in ins: the key pk, when
-// hasPK, and the Unset ones.
+// autoKey returns T's auto-increment key and whether ins has to read it back. A key
+// that ins writes needs that only when ins is an upsert, which may update a row with
+// another key. autoKey marks ins as one that writes the key.
+func autoKey[T any](ins *sqlgen.Insert) (pk string, readBack bool) {
+	pk, ok := scan.AutoPrimaryKey[T]()
+	if !ok {
+		return "", false
+	}
+	ins.WritesAutoIncrement = slices.Contains(ins.Columns, pk)
+	return pk, !ins.WritesAutoIncrement || ins.OnConflict != nil
+}
+
+// generated returns the columns ins reads back: the key pk, when hasPK, and the Unset
+// ones.
 func generated(ins sqlgen.Insert, pk string, hasPK bool) []string {
-	if !hasPK {
+	if !hasPK || slices.Contains(ins.Unset, pk) {
 		return ins.Unset
 	}
 	return append([]string{pk}, ins.Unset...)
@@ -79,8 +92,9 @@ func generated(ins sqlgen.Insert, pk string, hasPK bool) []string {
 // No backend guarantees the order of RETURNING/OUTPUT rows, so keys are not
 // matched by arrival order. For an integer key the returned keys are sorted
 // ascending and assigned in input order; this relies on the database assigning
-// auto-increment keys in row order within one statement. The statement must
-// return exactly one key per row (so it cannot carry a DO NOTHING conflict
+// auto-increment keys in row order within one statement. When ins writes the key
+// itself, only ins.Unset columns are read back, and both sides are matched by the key.
+// The statement must return exactly one key per row (so it cannot carry a DO NOTHING conflict
 // clause); any other count is an error, reported after the statement has run.
 // A non-integer generated key can only be captured for a single-row batch, and
 // a larger batch is rejected before anything runs.
@@ -96,7 +110,8 @@ func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Ins
 		return err
 	}
 	d := sess.Dialect()
-	pk, hasPK := scan.AutoPrimaryKey[T]()
+	pk, hasPK := autoKey[T](&ins)
+	hasPK = hasPK || pk != "" && len(ins.Unset) > 0 // the returned rows are told apart by it
 	intKey := hasPK && integerKey[T]()
 	single := len(ins.Columns) == 0 || len(ins.Unset) > 0 && !intKey && ReturnsWrittenRows(d)
 	if single && len(vs) > 1 && len(ins.Rows) == len(vs) {
@@ -115,7 +130,7 @@ func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Ins
 		}
 		keysOnly := intKey && len(read) == 1
 		var keys []int64
-		var got []T
+		var got []*T
 		n, err := returning[T](ctx, sess, ins, read, func(rows liteorm.Rows, i int) error {
 			switch {
 			case keysOnly:
@@ -125,8 +140,8 @@ func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Ins
 				}
 				keys = append(keys, k)
 			case len(vs) > 1:
-				got = append(got, *new(T))
-				return scan.IntoSkipNull(rows, &got[i])
+				got = append(got, new(T))
+				return scan.IntoSkipNull(rows, got[i])
 			case i == 0:
 				return into(ins, rows, vs[0])
 			}
@@ -142,9 +157,13 @@ func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Ins
 		for i, k := range keys {
 			scan.SetPrimaryKey(vs[i], k)
 		}
+		if len(got) > 0 && ins.WritesAutoIncrement {
+			vs = slices.Clone(vs)
+			scan.SortByPrimaryKey(vs)
+		}
 		scan.SortByPrimaryKey(got)
 		for i := range got {
-			scan.CopyColumns(vs[i], &got[i], read)
+			scan.CopyColumns(vs[i], got[i], read)
 		}
 		return nil
 	}

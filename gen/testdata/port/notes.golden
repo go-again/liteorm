@@ -4,7 +4,7 @@ models.go:13:2: fields URLA share a declaration but need different GORM column n
 models.go:20:2: field HTTPPlace: if it is a column, GORM named it "http_place"; add orm:"http_place" to keep that name
 models.go:24:12: field type Soft (= gorm.DeletedAt) rewritten to sql.NullTime (ensure the "database/sql" import is present; remove the alias Soft once nothing else uses it)
 models.go:25:12: field type gorm.DeletedAt rewritten to sql.NullTime (ensure the "database/sql" import is present)
-models.go:35:2: replace embedded gorm.Model with explicit fields: ID int64; CreatedAt time.Time `orm:"created_at,autocreatetime"`; UpdatedAt time.Time `orm:"updated_at,autoupdatetime"`; DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+models.go:35:2: replace embedded gorm.Model with explicit fields: ID int64 `orm:"id,omitzero"`; CreatedAt time.Time `orm:"created_at,autocreatetime"`; UpdatedAt time.Time `orm:"updated_at,autoupdatetime"`; DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
 models.go:36:2: kept the gorm tag on Price: its type:, default: values contain commas, which the comma-separated orm tag can't carry
 models.go:37:2: dropped gorm tag key "type:decimal(10,2)": its value contains a comma, which the comma-separated orm tag can't carry (declare it in a migration)
 models.go:37:2: dropped unsupported gorm index option "collate:nocase" (declare that index in a migration)

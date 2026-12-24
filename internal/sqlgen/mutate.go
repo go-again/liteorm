@@ -73,6 +73,12 @@ type Conflict struct {
 //
 // Unset names columns of the table the rows give no value for, so that they get
 // their defaults. An upsert may update one of them, to its default.
+//
+// WritesAutoIncrement says that one of Columns is the table's auto-increment column. On
+// a dialect with FeatIdentityInsert the statement is then rendered between SET
+// IDENTITY_INSERT table ON and OFF, in one batch with it. As a batch with parameters it
+// runs in a scope of its own, at whose end the server restores the setting, so an error
+// that stops the batch before OFF doesn't leave the connection with the setting on.
 type Insert struct {
 	Table          string
 	Columns        []string
@@ -81,12 +87,28 @@ type Insert struct {
 	OnConflict     *Conflict
 	Returning      []string
 	ReturningTypes []string
+
+	WritesAutoIncrement bool
 }
 
 // Build renders ins for the dialect. Upsert syntax and the returning-clause
 // shape are selected from the dialect's Feature bits, then the clause is
 // assembled here.
 func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
+	q, args, err := ins.build(d)
+	if err != nil || !ins.WritesAutoIncrement || !d.Features().Has(dialect.FeatIdentityInsert) {
+		return q, args, err
+	}
+	b := append([]byte("SET IDENTITY_INSERT "), d.QuoteIdent(nil, ins.Table)...)
+	set := len(b)
+	b = append(b, " ON; "...)
+	b = append(b, strings.TrimSuffix(q, ";")...)
+	b = append(b, "; "...)
+	b = append(b, b[:set]...)
+	return finish(append(b, " OFF"...), args)
+}
+
+func (ins Insert) build(d dialect.Dialect) (string, []any, error) {
 	if err := ins.validate(); err != nil {
 		return "", nil, err
 	}
@@ -160,7 +182,7 @@ func (ins Insert) validate() error {
 		}
 		for _, col := range c.Columns {
 			if !slices.ContainsFunc(ins.Columns, func(w string) bool { return strings.EqualFold(w, col) }) {
-				return fmt.Errorf("liteorm: upsert into %q: the insert does not write conflict column %q, so it can never conflict on it; a key the database assigns is written only when its field is tagged noauto, or use the columns of a natural unique key", ins.Table, col)
+				return fmt.Errorf("liteorm: upsert into %q: the insert does not write conflict column %q, so it can never conflict on it; a key the database assigns is written only when its field is tagged noauto, or by the orm package when it is set and tagged omitzero, or use the columns of a natural unique key", ins.Table, col)
 			}
 		}
 	}

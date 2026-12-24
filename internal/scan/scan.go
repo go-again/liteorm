@@ -811,7 +811,7 @@ func PrimaryKeyValue[T any](v *T) (any, bool) {
 }
 
 // SortByPrimaryKey sorts vs by their integer primary key, ascending.
-func SortByPrimaryKey[T any](vs []T) {
+func SortByPrimaryKey[T any](vs []*T) {
 	key := func(v *T) int64 {
 		k, _ := PrimaryKeyValue(v)
 		rv := reflect.Indirect(reflect.ValueOf(k))
@@ -820,7 +820,7 @@ func SortByPrimaryKey[T any](vs []T) {
 		}
 		return rv.Int()
 	}
-	slices.SortFunc(vs, func(a, b T) int { return cmp.Compare(key(&a), key(&b)) })
+	slices.SortFunc(vs, func(a, b *T) int { return cmp.Compare(key(a), key(b)) })
 }
 
 // CopyColumns sets the fields of dst that hold the columns cols to those of src.

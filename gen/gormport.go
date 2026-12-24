@@ -68,6 +68,9 @@ type edit struct {
 // uses the promoted method, so the porter keeps it and adds a note). As in Go,
 // two TableName methods at the shallowest depth promote neither.
 //
+// A model's single integer key gains the omitzero option, so that an insert writes a key
+// that is set, unless its gorm tag has autoIncrement:false or omitzero:false.
+//
 // A top-level struct counts as a model when it carries a gorm tag, embeds
 // gorm.Model, has a gorm.DeletedAt or ID field, embeds anonymously a struct that
 // does (type APIUser struct{ Base; … }), or is the type of a relation field of
@@ -181,7 +184,7 @@ func (p *porter) portStruct(st *ast.StructType) {
 	for _, field := range st.Fields.List {
 		if len(field.Names) == 0 { // embedded
 			if p.decls.isGormType(field.Type, gormModel) {
-				p.note(field.Pos(), "replace embedded gorm.Model with explicit fields: ID int64; "+
+				p.note(field.Pos(), "replace embedded gorm.Model with explicit fields: ID int64 `orm:\"id,omitzero\"`; "+
 					"CreatedAt time.Time `orm:\"created_at,autocreatetime\"`; "+
 					"UpdatedAt time.Time `orm:\"updated_at,autoupdatetime\"`; "+
 					"DeletedAt sql.NullTime `orm:\"deleted_at,soft_delete\"`")
@@ -205,6 +208,9 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 		content, plan.notes = nameUntagged(model, st, field, p.decls)
 		if isModel && p.decls.idLosesKey(st, field) {
 			content = joinOptions(cmp.Or(content, "id"), string(scan.OptPK)+":false")
+		}
+		if p.decls.generatedKey(st, field) {
+			content = joinOptions(cmp.Or(content, "id"), string(scan.OptOmitZero))
 		}
 		if opt := p.decls.autoTimeByName(field, ""); opt != "" {
 			content = joinOptions(cmp.Or(content, scan.GormNaming.Column(field.Names[0].Name)), opt)
@@ -252,6 +258,9 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 	}
 	if isModel && column && p.decls.idLosesKey(st, field) {
 		content = joinOptions(cmp.Or(content, "id"), string(scan.OptPK)+":false")
+	}
+	if column && !strings.Contains(","+content+",", ","+string(scan.OptOmitZero)+",") && p.decls.generatedKey(st, field) {
+		content = joinOptions(cmp.Or(content, "id"), string(scan.OptOmitZero))
 	}
 	if column && byName != "" && content != scan.ColumnSkip {
 		content = joinOptions(cmp.Or(content, scan.GormNaming.Column(fieldName)), byName)
@@ -414,6 +423,26 @@ func (d *typeDecls) isIntegerType(t ast.Expr) bool {
 	}
 }
 
+// isIntegerKind reports whether t is an integer type or a pointer to one, through local
+// type aliases and definitions (type UserID uint).
+func (d *typeDecls) isIntegerKind(t ast.Expr) bool {
+	for range len(d.others) + 1 { // definitions that never end are invalid Go, but parseable
+		if d.isIntegerType(t) {
+			return true
+		}
+		t = d.unalias(t)
+		if star, ok := t.(*ast.StarExpr); ok {
+			t = star.X
+		}
+		id, ok := t.(*ast.Ident)
+		if !ok || d.others[id.Name] == nil {
+			return false
+		}
+		t = d.others[id.Name]
+	}
+	return false
+}
+
 // integerTypes are the predeclared integer types.
 var integerTypes = map[string]bool{
 	"int": true, "int8": true, "int16": true, "int32": true, "int64": true,
@@ -452,18 +481,80 @@ func (d *typeDecls) idLosesKey(st *ast.StructType, field *ast.Field) bool {
 	return cmp.Or(col, scan.GormNaming.Column(field.Names[0].Name)) == "id" && d.hasGormKey(st, map[string]bool{})
 }
 
-// hasGormKey reports whether a field of st, or of a struct st embeds
-// anonymously, is a key through a gorm primaryKey that no orm or db tag beside
-// it hides and no gorm ignore entry skips. seen ends embedding cycles.
+// hasGormKey reports whether st has a key through a gorm primaryKey (see gormKeys).
 func (d *typeDecls) hasGormKey(st *ast.StructType, seen map[string]bool) bool {
+	return len(d.gormKeys(st, seen)) > 0
+}
+
+// generatedKey reports whether field, of the model or mixin st, is the single integer
+// key of every struct it is a column of, and its tags don't turn off the auto-increment
+// or omitzero option such a key has. gorm writes a value the field holds and leaves only
+// a zero one to the database, which an orm tag says with omitzero.
+func (d *typeDecls) generatedKey(st *ast.StructType, field *ast.Field) bool {
+	if len(field.Names) != 1 || !d.isIntegerKind(field.Type) {
+		return false
+	}
+	g, _ := tagLookup(field, scan.TagGorm)
+	if slices.ContainsFunc(gormEntries(g), func(e gormEntry) bool {
+		return (e.key == scan.OptAutoIncrement || e.key == scan.OptOmitZero) && !e.on()
+	}) {
+		return false
+	}
+	isKey := func(st *ast.StructType) (is, alone bool) {
+		keys := d.gormKeys(st, map[string]bool{})
+		if len(keys) == 0 {
+			keys = d.idFields(st, map[string]bool{})
+		}
+		return slices.Contains(keys, field), len(keys) == 1
+	}
+	if is, alone := isKey(st); !is || !alone {
+		return false
+	}
+	for _, name := range d.structNames() {
+		if is, alone := isKey(d.structType(name)); is && !alone {
+			return false
+		}
+	}
+	return true
+}
+
+// idFields returns the columns named id, without an orm or db tag, of st and the structs
+// flattened into it.
+func (d *typeDecls) idFields(st *ast.StructType, seen map[string]bool) []*ast.Field {
+	return d.columnsWhere(st, seen, func(f *ast.Field, entries []gormEntry) bool {
+		col := ""
+		for _, e := range entries {
+			switch e.key {
+			case scan.OptPK:
+				return false
+			case scan.OptColumn:
+				col = e.value
+			}
+		}
+		return len(f.Names) == 1 && cmp.Or(col, scan.GormNaming.Column(f.Names[0].Name)) == "id"
+	})
+}
+
+// gormKeys returns the fields of st, and of the structs flattened into it, that are keys
+// through a gorm primaryKey that no orm or db tag beside it hides and no gorm ignore
+// entry skips.
+func (d *typeDecls) gormKeys(st *ast.StructType, seen map[string]bool) []*ast.Field {
+	return d.columnsWhere(st, seen, func(_ *ast.Field, entries []gormEntry) bool {
+		return slices.ContainsFunc(entries, func(e gormEntry) bool { return e.key == scan.OptPK && e.on() })
+	})
+}
+
+// columnsWhere returns the fields of st, and of the structs flattened into it, that have
+// no orm or db tag, that no gorm ignore entry skips and whose gorm entries satisfy keep.
+// seen ends embedding cycles.
+func (d *typeDecls) columnsWhere(st *ast.StructType, seen map[string]bool, keep func(*ast.Field, []gormEntry) bool) []*ast.Field {
+	var out []*ast.Field
 	for _, f := range st.Fields.List {
-		if len(f.Names) == 0 {
+		if fieldUse(f) == useEmbedded {
 			name := d.typeName(f.Type)
 			if d.structs[name] != nil && !seen[name] {
 				seen[name] = true
-				if d.hasGormKey(d.structType(name), seen) {
-					return true
-				}
+				out = append(out, d.columnsWhere(d.structType(name), seen, keep)...)
 			}
 			continue
 		}
@@ -475,13 +566,11 @@ func (d *typeDecls) hasGormKey(st *ast.StructType, seen map[string]bool) bool {
 		}
 		g, _ := tagLookup(f, scan.TagGorm)
 		entries := gormEntries(g)
-		if !gormSkips(entries) && slices.ContainsFunc(entries, func(e gormEntry) bool {
-			return e.key == scan.OptPK && e.on()
-		}) {
-			return true
+		if len(f.Names) > 0 && !gormSkips(entries) && keep(f, entries) {
+			out = append(out, f)
 		}
 	}
-	return false
+	return out
 }
 
 // embeddedIDNotes reports, for the model st, each id column of a struct it
@@ -1227,7 +1316,7 @@ func (d *typeDecls) isGormType(t ast.Expr, name gormType) bool {
 // detection and TableName emission.
 type typeDecls struct {
 	structs   map[string]*ast.TypeSpec // top-level struct types, by name
-	others    map[string]bool          // top-level non-struct types (scalar candidates)
+	others    map[string]ast.Expr      // top-level non-struct types (scalar candidates), by name -> definition
 	declEnd   map[string]token.Pos     // end of the declaration holding each struct
 	models    map[*ast.StructType]string
 	mixins    map[*ast.StructType]string   // structs flattened into another (anonymous or `embedded`)
@@ -1253,7 +1342,7 @@ type dupType struct {
 // among them.
 func collectTypes(files []*ast.File) *typeDecls {
 	d := &typeDecls{
-		structs: map[string]*ast.TypeSpec{}, others: map[string]bool{},
+		structs: map[string]*ast.TypeSpec{}, others: map[string]ast.Expr{},
 		declEnd: map[string]token.Pos{}, models: map[*ast.StructType]string{},
 		mixins: map[*ast.StructType]string{}, embedders: map[string][]string{},
 		hasMethod: map[string]bool{}, converts: map[string]bool{}, adds: map[string]bool{},
@@ -1315,7 +1404,7 @@ func (d *typeDecls) indexType(ts *ast.TypeSpec, declEnd token.Pos, imports map[s
 		return
 	}
 	if _, ok := ts.Type.(*ast.StructType); !ok {
-		d.others[name] = true
+		d.others[name] = ts.Type
 		return
 	}
 	d.structs[name] = ts
@@ -1632,7 +1721,7 @@ func (d *typeDecls) unseenEmbedNotes() []posNote {
 			if len(field.Names) != 0 || d.isGormType(field.Type, gormModel) {
 				continue
 			}
-			if id := d.typeName(field.Type); id != "" && (d.structs[id] != nil || d.others[id] || basicTypes[id]) {
+			if id := d.typeName(field.Type); id != "" && (d.structs[id] != nil || d.others[id] != nil || basicTypes[id]) {
 				continue
 			}
 			if d.fromStdlib(name, field.Type) {
@@ -1881,7 +1970,7 @@ func columnKind(t ast.Expr, d *typeDecls) fieldKind {
 			return columnKind(target, d)
 		}
 		switch {
-		case basicTypes[t.Name], d.others[t.Name]:
+		case basicTypes[t.Name], d.others[t.Name] != nil:
 			return scalarColumn
 		case d.structs[t.Name] != nil:
 			return notColumn

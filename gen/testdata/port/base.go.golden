@@ -10,7 +10,7 @@ import (
 
 // Base carries the key of several models.
 type Base struct {
-	ID        uint         `orm:"id,pk,autoincrement"`
+	ID        uint         `orm:"id,pk,autoincrement,omitzero"`
 	TLSMode   string       `orm:"tls_mode"`
 	DeletedAt sql.NullTime `orm:"deleted_at,index,soft_delete" json:"deleted_at"`
 }
@@ -26,7 +26,7 @@ type (
 		By     string `orm:"by,size:64"`
 	}
 	APIToken struct {
-		ID    uint
+		ID    uint   `orm:"id,omitzero"`
 		Value string `orm:"value,uniqueindex:idx_tok:2,notnull"`
 	}
 )

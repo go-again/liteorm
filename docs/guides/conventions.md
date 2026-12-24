@@ -41,13 +41,14 @@ A per-type `TableName()` always beats the process-wide setting. The table name f
 
 ## Primary keys and auto-increment
 
-A field named `ID` (column `id`) is the primary key by convention. Every single-column integer primary key — the conventional `ID` or a field you tag `pk` — is auto-increment unless you tag it `noauto`: the database assigns it and `Create` reads the generated value back into your struct. Override:
+A field named `ID` (column `id`) is the primary key by convention. Every single-column integer primary key — the conventional `ID` or a field you tag `pk` — is auto-increment unless you tag it `noauto`: the database assigns it, whatever value the field holds, and `Create` reads the generated value back into your struct. Override:
 
 | I want… | Do this |
 | --- | --- |
 | a different field as the key | tag it `orm:",pk"` (or `orm:"code,pk"` to name its column too); an integer key is still auto-increment |
 | auto-increment on a key that isn't an integer type | tag it `orm:",pk,autoincrement"` |
 | a caller-assigned integer key (no auto-increment) | tag it `orm:",pk,noauto"` (gorm's `primaryKey;autoIncrement:false` means the same) |
+| a key the database assigns only when you leave it zero | tag it `orm:",pk,omitzero"`; any gorm tag on the key means this, see [setting the key of a new row](#setting-the-key-of-a-new-row) |
 | a key spanning several columns | tag each field `orm:",pk"` — see [composite keys](composite-keys.md) |
 
 The leading comma matters: the first token of an `orm` tag is always the column name, and a misplaced option such as `orm:"pk,autoincrement"` is rejected (see [the tag grammar](declaring-models.md#the-tag-grammar)).
@@ -55,6 +56,28 @@ The leading comma matters: the first token of an `orm` tag is always the column 
 A field that is the key only by its `id` name joins a key another field declares with an `orm` or `db` tag: `ID int64` beside ``Code string `orm:"code,pk"` `` is a composite `(id, code)` key. Beside a field that is a key through a gorm `primaryKey`, it is an ordinary column instead, as gorm reads the model: `ID int64` beside ``Code string `gorm:"primaryKey"` `` keys the table on `code` alone, and `id` is written like any other column. Tag the `id` field `pk` (in either tag) to keep it in the key.
 
 A composite key is never auto-increment: its parts are yours to assign. `Schema.PK` is the single-key convenience (nil for a composite key); `Schema.PKs` is always the full, ordered list.
+
+### Setting the key of a new row
+
+By default an insert ignores the value of an auto-increment key: `Create(ctx, &User{ID: 5})` stores the row under the next key the database assigns, and the struct gets that key. To keep the keys of rows you import, seed or restore, tag the key `omitzero`. The database then assigns the key when the field is zero, and an insert writes a key that is set:
+
+```go
+type User struct {
+	ID   int64 `orm:"id,pk,omitzero"`
+	Name string
+}
+
+err = users.Create(ctx, &User{ID: 5, Name: "Ann"}) // stored as 5
+err = users.Create(ctx, &u)                        // u.ID is 0: the database assigns it
+```
+
+**A gorm tag on the key works this way without the option**, since gorm writes a key that is set; `omitzero:false` in the gorm tag turns it off. The rule goes by the tag of the key field itself: an `ID` with no tag, or with an `orm` tag that lacks `omitzero`, is never written, also when other fields have gorm tags.
+
+- It covers every insert of the `orm` package: `Create`, `CreateInBatches`, `Upsert`, and `FirstOrCreate` and `Save` when they insert. `Save` of a set key that no row has inserts the row, as for a caller-assigned key, where it is `liteorm.ErrNoRows` for a key only the database assigns. `Omit("ID")` leaves the key to the database for one call. The [`query`](query-writing.md) front-end never writes an auto-increment key.
+- A batch can mix set and zero keys. Each run of rows of one kind is a statement of its own, and the batch is still all or nothing.
+- An `Upsert` can name the key as its conflict column. When a set key meets a conflict on another column, the row keeps its own key and the struct gets it.
+- **On Postgres a key you set doesn't advance the table's sequence**, so a later generated key can collide with it (`liteorm.ErrUnique`). After writing keys of your own, move the sequence past them: `SELECT setval(pg_get_serial_sequence('user', 'id'), (SELECT MAX(id) FROM "user"))`. SQLite, MySQL, MariaDB and SQL Server continue after the largest key by themselves.
+- On SQL Server the insert runs between `SET IDENTITY_INSERT ... ON` and `OFF` in one batch, which needs the `ALTER` permission on the table. Nothing of the setting is left on the connection, also when the insert fails. The server allows one table at a time, so an insert fails in a session where you switched the setting on for another table yourself.
 
 ## Foreign-key naming
 

@@ -74,6 +74,7 @@ func TestPortSourceRelationOrColumn(t *testing.T) {
 		"StrictRel": `orm:"notnull,fk:MemberID"`,
 		"Tagged":    `orm:"tagged,type:text[]"`,
 		"LabelsRel": `orm:"fk:MemberID"`,
+		"ID":        `orm:"id,omitzero"`,
 		"IDs":       `orm:"ids,fk:MemberID"`,
 		"Nick":      `orm:"nick,fk:MemberID"`,
 		"Look":      `orm:"look,type:json"`,

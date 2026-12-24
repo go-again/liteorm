@@ -56,3 +56,34 @@ func TestInsertDefaultValuesRejects(t *testing.T) {
 		}
 	}
 }
+
+// An INSERT that gives the auto-increment column a value switches IDENTITY_INSERT on
+// around itself on SQL Server, in every form, and is an ordinary one elsewhere.
+func TestInsertWritesAutoIncrement(t *testing.T) {
+	plain := sqlgen.Insert{Table: "t", Columns: []string{"id", "a"}, Rows: [][]any{{5, 1}}}
+	ret, upsert := plain, plain
+	ret.Returning, ret.ReturningTypes = []string{"a"}, []string{"BIGINT"}
+	upsert.OnConflict = &sqlgen.Conflict{Columns: []string{"id"}, Update: []string{"a"}}
+	for name, c := range map[string]struct {
+		ins  sqlgen.Insert
+		want string
+	}{
+		"plain":     {plain, `INSERT INTO [t] ([id], [a]) VALUES (@p1, @p2)`},
+		"returning": {ret, `DECLARE @inserted TABLE ([a] BIGINT); INSERT INTO [t] ([id], [a]) OUTPUT INSERTED.[a] INTO @inserted VALUES (@p1, @p2); SELECT [a] FROM @inserted`},
+		"upsert": {upsert, `MERGE INTO [t] WITH (HOLDLOCK) AS tgt USING (VALUES (@p1, @p2)) AS src ([id], [a]) ON tgt.[id] = src.[id]` +
+			` WHEN MATCHED THEN UPDATE SET tgt.[a] = src.[a] WHEN NOT MATCHED THEN INSERT ([id], [a]) VALUES (src.[id], src.[a])`},
+	} {
+		set := c.ins
+		set.WritesAutoIncrement = true
+		want := "SET IDENTITY_INSERT [t] ON; " + c.want + "; SET IDENTITY_INSERT [t] OFF"
+		if q, args, err := set.Build(sqlgen.MSSQL); err != nil || q != want || len(args) != 2 {
+			t.Errorf("%s: Build = %q %v %v, want %q", name, q, args, err, want)
+		}
+		for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MySQL} {
+			got, _, err := set.Build(d)
+			if q, _, _ := c.ins.Build(d); err != nil || got != q {
+				t.Errorf("%s on %s: %q %v, want %q", name, d.Name(), got, err, q)
+			}
+		}
+	}
+}

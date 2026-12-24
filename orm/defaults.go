@@ -120,8 +120,8 @@ type insertValues struct {
 
 // insertValues stamps v's automatic times and settles its zero values that have a
 // default (see Field.OmitZero): a constant is stored in the field, and a column whose
-// default only the server knows is left out of the ones to write. It returns the
-// encoded values of the rest of cols.
+// default only the server knows, such as a key it generates, is left out of the ones
+// to write. It returns the encoded values of the rest of cols.
 func (r *Repo[T]) insertValues(s *Schema, v *T, cols []string) (insertValues, error) {
 	setAutoTimes(s, v, sessionNow(r.sess), true)
 	var unset, null []string
@@ -130,7 +130,7 @@ func (r *Repo[T]) insertValues(s *Schema, v *T, cols []string) (insertValues, er
 		if !f.OmitZero || !slices.Contains(cols, f.Column) {
 			continue
 		}
-		if fv, err := rv.FieldByIndexErr(f.Index); err == nil && !fv.IsZero() {
+		if fv, err := rv.FieldByIndexErr(f.Index); err == nil && !unsetValue(f, fv) {
 			continue
 		}
 		switch f.zeroDefault.kind {
@@ -156,12 +156,47 @@ func (r *Repo[T]) insertValues(s *Schema, v *T, cols []string) (insertValues, er
 	return insertValues{cols: cols, vals: vals, unset: unset}, nil
 }
 
-// serverDefaults reports whether an insert of cols may leave one of them to a default
-// only the server knows, so that two rows of a batch can write different columns.
-func (s *Schema) serverDefaults(cols []string) bool {
-	return slices.ContainsFunc(s.Fields, func(f *Field) bool {
-		return f.OmitZero && f.zeroDefault.kind == defaultExpr && slices.Contains(cols, f.Column)
-	})
+// unsetValue reports whether fv, the value of the OmitZero field f, stands for "not
+// set". A pointer to 0 does for a key the database assigns, since MySQL generates a key
+// for 0 where other servers store it.
+func unsetValue(f *Field, fv reflect.Value) bool {
+	return fv.IsZero() || f.AutoIncrement && reflect.Indirect(fv).IsZero()
+}
+
+// severalStatements reports whether inserting vs with the columns cols as one batch may
+// take more than one statement. Rows that write different columns take one for each
+// set, which a default only the server knows can cause, and so can a key that some
+// rows set and others leave to the database. A row that writes no column takes one of
+// its own.
+func severalStatements[T any](s *Schema, vs []*T, cols []string) bool {
+	if len(vs) < 2 {
+		return false
+	}
+	written := len(cols)
+	for _, f := range s.Fields {
+		if !f.OmitZero || f.zeroDefault.kind != defaultExpr || !slices.Contains(cols, f.Column) {
+			continue
+		}
+		if !f.AutoIncrement {
+			return true
+		}
+		if h := hooksFor[T](); h.beforeCreate || h.beforeSave { // it may set or clear a key
+			return true
+		}
+		unset := 0
+		for _, v := range vs {
+			if fv, err := reflect.ValueOf(v).Elem().FieldByIndexErr(f.Index); err != nil || unsetValue(f, fv) {
+				unset++
+			}
+		}
+		if unset > 0 && unset < len(vs) {
+			return true
+		}
+		if unset > 0 {
+			written--
+		}
+	}
+	return written == 0
 }
 
 // readDefaults reads the columns cols of v's row, which its insert left to the server,
@@ -230,10 +265,11 @@ func (r *Repo[T]) insertRow(ctx context.Context, s *Schema, v *T, w insertValues
 	if err := capture.Insert(ctx, r.sess, ins, v); err != nil {
 		return err
 	}
-	if len(w.unset) == 0 || capture.ReturnsWrittenRows(r.sess.Dialect()) || ins.OnConflict != nil && ins.OnConflict.Action == sqlgen.ConflictDoNothing {
+	computed := filterCols(w.unset, func(c string) bool { return s.PK == nil || !s.PK.AutoIncrement || c != s.PK.Column })
+	if len(computed) == 0 || capture.ReturnsWrittenRows(r.sess.Dialect()) || ins.OnConflict != nil && ins.OnConflict.Action == sqlgen.ConflictDoNothing {
 		return nil
 	}
-	return r.readDefaults(ctx, s, v, w.unset)
+	return r.readDefaults(ctx, s, v, computed)
 }
 
 // insertRows inserts the rows of vs in order, consecutive ones that write the same

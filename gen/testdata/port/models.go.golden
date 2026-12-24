@@ -29,7 +29,7 @@ type APIUser struct {
 func (APIUser) TableName() string { return "api_users" }
 
 type Role struct {
-	ID       uint   `orm:"id,pk"`
+	ID       uint   `orm:"id,pk,omitzero"`
 	Name     string `orm:"name,unique"`
 	OwnerTLS []Rule
 }
@@ -67,7 +67,7 @@ type Rule struct {
 func (Rule) TableName() string { return "rules" }
 
 type Legacy struct {
-	ID uint
+	ID uint `orm:"id,omitzero"`
 }
 
 func (Legacy) TableName() string { return "old" }
@@ -90,12 +90,12 @@ type Tagged struct {
 func (Tagged) TableName() string { return "taggeds" }
 
 type Generic[T any] struct {
-	ID   uint
+	ID   uint `orm:"id,omitzero"`
 	URLs T
 }
 
 type Variant struct {
-	ID      uint
+	ID      uint   `orm:"id,omitzero"`
 	TLSMode string `orm:"tls_mode"`
 }
 

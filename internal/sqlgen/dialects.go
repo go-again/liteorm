@@ -892,7 +892,7 @@ func (mssqlDialect) Features() dialect.Feature {
 		dialect.FeatNestedComment | dialect.FeatBracketQuote | dialect.FeatBatchSeparator |
 		dialect.FeatAggregateInColumnType | dialect.FeatUniqueNullsNotDistinct | dialect.FeatCountBig |
 		dialect.FeatRowLocking | dialect.FeatRowLockHint | dialect.FeatSkipLocked | dialect.FeatCompoundRowLock |
-		dialect.FeatDescendingIndex
+		dialect.FeatDescendingIndex | dialect.FeatIdentityInsert
 }
 func (mssqlDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, "@p"...)

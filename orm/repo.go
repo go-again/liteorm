@@ -362,6 +362,13 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope deletedScope, alias
 // and sets the field to it. A default only the server can compute is left out of the
 // INSERT and read back, by the primary key where the INSERT returns no row.
 //
+// Every insert leaves an auto-increment key out, whatever the field holds, for the
+// database to assign. When the key has OmitZero, as in a gorm tag, that is so for a
+// zero key only, and a key that is set is written as it is. A key written this way
+// doesn't advance the sequence of a Postgres table, so a later generated key can
+// collide with it. On SQL Server the statement sets IDENTITY_INSERT on for itself,
+// which needs the ALTER permission on the table.
+//
 // When T has a hook-synced vector index (see SyncHooks), Create, Upsert, Update,
 // Updates, Save, Restore, ForceDelete and a hard Delete on a *liteorm.DB run the
 // hooks, the row's write and the sidecar's in one transaction, which Event.Sess

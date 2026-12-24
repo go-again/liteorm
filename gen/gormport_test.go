@@ -180,7 +180,7 @@ func TestPortSource(t *testing.T) {
 	}
 
 	wants := []string{
-		"`orm:\"id,pk\"`", // uint id → pk (autoincrement is implicit for int pk)
+		"`orm:\"id,pk,omitzero\"`",                      // uint id → pk (autoincrement is implicit for int pk)
 		"`orm:\"email,unique,notnull\" json:\"email\"`", // gorm→orm, json preserved
 		"`orm:\"name,size:255\"`",
 		"DeletedAt sql.NullTime",               // type rewritten
@@ -637,7 +637,7 @@ func TestPortPackageResolvesBaseInAnotherFile(t *testing.T) {
 			t.Errorf("user.go missing %q\n--- got ---\n%s", w, out["user.go"])
 		}
 	}
-	if b := string(out["base.go"]); !strings.Contains(b, "`orm:\"id,pk\"`") || strings.Contains(b, "TableName") {
+	if b := string(out["base.go"]); !strings.Contains(b, "`orm:\"id,pk,omitzero\"`") || strings.Contains(b, "TableName") {
 		t.Errorf("base.go not ported as a mixin:\n%s", b)
 	}
 	for _, n := range notes {
@@ -1463,6 +1463,54 @@ func TestPortSourceIDBesideGormKey(t *testing.T) {
 	}
 }
 
+// The key gorm leaves to the database only when it is zero, a model's single integer
+// key, ports with omitzero, by its tag or by its name and also in a struct the model
+// embeds. Any other key does not.
+func TestPortSourceGeneratedKey(t *testing.T) {
+	src := "package m\n\nimport \"example.com/uuid\"\n\n" +
+		"type UserID uint\n\ntype IDs []UserID\n\n" +
+		"type Named struct{ ID uint }\n\n" +
+		"type JSON struct {\n\tID uint `json:\"id\"`\n\tN int `gorm:\"index\"`\n}\n\n" +
+		"type Defined struct{ ID UserID `gorm:\"primaryKey\"` }\n\n" +
+		"type Pointer struct{ ID *int64 `gorm:\"primaryKey\"` }\n\n" +
+		"type Other struct {\n\tCode int `gorm:\"primaryKey\"`\n\tName string\n}\n\n" +
+		"type Assigned struct{ ID uint `gorm:\"primaryKey;autoIncrement:false\"` }\n\n" +
+		"type Off struct{ ID uint `gorm:\"primaryKey;omitzero:false\"` }\n\n" +
+		"type Default struct{ ID uint `gorm:\"primaryKey;default:7\"` }\n\n" +
+		"type Text struct{ ID string `gorm:\"primaryKey\"` }\n\n" +
+		"type UUID struct{ ID uuid.UUID `gorm:\"primaryKey\"` }\n\n" +
+		"type List struct {\n\tID IDs `gorm:\"primaryKey;type:text\"`\n}\n\n" +
+		"type Two struct {\n\tA uint `gorm:\"primaryKey\"`\n\tB uint `gorm:\"primaryKey\"`\n}\n\n" +
+		"type Orm struct {\n\tID uint `gorm:\"primaryKey\" orm:\"id\"`\n\tN int `gorm:\"index\"`\n}\n\n" +
+		"type Base struct{ ID uint `gorm:\"primaryKey\"` }\n\ntype Outer struct {\n\tBase\n\tN int\n}\n\n" +
+		"type Part struct{ PID uint `gorm:\"primaryKey\"` }\n\ntype Pair struct {\n\tPart Part `gorm:\"embedded\"`\n\tQID uint `gorm:\"primaryKey\"`\n}\n"
+	for typ, want := range map[string]map[string]string{
+		"Named":    {"ID": `orm:"id,omitzero"`},
+		"JSON":     {"ID": `json:"id" orm:"id,omitzero"`},
+		"Defined":  {"ID": `orm:"id,pk,omitzero"`},
+		"Pointer":  {"ID": `orm:"id,pk,omitzero"`},
+		"Other":    {"Code": `orm:"code,pk,omitzero"`},
+		"Assigned": {"ID": `orm:"id,pk,noauto"`},
+		"Off":      {"ID": `orm:"id,pk"`},
+		"Default":  {"ID": `orm:"id,pk,default:7,omitzero"`},
+		"Text":     {"ID": `orm:"id,pk"`},
+		"UUID":     {"ID": `orm:"id,pk"`},
+		"List":     {"ID": `orm:"id,pk,type:text"`},
+		"Two":      {"A": `orm:"a,pk"`, "B": `orm:"b,pk"`},
+		"Orm":      {"ID": `orm:"id,pk"`},
+		"Base":     {"ID": `orm:"id,pk,omitzero"`},
+		"Part":     {"PID": `orm:"p_id,pk"`},
+		"Pair":     {"QID": `orm:"q_id,pk"`},
+	} {
+		tags, out := portedTags(t, src, typ)
+		for field, w := range want {
+			if tags[field] != w {
+				t.Errorf("%s.%s: tag %s, want %s\n%s", typ, field, tags[field], w, out)
+			}
+		}
+	}
+}
+
 // An id field whose gorm ignore entry leaves it a column (-:migration, an
 // empty value or one GORM doesn't define) loses the key beside a gorm
 // primaryKey, as scan reads it; a primaryKey on a skipped field is no key.
@@ -1476,7 +1524,7 @@ func TestPortSourceIDIgnoreBesideGormKey(t *testing.T) {
 		{"Read", `gorm:"-:read"`, `gorm:"primaryKey"`, `orm:"id,pk:false"`, `orm:"code,pk"`},
 		{"Mig", `gorm:"-:migration"`, `gorm:"primaryKey"`, `orm:"id,nomigrate,pk:false"`, `orm:"code,pk"`},
 		{"EmptyKey", ``, `gorm:"primaryKey;-:"`, `orm:"id,pk:false"`, `orm:"code,pk"`},
-		{"SkipKey", ``, `gorm:"primaryKey;-"`, ``, `orm:"-"`},
+		{"SkipKey", ``, `gorm:"primaryKey;-"`, `orm:"id,omitzero"`, `orm:"-"`},
 		{"SkipID", `gorm:"-"`, `gorm:"primaryKey"`, `orm:"-"`, `orm:"code,pk"`},
 	}
 	src := "package m\n"

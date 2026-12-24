@@ -58,6 +58,7 @@ Tag translation (a sample):
 | --- | --- |
 | `primaryKey` | `pk` (an untagged `ID` beside a gorm `primaryKey` field is no key, read natively or ported) |
 | `autoIncrement:false` or `autoIncrement:` on a key | `noauto` (caller-assigned) |
+| a single integer key, tagged or by its name `ID` | `omitzero`: an insert writes a key that is set, as gorm does. A kept gorm tag on the key does the same (`omitzero:false` turns it off); a kept **untagged** `ID` does not, so its set keys are ignored: tag it `gorm:"primaryKey"` when seeds, imports or tests set keys |
 | any other flag set to `false` or an empty value (`not null:false`, `unique:`) | dropped: it is off, as gorm reads it, in a gorm tag read natively too |
 | a flag with any other value (`autoCreateTime:0`, `notNull:off`, `primaryKey:no`) | the flag, set (`autocreatetime`, `notnull`, `pk`): gorm sets a flag for any value but an empty one and `false`, while an orm tag reads `0`/`off`/`no` as off |
 | `column:x` | `x` (the column name, always the first token of a column field's tag) |
