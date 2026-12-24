@@ -169,6 +169,9 @@ type probes struct {
 	skipLocked func() (bool, error)
 	// descendingIndexes: a MariaDB server keeps a DESC index column descending.
 	descendingIndexes func() (bool, error)
+	// fullBinaryDefaults: a MariaDB server's catalog reports a binary string
+	// default in full, as x'…'.
+	fullBinaryDefaults func() (bool, error)
 }
 
 // serverProbes asks the server behind db. The first query, which every server
@@ -216,6 +219,13 @@ func serverProbes(ctx context.Context, db *sql.DB) probes {
 		},
 		descendingIndexes: func() (bool, error) {
 			has, err := probeCount(ctx, db, descendingIndexQuery)
+			if err != nil {
+				return lacks(err, erUnknownTable)
+			}
+			return has, nil
+		},
+		fullBinaryDefaults: func() (bool, error) {
+			has, err := probeCount(ctx, db, fullBinaryDefaultsQuery)
 			if err != nil {
 				return lacks(err, erUnknownTable)
 			}
@@ -283,6 +293,7 @@ func probeDialect(p probes) (dialect.Dialect, error) {
 	sqlDefaults, defaultErr := p.sqlDefaults()
 	skipLocked, skipErr := p.skipLocked()
 	descending, descErr := hasDescendingIndexes(p, forShare)
+	fullBinary, binaryErr := hasFullBinaryDefaults(p, sqlDefaults)
 	return sqlgen.MySQLFor(sqlgen.MySQLServer{
 		NoFunctionalIndexes: true,
 		NoForShare:          !forShare,
@@ -291,8 +302,19 @@ func probeDialect(p probes) (dialect.Dialect, error) {
 		SQLDefaults:         sqlDefaults,
 		NoSkipLocked:        !skipLocked,
 		NoDescendingIndexes: !descending,
+		FullBinaryDefaults:  fullBinary,
 		NoBackslashEscapes:  noBackslash,
-	}), errors.Join(err, modeErr, shareErr, jsonErr, commentErr, defaultErr, skipErr, descErr)
+	}), errors.Join(err, modeErr, shareErr, jsonErr, commentErr, defaultErr, skipErr, descErr, binaryErr)
+}
+
+// hasFullBinaryDefaults reports whether the catalog of the server p asks reports a
+// binary string default in full. MySQL's never does, so only a server whose
+// catalog reports a default as SQL, MariaDB, is asked.
+func hasFullBinaryDefaults(p probes, sqlDefaults bool) (bool, error) {
+	if !sqlDefaults {
+		return false, nil
+	}
+	return p.fullBinaryDefaults()
 }
 
 // hasDescendingIndexes reports whether the server p asks keeps an index column
@@ -328,6 +350,14 @@ const sqlDefaultsQuery = `SELECT COUNT(*) FROM information_schema.columns
 // catalog tells. MySQL has no information_schema.SYSTEM_VARIABLES.
 const descendingIndexQuery = `SELECT COUNT(*) FROM information_schema.system_variables
 	WHERE variable_name = 'HISTOGRAM_TYPE' AND enum_value_list LIKE '%JSON_HB%'`
+
+// fullBinaryDefaultsQuery counts MariaDB's MHNSW system variables, of the vector
+// indexes that came in the same release, 11.7, as a binary string default in
+// information_schema.COLUMNS written x'…': an older server writes its bytes as
+// text, so the catalog itself can't tell. MySQL has no
+// information_schema.SYSTEM_VARIABLES.
+const fullBinaryDefaultsQuery = `SELECT COUNT(*) FROM information_schema.system_variables
+	WHERE variable_name LIKE 'MHNSW%'`
 
 // MySQL and MariaDB server error numbers liteorm classifies.
 const (

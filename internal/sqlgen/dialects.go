@@ -88,6 +88,13 @@ type MySQLServer struct {
 	// NoBackslashEscapes: the session's sql_mode has NO_BACKSLASH_ESCAPES, so a
 	// backslash in a string literal is an ordinary character.
 	NoBackslashEscapes bool
+	// FullBinaryDefaults: information_schema.COLUMNS reports a BINARY or VARBINARY
+	// column's constant default in full, as x'…'. MySQL cuts it at the first zero
+	// byte and leaves out a BINARY column's padding; a MariaDB server before 11.7
+	// writes its bytes as text in quotes, where a byte that is not UTF-8 reads as ?.
+	// Without it, the defaults of those columns are read from the table
+	// ([dialect.ColumnDefaultReader]).
+	FullBinaryDefaults bool
 }
 
 // MySQLFor returns the MySQL dialect for a server that differs as s says.
@@ -576,9 +583,10 @@ WHERE ix.indrelid = to_regclass(quote_ident(` + pgLit(table) + `))`
 // pg_constraint. A collation or an operator class is told when it is not the
 // column's default. NULLS NOT DISTINCT is read through to_jsonb, since a server
 // before Postgres 15 has no indnullsnotdistinct column; in a table constraint it
-// stands before the key, in an index after it.
+// stands before the key, in an index after it. An index of another access method
+// than btree, the one CREATE INDEX builds, has a NULL seq.
 func (postgresDialect) IndexDefinitionsQuery(table string) string {
-	return `SELECT i.relname AS name, k.n AS seq,
+	return `SELECT i.relname AS name, CASE WHEN am.amname = 'btree' THEN k.n END AS seq,
 	CASE WHEN k.attnum > 0 THEN a.attname::text END AS col,
 	CASE WHEN k.attnum = 0 THEN pg_get_indexdef(ix.indexrelid, k.n::int, true) END AS expr,
 	CASE WHEN ix.indisunique THEN 1 ELSE 0 END AS uniq,
@@ -606,10 +614,11 @@ func (postgresDialect) IndexDefinitionsQuery(table string) string {
 		CASE WHEN ix.indisexclusion THEN 'exclusion constraint' END,
 		CASE WHEN ix.indisreplident THEN 'REPLICA IDENTITY setting' END,
 		CASE WHEN ix.indisclustered THEN 'CLUSTER setting' END,
-		(SELECT am.amname || ' access method' FROM pg_am am WHERE am.oid = i.relam AND am.amname <> 'btree')), '') AS lost,
+		CASE WHEN am.amname <> 'btree' THEN am.amname || ' access method' END), '') AS lost,
 	CASE WHEN ix.indisunique AND x.nulls_equal THEN 'NULLS NOT DISTINCT' END AS rules
 FROM pg_index ix
 JOIN pg_class i ON i.oid = ix.indexrelid
+JOIN pg_am am ON am.oid = i.relam
 LEFT JOIN pg_constraint uc ON uc.conindid = ix.indexrelid AND uc.contype = 'u'
 CROSS JOIN LATERAL (SELECT COALESCE((to_jsonb(ix) ->> 'indnullsnotdistinct')::boolean, false) AS nulls_equal) x
 CROSS JOIN LATERAL unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, n)
@@ -720,30 +729,64 @@ ORDER BY c.ordinal_position`
 
 // columnDefault is the expression for the default of the column c describes, as
 // MySQL reports it: a constant's value, or an expression's SQL. A server that
-// reports SQL (SQLDefaults) writes a string in quotes with the backslash, the
-// line break and the carriage return escaped by a backslash and the quote doubled,
-// whatever sql_mode says, a binary string as x'…', and the current time as
-// current_timestamp(). The backslash is spelled CHAR(92), since what it means in a
-// literal depends on sql_mode, and an escaped one is held as a NUL, which the
-// server never writes, until the other escapes are undone.
+// reports SQL (SQLDefaults) writes a string in quotes with the backslash, the zero
+// byte, the line break and the carriage return escaped by a backslash and the quote
+// doubled, whatever sql_mode says, a binary string as x'…', and the current time
+// as current_timestamp(). The backslash is spelled CHAR(92), since what it means in
+// a literal depends on sql_mode. An escaped backslash and an escaped zero byte are
+// held as a zero byte and a letter, which the server never writes, until the other
+// escapes are undone. A binary string the server writes as text in quotes (without
+// FullBinaryDefaults) is reported in hex as well, 0x…, from the bytes of that text.
 func (d mysqlDialect) columnDefault() string {
 	const col = "c.column_default"
 	if !d.SQLDefaults {
 		return col
 	}
 	char := func(code string) string { return "CHAR(" + code + " USING utf8mb4)" }
-	backslash, held := char("92"), char("0")
+	heldBackslash, heldZero := char("0, 98"), char("0, 122")
 	text := "SUBSTRING(" + col + ", 2, CHAR_LENGTH(" + col + ") - 2)"
 	for _, r := range [][2]string{
-		{char("92, 92"), held}, {"''''''", "''''"}, {char("92, 110"), char("10")}, {char("92, 114"), char("13")}, {held, backslash},
+		{char("92, 92"), heldBackslash}, {char("92, 48"), heldZero}, {"''''''", "''''"}, {char("92, 110"), char("10")}, {char("92, 114"), char("13")},
+		{heldBackslash, char("92")}, {heldZero, char("0")},
 	} {
 		text = "REPLACE(" + text + ", " + r[0] + ", " + r[1] + ")"
 	}
+	binaryText := ""
+	if !d.FullBinaryDefaults {
+		binaryText = `WHEN c.data_type IN ('binary', 'varbinary') AND ` + col + ` LIKE '''_%''' THEN CONCAT('0x', UPPER(HEX(` + text + `)))
+		`
+	}
 	return `CASE WHEN ` + col + ` = 'NULL' THEN NULL
-		WHEN ` + col + ` LIKE '''%''' THEN ` + text + `
+		` + binaryText + `WHEN ` + col + ` LIKE '''%''' THEN ` + text + `
 		WHEN ` + col + ` LIKE 'x''%''' THEN CONCAT('0x', UPPER(SUBSTRING(` + col + `, 3, CHAR_LENGTH(` + col + `) - 3)))
 		WHEN ` + col + ` LIKE 'current_timestamp(%)' THEN REPLACE(UPPER(` + col + `), '()', '')
 		ELSE ` + col + ` END`
+}
+
+// CatalogDefaultLossy reports whether dflt, the default columnDefault reads for a
+// column of type typ, may not be all of it: a BINARY or VARBINARY column's
+// constant, in hex, on a server without FullBinaryDefaults.
+func (d mysqlDialect) CatalogDefaultLossy(typ, dflt string) bool {
+	typ = strings.ToLower(typ)
+	return !d.FullBinaryDefaults && (strings.HasPrefix(typ, "binary(") || strings.HasPrefix(typ, "varbinary(")) && strings.HasPrefix(dflt, "0x")
+}
+
+// ColumnDefaultsQuery reads the default of each of columns, binary strings, in
+// hex: DEFAULT() of a column of the row a LEFT JOIN without a match makes, so it
+// yields one row whether or not table holds any.
+func (d mysqlDialect) ColumnDefaultsQuery(table string, columns []string) string {
+	b := []byte("SELECT ")
+	for i, c := range columns {
+		if i > 0 {
+			b = append(b, ", "...)
+		}
+		b = append(b, "CONCAT('0x', UPPER(HEX(DEFAULT(t."...)
+		b = d.QuoteIdent(b, c)
+		b = append(b, "))))"...)
+	}
+	b = append(b, " FROM (SELECT 1) AS one LEFT JOIN "...)
+	b = d.QuoteIdent(b, table)
+	return string(append(b, " AS t ON FALSE"...))
 }
 
 // AllColumnsFullQuery / ForeignKeysQuery return every table's columns / foreign
@@ -774,13 +817,15 @@ func (mysqlDialect) IndexesQuery(table string) string {
 // constraint is an ordinary unique
 // index here, so cons is 0. On a server without functional indexes there is no
 // EXPRESSION column, and expr is always NULL. A FULLTEXT, SPATIAL or VECTOR index
-// has options the catalog doesn't tell, such as a parser.
+// has options the catalog doesn't tell, such as a parser, and a NULL seq: it is of
+// another kind than CREATE INDEX builds, a BTREE index, or a HASH index on a table
+// whose engine builds those, such as MEMORY.
 func (d mysqlDialect) IndexDefinitionsQuery(table string) string {
 	expr := mysqlExpressionText("expression")
 	if d.NoFunctionalIndexes {
 		expr = "NULL"
 	}
-	return `SELECT index_name AS name, seq_in_index AS seq, column_name AS col, ` + expr + ` AS expr,
+	return `SELECT index_name AS name, CASE WHEN index_type IN ('BTREE', 'HASH') THEN seq_in_index END AS seq, column_name AS col, ` + expr + ` AS expr,
 	CASE WHEN non_unique = 0 THEN 1 ELSE 0 END AS uniq, 0 AS cons, NULL AS pred, NULL AS nulls,
 	CASE WHEN collation = 'D' THEN 1 ELSE 0 END AS descending,
 	CASE WHEN index_type IN ('BTREE', 'HASH') THEN CONCAT('(', sub_part, ')') END AS opts, NULL AS kind, NULL AS tail,
@@ -927,20 +972,22 @@ func (mssqlDialect) IndexesQuery(table string) string {
 
 // IndexDefinitionsQuery reads sys.indexes / sys.index_columns (key columns only,
 // INCLUDE columns told in tail); a filtered index carries its filter_definition.
-// The partitioning column of an index that doesn't name it is listed with ordinal 0
-// and is no key column, but every column of an XML or spatial index has that
-// ordinal.
+// The partitioning column of a rowstore index that doesn't name it is listed with
+// ordinal 0 and is no key column. An index of another type than the clustered and
+// nonclustered rowstore indexes CREATE INDEX builds has a NULL seq. An XML, spatial
+// or columnstore index has no key columns: each of its columns has ordinal 0 (and a
+// columnstore index's is flagged as included), and is listed in column order.
 // STRING_AGG came with SQL Server 2017, so the INCLUDE columns are joined with FOR
 // XML.
 func (mssqlDialect) IndexDefinitionsQuery(table string) string {
-	return `SELECT i.name AS name, ic.key_ordinal AS seq, c.name AS col, CAST(NULL AS NVARCHAR(1)) AS expr,
+	return `SELECT i.name AS name, CASE WHEN i.type IN (1, 2) THEN ic.key_ordinal END AS seq, c.name AS col, CAST(NULL AS NVARCHAR(1)) AS expr,
 	CAST(i.is_unique AS INT) AS uniq, CAST(i.is_unique_constraint AS INT) AS cons, i.filter_definition AS pred, CAST(NULL AS INT) AS nulls,
 	CAST(ic.is_descending_key AS INT) AS descending,
 	CAST(NULL AS NVARCHAR(1)) AS opts, CASE WHEN i.type = 1 THEN 'CLUSTERED' END AS kind,
-	'INCLUDE (' + STUFF((SELECT ', ' + QUOTENAME(n.name) FROM sys.index_columns x
+	CASE WHEN i.type IN (1, 2) THEN 'INCLUDE (' + STUFF((SELECT ', ' + QUOTENAME(n.name) FROM sys.index_columns x
 		JOIN sys.columns n ON n.object_id = x.object_id AND n.column_id = x.column_id
 		WHERE x.object_id = i.object_id AND x.index_id = i.index_id AND x.is_included_column = 1
-		ORDER BY x.index_column_id FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, '') + ')' AS tail,
+		ORDER BY x.index_column_id FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, '') + ')' END AS tail,
 	NULLIF(STUFF(
 		CASE WHEN i.type NOT IN (1, 2) THEN ', ' + LOWER(i.type_desc) + ' index type' ELSE '' END +
 		CASE WHEN i.ignore_dup_key = 1 THEN ', IGNORE_DUP_KEY option' ELSE '' END +
@@ -949,11 +996,11 @@ func (mssqlDialect) IndexDefinitionsQuery(table string) string {
 		CASE WHEN EXISTS (SELECT 1 FROM sys.data_spaces s WHERE s.data_space_id = i.data_space_id AND s.is_default = 0) THEN ', filegroup or partition scheme' ELSE '' END,
 	1, 2, ''), '') AS lost, CAST(NULL AS NVARCHAR(1)) AS rules
 FROM sys.indexes i
-JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
+JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
 	AND (ic.key_ordinal > 0 OR i.type NOT IN (1, 2))
 JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
 WHERE i.object_id = OBJECT_ID(` + mssqlObject(table) + `) AND i.is_primary_key = 0 AND i.name IS NOT NULL
-ORDER BY i.name, ic.key_ordinal`
+ORDER BY i.name, ic.key_ordinal, ic.index_column_id`
 }
 func (mssqlDialect) ForeignKeyColumnsQuery(table string) string {
 	return `SELECT c.name AS col

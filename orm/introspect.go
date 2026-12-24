@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -24,7 +25,9 @@ type ColumnInfo struct {
 	Type    string // the column type as the catalog reports it
 	NotNull bool   // the column is NOT NULL
 	// Default is the default as the catalog reports it: its SQL, except that MySQL
-	// and MariaDB give a constant's value, without quotes. nil when the column has no
+	// and MariaDB give a constant's value, without quotes, and a BINARY or VARBINARY
+	// column's in hex with every byte, 0x…, read from the table where the catalog
+	// can't tell them all ([dialect.ColumnDefaultReader]). nil when the column has no
 	// default.
 	Default *string
 	PKPos   int // the 1-based position in the primary key; 0 when not part of it
@@ -66,7 +69,8 @@ func IntrospectTables(ctx context.Context, sess liteorm.Session) ([]string, erro
 // [dialect.ColumnIntrospector], for schema browsers and admin tooling. On a
 // dialect that does not implement it, it is [IntrospectColumns]: name and type
 // only. The type is the catalog's full column type, which on MySQL carries the
-// length or display width ("varchar(64)").
+// length or display width ("varchar(64)"). A default the catalog can't report in
+// full is read from the table, in one more query.
 func IntrospectColumnsFull(ctx context.Context, sess liteorm.Session, table string) ([]ColumnInfo, error) {
 	ci, ok := sess.Dialect().(dialect.ColumnIntrospector)
 	if !ok {
@@ -95,14 +99,22 @@ func IntrospectColumnsFull(ctx context.Context, sess liteorm.Session, table stri
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	if err := closeRows(rows); err != nil {
+		return nil, err
+	}
+	if err := readLossyDefaults(ctx, sess, table, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // IntrospectAllColumnsFull returns rich column metadata for EVERY base table in a
 // single query via the dialect's [dialect.AllColumnsIntrospector], keyed by table
 // name — so a schema browser scales to hundreds of tables with one round trip. The
 // bool is false (with no error) when the dialect does not implement the capability,
-// signalling the caller to fall back to per-table [IntrospectColumnsFull].
+// signalling the caller to fall back to per-table [IntrospectColumnsFull]. A
+// default the catalog can't report in full is read from its table, in one more
+// query for each table that has one.
 func IntrospectAllColumnsFull(ctx context.Context, sess liteorm.Session) (map[string][]ColumnInfo, bool, error) {
 	ai, ok := sess.Dialect().(dialect.AllColumnsIntrospector)
 	if !ok {
@@ -131,7 +143,67 @@ func IntrospectAllColumnsFull(ctx context.Context, sess liteorm.Session) (map[st
 		}
 		out[tbl] = append(out[tbl], c)
 	}
-	return out, true, rows.Err()
+	if err := closeRows(rows); err != nil {
+		return nil, false, err
+	}
+	for _, tbl := range slices.Sorted(maps.Keys(out)) {
+		if err := readLossyDefaults(ctx, sess, tbl, out[tbl]); err != nil {
+			return nil, false, err
+		}
+	}
+	return out, true, nil
+}
+
+// closeRows closes rows once read to the end, so another query can run on the
+// connection, and returns the error that ended the reading, or the close's.
+func closeRows(rows liteorm.Rows) error {
+	return errors.Join(rows.Err(), rows.Close())
+}
+
+// readLossyDefaults replaces each default of cols, the columns of table, that the
+// dialect's catalog may not report in full ([dialect.ColumnDefaultReader]) with the
+// one read from the table, in one query.
+func readLossyDefaults(ctx context.Context, sess liteorm.Session, table string, cols []ColumnInfo) error {
+	r, ok := sess.Dialect().(dialect.ColumnDefaultReader)
+	if !ok {
+		return nil
+	}
+	var names []string
+	var at []int
+	for i, c := range cols {
+		if c.Default != nil && r.CatalogDefaultLossy(c.Type, *c.Default) {
+			names = append(names, c.Name)
+			at = append(at, i)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	rows, err := sess.QueryContext(ctx, r.ColumnDefaultsQuery(table, names))
+	if err != nil {
+		return fmt.Errorf("orm: reading the defaults of %s: %w", table, err)
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("orm: reading the defaults of %s: %w", table, err)
+		}
+		return fmt.Errorf("orm: reading the defaults of %s: no row", table)
+	}
+	vals := make([]sql.NullString, len(names))
+	dest := make([]any, len(names))
+	for i := range vals {
+		dest[i] = &vals[i]
+	}
+	if err := rows.Scan(dest...); err != nil {
+		return fmt.Errorf("orm: reading the defaults of %s: %w", table, err)
+	}
+	for i, v := range vals {
+		if v.Valid {
+			cols[at[i]].Default = &v.String
+		}
+	}
+	return closeRows(rows)
 }
 
 // IntrospectForeignKeys returns the foreign keys of EVERY base table in a single
@@ -214,7 +286,16 @@ func introspectIndexNames(ctx context.Context, sess liteorm.Session, table strin
 type IndexInfo struct {
 	Name string // the index name
 	// Columns are the key columns in order. An expression key part that is not
-	// a plain column appears as "(<expression>)".
+	// a plain column appears as "(<expression>)". An index without key columns,
+	// such as a SQL Server columnstore or XML index, lists the columns it covers,
+	// in table order.
+	//
+	// An index of another kind than CREATE INDEX builds, which keeps no order or
+	// no key (a Postgres hash, GIN, GiST or BRIN index, a MySQL FULLTEXT, SPATIAL
+	// or VECTOR index, a SQL Server columnstore, XML or spatial index), never
+	// equals a model index, so AutoMigrate creates a model index on the same
+	// columns beside it, and Diff reports it with RemovedIndexes, or with
+	// ChangedIndexes when it has a model index's name.
 	Columns []string
 	Unique  bool // a unique index
 	// Where is the partial-index predicate as the catalog reports it, empty for
@@ -233,6 +314,7 @@ type IndexInfo struct {
 
 	nulls      []nullOrder // where each key part keeps NULLs, where the dialect tells
 	desc       []bool      // the key parts kept in descending order
+	otherKind  bool        // the index is of another kind than CREATE INDEX builds (see Columns)
 	properties indexProperties
 }
 
@@ -266,7 +348,8 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 	for rows.Next() {
 		var (
 			name           string
-			seq, uniq, cns int64
+			seq            sql.NullInt64
+			uniq, cns      int64
 			desc           int64
 			col, expr, prd sql.NullString
 			nulls          sql.NullInt64
@@ -290,6 +373,7 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 				order = nullsLow
 			}
 		}
+		out[i].otherKind = out[i].otherKind || !seq.Valid
 		out[i].nulls = append(out[i].nulls, order)
 		out[i].desc = append(out[i].desc, desc != 0)
 		out[i].properties.opts = append(out[i].properties.opts, opts.String)
@@ -367,7 +451,8 @@ type ColumnChange struct {
 // where the soft-delete model declares a partial one), another direction of a key
 // column, a rule no model declares (a unique index with a prefix length, or one with
 // NULLS NOT DISTINCT) or, on Postgres, another order of NULLs than typed ORDER BY
-// terms ask for, or one with the model index's name but a different definition.
+// terms ask for, or one with the model index's name but a different definition,
+// such as one of another kind than CREATE INDEX builds (see IndexInfo.Columns).
 // AutoMigrate leaves it in place and logs a warning, unless WithReplaceChangedIndexes
 // lets it replace the index.
 type IndexChange struct {
@@ -375,8 +460,8 @@ type IndexChange struct {
 	Live  IndexInfo // the index in the database
 	Model Index     // the model index that replaces it
 	// Difference says how Live differs from Model as the dialect builds it: the
-	// key columns, the uniqueness, the predicate, the direction and the order of
-	// NULLs, those that differ, such as
+	// key columns, the uniqueness, the predicate, the kind of index, the direction
+	// and the order of NULLs, those that differ, such as
 	// `predicate: live none, model "deleted_at" IS NULL`. Its wording is for
 	// people, not for parsing.
 	Difference string
@@ -406,7 +491,8 @@ type Changes struct {
 	ChangedIndexes []IndexChange
 	// RemovedIndexes are live indexes no model index matches (destructive to
 	// drop, so only ever emitted commented out). An expression index, and a
-	// non-unique index leading with a foreign-key column, are not listed.
+	// non-unique index whose first key column is a foreign-key column, are not
+	// listed.
 	RemovedIndexes []IndexInfo
 }
 

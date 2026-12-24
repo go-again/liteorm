@@ -360,6 +360,22 @@ type AllColumnsIntrospector interface {
 	AllColumnsFullQuery() string
 }
 
+// ColumnDefaultReader is an optional capability of a dialect whose catalog can't
+// report every column default in full, such as a binary string with bytes that
+// are not text, which the dialect can read from the table instead.
+// CatalogDefaultLossy reports whether dflt, the default of a column of type typ as
+// [ColumnIntrospector] and [AllColumnsIntrospector] report them, may not be all
+// of it. ColumnDefaultsQuery returns SQL yielding a single row, whether or not
+// table holds any, with one column per entry of columns: the default of that
+// column of table, in the form the catalog reports a default it has in full.
+type ColumnDefaultReader interface {
+	// CatalogDefaultLossy reports whether the catalog's dflt for a column of type
+	// typ is to be read from the table.
+	CatalogDefaultLossy(typ, dflt string) bool
+	// ColumnDefaultsQuery returns the SQL reading the defaults of columns of table.
+	ColumnDefaultsQuery(table string, columns []string) string
+}
+
 // ForeignKeyIntrospector returns the foreign keys of EVERY base table of the
 // connected schema in a single query (so model-less schema browsers get
 // foreign-key navigation without per-table queries). ForeignKeysQuery returns SQL
@@ -391,11 +407,13 @@ type QueryPlanExplainer interface {
 // [IndexIntrospector], which lists names only) describing each index of an
 // existing table by definition, so auto-migrate can recognise an equivalent
 // index under any name. IndexDefinitionsQuery returns SQL yielding one row per
-// index key part, ordered by index name then key position, the FIXED
-// fourteen-column shape:
+// index key part, or per column of an index without key columns, ordered by index
+// name then key position, the FIXED fourteen-column shape:
 //
 //	name  TEXT     -- index name
-//	seq   INTEGER  -- position of the key part within the index
+//	seq   INTEGER  -- position of the key part within the index; NULL in every row
+//	                  of an index of another kind than CREATE INDEX builds, such
+//	                  as a hash, GIN, FULLTEXT, columnstore or XML index
 //	col   TEXT     -- key column, or NULL for an expression key part
 //	expr  TEXT     -- the expression of an expression key part, else NULL
 //	uniq  INTEGER  -- 1 if the index is unique, else 0
@@ -417,8 +435,10 @@ type QueryPlanExplainer interface {
 //	                  unique index on the same key does, named for a message, such
 //	                  as "NULLS NOT DISTINCT"; or NULL
 //
-// The last five describe what a model index never has. opts, kind and tail are for
-// restoring the index after another replaced it. kind, tail and lost are the same
+// An index of another kind than CREATE INDEX builds never equals a model index,
+// which is always of that kind. The last five
+// describe what a model index never has. opts, kind and tail are for restoring
+// the index after another replaced it. kind, tail and lost are the same
 // in every row of an index; those of rules add up. An index with a lost
 // property can't be restored, so auto-migrate refuses to replace it. One with a
 // value in rules never equals a model's unique index and is not replaced by it.

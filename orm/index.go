@@ -457,6 +457,7 @@ type indexSpec struct {
 	Where      string
 	Constraint bool // live only: backed by a table-level UNIQUE constraint
 	Opaque     bool // live only: has an expression key part that cannot be rebuilt
+	OtherKind  bool // live only: of another kind than CREATE INDEX builds
 	indexProperties
 }
 
@@ -852,7 +853,10 @@ func indexDifference(live, model indexSpec, syn sqlSyntax) string {
 	if !samePredicate(live.Where, model.Where, syn) {
 		add("predicate", cmp.Or(live.Where, "none"), cmp.Or(model.Where, "none"))
 	}
-	if sameColumns(live.Columns, model.Columns) {
+	if live.OtherKind {
+		add("kind", "another than CREATE INDEX builds ("+cmp.Or(live.lost, "unnamed")+")", "what CREATE INDEX builds")
+	}
+	if sameColumns(live.Columns, model.Columns) && !live.OtherKind {
 		var order []string
 		if !sameDirection(live.Desc, model.Desc) {
 			order = append(order, "direction")
