@@ -351,6 +351,22 @@ type AllColumnsIntrospector interface {
 	AllColumnsFullQuery() string
 }
 
+// ColumnDefaultReader is an optional capability of a dialect whose catalog can't
+// report every column default in full, such as a binary string with bytes that
+// are not text, which the dialect can read from the table instead.
+// CatalogDefaultLossy reports whether dflt, the default of a column of type typ as
+// [ColumnIntrospector] and [AllColumnsIntrospector] report them, may not be all
+// of it. ColumnDefaultsQuery returns SQL yielding a single row, whether or not
+// table holds any, with one column per entry of columns: the default of that
+// column of table, in the form the catalog reports a default it has in full.
+type ColumnDefaultReader interface {
+	// CatalogDefaultLossy reports whether the catalog's dflt for a column of type
+	// typ is to be read from the table.
+	CatalogDefaultLossy(typ, dflt string) bool
+	// ColumnDefaultsQuery returns the SQL reading the defaults of columns of table.
+	ColumnDefaultsQuery(table string, columns []string) string
+}
+
 // ForeignKeyIntrospector returns the foreign keys of EVERY base table of the
 // connected schema in a single query (so model-less schema browsers get
 // foreign-key navigation without per-table queries). ForeignKeysQuery returns SQL

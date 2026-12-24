@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -24,7 +25,9 @@ type ColumnInfo struct {
 	Type    string // the column type as the catalog reports it
 	NotNull bool   // the column is NOT NULL
 	// Default is the default as the catalog reports it: its SQL, except that MySQL
-	// and MariaDB give a constant's value, without quotes. nil when the column has no
+	// and MariaDB give a constant's value, without quotes, and a BINARY or VARBINARY
+	// column's in hex with every byte, 0x…, read from the table where the catalog
+	// can't tell them all ([dialect.ColumnDefaultReader]). nil when the column has no
 	// default.
 	Default *string
 	PKPos   int // the 1-based position in the primary key; 0 when not part of it
@@ -66,7 +69,8 @@ func IntrospectTables(ctx context.Context, sess liteorm.Session) ([]string, erro
 // [dialect.ColumnIntrospector], for schema browsers and admin tooling. On a
 // dialect that does not implement it, it is [IntrospectColumns]: name and type
 // only. The type is the catalog's full column type, which on MySQL carries the
-// length or display width ("varchar(64)").
+// length or display width ("varchar(64)"). A default the catalog can't report in
+// full is read from the table, in one more query.
 func IntrospectColumnsFull(ctx context.Context, sess liteorm.Session, table string) ([]ColumnInfo, error) {
 	ci, ok := sess.Dialect().(dialect.ColumnIntrospector)
 	if !ok {
@@ -95,14 +99,22 @@ func IntrospectColumnsFull(ctx context.Context, sess liteorm.Session, table stri
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	if err := closeRows(rows); err != nil {
+		return nil, err
+	}
+	if err := readLossyDefaults(ctx, sess, table, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // IntrospectAllColumnsFull returns rich column metadata for EVERY base table in a
 // single query via the dialect's [dialect.AllColumnsIntrospector], keyed by table
 // name — so a schema browser scales to hundreds of tables with one round trip. The
 // bool is false (with no error) when the dialect does not implement the capability,
-// signalling the caller to fall back to per-table [IntrospectColumnsFull].
+// signalling the caller to fall back to per-table [IntrospectColumnsFull]. A
+// default the catalog can't report in full is read from its table, in one more
+// query for each table that has one.
 func IntrospectAllColumnsFull(ctx context.Context, sess liteorm.Session) (map[string][]ColumnInfo, bool, error) {
 	ai, ok := sess.Dialect().(dialect.AllColumnsIntrospector)
 	if !ok {
@@ -131,7 +143,67 @@ func IntrospectAllColumnsFull(ctx context.Context, sess liteorm.Session) (map[st
 		}
 		out[tbl] = append(out[tbl], c)
 	}
-	return out, true, rows.Err()
+	if err := closeRows(rows); err != nil {
+		return nil, false, err
+	}
+	for _, tbl := range slices.Sorted(maps.Keys(out)) {
+		if err := readLossyDefaults(ctx, sess, tbl, out[tbl]); err != nil {
+			return nil, false, err
+		}
+	}
+	return out, true, nil
+}
+
+// closeRows closes rows once read to the end, so another query can run on the
+// connection, and returns the error that ended the reading, or the close's.
+func closeRows(rows liteorm.Rows) error {
+	return errors.Join(rows.Err(), rows.Close())
+}
+
+// readLossyDefaults replaces each default of cols, the columns of table, that the
+// dialect's catalog may not report in full ([dialect.ColumnDefaultReader]) with the
+// one read from the table, in one query.
+func readLossyDefaults(ctx context.Context, sess liteorm.Session, table string, cols []ColumnInfo) error {
+	r, ok := sess.Dialect().(dialect.ColumnDefaultReader)
+	if !ok {
+		return nil
+	}
+	var names []string
+	var at []int
+	for i, c := range cols {
+		if c.Default != nil && r.CatalogDefaultLossy(c.Type, *c.Default) {
+			names = append(names, c.Name)
+			at = append(at, i)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	rows, err := sess.QueryContext(ctx, r.ColumnDefaultsQuery(table, names))
+	if err != nil {
+		return fmt.Errorf("orm: reading the defaults of %s: %w", table, err)
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("orm: reading the defaults of %s: %w", table, err)
+		}
+		return fmt.Errorf("orm: reading the defaults of %s: no row", table)
+	}
+	vals := make([]sql.NullString, len(names))
+	dest := make([]any, len(names))
+	for i := range vals {
+		dest[i] = &vals[i]
+	}
+	if err := rows.Scan(dest...); err != nil {
+		return fmt.Errorf("orm: reading the defaults of %s: %w", table, err)
+	}
+	for i, v := range vals {
+		if v.Valid {
+			cols[at[i]].Default = &v.String
+		}
+	}
+	return closeRows(rows)
 }
 
 // IntrospectForeignKeys returns the foreign keys of EVERY base table in a single

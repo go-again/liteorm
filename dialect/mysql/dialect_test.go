@@ -19,25 +19,25 @@ func refuse(err error) func() (bool, error) { return func() (bool, error) { retu
 
 // servers are the answers of the servers the package supports.
 var servers = map[string]probes{
-	"MySQL 8.0.13+": {functionalIndexes: answer(true), forShare: refuse(errNotAsked), jsonType: refuse(errNotAsked), mariaDBComments: refuse(errNotAsked), sqlDefaults: refuse(errNotAsked), skipLocked: refuse(errNotAsked), descendingIndexes: refuse(errNotAsked)},
-	"MySQL 8.0.12":  {functionalIndexes: answer(false), forShare: answer(true), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false), skipLocked: answer(true), descendingIndexes: refuse(errNotAsked)},
-	"MySQL 5.7":     {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false), skipLocked: answer(false), descendingIndexes: answer(false)},
-	"MariaDB":       {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(false), mariaDBComments: answer(true), sqlDefaults: answer(true), skipLocked: answer(true), descendingIndexes: answer(true)},
-	"MariaDB 10.5":  {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(false), mariaDBComments: answer(true), sqlDefaults: answer(true), skipLocked: answer(false), descendingIndexes: answer(false)},
+	"MySQL 8.0.13+": {functionalIndexes: answer(true), forShare: refuse(errNotAsked), jsonType: refuse(errNotAsked), mariaDBComments: refuse(errNotAsked), sqlDefaults: refuse(errNotAsked), skipLocked: refuse(errNotAsked), descendingIndexes: refuse(errNotAsked), fullBinaryDefaults: refuse(errNotAsked)},
+	"MySQL 8.0.12":  {functionalIndexes: answer(false), forShare: answer(true), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false), skipLocked: answer(true), descendingIndexes: refuse(errNotAsked), fullBinaryDefaults: refuse(errNotAsked)},
+	"MySQL 5.7":     {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false), skipLocked: answer(false), descendingIndexes: answer(false), fullBinaryDefaults: refuse(errNotAsked)},
+	"MariaDB":       {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(false), mariaDBComments: answer(true), sqlDefaults: answer(true), skipLocked: answer(true), descendingIndexes: answer(true), fullBinaryDefaults: answer(true)},
+	"MariaDB 10.5":  {functionalIndexes: answer(false), forShare: answer(false), jsonType: answer(false), mariaDBComments: answer(true), sqlDefaults: answer(true), skipLocked: answer(false), descendingIndexes: answer(false), fullBinaryDefaults: answer(false)},
 }
 
 var errNotAsked = errors.New("an earlier answer settles this probe")
 
 // Each server gets a dialect with the features it has: the spelling of a shared
 // lock, functional indexes, whether json and longtext are one column type, whether
-// /*M! … */ is SQL, how the catalog reports a default, SKIP LOCKED, and descending
-// index columns.
+// /*M! … */ is SQL, how the catalog reports a default, SKIP LOCKED, descending
+// index columns, and whether a binary string default is read from the table.
 func TestProbeDialect(t *testing.T) {
-	want := map[string]struct{ functional, shareMode, jsonIsText, mariaDB, noSkip, noDesc bool }{
+	want := map[string]struct{ functional, shareMode, jsonIsText, mariaDB, noSkip, noDesc, fullBinary bool }{
 		"MySQL 8.0.13+": {functional: true},
 		"MySQL 8.0.12":  {},
 		"MySQL 5.7":     {shareMode: true, noSkip: true, noDesc: true},
-		"MariaDB":       {shareMode: true, jsonIsText: true, mariaDB: true},
+		"MariaDB":       {shareMode: true, jsonIsText: true, mariaDB: true, fullBinary: true},
 		"MariaDB 10.5":  {shareMode: true, jsonIsText: true, mariaDB: true, noSkip: true, noDesc: true},
 	}
 	for name, p := range servers {
@@ -63,6 +63,9 @@ func TestProbeDialect(t *testing.T) {
 		}
 		if got := !f.Has(dialect.FeatDescendingIndex); got != w.noDesc {
 			t.Errorf("%s: no descending index columns = %v, want %v", name, got, w.noDesc)
+		}
+		if got := !d.(dialect.ColumnDefaultReader).CatalogDefaultLossy("varbinary(4)", "0xAB"); got != w.fullBinary {
+			t.Errorf("%s: binary defaults in full = %v, want %v", name, got, w.fullBinary)
 		}
 		if !f.Has(dialect.FeatRowLocking) {
 			t.Errorf("%s: no row locks", name)
@@ -93,6 +96,12 @@ func TestProbeDialectFallsBack(t *testing.T) {
 	d, err = probeDialect(probes{functionalIndexes: answer(false), forShare: refuse(refused), jsonType: refuse(refused), mariaDBComments: refuse(refused), sqlDefaults: refuse(refused), skipLocked: refuse(refused), descendingIndexes: refuse(refused)})
 	if !errors.Is(err, refused) || d != sqlgen.MySQLFor(sqlgen.MySQLServer{NoFunctionalIndexes: true, NoForShare: true, NoJSONType: true, NoSkipLocked: true, NoDescendingIndexes: true}) {
 		t.Errorf("after failed probes = %+v, %v; want a dialect without any of them and the error", d, err)
+	}
+	mariaDB := servers["MariaDB"]
+	mariaDB.fullBinaryDefaults = refuse(refused)
+	d, err = probeDialect(mariaDB)
+	if !errors.Is(err, refused) || !d.(dialect.ColumnDefaultReader).CatalogDefaultLossy("varbinary(4)", "0xAB") {
+		t.Errorf("after a failed binary-default probe = %+v, %v; want binary defaults read from the table and the error", d, err)
 	}
 }
 

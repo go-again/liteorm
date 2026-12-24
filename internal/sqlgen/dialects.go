@@ -81,6 +81,13 @@ type MySQLServer struct {
 	NoSkipLocked bool
 	// NoDescendingIndexes: DESC in an index is accepted and ignored.
 	NoDescendingIndexes bool
+	// FullBinaryDefaults: information_schema.COLUMNS reports a BINARY or VARBINARY
+	// column's constant default in full, as x'…'. MySQL cuts it at the first zero
+	// byte and leaves out a BINARY column's padding; a MariaDB server before 11.7
+	// writes its bytes as text in quotes, where a byte that is not UTF-8 reads as ?.
+	// Without it, the defaults of those columns are read from the table
+	// ([dialect.ColumnDefaultReader]).
+	FullBinaryDefaults bool
 }
 
 // MySQLFor returns the MySQL dialect for a server that differs as s says.
@@ -710,30 +717,64 @@ ORDER BY c.ordinal_position`
 
 // columnDefault is the expression for the default of the column c describes, as
 // MySQL reports it: a constant's value, or an expression's SQL. A server that
-// reports SQL (SQLDefaults) writes a string in quotes with the backslash, the
-// line break and the carriage return escaped by a backslash and the quote doubled,
-// whatever sql_mode says, a binary string as x'…', and the current time as
-// current_timestamp(). The backslash is spelled CHAR(92), since what it means in a
-// literal depends on sql_mode, and an escaped one is held as a NUL, which the
-// server never writes, until the other escapes are undone.
+// reports SQL (SQLDefaults) writes a string in quotes with the backslash, the zero
+// byte, the line break and the carriage return escaped by a backslash and the quote
+// doubled, whatever sql_mode says, a binary string as x'…', and the current time
+// as current_timestamp(). The backslash is spelled CHAR(92), since what it means in
+// a literal depends on sql_mode. An escaped backslash and an escaped zero byte are
+// held as a zero byte and a letter, which the server never writes, until the other
+// escapes are undone. A binary string the server writes as text in quotes (without
+// FullBinaryDefaults) is reported in hex as well, 0x…, from the bytes of that text.
 func (d mysqlDialect) columnDefault() string {
 	const col = "c.column_default"
 	if !d.SQLDefaults {
 		return col
 	}
 	char := func(code string) string { return "CHAR(" + code + " USING utf8mb4)" }
-	backslash, held := char("92"), char("0")
+	heldBackslash, heldZero := char("0, 98"), char("0, 122")
 	text := "SUBSTRING(" + col + ", 2, CHAR_LENGTH(" + col + ") - 2)"
 	for _, r := range [][2]string{
-		{char("92, 92"), held}, {"''''''", "''''"}, {char("92, 110"), char("10")}, {char("92, 114"), char("13")}, {held, backslash},
+		{char("92, 92"), heldBackslash}, {char("92, 48"), heldZero}, {"''''''", "''''"}, {char("92, 110"), char("10")}, {char("92, 114"), char("13")},
+		{heldBackslash, char("92")}, {heldZero, char("0")},
 	} {
 		text = "REPLACE(" + text + ", " + r[0] + ", " + r[1] + ")"
 	}
+	binaryText := ""
+	if !d.FullBinaryDefaults {
+		binaryText = `WHEN c.data_type IN ('binary', 'varbinary') AND ` + col + ` LIKE '''_%''' THEN CONCAT('0x', UPPER(HEX(` + text + `)))
+		`
+	}
 	return `CASE WHEN ` + col + ` = 'NULL' THEN NULL
-		WHEN ` + col + ` LIKE '''%''' THEN ` + text + `
+		` + binaryText + `WHEN ` + col + ` LIKE '''%''' THEN ` + text + `
 		WHEN ` + col + ` LIKE 'x''%''' THEN CONCAT('0x', UPPER(SUBSTRING(` + col + `, 3, CHAR_LENGTH(` + col + `) - 3)))
 		WHEN ` + col + ` LIKE 'current_timestamp(%)' THEN REPLACE(UPPER(` + col + `), '()', '')
 		ELSE ` + col + ` END`
+}
+
+// CatalogDefaultLossy reports whether dflt, the default columnDefault reads for a
+// column of type typ, may not be all of it: a BINARY or VARBINARY column's
+// constant, in hex, on a server without FullBinaryDefaults.
+func (d mysqlDialect) CatalogDefaultLossy(typ, dflt string) bool {
+	typ = strings.ToLower(typ)
+	return !d.FullBinaryDefaults && (strings.HasPrefix(typ, "binary(") || strings.HasPrefix(typ, "varbinary(")) && strings.HasPrefix(dflt, "0x")
+}
+
+// ColumnDefaultsQuery reads the default of each of columns, binary strings, in
+// hex: DEFAULT() of a column of the row a LEFT JOIN without a match makes, so it
+// yields one row whether or not table holds any.
+func (d mysqlDialect) ColumnDefaultsQuery(table string, columns []string) string {
+	b := []byte("SELECT ")
+	for i, c := range columns {
+		if i > 0 {
+			b = append(b, ", "...)
+		}
+		b = append(b, "CONCAT('0x', UPPER(HEX(DEFAULT(t."...)
+		b = d.QuoteIdent(b, c)
+		b = append(b, "))))"...)
+	}
+	b = append(b, " FROM (SELECT 1) AS one LEFT JOIN "...)
+	b = d.QuoteIdent(b, table)
+	return string(append(b, " AS t ON FALSE"...))
 }
 
 // AllColumnsFullQuery / ForeignKeysQuery return every table's columns / foreign
