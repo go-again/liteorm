@@ -158,9 +158,16 @@ func TestOmitZeroStatements(t *testing.T) {
 
 // Which models have an auto-increment key that an insert writes when it is set.
 func TestOmitZeroKey(t *testing.T) {
-	type base struct {
-		ID uint `gorm:"primaryKey"`
-	}
+	type (
+		base struct {
+			ID uint `gorm:"primaryKey"`
+		}
+		bare  struct{ ID uint }
+		sized struct {
+			Name string `gorm:"size:40"`
+		}
+		plain struct{ Name string }
+	)
 	for _, tc := range []struct {
 		model any
 		want  []string // CreateColumns
@@ -191,14 +198,65 @@ func TestOmitZeroKey(t *testing.T) {
 		{struct {
 			ID uint `gorm:"primaryKey" orm:"id,pk"`
 		}{}, nil},
+
+		// A key without a tag of its own goes by the gorm tags of the other columns.
+		{struct {
+			ID   uint   `json:"id"`
+			Name string `gorm:"size:40"`
+		}{}, []string{"id", "name"}},
+		{struct {
+			ID   *int64
+			Name string `gorm:"<-:create"`
+		}{}, []string{"id", "name"}},
+		{struct {
+			ID   uint
+			Name string `gorm:"-:migration"`
+		}{}, []string{"id", "name"}},
+		{struct {
+			ID   uint
+			Name string `db:"title" gorm:"size:40"`
+		}{}, []string{"id", "title"}},
+		{struct {
+			ID uint
+			sized
+		}{}, []string{"id", "name"}},
+		{struct {
+			bare
+			Name string `gorm:"size:40"`
+		}{}, []string{"id", "name"}},
+		{struct {
+			ID   uint
+			Name string `gorm:"-"`
+		}{}, nil},
+		{struct {
+			ID   uint
+			Name string `gorm:"size:40" orm:"name"`
+		}{}, []string{"name"}},
+		{struct {
+			ID   uint
+			Home plain `gorm:"embedded;embeddedPrefix:home_"`
+		}{}, []string{"home_name"}},
+		{struct {
+			ID    uint
+			Kin   *base `gorm:"foreignKey:KinID"`
+			KinID uint
+		}{}, []string{"kin_id"}},
+		{struct {
+			ID   uint   `orm:"id"`
+			Name string `gorm:"size:40"`
+		}{}, []string{"name"}},
+		{struct {
+			ID   uint   `db:"id"`
+			Name string `gorm:"size:40"`
+		}{}, []string{"name"}},
 	} {
 		s, err := SchemaOfType(reflect.TypeOf(tc.model))
 		if err != nil {
 			t.Errorf("%T: %v", tc.model, err)
 			continue
 		}
-		if got := s.CreateColumns(); !slices.Equal(got, tc.want) || len(s.UpdateColumns()) > 0 {
-			t.Errorf("%T: an insert writes %q and an update %q, want %q and none", tc.model, got, s.UpdateColumns(), tc.want)
+		if got := s.CreateColumns(); !slices.Equal(got, tc.want) || slices.Contains(s.UpdateColumns(), s.PK.Column) {
+			t.Errorf("%T: an insert writes %q and an update %q, want %q and no key", tc.model, got, s.UpdateColumns(), tc.want)
 		}
 	}
 
@@ -208,6 +266,13 @@ func TestOmitZeroKey(t *testing.T) {
 	}{}))
 	if err != nil || s.PKs[0].OmitZero || s.PKs[1].OmitZero {
 		t.Errorf("a composite key has OmitZero: %v", err)
+	}
+	s, err = SchemaOfType(reflect.TypeOf(struct {
+		ID   string
+		Name string `gorm:"size:40"`
+	}{}))
+	if err != nil || s.PK.OmitZero || !slices.Contains(s.CreateColumns(), "id") {
+		t.Errorf("a string key has OmitZero, or isn't written: %v", err)
 	}
 	for _, model := range []any{
 		struct {

@@ -64,7 +64,7 @@ func TestNoMigrateFieldsAreColumns(t *testing.T) {
 	if fieldByGo(t, s, "Name").NoMigrate {
 		t.Error("Name must not be NoMigrate")
 	}
-	if got := s.CreateColumns(); !reflect.DeepEqual(got, []string{"name", "legacy", "computed"}) {
+	if got := s.CreateColumns(); !reflect.DeepEqual(got, []string{"id", "name", "legacy", "computed"}) {
 		t.Errorf("CreateColumns = %v", got)
 	}
 }

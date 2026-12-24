@@ -48,7 +48,7 @@ A field named `ID` (column `id`) is the primary key by convention. Every single-
 | a different field as the key | tag it `orm:",pk"` (or `orm:"code,pk"` to name its column too); an integer key is still auto-increment |
 | auto-increment on a key that isn't an integer type | tag it `orm:",pk,autoincrement"` |
 | a caller-assigned integer key (no auto-increment) | tag it `orm:",pk,noauto"` (gorm's `primaryKey;autoIncrement:false` means the same) |
-| a key the database assigns only when you leave it zero | tag it `orm:",pk,omitzero"`; any gorm tag on the key means this, see [setting the key of a new row](#setting-the-key-of-a-new-row) |
+| a key the database assigns only when you leave it zero | tag it `orm:",pk,omitzero"`; a model with gorm tags means this without the option, see [setting the key of a new row](#setting-the-key-of-a-new-row) |
 | a key spanning several columns | tag each field `orm:",pk"` — see [composite keys](composite-keys.md) |
 
 The leading comma matters: the first token of an `orm` tag is always the column name, and a misplaced option such as `orm:"pk,autoincrement"` is rejected (see [the tag grammar](declaring-models.md#the-tag-grammar)).
@@ -71,7 +71,13 @@ err = users.Create(ctx, &User{ID: 5, Name: "Ann"}) // stored as 5
 err = users.Create(ctx, &u)                        // u.ID is 0: the database assigns it
 ```
 
-**A gorm tag on the key works this way without the option**, since gorm writes a key that is set; `omitzero:false` in the gorm tag turns it off. The rule goes by the tag of the key field itself: an `ID` with no tag, or with an `orm` tag that lacks `omitzero`, is never written, also when other fields have gorm tags.
+**A model written for gorm works this way without the option**, since gorm writes a key that is set:
+
+- A key with a gorm tag of its own does, unless the tag has `omitzero:false`.
+- A key with an `orm` or `db` tag goes by that tag alone: without `omitzero` it is never written.
+- A key with none of these tags, a bare `ID uint`, is written when another column of the model has a gorm tag. Any gorm tag on a column counts, whatever it says: a type, an index, a permission such as `<-:create`, or `-:migration`. A column of an embedded struct counts like the model's own. A field that `gorm:"-"` skips is no column and doesn't count, nor does a tag beside an `orm` tag, which hides it, nor one on an association or on the field of an embedded struct.
+
+So a bare `ID` in a model without gorm tags is never written.
 
 - It covers every insert of the `orm` package: `Create`, `CreateInBatches`, `Upsert`, and `FirstOrCreate` and `Save` when they insert. `Save` of a set key that no row has inserts the row, as for a caller-assigned key, where it is `liteorm.ErrNoRows` for a key only the database assigns. `Omit("ID")` leaves the key to the database for one call. The [`query`](query-writing.md) front-end never writes an auto-increment key.
 - A batch can mix set and zero keys. Each run of rows of one kind is a statement of its own, and the batch is still all or nothing.

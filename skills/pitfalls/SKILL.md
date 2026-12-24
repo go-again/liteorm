@@ -16,7 +16,7 @@ The gotchas that trip people up, with the fix.
 
 ## Keys
 
-- **A value in an auto-increment key is ignored by an insert.** `Create(ctx, &User{ID: 5})` stores the next generated key and puts it in the struct. Tag the key `orm:"id,pk,omitzero"` (or with any gorm tag) to have set keys written, for seeds, imports and fixtures. On Postgres, move the sequence past them afterwards; see the orm-models skill.
+- **A value in an auto-increment key is ignored by an insert.** `Create(ctx, &User{ID: 5})` stores the next generated key and puts it in the struct. Tag the key `orm:"id,pk,omitzero"` to have set keys written, for seeds, imports and fixtures; a gorm-tagged model has that already. On Postgres, move the sequence past them afterwards; see the orm-models skill.
 
 ## Soft delete
 

@@ -34,11 +34,21 @@ type (
 		ID   int64  `orm:"id,pk"`
 		Name string `orm:"name,size:40"`
 	}
+	// skBare has no tag on its key; the gorm tag is in the struct it embeds.
+	skBare struct {
+		ID uint32
+		skNamed
+		N int
+	}
+	skNamed struct {
+		Name string `gorm:"size:40;uniqueIndex:ux_sk_bare"`
+	}
 )
 
 func (skGorm) TableName() string  { return "sk_gorm" }
 func (skORM) TableName() string   { return "sk_orm" }
 func (skPlain) TableName() string { return "sk_plain" }
+func (skBare) TableName() string  { return "sk_bare" }
 
 // skStored returns the live rows of sk_gorm as "id name n" in the order of their keys.
 func skStored(t *testing.T, sess liteorm.Session) []string {
@@ -260,6 +270,71 @@ func TestSetKey(t *testing.T) {
 				t.Errorf("created %v, key %d, %v; want the row 20", created, found.ID, err)
 			}
 			check(t, "20 a 0")
+		})
+	}
+}
+
+// TestSetKeyUntagged: every insert writes the set key of a model that has a gorm tag on
+// another column only.
+func TestSetKeyUntagged(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			db := b.db
+			drop := func() { dropTables(t, db, "sk_bare") }
+			drop()
+			t.Cleanup(drop)
+			if err := orm.AutoMigrate[skBare](ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			repo := orm.NewRepo[skBare](db)
+			row := func(id uint32, name string, n int) *skBare {
+				return &skBare{ID: id, skNamed: skNamed{Name: name}, N: n}
+			}
+			set, zero := row(50, "create", 1), row(0, "zero", 2)
+			if err := errors.Join(repo.Create(ctx, set), repo.Create(ctx, zero)); err != nil || set.ID != 50 || zero.ID == 0 {
+				t.Fatalf("Create: keys %d and %d, %v", set.ID, zero.ID, err)
+			}
+			if err := repo.Delete(ctx, zero); err != nil {
+				t.Fatal(err)
+			}
+			byName := func(name string) query.Predicate { return query.Col[string]("name").Eq(name) }
+			for verb, insert := range map[string]func() error{
+				"CreateInBatches": func() error {
+					return repo.CreateInBatches(ctx, []*skBare{row(120, "batch a", 3), row(110, "batch b", 4)}, 0)
+				},
+				"mixed CreateInBatches": func() error {
+					mixed := row(0, "mixed zero", 5)
+					err := repo.CreateInBatches(ctx, []*skBare{row(130, "mixed set", 6), mixed}, 0)
+					_, del := query.Delete[skBare](db).Filter(byName("mixed zero")).Exec(ctx)
+					return errors.Join(err, del)
+				},
+				"Upsert": func() error {
+					return errors.Join(
+						repo.Upsert(ctx, row(140, "upsert", 0), query.OnConflict("id")),
+						repo.Upsert(ctx, row(140, "upsert", 7), query.OnConflict("id")))
+				},
+				"Save": func() error { return repo.Save(ctx, row(150, "save", 8)) },
+				"FirstOrCreate": func() error {
+					_, err := repo.FirstOrCreate(ctx, row(160, "first", 9), byName("first"))
+					return err
+				},
+			} {
+				if err := insert(); err != nil {
+					t.Errorf("%s: %v", verb, err)
+				}
+			}
+			rows, err := repo.OrderBy(query.Asc(query.Col[uint32]("id"))).Find(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range rows {
+				got = append(got, fmt.Sprintf("%d %s %d", r.ID, r.Name, r.N))
+			}
+			if want := []string{"50 create 1", "110 batch b 4", "120 batch a 3", "130 mixed set 6", "140 upsert 7", "150 save 8", "160 first 9"}; !slices.Equal(got, want) {
+				t.Errorf("stored %q, want %q", got, want)
+			}
 		})
 	}
 }

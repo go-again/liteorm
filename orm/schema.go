@@ -76,7 +76,8 @@ type Field struct {
 	// an orm tag, and what a default in a gorm tag means unless the tag has
 	// omitzero:false. On the auto-increment primary key it needs no default: the
 	// database assigns the key when the field is zero, and an insert writes a key
-	// that is set. It is never set on any other column without a default.
+	// that is set. A key without a db, orm or gorm tag has it when another column of
+	// the model has a gorm tag. It is never set on any other column without a default.
 	OmitZero   bool
 	SoftDelete bool   // the column is the model's soft-delete timestamp
 	AutoCreate bool   // set to now() on Create when zero (autocreatetime)
@@ -105,6 +106,8 @@ type Field struct {
 	indexDecls  []indexDecl // index memberships from the tag, grouped by resolveIndexes
 	zeroDefault zeroDefault // the parsed Default, when OmitZero
 	omitZeroSet bool        // an orm tag gives an auto-increment key omitzero and no default
+	gormTag     bool        // the options come from a gorm tag
+	untagged    bool        // the field has no db, orm or gorm tag
 	idxErr      error       // an index tag that can't be honoured, surfaced by resolveIndexes
 }
 
@@ -266,6 +269,9 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 	}
 	if len(s.PKs) == 1 {
 		s.PK = s.PKs[0] // the single-PK convenience; composite keys leave it nil
+		if s.PK.untagged && s.PK.AutoIncrement && slices.ContainsFunc(s.Fields, func(f *Field) bool { return f.gormTag }) {
+			s.PK.OmitZero = true // a model written for gorm, which writes a key that is set
+		}
 	} else if len(s.PKs) > 1 {
 		// A composite key is never auto-increment — its parts are caller-assigned.
 		// (The bare-`int64`-PK convention marks them auto; undo that for composites.)
@@ -434,6 +440,8 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		goType:     sf.Type,
 		indexDecls: m.indexes,
 		idxErr:     m.indexErr,
+		gormTag:    m.gormTag,
+		untagged:   untagged(sf),
 		dialField: dialect.Field{
 			Name: col, GoType: goType, PrimaryKey: ci.PK,
 			AutoIncrement: ci.Auto, Nullable: !notNull, Size: m.size, NoZone: ci.Zone != nil,
@@ -469,6 +477,13 @@ func gormTextDefault(v string) string {
 		return "(" + t + ")"
 	}
 	return v
+}
+
+// untagged reports whether sf has none of the tags that describe a column.
+func untagged(sf reflect.StructField) bool {
+	_, db := scan.TagDB.Lookup(sf)
+	kind, _ := scan.LookupTag(sf)
+	return !db && kind == ""
 }
 
 // fieldPath names the field at index in t by its Go path through any embedded
