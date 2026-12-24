@@ -381,7 +381,8 @@ func (o OnConflictSpec) DoUpdate(cols ...string) OnConflictSpec {
 //
 // Only the columns assigned change, with those of DoUpdate if it is chained too; a
 // column that both name is an error. A column that updates don't write, by its
-// field's permissions or as a key the database assigns, is an error as well.
+// field's permissions or as a key the database assigns, is an error as well, unless it
+// is Unvalidated.
 func (o OnConflictSpec) Set(assignments ...Assignment) OnConflictSpec {
 	o.Assignments = slices.Concat(o.Assignments, assignments)
 	return o

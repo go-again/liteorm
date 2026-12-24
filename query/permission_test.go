@@ -162,3 +162,51 @@ func TestRepoUpsertUpdatesOnlyUpdatableColumns(t *testing.T) {
 		}
 	}
 }
+
+// TestUpdateRefusesColumnsUpdatesDontWrite: an assignment to a primary key, or to a field
+// whose permissions exclude updates, is an error before any SQL, unless the column is
+// unvalidated.
+func TestUpdateRefusesColumnsUpdatesDontWrite(t *testing.T) {
+	ctx := context.Background()
+	type member struct {
+		Org  string `orm:"org,pk"`
+		Name string `orm:"name,pk"`
+		Role string
+	}
+	fs := &fakeSession{d: sqlgen.Postgres}
+	docs := func(a Assignment) error {
+		_, err := Update[permDoc](fs).Set(Col[string]("title").To("t"), a).Where("id = ?", 1).Exec(ctx)
+		return err
+	}
+	members := func(a Assignment) error {
+		_, err := Update[member](fs).Set(a).Where("org = ?", "x").Exec(ctx)
+		return err
+	}
+	for name, c := range map[string]struct {
+		err  error
+		want string
+	}{
+		"key":           {docs(Col[int64]("id").To(2)), `column "id": it is a primary key`},
+		"key Inc":       {docs(Col[int64]("id").Inc(1)), `column "id": it is a primary key`},
+		"composite key": {members(Col[string]("name").To("n")), `column "name": it is a primary key`},
+		"readonly":      {docs(Col[int]("views").ToExpr("views + 1")), `column "views": its field is not updatable`},
+		"create-only":   {docs(Col[string]("born").To("b")), `column "born": its field is not updatable`},
+	} {
+		if c.err == nil || !strings.Contains(c.err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", name, c.err, c.want)
+		}
+	}
+	if len(fs.queries) > 0 {
+		t.Fatalf("ran %q", fs.queries)
+	}
+	for _, err := range []error{
+		docs(Col[string]("touched").To("u")),
+		docs(Col[int]("views").Unvalidated().To(3)),
+		members(Col[string]("name").Unvalidated().To("n")),
+		members(Col[string]("role").To("admin")),
+	} {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+}

@@ -36,7 +36,13 @@ func Update[T any](sess liteorm.Session) *UpdateBuilder[T] {
 //
 //	Set(query.Col[bool]("active").To(false), query.Col[int64]("version").Inc(1))
 //
-// See Assignment for the forms.
+// See Assignment for the forms. A column that updates don't write is a build error: a
+// primary key, and a field whose permissions exclude updates (orm readonly, gorm -> or
+// <-:false, create-only <-:create). To write one on purpose, such as a natural key that
+// changed, name it Unvalidated, whose value is then bound as it is, without its field's
+// codec:
+//
+//	Set(query.Col[string]("code").Unvalidated().To("new"))
 func (u *UpdateBuilder[T]) Set(assignments ...Assignment) *UpdateBuilder[T] {
 	u.set = append(u.set, assignments...)
 	return u
@@ -81,6 +87,9 @@ func (u *UpdateBuilder[T]) resolved() (sqlgen.Update, error) {
 		if up.Set[i], err = clause(&u.set[i], up.Table, fields, d); err != nil {
 			return up, err
 		}
+		if err := checkUpdatable(u.set[i].col, up.Table, fields); err != nil {
+			return up, err
+		}
 	}
 	where, err := renderPreds[T](u.up.Where, u.preds, up.Table, fields, d)
 	if err != nil {
@@ -91,6 +100,26 @@ func (u *UpdateBuilder[T]) resolved() (sqlgen.Update, error) {
 		return up, err
 	}
 	return up, nil
+}
+
+// checkUpdatable rejects an assignment of an UPDATE of table to col when updates don't
+// write its field: a primary key, or one its permissions keep out. An unvalidated column
+// is the caller's to judge.
+func checkUpdatable(col colRef, table string, fields scan.Fields) error {
+	f, ok := fields.Of(col.name)
+	if !ok || col.unvalidated {
+		return nil
+	}
+	why := ""
+	switch {
+	case f.IsKey():
+		why = "it is a primary key"
+	case !f.Updatable():
+		why = "its field is not updatable"
+	default:
+		return nil
+	}
+	return fmt.Errorf("query: an update of %q cannot assign column %q: %s (name it Unvalidated to assign it anyway)", table, col.name, why)
 }
 
 // statement resolves the UPDATE; with returning it reads back the columns a

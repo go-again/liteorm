@@ -145,7 +145,7 @@ A `check:` or `default:` value that contains a comma must use the gorm tag form 
 
 The two combine: `->:false` with `<-` is write-only. An insert includes those of `Save` and `Upsert`, and an `Upsert` conflict leaves a create-only column alone. A field that is neither read nor written is still migrated.
 
-A field that is not read is left out of the SELECT list, so a read leaves it at its zero value; it can still be filtered on, ordered by and plucked by name. Both front-ends honour these permissions: `query.Repo` writes the same columns the `orm` repository does, leaving a field that is not creatable out of `Insert`, `InsertMany` and `Upsert`, and one that is not updatable out of `Update` and an upsert's update.
+A field that is not read is left out of the SELECT list, so a read leaves it at its zero value; it can still be filtered on, ordered by and plucked by name. Both front-ends honour these permissions: `query.Repo` writes the same columns the `orm` repository does, leaving a field that is not creatable out of `Insert`, `InsertMany` and `Upsert`, and one that is not updatable out of `Update` and an upsert's update. `query.Update`, which names its columns, [refuses one](query-writing.md#multi-row-update-and-delete) that is not updatable.
 
 ### Zero values and defaults
 

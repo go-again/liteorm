@@ -41,6 +41,13 @@ type ColumnField struct{ f *field }
 // Type returns the field's Go type.
 func (c ColumnField) Type() reflect.Type { return c.f.typ }
 
+// IsKey reports whether the field is the model's primary key or part of it.
+func (c ColumnField) IsKey() bool { return c.f.pk }
+
+// Updatable reports whether updates write the field, by its permissions (see
+// UpdateColumns).
+func (c ColumnField) Updatable() bool { return c.f.access.Update }
+
 // CodecStorage returns the storage kind of the field's codec; ok is false when
 // it has none.
 func (c ColumnField) CodecStorage() (kind codec.StorageKind, ok bool) {
@@ -53,7 +60,7 @@ func (c ColumnField) CodecStorage() (kind codec.StorageKind, ok bool) {
 // TakesNull reports whether the field has a Go value for NULL, which a read of
 // the column gives back (see readsNull), so that a write of the model could store
 // one. It is false for a primary key.
-func (c ColumnField) TakesNull() bool { return !c.f.pk && c.f.readsNull() }
+func (c ColumnField) TakesNull() bool { return !c.IsKey() && c.f.readsNull() }
 
 // Encode returns v as an insert would bind it into the column: encoded by the
 // field's codec, if it has one, and marked for the column type the field
