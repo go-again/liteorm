@@ -268,6 +268,15 @@ const (
 	// statement beside the row after it: OUTPUT DELETED with FeatOutput (SQL
 	// Server), else RETURNING WITH (OLD AS …, NEW AS …) (Postgres since 18).
 	FeatReturningOld
+	// FeatBackslashEscapes: a backslash in a string literal, '…' or "…",
+	// escapes the character after it, so 'it\'s ?' is one literal holding a
+	// '?' (MySQL and MariaDB, unless the session's sql_mode has
+	// NO_BACKSLASH_ESCAPES, which mysql.Open detects). The SQL text LiteORM
+	// scans for ? markers and for the statements of a migration is read that
+	// way. Without it a backslash is an ordinary character of a plain literal,
+	// in which only a doubled quote stands for a quote; an E'…' string is
+	// [FeatEscapeString].
+	FeatBackslashEscapes
 )
 
 // Has reports whether f includes all of the given feature bits.

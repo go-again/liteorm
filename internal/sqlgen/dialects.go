@@ -81,6 +81,9 @@ type MySQLServer struct {
 	NoSkipLocked bool
 	// NoDescendingIndexes: DESC in an index is accepted and ignored.
 	NoDescendingIndexes bool
+	// NoBackslashEscapes: the session's sql_mode has NO_BACKSLASH_ESCAPES, so a
+	// backslash in a string literal is an ordinary character.
+	NoBackslashEscapes bool
 }
 
 // MySQLFor returns the MySQL dialect for a server that differs as s says.
@@ -671,6 +674,9 @@ func (d mysqlDialect) Features() dialect.Feature {
 	}
 	if !d.NoDescendingIndexes {
 		f |= dialect.FeatDescendingIndex
+	}
+	if !d.NoBackslashEscapes {
+		f |= dialect.FeatBackslashEscapes
 	}
 	return f
 }
