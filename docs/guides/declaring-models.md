@@ -84,7 +84,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `autoincrement` (or `auto`) | auto-increment the key |
 | `noauto` | suppress the auto-increment a bare integer PK gets by convention |
 | **Column definition** ([indexes & constraints](indexes-constraints.md)) | |
-| `type:T` | explicit SQL column type, overriding the [dialect default](../reference/dialects.md#column-types). On SQL Server it also decides how values are bound: declare `datetime`, `smalldatetime`, `date`, `time`, `datetimeoffset`, `varchar(n)`, `char(n)` or `text` for a column of that type, whether or not `AutoMigrate` created it (see [declared types on SQL Server](../reference/dialects.md#declared-types-on-sql-server)) |
+| `type:T` | explicit SQL column type, overriding the [dialect default](../reference/dialects.md#column-types). On SQL Server it also decides how values are bound: declare `datetime`, `smalldatetime`, `date`, `time`, `datetimeoffset`, `varchar(n)`, `char(n)` or `text` for a column of that type, whether or not `AutoMigrate` created it (see [declared types on SQL Server](../reference/dialects.md#declared-types-on-sql-server)). Three names are kinds of value and not SQL types: `type:bytes`, `type:string` and `type:uint` give the column the type a `[]byte`, a `string` or an unsigned integer field has on each backend (see [a string stored as bytes](#a-string-stored-as-bytes)) |
 | `size:N` | text length on the dialects that size text columns (MySQL, SQL Server), 255 when absent; `size:max` or a negative size is text with no limit (`LONGTEXT`, `NVARCHAR(MAX)`); any other value that is not an integer is a schema error, in a gorm tag too. A size past the longest the sized type holds takes the text type that holds it: over 4000 is `NVARCHAR(MAX)` on SQL Server, and on MySQL over 16383 (a utf8mb4 `VARCHAR`'s limit) is `MEDIUMTEXT`, over 4194303 `LONGTEXT`. The `VARCHAR` columns of a MySQL row share a 65,535-byte limit, so several long ones may need `size:max` |
 | `notnull` | `NOT NULL` |
 | `default:X` | column default `X` |
@@ -181,6 +181,19 @@ The field holds the instant, and the column its date and time of day in Chicago:
 - Zone names come from the time zone database of the system. Where there is none, as in a minimal container image, import `time/tzdata` in your program to build it in.
 
 The index and constraint options (`unique`, `index`, `notnull`, `check`, foreign keys) are covered in depth, with composite and partial indexes, in [indexes & constraints](indexes-constraints.md).
+
+### A string stored as bytes
+
+`type:bytes` on a string field puts it in the backend's binary type (`BLOB`, `BYTEA`, `LONGBLOB`), so the server compares and orders the values by their bytes, on every backend and whatever the collation of its text columns:
+
+```go
+type Card struct {
+	ID       int64
+	Position string `orm:"position,type:bytes"` // "Zz" sorts before "a0"
+}
+```
+
+SQL Server doesn't convert a string to a binary value, so there such a field can be read but not written; give a text column a binary collation instead (`type:VARCHAR(100) COLLATE Latin1_General_BIN2`). On Postgres a string with a backslash is written as the text form of a `BYTEA` value, where `\\` stands for one backslash, so use a `[]byte` field for text that may hold one.
 
 ## Embedded structs
 

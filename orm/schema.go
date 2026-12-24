@@ -395,6 +395,9 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 			goType = codecGoType(codec.StorageKindOf(c))
 		}
 	}
+	if g, ok := scan.GenericTypeName(m.typeOverride, goType); ok {
+		goType, m.typeOverride = g, ""
+	}
 	f := &Field{
 		GoName: sf.Name, Column: col, Index: idx,
 		PrimaryKey: ci.PK, AutoIncrement: ci.Auto, NotNull: notNull,

@@ -2,8 +2,10 @@ package scan
 
 import (
 	"reflect"
+	"strings"
 
 	"liteorm.org/codec"
+	"liteorm.org/internal/goclass"
 )
 
 // StorageType reports how column col of T is stored. goType is the Go type of
@@ -38,9 +40,40 @@ func storageGoType(k codec.StorageKind) reflect.Type {
 	}
 }
 
-// declaredType returns the `type:` option of sf's orm tag, or, when it has no
-// orm tag, of its gorm tag; "" when neither declares one.
+// GenericTypeName reports whether declared, the value of a `type:` option, names
+// the kind of value the column holds instead of a SQL type: bytes, string or uint,
+// in any letter case, which no server has as a type. goType is then the canonical Go
+// type name that decides the column type: an integer field keeps its own, so its
+// width, and field is the canonical name of its type.
+func GenericTypeName(declared, field string) (goType string, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(declared)) {
+	case "bytes":
+		return "[]byte", true
+	case "string":
+		return "string", true
+	case "uint":
+		if goclass.Of(field).Integer() {
+			return field, true
+		}
+		return "uint64", true
+	}
+	return "", false
+}
+
+// declaredType returns the SQL type of sf's `type:` option, in its orm tag or, when
+// it has no orm tag, its gorm tag; "" when it declares none or a generic type (see
+// GenericTypeName).
 func declaredType(sf reflect.StructField) string {
+	t := typeOption(sf)
+	if _, ok := GenericTypeName(t, ""); ok {
+		return ""
+	}
+	return t
+}
+
+// typeOption returns the `type:` option of sf's orm tag, or, when it has no orm
+// tag, of its gorm tag; "" when neither has one.
+func typeOption(sf reflect.StructField) string {
 	kind, tag := LookupTag(sf)
 	switch kind {
 	case TagORM:
