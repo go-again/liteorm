@@ -27,17 +27,23 @@ func Insert[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert,
 	if v == nil {
 		return fmt.Errorf("liteorm: insert: nil *%T", *new(T))
 	}
-	if err := scan.ModelError[T](sess.Dialect()); err != nil {
+	return InsertValue(ctx, sess, ins, reflect.ValueOf(v).Elem())
+}
+
+// InsertValue is Insert for the struct rv, which is addressable and of a type known
+// only at runtime.
+func InsertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value) error {
+	t, d := rv.Type(), sess.Dialect()
+	if err := scan.ModelErrorOf(t, d); err != nil {
 		return err
 	}
-	d := sess.Dialect()
-	pk, hasPK := autoKey[T](&ins)
+	pk, hasPK := autoKey(t, &ins)
 	if read := generated(ins, pk, hasPK); len(read) > 0 && ReturnsWrittenRows(d) {
-		_, err := returning[T](ctx, sess, ins, read, func(rows liteorm.Rows, i int) error {
+		_, err := returning(ctx, sess, t, ins, read, func(rows liteorm.Rows, i int) error {
 			if i > 0 {
 				return nil
 			}
-			return into(ins, rows, v)
+			return into(ins, rows, rv)
 		})
 		return err
 	}
@@ -55,18 +61,18 @@ func Insert[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert,
 		// as it was.
 		if li, ok := res.(liteorm.LastInsertIder); ok {
 			if id, err := li.LastInsertId(); err == nil && id != 0 {
-				scan.SetPrimaryKey(v, id)
+				scan.SetPrimaryKey(rv, id)
 			}
 		}
 	}
 	return nil
 }
 
-// autoKey returns T's auto-increment key and whether ins has to read it back. A key
-// that ins writes needs that only when ins is an upsert, which may update a row with
-// another key. autoKey marks ins as one that writes the key.
-func autoKey[T any](ins *sqlgen.Insert) (pk string, readBack bool) {
-	pk, ok := scan.AutoPrimaryKey[T]()
+// autoKey returns the auto-increment key of the model t and whether ins has to read it
+// back. A key that ins writes needs that only when ins is an upsert, which may update a
+// row with another key. autoKey marks ins as one that writes the key.
+func autoKey(t reflect.Type, ins *sqlgen.Insert) (pk string, readBack bool) {
+	pk, ok := scan.AutoPrimaryKey(t)
 	if !ok {
 		return "", false
 	}
@@ -109,11 +115,11 @@ func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Ins
 	if i := slices.Index(vs, nil); i >= 0 {
 		return fmt.Errorf("liteorm: insert: element %d is a nil *%T", i, *new(T))
 	}
-	if err := scan.ModelError[T](sess.Dialect()); err != nil {
+	t, d := reflect.TypeFor[T](), sess.Dialect()
+	if err := scan.ModelErrorOf(t, d); err != nil {
 		return err
 	}
-	d := sess.Dialect()
-	pk, hasPK := autoKey[T](&ins)
+	pk, hasPK := autoKey(t, &ins)
 	hasPK = hasPK || pk != "" && len(ins.Unset) > 0 // the returned rows are told apart by it
 	intKey := hasPK && integerKey[T]()
 	readBack := ReturnsWrittenRows(d) && ins.OnConflict == nil
@@ -135,7 +141,7 @@ func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Ins
 		keysOnly := intKey && len(read) == 1
 		var keys []int64
 		var got []*T
-		n, err := returning[T](ctx, sess, ins, read, func(rows liteorm.Rows, i int) error {
+		n, err := returning(ctx, sess, t, ins, read, func(rows liteorm.Rows, i int) error {
 			switch {
 			case keysOnly:
 				var k int64
@@ -145,9 +151,9 @@ func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Ins
 				keys = append(keys, k)
 			case len(vs) > 1:
 				got = append(got, new(T))
-				return scan.IntoSkipNull(rows, got[i])
+				return scan.IntoSkipNull(rows, reflect.ValueOf(got[i]).Elem())
 			case i == 0:
-				return into(ins, rows, vs[0])
+				return into(ins, rows, reflect.ValueOf(vs[0]).Elem())
 			}
 			return nil
 		})
@@ -159,7 +165,7 @@ func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Ins
 		}
 		slices.Sort(keys)
 		for i, k := range keys {
-			scan.SetPrimaryKey(vs[i], k)
+			scan.SetPrimaryKey(reflect.ValueOf(vs[i]).Elem(), k)
 		}
 		if len(got) > 0 && ins.WritesAutoIncrement {
 			vs = slices.Clone(vs)
@@ -179,12 +185,12 @@ func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Ins
 	return err
 }
 
-// into scans the current row, which holds the generated columns of ins, into v.
-func into[T any](ins sqlgen.Insert, rows liteorm.Rows, v *T) error {
+// into scans the current row, which holds the generated columns of ins, into rv.
+func into(ins sqlgen.Insert, rows liteorm.Rows, rv reflect.Value) error {
 	if len(ins.Unset) == 0 {
-		return scan.Into(rows, v)
+		return scan.Into(rows, rv)
 	}
-	return scan.IntoSkipNull(rows, v)
+	return scan.IntoSkipNull(rows, rv)
 }
 
 // ReturnsWrittenRows reports whether d can return the rows a write statement
@@ -193,11 +199,12 @@ func ReturnsWrittenRows(d dialect.Dialect) bool {
 	return d.Features().Has(dialect.FeatReturning) || d.Features().Has(dialect.FeatOutput)
 }
 
-// returning runs ins as a query that returns the columns cols of T, handing each returned row and its 0-based position to scanRow. It reports how
-// many rows came back; a scanRow error stops the read and is returned.
-func returning[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, cols []string, scanRow func(rows liteorm.Rows, i int) error) (int, error) {
+// returning runs ins as a query that returns the columns cols of the model t, handing
+// each returned row and its 0-based position to scanRow. It reports how many rows came
+// back; a scanRow error stops the read and is returned.
+func returning(ctx context.Context, sess liteorm.Session, t reflect.Type, ins sqlgen.Insert, cols []string, scanRow func(rows liteorm.Rows, i int) error) (int, error) {
 	d := sess.Dialect()
-	setReturning[T](&ins, d, cols)
+	setReturning(t, &ins, d, cols)
 	q, args, err := ins.Build(d)
 	if err != nil {
 		return 0, err
@@ -218,17 +225,17 @@ func returning[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Inse
 }
 
 // setReturning makes ins return the columns cols. On an OUTPUT dialect it also
-// supplies their SQL types, derived from the types T's fields store, for the table
-// variable the OUTPUT rows go into.
-func setReturning[T any](ins *sqlgen.Insert, d dialect.Dialect, cols []string) {
+// supplies their SQL types, derived from the types the fields of the model t store, for
+// the table variable the OUTPUT rows go into.
+func setReturning(t reflect.Type, ins *sqlgen.Insert, d dialect.Dialect, cols []string) {
 	ins.Returning = cols
 	ins.ReturningTypes = nil
 	if !d.Features().Has(dialect.FeatOutput) {
 		return
 	}
 	for _, c := range cols {
-		t, _, _ := scan.StorageType[T](c)
-		ins.ReturningTypes = append(ins.ReturningTypes, sqlgen.OutputColumnType(d, scan.GoTypeName(t)))
+		stored, _, _ := scan.StorageTypeOf(t, c)
+		ins.ReturningTypes = append(ins.ReturningTypes, sqlgen.OutputColumnType(d, scan.GoTypeName(stored)))
 	}
 }
 

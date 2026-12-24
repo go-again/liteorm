@@ -171,6 +171,9 @@ func (p *plan) compositeKeyNotAuto() {
 // front-end checks it before building SQL so nothing executes.
 func ModelError[T any](d dialect.Dialect) error { return planFor[T]().modelErr(d) }
 
+// ModelErrorOf is ModelError for a model type known only at runtime.
+func ModelErrorOf(t reflect.Type, d dialect.Dialect) error { return planForType(t).modelErr(d) }
+
 // codecFor resolves a codec name to its registered Codec. A named-but-
 // unregistered codec resolves to a lateCodec, which looks the name up again at
 // each use: until the codec is registered every read and write of the field
@@ -442,26 +445,26 @@ func Scalars[V any](rows Rows) ([]V, error) {
 	return out, nil
 }
 
-// Into scans the current row of rows into *v. The caller controls Next/Close.
-// Used to read the generated key an INSERT ... RETURNING returns back into the
-// model, whose other fields it leaves alone.
-func Into[T any](rows Rows, v *T) error {
-	c, err := planFor[T]().cursor(rows, Mode{})
+// Into scans the current row of rows into the struct rv. The caller controls
+// Next/Close. Used to read the generated key an INSERT ... RETURNING returns back into
+// the model, whose other fields it leaves alone.
+func Into(rows Rows, rv reflect.Value) error {
+	c, err := planForType(rv.Type()).cursor(rows, Mode{})
 	if err != nil {
 		return err
 	}
-	return c.scan(reflect.ValueOf(v).Elem())
+	return c.scan(rv)
 }
 
 // IntoSkipNull is Into for the defaults of a row just inserted. The row is written by
 // then, so a NULL is no error: it leaves the field as it is.
-func IntoSkipNull[T any](rows Rows, v *T) error {
-	c, err := planFor[T]().cursor(rows, Mode{})
+func IntoSkipNull(rows Rows, rv reflect.Value) error {
+	c, err := planForType(rv.Type()).cursor(rows, Mode{})
 	if err != nil {
 		return err
 	}
 	c.nulls = nullKeeps
-	return c.scan(reflect.ValueOf(v).Elem())
+	return c.scan(rv)
 }
 
 // dest returns the scan target for column c of a row read into rv: the field's
@@ -678,9 +681,11 @@ func (p *plan) columns(keep func(*field) bool) []string {
 // does NOT apply field codecs — it is for raw field reads (keyset cursors,
 // zero-checks, primary-key WHERE values). Use EncodeValues for values bound into
 // a column on the write path.
-func Values[T any](v *T, cols []string) []any {
-	p := planFor[T]()
-	rv := reflect.ValueOf(v).Elem()
+func Values[T any](v *T, cols []string) []any { return ValuesOf(reflect.ValueOf(v).Elem(), cols) }
+
+// ValuesOf is Values for the struct rv, of a type known only at runtime.
+func ValuesOf(rv reflect.Value, cols []string) []any {
+	p := planForType(rv.Type())
 	out := make([]any, len(cols))
 	for i, c := range cols {
 		if fi, ok := p.byDB[c]; ok {
@@ -697,11 +702,15 @@ func Values[T any](v *T, cols []string) []any {
 // (MarkArg).
 // A codec error — including a named-but-unregistered codec — is returned.
 func EncodeValues[T any](d dialect.Dialect, v *T, cols []string) ([]any, error) {
-	p := planFor[T]()
+	return EncodeValuesOf(d, reflect.ValueOf(v).Elem(), cols)
+}
+
+// EncodeValuesOf is EncodeValues for the struct rv, of a type known only at runtime.
+func EncodeValuesOf(d dialect.Dialect, rv reflect.Value, cols []string) ([]any, error) {
+	p := planForType(rv.Type())
 	if err := p.modelErr(d); err != nil {
 		return nil, err
 	}
-	rv := reflect.ValueOf(v).Elem()
 	out := make([]any, len(cols))
 	for i, c := range cols {
 		fi, ok := p.byDB[c]
@@ -751,12 +760,12 @@ func PrimaryKeys[T any]() []string {
 	return out
 }
 
-// AutoPrimaryKey returns the column name of T's primary key only when it is a
+// AutoPrimaryKey returns the column name of the primary key of t only when it is a
 // single auto-increment column — the only case where an INSERT has a
 // database-generated key to read back. A composite key, or a single
 // caller-assigned key, returns false.
-func AutoPrimaryKey[T any]() (string, bool) {
-	p := planFor[T]()
+func AutoPrimaryKey(t reflect.Type) (string, bool) {
+	p := planForType(t)
 	col, n := "", 0
 	for _, f := range p.fields {
 		if f.pk {
@@ -772,11 +781,10 @@ func AutoPrimaryKey[T any]() (string, bool) {
 	return "", false
 }
 
-// SetPrimaryKey assigns id into v's integer (or pointer-to-integer) primary-key
-// field, after an INSERT that reports generated keys as integers.
-func SetPrimaryKey[T any](v *T, id int64) {
-	p := planFor[T]()
-	rv := reflect.ValueOf(v).Elem()
+// SetPrimaryKey assigns id into the integer (or pointer-to-integer) primary-key
+// field of the struct rv, after an INSERT that reports generated keys as integers.
+func SetPrimaryKey(rv reflect.Value, id int64) {
+	p := planForType(rv.Type())
 	for _, f := range p.fields {
 		if !f.pk {
 			continue

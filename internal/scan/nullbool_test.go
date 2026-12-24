@@ -2,6 +2,7 @@ package scan
 
 import (
 	"database/sql"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -42,7 +43,7 @@ func TestNullIntoBool(t *testing.T) {
 	got := nullable{Ptr: &on}
 	rows := null("ptr")
 	rows.Next()
-	if err := Into(rows, &got); err != nil || got.Ptr != nil {
+	if err := Into(rows, reflect.ValueOf(&got).Elem()); err != nil || got.Ptr != nil {
 		t.Errorf("NULL into a set *bool = %v, %v; want nil", got.Ptr, err)
 	}
 	if ptrs, err := Scalars[*bool](null("on")); err != nil || len(ptrs) != 1 || ptrs[0] != nil {

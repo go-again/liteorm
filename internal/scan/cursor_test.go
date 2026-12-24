@@ -93,7 +93,7 @@ func TestReadersAgree(t *testing.T) {
 	rows = curRows()
 	rows.Next()
 	var one curModel
-	if err := Into(rows, &one); err != nil || !reflect.DeepEqual(one, want[0]) {
+	if err := Into(rows, reflect.ValueOf(&one).Elem()); err != nil || !reflect.DeepEqual(one, want[0]) {
 		t.Errorf("Into = %+v, %v; want %+v", one, err, want[0])
 	}
 	if rows.closed {
@@ -138,8 +138,8 @@ func TestReadersReportPreludeErrors(t *testing.T) {
 		},
 		{
 			"Into",
-			func(r Rows) error { return Into(r, new(curBadTag)) },
-			func(r Rows) error { return Into(r, new(curModel)) },
+			func(r Rows) error { return Into(r, reflect.ValueOf(new(curBadTag)).Elem()) },
+			func(r Rows) error { return Into(r, reflect.ValueOf(new(curModel)).Elem()) },
 		},
 		{
 			"AllReflect",

@@ -52,11 +52,21 @@ func MarkArg[T any](d dialect.Dialect, col string, v any) any {
 	return planFor[T]().markArg(d, col, v)
 }
 
+// MarkArgOf is MarkArg for a model type known only at runtime.
+func MarkArgOf(d dialect.Dialect, t reflect.Type, col string, v any) any {
+	return planForType(t).markArg(d, col, v)
+}
+
 // MarkArgs is MarkArg for one value per column of cols; it returns a new slice.
 func MarkArgs[T any](d dialect.Dialect, cols []string, vals []any) []any {
+	return MarkRowOf(d, reflect.TypeFor[T](), cols, vals)
+}
+
+// MarkRowOf is MarkArgs for a model type known only at runtime.
+func MarkRowOf(d dialect.Dialect, t reflect.Type, cols []string, vals []any) []any {
 	out := make([]any, len(vals))
 	copy(out, vals)
-	planFor[T]().mark(d, cols[:len(vals)], out)
+	planForType(t).mark(d, cols[:len(vals)], out)
 	return out
 }
 

@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -165,7 +166,7 @@ func TestNilEmbeddedSearchSync(t *testing.T) {
 	s := &recordSession{d: d}
 	v := &neSearch{Title: "t"}
 	err := noPanic(t, "syncSearchUpsert", func() error {
-		return syncSearchUpsert(ctx, &Event[neSearch]{Sess: s, Model: v})
+		return syncSearchUpsert(ctx, s, reflect.ValueOf(v).Elem())
 	})
 	if err != nil {
 		t.Fatal(err)

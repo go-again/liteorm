@@ -125,7 +125,7 @@ func TestPlanFlattensUnexportedEmbed(t *testing.T) {
 	if vals[0] != int64(7) || vals[2] != "n" {
 		t.Errorf("EncodeValues = %v", vals)
 	}
-	SetPrimaryKey(&got[0], 9)
+	SetPrimaryKey(reflect.ValueOf(&got[0]).Elem(), 9)
 	if got[0].ID != 9 {
 		t.Errorf("SetPrimaryKey: ID = %d, want 9", got[0].ID)
 	}

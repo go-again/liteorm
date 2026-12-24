@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	liteorm "liteorm.org"
 	"liteorm.org/internal/capture"
 	"liteorm.org/internal/goclass"
 	"liteorm.org/internal/scan"
@@ -118,14 +119,13 @@ type insertValues struct {
 	unset []string
 }
 
-// insertValues stamps v's automatic times and settles its zero values that have a
-// default (see Field.OmitZero): a constant is stored in the field, and a column whose
-// default only the server knows, such as a key it generates, is left out of the ones
-// to write. It returns the encoded values of the rest of cols.
-func (r *Repo[T]) insertValues(s *Schema, v *T, cols []string) (insertValues, error) {
-	setAutoTimes(s, v, sessionNow(r.sess), true)
+// newInsertValues stamps the automatic times of the model value rv and settles its
+// zero values that have a default (see Field.OmitZero): a constant is stored in the
+// field, and a column whose default only the server knows, such as a key it generates,
+// is left out of the ones to write. It returns the encoded values of the rest of cols.
+func newInsertValues(sess liteorm.Session, s *Schema, rv reflect.Value, cols []string) (insertValues, error) {
+	setAutoTimes(s, rv, sessionNow(sess), true)
 	var unset, null []string
-	rv := reflect.ValueOf(v).Elem()
 	for _, f := range s.Fields {
 		if !f.OmitZero || !slices.Contains(cols, f.Column) {
 			continue
@@ -145,13 +145,13 @@ func (r *Repo[T]) insertValues(s *Schema, v *T, cols []string) (insertValues, er
 	if len(unset) > 0 {
 		cols = filterCols(cols, func(c string) bool { return !slices.Contains(unset, c) })
 	}
-	d := r.sess.Dialect()
-	vals, err := scan.EncodeValues(d, v, cols)
+	d := sess.Dialect()
+	vals, err := scan.EncodeValuesOf(d, rv, cols)
 	if err != nil {
 		return insertValues{}, err
 	}
 	for _, c := range null {
-		vals[slices.Index(cols, c)] = scan.MarkArg[T](d, c, nil)
+		vals[slices.Index(cols, c)] = scan.MarkArgOf(d, s.Type, c, nil)
 	}
 	return insertValues{cols: cols, vals: vals, unset: unset}, nil
 }
@@ -199,15 +199,15 @@ func severalStatements[T any](s *Schema, vs []*T, cols []string) bool {
 	return written == 0
 }
 
-// readDefaults reads the columns cols of v's row, which its insert left to the server,
-// into v. It is for a backend whose INSERT returns no rows. A row whose key the insert
-// didn't report can't be found, and v is left as it is.
-func (r *Repo[T]) readDefaults(ctx context.Context, s *Schema, v *T, cols []string) error {
-	if len(s.PKs) == 0 || slices.ContainsFunc(scan.Values(v, s.pkColumns()), isZeroValue) {
+// readDefaults reads the columns cols of the row of the model value rv, which its insert
+// left to the server, into rv. It is for a backend whose INSERT returns no rows. A row
+// whose key the insert didn't report can't be found, and rv is left as it is.
+func readDefaults(ctx context.Context, sess liteorm.Session, s *Schema, rv reflect.Value, cols []string) error {
+	if len(s.PKs) == 0 || slices.ContainsFunc(scan.ValuesOf(rv, s.pkColumns()), isZeroValue) {
 		return nil
 	}
-	d := r.sess.Dialect()
-	sel := sqlgen.Select{Table: s.Table, Where: pkWhere(d, s, v)}
+	d := sess.Dialect()
+	sel := sqlgen.Select{Table: s.Table, Where: pkWhere(d, s, rv)}
 	for _, c := range cols {
 		sel.Columns = append(sel.Columns, sqlgen.Column{Name: c})
 	}
@@ -215,13 +215,13 @@ func (r *Repo[T]) readDefaults(ctx context.Context, s *Schema, v *T, cols []stri
 	if err != nil {
 		return err
 	}
-	rows, err := r.sess.QueryContext(ctx, q, args...)
+	rows, err := sess.QueryContext(ctx, q, args...)
 	if err != nil {
 		return fmt.Errorf("orm: the row is written, but reading its defaults failed: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	if rows.Next() {
-		if err := scan.IntoSkipNull(rows, v); err != nil {
+		if err := scan.IntoSkipNull(rows, rv); err != nil {
 			return fmt.Errorf("orm: the row is written, but reading its defaults failed: %w", err)
 		}
 	}
@@ -258,18 +258,18 @@ func (u upsert) without(unset []string) *sqlgen.Conflict {
 	return &c
 }
 
-// insertRow inserts the row w of v and reads back what the server gave it: the
-// generated key and the columns the insert left to their defaults.
-func (r *Repo[T]) insertRow(ctx context.Context, s *Schema, v *T, w insertValues, u upsert) error {
+// insertRow inserts the row w of the model value rv and reads back what the server gave
+// it: the generated key and the columns the insert left to their defaults.
+func insertRow(ctx context.Context, sess liteorm.Session, s *Schema, rv reflect.Value, w insertValues, u upsert) error {
 	ins := sqlgen.Insert{Table: s.Table, Columns: w.cols, Rows: [][]any{w.vals}, Unset: w.unset, OnConflict: u.without(w.unset)}
-	if err := capture.Insert(ctx, r.sess, ins, v); err != nil {
+	if err := capture.InsertValue(ctx, sess, ins, rv); err != nil {
 		return err
 	}
 	computed := filterCols(w.unset, func(c string) bool { return s.PK == nil || !s.PK.AutoIncrement || c != s.PK.Column })
-	if len(computed) == 0 || capture.ReturnsWrittenRows(r.sess.Dialect()) || ins.OnConflict != nil && ins.OnConflict.Action == sqlgen.ConflictDoNothing {
+	if len(computed) == 0 || capture.ReturnsWrittenRows(sess.Dialect()) || ins.OnConflict != nil && ins.OnConflict.Action == sqlgen.ConflictDoNothing {
 		return nil
 	}
-	return r.readDefaults(ctx, s, v, computed)
+	return readDefaults(ctx, sess, s, rv, computed)
 }
 
 // insertRows inserts the rows of vs in order, consecutive ones that write the same
@@ -278,7 +278,7 @@ func (r *Repo[T]) insertRow(ctx context.Context, s *Schema, v *T, w insertValues
 func (r *Repo[T]) insertRows(ctx context.Context, s *Schema, vs []*T, rows []insertValues, u upsert) error {
 	if u.Conflict != nil && hookSynced(s, r.sess.Dialect()) {
 		for i, v := range vs {
-			if err := r.insertRow(ctx, s, v, rows[i], u); err != nil {
+			if err := insertRow(ctx, r.sess, s, reflect.ValueOf(v).Elem(), rows[i], u); err != nil {
 				return err
 			}
 		}

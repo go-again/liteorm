@@ -44,7 +44,7 @@ func TestNullIntoCodecField(t *testing.T) {
 		}
 		rows := null(col)
 		rows.Next()
-		if err := Into(rows, &v); err != nil {
+		if err := Into(rows, reflect.ValueOf(&v).Elem()); err != nil {
 			t.Errorf("NULL into %s: %v", col, err)
 			continue
 		}

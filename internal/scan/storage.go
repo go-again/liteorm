@@ -15,7 +15,12 @@ import (
 // tag declares with `type:`, as written, or "" when it declares none. ok is
 // false when T has no column col.
 func StorageType[T any](col string) (goType reflect.Type, sqlType string, ok bool) {
-	p := planFor[T]()
+	return StorageTypeOf(reflect.TypeFor[T](), col)
+}
+
+// StorageTypeOf is StorageType for a model type known only at runtime.
+func StorageTypeOf(t reflect.Type, col string) (goType reflect.Type, sqlType string, ok bool) {
+	p := planForType(t)
 	i, ok := p.byDB[col]
 	if !ok {
 		return nil, "", false

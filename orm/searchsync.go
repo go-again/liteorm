@@ -49,21 +49,20 @@ func hookSynced(s *Schema, d dialect.Dialect) bool {
 }
 
 // syncSearchUpsert keeps hook-synced vector sidecars current after an ORM create
-// or update, upserting the model's embedding into each hook-mode vector sidecar.
+// or update of the model value mv, upserting its embedding into each hook-mode vector sidecar.
 // It is a no-op when the model declares no search indexes, the backend cannot
 // sync rows, the key is composite, or the embedding is empty (a partial write
 // that did not set it) — matching the "skip empty embeddings" behavior so a
 // keyless update never clobbers the sidecar with a zero vector.
-func syncSearchUpsert[T any](ctx context.Context, ev *Event[T]) error {
-	s, err := SchemaOf[T]()
+func syncSearchUpsert(ctx context.Context, sess liteorm.Session, mv reflect.Value) error {
+	s, err := schemaOf(mv.Type())
 	if err != nil || len(s.SearchIndexes) == 0 || s.PK == nil {
 		return err
 	}
-	rs, ok := ev.Sess.Dialect().(dialect.SearchRowSyncer)
+	rs, ok := sess.Dialect().(dialect.SearchRowSyncer)
 	if !ok {
 		return nil
 	}
-	mv := reflect.ValueOf(ev.Model).Elem()
 	for _, ix := range s.SearchIndexes {
 		spec, err := searchSpecOf(s, ix)
 		if err != nil {
@@ -85,7 +84,7 @@ func syncSearchUpsert[T any](ctx context.Context, ev *Event[T]) error {
 		if err != nil {
 			return err
 		}
-		if err := execSearchStmts(ctx, ev.Sess, stmts); err != nil {
+		if err := execSearchStmts(ctx, sess, stmts); err != nil {
 			return err
 		}
 	}

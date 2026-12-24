@@ -142,7 +142,7 @@ func fireAfterCreate[T any](ctx context.Context, ev *Event[T]) error {
 			return err
 		}
 	}
-	return syncSearchUpsert(ctx, ev)
+	return syncSearchUpsert(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem())
 }
 func fireBeforeUpdate[T any](ctx context.Context, ev *Event[T]) error {
 	h := hooksFor[T]()
@@ -168,7 +168,7 @@ func fireAfterUpdate[T any](ctx context.Context, ev *Event[T]) error {
 			return err
 		}
 	}
-	return syncSearchUpsert(ctx, ev)
+	return syncSearchUpsert(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem())
 }
 
 // fireAfterFindPtr runs the AfterFind hook on a single hydrated row, if T has one.
