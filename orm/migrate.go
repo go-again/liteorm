@@ -669,7 +669,10 @@ type indexPlan struct {
 //  1. Same-name exact match. A model index claims the live index with its name
 //     when that has the same ordered columns, uniqueness, an equivalent
 //     predicate (see canonicalSQL), the same directions and the same order of NULLs
-//     (see nullOrder), and no rule of its own (see indexProperties).
+//     (see nullOrder), and no rule of its own (see indexProperties). A live index
+//     of another kind than CREATE INDEX builds (see IndexInfo.Columns) never
+//     matches, in this step or the next, and is claimed by none in step 3 but
+//     the model index with its name.
 //  2. Any-name exact match. A model index still unmatched claims an unclaimed
 //     live index with the same definition under another name. A live index
 //     named after another model index is reserved for that index: a first
@@ -896,10 +899,10 @@ func (c *indexClaimer) sameName(i, j int) bool {
 
 // sameShape reports whether live index j has model index i's ordered columns
 // and uniqueness, whatever its predicate, directions and order of NULLs. A live
-// index without key columns has no shape a model index has.
+// index of another kind than CREATE INDEX builds has no shape a model index has.
 func (c *indexClaimer) sameShape(i, j int) bool {
 	l := c.live[j]
-	return !l.Expression && !l.keyless && l.Unique == c.specs[i].Unique && sameColumns(l.Columns, c.specs[i].Columns)
+	return !l.Expression && !l.otherKind && l.Unique == c.specs[i].Unique && sameColumns(l.Columns, c.specs[i].Columns)
 }
 
 // exact reports whether live index j has model index i's definition, and no rule of
@@ -924,8 +927,9 @@ func generatedIndexName(table string, ix Index) bool {
 // unmatchedIndexes returns the unclaimed live indexes Diff reports for review:
 // all but expression indexes and non-unique indexes whose first key column is a
 // foreign-key column, which a foreign key may need (MySQL creates one for every
-// foreign key). An index without key columns serves no foreign key. Only Diff and GenerateMigration need it; AutoMigrate never
-// looks at unclaimed indexes.
+// foreign key). The index a foreign key needs is of the kind CREATE INDEX builds,
+// so one of another kind is reported whatever its first column. Only Diff and
+// GenerateMigration need it; AutoMigrate never looks at unclaimed indexes.
 func unmatchedIndexes(ctx context.Context, sess liteorm.Session, table string, unclaimed []IndexInfo) ([]IndexInfo, error) {
 	var out []IndexInfo
 	var fkCols map[string]bool
@@ -933,7 +937,7 @@ func unmatchedIndexes(ctx context.Context, sess liteorm.Session, table string, u
 		if l.Expression {
 			continue
 		}
-		if !l.Unique && !l.keyless {
+		if !l.Unique && !l.otherKind {
 			if fkCols == nil {
 				var err error
 				if fkCols, err = foreignKeyColumns(ctx, sess, table); err != nil {
@@ -953,7 +957,7 @@ func unmatchedIndexes(ctx context.Context, sess liteorm.Session, table string, u
 func liveIndexSpec(table string, l IndexInfo) indexSpec {
 	return indexSpec{
 		Name: l.Name, Table: table, Columns: l.Columns, Unique: l.Unique, Where: l.Where,
-		Constraint: l.Constraint, Opaque: l.Expression, Nulls: l.nulls, Desc: l.desc,
+		Constraint: l.Constraint, Opaque: l.Expression, OtherKind: l.otherKind, Nulls: l.nulls, Desc: l.desc,
 		indexProperties: l.properties,
 	}
 }

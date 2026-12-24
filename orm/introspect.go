@@ -288,9 +288,14 @@ type IndexInfo struct {
 	// Columns are the key columns in order. An expression key part that is not
 	// a plain column appears as "(<expression>)". An index without key columns,
 	// such as a SQL Server columnstore or XML index, lists the columns it covers,
-	// in table order; it never equals a model index, so AutoMigrate creates a model
-	// index on the same columns beside it, and Diff reports it with RemovedIndexes,
-	// or with ChangedIndexes when it has a model index's name.
+	// in table order.
+	//
+	// An index of another kind than CREATE INDEX builds, which keeps no order or
+	// no key (a Postgres hash, GIN, GiST or BRIN index, a MySQL FULLTEXT, SPATIAL
+	// or VECTOR index, a SQL Server columnstore, XML or spatial index), never
+	// equals a model index, so AutoMigrate creates a model index on the same
+	// columns beside it, and Diff reports it with RemovedIndexes, or with
+	// ChangedIndexes when it has a model index's name.
 	Columns []string
 	Unique  bool // a unique index
 	// Where is the partial-index predicate as the catalog reports it, empty for
@@ -309,7 +314,7 @@ type IndexInfo struct {
 
 	nulls      []nullOrder // where each key part keeps NULLs, where the dialect tells
 	desc       []bool      // the key parts kept in descending order
-	keyless    bool        // the index has no key columns (see Columns)
+	otherKind  bool        // the index is of another kind than CREATE INDEX builds (see Columns)
 	properties indexProperties
 }
 
@@ -368,7 +373,7 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 				order = nullsLow
 			}
 		}
-		out[i].keyless = out[i].keyless || !seq.Valid
+		out[i].otherKind = out[i].otherKind || !seq.Valid
 		out[i].nulls = append(out[i].nulls, order)
 		out[i].desc = append(out[i].desc, desc != 0)
 		out[i].properties.opts = append(out[i].properties.opts, opts.String)
@@ -446,7 +451,8 @@ type ColumnChange struct {
 // where the soft-delete model declares a partial one), another direction of a key
 // column, a rule no model declares (a unique index with a prefix length, or one with
 // NULLS NOT DISTINCT) or, on Postgres, another order of NULLs than typed ORDER BY
-// terms ask for, or one with the model index's name but a different definition.
+// terms ask for, or one with the model index's name but a different definition,
+// such as one of another kind than CREATE INDEX builds (see IndexInfo.Columns).
 // AutoMigrate leaves it in place and logs a warning, unless WithReplaceChangedIndexes
 // lets it replace the index.
 type IndexChange struct {
@@ -454,8 +460,8 @@ type IndexChange struct {
 	Live  IndexInfo // the index in the database
 	Model Index     // the model index that replaces it
 	// Difference says how Live differs from Model as the dialect builds it: the
-	// key columns, the uniqueness, the predicate, the direction and the order of
-	// NULLs, those that differ, such as
+	// key columns, the uniqueness, the predicate, the kind of index, the direction
+	// and the order of NULLs, those that differ, such as
 	// `predicate: live none, model "deleted_at" IS NULL`. Its wording is for
 	// people, not for parsing.
 	Difference string

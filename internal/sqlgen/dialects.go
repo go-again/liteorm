@@ -576,9 +576,10 @@ WHERE ix.indrelid = to_regclass(quote_ident(` + pgLit(table) + `))`
 // pg_constraint. A collation or an operator class is told when it is not the
 // column's default. NULLS NOT DISTINCT is read through to_jsonb, since a server
 // before Postgres 15 has no indnullsnotdistinct column; in a table constraint it
-// stands before the key, in an index after it.
+// stands before the key, in an index after it. An index of another access method
+// than btree, the one CREATE INDEX builds, has a NULL seq.
 func (postgresDialect) IndexDefinitionsQuery(table string) string {
-	return `SELECT i.relname AS name, k.n AS seq,
+	return `SELECT i.relname AS name, CASE WHEN am.amname = 'btree' THEN k.n END AS seq,
 	CASE WHEN k.attnum > 0 THEN a.attname::text END AS col,
 	CASE WHEN k.attnum = 0 THEN pg_get_indexdef(ix.indexrelid, k.n::int, true) END AS expr,
 	CASE WHEN ix.indisunique THEN 1 ELSE 0 END AS uniq,
@@ -606,10 +607,11 @@ func (postgresDialect) IndexDefinitionsQuery(table string) string {
 		CASE WHEN ix.indisexclusion THEN 'exclusion constraint' END,
 		CASE WHEN ix.indisreplident THEN 'REPLICA IDENTITY setting' END,
 		CASE WHEN ix.indisclustered THEN 'CLUSTER setting' END,
-		(SELECT am.amname || ' access method' FROM pg_am am WHERE am.oid = i.relam AND am.amname <> 'btree')), '') AS lost,
+		CASE WHEN am.amname <> 'btree' THEN am.amname || ' access method' END), '') AS lost,
 	CASE WHEN ix.indisunique AND x.nulls_equal THEN 'NULLS NOT DISTINCT' END AS rules
 FROM pg_index ix
 JOIN pg_class i ON i.oid = ix.indexrelid
+JOIN pg_am am ON am.oid = i.relam
 LEFT JOIN pg_constraint uc ON uc.conindid = ix.indexrelid AND uc.contype = 'u'
 CROSS JOIN LATERAL (SELECT COALESCE((to_jsonb(ix) ->> 'indnullsnotdistinct')::boolean, false) AS nulls_equal) x
 CROSS JOIN LATERAL unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, n)
@@ -804,13 +806,15 @@ func (mysqlDialect) IndexesQuery(table string) string {
 // column and its text in EXPRESSION. A UNIQUE constraint is an ordinary unique
 // index here, so cons is 0. On a server without functional indexes there is no
 // EXPRESSION column, and expr is always NULL. A FULLTEXT, SPATIAL or VECTOR index
-// has options the catalog doesn't tell, such as a parser.
+// has options the catalog doesn't tell, such as a parser, and a NULL seq: it is of
+// another kind than CREATE INDEX builds, a BTREE index, or a HASH index on a table
+// whose engine builds those, such as MEMORY.
 func (d mysqlDialect) IndexDefinitionsQuery(table string) string {
 	expr := "expression"
 	if d.NoFunctionalIndexes {
 		expr = "NULL"
 	}
-	return `SELECT index_name AS name, seq_in_index AS seq, column_name AS col, ` + expr + ` AS expr,
+	return `SELECT index_name AS name, CASE WHEN index_type IN ('BTREE', 'HASH') THEN seq_in_index END AS seq, column_name AS col, ` + expr + ` AS expr,
 	CASE WHEN non_unique = 0 THEN 1 ELSE 0 END AS uniq, 0 AS cons, NULL AS pred, NULL AS nulls,
 	CASE WHEN collation = 'D' THEN 1 ELSE 0 END AS descending,
 	CASE WHEN index_type IN ('BTREE', 'HASH') THEN CONCAT('(', sub_part, ')') END AS opts, NULL AS kind, NULL AS tail,
@@ -938,13 +942,14 @@ func (mssqlDialect) IndexesQuery(table string) string {
 // IndexDefinitionsQuery reads sys.indexes / sys.index_columns (key columns only,
 // INCLUDE columns told in tail); a filtered index carries its filter_definition.
 // The partitioning column of a rowstore index that doesn't name it is listed with
-// ordinal 0 and is no key column. An XML, spatial or columnstore index has no key
-// columns: each of its columns has that ordinal (and a columnstore index's is
-// flagged as included), and is listed in column order with a NULL seq.
+// ordinal 0 and is no key column. An index of another type than the clustered and
+// nonclustered rowstore indexes CREATE INDEX builds has a NULL seq. An XML, spatial
+// or columnstore index has no key columns: each of its columns has ordinal 0 (and a
+// columnstore index's is flagged as included), and is listed in column order.
 // STRING_AGG came with SQL Server 2017, so the INCLUDE columns are joined with FOR
 // XML.
 func (mssqlDialect) IndexDefinitionsQuery(table string) string {
-	return `SELECT i.name AS name, NULLIF(ic.key_ordinal, 0) AS seq, c.name AS col, CAST(NULL AS NVARCHAR(1)) AS expr,
+	return `SELECT i.name AS name, CASE WHEN i.type IN (1, 2) THEN ic.key_ordinal END AS seq, c.name AS col, CAST(NULL AS NVARCHAR(1)) AS expr,
 	CAST(i.is_unique AS INT) AS uniq, CAST(i.is_unique_constraint AS INT) AS cons, i.filter_definition AS pred, CAST(NULL AS INT) AS nulls,
 	CAST(ic.is_descending_key AS INT) AS descending,
 	CAST(NULL AS NVARCHAR(1)) AS opts, CASE WHEN i.type = 1 THEN 'CLUSTERED' END AS kind,

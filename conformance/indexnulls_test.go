@@ -192,8 +192,23 @@ func TestNullableIndexes(t *testing.T) {
 			t.Cleanup(func() { dropTables(t, db, "inu_partial") })
 			execAll(t, db, "CREATE TABLE inu_partial (id BIGSERIAL PRIMARY KEY, region VARCHAR(50))",
 				"CREATE INDEX by_hash ON inu_partial USING hash (region)")
-			// A hash index keeps no order, so it has no NULL order to differ in.
-			wantSettled[inuHashed](t, db, &log)
+			// A hash index keeps no order, so it doesn't stand in for the model's index,
+			// which is created beside it with the NULL order typed terms ask for; then
+			// only the hash index is left, for review.
+			if err := orm.AutoMigrate[inuHashed](ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(log.execs, func(s string) bool { return strings.Contains(s, "NULLS FIRST") }) {
+				t.Errorf("AutoMigrate ran %q, want the model's index created NULLS FIRST", log.execs)
+			}
+			log.execs = nil
+			if err := orm.AutoMigrate[inuHashed](ctx, db); err != nil || len(log.execs) > 0 {
+				t.Errorf("second AutoMigrate ran %q, %v; want nothing", log.execs, err)
+			}
+			ch, err := orm.Diff[inuHashed](ctx, db)
+			if err != nil || len(ch.AddedIndexes) > 0 || len(ch.ChangedIndexes) > 0 || len(ch.RemovedIndexes) != 1 || ch.RemovedIndexes[0].Name != "by_hash" {
+				t.Errorf("Diff = %+v, %v; want only by_hash removed", ch, err)
+			}
 		})
 
 		t.Run(string(b.id)+"/Plan", func(t *testing.T) {

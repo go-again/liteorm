@@ -402,9 +402,9 @@ type QueryPlanExplainer interface {
 // name then key position, the FIXED fourteen-column shape:
 //
 //	name  TEXT     -- index name
-//	seq   INTEGER  -- position of the key part within the index; NULL for each
-//	                  column of an index without key columns, such as a
-//	                  columnstore or XML index
+//	seq   INTEGER  -- position of the key part within the index; NULL in every row
+//	                  of an index of another kind than CREATE INDEX builds, such
+//	                  as a hash, GIN, FULLTEXT, columnstore or XML index
 //	col   TEXT     -- key column, or NULL for an expression key part
 //	expr  TEXT     -- the expression of an expression key part, else NULL
 //	uniq  INTEGER  -- 1 if the index is unique, else 0
@@ -426,7 +426,8 @@ type QueryPlanExplainer interface {
 //	                  unique index on the same key does, named for a message, such
 //	                  as "NULLS NOT DISTINCT"; or NULL
 //
-// An index without key columns never equals a model index. The last five
+// An index of another kind than CREATE INDEX builds never equals a model index,
+// which is always of that kind. The last five
 // describe what a model index never has. opts, kind and tail are for restoring
 // the index after another replaced it. kind, tail and lost are the same
 // in every row of an index; those of rules add up. An index with a lost

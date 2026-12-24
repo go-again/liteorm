@@ -232,10 +232,11 @@ func TestClaimIndexesPlanOrder(t *testing.T) {
 	}
 }
 
-// A live index without key columns, such as a columnstore index, never equals a
-// model index, nor has its shape: a model index over its columns is created and
-// the live one is left unclaimed; one with its name supersedes it.
-func TestClaimIndexesKeyless(t *testing.T) {
+// A live index of another kind than CREATE INDEX builds, such as a hash or
+// columnstore index, never equals a model index, nor has its shape: a model index
+// over its columns is created and the live one is left unclaimed; one with its
+// name supersedes it.
+func TestClaimIndexesOfAnotherKind(t *testing.T) {
 	models := []Index{
 		{Name: "ix_ab", Columns: []string{"a", "b"}},
 		{Name: "store", Columns: []string{"a"}},
@@ -248,8 +249,8 @@ func TestClaimIndexesKeyless(t *testing.T) {
 		live []IndexInfo
 		want string
 	}{
-		{[]IndexInfo{{Name: "cs", Columns: []string{"a", "b"}, keyless: true}}, "create=[ix_ab store] changed=[] unclaimed=[cs]"},
-		{[]IndexInfo{{Name: "store", Columns: []string{"a"}, keyless: true}}, "create=[ix_ab] changed=[store<-store] unclaimed=[]"},
+		{[]IndexInfo{{Name: "cs", Columns: []string{"a", "b"}, otherKind: true}}, "create=[ix_ab store] changed=[] unclaimed=[cs]"},
+		{[]IndexInfo{{Name: "store", Columns: []string{"a"}, otherKind: true}}, "create=[ix_ab] changed=[store<-store] unclaimed=[]"},
 		{[]IndexInfo{{Name: "cs", Columns: []string{"a", "b"}}}, "create=[store] changed=[] unclaimed=[]"},
 	} {
 		plan := claimIndexes("t", models, specs, c.live, foldAll)
