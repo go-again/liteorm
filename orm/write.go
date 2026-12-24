@@ -132,7 +132,8 @@ func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T
 // auto timestamps. Because it is one statement, the hooks fire the same way
 // whether the row is inserted or updated. A generated key is read back where the
 // dialect supports it. Narrow the update with OnConflict(cols...).DoUpdate(cols...)
-// to preserve a column like created_at. A nil v is an error.
+// to preserve a column like created_at. A nil v is an error, and so is a relation
+// field that Create would refuse.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) error {
 	if err := nilModel("Upsert", v); err != nil {
 		return err
@@ -150,8 +151,11 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 		return err
 	}
 	conflict.SoftDeleteColumn = liveRowsConflictColumn(s, oc.Columns)
+	if err := r.checkRelations("Upsert", s, v); err != nil {
+		return err
+	}
 	return r.withSidecars(ctx, s, []*T{v}, false, func(r *Repo[T]) error {
-		return r.insert(ctx, s, v, cols, conflict)
+		return r.insert(ctx, "Upsert", s, v, cols, conflict)
 	})
 }
 
@@ -334,7 +338,8 @@ func (r *Repo[T]) Updates(ctx context.Context, v *T, cols ...string) error {
 // batchSize <= 0 means one batch for all of vs. Either way a batch is capped so
 // its statement stays within the dialect's insert limits: 900 bound values on
 // SQLite, 10,000 on Postgres and MySQL, and 2,000 and at most 1,000 rows on SQL
-// Server. A nil element is an error, reported before anything is written.
+// Server. A nil element is an error, reported before anything is written, and so is
+// an element with a relation field that Create would refuse.
 //
 // A hook-synced search sidecar (see SyncHooks) is written row by row, by two
 // statements for each element, so for such a model the number of statements
@@ -368,6 +373,11 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 	if err != nil {
 		return err
 	}
+	for i, v := range vs {
+		if err := r.checkRelations(batchVerb(i), s, v); err != nil {
+			return err
+		}
+	}
 	batchSize = sqlgen.RowsPerInsert(r.sess.Dialect(), batchSize, len(vs), len(cols))
 	// A row with no written column is inserted one statement at a time.
 	multi := len(vs) > batchSize || (len(cols) == 0 && len(vs) > 1)
@@ -378,12 +388,16 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 
 // createBatches inserts vs in batches of batchSize rows on r's session.
 func (r *Repo[T]) createBatches(ctx context.Context, s *Schema, cols []string, vs []*T, batchSize int) error {
+	n := 0 // elements of the batches before this one
 	for batch := range slices.Chunk(vs, batchSize) {
 		rows := make([][]any, len(batch))
 		ops := make([]*Event[T], len(batch))
 		for i, v := range batch {
 			ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
 			if err := fireBeforeCreate(ctx, ev); err != nil {
+				return err
+			}
+			if err := r.checkRelations(batchVerb(n+i), s, v); err != nil {
 				return err
 			}
 			setAutoTimes(s, v, true)
@@ -404,9 +418,13 @@ func (r *Repo[T]) createBatches(ctx context.Context, s *Schema, cols []string, v
 				return err
 			}
 		}
+		n += len(batch)
 	}
 	return nil
 }
+
+// batchVerb names element i of a CreateInBatches call for an error.
+func batchVerb(i int) string { return fmt.Sprintf("CreateInBatches: element %d", i) }
 
 // snapshotAutoKeys records the auto-increment key of each element of vs and
 // returns a function that puts the recorded values back, undoing the keys read

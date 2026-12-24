@@ -74,8 +74,9 @@ func (r *Repo[T]) Select(cols ...string) *Repo[T] { c := *r; c.selectCols = cols
 
 // Omit returns a Repo view whose writes never touch the named columns (matched
 // by column name or Go field name). Like Select, it scopes writes only: reads
-// still load every column. A token that names neither makes the write return
-// an error.
+// still load every column. It also takes the Go name of a relation field, which
+// lets an insert go ahead although it doesn't write what the field holds (see
+// Create). A token that names none of these makes the write return an error.
 func (r *Repo[T]) Omit(cols ...string) *Repo[T] { c := *r; c.omitCols = cols; return &c }
 
 // createColumns is the schema's CreateColumns narrowed by any Select/Omit
@@ -126,6 +127,9 @@ func colSet[T any](s *Schema, verb string, tokens []string) (map[string]bool, er
 				found = true
 				break
 			}
+		}
+		if !found && verb == "Omit" {
+			_, found = s.Relations[tok]
 		}
 		if !found {
 			return nil, fmt.Errorf("orm: %s(%q): %T has no field or column %q", verb, tok, *new(T), tok)
@@ -339,6 +343,14 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope deletedScope, alias
 // Create inserts v, firing Before/AfterCreate hooks; the generated PK is read
 // back via RETURNING where supported. A nil v is an error.
 //
+// It writes v's row and no other. So that nothing is lost silently, a has-many,
+// has-one or many-to-many field of v that holds something is an error, and so is a
+// belongs-to field that is set while its foreign key is zero. The error comes before
+// any SQL and names the field; after a Before hook that set the field, it comes
+// before the INSERT. Omit(field) inserts the row without it, as does a Select. The
+// rule is the same for every insert: Upsert, CreateInBatches, and Save and
+// FirstOrCreate when they insert.
+//
 // When T has a hook-synced vector index (see SyncHooks), Create, Upsert, Update,
 // Updates, Save, Restore, ForceDelete and a hard Delete on a *liteorm.DB run the
 // hooks, the row's write and the sidecar's in one transaction, which Event.Sess
@@ -356,16 +368,22 @@ func (r *Repo[T]) Create(ctx context.Context, v *T) error {
 	if err != nil {
 		return err
 	}
+	if err := r.checkRelations("Create", s, v); err != nil {
+		return err
+	}
 	return r.withSidecars(ctx, s, []*T{v}, false, func(r *Repo[T]) error {
-		return r.insert(ctx, s, v, cols, nil)
+		return r.insert(ctx, "Create", s, v, cols, nil)
 	})
 }
 
 // insert writes v's columns cols as one row, updating the row it conflicts with
 // when conflict is set, between the create hooks.
-func (r *Repo[T]) insert(ctx context.Context, s *Schema, v *T, cols []string, conflict *sqlgen.Conflict) error {
+func (r *Repo[T]) insert(ctx context.Context, verb string, s *Schema, v *T, cols []string, conflict *sqlgen.Conflict) error {
 	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
 	if err := fireBeforeCreate(ctx, ev); err != nil {
+		return err
+	}
+	if err := r.checkRelations(verb, s, v); err != nil {
 		return err
 	}
 	setAutoTimes(s, v, true)

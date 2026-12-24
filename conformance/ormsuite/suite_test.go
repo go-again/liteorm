@@ -209,7 +209,10 @@ func seedUser(t *testing.T, name string, c Config) *User {
 		mustCreate(t, u.Manager)
 		u.ManagerID = u.Manager.ID
 	}
-	mustCreate(t, u)
+	related := []string{"Account", "Pets", "Team", "Languages"} // written below
+	if err := orm.NewRepo[User](DB).Omit(related...).Create(ctx, u); err != nil {
+		t.Fatal(err)
+	}
 
 	if u.Account != nil {
 		u.Account.UserID = u.ID

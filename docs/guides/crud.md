@@ -72,6 +72,8 @@ found, err := posts.FirstOrInit(ctx, &p, query.Col[string]("slug").Eq("hello"))
 
 `Upsert` writes the same columns `Create` does: the writable fields, narrowed by `Select`/`Omit`, never a `readonly` field or the auto-increment key. Without `DoUpdate`, a conflict updates every written column except the conflict columns and any create-only column (gorm `<-:create`); a `DoUpdate` column that isn't written, or is create-only, is an error.
 
+An insert writes the model's own row only. When a relation field holds values it would leave out (a non-empty has-many, has-one or many-to-many, or a belongs-to struct whose foreign key is zero), `Create`, `Upsert`, `CreateInBatches`, and `Save` and `FirstOrCreate` when they insert, return an error that names the field, before any SQL. Create the related rows yourself and pass the field to `Omit`; see [writing associations](associations.md#writing-associations).
+
 ## Partial writes: Updates, Select, Omit
 
 `Updates` writes only the columns you name (matched by column or Go field name) — it is `Select(cols...).Update` — and with no columns it is a full `Update`. `Select` and `Omit` return a scoped Repo *view* that narrows which columns any write touches, so one struct can drive a partial write without zeroing the columns you leave out. They scope writes only: a read through the view still loads every column; to load fewer columns, project the read with `query.Select[T](sess).Project(...)`:
@@ -87,7 +89,7 @@ err = posts.Select("title", "body").Update(ctx, &p)
 err = posts.Omit("internal_notes").Update(ctx, &p)
 ```
 
-A name passed to `Updates`, `Select` or `Omit` that matches no field or column of the model is an error from the write, naming the token, so a typo never silently widens or narrows a write. An update is always keyed by the full primary key, whatever the scope names. Auto timestamps are stamped on the struct either way, but the scope decides which columns are written: under `Select` only the named columns are written, so an `autoupdatetime` column is written only when you name it, while an insert always writes a caller-assigned key; under `Omit` everything else is written. The soft-delete scope still applies, so a keyed `Save`/`Updates` that reaches a soft-deleted row returns `liteorm.ErrNoRows` rather than silently resurrecting it.
+A name passed to `Updates`, `Select` or `Omit` that matches no field or column of the model is an error from the write, naming the token (`Omit` also takes the name of a relation field), so a typo never silently widens or narrows a write. An update is always keyed by the full primary key, whatever the scope names. Auto timestamps are stamped on the struct either way, but the scope decides which columns are written: under `Select` only the named columns are written, so an `autoupdatetime` column is written only when you name it, while an insert always writes a caller-assigned key; under `Omit` everything else is written. The soft-delete scope still applies, so a keyed `Save`/`Updates` that reaches a soft-deleted row returns `liteorm.ErrNoRows` rather than silently resurrecting it.
 
 ## Batches: CreateInBatches and FindInBatches
 

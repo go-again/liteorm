@@ -3,6 +3,7 @@ package orm
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -370,4 +371,56 @@ func describeKeys(cands []string) string {
 		q[i] = strconv.Quote(c)
 	}
 	return strings.Join(q, " or ")
+}
+
+// checkRelations returns an error when inserting v would silently leave out what one
+// of its relation fields holds: the rows of a has-many, has-one or many-to-many, or a
+// belongs-to whose foreign key is zero. A field named in Omit is left out on purpose,
+// and under Select so is every relation. verb names the write.
+func (r *Repo[T]) checkRelations(verb string, s *Schema, v *T) error {
+	if len(s.relations) == 0 || len(r.selectCols) > 0 {
+		return nil
+	}
+	rv := reflect.ValueOf(v).Elem()
+	for _, rel := range s.relations {
+		if slices.Contains(r.omitCols, rel.GoName) {
+			continue
+		}
+		fv, err := rv.FieldByIndexErr(rel.Index)
+		if err != nil || !holdsRelated(fv) { // an error: inside a nil embedded pointer
+			continue
+		}
+		field := s.Type.Name() + "." + rel.GoName
+		if rel.Kind != RelBelongsTo {
+			return fmt.Errorf("orm: %s: %s (%s) is set, but an insert writes no related rows: create them on their own and link them, or leave the field out with Omit(%q)",
+				verb, field, rel.Kind, rel.GoName)
+		}
+		if fk := s.fieldByColumn(rel.OwnerKey); fk != nil && zeroKey(rv, fk) {
+			return fmt.Errorf("orm: %s: %s (belongs-to) is set while its foreign key %s is zero: create the %s first and set %s to its key, or leave the field out with Omit(%q)",
+				verb, field, fk.GoName, rel.Target.Name(), fk.GoName, rel.GoName)
+		}
+	}
+	return nil
+}
+
+// holdsRelated reports whether the relation field fv holds a related value: a slice
+// with elements, a non-nil pointer or a struct that is not zero.
+func holdsRelated(fv reflect.Value) bool {
+	if fv.Kind() == reflect.Slice {
+		return fv.Len() > 0
+	}
+	return !fv.IsZero()
+}
+
+// zeroKey reports whether the key field f of the model value rv is zero, or a pointer
+// that is nil or points to zero.
+func zeroKey(rv reflect.Value, f *Field) bool {
+	fv, err := rv.FieldByIndexErr(f.Index)
+	if err != nil {
+		return true
+	}
+	for fv.Kind() == reflect.Pointer && !fv.IsNil() {
+		fv = fv.Elem()
+	}
+	return fv.IsZero()
 }

@@ -150,6 +150,8 @@ type Schema struct {
 	// implies on its column.
 	Indexes []Index
 
+	// relations are the associations of Relations in declaration order.
+	relations []*Relation
 	// unstorable are the fields that only some backends store as they are; see
 	// storableOn.
 	unstorable []*scan.UnstorableError
@@ -496,6 +498,7 @@ func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 			return err
 		}
 		s.Relations[sf.Name] = rel
+		s.relations = append(s.relations, rel)
 	}
 	return nil
 }

@@ -177,6 +177,25 @@ When you'd rather drive the levels yourself, chain single `Load` calls off the s
 
 ## Writing associations
 
+A write saves one row, never the graph behind it. So that related values are not lost silently, an insert refuses a model whose relation fields hold something it would leave out: a has-many, has-one (polymorphic ones too) or many-to-many field that is not empty, or a belongs-to struct that is set while its foreign key is zero. The error comes before any SQL and names the field. Write the rows yourself, in one [transaction](transactions.md), and tell the insert to leave the field alone with `Omit`:
+
+```go
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	if err := orm.NewRepo[Post](tx).Omit("Comments").Create(ctx, &post); err != nil {
+		return err
+	}
+	for i := range post.Comments {
+		post.Comments[i].PostID = post.ID
+		if err := orm.NewRepo[Comment](tx).Create(ctx, &post.Comments[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+})
+```
+
+The rule holds for `Create`, `Upsert`, `CreateInBatches`, and `Save` and `FirstOrCreate` when they insert. It is checked again after the `Before*` [hooks](hooks.md), which may set a field; those that ran SQL have run it by then. A belongs-to struct whose foreign key is set is fine: only the key is written. A write narrowed with `Select` says which columns it writes, so it isn't checked. `Update` and `Updates` never raise the error: a model loaded with its relations is saved as it is.
+
 `orm.Assoc[Owner, Target](sess, fieldName, &owner)` opens a typed write handle over any relation whose foreign key is *not* on the owner — has-many, has-one, or many-to-many — with the operations you'd reach for: `Append`, `Delete`, `Replace`, `Clear`, and `Count`. Create the rows on both sides first (so they have primary keys); the handle links them, it never cascade-saves a graph. `Append`, `Replace` and `orm.Attach` check this before they write anything: a nil owner or target, or one whose key is still zero, is an error naming the association (and the target's position), and no target in the call is linked (`Replace` leaves the existing links in place).
 
 ```go

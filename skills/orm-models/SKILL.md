@@ -76,7 +76,7 @@ repo := orm.NewRepo[Post](sess)
 | `Delete(ctx, *v)` | Soft delete (sets `deleted_at` in the row and in `*v`, so AfterDelete sees it) if the model has a soft-delete column, else hard DELETE. Fires Before/AfterDelete. Returns `ErrNoRows` if no row matches. |
 | `ForceDelete(ctx, *v)` | Always a hard DELETE. |
 | `Restore(ctx, *v)` | Un-soft-delete: clears `deleted_at` (row and `*v`) for the row by PK (reaches the deleted row) and bumps the autoUpdate time in the same UPDATE, fires Before/AfterUpdate; `ErrNoRows` if none; errors without a soft-delete column. |
-| `Select(cols...)` / `Omit(cols...)` | Return a Repo view whose writes touch only / never the named columns (PK + auto-times still managed); an unknown name makes the write error. Writes only: reads through the view load every column (project a read with `query.Select[T](sess).Project(...)`). |
+| `Select(cols...)` / `Omit(cols...)` | Return a Repo view whose writes touch only / never the named columns (PK + auto-times still managed); an unknown name makes the write error. `Omit` also takes a relation field's name, so an insert goes ahead without what the field holds. Writes only: reads through the view load every column (project a read with `query.Select[T](sess).Project(...)`). |
 | `Where/Filter/OrderBy/Limit/Offset` | Compose a read scope onto every read (delegates to the query builder). `OrderBy` takes `query.OrderTerm`s: `query.Asc`/`query.Desc` of a typed column (checked against the model; NULL sorts as the smallest value on every backend, or place it with `.NullsFirst()`/`.NullsLast()`), or `query.OrderExpr("…")` for raw SQL, which keeps the server's own NULL order. Get/GetByKeys apply only Where/Filter/Scopes; FirstOrCreate/FirstOrInit add OrderBy. |
 | `First/Count/Exists(ctx)` | Read finishers honoring the composed + soft-delete scopes. |
 | `Scopes(scopes...)` | Apply reusable `orm.Scope[T]` filters (gorm Scopes). |
@@ -124,6 +124,8 @@ _ = orm.LoadPath[Category](ctx, sess, roots, "Children.Children") // bounded-dep
 ```
 
 A self-referential segment may repeat; depth equals the number of segments (no unbounded recursion). An unknown segment is a hard error. `LoadPath(ctx, sess, roots, path, orm.LoadIncludeDeleted())` and `Preloader.With(path, orm.LoadIncludeDeleted())` include deleted rows at every segment; `LoadWhere`/`LoadOrderBy` are rejected by `LoadPath` (use `Load` for one filtered level).
+
+An insert (`Create`, `Upsert`, `CreateInBatches`, `Save`/`FirstOrCreate` when they insert) writes one row and refuses, before any SQL, a model with a non-empty has-many/has-one/m2m field or a belongs-to struct whose foreign key is zero: write those rows yourself in a transaction and call `repo.Omit("Comments").Create(...)`. A `Select` scope and every update skip the check.
 
 Write a relation whose FK is not on the owner (has-many, has-one, or many-to-many) with the `orm.Assoc` handle — never cascade-saves, links by existing PKs:
 
