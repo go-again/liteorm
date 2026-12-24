@@ -91,7 +91,7 @@ Tag translation (a sample):
 | `many2many:t` | `m2m:t` |
 | `foreignKey:c` / `references:c` | `fk:c` / `references:c` |
 | `serializer:json` (or `gob`, `unixtime`, a registered codec) | `codec:json` |
-| `gorm.Model` embed (also through a local alias, `type M = gorm.Model`) | reported with suggested explicit fields (ID + timestamps + soft delete) |
+| `gorm.Model` embed (also through a local alias, `type M = gorm.Model`) | left in place and reported with a base struct to declare in its stead (`type Model struct`, `ID uint`, timestamps, soft delete) |
 | `gorm.DeletedAt` (also through a local alias) | `*time.Time` + `soft_delete`; an alias declaration is left for you to remove |
 
 ## Step 3 — adjust for what differs
@@ -130,7 +130,7 @@ Tag translation (a sample):
 
 ## Pitfalls
 
-- `gorm.Model`'s embedded `ID uint` becomes `int64` in liteorm conventions — the porter reports the suggested explicit fields rather than guessing the embed.
+- Replace an embedded `gorm.Model` with a `type Model struct` of your own that keeps `ID uint`, once per package; the porter's note has it in full. Code that uses `x.ID` or `Model: gorm.Model{ID: 1}` then needs at most the `gorm.` removed. Switching the key to `int64` breaks every place that passes it on.
 - After porting, accessing a relation field without `orm.Load` returns zero — there is no lazy fetch to fall back on.
 - Upgrading an existing gorm database: if a model's table name changed in the port, `AutoMigrate` creates an empty table beside gorm's unless you declare the old name (`PreviousTableNames()` / `WithPreviousTableNames`). Before the first upgrade run, compare each model's `Table` (from `orm.SchemaOf[T]()`) with the live names from `orm.IntrospectTables`.
 - `orm.UseNamingStrategy` has to run before any model is used, `AutoMigrate` included; with several entry points (server, command, tests) put it in an `init` of the models' package.

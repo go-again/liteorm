@@ -30,8 +30,8 @@ import (
 // …) and -:migration (orm's nomigrate); a note reports each setting the orm tag
 // can only approximate. Two things the porter
 // rewrites or flags specially: the gorm.DeletedAt field type (rewritten to
-// *time.Time + a soft_delete tag, whose JSON is null or the time, as gorm's is) and the gorm.Model embed (reported with the
-// suggested explicit fields).
+// *time.Time + a soft_delete tag, whose JSON is null or the time, as gorm's is) and the
+// gorm.Model embed (reported with a base struct to declare in its place).
 //
 // A ported model has no gorm tags left, apart from a field that keeps its gorm
 // tag for a setting the orm tag can't carry: an index where: predicate, a
@@ -175,6 +175,15 @@ type fieldPlan struct {
 	notes      []string
 }
 
+// baseModel stands in for gorm.Model: the same field names, columns and key type, so
+// that code which reads the promoted fields or names the embedded Model compiles as
+// before, with the soft-delete column as portField writes it.
+const baseModel = "type Model struct { " +
+	"ID uint `orm:\"id,omitzero\"`; " +
+	"CreatedAt time.Time `orm:\"created_at,autocreatetime\"`; " +
+	"UpdatedAt time.Time `orm:\"updated_at,autoupdatetime\"`; " +
+	"DeletedAt *time.Time `orm:\"deleted_at,soft_delete\"` }"
+
 // portStruct ports the fields of one struct type.
 func (p *porter) portStruct(st *ast.StructType) {
 	if model, ok := p.decls.models[st]; ok {
@@ -185,10 +194,8 @@ func (p *porter) portStruct(st *ast.StructType) {
 	for _, field := range st.Fields.List {
 		if len(field.Names) == 0 { // embedded
 			if p.decls.isGormType(field.Type, gormModel) {
-				p.note(field.Pos(), "replace embedded gorm.Model with explicit fields: ID int64 `orm:\"id,omitzero\"`; "+
-					"CreatedAt time.Time `orm:\"created_at,autocreatetime\"`; "+
-					"UpdatedAt time.Time `orm:\"updated_at,autoupdatetime\"`; "+
-					"DeletedAt *time.Time `orm:\"deleted_at,soft_delete\"`")
+				p.note(field.Pos(), "replace embedded gorm.Model with a struct of your own, declared once: "+baseModel+
+					"; embed it instead, and write Model{ID: 1} for gorm.Model{ID: 1}")
 			}
 			continue
 		}

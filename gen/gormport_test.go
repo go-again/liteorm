@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/build"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"os"
@@ -964,7 +965,7 @@ type Gadget struct {
 			t.Errorf("ported source missing %q\n--- got ---\n%s", w, out)
 		}
 	}
-	if _, ok := noteWith(notes, "replace embedded gorm.Model with explicit fields"); !ok {
+	if _, ok := noteWith(notes, "replace embedded gorm.Model with a struct of your own"); !ok {
 		t.Errorf("no gorm.Model note for the alias embed; notes: %v", notes)
 	}
 	if n, ok := noteWith(notes, "Widget embeds M"); ok {
@@ -972,6 +973,50 @@ type Gadget struct {
 	}
 	if _, ok := noteWith(notes, "field type DA (= gorm.DeletedAt) rewritten to *time.Time"); !ok {
 		t.Errorf("no rewrite note for the DeletedAt alias; notes: %v", notes)
+	}
+}
+
+// TestPortSourceGormModel: the struct that the note on an embedded gorm.Model gives
+// works in its place: it is valid Go that the porter leaves alone, the ported model
+// resolves with gorm's columns and key type, and code naming Model's fields still fits.
+func TestPortSourceGormModel(t *testing.T) {
+	src := "package m\n\nimport \"gorm.io/gorm\"\n\ntype Flag struct {\n\tgorm.Model\n\tKey string `gorm:\"size:64\"`\n}\n"
+	out, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, ok := noteWith(notes, "replace embedded gorm.Model with a struct of your own")
+	if !ok || !strings.Contains(n.Message, baseModel) {
+		t.Fatalf("notes = %+v, want one with the struct %s", notes, baseModel)
+	}
+	edited := strings.Replace(string(out), "\tgorm.Model\n", "\tModel\n", 1)
+	edited = strings.Replace(edited, "\"gorm.io/gorm\"", "\"time\"", 1) + "\n" + baseModel + "\n"
+	again, _, err := PortSource([]byte(edited))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, edited)
+	}
+	if want, err := format.Source([]byte(edited)); err != nil || string(again) != string(want) {
+		t.Errorf("a second port changes the file, %v\n%s", err, again)
+	}
+
+	base := reflect.StructOf(structsOf(t, []byte("package m\n\nimport \"time\"\n\n"+baseModel+"\n"))["Model"])
+	model := reflect.StructOf([]reflect.StructField{
+		{Name: "Model", Type: base, Anonymous: true},
+		{Name: "Key", Type: reflect.TypeFor[string](), Tag: `orm:"key,size:64"`},
+	})
+	s, err := orm.SchemaOfType(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range s.Fields {
+		got = append(got, f.Column+" "+model.FieldByIndex(f.Index).Type.String())
+	}
+	if want := []string{"id uint", "created_at time.Time", "updated_at time.Time", "deleted_at *time.Time", "key string"}; !slices.Equal(got, want) {
+		t.Errorf("columns %q, want %q", got, want)
+	}
+	if !s.PK.AutoIncrement || !s.PK.OmitZero || s.SoftDelete == nil || !s.Fields[1].AutoCreate || !s.Fields[2].AutoUpdate {
+		t.Errorf("key %+v, soft delete %+v, times %+v %+v", s.PK, s.SoftDelete, s.Fields[1], s.Fields[2])
 	}
 }
 

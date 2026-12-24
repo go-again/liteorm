@@ -5,10 +5,12 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"log/slog"
 	"reflect"
 	"strconv"
 	"testing"
+	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -63,9 +65,12 @@ func (r *pairRows) Values() ([]any, error) {
 
 // testFieldTypes are the field types the struct-building helper understands.
 var testFieldTypes = map[string]reflect.Type{
-	"int64":   reflect.TypeFor[int64](),
-	"string":  reflect.TypeFor[string](),
-	"float64": reflect.TypeFor[float64](),
+	"int64":      reflect.TypeFor[int64](),
+	"uint":       reflect.TypeFor[uint](),
+	"string":     reflect.TypeFor[string](),
+	"float64":    reflect.TypeFor[float64](),
+	"time.Time":  reflect.TypeFor[time.Time](),
+	"*time.Time": reflect.TypeFor[*time.Time](),
 }
 
 // structsOf parses Go source and returns, for each top-level struct, its fields
@@ -93,7 +98,7 @@ func structsOf(t *testing.T, src []byte) map[string][]reflect.StructField {
 				continue
 			}
 			for _, fl := range st.Fields.List {
-				typ, ok := testFieldTypes[fl.Type.(*ast.Ident).Name]
+				typ, ok := testFieldTypes[types.ExprString(fl.Type)]
 				if !ok {
 					t.Fatalf("field %s: unsupported test field type", fl.Names[0].Name)
 				}
