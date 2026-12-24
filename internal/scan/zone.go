@@ -111,8 +111,9 @@ func (r zoneRows) Scan(dest ...any) error {
 // gives it, into a field that holds a time: itself, through pointers or in a
 // sql.Null wrapper.
 type zoneScanner struct {
-	zone *time.Location
-	dst  reflect.Value
+	zone  *time.Location
+	dst   reflect.Value
+	nulls nullRule // settles a NULL
 }
 
 var _ typedarg.WallClockScanner = zoneScanner{}
@@ -122,6 +123,9 @@ func (zoneScanner) ScansWallClock() {}
 
 func (s zoneScanner) Scan(src any) error {
 	if src == nil {
+		if s.nulls.take(s.dst) {
+			return nil
+		}
 		if k := s.dst.Kind(); k != reflect.Pointer && k != reflect.Interface && !isNullWrapper(s.dst.Type()) {
 			return fmt.Errorf("liteorm: converting NULL to %s is unsupported; use a pointer or a sql.NullTime", s.dst.Type())
 		}

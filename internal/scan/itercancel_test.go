@@ -28,7 +28,7 @@ func TestIterStopsWhenContextDone(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		rows := bufferedRows(5)
 		got, errs := 0, 0
-		for v, err := range Iter[iterRow](ctx, rows, CheckNone) {
+		for v, err := range Iter[iterRow](ctx, rows, Mode{}) {
 			if err != nil {
 				if errs++; !errors.Is(err, context.Canceled) || v != (iterRow{}) {
 					t.Errorf("cancel at %d: ended with %+v, %v; want a zero row and context.Canceled", c.cancelAt, v, err)
@@ -57,7 +57,7 @@ func TestIterReportsContextErrorOnce(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	var errs []error
-	for _, err := range Iter[iterRow](ctx, failingScan{bufferedRows(3)}, CheckNone) {
+	for _, err := range Iter[iterRow](ctx, failingScan{bufferedRows(3)}, Mode{}) {
 		errs = append(errs, err)
 	}
 	if len(errs) != 1 || !errors.Is(errs[0], context.Canceled) {

@@ -29,8 +29,8 @@ type codecNulls struct {
 func TestNullIntoCodecField(t *testing.T) {
 	null := func(col string) *valueRows { return &valueRows{cols: []string{col}, vals: [][]any{{nil}}} }
 	for col, field := range map[string]string{"point": "Point", "count": "Count", "pair": "Pair", "seen_at": "Seen", "late": "Late"} {
-		_, allErr := All[codecNulls](null(col), CheckNone)
-		_, reflectErr := AllReflect(null(col), reflect.TypeFor[codecNulls](), CheckNone)
+		_, allErr := All[codecNulls](null(col), Mode{})
+		_, reflectErr := AllReflect(null(col), reflect.TypeFor[codecNulls](), Mode{})
 		for name, err := range map[string]error{"All": allErr, "AllReflect": reflectErr} {
 			if err == nil || !strings.Contains(err.Error(), "NULL") || !strings.Contains(err.Error(), `"`+col+`"`) || !strings.Contains(err.Error(), "field "+field+",") {
 				t.Errorf("%s of NULL into %s: %v; want an error naming NULL, the column and the field", name, field, err)

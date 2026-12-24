@@ -43,7 +43,7 @@ func (u *UpdateBuilder[T]) ReturningChanges(ctx context.Context) ([]Change[T], e
 	if err != nil {
 		return nil, err
 	}
-	return scan.Pairs(rows, scan.CheckFor(u.sess, scan.CheckExact), func(before, after T) Change[T] {
+	return scan.Pairs(rows, scan.ModeFor(u.sess, scan.CheckExact), func(before, after T) Change[T] {
 		return Change[T]{Before: before, After: after}
 	})
 }

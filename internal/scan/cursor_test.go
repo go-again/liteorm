@@ -66,12 +66,12 @@ func TestReadersAgree(t *testing.T) {
 	elem := reflect.TypeFor[curModel]()
 
 	rows := curRows()
-	all, err := All[curModel](rows, CheckNone)
+	all, err := All[curModel](rows, Mode{})
 	check("All", rows, all, err)
 
 	rows = curRows()
 	var streamed []curModel
-	for v, e := range Iter[curModel](t.Context(), rows, CheckNone) {
+	for v, e := range Iter[curModel](t.Context(), rows, Mode{}) {
 		if e != nil {
 			err = e
 		}
@@ -80,11 +80,11 @@ func TestReadersAgree(t *testing.T) {
 	check("Iter", rows, streamed, err)
 
 	rows = curRows()
-	refl, err := AllReflect(rows, elem, CheckNone)
+	refl, err := AllReflect(rows, elem, Mode{})
 	check("AllReflect", rows, refl.Interface(), err)
 
 	rows = curRows()
-	keys, items, err := AllKeyedReflect(rows, "__key", elem, CheckNone)
+	keys, items, err := AllKeyedReflect(rows, "__key", elem, Mode{})
 	check("AllKeyedReflect", rows, items.Interface(), err)
 	if !slices.Equal(keys, []any{int64(10), int64(20)}) {
 		t.Errorf("keys = %v, want [10 20]", keys)
@@ -105,7 +105,7 @@ func TestReadersAgree(t *testing.T) {
 // only, even when elem has a column of that name.
 func TestKeyColumnNamedLikeAField(t *testing.T) {
 	rows := &valueRows{cols: []string{"a_city", "id"}, vals: [][]any{{"k", int64(1)}}}
-	keys, items, err := AllKeyedReflect(rows, "a_city", reflect.TypeFor[curPtrEmbed](), CheckNone)
+	keys, items, err := AllKeyedReflect(rows, "a_city", reflect.TypeFor[curPtrEmbed](), Mode{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,8 +128,8 @@ func TestReadersReportPreludeErrors(t *testing.T) {
 	}{
 		{
 			"All",
-			func(r Rows) error { _, err := All[curBadTag](r, CheckNone); return err },
-			func(r Rows) error { _, err := All[curModel](r, CheckNone); return err },
+			func(r Rows) error { _, err := All[curBadTag](r, Mode{}); return err },
+			func(r Rows) error { _, err := All[curModel](r, Mode{}); return err },
 		},
 		{
 			"Iter",
@@ -143,17 +143,17 @@ func TestReadersReportPreludeErrors(t *testing.T) {
 		},
 		{
 			"AllReflect",
-			func(r Rows) error { _, err := AllReflect(r, reflect.TypeFor[curBadTag](), CheckNone); return err },
-			func(r Rows) error { _, err := AllReflect(r, reflect.TypeFor[curModel](), CheckNone); return err },
+			func(r Rows) error { _, err := AllReflect(r, reflect.TypeFor[curBadTag](), Mode{}); return err },
+			func(r Rows) error { _, err := AllReflect(r, reflect.TypeFor[curModel](), Mode{}); return err },
 		},
 		{
 			"AllKeyedReflect",
 			func(r Rows) error {
-				_, _, err := AllKeyedReflect(r, "k", reflect.TypeFor[curBadTag](), CheckNone)
+				_, _, err := AllKeyedReflect(r, "k", reflect.TypeFor[curBadTag](), Mode{})
 				return err
 			},
 			func(r Rows) error {
-				_, _, err := AllKeyedReflect(r, "k", reflect.TypeFor[curModel](), CheckNone)
+				_, _, err := AllKeyedReflect(r, "k", reflect.TypeFor[curModel](), Mode{})
 				return err
 			},
 		},
@@ -176,7 +176,7 @@ func TestReadersReportPreludeErrors(t *testing.T) {
 func iterErr[T any](r Rows) error {
 	var last error
 	n := 0
-	for _, err := range Iter[T](context.Background(), r, CheckNone) {
+	for _, err := range Iter[T](context.Background(), r, Mode{}) {
 		last = err
 		n++
 	}

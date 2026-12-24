@@ -22,7 +22,7 @@ func TestNullDecoder(t *testing.T) {
 	codec.Register("null-noon", orElse{val: noon})
 	codec.Register("null-error", orElse{err: failed})
 	read := func(col string) (nullDecoded, error) {
-		got, err := All[nullDecoded](&valueRows{cols: []string{col}, vals: [][]any{{nil}}}, CheckNone)
+		got, err := All[nullDecoded](&valueRows{cols: []string{col}, vals: [][]any{{nil}}}, Mode{})
 		if err != nil {
 			return nullDecoded{}, err
 		}
@@ -52,7 +52,7 @@ func TestNullDecoderRegisteredAfterFirstUse(t *testing.T) {
 		{Name: "Open", Type: reflect.TypeFor[wallClock](), Tag: reflect.StructTag(`db:"open,codec:` + name + `"`)},
 	})
 	read := func() (reflect.Value, error) {
-		return AllReflect(&valueRows{cols: []string{"open"}, vals: [][]any{{nil}}}, model, CheckNone)
+		return AllReflect(&valueRows{cols: []string{"open"}, vals: [][]any{{nil}}}, model, Mode{})
 	}
 	if _, err := read(); err == nil {
 		t.Error("NULL through an unregistered codec: no error")

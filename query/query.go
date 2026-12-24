@@ -408,17 +408,17 @@ func (b *SelectBuilder[T]) All(ctx context.Context) ([]T, error) {
 	if err != nil {
 		return nil, err
 	}
-	return scan.All[T](rows, b.columnCheck())
+	return scan.All[T](rows, b.readMode())
 }
 
-// columnCheck is the check strict scanning puts on the rows of b read as T. The
-// default select list is T's readable columns, so both sets have to match; a list
-// given to Project may leave fields out on purpose.
-func (b *SelectBuilder[T]) columnCheck() scan.Check {
+// readMode is how the rows of b are read as T. Under strict scanning, the default
+// select list is T's readable columns, so both sets have to match; a list given to
+// Project may leave fields out on purpose.
+func (b *SelectBuilder[T]) readMode() scan.Mode {
 	if len(b.sel.Projection) > 0 {
-		return scan.CheckFor(b.sess, scan.CheckColumns)
+		return scan.ModeFor(b.sess, scan.CheckColumns)
 	}
-	return scan.CheckFor(b.sess, scan.CheckExact)
+	return scan.ModeFor(b.sess, scan.CheckExact)
 }
 
 // Iter returns the query's rows as a sequence that streams them lazily. The
@@ -433,14 +433,14 @@ func (b *SelectBuilder[T]) Iter(ctx context.Context) iter.Seq2[T, error] {
 	if err != nil {
 		return errSeq[T](err)
 	}
-	check := b.columnCheck()
+	mode := b.readMode()
 	return func(yield func(T, error) bool) {
 		rows, err := b.sess.QueryContext(ctx, q, args...)
 		if err != nil {
 			errSeq[T](err)(yield)
 			return
 		}
-		scan.Iter[T](ctx, rows, check)(yield)
+		scan.Iter[T](ctx, rows, mode)(yield)
 	}
 }
 
@@ -611,7 +611,7 @@ func rowsOf[T any](ctx context.Context, sess liteorm.Session, query string, args
 	if err != nil {
 		return nil, err
 	}
-	return scan.All[T](rows, scan.CheckFor(sess, scan.CheckExact))
+	return scan.All[T](rows, scan.ModeFor(sess, scan.CheckExact))
 }
 
 // columnRef matches a select-list item that is a plain, optionally qualified,

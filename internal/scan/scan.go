@@ -236,6 +236,9 @@ type cursor struct {
 	dest []any // one scan target per column, rebound for each row
 	skip any   // receives, and discards, the columns no readable field maps to
 
+	nulls nullRule
+	held  []heldField // the fields of the row that a NULL may be read for by nulls
+
 	keyed  bool // the column keyCol goes to key instead of a field
 	keyCol string
 	key    any
@@ -246,9 +249,9 @@ type cursor struct {
 	mismatch error
 }
 
-// cursor returns a cursor over rows that holds their columns to check, or the
-// plan's own error, or the error of reading the columns.
-func (p *plan) cursor(rows Rows, check Check) (*cursor, error) {
+// cursor returns a cursor that reads rows in mode, or the plan's own error, or the
+// error of reading the columns.
+func (p *plan) cursor(rows Rows, mode Mode) (*cursor, error) {
 	if p.err != nil {
 		return nil, p.err
 	}
@@ -256,19 +259,23 @@ func (p *plan) cursor(rows Rows, check Check) (*cursor, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &cursor{p: p, rows: rows, cols: cols, dest: make([]any, len(cols)), mismatch: p.mismatch(cols, check)}, nil
+	c := &cursor{p: p, rows: rows, cols: cols, dest: make([]any, len(cols)), mismatch: p.mismatch(cols, mode.Check)}
+	if mode.NullAsZero {
+		c.nulls = nullZeroes
+	}
+	return c, nil
 }
 
 // keyedCursor is cursor for rows whose column keyCol goes to the cursor's key
-// instead of a field, and is exempt from check.
-func (p *plan) keyedCursor(rows Rows, keyCol string, check Check) (*cursor, error) {
-	c, err := p.cursor(rows, CheckNone)
+// instead of a field, and is exempt from the mode's check.
+func (p *plan) keyedCursor(rows Rows, keyCol string, mode Mode) (*cursor, error) {
+	c, err := p.cursor(rows, Mode{NullAsZero: mode.NullAsZero})
 	if err != nil {
 		return nil, err
 	}
 	c.keyed, c.keyCol = true, keyCol
 	fields := slices.DeleteFunc(slices.Clone(c.cols), func(col string) bool { return col == keyCol })
-	c.mismatch = p.mismatch(fields, check)
+	c.mismatch = p.mismatch(fields, mode.Check)
 	return c, nil
 }
 
@@ -285,17 +292,79 @@ func (c *cursor) scan(rv reflect.Value) error {
 		if c.keyed && col == c.keyCol {
 			c.dest[i] = &c.key
 		} else {
-			c.dest[i] = c.p.dest(rv, col, &c.skip)
+			c.bind(i, rv)
 		}
 	}
-	return c.rows.Scan(c.dest...)
+	return c.read()
+}
+
+// bind makes column i of the next read go to its field of rv.
+func (c *cursor) bind(i int, rv reflect.Value) {
+	c.dest[i] = c.p.dest(rv, c.cols[i], &c.skip, c.nulls)
+	if c.nulls == nullFails {
+		return
+	}
+	switch c.dest[i].(type) {
+	case sql.Scanner, *any:
+		return
+	}
+	// The field is the driver's to scan. A pointer to its type takes the NULL, and a
+	// value moves to the field after the read.
+	fv := reflect.ValueOf(c.dest[i]).Elem()
+	if c.nulls == nullZeroes && zeroIsNull(fv.Type()) {
+		return
+	}
+	p := reflect.New(reflect.PointerTo(fv.Type()))
+	c.dest[i] = p.Interface()
+	c.held = append(c.held, heldField{ptr: p.Elem(), dst: fv})
+}
+
+// read scans the current row into what the columns are bound to.
+func (c *cursor) read() error {
+	err := c.rows.Scan(c.dest...)
+	for _, h := range c.held {
+		if err != nil {
+			break
+		}
+		if h.ptr.IsNil() {
+			c.nulls.take(h.dst)
+		} else {
+			h.dst.Set(h.ptr.Elem())
+		}
+	}
+	c.held = c.held[:0]
+	return err
+}
+
+// heldField is a field whose value is read through ptr, a pointer to its type that
+// is nil after a NULL.
+type heldField struct{ ptr, dst reflect.Value }
+
+// nullRule is what a NULL does to a field that can't hold one.
+type nullRule uint8
+
+const (
+	// nullFails makes it an error. It is the zero value.
+	nullFails nullRule = iota
+	// nullZeroes sets the field to its zero value.
+	nullZeroes
+	// nullKeeps leaves the field, whatever its type, as it is.
+	nullKeeps
+)
+
+// take applies the rule to dst and reports whether it settles the NULL.
+func (n nullRule) take(dst reflect.Value) bool {
+	if n == nullZeroes {
+		dst.SetZero()
+	}
+	return n != nullFails
 }
 
 // All collects every row of rows as a typed T, or returns nil and the error that
-// stopped it part way. It holds the result's columns to check. It closes rows.
-func All[T any](rows Rows, check Check) ([]T, error) {
+// stopped it part way. It reads the rows in mode, and closes them.
+func All[T any](rows Rows, mode Mode) ([]T, error) {
 	defer func() { _ = rows.Close() }()
-	c, err := planFor[T]().cursor(rows, check)
+	c, err := planFor[T]().cursor(rows, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -316,12 +385,11 @@ func All[T any](rows Rows, check Check) ([]T, error) {
 // Iter streams rows as typed T values, lazily and early-stoppable, and closes
 // them when the loop ends. A driver goes on handing out the rows it has buffered
 // after ctx, the context the rows were queried with, is done; Iter does not: it
-// yields ctx's error in place of the next row and ends. It holds the result's
-// columns to check.
-func Iter[T any](ctx context.Context, rows Rows, check Check) iter.Seq2[T, error] {
+// yields ctx's error in place of the next row and ends. It reads the rows in mode.
+func Iter[T any](ctx context.Context, rows Rows, mode Mode) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		defer func() { _ = rows.Close() }()
-		c, err := planFor[T]().cursor(rows, check)
+		c, err := planFor[T]().cursor(rows, mode)
 		if err != nil {
 			var z T
 			yield(z, err)
@@ -363,7 +431,7 @@ func Scalars[V any](rows Rows) ([]V, error) {
 	var out []V
 	for rows.Next() {
 		var v V
-		if err := rows.Scan(scanDest(reflect.ValueOf(&v).Elem())); err != nil {
+		if err := rows.Scan(scanDest(reflect.ValueOf(&v).Elem(), nullFails)); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -378,7 +446,7 @@ func Scalars[V any](rows Rows) ([]V, error) {
 // Used to read the generated key an INSERT ... RETURNING returns back into the
 // model, whose other fields it leaves alone.
 func Into[T any](rows Rows, v *T) error {
-	c, err := planFor[T]().cursor(rows, CheckNone)
+	c, err := planFor[T]().cursor(rows, Mode{})
 	if err != nil {
 		return err
 	}
@@ -388,59 +456,18 @@ func Into[T any](rows Rows, v *T) error {
 // IntoSkipNull is Into for the defaults of a row just inserted. The row is written by
 // then, so a NULL is no error: it leaves the field as it is.
 func IntoSkipNull[T any](rows Rows, v *T) error {
-	c, err := planFor[T]().cursor(rows, CheckNone)
+	c, err := planFor[T]().cursor(rows, Mode{})
 	if err != nil {
 		return err
 	}
-	rv := reflect.ValueOf(v).Elem()
-	var set []func()
-	for i, col := range c.cols {
-		dest := c.p.dest(rv, col, &c.skip)
-		switch d := dest.(type) {
-		case boolScanner:
-			dest = nullSkipper{d}
-		case codecScanner:
-			if _, ok := nullDecoder(d.f.codec); !ok {
-				dest = nullSkipper{d}
-			}
-		case *any, sql.Scanner:
-		default:
-			// A pointer to the field's type takes the NULL, and its value moves to
-			// the field after the scan.
-			fv := reflect.ValueOf(dest).Elem()
-			p := reflect.New(reflect.PointerTo(fv.Type()))
-			dest = p.Interface()
-			set = append(set, func() {
-				if !p.Elem().IsNil() {
-					fv.Set(p.Elem().Elem())
-				}
-			})
-		}
-		c.dest[i] = dest
-	}
-	if err := rows.Scan(c.dest...); err != nil {
-		return err
-	}
-	for _, f := range set {
-		f()
-	}
-	return nil
-}
-
-// nullSkipper scans every value but a NULL, which it leaves out.
-type nullSkipper struct{ sql.Scanner }
-
-func (s nullSkipper) Scan(src any) error {
-	if src == nil {
-		return nil
-	}
-	return s.Scanner.Scan(src)
+	c.nulls = nullKeeps
+	return c.scan(reflect.ValueOf(v).Elem())
 }
 
 // dest returns the scan target for column c of a row read into rv: the field's
 // address (through its codec, if any), or skip for a column no readable field
-// maps to.
-func (p *plan) dest(rv reflect.Value, c string, skip *any) any {
+// maps to. A target that is a sql.Scanner of this package settles a NULL by nulls.
+func (p *plan) dest(rv reflect.Value, c string, skip *any, nulls nullRule) any {
 	fi, ok := p.byDB[c]
 	if !ok || !p.fields[fi].access.Read {
 		return skip
@@ -448,23 +475,24 @@ func (p *plan) dest(rv reflect.Value, c string, skip *any) any {
 	f := &p.fields[fi]
 	fv := fieldByIndexAlloc(rv, f.index)
 	if f.codec != nil {
-		return codecScanner{p: p, f: f, dst: fv}
+		return codecScanner{p: p, f: f, dst: fv, nulls: nulls}
 	}
 	if f.zone != nil {
-		return zoneScanner{zone: f.zone, dst: fv}
+		return zoneScanner{zone: f.zone, dst: fv, nulls: nulls}
 	}
-	return scanDest(fv)
+	return scanDest(fv, nulls)
 }
 
 // codecScanner decodes a column value into a codec'd field. It is the read twin
 // of EncodeValues, and rides the same sql.Scanner path the bool adapter proves
 // works across every backend. NULL is the codec's to read when it is a
 // codec.NullDecoder; otherwise it zeroes a field whose zero value stands for it
-// and is an error for any other, as it is for a field without a codec.
+// and is for nulls to settle for any other, as it is for a field without a codec.
 type codecScanner struct {
-	p   *plan
-	f   *field
-	dst reflect.Value
+	p     *plan
+	f     *field
+	dst   reflect.Value
+	nulls nullRule
 }
 
 func (s codecScanner) Scan(src any) error {
@@ -472,7 +500,15 @@ func (s codecScanner) Scan(src any) error {
 		return s.f.codec.Decode(src, s.dst.Addr().Interface())
 	}
 	if nd, ok := nullDecoder(s.f.codec); ok {
-		return nd.DecodeNull(s.dst.Addr().Interface())
+		err := nd.DecodeNull(s.dst.Addr().Interface())
+		if err != nil && s.nulls == nullZeroes {
+			s.dst.SetZero()
+			return nil
+		}
+		return err
+	}
+	if s.nulls.take(s.dst) {
+		return nil
 	}
 	if t := s.dst.Type(); !zeroIsNull(t) {
 		return fmt.Errorf("liteorm: column %q is NULL, which field %s, a %s, cannot hold; make it a *%s", s.f.db, s.p.typ.FieldByIndex(s.f.index).Name, t, t)
@@ -494,21 +530,27 @@ func nullDecoder(c codec.Codec) (codec.NullDecoder, bool) {
 
 // scanDest returns a scan target for a field, wrapping bool fields so a driver
 // that returns an integer (e.g. SQLite over modernc, which has no bool type)
-// still scans into them.
-func scanDest(fv reflect.Value) any {
+// still scans into them. nulls settles a NULL for a bool.
+func scanDest(fv reflect.Value, nulls nullRule) any {
 	if fv.Kind() == reflect.Bool || (fv.Kind() == reflect.Pointer && fv.Type().Elem().Kind() == reflect.Bool) {
-		return boolScanner{v: fv}
+		return boolScanner{v: fv, nulls: nulls}
 	}
 	return fv.Addr().Interface()
 }
 
 // boolScanner adapts an integer/bool/text driver value into a bool (or *bool)
-// field. NULL sets a *bool to nil and is an error for a bool, as it is for every
-// other type that cannot hold it.
-type boolScanner struct{ v reflect.Value }
+// field. NULL sets a *bool to nil and is for nulls to settle for a bool, as it is
+// for every other type that cannot hold it.
+type boolScanner struct {
+	v     reflect.Value
+	nulls nullRule
+}
 
 func (b boolScanner) Scan(src any) error {
 	if src == nil {
+		if b.nulls.take(b.v) {
+			return nil
+		}
 		if b.v.Kind() != reflect.Pointer {
 			return fmt.Errorf("liteorm: converting NULL to %s is unsupported; use a *bool or a sql.NullBool", b.v.Type())
 		}
@@ -543,12 +585,11 @@ func (b boolScanner) Scan(src any) error {
 // AllReflect collects every row as a value of struct type elem, returning a
 // reflect.Value of kind slice ([]elem). It is the reflection twin of All, used by
 // the orm's nested loader where the target type is only known at runtime. With an
-// error the slice is empty. It holds the result's columns to check. It closes
-// rows.
-func AllReflect(rows Rows, elem reflect.Type, check Check) (reflect.Value, error) {
+// error the slice is empty. It reads the rows in mode, and closes them.
+func AllReflect(rows Rows, elem reflect.Type, mode Mode) (reflect.Value, error) {
 	defer func() { _ = rows.Close() }()
 	none := reflect.MakeSlice(reflect.SliceOf(elem), 0, 0)
-	c, err := planForType(elem).cursor(rows, check)
+	c, err := planForType(elem).cursor(rows, mode)
 	if err != nil {
 		return none, err
 	}
@@ -569,12 +610,12 @@ func AllReflect(rows Rows, elem reflect.Type, check Check) (reflect.Value, error
 // AllKeyedReflect is AllReflect for rows that carry an association key in
 // keyCol beside the columns of elem: it returns the keys aligned with the
 // slice ([]elem) reflect.Value. Used by nested many-to-many eager loading. With
-// an error both are empty. It holds the columns beside keyCol to check. It closes
-// rows.
-func AllKeyedReflect(rows Rows, keyCol string, elem reflect.Type, check Check) (keys []any, items reflect.Value, err error) {
+// an error both are empty. It reads the rows in mode, whose check leaves keyCol out,
+// and closes them.
+func AllKeyedReflect(rows Rows, keyCol string, elem reflect.Type, mode Mode) (keys []any, items reflect.Value, err error) {
 	defer func() { _ = rows.Close() }()
 	none := reflect.MakeSlice(reflect.SliceOf(elem), 0, 0)
-	c, err := planForType(elem).keyedCursor(rows, keyCol, check)
+	c, err := planForType(elem).keyedCursor(rows, keyCol, mode)
 	if err != nil {
 		return nil, none, err
 	}

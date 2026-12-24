@@ -354,7 +354,7 @@ func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) 
 	if err != nil {
 		return nil, err
 	}
-	return scan.All[R](rows, scan.CheckFor(b.sess, scan.CheckExact))
+	return scan.All[R](rows, scan.ModeFor(b.sess, scan.CheckExact))
 }
 
 // Pluck projects a single typed column and returns its values as []V —

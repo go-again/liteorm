@@ -49,7 +49,7 @@ func (r *zoneRowsFake) Scan(dest ...any) error {
 func TestZone_ReadAndWrite(t *testing.T) {
 	wall := time.Date(2026, 7, 1, 9, 30, 0, 0, time.UTC)
 	rows := &zoneRowsFake{cols: []string{"id", "at", "ptr", "nul", "gen", "plain"}, vals: []any{int64(1), wall, wall, wall, wall, wall}}
-	got, err := All[zoned](rows, CheckExact)
+	got, err := All[zoned](rows, Mode{Check: CheckExact})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestZone_ReadAndWrite(t *testing.T) {
 // that is no time are errors.
 func TestZone_NullAndZero(t *testing.T) {
 	read := func(col string, src any) (zoned, error) {
-		out, err := All[zoned](&zoneRowsFake{cols: []string{col}, vals: []any{src}}, CheckNone)
+		out, err := All[zoned](&zoneRowsFake{cols: []string{col}, vals: []any{src}}, Mode{})
 		if err != nil {
 			return zoned{}, err
 		}

@@ -23,18 +23,18 @@ type checkModel struct {
 func TestCheckReaders(t *testing.T) {
 	elem := reflect.TypeFor[checkModel]()
 	readers := map[string]func(Rows, Check) error{
-		"All": func(r Rows, c Check) error { _, err := All[checkModel](r, c); return err },
+		"All": func(r Rows, c Check) error { _, err := All[checkModel](r, Mode{Check: c}); return err },
 		"Iter": func(r Rows, c Check) error {
-			for _, err := range Iter[checkModel](t.Context(), r, c) {
+			for _, err := range Iter[checkModel](t.Context(), r, Mode{Check: c}) {
 				if err != nil {
 					return err
 				}
 			}
 			return nil
 		},
-		"AllReflect": func(r Rows, c Check) error { _, err := AllReflect(r, elem, c); return err },
+		"AllReflect": func(r Rows, c Check) error { _, err := AllReflect(r, elem, Mode{Check: c}); return err },
 		"AllKeyedReflect": func(r Rows, c Check) error {
-			_, _, err := AllKeyedReflect(keyedRows{r}, "__k", elem, c)
+			_, _, err := AllKeyedReflect(keyedRows{r}, "__k", elem, Mode{Check: c})
 			return err
 		},
 	}
@@ -75,7 +75,7 @@ func (r keyedRows) Columns() ([]string, error) {
 func TestCheckKeepsDriverError(t *testing.T) {
 	boom := errors.New("boom")
 	rows := &failingRows{closeRows: &closeRows{valueRows: &valueRows{cols: []string{"x"}}}, err: boom}
-	if _, err := All[checkModel](rows, CheckExact); !errors.Is(err, boom) {
+	if _, err := All[checkModel](rows, Mode{Check: CheckExact}); !errors.Is(err, boom) {
 		t.Errorf("All = %v, want the driver's error", err)
 	}
 }

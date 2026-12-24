@@ -35,13 +35,27 @@ func (c Check) String() string {
 	return "Check(" + strconv.Itoa(int(c)) + ")"
 }
 
-// CheckFor returns want when sess asks for strict scanning, through a
-// StrictScan method that reports true, and CheckNone otherwise.
-func CheckFor(sess any, want Check) Check {
+// Mode is how rows are read into values of a struct type. The zero Mode checks no
+// columns and refuses a NULL its field can't hold.
+type Mode struct {
+	Check Check
+	// NullAsZero sets a field that can't hold a NULL to its zero value instead of
+	// failing on one.
+	NullAsZero bool
+}
+
+// ModeFor returns the mode sess reads rows in: strict is its check when sess asks
+// for strict scanning, through a StrictScan method that reports true, and it reads
+// NULL as zero when a NullAsZero method does.
+func ModeFor(sess any, strict Check) Mode {
+	var m Mode
 	if s, ok := sess.(interface{ StrictScan() bool }); ok && s.StrictScan() {
-		return want
+		m.Check = strict
 	}
-	return CheckNone
+	if s, ok := sess.(interface{ NullAsZero() bool }); ok {
+		m.NullAsZero = s.NullAsZero()
+	}
+	return m
 }
 
 // mismatch returns the error of reading the columns cols into p's type under

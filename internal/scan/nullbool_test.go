@@ -20,10 +20,10 @@ func TestNullIntoBool(t *testing.T) {
 	}
 
 	type plain struct{ On bool }
-	_, err := All[plain](null("on"), CheckNone)
+	_, err := All[plain](null("on"), Mode{})
 	refused("bool field", err)
 	type named struct{ On flagName }
-	_, err = All[named](null("on"), CheckNone)
+	_, err = All[named](null("on"), Mode{})
 	refused("field of a named bool type", err)
 	_, err = Scalars[bool](null("on"))
 	refused("bool scalar", err)
@@ -34,7 +34,7 @@ func TestNullIntoBool(t *testing.T) {
 	}
 	on := true
 	for _, col := range []string{"ptr", "null"} {
-		got, err := All[nullable](null(col), CheckNone)
+		got, err := All[nullable](null(col), Mode{})
 		if err != nil || len(got) != 1 || got[0].Ptr != nil || got[0].Null.Valid {
 			t.Errorf("%s: %+v, %v; want NULL kept", col, got, err)
 		}

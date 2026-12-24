@@ -1,11 +1,11 @@
 // Package liteorm is the driver-free core of LiteORM: the [DB] and [BoundTx]
 // handles (both a [Session]) that the query and orm front-ends run against,
 // transactions ([DB.Begin], [Transaction], [TransactionRetry]), the options a
-// backend's Open takes ([WithLogger], [WithLogArgs], [WithObserver],
-// [WithPool], [WithStrictScan], [WithClock]), and the normalized error sentinels
-// ([ErrNoRows], [ErrUnique], [ErrUnsupported], …) every backend reports. A *DB comes from a backend's
-// Open (liteorm.org/dialect/sqlite, postgres, mysql or mssql); the core itself
-// imports no driver, and no driver type appears in its API.
+// backend's Open takes ([WithLogger], [WithLogArgs], [WithObserver], [WithPool],
+// [WithStrictScan], [WithNullAsZero], [WithClock]), and the normalized error
+// sentinels ([ErrNoRows], [ErrUnique], [ErrUnsupported], …) every backend reports. A
+// *DB comes from a backend's Open (liteorm.org/dialect/sqlite, postgres, mysql or
+// mssql); the core itself imports no driver, and no driver type appears in its API.
 //
 // # For backend authors
 //
@@ -16,10 +16,10 @@
 // and fall back without it. [New] wraps the backend's Querier and dialect into
 // a *DB. A backend package that derives a handle from a session (a pinned
 // connection, a native accessor) reads its plumbing through [DB.Querier],
-// [DB.Logger], [DB.LogArgs], [DB.Observers], [DB.StrictScan] and [DB.Now] and
-// passes the same settings on, so the derived handle logs, observes, scans and
-// tells the time as the DB does; [NewPlan] builds a [Plan] from a backend's own
-// EXPLAIN output.
+// [DB.Logger], [DB.LogArgs], [DB.Observers], [DB.StrictScan], [DB.NullAsZero] and
+// [DB.Now] and passes the same settings on, so the derived handle logs, observes,
+// scans and tells the time as the DB does; [NewPlan] builds a [Plan] from a
+// backend's own EXPLAIN output.
 package liteorm
 
 import (

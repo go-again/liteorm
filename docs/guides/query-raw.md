@@ -56,7 +56,7 @@ counts, err := query.Raw[int64](ctx, db, `SELECT count(*) FROM products`)
 names, err := query.Raw[sql.NullString](ctx, db, `SELECT nickname FROM users ORDER BY id`)
 ```
 
-A result of several columns is an error naming their number, and so is a `NULL` a `T` can't hold; read a nullable column into a pointer or a `sql.Null` type. Inside a typed query, [`Pluck` and `PluckExpr`](query-streaming.md#pluck-a-single-column) read one column the same way.
+A result of several columns is an error naming their number, and so is a `NULL` a `T` can't hold; read a nullable column into a pointer or a `sql.Null` type. [`WithNullAsZero`](../reference/configuration.md#withnullaszero), which is about struct fields, doesn't change that. Inside a typed query, [`Pluck` and `PluckExpr`](query-streaming.md#pluck-a-single-column) read one column the same way.
 
 ### Strict scanning
 

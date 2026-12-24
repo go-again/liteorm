@@ -71,7 +71,7 @@ func BenchmarkScanAll(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		rows.reset()
-		out, err := All[benchRow](rows, CheckNone)
+		out, err := All[benchRow](rows, Mode{})
 		if err != nil || len(out) != 100 {
 			b.Fatalf("All: len=%d err=%v", len(out), err)
 		}
