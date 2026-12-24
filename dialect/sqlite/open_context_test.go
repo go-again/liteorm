@@ -190,7 +190,7 @@ func (c *stallConn) ExecContext(ctx context.Context, _ string, _ []driver.NamedV
 
 // TestOpen_CallerVFSCloserClosed: the handle an opener returns closes the
 // caller's VFSCloser on Close, including OpenEncryptedConfig, whose cipher VFS
-// is torn down first, and an in-memory OpenConfig, whose keeper connection is.
+// is torn down first, and an in-memory OpenConfig, whose own VFS is.
 func TestOpen_CallerVFSCloserClosed(t *testing.T) {
 	ctx := context.Background()
 	key := make([]byte, 32)

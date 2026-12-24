@@ -9,7 +9,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io"
@@ -200,7 +199,7 @@ func OpenConfig(ctx context.Context, cfg gosqlite.Config, opts ...liteorm.Option
 	if err != nil {
 		return nil, err
 	}
-	return liteorm.New(newConn(g, nil), sqlgen.SQLite, opts...), nil
+	return liteorm.New(newConn(g), sqlgen.SQLite, opts...), nil
 }
 
 // closeVFS closes cfg.VFSCloser, if any, for an open that fails before
@@ -237,9 +236,9 @@ func isPrivateMemory(cfg gosqlite.Config) bool {
 // openMemory opens an in-memory database shared by every connection of one
 // handle. The pages live in a multi-version in-memory VFS registered for this
 // handle alone (readers keep a committed snapshot while a writer works, as WAL
-// gives a file). The VFS drops a database once no connection has it open, so a
-// keeper connection outside the pool holds it for the handle's lifetime; Close
-// releases the keeper, drains the pool and unregisters the VFS.
+// gives a file). The VFS keeps the database until it is closed, so the database
+// lives as long as the handle, whatever connections the pool holds; Close drains
+// the pool and closes the VFS.
 func openMemory(ctx context.Context, cfg gosqlite.Config, opts ...liteorm.Option) (*liteorm.DB, error) {
 	name, fs, err := mvcc.New(mvcc.Options{})
 	if err != nil {
@@ -259,15 +258,7 @@ func openMemory(ctx context.Context, cfg gosqlite.Config, opts ...liteorm.Option
 	if err != nil {
 		return nil, err
 	}
-	kc, err := gosqlite.NewConnector(gosqlite.BuildDSN(cfg))
-	if err == nil {
-		var keep driver.Conn
-		if keep, err = kc.Connect(ctx); err == nil {
-			return liteorm.New(newConn(g, keep), sqlgen.SQLite, opts...), nil
-		}
-	}
-	_ = g.Close()
-	return nil, fmt.Errorf("sqlite: open in-memory keeper connection: %w", err)
+	return liteorm.New(newConn(g), sqlgen.SQLite, opts...), nil
 }
 
 // closers closes each in order, returning the first error.
@@ -323,7 +314,7 @@ func OpenEncryptedConfig(ctx context.Context, cfg gosqlite.Config, copts crypto.
 	if err != nil {
 		return nil, err
 	}
-	return liteorm.New(newConn(g, nil), sqlgen.SQLite, opts...), nil
+	return liteorm.New(newConn(g), sqlgen.SQLite, opts...), nil
 }
 
 // Wrap adapts a *gosqlite.DB that was opened by an external means — typically a
@@ -333,7 +324,7 @@ func OpenEncryptedConfig(ctx context.Context, cfg gosqlite.Config, copts crypto.
 // Open / OpenEncrypted / a vault entry point instead. The returned liteorm.DB
 // owns g: its Close drains the pool and runs any VFS teardown g carries.
 func Wrap(g *gosqlite.DB, opts ...liteorm.Option) *liteorm.DB {
-	return liteorm.New(newConn(g, nil), sqlgen.SQLite, opts...)
+	return liteorm.New(newConn(g), sqlgen.SQLite, opts...)
 }
 
 // Native returns the *gosqlite.DB under a session this package opened
@@ -465,11 +456,10 @@ type conn struct {
 
 	closeMu sync.Mutex  // serializes Close; guards the fields below
 	closing gosqlite.DB // gdb's copy, whose Close clears its fields as it releases them
-	keep    driver.Conn // holds an in-memory database open for the handle's lifetime; nil otherwise
 }
 
-func newConn(g *gosqlite.DB, keep driver.Conn) *conn {
-	return &conn{Pool: sqladapter.NewPool(g.DB, localConfig), gdb: g, closing: *g, keep: keep}
+func newConn(g *gosqlite.DB) *conn {
+	return &conn{Pool: sqladapter.NewPool(g.DB, localConfig), gdb: g, closing: *g}
 }
 
 // localConfig adapts a database opened in-process: a ReadOnly transaction
@@ -508,19 +498,12 @@ func beginLocal(ctx context.Context, src sqladapter.TxBeginner, opts liteorm.TxO
 	}
 }
 
-// Close drains the pool and releases any gosqlite VFS handles. An in-memory
-// database's keeper connection closes first, so the VFS is free to unregister.
-// It is safe for concurrent use. Once it has succeeded, a further Close returns
+// Close drains the pool and releases any gosqlite VFS handles. It is safe for
+// concurrent use. Once it has succeeded, a further Close returns
 // nil; one that failed because the VFS was in use retries.
 func (c *conn) Close() error {
 	c.closeMu.Lock()
 	defer c.closeMu.Unlock()
-	if c.keep != nil {
-		if err := c.keep.Close(); err != nil {
-			return err
-		}
-		c.keep = nil
-	}
 	return c.closing.Close()
 }
 
