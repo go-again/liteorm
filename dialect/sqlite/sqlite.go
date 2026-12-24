@@ -96,10 +96,11 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 		return nil, fmt.Errorf("sqlite: open: %w", err)
 	}
 	if isRemoteDSN(dsn) {
-		// gosqlite's RegisterRemoteScheme hook lets the built-in "sqlite" driver
+		// gosqlite's RegisterRemoteScheme hook lets its database/sql driver
 		// dispatch a quicsql:// DSN to the network driver; WrapDB then adapts the
 		// resulting *sql.DB, which the SQLite subpackages detect as remote.
-		db, err := sql.Open("sqlite", dsn)
+		// DriverName is the name gosqlite registers itself under, whichever that is.
+		db, err := sql.Open(gosqlite.DriverName, dsn)
 		if err != nil {
 			return nil, err
 		}

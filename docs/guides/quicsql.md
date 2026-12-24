@@ -42,7 +42,7 @@ A DSN can't carry an mTLS client certificate or an ed25519 keyring. For those, b
 db := sqlite.WrapDB(sql.OpenDB(sqldriver.OpenConnectorClient(qc, "app")))
 ```
 
-`Open` with a `quicsql://` DSN is `WrapDB` over `sql.Open("sqlite", dsn)` plus the first statement that checks the server answers, so reach for `WrapDB` only when you built the connection yourself. `WrapDB` does not connect: the first statement you run reaches the server. `sqlite.SQLDB(sess)` returns the underlying `*sql.DB` if you need the driver handle directly.
+`Open` with a `quicsql://` DSN is `WrapDB` over `sql.Open(gosqlite.DriverName, dsn)` plus the first statement that checks the server answers, so reach for `WrapDB` only when you built the connection yourself. `WrapDB` does not connect: the first statement you run reaches the server. `sqlite.SQLDB(sess)` returns the underlying `*sql.DB` if you need the driver handle directly.
 
 `sqlite.WrapConn` adapts one `*sql.Conn` you took from that `*sql.DB`. The connection stays yours, and its `Close` waits for work still open on it, with no timeout: end every transaction and close all rows on the wrapped handle first. `RunPinned` on that handle does it for you, for the work of one function:
 
