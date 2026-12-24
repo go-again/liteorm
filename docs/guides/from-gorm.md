@@ -90,7 +90,7 @@ The keys of a `gorm:"..."` tag mean what they mean to gorm, and most have an `or
 
 ## The automated path
 
-You don't have to rewrite tags by hand. The codegen porter, `gen.PortSource` for one file and `gen.PortPackage` for a package's model files together, rewrites `gorm:"..."` tags into native `orm:"..."` tags, turns `gorm.DeletedAt` into a `sql.NullTime` tagged `soft_delete` and writes gorm's column and table names out, so a gorm codebase can drop the `gorm.io/gorm` dependency and keep reading the same database; [the gorm porter](codegen.md#the-gorm-porter) lists every rewrite and the notes it returns, and the runnable [`examples/gormport`](../../examples/gormport/) ports a model and runs it live.
+You don't have to rewrite tags by hand. The codegen porter, `gen.PortSource` for one file and `gen.PortPackage` for a package's model files together, rewrites `gorm:"..."` tags into native `orm:"..."` tags, turns `gorm.DeletedAt` into a `sql.NullTime` tagged `soft_delete` and writes gorm's column and table names out, so a gorm codebase can drop the `gorm.io/gorm` dependency and keep reading the same database. A struct field ports as a column or an association as the `orm` package reads its original tags, so the ported model keeps the columns and relations of the gorm-tagged one; [the gorm porter](codegen.md#the-gorm-porter) lists every rewrite and the notes it returns, and the runnable [`examples/gormport`](../../examples/gormport/) ports a model and runs it live.
 
 ## See also
 
