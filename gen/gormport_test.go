@@ -1419,7 +1419,7 @@ func TestPortSourceNonColumnFields(t *testing.T) {
 		"Home":     `orm:"embedded,embeddedprefix:home_"`,
 		"Info":     `orm:"info,codec:json"`,
 		"Company":  `orm:"fk:CompanyID,references:ID"`,
-		"Employer": `orm:"fk:api_user_id"`,
+		"Employer": `orm:"onDelete:cascade,fk:api_user_id"`,
 	}
 	for field, w := range want {
 		if got := tags[field]; got != w {
@@ -1954,5 +1954,31 @@ func TestPortDeletedAtOmitEmpty(t *testing.T) {
 	}
 	if found != 1 {
 		t.Errorf("%d notes on omitempty, want 1; notes: %v", found, notes)
+	}
+}
+
+// A constraint: option ports to the actions it names, or to the constraint alone.
+func TestPortSourceConstraints(t *testing.T) {
+	src := "package m\n\ntype Tag struct{ ID int64 }\n\n" +
+		"type Post struct {\n" +
+		"\tID     int64\n" +
+		"\tAID    int64\n\tBID *int64\n\tCID int64\n\tDID int64\n\tEID int64\n" +
+		"\tA      Tag   `gorm:\"constraint:OnUpdate:CASCADE,OnDelete:SET NULL;\"`\n" +
+		"\tB      *Tag  `gorm:\"constraint:fk_post_b,OnDelete:SET NULL\"`\n" +
+		"\tC      Tag   `gorm:\"constraint:fk_post_c\"`\n" +
+		"\tD      Tag   `gorm:\"constraint:-\"`\n" +
+		"\tE      Tag   `gorm:\"constraint:OnDelte:CASCADE\"`\n" +
+		"\tTags   []Tag `gorm:\"many2many:post_tags;constraint:OnDelete:CASCADE\"`\n" +
+		"}\n"
+	tags, out := portedTags(t, src, "Post")
+	for field, want := range map[string]string{
+		"A": "onDelete:set null,onUpdate:cascade", "B": "onDelete:set null", "C": "constraint:fk", "D": "constraint:-", "Tags": "onDelete:cascade",
+	} {
+		if !strings.Contains(tags[field], want) || strings.Contains(tags[field], "fk_post") {
+			t.Errorf("field %s: tag %s, want %s in it\n%s", field, tags[field], want, out)
+		}
+	}
+	if strings.Contains(tags["E"], "CASCADE") || strings.Contains(tags["E"], "constraint") {
+		t.Errorf("a setting that doesn't exist was ported: %s", tags["E"])
 	}
 }

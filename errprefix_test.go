@@ -57,30 +57,32 @@ func errLiteral(call *ast.CallExpr) (*ast.BasicLit, bool) {
 // wraps them in an error that carries the prefix and the context (field, file,
 // index), so the detail itself carries neither. Keys are file:declaration.
 var wrappedDetails = map[string]bool{
-	"internal/scan/tags.go:checkDBOptions":    true, // via ResolveColumn, wrapped as "liteorm: model M: %w" and "orm: model M: %w"
-	"internal/scan/zone.go:columnZone":        true, // via ResolveModelColumn, wrapped as "liteorm: model M: %w"
-	"internal/scan/tags.go:ormColumnName":     true,
-	"internal/scan/sqltype.go:convertInto":    true, // wrapped by ColumnField.Encode as "liteorm: encode column ...: %w"
-	"internal/scan/scan.go:unregisteredErr":   true, // wrapped by EncodeValues and lateCodec.Decode
-	"migrate/migrate.go:Migrator.runStep":     true, // wrapped by stepError as "migrate: <step>: %w"
-	"migrate/migrate.go:toBool":               true, // wrapped by Version as "migrate: column ... of ledger table ...: %w"
-	"migrate/migrate.go:parseFlag":            true,
-	"migrate/source.go:errLateNoTx":           true, // wrapped as "migrate: <file>: %w"
-	"migrate/source.go:errPreambleSQL":        true,
-	"migrate/source.go:parseDirective":        true,
-	"migrate/split.go:errNoStatementEnd":      true,
-	"migrate/split.go:errStrayStatementEnd":   true,
-	"orm/association.go:assignKey":            true, // wrapped as "orm: Append on T.Rel: field F: %w"
-	"orm/lob.go:parseByteSize":                true, // wrapped as "orm: LOB field F: bad ... %q: %w"
-	"orm/lob.go:parseCompression":             true,
-	"internal/scan/taglist.go:ParseFlag":      true, // wrapped as "orm: LOB field F: bad dedup value %q: %w" and "orm: field F fts tag k=v: %w"
-	"orm/schema.go:readFieldMeta":             true, // wrapped as "orm: model M: %w"
-	"orm/schema.go:resolveAutoTimes":          true,
-	"internal/scan/options.go:ParseAutoTime":  true, // wrapped by readFieldMeta as "field F: O: %w"
-	"orm/search.go:parseMetric":               true, // wrapped as "orm: field F: %w"
-	"orm/search.go:parseSyncMode":             true,
-	"internal/relkey/relkey.go:Relation.errf": true, // wrapped as "orm: %w"
-	"internal/relkey/relkey.go:errAmbiguous":  true, // wrapped as "orm: Owner.Field (kind Target): %w on T"
+	"internal/scan/tags.go:checkDBOptions":       true, // via ResolveColumn, wrapped as "liteorm: model M: %w" and "orm: model M: %w"
+	"internal/scan/zone.go:columnZone":           true, // via ResolveModelColumn, wrapped as "liteorm: model M: %w"
+	"internal/scan/tags.go:ormColumnName":        true,
+	"internal/scan/sqltype.go:convertInto":       true, // wrapped by ColumnField.Encode as "liteorm: encode column ...: %w"
+	"internal/scan/scan.go:unregisteredErr":      true, // wrapped by EncodeValues and lateCodec.Decode
+	"migrate/migrate.go:Migrator.runStep":        true, // wrapped by stepError as "migrate: <step>: %w"
+	"migrate/migrate.go:toBool":                  true, // wrapped by Version as "migrate: column ... of ledger table ...: %w"
+	"migrate/migrate.go:parseFlag":               true,
+	"migrate/source.go:errLateNoTx":              true, // wrapped as "migrate: <file>: %w"
+	"migrate/source.go:errPreambleSQL":           true,
+	"migrate/source.go:parseDirective":           true,
+	"migrate/split.go:errNoStatementEnd":         true,
+	"migrate/split.go:errStrayStatementEnd":      true,
+	"orm/association.go:assignKey":               true, // wrapped as "orm: Append on T.Rel: field F: %w"
+	"orm/lob.go:parseByteSize":                   true, // wrapped as "orm: LOB field F: bad ... %q: %w"
+	"orm/lob.go:parseCompression":                true,
+	"internal/scan/taglist.go:ParseFlag":         true, // wrapped as "orm: LOB field F: bad dedup value %q: %w" and "orm: field F fts tag k=v: %w"
+	"orm/schema.go:readFieldMeta":                true, // wrapped as "orm: model M: %w"
+	"orm/schema.go:resolveAutoTimes":             true,
+	"internal/scan/options.go:ParseAutoTime":     true, // wrapped by readFieldMeta as "field F: O: %w"
+	"internal/scan/options.go:ConstraintActions": true, // wrapped as "orm: Owner.Field: %w"
+	"orm/foreignkey.go:Relation.readConstraint":  true, // likewise
+	"orm/search.go:parseMetric":                  true, // wrapped as "orm: field F: %w"
+	"orm/search.go:parseSyncMode":                true,
+	"internal/relkey/relkey.go:Relation.errf":    true, // wrapped as "orm: %w"
+	"internal/relkey/relkey.go:errAmbiguous":     true, // wrapped as "orm: Owner.Field (kind Target): %w on T"
 }
 
 // declName names a top-level declaration: Recv.Method, Func, or the first name

@@ -510,7 +510,7 @@ func hasCodec(sf reflect.StructField) bool {
 var relationOptions = map[OptKey]bool{
 	OptFK: true, OptReferences: true, OptM2M: true, OptJoinFK: true, OptJoinRef: true,
 	OptPolymorphic: true, OptPolymorphicID: true, OptPolymorphicType: true,
-	OptPolymorphicValue: true, OptConstraint: true,
+	OptPolymorphicValue: true, OptConstraint: true, OptOnDelete: true, OptOnUpdate: true,
 }
 
 // columnOnlyOptions are the canonical keys only a column's tag carries. The keys

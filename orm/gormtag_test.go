@@ -205,5 +205,5 @@ func TestJoinTableKeyTypes(t *testing.T) {
 // joinTableSQL is the Postgres DDL of the join table of the relation field name of s.
 func joinTableSQL(s *Schema, name string) string {
 	rel := s.Relations[name]
-	return createJoinTableSQL(rel, s.fieldByColumn(rel.OwnerKey), columnsOnly(rel.Target).fieldByColumn(rel.TargetKey), sqlgen.Postgres)
+	return createJoinTableSQL(rel, s.fieldByColumn(rel.OwnerKey), columnsOnly(rel.Target).fieldByColumn(rel.TargetKey), nil, sqlgen.Postgres)
 }

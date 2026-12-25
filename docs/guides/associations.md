@@ -100,6 +100,10 @@ The values may be column names or Go field names, one for each option, and a nam
 
 A relation declared on an embedded struct (a shared base struct, exported or not) belongs to each model that embeds it, so its keys are inferred from that model: a `Comments []Comment` on a base struct embedded in `Post` joins on `comments.post_id`. A belongs-to looks for its key beside it in the embedded struct first, so two structs embedded with a prefix each use their own key.
 
+### Constraints and cascading deletes
+
+A relation is a pair of plain columns, and nothing in the database ties the rows together. A `constraint:fk`, `onDelete:` or `onUpdate:` option on the field, whichever side it is on, adds a `FOREIGN KEY` to a new table, so that deleting an author can delete or detach the posts; see [foreign keys are opt-in](indexes-constraints.md#foreign-keys-are-opt-in).
+
 ### Relations read as gorm reads them
 
 A relation field with a `gorm:` tag, and every relation under `orm.GormNaming`, joins on the columns gorm would join on. That differs from the rules above:

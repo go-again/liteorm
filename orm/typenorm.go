@@ -2,7 +2,6 @@ package orm
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"strings"
 
@@ -80,25 +79,36 @@ func keyAsLive(ctx context.Context, sess liteorm.Session, table string, key *Fie
 }
 
 // withKeyTypes returns s for the creation of columns, with each foreign key column of a
-// belongs-to relation in the type of the live key it refers to (see keyAsLive), if the model
-// gives both sides the same type. It returns s itself when that changes nothing.
-func withKeyTypes(ctx context.Context, sess liteorm.Session, s *Schema, creates func(*Field) bool) (*Schema, error) {
+// belongs-to relation, and of the constraints fks, in the type of the live key it refers to
+// (see keyAsLive), if the model gives both sides the same type. A column of text without a
+// limit gets one for a constraint, whose servers accept none without. It returns s itself when
+// that changes nothing.
+func withKeyTypes(ctx context.Context, sess liteorm.Session, s *Schema, fks []foreignKey, creates func(*Field) bool) (*Schema, error) {
 	d, out := sess.Dialect(), s
-	for _, name := range slices.Sorted(maps.Keys(s.Relations)) {
-		rel := s.Relations[name]
-		if rel.Kind != RelBelongsTo {
+	refs := make([]foreignKey, 0, len(s.Relations)+len(fks))
+	for _, rel := range relationsByName(s) {
+		if rel.Kind == RelBelongsTo {
+			refs = append(refs, s.foreignKey(rel))
+		}
+	}
+	for _, fk := range slices.Concat(refs, fks) {
+		i := slices.IndexFunc(s.Fields, func(f *Field) bool { return f.Column == fk.Column })
+		if i < 0 || fk.key == nil || !creates(s.Fields[i]) || s.Fields[i].AutoIncrement || declaredType(s.Fields[i], d) != "" {
 			continue
 		}
-		i := slices.IndexFunc(s.Fields, func(f *Field) bool { return f.Column == rel.OwnerKey })
-		key := columnsOnly(rel.Target).fieldByColumn(rel.TargetKey)
-		if i < 0 || key == nil || !creates(s.Fields[i]) || s.Fields[i].AutoIncrement || declaredType(s.Fields[i], d) != "" || typeChanged(d, columnType(s.Fields[i], d), fkColumnType(key, d)) {
+		f := *s.Fields[i]
+		bounded := f.longText && f.dialField.Size < 0 && fk.key.dialField.Size >= 0
+		if bounded {
+			f.dialField.Size = fk.key.dialField.Size
+		}
+		if typeChanged(d, columnType(&f, d), fkColumnType(fk.key, d)) {
 			continue
 		}
-		live, err := keyAsLive(ctx, sess, scan.TableNameOf(rel.Target), key)
+		live, err := keyAsLive(ctx, sess, fk.RefTable, fk.key)
 		if err != nil {
 			return nil, err
 		}
-		if live == key {
+		if live == fk.key && !bounded {
 			continue
 		}
 		if out == s {
@@ -106,8 +116,9 @@ func withKeyTypes(ctx context.Context, sess liteorm.Session, s *Schema, creates 
 			c.Fields = slices.Clone(s.Fields)
 			out = &c
 		}
-		f := *s.Fields[i]
-		f.sqlType, f.typeNamed = live.sqlType, false
+		if live != fk.key {
+			f.sqlType, f.typeNamed = live.sqlType, false
+		}
 		out.Fields[i] = &f
 	}
 	return out, nil

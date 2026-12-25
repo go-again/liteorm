@@ -18,7 +18,8 @@ Every constraint below is a column tag — an option in the comma-separated `orm
 | a `NOT NULL` column | `notnull` |
 | a `CHECK` constraint | `check:EXPR` |
 | a `DEFAULT` value | `default:VALUE` |
-| this belongs-to relation's FK enforced | `constraint:fk` on the relation field |
+| this relation's FK enforced | `constraint:fk` on the relation field |
+| rows deleted with the row they refer to | `onDelete:cascade` on the relation field |
 
 ```go
 type User struct {
@@ -235,10 +236,57 @@ type Order struct {
 }
 ```
 
-Two rules follow from how the constraint is emitted:
+`constraint:-` does the reverse: it keeps `WithForeignKeys()` off the relation.
 
-- It is written only into a **newly created** table, so migrate the referenced table first (or use `AutoMigrateAll`, which migrates its arguments in the order you list them). Adding a constraint to a table that already exists is never automatic — it can fail on existing rows — so do that through a reviewable migration.
-- `WithForeignKeys()` applies to one model with `AutoMigrate[T]` and to every model of the set with `AutoMigrateAll`. For the constraint on some relations only, use the `constraint:fk` tag, which lives on the model.
+Three rules follow from how the constraint is emitted:
+
+- It is written only into a **newly created** table, so migrate the referenced table first (or use `AutoMigrateAll`, which migrates its arguments in the order you list them). Adding a constraint to a table that already exists is never automatic — it can fail on existing rows — so do that through a reviewable migration. When a tag declares a constraint that the existing table lacks or has with other actions, `AutoMigrate` logs a warning and `GenerateMigration` notes it in a comment; `Diff` compares columns and indexes only.
+- `WithForeignKeys()` applies to one model with `AutoMigrate[T]` and to every model of the set with `AutoMigrateAll`. For the constraint on some relations only, use the tag, which lives on the model.
+- The column has to have the type of the key. LiteORM gives a new column that of the live key it refers to.
+
+### What happens to the referring rows
+
+Without more, the database refuses to delete a row while others refer to it, and the error is `liteorm.ErrForeignKey`. `onDelete:` and `onUpdate:` name something else to do when the row is deleted, or when its key changes. They ask for the constraint too, so `constraint:fk` isn't needed beside them:
+
+```go
+type Order struct {
+	ID         int64
+	CustomerID int64     `orm:"customer_id"`
+	ReviewerID *int64    `orm:"reviewer_id"`
+	Customer   *Customer `orm:"fk:customer_id,onDelete:cascade,onUpdate:cascade"`
+	Reviewer   *User     `orm:"fk:reviewer_id,onDelete:set null"`
+}
+```
+
+| Action | What the database does with the referring rows | Where |
+| --- | --- | --- |
+| `no action` (the default) | refuses the statement | everywhere |
+| `restrict` | refuses it too, and at once even when the constraint is a deferred one | all but SQL Server |
+| `cascade` | deletes them, or gives them the new key | everywhere |
+| `set null` | sets the column to NULL; an error for a `notnull` or key column | everywhere |
+| `set default` | sets the column to its default | SQLite, Postgres, SQL Server |
+
+An action that the backend lacks is an error when the table is created. MySQL and MariaDB accept `SET DEFAULT` and then refuse the delete, so LiteORM refuses it there. A `gorm` tag says the same as `constraint:OnUpdate:CASCADE,OnDelete:SET NULL`; the name it can give the constraint isn't used. In code the actions are `orm.ForeignKeyCascade` and so on: `orm.IntrospectForeignKeys` returns those of the live tables.
+
+SQL Server refuses a table that two cascading ways lead to from the same row (*may cause cycles or multiple cascade paths*), such as an order with two users that both cascade, or a tree whose `parent_id` cascades. The error of `AutoMigrate` lists the relations whose constraints the statement had: leave one of them at `no action` and delete its rows yourself.
+
+What the database does by itself, LiteORM doesn't see: no [hooks](hooks.md) run for the referring rows, no [observer](observability.md) hears of them, and a [search index](sqlite-search.md) that hooks keep in sync still holds them, so use one that triggers keep in sync there. A [soft delete](soft-delete.md#foreign-keys-see-no-delete) is an `UPDATE` and sets off no action.
+
+### Declaring it on the other side
+
+A has-many or has-one field can carry the tag as well. The constraint is still one of the other table, since that has the column:
+
+```go
+type Customer struct {
+	ID     int64
+	Orders []Order `orm:"fk:customer_id,onDelete:cascade"` // on the orders table
+}
+```
+
+- When the other model has a belongs-to back, it is one constraint, which either field can declare. If both name an action, they have to agree.
+- Without a belongs-to back, the other model's own migration can't know of it. Migrate the two with one `AutoMigrateAll`, the referenced one first; `AutoMigrate` of the one alone is an error unless both tables exist.
+- On a many-to-many field the tag puts a constraint on both columns of the join table, so that `onDelete:cascade` removes the links of a deleted row. The join table is created once both tables exist, so in `AutoMigrateAll` their order doesn't matter. `WithForeignKeys()` alone adds none to join tables.
+- A polymorphic relation can't have one, because its column refers to several tables: the tag is an error there.
 
 On SQLite, enforcement also needs the `foreign_keys` pragma, which `sqlite.Open` turns on for every connection; only a `sqlite.OpenConfig` call with your own pragma list has to include it — see [connecting](connecting.md).
 

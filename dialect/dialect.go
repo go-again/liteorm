@@ -293,6 +293,15 @@ const (
 	// statement. With this flag an assignment that is given a column to read is
 	// written before the assignment of that column.
 	FeatSequentialSet
+	// FeatForeignKeyRestrict: a foreign key constraint has the action RESTRICT (all but
+	// SQL Server). Without it a model that declares the action is an error when its table
+	// is created.
+	FeatForeignKeyRestrict
+	// FeatForeignKeySetDefault: a foreign key constraint has the action SET DEFAULT
+	// (SQLite, Postgres, SQL Server). InnoDB accepts the words and refuses the statement
+	// instead, so without this flag a model that declares the action is an error when its
+	// table is created.
+	FeatForeignKeySetDefault
 )
 
 // Has reports whether f includes all of the given feature bits.
@@ -418,15 +427,19 @@ type ColumnDefaultReader interface {
 // ForeignKeyIntrospector returns the foreign keys of EVERY base table of the
 // connected schema in a single query (so model-less schema browsers get
 // foreign-key navigation without per-table queries). ForeignKeysQuery returns SQL
-// yielding one row per foreign-key column, the FIXED four-column shape:
+// yielding one row per foreign-key column, in this FIXED shape:
 //
 //	tbl        TEXT  -- the referencing table
 //	from_col   TEXT  -- the referencing column in tbl
 //	ref_table  TEXT  -- the referenced table
 //	ref_col    TEXT  -- the referenced column
+//	on_delete  TEXT  -- the action on a delete: NO ACTION, RESTRICT, CASCADE, SET NULL or SET DEFAULT
+//	on_update  TEXT  -- the action on a change of the referenced key
+//
+// A query may leave out the last two columns; the actions are then unknown.
 type ForeignKeyIntrospector interface {
-	// ForeignKeysQuery returns the SQL listing every foreign-key column in the
-	// four-column shape.
+	// ForeignKeysQuery returns the SQL listing every foreign-key column in that
+	// shape.
 	ForeignKeysQuery() string
 }
 

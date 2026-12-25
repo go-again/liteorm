@@ -285,6 +285,11 @@ func (p *porter) planField(st *ast.StructType, field *ast.Field) fieldPlan {
 	}
 
 	content, notes := portGormContent(fieldName, gormContent, plan.softDelete)
+	use := fieldUse(field)
+	column := use == useSerialized || use == useRelation && !p.decls.isRelation(field)
+	if column {
+		content = dropConstraint(content, &notes)
+	}
 	content = p.decls.includeDeleted(st, content)
 	if !stampsInt {
 		for _, u := range autoTimeUnits(gormContent) {
@@ -292,8 +297,6 @@ func (p *porter) planField(st *ast.StructType, field *ast.Field) fieldPlan {
 		}
 		content = dropAutoTimeUnits(content)
 	}
-	use := fieldUse(field)
-	column := use == useSerialized || use == useRelation && !p.decls.isRelation(field)
 	if !column && content != scan.ColumnSkip {
 		// Every token of an embed's or relation's orm tag is an option.
 		_, content, _ = strings.Cut(content, ",")
@@ -1112,6 +1115,44 @@ var portKinds = map[scan.OptKey]portKind{
 	scan.OptPolymorphicValue: portValue,
 }
 
+// dropConstraint takes the options of a foreign key constraint out of the ported tag of a
+// column: GORM ignores constraint: there, and the orm tag rejects it.
+func dropConstraint(content string, notes *[]string) string {
+	kept := slices.DeleteFunc(strings.Split(content, ","), func(o string) bool {
+		k, _, valued := strings.Cut(o, ":")
+		drop := valued && scan.IsConstraintOption(scan.OptionKey(k))
+		if drop {
+			*notes = append(*notes, fmt.Sprintf("dropped %q: gorm ignores a constraint on a column; tag the relation field", o))
+		}
+		return drop
+	})
+	return strings.Join(kept, ",")
+}
+
+// portConstraint translates the value of a gorm constraint: option: into the actions it names,
+// or into constraint:fk when it names none.
+func portConstraint(value string) (opts []string, note string) {
+	if value == "-" {
+		return []string{string(scan.OptConstraint) + ":-"}, ""
+	}
+	actions, err := scan.ConstraintActions(value)
+	if err != nil {
+		return nil, fmt.Sprintf("dropped the gorm %v", err)
+	}
+	for _, k := range []scan.OptKey{scan.OptOnDelete, scan.OptOnUpdate} {
+		if a, ok := actions[k]; ok {
+			opts = append(opts, scan.ConstraintActionNames[k]+":"+strings.ToLower(a))
+		}
+	}
+	if name, _, _ := strings.Cut(value, ","); name != "" && !strings.Contains(name, ":") {
+		note = fmt.Sprintf("dropped the foreign key constraint name %q: the orm tag declares an unnamed one", name)
+	}
+	if len(opts) == 0 {
+		opts = []string{string(scan.OptConstraint) + ":fk"}
+	}
+	return opts, note
+}
+
 // portGormContent translates one gorm tag's content into orm tag content,
 // supplying GORM's column name for fieldName when the tag gives none. A tag that
 // reduces to nothing is dropped when liteorm's default name equals GORM's.
@@ -1179,6 +1220,12 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 			add(string(e.key) + ":" + scan.GormJoinTable(e.value))
 		case scan.OptJoinFK, scan.OptJoinRef:
 			add(string(e.key) + ":" + relkey.GormJoinColumn(e.value))
+		case scan.OptConstraint:
+			o, note := portConstraint(e.value)
+			opts = append(opts, o...)
+			if note != "" {
+				notes = append(notes, note)
+			}
 		case scan.OptEmbedded: // GORM embeds the field whatever the value
 			addKey(e.key)
 		case scan.OptAutoCreateTime, scan.OptAutoUpdateTime:

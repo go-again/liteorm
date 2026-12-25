@@ -94,6 +94,7 @@ Keyed `Update`/`Delete`/`Restore` return `liteorm.ErrNoRows` when no row matches
 
 ```go
 orm.AutoMigrate[T](ctx, sess, orm.WithForeignKeys())   // one model (opt-in FK constraints)
+// `orm:"fk:user_id,onDelete:cascade"` on a relation field: one constraint, with its action
 orm.AutoMigrateAll(ctx, sess, []any{A{}, B{}, C{}})    // a whole set, in argument order (referenced tables first); options follow the models
 orm.AutoMigrateAll(ctx, sess, models, orm.WithReplaceChangedIndexes())     // replace live indexes that differ from the model's (default: left, with a warning)
 orm.AutoMigrateAll(ctx, sess, models, orm.WithChangedIndexReport(func(c orm.IndexChange) { … })) // be told of each one left in place

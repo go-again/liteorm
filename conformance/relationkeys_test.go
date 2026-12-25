@@ -64,7 +64,7 @@ func (rkDesk) TableName() string    { return "rk_desks" }
 // named after the relation field.
 func TestRelationKeys(t *testing.T) {
 	ctx := context.Background()
-	tables := []string{"rk_tickets", "rk_friends", "rk_user_badges", "rk_users", "rk_badges", "rk_bosses", "rk_desks", "rk_countries"}
+	tables := []string{"rk_tickets", "rk_friends", "rk_user_badges", "rk_users", "rk_badges", "rk_desks", "rk_bosses", "rk_countries"}
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			dropTables(t, b.db, tables...)
@@ -213,15 +213,17 @@ func rkGormTags(t *testing.T, db *liteorm.DB) {
 	if err := orm.NewRepo[rkCountry](db).Create(ctx, &rkCountry{Code: "de", Name: "Germany"}); err != nil {
 		t.Fatal(err)
 	}
-	boss := &rkBoss{RkDeskID: 1, RkCountryCode: "de"}
-	desks := []*rkDesk{{RkBossID: 77}, {RkBossID: 1}}
-	if err := orm.NewRepo[rkBoss](db).Create(ctx, boss); err != nil {
-		t.Fatal(err)
+	boss, other := &rkBoss{RkDeskID: 1, RkCountryCode: "de"}, &rkBoss{RkDeskID: 2, RkCountryCode: "de"}
+	for _, b := range []*rkBoss{boss, other} {
+		if err := orm.NewRepo[rkBoss](db).Create(ctx, b); err != nil {
+			t.Fatal(err)
+		}
 	}
+	desks := []*rkDesk{{RkBossID: other.ID}, {RkBossID: boss.ID}}
 	if err := orm.NewRepo[rkDesk](db).CreateInBatches(ctx, desks, 0); err != nil {
 		t.Fatal(err)
 	}
-	got, err := orm.NewRepo[rkBoss](db).Find(ctx)
+	got, err := orm.NewRepo[rkBoss](db).Filter(query.Col[int64]("id").Eq(boss.ID)).Find(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

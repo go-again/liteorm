@@ -86,6 +86,21 @@ posts.Delete(ctx, &p)  // soft delete
 posts.Restore(ctx, &p) // un-delete: deleted_at back to NULL, row live again
 ```
 
+## Foreign keys see no delete
+
+To the database a soft delete is an `UPDATE` of a time column, so a [foreign key](indexes-constraints.md#what-happens-to-the-referring-rows) to the row neither refuses it nor does what its `onDelete:` says: the referring rows stay as they are, and refer to a row that reads leave out. Soft-delete them in the same transaction if they should go too, for which `DeleteMatching` is made:
+
+```go
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	if _, err := orm.NewRepo[Comment](tx).Filter(query.Col[int64]("post_id").Eq(p.ID)).DeleteMatching(ctx); err != nil {
+		return err
+	}
+	return orm.NewRepo[Post](tx).Delete(ctx, &p)
+})
+```
+
+`ForceDelete`, and a delete on a model without the column, removes the row, and the constraint applies: with `cascade` the referring rows go for good, those with a soft-delete column too.
+
 ## Unique columns are freed on soft delete
 
 A soft-deleted row would normally keep occupying any `unique` column — so you couldn't reuse, say, a slug or an email belonging to a deleted record. LiteORM avoids this: `AutoMigrate` builds the unique index *scoped to live rows*:

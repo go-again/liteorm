@@ -82,7 +82,7 @@ A field whose type is a struct, a pointer to one or a slice of them is read by i
 | a `netip.Addr`, `netip.Prefix` or `net.IPNet` | a column, [on Postgres](postgres.md#network-address-fields); elsewhere it needs a codec |
 | has a [codec](field-codecs.md) (`orm:"meta,codec:json"`, `gorm:"serializer:json"`) | a column |
 | an anonymous embed, or tagged `embedded` | [flattened](#embedded-structs) into the table's columns |
-| its tag has a relation option (`fk:`, `references:`, `m2m:`, `polymorphic:`, `constraint:` and their gorm spellings) | an [association](associations.md) |
+| its tag has a relation option (`fk:`, `references:`, `m2m:`, `polymorphic:`, `constraint:`, `onDelete:`, `onUpdate:` and their gorm spellings) | an [association](associations.md) |
 | a slice of one of the types in the first two rows (`[]sql.NullString`, `[]time.Time`) | a column, like [any other slice](postgres.md#array-operators): an array on Postgres; elsewhere it needs a codec |
 | its tag names a column (`db:"at"`, `orm:"at,notnull"`, `gorm:"column:at"`) or has a column option (`orm:",notnull"`, `gorm:"type:datetime"`) | a column |
 | anything else | an [association](associations.md) |
@@ -147,7 +147,8 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | **Relation fields** ([associations](associations.md)) | |
 | `fk:col` | [override](associations.md#overriding-the-inferred-keys) the inferred foreign-key column, given as a column or Go field name |
 | `references:col` (or `ref:col`) | override the referenced key column; on an `m2m` field the target's, where `fk:` names the owner's |
-| `constraint:fk` | emit a `FOREIGN KEY` constraint for this relation (see [foreign keys are opt-in](indexes-constraints.md#foreign-keys-are-opt-in)) |
+| `constraint:fk` | emit a `FOREIGN KEY` constraint for this relation (see [foreign keys are opt-in](indexes-constraints.md#foreign-keys-are-opt-in)); `constraint:-` emits none even with `orm.WithForeignKeys()` |
+| `onDelete:a`, `onUpdate:a` | emit the constraint with an [action](indexes-constraints.md#what-happens-to-the-referring-rows): `cascade`, `set null`, `set default`, `restrict` or `no action` |
 | `m2m:join_table` | [many-to-many](associations.md#many-to-many) through the named junction |
 | `joinfk:col` | on an `m2m` field, the junction column that references this model (default `<owner_type>_id`) |
 | `joinref:col` | on an `m2m` field, the junction column that references the target model (default `<target_type>_id`, or `<field>_id` in the singular when the model refers to itself) |
@@ -164,7 +165,7 @@ Three SQLite features have a struct tag of their own beside `orm`, whose value i
 | `vec:"dim=384;metric=cosine"` | on a `[]float32` field: a [vector search index](sqlite-search.md#declaring-indexes-method-or-tags) (also `encoding`, `table` and `sync`) |
 | `fts:"tokenize=porter unicode61"` (or `fts5:`) | on a text field: a [full-text search index](sqlite-search.md#declaring-indexes-method-or-tags) (also `detail`, `prefix`, `weights`, `table`, `sync`, `external` and `contentless`) |
 
-A flag option takes an optional value: `false`, `off`, `no` or `0` turns it off, as if it weren't there, so `orm:"id,pk:false"` is an `id` column that isn't the key. `embedded` is the exception: its presence alone counts. A `constraint:` option likewise counts whatever its value.
+A flag option takes an optional value: `false`, `off`, `no` or `0` turns it off, as if it weren't there, so `orm:"id,pk:false"` is an `id` column that isn't the key. `embedded` is the exception: its presence alone counts. A `constraint:` option likewise counts whatever its value, apart from `-`.
 
 A `check:` or `default:` value that contains a comma must use the gorm tag form (`gorm:"check:price > 0"`), because the `orm` tag splits on commas. In a gorm tag, `\;` is a literal `;` inside a value rather than a separator: `default:'a\;b'`, written `` `gorm:"default:'a\\;b'"` `` in Go source. A check in a gorm tag may name its constraint, `check:positive_price,price > 0`: the expression after the name becomes the column's `CHECK`, which is declared unnamed.
 

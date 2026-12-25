@@ -71,24 +71,19 @@ Inside your own transaction on Postgres or SQL Server the lock is held until tha
 
 ### Foreign-key constraints (opt-in)
 
-By default LiteORM ships belongs-to and has-many relations as plain columns — no `FOREIGN KEY` constraints — so additive migration and bulk loads stay simple. When you do want them enforced, opt in:
+By default LiteORM ships relations as plain columns — no `FOREIGN KEY` constraints — so additive migration and bulk loads stay simple. When you do want them enforced, opt in for every belongs-to relation of the model with an option, or for one relation of any kind with its tag, which can also say what a delete does to the referring rows:
 
 ```go
-// every belongs-to relation on T gets a FOREIGN KEY on the newly created table
 err := orm.AutoMigrate[Order](ctx, sess, orm.WithForeignKeys())
-```
 
-Or opt in a single relation with a tag, leaving the rest as plain columns:
-
-```go
 type Order struct {
 	ID         int64
 	CustomerID int64     `orm:"customer_id"`
-	Customer   *Customer `orm:"fk:customer_id,constraint:fk"` // this FK is emitted
+	Customer   *Customer `orm:"fk:customer_id,onDelete:cascade"` // or constraint:fk
 }
 ```
 
-Constraints are emitted only into a *newly created* table, so migrate the referenced table first. Adding a constraint to a table that already exists is never automatic — it can fail on existing rows — so do that through a reviewable migration.
+Constraints are emitted only into a *newly created* table, so migrate the referenced table first. Adding or changing one on a table that already exists is never automatic, since it can fail on existing rows, so do that through a reviewable migration. For a constraint a tag declares, `AutoMigrate` logs a warning when the existing table lacks it or has it with other actions, and `GenerateMigration` writes a comment. The actions, constraints declared on a has-many or many-to-many field, and what each backend refuses are in [foreign keys are opt-in](indexes-constraints.md#foreign-keys-are-opt-in).
 
 ### Renaming a model's table
 

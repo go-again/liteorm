@@ -120,13 +120,19 @@ type Field struct {
 // the target's columns as its Repo reads do. For many-to-many, JoinTable links
 // OwnerKey<-OwnerFK and TargetFK->TargetKey, loaded in one JOIN query.
 type Relation struct {
-	GoName     string       // the relation field's Go name
-	Kind       RelKind      // has-many, belongs-to, many-to-many or has-one
-	Target     reflect.Type // the target model's struct type
-	OwnerKey   string       // the owner's join column
-	TargetKey  string       // the target's join column
-	Index      []int        // the relation field's index path in the owner struct
-	Constraint bool         // belongs-to: emit an FK constraint (opt-in via `constraint:fk`)
+	GoName    string       // the relation field's Go name
+	Kind      RelKind      // has-many, belongs-to, many-to-many or has-one
+	Target    reflect.Type // the target model's struct type
+	OwnerKey  string       // the owner's join column
+	TargetKey string       // the target's join column
+	Index     []int        // the relation field's index path in the owner struct
+
+	// Constraint: the relation's tag asks for a FOREIGN KEY constraint (`constraint:fk`, or an
+	// action), which AutoMigrate gives the table it creates: the owner's for a belongs-to, the
+	// target's for a has-many or has-one, the join table for a many-to-many.
+	Constraint bool
+	OnDelete   ForeignKeyAction // what the constraint does when the referenced row is deleted
+	OnUpdate   ForeignKeyAction // what the constraint does when the referenced key changes
 
 	// many-to-many only:
 	JoinTable string
@@ -143,6 +149,8 @@ type Relation struct {
 	// byType: a belongs-to whose OwnerKey is named after the target's type, not after
 	// the field (see checkSharedKeys).
 	byType bool
+	// unconstrained: the tag has `constraint:-`, which keeps WithForeignKeys off the relation.
+	unconstrained bool
 }
 
 // Schema is a model's resolved metadata. The value returned by SchemaOf /
@@ -395,6 +403,9 @@ func checkOptions(s *Schema, sf reflect.StructField, column bool) error {
 	}
 	for _, o := range scan.ParseOptions(opts) {
 		k := o.Raw
+		if column && scan.IsConstraintOption(o.Key) {
+			return fmt.Errorf("orm: model %s: field %s: the orm tag option %q belongs on the relation field, not on the column", s.Type.Name(), sf.Name, k)
+		}
 		if scan.IsOption(k) {
 			continue
 		}

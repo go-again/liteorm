@@ -39,6 +39,11 @@ type ForeignKey struct {
 	FromColumn string // the referencing column
 	RefTable   string // the referenced table
 	RefColumn  string // the referenced column
+	// OnDelete and OnUpdate are what the constraint does to the row when the referenced row
+	// is deleted or its key changes. An action nobody named is ForeignKeyNoAction, or
+	// ForeignKeyRestrict where the server calls it that; the zero value says that the dialect
+	// doesn't report it.
+	OnDelete, OnUpdate ForeignKeyAction
 }
 
 // IntrospectTables lists the base tables of the connected database via the
@@ -229,13 +234,21 @@ func IntrospectForeignKeys(ctx context.Context, sess liteorm.Session) (map[strin
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
+	names, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
 	out := map[string][]ForeignKey{}
 	for rows.Next() {
-		var tbl, from, refTbl, refCol string
-		if err := rows.Scan(&tbl, &from, &refTbl, &refCol); err != nil {
+		var tbl, onDelete, onUpdate string
+		var fk ForeignKey
+		dest := []any{&tbl, &fk.FromColumn, &fk.RefTable, &fk.RefColumn, &onDelete, &onUpdate}
+		if err := rows.Scan(dest[:min(len(names), len(dest))]...); err != nil {
 			return nil, err
 		}
-		out[tbl] = append(out[tbl], ForeignKey{FromColumn: from, RefTable: refTbl, RefColumn: refCol})
+		fk.OnDelete, _ = parseForeignKeyAction(onDelete)
+		fk.OnUpdate, _ = parseForeignKeyAction(onUpdate)
+		out[tbl] = append(out[tbl], fk)
 	}
 	return out, rows.Err()
 }
@@ -535,7 +548,9 @@ func (c Changes) Empty() bool {
 		len(c.AddedIndexes) == 0 && len(c.ChangedIndexes) == 0 && len(c.RemovedIndexes) == 0
 }
 
-// Diff compares the model T against the live table's columns and indexes.
+// Diff compares the model T against the live table's columns and indexes. It doesn't compare
+// foreign keys: [GenerateMigration] notes a declared constraint that the table lacks or has
+// with other actions, and AutoMigrate logs it.
 // Index changes need index introspection: with [dialect.IndexDefinitionIntrospector]
 // indexes are matched by definition; with only [dialect.IndexIntrospector], by
 // name (and ChangedIndexes stays empty); with neither, no index changes are reported.
@@ -613,7 +628,9 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 // dialect.FeatAlterTableIndexes), and the down SQL restores it, unless a foreign key
 // needs the live index or it has a property that can't be restored (see
 // WithReplaceChangedIndexes): then both are commented out behind a note saying why;
-// a live index the model doesn't declare becomes a commented destructive DROP. Down
+// a live index the model doesn't declare becomes a commented destructive DROP. A foreign key
+// constraint that a relation's tag declares, and that the live table lacks or has with other
+// actions, is only noted in a comment. Down
 // statements are in reverse order of the up statements they undo.
 func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, down string, err error) {
 	s, err := SchemaOf[T]()
@@ -642,7 +659,19 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 	if err != nil {
 		return "", "", err
 	}
-	up, down = renderMigration(slices.Concat(cols, idx))
+	declared, err := declaredForeignKeys(ctx, sess, s)
+	if err != nil {
+		return "", "", err
+	}
+	drifted, err := driftedForeignKeys(ctx, sess, declared)
+	if err != nil {
+		return "", "", err
+	}
+	var fks []migrationStep
+	for _, f := range drifted {
+		fks = append(fks, migrationStep{up: commentLine(f.String() + "; change it yourself")})
+	}
+	up, down = renderMigration(slices.Concat(cols, idx, fks))
 	return up, down, nil
 }
 
@@ -718,7 +747,7 @@ func columnSteps(ctx context.Context, sess liteorm.Session, s *Schema, ch Change
 	for _, c := range ch.Removed {
 		live[strings.ToLower(c.Name)] = true
 	}
-	typed, err := withKeyTypes(ctx, sess, s, func(f *Field) bool { return slices.Contains(ch.Added, f) })
+	typed, err := withKeyTypes(ctx, sess, s, nil, func(f *Field) bool { return slices.Contains(ch.Added, f) })
 	if err != nil {
 		return nil, err
 	}

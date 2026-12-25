@@ -117,6 +117,8 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | Backslash escapes in `'…'` and `"…"` strings (`?` markers, migration scripts) | `FeatBackslashEscapes` | — | — | yes, unless `sql_mode` has `NO_BACKSLASH_ESCAPES` | — |
 | `ADD COLUMN` keyword | `FeatAddColumnKeyword` | yes | yes | yes | — (`ADD`) |
 | Autoincrement after `PRIMARY KEY` | `FeatAutoIncrementAfterPrimaryKey` | yes | — | — | — |
+| [Foreign key action](../guides/indexes-constraints.md#what-happens-to-the-referring-rows) `restrict` | `FeatForeignKeyRestrict` | yes | yes | yes | — |
+| Foreign key action `set default` | `FeatForeignKeySetDefault` | yes | yes | — | yes |
 | `SET IDENTITY_INSERT` around an insert that [sets the auto-increment key](../guides/conventions.md#setting-the-key-of-a-new-row) (elsewhere a plain value) | `FeatIdentityInsert` | — | — | — | yes |
 | Case-insensitive table names | `FeatCaseInsensitiveTableNames` | yes | — | — | yes |
 | `SNAPSHOT` isolation (`liteorm.IsoSnapshot`) | `FeatSnapshotIsolation` | — | — | — | yes |

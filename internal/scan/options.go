@@ -2,6 +2,7 @@ package scan
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,6 +54,8 @@ const (
 	OptPolymorphicType  OptKey = "polymorphictype"
 	OptPolymorphicValue OptKey = "polymorphicvalue"
 	OptConstraint       OptKey = "constraint"
+	OptOnDelete         OptKey = "ondelete" // orm tag only; a gorm tag says it in constraint:
+	OptOnUpdate         OptKey = "onupdate" // likewise
 
 	// OptBelongsTo is a gorm key, with any value but an empty one: GORM then looks for a
 	// belongs-to before a has-one. The orm tag has no such option, since a belongs-to
@@ -125,7 +128,35 @@ var knownOptions = map[OptKey]bool{
 
 	OptFK: true, OptReferences: true, OptM2M: true, OptJoinFK: true, OptJoinRef: true,
 	OptPolymorphic: true, OptPolymorphicID: true, OptPolymorphicType: true,
-	OptPolymorphicValue: true, OptConstraint: true,
+	OptPolymorphicValue: true, OptConstraint: true, OptOnDelete: true, OptOnUpdate: true,
+}
+
+// ConstraintActionNames are the settings of a constraint: option, as they are written, by the
+// orm tag option that says the same.
+var ConstraintActionNames = map[OptKey]string{OptOnDelete: "onDelete", OptOnUpdate: "onUpdate"}
+
+// IsConstraintOption reports whether key says something of a relation's foreign key constraint.
+func IsConstraintOption(key OptKey) bool {
+	return key == OptConstraint || ConstraintActionNames[key] != ""
+}
+
+// ConstraintActions reads the settings in the value of a constraint: option: the actions of
+// `OnUpdate:CASCADE,OnDelete:SET NULL`, in any letter case, by the orm tag option that says the
+// same. The last of a repeated one counts. A first part without a colon is the constraint's
+// name, or any word that asks for the constraint, and is skipped.
+func ConstraintActions(value string) (map[OptKey]string, error) {
+	out := map[OptKey]string{}
+	for i, part := range strings.Split(value, ",") {
+		k, v, ok := strings.Cut(part, ":")
+		key := OptKey(strings.ToLower(strings.TrimSpace(k)))
+		switch {
+		case ok && ConstraintActionNames[key] != "":
+			out[key] = strings.TrimSpace(v)
+		case i > 0 && strings.TrimSpace(part) != "" || ok:
+			return nil, fmt.Errorf("constraint: has the unknown setting %q; it knows OnDelete and OnUpdate", strings.TrimSpace(part))
+		}
+	}
+	return out, nil
 }
 
 // OptionKey normalizes a raw option key (trimmed, lower-cased, alias-resolved)

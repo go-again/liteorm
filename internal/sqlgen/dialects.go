@@ -177,7 +177,8 @@ func (sqliteDialect) Features() dialect.Feature {
 		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAddColumnKeyword |
 		dialect.FeatAutoIncrementAfterPrimaryKey | dialect.FeatCaseInsensitiveTableNames | dialect.FeatFullJoin |
 		dialect.FeatInsertDefaultValues | dialect.FeatOffsetRequiresLimit | dialect.FeatBracketQuote |
-		dialect.FeatRegexp | dialect.FeatJSONKeyIsPath | dialect.FeatNullsOrder | dialect.FeatDescendingIndex
+		dialect.FeatRegexp | dialect.FeatJSONKeyIsPath | dialect.FeatNullsOrder | dialect.FeatDescendingIndex |
+		dialect.FeatForeignKeyRestrict | dialect.FeatForeignKeySetDefault
 }
 func (sqliteDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (sqliteDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '"', '"', ident) }
@@ -244,7 +245,10 @@ WHERE m.type = 'table' AND ` + notInternalTable("m.name") + `
 ORDER BY m.name, ti.cid`
 }
 func (sqliteDialect) ForeignKeysQuery() string {
-	return `SELECT m.name AS tbl, fk."from" AS from_col, fk."table" AS ref_table, fk."to" AS ref_col
+	// "to" is NULL for a constraint that names no column, which is one to the primary key.
+	return `SELECT m.name AS tbl, fk."from" AS from_col, fk."table" AS ref_table,
+	COALESCE(fk."to", (SELECT ti.name FROM pragma_table_info(fk."table") ti WHERE ti.pk = fk.seq + 1), '') AS ref_col,
+	fk.on_delete, fk.on_update
 FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) fk
 WHERE m.type = 'table' AND ` + notInternalTable("m.name")
 }
@@ -512,7 +516,7 @@ func (d postgresDialect) Features() dialect.Feature {
 		dialect.FeatAddColumnKeyword | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
 		dialect.FeatNestedComment | dialect.FeatNullsOrder | dialect.FeatNullsSortHigh |
 		dialect.FeatFoldsUnquotedIdentifiers | dialect.FeatEscapeString | dialect.FeatSkipLocked |
-		dialect.FeatDescendingIndex
+		dialect.FeatDescendingIndex | dialect.FeatForeignKeyRestrict | dialect.FeatForeignKeySetDefault
 	if d.ReturningOld {
 		f |= dialect.FeatReturningOld
 	}
@@ -567,11 +571,20 @@ WHERE ` + where + `
 ORDER BY ` + order
 }
 func (postgresDialect) ForeignKeysQuery() string {
-	return `SELECT tc.table_name AS tbl, kcu.column_name AS from_col, ccu.table_name AS ref_table, ccu.column_name AS ref_col
-FROM information_schema.table_constraints tc
-JOIN information_schema.key_column_usage kcu ON kcu.constraint_name = tc.constraint_name AND kcu.table_schema = tc.table_schema
-JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
-WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = current_schema()`
+	action := func(col string) string {
+		return "CASE " + col + " WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' END"
+	}
+	return `SELECT t.relname AS tbl, a.attname AS from_col, rt.relname AS ref_table, ra.attname AS ref_col,
+	` + action("c.confdeltype") + ` AS on_delete, ` + action("c.confupdtype") + ` AS on_update
+FROM pg_constraint c
+CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS k(col, ref, pos)
+JOIN pg_class t ON t.oid = c.conrelid
+JOIN pg_namespace n ON n.oid = t.relnamespace
+JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.col
+JOIN pg_class rt ON rt.oid = c.confrelid
+JOIN pg_attribute ra ON ra.attrelid = c.confrelid AND ra.attnum = k.ref
+WHERE c.contype = 'f' AND n.nspname = current_schema()
+ORDER BY t.relname, c.conname, k.pos`
 }
 
 // LockTableSQL takes SHARE ROW EXCLUSIVE for dialect.LockBlockWriters (it
@@ -687,7 +700,7 @@ func (d mysqlDialect) Features() dialect.Feature {
 		dialect.FeatAddColumnKeyword | dialect.FeatOffsetRequiresLimit |
 		dialect.FeatHashComment | dialect.FeatExecutableComment | dialect.FeatAlterTableIndexes |
 		dialect.FeatCompoundRowLock | dialect.FeatIntegerAvgIsDecimal | dialect.FeatIndexPrefixLength |
-		dialect.FeatSequentialSet
+		dialect.FeatSequentialSet | dialect.FeatForeignKeyRestrict
 	if !d.NoFunctionalIndexes {
 		f |= dialect.FeatFunctionalIndex
 	}
@@ -824,9 +837,12 @@ WHERE c.table_schema = DATABASE()
 ORDER BY c.table_name, c.ordinal_position`
 }
 func (mysqlDialect) ForeignKeysQuery() string {
-	return `SELECT table_name AS tbl, column_name AS from_col, referenced_table_name AS ref_table, referenced_column_name AS ref_col
-FROM information_schema.key_column_usage
-WHERE table_schema = DATABASE() AND referenced_table_name IS NOT NULL`
+	return `SELECT k.table_name AS tbl, k.column_name AS from_col, k.referenced_table_name AS ref_table, k.referenced_column_name AS ref_col,
+	r.delete_rule AS on_delete, r.update_rule AS on_update
+FROM information_schema.key_column_usage k
+JOIN information_schema.referential_constraints r
+	ON r.constraint_schema = k.constraint_schema AND r.constraint_name = k.constraint_name AND r.table_name = k.table_name
+WHERE k.table_schema = DATABASE() AND k.referenced_table_name IS NOT NULL`
 }
 func (mysqlDialect) IndexesQuery(table string) string {
 	return "SELECT DISTINCT index_name AS name FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = " + mysqlLit(table)
@@ -918,7 +934,7 @@ func (mssqlDialect) Features() dialect.Feature {
 		dialect.FeatNestedComment | dialect.FeatBracketQuote | dialect.FeatBatchSeparator |
 		dialect.FeatAggregateInColumnType | dialect.FeatUniqueNullsNotDistinct | dialect.FeatCountBig |
 		dialect.FeatRowLocking | dialect.FeatRowLockHint | dialect.FeatSkipLocked | dialect.FeatCompoundRowLock |
-		dialect.FeatDescendingIndex | dialect.FeatIdentityInsert
+		dialect.FeatDescendingIndex | dialect.FeatIdentityInsert | dialect.FeatForeignKeySetDefault
 }
 func (mssqlDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, "@p"...)
@@ -980,8 +996,10 @@ ORDER BY ` + order
 const mssqlTypeName = "CASE WHEN ty.name IN ('varchar', 'char') THEN ty.name + '(' + CASE c.max_length WHEN -1 THEN 'max' ELSE CAST(c.max_length AS varchar(5)) END + ')' ELSE ty.name END"
 
 func (mssqlDialect) ForeignKeysQuery() string {
-	return `SELECT pt.name AS tbl, pc.name AS from_col, rt.name AS ref_table, rc.name AS ref_col
+	return `SELECT pt.name AS tbl, pc.name AS from_col, rt.name AS ref_table, rc.name AS ref_col,
+	REPLACE(fk.delete_referential_action_desc, '_', ' ') AS on_delete, REPLACE(fk.update_referential_action_desc, '_', ' ') AS on_update
 FROM sys.foreign_key_columns fkc
+JOIN sys.foreign_keys fk ON fk.object_id = fkc.constraint_object_id
 JOIN sys.tables pt ON pt.object_id = fkc.parent_object_id
 JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
 JOIN sys.tables rt ON rt.object_id = fkc.referenced_object_id

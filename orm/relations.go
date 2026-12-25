@@ -84,7 +84,17 @@ func inferRelation(owner reflect.Type, sf reflect.StructField, idx []int, s *Sch
 		if kind == scan.TagGorm { // GORM names the owner's column in foreignKey: here
 			r.References = r.ForeignKey
 		}
-		return inferPolymorphic(r, target, s.Table, poly)
+		rel, err := inferPolymorphic(r, target, s.Table, poly)
+		if err != nil {
+			return nil, err
+		}
+		if err := rel.readConstraint(kind, opts); err != nil {
+			return nil, fmt.Errorf("orm: %s.%s: %w", owner.Name(), sf.Name, err)
+		}
+		if rel.Constraint {
+			return nil, fmt.Errorf("orm: %s.%s: a polymorphic relation can't have a foreign key constraint, because %s.%s refers to the rows of several tables", owner.Name(), sf.Name, r.Target.Type, rel.TargetKey)
+		}
+		return rel, nil
 	}
 	if table, ok := opts[scan.OptM2M]; ok && r.Slice {
 		joinFK, joinRef := opts[scan.OptJoinFK], opts[scan.OptJoinRef]
@@ -96,11 +106,15 @@ func inferRelation(owner reflect.Type, sf reflect.StructField, idx []int, s *Sch
 		if err != nil {
 			return nil, fmt.Errorf("orm: %w", err)
 		}
-		return &Relation{
+		rel := &Relation{
 			GoName: sf.Name, Kind: RelManyToMany, Target: target, Index: idx,
 			OwnerKey: j.Owner.Column, TargetKey: j.Target.Column,
 			JoinTable: table, OwnerFK: j.OwnerFK, TargetFK: j.TargetFK,
-		}, nil
+		}
+		if err := rel.readConstraint(kind, opts); err != nil {
+			return nil, fmt.Errorf("orm: %s.%s: %w", owner.Name(), sf.Name, err)
+		}
+		return rel, nil
 	}
 	k, err := r.Resolve()
 	if err != nil {
@@ -112,7 +126,9 @@ func inferRelation(owner reflect.Type, sf reflect.StructField, idx []int, s *Sch
 		rel.Kind = RelHasOne
 	case relkey.BelongsTo:
 		rel.Kind, rel.OwnerKey, rel.TargetKey = RelBelongsTo, k.ForeignKey.Column, k.Referenced.Column
-		_, rel.Constraint = opts[scan.OptConstraint] // its presence is the opt-in, whatever its value
+	}
+	if err := rel.readConstraint(kind, opts); err != nil {
+		return nil, fmt.Errorf("orm: %s.%s: %w", owner.Name(), sf.Name, err)
 	}
 	return rel, nil
 }

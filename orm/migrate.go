@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -41,6 +40,8 @@ type migrateConfig struct {
 	changedIndexFuncs []func(IndexChange)
 	// replaceChangedIndexes is set by WithReplaceChangedIndexes.
 	replaceChangedIndexes bool
+	// models are the schemas AutoMigrateAll migrates in the call.
+	models []*Schema
 }
 
 // WithForeignKeys makes AutoMigrate emit a FOREIGN KEY constraint for every
@@ -48,9 +49,10 @@ type migrateConfig struct {
 // key). It is off by default — liteorm ships relations as plain columns so additive
 // migration and bulk loads stay simple. Adding a constraint to an already-existing
 // table is never automatic (it can fail on dirty data); do that with a reviewable
-// migration. A single relation can opt in without this global flag via the
-// `orm:"constraint:fk"` tag. Migrate referenced tables first, so the target exists
-// when the owner's constraint is created.
+// migration. A single relation of any kind can opt in without this global flag via
+// the `orm:"constraint:fk"` tag, or by naming what the constraint does, as in
+// `orm:"onDelete:cascade"`; `constraint:-` keeps the flag off a relation. Migrate
+// referenced tables first, so the target exists when the constraint is created.
 func WithForeignKeys() MigrateOption { return func(c *migrateConfig) { c.foreignKeys = true } }
 
 // WithLOBChunkSize overrides the per-object chunk size for the named orm.LOB field
@@ -254,7 +256,8 @@ func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...Migra
 	if err := adoptPreviousTable(ctx, sess, s, cfg); err != nil {
 		return err
 	}
-	return migrateSchema(ctx, sess, s, cfg)
+	_, err = migrateSchema(ctx, sess, s, cfg)
+	return err
 }
 
 // AutoMigrateAll runs AutoMigrate for several models in one call, in the order
@@ -264,7 +267,9 @@ func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...Migra
 //
 // Each model is identified by a zero value of its struct type (a value or a
 // pointer both work). Migration runs in argument order, so list a referenced table
-// before the table that points at it.
+// before the table that points at it. A foreign key constraint that a has-many or
+// has-one relation declares goes on the other model's table when both are in the
+// set, and a join table with constraints is created once both of its tables exist.
 //
 // Every option applies to every model. An option that names one model's parts is
 // an error, reported before anything changes: WithPreviousTableNames always (use
@@ -308,8 +313,19 @@ func AutoMigrateAll(ctx context.Context, sess liteorm.Session, models []any, opt
 	if err := adoptPreviousTables(ctx, sess, schemas); err != nil {
 		return err
 	}
+	cfg.models = schemas
+	var postponed []*Schema
 	for _, s := range schemas {
-		if err := migrateSchema(ctx, sess, s, cfg); err != nil {
+		later, err := migrateSchema(ctx, sess, s, cfg)
+		if err != nil {
+			return err
+		}
+		if later {
+			postponed = append(postponed, s)
+		}
+	}
+	for _, s := range postponed { // every table exists now
+		if _, err := applySchema(ctx, sess, s, cfg); err != nil {
 			return err
 		}
 	}
@@ -327,11 +343,15 @@ func buildMigrateConfig(opts []MigrateOption) migrateConfig {
 // migrateSchema is the additive, introspection-gated migration for one resolved
 // schema — the shared core of AutoMigrate[T] and AutoMigrateAll: it brings the
 // schema's tables, indexes and search sidecars up to the model, reports the
-// changed indexes it left, then provisions the large-object stores.
-func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig) error {
+// changed indexes and foreign keys it left, then provisions the large-object stores.
+// postponed says that a join table waits for a table that doesn't exist yet.
+func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig) (postponed bool, err error) {
 	plan, err := applySchema(ctx, sess, s, cfg)
 	if err != nil {
-		return err
+		return false, err
+	}
+	for _, f := range plan.driftedKeys {
+		sess.Logger().LogAttrs(ctx, slog.LevelWarn, "orm: a foreign key differs from the model's constraint and was left as it is", f.logAttrs()...)
 	}
 	for _, c := range plan.replaced {
 		sess.Logger().LogAttrs(ctx, slog.LevelInfo, "orm: replaced a live index that differed from the model", c.logAttrs()...)
@@ -356,7 +376,7 @@ func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg mig
 	// Loud error if a LOB field is present but no provisioner is registered (the
 	// dialect/sqlite/lob import is missing); a no-op for a model with no LOB
 	// fields. A provisioner works on the database handle, not in a transaction.
-	return provisionLOBs(ctx, sess, s, cfg)
+	return plan.postponed, provisionLOBs(ctx, sess, s, cfg)
 }
 
 // logAttrs describes the change for a log record.
@@ -382,6 +402,10 @@ type schemaPlan struct {
 	changed  []keptIndex   // superseded live indexes left in place
 	replaced []IndexChange // superseded live indexes stmts replaces
 	created  []*Field      // the columns stmts create
+
+	constraints map[string]tableForeignKeys // the foreign keys that a statement of stmts creates
+	driftedKeys []foreignKeyDrift           // declared foreign keys that existing tables have otherwise
+	postponed   bool                        // a join table waits for the table of its target
 }
 
 // keptIndex is a superseded live index left in place.
@@ -408,17 +432,43 @@ func planSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrat
 	if err != nil {
 		return plan, err
 	}
-	if len(existing) == 0 {
-		typed, err := withKeyTypes(ctx, sess, s, func(*Field) bool { return true })
+	creating := len(existing) == 0
+	fks, err := foreignKeysFor(s, cfg)
+	if err != nil {
+		return plan, err
+	}
+	declared, err := constraintsOfChildren(ctx, sess, s, cfg, creating)
+	if err != nil {
+		return plan, err
+	}
+	if creating {
+		notNull := func(column string) bool {
+			f := s.fieldByColumn(column)
+			return f != nil && (f.NotNull || f.PrimaryKey)
+		}
+		if err := checkForeignKeys(d, s.Table, fks, notNull); err != nil {
+			return plan, err
+		}
+		if err := findMissingTables(ctx, sess, fks, s.Table); err != nil {
+			return plan, err
+		}
+		typed, err := withKeyTypes(ctx, sess, s, fks, func(*Field) bool { return true })
 		if err != nil {
 			return plan, err
 		}
-		plan.stmts = append([]string{createTableSQL(typed, d, foreignKeysFor(s, cfg))}, creates...)
+		plan.stmts = append([]string{plan.withConstraints(createTableSQL(typed, d, fks), s.Table, fks)}, creates...)
 		plan.created = s.Fields
-	} else if err := plan.syncTable(ctx, sess, s, existing, cfg); err != nil {
+	} else {
+		if err := plan.syncTable(ctx, sess, s, existing, cfg); err != nil {
+			return plan, err
+		}
+		declared = append(declared, tableForeignKeys{s.Table, fks})
+	}
+	joins, err := plan.addJunctionTables(ctx, sess, s, cfg)
+	if err != nil {
 		return plan, err
 	}
-	if err := plan.addJunctionTables(ctx, sess, s); err != nil {
+	if plan.driftedKeys, err = driftedForeignKeys(ctx, sess, append(declared, joins...)); err != nil {
 		return plan, err
 	}
 	return plan, plan.addSearch(ctx, sess, s)
@@ -442,7 +492,7 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 		}
 	}
 	missing := func(f *Field) bool { return !f.NoMigrate && !have[strings.ToLower(f.Column)] }
-	typed, err := withKeyTypes(ctx, sess, s, missing)
+	typed, err := withKeyTypes(ctx, sess, s, nil, missing)
 	if err != nil {
 		return err
 	}
@@ -498,33 +548,73 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 
 // addJunctionTables plans the junction table of each many-to-many relation of
 // s that does not yet exist, in the order of the relations' field names so the
-// DDL sequence is stable. Two relations may share one table.
-func (p *schemaPlan) addJunctionTables(ctx context.Context, sess liteorm.Session, s *Schema) error {
-	planned := tableSet{fold: foldsTableNames(sess.Dialect())}
-	for _, name := range slices.Sorted(maps.Keys(s.Relations)) {
-		rel := s.Relations[name]
+// DDL sequence is stable. Two relations may share one table. It returns the foreign keys
+// declared on those that exist. One with foreign keys waits for the table of its target:
+// for the end of the call that migrates the target too, else for the target's own migration
+// if its model has a relation through the same table.
+func (p *schemaPlan) addJunctionTables(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig) ([]tableForeignKeys, error) {
+	d := sess.Dialect()
+	var declared []tableForeignKeys
+	planned := tableSet{fold: foldsTableNames(d)}
+	for _, rel := range relationsByName(s) {
 		if rel.Kind != RelManyToMany || planned.has(rel.JoinTable) {
 			continue
 		}
 		planned.names = append(planned.names, rel.JoinTable)
+		fks, err := joinTableForeignKeys(s, rel, cfg)
+		if err != nil {
+			return nil, err
+		}
 		jcols, err := tryIntrospect(ctx, sess, rel.JoinTable)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if len(jcols) > 0 {
+			if !cfg.migrates(rel.JoinTable) { // else its own model has compared them
+				declared = append(declared, tableForeignKeys{rel.JoinTable, fks})
+			}
+			continue
+		}
+		if err := checkForeignKeys(d, rel.JoinTable, fks, func(string) bool { return true }); err != nil {
+			return nil, err
+		}
+		if err := findMissingTables(ctx, sess, fks, s.Table); err != nil {
+			return nil, err
+		}
+		if i := slices.IndexFunc(fks, func(fk foreignKey) bool { return fk.noTable }); i >= 0 {
+			later := cfg.migrates(fks[i].RefTable)
+			if t, err := schemaOf(rel.Target); err == nil && !later {
+				later = slices.ContainsFunc(t.relations, func(r *Relation) bool { return r.Kind == RelManyToMany && r.JoinTable == rel.JoinTable })
+			}
+			if !later {
+				return nil, fmt.Errorf("orm: %s: the join table %s refers to %s, which doesn't exist: migrate %s first, or both with AutoMigrateAll", fks[i].source, rel.JoinTable, fks[i].RefTable, rel.Target.Name())
+			}
+			p.postponed = true
 			continue
 		}
 		owner, err := keyAsLive(ctx, sess, s.Table, s.fieldByColumn(rel.OwnerKey))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		target, err := keyAsLive(ctx, sess, scan.TableNameOf(rel.Target), columnsOnly(rel.Target).fieldByColumn(rel.TargetKey))
 		if err != nil {
-			return err
+			return nil, err
 		}
-		p.stmts = append(p.stmts, createJoinTableSQL(rel, owner, target, sess.Dialect()))
+		p.stmts = append(p.stmts, p.withConstraints(createJoinTableSQL(rel, owner, target, fks, d), rel.JoinTable, fks))
 	}
-	return nil
+	return declared, nil
+}
+
+// withConstraints records the foreign keys that stmt, which creates table, declares, and
+// returns stmt.
+func (p *schemaPlan) withConstraints(stmt, table string, fks []foreignKey) string {
+	if len(fks) > 0 {
+		if p.constraints == nil {
+			p.constraints = map[string]tableForeignKeys{}
+		}
+		p.constraints[stmt] = tableForeignKeys{table, fks}
+	}
+	return stmt
 }
 
 // addSearch plans the model's declared search sidecars (full-text / vector) on
@@ -561,6 +651,9 @@ func (p *schemaPlan) addSearch(ctx context.Context, sess liteorm.Session, s *Sch
 func (p *schemaPlan) exec(ctx context.Context, sess liteorm.Session) error {
 	for _, stmt := range slices.Concat(p.stmts, p.refresh) {
 		if _, err := sess.ExecContext(ctx, stmt); err != nil {
+			if c, ok := p.constraints[stmt]; ok {
+				return foreignKeyError(sess.Dialect(), c.table, c.keys, err)
+			}
 			return err
 		}
 	}
@@ -1090,33 +1183,6 @@ func foreignKeyColumns(ctx context.Context, sess liteorm.Session, table string) 
 	return out, rows.Err()
 }
 
-// foreignKey is a FOREIGN KEY (Column) REFERENCES RefTable(RefColumn) constraint
-// emitted (opt-in) into a CREATE TABLE for a belongs-to relation.
-type foreignKey struct {
-	Column    string
-	RefTable  string
-	RefColumn string
-}
-
-// foreignKeysFor collects the belongs-to relations that should get an FK
-// constraint: all of them when WithForeignKeys is set, or individually those
-// tagged `constraint:fk`. The result is sorted by column for stable DDL.
-func foreignKeysFor(s *Schema, cfg migrateConfig) []foreignKey {
-	var out []foreignKey
-	for _, rel := range s.Relations {
-		if rel.Kind != RelBelongsTo || (!cfg.foreignKeys && !rel.Constraint) {
-			continue
-		}
-		out = append(out, foreignKey{
-			Column:    rel.OwnerKey,
-			RefTable:  scan.TableNameOf(rel.Target),
-			RefColumn: rel.TargetKey,
-		})
-	}
-	slices.SortFunc(out, func(a, b foreignKey) int { return strings.Compare(a.Column, b.Column) })
-	return out
-}
-
 func createTableSQL(s *Schema, d dialect.Dialect, fks []foreignKey) string {
 	// A single PK renders inline ("id INTEGER PRIMARY KEY"); a composite PK renders
 	// as a table-level constraint, so the per-column defs omit PRIMARY KEY.
@@ -1148,13 +1214,8 @@ func createTableSQL(s *Schema, d dialect.Dialect, fks []foreignKey) string {
 		b.WriteByte(')')
 	}
 	for _, fk := range fks {
-		b.WriteString(",\n  FOREIGN KEY (")
-		b.Write(d.QuoteIdent(nil, fk.Column))
-		b.WriteString(") REFERENCES ")
-		b.Write(d.QuoteIdent(nil, fk.RefTable))
-		b.WriteString(" (")
-		b.Write(d.QuoteIdent(nil, fk.RefColumn))
-		b.WriteByte(')')
+		b.WriteString(",\n  ")
+		b.WriteString(fk.sql(d))
 	}
 	b.WriteString("\n)")
 	return b.String()
@@ -1285,8 +1346,8 @@ func indexSQL(s *Schema, d dialect.Dialect) ([]string, error) {
 }
 
 // createJoinTableSQL renders the join table of the many-to-many relation rel, whose rows
-// refer to the keys owner and target.
-func createJoinTableSQL(rel *Relation, owner, target *Field, d dialect.Dialect) string {
+// refer to the keys owner and target, with the constraints fks.
+func createJoinTableSQL(rel *Relation, owner, target *Field, fks []foreignKey, d dialect.Dialect) string {
 	var b strings.Builder
 	b.WriteString("CREATE TABLE ")
 	b.Write(d.QuoteIdent(nil, rel.JoinTable))
@@ -1302,7 +1363,12 @@ func createJoinTableSQL(rel *Relation, owner, target *Field, d dialect.Dialect) 
 	b.Write(d.QuoteIdent(nil, rel.OwnerFK))
 	b.WriteString(", ")
 	b.Write(d.QuoteIdent(nil, rel.TargetFK))
-	b.WriteString(")\n)")
+	b.WriteByte(')')
+	for _, fk := range fks {
+		b.WriteString(",\n  ")
+		b.WriteString(fk.sql(d))
+	}
+	b.WriteString("\n)")
 	return b.String()
 }
 
