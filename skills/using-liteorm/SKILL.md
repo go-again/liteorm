@@ -34,7 +34,7 @@ defer db.Close()
 
 | Backend | Open |
 | --- | --- |
-| SQLite | `sqlite.Open(ctx, path, ...opts)` (a path, `":memory:"` or a `file:` URI whose parameters configure the driver; an unknown parameter is an error) — also `sqlite.OpenEncrypted(ctx, path, key)`, `sqlite.OpenConfig(ctx, cfg)`; binds every `time.Time` argument in UTC |
+| SQLite | `sqlite.Open(ctx, path, ...opts)` (a path, `":memory:"` or a `file:` URI whose parameters configure the driver; an unknown parameter is an error, and so are parameters behind a plain path) — also `sqlite.OpenEncrypted(ctx, path, key)`, `sqlite.OpenConfig(ctx, cfg)`; binds every `time.Time` argument in UTC |
 | Postgres | `postgres.Open(ctx, dsn, ...opts)`, or `postgres.OpenConfig(ctx, cfg)` with a `*pgxpool.Config` from `pgxpool.ParseConfig`; `postgres.WithTimestampLocation(loc)` for a database whose `TIMESTAMP` columns hold local time (without it a non-UTC `time.Time` in a `TIMESTAMP` column reads back as another instant; `TIMESTAMPTZ`, the default, needs nothing) |
 | MySQL, MariaDB | `mysql.Open(ctx, dsn, ...opts)` — MySQL 8.0 / MariaDB 10.11 or later; forces `clientFoundRows` and `parseTime`; keep the driver's `loc` at its UTC default; `mysql.OpenConfig(ctx, cfg)` takes the driver's `*mysql.Config` |
 | SQL Server | `mssql.Open(ctx, dsn, ...opts)` — binds every `time.Time` argument in UTC; `mssql.WithLocation(loc)` for a database whose `DATETIME2`/`DATETIME` columns hold local time; `mssql.OpenConnector(ctx, connector)` takes a driver connector (access token, embedded CA) |

@@ -1,13 +1,16 @@
 package sqlite
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 
 	gosqlite "gosqlite.org"
+	"liteorm.org/dialect/sqlite/internal/plainpath"
 )
 
 // uriScheme starts a SQLite URI filename (https://sqlite.org/uri.html).
@@ -125,4 +128,65 @@ func clearPresetPragma(p *gosqlite.Pragmas, name string) {
 	case gosqlite.PragmaForeignKeys:
 		p.ForeignKeys = false
 	}
+}
+
+// uriParameters are the names a file: URI can set: SQLite's own, then the driver's.
+var uriParameters = []string{
+	"mode", "cache", "vfs", "immutable", "psow", "nolock",
+	gosqlite.FlagPragma, gosqlite.FlagTxLock, gosqlite.FlagStrict, gosqlite.FlagMutex, gosqlite.FlagStmtCacheSize,
+	gosqlite.FlagLoc, gosqlite.FlagTimezone, gosqlite.FlagTimeFormat, gosqlite.FlagTimeIntegerFormat,
+	gosqlite.FlagIntToTime, gosqlite.FlagTextToTime,
+	gosqlite.FlagForeignKeys, gosqlite.FlagFK, gosqlite.FlagBusyTimeout, gosqlite.FlagTimeout,
+	gosqlite.FlagJournalMode, gosqlite.FlagJournal, gosqlite.FlagSynchronous, gosqlite.FlagSync,
+	gosqlite.FlagLockingMode, gosqlite.FlagLocking, gosqlite.FlagSecureDelete,
+	gosqlite.FlagRecursiveTriggers, gosqlite.FlagRT, gosqlite.FlagCacheSize,
+	gosqlite.FlagAutoVacuum, gosqlite.FlagVacuum, gosqlite.FlagDeferForeignKeys, gosqlite.FlagDeferFK,
+	gosqlite.FlagIgnoreCheckConstraints, gosqlite.FlagCaseSensitiveLike, gosqlite.FlagCSLike,
+	gosqlite.FlagQueryOnly, gosqlite.FlagWritableSchema,
+}
+
+// checkPlainPath returns an error for a DSN that is a plain path with parameters behind it,
+// which would open, and create, a file of that whole name. The error gives the file: URI that
+// sets them, under the names that work there: the driver's begin with an underscore.
+func checkPlainPath(dsn string) error {
+	path, query, ok := plainpath.Cut(dsn)
+	if !ok {
+		return nil
+	}
+	var params, unknown []string
+	for p := range strings.SplitSeq(query, "&") {
+		name, value, _ := strings.Cut(p, "=")
+		switch {
+		case p == "":
+			continue
+		case slices.Contains(uriParameters, name):
+		case slices.Contains(uriParameters, "_"+name):
+			name = "_" + name
+		default:
+			unknown = append(unknown, name)
+			continue
+		}
+		params = append(params, name+"="+strings.ReplaceAll(value, "#", "%23"))
+	}
+	uri := pathURI(path)
+	if len(params) > 0 {
+		uri += "?" + strings.Join(params, "&")
+	}
+	msg := fmt.Sprintf("sqlite: open %q: a plain path takes no parameters, they would become part of the file's name; use %q", dsn, uri)
+	if len(unknown) > 0 {
+		msg += fmt.Sprintf(", which leaves out what no parameter is called: %s (_pragma=name(value) sets a pragma)", strings.Join(unknown, ", "))
+	}
+	if _, err := os.Stat(dsn); err == nil {
+		msg += fmt.Sprintf("; the file that has this whole name is %q", pathURI(dsn))
+	}
+	return errors.New(msg)
+}
+
+// pathURI returns the file: URI of path, without parameters.
+func pathURI(path string) string {
+	escaped := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(path)
+	if strings.HasPrefix(path, "//") {
+		escaped = "//" + escaped // else what follows the slashes would be an authority
+	}
+	return uriScheme + escaped
 }

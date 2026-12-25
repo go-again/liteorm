@@ -40,11 +40,13 @@ package vault
 
 import (
 	"context"
+	"fmt"
 
 	gosqlite "gosqlite.org"
 	gvault "gosqlite.org/vfs/vault"
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite"
+	"liteorm.org/dialect/sqlite/internal/plainpath"
 )
 
 // Options configures a vault database. It re-exports gosqlite.org/vfs/vault's
@@ -68,9 +70,12 @@ const (
 )
 
 // Open opens a live vault database at path, compressed at the default level, with
-// the recommended pragma preset. For encryption or a non-default level, use
-// OpenConfig. ctx governs the open as described there.
+// the recommended pragma preset. For encryption, a non-default level or other pragmas, use
+// OpenConfig; a path with the parameters of a DSN, "?name=value", is an error. ctx governs the open as described there.
 func Open(ctx context.Context, path string, opts ...liteorm.Option) (*liteorm.DB, error) {
+	if err := checkPath("Open", path); err != nil {
+		return nil, err
+	}
 	return OpenConfig(ctx, gosqlite.Config{
 		Path:    path,
 		Pragmas: gosqlite.RecommendedPragmas(),
@@ -106,6 +111,9 @@ func OpenConfig(ctx context.Context, cfg gosqlite.Config, vopts Options, opts ..
 // database; prefer Open. Compressed at the default level; use OpenSnapshotConfig
 // for a non-default level or a TempDir. ctx governs the open as described there.
 func OpenSnapshot(ctx context.Context, path string, opts ...liteorm.Option) (*liteorm.DB, error) {
+	if err := checkPath("OpenSnapshot", path); err != nil {
+		return nil, err
+	}
 	return OpenSnapshotConfig(ctx, gosqlite.Config{
 		Path:    path,
 		Pragmas: gosqlite.RecommendedPragmas(),
@@ -128,6 +136,15 @@ func OpenSnapshotConfig(ctx context.Context, cfg gosqlite.Config, vopts Options,
 		return nil, err
 	}
 	return sqlite.Wrap(g, opts...), nil
+}
+
+// checkPath returns an error for a path with the parameters of a DSN behind it, which would
+// become part of the container's name. opener is the function that was given it.
+func checkPath(opener, path string) error {
+	if _, _, ok := plainpath.Cut(path); ok {
+		return fmt.Errorf("vault: %s: the path %q has parameters, which would become part of the file's name; %sConfig sets them, and takes a path as it is", opener, path, opener)
+	}
+	return nil
 }
 
 // withDefaultTxLock returns cfg with TxLock set to "immediate", the lock mode

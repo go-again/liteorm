@@ -48,6 +48,8 @@ The path may also be a SQLite `file:` URI. Its path is percent-decoded (`file:my
 db, err := sqlite.Open(ctx, "file:app.db?mode=ro&_pragma=busy_timeout(10000)")
 ```
 
+Parameters need the `file:` form. A plain path with `?name=value` behind it, which other drivers cut off or read as parameters, would be the name of a new, empty file, so `Open` refuses it, and the error gives the URI that works: `file:app.db?_busy_timeout=10000&_journal_mode=wal` for `app.db?busy_timeout=10000&journal_mode=wal`. A file that really has such a name opens as `file:app.db%3Fbusy_timeout=10000`. `sqlite.OpenEncrypted` and `vault.Open`, which take a path only, refuse parameters too; their `…Config` forms set them.
+
 For full control over the underlying driver — a custom VFS, your own pragmas, connection pooling — pass a `gosqlite.Config` to `OpenConfig`:
 
 ```go

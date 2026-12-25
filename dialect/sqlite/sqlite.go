@@ -19,6 +19,7 @@ import (
 	"gosqlite.org/vfs/crypto"
 	"gosqlite.org/vfs/mvcc"
 	liteorm "liteorm.org"
+	"liteorm.org/dialect/sqlite/internal/plainpath"
 	"liteorm.org/internal/sqladapter"
 	"liteorm.org/internal/sqlerr"
 	"liteorm.org/internal/sqlgen"
@@ -34,7 +35,9 @@ import (
 //     IMMEDIATE (see OpenConfig). ":memory:" opens an in-memory database
 //     shared by every connection of the returned handle and released by Close
 //     (see OpenConfig); it takes the same preset except WAL, as its journal is
-//     always in memory.
+//     always in memory. A path takes no parameters: "app.db?busy_timeout=10000"
+//     is an error that gives the URI to use, not a file of that name, whose own
+//     URI is "file:app.db%3Fbusy_timeout=10000".
 //
 //   - A SQLite URI ("file:app.db?mode=ro&_pragma=busy_timeout(10000)") opens
 //     the file its percent-decoded path names, with the same preset and
@@ -116,6 +119,9 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 			return nil, err
 		}
 		return OpenConfig(ctx, cfg, opts...)
+	}
+	if err := checkPlainPath(dsn); err != nil {
+		return nil, err
 	}
 	return OpenConfig(ctx, gosqlite.Config{
 		Path:    dsn,
@@ -280,8 +286,12 @@ func (cs closers) Close() error {
 // is nothing to encrypt at rest). The recommended pragma preset and the
 // BEGIN IMMEDIATE default for read-write transactions still apply.
 // For AES-XTS, a non-default page size, or a passphrase-derived key, use
-// OpenEncryptedConfig. ctx governs the open as described there.
+// OpenEncryptedConfig, which also sets what a DSN would in parameters: a path with
+// "?name=value" behind it is an error here. ctx governs the open as described there.
 func OpenEncrypted(ctx context.Context, path string, key []byte, opts ...liteorm.Option) (*liteorm.DB, error) {
+	if _, _, ok := plainpath.Cut(path); ok {
+		return nil, fmt.Errorf("sqlite: OpenEncrypted: the path %q has parameters, which would become part of the file's name; OpenEncryptedConfig sets them, and takes a path as it is", path)
+	}
 	return OpenEncryptedConfig(ctx, gosqlite.Config{
 		Path:    path,
 		Pragmas: gosqlite.RecommendedPragmas(),
