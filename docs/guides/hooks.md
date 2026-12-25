@@ -51,6 +51,30 @@ Implement only the hooks you need. The repository checks once per type which hoo
 
 Declare hooks on a pointer receiver, as above. A method on the value receiver (`func (p Post) BeforeCreate(...)`) is in `*T`'s method set too, so it fires and passes the [compile-time pin](#pin-each-hook-at-compile-time), but it runs on a copy of the model: an assignment to `p.Slug` is lost and never written. Only a change made through the pointer — the receiver of a pointer-receiver hook, or `ev.Model` — reaches the write.
 
+**A hook declared on an embedded base struct doesn't run.** The method is promoted, but its event is typed for the base, so it isn't a hook of the model that embeds it. Give the base an ordinary method for the shared work and call it from a hook of each model:
+
+```go
+type Base struct {
+	ID string `orm:"id,pk"`
+}
+
+func (b *Base) stamp() {
+	if b.ID == "" {
+		b.ID = uuid.NewString()
+	}
+}
+
+type Post struct {
+	Base
+	Title string
+}
+
+func (p *Post) BeforeCreate(context.Context, *orm.Event[Post]) error {
+	p.stamp()
+	return nil
+}
+```
+
 ## The Event handle
 
 `orm.Event[T]` is the narrow, explicit handle passed to every hook. It carries:

@@ -66,6 +66,20 @@ The code of a locking read is the same, with these differences in what it does:
 - **`SkipLocked` with an update lock needs `REPEATABLE READ` or lower.** In a transaction at the serializable or snapshot level the server refuses `READPAST` and ends the transaction. The default level, `READ COMMITTED`, is fine.
 - **Rows the server reads can stay locked too.** With `Limit`, order by an indexed column, such as the primary key. For any other order the server reads and locks every matching row to sort them, and leaves nothing for the next worker.
 
+### Code that also runs on SQLite
+
+SQLite has no row locks, and a lock on a select is a build error there. It needs none: a read-write transaction of `sqlite.Open` holds the only write lock of the database from its start. A program for SQLite and a server adds the lock where the dialect has it:
+
+```go
+q := query.Select[Account](tx).Filter(query.Col[int64]("id").Eq(id))
+if tx.Dialect().Features().Has(dialect.FeatRowLocking) {
+	q.ForUpdate()
+}
+acct, err := q.First(ctx)
+```
+
+`Count` and `Exists` lock nothing, whatever the builder says: they count the rows without the lock. To check for a row and hold it, read it with `First`.
+
 ## A work queue with SkipLocked
 
 `SkipLocked` is the canonical way to build a job queue on top of a table: many workers poll the same table, each grabs a batch of *unlocked* rows, and no two workers ever collide on the same job. Each worker runs one transaction per pull.

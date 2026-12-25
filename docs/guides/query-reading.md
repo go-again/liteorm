@@ -98,6 +98,18 @@ SQLite, MySQL and SQL Server already sort NULL as the smallest value, so the def
 
 MySQL and SQL Server have no `NULLS` clause, so an explicit placement other than the default sorts there by a `CASE WHEN … IS NULL` key ahead of the column. SQL Server lets a `DISTINCT` or compound query order only by its select list, so there such a placement fails in one. `NullsFirst` and `NullsLast` on an `OrderExpr` term are a build error: write the placement in the expression.
 
+## One builder, several queries
+
+A clause method changes the builder it is called on and returns that same builder, so a condition added to it stays for the next terminal. This differs from the [views of an `orm.Repo`](scopes.md), which are copies. To run variants of one query, build each from a function:
+
+```go
+inStock := func() *query.SelectBuilder[Product] {
+	return query.Select[Product](db).Filter(query.Col[int64]("stock").Gt(0))
+}
+cheap, err := inStock().Filter(query.Col[float64]("price").Lt(10)).All(ctx)
+total, err := inStock().Count(ctx)
+```
+
 ## Terminals: All, First, Count, Exists
 
 `.All(ctx)` returns `[]T`, and a nil slice with any error, including one that ends the read after some rows arrived. Three more terminals round out the common reads:

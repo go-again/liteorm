@@ -110,6 +110,13 @@ Tag translation (a sample):
 | `CreateInBatches` / `Create(&slice)` sets every key | Not on MySQL/MariaDB: **the keys stay zero**. `Create` per row in a transaction when they are needed. |
 | `db.DB()` + `Ping()`, `Migrator().HasTable` | `db.Ping(ctx)`; `orm.IntrospectTables(ctx, db)`, `orm.IntrospectColumns(ctx, db, table)`. |
 | `gorm.Config{Logger: …}`: failed and slow statements on the console | `log/slog`, statements at `Debug` (`liteorm.WithLogger`), so failures aren't logged by default. `AutoMigrate`'s index notes are at `Info`/`Warn` and reach `slog.Default()`, standard error, without it. Log failed/slow ones from a `liteorm.WithObserver` (`ev.Err`, `ev.Duration`). |
+| `Where("email", v)` (equality shorthand) | `Where("email = ?", v)`. The bare name is sent as the whole condition and only the driver complains. |
+| `row := KV{Key: k}; db.First(&row)` adds the filled key as a condition | Nothing is read from a destination: `repo.Get(ctx, k)`. Search for `First(&x)` without a condition, since the ported read silently returns the first row of the table. |
+| `Clauses(clause.Locking{Strength: "UPDATE"})`, left out on SQLite | `query.Select[T](tx)….ForUpdate()`, a build error on SQLite: guard it with `tx.Dialect().Features().Has(dialect.FeatRowLocking)`. `Count` and `Exists` take no lock. |
+| `Clauses(clause.Returning{})` on `Update`/`Delete` | `query.Update[T]…Returning(ctx)` / `query.Delete[T]…Returning(ctx)` return the rows. |
+| `Find(&us)` with no rows is `[]` in JSON | A nil slice, `null`. Set `[]T{}` where a client sees it. |
+| `BeforeCreate` on an embedded base struct (a UUID key) | **Never called, silently.** Declare the hook on each model and call an ordinary method of the base. |
+| A base query kept in a variable and extended per read | `query.Select` builders are changed in place, so conditions pile up. Build each from a function; `orm.Repo` views are copies. |
 | Lazy association loading | None. Call `orm.Load[P,C](ctx, sess, parents, "Field")` explicitly — it's N+1-safe (one query per call). |
 | `Preload("A").Preload("B")` | Separate `orm.Load` calls; for a nested path use `orm.LoadPath(ctx, sess, roots, "A.B")` (or `Preloader.With("A.B")`) — one batched query per segment. |
 | `Preload("A.B", func(db) { return db.Order(…).Where(…) })` | `orm.NewPreloader[P](sess).With("A.B", orm.LoadOrderBy("rank"), orm.LoadWhere("…", v)).Load(ctx, parents)`: the options apply to the last level, so an order of `A` is a `With("A", …)` of its own. Works for many-to-many too. |

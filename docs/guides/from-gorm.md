@@ -13,6 +13,11 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `db.Where("age > ?", n)` | `.Where("age > ?", n)` (raw) · or `.Filter(query.Col[int]("age").Gt(n))` (typed) |
 | `db.Where("id IN ?", ids)` | `.Where("id IN ?", ids)` · or `.Filter(query.Col[int64]("id").In(ids...))` (typed) |
 | `db.Where(&User{Admin: true})` | `.Filter(query.Col[bool]("admin").Eq(true))`: there is no [struct condition](#whats-different-and-why) |
+| `db.Where("email", v)` | `.Where("email = ?", v)`: a condition is written in full, and a column name alone reaches the database as it is |
+| `db.First(&u)` where `u.ID` is set | `repo.Get(ctx, u.ID)`: gorm adds the key of the struct as a condition, LiteORM reads nothing from a destination |
+| `db.Limit(1).Find(&u)`, no error when there is none | `repo.Limit(1).Find(ctx)` and `len`, or `First` and `errors.Is(err, liteorm.ErrNoRows)` |
+| `db.Select("id", "name").First(&u)` | `query.Select[User](db).Project("id", "name").First(ctx)` |
+| `db.Table("user_groups").Where(…).Scan(&rows)` | `query.Raw[Row](ctx, db, …)`, or a struct for the table with a `TableName()` |
 | `db.Pluck("email", &out)` | `query.Pluck(ctx, query.Select[User](db), query.Col[string]("email"))` |
 | `db.Updates(values)` | `repo.Update(ctx, &v)` · partial: `repo.Updates(ctx, &v, "col", ...)` |
 | `db.Model(&User{}).Where("1 = 1").Update("nick", nil)` | `query.Update[User](db).Set(query.Col[*string]("nick").ToNull()).Where("1 = 1").Exec(ctx)` |
@@ -20,10 +25,14 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `db.Where("order_id = ?", id).Delete(&Item{})` | `orm.NewRepo[Item](db).Where("order_id = ?", id).DeleteMatching(ctx)`, a soft delete on a soft-delete model; with `Unscoped()`, `query.Delete[Item](db).Where("order_id = ?", id).Exec(ctx)` |
 | `db.Unscoped().Delete(&u)` | `repo.ForceDelete(ctx, &u)` |
 | `db.Unscoped().Find(&us)` | `repo.IncludeDeleted().Find(ctx)` |
+| `db.Clauses(clause.Returning{}).Where("used = ?", false).Delete(&tokens)` | `query.Delete[Token](db).Where("used = ?", false).Returning(ctx)`, which gives the rows; `query.Update` has it too |
+| `db.Clauses(clause.Locking{Strength: "UPDATE"})` | `.ForUpdate()` of the `query` builder, or `.ForShare()`; [an error on SQLite](concurrency.md#code-that-also-runs-on-sqlite), where gorm leaves it out |
 | (un-delete by hand) | `repo.Restore(ctx, &u)` |
 | `db.FirstOrCreate` / `FirstOrInit` | `repo.FirstOrCreate(ctx, &v, conds...)` / `repo.FirstOrInit(ctx, &v, conds...)` |
+| `db.Where(cond).Assign(values).FirstOrCreate(&v)` | `repo.Upsert(ctx, &v, query.OnConflict("col").DoUpdate("a"))` when `cond` is a unique key; otherwise `FirstOrCreate` and `Updates` in a transaction |
 | `clause.OnConflict{...}` upsert | `repo.Upsert(ctx, &v, query.OnConflict("col").DoUpdate("a", "b"))`; of a slice, `repo.UpsertInBatches(ctx, vs, oc, n)`, which reads no keys back |
 | `clause.OnConflict{DoUpdates: clause.Assignments(map[string]any{"n": gorm.Expr("t.n + EXCLUDED.n")})}` | `n := query.Col[int64]("n")`, then `query.OnConflict("col").Set(n.ToExpr("? + ?", n, n.Proposed()))`, one form for every backend |
+| `db.Omit(clause.Associations).Save(&u)` / `Omit("Posts")` on an update | `repo.Update(ctx, &u)`: an update never writes a relation. An insert of a struct with a filled relation takes `repo.Omit("Posts").Create(ctx, &u)` |
 | `db.Preload("Posts")` | `orm.Load[User, Post](ctx, db, users, "Posts")` (one query, N+1-safe) |
 | `db.Preload("Posts", func(db *gorm.DB) *gorm.DB { return db.Order("rank") })` | `orm.Load[User, Post](ctx, db, users, "Posts", orm.LoadOrderBy("rank"))` |
 | `db.Preload("A", byRank).Preload("A.B", byRank)` | `orm.NewPreloader[User](db).With("A", orm.LoadOrderBy("rank")).With("A.B", orm.LoadOrderBy("rank")).Load(ctx, users)` |
@@ -54,6 +63,9 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 - **Relations join on the columns gorm joins on**, also when a has-one and a belongs-to are both possible, for every relation field with a `gorm:` tag and all of them under `orm.GormNaming`; see [relations read as gorm reads them](associations.md#relations-read-as-gorm-reads-them). An untagged relation field under LiteORM's native naming follows [its own order](conventions.md#foreign-key-naming), which prefers the belongs-to. Three things stay different: LiteORM joins on one column, so a `foreignKey:A,B` is an error; where several rows match a has-one it takes the first the database returns, where gorm keeps the last; and both keys must hold the same kind of value, so an `OwnerID string` that refers to a `uint` key, which gorm converts, is an error.
 - **Eager loading is explicit and N+1-safe.** There's no lazy loading; you call `orm.Load`/`LoadPath` for exactly the relations you want, and each is one batched query (the test suite asserts the query count). Touching an unloaded relation field gives the zero value, never a hidden query. The condition or order of a nested preload applies to the last level of its path, as in gorm; see [ordering each level](associations.md#ordering-each-level).
 - **Reads return values.** `Get` returns a `T` and `Find` a `[]T`; there is no destination to pass and no `[]*T`. Where the program works with pointers, take the address of an element, `&users[i]`. `Get` of a missing row is `ErrNoRows`, not an empty struct.
+- **No rows is a nil slice.** gorm fills the slice it is given, so an empty result is `[]` in JSON; `Find` and `All` return nil, which is `null`. Set an empty slice where a client expects `[]`. A relation field that `orm.Load` fills with no rows is an empty slice.
+- **A hook on an embedded base struct doesn't run.** gorm calls the `BeforeCreate` a model gets from its base. In LiteORM a hook's event is typed for the model, so each model declares its own; see [hooks](hooks.md#which-verbs-fire-which-hooks).
+- **A `query` builder is changed by the methods called on it.** A builder that was filtered for one read keeps the filter for the next; build each [from a function](query-reading.md#one-builder-several-queries). The views of a repository are copies.
 - **A condition names its columns.** gorm turns `Where(&User{Admin: true})` into a filter on the fields that are set, and silently leaves out one that is `false`, `0` or `""`. LiteORM has no condition by struct or map. Write a typed predicate for each column, in which a zero value counts like any other: `Filter(query.Col[bool]("admin").Eq(false))`. For filters that are optional, collect the ones you need in a `[]query.Predicate` and pass it as `Filter(preds...)`; an empty one matches every row.
 - **Keyed `Update`/`Delete` return `ErrNoRows` on no match.** Updating a missing or out-of-scope (soft-deleted) row is `liteorm.ErrNoRows`, not a silent success — so a no-op is something you can detect. (gorm reports `RowsAffected` instead.) Reach a soft-deleted row on purpose with `IncludeDeleted()`.
 - **Deleting by condition runs no hooks.** `repo.Where(…).DeleteMatching(ctx)` sets `deleted_at` on a soft-delete model, as gorm's `Where(…).Delete(&Item{})` does, but calls no `BeforeDelete` or `AfterDelete`, which gorm calls once with the struct you pass. `query.Delete` is gorm's `Unscoped()` delete: the rows are gone for good.
