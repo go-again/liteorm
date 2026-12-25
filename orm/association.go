@@ -306,8 +306,8 @@ func (a *Association[P, C]) detachSet() []sqlgen.SetClause {
 // returned before anything is written. For has-many and has-one it also sets the
 // foreign key on the target structs; a foreign-key field whose type cannot hold
 // the owner's key is an error, again before anything is written. A write that
-// takes several statements (one per many-to-many link, or a has-many key list
-// longer than one statement can bind) runs in one transaction on a *liteorm.DB,
+// takes several statements (more links than one statement can bind, or one for each
+// many-to-many link on SQL Server) runs in one transaction on a *liteorm.DB,
 // so a rejected link leaves none of them.
 func (a *Association[P, C]) Append(ctx context.Context, targets ...*C) error {
 	return a.link(ctx, "Append", targets)

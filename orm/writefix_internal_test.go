@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"liteorm.org/dialect"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -264,6 +265,41 @@ func TestAssociationLinkRejectsZeroKeyOwner(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Several links take one statement, except to insert them on SQL Server, where a MERGE
+// fails when two of its rows have a key the server holds equal.
+func TestLinkStatements(t *testing.T) {
+	ctx := t.Context()
+	owner := &asOwner{ID: 1}
+	tags := []*asTag{{ID: 5}, {ID: 6}, {ID: 7}}
+	for _, c := range []struct {
+		d            dialect.Dialect
+		attach, link string
+		inserts      int
+	}{
+		{sqlgen.SQLite, `VALUES (?, ?), (?, ?), (?, ?) ON CONFLICT`, `IN (?, ?, ?)`, 1},
+		{sqlgen.Postgres, `VALUES ($1, $2), ($3, $4), ($5, $6) ON CONFLICT`, `IN ($2, $3, $4)`, 1},
+		{sqlgen.MySQL, `VALUES (?, ?), (?, ?), (?, ?) ON DUPLICATE KEY`, `IN (?, ?, ?)`, 1},
+		{sqlgen.MSSQL, `USING (VALUES (@p1, @p2)) AS src`, `IN (@p2, @p3, @p4)`, 3},
+	} {
+		t.Run(c.d.Name(), func(t *testing.T) {
+			rec := &recordSession{d: c.d}
+			if err := Attach(ctx, rec, "Tags", owner, tags...); err != nil {
+				t.Fatal(err)
+			}
+			if len(rec.stmts) != c.inserts || !strings.Contains(rec.stmts[0], c.attach) {
+				t.Errorf("Attach ran %q, want %d with %q", rec.stmts, c.inserts, c.attach)
+			}
+			rec = &recordSession{d: c.d}
+			if err := Detach(ctx, rec, "Tags", owner, tags...); err != nil {
+				t.Fatal(err)
+			}
+			if len(rec.stmts) != 1 || !strings.Contains(rec.stmts[0], c.link) {
+				t.Errorf("Detach ran %q, want one with %q", rec.stmts, c.link)
+			}
+		})
 	}
 }
 

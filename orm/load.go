@@ -225,10 +225,10 @@ func m2mLink[P any, C any](sess liteorm.Session, field string) (rel *Relation, o
 // table needs a primary key or unique constraint over those two columns, which
 // AutoMigrate creates. Both sides must already exist: a nil or zero-key owner, or
 // a nil or zero-key target (named by its position), is an error returned before
-// any link is inserted. Each link is one statement; on a *liteorm.DB several
-// links are inserted in one transaction, so a rejected link leaves none of them.
-// On any other session, such as a transaction, the enclosing transaction decides
-// what a failure undoes.
+// any link is inserted. The links are inserted with multi-row statements, or with
+// one statement each on SQL Server; on a *liteorm.DB several statements run in one
+// transaction, so a rejected link leaves none of them. On any other session, such
+// as a transaction, the enclosing transaction decides what a failure undoes.
 func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field string, owner *P, targets ...*C) error {
 	rel, okField, tkField, d, err := m2mLink[P, C](sess, field)
 	if err != nil {
@@ -250,9 +250,10 @@ func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 	if err != nil {
 		return err
 	}
-	return atomically(ctx, sess, len(keys) > 1, func(sess liteorm.Session) error {
-		for _, key := range keys {
-			if err := insertLink(ctx, sess, rel, owners[0], key); err != nil {
+	size := linksPerInsert(d, len(keys))
+	return atomically(ctx, sess, len(keys) > size, func(sess liteorm.Session) error {
+		for chunk := range slices.Chunk(keys, size) {
+			if err := insertLinks(ctx, sess, rel, owners[0], chunk); err != nil {
 				return err
 			}
 		}
@@ -260,15 +261,28 @@ func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 	})
 }
 
-// insertLink inserts the row of the many-to-many relation rel that links the keys owner
-// and target, unless there is one.
-func insertLink(ctx context.Context, sess liteorm.Session, rel *Relation, owner, target any) error {
+// linksPerInsert is how many of total links one insertLinks call takes on d. It is one
+// where the insert is a MERGE, which fails when two of its rows have a key the server
+// holds equal, such as two spellings under a case-insensitive collation.
+func linksPerInsert(d dialect.Dialect, total int) int {
+	if d.Features().Has(dialect.FeatMerge) {
+		return 1
+	}
+	return sqlgen.RowsPerInsert(d, 0, total, 2)
+}
+
+// insertLinks inserts the rows of the many-to-many relation rel that link the key owner
+// to each of targets, except those that exist.
+func insertLinks(ctx context.Context, sess liteorm.Session, rel *Relation, owner any, targets []any) error {
 	cols := []string{rel.OwnerFK, rel.TargetFK}
 	ins := sqlgen.Insert{
 		Table:      rel.JoinTable,
 		Columns:    cols,
-		Rows:       [][]any{{owner, target}},
+		Rows:       make([][]any, len(targets)),
 		OnConflict: &sqlgen.Conflict{Columns: cols, Action: sqlgen.ConflictDoNothing},
+	}
+	for i, target := range targets {
+		ins.Rows[i] = []any{owner, target}
 	}
 	q, args, err := ins.Build(sess.Dialect())
 	if err != nil {
@@ -280,8 +294,8 @@ func insertLink(ctx context.Context, sess liteorm.Session, rel *Relation, owner,
 
 // Detach removes many-to-many links from owner to each target. Removing a link
 // that does not exist is a no-op. A nil owner, or a nil target (named by its
-// position), is an error returned before any link is removed. Several links are
-// removed in one transaction on a *liteorm.DB, as Attach inserts them.
+// position), is an error returned before any link is removed. More links than one
+// statement can bind are removed in one transaction on a *liteorm.DB.
 func Detach[P any, C any](ctx context.Context, sess liteorm.Session, field string, owner *P, targets ...*C) error {
 	rel, okField, tkField, d, err := m2mLink[P, C](sess, field)
 	if err != nil {
@@ -302,13 +316,14 @@ func Detach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 	if err != nil {
 		return err
 	}
-	ofk := string(d.QuoteIdent(nil, rel.OwnerFK))
-	tfk := string(d.QuoteIdent(nil, rel.TargetFK))
-	return atomically(ctx, sess, len(keys) > 1, func(sess liteorm.Session) error {
-		for _, tk := range keys {
-			del := sqlgen.Delete{Table: rel.JoinTable, Where: []sqlgen.Expr{
-				{SQL: ofk + " = ? AND " + tfk + " = ?", Args: []any{owners[0], tk}},
-			}}
+	owned := sqlgen.Expr{SQL: string(d.QuoteIdent(nil, rel.OwnerFK)) + " = ?", Args: owners}
+	size := inListChunk(len(owners))
+	return atomically(ctx, sess, len(keys) > size, func(sess liteorm.Session) error {
+		for chunk := range slices.Chunk(keys, size) {
+			del := sqlgen.Delete{
+				Table: rel.JoinTable,
+				Where: []sqlgen.Expr{owned, {SQL: inClause(d, rel.TargetFK, len(chunk)), Args: chunk}},
+			}
 			q, args, err := del.Build(d)
 			if err != nil {
 				return err

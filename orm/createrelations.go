@@ -412,8 +412,9 @@ func (g *graphInsert) link(ctx context.Context, l *graphLink, inserted map[struc
 	if err != nil {
 		return g.errf(l.owner.path+"."+l.rel.GoName, "%w", err)
 	}
+	// One statement a link, so the error can name the one the database rejects.
 	for i, key := range stored {
-		if err := insertLink(ctx, g.sess, l.rel, owner[0], key); err != nil {
+		if err := insertLinks(ctx, g.sess, l.rel, owner[0], []any{key}); err != nil {
 			return g.errf(l.paths[i], "%w", err)
 		}
 	}

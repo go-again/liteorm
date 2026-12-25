@@ -192,6 +192,7 @@ func ormWriteScenarios(t *testing.T, db *liteorm.DB) {
 	}
 	t.Run("UpsertWritesRepoColumns", func(t *testing.T) { upsertWritesRepoColumns(t, db) })
 	t.Run("AttachExistingLinkInTransaction", func(t *testing.T) { attachExistingLinkInTransaction(t, db) })
+	t.Run("ManyLinksInOneCall", func(t *testing.T) { manyLinksInOneCall(t, db) })
 	t.Run("ReplaceIsAtomic", func(t *testing.T) { replaceIsAtomic(t, db) })
 	t.Run("ManyToManyLinkIsAtomic", func(t *testing.T) { manyToManyLinkIsAtomic(t, db) })
 	t.Run("CreateInBatchesBindLimit", func(t *testing.T) { createInBatchesBindLimit(t, db) })
@@ -267,6 +268,55 @@ func attachExistingLinkInTransaction(t *testing.T, db *liteorm.DB) {
 	if n, err := a.Count(ctx); err != nil || n != 1 {
 		t.Errorf("links = %d, %v; want 1", n, err)
 	}
+}
+
+// manyLinksInOneCall links and unlinks more targets than one statement can bind on some
+// backends, one of them linked before and one given twice.
+func manyLinksInOneCall(t *testing.T, db *liteorm.DB) {
+	ctx := t.Context()
+	p := &WrPost{Title: "many links"}
+	create(t, db, p)
+	rows := make([]*WrTag, 2100)
+	for i := range rows {
+		rows[i] = &WrTag{Name: fmt.Sprintf("many%d", i)}
+	}
+	if err := orm.NewRepo[WrTag](db).CreateInBatches(ctx, rows, 0); err != nil {
+		t.Fatal(err)
+	}
+	// MySQL reports no keys for a multi-row insert.
+	read, err := query.Select[WrTag](db).Where("name LIKE ?", "many%").All(ctx)
+	if err != nil || len(read) != len(rows) {
+		t.Fatalf("read %d tags, %v; want %d", len(read), err, len(rows))
+	}
+	tags := make([]*WrTag, len(read))
+	for i := range read {
+		tags[i] = &read[i]
+	}
+	a, err := orm.Assoc[WrPost, WrTag](db, "Tags", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func(what string, want int64) {
+		t.Helper()
+		if n, err := a.Count(ctx); err != nil || n != want {
+			t.Errorf("links after %s = %d, %v; want %d", what, n, err, want)
+		}
+	}
+	if err := a.Append(ctx, tags[7]); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Append(ctx, append(slices.Clone(tags), tags[3])...); err != nil {
+		t.Fatal(err)
+	}
+	count("Append", 2100)
+	if err := a.Delete(ctx, append(slices.Clone(tags[:2000]), tags[3])...); err != nil {
+		t.Fatal(err)
+	}
+	count("Delete", 100)
+	if err := a.Replace(ctx, tags[1000:]...); err != nil {
+		t.Fatal(err)
+	}
+	count("Replace", 1100)
 }
 
 func replaceIsAtomic(t *testing.T, db *liteorm.DB) {
