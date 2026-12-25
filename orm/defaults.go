@@ -292,38 +292,73 @@ func (u upsert) stamped(d dialect.Dialect, s *Schema, now time.Time) (upsert, er
 	return u, nil
 }
 
+// rowWrite is what an insert did with a row. The zero value stands for a row that is in
+// the table under the key its model has.
+type rowWrite struct {
+	// skipped says that the insert wrote nothing, since the row conflicts with another.
+	// Without upsert.ifAbsent it is known only for a model with a hook-synced sidecar.
+	skipped bool
+	key     reflect.Value // the row's key when it may differ from the model's, else invalid
+}
+
 // insertRow inserts the row w of the model value rv and reads back what the server gave
-// it: the generated key and the columns the insert left to their defaults. It returns
-// false when it skipped the row because u.ifAbsent is set.
-func insertRow(ctx context.Context, sess liteorm.Session, s *Schema, rv reflect.Value, w insertValues, u upsert) (stored bool, err error) {
+// it: the generated key and the columns the insert left to their defaults.
+func insertRow(ctx context.Context, sess liteorm.Session, s *Schema, rv reflect.Value, w insertValues, u upsert) (rowWrite, error) {
 	ins := sqlgen.Insert{Table: s.Table, Columns: w.cols, Rows: [][]any{w.vals}, Unset: w.unset, OnConflict: u.without(w.unset)}
-	if u.ifAbsent {
-		stored, err = capture.InsertValueIfAbsent(ctx, sess, ins, rv)
-	} else {
-		stored, err = true, capture.InsertValue(ctx, sess, ins, rv)
-	}
-	if err != nil || !stored {
-		return false, err
+	synced := ins.OnConflict != nil && hookSynced(s, sess.Dialect())
+	switch {
+	case u.ifAbsent || synced && ins.OnConflict.Action == sqlgen.ConflictDoNothing:
+		stored, err := capture.InsertValueIfAbsent(ctx, sess, ins, rv)
+		if err != nil || !stored {
+			return rowWrite{skipped: true}, err
+		}
+	case synced:
+		return upsertIndexed(ctx, sess, s, rv, ins)
+	default:
+		if err := capture.InsertValue(ctx, sess, ins, rv); err != nil {
+			return rowWrite{}, err
+		}
 	}
 	computed := filterCols(w.unset, func(c string) bool { return s.PK == nil || !s.PK.AutoIncrement || c != s.PK.Column })
 	mayBeSkipped := !u.ifAbsent && ins.OnConflict != nil && ins.OnConflict.Action == sqlgen.ConflictDoNothing
 	if len(computed) == 0 || mayBeSkipped || capture.ReturnsWrittenRows(sess.Dialect()) {
-		return true, nil
+		return rowWrite{}, nil
 	}
-	return true, readDefaults(ctx, sess, s, rv, computed)
+	return rowWrite{}, readDefaults(ctx, sess, s, rv, computed)
+}
+
+// upsertIndexed runs ins, an upsert of rv that updates the row it conflicts with, and
+// finds the key a search sidecar needs. After a conflict on other columns than the key,
+// the row's key isn't the one the caller assigned, which rv keeps.
+func upsertIndexed(ctx context.Context, sess liteorm.Session, s *Schema, rv reflect.Value, ins sqlgen.Insert) (rowWrite, error) {
+	fv, err := rv.FieldByIndexErr(s.PK.Index)
+	if s.PK.AutoIncrement || err != nil {
+		written, err := capture.UpsertValue(ctx, sess, ins, rv)
+		return rowWrite{skipped: !written}, err
+	}
+	assigned, key := reflect.New(fv.Type()).Elem(), reflect.New(fv.Type()).Elem()
+	assigned.Set(fv)
+	written, err := capture.UpsertValue(ctx, sess, ins, rv, s.PK.Column)
+	key.Set(fv)
+	fv.Set(assigned)
+	return rowWrite{skipped: !written, key: key}, err
 }
 
 // insertRows inserts the rows of vs in order, consecutive ones that write the same
-// columns in one statement. With u it updates the rows they conflict with, one
-// statement for each row when a search sidecar needs the keys.
-func (r *Repo[T]) insertRows(ctx context.Context, s *Schema, vs []*T, rows []insertValues, u upsert) error {
+// columns in one statement. With u it updates the rows they conflict with, or skips
+// them, one statement for each row when a search sidecar needs to know which. Only then
+// it returns what became of each row; nil says that all are in the table under the keys
+// of vs, as far as a sidecar is concerned.
+func (r *Repo[T]) insertRows(ctx context.Context, s *Schema, vs []*T, rows []insertValues, u upsert) ([]rowWrite, error) {
 	if u.Conflict != nil && hookSynced(s, r.sess.Dialect()) {
+		writes := make([]rowWrite, len(vs))
 		for i, v := range vs {
-			if _, err := insertRow(ctx, r.sess, s, reflect.ValueOf(v).Elem(), rows[i], u); err != nil {
-				return err
+			var err error
+			if writes[i], err = insertRow(ctx, r.sess, s, reflect.ValueOf(v).Elem(), rows[i], u); err != nil {
+				return nil, err
 			}
 		}
-		return nil
+		return writes, nil
 	}
 	for start := 0; start < len(rows); {
 		w := rows[start]
@@ -336,9 +371,9 @@ func (r *Repo[T]) insertRows(ctx context.Context, s *Schema, vs []*T, rows []ins
 			ins.Rows = append(ins.Rows, row.vals)
 		}
 		if err := capture.InsertMany(ctx, r.sess, ins, vs[start:end]); err != nil {
-			return err
+			return nil, err
 		}
 		start = end
 	}
-	return nil
+	return nil, nil
 }

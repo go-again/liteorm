@@ -26,7 +26,9 @@ import (
 //     has no entry, and an entry whose row is gone is dropped.
 //   - A vector index kept in sync by hooks (its embedding is not stored on the
 //     base table) has nothing to rebuild from and is left as it is: it is
-//     filled by the ORM write path, so save the rows with their embeddings.
+//     filled by the ORM write path, so save the rows with their embeddings. To
+//     empty it first, drop it with orm.DropSearchIndexes and let AutoMigrate
+//     create it again.
 //
 // Rebuild runs in one transaction: on a *liteorm.DB it begins and commits its
 // own, and on a transaction it joins the caller's. It takes any SQLite session,

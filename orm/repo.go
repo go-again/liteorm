@@ -410,10 +410,11 @@ func (r *Repo[T]) insert(ctx context.Context, verb string, s *Schema, v *T, cols
 	if u, err = u.stamped(r.sess.Dialect(), s, now); err != nil {
 		return false, err
 	}
-	if stored, err = insertRow(ctx, r.sess, s, rv, w, u); err != nil || !stored {
+	row, err := insertRow(ctx, r.sess, s, rv, w, u)
+	if err != nil || u.ifAbsent && row.skipped {
 		return false, err
 	}
-	return true, fireAfterCreate(ctx, ev)
+	return true, fireAfterCreate(ctx, ev, row)
 }
 
 // Get fetches the row whose primary key equals the given key, or

@@ -53,8 +53,12 @@ func hookSynced(s *Schema, d dialect.Dialect) bool {
 // It is a no-op when the model declares no search indexes, the backend cannot
 // sync rows, the key is composite, or the embedding is empty (a partial write
 // that did not set it) — matching the "skip empty embeddings" behavior so a
-// keyless update never clobbers the sidecar with a zero vector.
-func syncSearchUpsert(ctx context.Context, sess liteorm.Session, mv reflect.Value) error {
+// keyless update never clobbers the sidecar with a zero vector. So it is when row says
+// that the write skipped mv, whose key and embedding aren't those of a row then.
+func syncSearchUpsert(ctx context.Context, sess liteorm.Session, mv reflect.Value, row rowWrite) error {
+	if row.skipped {
+		return nil
+	}
 	s, err := schemaOf(mv.Type())
 	if err != nil || len(s.SearchIndexes) == 0 || s.PK == nil {
 		return err
@@ -75,9 +79,11 @@ func syncSearchUpsert(ctx context.Context, sess liteorm.Session, mv reflect.Valu
 		if !emb.IsValid() || emb.Kind() != reflect.Slice || emb.Len() == 0 {
 			continue
 		}
-		kv, err := mv.FieldByIndexErr(s.PK.Index)
-		if err != nil {
-			continue // the key sits in a nil embedded pointer: no row to sync
+		kv := row.key
+		if !kv.IsValid() {
+			if kv, err = mv.FieldByIndexErr(s.PK.Index); err != nil {
+				continue // the key sits in a nil embedded pointer: no row to sync
+			}
 		}
 		key := kv.Interface()
 		stmts, err := rs.UpsertSearchRowSQL(spec, key, emb.Interface())

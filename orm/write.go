@@ -159,6 +159,11 @@ func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T
 // whatever Select or Omit say, so name an autoupdatetime column in DoUpdate to stamp it
 // too, or assign it a time with Set.
 //
+// A hook-synced search index (see SyncHooks) gets v's embedding under the key of the row
+// that was inserted or updated, also when v holds another key, as after a conflict on
+// another unique column. A row that DoNothing skips leaves the index as it is, though the
+// After hooks run for it.
+//
 // A nil v is an error, and so is a relation field that Create would refuse.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) error {
 	if err := nilModel("Upsert", v); err != nil {
@@ -194,7 +199,7 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 // the rows a statement returns don't say which element each belongs to. An element
 // keeps the key it has, also in its After hooks. A model with a hook-synced search
 // sidecar (see SyncHooks), which needs the keys, is upserted row by row, and gets
-// them.
+// them. As with Upsert, the elements that are skipped leave the sidecar as it is.
 //
 // No two elements of vs may have the same values in the conflict columns. SQLite,
 // MySQL and MariaDB treat such elements in turn, but Postgres refuses to update one
@@ -501,12 +506,17 @@ func (r *Repo[T]) insertBatches(ctx context.Context, verb string, s *Schema, col
 		if err != nil {
 			return err
 		}
-		if err := r.insertRows(ctx, s, batch, rows, u); err != nil {
+		writes, err := r.insertRows(ctx, s, batch, rows, u)
+		if err != nil {
 			return err
 		}
 
 		for i := range batch {
-			if err := fireAfterCreate(ctx, ops[i]); err != nil {
+			var row rowWrite
+			if writes != nil {
+				row = writes[i]
+			}
+			if err := fireAfterCreate(ctx, ops[i], row); err != nil {
 				return err
 			}
 		}

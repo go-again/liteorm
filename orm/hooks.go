@@ -366,7 +366,9 @@ func fireBeforeCreate[T any](ctx context.Context, ev *Event[T]) error {
 	return fire(ctx, h, hookBeforeCreate, ev, BeforeCreateHook[T].BeforeCreate)
 }
 
-func fireAfterCreate[T any](ctx context.Context, ev *Event[T]) error {
+// fireAfterCreate runs the hooks after the insert of ev.Model and then writes the search
+// sidecars of row, what the insert did.
+func fireAfterCreate[T any](ctx context.Context, ev *Event[T], row rowWrite) error {
 	h := hooksOf(reflect.TypeFor[T](), ev.Sess)
 	if err := fire(ctx, h, hookAfterCreate, ev, AfterCreateHook[T].AfterCreate); err != nil {
 		return err
@@ -374,7 +376,7 @@ func fireAfterCreate[T any](ctx context.Context, ev *Event[T]) error {
 	if err := fire(ctx, h, hookAfterSave, ev, AfterSaveHook[T].AfterSave); err != nil {
 		return err
 	}
-	return syncSearchUpsert(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem())
+	return syncSearchUpsert(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem(), row)
 }
 
 func fireBeforeUpdate[T any](ctx context.Context, ev *Event[T]) error {
@@ -393,7 +395,7 @@ func fireAfterUpdate[T any](ctx context.Context, ev *Event[T]) error {
 	if err := fire(ctx, h, hookAfterSave, ev, AfterSaveHook[T].AfterSave); err != nil {
 		return err
 	}
-	return syncSearchUpsert(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem())
+	return syncSearchUpsert(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem(), rowWrite{})
 }
 
 func fireBeforeDelete[T any](ctx context.Context, ev *Event[T]) error {

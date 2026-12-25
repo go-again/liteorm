@@ -41,6 +41,17 @@ func InsertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, r
 	return err
 }
 
+// UpsertValue is InsertValue for an insert that updates the row it conflicts with. It
+// reports whether the statement wrote a row, and reads the columns cols of that row back
+// into rv, also those that ins writes itself. A dialect that doesn't return written rows
+// does neither: there written is true.
+func UpsertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value, cols ...string) (written bool, err error) {
+	if !ReturnsWrittenRows(sess.Dialect()) {
+		return true, InsertValue(ctx, sess, ins, rv)
+	}
+	return insertValue(ctx, sess, ins, rv, true, cols...)
+}
+
 // InsertValueIfAbsent is InsertValue for an insert that skips a row which conflicts with
 // one in the table, whatever ins.OnConflict does with it. It reports whether the row was
 // stored, and is an error when the database doesn't tell.
@@ -149,14 +160,20 @@ func markColumn(t reflect.Type, ins sqlgen.Insert) string {
 
 // insertValue is InsertValue. With report it returns whether the statement stored a row,
 // as the statement itself says: on a dialect with OUTPUT the count of rows includes those
-// that triggers write, so there the row is read back.
-func insertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value, report bool) (stored bool, err error) {
+// that triggers write, so there the row is read back. The columns also are read back
+// beside the generated ones, where the dialect returns written rows.
+func insertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value, report bool, also ...string) (stored bool, err error) {
 	t, d := rv.Type(), sess.Dialect()
 	if err := scan.ModelErrorOf(t, d); err != nil {
 		return false, err
 	}
 	pk, hasPK := autoKey(t, &ins)
 	read := generated(ins, pk, hasPK)
+	for _, c := range also {
+		if !slices.Contains(read, c) {
+			read = append(slices.Clip(read), c)
+		}
+	}
 	count := report && len(read) == 0 && len(ins.Columns) > 0 && d.Features().Has(dialect.FeatOutput)
 	if count {
 		read = ins.Columns[:1]
