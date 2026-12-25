@@ -89,6 +89,9 @@ type isolatedTx struct {
 	ended bool
 }
 
+// Inner returns the transaction t adds the reset to (see pinned.Unwrap).
+func (t *isolatedTx) Inner() liteorm.Tx { return t.Tx }
+
 func (t *isolatedTx) Commit(ctx context.Context) error {
 	return t.end(func() error {
 		if err := t.ctx.Err(); err != nil {

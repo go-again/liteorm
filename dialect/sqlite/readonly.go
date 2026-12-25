@@ -75,6 +75,9 @@ type readOnlyTx struct {
 	ended bool
 }
 
+// Inner returns the transaction t adds the setting to (see SQLTx).
+func (t *readOnlyTx) Inner() liteorm.Tx { return t.Tx }
+
 func (t *readOnlyTx) Commit(ctx context.Context) error {
 	return t.end(func() error {
 		if err := t.ctx.Err(); err != nil {

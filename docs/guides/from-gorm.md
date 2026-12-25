@@ -51,6 +51,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `db.Transaction(fn, &sql.TxOptions{Isolation: sql.LevelSerializable})` | `liteorm.Transaction(ctx, db, fn, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable})` |
 | `func F(db *gorm.DB)`, called with a database or a transaction | `func F(ctx context.Context, db liteorm.Session)`, or `liteorm.Transactor` when `F` begins a transaction itself |
 | `tx.Transaction(fn)` in a transaction | `liteorm.Transaction(ctx, tx, fn)`: a savepoint, as in gorm; options there are an error, which gorm ignores |
+| `lib.Do(tx.Statement.ConnPool.(*sql.Tx))`, a library in the same transaction | `sqlTx, ok := mysql.SQLTx(tx)`, `postgres.Tx(tx)` for a `pgx.Tx`; see [one transaction with other code](transactions.md#one-transaction-with-other-code) |
 | `db.Raw(sql).Scan(&out)` | `query.Raw[T](ctx, db, sql, args...)` |
 | `db.Raw("… ?", v).Scan(&out)` / `db.Exec("… ?", v)` | `query.RawWithMarkers[T](ctx, db, "… ?", v)` / `query.ExecWithMarkers(ctx, db, "… ?", v)`: `?` on every backend, where `query.Raw` and `db.ExecContext` take the placeholders of the database, `$1` on Postgres |
 | `gorm.Config{NowFunc: now}` / `db.NowFunc()` | `liteorm.WithClock(now)` in `Open` / `db.Now()` (without a clock gorm uses local time, LiteORM UTC) |
@@ -124,6 +125,42 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 ```
 
 See [Transactions](transactions.md).
+
+### Package by package
+
+A large program needn't move in one step. Let LiteORM open the pool and open gorm on it, and a package that has moved can work in the transactions of one that hasn't:
+
+```go
+db, err := sqlite.Open(ctx, dsn)
+sqlDB, _ := sqlite.SQLDB(db)
+g, err := gorm.Open(&gormsqlite.Dialector{Conn: sqlDB}, &gorm.Config{})
+
+// lite returns the transaction that tx is in as one of db.
+func lite(db *liteorm.DB, tx *gorm.DB) (*liteorm.BoundTx, error) {
+	conn, ok := tx.Statement.ConnPool.(*sql.Tx)
+	if !ok {
+		return nil, fmt.Errorf("%T is no transaction", tx.Statement.ConnPool)
+	}
+	return sqlite.WrapTx(db, conn)
+}
+```
+
+Move the packages that others call first. Their functions take a `liteorm.Session` or a `liteorm.Transactor`, which is what they take at the end of the port too, and a caller on gorm passes `lite(db, tx)`:
+
+```go
+err := g.Transaction(func(tx *gorm.DB) error {
+	if err := tx.Create(&order).Error; err != nil {
+		return err
+	}
+	ltx, err := lite(db, tx)
+	if err != nil {
+		return err
+	}
+	return audit.Record(ctx, ltx, "ordered "+order.Item) // on LiteORM
+})
+```
+
+gorm still ends the transaction. The savepoint gorm opens for a nested `Transaction` and those of LiteORM nest. MySQL and SQL Server work the same way with their own `SQLDB` and `WrapTx`. On Postgres gorm goes through `database/sql` and LiteORM through pgx, so gorm needs a small pool type that begins its transactions with pgx; [`examples/withgorm`](../../examples/withgorm/) has it. There, only a transaction that gorm begins can be shared, so a package on LiteORM can't call one on gorm inside its own.
 
 ## Names: opening a gorm database
 

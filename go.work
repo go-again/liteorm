@@ -23,6 +23,7 @@ use (
 	./examples/query
 	./examples/search
 	./examples/vault
+	./examples/withgorm
 	./gen
 )
 

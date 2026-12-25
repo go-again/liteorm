@@ -507,6 +507,9 @@ func (t *txAdapter) end(ctx context.Context, finish func(context.Context) error)
 	conn := t.tx.Conn()
 	err := normalizeError(finish(ctx))
 	t.saves.End(t.n)
+	if errors.Is(err, sql.ErrTxDone) {
+		return err // ended through its pgx.Tx, whose connection may be in other use by now
+	}
 	if err != nil && t.n != 0 && !conn.IsClosed() && conn.PgConn().TxStatus() == 'I' {
 		return t.saves.Lose(liteorm.ErrTransactionLost, err)
 	}

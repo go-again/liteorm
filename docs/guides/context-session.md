@@ -19,7 +19,7 @@ type Session interface {
 Two concrete types satisfy it, and nothing else needs to:
 
 - `*liteorm.DB` — the primary handle a backend's `Open` returns (e.g. `sqlite.Open`). It runs each statement directly on the connection or pool.
-- `*liteorm.BoundTx` — a transaction, returned by `db.Begin(ctx)` or handed to your closure by `liteorm.Transaction`. It runs each statement inside that transaction, under the same logger and observers as the `DB` it came from.
+- `*liteorm.BoundTx` — a transaction, returned by `db.Begin(ctx)` or handed to your closure by `liteorm.Transaction`. It runs each statement inside that transaction, under the same logger and observers as the `DB` it came from. A transaction that other code began [becomes one too](transactions.md#one-transaction-with-other-code).
 
 Both the [`query`](query.md) and [`orm`](orm.md) front-ends take a `Session`, never a concrete `*DB`:
 

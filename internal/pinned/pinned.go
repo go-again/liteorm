@@ -152,3 +152,18 @@ func (t *tx) end(err error) error {
 	}
 	return err
 }
+
+// Inner returns the transaction t tracks.
+func (t *tx) Inner() liteorm.Tx { return t.Tx }
+
+// Unwrap returns the transaction in q: q, or what it holds when it is of a type that
+// adds something to another transaction, which has an Inner method.
+func Unwrap(q liteorm.Querier) liteorm.Querier {
+	for {
+		w, ok := q.(interface{ Inner() liteorm.Tx })
+		if !ok {
+			return q
+		}
+		q = w.Inner()
+	}
+}

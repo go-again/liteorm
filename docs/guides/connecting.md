@@ -291,6 +291,26 @@ if sqlDB, ok := mysql.SQLDB(db); ok {
 }
 ```
 
+### One pool for LiteORM and other libraries
+
+When another library works on the same database, let LiteORM open the pool and lend it. The program then has one connection limit to set, the other library gets connections with the settings LiteORM needs, and the two can [share a transaction](transactions.md#one-transaction-with-other-code). On SQLite it also keeps an in-memory database one database.
+
+A library that wants a `*sql.DB` on Postgres gets one made from the same pool:
+
+```go
+db, err := postgres.Open(ctx, dsn, liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 20}))
+if err != nil {
+	return err
+}
+defer db.Close()
+
+pool, _ := postgres.Pool(db)
+sqlDB := stdlib.OpenDBFromPool(pool) // github.com/jackc/pgx/v5/stdlib
+defer sqlDB.Close()                  // leaves the pool open
+```
+
+Leave the limits of that `*sql.DB` alone. It keeps no idle connections, so each one goes back to the pool after use, and an idle connection it did keep would be one that LiteORM can't have.
+
 ## Where to next
 
 - [Configuration](../reference/configuration.md) — every open-time option and its effect.

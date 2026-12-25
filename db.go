@@ -275,6 +275,10 @@ func (t *BoundTx) ExecContext(ctx context.Context, query string, args ...any) (R
 	return t.exec(ctx, t.tx, query, args)
 }
 
+// Querier exposes the backend's transaction, for a type assertion on what it can do
+// beyond the Tx contract, as DB.Querier does for the backend.
+func (t *BoundTx) Querier() Querier { return t.tx }
+
 // Begin opens a nested transaction (a savepoint), uniform across backends.
 func (t *BoundTx) Begin(ctx context.Context) (*BoundTx, error) {
 	inner, err := t.tx.Begin(ctx)
@@ -294,8 +298,9 @@ func (t *BoundTx) BeginTx(ctx context.Context, opts TxOptions) (*BoundTx, error)
 	return t.Begin(ctx)
 }
 
-// Commit commits the transaction (or releases the savepoint). On the transaction
-// Transaction passes to its callback it returns ErrManagedTransaction.
+// Commit commits the transaction (or releases the savepoint). On the transaction that
+// Transaction passes to its callback, and on one that other code began (see DB.WrapTx),
+// it does nothing but return an error that matches ErrManagedTransaction.
 func (t *BoundTx) Commit(ctx context.Context) error {
 	if t.managed != nil {
 		return t.managed.refuse()
@@ -303,8 +308,9 @@ func (t *BoundTx) Commit(ctx context.Context) error {
 	return t.tx.Commit(ctx)
 }
 
-// Rollback rolls back the transaction (or to the savepoint). On the transaction
-// Transaction passes to its callback it returns ErrManagedTransaction.
+// Rollback rolls back the transaction (or to the savepoint). On the transaction that
+// Transaction passes to its callback, and on one that other code began (see DB.WrapTx),
+// it does nothing but return an error that matches ErrManagedTransaction.
 func (t *BoundTx) Rollback(ctx context.Context) error {
 	if t.managed != nil {
 		return t.managed.refuse()

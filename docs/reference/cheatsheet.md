@@ -43,6 +43,8 @@ sp, err := tx.Begin(ctx)                                                        
 err = db.RunPinned(ctx, func(pinned *liteorm.DB) error { … })                   // several statements on one connection
 ```
 
+Share one with other code: `postgres.Tx(tx)` is LiteORM's as a `pgx.Tx`, `sqlite.SQLTx(tx)` · `mysql.SQLTx(tx)` · `mssql.SQLTx(tx)` as a `*sql.Tx`; `postgres.WrapTx(db, pgxTx)` and `WrapTx(db, sqlTx)` of the others make a `*BoundTx` of one that other code began. Whoever began it ends it. See [One transaction with other code](../guides/transactions.md#one-transaction-with-other-code).
+
 End a transaction you began with `Commit(ctx)` or `Rollback(ctx)`; the closure helpers end theirs. See [Transactions](../guides/transactions.md) and [Concurrency & locking](../guides/concurrency.md).
 
 ## Models
@@ -148,7 +150,7 @@ On Postgres: `postgres.Listen`, `postgres.Notify`, `postgres.Pool` (see [Postgre
 | `liteorm.ErrDeadlock` · `ErrSerialization` · `ErrLockTimeout` | contention: retry the transaction |
 | `liteorm.ErrReadOnly` · `ErrInvalidArgument` | a write that can't be accepted · a value the databases disagree on |
 | `liteorm.ErrPermission` · `ErrAuth` | the user may not do that · the server refused the login |
-| `liteorm.ErrManagedTransaction` | `Commit` or `Rollback` inside a `Transaction` function |
+| `liteorm.ErrManagedTransaction` | `Commit` or `Rollback` inside a `Transaction` function, or on a transaction made by `WrapTx` |
 | `liteorm.ErrUnsupported` | something the backend lacks; `ErrNoTransactions`, `ErrNoConnPinning`, `ErrNoPing` and `sqlite.ErrUnsupportedBackend` match it too |
 | `sql.ErrTxDone` · `sql.ErrConnDone` | a finished transaction · a released pinned handle |
 | `query.ErrUnfilteredWrite` | an `Update` or `Delete` builder, or `DeleteMatching`, with no filter |

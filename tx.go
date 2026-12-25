@@ -13,15 +13,39 @@ import (
 // callback, and by the helper itself when the callback called either and still
 // returned nil. The helper ends that transaction: return nil from the callback to
 // commit it, or an error to roll it back. A nested transaction the callback
-// begins on it is the callback's own to end.
+// begins on it is the callback's own to end. A transaction that other code began returns
+// an error that matches it too (see DB.WrapTx).
 var ErrManagedTransaction = errors.New("liteorm: the callback must not end its transaction: return nil to commit it or an error to roll it back")
 
-// managedTx records whether a Transaction callback tried to end its transaction.
-type managedTx struct{ refused bool }
+// managedTx marks a transaction that its holder must not end.
+type managedTx struct {
+	refused bool  // the holder has tried to
+	err     error // what it got
+}
 
 func (m *managedTx) refuse() error {
 	m.refused = true
-	return ErrManagedTransaction
+	return m.err
+}
+
+// errNotBegunHere is what Commit and Rollback return on a transaction WrapTx adapted. It
+// matches ErrManagedTransaction, whose text is about a callback.
+var errNotBegunHere error = notBegunHereError{}
+
+type notBegunHereError struct{}
+
+func (notBegunHereError) Error() string {
+	return "liteorm: the transaction was begun by other code: end it there"
+}
+
+func (notBegunHereError) Is(target error) bool { return target == ErrManagedTransaction }
+
+// WrapTx returns tx, a transaction of db's backend that other code began and will end, as
+// one of db: its statements are run, logged, observed and scanned as those of db are. Use
+// the WrapTx function of the backend's package, which takes the driver's transaction and
+// is made of this one.
+func (db *DB) WrapTx(tx Tx) *BoundTx {
+	return &BoundTx{handle: db.handle, tx: tx, managed: &managedTx{err: errNotBegunHere}}
 }
 
 // Transactor is a Session that can begin a transaction: a *DB, or a *BoundTx, whose
@@ -119,7 +143,7 @@ func TransactionValue[R any](ctx context.Context, db Transactor, fn func(tx *Bou
 		return zero, err
 	}
 	nested := db.nested()
-	managed := &managedTx{}
+	managed := &managedTx{err: ErrManagedTransaction}
 	tx := &BoundTx{handle: own.handle, tx: own.tx, managed: managed}
 	// fn may leave without returning: a panic, or runtime.Goexit (t.FailNow in a
 	// test). The deferred rollback covers both, so the transaction and its

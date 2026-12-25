@@ -11,6 +11,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"time"
 
@@ -564,8 +565,20 @@ func (s *savepointTx) release(ctx context.Context) error {
 		if _, err := s.tx.ExecContext(ctx, rel); err != nil {
 			return s.lost(ctx, err)
 		}
+	} else if err := done(s.tx); err != nil {
+		return err
 	}
 	s.saves.End(s.n)
+	return nil
+}
+
+// done returns sql.ErrTxDone when tx has been committed or rolled back, as code that has
+// the *sql.Tx may do, and sends nothing. A Stmt of no database is refused, but only by a
+// transaction that is open.
+func done(tx *sql.Tx) error {
+	if err := tx.StmtContext(context.Background(), &sql.Stmt{}).Close(); errors.Is(err, sql.ErrTxDone) {
+		return err
+	}
 	return nil
 }
 

@@ -129,6 +129,8 @@ Inside `Transaction`/`TransactionRetry` don't call `Commit` or `Rollback` on the
 
 Nested `tx.Begin(ctx)` opens a savepoint; `Rollback` undoes just that savepoint. Ending a savepoint also ends any opened after it; an ended handle returns an error matching `sql.ErrTxDone`. When the database has ended the whole transaction (a cancelled write on SQLite, a deadlock on MySQL), the nested one's error and every later one on the outer `tx` match `liteorm.ErrTransactionLost`: return it. You pick one front-end's `NewRepo`/`Select` per call but pass the same `tx` to both.
 
+Other code in the same transaction (sqlc, a job queue, another ORM): lend LiteORM's with `postgres.Tx(tx)` (a `pgx.Tx`) or `sqlite.SQLTx(tx)` / `mysql.SQLTx(tx)` / `mssql.SQLTx(tx)` (a `*sql.Tx`), or take theirs with `tx, err := postgres.WrapTx(db, pgxTx)` / `mysql.WrapTx(db, sqlTx)`, begun on the pool of `postgres.Pool(db)` / `mysql.SQLDB(db)`. Whoever began the transaction ends it: `Commit`/`Rollback` on a wrapped one return `liteorm.ErrManagedTransaction`, and `liteorm.Transaction` on it is a savepoint.
+
 ## Ordering and NULLs
 
 `OrderBy` takes typed terms in both front-ends: `query.Select[User](db).OrderBy(query.Asc(query.Col[string]("name")))` and `orm.NewRepo[User](db).OrderBy(query.Desc(query.Col[int64]("id")))`. NULL sorts as the smallest value on every backend (first under `Asc`, last under `Desc`); chain `.NullsFirst()` / `.NullsLast()` to choose. A raw `query.OrderExpr("...")` keeps the server's own NULL order.
