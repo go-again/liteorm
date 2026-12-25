@@ -155,7 +155,7 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	if ownerField.Codec != "" && ownerField.Codec == targetField.Codec {
 		norm = storedKey(ps, ownerField)
 	}
-	byKey, ownerVals, err := groupByOwnerKey(parents, ownerField, norm)
+	byKey, ownerVals, err := groupByOwnerKey(sess, parents, ownerField, norm)
 	if err != nil {
 		return nil, err
 	}
@@ -384,7 +384,7 @@ func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 		return nil, fmt.Errorf("orm: m2m relation %q has unresolved owner key %q", rel.GoName, rel.OwnerKey)
 	}
 	norm := storedKey(ps, ownerField)
-	byKey, ownerVals, err := groupByOwnerKey(parents, ownerField, norm)
+	byKey, ownerVals, err := groupByOwnerKey(sess, parents, ownerField, norm)
 	if err != nil {
 		return nil, err
 	}
@@ -418,13 +418,21 @@ func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 // one IN-clause argument per distinct key (preserving first-seen order). The
 // argument is the owner's field value itself, so the driver converts it exactly
 // as it would in any other bind.
-func groupByOwnerKey(parents []reflect.Value, ownerField *Field, norm normalizeKey) (map[any][]int, []any, error) {
+//
+// An owner whose key is NULL has no children, and is left out. Where sess reads a NULL
+// as the zero value, that is what a key of a nullable column looks like in a field that
+// can't hold a NULL, so a zero key is left out there too.
+func groupByOwnerKey(sess liteorm.Session, parents []reflect.Value, ownerField *Field, norm normalizeKey) (map[any][]int, []any, error) {
 	byKey := map[any][]int{}
 	var ownerVals []any
+	zeroIsNull := !ownerField.NotNull && scan.ModeFor(sess, scan.CheckNone).NullAsZero
 	for i, p := range parents {
 		fv, err := p.FieldByIndexErr(ownerField.Index)
 		if err != nil {
 			continue // the key sits in a nil embedded pointer
+		}
+		if zeroIsNull && fv.IsZero() {
+			continue
 		}
 		key, err := norm(fv)
 		if err != nil {

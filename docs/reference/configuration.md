@@ -103,6 +103,7 @@ db, err := sqlite.Open(ctx, "app.db", liteorm.WithNullAsZero(true))
 ```
 
 - It covers every read of whole rows on the DB, on its transactions and on its pinned handles, in both front-ends and in eager loads. Plain types, types named after them, times with a [`tz:` option](../guides/declaring-models.md#a-column-in-another-time-zone) and fields with a [codec](../guides/field-codecs.md) all read this way.
+- **A foreign key read this way points at nothing.** Loading a relation skips an owner whose key is zero, as it skips one whose key is `NULL`, unless the key column is a primary key or declared `notnull`.
 - The field is set, so a struct that is read into again keeps no older value.
 - A field that can hold `NULL` (a pointer, a slice, a map, a `sql.Null` type, another `Scanner`) reads as it does without the option.
 - A read of a single column, `Pluck` or `query.Raw[string]`, still fails on a `NULL` its type can't hold: read it into a pointer or a `sql.Null` type.

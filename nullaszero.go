@@ -15,6 +15,9 @@ package liteorm
 // tz: option and a field with a codec. The NULL itself is lost: an Update of the
 // whole struct then writes the zero value to the row.
 //
+// Loading a relation takes a zero key for the NULL it was read from, and looks up
+// nothing for it, unless the key's column is a primary key or declared not null.
+//
 // It covers the reads that WithStrictScan covers. A read of a single column (Pluck,
 // Raw of a scalar, an aggregate) has no field, and a NULL its type can't hold stays
 // an error there.

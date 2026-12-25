@@ -195,3 +195,94 @@ func TestNullAsZero(t *testing.T) {
 		})
 	}
 }
+
+type nzTeam struct {
+	ID   string `orm:"id,pk"`
+	Name string
+}
+
+func (nzTeam) TableName() string { return "nz_teams" }
+
+type nzPlayer struct {
+	ID     int64
+	TeamID string
+	Team   *nzTeam `orm:"fk:team_id"`
+	DeskID int64
+	Desk   *nzDesk
+}
+
+func (nzPlayer) TableName() string { return "nz_players" }
+
+type nzDesk struct {
+	ID    int64     `orm:"id,pk,noauto"`
+	Chair []nzChair `orm:"fk:desk_id"`
+}
+
+func (nzDesk) TableName() string { return "nz_desks" }
+
+type nzChair struct {
+	ID     int64
+	DeskID int64
+}
+
+func (nzChair) TableName() string { return "nz_chairs" }
+
+// TestNullAsZeroKey: a foreign key whose NULL was read as zero loads nothing. The zero
+// is not sent, which a column of UUIDs would refuse, and it finds no row whose key is
+// zero. The zero key of a primary key is a key.
+func TestNullAsZeroKey(t *testing.T) {
+	const team = "6f1d4b0e-8a57-4c52-9d0c-0d5f6a7b8c9d"
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			tables := []string{"nz_chairs", "nz_players", "nz_desks", "nz_teams"}
+			dropTables(t, b.db, tables...)
+			t.Cleanup(func() { dropTables(t, b.db, tables...) })
+			db := liteorm.New(b.db.Querier(), b.db.Dialect(), liteorm.WithNullAsZero(true))
+			if err := orm.AutoMigrateAll(ctx, db, []any{nzTeam{}, nzDesk{}, nzPlayer{}, nzChair{}}); err != nil {
+				t.Fatal(err)
+			}
+			if b.id == "postgres" {
+				for _, q := range []string{
+					"ALTER TABLE nz_teams ALTER COLUMN id TYPE uuid USING id::uuid",
+					"ALTER TABLE nz_players ALTER COLUMN team_id TYPE uuid USING team_id::uuid",
+				} {
+					if _, err := db.ExecContext(ctx, q); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			for _, q := range []string{
+				"INSERT INTO nz_teams (id, name) VALUES ('" + team + "', 'a')",
+				"INSERT INTO nz_desks (id) VALUES (0)",
+				"INSERT INTO nz_players (team_id, desk_id) VALUES ('" + team + "', NULL)",
+				"INSERT INTO nz_players (team_id, desk_id) VALUES (NULL, NULL)",
+				"INSERT INTO nz_chairs (desk_id) VALUES (0)",
+			} {
+				if _, err := db.ExecContext(ctx, q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			players, err := query.Select[nzPlayer](db).OrderBy(query.Asc(query.Col[int64]("id"))).All(ctx)
+			if err != nil || len(players) != 2 {
+				t.Fatalf("%+v, %v", players, err)
+			}
+			if err := orm.Load[nzPlayer, nzTeam](ctx, db, players, "Team"); err != nil {
+				t.Fatal(err)
+			}
+			if err := orm.LoadPath[nzPlayer](ctx, db, players, "Desk"); err != nil {
+				t.Fatal(err)
+			}
+			if p := players[0]; p.Team == nil || p.Team.Name != "a" || p.Desk != nil {
+				t.Errorf("the first player's team %+v, desk %+v", p.Team, p.Desk)
+			}
+			if p := players[1]; p.Team != nil || p.Desk != nil {
+				t.Errorf("the second player's team %+v, desk %+v", p.Team, p.Desk)
+			}
+			desks := []nzDesk{{}}
+			if err := orm.Load[nzDesk, nzChair](ctx, db, desks, "Chair"); err != nil || len(desks[0].Chair) != 1 {
+				t.Errorf("the chairs of desk 0: %+v, %v", desks[0].Chair, err)
+			}
+		})
+	}
+}
