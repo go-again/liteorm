@@ -141,7 +141,7 @@ func TestExpandListsNumbering(t *testing.T) {
 		Joins:  []sqlgen.Expr{raw("JOIN u ON u.k IN ?", []int{1, 2})},
 		Where:  []sqlgen.Expr{raw("a IN (?)", []int{3, 4}), {SQL: "b = ?", Args: []any{5}}},
 		Having: []sqlgen.Expr{raw("max(c) NOT IN ?", []int{6})}}
-	const want = `SELECT 1 FROM "t" JOIN u ON u.k IN ($1, $2) WHERE a IN ($3, $4) AND b = $5 HAVING max(c) NOT IN ($6)`
+	const want = `SELECT 1 FROM "t" JOIN u ON u.k IN ($1, $2) WHERE (a IN ($3, $4)) AND b = $5 HAVING max(c) NOT IN ($6)`
 	if q, args, err := s.Build(sqlgen.Postgres); err != nil || q != want || !reflect.DeepEqual(args, []any{1, 2, 3, 4, 5, 6}) {
 		t.Errorf("got %s %v, %v\nwant %s", q, args, err, want)
 	}

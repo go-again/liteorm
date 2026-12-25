@@ -22,7 +22,7 @@ users, err := query.Select[User](sess).
 | Clause | Method |
 | --- | --- |
 | Typed predicates (AND-joined) | `.Filter(preds...)` |
-| Raw predicate (escape hatch) | `.Where("col > ?", v)` |
+| Raw predicate (escape hatch) | `.Where("col > ?", v)`; one with an `OR` stays one condition next to others |
 | Distinct | `.Distinct()` |
 | Join (raw / typed) | `.Join(clause, args...)`, `.InnerJoin(table, on, args...)`, `.LeftJoin`, `.RightJoin`, `.FullJoin` (not MySQL), `.CrossJoin(table)` |
 | Group / having | `.GroupBy(exprs...)`, `.Having("frag", args...)` |

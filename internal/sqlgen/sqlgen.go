@@ -35,7 +35,8 @@ func (c Column) appendTo(b []byte, d dialect.Dialect) []byte {
 // The builder rewrites each "?" to the dialect's placeholder and appends args
 // in order — this is how a single "?"-based fragment renders as $n (pg) or
 // @pN (mssql). Raw says that the caller of a builder wrote it, so a list bound
-// after an IN is written out (see ExpandLists).
+// after an IN is written out (see ExpandLists), a comment it ends in is closed (see
+// CloseComment), and it is in parentheses where it is joined with other conditions.
 type Expr struct {
 	SQL  string
 	Args []any
@@ -303,7 +304,9 @@ func (s Select) appendCore(b []byte, args []any, d dialect.Dialect, n *int, lock
 
 // appendAndList renders "<keyword> a AND b AND …" for a list of bind-bearing
 // fragments, threading the shared placeholder counter. It is the single place
-// WHERE and HAVING clauses are assembled (for SELECT, UPDATE, and DELETE).
+// WHERE and HAVING clauses are assembled (for SELECT, UPDATE, and DELETE). A raw
+// fragment may hold an OR, which binds less tightly than the AND between two
+// conditions, so each one of several is in parentheses.
 func appendAndList(b []byte, d dialect.Dialect, keyword string, exprs []Expr, n *int, args []any) ([]byte, []any) {
 	if len(exprs) == 0 {
 		return b, args
@@ -313,7 +316,14 @@ func appendAndList(b []byte, d dialect.Dialect, keyword string, exprs []Expr, n 
 		if i > 0 {
 			b = append(b, " AND "...)
 		}
+		group := e.Raw && len(exprs) > 1
+		if group {
+			b = append(b, '(')
+		}
 		b, args = e.appendTo(b, args, d, n)
+		if group {
+			b = append(b, ')')
+		}
 	}
 	return b, args
 }

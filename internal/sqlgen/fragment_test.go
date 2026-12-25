@@ -206,3 +206,44 @@ func TestBuildRejectsNUL(t *testing.T) {
 		t.Errorf("a NUL in a bound value: %v", err)
 	}
 }
+
+// TestRawConditions: a raw condition is in parentheses next to another one and keeps its
+// text alone, and a comment that ends a raw fragment leaves out nothing after it.
+func TestRawConditions(t *testing.T) {
+	raw := func(frag string, args ...any) sqlgen.Expr {
+		return sqlgen.Expr{SQL: frag, Args: args, Raw: true}
+	}
+	own := sqlgen.Expr{SQL: "o = ?", Args: []any{9}}
+	or := raw("a = ? OR a = ?", 1, 2)
+	sel := func(where ...sqlgen.Expr) sqlgen.Select {
+		return sqlgen.Select{Table: "t", Projection: []string{"1"}, Where: where, OrderBy: []string{"a"}}
+	}
+	both := sqlgen.Select{Table: "t", Projection: []string{"1"}, Joins: []sqlgen.Expr{raw("JOIN u ON x = y -- u")},
+		Where: []sqlgen.Expr{own}, GroupBy: []string{"b -- each"}, Having: []sqlgen.Expr{or, raw("c IN ?", []int{3, 4})}}
+	for _, tc := range []struct {
+		name string
+		st   interface {
+			Build(dialect.Dialect) (string, []any, error)
+		}
+		d    dialect.Dialect
+		want string
+	}{
+		{"alone", sel(or), sqlgen.Postgres, `SELECT 1 FROM "t" WHERE a = $1 OR a = $2 ORDER BY a`},
+		{"first", sel(or, own), sqlgen.Postgres, `SELECT 1 FROM "t" WHERE (a = $1 OR a = $2) AND o = $3 ORDER BY a`},
+		{"last", sel(own, or), sqlgen.Postgres, `SELECT 1 FROM "t" WHERE o = $1 AND (a = $2 OR a = $3) ORDER BY a`},
+		{"two raw", sel(or, raw("b")), sqlgen.Postgres, `SELECT 1 FROM "t" WHERE (a = $1 OR a = $2) AND (b) ORDER BY a`},
+		{"every clause", both, sqlgen.Postgres, `SELECT 1 FROM "t" JOIN u ON x = y -- u` + "\n" + ` WHERE o = $1 GROUP BY b -- each` + "\n" + ` HAVING (a = $2 OR a = $3) AND (c IN ($4, $5))`},
+		{"update", sqlgen.Update{Table: "t", Set: []sqlgen.SetClause{{Column: "a", SQL: "1 -- one"}}, Where: []sqlgen.Expr{or, own}}, sqlgen.Postgres,
+			`UPDATE "t" SET "a" = 1 -- one` + "\n" + ` WHERE (a = $1 OR a = $2) AND o = $3`},
+		{"delete", sqlgen.Delete{Table: "t", Where: []sqlgen.Expr{or, own}}, sqlgen.Postgres, `DELETE FROM "t" WHERE (a = $1 OR a = $2) AND o = $3`},
+		{"comment", sel(raw("a -- b"), own), sqlgen.SQLite, `SELECT 1 FROM "t" WHERE (a -- b` + "\n" + `) AND o = ? ORDER BY a`},
+		{"comment alone", sel(raw("a -- b")), sqlgen.SQLite, `SELECT 1 FROM "t" WHERE a -- b` + "\n" + ` ORDER BY a`},
+		{"closed comments", sel(raw("a -- b\n"), raw("a /* b */")), sqlgen.SQLite, `SELECT 1 FROM "t" WHERE (a -- b` + "\n" + `) AND (a /* b */) ORDER BY a`},
+		{"hash comment", sel(raw("a # b")), sqlgen.MySQL, "SELECT 1 FROM `t` WHERE a # b\n ORDER BY a"},
+		{"hash operator", sel(raw("a # b")), sqlgen.Postgres, `SELECT 1 FROM "t" WHERE a # b ORDER BY a`},
+	} {
+		if q, _, err := tc.st.Build(tc.d); err != nil || q != tc.want {
+			t.Errorf("%s: %s, %v\nwant %s", tc.name, q, err, tc.want)
+		}
+	}
+}

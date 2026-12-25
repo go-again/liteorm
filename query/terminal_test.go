@@ -104,7 +104,7 @@ func TestTerminalsLeaveBuilderUnchanged(t *testing.T) {
 func TestTerminalStatements(t *testing.T) {
 	ctx := context.Background()
 	age := Col[int]("age")
-	const where = ` FROM "users" WHERE name <> $1 AND "age" > $2`
+	const where = ` FROM "users" WHERE (name <> $1) AND "age" > $2`
 	const tail = ` ORDER BY "age" ASC LIMIT 5 OFFSET 2`
 	scalar := func(v any) func(string, []any) *fakeRows {
 		return func(string, []any) *fakeRows { return &fakeRows{cols: []string{"v"}, data: [][]any{{v}}} }
@@ -140,7 +140,7 @@ func TestTerminalStatements(t *testing.T) {
 			`SELECT "age"` + where + tail, []int{4}},
 		{"PluckExpr", scalar(int64(9)), func(b *SelectBuilder[tuser]) (any, error) {
 			return PluckExpr[tuser, int](ctx, b, "age + ?", 1)
-		}, `SELECT age + $1 FROM "users" WHERE name <> $2 AND "age" > $3` + tail, []int{9}},
+		}, `SELECT age + $1 FROM "users" WHERE (name <> $2) AND "age" > $3` + tail, []int{9}},
 		{"Into", scalar(int64(11)), func(b *SelectBuilder[tuser]) (any, error) {
 			type agg struct{ V int }
 			r, err := Into[tuser, agg](ctx, b, SumAs(age, "v"))

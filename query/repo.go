@@ -258,9 +258,7 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 		return zero, fmt.Errorf("query: Get on %T needs %d primary-key value(s), got %d", zero, len(pks), len(keys))
 	}
 	q := Select[T](r.sess)
-	for _, e := range sqlgen.EqExprs(r.sess.Dialect(), pks, scan.MarkArgs[T](r.sess.Dialect(), pks, keys)) {
-		q = q.Where(e.SQL, e.Args...)
-	}
+	q.sel.Where = sqlgen.EqExprs(r.sess.Dialect(), pks, scan.MarkArgs[T](r.sess.Dialect(), pks, keys))
 	return q.First(ctx)
 }
 

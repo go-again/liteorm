@@ -65,7 +65,7 @@ mixed, err := query.Select[Product](db).
 	All(ctx)
 ```
 
-`query.Not(p)` negates a single predicate. Each group is parenthesized, so `query.Or(...)` stays atomic when it's `AND`-joined with your other conditions.
+`query.Not(p)` negates a single predicate. Each group is parenthesized, so `query.Or(...)` stays atomic when it's `AND`-joined with your other conditions. A raw `Where`, `Having` or `orm.LoadWhere` fragment stays one condition too: `Where("name = ? OR name = ?", a, b)` is put in parentheses next to any other condition, the soft-delete scope included.
 
 A list of predicates built at run time may be empty. `query.Or()` of nothing matches no row (it renders `1=0`), and `query.And()` of nothing matches every row (`1=1`), the identities of `OR` and `AND`, as `In()` of an empty list matches no row and `NotIn()` of one matches every row. An `Update` or `Delete` whose filters all match every row this way is refused like a WHERE-less write (see [writing data](query-writing.md#multi-row-update-and-delete)), so an empty filter list never rewrites the whole table.
 

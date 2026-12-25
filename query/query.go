@@ -76,7 +76,8 @@ func Select[T any](sess liteorm.Session) *SelectBuilder[T] {
 }
 
 // Where adds a raw AND-joined predicate; frag carries positional "?" markers.
-// It is the escape hatch; prefer Filter with typed Column predicates.
+// It is the escape hatch; prefer Filter with typed Column predicates. frag is one
+// condition also when it holds an OR: next to another condition it is in parentheses.
 //
 // In every raw fragment that takes args, a slice or array bound to the whole
 // right side of an IN, as in Where("id IN ?", ids), "id IN (?)" or either with
