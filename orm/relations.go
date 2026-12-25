@@ -136,6 +136,26 @@ func checkSharedKeys(s *Schema) error {
 	return nil
 }
 
+// checkKeyCodecs returns an error when the relation rel of s refers to a primary key with a
+// codec through a foreign key without that codec, which would hold another value than the
+// key does. The join table of a many-to-many relation stores both keys as their columns do.
+func checkKeyCodecs(s *Schema, rel *Relation) error {
+	if rel.Kind == RelManyToMany {
+		return nil
+	}
+	target := columnsOnly(rel.Target)
+	refModel, ref := s, s.fieldByColumn(rel.OwnerKey)
+	fkModel, fk := target, target.fieldByColumn(rel.TargetKey)
+	if rel.Kind == RelBelongsTo {
+		refModel, ref, fkModel, fk = fkModel, fk, refModel, ref
+	}
+	if ref == nil || fk == nil || !ref.PrimaryKey || ref.Codec == fk.Codec || ref.Codec == "" {
+		return nil
+	}
+	return fmt.Errorf("orm: %s.%s (%s %s): the key %s.%s is stored through codec %q, so its foreign key %s.%s needs codec:%s too",
+		s.Type.Name(), rel.GoName, rel.Kind, rel.Target.Name(), refModel.Type.Name(), ref.GoName, ref.Codec, fkModel.Type.Name(), fk.GoName, ref.Codec)
+}
+
 // inferPolymorphic builds a polymorphic has-many (slice) or has-one (non-slice)
 // relation: the target carries <name>_id + <name>_type columns, and loads/writes
 // constrain the type column to a constant (the owner's table name by default) so

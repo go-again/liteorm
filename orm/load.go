@@ -87,7 +87,8 @@ func buildLoadOpts(opts []LoadOption) loadOpts {
 // LoadIncludeDeleted is passed. Owner and related keys are matched by value, not
 // Go type: an int64 primary key matches a uint, int32, *uint, sql.NullInt16, or
 // sql.Null[int64] foreign key, a time.Time key matches by instant whatever its
-// location, and a nil or NULL key matches nothing.
+// location, a key with a codec by what the codec stores, and a nil or NULL key matches
+// nothing.
 //
 // Optional LoadWhere/LoadOrderBy options filter and order the loaded children
 // (still one query per chunk).
@@ -156,30 +157,31 @@ func m2mQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, opt
 const m2mKeyColumn = "__k"
 
 // scanM2M scans the rows of an m2mQuery into target elements and, alongside each,
-// its owner key. The key is scanned into a new value of the owner key's Go type
-// (keyType), not an untyped destination, so it compares by value with the
+// its owner key. The key is scanned into a new value of the type of the owner's key field,
+// through its codec if it has one, not an untyped destination, so it compares by value with the
 // owner's field whatever Go type the driver would otherwise pick for the column
 // (a Postgres uuid comes back as [16]byte, not the string the owner holds). Each
-// returned key is an addressable value of keyType, ready for relationKey. The
+// returned key is an addressable value of that type, ready for joinKey. The
 // target is read in mode.
-func scanM2M(rows liteorm.Rows, keyType, target reflect.Type, mode scan.Mode) ([]reflect.Value, reflect.Value, error) {
+func scanM2M(rows liteorm.Rows, owner reflect.Type, key *Field, target reflect.Type, mode scan.Mode) ([]reflect.Value, reflect.Value, error) {
 	cols, err := rows.Columns()
 	if err != nil {
 		_ = rows.Close()
 		return nil, reflect.Value{}, err
 	}
-	tr := &typedKeyRows{Rows: rows, idx: slices.Index(cols, m2mKeyColumn), typ: keyType}
+	tr := &typedKeyRows{Rows: rows, idx: slices.Index(cols, m2mKeyColumn), owner: owner, key: key}
 	_, items, err := scan.AllKeyedReflect(tr, m2mKeyColumn, target, mode)
 	return tr.keys, items, err
 }
 
-// typedKeyRows wraps rows so the column at idx scans into a new value of typ;
-// the scanned values collect in keys, one per row.
+// typedKeyRows wraps rows so the column at idx scans into a new value of the type of key, a
+// field of the struct type owner; the scanned values collect in keys, one per row.
 type typedKeyRows struct {
 	liteorm.Rows
-	idx  int
-	typ  reflect.Type
-	keys []reflect.Value
+	idx   int
+	owner reflect.Type
+	key   *Field
+	keys  []reflect.Value
 }
 
 func (r *typedKeyRows) Scan(dest ...any) error {
@@ -187,12 +189,12 @@ func (r *typedKeyRows) Scan(dest ...any) error {
 		return r.Rows.Scan(dest...)
 	}
 	untyped := dest[r.idx]
-	key := reflect.New(r.typ)
-	dest[r.idx] = key.Interface()
+	key := reflect.New(r.key.goType).Elem()
+	dest[r.idx] = scan.KeyDest(r.owner, r.key.Column, key)
 	err := r.Rows.Scan(dest...)
 	dest[r.idx] = untyped
 	if err == nil {
-		r.keys = append(r.keys, key.Elem())
+		r.keys = append(r.keys, key)
 	}
 	return err
 }
@@ -243,7 +245,10 @@ func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 	if err != nil {
 		return err
 	}
-	owners, keys := markLink[P, C](d, rel, ownerKey, keys)
+	owners, keys, err := storedLink[P, C](d, rel, ownerKey, keys)
+	if err != nil {
+		return err
+	}
 	return atomically(ctx, sess, len(keys) > 1, func(sess liteorm.Session) error {
 		for _, key := range keys {
 			if err := insertLink(ctx, sess, rel, owners[0], key); err != nil {
@@ -292,7 +297,10 @@ func Detach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 	for i, tgt := range targets {
 		keys[i] = reflect.ValueOf(tgt).Elem().FieldByIndex(tkField.Index).Interface()
 	}
-	owners, keys := markLink[P, C](d, rel, reflect.ValueOf(owner).Elem().FieldByIndex(okField.Index).Interface(), keys)
+	owners, keys, err := storedLink[P, C](d, rel, reflect.ValueOf(owner).Elem().FieldByIndex(okField.Index).Interface(), keys)
+	if err != nil {
+		return err
+	}
 	ofk := string(d.QuoteIdent(nil, rel.OwnerFK))
 	tfk := string(d.QuoteIdent(nil, rel.TargetFK))
 	return atomically(ctx, sess, len(keys) > 1, func(sess liteorm.Session) error {
@@ -312,12 +320,15 @@ func Detach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 	})
 }
 
-// markLink marks the keys of a link of the many-to-many relation rel for the
-// columns of its join table, whose types are those of the keys they reference. It
-// returns the owner's key as a slice of one.
-func markLink[P any, C any](d dialect.Dialect, rel *Relation, owner any, targets []any) (owners, keys []any) {
-	return scan.MarkArgsOf(d, reflect.TypeFor[P](), rel.OwnerKey, []any{owner}),
-		scan.MarkArgsOf(d, reflect.TypeFor[C](), rel.TargetKey, targets)
+// storedLink returns the keys of a link of the many-to-many relation rel as its join
+// table stores them, which is how the columns they reference do. It returns the owner's
+// key as a slice of one.
+func storedLink[P any, C any](d dialect.Dialect, rel *Relation, owner any, targets []any) (owners, keys []any, err error) {
+	if owners, err = scan.KeysOf(d, reflect.TypeFor[P](), rel.OwnerKey, []any{owner}); err != nil {
+		return nil, nil, err
+	}
+	keys, err = scan.KeysOf(d, reflect.TypeFor[C](), rel.TargetKey, targets)
+	return owners, keys, err
 }
 
 func (s *Schema) fieldByColumn(col string) *Field {

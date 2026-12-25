@@ -68,20 +68,30 @@ func (c ColumnField) TakesNull() bool { return !c.IsKey() && c.f.readsNull() }
 // pointers and sql.Null wrappers; a value the field could not hold is an error.
 // A nil pointer or an invalid sql.Null is NULL.
 func (c ColumnField) Encode(d dialect.Dialect, v any) (any, error) {
-	if c.f.codec != nil {
-		fv := reflect.New(c.f.typ).Elem()
-		null, err := assign(fv, v)
-		if err != nil {
-			return nil, fmt.Errorf("liteorm: encode column %q: %w", c.f.db, err)
-		}
-		if null {
-			return nil, nil
-		}
-		if v, err = c.f.codec.Encode(fv.Interface()); err != nil {
-			return nil, fmt.Errorf("liteorm: encode column %q: %w", c.f.db, err)
-		}
+	v, err := c.f.encode(v)
+	if err != nil || v == nil && c.f.codec != nil {
+		return nil, err
 	}
 	return c.Mark(d, v), nil
+}
+
+// encode is ColumnField.Encode without the mark.
+func (f *field) encode(v any) (any, error) {
+	if f.codec == nil {
+		return v, nil
+	}
+	fv := reflect.New(f.typ).Elem()
+	null, err := assign(fv, v)
+	if err == nil && !null {
+		v, err = f.codec.Encode(fv.Interface())
+	}
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("liteorm: encode column %q: %w", f.db, err)
+	case null:
+		return nil, nil
+	}
+	return v, nil
 }
 
 // Mark returns v marked for the column type the field declares and put in the

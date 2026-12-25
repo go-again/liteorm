@@ -151,7 +151,11 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 		return nil, fmt.Errorf("orm: relation %q has unresolved join columns", rel.GoName)
 	}
 
-	byKey, ownerVals, err := groupByOwnerKey(parents, ownerField)
+	norm := relationKey
+	if ownerField.Codec != "" && ownerField.Codec == targetField.Codec {
+		norm = storedKey(ps, ownerField)
+	}
+	byKey, ownerVals, err := groupByOwnerKey(parents, ownerField, norm)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +179,7 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	for ci := range keys {
 		keys[ci] = children.Index(ci).FieldByIndex(targetField.Index)
 	}
-	return assignChildren(parents, rel, byKey, keys, children)
+	return assignChildren(parents, rel, byKey, keys, children, norm)
 }
 
 // relationQuery builds the batched SELECT of a has-many, has-one, belongs-to or
@@ -184,10 +188,14 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 // whose type column names the owner, for a polymorphic relation), in the
 // soft-delete scope and with the caller's filters and order.
 func relationQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, opts loadOpts) (string, []any, error) {
+	keys, err := scan.KeysOf(d, cs.Type, rel.TargetKey, ownerVals)
+	if err != nil {
+		return "", nil, err
+	}
 	sel := sqlgen.Select{
 		Table:   cs.Table,
 		Columns: readColumnsOf(rel.Target, cs.Table),
-		Where:   []sqlgen.Expr{{SQL: inClause(d, rel.TargetKey, len(ownerVals)), Args: scan.MarkArgsOf(d, cs.Type, rel.TargetKey, ownerVals)}},
+		Where:   []sqlgen.Expr{{SQL: inClause(d, rel.TargetKey, len(keys)), Args: keys}},
 	}
 	if rel.PolymorphicType != "" { // constrain to this owner type — the table is shared
 		sel.Where = append(sel.Where, sqlgen.Expr{
@@ -228,8 +236,8 @@ func fetchChildren(ctx context.Context, sess liteorm.Session, q string, args []a
 // (byKey, from groupByOwnerKey) matches the child's key (keys[i] for
 // children.Index(i)), then scatters them onto the parents' relation field. It
 // returns addressable handles to the stored children.
-func assignChildren(parents []reflect.Value, rel *Relation, byKey map[any][]int, keys []reflect.Value, children reflect.Value) ([]reflect.Value, error) {
-	perParent, err := bucketChildren(len(parents), byKey, keys, children)
+func assignChildren(parents []reflect.Value, rel *Relation, byKey map[any][]int, keys []reflect.Value, children reflect.Value, norm normalizeKey) ([]reflect.Value, error) {
+	perParent, err := bucketChildren(len(parents), byKey, keys, children, norm)
 	if err != nil {
 		return nil, err
 	}
@@ -238,10 +246,10 @@ func assignChildren(parents []reflect.Value, rel *Relation, byKey map[any][]int,
 
 // bucketChildren groups children by parent: child i goes to every parent whose
 // owner key matches keys[i], in child order.
-func bucketChildren(nParents int, byKey map[any][]int, keys []reflect.Value, children reflect.Value) ([][]reflect.Value, error) {
+func bucketChildren(nParents int, byKey map[any][]int, keys []reflect.Value, children reflect.Value, norm normalizeKey) ([][]reflect.Value, error) {
 	perParent := make([][]reflect.Value, nParents)
 	for i := range children.Len() {
-		key, err := relationKey(keys[i])
+		key, err := norm(keys[i])
 		if err != nil {
 			return nil, err
 		}
@@ -256,6 +264,27 @@ var (
 	valuerType = reflect.TypeFor[driver.Valuer]()
 	timeType   = reflect.TypeFor[time.Time]()
 )
+
+// normalizeKey returns a value of one side of a relation join as a comparable map key: nil
+// for one that matches nothing. It is relationKey, or for keys with a codec what storedKey
+// returns.
+type normalizeKey func(reflect.Value) (any, error)
+
+// storedKey returns the normalizeKey for values of the key field f of s, or of a field with
+// the same codec. Those of a field with a codec are compared by what the codec stores, since
+// the values, such as maps, may not be comparable themselves.
+func storedKey(s *Schema, f *Field) normalizeKey {
+	if f.Codec == "" {
+		return relationKey
+	}
+	return func(v reflect.Value) (any, error) {
+		stored, err := scan.EncodeKeyOf(s.Type, f.Column, v.Interface())
+		if err != nil {
+			return nil, err
+		}
+		return relationKey(reflect.ValueOf(stored))
+	}
+}
 
 // relationKey normalizes one side of a relation join to a comparable map key, so
 // owner and related keys match by value whatever their Go types. A driver.Valuer
@@ -343,17 +372,20 @@ func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 	if ownerField == nil {
 		return nil, fmt.Errorf("orm: m2m relation %q has unresolved owner key %q", rel.GoName, rel.OwnerKey)
 	}
-	byKey, ownerVals, err := groupByOwnerKey(parents, ownerField)
+	norm := storedKey(ps, ownerField)
+	byKey, ownerVals, err := groupByOwnerKey(parents, ownerField, norm)
 	if err != nil {
 		return nil, err
 	}
-	ownerType := parents[0].Type().FieldByIndex(ownerField.Index).Type
 	var keys []reflect.Value
 	items := reflect.MakeSlice(reflect.SliceOf(rel.Target), 0, 0)
 	for chunk := range slices.Chunk(ownerVals, inListChunk(opts.filterArgs())) {
-		// The join table's column has the type of the key it references.
-		marked := scan.MarkArgsOf(sess.Dialect(), ps.Type, rel.OwnerKey, chunk)
-		sqlStr, args, err := m2mQuery(sess.Dialect(), rel, cs, marked, opts)
+		// The join table's column has the type of the key it references, and its form.
+		stored, err := scan.KeysOf(sess.Dialect(), ps.Type, rel.OwnerKey, chunk)
+		if err != nil {
+			return nil, err
+		}
+		sqlStr, args, err := m2mQuery(sess.Dialect(), rel, cs, stored, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -361,21 +393,21 @@ func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 		if err != nil {
 			return nil, err
 		}
-		k, got, err := scanM2M(rows, ownerType, rel.Target, scan.ModeFor(sess, scan.CheckExact))
+		k, got, err := scanM2M(rows, ps.Type, ownerField, rel.Target, scan.ModeFor(sess, scan.CheckExact))
 		if err != nil {
 			return nil, err
 		}
 		keys = append(keys, k...)
 		items = reflect.AppendSlice(items, got)
 	}
-	return assignChildren(parents, rel, byKey, keys, items)
+	return assignChildren(parents, rel, byKey, keys, items, norm)
 }
 
 // groupByOwnerKey indexes parents by their normalized owner-key value and returns
 // one IN-clause argument per distinct key (preserving first-seen order). The
 // argument is the owner's field value itself, so the driver converts it exactly
 // as it would in any other bind.
-func groupByOwnerKey(parents []reflect.Value, ownerField *Field) (map[any][]int, []any, error) {
+func groupByOwnerKey(parents []reflect.Value, ownerField *Field, norm normalizeKey) (map[any][]int, []any, error) {
 	byKey := map[any][]int{}
 	var ownerVals []any
 	for i, p := range parents {
@@ -383,7 +415,7 @@ func groupByOwnerKey(parents []reflect.Value, ownerField *Field) (map[any][]int,
 		if err != nil {
 			continue // the key sits in a nil embedded pointer
 		}
-		key, err := relationKey(fv)
+		key, err := norm(fv)
 		if err != nil {
 			return nil, nil, err
 		}

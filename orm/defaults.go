@@ -209,7 +209,11 @@ func readDefaults(ctx context.Context, sess liteorm.Session, s *Schema, rv refle
 		return nil
 	}
 	d := sess.Dialect()
-	sel := sqlgen.Select{Table: s.Table, Where: pkWhere(d, s, rv)}
+	where, err := pkWhere(d, s, rv)
+	if err != nil {
+		return err
+	}
+	sel := sqlgen.Select{Table: s.Table, Where: where}
 	for _, c := range cols {
 		sel.Columns = append(sel.Columns, sqlgen.Column{Name: c})
 	}

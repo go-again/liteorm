@@ -92,6 +92,47 @@ func StorageKindOf(c Codec) StorageKind {
 	return StoreText
 }
 
+// Deterministic is an optional Codec extension by which a codec says that Encode always
+// returns the same output for the same value, in every process and version of the program.
+// Only such a codec may store a primary key, or a key that a relation compares: a row is
+// found by encoding the key again. An encryption with a random nonce doesn't qualify, and
+// neither does gob, which writes a map in random order. A codec that does not implement it
+// is taken not to be deterministic. [MarkDeterministic] adds it to a codec.
+type Deterministic interface {
+	// Deterministic reports whether equal values are always encoded alike.
+	Deterministic() bool
+}
+
+// IsDeterministic reports whether c says that it is deterministic (see [Deterministic]).
+func IsDeterministic(c Codec) bool {
+	d, ok := c.(Deterministic)
+	return ok && d.Deterministic()
+}
+
+// MarkDeterministic returns c as a codec that says it is deterministic (see
+// [Deterministic]), for a codec made with [Func] whose values are keys:
+//
+//	codec.Register("slug", codec.MarkDeterministic(codec.Func(encodeSlug, decodeSlug)))
+//
+// Nothing checks the claim: when it is wrong, rows are not found by their key.
+func MarkDeterministic(c Codec) Codec {
+	m := deterministicCodec{c}
+	if nd, ok := c.(NullDecoder); ok {
+		return deterministicNullCodec{m, nd}
+	}
+	return m
+}
+
+type deterministicCodec struct{ Codec }
+
+func (deterministicCodec) Deterministic() bool        { return true }
+func (c deterministicCodec) StorageKind() StorageKind { return StorageKindOf(c.Codec) }
+
+type deterministicNullCodec struct {
+	deterministicCodec
+	NullDecoder
+}
+
 var registry sync.Map // name -> Codec
 
 // Register makes c available under name for the `codec:"<name>"` struct tag (and

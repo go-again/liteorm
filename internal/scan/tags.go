@@ -350,7 +350,7 @@ func ormColumnName(sf reflect.StructField, n Naming, tag, first string, opts tag
 
 // finalize completes a column's identity from its explicit name (empty for the
 // default under n) and its tag's options. A column named id is a primary key,
-// and an integer key is auto-increment, unless a flag says otherwise.
+// and an integer key without a codec is auto-increment, unless a flag says otherwise.
 func finalize(sf reflect.StructField, n Naming, name string, opts tagOptions) ColumnInfo {
 	if name == "" {
 		name = n.Column(sf.Name)
@@ -359,7 +359,7 @@ func finalize(sf reflect.StructField, n Naming, name string, opts tagOptions) Co
 	if opts.has(OptPK) {
 		pk = opts.on(OptPK)
 	}
-	auto := pk && !opts.on(OptNoAuto) && isIntKind(derefType(sf.Type).Kind())
+	auto := pk && !opts.on(OptNoAuto) && opts.value(OptCodec) == "" && isIntKind(derefType(sf.Type).Kind())
 	if opts.has(OptAutoIncrement) {
 		auto = opts.on(OptAutoIncrement)
 	}

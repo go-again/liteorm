@@ -3,7 +3,6 @@ package orm
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -132,7 +131,9 @@ func TestMarkedLinkKeepsTheTarget(t *testing.T) {
 	if err := a.Append(context.Background(), shop); err != nil || shop.RegionCode == nil || *shop.RegionCode != "eu" {
 		t.Errorf("Append sets %v, %v; want eu", shop.RegionCode, err)
 	}
-	if a.marked("region_code", at) != any(at) || !reflect.DeepEqual(a.marked("nope", "x"), "x") {
-		t.Error("a value the column's type says nothing about is marked")
+	for col, v := range map[string]any{"region_code": at, "nope": "x"} {
+		if got, err := a.stored(col, v); err != nil || got != v {
+			t.Errorf("stored(%q, %v) = %v, %v: a value the column's type says nothing about is marked", col, v, got, err)
+		}
 	}
 }

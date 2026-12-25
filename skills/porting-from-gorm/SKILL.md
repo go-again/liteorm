@@ -91,7 +91,7 @@ Tag translation (a sample):
 | untagged `CreatedAt` / `UpdatedAt` (time, `type LocalTime time.Time` or integer; gorm stamps them by name) | `autocreatetime` / `autoupdatetime` added, so the port stamps under either naming strategy (orm stamps them by name only under `GormNaming`); `autoCreateTime:false` → `autocreatetime:false` |
 | `many2many:t` | `m2m:t` |
 | `foreignKey:c` / `references:c` | `fk:c` / `references:c` |
-| `serializer:json` (or `gob`, `unixtime`, a registered codec) | `codec:json` |
+| `serializer:json` (or `gob`, `unixtime`, a registered codec) | `codec:json`. On a primary key only a codec that says it is deterministic: `json`, `unixtime`, your own with `codec.MarkDeterministic`; its foreign keys need the same codec |
 | `gorm.Model` embed (also through a local alias, `type M = gorm.Model`) | left in place and reported with a base struct to declare in its stead (`type Model struct`, `ID uint`, timestamps, soft delete) |
 | `gorm.DeletedAt` (also through a local alias) | `*time.Time` + `soft_delete`; an alias declaration is left for you to remove |
 

@@ -218,6 +218,12 @@ func (l lateCodec) StorageKind() codec.StorageKind {
 	return codec.StoreText
 }
 
+// Deterministic reports whether the registered codec says it is deterministic.
+func (l lateCodec) Deterministic() bool {
+	c, ok := codec.Get(l.name)
+	return ok && codec.IsDeterministic(c)
+}
+
 // unregisteredErr is the unregistered-codec message without a prefix:
 // EncodeValues wraps an Encode error with the column, and lateCodec.Decode adds
 // the prefix itself.
@@ -668,7 +674,7 @@ func (p *plan) columns(keep func(*field) bool) []string {
 
 // Values returns the field values of v for the given db columns, in order. It
 // does NOT apply field codecs — it is for raw field reads (keyset cursors,
-// zero-checks, primary-key WHERE values). Use EncodeValues for values bound into
+// zero-checks, the keys KeyRowOf takes). Use EncodeValues for values bound into
 // a column on the write path.
 func Values[T any](v *T, cols []string) []any { return ValuesOf(reflect.ValueOf(v).Elem(), cols) }
 

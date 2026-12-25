@@ -43,6 +43,9 @@ func (jsonCodec) Decode(src any, dst any) error {
 
 func (jsonCodec) StorageKind() StorageKind { return StoreText }
 
+// Deterministic is true: encoding/json sorts the keys of a map.
+func (jsonCodec) Deterministic() bool { return true }
+
 // gobCodec stores a field as gob-encoded bytes.
 type gobCodec struct{}
 
@@ -110,3 +113,6 @@ func (unixTimeCodec) Decode(src any, dst any) error {
 }
 
 func (unixTimeCodec) StorageKind() StorageKind { return StoreInteger }
+
+// Deterministic is true.
+func (unixTimeCodec) Deterministic() bool { return true }

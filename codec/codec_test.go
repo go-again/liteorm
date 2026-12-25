@@ -173,3 +173,34 @@ func TestFunc_WrongType(t *testing.T) {
 		t.Error("Decode into the wrong dst type should error")
 	}
 }
+
+type nullCodec struct{ codec.Codec }
+
+func (nullCodec) DecodeNull(any) error           { return nil }
+func (nullCodec) StorageKind() codec.StorageKind { return codec.StoreBlob }
+
+func TestDeterministic(t *testing.T) {
+	plain := codec.Func(func(b []byte) ([]byte, error) { return b, nil }, func(b []byte) ([]byte, error) { return b, nil })
+	for name, tt := range map[string]struct {
+		c    codec.Codec
+		want bool
+		null bool
+	}{
+		"json":        {builtin(t, "json"), true, false},
+		"unixtime":    {builtin(t, "unixtime"), true, false},
+		"gob":         {builtin(t, "gob"), false, false},
+		"Func":        {plain, false, false},
+		"marked":      {codec.MarkDeterministic(plain), true, false},
+		"marked NULL": {codec.MarkDeterministic(nullCodec{plain}), true, true},
+	} {
+		if got := codec.IsDeterministic(tt.c); got != tt.want {
+			t.Errorf("%s: IsDeterministic = %v, want %v", name, got, tt.want)
+		}
+		if _, null := tt.c.(codec.NullDecoder); null != tt.null {
+			t.Errorf("%s: decodes NULL: %v, want %v", name, null, tt.null)
+		}
+	}
+	if k := codec.StorageKindOf(codec.MarkDeterministic(plain)); k != codec.StoreBlob {
+		t.Errorf("a marked codec stores %v, want blob", k)
+	}
+}

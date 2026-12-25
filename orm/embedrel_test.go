@@ -1,7 +1,6 @@
 package orm
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -72,21 +71,5 @@ func TestEmbeddedRelationKeys(t *testing.T) {
 	}
 	if r := b.Relations["Author"]; r == nil || r.Kind != RelBelongsTo || r.OwnerKey != "er_author_id" {
 		t.Errorf("Author = %+v, want belongs-to on er_books.er_author_id", r)
-	}
-}
-
-// m2mCodecOwner keys a many-to-many owner by a codec'd column.
-type m2mCodecOwner struct {
-	Code string  `orm:"code,pk,codec:json"`
-	Tags []erTag `orm:"m2m:m2m_codec_tags"`
-}
-
-// A many-to-many owner key is bound raw into the join table and the load's IN
-// list, so a codec on it is a schema error rather than a load that matches
-// nothing.
-func TestManyToManyCodecOwnerKey(t *testing.T) {
-	_, err := SchemaOf[m2mCodecOwner]()
-	if err == nil || !strings.Contains(err.Error(), "codec") || !strings.Contains(err.Error(), "Code") {
-		t.Fatalf("err = %v, want a schema error naming the codec'd key field", err)
 	}
 }

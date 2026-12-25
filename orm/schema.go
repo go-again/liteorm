@@ -560,6 +560,9 @@ func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 		if err != nil {
 			return err
 		}
+		if err := checkKeyCodecs(s, rel); err != nil {
+			return err
+		}
 		s.Relations[sf.Name] = rel
 		s.relations = append(s.relations, rel)
 	}
@@ -750,25 +753,25 @@ func resolveAutoTimes(sf reflect.StructField, m *fieldMeta) error {
 }
 
 // validateCodecs fails schema build (and so AutoMigrate) loudly when a field
-// names a codec that is not registered, or names one on a primary-key column —
-// naming the field — rather than silently storing the raw Go value or
-// round-tripping a mismatched key.
-//
-// A codec on a primary key is rejected because identity columns are bound raw
-// in WHERE/keyset clauses (so an encoded stored key would never match), and a
-// non-deterministic codec (encryption) could never match at all. The same
-// limitation applies to foreign-key, join-table, and polymorphic-type columns,
-// which association code writes raw — keep codecs to ordinary value columns.
+// names a codec that is not registered — naming the field — rather than silently
+// storing the raw Go value, or when a primary key has a codec by which no row could
+// be found again: one that doesn't say it is deterministic. A key the database
+// generates can't have one at all. A key that isn't a primary key, such as a foreign
+// key, is checked when a statement compares it.
 func validateCodecs(s *Schema) error {
 	for _, f := range s.Fields {
 		if f.Codec == "" {
 			continue
 		}
-		if f.PrimaryKey {
-			return fmt.Errorf("orm: field %s.%s is a primary key and cannot use codec %q (identity columns are matched raw; encode/encrypt only value columns)", s.Table, f.GoName, f.Codec)
-		}
-		if _, ok := codec.Get(f.Codec); !ok {
+		c, ok := codec.Get(f.Codec)
+		switch {
+		case !ok:
 			return fmt.Errorf("orm: field %s.%s names codec %q, which is not registered (register it during init, before AutoMigrate)", s.Table, f.GoName, f.Codec)
+		case !f.PrimaryKey:
+		case !codec.IsDeterministic(c):
+			return fmt.Errorf("orm: field %s.%s is a primary key, and codec %q doesn't say that it always stores a value the same way, so no row could be found by its key: implement codec.Deterministic if it does", s.Table, f.GoName, f.Codec)
+		case f.AutoIncrement:
+			return fmt.Errorf("orm: field %s.%s is an auto-increment key and cannot use codec %q: the database makes the key, not the codec", s.Table, f.GoName, f.Codec)
 		}
 	}
 	return nil

@@ -63,6 +63,34 @@ Now application code reads and writes `Secret.Value` as plaintext bytes, the enc
 
 A codec written as its own type implements `codec.Codec`, and `codec.StorageTyper` to choose its column type: `StorageKind()` returns `codec.StoreText` (the default), `codec.StoreBlob` or `codec.StoreInteger`. Implement `codec.NullDecoder` as well when `NULL` has a meaning of its own, such as a default: `DecodeNull(dst)` then sets the field for a `NULL` column, whatever the field's type.
 
+## Codecs on keys
+
+A row is found by encoding its key again and comparing that with what is stored, so a primary key can have a codec only when the codec encodes a value the same way every time. A codec says so by implementing `codec.Deterministic`. Of the built-in codecs `json` and `unixtime` do, and `gob`, which writes a map in random order, doesn't. A codec that doesn't implement it is a schema error on a primary key. For one made with `codec.Func`, `codec.MarkDeterministic` says it:
+
+```go
+codec.Register("slug", codec.MarkDeterministic(codec.Func(encodeSlug, decodeSlug)))
+
+type Credential struct {
+	ID     []byte `orm:"id,pk,size:255,codec:json"` // what gorm:"primaryKey;serializer:json" stores
+	UserID int64
+	Scopes []CredentialScope
+}
+
+type CredentialScope struct {
+	ID           int64
+	CredentialID []byte `orm:"credential_id,size:255,codec:json"` // the same codec as the key
+	Name         string
+}
+```
+
+Nothing checks the claim, and a wrong one makes rows impossible to find. An encryption with a random nonce must not make it.
+
+- You pass the Go value everywhere: `repo.Get(ctx, []byte("abc"))`, `GetByKeys`, `Update`, `Delete`, `Save` and the upserts encode it. A map finds its row whatever the order of its keys, since `json` sorts them. Two values that are equal to your program but encode differently, such as one time in two zones or a nil and an empty slice, are two keys.
+- A foreign key that refers to such a key needs the same codec, and a schema error says so when it is missing. The join table of a many-to-many relation stores both keys encoded, with no field to declare.
+- A relation that is loaded by a foreign key with a codec that doesn't say it is deterministic, such as a has-many whose children encrypt it, returns an error instead of finding nothing.
+- The database can't generate such a key: an integer key with a codec is not auto-increment, and `autoincrement` on it is a schema error.
+- On MySQL, MariaDB and SQL Server the column of a codec that stores text holds 255 characters unless `size:` says otherwise, and that is the encoded value's length: a key that encodes longer is an error.
+
 ## Coming from gorm
 
 LiteORM reads gorm's `serializer:` tag key as an alias for `codec:`, and the built-in names (`json`, `gob`, `unixtime`) match gorm's serializers — so a `gorm:"serializer:json"` field works unchanged, no tag rewrite required.
@@ -78,9 +106,9 @@ type Post struct {
 
 - **Register before first use.** Register codecs at `init` or early in startup, before the first query or `AutoMigrate`. The last registration for a name wins, so you can override a built-in, and it takes effect for models already in use from the next statement on. Values already stored stay as the earlier codec wrote them, so the replacement must be able to decode them, and a column `AutoMigrate` already created keeps its type. A call made before a codec is registered fails, and the failure is not cached: once the codec is registered, the model resolves and its field uses it.
 - **NULL is preserved.** A nil-pointer field stores `NULL` rather than an encoded zero, and a `NULL` column reads as nil into a pointer, slice, map or interface field and as the invalid value into a `sql.Null` type — the codec is not invoked for either. Into any other field, such as a struct with `codec:json` or a `time.Time` with `codec:unixtime`, a `NULL` is an error naming the column and the field, as it is [without a codec](declaring-models.md#a-struct-is-a-table), so "unknown" is never mistaken for a zero value. Use a pointer, give the field `notnull` and a `default:` holding an encoded value (`default:'{}'`), or implement `codec.NullDecoder`. The built-in codecs don't implement it. With [`liteorm.WithNullAsZero`](../reference/configuration.md#withnullaszero) the field is set to its zero value instead, also when a `DecodeNull` returns an error.
-- **Value columns only.** A codec on a primary-key field is a schema error: keys are matched raw in `WHERE` clauses, so an encoded key would never match. Foreign-key, join-table and polymorphic-type columns are written raw by the association code too, so keep codecs off them as well.
+- **Keys need a deterministic codec.** See [codecs on keys](#codecs-on-keys).
 - **`gob` trusts its input.** `encoding/gob` is not hardened against adversarial input, so use the `gob` codec only on columns that your own code writes; for data anyone else can write, use `json` or your own codec.
-- **Assignments and filters are encoded.** `query.Col[V]("meta").To(v)` in an `Update` stores what an insert of `v` stores. In a filter `Eq`, `Ne`, `In` and `NotIn` compare the column with the encoded value, so they are useful for a codec that always encodes a value the same way (`json`, `unixtime`) and match nothing for one that doesn't (encryption with a random nonce, `gob` on a map). `Gt`, `Ge`, `Lt` and `Le` work for a codec that stores integers, such as `unixtime`, and are an error before any SQL runs for the others, whose encoded form doesn't sort as the values do. `Like`, `Contains` and the other pattern operators match the stored text.
+- **Assignments and filters are encoded.** `query.Col[V]("meta").To(v)` in an `Update` stores what an insert of `v` stores. In a filter `Eq`, `Ne`, `In` and `NotIn` compare the column with the encoded value, so they are useful for a [deterministic](#codecs-on-keys) codec (`json`, `unixtime`) and match nothing for one that doesn't (encryption with a random nonce, `gob` on a map). `Gt`, `Ge`, `Lt` and `Le` work for a codec that stores integers, such as `unixtime`, and are an error before any SQL runs for the others, whose encoded form doesn't sort as the values do. `Like`, `Contains` and the other pattern operators match the stored text.
 - **Reads are decoded everywhere.** Every typed read path decodes — `orm` repository reads, `query.Select`, `query.Raw[T]` into the model type, `RETURNING` read-backs, and eager-loaded rows. A raw read into a *different* struct whose field has no codec tag sees the stored (encoded) value, which is how you inspect the bytes at rest.
 
 ## See also

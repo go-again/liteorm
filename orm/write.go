@@ -54,7 +54,11 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 		// in any soft-delete state, so the hooks of only the write that runs fire and
 		// a soft-deleted row is not inserted twice.
 		q := query.Select[T](r.sess)
-		for _, e := range keyExprs(r.sess.Dialect(), s, keys) {
+		where, err := keyExprs(r.sess.Dialect(), s, keys)
+		if err != nil {
+			return err
+		}
+		for _, e := range where {
 			q = q.Where(e.SQL, e.Args...)
 		}
 		exists, err := q.Exists(ctx)
@@ -355,7 +359,11 @@ func (r *Repo[T]) restoreRow(ctx context.Context, s *Schema, v *T) error {
 		return err
 	}
 	d := r.sess.Dialect()
-	up := sqlgen.Update{Table: s.Table, Set: set, Where: pkWhere(d, s, reflect.ValueOf(v).Elem())}
+	where, err := pkWhere(d, s, reflect.ValueOf(v).Elem())
+	if err != nil {
+		return err
+	}
+	up := sqlgen.Update{Table: s.Table, Set: set, Where: where}
 	q, args, err := up.Build(d)
 	if err != nil {
 		return err

@@ -177,14 +177,14 @@ func TestFieldCodec_UnknownErrors(t *testing.T) {
 }
 
 type cdcPKCodec struct {
-	ID   string `orm:"id,pk,codec:json"` // a codec on the identity column — unsupported
+	ID   string `orm:"id,pk,codec:gob"` // doesn't say it is deterministic
 	Name string `orm:"name"`
 }
 
 func (cdcPKCodec) TableName() string { return "cdc_pk_codecs" }
 
-// TestFieldCodec_PKRejected proves a codec on a primary key fails AutoMigrate —
-// identity columns are matched raw, so an encoded key would never round-trip.
+// TestFieldCodec_PKRejected proves a codec that doesn't say it is deterministic fails
+// AutoMigrate on a primary key: no row could be found by its key.
 func TestFieldCodec_PKRejected(t *testing.T) {
 	ctx := context.Background()
 	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "pkcodec.db"))

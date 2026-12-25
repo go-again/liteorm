@@ -435,7 +435,11 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	if err != nil {
 		return zero, err
 	}
-	for _, e := range keyExprs(r.sess.Dialect(), s, keys) {
+	where, err := keyExprs(r.sess.Dialect(), s, keys)
+	if err != nil {
+		return zero, err
+	}
+	for _, e := range where {
 		q = q.Where(e.SQL, e.Args...)
 	}
 	out, err := q.Limit(1).All(ctx)
@@ -475,9 +479,9 @@ func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
 		if err != nil {
 			return nil, err
 		}
-		args := make([]any, len(chunk))
-		for i, k := range chunk {
-			args[i] = scan.MarkArg[T](r.sess.Dialect(), s.PK.Column, k)
+		args, err := scan.KeysOf(r.sess.Dialect(), s.Type, s.PK.Column, chunk)
+		if err != nil {
+			return nil, err
 		}
 		got, err := q.Where(inClause(r.sess.Dialect(), s.PK.Column, len(chunk)), args...).All(ctx)
 		if err != nil {
@@ -494,15 +498,19 @@ func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
 // pkWhere builds the WHERE expressions matching the primary key of the model value
 // rv — every column of a composite key. The caller has already checked that s has a
 // primary key.
-func pkWhere(d dialect.Dialect, s *Schema, rv reflect.Value) []sqlgen.Expr {
+func pkWhere(d dialect.Dialect, s *Schema, rv reflect.Value) ([]sqlgen.Expr, error) {
 	return keyExprs(d, s, scan.ValuesOf(rv, s.pkColumns()))
 }
 
 // keyExprs builds the WHERE expressions matching the primary key keys, one value
 // per key column.
-func keyExprs(d dialect.Dialect, s *Schema, keys []any) []sqlgen.Expr {
+func keyExprs(d dialect.Dialect, s *Schema, keys []any) ([]sqlgen.Expr, error) {
 	cols := s.pkColumns()
-	return sqlgen.EqExprs(d, cols, scan.MarkRowOf(d, s.Type, cols, keys))
+	args, err := scan.KeyRowOf(d, s.Type, cols, keys)
+	if err != nil {
+		return nil, err
+	}
+	return sqlgen.EqExprs(d, cols, args), nil
 }
 
 // Find returns all rows matching the soft-delete scope and any read scopes
@@ -566,7 +574,10 @@ func (r *Repo[T]) updateRow(ctx context.Context, s *Schema, v *T, cols []string)
 	for i, c := range cols {
 		set[i] = sqlgen.SetClause{Column: c, Arg: vals[i]}
 	}
-	where := pkWhere(r.sess.Dialect(), s, reflect.ValueOf(v).Elem())
+	where, err := pkWhere(r.sess.Dialect(), s, reflect.ValueOf(v).Elem())
+	if err != nil {
+		return err
+	}
 	if pred, ok := r.scopePredicate(s); ok { // don't update an out-of-scope (e.g. soft-deleted) row
 		where = append(where, sqlgen.Expr{SQL: pred})
 	}
@@ -740,7 +751,10 @@ func (r *Repo[T]) deleteRow(ctx context.Context, s *Schema, v *T, soft, force bo
 		return err
 	}
 	d := r.sess.Dialect()
-	where := pkWhere(d, s, reflect.ValueOf(v).Elem())
+	where, err := pkWhere(d, s, reflect.ValueOf(v).Elem())
+	if err != nil {
+		return err
+	}
 	if !force { // a force delete purges regardless of scope; a normal delete respects it
 		if pred, ok := r.scopePredicate(s); ok {
 			where = append(where, sqlgen.Expr{SQL: pred})
@@ -750,7 +764,6 @@ func (r *Repo[T]) deleteRow(ctx context.Context, s *Schema, v *T, soft, force bo
 	deletedAt := sessionNow(r.sess)
 	var stmt string
 	var args []any
-	var err error
 	if soft {
 		// A soft delete is an UPDATE, so it also bumps any autoUpdateTime column.
 		set, setErr := softDeleteSet(d, s, v, deletedAt, deletedAt)

@@ -41,7 +41,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `db.Raw(sql).Scan(&out)` | `query.Raw[T](ctx, db, sql, args...)` |
 | `db.Raw("… ?", v).Scan(&out)` / `db.Exec("… ?", v)` | `query.RawWithMarkers[T](ctx, db, "… ?", v)` / `query.ExecWithMarkers(ctx, db, "… ?", v)`: `?` on every backend, where `query.Raw` and `db.ExecContext` take the placeholders of the database, `$1` on Postgres |
 | `gorm.Config{NowFunc: now}` / `db.NowFunc()` | `liteorm.WithClock(now)` in `Open` / `db.Now()` (without a clock gorm uses local time, LiteORM UTC) |
-| `gorm:"serializer:json"` field | works as-is, a struct or slice-of-struct field included, or `orm:"col,codec:json"` (what the porter writes) — see [field codecs](field-codecs.md) |
+| `gorm:"serializer:json"` field | works as-is, a struct or slice-of-struct field included, or `orm:"col,codec:json"` (what the porter writes); on a primary key too, whose foreign keys then need the same serializer — see [field codecs](field-codecs.md) |
 | `gorm:"-:migration"` field | works as-is, or `orm:"col,nomigrate"`: read and written, never created by `AutoMigrate` |
 | `gorm:"->"`, `gorm:"<-:create"`, `gorm:"<-:update"` permissions | work as-is: read-only, written on create only, written on update only; `orm:"col,readonly"` / `orm:"col,writeonly"` are the read-only and write-only forms |
 

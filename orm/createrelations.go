@@ -404,9 +404,16 @@ func (g *graphInsert) link(ctx context.Context, l *graphLink, inserted map[struc
 		return err
 	}
 	d := g.sess.Dialect()
-	owner := scan.MarkArgOf(d, l.owner.s.Type, l.rel.OwnerKey, ownerKey(l.owner, l.rel).Interface())
-	for i, key := range scan.MarkArgsOf(d, l.s.Type, l.rel.TargetKey, keys) {
-		if err := insertLink(ctx, g.sess, l.rel, owner, key); err != nil {
+	owner, err := scan.KeysOf(d, l.owner.s.Type, l.rel.OwnerKey, []any{ownerKey(l.owner, l.rel).Interface()})
+	if err != nil {
+		return g.errf(l.owner.path+"."+l.rel.GoName, "%w", err)
+	}
+	stored, err := scan.KeysOf(d, l.s.Type, l.rel.TargetKey, keys)
+	if err != nil {
+		return g.errf(l.owner.path+"."+l.rel.GoName, "%w", err)
+	}
+	for i, key := range stored {
+		if err := insertLink(ctx, g.sess, l.rel, owner[0], key); err != nil {
 			return g.errf(l.paths[i], "%w", err)
 		}
 	}
@@ -418,8 +425,9 @@ func (g *graphInsert) link(ctx context.Context, l *graphLink, inserted map[struc
 func (g *graphInsert) checkExist(ctx context.Context, l *graphLink, keys []any, existing []int) error {
 	var distinct []any
 	seen := map[any]bool{}
+	norm := storedKey(l.s, l.s.fieldByColumn(l.rel.TargetKey))
 	for _, i := range existing {
-		k, err := relationKey(reflect.ValueOf(keys[i]))
+		k, err := norm(reflect.ValueOf(keys[i]))
 		if err != nil {
 			return g.errf(l.paths[i], "%w", err)
 		}
@@ -454,10 +462,14 @@ func (g *graphInsert) checkExist(ctx context.Context, l *graphLink, keys []any, 
 // countRows returns how many rows of l's target table have one of keys.
 func (g *graphInsert) countRows(ctx context.Context, l *graphLink, keys []any) (int, error) {
 	d := g.sess.Dialect()
+	stored, err := scan.KeysOf(d, l.s.Type, l.rel.TargetKey, keys)
+	if err != nil {
+		return 0, err
+	}
 	sel := sqlgen.Select{
 		Table:   l.s.Table,
 		Columns: []sqlgen.Column{{Name: l.rel.TargetKey}},
-		Where:   []sqlgen.Expr{{SQL: inClause(d, l.rel.TargetKey, len(keys)), Args: scan.MarkArgsOf(d, l.s.Type, l.rel.TargetKey, keys)}},
+		Where:   []sqlgen.Expr{{SQL: inClause(d, l.rel.TargetKey, len(stored)), Args: stored}},
 	}
 	q, args, err := sel.Build(d)
 	if err != nil {
