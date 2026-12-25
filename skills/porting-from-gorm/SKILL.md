@@ -115,7 +115,7 @@ Tag translation (a sample):
 | `Clauses(clause.Locking{Strength: "UPDATE"})`, left out on SQLite | `query.Select[T](tx)….ForUpdate()`, a build error on SQLite: guard it with `tx.Dialect().Features().Has(dialect.FeatRowLocking)`. `Count` and `Exists` take no lock. |
 | `Clauses(clause.Returning{})` on `Update`/`Delete` | `query.Update[T]…Returning(ctx)` / `query.Delete[T]…Returning(ctx)` return the rows. |
 | `Find(&us)` with no rows is `[]` in JSON | A nil slice, `null`. Set `[]T{}` where a client sees it. |
-| `BeforeCreate` on an embedded base struct (a UUID key) | **Never called, silently.** Declare the hook on each model and call an ordinary method of the base. |
+| `BeforeCreate` on an embedded base struct (a UUID key) | Runs for every model that embeds it, as in gorm, with the base's event: `func (b *Base) BeforeCreate(ctx context.Context, ev *orm.Event[Base]) error`. A model's own `BeforeCreate` hides it, as in gorm. |
 | A base query kept in a variable and extended per read | `query.Select` builders are changed in place, so conditions pile up. Build each from a function; `orm.Repo` views are copies. |
 | Lazy association loading | None. Call `orm.Load[P,C](ctx, sess, parents, "Field")` explicitly — it's N+1-safe (one query per call). |
 | `Preload("A").Preload("B")` | Separate `orm.Load` calls; for a nested path use `orm.LoadPath(ctx, sess, roots, "A.B")` (or `Preloader.With("A.B")`) — one batched query per segment. |
@@ -145,7 +145,7 @@ Tag translation (a sample):
 | NULL into a plain `string`/`int`/`time.Time` field reads as the zero value | An error. Every column gorm's `AutoMigrate` added later is NULL in the older rows, so an existing gorm database needs `liteorm.WithNullAsZero(true)` at `Open` (or pointer fields); a fresh test database doesn't show it. A full `Update` writes the zero back, and a zero foreign key loads no relation, as in gorm. |
 | `gorm.Model`'s `DeletedAt` carries `index` | `soft_delete` implies the same index; gorm's `idx_<t>_deleted_at` is adopted (see the Postgres NULL order above). A soft-delete table without one gets it on the next `AutoMigrate` (an index build at startup on large tables). |
 | A soft delete writes only `DeletedAt` | `Delete` and `Restore` also stamp the `autoupdatetime` fields, so `UpdatedAt` of a deleted row is the time of the delete. |
-| Hooks as methods, `BeforeCreate(tx *gorm.DB) error` (silent if mis-signed) | Also methods, also silent if mis-signed, with a new signature: `func (u *User) BeforeCreate(ctx context.Context, ev *orm.Event[User]) error`. Pin each one so a wrong signature fails the build: `var _ orm.BeforeCreateHook[User] = (*User)(nil)` (see orm-models skill). |
+| Hooks as methods, `BeforeCreate(tx *gorm.DB) error` (a logged warning if mis-signed) | Also methods, also a logged warning if mis-signed (gorm's signature included), with a new signature: `func (u *User) BeforeCreate(ctx context.Context, ev *orm.Event[User]) error`. Pin each one so a wrong signature fails the build: `var _ orm.BeforeCreateHook[User] = (*User)(nil)` (see orm-models skill). |
 
 ## Pitfalls
 

@@ -1,6 +1,6 @@
 # Hooks
 
-Hooks are typed, context-first lifecycle methods that run around operations through the [orm repository](orm.md). You opt a model into a hook by implementing a method on `*T`; the repository fires it automatically. The repository finds hooks by a runtime type assertion, so a method whose name or signature doesn't match is not a hook and never runs; [pin each hook](#pin-each-hook-at-compile-time) with a one-line interface assertion so the compiler catches a mismatch.
+Hooks are typed, context-first lifecycle methods that run around operations through the [orm repository](orm.md). You opt a model into a hook by implementing a method on `*T`; the repository fires it automatically. The repository looks for hooks at run time, so a method whose name or signature doesn't match is not a hook and never runs; [pin each hook](#pin-each-hook-at-compile-time) with a one-line interface assertion so the compiler catches a mismatch.
 
 For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](https://pkg.go.dev/liteorm.org/orm).
 
@@ -47,39 +47,44 @@ func (p *Post) BeforeCreate(ctx context.Context, ev *orm.Event[Post]) error {
 }
 ```
 
-Implement only the hooks you need. The repository checks once per type which hook interfaces `*T` satisfies, so models without hooks pay nothing.
+Implement only the hooks you need. The repository looks once per type which hooks `*T` has, so models without hooks pay nothing.
 
 Declare hooks on a pointer receiver, as above. A method on the value receiver (`func (p Post) BeforeCreate(...)`) is in `*T`'s method set too, so it fires and passes the [compile-time pin](#pin-each-hook-at-compile-time), but it runs on a copy of the model: an assignment to `p.Slug` is lost and never written. Only a change made through the pointer — the receiver of a pointer-receiver hook, or `ev.Model` — reaches the write.
 
-**A hook declared on an embedded base struct doesn't run.** The method is promoted, but its event is typed for the base, so it isn't a hook of the model that embeds it. Give the base an ordinary method for the shared work and call it from a hook of each model:
+### Hooks of an embedded struct
+
+A hook declared on a struct runs for every model that embeds it. Write it once on the base, with the base's own event:
 
 ```go
 type Base struct {
 	ID string `orm:"id,pk"`
 }
 
-func (b *Base) stamp() {
+func (b *Base) BeforeCreate(ctx context.Context, ev *orm.Event[Base]) error {
 	if b.ID == "" {
 		b.ID = uuid.NewString()
 	}
+	return nil
 }
 
 type Post struct {
 	Base
 	Title string
 }
-
-func (p *Post) BeforeCreate(context.Context, *orm.Event[Post]) error {
-	p.stamp()
-	return nil
-}
 ```
+
+Creating a `Post` runs `Base.BeforeCreate`. There `ev.Model` and the receiver are the post's own `Base`, so the key it sets is written; the rest of the post is out of its sight. Which hook runs follows Go's promotion of methods, for each hook on its own:
+
+- One runs, not several. A `BeforeCreate` of `Post` hides that of `Base`, and a less nested struct's hides a deeper one's. To run both, call the hidden one: a hook of `Post` may take an `*orm.Event[Base]` too, and pass it on with `p.Base.BeforeCreate(ctx, ev)`.
+- Two structs embedded side by side that both have the hook hide each other, and neither runs. LiteORM logs a [warning](#a-method-that-never-runs); declare the hook on the model and call both from it.
+- A named field promotes nothing, also with the `embedded` tag that makes its fields columns of the model.
+- An embedded pointer that is nil is allocated for its hook.
 
 ## The Event handle
 
 `orm.Event[T]` is the narrow, explicit handle passed to every hook. It carries:
 
-- `ev.Model` — the typed `*T` being operated on. Mutate it in a `Before*` hook to change what gets persisted (the slug example above), or read it in an `After*` / `AfterFind` hook.
+- `ev.Model` — the typed `*T` being operated on, or the part of it that a hook [of an embedded struct](#hooks-of-an-embedded-struct) is declared on. Mutate it in a `Before*` hook to change what gets persisted (the slug example above), or read it in an `After*` / `AfterFind` hook.
 - `ev.Sess` — the executing `liteorm.Session`. When the write runs inside a transaction, this is that transaction, so anything you do through it commits or rolls back atomically with the write — see [transactions](transactions.md).
 - `ev.Columns` — on the create and update paths (`Create`, `CreateInBatches`, `CreateWithRelations`, `Upsert`, `UpsertInBatches`, `Update`, `Updates`, `Save`, and `Restore`, where it is the soft-delete column followed by any `autoupdatetime` columns), the resolved set of columns the write touches (after any `Select`/`Omit`); nil on read and delete hooks. It is advisory: changing it doesn't change which columns are written. An audit hook can record exactly which columns changed without diffing the row by hand.
 
@@ -131,7 +136,7 @@ if err := users.Create(ctx, &User{}); err != nil {
 
 ## Pin each hook at compile time
 
-Each hook point is a typed interface — `orm.BeforeCreateHook[T]`, `orm.AfterUpdateHook[T]`, and so on, all parameterized on your model type `T`. The repository checks once per type, at run time, which of these interfaces `*T` satisfies. A method with a typo in its name or a wrong parameter or result type satisfies none of them, so it compiles and silently never runs. Pin every hook you implement with a blank assignment; the assertion fails to compile when the method doesn't match:
+Each hook point is a typed interface — `orm.BeforeCreateHook[T]`, `orm.AfterUpdateHook[T]`, and so on, all parameterized on your model type `T`. A method with a typo in its name or a wrong parameter or result type satisfies none of them, so it compiles and never runs. Pin every hook you implement with a blank assignment; the assertion fails to compile when the method doesn't match:
 
 ```go
 var (
@@ -140,7 +145,11 @@ var (
 )
 ```
 
-The interfaces are `BeforeCreateHook`, `AfterCreateHook`, `BeforeUpdateHook`, `AfterUpdateHook`, `BeforeSaveHook`, `AfterSaveHook`, `BeforeDeleteHook`, `AfterDeleteHook` and `AfterFindHook`.
+The interfaces are `BeforeCreateHook`, `AfterCreateHook`, `BeforeUpdateHook`, `AfterUpdateHook`, `BeforeSaveHook`, `AfterSaveHook`, `BeforeDeleteHook`, `AfterDeleteHook` and `AfterFindHook`. Pin a hook of a base struct on the base: `orm.BeforeCreateHook[Base] = (*Base)(nil)`.
+
+### A method that never runs
+
+When a model has a method with the name of a hook that can't be called, the repository logs it once at `slog.LevelWarn`, to the [logger](observability.md) of the handle, with the model, the method and the reason. The method has another signature (gorm's `BeforeCreate(*gorm.DB) error`, for one), takes the event of a type the model neither is nor embeds, or is one of two that hide each other. It isn't an error, so a model can be shared with code that calls such a method itself. A name with a typo can't be recognized; the pin finds that.
 
 ## Where to next
 

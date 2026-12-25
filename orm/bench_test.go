@@ -30,6 +30,10 @@ type benchHookDoc struct {
 func (d *benchHookDoc) BeforeCreate(context.Context, *Event[benchHookDoc]) error { return nil }
 func (d *benchHookDoc) AfterSave(context.Context, *Event[benchHookDoc]) error    { return nil }
 
+type benchEmbeddedHookDoc struct {
+	benchHookDoc
+}
+
 // keySession answers every insert with keys rows of generated keys, or with a last
 // insert id on a dialect that returns no rows.
 type keySession struct {
@@ -82,6 +86,9 @@ func BenchmarkCreate(b *testing.B) {
 	b.Run("lastinsertid", func(b *testing.B) { benchCreate(b, sqlgen.MySQL, doc) })
 	b.Run("hooks", func(b *testing.B) {
 		benchCreate(b, sqlgen.SQLite, &benchHookDoc{Title: "a title", Body: "some text"})
+	})
+	b.Run("embeddedhooks", func(b *testing.B) {
+		benchCreate(b, sqlgen.SQLite, &benchEmbeddedHookDoc{benchHookDoc{Title: "a title", Body: "some text"}})
 	})
 }
 

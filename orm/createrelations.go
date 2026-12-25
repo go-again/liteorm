@@ -335,11 +335,12 @@ func (g *graphInsert) insertRow(ctx context.Context, row *graphRow) error {
 			return err
 		}
 	}
-	hooks := createHooksOf(row.s.Type)
-	ev := hooks.newEvent(g.sess, row.rv, row.cols)
+	hooks := hooksOf(row.s.Type, g.sess)
 	fail := func(err error) error { return g.errf(row.path, "%w", err) }
-	if err := hooks.run(ctx, ev, hooks.beforeSave, hooks.beforeCreate); err != nil {
-		return fail(err)
+	for _, k := range []hookKind{hookBeforeSave, hookBeforeCreate} {
+		if err := hooks[k].run(ctx, g.sess, row.rv, row.cols); err != nil {
+			return fail(err)
+		}
 	}
 	if err := g.checkRow(row); err != nil { // a hook may have set a field
 		return err
@@ -351,8 +352,10 @@ func (g *graphInsert) insertRow(ctx context.Context, row *graphRow) error {
 	if err := insertRow(ctx, g.sess, row.s, row.rv, w, upsert{}); err != nil {
 		return fail(err)
 	}
-	if err := hooks.run(ctx, ev, hooks.afterCreate, hooks.afterSave); err != nil {
-		return fail(err)
+	for _, k := range []hookKind{hookAfterCreate, hookAfterSave} {
+		if err := hooks[k].run(ctx, g.sess, row.rv, row.cols); err != nil {
+			return fail(err)
+		}
 	}
 	if err := syncSearchUpsert(ctx, g.sess, row.rv); err != nil {
 		return fail(err)

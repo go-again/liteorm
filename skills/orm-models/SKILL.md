@@ -158,7 +158,7 @@ Owner and targets must already exist: `Append`, `Replace` and `orm.Attach` retur
 
 ## Hooks
 
-Implement the hook method on `*T`. Hooks are found by a runtime type assertion, so a method with the wrong signature is silently never called: pin every hook with a compile-time assertion (`var _ orm.BeforeCreateHook[Post] = (*Post)(nil)`) so a wrong signature fails the build. The `*orm.Event[T]` carries `Sess` (the executing session) and `Model` (`*T`). Returning an error aborts the operation. Use a pointer receiver: a value-receiver hook still fires but runs on a copy, so its changes to the model are lost.
+Implement the hook method on `*T`, or once on a struct that models embed, with that struct's event (`func (b *Base) BeforeCreate(ctx, ev *orm.Event[Base]) error`): `ev.Model` is then the model's own `Base`, and Go's promotion decides (the model's own method hides it; two bases side by side with one hook promote neither). Hooks are looked up at run time, so a method with the wrong signature is never called, with one `Warn` log line per model as the only sign: pin every hook with a compile-time assertion (`var _ orm.BeforeCreateHook[Post] = (*Post)(nil)`) so a wrong signature fails the build. The `*orm.Event[T]` carries `Sess` (the executing session) and `Model` (`*T`). Returning an error aborts the operation. Use a pointer receiver: a value-receiver hook still fires but runs on a copy, so its changes to the model are lost.
 
 ```go
 func (p *Post) BeforeCreate(ctx context.Context, ev *orm.Event[Post]) error {

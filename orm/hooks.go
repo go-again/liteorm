@@ -2,12 +2,14 @@ package orm
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
 	liteorm "liteorm.org"
-	"liteorm.org/internal/scan"
 )
 
 // Event is the handle passed to a hook: the executing session and the typed
@@ -15,7 +17,7 @@ import (
 // stops there: a Before hook's error leaves the row unwritten.
 type Event[T any] struct {
 	Sess  liteorm.Session // the session the operation runs on: a transaction when it runs in one
-	Model *T              // the model being written or read; a Before hook's changes to it are written
+	Model *T              // the model being written or read, or the part of it that a hook of an embedded struct is for; a Before hook's changes to it are written
 	// Columns is the set of columns the write touches — the resolved write set
 	// after any Select/Omit. It is populated on the create and update paths
 	// (Create, Update, Upsert, CreateInBatches, UpsertInBatches, CreateWithRelations, and
@@ -29,10 +31,20 @@ type Event[T any] struct {
 //
 //	func (u *User) BeforeCreate(ctx context.Context, ev *orm.Event[User]) error { ... }
 //
-// Hooks are found by a runtime type assertion on *T, so a method whose
-// signature does not match its interface exactly is not a hook and is never
-// called. Pin each hook with a compile-time assertion so a wrong signature fails
-// the build:
+// A hook that a struct declares on itself also runs for every model that embeds it:
+//
+//	func (b *Base) BeforeCreate(ctx context.Context, ev *orm.Event[Base]) error { ... }
+//
+// ev.Model then points at the model's own Base, so what a Before hook writes there is
+// stored. Go's promotion decides which hook runs, and for each name it is one: the
+// model's own method hides that of a struct it embeds, and a less nested one a deeper one.
+// A named field promotes nothing, tagged embedded or not. An embedded pointer that is nil
+// is allocated for its hook.
+//
+// A method with a hook's name that can't be one never runs, and is logged once for each
+// model at slog.LevelWarn: it has another signature or an Event of another type, or
+// two structs embedded side by side have it, of which Go promotes neither. Pin each hook
+// with a compile-time assertion so a wrong signature fails the build:
 //
 //	var _ orm.BeforeCreateHook[User] = (*User)(nil)
 //
@@ -88,154 +100,96 @@ type (
 	}
 )
 
-type hookFlags struct {
-	beforeCreate, afterCreate, beforeUpdate, afterUpdate, beforeDelete, afterDelete bool
-	beforeSave, afterSave, afterFind                                                bool
+// hookKind is one of the hooks.
+type hookKind uint8
+
+const (
+	hookBeforeSave hookKind = iota
+	hookBeforeCreate
+	hookBeforeUpdate
+	hookBeforeDelete
+	hookAfterCreate
+	hookAfterUpdate
+	hookAfterDelete
+	hookAfterSave
+	hookAfterFind
+	hookKinds // how many there are
+)
+
+// hookMethods finds the method of each hook. The names are constants, so that the linker
+// still drops the methods nothing calls.
+var hookMethods = [hookKinds]struct {
+	name string
+	of   func(reflect.Type) (reflect.Method, bool)
+}{
+	hookBeforeSave:   {"BeforeSave", func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("BeforeSave") }},
+	hookBeforeCreate: {"BeforeCreate", func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("BeforeCreate") }},
+	hookBeforeUpdate: {"BeforeUpdate", func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("BeforeUpdate") }},
+	hookBeforeDelete: {"BeforeDelete", func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("BeforeDelete") }},
+	hookAfterCreate:  {"AfterCreate", func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("AfterCreate") }},
+	hookAfterUpdate:  {"AfterUpdate", func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("AfterUpdate") }},
+	hookAfterDelete:  {"AfterDelete", func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("AfterDelete") }},
+	hookAfterSave:    {"AfterSave", func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("AfterSave") }},
+	hookAfterFind:    {"AfterFind", func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("AfterFind") }},
 }
 
-var hookCache sync.Map // reflect.Type -> hookFlags
+// modelHook is one hook of a model, the zero value for one it doesn't have.
+type modelHook struct {
+	fn    reflect.Value // the method, with the model's pointer as its receiver
+	event reflect.Type  // the Event the method takes
+	index []int         // the embedded struct that event is for, nil for the model itself
+}
 
-// hooksFor computes (once per T) which hook interfaces *T implements, so dispatch
-// is a cached lookup plus a single typed assert only when a hook is present — no
-// reflection, no signature-string compare, no repeated failed asserts.
-func hooksFor[T any]() hookFlags {
-	t := reflect.TypeFor[T]()
+// modelHooks are the hooks of a model type.
+type modelHooks [hookKinds]modelHook
+
+// has reports whether the model has the hook k.
+func (h *modelHooks) has(k hookKind) bool { return h[k].event != nil }
+
+var hookCache sync.Map // reflect.Type -> *modelHooks
+
+// hooksOf returns the hooks of the model type t, found once. The first call logs the
+// methods of t that look like hooks and never run to the logger of sess.
+func hooksOf(t reflect.Type, sess liteorm.Session) *modelHooks {
 	if h, ok := hookCache.Load(t); ok {
-		return h.(hookFlags)
+		return h.(*modelHooks)
 	}
-	var z *T
-	h := hookFlags{
-		beforeCreate: impl[BeforeCreateHook[T]](z),
-		afterCreate:  impl[AfterCreateHook[T]](z),
-		beforeUpdate: impl[BeforeUpdateHook[T]](z),
-		afterUpdate:  impl[AfterUpdateHook[T]](z),
-		beforeDelete: impl[BeforeDeleteHook[T]](z),
-		afterDelete:  impl[AfterDeleteHook[T]](z),
-		beforeSave:   impl[BeforeSaveHook[T]](z),
-		afterSave:    impl[AfterSaveHook[T]](z),
-		afterFind:    impl[AfterFindHook[T]](z),
-	}
-	actual, _ := hookCache.LoadOrStore(t, h)
-	return actual.(hookFlags)
-}
-
-func impl[I any](z any) bool { _, ok := z.(I); return ok }
-
-func fireBeforeCreate[T any](ctx context.Context, ev *Event[T]) error {
-	h := hooksFor[T]()
-	if h.beforeSave {
-		if err := any(ev.Model).(BeforeSaveHook[T]).BeforeSave(ctx, ev); err != nil {
-			return err
+	h, dead := findHooks(t)
+	actual, found := hookCache.LoadOrStore(t, h)
+	if !found {
+		for _, d := range dead {
+			sess.Logger().LogAttrs(context.Background(), slog.LevelWarn, "orm: a method named like a hook never runs",
+				slog.String("model", t.String()), slog.String("method", d.name), slog.String("reason", d.reason))
 		}
 	}
-	if h.beforeCreate {
-		return any(ev.Model).(BeforeCreateHook[T]).BeforeCreate(ctx, ev)
-	}
-	return nil
-}
-func fireAfterCreate[T any](ctx context.Context, ev *Event[T]) error {
-	h := hooksFor[T]()
-	if h.afterCreate {
-		if err := any(ev.Model).(AfterCreateHook[T]).AfterCreate(ctx, ev); err != nil {
-			return err
-		}
-	}
-	if h.afterSave {
-		if err := any(ev.Model).(AfterSaveHook[T]).AfterSave(ctx, ev); err != nil {
-			return err
-		}
-	}
-	return syncSearchUpsert(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem())
-}
-func fireBeforeUpdate[T any](ctx context.Context, ev *Event[T]) error {
-	h := hooksFor[T]()
-	if h.beforeSave {
-		if err := any(ev.Model).(BeforeSaveHook[T]).BeforeSave(ctx, ev); err != nil {
-			return err
-		}
-	}
-	if h.beforeUpdate {
-		return any(ev.Model).(BeforeUpdateHook[T]).BeforeUpdate(ctx, ev)
-	}
-	return nil
-}
-func fireAfterUpdate[T any](ctx context.Context, ev *Event[T]) error {
-	h := hooksFor[T]()
-	if h.afterUpdate {
-		if err := any(ev.Model).(AfterUpdateHook[T]).AfterUpdate(ctx, ev); err != nil {
-			return err
-		}
-	}
-	if h.afterSave {
-		if err := any(ev.Model).(AfterSaveHook[T]).AfterSave(ctx, ev); err != nil {
-			return err
-		}
-	}
-	return syncSearchUpsert(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem())
+	return actual.(*modelHooks)
 }
 
-// fireAfterFindPtr runs the AfterFind hook on a single hydrated row, if T has one.
-func fireAfterFindPtr[T any](ctx context.Context, sess liteorm.Session, v *T) error {
-	if !hooksFor[T]().afterFind {
-		return nil
-	}
-	return any(v).(AfterFindHook[T]).AfterFind(ctx, &Event[T]{Sess: sess, Model: v})
-}
+// deadHook is a method with the name of a hook that never runs for a model.
+type deadHook struct{ name, reason string }
 
-// fireAfterFind runs the AfterFind hook on each hydrated row, if T has one. It is
-// a no-op (no per-row loop) for a model without the hook.
-func fireAfterFind[T any](ctx context.Context, sess liteorm.Session, rows []T) error {
-	if !hooksFor[T]().afterFind {
-		return nil
-	}
-	for i := range rows {
-		if err := fireAfterFindPtr(ctx, sess, &rows[i]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-func fireBeforeDelete[T any](ctx context.Context, ev *Event[T]) error {
-	if !hooksFor[T]().beforeDelete {
-		return nil
-	}
-	return any(ev.Model).(BeforeDeleteHook[T]).BeforeDelete(ctx, ev)
-}
-func fireAfterDelete[T any](ctx context.Context, ev *Event[T]) error {
-	if !hooksFor[T]().afterDelete {
-		return nil
-	}
-	return any(ev.Model).(AfterDeleteHook[T]).AfterDelete(ctx, ev)
-}
-
-// createHooks are the create hooks of a model type known only at runtime. A hook the
-// model doesn't have is nil.
-type createHooks struct {
-	event                                            reflect.Type // the model's Event, nil without a hook
-	beforeSave, beforeCreate, afterCreate, afterSave reflect.Value
-}
-
-var createHookCache scan.GenCache[reflect.Type, createHooks]
-
-// createHooksOf returns the create hooks of the model type t: the methods of *t that
-// implement BeforeCreateHook[t] and its siblings.
-func createHooksOf(t reflect.Type) createHooks {
-	return createHookCache.Get(t, func() (h createHooks) {
-		pt := reflect.PointerTo(t)
-		hook := func(m reflect.Method, ok bool) reflect.Value {
-			if !ok || !isHook(m.Type, pt) {
-				return reflect.Value{}
+func findHooks(t reflect.Type) (*modelHooks, []deadHook) {
+	h, dead := new(modelHooks), []deadHook(nil)
+	for k, method := range hookMethods {
+		reason := ""
+		if m, ok := method.of(reflect.PointerTo(t)); !ok {
+			if from := unpromoted(t, method.of, nil); len(from) > 1 {
+				reason = fmt.Sprintf("the embedded %s have it at one depth, so Go promotes none of them; declare it on the model", strings.Join(from, " and "))
 			}
-			h.event = m.Type.In(2).Elem()
-			return m.Func
+		} else if ev, model := eventOf(m.Type); ev == nil {
+			reason = fmt.Sprintf("a hook is a func(context.Context, *orm.Event[%s]) error, and this is a %s", t.Name(), methodType(m.Type))
+		} else if model == t {
+			h[k] = modelHook{fn: m.Func, event: ev}
+		} else if index, why := embeddedFor(t, model, method.of); why != "" {
+			reason = why
+		} else {
+			h[k] = modelHook{fn: m.Func, event: ev, index: index}
 		}
-		// The names are constants, so that the linker still drops the methods nothing calls.
-		h.beforeSave = hook(pt.MethodByName("BeforeSave"))
-		h.beforeCreate = hook(pt.MethodByName("BeforeCreate"))
-		h.afterCreate = hook(pt.MethodByName("AfterCreate"))
-		h.afterSave = hook(pt.MethodByName("AfterSave"))
-		return h
-	})
+		if reason != "" {
+			dead = append(dead, deadHook{method.name, reason})
+		}
+	}
+	return h, dead
 }
 
 var (
@@ -244,42 +198,219 @@ var (
 	eventPkgPath = reflect.TypeFor[Event[struct{}]]().PkgPath()
 )
 
-// isHook reports whether m, the type of a method of model with its receiver, is
-// func(model, context.Context, *Event[T]) error, where model is *T. The event of a
-// method promoted from an embedded struct is that struct's, so it is no hook of model.
-func isHook(m, model reflect.Type) bool {
+// eventOf returns the Event type that m takes and the type of its model, when m, the type
+// of a method with its receiver, is func(receiver, context.Context, *Event[model]) error,
+// and nil otherwise.
+func eventOf(m reflect.Type) (event, model reflect.Type) {
 	if m.NumIn() != 3 || m.NumOut() != 1 || m.In(1) != contextType || m.Out(0) != errorType || m.In(2).Kind() != reflect.Pointer {
-		return false
+		return nil, nil
 	}
 	ev := m.In(2).Elem()
 	if ev.PkgPath() != eventPkgPath || !strings.HasPrefix(ev.Name(), "Event[") {
-		return false
+		return nil, nil
 	}
 	f, ok := ev.FieldByName("Model")
-	return ok && f.Type == model
-}
-
-// newEvent returns the *Event the hooks of an insert of the columns cols of the model
-// value rv get, or the zero Value when the model has none.
-func (h createHooks) newEvent(sess liteorm.Session, rv reflect.Value, cols []string) reflect.Value {
-	if h.event == nil {
-		return reflect.Value{}
+	if !ok || f.Type.Kind() != reflect.Pointer {
+		return nil, nil
 	}
-	ev := reflect.New(h.event)
-	ev.Elem().FieldByName("Sess").Set(reflect.ValueOf(sess))
-	ev.Elem().FieldByName("Model").Set(rv.Addr())
-	ev.Elem().FieldByName("Columns").Set(reflect.ValueOf(cols))
-	return ev
+	return ev, f.Type.Elem()
 }
 
-// run calls the ones of hooks that the model has with ev, up to the first error.
-func (h createHooks) run(ctx context.Context, ev reflect.Value, hooks ...reflect.Value) error {
-	for _, hook := range hooks {
-		if !hook.IsValid() {
+// methodType renders m, the type of a method with its receiver, without the receiver.
+func methodType(m reflect.Type) string {
+	return reflect.FuncOf(slices.Collect(m.Ins())[1:], slices.Collect(m.Outs()), m.IsVariadic()).String()
+}
+
+// embeddedFor returns the index path of the least nested struct of the type model that t
+// embeds and that has the method of, whose event is for model. why says what keeps the
+// method from running when there is none.
+func embeddedFor(t, model reflect.Type, of func(reflect.Type) (reflect.Method, bool)) (index []int, why string) {
+	type embed struct {
+		t     reflect.Type
+		index []int
+	}
+	seen := map[reflect.Type]bool{t: true}
+	for level := []embed{{t: t}}; len(level) > 0; {
+		var next, found []embed
+		for _, e := range level {
+			for i := range e.t.NumField() {
+				st, ok := embeddedStruct(e.t.Field(i))
+				if !ok || seen[st] {
+					continue
+				}
+				m, ok := of(reflect.PointerTo(st))
+				if !ok {
+					continue
+				}
+				if _, forModel := eventOf(m.Type); forModel != model {
+					continue
+				}
+				in := embed{st, append(slices.Clone(e.index), i)}
+				if st == model {
+					found = append(found, in)
+				}
+				next = append(next, in)
+			}
+		}
+		switch {
+		case len(found) > 1:
+			return nil, fmt.Sprintf("the model embeds more than one %s at one depth, and the event is for one", model)
+		case len(found) == 1:
+			return found[0].index, ""
+		}
+		for _, e := range next {
+			seen[e.t] = true
+		}
+		level = next
+	}
+	return nil, fmt.Sprintf("its event is for %s, which the model neither is nor embeds with this method", model)
+}
+
+// embeddedStruct returns the struct type that Go promotes methods of through sf: that of an
+// anonymous field, through a pointer that can be allocated.
+func embeddedStruct(sf reflect.StructField) (reflect.Type, bool) {
+	t := sf.Type
+	if !sf.Anonymous || t.Kind() == reflect.Pointer && !sf.IsExported() {
+		return nil, false
+	}
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t, t.Kind() == reflect.Struct
+}
+
+// unpromoted returns the names of the structs embedded side by side, in t or in one it
+// embeds, that have the method of although t doesn't. around are the types it is nested in.
+func unpromoted(t reflect.Type, of func(reflect.Type) (reflect.Method, bool), around []reflect.Type) []string {
+	around = append(around, t)
+	var names []string
+	var deeper []reflect.Type
+	for sf := range t.Fields() {
+		st, ok := embeddedStruct(sf)
+		if !ok || slices.Contains(around, st) {
 			continue
 		}
-		out := hook.Call([]reflect.Value{ev.Elem().FieldByName("Model"), reflect.ValueOf(ctx), ev})
-		if err, _ := reflect.TypeAssert[error](out[0]); err != nil {
+		if _, ok := of(reflect.PointerTo(st)); ok {
+			names = append(names, sf.Name)
+		} else {
+			deeper = append(deeper, st)
+		}
+	}
+	for _, st := range deeper {
+		if len(names) > 1 {
+			break
+		}
+		names = unpromoted(st, of, around)
+	}
+	return names
+}
+
+// run calls the hook of the model value rv, for an operation on sess that writes the
+// columns cols. It does nothing for a hook the model doesn't have.
+func (h *modelHook) run(ctx context.Context, sess liteorm.Session, rv reflect.Value, cols []string) error {
+	if h.event == nil {
+		return nil
+	}
+	ev := reflect.New(h.event)
+	ev.Elem().FieldByName("Sess").Set(reflect.ValueOf(&sess).Elem())
+	ev.Elem().FieldByName("Model").Set(embeddedPointer(rv, h.index))
+	ev.Elem().FieldByName("Columns").Set(reflect.ValueOf(cols))
+	out := h.fn.Call([]reflect.Value{rv.Addr(), reflect.ValueOf(&ctx).Elem(), ev})
+	err, _ := reflect.TypeAssert[error](out[0])
+	return err
+}
+
+// embeddedPointer returns a pointer to the struct at the index path index in rv, to rv
+// itself for an empty one, allocating the embedded pointers on the path that are nil.
+func embeddedPointer(rv reflect.Value, index []int) reflect.Value {
+	if len(index) > 0 {
+		if rv = allocFieldByIndex(rv, index); rv.Kind() == reflect.Pointer {
+			if rv.IsNil() {
+				rv.Set(reflect.New(rv.Type().Elem()))
+			}
+			return rv
+		}
+	}
+	// Not rv.Addr(): reflect gives no access to the embedded field of an unexported type.
+	return reflect.NewAt(rv.Type(), rv.Addr().UnsafePointer())
+}
+
+// fire runs the hook k of T with ev, if T has it. own calls T's own; one of an embedded
+// struct goes through reflection, since its event's type isn't known here.
+func fire[T, H any](ctx context.Context, h *modelHooks, k hookKind, ev *Event[T], own func(H, context.Context, *Event[T]) error) error {
+	switch hook := &h[k]; {
+	case hook.event == nil:
+		return nil
+	case hook.index == nil:
+		return own(any(ev.Model).(H), ctx, ev)
+	default:
+		return hook.run(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem(), ev.Columns)
+	}
+}
+
+func fireBeforeCreate[T any](ctx context.Context, ev *Event[T]) error {
+	h := hooksOf(reflect.TypeFor[T](), ev.Sess)
+	if err := fire(ctx, h, hookBeforeSave, ev, BeforeSaveHook[T].BeforeSave); err != nil {
+		return err
+	}
+	return fire(ctx, h, hookBeforeCreate, ev, BeforeCreateHook[T].BeforeCreate)
+}
+
+func fireAfterCreate[T any](ctx context.Context, ev *Event[T]) error {
+	h := hooksOf(reflect.TypeFor[T](), ev.Sess)
+	if err := fire(ctx, h, hookAfterCreate, ev, AfterCreateHook[T].AfterCreate); err != nil {
+		return err
+	}
+	if err := fire(ctx, h, hookAfterSave, ev, AfterSaveHook[T].AfterSave); err != nil {
+		return err
+	}
+	return syncSearchUpsert(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem())
+}
+
+func fireBeforeUpdate[T any](ctx context.Context, ev *Event[T]) error {
+	h := hooksOf(reflect.TypeFor[T](), ev.Sess)
+	if err := fire(ctx, h, hookBeforeSave, ev, BeforeSaveHook[T].BeforeSave); err != nil {
+		return err
+	}
+	return fire(ctx, h, hookBeforeUpdate, ev, BeforeUpdateHook[T].BeforeUpdate)
+}
+
+func fireAfterUpdate[T any](ctx context.Context, ev *Event[T]) error {
+	h := hooksOf(reflect.TypeFor[T](), ev.Sess)
+	if err := fire(ctx, h, hookAfterUpdate, ev, AfterUpdateHook[T].AfterUpdate); err != nil {
+		return err
+	}
+	if err := fire(ctx, h, hookAfterSave, ev, AfterSaveHook[T].AfterSave); err != nil {
+		return err
+	}
+	return syncSearchUpsert(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem())
+}
+
+func fireBeforeDelete[T any](ctx context.Context, ev *Event[T]) error {
+	return fire(ctx, hooksOf(reflect.TypeFor[T](), ev.Sess), hookBeforeDelete, ev, BeforeDeleteHook[T].BeforeDelete)
+}
+
+func fireAfterDelete[T any](ctx context.Context, ev *Event[T]) error {
+	return fire(ctx, hooksOf(reflect.TypeFor[T](), ev.Sess), hookAfterDelete, ev, AfterDeleteHook[T].AfterDelete)
+}
+
+// fireAfterFindPtr runs the AfterFind hook on a single hydrated row, if T has one.
+func fireAfterFindPtr[T any](ctx context.Context, sess liteorm.Session, v *T) error {
+	h := hooksOf(reflect.TypeFor[T](), sess)
+	if !h.has(hookAfterFind) {
+		return nil
+	}
+	return fire(ctx, h, hookAfterFind, &Event[T]{Sess: sess, Model: v}, AfterFindHook[T].AfterFind)
+}
+
+// fireAfterFind runs the AfterFind hook on each hydrated row, if T has one. It is
+// a no-op (no per-row loop) for a model without the hook.
+func fireAfterFind[T any](ctx context.Context, sess liteorm.Session, rows []T) error {
+	if !hooksOf(reflect.TypeFor[T](), sess).has(hookAfterFind) {
+		return nil
+	}
+	for i := range rows {
+		if err := fireAfterFindPtr(ctx, sess, &rows[i]); err != nil {
 			return err
 		}
 	}

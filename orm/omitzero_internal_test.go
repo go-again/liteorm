@@ -317,7 +317,7 @@ func TestSeveralStatements(t *testing.T) {
 		{[]*key{{}, {}}, []string{"id"}, true}, // each row is one of defaults
 		{[]*key{{ID: 1}, {ID: 2}}, []string{"id"}, false},
 	} {
-		if got := severalStatements(s, tc.vs, tc.cols); got != tc.want {
+		if got := severalStatements(s, new(modelHooks), tc.vs, tc.cols); got != tc.want {
 			t.Errorf("%d rows of %q: %v, want %v", len(tc.vs), tc.cols, got, tc.want)
 		}
 	}
@@ -325,7 +325,7 @@ func TestSeveralStatements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !severalStatements(hs, []*ozHooked{{}, {}}, hs.CreateColumns()) {
+	if !severalStatements(hs, hooksOf(hs.Type, keySession{}), []*ozHooked{{}, {}}, hs.CreateColumns()) {
 		t.Error("a Before hook may set a key, and the batch would run outside a transaction")
 	}
 }

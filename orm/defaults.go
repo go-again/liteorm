@@ -169,8 +169,8 @@ func unsetValue(f *Field, fv reflect.Value) bool {
 // take more than one statement. Rows that write different columns take one for each
 // set, which a default only the server knows can cause, and so can a key that some
 // rows set and others leave to the database. A row that writes no column takes one of
-// its own.
-func severalStatements[T any](s *Schema, vs []*T, cols []string) bool {
+// its own. hooks are those of T.
+func severalStatements[T any](s *Schema, hooks *modelHooks, vs []*T, cols []string) bool {
 	if len(vs) < 2 {
 		return false
 	}
@@ -182,7 +182,7 @@ func severalStatements[T any](s *Schema, vs []*T, cols []string) bool {
 		if !f.AutoIncrement {
 			return true
 		}
-		if h := hooksFor[T](); h.beforeCreate || h.beforeSave { // it may set or clear a key
+		if hooks.has(hookBeforeCreate) || hooks.has(hookBeforeSave) { // it may set or clear a key
 			return true
 		}
 		unset := 0

@@ -2,7 +2,6 @@ package orm
 
 import (
 	"context"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -170,27 +169,3 @@ func TestCreateWithRelationsOrder(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
-
-// TestCreateHooksOf: a method is a hook only with the signature of its interface, for
-// the model's own type.
-func TestCreateHooksOf(t *testing.T) {
-	h := createHooksOf(reflect.TypeFor[hkRight]())
-	if !h.beforeCreate.IsValid() || !h.afterSave.IsValid() || h.beforeSave.IsValid() || h.afterCreate.IsValid() {
-		t.Errorf("hooks of hkRight: %+v", h)
-	}
-	if got, want := hooksFor[hkRight](), (hookFlags{beforeCreate: true, afterSave: true}); got != want {
-		t.Errorf("hooksFor = %+v, want %+v", got, want)
-	}
-	if h := createHooksOf(reflect.TypeFor[hkPromoted]()); h.event != nil || hooksFor[hkPromoted]() != (hookFlags{}) {
-		t.Errorf("an embedded struct's hooks count: %+v", h)
-	}
-}
-
-type hkRight struct{ ID int64 }
-
-func (*hkRight) BeforeCreate(context.Context, *Event[hkRight]) error { return nil }
-func (hkRight) AfterSave(context.Context, *Event[hkRight]) error     { return nil }
-func (*hkRight) BeforeSave(context.Context) error                    { return nil }
-func (*hkRight) AfterCreate(context.Context, *Event[crUser]) error   { return nil }
-
-type hkPromoted struct{ hkRight }

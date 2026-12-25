@@ -462,7 +462,7 @@ func (r *Repo[T]) insertInBatches(ctx context.Context, verb string, vs []*T, oc 
 		}
 	}
 	batchSize = sqlgen.RowsPerInsert(r.sess.Dialect(), batchSize, len(vs), len(cols))
-	multi := len(vs) > batchSize || severalStatements(s, vs, cols)
+	multi := len(vs) > batchSize || severalStatements(s, hooksOf(s.Type, r.sess), vs, cols)
 	return r.withSidecars(ctx, s, vs, multi, func(r *Repo[T]) error {
 		return r.insertBatches(ctx, verb, s, cols, vs, u, batchSize)
 	})
