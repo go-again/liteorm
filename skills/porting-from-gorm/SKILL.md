@@ -88,7 +88,7 @@ Tag translation (a sample):
 | `soft_delete` / `nomigrate` (LiteORM's keys, which the orm package also reads from a gorm tag) | the same flags |
 | `-:` / any other `-:<value>` (gorm leaves the field alone) | dropped, with a note: the field stays an ordinary column |
 | `autoCreateTime` / `autoUpdateTime` (`:milli` / `:nano`) | `autocreatetime` / `autoupdatetime`, keeping the unit on an integer field (stamped with the Unix time in s / ms / ns, as gorm does); a unit on a time field is dropped with a note (orm rejects it there) |
-| untagged `CreatedAt` / `UpdatedAt` (time or integer; gorm stamps them by name) | `autocreatetime` / `autoupdatetime` added, so the port stamps under either naming strategy (orm stamps them by name only under `GormNaming`); `autoCreateTime:false` → `autocreatetime:false` |
+| untagged `CreatedAt` / `UpdatedAt` (time, `type LocalTime time.Time` or integer; gorm stamps them by name) | `autocreatetime` / `autoupdatetime` added, so the port stamps under either naming strategy (orm stamps them by name only under `GormNaming`); `autoCreateTime:false` → `autocreatetime:false` |
 | `many2many:t` | `m2m:t` |
 | `foreignKey:c` / `references:c` | `fk:c` / `references:c` |
 | `serializer:json` (or `gob`, `unixtime`, a registered codec) | `codec:json` |

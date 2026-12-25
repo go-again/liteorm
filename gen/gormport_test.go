@@ -1696,6 +1696,45 @@ func TestPortSourceAutoTimeByName(t *testing.T) {
 	}
 }
 
+// TestPortSourceAutoTimeOfOwnType: a CreatedAt of a type defined over a time is stamped by
+// gorm like a time, and a note says when that depends on what the source doesn't show.
+func TestPortSourceAutoTimeOfOwnType(t *testing.T) {
+	src := "package models\n\nimport (\n\t\"time\"\n\t\"database/sql/driver\"\n\n\t\"example.org/clock\"\n)\n\n" +
+		"type Moment time.Time\n\ntype Instant = Moment\n\n" +
+		"type LocalTime time.Time\n\nfunc (l LocalTime) Value() (driver.Value, error) { return time.Time(l), nil }\n\n" +
+		"type Epoch time.Time\n\nfunc (Epoch) GormDataType() string { return \"int\" }\n\n" +
+		"type Alpha struct {\n\tID int64\n\tCreatedAt Instant\n\tUpdatedAt *LocalTime `gorm:\"index\"`\n}\n\n" +
+		"type Beta struct {\n\tID int64\n\tCreatedAt Epoch\n\tUpdatedAt clock.Time\n}\n"
+	alpha, out := portedTags(t, src, "Alpha")
+	if got, want := alpha["CreatedAt"], `orm:"created_at,autocreatetime"`; got != want {
+		t.Errorf("Alpha.CreatedAt: %s, want %s\n%s", got, want, out)
+	}
+	if got, want := alpha["UpdatedAt"], `orm:"updated_at,index,autoupdatetime"`; got != want {
+		t.Errorf("Alpha.UpdatedAt: %s, want %s\n%s", got, want, out)
+	}
+	if beta, _ := portedTags(t, src, "Beta"); beta["CreatedAt"] != "" || beta["UpdatedAt"] != "" {
+		t.Errorf("Beta gained tags %v, want none of a type that may be no time\n%s", beta, out)
+	}
+	_, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, n := range notes {
+		if strings.Contains(n.Message, "gorm stamps it") || strings.Contains(n.Message, "gorm doesn't stamp it") {
+			got = append(got, n.Message)
+		}
+	}
+	want := []string{
+		"UpdatedAt: gained autoupdatetime, because LocalTime is a time; gorm doesn't stamp it if the Value of a zero LocalTime is neither NULL nor a time, so remove the option if that is the case",
+		"CreatedAt: gorm stamps it if the GormDataType of Epoch is \"time\"; add autocreatetime if so",
+		"UpdatedAt: gorm stamps it if clock.Time is a time, which this source doesn't show; add autoupdatetime if so",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("notes\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // TestPortSourceSoftDeleteUniqueIndexes: a unique index of a soft-delete model is ported
 // with includedeleted, since gorm's covers the soft-deleted rows, wherever the soft-delete
 // column is: in the model, in gorm.Model or in a base struct, and also when the index is in

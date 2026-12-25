@@ -350,7 +350,7 @@ func (r *Repo[T]) restoreRow(ctx context.Context, s *Schema, v *T) error {
 	if err := fireBeforeUpdate(ctx, ev); err != nil {
 		return err
 	}
-	set, err := softDeleteSet(r.sess.Dialect(), s, v, sessionNow(r.sess), nil)
+	set, err := softDeleteSet(r.sess.Dialect(), s, v, sessionNow(r.sess), time.Time{})
 	if err != nil {
 		return err
 	}

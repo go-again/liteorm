@@ -210,6 +210,17 @@ func (p *porter) portStruct(st *ast.StructType) {
 
 // portField decides how a named field of st ports.
 func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
+	plan := p.planField(st, field)
+	if p.decls.models[st] != "" || p.decls.mixins[st] != "" {
+		gormContent, _ := tagLookup(field, scan.TagGorm)
+		if note := p.decls.unseenStampNote(field, gormContent); note != "" {
+			plan.notes = append(plan.notes, note)
+		}
+	}
+	return plan
+}
+
+func (p *porter) planField(st *ast.StructType, field *ast.Field) fieldPlan {
 	_, isModel := p.decls.models[st]
 	plan := fieldPlan{softDelete: p.decls.isGormType(field.Type, gormDeletedAt)}
 	gormContent, hasGorm := tagLookup(field, scan.TagGorm)
@@ -432,16 +443,20 @@ func addGormTag(tag *ast.BasicLit, content string) string {
 	return tagLiteral(strings.TrimSpace(fmt.Sprintf("%s %s:%q", inner, scan.TagGorm, content)))
 }
 
-// isTimeType reports whether t is time.Time, *time.Time or sql.NullTime,
-// through local type aliases.
+// isTimeType reports whether t is time.Time, sql.NullTime, a type defined over one of them
+// in the ported source or a pointer to one, through local type aliases. A type with a
+// GormDataType method isn't: its method says what it is.
 func (d *typeDecls) isTimeType(t ast.Expr) bool {
-	for {
+	for range len(d.aliases) + len(d.others) + 2 { // a type defined by itself doesn't compile, but parses
 		switch x := t.(type) {
 		case *ast.StarExpr:
 			t = x.X
 		case *ast.Ident:
 			target, ok := d.aliases[x.Name]
 			if !ok {
+				target, ok = d.others[x.Name]
+			}
+			if !ok || d.dataTypes[x.Name] {
 				return false
 			}
 			t = target
@@ -452,6 +467,40 @@ func (d *typeDecls) isTimeType(t ast.Expr) bool {
 			return false
 		}
 	}
+	return false
+}
+
+// unseenStampNote returns a note on a CreatedAt or UpdatedAt field that gorm stamps if its
+// type holds a time, which the ported source doesn't show: a type of another package, or
+// one whose GormDataType or Value method decides it. It is "" when the tag settles it.
+func (d *typeDecls) unseenStampNote(field *ast.Field, gormContent string) string {
+	if len(field.Names) != 1 || hasColumnTag(field) {
+		return ""
+	}
+	opt := map[string]scan.OptKey{"CreatedAt": scan.OptAutoCreateTime, "UpdatedAt": scan.OptAutoUpdateTime}[field.Names[0].Name]
+	if opt == "" || slices.ContainsFunc(gormEntries(gormContent), func(e gormEntry) bool { return e.key == opt }) {
+		return ""
+	}
+	t := d.unalias(field.Type)
+	if star, ok := t.(*ast.StarExpr); ok {
+		t = star.X
+	}
+	name := types.ExprString(t)
+	switch x := t.(type) {
+	case *ast.SelectorExpr:
+		if pkg, ok := x.X.(*ast.Ident); ok && (pkg.Name == "time" || pkg.Name == "sql") {
+			return ""
+		}
+		return fmt.Sprintf("%s: gorm stamps it if %s is a time, which this source doesn't show; add %s if so", field.Names[0].Name, name, opt)
+	case *ast.Ident:
+		switch {
+		case d.dataTypes[x.Name]:
+			return fmt.Sprintf("%s: gorm stamps it if the GormDataType of %s is \"time\"; add %s if so", field.Names[0].Name, name, opt)
+		case d.converts[x.Name] && d.isTimeType(t):
+			return fmt.Sprintf("%s: gained %s, because %s is a time; gorm doesn't stamp it if the Value of a zero %[3]s is neither NULL nor a time, so remove the option if that is the case", field.Names[0].Name, opt, name)
+		}
+	}
+	return ""
 }
 
 // isIntegerType reports whether t is an integer type or a pointer to one,
@@ -1460,6 +1509,7 @@ type typeDecls struct {
 	imports   map[string]map[string]string // struct -> its file's imports, local name -> path
 	hasMethod map[string]bool              // types with a TableName method in the ported source
 	converts  map[string]bool              // types with a Scan or Value method in the ported source
+	dataTypes map[string]bool              // types with a GormDataType method in the ported source
 	aliases   map[string]ast.Expr          // type aliases (type A = B), by name -> target type
 	declared  map[string]token.Pos         // every top-level type, by name -> its (last) declaration
 	dups      []dupType                    // type names declared more than once
@@ -1480,7 +1530,7 @@ func collectTypes(files []*ast.File) *typeDecls {
 		structs: map[string]*ast.TypeSpec{}, others: map[string]ast.Expr{},
 		declEnd: map[string]token.Pos{}, models: map[*ast.StructType]string{},
 		mixins: map[*ast.StructType]string{}, embedders: map[string][]string{},
-		hasMethod: map[string]bool{}, converts: map[string]bool{}, adds: map[string]bool{},
+		hasMethod: map[string]bool{}, converts: map[string]bool{}, dataTypes: map[string]bool{}, adds: map[string]bool{},
 		imports: map[string]map[string]string{}, aliases: map[string]ast.Expr{},
 		declared: map[string]token.Pos{}, traits: map[string]bool{}, softCols: map[*ast.StructType]string{},
 	}
@@ -1671,6 +1721,8 @@ func (d *typeDecls) indexDecls(files []*ast.File) (tableNames, converters []stri
 					tableNames = append(tableNames, name)
 				case decl.Name.Name == "Scan" || decl.Name.Name == "Value":
 					converters = append(converters, name)
+				case decl.Name.Name == "GormDataType":
+					d.dataTypes[name] = true
 				}
 			}
 		}

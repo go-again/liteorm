@@ -417,7 +417,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		}
 	}
 	notNull := (m.notNull || ci.PK) && !m.softDelete
-	goType := scan.GoTypeName(sf.Type)
+	goType := scan.ColumnGoType(sf.Type)
 	// A codec stores its encoded representation, so the column type follows the
 	// codec's storage kind (TEXT/BLOB/INTEGER), not the Go field's type — unless
 	// an explicit `type:` override is given. An unknown codec is caught by
@@ -507,8 +507,7 @@ func fieldPath(t reflect.Type, index []int) string {
 	return strings.Join(names, ".")
 }
 
-// softDeleteTypes are the accepted soft-delete field types: nullable times,
-// whose zero value stores NULL (a live row).
+// softDeleteTypes are the soft-delete field types that store the deletion time as it is.
 var softDeleteTypes = []reflect.Type{
 	reflect.TypeFor[sql.NullTime](),
 	reflect.TypeFor[*time.Time](),
@@ -521,8 +520,8 @@ var softDeleteTypes = []reflect.Type{
 // non-NULL value on insert (every row would read as deleted) or can't hold the
 // time.
 func checkSoftDeleteField(s *Schema, sf reflect.StructField, ci scan.ColumnInfo) error {
-	if !slices.Contains(softDeleteTypes, sf.Type) {
-		return fmt.Errorf("orm: model %s: soft-delete field %s has type %s; it must be a nullable time: sql.NullTime, *time.Time or sql.Null[time.Time]", s.Type.Name(), sf.Name, sf.Type)
+	if !scan.HoldsTime(sf.Type) || !scan.HoldsNoTime(sf.Type) {
+		return fmt.Errorf("orm: model %s: soft-delete field %s has type %s; it must be a nullable time: sql.NullTime, *time.Time, sql.Null[time.Time] or a type like them", s.Type.Name(), sf.Name, sf.Type)
 	}
 	if ci.Codec != "" {
 		return fmt.Errorf("orm: model %s: soft-delete field %s cannot use codec %q (the column is written and filtered raw)", s.Type.Name(), sf.Name, ci.Codec)
@@ -677,18 +676,10 @@ const (
 	stampInt                   // the Unix time, in a unit
 )
 
-// stampTimeTypes are the time types a stamp is stored in as is.
-var stampTimeTypes = []reflect.Type{
-	reflect.TypeFor[time.Time](),
-	reflect.TypeFor[*time.Time](),
-	reflect.TypeFor[sql.NullTime](),
-	reflect.TypeFor[sql.Null[time.Time]](),
-}
-
-// stampKindOf returns how a field of type t holds a stamp: a time type of
-// stampTimeTypes, an integer or a pointer to one, or neither.
+// stampKindOf returns how a field of type t holds a stamp: a time type, also one of the
+// model's own (see scan.HoldsTime), an integer or a pointer to one, or neither.
 func stampKindOf(t reflect.Type) stampKind {
-	if slices.Contains(stampTimeTypes, t) {
+	if scan.HoldsTime(t) {
 		return stampTime
 	}
 	if t.Kind() == reflect.Pointer {
@@ -711,14 +702,15 @@ const (
 )
 
 // resolveAutoTimes settles m's stamps for sf. Under GormNaming an untagged
-// CreatedAt or UpdatedAt field of a time or integer type is stamped by name;
+// CreatedAt or UpdatedAt field of a time or integer type is stamped by name, unless its
+// type is stored as anything but a time (see scan.StoresTime);
 // an autocreatetime or autoupdatetime option, on or off, decides instead. A
 // stamp needs a time or integer field, a unit needs an integer one, and the
 // integer must hold the Unix time in its unit: 32 bits for seconds, 64 for
 // milliseconds and nanoseconds.
 func resolveAutoTimes(sf reflect.StructField, m *fieldMeta) error {
 	kind := stampKindOf(sf.Type)
-	if kind != stampNone && scan.ActiveNaming() == scan.GormNaming {
+	if (kind == stampInt || scan.StoresTime(sf.Type)) && scan.ActiveNaming() == scan.GormNaming {
 		if sf.Name == createdAtField && !m.autoCreate.set {
 			m.autoCreate.on = true
 		}

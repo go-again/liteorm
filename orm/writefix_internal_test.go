@@ -35,7 +35,7 @@ func (v *wrSoftHooked) AfterDelete(context.Context, *Event[wrSoftHooked]) error 
 
 // softDeleteArg returns the deletion time bound to the soft Delete recorded in
 // rec, the first argument of its only statement.
-func softDeleteArg(t *testing.T, rec *recordSession) time.Time {
+func boundDeletedAt(t *testing.T, rec *recordSession) time.Time {
 	t.Helper()
 	if len(rec.stmts) != 1 || len(rec.args[0]) == 0 {
 		t.Fatalf("statements = %q, want one UPDATE", rec.stmts)
@@ -57,7 +57,7 @@ func TestSoftDeleteStampsTheModel(t *testing.T) {
 		if err := NewRepo[wrSoft](rec).Delete(ctx, v); err != nil {
 			t.Fatal(err)
 		}
-		if at := softDeleteArg(t, rec); v.DeletedAt == nil || !v.DeletedAt.Equal(at) {
+		if at := boundDeletedAt(t, rec); v.DeletedAt == nil || !v.DeletedAt.Equal(at) {
 			t.Errorf("DeletedAt = %v, want %v", v.DeletedAt, at)
 		}
 	})
@@ -68,7 +68,7 @@ func TestSoftDeleteStampsTheModel(t *testing.T) {
 		if err := NewRepo[wrSoftHooked](rec).Delete(ctx, v); err != nil {
 			t.Fatal(err)
 		}
-		at := softDeleteArg(t, rec)
+		at := boundDeletedAt(t, rec)
 		if !v.DeletedAt.Valid || !v.DeletedAt.Time.Equal(at) {
 			t.Errorf("DeletedAt = %v, want %v", v.DeletedAt, at)
 		}
@@ -82,7 +82,7 @@ func TestSoftDeleteStampsTheModel(t *testing.T) {
 		if err := NewRepo[sdNullGenericRow](rec).Delete(ctx, v); err != nil {
 			t.Fatal(err)
 		}
-		if at := softDeleteArg(t, rec); !v.DeletedAt.Valid || !v.DeletedAt.V.Equal(at) {
+		if at := boundDeletedAt(t, rec); !v.DeletedAt.Valid || !v.DeletedAt.V.Equal(at) {
 			t.Errorf("DeletedAt = %v, want %v", v.DeletedAt, at)
 		}
 	})

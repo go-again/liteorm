@@ -235,7 +235,7 @@ func setReturning(t reflect.Type, ins *sqlgen.Insert, d dialect.Dialect, cols []
 	}
 	for _, c := range cols {
 		stored, _, _ := scan.StorageTypeOf(t, c)
-		ins.ReturningTypes = append(ins.ReturningTypes, sqlgen.OutputColumnType(d, scan.GoTypeName(stored)))
+		ins.ReturningTypes = append(ins.ReturningTypes, sqlgen.OutputColumnType(d, scan.ColumnGoType(stored)))
 	}
 }
 

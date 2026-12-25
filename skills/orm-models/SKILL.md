@@ -183,7 +183,7 @@ Then `Delete` soft-deletes, reads exclude deleted rows by default, and `IncludeD
 ## Pitfalls
 
 - No lazy loading: accessing `post.Comments` without first calling `orm.Load` gives an empty/zero value, not the rows.
-- A soft-delete column must be a nullable time (`sql.NullTime`, `*time.Time` or `sql.Null[time.Time]`) with the `soft_delete` tag and no codec. Any other type, a plain `time.Time` included, is a schema error (a zero `time.Time` is not NULL, so every new row would read as deleted).
+- A soft-delete column must be a nullable time (`sql.NullTime`, `*time.Time`, `sql.Null[time.Time]`, or the like over a type of your own, `*LocalTime`) with the `soft_delete` tag and no codec. Any other type, a plain `time.Time` included, is a schema error (a zero `time.Time` is not NULL, so every new row would read as deleted).
 - Default reads hide soft-deleted rows; use `IncludeDeleted()`/`OnlyDeleted()` when you need them.
 - Changing `TableName()` without declaring `PreviousTableNames()` leaves the data in the old table and creates an empty new one.
 - Nested eager loading uses a dotted path (`orm.LoadPath` / `Preloader.With("A.B")`), one batched query per segment — not lazy traversal. A single `orm.Load` still loads one relation level.

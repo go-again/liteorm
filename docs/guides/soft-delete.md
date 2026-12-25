@@ -6,7 +6,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 
 ## Opting in
 
-Add a timestamp field tagged `soft_delete`. It must be a nullable time — `sql.NullTime`, `*time.Time` or `sql.Null[time.Time]` — null while the row is live, set to the deletion time once it's soft-deleted. Any other type, a plain `time.Time` included, is a schema error, as is a [codec](field-codecs.md) on the field: a plain `time.Time` would insert its zero value instead of NULL, so every new row would read as deleted.
+Add a timestamp field tagged `soft_delete`. It must be a nullable time — `sql.NullTime`, `*time.Time`, `sql.Null[time.Time]`, or the like of a type of your own such as `*LocalTime` with `type LocalTime time.Time` — null while the row is live, set to the deletion time once it's soft-deleted. Any other type, a plain `time.Time` included, is a schema error, as is a [codec](field-codecs.md) on the field: a plain `time.Time` would insert its zero value instead of NULL, so every new row would read as deleted.
 
 ```go
 import "database/sql"

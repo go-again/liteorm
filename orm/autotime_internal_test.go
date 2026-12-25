@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"database/sql/driver"
 	"reflect"
 	"strings"
 	"testing"
@@ -41,6 +42,55 @@ func TestAutoTimeUnitsResolve(t *testing.T) {
 		if f.AutoCreate != c.create || f.AutoUpdate != c.update || f.createUnit != c.createU || f.updateUnit != c.updateU {
 			t.Errorf("%s: create %v (%v), update %v (%v); want %v (%v), %v (%v)", c.field,
 				f.AutoCreate, f.createUnit, f.AutoUpdate, f.updateUnit, c.create, c.createU, c.update, c.updateU)
+		}
+	}
+}
+
+// ownTime is stored as a time or NULL, ownText as text.
+type (
+	ownTime time.Time
+	ownText time.Time
+)
+
+func (o ownTime) Value() (driver.Value, error) {
+	if time.Time(o).IsZero() {
+		return nil, nil
+	}
+	return time.Time(o), nil
+}
+
+func (o ownText) Value() (driver.Value, error) { return time.Time(o).Format(time.RFC3339), nil }
+
+// Under GormNaming a CreatedAt or UpdatedAt of a type defined over a time is stamped by
+// name when the type is stored as one. The option stamps the others too.
+func TestAutoTimeOfOwnTypes(t *testing.T) {
+	scan.SetNaming(scan.GormNaming)
+	t.Cleanup(func() { scan.SetNaming(scan.NativeNaming) })
+	type byName struct {
+		ID        int64
+		CreatedAt ownTime
+		UpdatedAt *ownTime
+	}
+	type notByName struct {
+		ID        int64
+		CreatedAt ownText
+		UpdatedAt ownText `gorm:"autoUpdateTime"`
+	}
+	for _, c := range []struct {
+		typ              reflect.Type
+		created, updated bool
+		column           string
+	}{
+		{reflect.TypeFor[byName](), true, true, "time.Time"},
+		{reflect.TypeFor[notByName](), false, true, "struct"},
+	} {
+		s, err := SchemaOfType(c.typ)
+		if err != nil {
+			t.Fatal(err)
+		}
+		created, updated := fieldByGo(t, s, "CreatedAt"), fieldByGo(t, s, "UpdatedAt")
+		if created.AutoCreate != c.created || updated.AutoUpdate != c.updated || created.dialField.GoType != c.column {
+			t.Errorf("%v: created %v, updated %v, a column for %q; want %v, %v, %q", c.typ, created.AutoCreate, updated.AutoUpdate, created.dialField.GoType, c.created, c.updated, c.column)
 		}
 	}
 }

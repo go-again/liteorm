@@ -2,7 +2,6 @@ package orm
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"reflect"
 	"slices"
@@ -235,13 +234,8 @@ func allocFieldByIndex(v reflect.Value, index []int) reflect.Value {
 
 // isZeroStamp reports whether fv, a time or integer field, holds no stamp yet.
 func isZeroStamp(fv reflect.Value) bool {
-	switch x := fv.Interface().(type) {
-	case time.Time:
-		return x.IsZero()
-	case sql.NullTime:
-		return !x.Valid
-	case sql.Null[time.Time]:
-		return !x.Valid
+	if scan.HoldsTime(fv.Type()) {
+		return scan.IsZeroTime(fv)
 	}
 	return fv.IsZero()
 }
@@ -261,23 +255,7 @@ func setStamp(fv reflect.Value, now time.Time, unit scan.AutoTimeUnit) {
 		}
 		return
 	}
-	setTimeField(fv, now)
-}
-
-func setTimeField(fv reflect.Value, now time.Time) {
-	switch fv.Interface().(type) {
-	case time.Time:
-		fv.Set(reflect.ValueOf(now))
-	case sql.NullTime:
-		fv.Set(reflect.ValueOf(sql.NullTime{Time: now, Valid: true}))
-	case sql.Null[time.Time]:
-		fv.Set(reflect.ValueOf(sql.Null[time.Time]{V: now, Valid: true}))
-	default:
-		if fv.Kind() == reflect.Pointer && fv.Type().Elem() == reflect.TypeFor[time.Time]() {
-			t := now
-			fv.Set(reflect.ValueOf(&t))
-		}
-	}
+	scan.SetTime(fv, now)
 }
 
 // autoUpdateColumns returns the columns of s's autoupdatetime fields.
@@ -292,9 +270,9 @@ func autoUpdateColumns(s *Schema) []string {
 }
 
 // softDeleteSet stamps v's autoupdatetime fields and returns the SET clauses of
-// a soft Delete or Restore at now: the soft-delete column set to deletedAt (nil for
-// Restore), then each autoupdatetime column with its stamped value.
-func softDeleteSet[T any](d dialect.Dialect, s *Schema, v *T, now time.Time, deletedAt any) ([]sqlgen.SetClause, error) {
+// a soft Delete or Restore at now: the soft-delete column set to deletedAt (zero for
+// Restore, which stores NULL), then each autoupdatetime column with its stamped value.
+func softDeleteSet[T any](d dialect.Dialect, s *Schema, v *T, now, deletedAt time.Time) ([]sqlgen.SetClause, error) {
 	rv := reflect.ValueOf(v).Elem()
 	setAutoTimes(s, rv, now, false)
 	cols := autoUpdateColumns(s)
@@ -303,11 +281,25 @@ func softDeleteSet[T any](d dialect.Dialect, s *Schema, v *T, now time.Time, del
 		return nil, err
 	}
 	set := make([]sqlgen.SetClause, 0, 1+len(cols))
-	set = append(set, sqlgen.SetClause{Column: s.SoftDelete.Column, Arg: scan.MarkArg[T](d, s.SoftDelete.Column, deletedAt)})
+	set = append(set, sqlgen.SetClause{Column: s.SoftDelete.Column, Arg: scan.MarkArg[T](d, s.SoftDelete.Column, softDeleteArg(s.SoftDelete, deletedAt))})
 	for i, c := range cols {
 		set = append(set, sqlgen.SetClause{Column: c, Arg: vals[i]})
 	}
 	return set, nil
+}
+
+// softDeleteArg returns the argument that stores deletedAt in the soft-delete column f, nil
+// for a zero one. A type of the model's own gets its say in how it is stored.
+func softDeleteArg(f *Field, deletedAt time.Time) any {
+	switch {
+	case deletedAt.IsZero():
+		return nil
+	case slices.Contains(softDeleteTypes, f.goType):
+		return deletedAt
+	}
+	fv := reflect.New(f.goType).Elem()
+	scan.SetTime(fv, deletedAt)
+	return fv.Interface()
 }
 
 // setSoftDeleted writes v's soft-delete state in memory: deletedAt marks it
@@ -318,7 +310,7 @@ func setSoftDeleted[T any](s *Schema, v *T, deletedAt time.Time) {
 		fv.SetZero()
 		return
 	}
-	setTimeField(fv, deletedAt)
+	scan.SetTime(fv, deletedAt)
 }
 
 // qi quotes an identifier via the session's dialect.

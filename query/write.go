@@ -365,7 +365,7 @@ func outputTypes[T any](d dialect.Dialect, cols []string) []string {
 		case sqlType != "":
 			types[i] = sqlType
 		case ok:
-			types[i] = sqlgen.OutputColumnType(d, scan.GoTypeName(goType))
+			types[i] = sqlgen.OutputColumnType(d, scan.ColumnGoType(goType))
 		default:
 			types[i] = sqlgen.OutputColumnType(d, "")
 		}

@@ -121,7 +121,7 @@ There is no naming magic here — the tag is the switch, so the column can be ca
 
 ## Timestamp columns
 
-`autocreatetime` and `autoupdatetime` opt a time field (`time.Time`, `sql.NullTime`, `sql.Null[time.Time]`, `*time.Time`) or an integer field into automatic stamping — created-time on `Create`, updated-time on `Create`, `Update`, a soft `Delete` and `Restore`; on `Create` a value you set is kept ([stamping rules](declaring-models.md#timestamp-stamping)). An integer field holds the Unix time in seconds, or in milliseconds or nanoseconds with `autocreatetime:milli` / `autocreatetime:nano`. Under `NativeNaming` these are explicit tags, not name-based magic; a field named `CreatedAt` does nothing special until you tag it:
+`autocreatetime` and `autoupdatetime` opt a time field (`time.Time`, `sql.NullTime`, `sql.Null[time.Time]`, a type of your own defined over one of them, or a pointer to one) or an integer field into automatic stamping — created-time on `Create`, updated-time on `Create`, `Update`, a soft `Delete` and `Restore`; on `Create` a value you set is kept ([stamping rules](declaring-models.md#timestamp-stamping)). An integer field holds the Unix time in seconds, or in milliseconds or nanoseconds with `autocreatetime:milli` / `autocreatetime:nano`. Under `NativeNaming` these are explicit tags, not name-based magic; a field named `CreatedAt` does nothing special until you tag it:
 
 ```go
 CreatedAt time.Time `orm:"created_at,autocreatetime"`
