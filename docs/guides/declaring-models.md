@@ -34,6 +34,8 @@ An unexported field is ignored, except an anonymous embed of an unexported struc
 
 A field reads a `NULL` only when its Go type can hold one: a pointer, a slice, a map, a `sql.Null` type or another `Scanner`. A byte slice of any type, `[]byte`, `net.IP`, `net.HardwareAddr`, `json.RawMessage` or a `type Blob []byte` of your own, reads `NULL` as the nil slice on every backend. A `NULL` in the column of a plain `string`, `int64`, `bool` or `time.Time` is an error, and so is one in the column of a struct or another plain value stored through a [codec](field-codecs.md#notes), so "unknown" is never mistaken for a value. A column is nullable unless its field is tagged `notnull` (or is a key), so for a column whose rows may hold `NULL`, existing rows of a table that gains the column included, use `*bool` or `sql.NullBool`, or give the field `notnull` and a `default:`. On a database whose `NULL`s mean nothing to the program, [`liteorm.WithNullAsZero`](../reference/configuration.md#withnullaszero) reads them as zero values.
 
+A `bool` field also reads a column that isn't a boolean, which old databases often have. A number is true when it is not zero, a `BIT(1)` or a byte of 0 or 1 likewise, and text is read as Go's `strconv.ParseBool` does: `t`, `T`, `TRUE`, `true`, `True` and `1` are true, the same forms of false and `0` are false. Any other text, an empty one included, is an error that quotes it.
+
 ## Struct fields: column or association
 
 A field whose type is a struct, a pointer to one or a slice of them is read by its type and its tag:

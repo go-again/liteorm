@@ -541,9 +541,9 @@ func scanDest(fv reflect.Value, nulls nullRule) any {
 	return fv.Addr().Interface()
 }
 
-// boolScanner adapts an integer/bool/text driver value into a bool (or *bool)
-// field. NULL sets a *bool to nil and is for nulls to settle for a bool, as it is
-// for every other type that cannot hold it.
+// boolScanner reads a driver value into a bool (or *bool) field, as toBool does. NULL
+// sets a *bool to nil and is for nulls to settle for a bool, as it is for every other
+// type that cannot hold it.
 type boolScanner struct {
 	v     reflect.Value
 	nulls nullRule
@@ -560,20 +560,9 @@ func (b boolScanner) Scan(src any) error {
 		b.v.SetZero()
 		return nil
 	}
-	var bv bool
-	switch x := src.(type) {
-	case bool:
-		bv = x
-	case int64:
-		bv = x != 0
-	case float64:
-		bv = x != 0
-	case []byte:
-		bv = len(x) == 1 && x[0] == '1' || string(x) == "true"
-	case string:
-		bv = x == "1" || x == "true"
-	default:
-		return fmt.Errorf("liteorm: cannot convert %T to bool", src)
+	bv, err := toBool(src)
+	if err != nil {
+		return err
 	}
 	if b.v.Kind() == reflect.Pointer {
 		nb := reflect.New(b.v.Type().Elem())
