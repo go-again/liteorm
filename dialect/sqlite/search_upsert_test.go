@@ -209,6 +209,9 @@ func (k upKind[T]) run(t *testing.T) {
 			}
 			return nil
 		}, map[string]int{"a": 2}},
+		{"updated by default", func(t *testing.T, r repo) error {
+			return r.Upsert(ctx, k.model(9, "a", "new", 2), onSlug)
+		}, map[string]int{"a": 2}},
 		{"updated by Set", func(t *testing.T, r repo) error {
 			title := query.Col[string]("title")
 			return r.Upsert(ctx, k.model(9, "a", "new", 2), onSlug.Set(title.To("set")))
