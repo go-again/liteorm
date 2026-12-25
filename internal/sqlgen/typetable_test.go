@@ -8,27 +8,19 @@ import (
 )
 
 // TestTypeTablesComplete: every dialect's type table names a column type for
-// every storage class. A dialect that sizes text names an unbounded text type
-// instead of a fixed one.
+// every storage class: a fixed one, or a sized one with a default length. A sized type
+// names an unbounded one, and holds the default length.
 func TestTypeTablesComplete(t *testing.T) {
 	for name, tt := range map[string]typeTable{
 		"sqlite": sqliteTypes, "postgres": postgresTypes, "mysql": mysqlTypes, "mssql": mssqlTypes,
 	} {
 		for c := range goclass.Count {
-			if c == goclass.Text && tt.sizedText != "" {
-				if tt.classes[c] != "" {
-					t.Errorf("%s: text has both a fixed type and a sized type", name)
-				}
-				if tt.unboundedText == "" {
-					t.Errorf("%s: sized text has no unbounded type", name)
-				}
-				if tt.maxSized < 255 {
-					t.Errorf("%s: sized text holds at most %d characters, less than the default 255", name, tt.maxSized)
-				}
-				continue
+			sized, ok := tt.sized[c]
+			if (tt.classes[c] == "") != (sized.dflt > 0) {
+				t.Errorf("%s: class %d has the fixed type %q and the default length %d, want one of them", name, c, tt.classes[c], sized.dflt)
 			}
-			if tt.classes[c] == "" {
-				t.Errorf("%s: no column type for class %d", name, c)
+			if ok && (sized.name == "" || sized.unbounded == "" || sized.max < max(sized.dflt, 1)) {
+				t.Errorf("%s: class %d has the incomplete sized type %+v", name, c, sized)
 			}
 		}
 	}
@@ -67,6 +59,29 @@ func TestTextSizeLimits(t *testing.T) {
 		{Postgres, 5000, "TEXT"}, {SQLite, 5000, "TEXT"},
 	} {
 		if got := c.d.ColumnType(&dialect.Field{GoType: "string", Size: c.size}); got != c.want {
+			t.Errorf("%s: size %d = %q, want %q", c.d.Name(), c.size, got, c.want)
+		}
+	}
+}
+
+// TestBinarySizeLimits: a size makes a binary column a VARBINARY on MySQL and SQL Server,
+// and past the longest one the type that holds it. Without a size, or with a negative one,
+// it has no limit.
+func TestBinarySizeLimits(t *testing.T) {
+	for _, c := range []struct {
+		d    dialect.Dialect
+		size int
+		want string
+	}{
+		{MSSQL, 0, "VARBINARY(MAX)"}, {MSSQL, -1, "VARBINARY(MAX)"}, {MSSQL, 1, "VARBINARY(1)"},
+		{MSSQL, 8000, "VARBINARY(8000)"}, {MSSQL, 8001, "VARBINARY(MAX)"},
+		{MySQL, 0, "LONGBLOB"}, {MySQL, -1, "LONGBLOB"}, {MySQL, 1, "VARBINARY(1)"},
+		{MySQL, 65532, "VARBINARY(65532)"}, {MySQL, 65533, "BLOB"}, {MySQL, 65535, "BLOB"},
+		{MySQL, 65536, "MEDIUMBLOB"}, {MySQL, 16777215, "MEDIUMBLOB"}, {MySQL, 16777216, "LONGBLOB"},
+		{MySQLWithoutFunctionalIndexes, 16, "VARBINARY(16)"},
+		{Postgres, 16, "BYTEA"}, {Postgres, -1, "BYTEA"}, {SQLite, 16, "BLOB"}, {SQLite, -1, "BLOB"},
+	} {
+		if got := c.d.ColumnType(&dialect.Field{GoType: "[]byte", Size: c.size}); got != c.want {
 			t.Errorf("%s: size %d = %q, want %q", c.d.Name(), c.size, got, c.want)
 		}
 	}

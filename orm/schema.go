@@ -95,7 +95,7 @@ type Field struct {
 	Creatable   bool
 	Updatable   bool
 	Writable    bool
-	Size        int               // text length ("size:"); 0 is the dialect's default, negative ("size:max") is no limit
+	Size        int               // length of a text or binary column ("size:"); 0 is the dialect's default, negative ("size:max") is no limit
 	NoMigrate   bool              // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
 	Codec       string            // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
 	createUnit  scan.AutoTimeUnit // the unit an integer AutoCreate field is stamped in

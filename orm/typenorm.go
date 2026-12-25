@@ -1,6 +1,27 @@
 package orm
 
-import "liteorm.org/dialect"
+import (
+	"liteorm.org/dialect"
+	"liteorm.org/internal/goclass"
+)
+
+// fieldTypeChanged reports whether the live type of f's column differs from f's, as
+// typeChanged compares them. The length of a binary column is ignored like that of a text
+// one, though it decides the type's name: the type a binary field has without its size, or
+// with one when it has none, is no change.
+func fieldTypeChanged(d dialect.Dialect, f *Field, live string) bool {
+	if !typeChanged(d, live, columnType(f, d)) {
+		return false
+	}
+	if f.sqlType != "" || goclass.Of(f.dialField.GoType) != goclass.Bytes {
+		return true
+	}
+	other := f.dialField
+	if other.Size = 0; f.Size <= 0 {
+		other.Size = 1
+	}
+	return typeChanged(d, live, d.ColumnType(&other))
+}
 
 // typeChanged reports whether a live column's type differs from the model's,
 // comparing the dialect's canonical forms ([dialect.ColumnTypeCanonicalizer]) of

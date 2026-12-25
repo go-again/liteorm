@@ -115,21 +115,27 @@ func quoteWith(b []byte, openCh, closeCh byte, ident string) []byte {
 	return b
 }
 
-// typeTable is a dialect's column type for each Go storage class. When
-// sizedText is set, a text column renders as sizedText(n) with the field's Size,
-// 255 when it has none, up to maxSized characters. A longer size renders as the
-// first of largeText that holds it, else as unboundedText, as does a negative
-// Size. Without sizedText a text column takes classes[goclass.Text].
+// typeTable is a dialect's column type for each Go storage class. A class with a sized
+// type takes that for the field's Size, and the one in classes, if it has any, only for a
+// field without a Size.
 type typeTable struct {
-	classes       [goclass.Count]string
-	sizedText     string
-	maxSized      int
-	largeText     []textTier
-	unboundedText string
+	classes [goclass.Count]string
+	sized   map[goclass.Class]sizedType
 }
 
-// textTier is a text type holding up to max characters.
-type textTier struct {
+// sizedType is a type with a length, in characters or bytes: name(n) for a Size up to max.
+// A larger Size takes the first of larger that holds it, else unbounded, as does a negative
+// one.
+type sizedType struct {
+	name      string
+	max       int
+	larger    []sizeTier
+	unbounded string
+	dflt      int // the length without a Size; 0 leaves that to typeTable.classes
+}
+
+// sizeTier is a type holding up to max characters or bytes.
+type sizeTier struct {
 	max int
 	typ string
 }
@@ -137,25 +143,25 @@ type textTier struct {
 // columnType returns the column type for f's Go type.
 func (t *typeTable) columnType(f *dialect.Field) string {
 	c := goclass.Of(f.GoType)
-	if c != goclass.Text || t.sizedText == "" {
-		return t.classes[c]
-	}
+	sized, ok := t.sized[c]
 	size := f.Size
+	if size == 0 {
+		size = sized.dflt
+	}
 	switch {
+	case !ok || size == 0:
+		return t.classes[c]
 	case size < 0:
-		return t.unboundedText
-	case size == 0:
-		size = 255
+		return sized.unbounded
+	case size <= sized.max:
+		return sized.name + "(" + strconv.Itoa(size) + ")"
 	}
-	if size <= t.maxSized {
-		return t.sizedText + "(" + strconv.Itoa(size) + ")"
-	}
-	for _, tier := range t.largeText {
+	for _, tier := range sized.larger {
 		if size <= tier.max {
 			return tier.typ
 		}
 	}
-	return t.unboundedText
+	return sized.unbounded
 }
 
 // --- SQLite ---------------------------------------------------------------
@@ -868,9 +874,14 @@ func (mysqlDialect) TablesQuery() string {
 // VARCHAR of the field's size up to 16383 characters, the most a utf8mb4 VARCHAR
 // holds (65,535 bytes at 4 bytes a character), then MEDIUMTEXT up to 4194303
 // characters (16 MiB of utf8mb4), and LONGTEXT beyond or without a limit.
-// Bytes are a LONGBLOB (BLOB holds only 64 KiB) and times a DATETIME(6), which
+// Bytes are a VARBINARY of the field's size up to 65532 bytes, the most a nullable
+// column of a row and any column on MariaDB takes, then the BLOB that holds them, and a
+// LONGBLOB without a size (BLOB holds only 64 KiB). Times are a DATETIME(6), which
 // keeps microseconds where DATETIME rounds to the second.
-var mysqlTypes = typeTable{sizedText: "VARCHAR", maxSized: 16383, largeText: []textTier{{4194303, "MEDIUMTEXT"}}, unboundedText: "LONGTEXT", classes: [goclass.Count]string{
+var mysqlTypes = typeTable{sized: map[goclass.Class]sizedType{
+	goclass.Text:  {name: "VARCHAR", max: 16383, larger: []sizeTier{{4194303, "MEDIUMTEXT"}}, unbounded: "LONGTEXT", dflt: 255},
+	goclass.Bytes: {name: "VARBINARY", max: 65532, larger: []sizeTier{{65535, "BLOB"}, {16777215, "MEDIUMBLOB"}}, unbounded: "LONGBLOB"},
+}, classes: [goclass.Count]string{
 	goclass.Bool:      "TINYINT(1)",
 	goclass.NarrowInt: "INT",
 	goclass.WideInt:   "BIGINT",
@@ -1015,8 +1026,13 @@ func (mssqlDialect) TablesQuery() string {
 
 // mssqlTypes maps each Go storage class to its SQL Server column type; text is
 // an NVARCHAR of the field's size up to 4000 characters, the most NVARCHAR(n)
-// takes, and NVARCHAR(MAX) beyond or without a limit.
-var mssqlTypes = typeTable{sizedText: "NVARCHAR", maxSized: 4000, unboundedText: "NVARCHAR(MAX)", classes: [goclass.Count]string{
+// takes, and NVARCHAR(MAX) beyond or without a limit. Bytes are a VARBINARY of the
+// field's size up to 8000 bytes, and VARBINARY(MAX) beyond, without a limit or without a
+// size.
+var mssqlTypes = typeTable{sized: map[goclass.Class]sizedType{
+	goclass.Text:  {name: "NVARCHAR", max: 4000, unbounded: "NVARCHAR(MAX)", dflt: 255},
+	goclass.Bytes: {name: "VARBINARY", max: 8000, unbounded: "VARBINARY(MAX)"},
+}, classes: [goclass.Count]string{
 	goclass.Bool:      "BIT",
 	goclass.NarrowInt: "INT",
 	goclass.WideInt:   "BIGINT",

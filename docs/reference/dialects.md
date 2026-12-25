@@ -42,7 +42,7 @@ A table name is quoted as one identifier, so schema-qualified table names (`audi
 | `[]byte` | `BLOB` | `BYTEA` | `LONGBLOB` | `VARBINARY(MAX)` |
 | `time.Time` | `TIMESTAMP` | `TIMESTAMPTZ` | `DATETIME(6)` | `DATETIME2` |
 
-A `size:` tag sets the length of a MySQL or SQL Server text column (see [declaring models](../guides/declaring-models.md#the-tag-grammar)). An auto-increment key is `BIGSERIAL` on Postgres.
+A `size:` tag sets the length of a MySQL or SQL Server text column, and makes a binary one a `VARBINARY(n)` (see [declaring models](../guides/declaring-models.md#the-tag-grammar)). A `[]byte` key or indexed column needs one there: SQL Server has no index on a `VARBINARY(MAX)`, and MySQL and MariaDB index a `LONGBLOB` only up to a [given length](../guides/indexes-constraints.md#prefix-lengths). An auto-increment key is `BIGSERIAL` on Postgres.
 
 Every integer column is signed, so a `uint` or `uint64` above `math.MaxInt64` is refused before any SQL runs, with an error matching `liteorm.ErrInvalidArgument`. So is a floating-point NaN or infinity, which only some of the databases can store; see [errors](../guides/errors.md#the-sentinels).
 
@@ -72,7 +72,7 @@ The date and the time of day are those in UTC, or in the zone of `WithLocation`.
 
 A raw fragment (`Where("updated_at = ?", t)`, `ToExpr`, `query.Raw`) doesn't know which column its argument meets. Pass a type that says so: `mssql.DateTime1(t)`, `mssql.DateTimeOffset(t)` or `mssql.VarChar(s)`, from `github.com/microsoft/go-mssqldb`, or `civil.DateOf(t.UTC())` and `civil.TimeOf(t.UTC())`, from `github.com/golang-sql/civil`, which keep the date or time of day `t` shows in its own zone. `DateTime1` moves a time outside those years to the nearest one, and `VarChar` is for ASCII text.
 
-A MySQL table created with `DATETIME` (whole seconds, rounded) or `BLOB` (64 KiB) columns for these fields keeps them: `AutoMigrate` never changes a column's type, and `Diff` reports each such column in `Changed`, from `datetime` to `DATETIME(6)` or from `blob` to `LONGBLOB`, so `GenerateMigration` writes the commented `MODIFY COLUMN` to review.
+A MySQL table created with `DATETIME` (whole seconds, rounded) or `BLOB` (64 KiB) columns for these fields keeps them: `AutoMigrate` never changes a column's type, and `Diff` reports each such column in `Changed`, from `datetime` to `DATETIME(6)` or from `blob` to `LONGBLOB`, so `GenerateMigration` writes the commented `MODIFY COLUMN` to review. The length of a binary column is ignored like that of a text one: a `LONGBLOB` column for a field with a `size:`, or a `VARBINARY` column of any length for a `[]byte` field, is no change.
 
 ### SQL Server date and time types
 

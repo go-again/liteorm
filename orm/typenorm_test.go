@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"reflect"
 	"testing"
 
 	"liteorm.org/dialect"
@@ -82,5 +83,47 @@ func TestTypeNormalizerConservative(t *testing.T) {
 	}
 	if typeChanged(typeDialects["oracle"], "NUMBER", "VARCHAR2") {
 		t.Error("an unknown dialect must be treated as no change")
+	}
+}
+
+// TestBinaryLengthIsNoChange: a binary column of another length is no change, though
+// MySQL's type has another name without one. A BLOB type narrower than the field's is.
+func TestBinaryLengthIsNoChange(t *testing.T) {
+	type model struct {
+		ID    int64
+		Sized []byte `orm:"sized,size:16"`
+		Large []byte `orm:"large,size:70000"`
+		Free  []byte `orm:"free"`
+		Typed []byte `orm:"typed,type:varbinary(16)"`
+	}
+	s, err := buildSchema(reflect.TypeFor[model]())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		dialect, column, live string
+		want                  bool
+	}{
+		{"mysql", "sized", "varbinary(16)", false},
+		{"mysql", "sized", "varbinary(8)", false},
+		{"mysql", "sized", "longblob", false},
+		{"mysql", "sized", "blob", true},
+		{"mysql", "sized", "bigint", true},
+		{"mysql", "large", "mediumblob", false},
+		{"mysql", "large", "longblob", false},
+		{"mysql", "large", "blob", true},
+		{"mysql", "free", "longblob", false},
+		{"mysql", "free", "varbinary(16)", false},
+		{"mysql", "free", "blob", true},
+		{"mysql", "typed", "varbinary(8)", false},
+		{"mysql", "typed", "longblob", true},
+		{"mssql", "sized", "varbinary", false},
+		{"mssql", "sized", "bigint", true},
+		{"postgres", "sized", "bytea", false},
+		{"sqlite", "sized", "BLOB", false},
+	} {
+		if got := fieldTypeChanged(typeDialects[c.dialect], s.fieldByColumn(c.column), c.live); got != c.want {
+			t.Errorf("%s: %s on a live %s: changed = %t, want %t", c.dialect, c.column, c.live, got, c.want)
+		}
 	}
 }

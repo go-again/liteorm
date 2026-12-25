@@ -108,7 +108,8 @@ var (
 		"varchar": "varchar", "char": "char",
 		"text": "text", "tinytext": "text", "mediumtext": "text", "longtext": "text",
 		"blob": "blob", "tinyblob": "tinyblob", "mediumblob": "mediumblob", "longblob": "longblob",
-		"datetime": "datetime", "timestamp": "timestamp", "date": "date", "time": "time",
+		"varbinary": "varbinary",
+		"datetime":  "datetime", "timestamp": "timestamp", "date": "date", "time": "time",
 		"json": "json",
 	}
 	mssqlTypeCanon = map[string]string{

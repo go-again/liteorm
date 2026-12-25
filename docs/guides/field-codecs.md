@@ -89,7 +89,7 @@ Nothing checks the claim, and a wrong one makes rows impossible to find. An encr
 - A foreign key that refers to such a key needs the same codec, and a schema error says so when it is missing. The join table of a many-to-many relation stores both keys encoded, with no field to declare.
 - A relation that is loaded by a foreign key with a codec that doesn't say it is deterministic, such as a has-many whose children encrypt it, returns an error instead of finding nothing.
 - The database can't generate such a key: an integer key with a codec is not auto-increment, and `autoincrement` on it is a schema error.
-- On MySQL, MariaDB and SQL Server the column of a codec that stores text holds 255 characters unless `size:` says otherwise, and that is the encoded value's length: a key that encodes longer is an error.
+- On MySQL, MariaDB and SQL Server the column of a codec that stores text holds 255 characters unless `size:` says otherwise, and that is the encoded value's length: a key that encodes longer is an error. The column of one that stores bytes has no limit, and needs a `size:` to be a key there.
 
 ## Coming from gorm
 

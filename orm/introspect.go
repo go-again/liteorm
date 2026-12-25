@@ -578,7 +578,7 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 			continue
 		}
 		// Present on both sides — flag a type change (reviewable only, conservative).
-		if from := dbType[key]; typeChanged(d, from, columnType(f, d)) {
+		if from := dbType[key]; fieldTypeChanged(d, f, from) {
 			ch.Changed = append(ch.Changed, ColumnChange{Column: f.Column, From: from, To: columnType(f, d)})
 		}
 	}
