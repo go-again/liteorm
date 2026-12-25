@@ -25,6 +25,20 @@ The full set: `InnerJoin(table, on, args...)`, `LeftJoin`, `RightJoin`, `FullJoi
 
 By default the full model column set is selected. `Project(cols...)` overrides the SELECT list with raw column expressions — most often to select a single column for an `IN`-subquery, or to pull specific columns or aggregates. For a custom result shape, `Into[T, R]` projects typed `Expr`s into a result struct `R` — see [streaming & aggregates](query-streaming.md).
 
+In a joined query, qualify a column with `Of`; `query.Name("products.id")` is an error, since a name is checked against the model. A column of the joined table that the model has no field for is not checked: write it with `RawExpr`, or add `Unvalidated()` to a typed one:
+
+```go
+type rated struct {
+	ID     int64
+	Name   string
+	Rating int
+}
+rows, err := query.Into[Product, rated](ctx, query.Select[Product](db).InnerJoin("reviews", "reviews.product_id = products.id"),
+	query.Col[int64]("id").Of("products").Expr(),
+	query.Col[string]("name").Of("products").Expr(),
+	query.RawExpr("reviews.rating"))
+```
+
 ## Subqueries: IN and EXISTS
 
 Build a subquery like any other `Select`, then drop it into a predicate. Its columns are validated when it's placed in the predicate, so an error surfaces from the outer query's terminal before any SQL runs, and its bind placeholders renumber into the outer statement automatically.

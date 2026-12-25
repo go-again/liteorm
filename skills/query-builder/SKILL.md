@@ -125,6 +125,8 @@ rows, _ := query.Into[Product, row](ctx, query.Select[Product](sess),
     query.Name("id"), query.Name("name"), hasReview)
 ```
 
+In a joined query qualify a projected column with `Of`: `query.Col[int64]("id").Of("products").Expr()`. `query.Name("products.id")` is an error (names are checked against the model). A joined table's column the model has no field for is `query.RawExpr("reviews.rating")`.
+
 ## Set operations, locking, DISTINCT ON
 
 ```go

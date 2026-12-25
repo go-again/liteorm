@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/goclass"
@@ -150,7 +151,9 @@ func (c Column[V]) Expr() Expr {
 }
 
 // Name references a column by name (quoted by the dialect, validated against the
-// model) for a clause position.
+// model) for a clause position. It takes the bare name: qualify a column with
+// Column.Of, as in Col[int64]("id").Of("users").Expr(). A joined table's column that
+// the model has no field for is Unvalidated as well, or written with RawExpr.
 func Name(col string) Expr {
 	return plainExpr([]string{col}, func(d dialect.Dialect) string { return quoteCol(d, col) })
 }
@@ -261,6 +264,9 @@ func unknownCol[T any](fields scan.Fields, cols ...string) error {
 func unknownColErr[T any](col string) error { return unknownColumn(col, tableName[T]()) }
 
 func unknownColumn(col, table string) error {
+	if of, name, ok := strings.Cut(col, "."); ok {
+		return fmt.Errorf("query: unknown column %q on table %q (a column is named without its table: Col[V](%q).Of(%q), and Unvalidated too when the model has no such field, or RawExpr)", col, table, name, of)
+	}
 	return fmt.Errorf("query: unknown column %q on table %q", col, table)
 }
 

@@ -81,6 +81,10 @@ func TestTypedClauseUnknownColumn(t *testing.T) {
 	if _, _, err := Select[tuser](sess).GroupBy(Name("nope")).buildSQL(); err == nil {
 		t.Error("GroupBy with an unknown column should error")
 	}
+	_, _, err := Select[tuser](sess).GroupBy(Name("tusers.age")).buildSQL()
+	if err == nil || !strings.Contains(err.Error(), `Col[V]("age").Of("tusers")`) {
+		t.Errorf("GroupBy with a qualified name: %v", err)
+	}
 }
 
 func TestAggFieldRender(t *testing.T) {
