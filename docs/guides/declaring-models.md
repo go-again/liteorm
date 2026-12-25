@@ -96,7 +96,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `nomigrate` | a column `AutoMigrate` never creates — read and written as usual, for a column managed outside it (a generated column, one owned by another tool); `Diff` and `GenerateMigration` never add, drop or retype it. It can't be the primary key or the soft-delete column, or carry an index; a [large-object](large-objects.md) field or a [search index](sqlite-search.md) over it works once the column exists |
 | **Reading and writing** | |
 | `autocreatetime` | stamp to now on Create (`autocreatetime:milli` / `:nano` on an integer field: the Unix time in milliseconds / nanoseconds); see [timestamp stamping](#timestamp-stamping) |
-| `autoupdatetime` | stamp to now on Create, Update, soft Delete and Restore (`autoupdatetime:milli` / `:nano` as for `autocreatetime`) |
+| `autoupdatetime` | stamp to now on Create when zero, and on every Update, soft Delete and Restore (`autoupdatetime:milli` / `:nano` as for `autocreatetime`) |
 | `soft_delete` | mark the soft-delete timestamp column, a `sql.NullTime`, `*time.Time` or `sql.Null[time.Time]` field (see [soft delete](soft-delete.md)) |
 | `codec:name` | run the field through a registered [field codec](field-codecs.md); a struct, `*struct` or `[]struct` field with a codec is one column, never an association, and a slice or map field other than `[]byte` needs one to be a column, except a slice on Postgres, which is an array column |
 | `tz:NAME` | the column holds local time of the zone `NAME`, an IANA name such as `America/Chicago`; see [a column in another time zone](#a-column-in-another-time-zone) |
@@ -179,8 +179,10 @@ type Account struct {
 Under `GormNaming`, a `CreatedAt` field without an `autocreatetime` option is stamped as if it had one, and so is an `UpdatedAt` field without an `autoupdatetime` option, when the field is a time or an integer (in seconds). An explicit option wins: `autocreatetime:false` opts the field out. `NativeNaming` stamps only tagged fields.
 
 - An `autocreatetime` field is stamped on every insert — `Create`, `CreateInBatches`, `CreateWithRelations`, `Upsert`, `UpsertInBatches`, and the insert path of `Save` and `FirstOrCreate` — but only when it is still zero (a zero `time.Time`, an invalid `sql.NullTime` or `sql.Null[time.Time]`, a zero integer, a nil pointer), so a value you set yourself is kept.
-- An `autoupdatetime` field is stamped on every insert and every update (`Update`, `Updates`, the update path of `Save`), overwriting its value, and also on a soft `Delete` and on `Restore`, which are `UPDATE`s.
-- Stamping happens after the `Before*` [hooks](hooks.md) run and before the row is encoded, so a `BeforeCreate` hook that sets the created time keeps it, while an updated time a hook sets is overwritten.
+- An `autoupdatetime` field is stamped on every insert by the same rule, so an import or a copy keeps the times you set. Every update (`Update`, `Updates`, the update path of `Save`) stamps it whatever it holds, and so do a soft `Delete` and `Restore`, which are `UPDATE`s.
+- An `Upsert` or `UpsertInBatches` that updates an existing row stamps the row's `autoupdatetime` column too, also when the struct holds another time: the row gets the current time, the struct keeps its own. To store the struct's time, assign it: `.Set(updated.ToExpr("?", updated.Proposed()))` with `updated := query.Col[time.Time]("updated_at")`.
+- `Save` of a struct with a set key stamps the update time whether it updates the row or inserts one. With a zero key it is a `Create`, which keeps a time that is set, as the insert of `FirstOrCreate` does.
+- Stamping happens after the `Before*` [hooks](hooks.md) run and before the row is encoded, so on an insert a time that a hook sets is kept, while on an update an updated time a hook sets is overwritten.
 - The field is stamped in memory either way, but under a `Select` [write scope](crud.md#partial-writes-updates-select-omit) its column is written only when you name it.
 - `Upsert` updates every written column on a conflict by default, `created_at` included; narrow it with `DoUpdate` to keep the original created time.
 

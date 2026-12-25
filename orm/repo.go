@@ -193,13 +193,12 @@ func sessionNow(sess liteorm.Session) time.Time {
 	return time.Now().UTC()
 }
 
-// setAutoTimes stamps the autocreatetime and autoupdatetime fields of the model value rv: an
-// autoupdatetime field is always set to now (on create and on update); an
-// autocreatetime field is set only on create and only when it is still zero, so
-// a caller-provided value is preserved. A time field holds now itself, an
-// integer field the Unix time in its unit (on create, the autocreatetime unit
-// of a field that has both). A field inside a nil embedded struct pointer is
-// zero: the embed is allocated so the field can be stamped.
+// setAutoTimes stamps the autocreatetime and autoupdatetime fields of the model value rv.
+// On create both are set to now while they are zero, so a value the caller provides is
+// kept; on an update every autoupdatetime field is, whatever it holds. A time field
+// holds now itself, an integer field the Unix time in its unit (on create, the
+// autocreatetime unit of a field that has both). A field inside a nil embedded struct
+// pointer is zero: the embed is allocated so the field can be stamped.
 func setAutoTimes(s *Schema, rv reflect.Value, now time.Time, onCreate bool) {
 	for _, f := range s.Fields {
 		create := onCreate && f.AutoCreate
@@ -207,7 +206,7 @@ func setAutoTimes(s *Schema, rv reflect.Value, now time.Time, onCreate bool) {
 			continue
 		}
 		fv := allocFieldByIndex(rv, f.Index)
-		if !f.AutoUpdate && !isZeroStamp(fv) {
+		if onCreate && !isZeroStamp(fv) {
 			continue
 		}
 		unit := f.updateUnit
@@ -362,6 +361,9 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope deletedScope, alias
 // and sets the field to it. A default only the server can compute is left out of the
 // INSERT and read back, by the primary key where the INSERT returns no row.
 //
+// Every insert stamps the autocreatetime and autoupdatetime fields that are zero with
+// the current time, and writes one that is set as it is.
+//
 // Every insert leaves an auto-increment key out, whatever the field holds, for the
 // database to assign. When the key has OmitZero, as in a gorm-tagged model, that is so for a
 // zero key only, and a key that is set is written as it is. A key written this way
@@ -404,9 +406,12 @@ func (r *Repo[T]) insert(ctx context.Context, verb string, s *Schema, v *T, cols
 	if err := r.checkRelations(verb, s, v); err != nil {
 		return err
 	}
-	rv := reflect.ValueOf(v).Elem()
-	w, err := newInsertValues(r.sess, s, rv, cols)
+	rv, now := reflect.ValueOf(v).Elem(), sessionNow(r.sess)
+	w, err := newInsertValues(r.sess, s, rv, cols, now)
 	if err != nil {
+		return err
+	}
+	if u, err = u.stamped(r.sess.Dialect(), s, now); err != nil {
 		return err
 	}
 	if err := insertRow(ctx, r.sess, s, rv, w, u); err != nil {

@@ -24,7 +24,9 @@ import (
 // Field). Only the hooks of the write that runs fire: Before/After Create or
 // Before/After Update, each with Before/AfterSave. A set key that only the database
 // assigns and that matches no row is liteorm.ErrNoRows, and so is a row outside the
-// soft-delete scope. A nil v is an error.
+// soft-delete scope. A v with a set key gets its autoupdatetime fields stamped whichever
+// write runs; one with a zero key is inserted as Create does, which keeps a time that is
+// set. A nil v is an error.
 func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 	if err := nilModel("Save", v); err != nil {
 		return err
@@ -60,6 +62,8 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 			return err
 		}
 		if !exists {
+			// Stamped before the insert, which would keep a time that v holds.
+			setAutoTimes(s, reflect.ValueOf(v).Elem(), sessionNow(r.sess), false)
 			return r.Create(ctx, v)
 		}
 	}
@@ -131,15 +135,21 @@ func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T
 // conflict column, nor create-only (gorm "<-:create"), nor an auto-increment key; a
 // DoUpdate column outside the written set, or a create-only or auto-increment one, is
 // an error, and so is a conflict column the insert does not write. It fires the Create
-// hook set (Before/AfterCreate and Before/AfterSave), whose Event.Columns are the written columns, and stamps
-// auto timestamps. Because it is one statement, the hooks fire the same way
-// whether the row is inserted or updated. A generated key is read back where the
-// dialect supports it. Narrow the update with OnConflict(cols...).DoUpdate(cols...)
-// to preserve a column like created_at, and assign another value than the proposed
-// one, such as a counter that grows by it, with Set: it changes only the columns it
-// assigns, with those of DoUpdate, whatever Select or Omit say, so name an
-// autoupdatetime column in DoUpdate to write it too. A nil v is an error, and so is
-// a relation field that Create would refuse.
+// hook set (Before/AfterCreate and Before/AfterSave), whose Event.Columns are the written
+// columns. Because it is one statement, the hooks fire the same way whether the row is
+// inserted or updated. A generated key is read back where the dialect supports it.
+//
+// An insert keeps an autoupdatetime field that is set, as Create does. The update of an
+// existing row stores the current time in its place, so the row never gets an old time
+// back; v keeps the value it holds.
+//
+// Narrow the update with OnConflict(cols...).DoUpdate(cols...) to preserve a column like
+// created_at, and assign another value than the proposed one, such as a counter that
+// grows by it, with Set: it changes only the columns it assigns, with those of DoUpdate,
+// whatever Select or Omit say, so name an autoupdatetime column in DoUpdate to stamp it
+// too, or assign it a time with Set.
+//
+// A nil v is an error, and so is a relation field that Create would refuse.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) error {
 	if err := nilModel("Upsert", v); err != nil {
 		return err
@@ -448,6 +458,7 @@ func (r *Repo[T]) insertBatches(ctx context.Context, verb string, s *Schema, col
 	n := 0 // elements of the batches before this one
 	for batch := range slices.Chunk(vs, batchSize) {
 		rows := make([]insertValues, len(batch))
+		now := sessionNow(r.sess)
 		ops := make([]*Event[T], len(batch))
 		for i, v := range batch {
 			ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
@@ -459,9 +470,13 @@ func (r *Repo[T]) insertBatches(ctx context.Context, verb string, s *Schema, col
 			}
 			ops[i] = ev
 			var err error
-			if rows[i], err = newInsertValues(r.sess, s, reflect.ValueOf(v).Elem(), cols); err != nil {
+			if rows[i], err = newInsertValues(r.sess, s, reflect.ValueOf(v).Elem(), cols, now); err != nil {
 				return err
 			}
+		}
+		u, err := u.stamped(r.sess.Dialect(), s, now)
+		if err != nil {
+			return err
 		}
 		if err := r.insertRows(ctx, s, batch, rows, u); err != nil {
 			return err

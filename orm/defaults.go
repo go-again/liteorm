@@ -8,8 +8,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/internal/capture"
 	"liteorm.org/internal/goclass"
 	"liteorm.org/internal/scan"
@@ -119,12 +121,12 @@ type insertValues struct {
 	unset []string
 }
 
-// newInsertValues stamps the automatic times of the model value rv and settles its
+// newInsertValues stamps the automatic times of the model value rv with now and settles its
 // zero values that have a default (see Field.OmitZero): a constant is stored in the
 // field, and a column whose default only the server knows, such as a key it generates,
 // is left out of the ones to write. It returns the encoded values of the rest of cols.
-func newInsertValues(sess liteorm.Session, s *Schema, rv reflect.Value, cols []string) (insertValues, error) {
-	setAutoTimes(s, rv, sessionNow(sess), true)
+func newInsertValues(sess liteorm.Session, s *Schema, rv reflect.Value, cols []string, now time.Time) (insertValues, error) {
+	setAutoTimes(s, rv, now, true)
 	var unset, null []string
 	for _, f := range s.Fields {
 		if !f.OmitZero || !slices.Contains(cols, f.Column) {
@@ -251,11 +253,38 @@ func (u upsert) without(unset []string) *sqlgen.Conflict {
 	c := *u.Conflict
 	if !u.named && c.Action == sqlgen.ConflictDoUpdate {
 		c.Update = filterCols(c.Update, func(col string) bool { return !left(col) })
-		if len(c.Update) == 0 {
+		if len(c.Update)+len(c.Set) == 0 {
 			c.Action = sqlgen.ConflictDoNothing
 		}
 	}
 	return &c
+}
+
+// stamped returns u for an insert at now: a conflict sets the autoupdatetime columns it
+// updates to now, as every update does, and not to the proposed value, which is the
+// caller's when it set the field.
+func (u upsert) stamped(d dialect.Dialect, s *Schema, now time.Time) (upsert, error) {
+	if u.Conflict == nil {
+		return u, nil
+	}
+	cols := filterCols(autoUpdateColumns(s), func(c string) bool { return slices.Contains(u.Update, c) })
+	if len(cols) == 0 {
+		return u, nil
+	}
+	rv := reflect.New(s.Type).Elem()
+	setAutoTimes(s, rv, now, false)
+	vals, err := scan.EncodeValuesOf(d, rv, cols)
+	if err != nil {
+		return u, err
+	}
+	c := *u.Conflict
+	c.Update = filterCols(c.Update, func(col string) bool { return !slices.Contains(cols, col) })
+	c.Set = slices.Clone(c.Set)
+	for i, col := range cols {
+		c.Set = append(c.Set, sqlgen.SetClause{Column: col, Arg: vals[i]})
+	}
+	u.Conflict = &c
+	return u, nil
 }
 
 // insertRow inserts the row w of the model value rv and reads back what the server gave

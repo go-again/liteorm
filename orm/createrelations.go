@@ -338,7 +338,7 @@ func (g *graphInsert) insertRow(ctx context.Context, row *graphRow) error {
 	if err := g.checkRow(row); err != nil { // a hook may have set a field
 		return err
 	}
-	w, err := newInsertValues(g.sess, row.s, row.rv, row.cols)
+	w, err := newInsertValues(g.sess, row.s, row.rv, row.cols, sessionNow(g.sess))
 	if err != nil {
 		return fail(err)
 	}

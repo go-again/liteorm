@@ -81,7 +81,7 @@ type Field struct {
 	OmitZero   bool
 	SoftDelete bool   // the column is the model's soft-delete timestamp
 	AutoCreate bool   // set to now() on Create when zero (autocreatetime)
-	AutoUpdate bool   // set to now() on Create, Update, soft Delete and Restore (autoupdatetime)
+	AutoUpdate bool   // set to now() on Create when zero, and on Update, soft Delete and Restore (autoupdatetime)
 	Check      string // CHECK constraint expression, if any
 	// Readable, Creatable, Updatable and Writable are the field's read and write
 	// permissions (orm "readonly"/"writeonly", gorm "->"/"<-"). Reads leave a field

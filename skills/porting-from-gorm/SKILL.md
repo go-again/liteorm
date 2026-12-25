@@ -115,7 +115,7 @@ Tag translation (a sample):
 | `db.Raw("… ?", v)`, `db.Exec("… ?", v)` | `query.RawWithMarkers[T]`, `query.ExecWithMarkers`. `query.Raw` and `db.ExecContext` take native placeholders, so a `?` that works on SQLite and MySQL fails on Postgres and SQL Server. |
 | `Limit(-1)`, `Offset(-1)` | An error; don't call it. `Limit(0)` returns no rows. |
 | `Where("order_id = ?", id).Delete(&Item{})` on a soft-delete model | `query.Delete` removes the rows **for good**. Set the column: `query.Update[Item](db).Set(query.Col[*time.Time]("deleted_at").To(&now))` with the condition and `deleted_at IS NULL`. |
-| `Create` keeps an `UpdatedAt` that is set | `orm` overwrites it on every insert (a set `CreatedAt` is kept). Imports and exports write it again with `query.Update`, which stamps nothing. |
+| `clause.AssignmentColumns([]string{"name", "updated_at"})` with `UpdatedAt` set stores the struct's time | `DoUpdate("name", "updated_at")` stores the current time, as every update does; `.Set(u.ToExpr("?", u.Proposed()))` stores the struct's. Inserts keep a set `UpdatedAt` in both. |
 | `Association("Tags").Append` also sets the owner's `UpdatedAt` | `Assoc`/`Attach` write the link only; `repo.Updates(ctx, &u, "updated_at")` stamps the owner. |
 | `AutoMigrate` adds foreign key constraints | None. On a new database a child of a missing parent is accepted. `orm.WithForeignKeys()` covers belongs-to fields only, not has-many or many-to-many. |
 | SQLite: `foreign_keys` off, no busy timeout | `sqlite.Open` sets `foreign_keys` on and a `busy_timeout` of 5 s. Old rows may break the constraints: `?_pragma=foreign_keys(0)` keeps them unchecked. |
