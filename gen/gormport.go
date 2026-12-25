@@ -1145,7 +1145,7 @@ func portConstraint(value string) (opts []string, note string) {
 		}
 	}
 	if name, _, _ := strings.Cut(value, ","); name != "" && !strings.Contains(name, ":") {
-		note = fmt.Sprintf("dropped the foreign key constraint name %q: the orm tag declares an unnamed one", name)
+		note = fmt.Sprintf("dropped the foreign key constraint name %q: the orm tag can't name one", name)
 	}
 	if len(opts) == 0 {
 		opts = []string{string(scan.OptConstraint) + ":fk"}

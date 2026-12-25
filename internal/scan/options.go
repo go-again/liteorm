@@ -3,6 +3,7 @@ package scan
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -143,7 +144,7 @@ func IsConstraintOption(key OptKey) bool {
 // ConstraintActions reads the settings in the value of a constraint: option: the actions of
 // `OnUpdate:CASCADE,OnDelete:SET NULL`, in any letter case, by the orm tag option that says the
 // same. The last of a repeated one counts. A first part without a colon is the constraint's
-// name, or any word that asks for the constraint, and is skipped.
+// name (see ConstraintName), or any word that asks for the constraint, and is skipped.
 func ConstraintActions(value string) (map[OptKey]string, error) {
 	out := map[OptKey]string{}
 	for i, part := range strings.Split(value, ",") {
@@ -157,6 +158,19 @@ func ConstraintActions(value string) (map[OptKey]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// constraintName matches the names a gorm tag can give a constraint.
+var constraintName = regexp.MustCompile(`^[\w-]+$`)
+
+// ConstraintName returns the name that the value of a constraint: option gives the
+// constraint: what stands before the first comma, as in `fk_user,OnDelete:CASCADE`, when it
+// has letters, digits, `_` and `-` only. A value without a comma gives none.
+func ConstraintName(value string) string {
+	if name, _, ok := strings.Cut(value, ","); ok && constraintName.MatchString(name) {
+		return name
+	}
+	return ""
 }
 
 // OptionKey normalizes a raw option key (trimmed, lower-cased, alias-resolved)

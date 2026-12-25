@@ -1,7 +1,7 @@
 // Command gormgolden writes the golden naming data that liteorm's GormNaming
-// strategy is tested against: the column, table, join table and index names of GORM's
-// default schema.NamingStrategy for a broad list of Go identifiers, and the singulars
-// GORM names the join keys of a many-to-many relation after.
+// strategy is tested against: the column, table, join table, index and foreign key names
+// of GORM's default schema.NamingStrategy for a broad list of Go identifiers, and the
+// singulars GORM names the join keys of a many-to-many relation after.
 //
 // It is a separate module so the liteorm modules never depend on GORM. It is
 // not part of the repository's go.work; run it from this directory with:
@@ -84,10 +84,18 @@ type index struct {
 	Name   string `json:"name"`
 }
 
+type foreignKey struct {
+	Table    string `json:"table"`
+	Relation string `json:"relation"`
+	Limit    int    `json:"limit"`
+	Name     string `json:"name"`
+}
+
 type golden struct {
-	GormVersion string  `json:"gorm_version"`
-	Names       []name  `json:"names"`
-	Indexes     []index `json:"indexes"`
+	GormVersion string       `json:"gorm_version"`
+	Names       []name       `json:"names"`
+	Indexes     []index      `json:"indexes"`
+	ForeignKeys []foreignKey `json:"foreign_keys"`
 }
 
 func main() {
@@ -132,10 +140,30 @@ func main() {
 		g.Indexes = append(g.Indexes, index{Table: p[0], Column: p[1], Name: ns.IndexName(p[0], p[1])})
 	}
 
+	// 63 is the limit that GORM's Postgres driver sets, 64 its default.
+	for _, limit := range []int{64, 63} {
+		ns := schema.NamingStrategy{IdentifierMaxLength: limit}
+		for _, p := range [][2]string{
+			{"orders", "Customer"},
+			{"orders", "TLSOwner"},
+			{"ha_proxy_http_s_rules", "ALBSnippet"},
+			{"t.schema", "Owner"},
+			{"a", strings.Repeat("X", 57)},
+			{"a", strings.Repeat("X", 58)},
+			{"a", strings.Repeat("X", 59)},
+			{"a", strings.Repeat("X", 60)},
+			{"customer_subscription_billing_events", "PaymentProviderTransactionReference"},
+			{strings.Repeat("t", 64), "Owner"},
+		} {
+			g.ForeignKeys = append(g.ForeignKeys, foreignKey{Table: p[0], Relation: p[1], Limit: limit,
+				Name: ns.RelationshipFKName(schema.Relationship{Name: p[1], Schema: &schema.Schema{Table: p[0]}})})
+		}
+	}
+
 	if err := os.WriteFile(*out, encode(g), 0o644); err != nil {
 		fail(fmt.Errorf("gormgolden: %w", err))
 	}
-	fmt.Printf("wrote %d names and %d index names to %s\n", len(g.Names), len(g.Indexes), *out)
+	fmt.Printf("wrote %d names, %d index names and %d foreign key names to %s\n", len(g.Names), len(g.Indexes), len(g.ForeignKeys), *out)
 }
 
 // inputs is the full identifier list: the base names, the plurals and their plurals, and every
@@ -178,6 +206,14 @@ func encode(g golden) []byte {
 	for i, x := range g.Indexes {
 		b.WriteString("    " + line(x))
 		if i < len(g.Indexes)-1 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('\n')
+	}
+	b.WriteString("  ],\n  \"foreign_keys\": [\n")
+	for i, x := range g.ForeignKeys {
+		b.WriteString("    " + line(x))
+		if i < len(g.ForeignKeys)-1 {
 			b.WriteByte(',')
 		}
 		b.WriteByte('\n')

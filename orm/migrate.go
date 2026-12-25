@@ -52,7 +52,8 @@ type migrateConfig struct {
 // migration. A single relation of any kind can opt in without this global flag via
 // the `orm:"constraint:fk"` tag, or by naming what the constraint does, as in
 // `orm:"onDelete:cascade"`; `constraint:-` keeps the flag off a relation. Migrate
-// referenced tables first, so the target exists when the constraint is created.
+// referenced tables first, so the target exists when the constraint is created. The
+// database names the constraint, except under GormNaming.
 func WithForeignKeys() MigrateOption { return func(c *migrateConfig) { c.foreignKeys = true } }
 
 // WithLOBChunkSize overrides the per-object chunk size for the named orm.LOB field

@@ -1631,5 +1631,27 @@
     {"table":"t.schema","column":"Col","name":"idx_t_schema_col"},
     {"table":"very_long_table_name_for_the_index_truncation_rule","column":"SomeColumn","name":"idx_very_long_table_name_for_the_index_truncation_rule_s50b4a38d"},
     {"table":"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt","column":"ID","name":"idx_tttttttttttttttttttttttttttttttttttttttttttttttttttt6a4a6cf2"}
+  ],
+  "foreign_keys": [
+    {"table":"orders","relation":"Customer","limit":64,"name":"fk_orders_customer"},
+    {"table":"orders","relation":"TLSOwner","limit":64,"name":"fk_orders_tls_owner"},
+    {"table":"ha_proxy_http_s_rules","relation":"ALBSnippet","limit":64,"name":"fk_ha_proxy_http_s_rules_alb_snippet"},
+    {"table":"t.schema","relation":"Owner","limit":64,"name":"fk_t_schema_owner"},
+    {"table":"a","relation":"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX","limit":64,"name":"fk_a_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},
+    {"table":"a","relation":"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX","limit":64,"name":"fk_a_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},
+    {"table":"a","relation":"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX","limit":64,"name":"fk_a_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},
+    {"table":"a","relation":"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX","limit":64,"name":"fk_a_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxb71ef5df"},
+    {"table":"customer_subscription_billing_events","relation":"PaymentProviderTransactionReference","limit":64,"name":"fk_customer_subscription_billing_events_payment_providerbf214581"},
+    {"table":"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt","relation":"Owner","limit":64,"name":"fk_ttttttttttttttttttttttttttttttttttttttttttttttttttttt4f84edb3"},
+    {"table":"orders","relation":"Customer","limit":63,"name":"fk_orders_customer"},
+    {"table":"orders","relation":"TLSOwner","limit":63,"name":"fk_orders_tls_owner"},
+    {"table":"ha_proxy_http_s_rules","relation":"ALBSnippet","limit":63,"name":"fk_ha_proxy_http_s_rules_alb_snippet"},
+    {"table":"t.schema","relation":"Owner","limit":63,"name":"fk_t_schema_owner"},
+    {"table":"a","relation":"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX","limit":63,"name":"fk_a_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},
+    {"table":"a","relation":"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX","limit":63,"name":"fk_a_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"},
+    {"table":"a","relation":"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX","limit":63,"name":"fk_a_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx06dddc18"},
+    {"table":"a","relation":"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX","limit":63,"name":"fk_a_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxb71ef5df"},
+    {"table":"customer_subscription_billing_events","relation":"PaymentProviderTransactionReference","limit":63,"name":"fk_customer_subscription_billing_events_payment_providebf214581"},
+    {"table":"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt","relation":"Owner","limit":63,"name":"fk_tttttttttttttttttttttttttttttttttttttttttttttttttttt4f84edb3"}
   ]
 }

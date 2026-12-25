@@ -948,8 +948,8 @@ type ReferencedIndexIntrospector interface {
 
 // IdentifierLimiter is an optional capability of a dialect whose database keeps
 // fewer than 64 characters of an identifier, the length of the longest index name
-// the orm generates (under GormNaming). Auto-migrate shortens a generated index
-// name that is longer; a name given in a tag is used as it is.
+// or constraint name the orm generates (under GormNaming). Auto-migrate shortens a
+// generated name that is longer; a name given in a tag is used as it is.
 type IdentifierLimiter interface {
 	// MaxIdentifierBytes returns the length, in bytes, of the longest identifier
 	// the database keeps whole.

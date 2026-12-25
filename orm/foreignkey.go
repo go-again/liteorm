@@ -72,6 +72,9 @@ func (rel *Relation) readConstraint(kind scan.TagKind, opts map[scan.OptKey]stri
 			}
 		}
 	}
+	if kind == scan.TagGorm {
+		rel.constraintName = scan.ConstraintName(value)
+	}
 	rel.unconstrained = strings.TrimSpace(value) == "-"
 	rel.Constraint = !rel.unconstrained && (tagged || len(actions) > 0)
 	if rel.unconstrained && len(actions) > 0 {
@@ -97,6 +100,8 @@ type foreignKey struct {
 	RefColumn string
 	OnDelete  ForeignKeyAction
 	OnUpdate  ForeignKeyAction
+	name      string // the constraint's name in full, "" when the database picks one
+	generated bool   // name was derived, not given in a tag
 	source    string // the relation that asks for it, as Model.Field
 	declared  bool   // by the relation's tag, not by WithForeignKeys
 	key       *Field // the referenced key, nil when its model has no such column
@@ -108,9 +113,53 @@ func (fk foreignKey) sameKey(o foreignKey) bool {
 	return fk.Column == o.Column && fk.RefTable == o.RefTable && fk.RefColumn == o.RefColumn
 }
 
+// nameAfter gives the constraint the name of rel, a relation of s, that GORM would: the one
+// in the relation's gorm tag, else fk_<table>_<relation>. A belongs-to whose target has a
+// has-many or has-one over the same key leaves the name to that relation, whichever of the two
+// declares the constraint. Without GormNaming the constraint keeps no name.
+func (fk *foreignKey) nameAfter(s *Schema, rel *Relation) {
+	if scan.ActiveNaming() != scan.GormNaming {
+		return
+	}
+	if rel.Kind == RelBelongsTo {
+		if t, err := schemaOf(rel.Target); err == nil {
+			reverse := func(r *Relation) bool {
+				return (r.Kind == RelHasMany || r.Kind == RelHasOne) && r.PolymorphicType == "" && !r.unconstrained &&
+					r.Target == s.Type && r.OwnerKey == rel.TargetKey && r.TargetKey == rel.OwnerKey
+			}
+			rels := relationsByName(t)
+			if i := slices.IndexFunc(rels, reverse); i >= 0 {
+				s, rel = t, rels[i]
+			}
+		}
+	}
+	fk.name, fk.generated = rel.constraintName, false
+	if fk.name == "" {
+		fk.name, fk.generated = scan.GormForeignKeyName(s.Table, rel.GoName), true
+	}
+}
+
+// nameOn returns the name the constraint is created under on d: a derived one is shortened as
+// GORM does there, one given in a tag is used as it is.
+func (fk foreignKey) nameOn(d dialect.Dialect) string {
+	if !fk.generated {
+		return fk.name
+	}
+	limit := 0
+	if l, ok := d.(dialect.IdentifierLimiter); ok {
+		limit = l.MaxIdentifierBytes()
+	}
+	return scan.FitGormName(fk.name, limit)
+}
+
 // sql renders the constraint as a clause of a CREATE TABLE.
 func (fk foreignKey) sql(d dialect.Dialect) string {
 	var b strings.Builder
+	if name := fk.nameOn(d); name != "" {
+		b.WriteString("CONSTRAINT ")
+		b.Write(d.QuoteIdent(nil, name))
+		b.WriteByte(' ')
+	}
 	b.WriteString("FOREIGN KEY (")
 	b.Write(d.QuoteIdent(nil, fk.Column))
 	b.WriteString(") REFERENCES ")
@@ -184,17 +233,28 @@ func (s *Schema) foreignKey(rel *Relation) foreignKey {
 		fk.Column, fk.RefTable, fk.RefColumn = rel.TargetKey, s.Table, rel.OwnerKey
 		fk.key = s.fieldByColumn(rel.OwnerKey)
 	}
+	fk.nameAfter(s, rel)
 	return fk
 }
 
 // joinForeignKeys returns the two constraints that the many-to-many relation rel of s
-// declares on its join table.
+// declares on its join table. Under GormNaming they have GORM's names, after the types the
+// columns refer to, or after the field for the target's when both types have one name. The
+// name in a tag is not used: one name can't be that of two constraints.
 func (s *Schema) joinForeignKeys(rel *Relation) [2]foreignKey {
 	base := foreignKey{OnDelete: rel.OnDelete, OnUpdate: rel.OnUpdate, source: s.Type.Name() + "." + rel.GoName, declared: rel.Constraint}
 	owner, target := base, base
 	owner.Column, owner.RefTable, owner.RefColumn, owner.key = rel.OwnerFK, s.Table, rel.OwnerKey, s.fieldByColumn(rel.OwnerKey)
 	target.Column, target.RefTable, target.RefColumn = rel.TargetFK, scan.TableNameOf(rel.Target), rel.TargetKey
 	target.key = columnsOnly(rel.Target).fieldByColumn(rel.TargetKey)
+	if scan.ActiveNaming() == scan.GormNaming {
+		ownerName, targetName := s.Type.Name(), rel.Target.Name()
+		if ownerName == targetName {
+			targetName = rel.GoName
+		}
+		owner.name, owner.generated = scan.GormForeignKeyName(rel.JoinTable, ownerName), true
+		target.name, target.generated = scan.GormForeignKeyName(rel.JoinTable, targetName), true
+	}
 	return [2]foreignKey{owner, target}
 }
 

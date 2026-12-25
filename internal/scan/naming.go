@@ -134,14 +134,34 @@ func nameHash(name string) string {
 
 // GormIndexName is GORM's default index name for column of table:
 // idx_<table>_<column> with dots turned into underscores, and a name longer than
-// 64 characters cut to its first 56 bytes plus the first 8 hex digits of the
-// full name's SHA-1.
+// 64 characters shortened by FitGormName.
 func GormIndexName(table, column string) string {
-	name := strings.ReplaceAll("idx_"+table+"_"+column, ".", "_")
-	if utf8.RuneCountInString(name) > gormIdentifierMaxLength {
-		name = name[:gormIdentifierMaxLength-8] + nameHash(name)
+	return FitGormName(strings.ReplaceAll("idx_"+table+"_"+column, ".", "_"), 0)
+}
+
+// GormForeignKeyName is GORM's default name, in full, of the foreign key constraint of
+// a relation: fk_<table>_<relation>, where table is that of the model with the relation
+// field and relation the field's name in snake_case, with dots turned into underscores.
+func GormForeignKeyName(table, relation string) string {
+	return strings.ReplaceAll("fk_"+table+"_"+gormSnake(relation), ".", "_")
+}
+
+// FitGormName shortens name as GORM does where the database keeps limit characters of
+// an identifier, or 64, GORM's default, when limit is 0. A longer name is cut to
+// limit-8 bytes, or less so that no character is split, and the first 8 hex digits of
+// the full name's SHA-1 follow.
+func FitGormName(name string, limit int) string {
+	if limit == 0 {
+		limit = gormIdentifierMaxLength
 	}
-	return name
+	if utf8.RuneCountInString(name) <= limit {
+		return name
+	}
+	cut := limit - 8
+	for !utf8.RuneStart(name[cut]) {
+		cut--
+	}
+	return name[:cut] + nameHash(name)
 }
 
 // gormIdentifierMaxLength is GORM's default identifier length limit.

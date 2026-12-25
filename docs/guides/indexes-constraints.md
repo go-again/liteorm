@@ -266,7 +266,7 @@ type Order struct {
 | `set null` | sets the column to NULL; an error for a `notnull` or key column | everywhere |
 | `set default` | sets the column to its default | SQLite, Postgres, SQL Server |
 
-An action that the backend lacks is an error when the table is created. MySQL and MariaDB accept `SET DEFAULT` and then refuse the delete, so LiteORM refuses it there. A `gorm` tag says the same as `constraint:OnUpdate:CASCADE,OnDelete:SET NULL`; the name it can give the constraint isn't used. In code the actions are `orm.ForeignKeyCascade` and so on: `orm.IntrospectForeignKeys` returns those of the live tables.
+An action that the backend lacks is an error when the table is created. MySQL and MariaDB accept `SET DEFAULT` and then refuse the delete, so LiteORM refuses it there. A `gorm` tag says the same as `constraint:OnUpdate:CASCADE,OnDelete:SET NULL`; the name it can give the constraint counts only [under `GormNaming`](#the-constraints-name). In code the actions are `orm.ForeignKeyCascade` and so on: `orm.IntrospectForeignKeys` returns those of the live tables.
 
 SQL Server refuses a table that two cascading ways lead to from the same row (*may cause cycles or multiple cascade paths*), such as an order with two users that both cascade, or a tree whose `parent_id` cascades. The error of `AutoMigrate` lists the relations whose constraints the statement had: leave one of them at `no action` and delete its rows yourself.
 
@@ -287,6 +287,22 @@ type Customer struct {
 - Without a belongs-to back, the other model's own migration can't know of it. Migrate the two with one `AutoMigrateAll`, the referenced one first; `AutoMigrate` of the one alone is an error unless both tables exist.
 - On a many-to-many field the tag puts a constraint on both columns of the join table, so that `onDelete:cascade` removes the links of a deleted row. The join table is created once both tables exist, so in `AutoMigrateAll` their order doesn't matter. `WithForeignKeys()` alone adds none to join tables.
 - A polymorphic relation can't have one, because its column refers to several tables: the tag is an error there.
+
+### The constraint's name
+
+LiteORM declares a foreign key without a name, and the database picks one, such as `orders_customer_id_fkey` on Postgres. Under `orm.UseNamingStrategy(orm.GormNaming)` it gives the constraint the name gorm gives it, so that a migration written for a gorm database (`ALTER TABLE orders DROP CONSTRAINT fk_orders_customer`) finds it:
+
+| The constraint of | Name |
+| --- | --- |
+| a belongs-to field | `fk_<table>_<field>`: `Customer` of `orders` is `fk_orders_customer` |
+| a has-many or has-one field, also when the tag is on the belongs-to on the other side | `fk_<table>_<field>` of the model with that field: `Orders` of `customers` is `fk_customers_orders`, although the constraint is on `orders` |
+| a many-to-many field | `fk_<join table>_<type>`, one for each of the two types: `fk_user_teams_user` and `fk_user_teams_team`; between rows of one type the second ends in the field's name |
+
+A gorm tag can name the constraint itself, before a comma: `constraint:fk_buyer,OnDelete:CASCADE`. Where both sides of a relation have a tag, the name of the has-many or has-one side counts, as in gorm. `constraint:fk_buyer` without a comma gives no name, nor does an `orm` tag, and on a many-to-many field a name is ignored, since it can't be that of two constraints.
+
+A longer name than 64 characters is cut to 64 that end in a hash of the full name, and on Postgres one longer than 63 to 63, both exactly as gorm does. A name from a tag is used as it is.
+
+A constraint that exists is matched by its columns, not by its name: none is renamed, and none is added beside it because its name is another.
 
 On SQLite, enforcement also needs the `foreign_keys` pragma, which `sqlite.Open` turns on for every connection; only a `sqlite.OpenConfig` call with your own pragma list has to include it — see [connecting](connecting.md).
 

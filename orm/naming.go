@@ -27,7 +27,8 @@ const (
 	// An index declared without a name is named as GORM names it,
 	// idx_<table>_<column>; only where the database keeps less of an identifier than
 	// that name has (Postgres, 63 bytes) is it cut and ended in a hash, so that two
-	// long names stay two. Use it to open a database GORM created without tagging
+	// long names stay two. A foreign key constraint is named as GORM names it too,
+	// fk_<table>_<relation> or as a gorm tag says. Use it to open a database GORM created without tagging
 	// every field.
 	GormNaming = scan.GormNaming
 )

@@ -25,6 +25,12 @@ type gormGolden struct {
 		Column string `json:"column"`
 		Name   string `json:"name"`
 	} `json:"indexes"`
+	ForeignKeys []struct {
+		Table    string `json:"table"`
+		Relation string `json:"relation"`
+		Limit    int    `json:"limit"`
+		Name     string `json:"name"`
+	} `json:"foreign_keys"`
 }
 
 func loadGormGolden(t *testing.T) gormGolden {
@@ -57,6 +63,39 @@ func TestGormNamingMatchesGolden(t *testing.T) {
 		}
 		if got := Singular(n.In); got != n.Singular {
 			t.Errorf("Singular(%q) = %q, GORM %s gives %q", n.In, got, g.GormVersion, n.Singular)
+		}
+	}
+}
+
+// TestGormForeignKeyNames: a constraint's name is GORM's, shortened to GORM's length for the
+// database.
+func TestGormForeignKeyNames(t *testing.T) {
+	g := loadGormGolden(t)
+	short := map[int]int{}
+	for _, fk := range g.ForeignKeys {
+		full := GormForeignKeyName(fk.Table, fk.Relation)
+		if got := FitGormName(full, fk.Limit); got != fk.Name {
+			t.Errorf("the constraint of %s.%s in %d characters = %q, GORM %s gives %q", fk.Table, fk.Relation, fk.Limit, got, g.GormVersion, fk.Name)
+		}
+		if len(full) > fk.Limit {
+			short[fk.Limit]++
+		}
+	}
+	if short[63] <= short[64] || short[64] == 0 {
+		t.Errorf("golden names past the limit: %v, want some at 64 and more at 63", short)
+	}
+	if got := FitGormName(strings.Repeat("ä", 65), 0); !utf8.ValidString(got) {
+		t.Errorf("a shortened name splits a character: %q", got)
+	}
+}
+
+func TestConstraintName(t *testing.T) {
+	for value, want := range map[string]string{
+		"fk_user,OnDelete:CASCADE": "fk_user", "fk-user,": "fk-user", "fk_user": "", "": "", "-": "",
+		"OnDelete:CASCADE,OnUpdate:CASCADE": "", ",OnDelete:CASCADE": "", "fk user,OnDelete:CASCADE": "",
+	} {
+		if got := ConstraintName(value); got != want {
+			t.Errorf("ConstraintName(%q) = %q, want %q", value, got, want)
 		}
 	}
 }

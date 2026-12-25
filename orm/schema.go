@@ -151,6 +151,8 @@ type Relation struct {
 	byType bool
 	// unconstrained: the tag has `constraint:-`, which keeps WithForeignKeys off the relation.
 	unconstrained bool
+	// constraintName is the name a gorm tag gives the constraint, used under GormNaming.
+	constraintName string
 }
 
 // Schema is a model's resolved metadata. The value returned by SchemaOf /
