@@ -116,6 +116,8 @@ orm.Load[Author, Post](ctx, db, authors, "Posts")
 fmt.Printf("Ada has %d posts\n", len(authors[0].Posts))
 ```
 
+A parent without related rows gets a nil slice, which is `null` in JSON. Where you need `[]`, set the field to an empty slice after loading.
+
 To narrow or order the loaded children, pass `orm.LoadWhere` / `orm.LoadOrderBy` — the filter and order apply to the single batched query, so it stays N+1-safe:
 
 ```go
@@ -173,7 +175,25 @@ orm.LoadPath[Category](ctx, db, roots, "Children.Children")
 
 `LoadPath` and `Preloader.With` take `orm.LoadIncludeDeleted()`, which applies to every segment of the path (`Preloader.With("Posts.Comments", orm.LoadIncludeDeleted())`). `LoadWhere` and `LoadOrderBy` name one relation's columns, so they belong on a single `Load`; `LoadPath` rejects them.
 
-When you'd rather drive the levels yourself, chain single `Load` calls off the slice each level produces; the cost is identical (one query per level).
+### Ordering each level
+
+To filter or order the levels of a path, run one `Load` for each. The children of all parents go into one slice, so each level is still one query, and are handed back once their own relations are loaded:
+
+```go
+// each author's posts by date, each post's comments by age: two queries
+orm.Load[Author, Post](ctx, db, authors, "Posts", orm.LoadOrderBy("published_at"))
+
+var posts []Post
+for _, a := range authors {
+	posts = append(posts, a.Posts...)
+}
+orm.Load[Post, Comment](ctx, db, posts, "Comments", orm.LoadOrderBy("created_at"))
+
+for i := range authors {
+	n := len(authors[i].Posts)
+	authors[i].Posts, posts = posts[:n:n], posts[n:]
+}
+```
 
 ## Writing associations
 
