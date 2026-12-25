@@ -66,9 +66,11 @@ func buildLoadOpts(opts []LoadOption) loadOpts {
 // chunk of keys. There is no lazy load — you eager-load explicitly or you don't
 // have the data.
 //
-// Every parent's field is replaced: a parent with no matching row gets the
-// field's zero value (a nil slice or pointer), so loading again after rows
-// changed drops children, or a belongs-to row, that no longer match.
+// Every parent's field is replaced: a parent with no matching row gets an empty,
+// non-nil slice, or the zero value of a to-one field (a nil pointer), so loading
+// again after rows changed drops children, or a belongs-to row, that no longer
+// match. A nil slice is a relation that was not loaded. A field inside a nil
+// embedded pointer gets its slice too: the embedded struct is allocated for it.
 //
 // When C has a soft-delete column, soft-deleted related rows are excluded unless
 // LoadIncludeDeleted is passed. Owner and related keys are matched by value, not

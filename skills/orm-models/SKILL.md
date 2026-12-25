@@ -105,7 +105,7 @@ repo.Omit("internal_notes").Update(ctx, &p)   // write everything except this
 
 ## Associations — explicit eager load (N+1-safe, NO lazy load)
 
-There is no lazy loading. You load a relation explicitly with `orm.Load[Parent, Child]`, which runs ONE batched query per call regardless of parent count (split into one query per chunk of keys only past the 900-value bind cap). Every parent's field is replaced, so a re-load drops children or a belongs-to row that no longer match (nil slice / nil pointer). It selects the child's read columns, as Repo reads do: a `writeonly` field stays zero and unmapped table columns are not fetched.
+There is no lazy loading. You load a relation explicitly with `orm.Load[Parent, Child]`, which runs ONE batched query per call regardless of parent count (split into one query per chunk of keys only past the 900-value bind cap). Every parent's field is replaced, so a re-load drops children or a belongs-to row that no longer match. A loaded to-many field without rows is an empty, non-nil slice (`[]` in JSON); nil means it was not loaded. A to-one field without a row is nil. It selects the child's read columns, as Repo reads do: a `writeonly` field stays zero and unmapped table columns are not fetched.
 
 ```go
 posts, _ := repo.Find(ctx)

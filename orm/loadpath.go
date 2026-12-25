@@ -359,7 +359,10 @@ func groupByOwnerKey(parents []reflect.Value, ownerField *Field) (map[any][]int,
 	byKey := map[any][]int{}
 	var ownerVals []any
 	for i, p := range parents {
-		fv := p.FieldByIndex(ownerField.Index)
+		fv, err := p.FieldByIndexErr(ownerField.Index)
+		if err != nil {
+			continue // the key sits in a nil embedded pointer
+		}
 		key, err := relationKey(fv)
 		if err != nil {
 			return nil, nil, err
@@ -377,19 +380,22 @@ func groupByOwnerKey(parents []reflect.Value, ownerField *Field) (map[any][]int,
 
 // scatter assigns each parent's grouped children onto its relation field and
 // returns addressable handles to the stored children, in parent order. Every
-// parent's field is replaced, and a parent with no children gets the field's zero
-// value (a nil slice or pointer), so a re-load drops children, or a belongs-to
-// row, that no longer match. Handles are collected only after a parent's field is
-// finalized, so slice reallocation during append never invalidates an earlier
-// handle.
+// parent's field is replaced, and a parent with no children gets an empty slice, or
+// the zero value of a to-one field, so a re-load drops children, or a belongs-to
+// row, that no longer match. A nil embedded pointer that holds the field is allocated,
+// unless the field would get its zero value anyway. Handles are collected only after a
+// parent's field is finalized, so slice reallocation during append never invalidates an
+// earlier handle.
 func scatter(parents []reflect.Value, rel *Relation, perParent [][]reflect.Value) []reflect.Value {
 	var handles []reflect.Value
 	for oi, kids := range perParent {
-		fv := parents[oi].FieldByIndex(rel.Index)
-		if len(kids) == 0 {
-			fv.SetZero()
+		if len(kids) == 0 && !rel.Kind.ToMany() {
+			if fv, err := parents[oi].FieldByIndexErr(rel.Index); err == nil {
+				fv.SetZero()
+			}
 			continue
 		}
+		fv := allocFieldByIndex(parents[oi], rel.Index)
 		if rel.Kind.ToMany() {
 			// Replace, not append: loading a relation is idempotent, so a re-load
 			// (or an overlapping preload path) never accumulates duplicate rows.

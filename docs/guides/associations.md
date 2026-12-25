@@ -90,7 +90,7 @@ A relation declared on an embedded struct (a shared base struct, exported or not
 
 ## Loading a relation
 
-`orm.Load[Parent, Child](ctx, sess, parents, fieldName)` eager-loads one relation for a slice of parents in a single batched query, then assigns the results back onto each parent's field. It's N+1-safe by construction: one `Load` call is one query regardless of how many parents you pass. The parents' keys go into one `IN` list; past the bind-argument cap (900 values per statement, under every backend's limit) they are split into chunks of keys, one query per chunk, with the results merged. Every parent's field is replaced, so loading again after rows changed drops what no longer matches: a parent whose children were deleted gets an empty (nil) slice, and one whose belongs-to row is gone, or whose foreign key is now NULL, gets a nil pointer (the zero value, for a non-pointer field). The query selects the child model's columns the way its repository reads do: a `writeonly` field is not read and stays at its zero value, and a column of the table the model doesn't map is not fetched.
+`orm.Load[Parent, Child](ctx, sess, parents, fieldName)` eager-loads one relation for a slice of parents in a single batched query, then assigns the results back onto each parent's field. It's N+1-safe by construction: one `Load` call is one query regardless of how many parents you pass. The parents' keys go into one `IN` list; past the bind-argument cap (900 values per statement, under every backend's limit) they are split into chunks of keys, one query per chunk, with the results merged. Every parent's field is replaced, so loading again after rows changed drops what no longer matches: a parent whose children were deleted gets an empty slice, and one whose belongs-to row is gone, or whose foreign key is now NULL, gets a nil pointer (the zero value, for a non-pointer field). The query selects the child model's columns the way its repository reads do: a `writeonly` field is not read and stays at its zero value, and a column of the table the model doesn't map is not fetched.
 
 ```go
 posts := orm.NewRepo[Post](db)
@@ -116,7 +116,7 @@ orm.Load[Author, Post](ctx, db, authors, "Posts")
 fmt.Printf("Ada has %d posts\n", len(authors[0].Posts))
 ```
 
-A parent without related rows gets a nil slice, which is `null` in JSON. Where you need `[]`, set the field to an empty slice after loading.
+A parent without related rows gets an empty, non-nil slice, so nil in a slice field means the relation was not loaded. In JSON the two are `[]` and `null`. A to-one field without a row stays nil, or the zero value of a struct, loaded or not. A field that sits in a nil embedded pointer gets its slice as well: the load allocates the embedded struct, as a read does for its columns.
 
 To narrow or order the loaded children, pass `orm.LoadWhere` / `orm.LoadOrderBy` — the filter and order apply to the single batched query, so it stays N+1-safe:
 

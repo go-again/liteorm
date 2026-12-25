@@ -40,7 +40,8 @@ func TestFindInBatchesPagesOnce(t *testing.T) {
 
 // TestLoadAgainDropsRemovedRelations: loading a relation again replaces what
 // the previous load assigned, so a pet or account removed in between, or a
-// company the user no longer points at, is gone from the parent.
+// company the user no longer points at, is gone from the parent. The pets are an empty
+// slice, not nil.
 func TestLoadAgainDropsRemovedRelations(t *testing.T) {
 	useDB(t)
 	ctx := context.Background()
@@ -65,7 +66,7 @@ func TestLoadAgainDropsRemovedRelations(t *testing.T) {
 	if err := pre.Load(ctx, users); err != nil {
 		t.Fatal(err)
 	}
-	if users[0].Pets != nil || users[0].Account != nil || users[0].Company != nil {
+	if users[0].Pets == nil || len(users[0].Pets) != 0 || users[0].Account != nil || users[0].Company != nil {
 		t.Errorf("second load kept: pets %v, account %v, company %v", users[0].Pets, users[0].Account, users[0].Company)
 	}
 }

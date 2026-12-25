@@ -112,7 +112,6 @@ Tag translation (a sample):
 | Lazy association loading | None. Call `orm.Load[P,C](ctx, sess, parents, "Field")` explicitly — it's N+1-safe (one query per call). |
 | `Preload("A").Preload("B")` | Separate `orm.Load` calls; for a nested path use `orm.LoadPath(ctx, sess, roots, "A.B")` (or `Preloader.With("A.B")`) — one batched query per segment. |
 | `Preload("A.B", func(db) { return db.Order(…) })` | `LoadPath`/`Preloader` refuse an order. One `orm.Load(…, orm.LoadOrderBy("rank"))` per level: append the children of all parents to one slice, load their relation on it, slice them back. Many-to-many can't be ordered: sort the slices. |
-| `Preload` leaves `[]` in a parent without children | `orm.Load` leaves nil, which is `null` in JSON. **Silent** in APIs and stored snapshots: set `[]T{}` after loading. |
 | `db.Raw("… ?", v)`, `db.Exec("… ?", v)` | `query.RawWithMarkers[T]`, `query.ExecWithMarkers`. `query.Raw` and `db.ExecContext` take native placeholders, so a `?` that works on SQLite and MySQL fails on Postgres and SQL Server. |
 | `Limit(-1)`, `Offset(-1)` | An error; don't call it. `Limit(0)` returns no rows. |
 | `Where("order_id = ?", id).Delete(&Item{})` on a soft-delete model | `query.Delete` removes the rows **for good**. Set the column: `query.Update[Item](db).Set(query.Col[*time.Time]("deleted_at").To(&now))` with the condition and `deleted_at IS NULL`. |
