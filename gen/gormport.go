@@ -318,7 +318,7 @@ func (p *porter) planField(st *ast.StructType, field *ast.Field) fieldPlan {
 			return plan // the gorm tag stays
 		}
 		if len(rel.options) > 0 {
-			content = setOptions(content, rel.options)
+			content = setOptions(content, rel.options, rel.drop)
 		}
 	}
 	if existing, ok := tagLookup(field, scan.TagORM); ok {
@@ -1104,6 +1104,11 @@ var portKinds = map[scan.OptKey]portKind{
 	scan.OptReferences:     portValue,
 	scan.OptJoinFK:         portValue,
 	scan.OptJoinRef:        portValue,
+
+	scan.OptPolymorphic:      portValue,
+	scan.OptPolymorphicID:    portValue,
+	scan.OptPolymorphicType:  portValue,
+	scan.OptPolymorphicValue: portValue,
 }
 
 // portGormContent translates one gorm tag's content into orm tag content,

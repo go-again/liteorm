@@ -13,9 +13,10 @@ import (
 // relationPort is what an association field's tag needs so that the port joins on the
 // columns GORM joins on. The zero value needs nothing.
 type relationPort struct {
-	options []string // orm options, each replacing one with the same key
-	gormTag string   // the content of the gorm tag the field needs instead of an orm tag
-	note    string   // why gormTag, or what the port can't say
+	options []string    // orm options, each replacing one with the same key
+	drop    scan.OptKey // an option the port leaves out, or ""
+	gormTag string      // the content of the gorm tag the field needs instead of an orm tag
+	note    string      // why gormTag, or what the port can't say
 }
 
 // portRelation compares how GORM reads the association field of st, a model or a struct
@@ -87,7 +88,10 @@ func (d *typeDecls) portRelationIn(h holder, st *ast.StructType, field *ast.Fiel
 	for _, e := range gormEntries(gormContent) {
 		opts[e.key] = e.value
 	}
-	if _, poly := opts[scan.OptPolymorphic]; poly {
+	if opts[scan.OptPolymorphic] != "" || opts[scan.OptPolymorphicID] != "" && opts[scan.OptPolymorphicType] != "" {
+		if key := opts[scan.OptFK]; key != "" { // GORM names the owner's column there
+			return relationPort{options: []string{string(scan.OptReferences) + ":" + key}, drop: scan.OptFK}
+		}
 		return relationPort{}
 	}
 	_, slice := d.unalias(field.Type).(*ast.ArrayType)
@@ -174,14 +178,14 @@ func portJoin(gorm, port *relkey.Relation, table, ownerFK, targetFK string) rela
 }
 
 // setOptions returns the orm tag content of an association field, in which every part is
-// an option, with opts added, each in place of one with the same key.
-func setOptions(content string, opts []string) string {
+// an option, with opts added, each in place of one with the same key, and drop left out.
+func setOptions(content string, opts []string, drop scan.OptKey) string {
 	key := func(opt string) scan.OptKey {
 		k, _, _ := strings.Cut(opt, ":")
 		return scan.OptionKey(k)
 	}
 	kept := slices.DeleteFunc(strings.Split(content, ","), func(p string) bool {
-		return slices.ContainsFunc(opts, func(o string) bool { return key(o) == key(p) })
+		return key(p) == drop || slices.ContainsFunc(opts, func(o string) bool { return key(o) == key(p) })
 	})
 	return joinOptions(append(kept, opts...)...)
 }

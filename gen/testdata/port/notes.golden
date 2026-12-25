@@ -26,7 +26,6 @@ models.go:52:2: dropped unsupported gorm tag key "pk"
 models.go:52:2: dropped unsupported gorm tag key "auto"
 models.go:52:2: dropped unsupported gorm tag key "prefix:x_"
 models.go:52:2: dropped unsupported gorm tag key "ref:ID"
-models.go:52:2: dropped unsupported gorm tag key "polymorphic:Owner"
 models.go:52:2: dropped unsupported gorm tag key "constraint:OnDelete:CASCADE"
 models.go:66:21: LegacyWithRole: Role has no size: 255 characters on MySQL and SQL Server, where gorm sets no limit; add size:max, or the size you want, to a column that may hold more (existing columns stay as they are)
 models.go:71:13: Tagged: Bad has no size: 255 characters on MySQL and SQL Server, where gorm sets no limit; add size:max, or the size you want, to a column that may hold more (existing columns stay as they are)

@@ -55,10 +55,10 @@ type Rule struct {
 	Skip    string    `orm:"-"`
 	SkipAll string    `orm:"-"`
 	NoMig   string    `orm:"no_mig,nomigrate"`
-	Odd     string
-	Codec   []string `orm:"codec,codec:json" yaml:"codec"`
-	Off     int      `orm:"off,size:max"`
-	Esc     string   `orm:"esc,default:'a;b',omitzero"`
+	Odd     string    `orm:"odd,polymorphic:Owner"`
+	Codec   []string  `orm:"codec,codec:json" yaml:"codec"`
+	Off     int       `orm:"off,size:max"`
+	Esc     string    `orm:"esc,default:'a;b',omitzero"`
 	Title   string
 	Both    string `orm:"both,size:8"`
 }

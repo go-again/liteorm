@@ -89,6 +89,21 @@ type Beta struct {
 	ID int64
 	Base
 }
+
+type Owner struct {
+	ID   int64
+	Code string
+	Toys []Toy ` + "`gorm:\"polymorphicType:Kind;polymorphicId:KindID\"`" + `
+	Dolls []Toy ` + "`gorm:\"polymorphic:Owner;foreignKey:Code\"`" + `
+}
+
+type Toy struct {
+	ID        int64
+	Kind      string
+	KindID    int64
+	OwnerType string
+	OwnerID   string
+}
 `
 	for typ, want := range map[string]map[string]string{
 		"User": {
@@ -103,9 +118,13 @@ type Beta struct {
 			"Desk":    `orm:"fk:ticket_id"`,
 		},
 		"Document": {"Ticket": ""},
-		"Boss":     {"Car": `gorm:"foreignKey:BossID"`},
-		"Meta":     {"Editor": "", "Logs": ""},
-		"Base":     {"Friends": `orm:"m2m:base_friends"`, "Visited": `orm:"m2m:base_visits"`},
+		"Owner": {
+			"Toys":  `orm:"polymorphictype:Kind,polymorphicid:KindID"`,
+			"Dolls": `orm:"polymorphic:Owner,references:Code"`,
+		},
+		"Boss": {"Car": `gorm:"foreignKey:BossID"`},
+		"Meta": {"Editor": "", "Logs": ""},
+		"Base": {"Friends": `orm:"m2m:base_friends"`, "Visited": `orm:"m2m:base_visits"`},
 	} {
 		tags, out := portedTags(t, src, typ)
 		for field, tag := range want {
