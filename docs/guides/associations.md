@@ -151,9 +151,40 @@ orm.Load[Author, Post](ctx, db, authors, "Posts",
 
 They work for every kind of relation and name the columns of the related table. A many-to-many load joins the join table, so qualify a column that both tables have, as in `orm.LoadWhere("tags.id > ?", 10)`. The options constrain the one fetch — they do not impose a per-parent limit (a true "top N per parent" needs a window or lateral query, which eager loading doesn't generate; write it with the [query builder](query-advanced.md)).
 
+### Loading relations with the read
+
+`Repo.Preload` puts the load into the read, so one call returns rows with their relations. It takes a relation's Go name or a dotted [path](#nested-loading), and the options above:
+
+```go
+post, err := orm.NewRepo[Post](db).
+	Preload("Author").
+	Preload("Tags").
+	Preload("Comments", orm.LoadOrderBy("created_at")).
+	Preload("Comments.Author").
+	Get(ctx, id)
+```
+
+- **Which calls.** `Find`, `First`, `Get`, `GetByKeys`, `FindInBatches` (for each batch), and a row that `FirstOrCreate` or `FirstOrInit` finds. `Count`, `Exists` and writes ignore it.
+- **Queries.** One for the rows and one for each relation, however many rows there are, as with `Load`. The conditions, the order, the limit and a row lock of the view apply to its own rows only.
+- **Soft delete.** Deleted related rows are left out, on a view with `IncludeDeleted()` too, unless the path has `orm.LoadIncludeDeleted()`.
+- **Errors.** A name that is no relation is an error before anything is read. When loading a relation fails, the read returns the error and no rows. A [scope](scopes.md) that projects columns has to keep the ones the relations join on, the primary key for most and the foreign key for a belongs-to; without them the read is an error.
+- **Hooks.** The row's own `AfterFind` hook runs last, and sees its relations.
+
+`Preload` returns a view like the other methods, so a base repository isn't changed by it.
+
+For rows you have already, such as those of a joined `query.Select`, `Load`, `LoadPath` and a [`Preloader`](#nested-loading) do the same. `LoadOne` takes a single row:
+
+```go
+post, err := query.Select[Post](tx).Filter(query.Col[int64]("id").Eq(id)).ForUpdate().First(ctx)
+if err != nil {
+	return err
+}
+err = orm.NewPreloader[Post](tx).With("Author").With("Tags").LoadOne(ctx, &post)
+```
+
 ### Hooks of related rows
 
-A related model's [`AfterFind` hook](hooks.md#related-rows) runs for every row a load reads, once per row, after the relations a nested load puts on that row and before the row is assigned to its parents. An error from it fails the load. The parents' own hooks ran when you read the parents, and don't run again.
+A related model's [`AfterFind` hook](hooks.md#related-rows) runs for every row a load reads, once per row, after the relations a nested load puts on that row and before the row is assigned to its parents. An error from it fails the load. The hooks of rows you pass to a load ran when you read them, and don't run again; with `Preload` they run after their relations are loaded.
 
 ### Soft-deleted related rows
 
@@ -191,6 +222,8 @@ orm.NewPreloader[Post](db).
 	With("Comments.Author").
 	Load(ctx, all)
 ```
+
+`LoadOne(ctx, &post)` in place of `Load` takes one row instead of a slice.
 
 A self-referential relation may repeat in a path for a bounded-depth tree load — the depth is exactly the number of segments, so there's no unbounded recursion:
 

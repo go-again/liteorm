@@ -35,6 +35,7 @@ type Repo[T any] struct {
 	selectCols []string       // if set, only these columns are written
 	omitCols   []string       // these columns are never written
 	readScopes []readScope[T] // composed onto reads (Find/First/Count/Exists)
+	preloads   []preload      // the relations that reads load with their rows
 }
 
 // NewRepo constructs a Repo[T] bound to sess (a *DB or a transaction).
@@ -431,7 +432,7 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	if len(keys) != len(s.PKs) {
 		return zero, fmt.Errorf("orm: Get on %T needs %d primary-key value(s), got %d", zero, len(s.PKs), len(keys))
 	}
-	q, err := r.viewBuilder(scopeFilter)
+	q, err := r.rowBuilder(scopeFilter)
 	if err != nil {
 		return zero, err
 	}
@@ -449,7 +450,7 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	if len(out) == 0 {
 		return zero, liteorm.ErrNoRows
 	}
-	if err := fireAfterFind(ctx, r.sess, out); err != nil {
+	if err := r.loaded(ctx, out); err != nil {
 		return zero, err
 	}
 	return out[0], nil
@@ -470,12 +471,15 @@ func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
 	if err := s.requireSinglePK("GetByKeys"); err != nil {
 		return nil, err
 	}
+	if _, err := r.preloadPlan(s); err != nil {
+		return nil, err
+	}
 	if len(keys) == 0 {
 		return []T{}, nil
 	}
 	rows := []T{}
 	for chunk := range slices.Chunk(keys, inListChunk(0)) {
-		q, err := r.viewBuilder(scopeFilter)
+		q, err := r.rowBuilder(scopeFilter)
 		if err != nil {
 			return nil, err
 		}
@@ -489,7 +493,7 @@ func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
 		}
 		rows = append(rows, got...)
 	}
-	if err := fireAfterFind(ctx, r.sess, rows); err != nil {
+	if err := r.loaded(ctx, rows); err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -517,7 +521,7 @@ func keyExprs(d dialect.Dialect, s *Schema, keys []any) ([]sqlgen.Expr, error) {
 // composed via Where/Filter/OrderBy/Limit/Offset/Scopes, an empty, non-nil slice when
 // there is none.
 func (r *Repo[T]) Find(ctx context.Context) ([]T, error) {
-	q, err := r.selectBuilder()
+	q, err := r.rowBuilder(scopePage)
 	if err != nil {
 		return nil, err
 	}
@@ -525,7 +529,7 @@ func (r *Repo[T]) Find(ctx context.Context) ([]T, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := fireAfterFind(ctx, r.sess, rows); err != nil {
+	if err := r.loaded(ctx, rows); err != nil {
 		return nil, err
 	}
 	return rows, nil

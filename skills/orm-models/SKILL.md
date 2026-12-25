@@ -106,7 +106,17 @@ repo.Omit("internal_notes").Update(ctx, &p)   // write everything except this
 
 ## Associations — explicit eager load (N+1-safe, NO lazy load)
 
-There is no lazy loading. You load a relation explicitly with `orm.Load[Parent, Child]`, which runs ONE batched query per call regardless of parent count (split into one query per chunk of keys only past the 900-value bind cap). Every parent's field is replaced, so a re-load drops children or a belongs-to row that no longer match. A loaded to-many field without rows is an empty, non-nil slice (`[]` in JSON); nil means it was not loaded. A to-one field without a row is nil. It selects the child's read columns, as Repo reads do: a `writeonly` field stays zero and unmapped table columns are not fetched.
+There is no lazy loading. To read rows with their relations, name them on the repository; each is one more batched query, whatever the number of rows:
+
+```go
+post, err := repo.Preload("Author").Preload("Comments", orm.LoadOrderBy("id")).Preload("Comments.Author").Get(ctx, id)
+posts, err := repo.Where("views > ?", 100).Preload("Tags").Find(ctx) // also First, GetByKeys, FindInBatches, FirstOrCreate/FirstOrInit when found
+err = orm.NewPreloader[Post](sess).With("Author").LoadOne(ctx, &post) // a row in hand; Load(ctx, posts) for a slice
+```
+
+`Preload` takes the paths and options of `Preloader.With` below. The view's filters, `IncludeDeleted` and row lock don't reach related rows. An unknown relation is an error before any query; a scope that projects without the primary key (or a belongs-to's foreign key) is an error too. `Count`, `Exists` and writes ignore it.
+
+For rows you have already, load a relation with `orm.Load[Parent, Child]`, which runs ONE batched query per call regardless of parent count (split into one query per chunk of keys only past the 900-value bind cap). Every parent's field is replaced, so a re-load drops children or a belongs-to row that no longer match. A loaded to-many field without rows is an empty, non-nil slice (`[]` in JSON); nil means it was not loaded. A to-one field without a row is nil. It selects the child's read columns, as Repo reads do: a `writeonly` field stays zero and unmapped table columns are not fetched.
 
 ```go
 posts, _ := repo.Find(ctx)

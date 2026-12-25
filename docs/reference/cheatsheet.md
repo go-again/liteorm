@@ -83,7 +83,9 @@ Keyed `Update`/`Delete`/`Restore` return `liteorm.ErrNoRows` when no row matches
 
 ## Associations (orm)
 
-`orm.Load[P, C](ctx, sess, parents, "Field", opts...)` — one batched query, N+1-safe; a to-many field without rows becomes an empty, non-nil slice; `opts`: `LoadWhere("...", args...)`, `LoadOrderBy("...")`, `LoadIncludeDeleted()` (soft-deleted related rows are skipped otherwise). Nested: `orm.LoadPath[P](ctx, sess, roots, "A.B", opts...)` or `orm.NewPreloader[P](sess).With("A").With("B.C", opts...).Load(ctx, roots)`; an order or filter applies to the path's last level. Write the non-owner side with `rel, err := orm.Assoc[P, C](sess, "Field", &owner)` → `rel.Append`/`Delete`/`Replace`/`Clear`/`Count`; m2m primitives `orm.Attach`/`orm.Detach`. See [Associations](../guides/associations.md).
+`repo.Preload("Field", opts...).Preload("A.B").Get(ctx, id)` — rows with their relations, one more query for each; before `Find`, `First`, `Get`, `GetByKeys`, `FindInBatches`, `FirstOrCreate`, `FirstOrInit`. For rows you have:
+
+`orm.Load[P, C](ctx, sess, parents, "Field", opts...)` — one batched query, N+1-safe; a to-many field without rows becomes an empty, non-nil slice; `opts`: `LoadWhere("...", args...)`, `LoadOrderBy("...")`, `LoadIncludeDeleted()` (soft-deleted related rows are skipped otherwise). Nested: `orm.LoadPath[P](ctx, sess, roots, "A.B", opts...)` or `orm.NewPreloader[P](sess).With("A").With("B.C", opts...).Load(ctx, roots)`, `LoadOne(ctx, &root)` for one row; an order or filter applies to the path's last level. Write the non-owner side with `rel, err := orm.Assoc[P, C](sess, "Field", &owner)` → `rel.Append`/`Delete`/`Replace`/`Clear`/`Count`; m2m primitives `orm.Attach`/`orm.Detach`. See [Associations](../guides/associations.md).
 
 ## Schema & migrations
 

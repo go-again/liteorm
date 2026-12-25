@@ -77,7 +77,7 @@ Neither column is "advanced" and the other "beginner." The query builder is not 
 | --- | --- |
 | create / get / update / delete a model | `orm` — `NewRepo[T]`, `Create`/`Get`/`Update`/`Delete` |
 | lifecycle hooks, auto-timestamps, soft delete | `orm` — they ride the repository verbs |
-| associations, eager loading, migrations | `orm` — `Load`, `AutoMigrate` |
+| associations, eager loading, migrations | `orm` — `Preload`, `Load`, `AutoMigrate` |
 | a filtered list, `First`/`Count`/`Exists` | either — `orm`'s read surface, or `query.Select[T]` |
 | a join, subquery, or `EXISTS` | `query` — the typed join and subquery helpers |
 | window functions, CTEs, `Union`/`Intersect` | `query` — the advanced SQL surface |

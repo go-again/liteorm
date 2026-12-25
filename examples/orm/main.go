@@ -197,15 +197,16 @@ func run() error {
 
 	// ---- Eager loading: belongs-to + m2m + has-many, all N+1-safe ----
 	section("Eager load (one batched query per relation)")
-	all, _ := posts.Find(ctx)
-	_ = orm.Load[Post, Author](ctx, db, all, "Author")    // belongs-to (IN on author id)
-	_ = orm.Load[Post, Tag](ctx, db, all, "Tags")         // m2m (single JOIN)
-	_ = orm.Load[Post, Comment](ctx, db, all, "Comments") // has-many (IN on post id)
+	all, _ := posts.
+		Preload("Author").   // belongs-to (IN on author id)
+		Preload("Tags").     // m2m (single JOIN)
+		Preload("Comments"). // has-many (IN on post id)
+		Find(ctx)
 	for _, p := range all {
 		fmt.Printf("  %-20q by %-6s tags=%v comments=%d\n", p.Title, authorName(p.Author), tagNames(p.Tags), len(p.Comments))
 	}
 
-	// has-many the other way: an author's posts
+	// has-many the other way, for a row already read: an author's posts
 	loaded := []Author{ada}
 	_ = orm.Load[Author, Post](ctx, db, loaded, "Posts")
 	fmt.Printf("  Ada has %d posts\n", len(loaded[0].Posts))

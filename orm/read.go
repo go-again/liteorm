@@ -157,12 +157,15 @@ func (r *Repo[T]) viewBuilder(upTo scopeKind) (*query.SelectBuilder[T], error) {
 // First returns the first row matching the current scopes, or liteorm.ErrNoRows.
 func (r *Repo[T]) First(ctx context.Context) (T, error) {
 	var zero T
-	q, err := r.selectBuilder()
+	q, err := r.rowBuilder(scopePage)
 	if err != nil {
 		return zero, err
 	}
 	got, err := q.First(ctx)
 	if err != nil {
+		return zero, err
+	}
+	if err := r.loadRelations(ctx, &got); err != nil {
 		return zero, err
 	}
 	if err := fireAfterFindPtr(ctx, r.sess, &got); err != nil {
@@ -226,7 +229,7 @@ func (r *Repo[T]) FindInBatches(ctx context.Context, batchSize int, fn func(batc
 				return nil
 			}
 		}
-		q, err := r.viewBuilder(scopeFilter)
+		q, err := r.rowBuilder(scopeFilter)
 		if err != nil {
 			return err
 		}
@@ -242,7 +245,7 @@ func (r *Repo[T]) FindInBatches(ctx context.Context, batchSize int, fn func(batc
 		if len(batch) == 0 {
 			return nil
 		}
-		if err := fireAfterFind(ctx, r.sess, batch); err != nil {
+		if err := r.loaded(ctx, batch); err != nil {
 			return err
 		}
 		if err := fn(batch); err != nil {

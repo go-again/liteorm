@@ -85,6 +85,9 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 func (r *Repo[T]) FirstOrCreate(ctx context.Context, v *T, conds ...query.Predicate) (created bool, err error) {
 	got, err := r.firstMatching(ctx, conds)
 	if err == nil {
+		if err := r.loadRelations(ctx, &got); err != nil {
+			return false, err
+		}
 		*v = got
 		if err := fireAfterFindPtr(ctx, r.sess, v); err != nil {
 			return false, err
@@ -107,6 +110,9 @@ func (r *Repo[T]) FirstOrCreate(ctx context.Context, v *T, conds ...query.Predic
 func (r *Repo[T]) FirstOrInit(ctx context.Context, v *T, conds ...query.Predicate) (found bool, err error) {
 	got, err := r.firstMatching(ctx, conds)
 	if err == nil {
+		if err := r.loadRelations(ctx, &got); err != nil {
+			return false, err
+		}
 		*v = got
 		if err := fireAfterFindPtr(ctx, r.sess, v); err != nil {
 			return false, err
@@ -122,7 +128,7 @@ func (r *Repo[T]) FirstOrInit(ctx context.Context, v *T, conds ...query.Predicat
 // firstMatching returns the first row of the Repo view (its filters and order,
 // without its paging) that also matches conds, or liteorm.ErrNoRows.
 func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T, error) {
-	q, err := r.viewBuilder(scopeOrder)
+	q, err := r.rowBuilder(scopeOrder)
 	if err != nil {
 		var zero T
 		return zero, err

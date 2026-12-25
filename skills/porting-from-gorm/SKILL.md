@@ -117,9 +117,11 @@ Tag translation (a sample):
 | `Clauses(clause.Returning{})` on `Update`/`Delete` | `query.Update[T]…Returning(ctx)` / `query.Delete[T]…Returning(ctx)` return the rows. |
 | `BeforeCreate` on an embedded base struct (a UUID key) | Runs for every model that embeds it, as in gorm, with the base's event: `func (b *Base) BeforeCreate(ctx context.Context, ev *orm.Event[Base]) error`. A model's own `BeforeCreate` hides it, as in gorm. |
 | A base query kept in a variable and extended per read | `query.Select` builders are changed in place, so conditions pile up. Build each from a function; `orm.Repo` views are copies. |
-| Lazy association loading | None. Call `orm.Load[P,C](ctx, sess, parents, "Field")` explicitly — it's N+1-safe (one query per call). |
-| `Preload("A").Preload("B")` | Separate `orm.Load` calls; for a nested path use `orm.LoadPath(ctx, sess, roots, "A.B")` (or `Preloader.With("A.B")`) — one batched query per segment. |
-| `Preload("A.B", func(db) { return db.Order(…).Where(…) })` | `orm.NewPreloader[P](sess).With("A.B", orm.LoadOrderBy("rank"), orm.LoadWhere("…", v)).Load(ctx, parents)`: the options apply to the last level, so an order of `A` is a `With("A", …)` of its own. Works for many-to-many too. |
+| Lazy association loading | None. Name the relation with `Preload`, or call `orm.Load[P,C](ctx, sess, parents, "Field")` on rows you have — it's N+1-safe (one query per call). |
+| `tx.Where("id = ?", id).Preload("A").Preload("B.C").First(&x)` | `x, err := orm.NewRepo[X](tx).Preload("A").Preload("B.C").Get(ctx, id)`; the same `Preload` before `Find`, `First`, `GetByKeys`, `FindInBatches`. One batched query per relation. |
+| `Preload` on a `query.Select` (joins, locks) or for a row read before | `orm.NewPreloader[X](tx).With("A").With("B.C").LoadOne(ctx, &x)`, or `.Load(ctx, xs)` for a slice. No helper that puts one row in a slice. |
+| `Unscoped().Preload("A")` includes deleted `A`s | `repo.IncludeDeleted()` reaches the rows of `X` only: `Preload("A", orm.LoadIncludeDeleted())`. |
+| `Preload("A.B", func(db) { return db.Order(…).Where(…) })` | `Preload("A.B", orm.LoadOrderBy("rank"), orm.LoadWhere("…", v))`: the options apply to the last level, so an order of `A` is a `Preload("A", …)` of its own. Works for many-to-many too. |
 | `db.Raw("… ?", v)`, `db.Exec("… ?", v)` | `query.RawWithMarkers[T]`, `query.ExecWithMarkers`. `query.Raw` and `db.ExecContext` take native placeholders, so a `?` that works on SQLite and MySQL fails on Postgres and SQL Server. |
 | `Where("a = @n OR b = @n", sql.Named("n", v))`, or a map or struct for `@n` | No named arguments: one `?` for each, `Where("a = ? OR b = ?", v, v)`. |
 | `Limit(-1)`, `Offset(-1)` | An error; don't call it. `Limit(0)` returns no rows. |

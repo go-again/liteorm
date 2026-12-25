@@ -38,7 +38,8 @@ func LoadPath[Root any](ctx context.Context, sess liteorm.Session, roots []Root,
 	return NewPreloader[Root](sess).With(path, opts...).Load(ctx, roots)
 }
 
-// Preloader plans the load of several relation paths off one root slice. A relation that
+// Preloader plans the load of several relation paths off rows that were read already: a
+// slice (Load) or one row (LoadOne). Repo.Preload loads them with the read itself. A relation that
 // two paths have in common is loaded once, so With("Author").With("Author.Company") is
 // two batched queries.
 type Preloader[Root any] struct {
@@ -116,7 +117,7 @@ func (n *loadNode) load(ctx context.Context, sess liteorm.Session, parents []ref
 	for _, c := range n.next {
 		rel, ok := ps.Relations[c.field]
 		if !ok {
-			return fmt.Errorf("orm: %s has no relation %q (in path %q)", ps.Type.Name(), c.field, c.path)
+			return c.unknown(ps)
 		}
 		found, err := fetchRelated(ctx, sess, parents, rel, c.opts)
 		if err != nil {

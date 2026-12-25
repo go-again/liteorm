@@ -30,13 +30,13 @@ func (o loadOpts) filterArgs() (n int) {
 	return n
 }
 
-// LoadOption customizes the batched children query of Load, LoadPath and
-// Preloader.With: a filter and/or an order on the related rows, or whether soft-deleted
+// LoadOption customizes the batched children query of Load, LoadPath,
+// Preloader.With and Repo.Preload: a filter and/or an order on the related rows, or whether soft-deleted
 // related rows are included. Options keep the load N+1-safe (still one query per
 // relation). LoadWhere/LoadOrderBy take raw SQL fragments with "?" placeholders
 // (renumbered per dialect), the same escape-hatch style as Repo.Where/OrderBy, and name
-// the columns of the related table; in LoadPath and Preloader.With that is the table of
-// the path's last segment. A many-to-many load joins the join table, so qualify a column
+// the columns of the related table; where a path is given, that is the table of its last
+// segment. A many-to-many load joins the join table, so qualify a column
 // name that both tables have with the related table's.
 type LoadOption func(*loadOpts)
 

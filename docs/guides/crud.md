@@ -145,6 +145,8 @@ exists, _ := posts.Filter(query.Col[string]("slug").Eq("hello")).Exists(ctx)
 
 `Where` takes a raw fragment with `?` placeholders, and [a slice after `IN`](query-raw.md#a-list-after-in), as in `Where("id IN ?", ids)`; `Filter` takes typed `query.Col[V]` predicates. `OrderBy` takes the builder's order terms: `query.Asc` and `query.Desc` check the column against the model, quote it and put [NULLs in the same place on every backend](query-reading.md#where-nulls-sort), and `query.OrderExpr` passes a raw fragment through. When you need joins, unions, projections, or grouping, build a `query.Select[T]` on the same session directly — the Repo *composes* the [query](query.md) builder rather than forking it. For filters you reuse, package them as [scopes](scopes.md).
 
+`Preload` returns a view whose reads bring [relations](associations.md#loading-relations-with-the-read) along: `posts.Preload("Author").Preload("Tags").Get(ctx, id)`.
+
 ## Where to next
 
 - [Scopes](scopes.md) — package and compose the filters above.

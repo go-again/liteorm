@@ -32,7 +32,8 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 | `Delete`, `ForceDelete` | the delete set, for a soft delete too |
 | `DeleteMatching` | none: it loads no row |
 | `Get`, `GetByKeys`, `First`, `Find`, `FindInBatches` | `AfterFind`, once per returned row |
-| `orm.Load`, `orm.LoadPath`, `Preloader.Load` | `AfterFind` of the related rows, [once per row read](#related-rows); none for the parents |
+| the same reads with `Preload` | `AfterFind` of the related rows first, then of each returned row |
+| `orm.Load`, `orm.LoadPath`, `Preloader.Load`, `Preloader.LoadOne` | `AfterFind` of the related rows, [once per row read](#related-rows); none for the parents |
 | `Count`, `Exists` | none |
 
 The `orm.Assoc` methods (`Append`, `Delete`, `Clear`, `Replace`, `Count`) and the `query` builder fire no hooks.
@@ -119,7 +120,7 @@ Don't read the same model type through the repository inside its own `AfterFind`
 `orm.Load`, `orm.LoadPath` and a `Preloader` run the `AfterFind` hook of every related row they read, so a value that a hook derives or decrypts is there whichever way the row was read.
 
 - **A row's own relations come first.** With `LoadPath(ctx, db, authors, "Posts.Comments")` the comments' hooks run, then those of the posts, which see their comments. A related row isn't assigned to its parent yet, so its hook can't see the parent.
-- **The parents' hooks don't run again.** They ran when the parents were read, before this load.
+- **The parents' hooks don't run again.** They ran when the parents were read, before this load. To let a hook see its row's relations, load them with the read: with [`Repo.Preload`](associations.md#loading-relations-with-the-read) the row's hook runs after its relations are there.
 - **Once per row, whatever the number of parents.** When twenty posts have one author, the author's hook runs once, and each post gets a copy of the finished row. A tag linked to several posts counts as one row too. The copies are shallow: what the hook put behind a pointer, a slice or a map is the same for all of them.
 - **An error fails the load.** No parent gets the rows of that relation. Relations that were loaded before it stay.
 - A model without the hook costs nothing.
