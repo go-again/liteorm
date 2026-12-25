@@ -173,7 +173,7 @@ func clause(a *Assignment, table string, fields scan.Fields, d dialect.Dialect) 
 			set.Arg = a.val
 			break
 		}
-		set.Arg, err = bindField(f, &colArg{col: a.col, typ: a.typ, v: a.val, use: useEqual}, table, d)
+		set.Arg, err = bindField(f, &colArg{col: a.col, typ: a.typ, v: a.val, use: useStore}, table, d)
 		if err == nil && isNull(a.val) {
 			err = checkNull(a, f, table)
 		}

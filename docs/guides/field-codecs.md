@@ -30,13 +30,29 @@ MySQL, MariaDB and SQL Server need to know how long a text can be. A codec's tex
 
 | Built-in | Stores | For |
 | --- | --- | --- |
-| `json` | TEXT | a struct, map, or slice field as JSON |
+| `json` | TEXT | a struct, map, or slice field as JSON; [nothing](#null-in-a-json-column) is NULL |
 | `gob` | BLOB | any gob-encodable Go value |
 | `unixtime` | INTEGER | a `time.Time` as Unix seconds; the zero `time.Time` is stored as `0` and `0` reads back as the zero time, and a nil or zero `*time.Time` is NULL |
 
 A field with a codec is one column whatever its Go type: a struct, `*struct` or `[]struct` field tagged `codec:json` (or `gorm:"serializer:json"`) is stored as JSON in its own column, never taken for an association. Without a codec, a map has no column to go to on any backend, and neither has a struct that its tag makes a column (`db:"at"`, `orm:",notnull"`) but whose type implements neither `sql.Scanner` nor `driver.Valuer`; a struct field whose tag says nothing about a column is an [association](declaring-models.md#struct-fields-column-or-association). A fixed-size array, or a slice other than `[]byte` or a slice of structs, has only a Postgres array or `uuid` column, and a `netip.Addr`, `netip.Prefix` or `net.IPNet` only a Postgres [network-address column](postgres.md#network-address-fields). Everywhere else every use of the model returns an error naming the field: give it a codec, or skip it with `orm:"-"`.
 
 A codec naming a name that is not registered is an error, never a silent fallback to the raw value: the model's schema fails to resolve, so every orm call on it (`AutoMigrate`, the `Repo` verbs) returns an error naming the field, and a `query` read or write that touches the field returns an error naming the codec.
+
+### NULL in a JSON column
+
+A nil slice, map or interface has the JSON `null`, and so have a `json.RawMessage` that is nil or `null` and a type whose `MarshalJSON` returns it. Every write stores such a value as `NULL`, as it does a nil pointer, so `tags IS NULL` and `query.Col[[]string]("tags").IsNull()` find the rows without a list. It stays the text `null` where no `NULL` can go: in a `notnull` field, in a primary key, and in a field that couldn't read a `NULL` back, such as a struct. An empty slice is `[]`, not `NULL`.
+
+A column that is `NOT NULL` in the database needs `notnull` on its field too, or the insert of a nil slice is an `ErrNotNull`.
+
+A condition compares with the text: `Eq(nil)` finds the rows that hold `null`, and `Ne(nil)` and `NotIn(nil, …)` leave them out. `NULL` is neither equal nor unequal to anything, so use `IsNull` and `IsNotNull` for it.
+
+`NULL` and `null` read alike, except into a `json.RawMessage`, which gets the `null` it was stored as. To change rows that hold the text, whoever wrote them:
+
+```sql
+UPDATE documents SET meta = NULL WHERE meta = 'null'
+```
+
+For a column of the type `jsonb` or `json` the condition is `meta = 'null'::jsonb` or `meta::text = 'null'` on Postgres, and `JSON_TYPE(meta) = 'NULL'` on MySQL.
 
 ## Write your own
 
@@ -107,7 +123,7 @@ type Post struct {
 ## Notes
 
 - **Register before first use.** Register codecs at `init` or early in startup, before the first query or `AutoMigrate`. The last registration for a name wins, so you can override a built-in, and it takes effect for models already in use from the next statement on. Values already stored stay as the earlier codec wrote them, so the replacement must be able to decode them, and a column `AutoMigrate` already created keeps its type. A call made before a codec is registered fails, and the failure is not cached: once the codec is registered, the model resolves and its field uses it.
-- **NULL is preserved.** A nil-pointer field stores `NULL` rather than an encoded zero, and a `NULL` column reads as nil into a pointer, slice, map or interface field and as the invalid value into a `sql.Null` type — the codec is not invoked for either. Into any other field, such as a struct with `codec:json` or a `time.Time` with `codec:unixtime`, a `NULL` is an error naming the column and the field, as it is [without a codec](declaring-models.md#a-struct-is-a-table), so "unknown" is never mistaken for a zero value. Use a pointer, give the field `notnull` and a `default:` holding an encoded value (`default:'{}'`), or implement `codec.NullDecoder`. The built-in codecs don't implement it. With [`liteorm.WithNullAsZero`](../reference/configuration.md#withnullaszero) the field is set to its zero value instead, also when a `DecodeNull` returns an error.
+- **NULL is preserved.** A nil-pointer field stores `NULL` rather than an encoded zero, a JSON `null` does [too](#null-in-a-json-column), and a `NULL` column reads as nil into a pointer, slice, map or interface field and as the invalid value into a `sql.Null` type — the codec is not invoked for either. Into any other field, such as a struct with `codec:json` or a `time.Time` with `codec:unixtime`, a `NULL` is an error naming the column and the field, as it is [without a codec](declaring-models.md#a-struct-is-a-table), so "unknown" is never mistaken for a zero value. Use a pointer, give the field `notnull` and a `default:` holding an encoded value (`default:'{}'`), or implement `codec.NullDecoder`. The built-in codecs don't implement it. With [`liteorm.WithNullAsZero`](../reference/configuration.md#withnullaszero) the field is set to its zero value instead, also when a `DecodeNull` returns an error.
 - **Keys need a deterministic codec.** See [codecs on keys](#codecs-on-keys).
 - **`gob` trusts its input.** `encoding/gob` is not hardened against adversarial input, so use the `gob` codec only on columns that your own code writes; for data anyone else can write, use `json` or your own codec.
 - **Assignments and filters are encoded.** `query.Col[V]("meta").To(v)` in an `Update` stores what an insert of `v` stores. In a filter `Eq`, `Ne`, `In` and `NotIn` compare the column with the encoded value, so they are useful for a [deterministic](#codecs-on-keys) codec (`json`, `unixtime`) and match nothing for one that doesn't (encryption with a random nonce, `gob` on a map). `Gt`, `Ge`, `Lt` and `Le` work for a codec that stores integers, such as `unixtime`, and are an error before any SQL runs for the others, whose encoded form doesn't sort as the values do. `Like`, `Contains` and the other pattern operators match the stored text.

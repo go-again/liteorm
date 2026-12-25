@@ -43,6 +43,10 @@ func (jsonCodec) Decode(src any, dst any) error {
 
 func (jsonCodec) StorageKind() StorageKind { return StoreText }
 
+// EncodesNothing reports whether stored is the null of JSON, which a nullable column stores
+// as NULL.
+func (jsonCodec) EncodesNothing(stored any) bool { return stored == "null" }
+
 // Deterministic is true: encoding/json sorts the keys of a map.
 func (jsonCodec) Deterministic() bool { return true }
 

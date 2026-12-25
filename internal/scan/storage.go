@@ -74,16 +74,20 @@ func declaredType(sf reflect.StructField) string {
 
 // typeOption returns the `type:` option of sf's orm tag, or, when it has no orm
 // tag, of its gorm tag; "" when neither has one.
-func typeOption(sf reflect.StructField) string {
+func typeOption(sf reflect.StructField) string { return schemaOptions(sf).value(OptType) }
+
+// schemaOptions returns the options of sf's orm tag, or, when it has no orm tag, of its
+// gorm tag: those that describe the column itself.
+func schemaOptions(sf reflect.StructField) tagOptions {
 	kind, tag := LookupTag(sf)
 	switch kind {
 	case TagORM:
 		_, rest := ParseList(tag)
-		return lastOptions(kind, rest).value(OptType)
+		return lastOptions(kind, rest)
 	case TagGorm:
-		return gormOptions(tag).value(OptType)
+		return gormOptions(tag)
 	}
-	return ""
+	return tagOptions{}
 }
 
 // HoldsNull reports whether column col of T can be NULL in a row a read of T

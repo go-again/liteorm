@@ -63,7 +63,7 @@ func (c ColumnField) CodecStorage() (kind codec.StorageKind, ok bool) {
 // one. It is false for a primary key.
 func (c ColumnField) TakesNull() bool { return !c.IsKey() && c.f.readsNull() }
 
-// Encode returns v as an insert would bind it into the column: encoded by the
+// Encode returns v as a statement compares it with the column: encoded by the
 // field's codec, if it has one, and marked for the column type the field
 // declares. For a codec v is first converted to the field's own type, through
 // pointers and sql.Null wrappers; a value the field could not hold is an error.
@@ -74,6 +74,18 @@ func (c ColumnField) Encode(d dialect.Dialect, v any) (any, error) {
 		return nil, err
 	}
 	return c.Mark(d, v), nil
+}
+
+// Store returns v as an insert would bind it into the column. It is Encode, except that a
+// value the codec encodes as nothing, such as the null of JSON, is NULL where the column
+// and the field can hold one. A comparison keeps the encoded form, since no row compares
+// equal or unequal to NULL.
+func (c ColumnField) Store(d dialect.Dialect, v any) (any, error) {
+	v, err := c.f.encode(v)
+	if err != nil {
+		return nil, err
+	}
+	return c.Mark(d, c.f.stored(v)), nil
 }
 
 // encode is ColumnField.Encode without the mark.

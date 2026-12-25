@@ -14,8 +14,10 @@ import (
 type argUse uint8
 
 const (
-	// useEqual compares the column with a value for equality, or stores it.
+	// useEqual compares the column with a value for equality.
 	useEqual argUse = iota
+	// useStore stores the value in the column.
+	useStore
 	// useOrder compares the column with a value for order.
 	useOrder
 	// useOperand is the operand of some other operator, such as a LIKE pattern:
@@ -79,6 +81,9 @@ func bindField(f scan.ColumnField, a *colArg, table string, d dialect.Dialect) (
 	}
 	if kind, ok := f.CodecStorage(); ok && a.use == useOrder && kind != codec.StoreInteger {
 		return nil, fmt.Errorf("query: column %q of table %q cannot be compared for order: its field is stored through a codec as %s, which does not order as its values do; use Where to compare the stored form", a.col.name, table, kind)
+	}
+	if a.use == useStore {
+		return f.Store(d, a.v)
 	}
 	return f.Encode(d, a.v)
 }

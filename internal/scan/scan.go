@@ -40,6 +40,9 @@ type field struct {
 	pk    bool
 	auto  bool
 	codec codec.Codec // a field codec, or nil for a plain column
+	// nullable: the column can hold a NULL, by the field's tag, and so can the field,
+	// whoever reads it (see zeroIsNull).
+	nullable bool
 	// sqlType is the column type the field's tag declares, "" for none.
 	sqlType string
 	named   bool // the field's type names the column type (see NamedColumnType), and the tag has neither type: nor codec:
@@ -145,6 +148,7 @@ func buildPlan(t reflect.Type) *plan {
 			p.byDB[name] = len(p.fields)
 			p.zoned = p.zoned || ci.Zone != nil
 			f := field{index: idx, typ: ft, db: name, pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), sqlType: declaredType(sf), zone: ci.Zone, access: FieldAccess(sf)}
+			f.nullable = !ci.PK && !schemaOptions(sf).on(OptNotNull) && zeroIsNull(ft)
 			f.named = typeOption(sf) == "" && f.codec == nil && NamesColumnType(ft)
 			stored := ColumnGoType(ft)
 			f.textBytes = f.codec == nil && goclass.Of(stored) == goclass.Text && returnsBytes(ft)
@@ -710,7 +714,8 @@ func ValuesOf(rv reflect.Value, cols []string) []any {
 
 // EncodeValues is the write-path twin of Values: it returns v's field values for
 // the given columns, applying each codec'd field's Encode so the bound value is
-// the stored representation. A nil pointer field stores NULL (it is not encoded).
+// the stored representation. A nil pointer field stores NULL (it is not encoded), and so
+// does a value the codec encodes as nothing (see stored).
 // A value for a column whose field declares its type or zone is marked for d
 // (MarkArg).
 // A codec error — including a named-but-unregistered codec — is returned.
@@ -743,10 +748,26 @@ func EncodeValuesOf(d dialect.Dialect, rv reflect.Value, cols []string) ([]any, 
 		if err != nil {
 			return nil, fmt.Errorf("liteorm: encode column %q: %w", c, err)
 		}
-		out[i] = enc
+		out[i] = f.stored(enc)
 	}
 	p.mark(d, cols, out)
 	return out, nil
+}
+
+// nothingEncoder is a codec with an encoded form that says there is no value, such as the
+// null of JSON.
+type nothingEncoder interface {
+	// EncodesNothing reports whether stored, what Encode returned, is that form.
+	EncodesNothing(stored any) bool
+}
+
+// stored returns what a write stores for enc, a value as the codec of f encodes it: NULL for
+// the form that says there is none, when the column and the field can hold a NULL, else enc.
+func (f *field) stored(enc any) any {
+	if c, ok := f.codec.(nothingEncoder); ok && f.nullable && c.EncodesNothing(enc) {
+		return nil
+	}
+	return enc
 }
 
 // PrimaryKey returns the db column name of T's first primary-key column, if any.
