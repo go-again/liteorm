@@ -30,6 +30,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 | `Update`, `Updates` | the update set |
 | `Restore` | the update set |
 | `Delete`, `ForceDelete` | the delete set, for a soft delete too |
+| `DeleteMatching` | none: it loads no row |
 | `Get`, `GetByKeys`, `First`, `Find`, `FindInBatches` | `AfterFind`, once per returned row |
 | `Count`, `Exists` | none |
 

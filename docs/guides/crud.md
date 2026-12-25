@@ -40,7 +40,13 @@ err = posts.Update(ctx, &p)
 // Delete: a soft delete when the model has a soft_delete column, else a hard
 // delete. Always scoped by primary key. Fires Before/AfterDelete.
 err = posts.Delete(ctx, &p)
+
+// DeleteMatching: the same for every row the conditions match, in one statement
+// and without hooks. Returns how many.
+n, err := posts.Where("author_id = ?", id).DeleteMatching(ctx)
 ```
+
+`DeleteMatching` takes conditions only (`Where`, `Filter`, `Scopes`). Without any, or with ones that match every row, it is refused with `query.ErrUnfilteredWrite`; `Where("1 = 1")` deletes every row on purpose. An order, a limit, `Select` or `Omit` on the view is an error. See [deleting by condition](soft-delete.md#deleting-by-condition).
 
 A keyed `Update` or `Delete` that matches no row — a primary key that isn't there, or a soft-deleted row that's out of the current scope — returns `liteorm.ErrNoRows` rather than silently succeeding, so a no-op write is something you can detect (and the After hook does not fire). To reach a soft-deleted row on purpose, scope in with `IncludeDeleted()` first. An `Update` with no column to write — a model made only of primary-key columns, such as a hand-written junction row, or a `Select`/`Omit` that leaves no updatable column — writes nothing: it succeeds, firing both hooks, when the row exists, and returns `liteorm.ErrNoRows` when it doesn't, so saving such a row a second time is a no-op.
 

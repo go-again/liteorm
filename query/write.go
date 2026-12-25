@@ -7,6 +7,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/internal/typedarg"
@@ -159,7 +160,9 @@ type DeleteBuilder[T any] struct {
 	buildErr error
 }
 
-// Delete starts a DELETE over T's table.
+// Delete starts a DELETE over T's table. The rows it matches are gone for good, also
+// those of a model with a soft-delete column: orm's Repo.DeleteMatching marks them as
+// deleted instead.
 func Delete[T any](sess liteorm.Session) *DeleteBuilder[T] {
 	return &DeleteBuilder[T]{sess: sess, del: sqlgen.Delete{Table: tableName[T]()}, buildErr: scan.ModelError[T](sess.Dialect())}
 }
@@ -264,8 +267,8 @@ func returningRows[T any](ctx context.Context, sess liteorm.Session, w writeBuil
 	return rowsOf[T](ctx, sess, q, args)
 }
 
-// ErrUnfilteredWrite is wrapped by the error an UPDATE or DELETE builder
-// returns, before running anything, when the statement would write every row:
+// ErrUnfilteredWrite is wrapped by the error an UPDATE or DELETE builder, or
+// orm's Repo.DeleteMatching, returns, before running anything, when the statement would write every row:
 // it has no Where or Filter, or each of them is known to match every row: an
 // empty And, or a column that is NOT IN an empty list, in a Filter or as the
 // whole text of a Where. An explicit Where("1 = 1") writes every row on purpose.
@@ -290,6 +293,49 @@ func requireWhere[T any](verb string, raw []sqlgen.Expr, preds []Predicate, d di
 		}
 	}
 	return unfilteredWriteError{fmt.Errorf("query: refusing a %s on %q whose filters match every row — add a Where/Filter that selects rows (use Where(\"1 = 1\") to affect every row on purpose)", verb, tableName[T]())}
+}
+
+func init() {
+	capture.SetWriteWhere(func(sel any, verb string) ([]sqlgen.Expr, error) {
+		return sel.(interface {
+			writeWhere(verb string) ([]sqlgen.Expr, error)
+		}).writeWhere(verb)
+	})
+}
+
+// writeWhere returns b's conditions for an UPDATE or DELETE of T's table that verb names
+// in errors. Such a statement has no other clause, so one that b has is an error, and so
+// are conditions that leave no row out.
+func (b *SelectBuilder[T]) writeWhere(verb string) ([]sqlgen.Expr, error) {
+	if b.buildErr != nil {
+		return nil, b.buildErr
+	}
+	for _, c := range []struct {
+		clause string
+		set    bool
+	}{
+		{"an order", len(b.orderTerms) > 0},
+		{"a limit", b.sel.HasLimit},
+		{"an offset", b.sel.HasOffset},
+		{"a join", len(b.sel.Joins) > 0},
+		{"a grouping", len(b.groupExprs) > 0 || len(b.sel.Having) > 0},
+		{"a DISTINCT", b.sel.Distinct || len(b.distinctOn) > 0},
+		{"a projection", len(b.sel.Projection) > 0 || len(b.sel.ProjectionExprs) > 0},
+		{"a compound query", len(b.sel.Union) > 0},
+		{"a common table expression", len(b.sel.With) > 0},
+		{"another source", b.sel.FromSubquery != nil || b.sel.Table != tableName[T]()},
+		{"a row lock", b.sel.Lock != nil},
+	} {
+		if c.set {
+			return nil, fmt.Errorf("query: %s on %q takes conditions only, not %s", verb, tableName[T](), c.clause)
+		}
+	}
+	d := b.sess.Dialect()
+	where, err := renderPreds[T](b.sel.Where, b.preds, b.sel.Table, scan.FieldsOf[T](), d)
+	if err != nil {
+		return nil, err
+	}
+	return where, requireWhere[T](verb, b.sel.Where, b.preds, d)
 }
 
 // unfilteredWriteError is a refusal from requireWhere: it reads as its own

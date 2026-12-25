@@ -10,6 +10,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/query"
@@ -617,6 +618,100 @@ func (r *Repo[T]) updateRow(ctx context.Context, s *Schema, v *T, cols []string)
 // hooks. A nil v is an error.
 func (r *Repo[T]) Delete(ctx context.Context, v *T) error {
 	return r.delete(ctx, "Delete", v, false)
+}
+
+// DeleteMatching deletes the rows that match the view's conditions (Where, Filter and
+// Scopes) in one statement and returns how many: softly when the model has a soft-delete
+// column, stamping the autoupdatetime columns as Delete does, and for good otherwise. A
+// soft delete doesn't touch the rows that are deleted already.
+//
+// Nothing is loaded, so no hooks fire. A hook-synced search sidecar (see SyncHooks) is
+// kept current: a hard delete removes the entry of each row by a statement of its own,
+// in one transaction on a *liteorm.DB, and in the caller's transaction otherwise.
+//
+// Conditions are all it takes. A view without any, or with ones that match every row, is
+// refused with query.ErrUnfilteredWrite; Where("1 = 1") deletes every row on purpose. An
+// order, a limit, an offset, Select and Omit are errors, as is a Scope that adds another
+// clause, such as a join. So are IncludeDeleted and OnlyDeleted on a soft-delete model;
+// query.Delete removes rows for good, whatever their state.
+func (r *Repo[T]) DeleteMatching(ctx context.Context) (int64, error) {
+	const verb = "DeleteMatching"
+	s, err := r.schema()
+	if err != nil {
+		return 0, err
+	}
+	if len(r.selectCols) > 0 || len(r.omitCols) > 0 {
+		return 0, fmt.Errorf("orm: %s on %T takes no Select or Omit: it deletes whole rows", verb, *new(T))
+	}
+	if s.SoftDelete != nil && r.scope != scopeLive {
+		return 0, fmt.Errorf("orm: %s on %T deletes live rows softly, and the view includes deleted ones; use query.Delete to remove rows for good", verb, *new(T))
+	}
+	q := query.Select[T](r.sess)
+	for _, sc := range r.readScopes {
+		q = sc.fn(q)
+	}
+	where, err := capture.WriteWhere(q, verb)
+	if err != nil {
+		return 0, err
+	}
+	d := r.sess.Dialect()
+	if pred, ok := r.scopePredicate(s); ok {
+		where = append(where, sqlgen.Expr{SQL: pred})
+	}
+	if s.SoftDelete != nil {
+		now := sessionNow(r.sess)
+		set, err := softDeleteSet(d, s, new(T), now, now)
+		if err != nil {
+			return 0, err
+		}
+		return execCount(ctx, r.sess, sqlgen.Update{Table: s.Table, Set: set, Where: where})
+	}
+	del := sqlgen.Delete{Table: s.Table, Where: where}
+	if !hookSynced(s, d) {
+		return execCount(ctx, r.sess, del)
+	}
+	del.Returning = s.pkColumns()
+	var n int64
+	err = atomically(ctx, r.sess, true, func(sess liteorm.Session) error {
+		stmt, args, err := del.Build(d)
+		if err != nil {
+			return err
+		}
+		rows, err := sess.QueryContext(ctx, stmt, args...)
+		if err != nil {
+			return err
+		}
+		deleted, err := scan.All[T](rows, scan.Mode{}) // their keys only
+		if err != nil {
+			return err
+		}
+		for i := range deleted {
+			if err := syncSearchDelete(ctx, sess, s, &deleted[i]); err != nil {
+				return err
+			}
+		}
+		n = int64(len(deleted))
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// execCount runs st and returns how many rows it changed.
+func execCount(ctx context.Context, sess liteorm.Session, st interface {
+	Build(d dialect.Dialect) (string, []any, error)
+}) (int64, error) {
+	q, args, err := st.Build(sess.Dialect())
+	if err != nil {
+		return 0, err
+	}
+	res, err := sess.ExecContext(ctx, q, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected(), nil
 }
 
 // ForceDelete always issues a hard DELETE, even for soft-delete models. A nil v

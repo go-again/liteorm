@@ -38,6 +38,16 @@ live, _ := posts.Find(ctx)      // excludes p
 _, err := posts.Get(ctx, p.ID)  // → liteorm.ErrNoRows
 ```
 
+### Deleting by condition
+
+`DeleteMatching` soft-deletes every live row that matches the view's conditions, in one statement, and returns how many it deleted. It stamps what `Delete` stamps: the soft-delete column and any `autoupdatetime` field. A row that is deleted already keeps its deletion time.
+
+```go
+n, err := posts.Filter(query.Col[int64]("author_id").Eq(id)).DeleteMatching(ctx)
+```
+
+No row is loaded, so no [hooks](hooks.md) run. On a model without a soft-delete column it removes the rows for good. `query.Delete` always does, on a soft-delete model too: use it to purge, as in `query.Delete[Post](db).Where("deleted_at < ?", cutoff).Exec(ctx)`. That is also why a view with `IncludeDeleted()` or `OnlyDeleted()` is an error here.
+
 ## Tri-state scopes
 
 Reads run under one of three scopes. The default excludes deleted rows; two repository views opt into the others. Each returns a new repository view and leaves the original untouched, so you scope per query rather than mutating shared state.

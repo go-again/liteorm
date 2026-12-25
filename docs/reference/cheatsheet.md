@@ -75,7 +75,7 @@ Every tag option is in [the tag grammar](../guides/declaring-models.md#the-tag-g
 | Read (scoped) | `Find` · `First` · `Count` · `Exists` · `FindInBatches(n, fn)` |
 | Read scopes (chain, return a view) | `Where` · `Filter(preds...)` · `OrderBy(query.Asc/Desc/OrderExpr)` · `Limit` · `Offset` · `Scopes(...)` · `IncludeDeleted` · `OnlyDeleted` |
 | Update | `Update` · `Updates(v, cols...)` (partial) |
-| Delete | `Delete` · `ForceDelete` · `Restore` (un-soft-delete) |
+| Delete | `Delete` · `Where(...).DeleteMatching(ctx)` (every matching row, soft if the model is, no hooks) · `ForceDelete` · `Restore` (un-soft-delete) |
 | Write scoping (return a view) | `Select(cols...)` · `Omit(cols...)` |
 
 Keyed `Update`/`Delete`/`Restore` return `liteorm.ErrNoRows` when no row matches. `Create`/`Update`/`Delete` fire [hooks](../guides/hooks.md).
@@ -146,7 +146,7 @@ On Postgres: `postgres.Listen`, `postgres.Notify`, `postgres.Pool` (see [Postgre
 | `liteorm.ErrManagedTransaction` | `Commit` or `Rollback` inside a `Transaction` function |
 | `liteorm.ErrUnsupported` | something the backend lacks; `ErrNoTransactions`, `ErrNoConnPinning`, `ErrNoPing` and `sqlite.ErrUnsupportedBackend` match it too |
 | `sql.ErrTxDone` · `sql.ErrConnDone` | a finished transaction · a released pinned handle |
-| `query.ErrUnfilteredWrite` | an `Update` or `Delete` builder with no filter |
+| `query.ErrUnfilteredWrite` | an `Update` or `Delete` builder, or `DeleteMatching`, with no filter |
 | `orm.ErrAdoptionContended` | `WithPreviousTableNames` while other sessions keep changing the tables |
 | `search.ErrNoIndex` · `lob.ErrNotAllocated` · `postgres.ErrListenerClosed` | a model without a search index · a large object never written · a closed `Listener` |
 
