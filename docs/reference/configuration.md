@@ -87,6 +87,8 @@ db, err := sqlite.Open(ctx, "app.db", liteorm.WithClock(func() time.Time {
 
 `mssql.WithLocation(loc *time.Location)` is for SQL Server only. It names the zone in which the database's zone-less columns hold their times, UTC without it; see [columns that hold local time](../guides/connecting.md#columns-that-hold-local-time). On another backend's handle it logs a warning and has no effect.
 
+`postgres.WithTimestampLocation(loc *time.Location)` is its counterpart for the `TIMESTAMP` columns of a Postgres database, which without it take the wall clock of the zone a time has in Go and are read as UTC; see [TIMESTAMP columns](../guides/connecting.md#timestamp-columns).
+
 ### WithStrictScan
 
 By default a scan reads what matches: a result column no field maps to is discarded, and a field with no result column keeps its zero value. `WithStrictScan(true)` makes both an error for every read of whole rows on the DB, on its transactions and on its pinned handles, which catches a misspelled alias in a `query.Raw`. See [strict scanning](../guides/query-raw.md#strict-scanning) for what it covers.

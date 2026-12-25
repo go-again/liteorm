@@ -115,7 +115,7 @@ type pgxQuerier interface {
 type runner struct{ x pgxQuerier }
 
 func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
-	args, err := invalidarg.Resolve(args, nativeValuer)
+	args, err := invalidarg.Resolve(wallClocks(args), nativeValuer)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +127,7 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
-	args, err := invalidarg.Resolve(args, nativeValuer)
+	args, err := invalidarg.Resolve(wallClocks(args), nativeValuer)
 	if err != nil {
 		return nil, err
 	}
@@ -529,7 +529,7 @@ func (c *copySource) Err() error { return c.src.Err() }
 func (c *copySource) Values() ([]any, error) {
 	row, err := c.src.Values()
 	if err == nil {
-		row, err = invalidarg.ResolveRow(c.columns, row, nativeValuer)
+		row, err = invalidarg.ResolveRow(c.columns, wallClocks(row), nativeValuer)
 	}
 	if err != nil {
 		c.err = err

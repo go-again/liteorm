@@ -112,8 +112,11 @@ var goTypes = sync.OnceValue(func() *pgtype.Map {
 })
 
 // nativeValuer reports whether pgx encodes v by its Go type, as it does the
-// pgtype types, without calling its Value.
+// pgtype types, without calling its Value, or is to decide how a wallClock goes.
 func nativeValuer(v driver.Valuer) bool {
+	if _, ok := v.(wallClock); ok {
+		return true
+	}
 	_, ok := goTypes().TypeForValue(v)
 	return ok
 }

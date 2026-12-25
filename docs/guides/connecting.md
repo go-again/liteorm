@@ -97,6 +97,22 @@ db, err := postgres.Open(ctx, "postgres://user:pass@host:5432/dbname?sslmode=ver
 
 See [Postgres features](postgres.md) for LISTEN/NOTIFY, typed JSONB and array predicates, and bulk insert with `CopyFrom`.
 
+### TIMESTAMP columns
+
+`AutoMigrate` gives a `time.Time` field a `TIMESTAMPTZ` column, which stores the instant. A `TIMESTAMP` column, in a table another program made or from `type:timestamp`, has no zone: pgx stores the wall clock a time shows in the zone it has in Go, and reads the column as UTC. A time in UTC keeps its instant, and so do LiteORM's own stamps, which are in UTC; 10:00 in Berlin is read back as 10:00 UTC. `postgres.WithTimestampLocation` names the zone such columns are in:
+
+```go
+berlin, err := time.LoadLocation("Europe/Berlin")
+if err != nil {
+	return err
+}
+db, err := postgres.Open(ctx, dsn, postgres.WithTimestampLocation(berlin))
+```
+
+A `time.Time` in any zone is then stored as its wall clock in Berlin, a stored value is read back as that wall clock in Berlin, and a filter finds the rows that hold the same instant. That goes for arrays and ranges of `TIMESTAMP` too, and for no other column type. The zero time is stored as `0001-01-01 00:00:00` in any zone. If the columns hold UTC but your program's times don't, use `postgres.WithTimestampLocation(time.UTC)`. The hour a clock change repeats is ambiguous: both passes are stored alike, and read back as one of the two.
+
+The option is about what goes between Go and the database. What the server computes, such as a `default:now()` on a `TIMESTAMP` column, is local time in the `TimeZone` of the session, so name the same zone in the DSN (`timezone=Europe/Berlin`) if the database relies on that. When the columns are in different zones, name the zone on the field instead: `orm:"starts_at,tz:America/Chicago"` takes precedence over the option; see [a column in another time zone](declaring-models.md#a-column-in-another-time-zone).
+
 ## MySQL
 
 The MySQL backend runs over go-sql-driver/mysql via `database/sql`. The DSN is the go-sql-driver format:

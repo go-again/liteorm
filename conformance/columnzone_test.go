@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	liteorm "liteorm.org"
 	"liteorm.org/conformance"
 	"liteorm.org/dialect"
 	"liteorm.org/dialect/mssql"
+	"liteorm.org/dialect/postgres"
 	"liteorm.org/dialect/sqlite"
 	"liteorm.org/orm"
 	"liteorm.org/query"
@@ -115,12 +117,26 @@ func TestColumnZoneWithDatabaseZone(t *testing.T) {
 			}
 		}
 	}
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dsn := os.Getenv("LITEORM_PG_DSN"); dsn != "" {
+		for _, mode := range []string{"cache_statement", "exec", "simple_protocol"} {
+			for name, opts := range map[string][]liteorm.Option{"default": nil, "Tokyo": {postgres.WithTimestampLocation(tokyo)}} {
+				t.Run(string(conformance.BackendPostgres)+"/"+mode+"/"+name, func(t *testing.T) {
+					db, err := postgres.Open(t.Context(), withDSNOption(dsn, "default_query_exec_mode="+mode), opts...)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = db.Close() })
+					columnZoneScenarios(t, liveDB{conformance.BackendPostgres, db})
+				})
+			}
+		}
+	}
 	if dsn := os.Getenv("LITEORM_MSSQL_DSN"); dsn != "" {
 		t.Run(string(conformance.BackendMSSQL), func(t *testing.T) {
-			tokyo, err := time.LoadLocation("Asia/Tokyo")
-			if err != nil {
-				t.Fatal(err)
-			}
 			db, err := mssql.Open(t.Context(), dsn, mssql.WithLocation(tokyo))
 			if err != nil {
 				t.Fatal(err)

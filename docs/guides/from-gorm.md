@@ -232,6 +232,16 @@ Both parameters are needed: with the zone alone, `=` and times less than a secon
 
 There is no such setting for the format of `gormlite`; convert those rows.
 
+## Times in a Postgres database
+
+gorm makes a `timestamptz` column for a `time.Time`, which both read alike. A column with `type:timestamp` has no zone. gorm stores the wall clock a time shows in the zone it has in Go, and with `TimeZone=Europe/Berlin` in the DSN reads it as a time in Berlin; without that, as UTC. LiteORM takes the zone from an option and not from the DSN:
+
+```go
+db, err := postgres.Open(ctx, dsn, postgres.WithTimestampLocation(berlin))
+```
+
+Leave `TimeZone` in the DSN, since it still decides what the server's own `now()` puts into such a column. Without the option LiteORM does what gorm does without `TimeZone`; see [TIMESTAMP columns](connecting.md#timestamp-columns).
+
 ## How gorm tags are read
 
 The keys of a `gorm:"..."` tag mean what they mean to gorm, and most have an `orm` option of the same name (see [the tag grammar](declaring-models.md#the-tag-grammar)). Where a value reads differently in the two tags, the gorm tag follows gorm:
