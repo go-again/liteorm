@@ -1214,12 +1214,23 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 // rewriting their tags. The value is left verbatim when it is already a quoted
 // literal, a parenthesized expression (the escape hatch for a SQL expression
 // default) or NULL, and for non-string columns (numbers, booleans, CURRENT_TIMESTAMP, …).
+// The literal of a text column without a limit is in parentheses where that is a type of
+// its own, since a server may give such a column no other default than an expression.
 func defaultLiteral(f *Field, d dialect.Dialect) string {
 	v := f.Default
-	if f.dialField.GoType != "string" || v != "" && (v[0] == '\'' || v[0] == '(') || strings.EqualFold(strings.TrimSpace(v), "null") {
+	if f.dialField.GoType != "string" || v != "" && v[0] == '(' || strings.EqualFold(strings.TrimSpace(v), "null") {
 		return v
 	}
-	return sqlgen.StringLiteral(d, v)
+	if v == "" || v[0] != '\'' {
+		v = sqlgen.StringLiteral(d, v)
+	}
+	if declaredType(f, d) == "" && f.dialField.Size < 0 {
+		sized := f.dialField
+		if sized.Size = 1; d.ColumnType(&sized) != d.ColumnType(&f.dialField) {
+			return "(" + v + ")"
+		}
+	}
+	return v
 }
 
 // declaredType returns the column type f declares on d, by its tag, else by its Go type

@@ -1862,6 +1862,7 @@ type Model struct {
 	Ignored     string ` + "`gorm:\"-\"`" + `
 	Native      string ` + "`orm:\"native,size:40\"`" + `
 	Tags        []string ` + "`gorm:\"serializer:json\"`" + `
+	Coded       string ` + "`gorm:\"serializer:json\"`" + `
 	hidden      string
 }
 

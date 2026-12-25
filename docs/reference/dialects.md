@@ -42,7 +42,7 @@ A table name is quoted as one identifier, so schema-qualified table names (`audi
 | `[]byte` | `BLOB` | `BYTEA` | `LONGBLOB` | `VARBINARY(MAX)` |
 | `time.Time` | `TIMESTAMP` | `TIMESTAMPTZ` | `DATETIME(6)` | `DATETIME2` |
 
-A `size:` tag sets the length of a MySQL or SQL Server text column, and makes a binary one a `VARBINARY(n)` (see [declaring models](../guides/declaring-models.md#the-tag-grammar)). A `[]byte` key or indexed column needs one there: SQL Server has no index on a `VARBINARY(MAX)`, and MySQL and MariaDB index a `LONGBLOB` only up to a [given length](../guides/indexes-constraints.md#prefix-lengths). An auto-increment key is `BIGSERIAL` on Postgres.
+Text of a [codec](../guides/field-codecs.md), or of a slice, map or struct that [turns itself into it](../guides/declaring-models.md#the-type-of-a-column), is `LONGTEXT` and `NVARCHAR(MAX)` outside a key or an index. A `size:` tag sets the length of a MySQL or SQL Server text column, and makes a binary one a `VARBINARY(n)` (see [declaring models](../guides/declaring-models.md#the-tag-grammar)). A `[]byte` key or indexed column needs one there: SQL Server has no index on a `VARBINARY(MAX)`, and MySQL and MariaDB index a `LONGBLOB` only up to a [given length](../guides/indexes-constraints.md#prefix-lengths). An auto-increment key is `BIGSERIAL` on Postgres.
 
 A new column that refers to a key, in a belongs-to or a join table, takes the type the key's column has in the database where that is a narrower or, on MySQL, an unsigned form of the key's type (a parent table with an `INT` key of a `uint32`, a `bigint unsigned` one made by gorm). Servers refuse a foreign key between columns of different types.
 

@@ -727,11 +727,12 @@ func (d *typeDecls) unsizedText(st *ast.StructType) []string {
 	return names
 }
 
-// boundsText reports whether a column option gives a text column a type or a length, in the
-// tag or in gorm, or keeps AutoMigrate from creating it.
+// boundsText reports whether a text column with the option needs no note on its length: the
+// option gives it a type or a length, in the tag or in gorm, takes the limit off it in orm
+// too (a codec), or keeps AutoMigrate from creating it.
 func boundsText(k scan.OptKey) bool {
 	switch k {
-	case scan.OptSize, scan.OptType, scan.OptPK, scan.OptIndex, scan.OptUniqueIndex, scan.OptUnique, scan.OptDefault, scan.OptNoMigrate:
+	case scan.OptSize, scan.OptType, scan.OptPK, scan.OptIndex, scan.OptUniqueIndex, scan.OptUnique, scan.OptDefault, scan.OptCodec, scan.OptNoMigrate:
 		return true
 	}
 	return false

@@ -103,6 +103,7 @@ type Field struct {
 	updateUnit  scan.AutoTimeUnit // the unit an integer AutoUpdate field is stamped in
 	sqlType     string            // explicit type override (orm/gorm "type:"), else dialect-derived
 	typeNamed   bool              // the Go type names the column type (dialect.ColumnTyper), and no option overrides it
+	longText    bool              // the column holds text of any length, unless a key or an index needs a limit (see unboundText)
 	goType      reflect.Type      // the Go field's type
 	dialField   dialect.Field
 	indexDecls  []indexDecl // index memberships from the tag, grouped by resolveIndexes
@@ -298,6 +299,7 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 	if err := checkSharedKeys(s); err != nil {
 		return nil, err
 	}
+	unboundText(s)
 	ix, err := resolveSearchIndexes(t, s)
 	if err != nil {
 		return nil, err
@@ -307,6 +309,30 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// unboundText takes the limit off the text columns of s whose fields give no size but hold
+// text of any length: what a codec or a type's Value makes of a value. A key, a column of an
+// index and one that refers to a key keep it, since the servers that size text index no
+// column without a limit.
+func unboundText(s *Schema) {
+	keyed := map[string]bool{}
+	for _, f := range s.PKs {
+		keyed[f.Column] = true
+	}
+	for _, ix := range s.Indexes {
+		for _, c := range ix.Columns {
+			keyed[c] = true
+		}
+	}
+	for _, rel := range s.Relations {
+		keyed[rel.OwnerKey] = true
+	}
+	for _, f := range s.Fields {
+		if f.longText && !keyed[f.Column] {
+			f.dialField.Size = -1
+		}
+	}
 }
 
 // walkColumns adds t's scalar columns to s, stopping at the first misshaped
@@ -424,10 +450,6 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 	if ci.Auto && goclass.Of(scan.GoTypeName(sf.Type)).Integer() {
 		goType = scan.GoTypeName(sf.Type) // the database counts the keys, whatever Value makes of them
 	}
-	size := m.size
-	if size == 0 && m.typeOverride == "" && ci.Codec == "" && scan.StoresLongText(sf.Type) {
-		size = -1
-	}
 	named := m.typeOverride == "" && ci.Codec == "" && scan.NamesColumnType(sf.Type)
 	// A codec stores its encoded representation, so the column type follows the
 	// codec's storage kind (TEXT/BLOB/INTEGER), not the Go field's type — unless
@@ -438,6 +460,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 			goType = codecGoType(codec.StorageKindOf(c))
 		}
 	}
+	longText := m.size == 0 && m.typeOverride == "" && goclass.Of(goType) == goclass.Text && (ci.Codec != "" || scan.StoresLongText(sf.Type))
 	if g, ok := scan.GenericTypeName(m.typeOverride, goType); ok {
 		goType, m.typeOverride = g, ""
 	}
@@ -456,6 +479,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		Codec:      ci.Codec,
 		sqlType:    m.typeOverride,
 		typeNamed:  named,
+		longText:   longText,
 		goType:     sf.Type,
 		indexDecls: m.indexes,
 		idxErr:     m.indexErr,
@@ -463,7 +487,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		untagged:   untagged(sf),
 		dialField: dialect.Field{
 			Name: col, GoType: goType, PrimaryKey: ci.PK,
-			AutoIncrement: ci.Auto, Nullable: !notNull, Size: size, NoZone: ci.Zone != nil,
+			AutoIncrement: ci.Auto, Nullable: !notNull, Size: m.size, NoZone: ci.Zone != nil,
 		},
 	}
 	switch {

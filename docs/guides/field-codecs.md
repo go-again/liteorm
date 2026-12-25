@@ -26,6 +26,8 @@ got, _ := repo.Get(ctx, 1)                                  // unmarshalled on r
 
 The column type follows the codec's storage, not the Go field's type: `json` stores **TEXT**, `gob` stores **BLOB**, `unixtime` stores **INTEGER**. `AutoMigrate` provisions the column accordingly, so you never hand-write the column type. An explicit `type:` override still wins if you give one.
 
+MySQL, MariaDB and SQL Server need to know how long a text can be. A codec's text has no limit there (`LONGTEXT`, `NVARCHAR(MAX)`), unless the field has a `size:`, which counts the characters of the encoded value. A key, a column of an index and one that refers to a key can't be without a limit on these servers, and hold 255 characters when no `size:` says otherwise. A table that exists keeps its columns: a `VARCHAR(255)` made for such a field goes on refusing what is longer, and [`Diff`](migrations.md) reports it on MySQL and MariaDB. A `default:` on a `LONGTEXT` column needs MySQL 8.0.13 or later.
+
 | Built-in | Stores | For |
 | --- | --- | --- |
 | `json` | TEXT | a struct, map, or slice field as JSON |
@@ -89,7 +91,7 @@ Nothing checks the claim, and a wrong one makes rows impossible to find. An encr
 - A foreign key that refers to such a key needs the same codec, and a schema error says so when it is missing. The join table of a many-to-many relation stores both keys encoded, with no field to declare.
 - A relation that is loaded by a foreign key with a codec that doesn't say it is deterministic, such as a has-many whose children encrypt it, returns an error instead of finding nothing.
 - The database can't generate such a key: an integer key with a codec is not auto-increment, and `autoincrement` on it is a schema error.
-- On MySQL, MariaDB and SQL Server the column of a codec that stores text holds 255 characters unless `size:` says otherwise, and that is the encoded value's length: a key that encodes longer is an error. The column of one that stores bytes has no limit, and needs a `size:` to be a key there.
+- On MySQL, MariaDB and SQL Server the key column of a codec that stores text holds 255 characters unless `size:` says otherwise, and that is the encoded value's length: a key that encodes longer is an error. The column of one that stores bytes has no limit, and needs a `size:` to be a key there.
 
 ## Coming from gorm
 

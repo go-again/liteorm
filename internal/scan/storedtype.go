@@ -56,9 +56,14 @@ func ColumnGoType(t reflect.Type) string {
 }
 
 // StoresLongText reports whether a field of type t, whose column ColumnGoType gives, holds
-// text of any length: t is a slice of bytes whose Value method returns text, such as JSON.
+// text of any length: t is a slice or a map whose Value method returns text, such as JSON,
+// or a struct whose Value returns the bytes of one.
 func StoresLongText(t reflect.Type) bool {
-	return GoTypeName(t) == "[]byte" && goclass.Of(ColumnGoType(t)) == goclass.Text
+	t = nullBase(t)
+	if !reflect.PointerTo(t).Implements(valuerType) || goclass.Of(ColumnGoType(t)) != goclass.Text {
+		return false
+	}
+	return t.Kind() == reflect.Slice || t.Kind() == reflect.Map || t.Kind() == reflect.Struct && returnsBytes(t)
 }
 
 // valueGoType returns what the Value method of t returns and its canonical Go type name, by
