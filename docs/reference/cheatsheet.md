@@ -14,7 +14,7 @@ if err != nil {
 defer db.Close()
 ```
 
-`*liteorm.DB` and a transaction (`db.Begin(ctx)`) are both a `liteorm.Session` — pass either to any front-end. See [Connecting](../guides/connecting.md) and [Backends](backends.md).
+`*liteorm.DB` and a transaction (`db.Begin(ctx)`) are both a `liteorm.Session` — pass either to any front-end — and a `liteorm.Transactor`, a `Session` that can begin a transaction, for a function that runs its writes as one unit whatever it is passed. See [Connecting](../guides/connecting.md) and [Backends](backends.md).
 
 Options, the same on every `Open` (see [Configuration](configuration.md)):
 

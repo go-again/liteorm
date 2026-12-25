@@ -24,10 +24,13 @@ func (m *managedTx) refuse() error {
 	return ErrManagedTransaction
 }
 
-// Transactor is a handle Transaction and its siblings can begin a transaction on: a
-// *DB, or a *BoundTx, whose nested transactions are savepoints. No other type
-// implements it, but for one that embeds either.
+// Transactor is a Session that can begin a transaction: a *DB, or a *BoundTx, whose
+// nested transactions are savepoints. It is the parameter type of a function that runs
+// statements of its own and needs some of them to be one unit, whatever its caller
+// passes; Transaction and its siblings take one. A function that begins no transaction
+// takes a Session. No other type implements Transactor, but for one that embeds either.
 type Transactor interface {
+	Session
 	// Begin starts a transaction with the default options.
 	Begin(ctx context.Context) (*BoundTx, error)
 	// BeginTx starts a transaction with opts. On a *BoundTx any option is an

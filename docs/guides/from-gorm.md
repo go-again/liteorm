@@ -46,6 +46,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `db.Limit(-1)` / `db.Offset(-1)`, no limit | don't call `.Limit` / `.Offset`: a negative one is an error, and `Limit(0)` returns no rows |
 | `db.Transaction(func(tx) { ... })` | `liteorm.Transaction(ctx, db, func(tx) error { ... })` (auto commit/rollback; `TransactionRetry` adds retry-on-contention) |
 | `db.Transaction(fn, &sql.TxOptions{Isolation: sql.LevelSerializable})` | `liteorm.Transaction(ctx, db, fn, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable})` |
+| `func F(db *gorm.DB)`, called with a database or a transaction | `func F(ctx context.Context, db liteorm.Session)`, or `liteorm.Transactor` when `F` begins a transaction itself |
 | `tx.Transaction(fn)` in a transaction | `liteorm.Transaction(ctx, tx, fn)`: a savepoint, as in gorm; options there are an error, which gorm ignores |
 | `db.Raw(sql).Scan(&out)` | `query.Raw[T](ctx, db, sql, args...)` |
 | `db.Raw("… ?", v).Scan(&out)` / `db.Exec("… ?", v)` | `query.RawWithMarkers[T](ctx, db, "… ?", v)` / `query.ExecWithMarkers(ctx, db, "… ?", v)`: `?` on every backend, where `query.Raw` and `db.ExecContext` take the placeholders of the database, `$1` on Postgres |

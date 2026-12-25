@@ -100,6 +100,28 @@ func TestTransactionInTransaction(t *testing.T) {
 				t.Errorf("after a rollback, stored %v", got)
 			}
 
+			// What takes a Transactor runs statements on it, and hands it on as a Session.
+			countAfter := func(on liteorm.Transactor, name string) (int64, error) {
+				if _, err := add(ctx, on, name); err != nil {
+					return 0, err
+				}
+				return query.Select[ntRow](on).Count(ctx)
+			}
+			if n, err := countAfter(b.db, "i"); err != nil || n != 5 {
+				t.Errorf("on the database: %d, %v", n, err)
+			}
+			if err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+				if n, err := countAfter(tx, "j"); err != nil || n != 6 {
+					t.Errorf("on a transaction: %d, %v", n, err)
+				}
+				return boom
+			}); !errors.Is(err, boom) {
+				t.Error(err)
+			}
+			if got := stored(); len(got) != 5 {
+				t.Errorf("after a rollback, stored %v", got)
+			}
+
 			// SQL Server has no read-only transactions.
 			err = liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
 				_, err := add(ctx, tx, "h")

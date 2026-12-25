@@ -100,7 +100,7 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 }, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable})
 ```
 
-The second argument is a `liteorm.Transactor`, which is a `*DB` or a `*BoundTx`; on a transaction the function runs in a [savepoint](#a-transaction-inside-another).
+The second argument is a `liteorm.Transactor`, a `Session` that can begin a transaction, which is a `*DB` or a `*BoundTx`; on a transaction the function runs in a [savepoint](#a-transaction-inside-another).
 
 ### Returning a value
 
@@ -185,7 +185,27 @@ func Register(ctx context.Context, db liteorm.Transactor, u *User) error {
 }
 ```
 
-Called with a `*DB`, `Register` commits its own transaction. Called with a `*BoundTx`, it runs in a savepoint: an error undoes what it did and leaves the caller's transaction as it was, and what it stored is committed with that one. The rollback runs even when the context has ended. If it fails, the error says so, and the caller should roll back too; when it fails because the database has [ended the whole transaction](#when-the-database-ends-the-transaction), the caller's transaction takes no more statements.
+Called with a `*DB`, `Register` commits its own transaction. Called with a `*BoundTx`, it runs in a savepoint: an error undoes what it did and leaves the caller's transaction as it was, and what it stored is committed with that one.
+
+A `Transactor` is also a `Session`, so such a function runs its other statements on the same handle and passes it to functions that take a `Session`:
+
+```go
+func ChangeEmail(ctx context.Context, db liteorm.Transactor, id int64, email string) error {
+	u, err := orm.NewRepo[User](db).Get(ctx, id) // on db itself
+	if err != nil || u.Email == email {
+		return err
+	}
+	return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+		u.Email = email
+		if err := orm.NewRepo[User](tx).Update(ctx, &u); err != nil {
+			return err
+		}
+		return orm.NewRepo[EmailChange](tx).Create(ctx, &EmailChange{UserID: id, Email: email})
+	})
+}
+```
+
+The rollback of a savepoint runs even when the context has ended. If it fails, the error says so, and the caller should roll back too; when it fails because the database has [ended the whole transaction](#when-the-database-ends-the-transaction), the caller's transaction takes no more statements.
 
 A savepoint has the isolation level and the access mode of its transaction, so a `TxOptions` with anything set is an error that matches `liteorm.ErrUnsupported`, from `tx.BeginTx` as well.
 
