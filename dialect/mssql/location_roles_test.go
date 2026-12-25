@@ -141,8 +141,8 @@ func TestWithLocationBuilderPaths_Live(t *testing.T) {
 			t.Errorf("%s stores another instant than %v (%d rows, %v)", name, c.want, n, err)
 		}
 	}
-	// An expression that compares takes a type that says so.
-	flagged := id.ToExpr("CASE WHEN slot = ? THEN 99 ELSE 0 END", mssqldriver.DateTime1(three))
+	// An expression that compares takes a type that says so. The key takes Unvalidated to be assigned.
+	flagged := id.Unvalidated().ToExpr("CASE WHEN slot = ? THEN 99 ELSE 0 END", mssqldriver.DateTime1(three))
 	if _, err := query.Update[localSlot](db).Set(flagged).Filter(slot.Eq(three)).Exec(ctx); err != nil {
 		t.Error(err)
 	}
