@@ -36,11 +36,6 @@ func TestFilteredEagerLoad(t *testing.T) {
 	if len(filtered[0].Pets) != 1 || filtered[0].Pets[0].Name != "fl-b" {
 		t.Errorf("filtered load = %v, want [fl-b]", petNames(filtered[0].Pets))
 	}
-
-	// Filtering a many-to-many load is an explicit error (documented follow-on).
-	if err := orm.Load[User, Language](ctx, DB, []User{*u}, "Languages", orm.LoadWhere("1=1")); err == nil {
-		t.Error("filtered/ordered eager load on a many-to-many relation should error")
-	}
 }
 
 func petNames(ps []Pet) []string {

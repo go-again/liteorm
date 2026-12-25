@@ -119,7 +119,7 @@ _ = orm.Load[Post, PostMeta](ctx, sess, posts, "Meta")    // has-one
 
 Loads skip soft-deleted related rows (every relation kind, and every `LoadPath` segment); pass `orm.LoadIncludeDeleted()` to include them — the load-side `IncludeDeleted()`. `Assoc(...).Count` also skips them. Keys match by value across Go types (`int64` PK ↔ `uint`/`int32`/`*uint`/`sql.NullInt16`/`sql.Null[int64]` FK; a `time.Time` key by instant, whatever its location); a nil/NULL FK loads nothing.
 
-Filter/order the loaded children with `orm.LoadWhere("...", args...)` / `orm.LoadOrderBy("...")` (raw fragments, still one query) — for the FK relations (has-many/has-one/belongs-to); filtering a many-to-many load errors. They don't impose a per-parent limit (top-N-per-parent needs a window/lateral query, not generated yet).
+Filter/order the loaded children with `orm.LoadWhere("...", args...)` / `orm.LoadOrderBy("...")` (raw fragments over the related table's columns, still one query), for every relation kind; in a many-to-many load qualify a column the join table has too (`tags.id`). They don't impose a per-parent limit (top-N-per-parent needs a window/lateral query, not generated yet).
 
 The field name is the Go struct field. For nested eager loads, walk a dotted path with `orm.LoadPath` — one batched query per segment, still N+1-safe:
 
@@ -129,7 +129,7 @@ _ = orm.NewPreloader[Post](sess).With("Tags").With("Comments.Author").Load(ctx, 
 _ = orm.LoadPath[Category](ctx, sess, roots, "Children.Children") // bounded-depth tree
 ```
 
-A self-referential segment may repeat; depth equals the number of segments (no unbounded recursion). An unknown segment is a hard error. `LoadPath(ctx, sess, roots, path, orm.LoadIncludeDeleted())` and `Preloader.With(path, orm.LoadIncludeDeleted())` include deleted rows at every segment; `LoadWhere`/`LoadOrderBy` are rejected by `LoadPath` (use `Load` for one filtered level).
+A self-referential segment may repeat; depth equals the number of segments (no unbounded recursion). An unknown segment is a hard error. `LoadPath(ctx, sess, roots, path, orm.LoadIncludeDeleted())` and `Preloader.With(path, orm.LoadIncludeDeleted())` include deleted rows at every segment. `LoadWhere`/`LoadOrderBy` apply to the path's **last** segment only; order each level with its own `With`: `.With("Posts", orm.LoadOrderBy("rank")).With("Posts.Comments", orm.LoadOrderBy("id"))`. Paths share their common levels, which load once.
 
 An insert (`Create`, `Upsert`, `CreateInBatches`, `Save`/`FirstOrCreate` when they insert) writes one row and refuses, before any SQL, a model with a non-empty has-many/has-one/m2m field or a belongs-to struct whose foreign key is zero.
 

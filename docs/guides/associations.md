@@ -127,7 +127,7 @@ orm.Load[Author, Post](ctx, db, authors, "Posts",
 	orm.LoadOrderBy("published_at DESC"))
 ```
 
-These options are for the foreign-key relations (has-many, has-one, belongs-to); filtering a many-to-many load is a clear error. They constrain the one fetch — they do not impose a per-parent limit (a true "top N per parent" needs a window or lateral query, which eager loading doesn't generate; write it with the [query builder](query-advanced.md)).
+They work for every kind of relation and name the columns of the related table. A many-to-many load joins the join table, so qualify a column that both tables have, as in `orm.LoadWhere("tags.id > ?", 10)`. The options constrain the one fetch — they do not impose a per-parent limit (a true "top N per parent" needs a window or lateral query, which eager loading doesn't generate; write it with the [query builder](query-advanced.md)).
 
 ### Soft-deleted related rows
 
@@ -173,27 +173,21 @@ A self-referential relation may repeat in a path for a bounded-depth tree load �
 orm.LoadPath[Category](ctx, db, roots, "Children.Children")
 ```
 
-`LoadPath` and `Preloader.With` take `orm.LoadIncludeDeleted()`, which applies to every segment of the path (`Preloader.With("Posts.Comments", orm.LoadIncludeDeleted())`). `LoadWhere` and `LoadOrderBy` name one relation's columns, so they belong on a single `Load`; `LoadPath` rejects them.
+Relations that several paths go through are loaded once, whatever the order of the calls: `With("Posts").With("Posts.Comments")` is two queries.
 
 ### Ordering each level
 
-To filter or order the levels of a path, run one `Load` for each. The children of all parents go into one slice, so each level is still one query, and are handed back once their own relations are loaded:
+`LoadPath` and `Preloader.With` take the options of `Load`. `LoadOrderBy` and `LoadWhere` apply to the last segment of the path only, the rows it names. To order more than one level, give each level a `With` of its own:
 
 ```go
 // each author's posts by date, each post's comments by age: two queries
-orm.Load[Author, Post](ctx, db, authors, "Posts", orm.LoadOrderBy("published_at"))
-
-var posts []Post
-for _, a := range authors {
-	posts = append(posts, a.Posts...)
-}
-orm.Load[Post, Comment](ctx, db, posts, "Comments", orm.LoadOrderBy("created_at"))
-
-for i := range authors {
-	n := len(authors[i].Posts)
-	authors[i].Posts, posts = posts[:n:n], posts[n:]
-}
+orm.NewPreloader[Author](db).
+	With("Posts", orm.LoadOrderBy("published_at")).
+	With("Posts.Comments", orm.LoadOrderBy("created_at")).
+	Load(ctx, authors)
 ```
+
+`orm.LoadIncludeDeleted()` applies to every segment of its path. A level that several paths share includes its deleted rows when one of them asks for it.
 
 ## Writing associations
 

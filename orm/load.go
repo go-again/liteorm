@@ -22,11 +22,22 @@ type loadOpts struct {
 	scope deletedScope // scopeLive (the zero value) or scopeAll
 }
 
-// LoadOption customizes the batched children query of Load and LoadPath: a filter
-// and/or an order on the related rows (Load only), or whether soft-deleted related
-// rows are included. Options keep the load N+1-safe (still one query per
+// filterArgs is how many arguments the filters of o bind.
+func (o loadOpts) filterArgs() (n int) {
+	for _, w := range o.where {
+		n += len(w.Args)
+	}
+	return n
+}
+
+// LoadOption customizes the batched children query of Load, LoadPath and
+// Preloader.With: a filter and/or an order on the related rows, or whether soft-deleted
+// related rows are included. Options keep the load N+1-safe (still one query per
 // relation). LoadWhere/LoadOrderBy take raw SQL fragments with "?" placeholders
-// (renumbered per dialect), the same escape-hatch style as Repo.Where/OrderBy.
+// (renumbered per dialect), the same escape-hatch style as Repo.Where/OrderBy, and name
+// the columns of the related table; in LoadPath and Preloader.With that is the table of
+// the path's last segment. A many-to-many load joins the join table, so qualify a column
+// name that both tables have with the related table's.
 type LoadOption func(*loadOpts)
 
 // LoadWhere restricts the loaded children with a raw predicate fragment, e.g.
@@ -79,8 +90,7 @@ func buildLoadOpts(opts []LoadOption) loadOpts {
 // location, and a nil or NULL key matches nothing.
 //
 // Optional LoadWhere/LoadOrderBy options filter and order the loaded children
-// (still one query per chunk); they are not supported for many-to-many (a clear
-// error).
+// (still one query per chunk).
 // Nested relations are loaded with LoadPath, or by chaining Load calls one level
 // at a time. A belongs-to into a non-pointer struct field cannot represent "no
 // matching row" (the field stays its zero value); use a pointer field if that
@@ -111,9 +121,10 @@ func Load[P any, C any](ctx context.Context, sess liteorm.Session, parents []P, 
 
 // m2mQuery builds "SELECT j.<ownerFK> AS __k, <target>.<col>, … FROM <target>
 // JOIN <join> AS j ON j.<targetFK> = <target>.<targetKey> WHERE j.<ownerFK> IN
-// (…) [AND <soft-delete scope>]". The target columns are those a read of the
-// target fills (as Repo reads select them), qualified by the target table.
-func m2mQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, scope deletedScope) (string, []any, error) {
+// (…) [AND <soft-delete scope>] [AND <filters>] [ORDER BY …]". The target columns are
+// those a read of the target fills (as Repo reads select them), qualified by the target
+// table.
+func m2mQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, opts loadOpts) (string, []any, error) {
 	const joinAlias = "j"
 	qualified := func(table, col string) string {
 		return string(d.QuoteIdent(append(d.QuoteIdent(nil, table), '.'), col))
@@ -133,9 +144,11 @@ func m2mQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, sco
 			" ON " + qualified(joinAlias, rel.TargetFK) + " = " + qualified(cs.Table, rel.TargetKey)}},
 		Where: []sqlgen.Expr{{SQL: inList(qualified(joinAlias, rel.OwnerFK), len(ownerVals)), Args: ownerVals}},
 	}
-	if pred, ok := softDeletePredicate(d, cs, scope, cs.Table); ok {
+	if pred, ok := softDeletePredicate(d, cs, opts.scope, cs.Table); ok {
 		sel.Where = append(sel.Where, sqlgen.Expr{SQL: pred})
 	}
+	sel.Where = append(sel.Where, opts.where...)
+	sel.OrderBy = opts.order
 	return sel.Build(d)
 }
 

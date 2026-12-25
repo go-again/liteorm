@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	liteorm "liteorm.org"
@@ -388,9 +387,14 @@ func loadExcludesSoftDeleted(t *testing.T, db *liteorm.DB) {
 			t.Errorf("preloader: Essays = %d (want 2), Topics = %d (want 1)", len(ws[0].Essays), len(ws[0].Topics))
 		}
 
-		err := orm.LoadPath(ctx, db, fresh(), "Essays", orm.LoadWhere("title = ?", "live"))
-		if err == nil || !strings.Contains(err.Error(), "LoadPath") {
-			t.Errorf("LoadPath with LoadWhere: err = %v, want a LoadPath option error", err)
+		// The paths that go through a relation load it once, in every order of the calls,
+		// with deleted rows when one of them asks for them.
+		ws = fresh()
+		if err := orm.NewPreloader[Writer](db).With("Essays.Remarks", orm.LoadIncludeDeleted()).With("Essays").Load(ctx, ws); err != nil {
+			t.Fatal(err)
+		}
+		if es := ws[0].Essays; len(es) != 2 || len(es[0].Remarks)+len(es[1].Remarks) != 3 {
+			t.Errorf("preloader with a shared level: %+v, want 2 essays with 3 remarks", es)
 		}
 	})
 

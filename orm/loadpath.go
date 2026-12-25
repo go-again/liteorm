@@ -28,52 +28,27 @@ import (
 //
 // Every segment excludes soft-deleted related rows, as Load does, unless
 // LoadIncludeDeleted is passed, which then applies to every segment. LoadWhere and
-// LoadOrderBy name columns of one relation's table, so LoadPath rejects them; use
-// Load for a filtered or ordered level.
+// LoadOrderBy apply to the last segment only: they filter and order the rows the path
+// names, not those it passes through. Use a Preloader to order more than one level.
 func LoadPath[Root any](ctx context.Context, sess liteorm.Session, roots []Root, path string, opts ...LoadOption) error {
-	lo := buildLoadOpts(opts)
-	if len(lo.where) > 0 || len(lo.order) > 0 {
-		return fmt.Errorf("orm: LoadPath(%q) does not accept LoadWhere/LoadOrderBy; filter or order a single relation with Load", path)
-	}
-	if len(roots) == 0 || path == "" {
-		return nil
-	}
-	level := make([]reflect.Value, len(roots))
-	for i := range roots {
-		level[i] = reflect.ValueOf(&roots[i]).Elem()
-	}
-	for seg := range strings.SplitSeq(path, ".") {
-		if len(level) == 0 {
-			return nil // the previous level loaded nothing; deeper levels are empty
-		}
-		parentType := level[0].Type()
-		ps, err := SchemaOfType(parentType)
-		if err != nil {
-			return err
-		}
-		rel, ok := ps.Relations[seg]
-		if !ok {
-			return fmt.Errorf("orm: %s has no relation %q (in path %q)", parentType.Name(), seg, path)
-		}
-		level, err = loadRelation(ctx, sess, level, rel, lo)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return NewPreloader[Root](sess).With(path, opts...).Load(ctx, roots)
 }
 
-// Preloader plans several relation paths off one root slice; Load runs each path
-// with one batched query per segment. It is the fluent form of repeated LoadPath
-// calls.
+// Preloader plans the load of several relation paths off one root slice. A relation that
+// two paths have in common is loaded once, so With("Author").With("Author.Company") is
+// two batched queries.
 type Preloader[Root any] struct {
-	sess  liteorm.Session
-	paths []preloadPath
+	sess liteorm.Session
+	plan loadNode
 }
 
-type preloadPath struct {
-	path string
-	opts []LoadOption
+// loadNode is a relation field to load, named by the last segment of path, with the
+// options of the paths that end at it and the relations to load on its rows. The root
+// node stands for the root slice.
+type loadNode struct {
+	field, path string
+	opts        loadOpts
+	next        []*loadNode
 }
 
 // NewPreloader starts a preload plan for roots of type Root on sess.
@@ -81,17 +56,68 @@ func NewPreloader[Root any](sess liteorm.Session) *Preloader[Root] {
 	return &Preloader[Root]{sess: sess}
 }
 
-// With adds a dotted relation path to the plan, with the LoadPath options for
-// that path (e.g. LoadIncludeDeleted), and returns the preloader for chaining.
+// With adds a dotted relation path to the plan, with the LoadPath options for that path,
+// and returns the preloader for chaining. LoadWhere and LoadOrderBy filter and order the
+// rows of the path's last segment, so each level gets an order from a With of its own:
+//
+//	With("Posts", orm.LoadOrderBy("rank")).With("Posts.Comments", orm.LoadOrderBy("id"))
+//
+// The options of several paths that end at the same relation add up. A relation that
+// several paths go through includes soft-deleted rows when one of them asks for it.
 func (p *Preloader[Root]) With(path string, opts ...LoadOption) *Preloader[Root] {
-	p.paths = append(p.paths, preloadPath{path: path, opts: opts})
+	if path == "" {
+		return p
+	}
+	lo := buildLoadOpts(opts)
+	n := &p.plan
+	for seg := range strings.SplitSeq(path, ".") {
+		n = n.child(seg)
+		n.opts.scope = max(n.opts.scope, lo.scope)
+	}
+	n.opts.where = append(n.opts.where, lo.where...)
+	n.opts.order = append(n.opts.order, lo.order...)
 	return p
 }
 
-// Load executes every planned path against roots, in order.
+// child returns n's node for the relation field, adding one if there is none.
+func (n *loadNode) child(field string) *loadNode {
+	if i := slices.IndexFunc(n.next, func(c *loadNode) bool { return c.field == field }); i >= 0 {
+		return n.next[i]
+	}
+	c := &loadNode{field: field, path: strings.TrimPrefix(n.path+"."+field, ".")}
+	n.next = append(n.next, c)
+	return c
+}
+
+// Load loads every planned relation of roots, those of a path in order.
 func (p *Preloader[Root]) Load(ctx context.Context, roots []Root) error {
-	for _, pp := range p.paths {
-		if err := LoadPath(ctx, p.sess, roots, pp.path, pp.opts...); err != nil {
+	level := make([]reflect.Value, len(roots))
+	for i := range roots {
+		level[i] = reflect.ValueOf(&roots[i]).Elem()
+	}
+	return p.plan.load(ctx, p.sess, level)
+}
+
+// load loads the relations of n.next onto the struct values parents, and theirs onto the
+// rows that gives.
+func (n *loadNode) load(ctx context.Context, sess liteorm.Session, parents []reflect.Value) error {
+	if len(parents) == 0 {
+		return nil // nothing to load the deeper levels for
+	}
+	ps, err := SchemaOfType(parents[0].Type())
+	if err != nil {
+		return err
+	}
+	for _, c := range n.next {
+		rel, ok := ps.Relations[c.field]
+		if !ok {
+			return fmt.Errorf("orm: %s has no relation %q (in path %q)", ps.Type.Name(), c.field, c.path)
+		}
+		rows, err := loadRelation(ctx, sess, parents, rel, c.opts)
+		if err != nil {
+			return err
+		}
+		if err := c.load(ctx, sess, rows); err != nil {
 			return err
 		}
 	}
@@ -116,10 +142,7 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 		return nil, err
 	}
 	if rel.Kind == RelManyToMany {
-		if len(opts.where) > 0 || len(opts.order) > 0 {
-			return nil, fmt.Errorf("orm: filtered/ordered eager load is not supported for many-to-many relation %q", rel.GoName)
-		}
-		return loadRelationM2M(ctx, sess, parents, rel, ps, cs, opts.scope)
+		return loadRelationM2M(ctx, sess, parents, rel, ps, cs, opts)
 	}
 
 	ownerField := ps.fieldByColumn(rel.OwnerKey)
@@ -137,10 +160,7 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	if rel.PolymorphicType != "" {
 		extra++
 	}
-	for _, w := range opts.where {
-		extra += len(w.Args)
-	}
-	for chunk := range slices.Chunk(ownerVals, inListChunk(extra)) {
+	for chunk := range slices.Chunk(ownerVals, inListChunk(extra+opts.filterArgs())) {
 		q, args, err := relationQuery(sess.Dialect(), rel, cs, chunk, opts)
 		if err != nil {
 			return nil, err
@@ -318,7 +338,7 @@ func plainKey(v reflect.Value) (any, error) {
 
 // loadRelationM2M is loadRelation for a many-to-many relation: one query joins
 // the target table to the junction table, keyed by the owner key.
-func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflect.Value, rel *Relation, ps, cs *Schema, scope deletedScope) ([]reflect.Value, error) {
+func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflect.Value, rel *Relation, ps, cs *Schema, opts loadOpts) ([]reflect.Value, error) {
 	ownerField := ps.fieldByColumn(rel.OwnerKey)
 	if ownerField == nil {
 		return nil, fmt.Errorf("orm: m2m relation %q has unresolved owner key %q", rel.GoName, rel.OwnerKey)
@@ -330,10 +350,10 @@ func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 	ownerType := parents[0].Type().FieldByIndex(ownerField.Index).Type
 	var keys []reflect.Value
 	items := reflect.MakeSlice(reflect.SliceOf(rel.Target), 0, 0)
-	for chunk := range slices.Chunk(ownerVals, inListChunk(0)) {
+	for chunk := range slices.Chunk(ownerVals, inListChunk(opts.filterArgs())) {
 		// The join table's column has the type of the key it references.
 		marked := scan.MarkArgsOf(sess.Dialect(), ps.Type, rel.OwnerKey, chunk)
-		sqlStr, args, err := m2mQuery(sess.Dialect(), rel, cs, marked, scope)
+		sqlStr, args, err := m2mQuery(sess.Dialect(), rel, cs, marked, opts)
 		if err != nil {
 			return nil, err
 		}
