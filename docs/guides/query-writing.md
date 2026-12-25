@@ -79,6 +79,14 @@ To *ignore* a conflicting row instead of updating it — the typed form of `INSE
 err := repo.Upsert(ctx, &seen, query.OnConflict("url").DoNothing()) // first writer wins; dups skipped
 ```
 
+`InsertIfAbsent` does the same with one row and reports whether it stored it. It takes the conflict columns alone:
+
+```go
+inserted, err := repo.InsertIfAbsent(ctx, &seen, "url")
+```
+
+Of several callers that insert the same row at the same time, one gets `true`, also when the table has triggers. MySQL and MariaDB don't count a skipped row differently from a stored one, so there the statement carries a mark, which LiteORM reads back; on a table with triggers that takes a second, small query on the same connection. The rules for the columns, and for a conflict on a column you didn't name, are those of the `orm` repository's [`CreateIfAbsent`](crud.md#save-upsert-and-find-or-create).
+
 On a [soft-delete](soft-delete.md) model, a unique column constrains only the rows that are not deleted: AutoMigrate gives it a partial unique index (a functional one on MySQL). An `Upsert` whose conflict columns are exactly the columns of such an index targets the live rows only: it renders `ON CONFLICT (cols) WHERE deleted_at IS NULL`, which SQLite and Postgres need to match a partial index, and on SQL Server it adds the same condition to the `MERGE` match. So it updates the live row with that value, and when only a soft-deleted row has it, a new live row goes in and the deleted one is left alone. MySQL's functional index already ignores deleted rows. An index declared with [`includedeleted`](soft-delete.md#keeping-the-value-of-a-deleted-row-taken) covers every row, so there a deleted row conflicts like any other and is updated. The soft-delete scope comes from the model's `orm` declaration, for `query.Repo` and the `orm` Repo alike.
 
 A conflict column must be among the columns the upsert writes. One it leaves out, such as the key the database assigns, can never conflict, so naming it is an error on every backend: upsert on a natural unique key instead, or tag the key `noauto` when you assign it yourself. For a portable upsert, always name the conflict columns: SQL Server's `MERGE` needs at least one to match rows on, and MySQL needs one for `.DoNothing()`. `Upsert` returns an error for a shape the backend can't express rather than sending invalid SQL.

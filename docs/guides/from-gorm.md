@@ -33,6 +33,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `db.FirstOrCreate` / `FirstOrInit` | `repo.FirstOrCreate(ctx, &v, conds...)` / `repo.FirstOrInit(ctx, &v, conds...)` |
 | `db.Where(cond).Assign(values).FirstOrCreate(&v)` | `repo.Upsert(ctx, &v, query.OnConflict("col").DoUpdate("a"))` when `cond` is a unique key; otherwise `FirstOrCreate` and `Updates` in a transaction |
 | `clause.OnConflict{...}` upsert | `repo.Upsert(ctx, &v, query.OnConflict("col").DoUpdate("a", "b"))`; of a slice, `repo.UpsertInBatches(ctx, vs, oc, n)`, which reads no keys back |
+| `res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&v)`, then `res.RowsAffected == 1` | `created, err := repo.CreateIfAbsent(ctx, &v, "user_id", "client_id")`, right on [every backend](crud.md#save-upsert-and-find-or-create). When nobody asks, `repo.Upsert(ctx, &v, query.OnConflict("url").DoNothing())` |
 | `clause.OnConflict{DoUpdates: clause.Assignments(map[string]any{"n": gorm.Expr("t.n + EXCLUDED.n")})}` | `n := query.Col[int64]("n")`, then `query.OnConflict("col").Set(n.ToExpr("? + ?", n, n.Proposed()))`, one form for every backend |
 | `db.Omit(clause.Associations).Save(&u)` / `Omit("Posts")` on an update | `repo.Update(ctx, &u)`: an update never writes a relation. An insert of a struct with a filled relation takes `repo.Omit("Posts").Create(ctx, &u)` |
 | `db.Preload("Posts").Preload("Profile").First(&u, id)` | `u, err := orm.NewRepo[User](db).Preload("Posts").Preload("Profile").Get(ctx, id)`: one query for each relation, N+1-safe |

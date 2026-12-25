@@ -349,7 +349,7 @@ func (g *graphInsert) insertRow(ctx context.Context, row *graphRow) error {
 	if err != nil {
 		return fail(err)
 	}
-	if err := insertRow(ctx, g.sess, row.s, row.rv, w, upsert{}); err != nil {
+	if _, err := insertRow(ctx, g.sess, row.s, row.rv, w, upsert{}); err != nil {
 		return fail(err)
 	}
 	for _, k := range []hookKind{hookAfterCreate, hookAfterSave} {

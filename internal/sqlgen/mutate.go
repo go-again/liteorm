@@ -62,7 +62,30 @@ type Conflict struct {
 	// DUPLICATE KEY UPDATE names no target and takes none: there the index is a
 	// functional one that already leaves soft-deleted rows out.
 	SoftDeleteColumn string
+	// Marks makes an ON DUPLICATE KEY UPDATE that does nothing tell whether it stored
+	// the row. Its count of rows doesn't: a row left as it is counts as one, like a new
+	// one, on a connection that counts the rows found. Columns may be empty with it, for
+	// a conflict on any unique key. Other dialects ignore it.
+	Marks *SkipMarks
 }
+
+// SkipMarks are the last insert ids that an INSERT of one row sets on its connection:
+// Stored when it evaluates the row's values, and Skipped in place of that when it meets
+// a row with the same key. A key that the database assigns to the row comes before
+// either. The last insert id that the statement reports is lost when the table has
+// triggers, but the server keeps it for the connection's next statement (see
+// LastInsertIDQuery).
+//
+// Column carries the marks. It is one of the inserted columns, and keeps its value in
+// both branches.
+type SkipMarks struct {
+	Column          string
+	Stored, Skipped int64
+}
+
+// LastInsertIDQuery reads the last insert id of a connection of a dialect with
+// FeatOnDuplicateKey.
+const LastInsertIDQuery = "SELECT LAST_INSERT_ID()"
 
 // Insert is an INSERT statement model with optional multi-row VALUES, upsert,
 // and RETURNING/OUTPUT. Identifiers are quoted; values bind as placeholders.
@@ -138,6 +161,13 @@ func (ins Insert) build(d dialect.Dialect) (string, []any, error) {
 	}
 	n := 1
 	b = append(b, " VALUES "...)
+	if m := ins.marks(d); m != nil {
+		b, args, err := ins.appendMarked(b, d, m)
+		if err != nil {
+			return "", nil, err
+		}
+		return finish(b, args)
+	}
 	b, args := appendValues(b, d, ins.Rows, &n, nil)
 	place(d, args, typedarg.Written)
 	if ins.OnConflict != nil {
@@ -276,6 +306,49 @@ func appendValues(b []byte, d dialect.Dialect, rows [][]any, n *int, args []any)
 		args = append(args, row...)
 	}
 	return b, args
+}
+
+// marks returns the marks that ins sets on d, or nil.
+func (ins Insert) marks(d dialect.Dialect) *SkipMarks {
+	if ins.OnConflict == nil || !d.Features().Has(dialect.FeatOnDuplicateKey) {
+		return nil
+	}
+	return ins.OnConflict.Marks
+}
+
+// appendMarked renders the row of ins, and an ON DUPLICATE KEY UPDATE that changes
+// nothing, with the marks m.
+func (ins Insert) appendMarked(b []byte, d dialect.Dialect, m *SkipMarks) ([]byte, []any, error) {
+	if len(ins.Rows) != 1 || ins.OnConflict.Action != ConflictDoNothing || !slices.Contains(ins.Columns, m.Column) {
+		return nil, nil, fmt.Errorf("liteorm: INSERT into %q can only mark a DO NOTHING of one row, on a column it writes", ins.Table)
+	}
+	var args []any
+	n := 1
+	bind := func(v any) {
+		b = d.AppendPlaceholder(b, n)
+		n++
+		args = append(args, v)
+	}
+	b = append(b, '(')
+	for i, v := range ins.Rows[0] {
+		if i > 0 {
+			b = append(b, ", "...)
+		}
+		if ins.Columns[i] != m.Column {
+			bind(v)
+			continue
+		}
+		b = append(b, "IF(LAST_INSERT_ID("...)
+		bind(m.Stored)
+		b = append(b, "), "...)
+		bind(v)
+		b = append(b, ", NULL)"...)
+	}
+	b = append(b, ") ON DUPLICATE KEY UPDATE "...)
+	b = append(d.QuoteIdent(b, m.Column), " = IF(LAST_INSERT_ID("...)
+	bind(m.Skipped)
+	b = append(d.QuoteIdent(append(b, "), "...), m.Column), ", "...)
+	return append(d.QuoteIdent(b, m.Column), ')'), args, nil
 }
 
 // appendReturningTail ends a write statement: RETURNING cols on a RETURNING

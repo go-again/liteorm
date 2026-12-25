@@ -23,6 +23,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 | `CreateInBatches` | the create set, for every row: each batch runs every row's `Before*` hooks, then one multi-row `INSERT`, then every row's `After*` hooks; on a `*liteorm.DB` a call of several batches runs in one transaction, so a hook error rolls back every batch |
 | `CreateWithRelations` | the create set, for each row it inserts, around that row's own `INSERT`: the owner's `After*` hooks run before its children are written. None for a many-to-many target it only links |
 | `Upsert` | the create set, whether the row was inserted or updated (it is one statement) |
+| `CreateIfAbsent` | the `Before*` hooks of the create set, then its `After*` hooks when the row was stored and none when it was there |
 | `UpsertInBatches` | the create set, for every row, as `CreateInBatches`; a generated key isn't read back, so an `After*` hook sees the key the element had |
 | `Save` | the set of the write it runs: the create set when it inserts, the update set when it updates |
 | `FirstOrCreate` | `AfterFind` when a row is found; the create set when it inserts |

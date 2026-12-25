@@ -180,7 +180,8 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 		return err
 	}
 	return r.withSidecars(ctx, s, []*T{v}, false, func(r *Repo[T]) error {
-		return r.insert(ctx, "Upsert", s, v, cols, u)
+		_, err := r.insert(ctx, "Upsert", s, v, cols, u)
+		return err
 	})
 }
 
@@ -214,7 +215,7 @@ func (r *Repo[T]) upsert(verb string, s *Schema, cols []string, oc query.OnConfl
 		return upsert{}, err
 	}
 	conflict.SoftDeleteColumn = liveRowsConflictColumn(s, oc.Columns)
-	return upsert{conflict, len(oc.Update)+len(oc.Assignments) > 0}, nil
+	return upsert{Conflict: conflict, named: len(oc.Update)+len(oc.Assignments) > 0}, nil
 }
 
 func init() {

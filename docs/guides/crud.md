@@ -68,10 +68,13 @@ err = posts.Upsert(ctx, &p, query.OnConflict("slug").DoUpdate("title", "body"))
 views := query.Col[int64]("views")
 err = posts.Upsert(ctx, &p, query.OnConflict("slug").Set(views.ToExpr("? + ?", views, views.Proposed())))
 
+// CreateIfAbsent: insert p unless a row with its slug is there, and say which it was.
+created, err := posts.CreateIfAbsent(ctx, &p, "slug")
+
 // FirstOrCreate: load the first row matching the conditions, or insert v if none
 // exists. created reports which path it took; the conditions are the lookup, v
 // supplies the new row.
-created, err := posts.FirstOrCreate(ctx, &p, query.Col[string]("slug").Eq("hello"))
+created, err = posts.FirstOrCreate(ctx, &p, query.Col[string]("slug").Eq("hello"))
 
 // FirstOrInit: the non-persisting sibling — load the match, or leave v as the
 // defaults you set and write nothing. found reports whether a row was loaded.
@@ -82,7 +85,31 @@ found, err := posts.FirstOrInit(ctx, &p, query.Col[string]("slug").Eq("hello"))
 
 `Upsert` writes the same columns `Create` does: the writable fields, narrowed by `Select`/`Omit`, never a `readonly` field, and the auto-increment key only when it is [set and `omitzero`](conventions.md#setting-the-key-of-a-new-row). Without `DoUpdate`, a conflict updates every written column except the conflict columns, the auto-increment key and any create-only column (gorm `<-:create`); a `DoUpdate` column that isn't written, is an auto-increment key, or is create-only, is an error. [`Set`](query-writing.md#upsert) changes a column from an expression over the stored row and the one you pass. With it, only the columns it assigns and those of `DoUpdate` change, whatever `Select` and `Omit` say, so name an `autoupdatetime` column in `DoUpdate` to stamp it too. A conflict that updates such a column stores the current time, not the time `v` holds ([stamping rules](declaring-models.md#timestamp-stamping)).
 
-An insert writes the model's own row only. When a relation field holds values it would leave out (a non-empty has-many, has-one or many-to-many, or a belongs-to struct whose foreign key is zero), `Create`, `Upsert`, `CreateInBatches`, `UpsertInBatches`, and `Save` and `FirstOrCreate` when they insert, return an error that names the field, before any SQL. `CreateWithRelations` inserts a new row together with the rows in its has-many, has-one and many-to-many fields, in one transaction; see [creating a row with its related rows](associations.md#creating-a-row-with-its-related-rows). Or create the related rows yourself and pass the field to `Omit`.
+`CreateIfAbsent` answers the question that an `Upsert` with `DoNothing` leaves open: was the row new? It is one statement, so when two requests store the same row at once, exactly one is told `true`. The other waits for the first one's transaction to end, and stores its own row if that was rolled back. `FirstOrCreate` can't promise that: both callers may find nothing, and then the second insert fails with `ErrUnique`.
+
+```go
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	created, err := orm.NewRepo[Consent](tx).CreateIfAbsent(ctx, &Consent{UserID: user, ClientID: client}, "user_id", "client_id")
+	if err != nil {
+		return err
+	}
+	// The row is there now, whoever stored it.
+	consent, err := query.Select[Consent](tx).Where("user_id = ? AND client_id = ?", user, client).ForUpdate().First(ctx)
+	if err != nil {
+		return err
+	}
+	…
+})
+```
+
+- **The columns** are those of the primary key or of a unique index. `NULL` equals nothing, as in the index itself. A conflict isn't an error, so on Postgres the transaction stays usable.
+- **When the row is there**, it isn't read or changed. `v` keeps its key, and the times and other values that the `Before` hooks and stamps set. The `After` hooks and a vector's search index run for a stored row only. Read the row when you need it, and in a MySQL transaction read it with a lock, as above: a plain read there sees the database as it was at the transaction's first read, maybe without the row.
+- **A conflict on another unique column** is `ErrUnique` on SQLite, Postgres and SQL Server. MySQL and MariaDB can't name a constraint, so there it is `false` too. Without columns every unique constraint counts; SQL Server needs them and returns an error.
+- **A soft-deleted row** counts as there, unless the columns are those of a [unique index over live rows](soft-delete.md#unique-columns-are-freed-on-soft-delete).
+
+`query.Repo` has the same without hooks and stamps as [`InsertIfAbsent`](query-writing.md#upsert).
+
+An insert writes the model's own row only. When a relation field holds values it would leave out (a non-empty has-many, has-one or many-to-many, or a belongs-to struct whose foreign key is zero), `Create`, `CreateIfAbsent`, `Upsert`, `CreateInBatches`, `UpsertInBatches`, and `Save` and `FirstOrCreate` when they insert, return an error that names the field, before any SQL. `CreateWithRelations` inserts a new row together with the rows in its has-many, has-one and many-to-many fields, in one transaction; see [creating a row with its related rows](associations.md#creating-a-row-with-its-related-rows). Or create the related rows yourself and pass the field to `Omit`.
 
 A field with a `default:` in a gorm tag, or with `default:` and `omitzero` in an `orm` tag, stores its default when an insert finds it zero, and holds the stored value afterwards; see [zero values and defaults](declaring-models.md#zero-values-and-defaults).
 

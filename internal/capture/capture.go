@@ -4,13 +4,17 @@
 package capture
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"math/rand/v2"
 	"reflect"
 	"slices"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/goclass"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 )
@@ -33,28 +37,148 @@ func Insert[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert,
 // InsertValue is Insert for the struct rv, which is addressable and of a type known
 // only at runtime.
 func InsertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value) error {
+	_, err := insertValue(ctx, sess, ins, rv, false)
+	return err
+}
+
+// InsertValueIfAbsent is InsertValue for an insert that skips a row which conflicts with
+// one in the table, whatever ins.OnConflict does with it. It reports whether the row was
+// stored, and is an error when the database doesn't tell.
+func InsertValueIfAbsent(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value) (stored bool, err error) {
+	if ins.OnConflict != nil { // nil when nothing can conflict
+		c := *ins.OnConflict
+		c.Action = sqlgen.ConflictDoNothing
+		ins.OnConflict = &c
+		if sess.Dialect().Features().Has(dialect.FeatOnDuplicateKey) {
+			return insertMarked(ctx, sess, ins, rv)
+		}
+	}
+	return insertValue(ctx, sess, ins, rv, true)
+}
+
+// insertMarked is InsertValueIfAbsent on a dialect with ON DUPLICATE KEY UPDATE. The
+// statement marks what it did as the last insert id (see sqlgen.SkipMarks). When it
+// reports neither a mark nor a key that the database assigned, as on a table with
+// triggers, a second one on the same connection asks for the mark.
+func insertMarked(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value) (stored bool, err error) {
 	t, d := rv.Type(), sess.Dialect()
 	if err := scan.ModelErrorOf(t, d); err != nil {
-		return err
+		return false, err
+	}
+	pk, _ := autoKey(t, &ins)
+	assigned := pk != "" && !ins.WritesAutoIncrement
+	c := *ins.OnConflict
+	// Above any key a table counts up to, and not those of another statement.
+	mark := int64(1)<<61 + rand.Int64N(1<<61)
+	c.Marks = &sqlgen.SkipMarks{Column: markColumn(t, ins), Stored: mark, Skipped: mark - 1}
+	ins.OnConflict = &c
+	if len(ins.Columns) == 0 {
+		c.Marks = nil // Build says what is wrong
+	}
+	q, args, err := ins.Build(d)
+	if err != nil {
+		return false, err
+	}
+	run := func(sess liteorm.Session) error {
+		res, err := sess.ExecContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		var id int64
+		if li, ok := res.(liteorm.LastInsertIder); ok {
+			if id, err = li.LastInsertId(); err != nil {
+				id = 0
+			}
+		}
+		marked := func() bool { return id == c.Marks.Stored || id == c.Marks.Skipped }
+		if !marked() && (!assigned || id == 0) {
+			if id, err = lastInsertID(ctx, sess); err != nil {
+				return fmt.Errorf("liteorm: the INSERT into %q ran, but reading whether it stored the row failed: %w", ins.Table, err)
+			}
+			if !marked() {
+				return fmt.Errorf("liteorm: the INSERT into %q ran, but the connection doesn't tell whether it stored the row", ins.Table)
+			}
+		}
+		if stored = id != c.Marks.Skipped; stored && !marked() {
+			scan.SetPrimaryKey(rv, id)
+		}
+		return nil
+	}
+	if db, ok := sess.(*liteorm.DB); ok {
+		if err := db.RunPinned(ctx, func(pinned *liteorm.DB) error { return run(pinned) }); !errors.Is(err, liteorm.ErrNoConnPinning) {
+			return stored && err == nil, err
+		}
+	}
+	err = run(sess)
+	return stored && err == nil, err
+}
+
+// lastInsertID reads the last insert id of the connection that sess is on.
+func lastInsertID(ctx context.Context, sess liteorm.Session) (int64, error) {
+	rows, err := sess.QueryContext(ctx, sqlgen.LastInsertIDQuery)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		return 0, cmp.Or(rows.Err(), liteorm.ErrNoRows)
+	}
+	var id int64
+	if err := rows.Scan(&id); err != nil {
+		return 0, err
+	}
+	return id, rows.Err()
+}
+
+// markColumn returns the column of ins that carries the marks of insertMarked: a
+// conflict column, or any one when there is none. A TIMESTAMP goes through the time zone
+// of the connection when it is assigned to itself, and could change, so a time is the
+// last choice.
+func markColumn(t reflect.Type, ins sqlgen.Insert) string {
+	cols := slices.Concat(ins.OnConflict.Columns, ins.Columns)
+	for _, c := range cols {
+		if typ, _, ok := scan.StorageTypeOf(t, c); ok && goclass.Of(scan.ColumnGoType(typ)) != goclass.Time {
+			return c
+		}
+	}
+	if len(cols) == 0 {
+		return ""
+	}
+	return cols[0]
+}
+
+// insertValue is InsertValue. With report it returns whether the statement stored a row,
+// as the statement itself says: on a dialect with OUTPUT the count of rows includes those
+// that triggers write, so there the row is read back.
+func insertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value, report bool) (stored bool, err error) {
+	t, d := rv.Type(), sess.Dialect()
+	if err := scan.ModelErrorOf(t, d); err != nil {
+		return false, err
 	}
 	pk, hasPK := autoKey(t, &ins)
-	if read := generated(ins, pk, hasPK); len(read) > 0 && ReturnsWrittenRows(d) {
-		_, err := returning(ctx, sess, t, ins, read, func(rows liteorm.Rows, i int) error {
-			if i > 0 {
+	read := generated(ins, pk, hasPK)
+	count := report && len(read) == 0 && len(ins.Columns) > 0 && d.Features().Has(dialect.FeatOutput)
+	if count {
+		read = ins.Columns[:1]
+	}
+	if len(read) > 0 && ReturnsWrittenRows(d) {
+		n, err := returning(ctx, sess, t, ins, read, func(rows liteorm.Rows, i int) error {
+			if i > 0 || count {
 				return nil
 			}
 			return into(ins, rows, rv)
 		})
-		return err
+		return n > 0, err
 	}
 	q, args, err := ins.Build(d)
 	if err != nil {
-		return err
+		return false, err
 	}
 	res, err := sess.ExecContext(ctx, q, args...)
 	if err != nil {
-		return err
+		return false, err
 	}
+	stored = res.RowsAffected() > 0
 	if hasPK && d.Features().Has(dialect.FeatLastInsertID) {
 		// A statement that wrote no row (an upsert that did nothing, or set a
 		// row to its current values) reports no key, as 0: v's key is then left
@@ -65,7 +189,7 @@ func InsertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, r
 			}
 		}
 	}
-	return nil
+	return stored, nil
 }
 
 // autoKey returns the auto-increment key of the model t and whether ins has to read it

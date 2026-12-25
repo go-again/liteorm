@@ -171,6 +171,32 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
 	return capture.Insert(ctx, r.sess, ins, v)
 }
 
+// InsertIfAbsent inserts v, as Insert does, unless the table has a row with the same
+// values in conflictColumns, and reports whether it did. The insert is one statement: of
+// several callers that insert the same row at the same time, one gets true.
+//
+// conflictColumns are the columns of the primary key or of a unique index. A row that
+// violates another unique constraint is a liteorm.ErrUnique, except on MySQL and MariaDB,
+// whose statement can't name a constraint: there a conflict on any of them gives false.
+// Without conflictColumns that is so on every backend but SQL Server, where it is an error.
+//
+// When the row is there, nothing is read or changed, and v keeps the key it has.
+func (r *Repo[T]) InsertIfAbsent(ctx context.Context, v *T, conflictColumns ...string) (inserted bool, err error) {
+	if err := nilModel("InsertIfAbsent", v); err != nil {
+		return false, err
+	}
+	ins, err := r.upsert(OnConflict(conflictColumns...).DoNothing())
+	if err != nil {
+		return false, err
+	}
+	row, err := scan.EncodeValues(r.sess.Dialect(), v, ins.Columns)
+	if err != nil {
+		return false, err
+	}
+	ins.Rows = [][]any{row}
+	return capture.InsertValueIfAbsent(ctx, r.sess, ins, reflect.ValueOf(v).Elem())
+}
+
 // UpsertMany upserts vs in bulk, each row as Upsert does, with multi-row
 // statements, and with DoNothing it inserts the rows that conflict with none. It
 // does not read primary keys back (use Upsert per row when you need the

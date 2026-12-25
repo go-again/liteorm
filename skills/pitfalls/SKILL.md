@@ -24,6 +24,7 @@ The gotchas that trip people up, with the fix.
 - **Default reads exclude deleted rows.** Use `repo.IncludeDeleted()` or `repo.OnlyDeleted()` when you need them, and `ForceDelete` for a hard delete.
 - **`query.Delete` ignores soft delete**: its rows are gone for good. `repo.Where(...).DeleteMatching(ctx)` marks them deleted instead.
 - **The column must be a nullable time with the `soft_delete` tag** — `DeletedAt sql.NullTime \`orm:"deleted_at,soft_delete"\`` (`*time.Time` and `sql.Null[time.Time]` work too; in JSON only the pointer is `null` or the time, the others are objects). Any other type, a plain `time.Time` included, is a schema error. Without the tag the field is an ordinary column.
+- **`FirstOrCreate` races.** It looks, then inserts: two callers may both find nothing, and one then gets `ErrUnique`. When exactly one of them must know that it was first, use `CreateIfAbsent(ctx, &v, "col")`, one statement, and read the row afterwards.
 - **Unique indexes on soft-delete models are partial** (`WHERE deleted_at IS NULL`), so a soft-deleted row frees its unique key for reuse. That's intended; `uniqueindex:name:includedeleted` (`uniqueindex::includedeleted` unnamed) keeps the key taken. Exception: MariaDB and MySQL before 8.0.13 have no partial or functional indexes, so there the unique index covers all rows, a soft-deleted row's value can't be reused, and an `Upsert` that conflicts with one updates it in place, still deleted unless the update list has `deleted_at` (the default one does), as with `includedeleted` everywhere.
 
 ## Types on SQLite

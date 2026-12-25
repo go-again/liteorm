@@ -348,7 +348,7 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope deletedScope, alias
 // belongs-to field that is set while its foreign key is zero. The error comes before
 // any SQL and names the field; after a Before hook that set the field, it comes
 // before the INSERT. Omit(field) inserts the row without it, as does a Select. The
-// rule is the same for Upsert, CreateInBatches, UpsertInBatches, and Save and
+// rule is the same for Upsert, CreateIfAbsent, CreateInBatches, UpsertInBatches, and Save and
 // FirstOrCreate when they insert. CreateWithRelations inserts the related rows too.
 //
 // Every insert stores the column's default for a zero field with OmitZero (see Field)
@@ -365,7 +365,7 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope deletedScope, alias
 // collide with it. On SQL Server the statement sets IDENTITY_INSERT on for itself,
 // which needs the ALTER permission on the table.
 //
-// When T has a hook-synced vector index (see SyncHooks), Create, Upsert, Update,
+// When T has a hook-synced vector index (see SyncHooks), Create, CreateIfAbsent, Upsert, Update,
 // Updates, Save, Restore, ForceDelete and a hard Delete on a *liteorm.DB run the
 // hooks, the row's write and the sidecar's in one transaction, which Event.Sess
 // is: a failure in any of them leaves neither written. On a transaction session
@@ -386,32 +386,34 @@ func (r *Repo[T]) Create(ctx context.Context, v *T) error {
 		return err
 	}
 	return r.withSidecars(ctx, s, []*T{v}, false, func(r *Repo[T]) error {
-		return r.insert(ctx, "Create", s, v, cols, upsert{})
+		_, err := r.insert(ctx, "Create", s, v, cols, upsert{})
+		return err
 	})
 }
 
 // insert writes v's columns cols as one row, updating the row it conflicts with
-// when u is set, between the create hooks.
-func (r *Repo[T]) insert(ctx context.Context, verb string, s *Schema, v *T, cols []string, u upsert) error {
+// when u is set, between the create hooks. It returns false, without the hooks after the
+// write, when it skipped the row because u.ifAbsent is set.
+func (r *Repo[T]) insert(ctx context.Context, verb string, s *Schema, v *T, cols []string, u upsert) (stored bool, err error) {
 	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
 	if err := fireBeforeCreate(ctx, ev); err != nil {
-		return err
+		return false, err
 	}
 	if err := r.checkRelations(verb, s, v); err != nil {
-		return err
+		return false, err
 	}
 	rv, now := reflect.ValueOf(v).Elem(), sessionNow(r.sess)
 	w, err := newInsertValues(r.sess, s, rv, cols, now)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if u, err = u.stamped(r.sess.Dialect(), s, now); err != nil {
-		return err
+		return false, err
 	}
-	if err := insertRow(ctx, r.sess, s, rv, w, u); err != nil {
-		return err
+	if stored, err = insertRow(ctx, r.sess, s, rv, w, u); err != nil || !stored {
+		return false, err
 	}
-	return fireAfterCreate(ctx, ev)
+	return true, fireAfterCreate(ctx, ev)
 }
 
 // Get fetches the row whose primary key equals the given key, or

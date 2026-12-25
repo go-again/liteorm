@@ -237,7 +237,8 @@ func readDefaults(ctx context.Context, sess liteorm.Session, s *Schema, rv refle
 // upsert is how an insert treats a conflicting row.
 type upsert struct {
 	*sqlgen.Conflict
-	named bool // the caller named the columns to update
+	named    bool // the caller named the columns to update
+	ifAbsent bool // a conflicting row is skipped, and the caller told so
 }
 
 // without returns u for an insert that leaves the columns unset to the server. A
@@ -292,17 +293,24 @@ func (u upsert) stamped(d dialect.Dialect, s *Schema, now time.Time) (upsert, er
 }
 
 // insertRow inserts the row w of the model value rv and reads back what the server gave
-// it: the generated key and the columns the insert left to their defaults.
-func insertRow(ctx context.Context, sess liteorm.Session, s *Schema, rv reflect.Value, w insertValues, u upsert) error {
+// it: the generated key and the columns the insert left to their defaults. It returns
+// false when it skipped the row because u.ifAbsent is set.
+func insertRow(ctx context.Context, sess liteorm.Session, s *Schema, rv reflect.Value, w insertValues, u upsert) (stored bool, err error) {
 	ins := sqlgen.Insert{Table: s.Table, Columns: w.cols, Rows: [][]any{w.vals}, Unset: w.unset, OnConflict: u.without(w.unset)}
-	if err := capture.InsertValue(ctx, sess, ins, rv); err != nil {
-		return err
+	if u.ifAbsent {
+		stored, err = capture.InsertValueIfAbsent(ctx, sess, ins, rv)
+	} else {
+		stored, err = true, capture.InsertValue(ctx, sess, ins, rv)
+	}
+	if err != nil || !stored {
+		return false, err
 	}
 	computed := filterCols(w.unset, func(c string) bool { return s.PK == nil || !s.PK.AutoIncrement || c != s.PK.Column })
-	if len(computed) == 0 || capture.ReturnsWrittenRows(sess.Dialect()) || ins.OnConflict != nil && ins.OnConflict.Action == sqlgen.ConflictDoNothing {
-		return nil
+	mayBeSkipped := !u.ifAbsent && ins.OnConflict != nil && ins.OnConflict.Action == sqlgen.ConflictDoNothing
+	if len(computed) == 0 || mayBeSkipped || capture.ReturnsWrittenRows(sess.Dialect()) {
+		return true, nil
 	}
-	return readDefaults(ctx, sess, s, rv, computed)
+	return true, readDefaults(ctx, sess, s, rv, computed)
 }
 
 // insertRows inserts the rows of vs in order, consecutive ones that write the same
@@ -311,7 +319,7 @@ func insertRow(ctx context.Context, sess liteorm.Session, s *Schema, rv reflect.
 func (r *Repo[T]) insertRows(ctx context.Context, s *Schema, vs []*T, rows []insertValues, u upsert) error {
 	if u.Conflict != nil && hookSynced(s, r.sess.Dialect()) {
 		for i, v := range vs {
-			if err := insertRow(ctx, r.sess, s, reflect.ValueOf(v).Elem(), rows[i], u); err != nil {
+			if _, err := insertRow(ctx, r.sess, s, reflect.ValueOf(v).Elem(), rows[i], u); err != nil {
 				return err
 			}
 		}
