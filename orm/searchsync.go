@@ -48,13 +48,29 @@ func hookSynced(s *Schema, d dialect.Dialect) bool {
 	})
 }
 
-// syncSearchUpsert keeps hook-synced vector sidecars current after an ORM create
-// or update of the model value mv, upserting its embedding into each hook-mode vector sidecar.
-// It is a no-op when the model declares no search indexes, the backend cannot
-// sync rows, the key is composite, or the embedding is empty (a partial write
-// that did not set it) — matching the "skip empty embeddings" behavior so a
-// keyless update never clobbers the sidecar with a zero vector. So it is when row says
-// that the write skipped mv, whose key and embedding aren't those of a row then.
+// embeddingColumn returns the field of the column that holds the embedding of ix, a
+// vector index of s, or nil when it is no column.
+func embeddingColumn(s *Schema, ix SearchIndex) *Field {
+	if ix.Kind != dialect.SearchVector {
+		return nil
+	}
+	for _, f := range s.Fields {
+		if f.GoName == ix.Fields[0] {
+			return f
+		}
+	}
+	return nil
+}
+
+// syncSearchUpsert keeps hook-synced vector sidecars current after row, an ORM create
+// or update of the model value mv. It is a no-op when the model declares no search
+// indexes, the backend cannot sync rows, the key is composite or the write skipped the
+// row.
+//
+// An embedding that is a column is indexed as the row holds it, and only by a write of
+// that column; an empty one, a NULL, has no entry. One that only the sidecar keeps is
+// indexed whatever the columns written, but an empty one leaves the entry as it is, since
+// nothing tells a model without its embedding from one read without it.
 func syncSearchUpsert(ctx context.Context, sess liteorm.Session, mv reflect.Value, row rowWrite) error {
 	if row.skipped {
 		return nil
@@ -67,6 +83,10 @@ func syncSearchUpsert(ctx context.Context, sess liteorm.Session, mv reflect.Valu
 	if !ok {
 		return nil
 	}
+	held := mv
+	if row.stored.IsValid() {
+		held = row.stored
+	}
 	for _, ix := range s.SearchIndexes {
 		spec, err := searchSpecOf(s, ix)
 		if err != nil {
@@ -75,18 +95,25 @@ func syncSearchUpsert(ctx context.Context, sess liteorm.Session, mv reflect.Valu
 		if spec.Kind != dialect.SearchVector || spec.Sync != dialect.SearchSyncHooks {
 			continue // trigger-synced (or non-vector) indexes maintain themselves
 		}
-		emb := modelField(mv, ix.Fields[0])
-		if !emb.IsValid() || emb.Kind() != reflect.Slice || emb.Len() == 0 {
-			continue
+		kv, err := held.FieldByIndexErr(s.PK.Index)
+		if err != nil {
+			continue // the key sits in a nil embedded pointer: no row to sync
 		}
-		kv := row.key
-		if !kv.IsValid() {
-			if kv, err = mv.FieldByIndexErr(s.PK.Index); err != nil {
-				continue // the key sits in a nil embedded pointer: no row to sync
+		from, column := mv, embeddingColumn(s, ix)
+		if column != nil {
+			if from = held; !row.stored.IsValid() && !slices.Contains(row.columns, column.Column) {
+				continue
 			}
 		}
-		key := kv.Interface()
-		stmts, err := rs.UpsertSearchRowSQL(spec, key, emb.Interface())
+		emb := modelField(from, ix.Fields[0])
+		empty := !emb.IsValid() || emb.Kind() != reflect.Slice || emb.Len() == 0
+		var stmts []dialect.SearchStmt
+		switch {
+		case !empty:
+			stmts, err = rs.UpsertSearchRowSQL(spec, kv.Interface(), emb.Interface())
+		case column != nil:
+			stmts, err = rs.DeleteSearchRowSQL(spec, kv.Interface())
+		}
 		if err != nil {
 			return err
 		}

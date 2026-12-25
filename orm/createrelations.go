@@ -357,7 +357,7 @@ func (g *graphInsert) insertRow(ctx context.Context, row *graphRow) error {
 			return fail(err)
 		}
 	}
-	if err := syncSearchUpsert(ctx, g.sess, row.rv, rowWrite{}); err != nil {
+	if err := syncSearchUpsert(ctx, g.sess, row.rv, rowWrite{columns: row.cols}); err != nil {
 		return fail(err)
 	}
 	return nil

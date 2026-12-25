@@ -75,6 +75,7 @@ type upKind[T any] struct {
 	model  func(n int, slug, title string, vec int) *T
 	key    func(v *T) any
 	auto   bool // an upsert reads the key of the row back into the model
+	column bool // the embedding is a column too, which the index has to match
 }
 
 func vecSQL(quantize string) func(int) string {
@@ -117,12 +118,17 @@ func upEntries[T any](t *testing.T, sess liteorm.Session) map[string]string {
 	return got
 }
 
-// check compares the index with the embeddings of the rows that have the slugs of want.
+// check compares the index with the rows that have the slugs of want, and with the
+// embeddings it names or, when they are a column, with those in the table.
 func (k upKind[T]) check(t *testing.T, sess liteorm.Session, table string, want map[string]int) {
 	t.Helper()
 	entries := map[string]string{}
 	for slug, vec := range want {
-		rows, err := sess.QueryContext(context.Background(), `SELECT CAST(`+k.keyColumn(t)+` AS TEXT), hex(`+k.stored(vec)+`) FROM "`+table+`" WHERE slug = ?`, slug)
+		embedding := "embedding"
+		if !k.column {
+			embedding = k.stored(vec)
+		}
+		rows, err := sess.QueryContext(context.Background(), `SELECT CAST(`+k.keyColumn(t)+` AS TEXT), hex(`+embedding+`) FROM "`+table+`" WHERE slug = ?`, slug)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -297,7 +303,7 @@ func TestUpsertAndTheSearchIndex(t *testing.T) {
 		},
 	}.run)
 	t.Run("stored embedding", upKind[upStored]{
-		stored: vecSQL(""), key: func(v *upStored) any { return v.Code },
+		stored: vecSQL(""), column: true, key: func(v *upStored) any { return v.Code },
 		model: func(n int, slug, title string, vec int) *upStored {
 			return &upStored{Code: code(n), Slug: slug, Title: title, Embedding: vblob(upVec(vec)...)}
 		},

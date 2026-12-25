@@ -163,7 +163,8 @@ func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T
 //
 // A hook-synced search index (see SyncHooks) gets v's embedding under the key of the row
 // that was inserted or updated, also when v holds another key, as after a conflict on
-// another unique column. A row that DoNothing skips leaves the index as it is, though the
+// another unique column; an embedding that is a column too is indexed as the row then
+// holds it. A row that DoNothing skips leaves the index as it is, though the
 // After hooks run for it.
 //
 // A nil v is an error, and so is a relation field that Create would refuse.
@@ -517,6 +518,7 @@ func (r *Repo[T]) insertBatches(ctx context.Context, verb string, s *Schema, col
 			if writes != nil {
 				row = writes[i]
 			}
+			row.columns = cols
 			if err := fireAfterCreate(ctx, ops[i], row); err != nil {
 				return err
 			}

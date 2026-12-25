@@ -395,7 +395,7 @@ func fireAfterUpdate[T any](ctx context.Context, ev *Event[T]) error {
 	if err := fire(ctx, h, hookAfterSave, ev, AfterSaveHook[T].AfterSave); err != nil {
 		return err
 	}
-	return syncSearchUpsert(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem(), rowWrite{})
+	return syncSearchUpsert(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem(), rowWrite{columns: ev.Columns})
 }
 
 func fireBeforeDelete[T any](ctx context.Context, ev *Event[T]) error {

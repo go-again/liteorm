@@ -26,6 +26,8 @@ const (
 	SyncTriggers
 	// SyncHooks keeps the sidecar current from the ORM write path only (no base
 	// column duplication for vectors); writes that bypass the ORM are not indexed.
+	// When the embedding is a column all the same, the index follows it: a write that
+	// leaves the column out leaves the index alone, and a NULL has no entry.
 	// It applies to vector indexes only: a full-text index declared with hook
 	// sync fails schema resolution.
 	SyncHooks

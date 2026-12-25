@@ -54,7 +54,7 @@ for _, h := range near { use(h.Model, h.Score) }
 Tag tokens: `sync=auto` (default) · `sync=triggers` · `sync=hooks` — the `orm.SyncMode` `String()` forms; any other token is a schema error.
 
 - **Triggers** (default for full-text, and for a vector whose embedding is a stored column): SQL triggers keep the sidecar current on *every* write — bulk and raw `query` writes included.
-- **Hooks** (default for a sidecar-only `orm:"-"` vector embedding — no column duplication): synced from the orm write path only; writes bypassing the orm are not indexed. On a `*liteorm.DB` the row and its sidecar entry are one transaction (a failed sidecar write or After hook rolls the row back). An upsert indexes under the stored row's key; a row `DoNothing` skips leaves the index alone. Vector only: hook sync on a full-text index (`sync=hooks` or `WithSync(orm.SyncHooks)`) is a schema error.
+- **Hooks** (default for a sidecar-only `orm:"-"` vector embedding — no column duplication): synced from the orm write path only; writes bypassing the orm are not indexed. On a `*liteorm.DB` the row and its sidecar entry are one transaction (a failed sidecar write or After hook rolls the row back). An upsert indexes under the stored row's key; a row `DoNothing` skips leaves the index alone. With `sync=hooks` on a stored embedding column the entry follows the column (a write without the column leaves it, NULL removes it). Vector only: hook sync on a full-text index (`sync=hooks` or `WithSync(orm.SyncHooks)`) is a schema error.
 
 ### Indexing existing rows (`search.Rebuild`)
 

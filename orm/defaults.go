@@ -292,13 +292,15 @@ func (u upsert) stamped(d dialect.Dialect, s *Schema, now time.Time) (upsert, er
 	return u, nil
 }
 
-// rowWrite is what an insert did with a row. The zero value stands for a row that is in
-// the table under the key its model has.
+// rowWrite is what a write did with a row, for the search sidecars that hooks keep.
 type rowWrite struct {
-	// skipped says that the insert wrote nothing, since the row conflicts with another.
+	// skipped says that an insert wrote nothing, since the row conflicts with another.
 	// Without upsert.ifAbsent it is known only for a model with a hook-synced sidecar.
 	skipped bool
-	key     reflect.Value // the row's key when it may differ from the model's, else invalid
+	columns []string // the columns written with the values of the model
+	// stored is a model that holds what the row does in its key and in each embedding that
+	// is a column, when the row's may differ from those of the model written; else invalid.
+	stored reflect.Value
 }
 
 // insertRow inserts the row w of the model value rv and reads back what the server gave
@@ -328,27 +330,49 @@ func insertRow(ctx context.Context, sess liteorm.Session, s *Schema, rv reflect.
 }
 
 // upsertIndexed runs ins, an upsert of rv that updates the row it conflicts with, and
-// finds the key a search sidecar needs. After a conflict on other columns than the key,
-// the row's key isn't the one the caller assigned, which rv keeps.
+// reads back what a search sidecar needs of the row: its key, which isn't the one the
+// caller assigned after a conflict on other columns, and the embeddings that are columns,
+// which the update may leave as they were. rv keeps its own values of them, but gets an
+// auto-increment key.
 func upsertIndexed(ctx context.Context, sess liteorm.Session, s *Schema, rv reflect.Value, ins sqlgen.Insert) (rowWrite, error) {
-	fv, err := rv.FieldByIndexErr(s.PK.Index)
-	if s.PK.AutoIncrement || err != nil {
-		written, err := capture.UpsertValue(ctx, sess, ins, rv)
-		return rowWrite{skipped: !written}, err
+	read := []*Field{s.PK}
+	for _, ix := range s.SearchIndexes {
+		if f := embeddingColumn(s, ix); f != nil && !slices.Contains(read, f) {
+			read = append(read, f)
+		}
 	}
-	assigned, key := reflect.New(fv.Type()).Elem(), reflect.New(fv.Type()).Elem()
-	assigned.Set(fv)
-	written, err := capture.UpsertValue(ctx, sess, ins, rv, s.PK.Column)
-	key.Set(fv)
-	fv.Set(assigned)
-	return rowWrite{skipped: !written, key: key}, err
+	var cols []string
+	var putBack []func()
+	for _, f := range read {
+		fv, err := rv.FieldByIndexErr(f.Index)
+		if err != nil {
+			continue // in a nil embedded pointer, which stays nil
+		}
+		cols = append(cols, f.Column)
+		if !f.AutoIncrement {
+			own := reflect.New(fv.Type()).Elem()
+			own.Set(fv)
+			putBack = append(putBack, func() { fv.Set(own) })
+			fv.SetZero() // reading it must not write to a slice the caller holds
+		}
+	}
+	written, err := capture.UpsertValue(ctx, sess, ins, rv, cols...)
+	row := rowWrite{skipped: !written}
+	if written && capture.ReturnsWrittenRows(sess.Dialect()) {
+		row.stored = reflect.New(s.Type).Elem()
+		row.stored.Set(rv)
+	}
+	for _, f := range putBack {
+		f()
+	}
+	return row, err
 }
 
 // insertRows inserts the rows of vs in order, consecutive ones that write the same
 // columns in one statement. With u it updates the rows they conflict with, or skips
 // them, one statement for each row when a search sidecar needs to know which. Only then
-// it returns what became of each row; nil says that all are in the table under the keys
-// of vs, as far as a sidecar is concerned.
+// it returns what became of each row; nil says that all are in the table as vs has them,
+// as far as a sidecar is concerned.
 func (r *Repo[T]) insertRows(ctx context.Context, s *Schema, vs []*T, rows []insertValues, u upsert) ([]rowWrite, error) {
 	if u.Conflict != nil && hookSynced(s, r.sess.Dialect()) {
 		writes := make([]rowWrite, len(vs))

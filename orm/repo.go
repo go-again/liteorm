@@ -414,6 +414,7 @@ func (r *Repo[T]) insert(ctx context.Context, verb string, s *Schema, v *T, cols
 	if err != nil || u.ifAbsent && row.skipped {
 		return false, err
 	}
+	row.columns = cols
 	return true, fireAfterCreate(ctx, ev, row)
 }
 
