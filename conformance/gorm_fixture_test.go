@@ -120,15 +120,15 @@ type gfPortedSnippet struct {
 	ID        uint         `orm:"id,pk"`
 	CreatedAt time.Time    `orm:"created_at"`
 	UpdatedAt time.Time    `orm:"updated_at"`
-	DeletedAt sql.NullTime `orm:"deleted_at,index"`
-	Name      string       `orm:"name,unique"`
-	Email     string       `orm:"email,unique"`
+	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+	Name      string       `orm:"name,uniqueindex::includedeleted"`
+	Email     string       `orm:"email,uniqueindex::includedeleted"`
 	TLSMode   string       `orm:"tls_mode,notnull,default:'',omitzero"`
 	Host      string       `orm:"host,index"`
 	FileType  string       `orm:"file_type,index:idx_cv_file"`
 	FileName  string       `orm:"file_name,index:idx_cv_file"`
-	A         string       `orm:"a,uniqueindex:idx_a_b"`
-	B         string       `orm:"b,uniqueindex:idx_a_b"`
+	A         string       `orm:"a,uniqueindex:idx_a_b:includedeleted"`
+	B         string       `orm:"b,uniqueindex:idx_a_b:includedeleted"`
 	P1        string       `orm:"p1,index:idx_prio:2"`
 	P2        string       `orm:"p2,index:idx_prio:1"`
 }
@@ -293,7 +293,8 @@ func TestGormFixtureSoftDelete(t *testing.T) {
 
 // TestGormFixturePortedModels: the models the porter writes for the gorm
 // source, read under the default naming, migrate the gorm database without
-// DDL and with an empty Diff. The porter's output is checked to carry exactly
+// DDL and with an empty Diff, although soft delete is on: the porter gives the unique
+// indexes includedeleted, so gorm's full ones match. The porter's output is checked to carry exactly
 // these tags.
 func TestGormFixturePortedModels(t *testing.T) {
 	out, _, err := gen.PortSource([]byte(gormFixtureSource))

@@ -93,7 +93,7 @@ A soft-deleted row would normally keep occupying any `unique` column — so you 
 - SQLite, Postgres and SQL Server get a partial unique index, `... WHERE deleted_at IS NULL`;
 - MySQL 8.0.13 and later, which has no partial indexes, gets an equivalent functional unique index whose key is `NULL` (and so drops out of the uniqueness check) for soft-deleted rows.
 
-The effect is the same on all of them — once a row is soft-deleted, its unique value is released and a new live row can take it. This applies to every unique index of the model, `unique` and `uniqueindex`, composite ones included.
+The effect is the same on all of them — once a row is soft-deleted, its unique value is released and a new live row can take it. This applies to every unique index of the model, `unique` and `uniqueindex`, composite ones included, except one that [asks for the deleted rows](#keeping-the-value-of-a-deleted-row-taken).
 
 ```go
 posts.Delete(ctx, &p) // p had slug "iterators-are-nice"
@@ -113,9 +113,29 @@ This behavior comes from how `AutoMigrate` emits the index, so models you migrat
 
 A table whose unique index predates soft delete — created before the model gained its `soft_delete` column, or by another tool — keeps that **full** unique index: `AutoMigrate` doesn't add a second unique index on the same columns or, unless asked, drop the old one. On such a table a soft-deleted value is not reusable. `AutoMigrate` logs a warning that says so, `orm.WithReplaceChangedIndexes()` makes it replace the full index with the one over live rows, and `orm.GenerateMigration` emits the same `DROP INDEX` + `CREATE UNIQUE INDEX ... WHERE deleted_at IS NULL` for review; see [changed indexes](migrations.md#changed-indexes).
 
+### Keeping the value of a deleted row taken
+
+Some programs want the opposite: a deleted row that may be restored has to keep its slug, and `Restore` must never fail because someone took it. End a `uniqueindex` option with `includedeleted` and the index covers the deleted rows too, a plain unique index on every backend:
+
+```go
+type Post struct {
+	ID        int64
+	Slug      string       `orm:"slug,uniqueindex::includedeleted"` // ux_posts_slug
+	Site      int64        `orm:"site,uniqueindex:ux_posts_path:1:includedeleted"`
+	Path      string       `orm:"path,uniqueindex:ux_posts_path:2"`
+	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+}
+```
+
+It is the last part of the option, after the name, the priority, the direction and the length; an unnamed index has nothing between the colons. In a composite index one field with it is enough. In a gorm tag it is an option of the index, `gorm:"uniqueIndex:idx_slug,includeDeleted"`. On a model without a soft-delete column it changes nothing, so a struct embedded in several models may carry it.
+
+Creating a row with a deleted row's value now fails with `ErrUnique`. An `Upsert` on the index's columns finds the deleted row and updates it: with the default update list it writes `deleted_at` like every other column, so the row is live again, while `DoUpdate("title")` changes the title and leaves the row deleted.
+
+A full unique index that is already there, made by gorm or by hand, satisfies such a model, and nothing is reported or replaced. On a table that has the index over live rows, adding `includedeleted` makes it a [changed index](migrations.md#changed-indexes). Replacing it fails while a deleted row and another row share a value.
+
 ### MariaDB and MySQL before 8.0.13: a soft-deleted value can't be reused
 
-MariaDB and MySQL servers older than 8.0.13 have neither partial nor functional indexes, so a unique index can't be limited to live rows. There, a soft-delete model's `unique` (or `uniqueindex`) column gets a **plain unique index over all rows**, and **a soft-deleted row's value can't be reused**: creating a new row with it fails with `ErrUnique`, as it would on a model without soft delete, and an `Upsert` on that column updates the soft-deleted row, which stays deleted. To free a value, hard-delete the old row with `ForceDelete`, or change the unique column when you soft-delete it (for example, append the row's id). A `where:` index predicate is an error on these servers.
+MariaDB and MySQL servers older than 8.0.13 have neither partial nor functional indexes, so a unique index can't be limited to live rows. There, a soft-delete model's `unique` (or `uniqueindex`) column gets a **plain unique index over all rows**, and **a soft-deleted row's value can't be reused**: creating a new row with it fails with `ErrUnique`, as it would on a model without soft delete, and an `Upsert` on that column updates the soft-deleted row, which stays deleted unless the update writes `deleted_at`, as the default update list does. This is what [`includedeleted`](#keeping-the-value-of-a-deleted-row-taken) asks for on every backend. To free a value, hard-delete the old row with `ForceDelete`, or change the unique column when you soft-delete it (for example, append the row's id). A `where:` index predicate is an error on these servers.
 
 `mysql.Open` detects the server (and, logging a warning, assumes it has no functional indexes if it can't tell), so the same model gets a live-rows unique index on MySQL 8.0.13+ and a plain one on MariaDB, with no change to the model; a database moved from one to the other is reported by `orm.Diff` as having a superseded unique index. LiteORM doesn't emulate the partial index with a generated column (one holding the value only for live rows, with a unique index on it): that column would be one the model doesn't declare, on every such table, seen by every column diff and `SELECT *`.
 

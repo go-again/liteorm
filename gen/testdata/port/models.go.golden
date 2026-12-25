@@ -43,8 +43,8 @@ type Rule struct {
 	Total   float64   `orm:"total,index:idx_total"`
 	Kind    Kind      `gorm:"check:kind_ok,kind IN ('a','b')"`
 	Age     int       `orm:"age,check:age > 0,default:1,omitzero,notnull"`
-	Live    string    `gorm:"uniqueIndex:idx_live,where:gone IS NULL"`
-	Sort    string    `orm:"sort,index:idx_sort:desc,unique"`
+	Live    string    `gorm:"uniqueIndex:idx_live,includeDeleted,where:gone IS NULL"`
+	Sort    string    `orm:"sort,index:idx_sort:desc,uniqueindex::includedeleted"`
 	Made    time.Time `orm:"made,autocreatetime"`
 	Edited  time.Time `orm:"edited,autoupdatetime"`
 	Once    string    `gorm:"<-:create"`

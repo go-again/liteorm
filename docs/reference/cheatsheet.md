@@ -94,6 +94,8 @@ orm.AutoMigrateAll(ctx, sess, models, orm.WithChangedIndexReport(func(c orm.Inde
 orm.AutoMigrate[T](ctx, sess, orm.WithPreviousTableNames("old_name")) // adopt a renamed table (or a PreviousTableNames() method)
 ```
 
+Unique indexes of a soft-delete model cover live rows only, so a deleted row frees its value; `orm:"slug,uniqueindex::includedeleted"` (named: `uniqueindex:name:includedeleted`) covers every row (see [soft delete](../guides/soft-delete.md#keeping-the-value-of-a-deleted-row-taken)).
+
 Naming: `orm.UseNamingStrategy(orm.GormNaming)` (default `orm.NativeNaming`) is for opening a database gorm created; a field carrying a `gorm:` tag takes gorm's column name whatever the setting (see [Conventions](../guides/conventions.md#column-naming)). `AutoMigrate` refuses to add a column that is another naming of an existing one. The first `orm:"..."` tag token is the column name (`orm:",pk"`, not `orm:"pk"`; `orm:"column:index"` for a name that is also an option).
 
 Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedIndexes, ChangedIndexes, RemovedIndexes}`; `orm.GenerateMigration[T]` → up/down SQL (executes nothing). Introspect: `orm.IntrospectColumns` / `IntrospectColumnsFull` / `IntrospectIndexes` / `IntrospectTables`. Runner — `migrate.New(sess)` → `Up`/`UpTo`/`Rollback`/`DownTo`/`Status`/`Version`/`Force`; `migrate.Load(fs.FS)`; `migrate.WritePair(dir, ver, name, up, down)` (never overwrites a file). See [Migrations](../guides/migrations.md).

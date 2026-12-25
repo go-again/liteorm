@@ -181,8 +181,8 @@ func TestPortSource(t *testing.T) {
 	}
 
 	wants := []string{
-		"`orm:\"id,pk,omitzero\"`",                      // uint id → pk (autoincrement is implicit for int pk)
-		"`orm:\"email,unique,notnull\" json:\"email\"`", // gorm→orm, json preserved
+		"`orm:\"id,pk,omitzero\"`", // uint id → pk (autoincrement is implicit for int pk)
+		"`orm:\"email,uniqueindex::includedeleted,notnull\" json:\"email\"`", // gorm→orm, json preserved
 		"`orm:\"name,size:255\"`",
 		"DeletedAt *time.Time",                 // type rewritten
 		"orm:\"deleted_at,index,soft_delete\"", // tag gains soft_delete
@@ -258,7 +258,7 @@ func TestPortSourceKeepsGormNames(t *testing.T) {
 	}
 	for _, w := range []string{
 		"TLSMode string `orm:\"tls_mode,notnull\"`",
-		"Name string `orm:\"name,unique\"`",
+		"Name string `orm:\"name,uniqueindex::includedeleted\"`",
 		"ALBSnippetID uint `orm:\"alb_snippet_id\"`",
 		"APIKey string `json:\"api_key\" orm:\"api_key\"`",
 		"LBPolicy string `orm:\"lb_policy\"`",
@@ -1696,13 +1696,107 @@ func TestPortSourceAutoTimeByName(t *testing.T) {
 	}
 }
 
+// TestPortSourceSoftDeleteUniqueIndexes: a unique index of a soft-delete model is ported
+// with includedeleted, since gorm's covers the soft-deleted rows, wherever the soft-delete
+// column is: in the model, in gorm.Model or in a base struct, and also when the index is in
+// that base struct. A plain index, a unique one with its own predicate on the soft-delete
+// column and one of a model without soft delete are ported as they are.
+func TestPortSourceSoftDeleteUniqueIndexes(t *testing.T) {
+	src := `package m
+
+import (
+	"time"
+
+	"example.com/other/base"
+	"gorm.io/gorm"
+)
+
+type Own struct {
+	ID        uint
+	Key       string ` + "`gorm:\"unique\"`" + `
+	Slug      string ` + "`gorm:\"uniqueIndex\"`" + `
+	Plain     string ` + "`gorm:\"index\"`" + `
+	A         string ` + "`gorm:\"uniqueIndex:idx_pair,priority:2;index:idx_a\"`" + `
+	B         string ` + "`gorm:\"index:idx_pair,unique,priority:1,sort:desc\"`" + `
+	Live      string ` + "`gorm:\"uniqueIndex:idx_live,where:deleted_at IS NULL\"`" + `
+	LiveToo   string ` + "`gorm:\"uniqueIndex:idx_live\"`" + `
+	Some      string ` + "`gorm:\"uniqueIndex:idx_some,where:some <> '';unique\"`" + `
+	Comma     string ` + "`gorm:\"type:enum('a','b');uniqueIndex\"`" + `
+	Written   string ` + "`gorm:\"uniqueIndex:idx_w,includeDeleted\"`" + `
+	DeletedAt gorm.DeletedAt
+}
+
+type WithModel struct {
+	gorm.Model
+	Key string ` + "`gorm:\"uniqueIndex:idx_with_model\"`" + `
+}
+
+type Base struct {
+	ID   uint
+	Code string ` + "`gorm:\"unique\"`" + `
+}
+
+type Stamps struct {
+	Gone gorm.DeletedAt
+}
+
+type FromBase struct {
+	Base
+	Stamps ` + "`gorm:\"embedded\"`" + `
+	Name string ` + "`gorm:\"uniqueIndex:idx_name\"`" + `
+}
+
+type Hard struct {
+	ID        uint
+	Key       string ` + "`gorm:\"unique\"`" + `
+	DeletedAt time.Time
+}
+
+type Unseen struct {
+	base.Model
+	ID  uint
+	Key string ` + "`gorm:\"unique\"`" + `
+}
+`
+	out, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`orm:"key,uniqueindex::includedeleted"`,
+		`orm:"slug,uniqueindex::includedeleted"`,
+		`orm:"plain,index"`,
+		`orm:"a,uniqueindex:idx_pair:2:includedeleted,index:idx_a"`,
+		`orm:"b,uniqueindex:idx_pair:1:desc:includedeleted"`,
+		`gorm:"uniqueIndex:idx_live,where:deleted_at IS NULL"`,
+		`orm:"live_too,uniqueindex:idx_live"`,
+		`gorm:"uniqueIndex:idx_some,includeDeleted,where:some <> '';uniqueIndex:,includeDeleted"`,
+		`gorm:"type:enum('a','b');uniqueIndex:,includeDeleted"`,
+		`orm:"written,uniqueindex:idx_w:includedeleted"`,
+		`orm:"key,uniqueindex:idx_with_model:includedeleted"`,
+		`orm:"code,uniqueindex::includedeleted"`,
+		`orm:"name,uniqueindex:idx_name:includedeleted"`,
+		`orm:"key,unique"`,
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("missing %s in\n%s", want, out)
+		}
+	}
+	if n := strings.Count(string(out), `orm:"key,unique"`); n != 2 {
+		t.Errorf("%d models without a soft-delete column in sight have a plain unique, want 2", n)
+	}
+	if i := slices.IndexFunc(notes, func(n Note) bool { return strings.HasPrefix(n.Message, "Unseen embeds base.Model") }); i < 0 || !strings.Contains(notes[i].Message, "includedeleted") {
+		t.Errorf("no note on the unique indexes of Unseen: %+v", notes)
+	}
+}
+
 // A tag value holding a backtick, which only an interpreted string literal can
 // carry, is ported to one too: the output parses and reads back the same value.
 func TestRewriteTagBacktick(t *testing.T) {
 	src := &ast.BasicLit{Kind: token.STRING, Value: "\"json:\\\"n`x\\\" gorm:\\\"column:name;default:a`b\\\"\""}
 	for name, lit := range map[string]string{
 		"orm tag":  rewriteTag(src, "name,default:a`b"),
-		"gorm tag": appendGormOption(src, "autoCreateTime"),
+		"gorm tag": withGormContent(src, "column:name;default:a`b;autoCreateTime"),
 	} {
 		f, err := parser.ParseFile(token.NewFileSet(), "x.go", "package x\ntype T struct{ Name string "+lit+" }", 0)
 		if err != nil {

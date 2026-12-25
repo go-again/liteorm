@@ -44,7 +44,8 @@ type Index struct {
 	Where string
 	// LiveRowsOnly marks a unique index on a soft-delete model: it constrains
 	// only rows that are not soft-deleted (a partial index, or a functional index
-	// on MySQL), so a soft-deleted row releases its unique value.
+	// on MySQL), so a soft-deleted row releases its unique value. The includedeleted
+	// index option leaves it false: the index then covers every row.
 	LiveRowsOnly bool
 	// Implied marks the index soft delete adds on the soft-delete column (every
 	// default read filters on it); it is not declared by a tag.
@@ -65,6 +66,8 @@ type indexDecl struct {
 	desc     bool
 	length   int // prefix length, 0 for the whole column
 	where    string
+
+	includeDeleted bool // a unique index covers soft-deleted rows too
 }
 
 // fieldIndexDecls reads a field's index declarations from its raw tag — the orm
@@ -87,14 +90,14 @@ func fieldIndexDecls(sf reflect.StructField) ([]indexDecl, error) {
 //	unique                                   single-column unique index
 //	index                                    single-column index
 //	index:[<name>][:<priority>][:asc|:desc][:length=<n>]  member of the named (composite) index
-//	uniqueindex[:[<name>][:<priority>][:asc|:desc][:length=<n>]]
+//	uniqueindex[:[<name>][:<priority>][:asc|:desc][:length=<n>][:includedeleted]]
 //
-// The orm tag is comma-separated, so a key position, a direction and a prefix length
-// are attached to the index name with a colon (index:idx_cv_file:2:desc) rather than
-// given as options of their own; a standalone index sub-option (priority:, where:, …)
-// is an error, since it can't say which index it belongs to. With an empty name
-// (index::desc) the direction and the length are those of the field's own
-// single-column index, which has no key positions.
+// The orm tag is comma-separated, so a key position, a direction, a prefix length and
+// includedeleted are attached to the index name with a colon (index:idx_cv_file:2:desc)
+// rather than given as options of their own; a standalone index sub-option (priority:,
+// where:, …) is an error, since it can't say which index it belongs to. With an empty
+// name (index::desc) they are those of the field's own single-column index, which has
+// no key positions.
 func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 	_, opts := scan.ParseList(tag)
 	var out []indexDecl
@@ -114,7 +117,7 @@ func ormIndexDecls(field, tag string) ([]indexDecl, error) {
 			out = append(out, d)
 		default:
 			if scan.IsIndexOption(o.Raw) {
-				return nil, fmt.Errorf("orm: field %s: %q is an index sub-option, which the comma-separated orm tag can't attach to an index — give a key position, a direction and a prefix length as index:<name>:<priority>:desc:length=<n> (or uniqueindex:<name>:<priority>:desc:length=<n>), and use the gorm tag for other index options", field, o)
+				return nil, fmt.Errorf("orm: field %s: %q is an index sub-option, which the comma-separated orm tag can't attach to an index — give a key position, a direction, a prefix length and includedeleted as index:<name>:<priority>:desc:length=<n> (or uniqueindex:<name>:<priority>:desc:length=<n>:includedeleted), and use the gorm tag for other index options", field, o)
 			}
 		}
 	}
@@ -133,8 +136,8 @@ func ormIndexLength(field, part string) (n int, is bool, err error) {
 }
 
 // parseOrmIndexValue parses the value of an index or uniqueindex option of an orm
-// tag, [<name>][:<priority>][:asc|:desc][:length=<n>]. A direction or a length alone
-// is an error: it would name the index.
+// tag, [<name>][:<priority>][:asc|:desc][:length=<n>][:includedeleted]. A direction, a
+// length or includedeleted alone is an error: it would name the index.
 func parseOrmIndexValue(field string, o scan.Option) (indexDecl, error) {
 	d := indexDecl{unique: o.Key == scan.OptUniqueIndex, priority: defaultIndexPriority}
 	name, rest, more := strings.Cut(o.Value, ":")
@@ -145,10 +148,21 @@ func parseOrmIndexValue(field string, o scan.Option) (indexDecl, error) {
 	if _, isLength, _ := ormIndexLength(field, d.name); isLength && !more {
 		return indexDecl{}, fmt.Errorf("orm: field %s: %q would name the index %q; write %s::%s for the length of the field's own index", field, o, d.name, o.Key, d.name)
 	}
+	if isIncludeDeleted(d.name) && !more {
+		return indexDecl{}, fmt.Errorf("orm: field %s: %q would name the index %q; write %s::%s for the field's own index", field, o, d.name, o.Key, d.name)
+	}
 	if !more {
 		return d, nil
 	}
 	parts := strings.Split(rest, ":")
+	if isIncludeDeleted(parts[len(parts)-1]) {
+		if d.includeDeleted = true; !d.unique {
+			return indexDecl{}, errIncludeDeletedPlain(field)
+		}
+		if parts = parts[:len(parts)-1]; len(parts) == 0 {
+			return d, nil
+		}
+	}
 	n, isLength, err := ormIndexLength(field, parts[len(parts)-1])
 	if err != nil {
 		return indexDecl{}, err
@@ -181,11 +195,22 @@ func parseOrmIndexValue(field string, o scan.Option) (indexDecl, error) {
 	return d, nil
 }
 
+// isIncludeDeleted reports whether part of an index value is the includedeleted
+// option.
+func isIncludeDeleted(part string) bool {
+	return scan.IndexOptionKey(part) == scan.IndexOptIncludeDeleted
+}
+
+// errIncludeDeletedPlain is the error for includedeleted on a plain index of field.
+func errIncludeDeletedPlain(field string) error {
+	return fmt.Errorf("orm: field %s: includedeleted is an option of a unique index; a plain index holds the soft-deleted rows already", field)
+}
+
 // gormIndexDecls parses every `unique`, `index:` and `uniqueIndex:` entry of a
 // gorm tag. An index value is "<name>[,<option>...]"; the honoured options are
-// priority:<n>, unique, class:UNIQUE, where:<predicate>, sort:asc, sort:desc and
-// length:<n> — any other option is an error. As in GORM, the index entries declare nothing when
-// the last index and the last uniqueIndex entry are each empty (see
+// priority:<n>, unique, class:UNIQUE, where:<predicate>, sort:asc, sort:desc,
+// length:<n> and includeDeleted, LiteORM's own, which GORM ignores — any other option is
+// an error. As in GORM, the index entries declare nothing when the last index and the last uniqueIndex entry are each empty (see
 // scan.GormIndexed).
 func gormIndexDecls(field, tag string) ([]indexDecl, error) {
 	var out []indexDecl
@@ -207,7 +232,9 @@ func gormIndexDecls(field, tag string) ([]indexDecl, error) {
 			if err != nil {
 				return nil, err
 			}
-			d.unique = d.unique || o.Key == scan.OptUniqueIndex
+			if d.unique = d.unique || o.Key == scan.OptUniqueIndex; d.includeDeleted && !d.unique {
+				return nil, errIncludeDeletedPlain(field)
+			}
 			out = append(out, d)
 		}
 	}
@@ -253,8 +280,13 @@ func parseGormIndexValue(field, v string) (indexDecl, error) {
 				return indexDecl{}, err
 			}
 			d.length = n
+		case scan.IndexOptIncludeDeleted:
+			if hasValue {
+				return indexDecl{}, fmt.Errorf("orm: field %s: index option includeDeleted takes no value (got %q)", field, ov)
+			}
+			d.includeDeleted = true
 		default:
-			return indexDecl{}, fmt.Errorf("orm: field %s: index option %q is not supported (supported: priority, unique, class:UNIQUE, where, sort, length)", field, strings.TrimSpace(opt))
+			return indexDecl{}, fmt.Errorf("orm: field %s: index option %q is not supported (supported: priority, unique, class:UNIQUE, where, sort, length, includeDeleted)", field, strings.TrimSpace(opt))
 		}
 	}
 	return d, nil
@@ -343,6 +375,8 @@ type indexGroup struct {
 	Index
 	members  []indexMember
 	declared string // first field naming the group, for error messages
+
+	includeDeleted bool // a member has the includedeleted option
 }
 
 // indexMember is one column of an indexGroup: its priority, its place in field
@@ -381,6 +415,7 @@ func groupIndexDecls(s *Schema, naming scan.Naming) ([]*indexGroup, error) {
 			if g.Unique != d.unique {
 				return nil, fmt.Errorf("orm: model %s: index %q is declared unique on one field and non-unique on another (%s, %s)", s.Table, name, g.declared, f.GoName)
 			}
+			g.includeDeleted = g.includeDeleted || d.includeDeleted
 			if d.where != "" {
 				if g.Where != "" && !samePredicate(g.Where, d.where, foldUnquoted) {
 					return nil, fmt.Errorf("orm: model %s: index %q has conflicting where predicates %q and %q", s.Table, name, g.Where, d.where)
@@ -421,7 +456,8 @@ func generatedName(table string, f *Field, unique bool, naming scan.Naming) stri
 
 // buildIndexes orders each group's columns by priority, ties in field order,
 // and splits the indexes into unique and plain ones, each in group order. A
-// unique index of a soft-delete model constrains only the live rows.
+// unique index of a soft-delete model constrains only the live rows, unless it has the
+// includedeleted option.
 func buildIndexes(s *Schema, groups []*indexGroup) (unique, plain []Index) {
 	for _, g := range groups {
 		slices.SortStableFunc(g.members, func(a, b indexMember) int {
@@ -440,7 +476,7 @@ func buildIndexes(s *Schema, groups []*indexGroup) (unique, plain []Index) {
 				g.PrefixLengths = append(g.PrefixLengths, m.length)
 			}
 		}
-		g.LiveRowsOnly = g.Unique && s.SoftDelete != nil
+		g.LiveRowsOnly = g.Unique && s.SoftDelete != nil && !g.includeDeleted
 		if g.Unique {
 			unique = append(unique, g.Index)
 		} else {

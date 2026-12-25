@@ -183,9 +183,10 @@ func ParseGormIgnore(v string) (g GormIgnore, ok bool) {
 type IndexOptKey string
 
 // The gorm index options. A gorm tag honours priority, unique, class:UNIQUE,
-// where, sort and length; the others have no LiteORM form. The comma-separated orm
-// tag attaches none of them to an index: a key position, a direction and a length
-// are written index:<name>:<priority>:desc:length=<n> there.
+// where, sort, length and includedeleted, which GORM ignores; the others have no
+// LiteORM form. The comma-separated orm tag attaches none of them to an index: a key
+// position, a direction, a length and includedeleted are written
+// uniqueindex:<name>:<priority>:desc:length=<n>:includedeleted there.
 const (
 	IndexOptPriority   IndexOptKey = "priority"
 	IndexOptUnique     IndexOptKey = "unique"
@@ -197,6 +198,10 @@ const (
 	IndexOptComposite  IndexOptKey = "composite"
 	IndexOptOption     IndexOptKey = "option"
 	IndexOptCollate    IndexOptKey = "collate"
+
+	// IndexOptIncludeDeleted makes a unique index of a soft-delete model cover the
+	// soft-deleted rows too.
+	IndexOptIncludeDeleted IndexOptKey = "includedeleted"
 )
 
 // The class and sort values LiteORM honours, in any letter case: an index of
@@ -228,6 +233,7 @@ func ParseIndexLength(v string) (n int, ok bool) {
 var indexOptKeys = []IndexOptKey{
 	IndexOptPriority, IndexOptUnique, IndexOptClass, IndexOptWhere, IndexOptSort,
 	IndexOptLength, IndexOptExpression, IndexOptComposite, IndexOptOption, IndexOptCollate,
+	IndexOptIncludeDeleted,
 }
 
 // IndexOptKeys returns every gorm index option key, in declaration order.

@@ -200,7 +200,8 @@ func (c *migrateConfig) recordOptErr(err error) {
 // unique index where it has those (dialect.FeatFunctionalIndex: MySQL 8.0.13+)
 // — so a soft-deleted row stops occupying the unique key. A server with neither
 // (MariaDB, MySQL before 8.0.13) gets a plain unique index over all rows, so a
-// soft-deleted row's value can't be reused there. A soft-delete model also gets
+// soft-deleted row's value can't be reused there. A unique index with the
+// includedeleted option covers every row on each of them. A soft-delete model also gets
 // a plain index on its soft-delete column. A model whose index tags can't be
 // honoured fails schema resolution, so AutoMigrate returns the error before
 // running any DDL. So does one with a descending index column on a server that

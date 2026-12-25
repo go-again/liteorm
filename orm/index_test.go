@@ -112,6 +112,27 @@ type ixSoftDelete struct {
 
 func (ixSoftDelete) TableName() string { return "ix_soft" }
 
+type ixPlainIncludeDeleted struct {
+	ID int64
+	A  string `gorm:"index:idx_p,includeDeleted"`
+}
+
+func (ixPlainIncludeDeleted) TableName() string { return "ix_plain_include_deleted" }
+
+// ixIncludeDeleted declares unique indexes over every row, in an orm and in a gorm tag,
+// one of them composite with the option on one member.
+type ixIncludeDeleted struct {
+	ID        int64
+	Email     string       `orm:"email,uniqueindex::includedeleted,index"`
+	Tenant    int64        `orm:"tenant,uniqueindex:idx_pair:2"`
+	Code      string       `orm:"code,uniqueindex:idx_pair:1:desc:length=8:IncludeDeleted"`
+	Gorm      string       `gorm:"uniqueIndex:idx_g,includeDeleted"`
+	Live      string       `gorm:"uniqueIndex:idx_live"`
+	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+}
+
+func (ixIncludeDeleted) TableName() string { return "ix_incl" }
+
 type ixSoftDeleteIndexed struct {
 	ID        int64
 	DeletedAt sql.NullTime `gorm:"index;softDelete"`
@@ -235,6 +256,7 @@ func TestIndexResolutionErrors(t *testing.T) {
 		{reflect.TypeFor[ixUnsupported](), `"collate:nocase" is not supported`},
 		{reflect.TypeFor[ixUnsupportedSort](), "sort order"},
 		{reflect.TypeFor[ixDupColumn](), "listed twice"},
+		{reflect.TypeFor[ixPlainIncludeDeleted](), "option of a unique index"},
 	}
 	for _, c := range cases {
 		_, err := SchemaOfType(c.typ)
@@ -317,6 +339,54 @@ func TestIndexSoftDelete(t *testing.T) {
 	ixs = indexesOf(t, reflect.TypeFor[ixSoftDeleteIndexed]())
 	if len(ixs) != 1 || ixs[0].Implied || ixs[0].Name != "ix_ix_soft_indexed_deleted_at" {
 		t.Errorf("declared soft-delete index = %+v", ixs)
+	}
+}
+
+// includedeleted makes a unique index of a soft-delete model a full one on every
+// dialect, which also serves the lookups of a plain index on the column.
+func TestIndexIncludeDeleted(t *testing.T) {
+	s, err := SchemaOf[ixIncludeDeleted]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ux_ix_incl_email", "idx_pair", "idx_g", "idx_live"} {
+		if ix := findIndex(s.Indexes, name); ix == nil || !ix.Unique || ix.LiveRowsOnly != (name == "idx_live") {
+			t.Errorf("%s = %+v", name, ix)
+		}
+	}
+	if ix := findIndex(s.Indexes, "ix_ix_incl_email"); ix != nil {
+		t.Errorf("the plain index beside the full unique one is kept: %+v", ix)
+	}
+	for _, c := range []struct {
+		d    dialect.Dialect
+		want string
+	}{
+		{sqlgen.SQLite, `CREATE UNIQUE INDEX "idx_pair" ON "ix_incl" ("code" DESC, "tenant")`},
+		{sqlgen.Postgres, `CREATE UNIQUE INDEX "idx_pair" ON "ix_incl" ("code" DESC, "tenant")`},
+		{sqlgen.MSSQL, `CREATE UNIQUE INDEX [idx_pair] ON [ix_incl] ([code] DESC, [tenant]) WHERE [code] IS NOT NULL AND [tenant] IS NOT NULL`},
+		{sqlgen.MySQL, "CREATE UNIQUE INDEX `idx_pair` ON `ix_incl` (`code` (8) DESC, `tenant`)"},
+	} {
+		stmts, err := indexSQL(s, c.d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(stmts, c.want) {
+			t.Errorf("%s: %q\nlacks %s", c.d.Name(), stmts, c.want)
+		}
+	}
+	for tag, want := range map[string]string{
+		"a,uniqueindex:includedeleted":        "uniqueindex::includedeleted",
+		"a,index:ix:includedeleted":           "option of a unique index",
+		"a,uniqueindex:ux,includedeleted":     "is an index sub-option",
+		"a,uniqueindex:ux:includedeleted:2":   "priority",
+		"a,uniqueindex:ux:includedeleted:asc": "priority",
+	} {
+		if _, err := ormIndexDecls("A", tag); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("ormIndexDecls(%q) = %v, want an error with %q", tag, err, want)
+		}
+	}
+	if _, err := gormIndexDecls("A", "uniqueIndex:ux,includeDeleted:false"); err == nil {
+		t.Error("includeDeleted with a value in a gorm tag: no error")
 	}
 }
 

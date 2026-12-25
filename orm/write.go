@@ -220,19 +220,27 @@ func init() {
 // liveRowsConflictColumn returns s's soft-delete column when cols are exactly
 // the columns, in any order, of one of its live-rows-only unique indexes, and ""
 // otherwise. An upsert on those columns limits its conflict target to the live
-// rows, the rows that index constrains.
+// rows, the rows that index constrains. Beside a unique index of every row on the same
+// columns it returns "" too, since a soft-deleted row conflicts there as well.
 func liveRowsConflictColumn(s *Schema, cols []string) string {
 	if s.SoftDelete == nil {
 		return ""
 	}
+	col := ""
 	for _, ix := range s.Indexes {
-		if ix.LiveRowsOnly && len(ix.Columns) == len(cols) && !slices.ContainsFunc(cols, func(c string) bool {
+		if !ix.Unique || len(ix.Columns) != len(cols) || slices.ContainsFunc(cols, func(c string) bool {
 			return !slices.ContainsFunc(ix.Columns, func(ic string) bool { return strings.EqualFold(ic, c) })
 		}) {
-			return s.SoftDelete.Column
+			continue
+		}
+		switch {
+		case ix.LiveRowsOnly:
+			col = s.SoftDelete.Column
+		case ix.Where == "":
+			return ""
 		}
 	}
-	return ""
+	return col
 }
 
 // upsertConflict resolves oc against the written columns: a DoNothing spec

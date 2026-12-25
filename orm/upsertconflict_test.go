@@ -17,19 +17,32 @@ type ucSoft struct {
 	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
 }
 
+type ucAll struct {
+	ID        int64
+	Email     string       `orm:"email,uniqueindex::includedeleted"`
+	Tenant    int64        `orm:"tenant,uniqueindex:uc_all_pair,uniqueindex:uc_all_live"`
+	Code      string       `orm:"code,uniqueindex:uc_all_pair:includedeleted,uniqueindex:uc_all_live"`
+	DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
+}
+
 type ucHard struct {
 	ID    int64
 	Email string `orm:"email,unique"`
 }
 
 // The conflict columns of an upsert match a live-rows-only unique index when
-// they are exactly its columns, in any order and letter case.
+// they are exactly its columns, in any order and letter case, unless a unique index of
+// every row has them too.
 func TestLiveRowsConflictColumn(t *testing.T) {
 	soft, err := SchemaOf[ucSoft]()
 	if err != nil {
 		t.Fatal(err)
 	}
 	hard, err := SchemaOf[ucHard]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := SchemaOf[ucAll]()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +60,8 @@ func TestLiveRowsConflictColumn(t *testing.T) {
 		{soft, []string{"id"}, ""},
 		{soft, nil, ""},
 		{hard, []string{"email"}, ""},
+		{all, []string{"email"}, ""},
+		{all, []string{"tenant", "code"}, ""},
 	} {
 		if got := liveRowsConflictColumn(c.s, c.cols); got != c.want {
 			t.Errorf("%s %v: %q, want %q", c.s.Table, c.cols, got, c.want)

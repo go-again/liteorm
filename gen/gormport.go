@@ -245,13 +245,18 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 				plan.notes = append(plan.notes, fmt.Sprintf("%s: remove the unit of %s from the gorm tag: gorm ignores it on a time field, and orm rejects it there", fieldName, u))
 			}
 		}
+		kept := p.decls.gormIncludeDeleted(st, gormContent)
 		if byName != "" {
-			plan.retag, plan.tag = true, appendGormOption(field.Tag, gormByNameOption[scan.OptKey(byName)])
+			kept = strings.TrimSuffix(kept, ";") + ";" + gormByNameOption[scan.OptKey(byName)]
+		}
+		if kept != gormContent {
+			plan.retag, plan.tag = true, withGormContent(field.Tag, kept)
 		}
 		return plan
 	}
 
 	content, notes := portGormContent(fieldName, gormContent, plan.softDelete)
+	content = p.decls.includeDeleted(st, content)
 	if !stampsInt {
 		for _, u := range autoTimeUnits(gormContent) {
 			notes = append(notes, fmt.Sprintf("%s: dropped the unit of %s: gorm ignores it on a time field, and orm rejects it there", fieldName, u))
@@ -375,15 +380,15 @@ func dropAutoTimeUnits(content string) string {
 	return strings.Join(parts, ",")
 }
 
-// appendGormOption returns the struct tag literal with opt appended to its
-// gorm tag's content.
-func appendGormOption(tag *ast.BasicLit, opt string) string {
+// withGormContent returns the struct tag literal with content as its gorm tag's
+// content.
+func withGormContent(tag *ast.BasicLit, content string) string {
 	inner, _ := strconv.Unquote(tag.Value)
 	out := make([]string, 0, 4)
 	for _, p := range parseStructTagPairs(inner) {
 		v := p.value
 		if scan.TagKind(p.key) == scan.TagGorm {
-			v = strings.TrimSuffix(v, ";") + ";" + opt
+			v = content
 		}
 		out = append(out, fmt.Sprintf("%s:%q", p.key, v))
 	}
@@ -1152,12 +1157,12 @@ func portPermissions(gormContent string) (opts []string, note string) {
 // portGormIndex translates one gorm index entry ("[<name>][,<option>...]") into
 // the orm-tag form: unique / index for an unnamed index, else
 // index:<name>[:<priority>] or uniqueindex:<name>[:<priority>]; a descending column
-// adds :desc to either and a prefix length :length=<n>, also after an empty name
-// (index::desc). The unique and class:UNIQUE options make it a unique index; options
+// adds :desc to either, a prefix length :length=<n> and orm's own includeDeleted
+// :includedeleted, also after an empty name (index::desc). The unique and class:UNIQUE options make it a unique index; options
 // the orm tag cannot carry (where, expression, …) are returned as dropped.
 func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 	parts := strings.Split(v, ",")
-	name, priority, desc, length := strings.TrimSpace(parts[0]), "", false, 0
+	name, priority, desc, length, deleted := strings.TrimSpace(parts[0]), "", false, 0, false
 	for _, p := range parts[1:] {
 		k, pv, hasValue := strings.Cut(strings.TrimSpace(p), ":")
 		pv = strings.TrimSpace(pv)
@@ -1185,12 +1190,15 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 			if length, ok = scan.ParseIndexLength(pv); !ok {
 				dropped = append(dropped, strings.TrimSpace(p))
 			}
+		case scan.IndexOptIncludeDeleted:
+			deleted = true
 		default:
 			dropped = append(dropped, strings.TrimSpace(p))
 		}
 	}
+	deleted = deleted && unique // the orm package refuses it on a plain index
 	switch {
-	case name != "" || desc || length > 0:
+	case name != "" || desc || length > 0 || deleted:
 	case unique:
 		return string(scan.OptUnique), dropped
 	default:
@@ -1208,6 +1216,9 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 	}
 	if length > 0 {
 		opt += ":" + string(scan.IndexOptLength) + "=" + strconv.Itoa(length)
+	}
+	if deleted {
+		opt += ":" + string(scan.IndexOptIncludeDeleted)
 	}
 	return opt, dropped
 }
@@ -1343,6 +1354,7 @@ type typeDecls struct {
 	declared  map[string]token.Pos         // every top-level type, by name -> its (last) declaration
 	dups      []dupType                    // type names declared more than once
 	traits    map[string]bool              // memo for hasTraits
+	softCols  map[*ast.StructType]string   // structs of a soft-delete model, its own or one it embeds -> the soft-delete column
 }
 
 // dupType is a type name declared twice: the earlier and the later declaration.
@@ -1360,7 +1372,7 @@ func collectTypes(files []*ast.File) *typeDecls {
 		mixins: map[*ast.StructType]string{}, embedders: map[string][]string{},
 		hasMethod: map[string]bool{}, converts: map[string]bool{}, adds: map[string]bool{},
 		imports: map[string]map[string]string{}, aliases: map[string]ast.Expr{},
-		declared: map[string]token.Pos{}, traits: map[string]bool{},
+		declared: map[string]token.Pos{}, traits: map[string]bool{}, softCols: map[*ast.StructType]string{},
 	}
 	tableNames, converters := d.indexDecls(files)
 	d.resolveAliases(tableNames, converters)
@@ -1368,7 +1380,159 @@ func collectTypes(files []*ast.File) *typeDecls {
 	d.seedModels(serialized)
 	d.closeOverRelations()
 	d.markBlocked()
+	for _, name := range d.structNames() {
+		st := d.structType(name)
+		if col := d.softDeleteColumn(st, map[string]bool{name: true}); col != "" {
+			d.markSoftDelete(st, col)
+		}
+	}
 	return d
+}
+
+// softDeleteColumn returns the soft-delete column of st, its own or that of a struct
+// flattened into it, or "": a gorm.DeletedAt field, that of gorm.Model, or a field tagged
+// soft_delete. seen ends embedding cycles.
+func (d *typeDecls) softDeleteColumn(st *ast.StructType, seen map[string]bool) string {
+	for _, f := range st.Fields.List {
+		if fieldUse(f) == useEmbedded {
+			if d.isGormType(f.Type, gormModel) {
+				return scan.GormNaming.Column(string(gormDeletedAt))
+			}
+			if name := d.typeName(f.Type); d.structs[name] != nil && !seen[name] {
+				seen[name] = true
+				if col := d.softDeleteColumn(d.structType(name), seen); col != "" {
+					return col
+				}
+			}
+			continue
+		}
+		tag, _ := tagLookup(f, scan.TagGorm)
+		entries := gormEntries(tag)
+		col, soft := "", d.isGormType(f.Type, gormDeletedAt)
+		for _, e := range entries {
+			switch e.key {
+			case scan.OptColumn:
+				col = e.value
+			case scan.OptSoftDelete:
+				soft = soft || e.on()
+			}
+		}
+		if orm, ok := tagLookup(f, scan.TagORM); ok {
+			name, opts := scan.ParseList(orm)
+			col = cmp.Or(name, col)
+			soft = soft || slices.ContainsFunc(scan.ParseOptions(opts), func(o scan.Option) bool { return o.Key == scan.OptSoftDelete })
+		}
+		if soft && !gormSkips(entries) {
+			return cmp.Or(col, scan.GormNaming.Column(f.Names[0].Name))
+		}
+	}
+	return ""
+}
+
+// markSoftDelete records col as the soft-delete column of st and of the structs flattened
+// into it.
+func (d *typeDecls) markSoftDelete(st *ast.StructType, col string) {
+	if d.softCols[st] != "" {
+		return
+	}
+	d.softCols[st] = col
+	for _, f := range st.Fields.List {
+		if name := d.typeName(f.Type); fieldUse(f) == useEmbedded && d.structs[name] != nil {
+			d.markSoftDelete(d.structType(name), col)
+		}
+	}
+}
+
+// liveIndexes returns the names, lower-cased, of the indexes st's gorm tags declare with
+// a where: predicate on the soft-delete column. Such an index says itself which deleted
+// rows it covers, so its port leaves it at that.
+func (d *typeDecls) liveIndexes(st *ast.StructType) map[string]bool {
+	out := map[string]bool{}
+	for _, f := range st.Fields.List {
+		tag, _ := tagLookup(f, scan.TagGorm)
+		for _, e := range gormEntries(tag) {
+			if e.key != scan.OptIndex && e.key != scan.OptUniqueIndex {
+				continue
+			}
+			v := strings.ToLower(e.value)
+			if _, where, ok := strings.Cut(v, string(scan.IndexOptWhere)+":"); ok && strings.Contains(where, strings.ToLower(d.softCols[st])) {
+				out[indexEntryName(v)] = true
+			}
+		}
+	}
+	return out
+}
+
+// indexEntryName returns the index name of a gorm index entry's value, lower-cased.
+func indexEntryName(v string) string {
+	name, _, _ := strings.Cut(v, ",")
+	return strings.ToLower(strings.TrimSpace(name))
+}
+
+// includeDeleted adds includedeleted to each unique index option of the orm tag content of
+// a field of st, when st belongs to a soft-delete model: gorm's unique index covers the
+// soft-deleted rows, and orm's does with that option only.
+func (d *typeDecls) includeDeleted(st *ast.StructType, content string) string {
+	if d.softCols[st] == "" {
+		return content
+	}
+	live := d.liveIndexes(st)
+	parts := strings.Split(content, ",")
+	for i, p := range parts {
+		if i == 0 { // the column name
+			continue
+		}
+		key, v, _ := strings.Cut(p, ":")
+		switch scan.OptionKey(key) {
+		case scan.OptUnique:
+			parts[i] = string(scan.OptUniqueIndex) + "::" + string(scan.IndexOptIncludeDeleted)
+		case scan.OptUniqueIndex:
+			name, _, _ := strings.Cut(v, ":")
+			if !live[strings.ToLower(name)] && !strings.HasSuffix(p, ":"+string(scan.IndexOptIncludeDeleted)) {
+				if !strings.Contains(v, ":") {
+					p = string(scan.OptUniqueIndex) + ":" + v
+				}
+				parts[i] = p + ":" + string(scan.IndexOptIncludeDeleted)
+			}
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+// gormIncludeDeleted is includeDeleted for the gorm tag content a field keeps, where the
+// option, written includeDeleted, follows the index name.
+func (d *typeDecls) gormIncludeDeleted(st *ast.StructType, content string) string {
+	if d.softCols[st] == "" {
+		return content
+	}
+	const opt = ",includeDeleted"
+	live, indexed := d.liveIndexes(st), scan.GormIndexed(scan.ParseOptions(scan.SplitGormTag(content)))
+	parts := strings.Split(content, ";")
+	for i, p := range parts {
+		o := scan.ParseOptions([]string{p})
+		if len(o) == 0 {
+			continue
+		}
+		switch o[0].Key {
+		case scan.OptUnique:
+			if scan.TagGorm.Flag(o[0]) {
+				parts[i] = "uniqueIndex:" + opt
+			}
+		case scan.OptIndex, scan.OptUniqueIndex:
+			ported, _ := portGormIndex(o[0].Key == scan.OptUniqueIndex, o[0].Value)
+			if !indexed || !strings.HasPrefix(ported, string(scan.OptUnique)) || live[indexEntryName(o[0].Value)] || strings.HasSuffix(ported, ":"+string(scan.IndexOptIncludeDeleted)) {
+				continue
+			}
+			entry, rest, more := strings.Cut(p, ",")
+			if !o[0].HasValue {
+				entry = strings.TrimSpace(entry) + ":"
+			}
+			if parts[i] = entry + opt; more {
+				parts[i] += "," + rest
+			}
+		}
+	}
+	return strings.Join(parts, ";")
 }
 
 // indexDecls records every top-level type declaration, and returns the types
@@ -1756,15 +1920,31 @@ func (d *typeDecls) unseenEmbedMsg(name, emb string) string {
 	msg := fmt.Sprintf("%s embeds %s, which is not among the ported files: ", name, emb)
 	switch {
 	case d.addsTableName(name):
-		return msg + fmt.Sprintf("if %s declared TableName() under GORM, %s inherited it, so remove the TableName() added for %s; port its file too (PortPackage) to have its fields named", emb, name, name)
+		return msg + fmt.Sprintf("if %s declared TableName() under GORM, %s inherited it, so remove the TableName() added for %s; port its file too (PortPackage) to have its fields named", emb, name, name) + d.unseenSoftDeleteMsg(name, emb)
 	case d.isModel(name):
-		return msg + "port its file too (PortPackage) to have its fields named, and check whether it declared TableName() under GORM"
+		return msg + "port its file too (PortPackage) to have its fields named, and check whether it declared TableName() under GORM" + d.unseenSoftDeleteMsg(name, emb)
 	}
 	msg += fmt.Sprintf("if %s carries a primary key or gorm tags, %s is a model; port its file too (PortPackage), or check %s's untagged column fields by hand", emb, name, name)
 	if d.needsTableName(name) {
 		msg += fmt.Sprintf(" and add TableName() returning %q unless %s declared one under GORM", scan.GormNaming.Table(name), emb)
 	}
 	return msg
+}
+
+// unseenSoftDeleteMsg adds to the note for the model name embedding emb, a type outside
+// the ported files, what a soft-delete column there means for name's unique indexes.
+func (d *typeDecls) unseenSoftDeleteMsg(name, emb string) string {
+	st := d.structType(name)
+	if d.softCols[st] != "" || !slices.ContainsFunc(st.Fields.List, func(f *ast.Field) bool {
+		tag, _ := tagLookup(f, scan.TagGorm)
+		return slices.ContainsFunc(gormEntries(tag), func(e gormEntry) bool {
+			o, _ := portGormIndex(e.key == scan.OptUniqueIndex, e.value)
+			return e.key == scan.OptUnique && e.on() || (e.key == scan.OptIndex || e.key == scan.OptUniqueIndex) && strings.HasPrefix(o, string(scan.OptUnique))
+		})
+	}) {
+		return ""
+	}
+	return fmt.Sprintf("; if %s has a gorm.DeletedAt field, write the unique indexes of %s as %s:<name>:%s, since they cover soft-deleted rows under GORM", emb, name, scan.OptUniqueIndex, scan.IndexOptIncludeDeleted)
 }
 
 // stdlibRoots are the first path elements of the standard library's importable

@@ -13,6 +13,7 @@ Every constraint below is a column tag — an option in the comma-separated `orm
 | a unique column | `unique` |
 | a non-unique secondary index | `index` (or `index:name` to name it) |
 | a composite index | the same `index:name` on each field (`uniqueindex:name` for a unique one) |
+| a unique index that counts soft-deleted rows too | `uniqueindex::includedeleted`, or `uniqueindex:name:includedeleted` to name it ([soft-delete models](#unique-columns-on-soft-delete-models)) |
 | a descending index column | `index::desc`, or `index:name:desc` to name the index ([descending columns](#descending-columns)) |
 | a `NOT NULL` column | `notnull` |
 | a `CHECK` constraint | `check:EXPR` |
@@ -70,6 +71,8 @@ A violation surfaces as a normalized `liteorm.ErrUnique` regardless of backend �
 
 On a [soft-delete](soft-delete.md) model, `AutoMigrate` scopes every unique index to live rows (`... ("slug") WHERE "deleted_at" IS NULL`, or a functional index on MySQL), so a soft-deleted row releases its value, except on MariaDB and MySQL before 8.0.13, where it stays a plain unique index over all rows; the model also gets a plain index on its soft-delete column. [Soft delete](soft-delete.md#unique-columns-are-freed-on-soft-delete) covers both indexes and the per-backend rules.
 
+To have the index cover the deleted rows as well, so that a deleted row keeps its value, end the option with `includedeleted`: `uniqueindex::includedeleted` for the column's own index, `uniqueindex:name:includedeleted` for a named one ([more](soft-delete.md#keeping-the-value-of-a-deleted-row-taken)).
+
 ## Secondary indexes
 
 `index` emits a plain `CREATE INDEX` named `ix_<table>_<column>`, or the name you give with `index:name`. Under `orm.UseNamingStrategy(orm.GormNaming)` an unnamed index — unique or not, the soft-delete column's included — takes gorm's name instead, `idx_<table>_<column>` ([long ones](#long-index-names) are shortened). A `ux_` or `ix_` name longer than 63 bytes, the most every backend keeps, is cut and ends in a hash of the full name, so it is the same on every run and backend:
@@ -116,9 +119,9 @@ type Snippet struct {
 // → CREATE INDEX "idx_prio" ON "snippet" ("p2", "p1")
 ```
 
-A gorm tag may list several index entries on one field (`gorm:"index:idx_a;index:idx_b"`), putting the field in each index. Besides `priority`, the gorm index sub-options `unique` (`index:,unique` is an unnamed unique index), `class:UNIQUE`, `sort:asc`, `sort:desc`, [`length:<n>`](#prefix-lengths) and `where:<predicate>` (a partial index; MySQL accepts only one form, see below) are honoured.
+A gorm tag may list several index entries on one field (`gorm:"index:idx_a;index:idx_b"`), putting the field in each index. Besides `priority`, the gorm index sub-options `unique` (`index:,unique` is an unnamed unique index), `class:UNIQUE`, `sort:asc`, `sort:desc`, [`length:<n>`](#prefix-lengths) and `where:<predicate>` (a partial index; MySQL accepts only one form, see below) are honoured, and so is LiteORM's own [`includeDeleted`](#unique-columns-on-soft-delete-models), which gorm ignores.
 
-In the native `orm` tag, an index sub-option given as its own comma-separated option (`index:idx,priority:2`, `index:idx,where:…`) is an error, since it can't say which index it belongs to: write the priority, the direction and the [prefix length](#prefix-lengths) as `index:<name>:<priority>:desc:length=<n>`, and use the gorm tag for a `where:` predicate.
+In the native `orm` tag, an index sub-option given as its own comma-separated option (`index:idx,priority:2`, `index:idx,where:…`) is an error, since it can't say which index it belongs to: write the priority, the direction and the [prefix length](#prefix-lengths) as `index:<name>:<priority>:desc:length=<n>`, with [`:includedeleted`](#unique-columns-on-soft-delete-models) after them in a `uniqueindex`, and use the gorm tag for a `where:` predicate.
 
 Anything that can't be honoured is an error when the model's schema is resolved, before `AutoMigrate` runs any DDL — so a model never migrates halfway:
 
@@ -126,6 +129,7 @@ Anything that can't be honoured is an error when the model's schema is resolved,
 - two different `where:` predicates on one index name, or one field listed in an index twice with different priorities, directions or lengths (an identical repeat, such as gorm's `unique;uniqueIndex`, is the same index);
 - a gorm index sub-option LiteORM doesn't support (`expression:`, `type:`, `class:FULLTEXT`, …) — it is never folded into the index name;
 - a prefix length that is not a whole number;
+- `includedeleted` on a plain index, which holds the deleted rows anyway;
 - a value on `unique` other than `true`/`false` (name a unique index with `uniqueindex:<name>` instead);
 - on MySQL 8.0.13 and later, a `where:` predicate other than `<column> IS NULL`: MySQL has no partial indexes, and only that form can be built as a functional index; on MariaDB and MySQL before 8.0.13, any `where:` predicate. Both are reported by `AutoMigrate` before any DDL;
 - a descending column on a server that has no descending indexes, MariaDB before 10.8 and MySQL before 8.0. It would accept the word and build the column ascending, so `AutoMigrate`, `Diff` and `GenerateMigration` return an error matching `liteorm.ErrUnsupported`, before any DDL.
@@ -158,7 +162,7 @@ The direction is part of the index's definition. When it changes in the model, t
 
 ## Prefix lengths
 
-MySQL and MariaDB index a `TEXT` or `BLOB` column only up to a given length, and limit how long an index key may be. `length=<n>`, the last part of the index option in the native tag, makes the index hold the first `n` characters of the column (bytes, for a binary column). In the gorm tag it is `length:<n>`:
+MySQL and MariaDB index a `TEXT` or `BLOB` column only up to a given length, and limit how long an index key may be. `length=<n>`, the last part of the index option in the native tag (only `includedeleted` follows it), makes the index hold the first `n` characters of the column (bytes, for a binary column). In the gorm tag it is `length:<n>`:
 
 ```go
 type Page struct {

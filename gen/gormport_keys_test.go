@@ -16,6 +16,8 @@ func TestPortGormIndexOptions(t *testing.T) {
 		scan.IndexOptUnique:   "unique",
 		scan.IndexOptClass:    "class:UNIQUE",
 		scan.IndexOptSort:     "sort:asc",
+
+		scan.IndexOptIncludeDeleted: "includeDeleted",
 	}
 	for _, k := range scan.IndexOptKeys() {
 		opt, ok := honoured[k]
@@ -45,6 +47,9 @@ func TestPortGormIndexOptions(t *testing.T) {
 		",length:10":                        "index::length=10",
 		",unique,length:10":                 "uniqueindex::length=10",
 		"ix,length:10,priority:2,sort:desc": "index:ix:2:desc:length=10",
+		"ix,unique,includeDeleted":          "uniqueindex:ix:includedeleted",
+		",class:UNIQUE,includeDeleted":      "uniqueindex::includedeleted",
+		"ix,includeDeleted":                 "index:ix",
 	} {
 		if got, dropped := portGormIndex(false, v); got != want || len(dropped) > 0 {
 			t.Errorf("portGormIndex(%q) = %q, %q; want %q", v, got, dropped, want)
