@@ -10,13 +10,14 @@ import (
 
 // tfPlain has no methods, tfTime stores a time or NULL, tfText its text.
 type (
-	tfPlain time.Time
-	tfTime  time.Time
-	tfText  time.Time
-	tfNull  sql.NullTime
-	tfNullV sql.Null[time.Time]
-	tfSays  time.Time
-	tfDenys time.Time
+	tfPlain  time.Time
+	tfTime   time.Time
+	tfText   time.Time
+	tfNull   sql.NullTime
+	tfNullV  sql.Null[time.Time]
+	tfSays   time.Time
+	tfDenys  time.Time
+	tfCounts time.Time
 )
 
 func (m tfTime) Value() (driver.Value, error) {
@@ -31,12 +32,13 @@ func (m tfText) Value() (driver.Value, error) { return time.Time(m).Format(time.
 func (tfSays) GormDataType() string         { return "time" }
 func (tfSays) Value() (driver.Value, error) { return int64(0), nil }
 func (*tfDenys) GormDataType() string       { return "date" }
+func (tfCounts) GormDataType() string       { return "int" }
 
 func TestTimeFields(t *testing.T) {
 	at := time.Date(2031, 2, 3, 4, 5, 6, 7, time.UTC)
 	for _, c := range []struct {
-		typ                    reflect.Type
-		holds, nullable, store bool
+		typ                     reflect.Type
+		holds, nullable, byName bool
 	}{
 		{reflect.TypeFor[time.Time](), true, false, true},
 		{reflect.TypeFor[*time.Time](), true, true, true},
@@ -45,12 +47,13 @@ func TestTimeFields(t *testing.T) {
 		{reflect.TypeFor[tfPlain](), true, false, true},
 		{reflect.TypeFor[tfTime](), true, false, true},
 		{reflect.TypeFor[*tfTime](), true, true, true},
-		{reflect.TypeFor[tfText](), true, false, false},
-		{reflect.TypeFor[*tfText](), true, true, false},
+		{reflect.TypeFor[tfText](), true, false, true},
+		{reflect.TypeFor[*tfText](), true, true, true},
 		{reflect.TypeFor[tfNull](), true, true, true},
 		{reflect.TypeFor[*tfNullV](), true, true, true},
 		{reflect.TypeFor[tfSays](), true, false, true},
 		{reflect.TypeFor[tfDenys](), true, false, false},
+		{reflect.TypeFor[*tfCounts](), true, true, true},
 		{reflect.TypeFor[string](), false, false, false},
 		{reflect.TypeFor[any](), false, false, false},
 		{reflect.TypeFor[int64](), false, false, false},
@@ -59,8 +62,8 @@ func TestTimeFields(t *testing.T) {
 		if got := HoldsTime(c.typ); got != c.holds {
 			t.Errorf("HoldsTime(%v) = %v", c.typ, got)
 		}
-		if got := StoresTime(c.typ); got != c.store {
-			t.Errorf("StoresTime(%v) = %v", c.typ, got)
+		if got := StampedByName(c.typ); got != c.byName {
+			t.Errorf("StampedByName(%v) = %v", c.typ, got)
 		}
 		if !c.holds {
 			continue

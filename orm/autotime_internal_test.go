@@ -46,11 +46,15 @@ func TestAutoTimeUnitsResolve(t *testing.T) {
 	}
 }
 
-// ownTime is stored as a time or NULL, ownText as text.
+// ownTime is stored as a time or NULL, ownText as text, and ownDate says it is a date.
 type (
 	ownTime time.Time
 	ownText time.Time
+	ownDate time.Time
 )
+
+func (ownDate) GormDataType() string           { return "date" }
+func (o ownDate) Value() (driver.Value, error) { return time.Time(o), nil }
 
 func (o ownTime) Value() (driver.Value, error) {
 	if time.Time(o).IsZero() {
@@ -62,7 +66,8 @@ func (o ownTime) Value() (driver.Value, error) {
 func (o ownText) Value() (driver.Value, error) { return time.Time(o).Format(time.RFC3339), nil }
 
 // Under GormNaming a CreatedAt or UpdatedAt of a type defined over a time is stamped by
-// name when the type is stored as one. The option stamps the others too.
+// name whatever the type is stored as, unless it says that it is something else, such as a
+// date. The option stamps that too.
 func TestAutoTimeOfOwnTypes(t *testing.T) {
 	scan.SetNaming(scan.GormNaming)
 	t.Cleanup(func() { scan.SetNaming(scan.NativeNaming) })
@@ -71,10 +76,15 @@ func TestAutoTimeOfOwnTypes(t *testing.T) {
 		CreatedAt ownTime
 		UpdatedAt *ownTime
 	}
-	type notByName struct {
+	type asText struct {
 		ID        int64
 		CreatedAt ownText
-		UpdatedAt ownText `gorm:"autoUpdateTime"`
+		UpdatedAt *ownText
+	}
+	type notByName struct {
+		ID        int64
+		CreatedAt ownDate
+		UpdatedAt ownDate `gorm:"autoUpdateTime"`
 	}
 	for _, c := range []struct {
 		typ              reflect.Type
@@ -82,7 +92,8 @@ func TestAutoTimeOfOwnTypes(t *testing.T) {
 		column           string
 	}{
 		{reflect.TypeFor[byName](), true, true, "time.Time"},
-		{reflect.TypeFor[notByName](), false, true, "string"},
+		{reflect.TypeFor[asText](), true, true, "string"},
+		{reflect.TypeFor[notByName](), false, true, "time.Time"},
 	} {
 		s, err := SchemaOfType(c.typ)
 		if err != nil {

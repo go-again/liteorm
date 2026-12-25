@@ -1726,8 +1726,8 @@ func TestPortSourceAutoTimeOfOwnType(t *testing.T) {
 		}
 	}
 	want := []string{
-		"UpdatedAt: gained autoupdatetime, because LocalTime is a time; gorm doesn't stamp it if the Value of a zero LocalTime is neither NULL nor a time, so remove the option if that is the case",
-		"CreatedAt: gorm stamps it if the GormDataType of Epoch is \"time\"; add autocreatetime if so",
+		"UpdatedAt: gained autoupdatetime, because LocalTime is a time; gorm doesn't stamp it if the Value of a zero LocalTime is neither NULL, a time nor an integer, so remove the option if that is the case",
+		"CreatedAt: gorm stamps it if the GormDataType of Epoch is \"time\", \"int\" or \"uint\"; add autocreatetime if so",
 		"UpdatedAt: gorm stamps it if clock.Time is a time, which this source doesn't show; add autoupdatetime if so",
 	}
 	if !slices.Equal(got, want) {

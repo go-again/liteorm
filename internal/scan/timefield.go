@@ -2,7 +2,6 @@ package scan
 
 import (
 	"database/sql"
-	"database/sql/driver"
 	"reflect"
 	"slices"
 	"time"
@@ -55,22 +54,15 @@ func IsZeroTime(fv reflect.Value) bool {
 	return fv.Convert(timeType).Interface().(time.Time).IsZero()
 }
 
-// StoresTime reports whether a column whose field has type t holds times: t is one of the
-// types of HoldsTime and doesn't say that it is stored as anything else, by a GormDataType
-// method, which says "time" for a time, or by a Value method that turns the zero value
-// into a value of another type.
-func StoresTime(t reflect.Type) bool {
+// StampedByName reports whether a CreatedAt or UpdatedAt field of type t is a time that a
+// naming strategy stamps by the field's name: t is one of the types of HoldsTime, and has no
+// GormDataType method that says it is something else than a time or an integer, such as a
+// date. What its Value method returns doesn't matter: a type that stores its time as
+// milliseconds or as text is stamped as well.
+func StampedByName(t reflect.Type) bool {
 	if !HoldsTime(t) {
 		return false
 	}
-	v := reflect.New(derefType(t)).Interface()
-	if d, ok := v.(interface{ GormDataType() string }); ok {
-		return d.GormDataType() == "time"
-	}
-	if c, ok := v.(driver.Valuer); ok {
-		if out, err := c.Value(); err == nil && out != nil {
-			return reflect.TypeOf(out).ConvertibleTo(timeType)
-		}
-	}
-	return true
+	says, ok := gormDataType(t)
+	return !ok || slices.Contains([]string{"time", "int", "uint"}, says)
 }

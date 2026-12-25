@@ -495,9 +495,9 @@ func (d *typeDecls) unseenStampNote(field *ast.Field, gormContent string) string
 	case *ast.Ident:
 		switch {
 		case d.dataTypes[x.Name]:
-			return fmt.Sprintf("%s: gorm stamps it if the GormDataType of %s is \"time\"; add %s if so", field.Names[0].Name, name, opt)
+			return fmt.Sprintf("%s: gorm stamps it if the GormDataType of %s is \"time\", \"int\" or \"uint\"; add %s if so", field.Names[0].Name, name, opt)
 		case d.converts[x.Name] && d.isTimeType(t):
-			return fmt.Sprintf("%s: gained %s, because %s is a time; gorm doesn't stamp it if the Value of a zero %[3]s is neither NULL nor a time, so remove the option if that is the case", field.Names[0].Name, opt, name)
+			return fmt.Sprintf("%s: gained %s, because %s is a time; gorm doesn't stamp it if the Value of a zero %[3]s is neither NULL, a time nor an integer, so remove the option if that is the case", field.Names[0].Name, opt, name)
 		}
 	}
 	return ""

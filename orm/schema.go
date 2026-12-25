@@ -717,15 +717,14 @@ const (
 )
 
 // resolveAutoTimes settles m's stamps for sf. Under GormNaming an untagged
-// CreatedAt or UpdatedAt field of a time or integer type is stamped by name, unless its
-// type is stored as anything but a time (see scan.StoresTime);
-// an autocreatetime or autoupdatetime option, on or off, decides instead. A
-// stamp needs a time or integer field, a unit needs an integer one, and the
-// integer must hold the Unix time in its unit: 32 bits for seconds, 64 for
-// milliseconds and nanoseconds.
+// CreatedAt or UpdatedAt field of a time (see scan.StampedByName) or integer type is
+// stamped by name; an autocreatetime or autoupdatetime option, on or off, decides
+// instead. A stamp needs a time or integer field, a unit needs an integer one, and the
+// integer must hold the Unix time in its unit: 32 bits for seconds, 64 for milliseconds
+// and nanoseconds.
 func resolveAutoTimes(sf reflect.StructField, m *fieldMeta) error {
 	kind := stampKindOf(sf.Type)
-	if (kind == stampInt || scan.StoresTime(sf.Type)) && scan.ActiveNaming() == scan.GormNaming {
+	if (kind == stampInt || scan.StampedByName(sf.Type)) && scan.ActiveNaming() == scan.GormNaming {
 		if sf.Name == createdAtField && !m.autoCreate.set {
 			m.autoCreate.on = true
 		}

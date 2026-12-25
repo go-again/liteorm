@@ -135,3 +135,57 @@ func TestStampOwnTimeTypes(t *testing.T) {
 		})
 	}
 }
+
+// otByName has two times of its own types under the names a naming strategy stamps: one
+// stored as milliseconds, one as text.
+type otByName struct {
+	ID        int64
+	Name      string
+	CreatedAt vtMillis
+	UpdatedAt *otDay
+}
+
+func (otByName) TableName() string { return "ot_by_name" }
+
+// TestStampOwnTimeTypesByName: under GormNaming a CreatedAt and UpdatedAt of a type defined
+// over a time are stamped without an option, whatever the type is stored as.
+func TestStampOwnTimeTypesByName(t *testing.T) {
+	ctx := context.Background()
+	useGormNaming(t)
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			dropTables(t, b.db, "ot_by_name")
+			t.Cleanup(func() { dropTables(t, b.db, "ot_by_name") })
+			now := time.Date(2031, 2, 3, 4, 5, 6, 0, time.UTC)
+			db := liteorm.New(b.db.Querier(), b.db.Dialect(), liteorm.WithClock(func() time.Time { return now }))
+			if err := orm.AutoMigrate[otByName](ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			rows := orm.NewRepo[otByName](db)
+			check := func(step string, id int64, created time.Time, updated string) {
+				t.Helper()
+				got, err := rows.Get(ctx, id)
+				if err != nil {
+					t.Fatalf("%s: %v", step, err)
+				}
+				if !time.Time(got.CreatedAt).Equal(created) || got.UpdatedAt == nil || time.Time(*got.UpdatedAt).Format(time.DateOnly) != updated {
+					t.Errorf("%s: created %v, updated %v; want %v, %s", step, time.Time(got.CreatedAt), got.UpdatedAt, created, updated)
+				}
+			}
+			start := now
+			row, kept := &otByName{Name: "a"}, &otByName{Name: "b", CreatedAt: vtMillis(start.Add(-time.Hour))}
+			for _, r := range []*otByName{row, kept} {
+				if err := rows.Create(ctx, r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check("Create", row.ID, start, "2031-02-03")
+			check("Create of a set time", kept.ID, start.Add(-time.Hour), "2031-02-03")
+			now = now.Add(24 * time.Hour)
+			if err := rows.Update(ctx, row); err != nil {
+				t.Fatal(err)
+			}
+			check("Update", row.ID, start, "2031-02-04")
+		})
+	}
+}
