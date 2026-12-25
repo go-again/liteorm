@@ -196,7 +196,7 @@ Then `Delete` soft-deletes, reads exclude deleted rows by default, and `IncludeD
 ## Pitfalls
 
 - No lazy loading: accessing `post.Comments` without first calling `orm.Load` gives an empty/zero value, not the rows.
-- A soft-delete column must be a nullable time (`sql.NullTime`, `*time.Time`, `sql.Null[time.Time]`, or the like over a type of your own, `*LocalTime`) with the `soft_delete` tag and no codec. Any other type, a plain `time.Time` included, is a schema error (a zero `time.Time` is not NULL, so every new row would read as deleted).
+- A soft-delete column must be a nullable time (`sql.NullTime`, `*time.Time`, `sql.Null[time.Time]`, or the like over a type of your own, `*LocalTime`) with the `soft_delete` tag and no codec. Any other type, a plain `time.Time` included, is a schema error (a zero `time.Time` is not NULL, so every new row would read as deleted). A `gorm.DeletedAt` field, also in an embedded `gorm.Model`, is one without the tag; `soft_delete:false` makes it an ordinary column. Two soft-delete columns, a `zeroValue:` on it, and the numeric `DeletedAt` of gorm's soft_delete plugin are schema errors.
 - Default reads hide soft-deleted rows; use `IncludeDeleted()`/`OnlyDeleted()` when you need them.
 - Changing `TableName()` without declaring `PreviousTableNames()` leaves the data in the old table and creates an empty new one.
 - Nested eager loading uses a dotted path (`orm.LoadPath` / `Preloader.With("A.B")`), one batched query per segment — not lazy traversal. A single `orm.Load` still loads one relation level.

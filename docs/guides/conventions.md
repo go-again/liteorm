@@ -117,7 +117,7 @@ A model becomes soft-delete-aware when it has a field tagged `soft_delete` — c
 DeletedAt sql.NullTime `orm:"deleted_at,soft_delete"`
 ```
 
-There is no naming magic here — the tag is the switch, so the column can be called anything. Its presence turns `Delete` into an `UPDATE`, excludes deleted rows from reads by default, and makes `AutoMigrate` build unique indexes as partial indexes scoped to live rows, unless one says [`includedeleted`](soft-delete.md#keeping-the-value-of-a-deleted-row-taken). To make a model *not* soft-delete-aware, leave the tag off. The full behavior — the tri-state read scopes, `ForceDelete`, `Restore` — is in [soft delete](soft-delete.md).
+There is no naming magic here — the tag is the switch, so the column can be called anything. (A field of type `gorm.DeletedAt` is one [without the tag](soft-delete.md#opting-in).) Its presence turns `Delete` into an `UPDATE`, excludes deleted rows from reads by default, and makes `AutoMigrate` build unique indexes as partial indexes scoped to live rows, unless one says [`includedeleted`](soft-delete.md#keeping-the-value-of-a-deleted-row-taken). To make a model *not* soft-delete-aware, leave the tag off. The full behavior — the tri-state read scopes, `ForceDelete`, `Restore` — is in [soft delete](soft-delete.md).
 
 ## Timestamp columns
 

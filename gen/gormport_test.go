@@ -1957,6 +1957,24 @@ func TestPortDeletedAtOmitEmpty(t *testing.T) {
 	}
 }
 
+// TestPortDeletedAtOff: a gorm.DeletedAt whose soft delete the tag turns off is an ordinary
+// column to orm, before the port and after it.
+func TestPortDeletedAtOff(t *testing.T) {
+	src := "package models\n\ntype A struct {\n\tID uint\n\tKey string `gorm:\"uniqueIndex\"`\n\tDeletedAt gorm.DeletedAt `gorm:\"index;softDelete:false\"`\n}\n\ntype B struct {\n\tID uint\n\tKey string `gorm:\"uniqueIndex\"`\n\tDeletedAt gorm.DeletedAt `orm:\"deleted_at,soft_delete:false\"`\n}\n"
+	out, _, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"*time.Time `orm:\"deleted_at,index\"`", "*time.Time `orm:\"deleted_at,soft_delete:false\"`"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("missing %s in\n%s", want, out)
+		}
+	}
+	if strings.Contains(string(out), "includedeleted") {
+		t.Errorf("a unique index of a model without soft delete says includedeleted:\n%s", out)
+	}
+}
+
 // A constraint: option ports to the actions it names, or to the constraint alone.
 func TestPortSourceConstraints(t *testing.T) {
 	src := "package m\n\ntype Tag struct{ ID int64 }\n\n" +

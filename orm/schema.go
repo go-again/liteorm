@@ -10,14 +10,12 @@
 package orm
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/codec"
@@ -80,7 +78,7 @@ type Field struct {
 	// that is set. A key without a db, orm or gorm tag has it when another column of
 	// the model has a gorm tag. It is never set on any other column without a default.
 	OmitZero   bool
-	SoftDelete bool   // the column is the model's soft-delete timestamp
+	SoftDelete bool   // the column is the model's soft-delete timestamp: a soft_delete option, or a gorm.DeletedAt
 	AutoCreate bool   // set to now() on Create when zero (autocreatetime)
 	AutoUpdate bool   // set to now() on Create when zero, and on Update, soft Delete and Restore (autoupdatetime)
 	Check      string // CHECK constraint expression, if any
@@ -185,6 +183,8 @@ type Schema struct {
 	// unstorable are the fields that only some backends store as they are; see
 	// storableOn.
 	unstorable []*scan.UnstorableError
+	// hiddenSoftDeletes are the columns that hidden fields make soft-delete columns.
+	hiddenSoftDeletes []string
 }
 
 // storableOn returns the error that makes s unusable on sess's backend: a field
@@ -274,7 +274,7 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 	if t.Kind() != reflect.Struct {
 		return nil, fmt.Errorf("orm: model type %v is not a struct", t)
 	}
-	s := &Schema{Type: t, Table: tableName(t), Relations: map[string]*Relation{}}
+	s := &Schema{Type: t, Table: tableName(t), Relations: map[string]*Relation{}, hiddenSoftDeletes: hiddenSoftDeletes(t)}
 	if err := walkColumns(t, nil, "", s); err != nil {
 		return nil, err
 	}
@@ -433,6 +433,10 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 	if err := resolveAutoTimes(sf, &m); err != nil {
 		return fmt.Errorf("orm: model %s: %w", s.Type.Name(), err)
 	}
+	col := colPrefix + ci.Name
+	if err := resolveSoftDelete(s, sf, col, ci, &m); err != nil {
+		return err
+	}
 	if m.noMigrate {
 		var clash string
 		switch {
@@ -447,12 +451,6 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 			return fmt.Errorf("orm: model %s: field %s is nomigrate and %s, which AutoMigrate would have to build on a column it never creates", s.Type.Name(), sf.Name, clash)
 		}
 	}
-	if m.softDelete {
-		if err := checkSoftDeleteField(s, sf, ci); err != nil {
-			return err
-		}
-	}
-	col := colPrefix + ci.Name
 	for _, prev := range s.Fields {
 		if strings.EqualFold(prev.Column, col) {
 			return fmt.Errorf("orm: model %s: fields %s and %s both map to column %q; give one a distinct column name", s.Type.Name(), fieldPath(s.Type, prev.Index), fieldPath(s.Type, idx), col)
@@ -519,6 +517,9 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		s.PKs = append(s.PKs, f)
 	}
 	if f.SoftDelete {
+		if s.SoftDelete != nil {
+			return fmt.Errorf("orm: model %s: fields %s and %s are both soft-delete columns; turn one off with soft_delete:false", s.Type.Name(), fieldPath(s.Type, s.SoftDelete.Index), fieldPath(s.Type, idx))
+		}
 		s.SoftDelete = f
 	}
 	return nil
@@ -554,28 +555,6 @@ func fieldPath(t reflect.Type, index []int) string {
 		names[i], t = f.Name, f.Type
 	}
 	return strings.Join(names, ".")
-}
-
-// softDeleteTypes are the soft-delete field types that store the deletion time as it is.
-var softDeleteTypes = []reflect.Type{
-	reflect.TypeFor[sql.NullTime](),
-	reflect.TypeFor[*time.Time](),
-	reflect.TypeFor[sql.Null[time.Time]](),
-}
-
-// checkSoftDeleteField rejects a soft-delete field that is not a nullable time,
-// or that names a codec. A live row is one whose soft-delete column is NULL and
-// Delete binds the deletion time to it as is, so any other type either writes a
-// non-NULL value on insert (every row would read as deleted) or can't hold the
-// time.
-func checkSoftDeleteField(s *Schema, sf reflect.StructField, ci scan.ColumnInfo) error {
-	if !scan.HoldsTime(sf.Type) || !scan.HoldsNoTime(sf.Type) {
-		return fmt.Errorf("orm: model %s: soft-delete field %s has type %s; it must be a nullable time: sql.NullTime, *time.Time, sql.Null[time.Time] or a type like them", s.Type.Name(), sf.Name, sf.Type)
-	}
-	if ci.Codec != "" {
-		return fmt.Errorf("orm: model %s: soft-delete field %s cannot use codec %q (the column is written and filtered raw)", s.Type.Name(), sf.Name, ci.Codec)
-	}
-	return nil
 }
 
 // walkRelations adds t's associations to s, descending into embedded structs.
@@ -622,10 +601,11 @@ func tableName(t reflect.Type) string { return scan.TableNameOf(t) }
 
 type fieldMeta struct {
 	notNull, softDelete, hasDef, noMigrate bool
+	softDeleteSet                          bool // the tag gives soft_delete, on or off
 	omitZero, gormTag                      bool
 	autoCreate, autoUpdate                 autoTime
 	access                                 scan.Access
-	def, typeOverride, check               string
+	def, typeOverride, check, zeroValue    string
 	size                                   int
 	indexes                                []indexDecl
 	indexErr                               error
@@ -670,7 +650,7 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 		case scan.OptNotNull:
 			m.notNull = kind.Flag(o)
 		case scan.OptSoftDelete:
-			m.softDelete = kind.Flag(o)
+			m.softDelete, m.softDeleteSet = kind.Flag(o), true
 		case scan.OptDefault:
 			m.hasDef, m.def = true, o.Value
 		case scan.OptOmitZero:
@@ -707,6 +687,8 @@ func readFieldMeta(sf reflect.StructField) (fieldMeta, error) {
 				// gorm's check:<name>,<expr>; the CHECK is declared unnamed.
 				_, m.check = scan.GormCheck(o.Value)
 			}
+		case optZeroValue:
+			m.zeroValue = o.Value
 		case scan.OptNoMigrate:
 			m.noMigrate = kind.Flag(o)
 		case scan.OptIgnore:

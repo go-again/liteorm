@@ -21,9 +21,17 @@ type Post struct {
 func (Post) TableName() string { return "posts" }
 ```
 
+A field of type `gorm.DeletedAt`, the one in an embedded `gorm.Model` included, needs no tag: its type opts the model in. LiteORM knows the type by its name and doesn't depend on gorm. `soft_delete:false` on the field, `softDelete:false` in a gorm tag, makes it an ordinary column, so that `Delete` removes the row.
+
+These are schema errors, because it isn't clear what a delete should do:
+
+- two soft-delete columns in one model;
+- a `gorm.DeletedAt` with a `zeroValue:` in its tag, which marks live rows with a time instead of `NULL`;
+- another type that changes gorm's queries or deletes, through a `QueryClauses` or `DeleteClauses` method, such as the numeric `DeletedAt` of `gorm.io/plugin/soft_delete`. With `soft_delete:false` it is an ordinary column, and the conditions on it are yours to write.
+
 In JSON a `*time.Time` is `null` or the time, while a `sql.NullTime` is an object with the fields `Time` and `Valid`, so prefer the pointer in a model you marshal.
 
-That single tag changes the behavior of `Delete`, of every read on the model's repository, and of every eager load that targets the model.
+That single field changes the behavior of `Delete`, of every read on the model's repository, and of every eager load that targets the model.
 
 ## Deleting and the default scope
 
@@ -63,6 +71,8 @@ live, _ := posts.Find(ctx)                   // live only
 withDel, _ := posts.IncludeDeleted().Find(ctx) // live + deleted
 onlyDel, _ := posts.OnlyDeleted().Find(ctx)    // deleted only
 ```
+
+The scopes belong to the repository. The [`query`](query.md) front-end applies none: `query.Select[Post](db)` returns deleted rows with the live ones, unless you add `Filter(query.Col[time.Time]("deleted_at").IsNull())`.
 
 Naming the scope explicitly — rather than burying it in a flag or a double negative — keeps the intent of each read obvious at the call site.
 

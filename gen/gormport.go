@@ -1272,7 +1272,7 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 			notes = append(notes, permNote)
 		}
 	}
-	if softDelete {
+	if softDelete && !off[scan.OptSoftDelete] {
 		addKey(scan.OptSoftDelete)
 	}
 	if column == "" {
@@ -1617,7 +1617,8 @@ func collectTypes(files []*ast.File) *typeDecls {
 
 // softDeleteColumn returns the soft-delete column of st, its own or that of a struct
 // flattened into it, or "": a gorm.DeletedAt field, that of gorm.Model, or a field tagged
-// soft_delete. seen ends embedding cycles.
+// soft_delete. The option turned off makes a gorm.DeletedAt an ordinary column. seen ends
+// embedding cycles.
 func (d *typeDecls) softDeleteColumn(st *ast.StructType, seen map[string]bool) string {
 	for _, f := range st.Fields.List {
 		if fieldUse(f) == useEmbedded {
@@ -1640,13 +1641,17 @@ func (d *typeDecls) softDeleteColumn(st *ast.StructType, seen map[string]bool) s
 			case scan.OptColumn:
 				col = e.value
 			case scan.OptSoftDelete:
-				soft = soft || e.on()
+				soft = e.on()
 			}
 		}
 		if orm, ok := tagLookup(f, scan.TagORM); ok {
 			name, opts := scan.ParseList(orm)
 			col = cmp.Or(name, col)
-			soft = soft || slices.ContainsFunc(scan.ParseOptions(opts), func(o scan.Option) bool { return o.Key == scan.OptSoftDelete })
+			for _, o := range scan.ParseOptions(opts) {
+				if o.Key == scan.OptSoftDelete {
+					soft = o.On()
+				}
+			}
 		}
 		if soft && !gormSkips(entries) {
 			return cmp.Or(col, scan.GormNaming.Column(f.Names[0].Name))
