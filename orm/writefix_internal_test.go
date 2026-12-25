@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -299,6 +300,93 @@ func TestLinkStatements(t *testing.T) {
 			if len(rec.stmts) != 1 || !strings.Contains(rec.stmts[0], c.link) {
 				t.Errorf("Detach ran %q, want one with %q", rec.stmts, c.link)
 			}
+		})
+	}
+}
+
+type reOwner struct {
+	ID    int64
+	Notes []reNote `orm:"polymorphic:Owner"`
+}
+
+type reNote struct {
+	ID        int64
+	OwnerID   *int64
+	OwnerType string
+}
+
+func (reOwner) TableName() string { return "re_owners" }
+func (reNote) TableName() string  { return "re_notes" }
+
+// TestReplaceStatements: Replace locks a link where the dialect can, detaches what is
+// not in the list and links what isn't linked, and writes no other row.
+func TestReplaceStatements(t *testing.T) {
+	ctx := t.Context()
+	for _, c := range []struct {
+		d                 dialect.Dialect
+		tags, items, poly []string
+	}{
+		{sqlgen.SQLite, []string{
+			`SELECT "as_tag_id" FROM "as_owner_tags" WHERE "as_owner_id" = ? AND "as_tag_id" IS NOT NULL`,
+			`DELETE FROM "as_owner_tags" WHERE "as_owner_id" = ? AND "as_tag_id" NOT IN (?, ?)`,
+			`INSERT INTO "as_owner_tags" ("as_owner_id", "as_tag_id") VALUES (?, ?), (?, ?) ON CONFLICT ("as_owner_id", "as_tag_id") DO NOTHING`,
+		}, []string{
+			`UPDATE "as_items" SET "as_owner_id" = ? WHERE "as_owner_id" = ? AND "id" NOT IN (?)`,
+			`UPDATE "as_items" SET "as_owner_id" = ? WHERE ("as_owner_id" IS NULL OR "as_owner_id" <> ?) AND "id" IN (?)`,
+		}, []string{
+			`UPDATE "re_notes" SET "owner_id" = ?, "owner_type" = ? WHERE "owner_id" = ? AND "owner_type" = ? AND "id" NOT IN (?)`,
+			`UPDATE "re_notes" SET "owner_id" = ?, "owner_type" = ? WHERE ("owner_id" IS NULL OR "owner_id" <> ? OR "owner_type" IS NULL OR "owner_type" <> ?) AND "id" IN (?)`,
+		}},
+		{sqlgen.Postgres, []string{
+			`SELECT "as_tag_id" FROM "as_owner_tags" WHERE "as_owner_id" = $1 AND "as_tag_id" IS NOT NULL FOR UPDATE`,
+			`DELETE FROM "as_owner_tags" WHERE "as_owner_id" = $1 AND "as_tag_id" NOT IN ($2, $3)`,
+			`INSERT INTO "as_owner_tags" ("as_owner_id", "as_tag_id") VALUES ($1, $2), ($3, $4) ON CONFLICT ("as_owner_id", "as_tag_id") DO NOTHING`,
+		}, []string{
+			`SELECT 1 FROM "as_items" WHERE "as_owner_id" = $1 LIMIT 1 FOR UPDATE`,
+			`UPDATE "as_items" SET "as_owner_id" = $1 WHERE "as_owner_id" = $2 AND "id" NOT IN ($3)`,
+			`UPDATE "as_items" SET "as_owner_id" = $1 WHERE ("as_owner_id" IS NULL OR "as_owner_id" <> $2) AND "id" IN ($3)`,
+		}, nil},
+		{sqlgen.MSSQL, []string{
+			`SELECT [as_tag_id] FROM [as_owner_tags] WITH (UPDLOCK, ROWLOCK) WHERE [as_owner_id] = @p1 AND [as_tag_id] IS NOT NULL`,
+			`DELETE FROM [as_owner_tags] WHERE [as_owner_id] = @p1 AND [as_tag_id] NOT IN (@p2, @p3)`,
+			`MERGE `, `MERGE `,
+		}, nil, nil},
+	} {
+		t.Run(c.d.Name(), func(t *testing.T) {
+			check := func(what string, want []string, run func(*recordSession) error) {
+				t.Helper()
+				if want == nil {
+					return
+				}
+				rec := &recordSession{d: c.d}
+				if err := run(rec); err != nil {
+					t.Fatalf("%s: %v", what, err)
+				}
+				if !slices.EqualFunc(rec.stmts, want, strings.HasPrefix) {
+					t.Errorf("%s ran\n%s\nwant\n%s", what, strings.Join(rec.stmts, "\n"), strings.Join(want, "\n"))
+				}
+			}
+			check("many-to-many", c.tags, func(rec *recordSession) error {
+				a, err := Assoc[asOwner, asTag](rec, "Tags", &asOwner{ID: 1})
+				if err != nil {
+					return err
+				}
+				return a.Replace(ctx, &asTag{ID: 5}, &asTag{ID: 6})
+			})
+			check("has-many", c.items, func(rec *recordSession) error {
+				a, err := Assoc[asOwner, asItem](rec, "Items", &asOwner{ID: 1})
+				if err != nil {
+					return err
+				}
+				return a.Replace(ctx, &asItem{ID: 5})
+			})
+			check("polymorphic", c.poly, func(rec *recordSession) error {
+				a, err := Assoc[reOwner, reNote](rec, "Notes", &reOwner{ID: 1})
+				if err != nil {
+					return err
+				}
+				return a.Replace(ctx, &reNote{ID: 5})
+			})
 		})
 	}
 }

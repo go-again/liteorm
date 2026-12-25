@@ -313,7 +313,9 @@ func (a *Association[P, C]) Append(ctx context.Context, targets ...*C) error {
 	return a.link(ctx, "Append", targets)
 }
 
-func (a *Association[P, C]) link(ctx context.Context, op string, targets []*C) error {
+// link links targets to the owner for op. For has-many and has-one, where picks the
+// target rows it writes, besides their keys.
+func (a *Association[P, C]) link(ctx context.Context, op string, targets []*C, where ...sqlgen.Expr) error {
 	if len(targets) == 0 {
 		return nil
 	}
@@ -330,7 +332,11 @@ func (a *Association[P, C]) link(ctx context.Context, op string, targets []*C) e
 	if err != nil {
 		return err
 	}
-	size := inListChunk(len(set))
+	extra := len(set)
+	for _, e := range where {
+		extra += len(e.Args)
+	}
+	size := inListChunk(extra)
 	if pkVals, err = scan.KeysOf(d, a.cs.Type, a.cs.PK.Column, pkVals); err != nil {
 		return err
 	}
@@ -339,7 +345,7 @@ func (a *Association[P, C]) link(ctx context.Context, op string, targets []*C) e
 			up := sqlgen.Update{
 				Table: a.cs.Table,
 				Set:   set,
-				Where: []sqlgen.Expr{{SQL: inClause(d, a.cs.PK.Column, len(chunk)), Args: chunk}},
+				Where: append(slices.Clone(where), sqlgen.Expr{SQL: inClause(d, a.cs.PK.Column, len(chunk)), Args: chunk}),
 			}
 			q, args, err := up.Build(d)
 			if err != nil {
@@ -430,66 +436,12 @@ func (a *Association[P, C]) Clear(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	d := a.sess.Dialect()
-	if a.rel.Kind == RelManyToMany {
-		owners, _, err := storedLink[P, C](d, a.rel, ownerKey, nil)
-		if err != nil {
-			return err
-		}
-		del := sqlgen.Delete{
-			Table: a.rel.JoinTable,
-			Where: []sqlgen.Expr{{SQL: a.qi(a.rel.OwnerFK) + " = ?", Args: owners}},
-		}
-		q, args, err := del.Build(d)
-		if err != nil {
-			return err
-		}
-		_, err = a.sess.ExecContext(ctx, q, args...)
-		return err
-	}
-	owned, err := a.ownerWhere(ownerKey)
+	rows, err := a.linkRows(ownerKey)
 	if err != nil {
 		return err
 	}
-	set, err := a.storedSet(a.detachSet())
-	if err != nil {
-		return err
-	}
-	up := sqlgen.Update{Table: a.cs.Table, Set: set, Where: []sqlgen.Expr{owned}}
-	q, args, err := up.Build(d)
-	if err != nil {
-		return err
-	}
-	_, err = a.sess.ExecContext(ctx, q, args...)
+	_, err = a.unlink(ctx, rows)
 	return err
-}
-
-// Replace clears the association and then appends targets — the set becomes
-// exactly targets. A nil or zero-key owner or target is an error returned before the
-// association is cleared. On a *liteorm.DB session it runs the clear and the
-// append in one transaction, so a failed append leaves the original links in
-// place. On any other session, such as a transaction, it runs on that session as
-// is, and the enclosing transaction decides what a failure undoes.
-func (a *Association[P, C]) Replace(ctx context.Context, targets ...*C) error {
-	db, ok := a.sess.(*liteorm.DB)
-	if !ok {
-		return a.replace(ctx, targets)
-	}
-	return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
-		inTx := *a
-		inTx.sess = tx
-		return inTx.replace(ctx, targets)
-	})
-}
-
-func (a *Association[P, C]) replace(ctx context.Context, targets []*C) error {
-	if _, _, err := a.linkTargets("Replace", targets); err != nil {
-		return err
-	}
-	if err := a.Clear(ctx); err != nil {
-		return err
-	}
-	return a.link(ctx, "Replace", targets)
 }
 
 // Count returns how many targets are currently linked to the owner. When the

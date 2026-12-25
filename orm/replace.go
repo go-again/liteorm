@@ -1,0 +1,270 @@
+package orm
+
+import (
+	"context"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+
+	liteorm "liteorm.org"
+	"liteorm.org/dialect"
+	"liteorm.org/internal/scan"
+	"liteorm.org/internal/sqlgen"
+)
+
+// Replace makes targets the owner's whole set: it detaches the linked targets that
+// aren't in it, as Delete does, and links the missing ones, as Append does. A target
+// that is linked and stays is not written, so the other columns of its row in a
+// many-to-many join table keep their values, and a has-many foreign key that is NOT
+// NULL is no obstacle until a target has to be detached. The database compares the
+// keys, by the collation of their column. Without targets it is Clear.
+//
+// A nil or zero-key owner or target is an error returned before anything is
+// written. On a *liteorm.DB session Replace runs in one transaction, so a failed one
+// leaves the original links in place. On any other session, such as a transaction, it
+// runs on that session as is, and the enclosing transaction decides what a failure
+// undoes.
+//
+// On a dialect with row locks it locks links of the owner first, so that Replace calls
+// for one owner take turns and the set of the last one remains. For an owner without
+// links there is nothing to lock, and two calls at once may leave the targets of both.
+// MySQL may fail one of several calls for an owner with liteorm.ErrDeadlock.
+func (a *Association[P, C]) Replace(ctx context.Context, targets ...*C) error {
+	return atomically(ctx, a.sess, true, func(sess liteorm.Session) error {
+		on := *a
+		on.sess = sess
+		return on.replace(ctx, targets)
+	})
+}
+
+func (a *Association[P, C]) replace(ctx context.Context, targets []*C) error {
+	ownerKey, keys, err := a.linkTargets("Replace", targets)
+	if err != nil {
+		return err
+	}
+	if len(targets) == 0 {
+		return a.Clear(ctx)
+	}
+	rows, err := a.linkRows(ownerKey)
+	if err != nil {
+		return err
+	}
+	if keys, err = scan.KeysOf(a.sess.Dialect(), a.cs.Type, rows.field.Column, keys); err != nil {
+		return err
+	}
+	// The first statement makes a Replace on the owner that begins before this one's
+	// transaction ends wait, on a dialect with row locks. Without it, two calls that each
+	// keep what the other detaches would wait for each other. What it reads can be of
+	// before the wait on Postgres, so the statements after it don't rely on it.
+	if a.rel.Kind == RelManyToMany {
+		linked, err := a.linkedKeys(ctx, rows, sqlgen.Expr{SQL: a.qi(rows.key) + " IS NOT NULL"})
+		if err != nil {
+			return err
+		}
+		missing, err := a.without(targets, rows.field, linked)
+		if err != nil {
+			return err
+		}
+		if err := a.unlinkOthers(ctx, rows, keys); err != nil {
+			return err
+		}
+		return a.link(ctx, "Replace", missing)
+	}
+	if err := a.lockOne(ctx, rows); err != nil {
+		return err
+	}
+	if err := a.unlinkOthers(ctx, rows, keys); err != nil {
+		return err
+	}
+	unlinked, err := a.unlinkedWhere(ownerKey)
+	if err != nil {
+		return err
+	}
+	return a.link(ctx, "Replace", targets, unlinked)
+}
+
+// linkRows are the rows that link an owner to its targets: those of the join table for
+// many-to-many, and the targets' own rows otherwise.
+type linkRows struct {
+	table string
+	key   string      // the column with the target's key
+	field *Field      // the target's field that key holds the value of
+	owned sqlgen.Expr // the condition that a row is the owner's
+}
+
+func (a *Association[P, C]) linkRows(ownerKey any) (linkRows, error) {
+	if a.rel.Kind != RelManyToMany {
+		owned, err := a.ownerWhere(ownerKey)
+		return linkRows{table: a.cs.Table, key: a.cs.PK.Column, field: a.cs.PK, owned: owned}, err
+	}
+	owners, _, err := storedLink[P, C](a.sess.Dialect(), a.rel, ownerKey, nil)
+	return linkRows{
+		table: a.rel.JoinTable, key: a.rel.TargetFK, field: a.cs.fieldByColumn(a.rel.TargetKey),
+		owned: sqlgen.Expr{SQL: a.qi(a.rel.OwnerFK) + " = ?", Args: owners},
+	}, err
+}
+
+// unlink breaks the owner's links among rows that where picks, all of them without one,
+// and returns how many it broke: it deletes the rows of a join table, and sets the
+// foreign key NULL otherwise.
+func (a *Association[P, C]) unlink(ctx context.Context, rows linkRows, where ...sqlgen.Expr) (int64, error) {
+	where = append([]sqlgen.Expr{rows.owned}, where...)
+	var (
+		q    string
+		args []any
+		err  error
+	)
+	if a.rel.Kind == RelManyToMany {
+		q, args, err = sqlgen.Delete{Table: rows.table, Where: where}.Build(a.sess.Dialect())
+	} else {
+		var set []sqlgen.SetClause
+		if set, err = a.storedSet(a.detachSet()); err != nil {
+			return 0, err
+		}
+		q, args, err = sqlgen.Update{Table: rows.table, Set: set, Where: where}.Build(a.sess.Dialect())
+	}
+	if err != nil {
+		return 0, err
+	}
+	res, err := a.sess.ExecContext(ctx, q, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected(), nil
+}
+
+// unlinkOthers breaks the owner's links to targets that aren't among keys, which are as
+// the column stores them.
+func (a *Association[P, C]) unlinkOthers(ctx context.Context, rows linkRows, keys []any) error {
+	d := a.sess.Dialect()
+	size := inListChunk(len(rows.owned.Args) + len(a.detachSet()))
+	if len(keys) <= size {
+		_, err := a.unlink(ctx, rows, sqlgen.Expr{SQL: inList(a.qi(rows.key)+" NOT", len(keys)), Args: keys})
+		return err
+	}
+	// NOT IN can't be split over several statements, so the keys to unlink are those
+	// that no part of the list finds. Every key compared here was read from the column,
+	// so two are equal when they are the same row's.
+	linked, err := a.linkedKeys(ctx, rows, sqlgen.Expr{SQL: a.qi(rows.key) + " IS NOT NULL"})
+	if err != nil {
+		return err
+	}
+	for chunk := range slices.Chunk(keys, size) {
+		kept, err := a.linkedKeys(ctx, rows, sqlgen.Expr{SQL: inClause(d, rows.key, len(chunk)), Args: chunk})
+		if err != nil {
+			return err
+		}
+		for k := range kept {
+			delete(linked, k)
+		}
+	}
+	surplus, err := scan.KeysOf(d, a.cs.Type, rows.field.Column, slices.Collect(maps.Values(linked)))
+	if err != nil {
+		return err
+	}
+	var unlinked int64
+	for chunk := range slices.Chunk(surplus, size) {
+		n, err := a.unlink(ctx, rows, sqlgen.Expr{SQL: inClause(d, rows.key, len(chunk)), Args: chunk})
+		if err != nil {
+			return err
+		}
+		unlinked += n
+	}
+	if unlinked < int64(len(surplus)) {
+		// A stored key that is not what its own value is written as isn't found by it.
+		// Unlinking every row leaves the right set all the same.
+		_, err = a.unlink(ctx, rows)
+	}
+	return err
+}
+
+// lockOne locks one of rows on a dialect with row locks, the one every call finds first.
+func (a *Association[P, C]) lockOne(ctx context.Context, rows linkRows) error {
+	if !a.sess.Dialect().Features().Has(dialect.FeatRowLocking) {
+		return nil
+	}
+	first := sqlgen.Select{Table: rows.table, Projection: []string{"1"}, Where: []sqlgen.Expr{rows.owned}, HasLimit: true, Limit: 1}
+	return a.eachLocked(ctx, first, func(liteorm.Rows) error { return nil })
+}
+
+// without returns the targets whose key f isn't among keys, each once. One that only the
+// database holds equal to a key there is in the result: the insert finds that link by the
+// unique key of the join table.
+func (a *Association[P, C]) without(targets []*C, f *Field, keys map[any]any) ([]*C, error) {
+	norm := storedKey(a.cs, f)
+	seen := maps.Clone(keys)
+	var out []*C
+	for _, t := range targets {
+		k, err := norm(reflect.ValueOf(t).Elem().FieldByIndex(f.Index))
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := seen[k]; !ok {
+			seen[k] = nil
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+// linkedKeys returns the targets' keys in the owner's rows that where picks, by their
+// comparable form.
+func (a *Association[P, C]) linkedKeys(ctx context.Context, rows linkRows, where sqlgen.Expr) (map[any]any, error) {
+	norm := storedKey(a.cs, rows.field)
+	keys := map[any]any{}
+	sel := sqlgen.Select{Table: rows.table, Projection: []string{a.qi(rows.key)}, Where: []sqlgen.Expr{rows.owned, where}}
+	err := a.eachLocked(ctx, sel, func(row liteorm.Rows) error {
+		v := reflect.New(rows.field.goType).Elem()
+		if err := row.Scan(scan.KeyDest(a.cs.Type, rows.field.Column, v)); err != nil {
+			return err
+		}
+		k, err := norm(v)
+		keys[k] = v.Interface()
+		return err
+	})
+	return keys, err
+}
+
+// eachLocked calls fn for each row of sel, with the row locked on a dialect with row
+// locks. A locking read also sees the rows of now where a plain one, in a transaction
+// that has read before, doesn't.
+func (a *Association[P, C]) eachLocked(ctx context.Context, sel sqlgen.Select, fn func(liteorm.Rows) error) error {
+	d := a.sess.Dialect()
+	if d.Features().Has(dialect.FeatRowLocking) {
+		sel.Lock = &sqlgen.Lock{Strength: sqlgen.LockUpdate}
+	}
+	q, args, err := sel.Build(d)
+	if err != nil {
+		return err
+	}
+	rows, err := a.sess.QueryContext(ctx, q, args...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		if err := fn(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// unlinkedWhere returns the condition that a target's row doesn't point at the owner:
+// the opposite of ownerWhere, a NULL foreign key included.
+func (a *Association[P, C]) unlinkedWhere(ownerKey any) (sqlgen.Expr, error) {
+	set, err := a.storedSet(a.linkColumns(ownerKey))
+	if err != nil {
+		return sqlgen.Expr{}, err
+	}
+	var e sqlgen.Expr
+	terms := make([]string, len(set))
+	for i, c := range set {
+		col := a.qi(c.Column)
+		terms[i] = col + " IS NULL OR " + col + " <> ?"
+		e.Args = append(e.Args, c.Arg)
+	}
+	e.SQL = "(" + strings.Join(terms, " OR ") + ")"
+	return e, nil
+}
