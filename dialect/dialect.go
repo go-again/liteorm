@@ -310,6 +310,29 @@ type Field struct {
 	NoZone        bool   // a time column holds the wall clock of some zone, so its type must have none
 }
 
+// ColumnTyper is implemented by a Go type that names the column type its values are
+// stored in, such as a type kept as JSON on a server that has the type. The method is
+// called on the zero value and must always return the same. It counts for a field of the
+// type, a pointer to it or a sql.Null of it. A `type:` option and a codec on the field
+// come first.
+//
+//	func (Tags) ColumnTypes() dialect.ColumnTypes {
+//		return dialect.ColumnTypes{Postgres: "JSONB", MySQL: "JSON"}
+//	}
+type ColumnTyper interface {
+	ColumnTypes() ColumnTypes
+}
+
+// ColumnTypes is a SQL column type for each database, written as in a `type:` option. An
+// empty one leaves the choice to LiteORM, and so does a dialect that isn't one of LiteORM's
+// own.
+type ColumnTypes struct {
+	SQLite    string
+	Postgres  string
+	MySQL     string // MySQL and MariaDB
+	SQLServer string
+}
+
 // Introspector is implemented by dialects that can describe an existing table's
 // columns. ColumnsQuery returns SQL yielding rows of (name, type), in table order,
 // for the table an unqualified reference to that name resolves to; a table of the

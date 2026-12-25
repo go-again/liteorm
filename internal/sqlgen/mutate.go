@@ -517,9 +517,8 @@ func appendOutputSelect(b []byte, d dialect.Dialect, cols []string, name string)
 
 // OutputColumnType returns the SQL type of a column of the table variable that
 // an UPDATE or DELETE on an OUTPUT dialect collects its returned rows in, for a
-// column whose stored values have the canonical Go type goType (scan.ColumnGoType
-// of scan.StorageType, which for a field with a codec is the codec's storage
-// type rather than the field's). Fixed-size values
+// column whose stored values have the canonical Go type goType (see
+// scan.StorageType). Fixed-size values
 // take the dialect's column type for goType. Text, and any other Go type, take
 // NVARCHAR(MAX), so a returned value is never cut to a default string length
 // whatever the declared size of its column.

@@ -157,18 +157,31 @@ func (c ColumnField) NotArrayOf(elem reflect.Type) string {
 func isList(t reflect.Type) bool { return t.Kind() == reflect.Slice || t.Kind() == reflect.Array }
 
 // argKind returns the kind d gives the field's values, by the column type the
-// field declares, else by whether its column stores bytes.
+// field declares, else by whether its column stores bytes, or text that comes as bytes.
 func (f *field) argKind(d dialect.Dialect) typedarg.Kind {
 	t, ok := d.(typedarg.Typer)
-	switch {
-	case !ok:
+	if !ok {
 		return typedarg.None
-	case f.sqlType != "":
-		return t.ArgKind(f.sqlType)
+	}
+	sqlType := f.declaredType(d)
+	switch {
+	case sqlType != "":
+		return t.ArgKind(sqlType)
 	case goclass.Of(f.columnGoType()) == goclass.Bytes:
 		return typedarg.Binary
+	case f.textBytes || f.codec != nil && goclass.Of(f.columnGoType()) == goclass.Text:
+		return typedarg.NVarChar
 	}
 	return typedarg.None
+}
+
+// declaredType returns the SQL type of the field's column on d, by the field's tag, else
+// by the field's Go type; "" when neither names one.
+func (f *field) declaredType(d dialect.Dialect) string {
+	if f.named {
+		return NamedColumnType(d, f.typ)
+	}
+	return f.sqlType
 }
 
 // columnGoType returns the canonical Go type name that decides the type of the
@@ -182,7 +195,7 @@ func (f *field) columnGoType() string {
 
 // marks reports whether argKind may return anything but None for the field.
 func (f *field) marks() bool {
-	return f.sqlType != "" || f.codec != nil || goclass.Of(f.goType) == goclass.Bytes
+	return f.sqlType != "" || f.named || f.textBytes || f.codec != nil || goclass.Of(f.goType) == goclass.Bytes
 }
 
 // mark returns v marked for the type of f's column (see argKind) and, for a field

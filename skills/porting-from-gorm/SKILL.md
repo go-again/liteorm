@@ -79,6 +79,7 @@ Tag translation (a sample):
 | `not null` | `notnull` |
 | `default:v` | `default:v,omitzero`: an insert stores the default for a zero value and reads it back into the field, as gorm does (a kept gorm tag does the same; `omitzero:false` turns it off) |
 | `size:n` / `type:t` / `check:e` | `size:n` / `type:t` / `check:e` (`size:max` or a negative size = no limit, any other non-integer is a schema error, in either tag; no `size:` = 255 characters on MySQL and SQL Server, where gorm has no limit; the porter's notes list such fields; on a `[]byte` `size:n` is `VARBINARY(n)` on MySQL as in gorm, and on SQL Server, where gorm makes `VARBINARY(MAX)`); `type:bytes`/`string`/`uint` give the column type of a `[]byte`/`string`/unsigned field as in gorm, while `type:int`/`float`/`bool`/`time` are taken as SQL types: drop them |
+| a Go type with `GormDBDataType` (`datatypes.JSON`, …) | the method isn't called; the column follows what `Value` returns (text for JSON), and `AutoMigrate` logs a warning when it creates such a column. Name the type with `type:`, or with a `ColumnTypes()` method on a type of your own. Existing tables work as they are |
 | `<-:false` / `->` (read-only) | `readonly` |
 | `->:false;<-` (not read) | `writeonly` |
 | `->:false` alone (gorm neither reads nor writes it) | `readonly,writeonly`, with a note |

@@ -82,7 +82,7 @@ func TestAutoTimeOfOwnTypes(t *testing.T) {
 		column           string
 	}{
 		{reflect.TypeFor[byName](), true, true, "time.Time"},
-		{reflect.TypeFor[notByName](), false, true, "struct"},
+		{reflect.TypeFor[notByName](), false, true, "string"},
 	} {
 		s, err := SchemaOfType(c.typ)
 		if err != nil {

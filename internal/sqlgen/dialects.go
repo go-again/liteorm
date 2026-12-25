@@ -182,8 +182,12 @@ func (sqliteDialect) Features() dialect.Feature {
 func (sqliteDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (sqliteDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '"', '"', ident) }
 func (sqliteDialect) ColumnType(f *dialect.Field) string       { return sqliteTypes.columnType(f) }
-func (sqliteDialect) AutoIncrement(*dialect.Field) string      { return "AUTOINCREMENT" }
-func (sqliteDialect) DefaultSchema() string                    { return "main" }
+
+// ChooseColumnType returns the type of types for this database.
+func (sqliteDialect) ChooseColumnType(types dialect.ColumnTypes) string { return types.SQLite }
+
+func (sqliteDialect) AutoIncrement(*dialect.Field) string { return "AUTOINCREMENT" }
+func (sqliteDialect) DefaultSchema() string               { return "main" }
 func (sqliteDialect) ColumnsQuery(table string) string {
 	return "SELECT name, type FROM pragma_table_info(" + sqlLit(table) + ")"
 }
@@ -521,7 +525,11 @@ func (postgresDialect) AppendPlaceholder(b []byte, n int) []byte {
 func (postgresDialect) QuoteIdent(b []byte, ident string) []byte {
 	return quoteWith(b, '"', '"', ident)
 }
-func (postgresDialect) ColumnType(f *dialect.Field) string  { return postgresType(f) }
+func (postgresDialect) ColumnType(f *dialect.Field) string { return postgresType(f) }
+
+// ChooseColumnType returns the type of types for this database.
+func (postgresDialect) ChooseColumnType(types dialect.ColumnTypes) string { return types.Postgres }
+
 func (postgresDialect) AutoIncrement(*dialect.Field) string { return "" } // SERIAL/IDENTITY via ColumnType
 func (postgresDialect) DefaultSchema() string               { return "public" }
 
@@ -703,8 +711,12 @@ func (d mysqlDialect) Features() dialect.Feature {
 func (mysqlDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
 func (mysqlDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '`', '`', ident) }
 func (mysqlDialect) ColumnType(f *dialect.Field) string       { return mysqlTypes.columnType(f) }
-func (mysqlDialect) AutoIncrement(*dialect.Field) string      { return "AUTO_INCREMENT" }
-func (mysqlDialect) DefaultSchema() string                    { return "" }
+
+// ChooseColumnType returns the type of types for this database.
+func (mysqlDialect) ChooseColumnType(types dialect.ColumnTypes) string { return types.MySQL }
+
+func (mysqlDialect) AutoIncrement(*dialect.Field) string { return "AUTO_INCREMENT" }
+func (mysqlDialect) DefaultSchema() string               { return "" }
 
 // ColumnsQuery reports each column's data_type, with the fractional-seconds
 // precision appended to a DATETIME, TIMESTAMP or TIME that has one
@@ -912,8 +924,12 @@ func (mssqlDialect) AppendPlaceholder(b []byte, n int) []byte {
 }
 func (mssqlDialect) QuoteIdent(b []byte, ident string) []byte { return quoteWith(b, '[', ']', ident) }
 func (mssqlDialect) ColumnType(f *dialect.Field) string       { return mssqlTypes.columnType(f) }
-func (mssqlDialect) AutoIncrement(*dialect.Field) string      { return "IDENTITY(1,1)" }
-func (mssqlDialect) DefaultSchema() string                    { return "dbo" }
+
+// ChooseColumnType returns the type of types for this database.
+func (mssqlDialect) ChooseColumnType(types dialect.ColumnTypes) string { return types.SQLServer }
+
+func (mssqlDialect) AutoIncrement(*dialect.Field) string { return "IDENTITY(1,1)" }
+func (mssqlDialect) DefaultSchema() string               { return "dbo" }
 
 // mssqlObject is the OBJECT_ID argument that resolves table, a one-part name in
 // the default schema: QUOTENAME brackets it, so a dot, hyphen or space in the

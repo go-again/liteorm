@@ -81,7 +81,7 @@ func insertMarked(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, 
 	c := *ins.OnConflict
 	// Above any key a table counts up to, and not those of another statement.
 	mark := int64(1)<<61 + rand.Int64N(1<<61)
-	c.Marks = &sqlgen.SkipMarks{Column: markColumn(t, ins), Stored: mark, Skipped: mark - 1}
+	c.Marks = &sqlgen.SkipMarks{Column: markColumn(d, t, ins), Stored: mark, Skipped: mark - 1}
 	ins.OnConflict = &c
 	if len(ins.Columns) == 0 {
 		c.Marks = nil // Build says what is wrong
@@ -145,10 +145,10 @@ func lastInsertID(ctx context.Context, sess liteorm.Session) (int64, error) {
 // conflict column, or any one when there is none. A TIMESTAMP goes through the time zone
 // of the connection when it is assigned to itself, and could change, so a time is the
 // last choice.
-func markColumn(t reflect.Type, ins sqlgen.Insert) string {
+func markColumn(d dialect.Dialect, t reflect.Type, ins sqlgen.Insert) string {
 	cols := slices.Concat(ins.OnConflict.Columns, ins.Columns)
 	for _, c := range cols {
-		if typ, _, ok := scan.StorageTypeOf(t, c); ok && goclass.Of(scan.ColumnGoType(typ)) != goclass.Time {
+		if stored, _, ok := scan.StorageTypeOf(d, t, c); ok && goclass.Of(stored) != goclass.Time {
 			return c
 		}
 	}
@@ -375,8 +375,8 @@ func setReturning(t reflect.Type, ins *sqlgen.Insert, d dialect.Dialect, cols []
 		return
 	}
 	for _, c := range cols {
-		stored, _, _ := scan.StorageTypeOf(t, c)
-		ins.ReturningTypes = append(ins.ReturningTypes, sqlgen.OutputColumnType(d, scan.ColumnGoType(stored)))
+		stored, _, _ := scan.StorageTypeOf(d, t, c)
+		ins.ReturningTypes = append(ins.ReturningTypes, sqlgen.OutputColumnType(d, stored))
 	}
 }
 

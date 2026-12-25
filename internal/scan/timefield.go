@@ -74,12 +74,3 @@ func StoresTime(t reflect.Type) bool {
 	}
 	return true
 }
-
-// ColumnGoType is GoTypeName for the type of the column that a field of type t is stored
-// in: the columns of a type defined over a time are those of the time itself.
-func ColumnGoType(t reflect.Type) string {
-	if StoresTime(t) {
-		return "time.Time"
-	}
-	return GoTypeName(t)
-}

@@ -1,9 +1,10 @@
 package scan
 
 import (
-	"reflect"
 	"testing"
 	"time"
+
+	"liteorm.org/internal/sqlgen"
 )
 
 type storageModel struct {
@@ -20,29 +21,29 @@ type storageModel struct {
 
 func TestStorageType(t *testing.T) {
 	for col, want := range map[string]struct {
-		goType  reflect.Type
+		goType  string
 		sqlType string
 	}{
-		"id":       {reflect.TypeFor[int64](), ""},
-		"name":     {reflect.TypeFor[string](), ""},
-		"data":     {reflect.TypeFor[[]byte](), ""},
-		"meta":     {reflect.TypeFor[string](), ""}, // json stores text
-		"tags":     {reflect.TypeFor[[]byte](), ""}, // gob stores bytes
-		"seen":     {reflect.TypeFor[int64](), ""},  // unixtime stores an integer
-		"ref":      {reflect.TypeFor[string](), "uniqueidentifier"},
-		"gorm_ref": {reflect.TypeFor[string](), "UNIQUEIDENTIFIER"},
-		"blob":     {reflect.TypeFor[[]byte](), "varbinary(512)"},
+		"id":       {"int64", ""},
+		"name":     {"string", ""},
+		"data":     {"[]byte", ""},
+		"meta":     {"string", ""}, // json stores text
+		"tags":     {"[]byte", ""}, // gob stores bytes
+		"seen":     {"int64", ""},  // unixtime stores an integer
+		"ref":      {"string", "uniqueidentifier"},
+		"gorm_ref": {"string", "UNIQUEIDENTIFIER"},
+		"blob":     {"[]byte", "varbinary(512)"},
 	} {
-		goType, sqlType, ok := StorageType[storageModel](col)
+		goType, sqlType, ok := StorageType[storageModel](sqlgen.SQLite, col)
 		if !ok {
 			t.Errorf("StorageType(%q): no such column", col)
 			continue
 		}
 		if goType != want.goType || sqlType != want.sqlType {
-			t.Errorf("StorageType(%q) = %v, %q; want %v, %q", col, goType, sqlType, want.goType, want.sqlType)
+			t.Errorf("StorageType(%q) = %q, %q; want %q, %q", col, goType, sqlType, want.goType, want.sqlType)
 		}
 	}
-	if _, _, ok := StorageType[storageModel]("missing"); ok {
+	if _, _, ok := StorageType[storageModel](sqlgen.SQLite, "missing"); ok {
 		t.Error("StorageType of a missing column reported ok")
 	}
 }

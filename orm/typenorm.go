@@ -13,7 +13,7 @@ func fieldTypeChanged(d dialect.Dialect, f *Field, live string) bool {
 	if !typeChanged(d, live, columnType(f, d)) {
 		return false
 	}
-	if f.sqlType != "" || goclass.Of(f.dialField.GoType) != goclass.Bytes {
+	if declaredType(f, d) != "" || goclass.Of(f.dialField.GoType) != goclass.Bytes {
 		return true
 	}
 	other := f.dialField

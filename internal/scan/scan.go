@@ -21,6 +21,7 @@ import (
 
 	"liteorm.org/codec"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/goclass"
 )
 
 // Rows is the minimal row cursor scan needs. liteorm.Rows satisfies it.
@@ -41,10 +42,14 @@ type field struct {
 	codec codec.Codec // a field codec, or nil for a plain column
 	// sqlType is the column type the field's tag declares, "" for none.
 	sqlType string
+	named   bool // the field's type names the column type (see NamedColumnType), and the tag has neither type: nor codec:
 	// goType is the canonical Go type name of what the column stores, when the field
 	// declares no SQL type; "" when that is for the codec to say.
 	goType string
-	zone   *time.Location // the zone a time column's wall clocks are in, or nil
+	// textBytes: the column stores text, which the Value method of the field's type
+	// returns as bytes, such as the output of json.Marshal.
+	textBytes bool
+	zone      *time.Location // the zone a time column's wall clocks are in, or nil
 	// access is the field's read and write permissions. A field reads never fill
 	// (orm writeonly, gorm ->:false) is left out of ReadColumns, and a value
 	// arriving for it is discarded; it stays filterable.
@@ -140,7 +145,9 @@ func buildPlan(t reflect.Type) *plan {
 			p.byDB[name] = len(p.fields)
 			p.zoned = p.zoned || ci.Zone != nil
 			f := field{index: idx, typ: ft, db: name, pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), sqlType: declaredType(sf), zone: ci.Zone, access: FieldAccess(sf)}
+			f.named = typeOption(sf) == "" && f.codec == nil && NamesColumnType(ft)
 			stored := ColumnGoType(ft)
+			f.textBytes = f.codec == nil && goclass.Of(stored) == goclass.Text && returnsBytes(ft)
 			if g, ok := GenericTypeName(typeOption(sf), stored); ok {
 				f.goType = g
 			} else if f.codec == nil {

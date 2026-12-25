@@ -49,6 +49,10 @@ func (valuerRow) TableName() string { return "valuer_rows" }
 // driver.Valuer it binds, on every backend and on every path to the driver.
 func TestValuerIsCalledOncePerArgument(t *testing.T) {
 	ctx := context.Background()
+	// The first use of a type calls Value once more, to learn what its column stores.
+	if _, err := orm.SchemaOf[valuerRow](); err != nil {
+		t.Fatal(err)
+	}
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			execAll(t, b.db, "DROP TABLE IF EXISTS valuer_rows",

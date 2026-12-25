@@ -346,6 +346,13 @@ func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg mig
 			fn(c.IndexChange)
 		}
 	}
+	for _, f := range plan.created {
+		if method := unheardGormType(f, sess.Dialect()); method != "" {
+			sess.Logger().LogAttrs(ctx, slog.LevelWarn, "orm: a column may have another type than the one its Go type names for gorm; declare it with type:, or give the Go type a ColumnTypes method",
+				slog.String("table", s.Table), slog.String("column", f.Column), slog.String("go_type", f.goType.String()),
+				slog.String("created_as", columnType(f, sess.Dialect())), slog.String("method", method))
+		}
+	}
 	// Loud error if a LOB field is present but no provisioner is registered (the
 	// dialect/sqlite/lob import is missing); a no-op for a model with no LOB
 	// fields. A provisioner works on the database handle, not in a transaction.
@@ -374,6 +381,7 @@ type schemaPlan struct {
 	refresh  []string
 	changed  []keptIndex   // superseded live indexes left in place
 	replaced []IndexChange // superseded live indexes stmts replaces
+	created  []*Field      // the columns stmts create
 }
 
 // keptIndex is a superseded live index left in place.
@@ -402,6 +410,7 @@ func planSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrat
 	}
 	if len(existing) == 0 {
 		plan.stmts = append([]string{createTableSQL(s, d, foreignKeysFor(s, cfg))}, creates...)
+		plan.created = s.Fields
 	} else if err := plan.syncTable(ctx, sess, s, existing, cfg); err != nil {
 		return plan, err
 	}
@@ -433,6 +442,7 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 	for _, f := range s.Fields {
 		if !f.NoMigrate && !have[strings.ToLower(f.Column)] {
 			p.stmts = append(p.stmts, addColumnSQL(s.Table, f, d))
+			p.created = append(p.created, f)
 			built = append(built, nil)
 		}
 	}
@@ -1194,12 +1204,30 @@ func defaultLiteral(f *Field, d dialect.Dialect) string {
 	return sqlgen.StringLiteral(d, v)
 }
 
+// declaredType returns the column type f declares on d, by its tag, else by its Go type
+// (dialect.ColumnTyper); "" when neither names one.
+func declaredType(f *Field, d dialect.Dialect) string {
+	if f.typeNamed {
+		return scan.NamedColumnType(d, f.goType)
+	}
+	return f.sqlType
+}
+
+// unheardGormType returns the gorm method by which f's Go type names a column type that f's
+// column may not have on d, or "" when it has none or something else decides the type.
+func unheardGormType(f *Field, d dialect.Dialect) string {
+	if f.NoMigrate || f.Codec != "" || declaredType(f, d) != "" {
+		return ""
+	}
+	return scan.UnheardGormType(f.goType)
+}
+
 // columnType returns f's column type on d: the declared one, else the one d has of
 // its own for the field's Go type (dialect.NativeTypeMapper), else the one of its
 // storage class.
 func columnType(f *Field, d dialect.Dialect) string {
-	if f.sqlType != "" {
-		return f.sqlType
+	if t := declaredType(f, d); t != "" {
+		return t
 	}
 	if f.Codec == "" {
 		if t, ok := scan.NativeColumnType(d, f.goType); ok {

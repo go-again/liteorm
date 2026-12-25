@@ -19,7 +19,7 @@ func TestArgKind(t *testing.T) {
 		"datetime2": typedarg.None, "datetime2(3)": typedarg.None,
 		"date": typedarg.Date, "time": typedarg.TimeOfDay, "TIME(3)": typedarg.TimeOfDay, "datetimeoffset(2)": typedarg.Instant,
 		"varbinary(max)": typedarg.Binary, "BINARY (4)": typedarg.Binary, "image": typedarg.Binary, "rowversion": typedarg.Binary, "timestamp": typedarg.Binary,
-		"nvarchar(20)": typedarg.None, "nchar(2)": typedarg.None, "": typedarg.None,
+		"nvarchar(20)": typedarg.NVarChar, "nchar(2)": typedarg.NVarChar, "uniqueidentifier": typedarg.None, "": typedarg.None,
 	} {
 		if got := d.ArgKind(raw); got != want {
 			t.Errorf("ArgKind(%q) = %v, want %v", raw, got, want)

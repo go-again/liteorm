@@ -35,6 +35,9 @@ const (
 	// Binary is a column of bytes (BINARY, VARBINARY), which a server may refuse a
 	// NULL of another type for.
 	Binary
+	// NVarChar is a text column of two-byte characters (NCHAR, NVARCHAR, NTEXT), in
+	// which a server takes bytes for characters as they are, whatever they encode.
+	NVarChar
 )
 
 // String returns the kind's token, such as "none", "datetime" or "varchar".
@@ -54,6 +57,8 @@ func (k Kind) String() string {
 		return "instant"
 	case Binary:
 		return "binary"
+	case NVarChar:
+		return "nvarchar"
 	}
 	return "Kind(" + strconv.Itoa(int(k)) + ")"
 }
@@ -92,7 +97,8 @@ func (r Role) String() string {
 type Typer interface {
 	// ArgKind returns the kind of a column declared with sqlType, a column type
 	// as written in a model's tag or reported by the catalog. A column whose type
-	// isn't declared is Binary when it stores bytes, and None otherwise.
+	// isn't declared is Binary when it stores bytes, NVarChar when it stores text that a
+	// program may hand over as bytes, and None otherwise.
 	ArgKind(sqlType string) Kind
 }
 
@@ -119,7 +125,8 @@ func (a Arg) Value() (driver.Value, error) {
 // Mark returns v marked with k. A value the kind says nothing about is returned
 // as it is: one whose Value method fails, and one that does not bind as a string
 // (VarChar) or a time (the other kinds). So is a NULL, but that of a Binary column
-// becomes a nil []byte, which needs no mark: a NULL of the column's own type.
+// becomes a nil []byte, which needs no mark: a NULL of the column's own type. Nor do the
+// bytes for an NVarChar column, which become the string they are the text of.
 func Mark(k Kind, v any) any {
 	if k == None {
 		return v
@@ -140,6 +147,10 @@ func Mark(k Kind, v any) any {
 	case Binary:
 		if b, isBytes := dv.([]byte); isBytes || dv == nil {
 			return b
+		}
+	case NVarChar:
+		if b, isBytes := dv.([]byte); isBytes && b != nil {
+			return string(b)
 		}
 	}
 	if !ok {

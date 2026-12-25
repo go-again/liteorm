@@ -62,9 +62,6 @@ func TestTimeFields(t *testing.T) {
 		if got := StoresTime(c.typ); got != c.store {
 			t.Errorf("StoresTime(%v) = %v", c.typ, got)
 		}
-		if got := ColumnGoType(c.typ) == "time.Time"; got != c.store {
-			t.Errorf("ColumnGoType(%v) = %q", c.typ, ColumnGoType(c.typ))
-		}
 		if !c.holds {
 			continue
 		}

@@ -22,6 +22,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/codec"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/goclass"
 	"liteorm.org/internal/scan"
 )
 
@@ -101,6 +102,7 @@ type Field struct {
 	createUnit  scan.AutoTimeUnit // the unit an integer AutoCreate field is stamped in
 	updateUnit  scan.AutoTimeUnit // the unit an integer AutoUpdate field is stamped in
 	sqlType     string            // explicit type override (orm/gorm "type:"), else dialect-derived
+	typeNamed   bool              // the Go type names the column type (dialect.ColumnTyper), and no option overrides it
 	goType      reflect.Type      // the Go field's type
 	dialField   dialect.Field
 	indexDecls  []indexDecl // index memberships from the tag, grouped by resolveIndexes
@@ -419,6 +421,14 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 	}
 	notNull := (m.notNull || ci.PK) && !m.softDelete
 	goType := scan.ColumnGoType(sf.Type)
+	if ci.Auto && goclass.Of(scan.GoTypeName(sf.Type)).Integer() {
+		goType = scan.GoTypeName(sf.Type) // the database counts the keys, whatever Value makes of them
+	}
+	size := m.size
+	if size == 0 && m.typeOverride == "" && ci.Codec == "" && scan.StoresLongText(sf.Type) {
+		size = -1
+	}
+	named := m.typeOverride == "" && ci.Codec == "" && scan.NamesColumnType(sf.Type)
 	// A codec stores its encoded representation, so the column type follows the
 	// codec's storage kind (TEXT/BLOB/INTEGER), not the Go field's type — unless
 	// an explicit `type:` override is given. An unknown codec is caught by
@@ -445,6 +455,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		NoMigrate:  m.noMigrate,
 		Codec:      ci.Codec,
 		sqlType:    m.typeOverride,
+		typeNamed:  named,
 		goType:     sf.Type,
 		indexDecls: m.indexes,
 		idxErr:     m.indexErr,
@@ -452,7 +463,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		untagged:   untagged(sf),
 		dialField: dialect.Field{
 			Name: col, GoType: goType, PrimaryKey: ci.PK,
-			AutoIncrement: ci.Auto, Nullable: !notNull, Size: m.size, NoZone: ci.Zone != nil,
+			AutoIncrement: ci.Auto, Nullable: !notNull, Size: size, NoZone: ci.Zone != nil,
 		},
 	}
 	switch {

@@ -51,7 +51,8 @@ func (mssqlDialect) CanonicalColumnType(raw string) (string, bool) {
 // the column's, given only their Go type: a time as DATETIMEOFFSET, and a string
 // as NVARCHAR. DATETIMEOFFSET is among them because a time that is compared may
 // go as a DATETIME2, and the types of bytes because a NULL goes as NVARCHAR, which
-// the server converts to any type but these.
+// the server converts to any type but these. The types of two-byte text are because
+// the server takes bytes for the characters themselves.
 func (mssqlDialect) ArgKind(sqlType string) typedarg.Kind {
 	return mssqlArgKinds[typeName(sqlType)]
 }
@@ -64,6 +65,8 @@ var mssqlArgKinds = map[string]typedarg.Kind{
 	"text": typedarg.VarChar,
 	"date": typedarg.Date, "time": typedarg.TimeOfDay, "datetimeoffset": typedarg.Instant,
 	"binary": typedarg.Binary, "varbinary": typedarg.Binary, "binary varying": typedarg.Binary,
+	"nvarchar": typedarg.NVarChar, "nchar": typedarg.NVarChar, "ntext": typedarg.NVarChar,
+	"national character varying": typedarg.NVarChar, "national char varying": typedarg.NVarChar,
 	"image": typedarg.Binary, "rowversion": typedarg.Binary, "timestamp": typedarg.Binary,
 }
 

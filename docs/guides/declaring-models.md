@@ -36,7 +36,40 @@ A field reads a `NULL` only when its Go type can hold one: a pointer, a slice, a
 
 A `bool` field also reads a column that isn't a boolean, which old databases often have. A number is true when it is not zero, a `BIT(1)` or a byte of 0 or 1 likewise, and text is read as Go's `strconv.ParseBool` does: `t`, `T`, `TRUE`, `true`, `True` and `1` are true, the same forms of false and `0` are false. Any other text, an empty one included, is an error that quotes it.
 
-A field of a type defined over `time.Time` or `sql.NullTime` gets a time column, as the time itself does, unless its zero value is stored as something else, such as text; `type:` names another type.
+## The type of a column
+
+[`AutoMigrate`](migrations.md) picks the SQL type of a column from the first of these that says something:
+
+1. the field's `type:` option;
+2. its [codec](field-codecs.md), by what the codec stores;
+3. a `ColumnTypes` method on the field's Go type (see [below](#a-type-that-names-its-column));
+4. what the type's `Value` method returns, for a type that implements `driver.Valuer`: an amount of money kept in a struct whose `Value` returns an `int64` gets an integer column, and an integer type whose `Value` returns `"high"` a text column;
+5. the Go type itself, by the [table of column types](../reference/dialects.md#column-types).
+
+To learn what `Value` returns, LiteORM calls it on the zero value, once in the life of the process and before the first statement on the model. When that gives `nil`, an error or a panic, as for a type whose zero value stands for `NULL`, it calls it once more on a value filled with ones: a `Valid` field set to true, a number 1, the text `1`, an array of ones, the bytes `{}`. `Value` should therefore not depend on more than its receiver, and always return the same kind of value. When neither call tells, a `GormDataType` method that returns `bool`, `int`, `uint`, `float`, `string`, `time` or `bytes` does, and else the kind of the Go type; a type defined over `time.Time` or `sql.NullTime` then has a time column. Four things are particular:
+
+- Bytes that read as text are text, such as the JSON a struct returns from `Value`. A type that is a `[]byte` itself is binary unless `Value` returns a `string`; then its column is text of any length (`LONGTEXT`, `NVARCHAR(MAX)`), as for a type over `json.RawMessage`.
+- A type that holds a calendar date, by a `GormDataType` of `date` or the `DateValue` method of the pgx types, has a `DATE` column. In a column with a zone its day could change on the way back.
+- A type whose `Scan` can't read back what its `Value` returns keeps a text column if that is what its own kind gives, since a text column hands every value back as text.
+- An auto-increment key is an integer column whatever `Value` returns.
+
+A `Value` method on the pointer receiver counts for a field that is a pointer: `database/sql` doesn't call it for a plain one.
+
+A table that exists keeps its columns; `Diff` reports one whose type isn't what the model gives now, and [a generated migration](migrations.md) can change it. Reading and writing work on the old column as far as the database converts the value.
+
+### A type that names its column
+
+A Go type can name the column its values belong in, for each database:
+
+```go
+type Tags []string // with Value and Scan methods that write and read JSON
+
+func (Tags) ColumnTypes() dialect.ColumnTypes {
+	return dialect.ColumnTypes{Postgres: "JSONB", MySQL: "JSON"}
+}
+```
+
+A database that isn't named, here SQLite and SQL Server, gets the column LiteORM picks. `MySQL` counts for MariaDB too. The method counts for a field of the type, of a pointer to it and of a `sql.Null` of it, and a `type:` option or a codec on the field wins. `dialect.ColumnTyper` is the interface.
 
 ## Struct fields: column or association
 

@@ -360,14 +360,14 @@ func outputTypes[T any](d dialect.Dialect, cols []string) []string {
 	}
 	types := make([]string, len(cols))
 	for i, col := range cols {
-		goType, sqlType, ok := scan.StorageType[T](col)
+		goType, sqlType, ok := scan.StorageType[T](d, col)
 		switch {
 		case scan.ArgKind[T](d, col) == typedarg.VarChar:
 			types[i] = sqlgen.OutputColumnType(d, "string")
 		case sqlType != "":
 			types[i] = sqlType
 		case ok:
-			types[i] = sqlgen.OutputColumnType(d, scan.ColumnGoType(goType))
+			types[i] = sqlgen.OutputColumnType(d, goType)
 		default:
 			types[i] = sqlgen.OutputColumnType(d, "")
 		}

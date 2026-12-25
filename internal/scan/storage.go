@@ -5,32 +5,28 @@ import (
 	"strings"
 
 	"liteorm.org/codec"
+	"liteorm.org/dialect"
 	"liteorm.org/internal/goclass"
 )
 
-// StorageType reports how column col of T is stored. goType is the Go type of
-// the value bound into the column: the field's own type, or, for a field with a
-// codec, the type the codec's storage kind holds (string for StoreText, []byte
-// for StoreBlob, int64 for StoreInteger). sqlType is the column type the field's orm or gorm
-// tag declares with `type:`, as written, or "" when it declares none. ok is
+// StorageType reports how column col of T is stored on d. goType is the canonical Go type
+// name of what the column holds (see ColumnGoType), or, for a field with a codec, of what
+// the codec's storage kind holds. sqlType is the column type the field declares, by its tag
+// or by its type (see dialect.ColumnTyper), as written, or "" when it declares none. ok is
 // false when T has no column col.
-func StorageType[T any](col string) (goType reflect.Type, sqlType string, ok bool) {
-	return StorageTypeOf(reflect.TypeFor[T](), col)
+func StorageType[T any](d dialect.Dialect, col string) (goType, sqlType string, ok bool) {
+	return StorageTypeOf(d, reflect.TypeFor[T](), col)
 }
 
 // StorageTypeOf is StorageType for a model type known only at runtime.
-func StorageTypeOf(t reflect.Type, col string) (goType reflect.Type, sqlType string, ok bool) {
+func StorageTypeOf(d dialect.Dialect, t reflect.Type, col string) (goType, sqlType string, ok bool) {
 	p := planForType(t)
 	i, ok := p.byDB[col]
 	if !ok {
-		return nil, "", false
+		return "", "", false
 	}
 	f := &p.fields[i]
-	goType = f.typ
-	if f.codec != nil {
-		goType = storageGoType(codec.StorageKindOf(f.codec))
-	}
-	return goType, f.sqlType, true
+	return f.columnGoType(), f.declaredType(d), true
 }
 
 // storageGoType maps a codec storage kind to the Go type of its stored values.
