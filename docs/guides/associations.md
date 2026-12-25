@@ -164,7 +164,7 @@ orm.Load[Author, Post](ctx, db, authors, "Posts", orm.LoadIncludeDeleted()) // d
 
 ### Key types
 
-Owner and related keys are matched by value, not by Go type: an `int64` primary key matches a `uint`, `int32`, `*uint`, `sql.NullInt16`, or `sql.Null[int64]` foreign key, and any `driver.Valuer` key is compared by the value it writes. A `time.Time` key is compared by instant, whatever its location, at the precision the column stores. A nil pointer or NULL foreign key simply has no related row.
+Owner and related keys are matched by value, not by Go type: an `int64` primary key matches a `uint`, `int32`, `*uint`, `sql.NullInt16`, or `sql.Null[int64]` foreign key, and any `driver.Valuer` key is compared by the value it writes. A `time.Time` key is compared by instant, whatever its location, at the precision the column stores. A nil pointer or NULL foreign key simply has no related row. A number and text are never equal, so an `owner_id` that holds the key of an `int64` as a string doesn't work: a write is an error, and so is a load for which the database finds a row.
 
 ## Nested loading
 

@@ -88,7 +88,8 @@ func buildLoadOpts(opts []LoadOption) loadOpts {
 // Go type: an int64 primary key matches a uint, int32, *uint, sql.NullInt16, or
 // sql.Null[int64] foreign key, a time.Time key matches by instant whatever its
 // location, a key with a codec by what the codec stores, and a nil or NULL key matches
-// nothing.
+// nothing. A number and text are never equal: when the database finds a row for such a
+// pair, the load is an error.
 //
 // Optional LoadWhere/LoadOrderBy options filter and order the loaded children
 // (still one query per chunk).

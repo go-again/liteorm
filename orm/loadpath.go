@@ -237,7 +237,7 @@ func fetchChildren(ctx context.Context, sess liteorm.Session, q string, args []a
 // children.Index(i)), then scatters them onto the parents' relation field. It
 // returns addressable handles to the stored children.
 func assignChildren(parents []reflect.Value, rel *Relation, byKey map[any][]int, keys []reflect.Value, children reflect.Value, norm normalizeKey) ([]reflect.Value, error) {
-	perParent, err := bucketChildren(len(parents), byKey, keys, children, norm)
+	perParent, err := bucketChildren(len(parents), rel, byKey, keys, children, norm)
 	if err != nil {
 		return nil, err
 	}
@@ -245,15 +245,26 @@ func assignChildren(parents []reflect.Value, rel *Relation, byKey map[any][]int,
 }
 
 // bucketChildren groups children by parent: child i goes to every parent whose
-// owner key matches keys[i], in child order.
-func bucketChildren(nParents int, byKey map[any][]int, keys []reflect.Value, children reflect.Value, norm normalizeKey) ([][]reflect.Value, error) {
+// owner key matches keys[i], in child order. A child that the database found by a key of
+// another kind than its own, such as the number 1 for the text "1", is an error: no parent
+// would get it.
+func bucketChildren(nParents int, rel *Relation, byKey map[any][]int, keys []reflect.Value, children reflect.Value, norm normalizeKey) ([][]reflect.Value, error) {
 	perParent := make([][]reflect.Value, nParents)
 	for i := range children.Len() {
 		key, err := norm(keys[i])
 		if err != nil {
 			return nil, err
 		}
-		for _, oi := range byKey[key] {
+		owners, ok := byKey[key]
+		if !ok && key != nil {
+			for parentKey := range byKey { // all are of one type
+				if reflect.TypeOf(parentKey) != reflect.TypeOf(key) {
+					return nil, fmt.Errorf("orm: relation %q joins on %q and %q, whose fields hold a %T and a %T, which are never equal: give both fields the same type", rel.GoName, rel.OwnerKey, rel.TargetKey, parentKey, key)
+				}
+				break
+			}
+		}
+		for _, oi := range owners {
 			perParent[oi] = append(perParent[oi], children.Index(i))
 		}
 	}
