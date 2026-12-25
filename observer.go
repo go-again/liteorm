@@ -61,9 +61,9 @@ type QueryEvent struct {
 	// itself.
 	Args     []any
 	Start    time.Time     // when execution began
-	Duration time.Duration // how long it took (set before AfterQuery)
+	Duration time.Duration // how long it took, for a query up to its first row (set before AfterQuery)
 	Rows     int64         // rows affected for an Exec; -1 for a query
-	Err      error         // the execution error, if any (set before AfterQuery)
+	Err      error         // the execution error, if any, but not one met after a query's first row (set before AfterQuery)
 }
 
 // Observer wraps statement execution for tracing, metrics, or audit — the seam
@@ -75,9 +75,10 @@ type QueryEvent struct {
 // ctx unchanged from BeforeQuery when there is nothing to carry.
 //
 // A context an observer derives with a cancellation or a deadline of its own
-// covers the statement up to AfterQuery, so AfterQuery may cancel it. The rows of
-// a query are read after that, under the context the caller passed: they see the
-// derived context's values, but not its cancellation.
+// covers the statement up to AfterQuery, so AfterQuery may cancel it. For a query
+// AfterQuery runs once the first row is there: the other rows are read after that,
+// under the context the caller passed, and see the derived context's values but
+// not its cancellation.
 //
 // Register observers with WithObserver. They fire for statements on a *DB, on
 // any transaction started from it, and on any handle pinned to one of its
@@ -129,6 +130,37 @@ func (o stmtObs) end(ctx context.Context, ev *QueryEvent, err error, rows int64)
 		logStmt(ctx, o.log, ev.Op.Message(), ev.SQL, ev.Args, o.logArgs, ev.Duration, rows, err)
 	}
 }
+
+// startRows advances rows to the first row, which the returned Rows gives again.
+// Its Err is then the error of a statement that failed before giving one.
+func startRows(rows Rows) *startedRows {
+	// A driver may forget the columns of a result once it has no more rows.
+	cols, err := rows.Columns()
+	return &startedRows{Rows: rows, cols: cols, colsErr: err, held: rows.Next()}
+}
+
+// startedRows is a result already advanced to its first row.
+type startedRows struct {
+	Rows
+	cols    []string
+	colsErr error
+	held    bool // the next Next gives the row rows is already at
+}
+
+func (r *startedRows) Next() bool {
+	if r.held {
+		r.held = false
+		return true
+	}
+	return r.Rows.Next()
+}
+
+func (r *startedRows) Close() error {
+	r.held = false
+	return r.Rows.Close()
+}
+
+func (r *startedRows) Columns() ([]string, error) { return r.cols, r.colsErr }
 
 // statementContext returns the context a query runs under, given the caller's
 // context and the one the observers derived from it. release must be called with

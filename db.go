@@ -39,7 +39,8 @@ type handle struct {
 }
 
 // query runs a query on q, invoking the observers around it and logging it
-// when the logger is debug-enabled.
+// when the logger is debug-enabled. An observed query is read up to its first
+// row, since some drivers report a failed statement only there.
 func (h *handle) query(ctx context.Context, q Querier, query string, args []any) (Rows, error) {
 	if !h.active(ctx) {
 		return q.QueryContext(ctx, query, args...)
@@ -47,8 +48,13 @@ func (h *handle) query(ctx context.Context, q Querier, query string, args []any)
 	obsCtx, ev := h.begin(ctx, OpQuery, query, args)
 	stmtCtx, release := statementContext(ctx, obsCtx)
 	rows, err := q.QueryContext(stmtCtx, query, args...)
+	failure := err
+	if err == nil && rows != nil {
+		rows = startRows(rows)
+		failure = rows.Err() // the caller finds it there too, as without an observer
+	}
 	rows = release(rows)
-	h.end(obsCtx, ev, err, -1)
+	h.end(obsCtx, ev, failure, -1)
 	return rows, err
 }
 

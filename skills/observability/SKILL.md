@@ -14,13 +14,13 @@ type Observer interface {
 }
 ```
 
-`BeforeQuery` runs before the statement and may return a derived context carrying per-statement state (an open span, a start marker); liteorm threads it into the execution and back to `AfterQuery` (cancelling it there is safe: a query's rows are read under the caller's context), which runs after with `Duration`/`Rows`/`Err` filled in. Register at construction — observers compose as an onion (before in order, after in reverse):
+`BeforeQuery` runs before the statement and may return a derived context carrying per-statement state (an open span, a start marker); liteorm threads it into the execution and back to `AfterQuery` (cancelling it there is safe: a query's rows after the first are read under the caller's context), which runs after with `Duration`/`Rows`/`Err` filled in. Register at construction — observers compose as an onion (before in order, after in reverse):
 
 ```go
 db, _ := sqlite.Open(ctx, "app.db", liteorm.WithObserver(metrics, tracing))
 ```
 
-`WithObserver(o ...Observer)` works with every backend's `Open`. `QueryEvent` carries `Op`, a `liteorm.QueryOp` (`liteorm.OpQuery` for a SELECT / RETURNING read-back, `liteorm.OpExec` for INSERT/UPDATE/DELETE/DDL; `String()` gives `query` / `exec`, `Message()` the slog message), `SQL`, `Args`, `Start`, `Duration`, `Rows` (rows-affected for an exec; `-1` for a query), and `Err`.
+`WithObserver(o ...Observer)` works with every backend's `Open`. `QueryEvent` carries `Op`, a `liteorm.QueryOp` (`liteorm.OpQuery` for a SELECT / RETURNING read-back, `liteorm.OpExec` for INSERT/UPDATE/DELETE/DDL; `String()` gives `query` / `exec`, `Message()` the slog message), `SQL`, `Args`, `Start`, `Duration`, `Rows` (rows-affected for an exec; `-1` for a query), and `Err`. A query's `Duration` ends at its first row, and `Err` holds an error met up to then; one met while reading later rows goes to the caller only.
 
 ## Metrics (do the work in AfterQuery)
 

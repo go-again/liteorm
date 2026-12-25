@@ -1,6 +1,6 @@
 # Statement logging & debugging
 
-LiteORM logs every executed SQL statement so that during development you can watch the queries go by and trace each one back to the line of Go that issued it. Each log event carries the SQL, the bind arguments, how long it took, the rows affected (for writes), the originating source location, and the error if any.
+LiteORM logs every executed SQL statement so that during development you can watch the queries go by and trace each one back to the line of Go that issued it. Each log event carries the SQL, the bind arguments, how long it took, the rows affected (for writes), the originating source location, and the error if any. A query is timed up to its first row, and an error met after that goes to the caller only.
 
 Logging goes through a standard `*slog.Logger`, so you pick the output: a colored, human-readable handler for development, or any structured handler (JSON, text, or an OpenTelemetry bridge) for production. Statement events are emitted at `slog.LevelDebug`, so **logging is silent unless the logger is enabled for debug** — with no debug logger and no [observer](observability.md) registered, a statement isn't timed or logged at all.
 

@@ -1,6 +1,7 @@
 package liteorm
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -122,6 +123,9 @@ func TestQueryRowContext(t *testing.T) {
 				}
 				if want := []string{"o:before", "o:after"}; !slices.Equal(seen, want) {
 					t.Errorf("observer calls = %v, want %v", seen, want)
+				}
+				if early := cmp.Or(c.err, c.rows.nextErr); !errors.Is(o.aftr[0].Err, early) {
+					t.Errorf("event error = %v, want %v", o.aftr[0].Err, early)
 				}
 				if ev := o.aftr[0]; ev.Op != OpQuery || ev.SQL != "SELECT n" || len(ev.Args) != 1 {
 					t.Errorf("event = %+v", ev)
