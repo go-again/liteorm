@@ -114,6 +114,7 @@ Tag translation (a sample):
 | `Preload("A").Preload("B")` | Separate `orm.Load` calls; for a nested path use `orm.LoadPath(ctx, sess, roots, "A.B")` (or `Preloader.With("A.B")`) — one batched query per segment. |
 | `Preload("A.B", func(db) { return db.Order(…).Where(…) })` | `orm.NewPreloader[P](sess).With("A.B", orm.LoadOrderBy("rank"), orm.LoadWhere("…", v)).Load(ctx, parents)`: the options apply to the last level, so an order of `A` is a `With("A", …)` of its own. Works for many-to-many too. |
 | `db.Raw("… ?", v)`, `db.Exec("… ?", v)` | `query.RawWithMarkers[T]`, `query.ExecWithMarkers`. `query.Raw` and `db.ExecContext` take native placeholders, so a `?` that works on SQLite and MySQL fails on Postgres and SQL Server. |
+| `Where("a = @n OR b = @n", sql.Named("n", v))`, or a map or struct for `@n` | No named arguments: one `?` for each, `Where("a = ? OR b = ?", v, v)`. |
 | `Limit(-1)`, `Offset(-1)` | An error; don't call it. `Limit(0)` returns no rows. |
 | `Where("order_id = ?", id).Delete(&Item{})` | `orm.NewRepo[Item](db).Where("order_id = ?", id).DeleteMatching(ctx)`: soft on a soft-delete model, returns the count, fires no hooks. With `Unscoped()`: `query.Delete[Item](db)`, which removes the rows **for good** on any model. |
 | `clause.AssignmentColumns([]string{"name", "updated_at"})` with `UpdatedAt` set stores the struct's time | `DoUpdate("name", "updated_at")` stores the current time, as every update does; `.Set(u.ToExpr("?", u.Proposed()))` stores the struct's. Inserts keep a set `UpdatedAt` in both. |
