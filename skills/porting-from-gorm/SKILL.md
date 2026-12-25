@@ -46,7 +46,7 @@ out, notes, err := gen.PortSource(src /* []byte of the model file */)
 outs, notes, err := gen.PortPackage(files /* map[file name][]byte, one package */)
 ```
 
-Port a package's model files together with `PortPackage`: a `Base` in its own file is only resolved when the porter sees it, and the structs embedding it are only recognized as models then. Types from other packages are reported in `notes`.
+Port a package's model files together with `PortPackage`: a `Base` in its own file is only resolved when the porter sees it, and the structs embedding it are only recognized as models then. Leave out files with DTOs, scan targets and tool parameters: the porter takes any struct for a model. At the end build and vet with every `//go:build` tag the repo uses; files behind one aren't compiled otherwise. Types from other packages are reported in `notes`.
 
 Then `goimports -w` the result: the port leaves `gorm.io/gorm` unused and needs `database/sql`. The porter only edits tag literals and the one field type, and adds `TableName()` methods; all other formatting is preserved. Apart from what `notes` reports, the ported model behaves as gorm treats the original.
 
@@ -126,6 +126,7 @@ Tag translation (a sample):
 | `Where("order_id = ?", id).Delete(&Item{})` | `orm.NewRepo[Item](db).Where("order_id = ?", id).DeleteMatching(ctx)`: soft on a soft-delete model, returns the count, fires no hooks. With `Unscoped()`: `query.Delete[Item](db)`, which removes the rows **for good** on any model. |
 | `clause.AssignmentColumns([]string{"name", "updated_at"})` with `UpdatedAt` set stores the struct's time | `DoUpdate("name", "updated_at")` stores the current time, as every update does; `.Set(u.ToExpr("?", u.Proposed()))` stores the struct's. Inserts keep a set `UpdatedAt` in both. |
 | `Association("Tags").Append` also sets the owner's `UpdatedAt` | `Assoc`/`Attach` write the link only; `repo.Updates(ctx, &u, "updated_at")` stamps the owner. |
+| `Association("Tags").Replace` keeps the links that stay | `Assoc(…).Replace` deletes all links of the owner and inserts the set: other join-table columns get their defaults again. Use `Append` + `Delete` where they matter. |
 | `AutoMigrate` adds foreign key constraints | None. On a new database a child of a missing parent is accepted. `orm.WithForeignKeys()` covers belongs-to fields only, not has-many or many-to-many. |
 | SQLite: `foreign_keys` off, no busy timeout | `sqlite.Open` sets `foreign_keys` on and a `busy_timeout` of 5 s. Old rows may break the constraints: `?_pragma=foreign_keys(0)` keeps them unchecked. |
 | A test sets `db.Error = errors.New(…)` to make the next call fail | No such field. Use a handle that is closed: every statement on it fails. |
