@@ -17,6 +17,7 @@ func TestPortGormIndexOptions(t *testing.T) {
 		scan.IndexOptClass:    "class:UNIQUE",
 		scan.IndexOptSort:     "sort:asc",
 
+		scan.IndexOptComposite:      "composite:x",
 		scan.IndexOptIncludeDeleted: "includeDeleted",
 	}
 	for _, k := range scan.IndexOptKeys() {
@@ -55,10 +56,16 @@ func TestPortGormIndexOptions(t *testing.T) {
 			t.Errorf("portGormIndex(%q) = %q, %q; want %q", v, got, dropped, want)
 		}
 	}
-	// Only a where: predicate keeps the gorm tag; any other dropped option
+	// Only a where: predicate and a composite: name keep the gorm tag; any other dropped option
 	// ports the field without it.
 	if r := gormTagKept("index:ix,WHERE:a > 0"); r == "" {
 		t.Error("a where: predicate does not keep the gorm tag")
+	}
+	if r := gormTagKept("index:,composite:mail,priority:2"); !strings.Contains(r, "composite:") {
+		t.Errorf("a composite: name doesn't keep the gorm tag: %q", r)
+	}
+	if r := gormTagKept("index:ix,composite:2"); r != "" {
+		t.Errorf("a composite: beside a name keeps the gorm tag: %s", r)
 	}
 	if r := gormTagKept("index:ix,where:a > 0,collate:nocase"); r != "" {
 		t.Errorf("a collate option keeps the gorm tag: %s", r)

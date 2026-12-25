@@ -1235,7 +1235,7 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 // or "" when it is ported. A field keeps it when it carries a setting the orm
 // tag can't express and dropping it would change the schema or the writes: an
 // index where: predicate (a partial unique index would become a stricter full
-// one), a type, default, check or other copied value containing a comma
+// one) or composite: name, a type, default, check or other copied value containing a comma
 // (decimal(10,2)), or a create-only or update-only write permission (<-:create,
 // <-:update). The orm package reads each from the gorm tag. A field is ported
 // regardless when an index option the orm package rejects in either tag
@@ -1264,13 +1264,22 @@ func gormTagKept(gormContent string) string {
 	}
 	if slices.ContainsFunc(dropped, func(opt string) bool {
 		k, _, _ := strings.Cut(opt, ":")
-		return scan.IndexOptionKey(k) != scan.IndexOptWhere
+		o := scan.IndexOptionKey(k)
+		return o != scan.IndexOptWhere && o != scan.IndexOptComposite
 	}) {
 		return ""
 	}
 	var reasons []string
-	if len(dropped) > 0 {
-		reasons = append(reasons, "its where: index predicate has no orm-tag form")
+	for _, r := range []struct {
+		opt scan.IndexOptKey
+		why string
+	}{
+		{scan.IndexOptWhere, "its where: index predicate has no orm-tag form"},
+		{scan.IndexOptComposite, "its composite: index option, which names the index after the table, has no orm-tag form"},
+	} {
+		if slices.ContainsFunc(dropped, func(opt string) bool { k, _, _ := strings.Cut(opt, ":"); return scan.IndexOptionKey(k) == r.opt }) {
+			reasons = append(reasons, r.why)
+		}
 	}
 	switch len(commas) {
 	case 0:
@@ -1347,6 +1356,10 @@ func portGormIndex(unique bool, v string) (opt string, dropped []string) {
 		case scan.IndexOptLength:
 			var ok bool
 			if length, ok = scan.ParseIndexLength(pv); !ok {
+				dropped = append(dropped, strings.TrimSpace(p))
+			}
+		case scan.IndexOptComposite:
+			if name == "" { // a named index has no use for it
 				dropped = append(dropped, strings.TrimSpace(p))
 			}
 		case scan.IndexOptIncludeDeleted:

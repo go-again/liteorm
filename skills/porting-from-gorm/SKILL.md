@@ -69,7 +69,7 @@ Tag translation (a sample):
 | `index:n,priority:p,sort:desc` / `index:,sort:desc` | `index:n:p:desc` / `index::desc` |
 | `index:n` / `index:n,priority:p` | `index:n` / `index:n:p` |
 | `index:` / `uniqueIndex:` entries when the last of each is empty | dropped with a note: gorm declares no index (`index:;index:n` keeps both) |
-| `where:` index predicate (the field's only unportable index option) | the field keeps its gorm tag (read natively), with a note |
+| `where:` index predicate, or `composite:` of an unnamed index (the field's only unportable index option) | the field keeps its gorm tag (read natively), with a note |
 | a value containing a comma (`type:decimal(10,2)`, `default:'a,b'`, `check:a IN (1,2)`) | the field keeps its gorm tag (read natively), with a note; orm tag options are comma-separated |
 | `check:<name>,<expr>` (gorm's named check) | `check:<expr>`, with a note: the CHECK is declared unnamed (the orm package does the same for the gorm tag) |
 | `\;` inside a value (`default:'a\;b'`) | a literal `;` (`default:'a;b'`) |

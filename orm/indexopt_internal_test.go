@@ -2,6 +2,7 @@ package orm
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +19,7 @@ var honouredIndexOpts = map[scan.IndexOptKey]string{
 	scan.IndexOptSort:     "sort:asc",
 	scan.IndexOptLength:   "length:10",
 
+	scan.IndexOptComposite:      "composite:x",
 	scan.IndexOptIncludeDeleted: "includeDeleted",
 }
 
@@ -53,11 +55,47 @@ func TestGormIndexValueOptions(t *testing.T) {
 		switch {
 		case honoured && err != nil:
 			t.Errorf("%s: %v", opt, err)
-		case !honoured && (err == nil || !strings.Contains(err.Error(), "is not supported (supported: priority, unique, class:UNIQUE, where, sort, length, includeDeleted)")):
+		case !honoured && (err == nil || !strings.Contains(err.Error(), "is not supported (supported: priority, unique, class:UNIQUE, where, sort, length, composite, includeDeleted)")):
 			t.Errorf("%s: err = %v, want the unsupported-option error", opt, err)
 		}
 	}
 	if _, err := parseGormIndexValue("F", "ix,comment:x"); err == nil {
 		t.Error("comment:x: no error")
+	}
+}
+
+type ixComposite struct {
+	ID    int64  `gorm:"primaryKey"`
+	Email string `gorm:"index:,composite:Mail_At,priority:2;index:ix_named,composite:1"`
+	At    int64  `gorm:"index:,composite:Mail_At,priority:1;index:ix_named,composite:2"`
+	Lone  int64  `gorm:"index:,unique,composite:lone"`
+}
+
+func (ixComposite) TableName() string { return "ix_composites" }
+
+// TestGormCompositeIndexOption: composite: names an unnamed index, so the fields that give
+// the same one share it, and means nothing beside a name.
+func TestGormCompositeIndexOption(t *testing.T) {
+	defer scan.SetNaming(scan.ActiveNaming())
+	for naming, want := range map[scan.Naming][]string{
+		scan.NativeNaming: {"ix_ix_composites_mail_at at,email", "ix_named email,at", "ux_ix_composites_lone lone"},
+		scan.GormNaming:   {"idx_ix_composites_lone lone", "idx_ix_composites_mail_at at,email", "ix_named email,at"},
+	} {
+		scan.SetNaming(naming)
+		s, err := SchemaOf[ixComposite]()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, ix := range s.Indexes {
+			got = append(got, ix.Name+" "+strings.Join(ix.Columns, ","))
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("naming %v: indexes %q, want %q", naming, got, want)
+		}
+	}
+	if _, err := parseGormIndexValue("F", ",composite:"); err == nil || !strings.Contains(err.Error(), "composite:") {
+		t.Errorf("an empty composite: gives %v", err)
 	}
 }

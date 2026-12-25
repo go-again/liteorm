@@ -60,12 +60,13 @@ const defaultIndexPriority = 10
 
 // indexDecl is one index membership a field's tag declares.
 type indexDecl struct {
-	name     string // explicit name; empty for the field's own single-column index
-	unique   bool
-	priority int
-	desc     bool
-	length   int // prefix length, 0 for the whole column
-	where    string
+	name      string // explicit name; empty for the field's own single-column index
+	composite string // what an unnamed index is named after instead of the field, gorm's composite:
+	unique    bool
+	priority  int
+	desc      bool
+	length    int // prefix length, 0 for the whole column
+	where     string
 
 	includeDeleted bool // a unique index covers soft-deleted rows too
 }
@@ -209,8 +210,9 @@ func errIncludeDeletedPlain(field string) error {
 // gormIndexDecls parses every `unique`, `index:` and `uniqueIndex:` entry of a
 // gorm tag. An index value is "<name>[,<option>...]"; the honoured options are
 // priority:<n>, unique, class:UNIQUE, where:<predicate>, sort:asc, sort:desc,
-// length:<n> and includeDeleted, LiteORM's own, which GORM ignores — any other option is
-// an error. As in GORM, the index entries declare nothing when the last index and the last uniqueIndex entry are each empty (see
+// length:<n>, composite:<name>, which names an unnamed index after <name> so that several
+// fields share it, and includeDeleted, LiteORM's own, which GORM ignores — any other option
+// is an error. As in GORM, the index entries declare nothing when the last index and the last uniqueIndex entry are each empty (see
 // scan.GormIndexed).
 func gormIndexDecls(field, tag string) ([]indexDecl, error) {
 	var out []indexDecl
@@ -280,13 +282,18 @@ func parseGormIndexValue(field, v string) (indexDecl, error) {
 				return indexDecl{}, err
 			}
 			d.length = n
+		case scan.IndexOptComposite:
+			if ov == "" && d.name == "" {
+				return indexDecl{}, fmt.Errorf("orm: field %s: index option composite: needs the name the fields of the index share", field)
+			}
+			d.composite = ov
 		case scan.IndexOptIncludeDeleted:
 			if hasValue {
 				return indexDecl{}, fmt.Errorf("orm: field %s: index option includeDeleted takes no value (got %q)", field, ov)
 			}
 			d.includeDeleted = true
 		default:
-			return indexDecl{}, fmt.Errorf("orm: field %s: index option %q is not supported (supported: priority, unique, class:UNIQUE, where, sort, length, includeDeleted)", field, strings.TrimSpace(opt))
+			return indexDecl{}, fmt.Errorf("orm: field %s: index option %q is not supported (supported: priority, unique, class:UNIQUE, where, sort, length, composite, includeDeleted)", field, strings.TrimSpace(opt))
 		}
 	}
 	return d, nil
@@ -402,7 +409,11 @@ func groupIndexDecls(s *Schema, naming scan.Naming) ([]*indexGroup, error) {
 		}
 		for _, d := range f.indexDecls {
 			name := d.name
-			if name == "" {
+			switch {
+			case name != "":
+			case d.composite != "":
+				name = naming.IndexName(s.Table, d.composite, naming.Column(d.composite), d.unique)
+			default:
 				name = generatedName(s.Table, f, d.unique, naming)
 			}
 			key := strings.ToLower(name)

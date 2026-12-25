@@ -119,7 +119,7 @@ type Snippet struct {
 // → CREATE INDEX "idx_prio" ON "snippet" ("p2", "p1")
 ```
 
-A gorm tag may list several index entries on one field (`gorm:"index:idx_a;index:idx_b"`), putting the field in each index. Besides `priority`, the gorm index sub-options `unique` (`index:,unique` is an unnamed unique index), `class:UNIQUE`, `sort:asc`, `sort:desc`, [`length:<n>`](#prefix-lengths) and `where:<predicate>` (a partial index; MySQL accepts only one form, see below) are honoured, and so is LiteORM's own [`includeDeleted`](#unique-columns-on-soft-delete-models), which gorm ignores.
+A gorm tag may list several index entries on one field (`gorm:"index:idx_a;index:idx_b"`), putting the field in each index. Besides `priority`, the gorm index sub-options `unique` (`index:,unique` is an unnamed unique index), `class:UNIQUE`, `sort:asc`, `sort:desc`, [`length:<n>`](#prefix-lengths) `where:<predicate>` (a partial index; MySQL accepts only one form, see below) and `composite:<name>` (fields that leave the index name empty and give the same `composite:` share one index, named after the table and `<name>`; it means nothing beside an index name) are honoured, and so is LiteORM's own [`includeDeleted`](#unique-columns-on-soft-delete-models), which gorm ignores.
 
 In the native `orm` tag, an index sub-option given as its own comma-separated option (`index:idx,priority:2`, `index:idx,where:…`) is an error, since it can't say which index it belongs to: write the priority, the direction and the [prefix length](#prefix-lengths) as `index:<name>:<priority>:desc:length=<n>`, with [`:includedeleted`](#unique-columns-on-soft-delete-models) after them in a `uniqueindex`, and use the gorm tag for a `where:` predicate.
 
