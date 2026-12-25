@@ -151,6 +151,10 @@ orm.Load[Author, Post](ctx, db, authors, "Posts",
 
 They work for every kind of relation and name the columns of the related table. A many-to-many load joins the join table, so qualify a column that both tables have, as in `orm.LoadWhere("tags.id > ?", 10)`. The options constrain the one fetch — they do not impose a per-parent limit (a true "top N per parent" needs a window or lateral query, which eager loading doesn't generate; write it with the [query builder](query-advanced.md)).
 
+### Hooks of related rows
+
+A related model's [`AfterFind` hook](hooks.md#related-rows) runs for every row a load reads, once per row, after the relations a nested load puts on that row and before the row is assigned to its parents. An error from it fails the load. The parents' own hooks ran when you read the parents, and don't run again.
+
 ### Soft-deleted related rows
 
 When the related model has a [soft-delete](soft-delete.md) column, every load skips its soft-deleted rows — for all four relation kinds — just as the model's own repository reads do. Pass `orm.LoadIncludeDeleted()` to include them:

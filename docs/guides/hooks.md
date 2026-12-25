@@ -32,9 +32,10 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 | `Delete`, `ForceDelete` | the delete set, for a soft delete too |
 | `DeleteMatching` | none: it loads no row |
 | `Get`, `GetByKeys`, `First`, `Find`, `FindInBatches` | `AfterFind`, once per returned row |
+| `orm.Load`, `orm.LoadPath`, `Preloader.Load` | `AfterFind` of the related rows, [once per row read](#related-rows); none for the parents |
 | `Count`, `Exists` | none |
 
-`orm.Load`, `orm.LoadPath`, the `orm.Assoc` methods (`Append`, `Delete`, `Clear`, `Replace`, `Count`) and the `query` builder fire no hooks.
+The `orm.Assoc` methods (`Append`, `Delete`, `Clear`, `Replace`, `Count`) and the `query` builder fire no hooks.
 
 Every hook has the same signature, taking a `context.Context` and a typed `*orm.Event[T]`, and returning an `error`:
 
@@ -111,9 +112,23 @@ func (u *User) AfterFind(ctx context.Context, ev *orm.Event[User]) error {
 
 It does not fire when a read matches nothing (`Get` of a missing key returns `ErrNoRows` and runs no hook). A returned error fails the read, symmetric with how `BeforeCreate` aborts a write.
 
-Don't read the same model type through the repository inside its own `AfterFind`: `orm.NewRepo[User](ev.Sess).Get(...)` inside `User.AfterFind` fires `AfterFind` again and recurses without bound. Read other types freely, or use `query.Select[User]`, which fires no hooks.
+Don't read the same model type through the repository inside its own `AfterFind`: `orm.NewRepo[User](ev.Sess).Get(...)` inside `User.AfterFind` fires `AfterFind` again and recurses without bound. Use `query.Select[User]` there, which fires no hooks.
 
-`AfterFind` is an **orm repository** hook — it does not fire on a bare `query.Select[T]` read. The `query` builder is the explicit, magic-free front-end by design; reach for the repository when you want lifecycle hooks, and `query` when you want exactly the SQL you wrote and nothing more. (For a transform that must apply on *both* front-ends — like decrypting a column — use a [field codec](field-codecs.md) instead, which lives below both.)
+### Related rows
+
+`orm.Load`, `orm.LoadPath` and a `Preloader` run the `AfterFind` hook of every related row they read, so a value that a hook derives or decrypts is there whichever way the row was read.
+
+- **A row's own relations come first.** With `LoadPath(ctx, db, authors, "Posts.Comments")` the comments' hooks run, then those of the posts, which see their comments. A related row isn't assigned to its parent yet, so its hook can't see the parent.
+- **The parents' hooks don't run again.** They ran when the parents were read, before this load.
+- **Once per row, whatever the number of parents.** When twenty posts have one author, the author's hook runs once, and each post gets a copy of the finished row. A tag linked to several posts counts as one row too. The copies are shallow: what the hook put behind a pointer, a slice or a map is the same for all of them.
+- **An error fails the load.** No parent gets the rows of that relation. Relations that were loaded before it stay.
+- A model without the hook costs nothing.
+
+**Be careful with a hook that loads relations itself.** Its load runs the hooks of what it reads: when `Author.AfterFind` loads the posts and `Post.AfterFind` loads the author, reading one author never ends. Even without such a circle it runs a query for each row, which is what a batched load is there to avoid. Let the code that reads the rows load their relations, or load inside the hook with `query.Select`, which fires no hooks.
+
+### Which front-end fires it
+
+`AfterFind` is an **orm** hook — it does not fire on a bare `query.Select[T]` read. The `query` builder is the explicit, magic-free front-end by design; reach for the repository when you want lifecycle hooks, and `query` when you want exactly the SQL you wrote and nothing more. (For a transform that must apply on *both* front-ends — like decrypting a column — use a [field codec](field-codecs.md) instead, which lives below both.)
 
 ## Errors abort the operation
 

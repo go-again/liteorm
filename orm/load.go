@@ -98,6 +98,10 @@ func buildLoadOpts(opts []LoadOption) loadOpts {
 // matching row" (the field stays its zero value); use a pointer field if that
 // distinction matters. An fk override resolves against the target type for
 // has-many and the owner type for belongs-to.
+//
+// The AfterFind hook of C runs for each row the load reads (see AfterFindHook), and its
+// error is the load's. The hooks of the parents don't run: they did when the parents were
+// read.
 func Load[P any, C any](ctx context.Context, sess liteorm.Session, parents []P, field string, opts ...LoadOption) error {
 	if len(parents) == 0 {
 		return nil
@@ -117,8 +121,8 @@ func Load[P any, C any](ctx context.Context, sess liteorm.Session, parents []P, 
 	for i := range parents {
 		pv[i] = reflect.ValueOf(&parents[i]).Elem()
 	}
-	_, err = loadRelation(ctx, sess, pv, rel, buildLoadOpts(opts))
-	return err
+	plan := loadNode{next: []*loadNode{{field: field, path: field, opts: buildLoadOpts(opts)}}}
+	return plan.load(ctx, sess, pv)
 }
 
 // m2mQuery builds "SELECT j.<ownerFK> AS __k, <target>.<col>, … FROM <target>

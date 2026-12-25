@@ -168,7 +168,7 @@ func (p *Post) BeforeCreate(ctx context.Context, ev *orm.Event[Post]) error {
 var _ orm.BeforeCreateHook[Post] = (*Post)(nil) // compile-time pin: a mis-signed hook fails the build
 ```
 
-Available (interface in parentheses, for the pin): `BeforeCreate` / `AfterCreate` (`BeforeCreateHook[T]` / `AfterCreateHook[T]`), `BeforeUpdate` / `AfterUpdate` (`BeforeUpdateHook[T]` / `AfterUpdateHook[T]`), `BeforeDelete` / `AfterDelete` (`BeforeDeleteHook[T]` / `AfterDeleteHook[T]`), the write-common `BeforeSave` / `AfterSave` (`BeforeSaveHook[T]` / `AfterSaveHook[T]`, both create and update), and `AfterFind` (`AfterFindHook[T]`, fires after a read hydrates a row) — each `(ctx, *orm.Event[T]) error`.
+Available (interface in parentheses, for the pin): `BeforeCreate` / `AfterCreate` (`BeforeCreateHook[T]` / `AfterCreateHook[T]`), `BeforeUpdate` / `AfterUpdate` (`BeforeUpdateHook[T]` / `AfterUpdateHook[T]`), `BeforeDelete` / `AfterDelete` (`BeforeDeleteHook[T]` / `AfterDeleteHook[T]`), the write-common `BeforeSave` / `AfterSave` (`BeforeSaveHook[T]` / `AfterSaveHook[T]`, both create and update), and `AfterFind` (`AfterFindHook[T]`, fires after a repository read hydrates a row, and for every related row `Load`/`LoadPath`/`Preloader` read: once per row however many parents it has, its own loaded relations first, never for the parents given; an error fails the load; don't load relations inside it, since that runs a query per row and never ends when two models' hooks load each other) — each `(ctx, *orm.Event[T]) error`.
 
 ## Soft delete
 

@@ -50,7 +50,7 @@ type Event[T any] struct {
 //
 // BeforeSave/AfterSave fire on both Create and Update (around the more specific
 // Before/AfterCreate / Before/AfterUpdate); AfterFind fires after a read
-// hydrates a row, on the orm repository read paths.
+// hydrates a row, on the orm repository read paths and in the loads of relations.
 type (
 	// BeforeCreateHook fires before a row is inserted (Create, CreateInBatches,
 	// CreateWithRelations, Upsert, UpsertInBatches, and the insert of Save and
@@ -92,9 +92,19 @@ type (
 		AfterSave(ctx context.Context, ev *Event[T]) error
 	}
 	// AfterFindHook fires after a read hydrates a row (Get, GetByKeys, First,
-	// Find, FindInBatches, and a row FirstOrCreate or FirstOrInit finds). It must not issue a read
-	// of the same type T through ev.Sess (e.g. orm.NewRepo[T](ev.Sess).Get) —
-	// that re-enters AfterFind and recurses without bound.
+	// Find, FindInBatches, and a row FirstOrCreate or FirstOrInit finds), and for each
+	// related row that Load, LoadPath or a Preloader reads.
+	//
+	// A related row's hook runs once the relations loaded on the row are there, and before
+	// the row is assigned to its parent, whose own hook ran when the parent was read. It
+	// runs once for the row, whatever the number of parents: each gets a copy of the
+	// finished row. What a hook put behind a pointer, a slice or a map is shared by the
+	// copies, and a pointer to the row that the hook kept is to none of them.
+	//
+	// The hook must not issue a read that comes back to the same type T through ev.Sess
+	// (e.g. orm.NewRepo[T](ev.Sess).Get, or a Load of a relation whose own AfterFind loads
+	// a T) — that re-enters AfterFind and recurses without bound. A query it runs, runs
+	// for every row: a relation is loaded with one query by the caller of the read.
 	AfterFindHook[T any] interface {
 		AfterFind(ctx context.Context, ev *Event[T]) error
 	}
@@ -411,6 +421,21 @@ func fireAfterFind[T any](ctx context.Context, sess liteorm.Session, rows []T) e
 	}
 	for i := range rows {
 		if err := fireAfterFindPtr(ctx, sess, &rows[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fireAfterFindRelated runs the AfterFind hook of the model type t on each of rows, which
+// a load of a relation read, if t has one.
+func fireAfterFindRelated(ctx context.Context, sess liteorm.Session, t reflect.Type, rows []reflect.Value) error {
+	h := hooksOf(t, sess)
+	if !h.has(hookAfterFind) {
+		return nil
+	}
+	for _, row := range rows {
+		if err := h[hookAfterFind].run(ctx, sess, row, nil); err != nil {
 			return err
 		}
 	}

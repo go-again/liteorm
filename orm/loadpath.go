@@ -26,6 +26,10 @@ import (
 // for a bounded-depth tree load; depth is exactly the number of segments, so there
 // is no unbounded recursion.
 //
+// The AfterFind hook runs for the rows of every segment, as in Load, the last segment
+// first: a row's hook sees the relations the path loads on it. When a load or a hook
+// fails, no parent gets the rows of that segment.
+//
 // Every segment excludes soft-deleted related rows, as Load does, unless
 // LoadIncludeDeleted is passed, which then applies to every segment. LoadWhere and
 // LoadOrderBy apply to the last segment only: they filter and order the rows the path
@@ -98,8 +102,9 @@ func (p *Preloader[Root]) Load(ctx context.Context, roots []Root) error {
 	return p.plan.load(ctx, p.sess, level)
 }
 
-// load loads the relations of n.next onto the struct values parents, and theirs onto the
-// rows that gives.
+// load loads the relations of n.next onto the struct values parents. Related rows are
+// finished, with their own relations loaded and their AfterFind hook run, before they are
+// assigned.
 func (n *loadNode) load(ctx context.Context, sess liteorm.Session, parents []reflect.Value) error {
 	if len(parents) == 0 {
 		return nil // nothing to load the deeper levels for
@@ -113,42 +118,48 @@ func (n *loadNode) load(ctx context.Context, sess liteorm.Session, parents []ref
 		if !ok {
 			return fmt.Errorf("orm: %s has no relation %q (in path %q)", ps.Type.Name(), c.field, c.path)
 		}
-		rows, err := loadRelation(ctx, sess, parents, rel, c.opts)
+		found, err := fetchRelated(ctx, sess, parents, rel, c.opts)
 		if err != nil {
 			return err
 		}
-		if err := c.load(ctx, sess, rows); err != nil {
+		if err := c.load(ctx, sess, found.rows); err != nil {
 			return err
 		}
+		if err := fireAfterFindRelated(ctx, sess, rel.Target, found.rows); err != nil {
+			return err
+		}
+		c.assign(parents, rel, found)
 	}
 	return nil
 }
 
-// loadRelation runs ONE batched query (one per chunk of keys) for rel over the
-// addressable parent struct values, assigns the loaded children onto each parent's relation field, and
-// returns addressable handles to those stored children — the parents for the next
-// path segment. It is the single, reflection-based implementation of eager
-// loading that both the generic Load and the path-walking LoadPath delegate to.
-func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.Value, rel *Relation, opts loadOpts) ([]reflect.Value, error) {
-	if len(parents) == 0 {
-		return nil, nil
-	}
+// relatedRows are the rows a load found for one relation.
+type relatedRows struct {
+	rows  []reflect.Value // addressable, and each one once, however many parents it has
+	owned [][]int         // for each parent, its rows as indexes into rows, in order
+}
+
+// fetchRelated runs ONE batched query (one per chunk of keys) for rel over the parent
+// struct values, and returns the rows it found with the parents they belong to. It is the
+// single, reflection-based implementation of eager loading that Load, LoadPath and
+// Preloader run through loadNode.load.
+func fetchRelated(ctx context.Context, sess liteorm.Session, parents []reflect.Value, rel *Relation, opts loadOpts) (found relatedRows, err error) {
 	ps, err := SchemaOfType(parents[0].Type())
 	if err != nil {
-		return nil, err
+		return found, err
 	}
 	cs, err := SchemaOfType(rel.Target)
 	if err != nil {
-		return nil, err
+		return found, err
 	}
 	if rel.Kind == RelManyToMany {
-		return loadRelationM2M(ctx, sess, parents, rel, ps, cs, opts)
+		return fetchRelatedM2M(ctx, sess, parents, rel, ps, cs, opts)
 	}
 
 	ownerField := ps.fieldByColumn(rel.OwnerKey)
 	targetField := cs.fieldByColumn(rel.TargetKey)
 	if ownerField == nil || targetField == nil {
-		return nil, fmt.Errorf("orm: relation %q has unresolved join columns", rel.GoName)
+		return found, fmt.Errorf("orm: relation %q has unresolved join columns", rel.GoName)
 	}
 
 	norm := relationKey
@@ -157,7 +168,7 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	}
 	byKey, ownerVals, err := groupByOwnerKey(sess, parents, ownerField, norm)
 	if err != nil {
-		return nil, err
+		return found, err
 	}
 	children := reflect.MakeSlice(reflect.SliceOf(rel.Target), 0, 0)
 	extra := 0 // the arguments relationQuery binds besides the IN list
@@ -167,11 +178,11 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	for chunk := range slices.Chunk(ownerVals, inListChunk(extra+opts.filterArgs())) {
 		q, args, err := relationQuery(sess.Dialect(), rel, cs, chunk, opts)
 		if err != nil {
-			return nil, err
+			return found, err
 		}
 		got, err := fetchChildren(ctx, sess, q, args, rel.Target)
 		if err != nil {
-			return nil, err
+			return found, err
 		}
 		children = reflect.AppendSlice(children, got)
 	}
@@ -179,7 +190,7 @@ func loadRelation(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	for ci := range keys {
 		keys[ci] = children.Index(ci).FieldByIndex(targetField.Index)
 	}
-	return assignChildren(parents, rel, byKey, keys, children, norm)
+	return matchOwners(len(parents), rel, byKey, keys, children, norm, nil)
 }
 
 // relationQuery builds the batched SELECT of a has-many, has-one, belongs-to or
@@ -232,43 +243,85 @@ func fetchChildren(ctx context.Context, sess liteorm.Session, q string, args []a
 	return scan.AllReflect(rows, target, scan.ModeFor(sess, scan.CheckExact))
 }
 
-// assignChildren hands each loaded child to the parents whose owner key
-// (byKey, from groupByOwnerKey) matches the child's key (keys[i] for
-// children.Index(i)), then scatters them onto the parents' relation field. It
-// returns addressable handles to the stored children.
-func assignChildren(parents []reflect.Value, rel *Relation, byKey map[any][]int, keys []reflect.Value, children reflect.Value, norm normalizeKey) ([]reflect.Value, error) {
-	perParent, err := bucketChildren(len(parents), rel, byKey, keys, children, norm)
-	if err != nil {
-		return nil, err
+// matchOwners gives each of children to the parents whose owner key (byKey, from
+// groupByOwnerKey) matches the child's key, keys[i] for child i, in child order; a to-one
+// relation takes the first. A child that no parent takes is left out. A child that the
+// database found by a key of another kind than its own, such as the number 1 for the text
+// "1", is an error: no parent would get it.
+//
+// identity, unless nil, tells the children that are the same row of the database apart
+// from those that aren't: two with an equal identity become one. It returns nil for a
+// child to keep.
+func matchOwners(nParents int, rel *Relation, byKey map[any][]int, keys []reflect.Value, children reflect.Value, norm normalizeKey, identity func(reflect.Value) any) (relatedRows, error) {
+	found := relatedRows{owned: make([][]int, nParents)}
+	var seen map[any]int
+	if identity != nil {
+		seen = make(map[any]int, children.Len())
 	}
-	return scatter(parents, rel, perParent), nil
-}
-
-// bucketChildren groups children by parent: child i goes to every parent whose
-// owner key matches keys[i], in child order. A child that the database found by a key of
-// another kind than its own, such as the number 1 for the text "1", is an error: no parent
-// would get it.
-func bucketChildren(nParents int, rel *Relation, byKey map[any][]int, keys []reflect.Value, children reflect.Value, norm normalizeKey) ([][]reflect.Value, error) {
-	perParent := make([][]reflect.Value, nParents)
 	for i := range children.Len() {
 		key, err := norm(keys[i])
 		if err != nil {
-			return nil, err
+			return relatedRows{}, err
 		}
 		owners, ok := byKey[key]
 		if !ok && key != nil {
 			for parentKey := range byKey { // all are of one type
 				if reflect.TypeOf(parentKey) != reflect.TypeOf(key) {
-					return nil, fmt.Errorf("orm: relation %q joins on %q and %q, whose fields hold a %T and a %T, which are never equal: give both fields the same type", rel.GoName, rel.OwnerKey, rel.TargetKey, parentKey, key)
+					return relatedRows{}, fmt.Errorf("orm: relation %q joins on %q and %q, whose fields hold a %T and a %T, which are never equal: give both fields the same type", rel.GoName, rel.OwnerKey, rel.TargetKey, parentKey, key)
 				}
 				break
 			}
 		}
+		row := -1 // its index in found.rows, once a parent takes it
 		for _, oi := range owners {
-			perParent[oi] = append(perParent[oi], children.Index(i))
+			if !rel.Kind.ToMany() && len(found.owned[oi]) > 0 {
+				continue
+			}
+			if row < 0 {
+				row = found.add(children.Index(i), seen, identity)
+			}
+			found.owned[oi] = append(found.owned[oi], row)
 		}
 	}
-	return perParent, nil
+	return found, nil
+}
+
+// add returns the index of child in f.rows, where it puts it unless seen, the index of
+// each identity, has it.
+func (f *relatedRows) add(child reflect.Value, seen map[any]int, identity func(reflect.Value) any) int {
+	if identity != nil {
+		if id := identity(child); id != nil {
+			if at, ok := seen[id]; ok {
+				return at
+			}
+			seen[id] = len(f.rows)
+		}
+	}
+	f.rows = append(f.rows, child)
+	return len(f.rows) - 1
+}
+
+// rowIdentity returns a function for matchOwners that tells rows of s apart by their
+// primary key, or nil for a model whose reads don't fill one.
+func rowIdentity(s *Schema) func(reflect.Value) any {
+	if len(s.PKs) == 0 || slices.ContainsFunc(s.PKs, func(f *Field) bool { return !f.Readable }) {
+		return nil
+	}
+	return func(row reflect.Value) any {
+		var id any
+		for _, f := range s.PKs {
+			fv, err := row.FieldByIndexErr(f.Index)
+			if err != nil {
+				return nil
+			}
+			key, err := storedKey(s, f)(fv)
+			if err != nil || key == nil {
+				return nil
+			}
+			id = [2]any{id, key}
+		}
+		return id
+	}
 }
 
 var (
@@ -376,17 +429,19 @@ func plainKey(v reflect.Value) (any, error) {
 	return v.Interface(), nil
 }
 
-// loadRelationM2M is loadRelation for a many-to-many relation: one query joins
-// the target table to the junction table, keyed by the owner key.
-func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflect.Value, rel *Relation, ps, cs *Schema, opts loadOpts) ([]reflect.Value, error) {
+// fetchRelatedM2M is fetchRelated for a many-to-many relation: one query joins
+// the target table to the junction table, keyed by the owner key. It returns a target
+// for each of its links; for a model with an AfterFind hook, which runs once for a row,
+// those of one target become one.
+func fetchRelatedM2M(ctx context.Context, sess liteorm.Session, parents []reflect.Value, rel *Relation, ps, cs *Schema, opts loadOpts) (found relatedRows, err error) {
 	ownerField := ps.fieldByColumn(rel.OwnerKey)
 	if ownerField == nil {
-		return nil, fmt.Errorf("orm: m2m relation %q has unresolved owner key %q", rel.GoName, rel.OwnerKey)
+		return found, fmt.Errorf("orm: m2m relation %q has unresolved owner key %q", rel.GoName, rel.OwnerKey)
 	}
 	norm := storedKey(ps, ownerField)
 	byKey, ownerVals, err := groupByOwnerKey(sess, parents, ownerField, norm)
 	if err != nil {
-		return nil, err
+		return found, err
 	}
 	var keys []reflect.Value
 	items := reflect.MakeSlice(reflect.SliceOf(rel.Target), 0, 0)
@@ -394,24 +449,28 @@ func loadRelationM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 		// The join table's column has the type of the key it references, and its form.
 		stored, err := scan.KeysOf(sess.Dialect(), ps.Type, rel.OwnerKey, chunk)
 		if err != nil {
-			return nil, err
+			return found, err
 		}
 		sqlStr, args, err := m2mQuery(sess.Dialect(), rel, cs, stored, opts)
 		if err != nil {
-			return nil, err
+			return found, err
 		}
 		rows, err := sess.QueryContext(ctx, sqlStr, args...)
 		if err != nil {
-			return nil, err
+			return found, err
 		}
 		k, got, err := scanM2M(rows, ps.Type, ownerField, rel.Target, scan.ModeFor(sess, scan.CheckExact))
 		if err != nil {
-			return nil, err
+			return found, err
 		}
 		keys = append(keys, k...)
 		items = reflect.AppendSlice(items, got)
 	}
-	return assignChildren(parents, rel, byKey, keys, items, norm)
+	var identity func(reflect.Value) any
+	if hooksOf(rel.Target, sess).has(hookAfterFind) {
+		identity = rowIdentity(cs)
+	}
+	return matchOwners(len(parents), rel, byKey, keys, items, norm, identity)
 }
 
 // groupByOwnerKey indexes parents by their normalized owner-key value and returns
@@ -449,47 +508,105 @@ func groupByOwnerKey(sess liteorm.Session, parents []reflect.Value, ownerField *
 	return byKey, ownerVals, nil
 }
 
-// scatter assigns each parent's grouped children onto its relation field and
-// returns addressable handles to the stored children, in parent order. Every
-// parent's field is replaced, and a parent with no children gets an empty slice, or
-// the zero value of a to-one field, so a re-load drops children, or a belongs-to
-// row, that no longer match. A nil embedded pointer that holds the field is allocated,
-// unless the field would get its zero value anyway. Handles are collected only after a
-// parent's field is finalized, so slice reallocation during append never invalidates an
-// earlier handle.
-func scatter(parents []reflect.Value, rel *Relation, perParent [][]reflect.Value) []reflect.Value {
-	var handles []reflect.Value
-	for oi, kids := range perParent {
-		if len(kids) == 0 && !rel.Kind.ToMany() {
+// assign sets the relation field rel of each parent to the rows found for it, which are
+// finished. Every parent's field is replaced, and a parent with no rows gets an empty
+// slice, or the zero value of a to-one field, so a re-load drops children, or a
+// belongs-to row, that no longer match. A nil embedded pointer that holds the field is
+// allocated, unless the field would get its zero value anyway.
+//
+// Each parent gets rows of its own: a row with several parents is copied for each, with
+// the relations n loaded on it.
+func (n *loadNode) assign(parents []reflect.Value, rel *Relation, found relatedRows) {
+	taken := make([]bool, len(found.rows))
+	give := func(dst reflect.Value, row int) {
+		dst.Set(found.rows[row])
+		if taken[row] {
+			n.unshare(dst)
+		}
+		taken[row] = true
+	}
+	for oi, rows := range found.owned {
+		if len(rows) == 0 && !rel.Kind.ToMany() {
 			if fv, err := parents[oi].FieldByIndexErr(rel.Index); err == nil {
 				fv.SetZero()
 			}
 			continue
 		}
 		fv := allocFieldByIndex(parents[oi], rel.Index)
-		if rel.Kind.ToMany() {
+		switch {
+		case rel.Kind.ToMany():
 			// Replace, not append: loading a relation is idempotent, so a re-load
 			// (or an overlapping preload path) never accumulates duplicate rows.
-			sl := reflect.MakeSlice(fv.Type(), len(kids), len(kids))
-			for j, k := range kids {
-				el := sl.Index(j)
-				if el.Kind() == reflect.Pointer { // []*C: each parent gets a child of its own
-					el.Set(reflect.New(el.Type().Elem()))
-					el = el.Elem()
-				}
-				el.Set(k)
-				handles = append(handles, el)
+			sl := reflect.MakeSlice(fv.Type(), len(rows), len(rows))
+			for i, row := range rows {
+				give(allocated(sl.Index(i)), row)
 			}
 			fv.Set(sl)
-		} else if fv.Kind() == reflect.Pointer {
-			nv := reflect.New(fv.Type().Elem())
-			nv.Elem().Set(kids[0])
-			fv.Set(nv)
-			handles = append(handles, nv.Elem())
-		} else {
-			fv.Set(kids[0])
-			handles = append(handles, fv)
+		case fv.Kind() == reflect.Pointer:
+			fv.SetZero() // a new struct, not a change of the one an earlier load gave
+			give(allocated(fv), rows[0])
+		default:
+			give(fv, rows[0])
 		}
 	}
-	return handles
+}
+
+// allocated returns v, or for a nil pointer the new struct it sets it to.
+func allocated(v reflect.Value) reflect.Value {
+	if v.Kind() != reflect.Pointer {
+		return v
+	}
+	if v.IsNil() {
+		v.Set(reflect.New(v.Type().Elem()))
+	}
+	return v.Elem()
+}
+
+// unshare gives row, a copy of a loaded one, copies of its own of the rows that n loaded
+// on it, and of theirs.
+func (n *loadNode) unshare(row reflect.Value) {
+	if len(n.next) == 0 {
+		return
+	}
+	s, err := SchemaOfType(row.Type())
+	if err != nil {
+		return // n loaded the row's relations, so its model has a schema
+	}
+	for _, c := range n.next {
+		fv, err := row.FieldByIndexErr(s.Relations[c.field].Index)
+		if err != nil {
+			continue
+		}
+		switch fv.Kind() {
+		case reflect.Slice:
+			if fv.IsNil() {
+				continue // a hook took it away
+			}
+			own := reflect.MakeSlice(fv.Type(), fv.Len(), fv.Len())
+			for i := range own.Len() {
+				copyRow(own.Index(i), fv.Index(i), c)
+			}
+			fv.Set(own)
+		case reflect.Pointer:
+			own := reflect.New(fv.Type()).Elem()
+			copyRow(own, fv, c)
+			fv.Set(own)
+		default:
+			c.unshare(fv)
+		}
+	}
+}
+
+// copyRow sets dst to a copy of src, a row that c loaded or a pointer to one, with
+// relations of its own.
+func copyRow(dst, src reflect.Value, c *loadNode) {
+	if src.Kind() == reflect.Pointer {
+		if src.IsNil() {
+			return
+		}
+		src = src.Elem()
+	}
+	dst = allocated(dst)
+	dst.Set(src)
+	c.unshare(dst)
 }
