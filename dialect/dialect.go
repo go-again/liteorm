@@ -849,6 +849,10 @@ type Savepointer interface {
 // generated migration carries a rebuild note instead.
 type ColumnTypeAlterer interface {
 	// AlterColumnTypeSQL returns the statement that changes column's type to newType.
+	// What the server resets with the type is left to the caller: on MySQL everything
+	// else of the column's definition (NOT NULL, the default, AUTO_INCREMENT, …), on SQL
+	// Server NOT NULL and the collation, on Postgres the collation. A generated migration
+	// repeats what the live column has.
 	AlterColumnTypeSQL(table, column, newType string) string
 }
 

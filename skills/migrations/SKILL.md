@@ -67,7 +67,8 @@ ch, _ := orm.Diff[User](ctx, sess)   // Changes{Added, Removed, Changed, AddedIn
 up, down, _ := orm.GenerateMigration[User](ctx, sess)
 // up/down are SQL strings — NOT executed. Added cols become ADD/DROP;
 // removed cols become a commented "-- destructive" DROP; a type change becomes a
-// commented "-- reviewable type change" ALTER (a rebuild note on SQLite).
+// commented "-- reviewable type change" ALTER that keeps NOT NULL, the default, AUTO_INCREMENT,
+// the collation … of the live column (a rebuild note on SQLite).
 // Added indexes become CREATE/DROP INDEX; a superseded live index becomes
 // DROP INDEX <live> + CREATE INDEX <model> (down restores the live one,
 // DESC columns and NULL order included);

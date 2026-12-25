@@ -606,7 +606,8 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 // GenerateMigration computes the diff for T and returns reviewable up/down SQL —
 // it does NOT execute anything (the two-track model: additive changes auto-apply
 // via AutoMigrate; destructive ones are emitted here for review). Added columns
-// become ADD/DROP; removed columns become a commented destructive DROP. Added
+// become ADD/DROP; removed columns become a commented destructive DROP, and a type
+// change a commented ALTER that keeps the rest of the live column's definition. Added
 // indexes become CREATE/DROP INDEX; a superseded live index becomes DROP of the
 // live index plus CREATE of the model's (one ALTER TABLE on a dialect with
 // dialect.FeatAlterTableIndexes), and the down SQL restores it, unless a foreign key
@@ -637,7 +638,11 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 	if err != nil {
 		return "", "", err
 	}
-	up, down = renderMigration(slices.Concat(columnSteps(d, s, ch), idx))
+	cols, err := columnSteps(ctx, sess, s, ch)
+	if err != nil {
+		return "", "", err
+	}
+	up, down = renderMigration(slices.Concat(cols, idx))
 	return up, down, nil
 }
 
@@ -702,7 +707,8 @@ func renderMigration(steps []migrationStep) (up, down string) {
 // columnSteps renders the column changes of ch: added columns (or a note when
 // one would duplicate a live column under its other naming), then removed
 // columns, then type changes.
-func columnSteps(d dialect.Dialect, s *Schema, ch Changes) []migrationStep {
+func columnSteps(ctx context.Context, sess liteorm.Session, s *Schema, ch Changes) ([]migrationStep, error) {
+	d := sess.Dialect()
 	var steps []migrationStep
 	claimed := modelColumns(s)
 	live := maps.Clone(claimed) // the table's columns: the model's minus Added, plus Removed
@@ -729,12 +735,16 @@ func columnSteps(d dialect.Dialect, s *Schema, ch Changes) []migrationStep {
 		})
 	}
 	for _, cc := range ch.Changed {
+		change, undo, err := retypeColumnSQL(ctx, sess, s.Table, cc)
+		if err != nil {
+			return nil, err
+		}
 		steps = append(steps, migrationStep{
-			up:   commentLine("reviewable type change (" + cc.From + " -> " + cc.To + "): " + alterColumnTypeSQL(d, s.Table, cc.Column, cc.To) + ";"),
-			down: commentLine("revert " + cc.Column + " to " + cc.From + " manually"),
+			up:   commentLine("reviewable type change (" + cc.From + " -> " + cc.To + "): " + change),
+			down: commentLine(undo),
 		})
 	}
-	return steps
+	return steps, nil
 }
 
 // indexSteps renders the index changes of plan: each superseded live index
@@ -812,15 +822,65 @@ func replacementSteps(d dialect.Dialect, c plannedIndex) ([]migrationStep, error
 	return []migrationStep{st}, nil
 }
 
-// alterColumnTypeSQL renders the dialect's column-type ALTER
-// ([dialect.ColumnTypeAlterer]). It is only ever emitted commented-out by
-// GenerateMigration (a type change is never auto-applied); a dialect that can't
-// change a column type in place (SQLite) gets a manual-rebuild note.
-func alterColumnTypeSQL(d dialect.Dialect, table, col, newType string) string {
-	if a, ok := d.(dialect.ColumnTypeAlterer); ok {
-		return a.AlterColumnTypeSQL(table, col, newType)
+// columnRetyper is implemented by a dialect that changes a column's type in place with a
+// statement that has to repeat the rest of the column's definition, or it is reset.
+type columnRetyper interface {
+	// RetypeQuery returns a query for one row of what RetypeSQL has to know of column.
+	RetypeQuery(table, column string) string
+	// RetypeSQL returns the statement that changes column's type to newType and nothing
+	// else, and the one that undoes it, "" when live doesn't tell. live is the row, and ok
+	// is false when it doesn't describe the column.
+	RetypeSQL(table, column, newType string, live []sql.NullString) (stmt, undo string, ok bool)
+}
+
+// retypeColumnSQL returns the SQL that changes the type of a column of table as cc says,
+// and the SQL, or the note, for the way back. It is only ever emitted commented out by
+// GenerateMigration (a type change is never auto-applied); a dialect that can't change a
+// column type in place (SQLite) gets a manual-rebuild note.
+func retypeColumnSQL(ctx context.Context, sess liteorm.Session, table string, cc ColumnChange) (change, undo string, err error) {
+	revert := "revert " + cc.Column + " to " + cc.From
+	d := sess.Dialect()
+	if r, ok := d.(columnRetyper); ok {
+		live, err := readTextRow(ctx, sess, r.RetypeQuery(table, cc.Column))
+		if err != nil {
+			return "", "", fmt.Errorf("orm: reading the definition of %s.%s: %w", table, cc.Column, err)
+		}
+		if stmt, back, ok := r.RetypeSQL(table, cc.Column, cc.To, live); ok {
+			if back == "" {
+				return stmt + ";", revert + " manually", nil
+			}
+			return stmt + ";", revert + ": " + back + ";", nil
+		}
 	}
-	return "the column type cannot be changed in place — rebuild " + table + " to change " + col + " to " + newType
+	if a, ok := d.(dialect.ColumnTypeAlterer); ok {
+		return a.AlterColumnTypeSQL(table, cc.Column, cc.To) + ";", revert + " manually", nil
+	}
+	return "the column type cannot be changed in place — rebuild " + table + " to change " + cc.Column + " to " + cc.To + ";", revert + " manually", nil
+}
+
+// readTextRow returns the first row of query, each value as text; nil when there is none.
+func readTextRow(ctx context.Context, sess liteorm.Session, query string) ([]sql.NullString, error) {
+	rows, err := sess.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		return nil, rows.Err()
+	}
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	row := make([]sql.NullString, len(cols))
+	dest := make([]any, len(cols))
+	for i := range row {
+		dest[i] = &row[i]
+	}
+	if err := rows.Scan(dest...); err != nil {
+		return nil, err
+	}
+	return row, closeRows(rows)
 }
 
 func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
