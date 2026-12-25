@@ -23,6 +23,7 @@ users, err := query.Select[User](sess).
 | --- | --- |
 | Typed predicates (AND-joined) | `.Filter(preds...)` |
 | Raw predicate (escape hatch) | `.Where("col > ?", v)`; one with an `OR` stays one condition next to others |
+| Raw condition as a value | `query.RawPredicate("data ->> 'sub' = ?", id)` is a `query.Predicate`: use it in `Filter`, `query.Or/And/Not`, and share it between a select, an update and a delete; the number of `?` is checked |
 | Distinct | `.Distinct()` |
 | Join (raw / typed) | `.Join(clause, args...)`, `.InnerJoin(table, on, args...)`, `.LeftJoin`, `.RightJoin`, `.FullJoin` (not MySQL), `.CrossJoin(table)` |
 | Group / having | `.GroupBy(exprs...)`, `.Having("frag", args...)` |

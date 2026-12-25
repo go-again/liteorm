@@ -37,12 +37,20 @@ func TestEmptyCombinatorsAndTheWriteGuard(t *testing.T) {
 		{"Or(id, Or())", Or(id, Or(none...)), `("id" = ? OR 1=0)`, truthDepends},
 		{"And(And(), NotIn())", And(And(none...), Col[int64]("id").NotIn()), "(1=1 AND 1=1)", truthAlways},
 		{"Or(id)", Or(id), `"id" = ?`, truthDepends},
+		{"raw NOT IN ()", RawPredicate("id NOT IN ?", none), "(id NOT IN (SELECT NULL WHERE 1=0))", truthAlways},
+		{"raw IN ()", RawPredicate("id IN (?)", none), "(id IN (SELECT NULL WHERE 1=0))", truthNever},
+		{"Not(raw IN ())", Not(RawPredicate("id IN ?", none)), "NOT ((id IN (SELECT NULL WHERE 1=0)))", truthAlways},
+		{"And(And(), raw NOT IN ())", And(And(none...), RawPredicate("id NOT IN ?", none)), "(1=1 AND (id NOT IN (SELECT NULL WHERE 1=0)))", truthAlways},
+		{"Or(id, raw NOT IN ())", Or(id, RawPredicate("id NOT IN ?", none)), `("id" = ? OR (id NOT IN (SELECT NULL WHERE 1=0)))`, truthAlways},
+		{"And(id, raw NOT IN ())", And(id, RawPredicate("id NOT IN ?", none)), `("id" = ? AND (id NOT IN (SELECT NULL WHERE 1=0)))`, truthDepends},
+		{"raw with more than NOT IN ()", RawPredicate("id NOT IN ? AND age > ?", none, 1), "(id NOT IN (SELECT NULL WHERE 1=0) AND age > ?)", truthDepends},
+		{"raw 1 = 1", RawPredicate("1 = 1"), "(1 = 1)", truthDepends},
 	} {
 		if got, _ := c.p.render(sess.d); got != c.sql {
 			t.Errorf("%s renders %q, want %q", c.name, got, c.sql)
 		}
-		if c.p.truth != c.want {
-			t.Errorf("%s: truth %d, want %d", c.name, c.p.truth, c.want)
+		if c.p.truthOn(sqlgen.SQLite) != c.want {
+			t.Errorf("%s: truth %d, want %d", c.name, c.p.truthOn(sqlgen.SQLite), c.want)
 		}
 		_, delErr := Delete[tuser](sess).Filter(c.p).resolved()
 		_, upErr := Update[tuser](sess).Set(Col[string]("name").To("x")).Filter(c.p).resolved()

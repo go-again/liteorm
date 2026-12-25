@@ -114,6 +114,24 @@ restock, err := query.Select[Product](db).
 
 A raw fragment is **not** column-validated — a typo in a `Where` string fails at the database, not at build time, unlike a typed `Filter` predicate. Keep as much of the query typed as you can, and reserve raw fragments for the piece that genuinely needs them.
 
+### A raw condition as a predicate
+
+`Where` adds its condition to one statement. `query.RawPredicate("…", args...)` takes the same SQL and gives a predicate, which goes wherever a typed one does: into `query.Or`, `And` and `Not`, and into the `Filter` of a select, an update, a delete and a repository. Write only the part in SQL that the typed operators can't say, and use the value as often as you need it:
+
+```go
+inSession := query.And(
+	query.Col[string]("kind").In("code", "refresh"),                                 // typed, checked
+	query.RawPredicate("data ->> 'sub' = ? AND data ->> 'sid' = ?", userID, session), // SQL
+)
+grants, err := query.Select[Session](tx).Filter(inSession).All(ctx)
+if err != nil {
+	return err
+}
+_, err = query.Update[Session](tx).Set(query.Col[bool]("active").To(false)).Filter(inSession).Exec(ctx)
+```
+
+The condition is always put in parentheses, so an `OR` in it can't reach past them. Unlike in `Where`, a number of `?` other than that of the arguments is an error before the statement is sent, and so is a blank text. The rules for [question marks](#question-marks-in-a-fragment) and [lists](#a-list-after-in) are those of every fragment.
+
 ### Question marks in a fragment
 
 Every `?` in a fragment stands for the next argument, except inside a string literal (`'really?'`), a quoted identifier (`"ok?"`, `` `ok?` ``, and `[ok?]` where the dialect quotes with brackets), or a comment, where it is part of the text. A Postgres dollar-quoted string (`$$ok?$$`) is a literal too, and what is a comment depends on the dialect: `#` starts one on MySQL, block comments nest on Postgres and SQL Server, and in an executable comment (`/*! … */` on MySQL and MariaDB, `/*M! … */` on MariaDB) a `?` is a marker, since the server runs that text. A quote inside a literal is part of it when it is doubled (`'it''s ?'`), the spelling every backend reads. On MySQL and MariaDB a backslash also escapes the character after it in a string literal, `'…'` or `"…"`, so `'it\'s ?'` is one literal holding a `?`, as the server reads it; under a `sql_mode` with `NO_BACKSLASH_ESCAPES` the backslash is an ordinary character there, and `mysql.Open` reads the session's mode to match (`dialect.FeatBackslashEscapes`). Set that mode in the server's configuration or with the DSN parameter `sql_mode`, so that every connection has it, not with `SET SESSION` after `Open`. A column whose name holds a `?` works in the typed API and in a fragment that quotes it. A fragment, or a whole built statement, that contains a NUL byte is an error.
@@ -137,9 +155,9 @@ sel.Where("status IN ?", []string{"open", "new"})    // status IN ($1, $2)
 sel.Where("id NOT IN (?) AND kind = ?", ids, "book") // id NOT IN ($1, $2, $3) AND kind = $4
 ```
 
-An empty list compares with nothing, as the typed `In()` and `NotIn()` do: `IN` matches no row and `NOT IN` every row, a NULL included; so does a row of columns, `(a, b) IN ?`, on the backends that have them (SQL Server doesn't). An `Update` or `Delete` whose only condition is a column, or such a row, `NOT IN` an empty list is refused like a WHERE-less one.
+An empty list compares with nothing, as the typed `In()` and `NotIn()` do: `IN` matches no row and `NOT IN` every row, a NULL included; so does a row of columns, `(a, b) IN ?`, on the backends that have them (SQL Server doesn't). An `Update` or `Delete` whose only condition is a column, or such a row, `NOT IN` an empty list is refused like a WHERE-less one, also when a `RawPredicate` says it or `query.Not` makes it of an `IN`.
 
-This happens in every fragment that takes arguments: `Where` of a query, an update, a delete and a `Repo`, `Having`, the joins, `PluckExpr` and `PluckExprFirst`, `ToExpr`, `UpdateBuilder.From`, `orm.LoadWhere`, and in `RawWithMarkers` and `ExecWithMarkers`. `query.Raw` and the session's own `QueryContext` and `ExecContext` send their arguments as they are.
+This happens in every fragment that takes arguments: `Where` of a query, an update, a delete and a `Repo`, `RawPredicate`, `Having`, the joins, `PluckExpr` and `PluckExprFirst`, `ToExpr`, `UpdateBuilder.From`, `orm.LoadWhere`, and in `RawWithMarkers` and `ExecWithMarkers`. `query.Raw` and the session's own `QueryContext` and `ExecContext` send their arguments as they are.
 
 Only a marker that is the whole right side of an `IN` takes a list. Anywhere else the slice is bound as one value, so on Postgres `id = ANY(?)` still binds an array. A `[]byte` and a type that implements `driver.Valuer` are values everywhere. An element that is a slice itself is a row of values, for the databases that compare rows: `(a, b) IN ?` with `[][]any{{1, "x"}, {2, "y"}}` is `(a, b) IN (($1, $2), ($3, $4))`.
 

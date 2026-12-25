@@ -30,13 +30,13 @@ func (c Column[V]) NotInQuery(sub Subquery) Predicate { return c.inSub("NOT IN",
 func (c Column[V]) inSub(op string, sub Subquery) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			f, a, _ := sub.fragment(d) // a build error fails the query first, via subs
+			f, a, _ := sub.fragment(d) // a build error fails the query first, via parts
 			return c.sql(d) + " " + op + " (" + f + ")", a
 		},
-		cols: c.validated(),
-		feat: sub.featUnion(),
-		err:  sub.validateColumns(),
-		subs: []Subquery{sub},
+		cols:  c.validated(),
+		feat:  sub.featUnion(),
+		err:   sub.validateColumns(),
+		parts: []fragmenter{sub},
 	}
 }
 
@@ -55,21 +55,21 @@ func NotExists[T any](sub *SelectBuilder[T]) Predicate { return existsPred("NOT 
 func existsPred(op string, sub Subquery) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			f, a, _ := sub.fragment(d) // a build error fails the query first, via subs
+			f, a, _ := sub.fragment(d) // a build error fails the query first, via parts
 			return op + " (" + f + ")", a
 		},
-		feat: sub.featUnion(),
-		err:  sub.validateColumns(),
-		subs: []Subquery{sub},
+		feat:  sub.featUnion(),
+		err:   sub.validateColumns(),
+		parts: []fragmenter{sub},
 	}
 }
 
-// buildSubqueries builds each subquery for d and returns the first error, so a
-// subquery that can't be built (an unknown column in its ordering, a clause the
+// buildParts builds each part for d and returns the first error, so a subquery
+// that can't be built (an unknown column in its ordering, a clause the
 // dialect lacks) fails the enclosing query with its own error instead of
 // rendering as an empty fragment.
-func buildSubqueries(subs []Subquery, d dialect.Dialect) error {
-	for _, s := range subs {
+func buildParts(parts []fragmenter, d dialect.Dialect) error {
+	for _, s := range parts {
 		if _, _, err := s.fragment(d); err != nil {
 			return err
 		}

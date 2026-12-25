@@ -273,7 +273,7 @@ func returningRows[T any](ctx context.Context, sess liteorm.Session, w writeBuil
 // orm's Repo.DeleteMatching, returns, before running anything, when the statement would write every row:
 // it has no Where or Filter, or each of them is known to match every row: an
 // empty And, or a column that is NOT IN an empty list, in a Filter or as the
-// whole text of a Where. An explicit Where("1 = 1") writes every row on purpose.
+// whole text of a Where or a RawPredicate. An explicit Where("1 = 1") writes every row on purpose.
 var ErrUnfilteredWrite = errors.New("query: unfiltered write")
 
 // requireWhere refuses a WHERE-less UPDATE/DELETE — a guard against an accidental
@@ -290,7 +290,7 @@ func requireWhere[T any](verb string, raw []sqlgen.Expr, preds []Predicate, d di
 		}
 	}
 	for _, p := range preds {
-		if p.truth != truthAlways {
+		if p.truthOn(d) != truthAlways {
 			return nil
 		}
 	}

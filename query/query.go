@@ -344,7 +344,7 @@ func checkPred[T any](p Predicate, fields scan.Fields, d dialect.Dialect) error 
 	if p.feat != 0 && !d.Features().Has(p.feat) {
 		return unsupported.Mark(fmt.Errorf("query: predicate requires a SQL feature the %s dialect does not support", d.Name()))
 	}
-	return buildSubqueries(p.subs, d)
+	return buildParts(p.parts, d)
 }
 
 // validateColumns runs the dialect-independent column + error checks on this

@@ -98,16 +98,23 @@ func emptySet(d dialect.Dialect, not bool, cols int) string {
 // MatchesAll reports whether e is nothing but a column, or a row of columns, that is
 // NOT IN an empty list, which is true for every row.
 func (e Expr) MatchesAll(d dialect.Dialect) bool {
+	not, ok := e.EmptyList(d)
+	return ok && not
+}
+
+// EmptyList reports whether e is nothing but a column, or a row of columns, that is
+// IN an empty list, or NOT IN one when not is true.
+func (e Expr) EmptyList(d dialect.Dialect) (not, ok bool) {
 	markers := listMarkers(e.SQL, d.Features())
-	if !e.Raw || len(markers) != 1 || !markers[0].in || !markers[0].not {
-		return false
+	if !e.Raw || len(markers) != 1 || !markers[0].in {
+		return false, false
 	}
 	at := argIndex(e.Args, 0)
 	if at < 0 {
-		return false
+		return false, false
 	}
 	if list, ok := listOf(e.Args[at]); !ok || list.Len() > 0 {
-		return false
+		return false, false
 	}
 	left, right := strings.TrimSpace(e.SQL[:markers[0].start]), strings.TrimSpace(e.SQL[markers[0].end:])
 	for strings.HasPrefix(left, "(") && strings.HasSuffix(right, ")") {
@@ -118,7 +125,7 @@ func (e Expr) MatchesAll(d dialect.Dialect) bool {
 			left = strings.TrimSpace(left[1 : len(left)-1])
 		}
 	}
-	return right == "" && columnRefs(left, d.Features())
+	return markers[0].not, right == "" && columnRefs(left, d.Features())
 }
 
 // columnRefs reports whether s is a column name or several, separated by commas.

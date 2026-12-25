@@ -1,6 +1,7 @@
 package query
 
 import (
+	"slices"
 	"strings"
 
 	"liteorm.org/dialect"
@@ -27,12 +28,51 @@ type Predicate struct {
 	// err is a construction-time error (e.g. an invalid subquery) captured so it
 	// can surface from the query builder before any SQL is rendered.
 	err error
-	// subs are the subqueries the predicate renders. Each is built for the
-	// query's dialect before the predicate renders, so one that can't be built
-	// fails the enclosing query with its own error.
-	subs []Subquery
-	// truth is the predicate's value when it is the same for every row.
-	truth truth
+	// parts are the subqueries and raw conditions the predicate renders. Each is
+	// built for the query's dialect before the predicate renders, so one that can't
+	// be built fails the enclosing query with its own error.
+	parts []fragmenter
+	// truth is the predicate's value when it is the same for every row; nil is one
+	// that depends on the row.
+	truth func(dialect.Dialect) truth
+}
+
+// fragmenter is a piece of SQL that is built for a dialect.
+type fragmenter interface {
+	fragment(d dialect.Dialect) (string, []any, error)
+}
+
+// truthOn is the truth of p on d.
+func (p Predicate) truthOn(d dialect.Dialect) truth {
+	if p.truth == nil {
+		return truthDepends
+	}
+	return p.truth(d)
+}
+
+// sameTruth is the truth of a predicate that is t on every dialect.
+func sameTruth(t truth) func(dialect.Dialect) truth {
+	if t == truthDepends {
+		return nil
+	}
+	return func(dialect.Dialect) truth { return t }
+}
+
+// negatedTruth is the truth of Not(p).
+func negatedTruth(p Predicate) func(dialect.Dialect) truth {
+	if p.truth == nil {
+		return nil
+	}
+	return func(d dialect.Dialect) truth { return p.truth(d).not() }
+}
+
+// groupTruth is the truth of ps joined with op. Operands that all depend on the row
+// make a group that does.
+func groupTruth(op string, ps []Predicate) func(dialect.Dialect) truth {
+	if len(ps) > 0 && !slices.ContainsFunc(ps, func(p Predicate) bool { return p.truth != nil }) {
+		return nil
+	}
+	return func(d dialect.Dialect) truth { return combinedTruth(op, ps, d) }
 }
 
 // fieldCheck is a check of the field a column names, beyond that it exists.
@@ -254,7 +294,7 @@ func (c Column[V]) inList(op string, vs []V) Predicate {
 		}
 	}
 	return Predicate{
-		truth: t,
+		truth: sameTruth(t),
 		render: func(d dialect.Dialect) (string, []any) {
 			if len(vs) == 0 {
 				// IN () is invalid SQL; an empty set is always-false for IN and
@@ -319,8 +359,8 @@ func Not(p Predicate) Predicate {
 		fits:  p.fits,
 		feat:  p.feat,
 		err:   p.err,
-		subs:  p.subs,
-		truth: p.truth.not(),
+		parts: p.parts,
+		truth: negatedTruth(p),
 	}
 }
 
@@ -332,7 +372,7 @@ func combine(op string, ps []Predicate) Predicate {
 	var fits []fieldCheck
 	var feat dialect.Feature
 	var firstErr error
-	var subs []Subquery
+	var parts []fragmenter
 	for _, p := range ps {
 		cols = append(cols, p.cols...)
 		fits = append(fits, p.fits...)
@@ -340,7 +380,7 @@ func combine(op string, ps []Predicate) Predicate {
 		if firstErr == nil {
 			firstErr = p.err
 		}
-		subs = append(subs, p.subs...)
+		parts = append(parts, p.parts...)
 	}
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
@@ -350,24 +390,24 @@ func combine(op string, ps []Predicate) Predicate {
 				}
 				return "1=1", nil // AND of nothing: true for every row
 			}
-			parts := make([]string, len(ps))
+			texts := make([]string, len(ps))
 			var args []any
 			for i, p := range ps {
 				s, a := p.render(d)
-				parts[i] = s
+				texts[i] = s
 				args = append(args, a...)
 			}
 			// Wrap the whole group in one set of parens so it stays atomic when
 			// AND-joined with other Where/Filter conditions (a bare `a OR b` would
 			// otherwise bind as `… AND a OR b`). Nesting parenthesizes at each level.
-			return "(" + strings.Join(parts, " "+op+" ") + ")", args
+			return "(" + strings.Join(texts, " "+op+" ") + ")", args
 		},
 		cols:  cols,
 		fits:  fits,
 		feat:  feat,
 		err:   firstErr,
-		subs:  subs,
-		truth: combinedTruth(op, ps),
+		parts: parts,
+		truth: groupTruth(op, ps),
 	}
 }
 
@@ -375,17 +415,18 @@ func combine(op string, ps []Predicate) Predicate {
 // that decides the result for every row (false for AND, true for OR) decides
 // it; operands that are all the identity (true for AND, false for OR, as with
 // no operands) give the identity; anything else depends on the row.
-func combinedTruth(op string, ps []Predicate) truth {
+func combinedTruth(op string, ps []Predicate, d dialect.Dialect) truth {
 	decides, identity := truthNever, truthAlways
 	if op == "OR" {
 		decides, identity = truthAlways, truthNever
 	}
 	all := true
 	for _, p := range ps {
-		if p.truth == decides {
+		t := p.truthOn(d)
+		if t == decides {
 			return decides
 		}
-		all = all && p.truth == identity
+		all = all && t == identity
 	}
 	if all {
 		return identity

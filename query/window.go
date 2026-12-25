@@ -82,7 +82,7 @@ func (wf WindowFunc) Over(w Window, alias string) Expr {
 		if pf.err != nil && f.err == nil {
 			f.err = pf.err
 		}
-		f.subs = append(f.subs, pf.subs...)
+		f.parts = append(f.parts, pf.parts...)
 	}
 	for _, t := range w.order {
 		if err := t.check(); err != nil && f.err == nil {
@@ -152,9 +152,9 @@ func ScalarSubquery(alias string, sub Subquery) Expr {
 	return Expr{
 		err: sub.validateColumns(),
 		render: func(d dialect.Dialect) (string, []any) {
-			frag, args, _ := sub.fragment(d) // a build error fails the query first, via subs
+			frag, args, _ := sub.fragment(d) // a build error fails the query first, via parts
 			return "(" + frag + ") AS " + quoteCol(d, alias), args
 		},
-		subs: []Subquery{sub},
+		parts: []fragmenter{sub},
 	}
 }

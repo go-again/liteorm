@@ -13,6 +13,8 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `db.Where("age > ?", n)` | `.Where("age > ?", n)` (raw) · or `.Filter(query.Col[int]("age").Gt(n))` (typed) |
 | `db.Where("id IN ?", ids)` | `.Where("id IN ?", ids)` · or `.Filter(query.Col[int64]("id").In(ids...))` (typed) |
 | `db.Where(&User{Admin: true})` | `.Filter(query.Col[bool]("admin").Eq(true))`: there is no [struct condition](#whats-different-and-why) |
+| `db.Where("a = ?", x).Or("b > ?", y)` | `.Where("a = ? OR b > ?", x, y)` · or `.Filter(query.Or(query.Col[string]("a").Eq(x), query.RawPredicate("b > ?", y)))` |
+| `cond := db.Where("data ->> 'sub' = ?", id)`, then `db.Where(cond).Find(&rows)` and `db.Model(&T{}).Where(cond).Updates(…)` | `cond := query.RawPredicate("data ->> 'sub' = ?", id)`, then `.Filter(cond)` on the select and on the update |
 | `db.Where("email", v)` | `.Where("email = ?", v)`: a condition is written in full, and a column name alone reaches the database as it is |
 | `db.First(&u)` where `u.ID` is set | `repo.Get(ctx, u.ID)`: gorm adds the key of the struct as a condition, LiteORM reads nothing from a destination |
 | `db.Limit(1).Find(&u)`, no error when there is none | `repo.Limit(1).Find(ctx)` and `len`, or `First` and `errors.Is(err, liteorm.ErrNoRows)` |

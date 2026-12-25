@@ -23,9 +23,9 @@ func ExistsSubquery[T any](alias string, sub *SelectBuilder[T]) Expr {
 	return Expr{
 		err: sub.validateColumns(),
 		render: func(d dialect.Dialect) (string, []any) {
-			frag, args, _ := sub.fragment(d) // a build error fails the query first, via subs
+			frag, args, _ := sub.fragment(d) // a build error fails the query first, via parts
 			return "CASE WHEN EXISTS (" + frag + ") THEN 1 ELSE 0 END AS " + quoteCol(d, alias), args
 		},
-		subs: []Subquery{sub},
+		parts: []fragmenter{sub},
 	}
 }

@@ -28,7 +28,7 @@ func RenderMarkers(d dialect.Dialect, text string, args []any) (string, []any, e
 	b := appendFragment(make([]byte, 0, len(text)+2*len(args)), d, expanded, &n)
 	if n-1 != len(bound) && !hasNamedArg(args) {
 		// Expanding a list adds as many markers as arguments.
-		return "", nil, fmt.Errorf("liteorm: the statement has %d ? markers for %d arguments (a ? that is an operator is written ??)", n-1-len(bound)+len(args), len(args))
+		return "", nil, fmt.Errorf("liteorm: the SQL has %d ? markers for %d arguments (a ? that is an operator is written ??)", n-1-len(bound)+len(args), len(args))
 	}
 	return finish(b, bound)
 }

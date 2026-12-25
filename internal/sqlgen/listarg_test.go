@@ -161,7 +161,7 @@ func TestExpandListsNumbering(t *testing.T) {
 	if err != nil || q != "SELECT 1 WHERE 1 IN ($1, $2) AND 2 = $3" || !reflect.DeepEqual(args, []any{1, 2, 3}) {
 		t.Errorf("RenderMarkers: %s %v, %v", q, args, err)
 	}
-	const wantErr = "liteorm: the statement has 2 ? markers for 1 arguments (a ? that is an operator is written ??)"
+	const wantErr = "liteorm: the SQL has 2 ? markers for 1 arguments (a ? that is an operator is written ??)"
 	for _, list := range [][]int{{}, {1}, {1, 2, 3}} {
 		if _, _, err := sqlgen.RenderMarkers(sqlgen.Postgres, "SELECT 1 WHERE 1 IN ? AND 2 = ?", []any{list}); err == nil || err.Error() != wantErr {
 			t.Errorf("a list of %d and a missing argument: %v", len(list), err)
