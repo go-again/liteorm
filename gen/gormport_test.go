@@ -1790,6 +1790,64 @@ type Unseen struct {
 	}
 }
 
+// TestPortSourceUnsizedText: one note per model names the text columns that hold 255
+// characters on MySQL and SQL Server and any number in gorm.
+func TestPortSourceUnsizedText(t *testing.T) {
+	src := `package m
+
+import (
+	"database/sql"
+	"gorm.io/gorm"
+)
+
+type Kind string
+
+type Set string
+
+func (Set) Value() (any, error) { return nil, nil }
+
+type Model struct {
+	gorm.Model
+	Notes, More string
+	Ptr         *string
+	Null        sql.NullString ` + "`gorm:\"not null\"`" + `
+	Kind        Kind
+	Written     string ` + "`gorm:\"<-:create\"`" + `
+	Set         Set
+	N           int
+	Sized       string ` + "`gorm:\"size:max\"`" + `
+	Typed       string ` + "`gorm:\"type:text\"`" + `
+	Indexed     string ` + "`gorm:\"index\"`" + `
+	Unique      string ` + "`gorm:\"uniqueIndex:ux\"`" + `
+	Default     string ` + "`gorm:\"default:x\"`" + `
+	Ignored     string ` + "`gorm:\"-\"`" + `
+	Native      string ` + "`orm:\"native,size:40\"`" + `
+	Tags        []string ` + "`gorm:\"serializer:json\"`" + `
+	hidden      string
+}
+
+type Keyed struct {
+	ID   string
+	Name string ` + "`gorm:\"size:20\"`" + `
+}
+
+type DTO struct{ Name string }
+`
+	_, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, n := range notes {
+		if strings.Contains(n.Message, "255 characters") {
+			got = append(got, n.Message)
+		}
+	}
+	if len(got) != 1 || !strings.HasPrefix(got[0], "Model: Notes, More, Ptr, Null, Kind, Written have no size: ") || !strings.Contains(got[0], "size:max") {
+		t.Errorf("notes on unsized text = %q", got)
+	}
+}
+
 // A tag value holding a backtick, which only an interpreted string literal can
 // carry, is ported to one too: the output parses and reads back the same value.
 func TestRewriteTagBacktick(t *testing.T) {

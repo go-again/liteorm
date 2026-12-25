@@ -191,6 +191,10 @@ func (p *porter) portStruct(st *ast.StructType) {
 			p.note(st.Pos(), n)
 		}
 	}
+	if names := p.decls.unsizedText(st); len(names) > 0 {
+		p.note(st.Pos(), fmt.Sprintf("%s: %s %s no size: 255 characters on MySQL and SQL Server, where gorm sets no limit; add size:max, or the size you want, to a column that may hold more (existing columns stay as they are)",
+			cmp.Or(p.decls.models[st], p.decls.mixins[st]), strings.Join(names, ", "), map[bool]string{true: "has", false: "have"}[len(names) == 1]))
+	}
 	for _, field := range st.Fields.List {
 		if len(field.Names) == 0 { // embedded
 			if p.decls.isGormType(field.Type, gormModel) {
@@ -607,6 +611,75 @@ func (d *typeDecls) embeddedIDNotes(model string, st *ast.StructType) []string {
 		}
 	}
 	return notes
+}
+
+// unsizedText returns the names of the text columns of st, a model or a struct embedded
+// in one, that gorm gives no limit on MySQL and SQL Server while orm gives them 255
+// characters: those with neither a size nor a type. A key, an indexed column and one with
+// a default are bounded in gorm too, and AutoMigrate creates no nomigrate column.
+func (d *typeDecls) unsizedText(st *ast.StructType) []string {
+	if d.models[st] == "" && d.mixins[st] == "" {
+		return nil
+	}
+	var names []string
+	for _, f := range st.Fields.List {
+		if len(f.Names) == 0 || fieldUse(f) != useRelation || !d.isText(f.Type) {
+			continue
+		}
+		tag, _ := tagLookup(f, scan.TagGorm)
+		entries := gormEntries(tag)
+		sized := slices.ContainsFunc(entries, func(e gormEntry) bool {
+			_, skipped := scan.ParseGormIgnore(e.value)
+			return boundsText(e.key) || e.key == scan.OptIgnore && skipped
+		})
+		if orm, ok := tagLookup(f, scan.TagORM); ok {
+			name, opts := scan.ParseList(orm)
+			sized = sized || name == scan.ColumnSkip || slices.ContainsFunc(scan.ParseOptions(opts), func(o scan.Option) bool { return boundsText(o.Key) })
+		}
+		for _, n := range f.Names {
+			if !sized && scan.GormNaming.Column(n.Name) != "id" && n.IsExported() {
+				names = append(names, n.Name)
+			}
+		}
+	}
+	return names
+}
+
+// boundsText reports whether a column option gives a text column a type or a length, in the
+// tag or in gorm, or keeps AutoMigrate from creating it.
+func boundsText(k scan.OptKey) bool {
+	switch k {
+	case scan.OptSize, scan.OptType, scan.OptPK, scan.OptIndex, scan.OptUniqueIndex, scan.OptUnique, scan.OptDefault, scan.OptNoMigrate:
+		return true
+	}
+	return false
+}
+
+// isText reports whether t is stored as text: a string, a type defined as one in the
+// ported files without a Scan or Value method, sql.NullString or a pointer to one of them.
+func (d *typeDecls) isText(t ast.Expr) bool {
+	for range len(d.others) + 1 { // definitions that never end are invalid Go, but parseable
+		t = d.unalias(t)
+		if star, ok := t.(*ast.StarExpr); ok {
+			t = star.X
+		}
+		switch x := t.(type) {
+		case *ast.SelectorExpr:
+			return selectorName(x) == "sql.NullString"
+		case *ast.Ident:
+			if d.converts[x.Name] {
+				return false
+			}
+			def, ok := d.others[x.Name]
+			if !ok {
+				return x.Name == "string"
+			}
+			t = def
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // isRelation reports whether a named field holding no codec and not embedded

@@ -78,7 +78,7 @@ Tag translation (a sample):
 | other index options (`type:`, `expression:`, `class:` other than `UNIQUE`) | dropped with a note — orm rejects them in either tag; declare that index in a migration |
 | `not null` | `notnull` |
 | `default:v` | `default:v,omitzero`: an insert stores the default for a zero value and reads it back into the field, as gorm does (a kept gorm tag does the same; `omitzero:false` turns it off) |
-| `size:n` / `type:t` / `check:e` | `size:n` / `type:t` / `check:e` (`size:max` or a negative size = no limit, any other non-integer is a schema error, in either tag; no `size:` = 255 characters on MySQL and SQL Server, where gorm has no limit); `type:bytes`/`string`/`uint` give the column type of a `[]byte`/`string`/unsigned field as in gorm, while `type:int`/`float`/`bool`/`time` are taken as SQL types: drop them |
+| `size:n` / `type:t` / `check:e` | `size:n` / `type:t` / `check:e` (`size:max` or a negative size = no limit, any other non-integer is a schema error, in either tag; no `size:` = 255 characters on MySQL and SQL Server, where gorm has no limit; the porter's notes list such fields); `type:bytes`/`string`/`uint` give the column type of a `[]byte`/`string`/unsigned field as in gorm, while `type:int`/`float`/`bool`/`time` are taken as SQL types: drop them |
 | `<-:false` / `->` (read-only) | `readonly` |
 | `->:false;<-` (not read) | `writeonly` |
 | `->:false` alone (gorm neither reads nor writes it) | `readonly,writeonly`, with a note |

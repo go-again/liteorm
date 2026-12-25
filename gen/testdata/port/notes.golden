@@ -1,9 +1,13 @@
+base.go:12:11: Base: TLSMode has no size: 255 characters on MySQL and SQL Server, where gorm sets no limit; add size:max, or the size you want, to a column that may hold more (existing columns stay as they are)
 base.go:15:12: field type gorm.DeletedAt rewritten to *time.Time, nil while the row is live: replace x.Valid by x != nil, x.Time by *x and gorm.DeletedAt{} by nil in code that uses it (ensure the "time" import is present)
+base.go:24:8: Audit: IPAddr has no size: 255 characters on MySQL and SQL Server, where gorm sets no limit; add size:max, or the size you want, to a column that may hold more (existing columns stay as they are)
 base.go:26:3: dropped unsupported gorm tag key "comment:who"
+models.go:10:14: APIUser: APIKey, URLA, URL have no size: 255 characters on MySQL and SQL Server, where gorm sets no limit; add size:max, or the size you want, to a column that may hold more (existing columns stay as they are)
 models.go:13:2: fields URLA share a declaration but need different GORM column names; split them and add orm:"<column>" to each
 models.go:20:2: field HTTPPlace: if it is a column, GORM named it "http_place"; add orm:"http_place" to keep that name
 models.go:24:12: field type Soft (= gorm.DeletedAt) rewritten to *time.Time, nil while the row is live: replace x.Valid by x != nil, x.Time by *x and gorm.DeletedAt{} by nil in code that uses it (ensure the "time" import is present; remove the alias Soft once nothing else uses it)
 models.go:25:12: field type gorm.DeletedAt rewritten to *time.Time, nil while the row is live: replace x.Valid by x != nil, x.Time by *x and gorm.DeletedAt{} by nil in code that uses it (ensure the "time" import is present)
+models.go:34:11: Rule: Kind, Once, Read, Hidden, Write, Odd, Title have no size: 255 characters on MySQL and SQL Server, where gorm sets no limit; add size:max, or the size you want, to a column that may hold more (existing columns stay as they are)
 models.go:35:2: replace embedded gorm.Model with a struct of your own, declared once: type Model struct { ID uint `orm:"id,omitzero"`; CreatedAt time.Time `orm:"created_at,autocreatetime"`; UpdatedAt time.Time `orm:"updated_at,autoupdatetime"`; DeletedAt *time.Time `orm:"deleted_at,soft_delete"` }; embed it instead, and write Model{ID: 1} for gorm.Model{ID: 1}
 models.go:36:2: kept the gorm tag on Price: its type:, default: values contain commas, which the comma-separated orm tag can't carry
 models.go:37:2: dropped gorm tag key "type:decimal(10,2)": its value contains a comma, which the comma-separated orm tag can't carry (declare it in a migration)
@@ -24,6 +28,9 @@ models.go:52:2: dropped unsupported gorm tag key "prefix:x_"
 models.go:52:2: dropped unsupported gorm tag key "ref:ID"
 models.go:52:2: dropped unsupported gorm tag key "polymorphic:Owner"
 models.go:52:2: dropped unsupported gorm tag key "constraint:OnDelete:CASCADE"
+models.go:66:21: LegacyWithRole: Role has no size: 255 characters on MySQL and SQL Server, where gorm sets no limit; add size:max, or the size you want, to a column that may hold more (existing columns stay as they are)
+models.go:71:13: Tagged: Bad has no size: 255 characters on MySQL and SQL Server, where gorm sets no limit; add size:max, or the size you want, to a column that may hold more (existing columns stay as they are)
+models.go:85:14: Variant: TLSMode has no size: 255 characters on MySQL and SQL Server, where gorm sets no limit; add size:max, or the size you want, to a column that may hold more (existing columns stay as they are)
 base.go:32:2: added Audit.TableName() returning GORM's table name "audits" (a struct embedding Audit anonymously outside the ported files inherits this method, so give each such struct its own TableName()); added APIToken.TableName() returning GORM's table name "api_tokens" (a struct embedding APIToken anonymously outside the ported files inherits this method, so give each such struct its own TableName())
 models.go:26:2: added APIUser.TableName() returning GORM's table name "api_users" (a struct embedding APIUser anonymously outside the ported files inherits this method, so give each such struct its own TableName())
 models.go:32:2: added Role.TableName() returning GORM's table name "roles" (a struct embedding Role anonymously outside the ported files inherits this method, so give each such struct its own TableName())
