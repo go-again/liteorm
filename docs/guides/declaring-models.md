@@ -119,7 +119,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `joinref:col` | on an `m2m` field, the junction column that references the target model (default `<target_type>_id`, or `<field>_id` in the singular when the model refers to itself) |
 | `polymorphic:Name` (or `poly:Name`) | a [polymorphic](associations.md#polymorphic-has-many--has-one) has-many or has-one: the target's `<name>_id` and `<name>_type` columns name the owner |
 | `polymorphicid:col` | on a `polymorphic` field, override the owner-id column |
-| `polymorphictype:col` | on a `polymorphic` field, override the owner-type column |
+| `polymorphictype:col` | on a `polymorphic` field, override the owner-type column; with `polymorphicid` it makes the field polymorphic on its own |
 | `polymorphicvalue:v` | on a `polymorphic` field, the owner-type value written for this model (default: its table name) |
 
 Three SQLite features have a struct tag of their own beside `orm`, whose value is a `;`-separated list of `key=value` options:

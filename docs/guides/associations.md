@@ -85,7 +85,7 @@ type Pet struct {
 }
 ```
 
-`polymorphic:Owner` derives the two columns from the `Owner` prefix — `owner_id` and `owner_type` — and the type value written for each owner defaults to that owner's table name (`users`, `pets`). Override the columns with `polymorphicId` / `polymorphicType` and the constant with `polymorphicValue`. Loading, `Count`, and the `Assoc` writes are all scoped to the owner type automatically, so a user's `Load` never sees a pet's toys. A slice field is polymorphic has-many; a single struct/pointer field is polymorphic has-one.
+`polymorphic:Owner` derives the two columns from the `Owner` prefix — `owner_id` and `owner_type` — and the type value written for each owner defaults to that owner's table name (`users`, `pets`). Override the columns with `polymorphicId` / `polymorphicType`, which are enough without `polymorphic` when both are given, and the constant with `polymorphicValue`. Loading, `Count`, and the `Assoc` writes are all scoped to the owner type automatically, so a user's `Load` never sees a pet's toys. A slice field is polymorphic has-many; a single struct/pointer field is polymorphic has-one.
 
 This is the forward direction (owner → its polymorphic children), which covers the common case. The inverse — a `Toy.Owner` field resolving back to *either* a `User` or a `Pet` at runtime — is out of scope: LiteORM's generics-first, no-runtime-dispatch design doesn't model it cleanly. Load the owner explicitly by its concrete type.
 

@@ -62,3 +62,36 @@ func TestPolymorphicMissingColumnErrors(t *testing.T) {
 		t.Fatal("expected a hard error when the target lacks the owner_type column")
 	}
 }
+
+type polyNamed struct {
+	ID    int64
+	Code  string
+	Toys  []polyNamedToy `orm:"polymorphictype:Kind,polymorphicid:kind_id"`
+	Gorm  []polyNamedToy `gorm:"polymorphicType:Kind;polymorphicId:KindID;polymorphicValue:x"`
+	Dolls []polyNamedToy `gorm:"polymorphicType:Kind;polymorphicId:KindID;foreignKey:Code"`
+}
+
+type polyNamedToy struct {
+	ID     int64
+	Kind   string
+	KindID int64
+}
+
+// TestPolymorphicNamedColumns: naming both columns makes a relation polymorphic, without
+// a polymorphic option.
+func TestPolymorphicNamedColumns(t *testing.T) {
+	s, err := SchemaOf[polyNamed]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for field, want := range map[string]Relation{
+		"Toys":  {OwnerKey: "id", PolymorphicValue: s.Table},
+		"Gorm":  {OwnerKey: "id", PolymorphicValue: "x"},
+		"Dolls": {OwnerKey: "code", PolymorphicValue: s.Table},
+	} {
+		r := s.Relations[field]
+		if r == nil || r.Kind != RelHasMany || r.TargetKey != "kind_id" || r.PolymorphicType != "kind" || r.OwnerKey != want.OwnerKey || r.PolymorphicValue != want.PolymorphicValue {
+			t.Errorf("%s = %+v, want a polymorphic has-many through kind and kind_id, with %+v", field, r, want)
+		}
+	}
+}

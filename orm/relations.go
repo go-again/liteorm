@@ -243,11 +243,12 @@ type polymorphic struct{ name, idCol, typeCol, value string }
 // polymorphicSpec reads a polymorphic relation from a field's options.
 // `polymorphic:Owner` declares that the target carries owner_id + owner_type
 // columns (derived from the "Owner" prefix); polymorphicId / polymorphicType
-// override those column names and polymorphicValue overrides the constant written
-// to the type column. It returns ok=false when there is no polymorphic option.
+// override those column names, and need no polymorphic: beside them when both are given;
+// polymorphicValue overrides the constant written to the type column. It returns ok=false
+// when the field is not polymorphic.
 func polymorphicSpec(opts map[scan.OptKey]string) (p polymorphic, ok bool) {
 	p = polymorphic{opts[scan.OptPolymorphic], opts[scan.OptPolymorphicID], opts[scan.OptPolymorphicType], opts[scan.OptPolymorphicValue]}
-	return p, p.name != ""
+	return p, p.name != "" || p.idCol != "" && p.typeCol != ""
 }
 
 // checkRelations returns an error when inserting v would silently leave out what one
