@@ -84,7 +84,7 @@ func ResolveModelColumn(model reflect.Type, sf reflect.StructField) (ColumnInfo,
 		return ci, nil
 	}
 	_, opts := columnOptions(sf)
-	if opts.has(OptPK) || !gormKeyed(model, map[reflect.Type]bool{}) {
+	if opts.has(OptPK) || !gormKeyed(model, nil, ShadowedIn(model), map[reflect.Type]bool{}) {
 		return ci, nil
 	}
 	ci.PK = false
@@ -233,24 +233,27 @@ func columnOptions(sf reflect.StructField) (TagKind, tagOptions) {
 }
 
 // gormKeyed reports whether a column of the struct type t, its flattened embeds
-// included, is a primary key through a gorm primaryKey option. seen ends
-// embedding cycles through pointers.
-func gormKeyed(t reflect.Type, seen map[reflect.Type]bool) bool {
+// included, is a primary key through a gorm primaryKey option. t is at the index path
+// index of the model whose hidden fields are given. seen ends embedding cycles through
+// pointers.
+func gormKeyed(t reflect.Type, index []int, hidden Shadowed, seen map[reflect.Type]bool) bool {
 	if t.Kind() != reflect.Struct || seen[t] {
 		return false
 	}
 	seen[t] = true
-	for sf := range t.Fields() {
+	for i := range t.NumField() {
+		sf := t.Field(i)
 		if !Flattened(sf) {
 			continue
 		}
+		at := append(slices.Clone(index), i)
 		if _, emb := EmbeddedInfo(sf); emb {
-			if gormKeyed(derefType(sf.Type), seen) {
+			if gormKeyed(derefType(sf.Type), at, hidden, seen) {
 				return true
 			}
 			continue
 		}
-		if IsRelationField(sf) {
+		if IsRelationField(sf) || hidden.Has(at) {
 			continue
 		}
 		if kind, opts := columnOptions(sf); kind == TagGorm && !gormSkip(opts) && opts.on(OptPK) {

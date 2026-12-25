@@ -308,7 +308,8 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 }
 
 // walkColumns adds t's scalar columns to s, stopping at the first misshaped
-// column tag.
+// column tag. A field of an embedded struct that a less nested one hides (see
+// scan.Shadowed) is not a column.
 func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) error {
 	for i := range t.NumField() {
 		sf := t.Field(i)
@@ -330,7 +331,7 @@ func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) erro
 			}
 			continue
 		}
-		if scan.IsRelationField(sf) {
+		if scan.IsRelationField(sf) || scan.ShadowedIn(s.Type).Has(idx) {
 			continue
 		}
 		ci, err := scan.ResolveModelColumn(s.Type, sf)
@@ -550,7 +551,7 @@ func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 			}
 			continue
 		}
-		if !scan.IsRelationField(sf) {
+		if !scan.IsRelationField(sf) || scan.ShadowedIn(s.Type).Has(idx) {
 			continue
 		}
 		if err := checkOptions(s, sf, false); err != nil {

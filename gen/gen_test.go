@@ -218,3 +218,24 @@ func TestFromTypeCodecFields(t *testing.T) {
 		"model.go":   "package gen\n\ntype genAddr struct{ Line, City string }\n",
 	})
 }
+
+type shadowBase struct {
+	ID   int64
+	Kind int
+}
+
+type shadowing struct {
+	shadowBase
+	Kind string
+}
+
+// A field that hides one of an embedded struct is the column, and gives it its type.
+func TestFromTypeShadowedField(t *testing.T) {
+	var got []string
+	for _, f := range FromType[shadowing]().Fields {
+		got = append(got, f.GoName+" "+f.Column+" "+f.GoType)
+	}
+	if want := []string{"ID id int64", "Kind kind string"}; !slices.Equal(got, want) {
+		t.Errorf("fields %q, want %q", got, want)
+	}
+}

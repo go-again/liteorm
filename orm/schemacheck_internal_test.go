@@ -13,11 +13,18 @@ type dupBase struct {
 	Name string
 }
 
-// dupShadow's own Name shadows the promoted dupBase.Name; both map to "name".
-type dupShadow struct {
+// dupEmbeds promotes a Name from two embedded structs at one depth.
+type dupEmbeds struct {
 	ID int64
 	dupBase
+	dupPrefixInner
+}
+
+// dupNamed has a Name of its own beside that of a named embed, which Go doesn't hide.
+type dupNamed struct {
+	ID   int64
 	Name string
+	Base dupBase `orm:"embedded"`
 }
 
 // dupExplicit names one column twice through explicit tags.
@@ -53,7 +60,8 @@ func TestDuplicateColumnIsSchemaError(t *testing.T) {
 		err  func() error
 		want []string
 	}{
-		{"shadowed embed", func() error { _, err := SchemaOf[dupShadow](); return err }, []string{`"name"`, "Name"}},
+		{"two embeds", func() error { _, err := SchemaOf[dupEmbeds](); return err }, []string{`"name"`, "dupBase.Name", "dupPrefixInner.Name"}},
+		{"named embed", func() error { _, err := SchemaOf[dupNamed](); return err }, []string{`"name"`, "Base.Name"}},
 		{"explicit tags", func() error { _, err := SchemaOf[dupExplicit](); return err }, []string{`"title"`, "Title", "Head"}},
 		{"embed prefix", func() error { _, err := SchemaOf[dupPrefix](); return err }, []string{`"a_name"`, "AName", "Name"}},
 		{"letter case", func() error { _, err := SchemaOf[dupCase](); return err }, []string{"Email", "Mail"}},

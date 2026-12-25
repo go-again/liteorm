@@ -100,6 +100,7 @@ func buildPlan(t reflect.Type) *plan {
 		p.err = fmt.Errorf("liteorm: model type %s is not a struct", t)
 		return p
 	}
+	hidden := ShadowedIn(t)
 	var walk func(rt reflect.Type, prefix []int, colPrefix string)
 	walk = func(rt reflect.Type, prefix []int, colPrefix string) {
 		for i := range rt.NumField() {
@@ -115,7 +116,7 @@ func buildPlan(t reflect.Type) *plan {
 				continue
 			}
 			// Association fields are not scalar columns; the orm handles them.
-			if IsRelationField(sf) {
+			if IsRelationField(sf) || hidden.Has(idx) {
 				continue
 			}
 			ci, err := ResolveModelColumn(t, sf)

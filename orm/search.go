@@ -383,10 +383,13 @@ func structFieldNames(t reflect.Type) map[string]bool {
 // table is the model's table, named by an error for an unknown option value.
 func searchIndexesFromTags(t reflect.Type, table string) ([]SearchIndex, error) {
 	var out []SearchIndex
-	var walk func(reflect.Type) error
-	walk = func(t reflect.Type) error {
-		for sf := range t.Fields() {
-			if !sf.IsExported() {
+	hidden := scan.ShadowedIn(t)
+	var walk func(reflect.Type, []int) error
+	walk = func(t reflect.Type, index []int) error {
+		for i := range t.NumField() {
+			sf := t.Field(i)
+			at := append(slices.Clone(index), i)
+			if !sf.IsExported() || hidden.Has(at) {
 				continue
 			}
 			if _, emb := scan.EmbeddedInfo(sf); emb {
@@ -395,7 +398,7 @@ func searchIndexesFromTags(t reflect.Type, table string) ([]SearchIndex, error) 
 					et = et.Elem()
 				}
 				if et.Kind() == reflect.Struct {
-					if err := walk(et); err != nil {
+					if err := walk(et, at); err != nil {
 						return err
 					}
 				}
@@ -411,7 +414,7 @@ func searchIndexesFromTags(t reflect.Type, table string) ([]SearchIndex, error) 
 		}
 		return nil
 	}
-	if err := walk(t); err != nil {
+	if err := walk(t, nil); err != nil {
 		return nil, err
 	}
 	return out, nil

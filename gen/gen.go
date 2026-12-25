@@ -132,7 +132,7 @@ func FromType[T any]() Model {
 	t := reflect.TypeFor[T]()
 	m := Model{GoName: t.Name(), Table: scan.TableNameOf(t)}
 	var ws []walkedField
-	walkFields(t, "", nil, &m, &ws)
+	walkFields(t, nil, scan.ShadowedIn(t), "", nil, &m, &ws)
 	m.Fields = uniqueFieldNames(ws)
 	return m
 }
@@ -163,8 +163,12 @@ func uniqueFieldNames(ws []walkedField) []Field {
 	return out
 }
 
-func walkFields(t reflect.Type, colPrefix string, path []string, m *Model, out *[]walkedField) {
-	for sf := range t.Fields() {
+// walkFields adds the columns of t, which is at the index path index of the model whose
+// hidden fields are given.
+func walkFields(t reflect.Type, index []int, hidden scan.Shadowed, colPrefix string, path []string, m *Model, out *[]walkedField) {
+	for i := range t.NumField() {
+		sf := t.Field(i)
+		at := append(slices.Clone(index), i)
 		if !scan.Flattened(sf) {
 			continue
 		}
@@ -177,10 +181,10 @@ func walkFields(t reflect.Type, colPrefix string, path []string, m *Model, out *
 			if !sf.Anonymous {
 				sub = append(slices.Clone(path), sf.Name)
 			}
-			walkFields(et, colPrefix+ep, sub, m, out)
+			walkFields(et, at, hidden, colPrefix+ep, sub, m, out)
 			continue
 		}
-		if scan.IsRelationField(sf) {
+		if scan.IsRelationField(sf) || hidden.Has(at) {
 			continue
 		}
 		// FromType has no error path; a misshaped tag is reported when the model

@@ -254,7 +254,7 @@ An anonymous embed of an unexported struct type flattens its exported fields the
 
 An embed may be a pointer (`*Timestamps`). When it is nil, its columns read and write as their zero values, except that a write stamping an `autocreatetime` or `autoupdatetime` field inside it first allocates the embed, so the timestamp is written.
 
-Every field maps to its own column: two fields that resolve to one column name, in any letter case — an outer field shadowing a promoted one, two explicit tags naming the same column, or an embed prefix that lands on an existing column — are a schema error naming both fields, reported before anything runs.
+A field of the model hides one of the same name in a struct it embeds anonymously, as it does in Go, when both would be the same column or both are associations. The column, its type and its options are then those of the outer field, and nothing reads or writes the hidden one, so a model can give an embedded `ID` or `UserID` another type. Any other two fields that resolve to one column name, in any letter case — two explicit tags naming the same column, the same name in two structs embedded side by side, a field of a named embed, or an embed prefix that lands on an existing column — are a schema error naming both fields, reported before anything runs.
 
 A named struct field *without* the `embedded` tag is an association, or a column when its tag makes it one, not an embed (see [struct fields](#struct-fields-column-or-association)). A struct field with a [codec](field-codecs.md) (`codec:json`) is one column, embedded or not. An embed tagged `-` (`orm:"-"`, `db:"-"`, `gorm:"-"`) is skipped entirely: none of its columns are mapped.
 
