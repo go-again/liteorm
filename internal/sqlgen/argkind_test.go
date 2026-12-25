@@ -16,8 +16,9 @@ func TestArgKind(t *testing.T) {
 		"datetime": typedarg.DateTime, " DATETIME ": typedarg.DateTime, "smalldatetime": typedarg.DateTime,
 		"varchar(20)": typedarg.VarChar, "VARCHAR (max)": typedarg.VarChar, "char(2)": typedarg.VarChar, "text": typedarg.VarChar,
 		"character varying(9)": typedarg.VarChar, "varchar(20) COLLATE Latin1_General_BIN": typedarg.VarChar,
-		"datetime2": typedarg.None, "datetime2(3)": typedarg.None, "timestamp": typedarg.None,
+		"datetime2": typedarg.None, "datetime2(3)": typedarg.None,
 		"date": typedarg.Date, "time": typedarg.TimeOfDay, "TIME(3)": typedarg.TimeOfDay, "datetimeoffset(2)": typedarg.Instant,
+		"varbinary(max)": typedarg.Binary, "BINARY (4)": typedarg.Binary, "image": typedarg.Binary, "rowversion": typedarg.Binary, "timestamp": typedarg.Binary,
 		"nvarchar(20)": typedarg.None, "nchar(2)": typedarg.None, "": typedarg.None,
 	} {
 		if got := d.ArgKind(raw); got != want {

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Kind is what the declared type of a column asks of the values bound to it.
+// Kind is what the type of a column asks of the values bound to it.
 type Kind uint8
 
 const (
@@ -32,6 +32,9 @@ const (
 	// Instant is a column that stores a time with its offset from UTC
 	// (DATETIMEOFFSET).
 	Instant
+	// Binary is a column of bytes (BINARY, VARBINARY), which a server may refuse a
+	// NULL of another type for.
+	Binary
 )
 
 // String returns the kind's token, such as "none", "datetime" or "varchar".
@@ -49,6 +52,8 @@ func (k Kind) String() string {
 		return "time"
 	case Instant:
 		return "instant"
+	case Binary:
+		return "binary"
 	}
 	return "Kind(" + strconv.Itoa(int(k)) + ")"
 }
@@ -86,7 +91,8 @@ func (r Role) String() string {
 // Typer are never marked.
 type Typer interface {
 	// ArgKind returns the kind of a column declared with sqlType, a column type
-	// as written in a model's tag or reported by the catalog.
+	// as written in a model's tag or reported by the catalog. A column whose type
+	// isn't declared is Binary when it stores bytes, and None otherwise.
 	ArgKind(sqlType string) Kind
 }
 
@@ -111,11 +117,15 @@ func (a Arg) Value() (driver.Value, error) {
 }
 
 // Mark returns v marked with k. A value the kind says nothing about is returned
-// as it is: a NULL, one whose Value method fails, and one that does not bind as
-// a string (VarChar) or a time (the other kinds).
+// as it is: one whose Value method fails, and one that does not bind as a string
+// (VarChar) or a time (the other kinds). So is a NULL, but that of a Binary column
+// becomes a nil []byte, which needs no mark: a NULL of the column's own type.
 func Mark(k Kind, v any) any {
 	if k == None {
 		return v
+	}
+	if b, ok := v.([]byte); ok && k == Binary {
+		return b
 	}
 	dv, err := driver.DefaultParameterConverter.ConvertValue(v)
 	if err != nil {
@@ -127,6 +137,10 @@ func Mark(k Kind, v any) any {
 		_, ok = dv.(time.Time)
 	case VarChar:
 		_, ok = dv.(string)
+	case Binary:
+		if b, isBytes := dv.([]byte); isBytes || dv == nil {
+			return b
+		}
 	}
 	if !ok {
 		return v

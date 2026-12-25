@@ -9,10 +9,10 @@ import (
 	"liteorm.org/internal/typedarg"
 )
 
-// argKind returns the kind d gives the values of column col, by the column type
-// its field declares.
+// argKind returns the kind d gives the values of column col, by the type
+// of the column.
 func (p *plan) argKind(d dialect.Dialect, col string) typedarg.Kind {
-	if !p.declares {
+	if !p.marks {
 		return typedarg.None
 	}
 	i, ok := p.byDB[col]
@@ -22,8 +22,8 @@ func (p *plan) argKind(d dialect.Dialect, col string) typedarg.Kind {
 	return p.fields[i].argKind(d)
 }
 
-// markArg returns v, a value of column col, marked for the column type its field
-// declares and put in the zone it declares.
+// markArg returns v, a value of column col, marked for the type of the column
+// and put in the zone its field declares.
 func (p *plan) markArg(d dialect.Dialect, col string, v any) any {
 	if i, ok := p.byDB[col]; ok {
 		return p.fields[i].mark(d, v)
@@ -33,7 +33,7 @@ func (p *plan) markArg(d dialect.Dialect, col string, v any) any {
 
 // mark marks each of vals, the values of the columns cols, in place.
 func (p *plan) mark(d dialect.Dialect, cols []string, vals []any) {
-	if _, ok := d.(typedarg.Typer); !p.zoned && (!ok || !p.declares) {
+	if _, ok := d.(typedarg.Typer); !p.zoned && (!ok || !p.marks) {
 		return
 	}
 	for i, c := range cols {
@@ -42,12 +42,12 @@ func (p *plan) mark(d dialect.Dialect, cols []string, vals []any) {
 }
 
 // ArgKind returns the kind d gives the values of T's column col, by the column
-// type its field declares with `type:`; typedarg.None when it declares none or T
-// has no such column.
+// type its field declares with `type:`, else by whether it stores bytes;
+// typedarg.None when T has no such column.
 func ArgKind[T any](d dialect.Dialect, col string) typedarg.Kind { return planFor[T]().argKind(d, col) }
 
 // MarkArg returns v, a value compared with or stored in T's column col, marked
-// for the column type and the zone its field declares. It applies no codec.
+// for the type of the column and the zone its field declares. It applies no codec.
 func MarkArg[T any](d dialect.Dialect, col string, v any) any {
 	return planFor[T]().markArg(d, col, v)
 }

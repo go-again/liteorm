@@ -41,7 +41,10 @@ type field struct {
 	codec codec.Codec // a field codec, or nil for a plain column
 	// sqlType is the column type the field's tag declares, "" for none.
 	sqlType string
-	zone    *time.Location // the zone a time column's wall clocks are in, or nil
+	// goType is the canonical Go type name of what the column stores, when the field
+	// declares no SQL type; "" when that is for the codec to say.
+	goType string
+	zone   *time.Location // the zone a time column's wall clocks are in, or nil
 	// access is the field's read and write permissions. A field reads never fill
 	// (orm writeonly, gorm ->:false) is left out of ReadColumns, and a value
 	// arriving for it is discarded; it stays filterable.
@@ -57,7 +60,7 @@ type plan struct {
 	// order. One the backend doesn't store makes the type unusable as a model there,
 	// but not as the shape of a result, whose driver may scan the field itself.
 	unstorable []*UnstorableError
-	declares   bool // whether any field declares a column type
+	marks      bool // some field has marks
 	zoned      bool // a field has a zone
 }
 
@@ -136,12 +139,19 @@ func buildPlan(t reflect.Type) *plan {
 			name := colPrefix + ci.Name
 			p.byDB[name] = len(p.fields)
 			p.zoned = p.zoned || ci.Zone != nil
-			p.fields = append(p.fields, field{index: idx, typ: ft, db: name, pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), sqlType: declaredType(sf), zone: ci.Zone, access: FieldAccess(sf)})
+			f := field{index: idx, typ: ft, db: name, pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), sqlType: declaredType(sf), zone: ci.Zone, access: FieldAccess(sf)}
+			stored := ColumnGoType(ft)
+			if g, ok := GenericTypeName(typeOption(sf), stored); ok {
+				f.goType = g
+			} else if f.codec == nil {
+				f.goType = stored
+			}
+			p.fields = append(p.fields, f)
 		}
 	}
 	walk(t, nil, "")
 	p.compositeKeyNotAuto()
-	p.declares = slices.ContainsFunc(p.fields, func(f field) bool { return f.sqlType != "" })
+	p.marks = slices.ContainsFunc(p.fields, func(f field) bool { return f.marks() })
 	return p
 }
 

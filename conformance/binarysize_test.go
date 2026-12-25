@@ -46,12 +46,8 @@ func (bzUser) TableName() string  { return "bz_users" }
 func (bzPost) TableName() string  { return "bz_posts" }
 func (bzGroup) TableName() string { return "bz_groups" }
 
-// bzUserOf is a user without posts and groups. SQL Server refuses a NULL for the two
-// nullable fields, whose Go type the driver doesn't tell it.
-func bzUserOf(key, digest []byte) *bzUser {
-	none := []byte{}
-	return &bzUser{Key: key, Digest: digest, Maybe: sql.Null[[]byte]{V: none, Valid: true}, Pointer: &none}
-}
+// bzUserOf is a user without posts and groups.
+func bzUserOf(key, digest []byte) *bzUser { return &bzUser{Key: key, Digest: digest} }
 
 // bzTypes returns the column types of table, by column, with their lengths.
 func bzTypes(t *testing.T, b liveDB, table string) map[string]string {

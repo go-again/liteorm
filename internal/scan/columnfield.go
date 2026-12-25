@@ -7,6 +7,7 @@ import (
 
 	"liteorm.org/codec"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/goclass"
 	"liteorm.org/internal/typedarg"
 )
 
@@ -69,7 +70,7 @@ func (c ColumnField) TakesNull() bool { return !c.IsKey() && c.f.readsNull() }
 // A nil pointer or an invalid sql.Null is NULL.
 func (c ColumnField) Encode(d dialect.Dialect, v any) (any, error) {
 	v, err := c.f.encode(v)
-	if err != nil || v == nil && c.f.codec != nil {
+	if err != nil {
 		return nil, err
 	}
 	return c.Mark(d, v), nil
@@ -156,19 +157,36 @@ func (c ColumnField) NotArrayOf(elem reflect.Type) string {
 func isList(t reflect.Type) bool { return t.Kind() == reflect.Slice || t.Kind() == reflect.Array }
 
 // argKind returns the kind d gives the field's values, by the column type the
-// field declares.
+// field declares, else by whether its column stores bytes.
 func (f *field) argKind(d dialect.Dialect) typedarg.Kind {
-	if f.sqlType == "" {
+	t, ok := d.(typedarg.Typer)
+	switch {
+	case !ok:
 		return typedarg.None
-	}
-	if t, ok := d.(typedarg.Typer); ok {
+	case f.sqlType != "":
 		return t.ArgKind(f.sqlType)
+	case goclass.Of(f.columnGoType()) == goclass.Bytes:
+		return typedarg.Binary
 	}
 	return typedarg.None
 }
 
-// mark returns v marked for the column type f declares and, for a field with a
-// zone, as a wall clock in that zone.
+// columnGoType returns the canonical Go type name that decides the type of the
+// field's column when the field declares no SQL type.
+func (f *field) columnGoType() string {
+	if f.goType == "" {
+		return GoTypeName(storageGoType(codec.StorageKindOf(f.codec)))
+	}
+	return f.goType
+}
+
+// marks reports whether argKind may return anything but None for the field.
+func (f *field) marks() bool {
+	return f.sqlType != "" || f.codec != nil || goclass.Of(f.goType) == goclass.Bytes
+}
+
+// mark returns v marked for the type of f's column (see argKind) and, for a field
+// with a zone, as a wall clock in that zone.
 func (f *field) mark(d dialect.Dialect, v any) any {
 	if f.zone != nil {
 		return typedarg.MarkWallClock(f.argKind(d), f.zone, v)

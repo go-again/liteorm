@@ -2,6 +2,8 @@ package mssql
 
 import (
 	"database/sql"
+	"database/sql/driver"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,6 +13,8 @@ import (
 	"github.com/golang-sql/civil"
 	mssqldriver "github.com/microsoft/go-mssqldb"
 
+	"liteorm.org/internal/goclass"
+	"liteorm.org/internal/scan"
 	"liteorm.org/internal/typedarg"
 )
 
@@ -62,8 +66,28 @@ func (z *zone) bindArg(a any, mark typedarg.Arg, compared func() bool) (any, boo
 		if mark.Kind == typedarg.VarChar && isASCII(v) {
 			return mssqldriver.VarChar(v), true
 		}
+	default:
+		if mark.Role == typedarg.Unknown && isNullBytes(a) {
+			return []byte(nil), true
+		}
 	}
 	return a, false
+}
+
+// isNullBytes reports whether a, an argument of SQL a caller wrote, is the NULL of a
+// type that holds bytes: a nil pointer to a slice of bytes, or an invalid sql.Null of
+// one. The driver binds it as NVARCHAR, which the server doesn't convert to
+// VARBINARY.
+func isNullBytes(a any) bool {
+	if a == nil {
+		return false
+	}
+	t := reflect.TypeOf(a)
+	if k := t.Kind(); k != reflect.Pointer && k != reflect.Struct || goclass.Of(scan.ColumnGoType(t)) != goclass.Bytes {
+		return false
+	}
+	v, err := driver.DefaultParameterConverter.ConvertValue(a)
+	return err == nil && v == nil
 }
 
 // bindTime returns what the driver gets for t, by the declared type of its column
