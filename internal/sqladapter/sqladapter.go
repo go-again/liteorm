@@ -19,6 +19,7 @@ import (
 	"liteorm.org/internal/invalidarg"
 	"liteorm.org/internal/pinned"
 	"liteorm.org/internal/savepoint"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/internal/unsupported"
 )
 
@@ -146,10 +147,11 @@ type runner struct {
 	argsFor  func(string, []any) []any
 	native   func(driver.Valuer) bool
 	readTime func(string) func(time.Time) time.Time
+	feats    dialect.Feature
 }
 
 func newRunner(x sqlQuerier, cfg Config) runner {
-	return runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, readTime: cfg.ReadTime}
+	return runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, readTime: cfg.ReadTime, feats: cfg.Dialect.Features()}
 }
 
 func (r runner) bind(query string, args []any) ([]any, error) {
@@ -186,6 +188,9 @@ func (r runner) ExecContext(ctx context.Context, query string, args ...any) (lit
 	res, err := r.x.ExecContext(ctx, query, args...)
 	if err != nil {
 		return nil, r.norm(err)
+	}
+	if sqlgen.Blank(query, r.feats) {
+		res = driver.RowsAffected(0) // a driver may have no result for no statement, and then res panics
 	}
 	return resultAdapter{res: res}, nil
 }

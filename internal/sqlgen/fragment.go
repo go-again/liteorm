@@ -121,6 +121,26 @@ func appendSQL(b []byte, d dialect.Dialect, text string, mark func([]byte) []byt
 	return append(b, text[from:]...)
 }
 
+// Blank reports whether text holds no statement: nothing but white space, semicolons and
+// comments, as a dialect with features feats reads them.
+func Blank(text string, feats dialect.Feature) bool {
+	for i := 0; i < len(text); {
+		switch text[i] {
+		case ' ', '\t', '\n', '\f', '\r', ';':
+			i++
+		case '-', '/', '#':
+			n := commentLen(text[i:], feats)
+			if n == 0 {
+				return false
+			}
+			i += n
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // OpaqueLen returns the length of the comment, string literal, quoted
 // identifier or dollar-quoted string that starts at text[i], or 0 when none
 // does, read as a dialect with features feats reads it: the comments of

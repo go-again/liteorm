@@ -247,3 +247,29 @@ func TestRawConditions(t *testing.T) {
 		}
 	}
 }
+
+func TestBlank(t *testing.T) {
+	for _, tt := range []struct {
+		text string
+		d    dialect.Dialect
+		want bool
+	}{
+		{"", sqlgen.SQLite, true},
+		{" \r\n\t;; ", sqlgen.SQLite, true},
+		{"-- SELECT 1", sqlgen.SQLite, true},
+		{"-- a\n/* b; */ ;", sqlgen.SQLite, true},
+		{"/* open", sqlgen.SQLite, true},
+		{"/* a */ SELECT 1", sqlgen.SQLite, false},
+		{"-- a\nSELECT 1", sqlgen.SQLite, false},
+		{"-1", sqlgen.SQLite, false},
+		{"# a", sqlgen.SQLite, false},
+		{"# a", sqlgen.MySQL, true},
+		{"/*!40101 SET NAMES utf8 */", sqlgen.MySQL, false},
+		{"/* a /* b */ */", sqlgen.Postgres, true},
+		{"SELECT 1", sqlgen.Postgres, false},
+	} {
+		if got := sqlgen.Blank(tt.text, tt.d.Features()); got != tt.want {
+			t.Errorf("Blank(%q) on %s = %v, want %v", tt.text, tt.d.Name(), got, tt.want)
+		}
+	}
+}
