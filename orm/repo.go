@@ -461,7 +461,7 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 // Where/Filter/Scopes on the Repo view, but not its OrderBy, Limit or Offset). It
 // requires a single-column primary key (a clear error on a composite key). Rows
 // come back in no particular order, and a key with no row in the view is simply
-// absent.
+// absent; the slice is empty, not nil, when no key has one.
 func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
 	s, err := r.schema()
 	if err != nil {
@@ -471,9 +471,9 @@ func (r *Repo[T]) GetByKeys(ctx context.Context, keys ...any) ([]T, error) {
 		return nil, err
 	}
 	if len(keys) == 0 {
-		return nil, nil
+		return []T{}, nil
 	}
-	var rows []T
+	rows := []T{}
 	for chunk := range slices.Chunk(keys, inListChunk(0)) {
 		q, err := r.viewBuilder(scopeFilter)
 		if err != nil {
@@ -514,7 +514,8 @@ func keyExprs(d dialect.Dialect, s *Schema, keys []any) ([]sqlgen.Expr, error) {
 }
 
 // Find returns all rows matching the soft-delete scope and any read scopes
-// composed via Where/Filter/OrderBy/Limit/Offset/Scopes.
+// composed via Where/Filter/OrderBy/Limit/Offset/Scopes, an empty, non-nil slice when
+// there is none.
 func (r *Repo[T]) Find(ctx context.Context) ([]T, error) {
 	q, err := r.selectBuilder()
 	if err != nil {

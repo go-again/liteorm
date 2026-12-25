@@ -66,7 +66,7 @@ repo := orm.NewRepo[Post](sess)
 | `Create(ctx, *v)` | Insert; fires Before/AfterCreate; stamps autoCreate/autoUpdate times; PK read back. |
 | `CreateWithRelations(ctx, *v)` | Insert `v` and the rows in its has-many/has-one/m2m fields; see Associations. |
 | `Get(ctx, id)` | By PK, honoring the soft-delete scope and every Where/Filter/Scopes on the view (not its OrderBy/Limit/Offset); `ErrNoRows` if missing or out of view. Composite key: one value per column, `Get(ctx, a, b)`. |
-| `GetByKeys(ctx, keys...)` | Batch get by a list of primary keys (one `WHERE pk IN (...)`); honors the soft-delete scope and every Where/Filter/Scopes (not OrderBy/Limit/Offset); single-PK only. |
+| `GetByKeys(ctx, keys...)` | Batch get by a list of primary keys (one `WHERE pk IN (...)`); honors the soft-delete scope and every Where/Filter/Scopes (not OrderBy/Limit/Offset); single-PK only. No rows is an empty, non-nil slice, as with `Find` and every other list read. |
 | `Find(ctx)` | All rows in the current scope. |
 | `Update(ctx, *v)` | Non-key columns by PK; fires Before/AfterUpdate; bumps autoUpdate time. Returns `ErrNoRows` if no row matches (wrong PK, or out-of-scope soft-deleted). With no column to write (a key-only model, or Select/Omit leaving none) it writes nothing and succeeds when the row exists. |
 | `Save(ctx, *v)` | Insert when any PK part is zero; else Update, and Insert instead when the insert writes the key (composite, `noauto`, or auto-increment with `omitzero`/in a gorm-tagged model) and it has no row. Fires only the hooks of the write that runs. A set key stamps `autoupdatetime` either way. Any other auto-increment key with no row, and a soft-deleted row → `ErrNoRows`. |

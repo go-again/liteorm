@@ -8,8 +8,8 @@ import (
 // Pairs collects the rows of a result that holds the columns of T twice, such as
 // a row before and after an UPDATE, and returns pair of the two values for each.
 // Columns are told apart by position, as both halves have the same names. Each
-// half reads as a row of All does, in mode. It returns no pairs with an
-// error, and closes rows.
+// half reads as a row of All does, in mode. It returns an empty slice
+// for no rows and nil with an error, and closes rows.
 func Pairs[T, P any](rows Rows, mode Mode, pair func(first, second T) P) ([]P, error) {
 	defer func() { _ = rows.Close() }()
 	p := planFor[T]()
@@ -24,7 +24,7 @@ func Pairs[T, P any](rows Rows, mode Mode, pair func(first, second T) P) ([]P, e
 	if c.mismatch = p.mismatch(c.cols[:half], mode.Check); c.mismatch == nil {
 		c.mismatch = p.mismatch(c.cols[half:], mode.Check)
 	}
-	var out []P
+	out := []P{}
 	for c.next() {
 		var v [2]T
 		for i := range c.cols {

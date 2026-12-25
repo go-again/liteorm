@@ -237,7 +237,8 @@ func checkUpsertUpdate[T any](update, inserted, updatable []string) error {
 	return nil
 }
 
-// Find returns all rows matching the typed predicates.
+// Find returns all rows matching the typed predicates, an empty, non-nil slice when there
+// is none.
 func (r *Repo[T]) Find(ctx context.Context, preds ...Predicate) ([]T, error) {
 	return Select[T](r.sess).Filter(preds...).All(ctx)
 }

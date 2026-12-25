@@ -114,7 +114,6 @@ Tag translation (a sample):
 | `row := KV{Key: k}; db.First(&row)` adds the filled key as a condition | Nothing is read from a destination: `repo.Get(ctx, k)`. Search for `First(&x)` without a condition, since the ported read silently returns the first row of the table. |
 | `Clauses(clause.Locking{Strength: "UPDATE"})`, left out on SQLite | `query.Select[T](tx)….ForUpdate()`, a build error on SQLite: guard it with `tx.Dialect().Features().Has(dialect.FeatRowLocking)`. `Count` and `Exists` take no lock. |
 | `Clauses(clause.Returning{})` on `Update`/`Delete` | `query.Update[T]…Returning(ctx)` / `query.Delete[T]…Returning(ctx)` return the rows. |
-| `Find(&us)` with no rows is `[]` in JSON | A nil slice, `null`. Set `[]T{}` where a client sees it. |
 | `BeforeCreate` on an embedded base struct (a UUID key) | Runs for every model that embeds it, as in gorm, with the base's event: `func (b *Base) BeforeCreate(ctx context.Context, ev *orm.Event[Base]) error`. A model's own `BeforeCreate` hides it, as in gorm. |
 | A base query kept in a variable and extended per read | `query.Select` builders are changed in place, so conditions pile up. Build each from a function; `orm.Repo` views are copies. |
 | Lazy association loading | None. Call `orm.Load[P,C](ctx, sess, parents, "Field")` explicitly — it's N+1-safe (one query per call). |

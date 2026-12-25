@@ -370,15 +370,15 @@ func (n nullRule) take(dst reflect.Value) bool {
 	return n != nullFails
 }
 
-// All collects every row of rows as a typed T, or returns nil and the error that
-// stopped it part way. It reads the rows in mode, and closes them.
+// All collects every row of rows as a typed T, an empty slice when there is none, or returns
+// nil and the error that stopped it part way. It reads the rows in mode, and closes them.
 func All[T any](rows Rows, mode Mode) ([]T, error) {
 	defer func() { _ = rows.Close() }()
 	c, err := planFor[T]().cursor(rows, mode)
 	if err != nil {
 		return nil, err
 	}
-	var out []T
+	out := []T{}
 	for c.next() {
 		var v T
 		if err := c.scan(reflect.ValueOf(&v).Elem()); err != nil {
@@ -427,7 +427,7 @@ func Iter[T any](ctx context.Context, rows Rows, mode Mode) iter.Seq2[T, error] 
 // Scalars collects a single-column result as []V — the backing for query.Pluck
 // and for query.Raw of a type read from one column (see OneColumn). It scans
 // through scanDest, so a bool column from a driver that returns an integer
-// (modernc SQLite) still lands in a bool V. It returns no values with an error;
+// (modernc SQLite) still lands in a bool V. It returns an empty slice for no rows, and nil with an error;
 // a result of several columns is one, with rows or without. It closes rows.
 func Scalars[V any](rows Rows) ([]V, error) {
 	defer func() { _ = rows.Close() }()
@@ -438,7 +438,7 @@ func Scalars[V any](rows Rows) ([]V, error) {
 	if len(cols) > 1 {
 		return nil, fmt.Errorf("liteorm: a %s is read from a single column, but the result has %d", reflect.TypeFor[V](), len(cols))
 	}
-	var out []V
+	out := []V{}
 	for rows.Next() {
 		var v V
 		if err := rows.Scan(scanDest(reflect.ValueOf(&v).Elem(), nullFails)); err != nil {

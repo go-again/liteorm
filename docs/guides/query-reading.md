@@ -112,7 +112,7 @@ total, err := inStock().Count(ctx)
 
 ## Terminals: All, First, Count, Exists
 
-`.All(ctx)` returns `[]T`, and a nil slice with any error, including one that ends the read after some rows arrived. Three more terminals round out the common reads:
+`.All(ctx)` returns `[]T`. When no row matches it is an empty slice, not nil, so it is `[]` in JSON; test it with `len(rows) == 0`. The same holds for every read that returns a slice: `Into`, `Pluck`, `Raw`, `Returning` and the `Find` of both repositories among them. With any error the slice is nil, including one that ends the read after some rows arrived. Three more terminals round out the common reads:
 
 - `.First(ctx)` returns the first matching row, or `liteorm.ErrNoRows` if there are none. It runs the query with `LIMIT 1` and leaves the builder unchanged, so the same builder can go on to `All`, `Count` or any other terminal.
 - `.Count(ctx)` returns the matching row count as `int64`, ignoring order/limit/offset.

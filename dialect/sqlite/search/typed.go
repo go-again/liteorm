@@ -335,7 +335,7 @@ func scoredKeys(s []Scored) []scoredKey {
 // Keys are int64 or string.
 func loadHits[T any](ctx context.Context, sess liteorm.Session, items []scoredKey) ([]Hit[T], error) {
 	if len(items) == 0 {
-		return nil, nil
+		return []Hit[T]{}, nil
 	}
 	keys := make([]any, len(items))
 	for i, it := range items {

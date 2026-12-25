@@ -367,7 +367,7 @@ func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) 
 
 // Pluck projects a single typed column and returns its values as []V —
 // column-validated and dialect-quoted — for the common "give me all the emails /
-// ids" read without allocating full rows.
+// ids" read without allocating full rows. The slice is empty, not nil, when no row matches.
 // It honors the builder's filters/order/limit.
 func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) ([]V, error) {
 	f := col.Expr()

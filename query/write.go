@@ -144,7 +144,8 @@ func (u *UpdateBuilder[T]) Exec(ctx context.Context) (int64, error) {
 
 // Returning runs the UPDATE and returns the changed rows as []T via RETURNING
 // (Postgres/SQLite) or OUTPUT (SQL Server), reading back the columns a SELECT of
-// T reads. It errors on a dialect with neither (MySQL).
+// T reads, an empty, non-nil slice when it changed none. It errors on a dialect with
+// neither (MySQL).
 func (u *UpdateBuilder[T]) Returning(ctx context.Context) ([]T, error) {
 	return returningRows[T](ctx, u.sess, u)
 }
@@ -217,7 +218,8 @@ func (b *DeleteBuilder[T]) Exec(ctx context.Context) (int64, error) {
 
 // Returning runs the DELETE and returns the deleted rows as []T via RETURNING
 // (Postgres/SQLite) or OUTPUT (SQL Server), reading back the columns a SELECT of
-// T reads. It errors on a dialect with neither.
+// T reads, an empty, non-nil slice when it deleted none. It errors on a dialect with
+// neither.
 func (b *DeleteBuilder[T]) Returning(ctx context.Context) ([]T, error) {
 	return returningRows[T](ctx, b.sess, b)
 }

@@ -71,9 +71,13 @@ func (s *Spellfix) Add(ctx context.Context, words ...string) error {
 }
 
 // Correct returns the vocabulary words closest to term, nearest (smallest edit
-// distance) first. Bound the search with WithCorrectDistance / WithCorrectLimit.
+// distance) first, an empty slice when there is none. Bound the search with WithCorrectDistance / WithCorrectLimit.
 func (s *Spellfix) Correct(ctx context.Context, term string, opts ...CorrectOption) ([]Correction, error) {
-	return s.vocab.Correct(ctx, term, opts...)
+	words, err := s.vocab.Correct(ctx, term, opts...)
+	if err == nil && words == nil {
+		words = []Correction{}
+	}
+	return words, err
 }
 
 // Size reports the number of distinct words in the vocabulary.

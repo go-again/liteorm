@@ -69,8 +69,8 @@ func TestLoadHits_SkipsMissingPreservesOrderAndScores(t *testing.T) {
 	}
 
 	// Empty input short-circuits without a query.
-	if h, err := loadHits[hitDoc](ctx, db, nil); err != nil || h != nil {
-		t.Errorf("loadHits(nil) = %v, %v; want nil, nil", h, err)
+	if h, err := loadHits[hitDoc](ctx, db, nil); err != nil || h == nil || len(h) != 0 {
+		t.Errorf("loadHits(nil) = %#v, %v; want an empty slice", h, err)
 	}
 }
 

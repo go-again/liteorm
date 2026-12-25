@@ -61,7 +61,16 @@ func IntrospectTables(ctx context.Context, sess liteorm.Session) ([]string, erro
 		}
 		out = append(out, n)
 	}
-	return out, rows.Err()
+	return listed(out, rows.Err())
+}
+
+// listed returns list and err, with an empty list in place of a nil one unless there is an
+// error.
+func listed[E any](list []E, err error) ([]E, error) {
+	if err == nil && list == nil {
+		list = []E{}
+	}
+	return list, err
 }
 
 // IntrospectColumnsFull lists the columns of table with their nullability,
@@ -105,7 +114,7 @@ func IntrospectColumnsFull(ctx context.Context, sess liteorm.Session, table stri
 	if err := readLossyDefaults(ctx, sess, table, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return listed(out, nil)
 }
 
 // IntrospectAllColumnsFull returns rich column metadata for EVERY base table in a
@@ -234,8 +243,8 @@ func IntrospectForeignKeys(ctx context.Context, sess liteorm.Session) (map[strin
 // IntrospectColumns lists the names and types of the existing columns of table,
 // in table order, via the dialect's [dialect.Introspector] capability; the other
 // fields of each ColumnInfo are zero (see [IntrospectColumnsFull]). The type is
-// the one AutoMigrate and [Diff] compare against the model. It returns no
-// columns if the table does not exist.
+// the one AutoMigrate and [Diff] compare against the model. It returns an
+// empty slice if the table does not exist.
 func IntrospectColumns(ctx context.Context, sess liteorm.Session, table string) ([]ColumnInfo, error) {
 	intro, ok := sess.Dialect().(dialect.Introspector)
 	if !ok {
@@ -254,7 +263,7 @@ func IntrospectColumns(ctx context.Context, sess liteorm.Session, table string) 
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	return listed(out, rows.Err())
 }
 
 // introspectIndexNames lists the names of the indexes on table via the
@@ -409,7 +418,7 @@ func IntrospectIndexes(ctx context.Context, sess liteorm.Session, table string) 
 		}
 		out[i].Expression = slices.ContainsFunc(out[i].Columns, func(c string) bool { return strings.HasPrefix(c, "(") })
 	}
-	return out, nil
+	return listed(out, nil)
 }
 
 // prefixLength matches the opts value of a key part with a prefix length.

@@ -402,8 +402,8 @@ func (b *SelectBuilder[T]) ExplainPlan(ctx context.Context) (*liteorm.Plan, erro
 	return liteorm.ExplainPlan(ctx, b.sess, q, args...)
 }
 
-// All runs the query and returns all rows as typed T. An error part way through
-// the rows returns no rows.
+// All runs the query and returns all rows as typed T, an empty, non-nil slice when
+// there is none. An error part way through the rows returns nil.
 func (b *SelectBuilder[T]) All(ctx context.Context) ([]T, error) {
 	rows, err := b.query(ctx)
 	if err != nil {
@@ -557,7 +557,8 @@ func errSeq[T any](err error) iter.Seq2[T, error] {
 	}
 }
 
-// Raw runs a raw SQL query and returns its rows as typed T (the escape hatch).
+// Raw runs a raw SQL query and returns its rows as typed T (the escape hatch), an empty,
+// non-nil slice when there is none.
 //
 // A struct T is filled by column name. A result column no field maps to is
 // discarded and a field with no result column keeps its zero value, unless the
