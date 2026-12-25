@@ -47,19 +47,24 @@ type Repo[T any] struct {
 func NewRepo[T any](sess liteorm.Session) *Repo[T] { return &Repo[T]{sess: sess} }
 
 // schema returns T's schema, or the error that makes T unusable on the Repo's
-// backend.
+// backend or in this view.
 func (r *Repo[T]) schema() (*Schema, error) {
 	s, err := SchemaOf[T]()
 	if err != nil {
 		return nil, err
 	}
+	if r.scope == scopeDeleted && s.SoftDelete == nil {
+		return nil, fmt.Errorf("orm: OnlyDeleted on %T: the model has no soft-delete column, so no row is a deleted one", *new(T))
+	}
 	return s, s.storableOn(r.sess)
 }
 
-// IncludeDeleted returns a Repo view that includes soft-deleted rows.
+// IncludeDeleted returns a Repo view that includes soft-deleted rows. On a model without a
+// soft-delete column it changes nothing.
 func (r *Repo[T]) IncludeDeleted() *Repo[T] { c := *r; c.scope = scopeAll; return &c }
 
-// OnlyDeleted returns a Repo view that returns only soft-deleted rows.
+// OnlyDeleted returns a Repo view that returns only soft-deleted rows. On a model without a
+// soft-delete column every call on the view is an error.
 func (r *Repo[T]) OnlyDeleted() *Repo[T] { c := *r; c.scope = scopeDeleted; return &c }
 
 // Select returns a Repo view whose writes (Create, Update, Save, Upsert,
@@ -644,7 +649,7 @@ func (r *Repo[T]) Delete(ctx context.Context, v *T) error {
 // Conditions are all it takes. A view without any, or with ones that match every row, is
 // refused with query.ErrUnfilteredWrite; Where("1 = 1") deletes every row on purpose. An
 // order, a limit, an offset, Select and Omit are errors, as is a Scope that adds another
-// clause, such as a join. So are IncludeDeleted and OnlyDeleted on a soft-delete model;
+// clause, such as a join. So are OnlyDeleted, and IncludeDeleted on a soft-delete model;
 // query.Delete removes rows for good, whatever their state.
 func (r *Repo[T]) DeleteMatching(ctx context.Context) (int64, error) {
 	const verb = "DeleteMatching"

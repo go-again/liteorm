@@ -54,7 +54,7 @@ _, err := posts.Get(ctx, p.ID)  // → liteorm.ErrNoRows
 n, err := posts.Filter(query.Col[int64]("author_id").Eq(id)).DeleteMatching(ctx)
 ```
 
-No row is loaded, so no [hooks](hooks.md) run. On a model without a soft-delete column it removes the rows for good. `query.Delete` always does, on a soft-delete model too: use it to purge, as in `query.Delete[Post](db).Where("deleted_at < ?", cutoff).Exec(ctx)`. That is also why a view with `IncludeDeleted()` or `OnlyDeleted()` is an error here.
+No row is loaded, so no [hooks](hooks.md) run. On a model without a soft-delete column it removes the rows for good. `query.Delete` always does, on a soft-delete model too: use it to purge, as in `query.Delete[Post](db).Where("deleted_at < ?", cutoff).Exec(ctx)`. That is also why a view with `IncludeDeleted()` or `OnlyDeleted()` of a soft-delete model is an error here.
 
 ## Tri-state scopes
 
@@ -73,6 +73,8 @@ onlyDel, _ := posts.OnlyDeleted().Find(ctx)    // deleted only
 ```
 
 The scopes belong to the repository. The [`query`](query.md) front-end applies none: `query.Select[Post](db)` returns deleted rows with the live ones, unless you add `Filter(query.Col[time.Time]("deleted_at").IsNull())`.
+
+On a model without a soft-delete column `IncludeDeleted()` changes nothing, and every call on a view with `OnlyDeleted()` is an error: such a model has no deleted rows, and a view that returned all of them would hand live rows to code that purges.
 
 Naming the scope explicitly — rather than burying it in a flag or a double negative — keeps the intent of each read obvious at the call site.
 

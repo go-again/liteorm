@@ -88,7 +88,7 @@ repo := orm.NewRepo[Post](sess)
 | `Where/Filter/OrderBy/Limit/Offset` | Compose a read scope onto every read (delegates to the query builder). `OrderBy` takes `query.OrderTerm`s: `query.Asc`/`query.Desc` of a typed column (checked against the model; NULL sorts as the smallest value on every backend, or place it with `.NullsFirst()`/`.NullsLast()`), or `query.OrderExpr("…")` for raw SQL, which keeps the server's own NULL order. Get/GetByKeys apply only Where/Filter/Scopes; FirstOrCreate/FirstOrInit add OrderBy. |
 | `First/Count/Exists(ctx)` | Read finishers honoring the composed + soft-delete scopes. |
 | `Scopes(scopes...)` | Apply reusable `orm.Scope[T]` filters (gorm Scopes). |
-| `IncludeDeleted()` / `OnlyDeleted()` | Return a Repo view with that read scope (chain before Get/Find). |
+| `IncludeDeleted()` / `OnlyDeleted()` | Return a Repo view with that read scope (chain before Get/Find). Without a soft-delete column every call on an `OnlyDeleted()` view is an error, and `IncludeDeleted()` changes nothing. |
 
 ```go
 live, _    := repo.Find(ctx)                  // excludes soft-deleted (default)
