@@ -3,11 +3,13 @@ package conformance_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/orm"
 	"liteorm.org/query"
 )
 
@@ -18,7 +20,8 @@ func (rowLockJob) TableName() string { return "row_lock_jobs" }
 // TestRowLockContentionAllBackends: while a transaction holds a row with
 // ForUpdate, on every backend with row locks another one that asks for the row
 // waits until the first ends, skips the row with SkipLocked and fails at once with
-// NoWait; it can't update the row, and the rows next to it stay free.
+// NoWait; it can't update the row, and the rows next to it stay free. Exists takes
+// the same locks as a read of the row, and a terminal that can't take one is an error.
 func TestRowLockContentionAllBackends(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range liveBackends(t) {
@@ -134,6 +137,33 @@ func TestRowLockContentionAllBackends(t *testing.T) {
 					t.Error("a share-locked row was updated by another transaction")
 				}
 			})
+			t.Run("exists", func(t *testing.T) { existsLocks(t, b.db, begin, job) })
+			t.Run("aggregates", func(t *testing.T) {
+				tx := begin(t)
+				for name, run := range map[string]func(q *query.SelectBuilder[rowLockJob]) error{
+					"Count":    func(q *query.SelectBuilder[rowLockJob]) error { _, err := q.Count(ctx); return err },
+					"Sum":      func(q *query.SelectBuilder[rowLockJob]) error { _, err := query.Sum(ctx, q, id); return err },
+					"Avg":      func(q *query.SelectBuilder[rowLockJob]) error { _, err := query.Avg(ctx, q, id); return err },
+					"Min":      func(q *query.SelectBuilder[rowLockJob]) error { _, err := query.Min(ctx, q, id); return err },
+					"Max":      func(q *query.SelectBuilder[rowLockJob]) error { _, err := query.Max(ctx, q, id); return err },
+					"CountCol": func(q *query.SelectBuilder[rowLockJob]) error { _, err := query.CountCol(ctx, q, id); return err },
+				} {
+					for lock, q := range map[string]*query.SelectBuilder[rowLockJob]{
+						"ForUpdate": job(tx, 1).ForUpdate(), "ForShare": job(tx, 1).ForShare(),
+						"SkipLocked": job(tx, 1).SkipLocked(), "NoWait": job(tx, 1).NoWait(),
+					} {
+						if lock == "SkipLocked" && !b.db.Dialect().Features().Has(dialect.FeatSkipLocked) {
+							continue
+						}
+						if err := run(q); err == nil || !strings.Contains(err.Error(), "cannot lock the rows it reads") {
+							t.Errorf("%s with %s = %v, want an error about the lock", name, lock, err)
+						}
+					}
+				}
+				if n, err := job(tx, 1).Count(ctx); err != nil || n != 1 {
+					t.Errorf("Count without a lock, in the same transaction = %d, %v", n, err)
+				}
+			})
 			t.Run("join", func(t *testing.T) {
 				holder := begin(t)
 				_, err := query.Select[rowLockJob](holder).Join("JOIN row_lock_jobs o ON o.id = row_lock_jobs.id + 1").
@@ -155,6 +185,106 @@ func TestRowLockContentionAllBackends(t *testing.T) {
 			})
 		})
 	}
+}
+
+// existsLocks checks that Exists with a lock holds the row it reports, seen from a
+// second transaction.
+func existsLocks(t *testing.T, db *liteorm.DB, begin func(*testing.T) *liteorm.BoundTx, job func(liteorm.Session, int64) *query.SelectBuilder[rowLockJob]) {
+	ctx := context.Background()
+	id, grp := query.Col[int64]("id"), query.Col[int64]("grp")
+	feats := db.Dialect().Features()
+	// locked reports whether another transaction finds row n locked for update.
+	locked := func(t *testing.T, n int64) bool {
+		t.Helper()
+		_, err := job(begin(t), n).NoWait().All(ctx)
+		if err != nil && !errors.Is(err, liteorm.ErrLockTimeout) {
+			t.Fatal(err)
+		}
+		return err != nil
+	}
+	for name, q := range map[string]func(sess liteorm.Session) *query.SelectBuilder[rowLockJob]{
+		"plain": func(s liteorm.Session) *query.SelectBuilder[rowLockJob] { return job(s, 1).ForUpdate() },
+		"paged": func(s liteorm.Session) *query.SelectBuilder[rowLockJob] {
+			return job(s, 1).OrderBy(query.Asc(grp)).Offset(3).ForUpdate()
+		},
+		"no wait":  func(s liteorm.Session) *query.SelectBuilder[rowLockJob] { return job(s, 1).NoWait() },
+		"distinct": func(s liteorm.Session) *query.SelectBuilder[rowLockJob] { return job(s, 1).Distinct().ForUpdate() },
+		"subquery": func(s liteorm.Session) *query.SelectBuilder[rowLockJob] {
+			return query.FromSubquery[rowLockJob](s, "j", job(s, 1).ForUpdate())
+		},
+		"compound": func(s liteorm.Session) *query.SelectBuilder[rowLockJob] {
+			return job(s, 1).UnionAll(job(s, 9)).ForUpdate()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			holder := begin(t)
+			got, err := q(holder).Exists(ctx)
+			if name == "compound" && !feats.Has(dialect.FeatCompoundRowLock) {
+				if !errors.Is(err, liteorm.ErrUnsupported) {
+					t.Errorf("Exists of a locked compound = %v, want ErrUnsupported", err)
+				}
+				return
+			}
+			if err != nil || !got {
+				t.Fatalf("Exists = %v, %v; want true", got, err)
+			}
+			if !locked(t, 1) {
+				t.Error("the row Exists found is free")
+			}
+			if locked(t, 2) {
+				t.Error("the row next to it is locked")
+			}
+			write, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+			defer cancel()
+			if _, err := begin(t).ExecContext(write, "UPDATE row_lock_jobs SET grp = grp + 1 WHERE id = 1"); err == nil {
+				t.Error("the row Exists found was updated by another transaction")
+			}
+			if err := holder.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			// This waits, since the canceled UPDATE may hold the row for a moment.
+			after, cancelAfter := context.WithTimeout(ctx, 10*time.Second)
+			defer cancelAfter()
+			if _, err := job(begin(t), 1).ForUpdate().All(after); err != nil {
+				t.Errorf("the row after the transaction = %v", err)
+			}
+		})
+	}
+	t.Run("shared", func(t *testing.T) {
+		got, err := orm.NewRepo[rowLockJob](begin(t)).Filter(id.Eq(1)).Scopes(func(q *query.SelectBuilder[rowLockJob]) *query.SelectBuilder[rowLockJob] { return q.ForShare() }).Exists(ctx)
+		if err != nil || !got {
+			t.Fatalf("Exists = %v, %v; want true", got, err)
+		}
+		if got, err := job(begin(t), 1).ForShare().NoWait().Exists(ctx); err != nil || !got {
+			t.Errorf("a second shared lock = %v, %v; want true", got, err)
+		}
+		write, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		defer cancel()
+		if _, err := begin(t).ExecContext(write, "UPDATE row_lock_jobs SET grp = 9 WHERE id = 1"); err == nil {
+			t.Error("a share-locked row was updated by another transaction")
+		}
+	})
+	t.Run("held elsewhere", func(t *testing.T) {
+		if _, err := job(begin(t), 1).ForUpdate().Exists(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := job(begin(t), 1).NoWait().Exists(ctx); !errors.Is(err, liteorm.ErrLockTimeout) {
+			t.Errorf("NoWait on a locked row = %v, want ErrLockTimeout", err)
+		}
+		if feats.Has(dialect.FeatSkipLocked) {
+			if got, err := job(begin(t), 1).SkipLocked().Exists(ctx); err != nil || got {
+				t.Errorf("SkipLocked on a locked row = %v, %v; want false", got, err)
+			}
+		}
+		if got, err := job(begin(t), 1).Exists(ctx); err != nil || !got {
+			t.Errorf("Exists without a lock on a locked row = %v, %v; want true", got, err)
+		}
+	})
+	t.Run("no row", func(t *testing.T) {
+		if got, err := job(begin(t), 9).ForUpdate().Exists(ctx); err != nil || got {
+			t.Errorf("Exists = %v, %v; want false", got, err)
+		}
+	})
 }
 
 // TestMSSQLSkipLockedIsolation: SQL Server refuses SkipLocked with an update lock

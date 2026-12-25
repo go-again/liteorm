@@ -476,10 +476,31 @@ func (b *SelectBuilder[T]) run(ctx context.Context, sel sqlgen.Select) (liteorm.
 	return b.sess.QueryContext(ctx, q, args...)
 }
 
-// wholeSet clears what never changes an aggregate over every matching row:
-// the order, limit, offset and row lock.
-func wholeSet(sel *sqlgen.Select) {
-	sel.OrderBy, sel.HasLimit, sel.HasOffset, sel.Lock = nil, false, false, nil
+// wholeSet resolves b for terminal, an aggregate over every matching row, without
+// what never changes one: the order, limit and offset. A row lock is an error, since
+// Postgres refuses it on an aggregate, and leaving it out would go unnoticed.
+func (b *SelectBuilder[T]) wholeSet(terminal string) (sqlgen.Select, error) {
+	sel, err := b.resolved()
+	if err != nil {
+		return sel, err
+	}
+	if sel.Lock != nil {
+		return sel, fmt.Errorf("query: %s cannot lock the rows it reads — lock them with All or Pluck, or one of them with Exists, in the same transaction, and call %s without the lock", terminal, terminal)
+	}
+	sel.OrderBy, sel.HasLimit, sel.HasOffset = nil, false, false
+	return sel, nil
+}
+
+// overCompound returns a select of item over the rows of the compound, grouped or
+// DISTINCT query sel as a derived table. Its WITH moves to the outer statement (a
+// derived table can't carry one on every backend), and a plain column reference in a
+// raw select list gets a positional alias, since a derived table's column names must
+// be unique (a join projecting a.id and b.id).
+func overCompound(sel sqlgen.Select, item string, d dialect.Dialect) sqlgen.Select {
+	with := sel.With
+	sel.With = nil
+	sel.Projection = aliasColumnRefs(sel.Projection, d)
+	return sqlgen.Select{With: with, FromSubquery: &sel, FromAlias: "_cnt", Projection: []string{item}}
 }
 
 // scanScalar reads the first column of the first row of rows and closes them.
@@ -511,43 +532,69 @@ func (b *SelectBuilder[T]) First(ctx context.Context) (T, error) {
 	return out[0], nil
 }
 
-// Count returns the number of matching rows (ignoring order/limit/offset).
+// Count returns the number of matching rows (ignoring order/limit/offset). A query
+// with a row lock (ForUpdate, ForShare, SkipLocked, NoWait) is an error, since not
+// every database locks the rows it counts: lock them with All or Pluck, or one of them
+// with Exists.
 func (b *SelectBuilder[T]) Count(ctx context.Context) (int64, error) {
-	sel, err := b.resolved()
+	sel, err := b.wholeSet("Count")
 	if err != nil {
 		return 0, err
 	}
-	// Order/limit/offset and any row lock never affect a count.
-	wholeSet(&sel)
-	var rows liteorm.Rows
+	d := b.sess.Dialect()
 	if len(sel.Union) > 0 || len(sel.GroupBy) > 0 || sel.Distinct || len(sel.DistinctOn) > 0 {
-		// A compound (UNION), grouped, or DISTINCT [ON] query can't be counted by
-		// swapping the projection — count over it as a derived table. Its WITH
-		// moves to the outer statement (a derived table can't carry one on
-		// every backend), and a plain column reference in a raw select list
-		// gets a positional alias, since a derived table's column names must
-		// be unique (a join projecting a.id and b.id).
-		inner := sel
-		inner.With = nil
-		inner.Projection = aliasColumnRefs(inner.Projection, b.sess.Dialect())
-		outer := sqlgen.Select{With: sel.With, FromSubquery: &inner, FromAlias: "_cnt", Projection: []string{sqlgen.CountRows(b.sess.Dialect())}}
-		if rows, err = b.run(ctx, outer); err != nil {
-			return 0, err
-		}
+		// Swapping the projection would count something else.
+		sel = overCompound(sel, sqlgen.CountRows(d), d)
 	} else {
-		sel.Projection = []string{sqlgen.CountRows(b.sess.Dialect())}
+		sel.Projection = []string{sqlgen.CountRows(d)}
 		sel.Columns = nil
-		if rows, err = b.run(ctx, sel); err != nil {
-			return 0, err
-		}
+	}
+	rows, err := b.run(ctx, sel)
+	if err != nil {
+		return 0, err
 	}
 	return scanScalar[int64](rows)
 }
 
-// Exists reports whether any row matches.
+// Exists reports whether any row matches (ignoring order/limit/offset). It reads one
+// row, SELECT 1 … LIMIT 1, rather than counting them.
+//
+// With ForUpdate or ForShare it locks the row it finds, one of the matching rows
+// where there are several, and none when it returns false. On a compound query it
+// locks what the lock does there (see ForUpdate). With SkipLocked it reports whether
+// a row is free, and locks it.
 func (b *SelectBuilder[T]) Exists(ctx context.Context) (bool, error) {
-	n, err := b.Count(ctx)
-	return n > 0, err
+	sel, err := b.resolved()
+	if err != nil {
+		return false, err
+	}
+	switch {
+	case len(sel.Union) > 0 && sel.Lock == nil:
+		sel = overCompound(sel, "1", b.sess.Dialect())
+	case len(sel.Union) > 0, len(sel.GroupBy) > 0 && len(sel.Projection) > 0:
+		// The arms need their select lists, and a HAVING may name an item of its own.
+	default:
+		// DISTINCT doesn't change whether there is a row, and some databases refuse
+		// it with a lock. SQLite takes a HAVING without GROUP BY only with an
+		// aggregate in the select list.
+		sel.Distinct, sel.DistinctOn = false, nil
+		sel.Columns, sel.ProjectionExprs, sel.Projection = nil, nil, []string{"1"}
+		if len(sel.Having) > 0 && len(sel.GroupBy) == 0 {
+			sel.Projection = []string{sqlgen.CountRows(b.sess.Dialect())}
+		}
+	}
+	sel.OrderBy, sel.HasOffset = nil, false
+	sel.HasLimit, sel.Limit = true, 1
+	rows, err := b.run(ctx, sel)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	found := false
+	for rows.Next() {
+		found = true
+	}
+	return found, rows.Err()
 }
 
 func errSeq[T any](err error) iter.Seq2[T, error] {

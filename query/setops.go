@@ -104,6 +104,9 @@ func compoundLockAdvice(d dialect.Dialect) string {
 // A table hint covers one table, so with FeatRowLockHint a lock on a query with a
 // join, or on one that selects from a FromSubquery, is a build error: lock each
 // table's rows in a select of its own, or set the lock on the subquery.
+//
+// Exists locks the row it finds. Count, Sum, Avg, Min, Max and CountCol return an
+// error, since not every database locks the rows an aggregate reads.
 func (b *SelectBuilder[T]) ForUpdate() *SelectBuilder[T] { return b.lock(sqlgen.LockUpdate) }
 
 // ForShare takes a shared lock on the selected rows until the transaction ends:

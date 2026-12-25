@@ -115,8 +115,8 @@ total, err := inStock().Count(ctx)
 `.All(ctx)` returns `[]T`. When no row matches it is an empty slice, not nil, so it is `[]` in JSON; test it with `len(rows) == 0`. The same holds for every read that returns a slice: `Into`, `Pluck`, `Raw`, `Returning` and the `Find` of both repositories among them. With any error the slice is nil, including one that ends the read after some rows arrived. Three more terminals round out the common reads:
 
 - `.First(ctx)` returns the first matching row, or `liteorm.ErrNoRows` if there are none. It runs the query with `LIMIT 1` and leaves the builder unchanged, so the same builder can go on to `All`, `Count` or any other terminal.
-- `.Count(ctx)` returns the matching row count as `int64`, ignoring order/limit/offset.
-- `.Exists(ctx)` returns a `bool`. It runs the same `count(*)` query as `Count` and reports whether the count is above zero, so on a large match it counts every matching row rather than stopping at the first.
+- `.Count(ctx)` returns the matching row count as `int64`, ignoring order/limit/offset. With a row lock it is an error, as are `Sum`, `Avg`, `Min`, `Max` and `CountCol`: see [locking and counting](concurrency.md#locks-with-exists-and-count).
+- `.Exists(ctx)` returns a `bool`, ignoring order/limit/offset. It runs `SELECT 1 … LIMIT 1`, so the database can stop at the first matching row. With `ForUpdate` or `ForShare` it locks that row.
 
 ```go
 cheapest, err := query.Select[Product](db).

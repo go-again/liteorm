@@ -424,12 +424,13 @@ func PluckExprFirst[T any, V any](ctx context.Context, b *SelectBuilder[T], expr
 }
 
 // Sum is a whole-set aggregate terminal: it runs SELECT SUM(col) over b's
-// filters and joins (ignoring its order, limit, offset and row lock) and
-// returns the scalar. NULL (an aggregate over no rows) returns the zero value.
-// Integers are summed in 64 bits, whatever the column's width. The column is
-// validated against T unless it is Unvalidated, and qualified when it carries Of. A grouped, DISTINCT ON or compound b is an error; for
-// grouped aggregates use Into with SumAs and its siblings. Avg, Min, Max and
-// CountCol work the same way.
+// filters and joins (ignoring its order, limit and offset) and returns the
+// scalar. NULL (an aggregate over no rows) returns the zero value. Integers are
+// summed in 64 bits, whatever the column's width. The column is validated against
+// T unless it is Unvalidated, and qualified when it carries Of. A grouped,
+// DISTINCT ON or compound b is an error, for which use Into with SumAs and its
+// siblings, and so is a b with a row lock, as it is for SelectBuilder.Count. Avg,
+// Min, Max and CountCol work the same way.
 func Sum[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
 	return scalarAgg[T, V](ctx, b, aggOf(aggSum, col))
 }
@@ -461,7 +462,7 @@ func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], agg aggre
 	if err := unknownCol[T](scan.FieldsOf[T](), agg.col.validated()...); err != nil {
 		return zero, err
 	}
-	sel, err := b.resolved()
+	sel, err := b.wholeSet(string(agg.fn))
 	if err != nil {
 		return zero, err
 	}
@@ -470,7 +471,6 @@ func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], agg aggre
 	if len(sel.GroupBy) > 0 || len(sel.DistinctOn) > 0 || len(sel.Union) > 0 {
 		return zero, fmt.Errorf("query: %s is a whole-set aggregate and cannot combine with GroupBy/DistinctOn/set operations — use Into for grouped aggregates", agg.fn)
 	}
-	wholeSet(&sel)
 	sel.Columns = nil
 	sel.Projection = []string{agg.sql(b.sess.Dialect())}
 	rows, err := b.run(ctx, sel)

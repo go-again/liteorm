@@ -48,6 +48,28 @@ locked := func(alias, status string) *query.SelectBuilder[Job] {
 jobs, err := locked("a", "pending").UnionAll(locked("b", "failed")).All(ctx)
 ```
 
+### Locks with Exists and Count
+
+`Exists` takes the lock too: it reads one matching row and locks it, so what it reports stays true until the transaction ends. When several rows match, it locks one of them, not all. When it returns false there is no row to lock, and nothing stops another transaction from inserting one; a unique constraint does.
+
+```go
+active, err := query.Select[Account](tx).
+	Filter(query.Col[int64]("id").Eq(id), query.Col[bool]("active").Eq(true)).
+	ForUpdate().
+	Exists(ctx)
+```
+
+With `NoWait` it fails with `liteorm.ErrLockTimeout` when the row it reads is locked, and with `SkipLocked` it reports whether a matching row is free, and locks it.
+
+`Count`, `Sum`, `Avg`, `Min`, `Max` and `CountCol` return an error on a query with a lock. Postgres refuses `FOR UPDATE` on an aggregate, so the builder refuses it on every backend instead of leaving the lock out. Lock the rows with a read and count what came back, `Pluck` of the key being the cheapest:
+
+```go
+ids, err := query.Pluck(ctx,
+	query.Select[Job](tx).Filter(query.Col[string]("status").Eq("running")).ForUpdate(),
+	query.Col[int64]("id"))
+// len(ids) jobs, all held until the transaction ends
+```
+
 ### Row locks on SQL Server
 
 SQL Server has no `FOR UPDATE`. A lock is a hint on the table, held until the transaction ends like the clause elsewhere:
@@ -77,8 +99,6 @@ if tx.Dialect().Features().Has(dialect.FeatRowLocking) {
 }
 acct, err := q.First(ctx)
 ```
-
-`Count` and `Exists` lock nothing, whatever the builder says: they count the rows without the lock. To check for a row and hold it, read it with `First`.
 
 ## A work queue with SkipLocked
 

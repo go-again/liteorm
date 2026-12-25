@@ -171,7 +171,8 @@ func (r *Repo[T]) First(ctx context.Context) (T, error) {
 	return got, nil
 }
 
-// Count returns how many rows match the current scopes.
+// Count returns how many rows match the current scopes, ignoring their order, limit
+// and offset. A scope that locks the rows is an error (see query.SelectBuilder.Count).
 func (r *Repo[T]) Count(ctx context.Context) (int64, error) {
 	q, err := r.selectBuilder()
 	if err != nil {
@@ -180,7 +181,8 @@ func (r *Repo[T]) Count(ctx context.Context) (int64, error) {
 	return q.Count(ctx)
 }
 
-// Exists reports whether any row matches the current scopes.
+// Exists reports whether any row matches the current scopes, ignoring their order,
+// limit and offset. With a scope that locks the rows it locks the one it finds.
 func (r *Repo[T]) Exists(ctx context.Context) (bool, error) {
 	q, err := r.selectBuilder()
 	if err != nil {
