@@ -15,7 +15,7 @@ type APIUser struct {
 	ALBOwner   *APIToken  `orm:"fk:alb_owner_id"`
 	ALBOwnerID uint       `orm:"alb_owner_id"`
 	Tokens     []APIToken `orm:"fk:OwnerID,references:ID"`
-	Roles      []Role     `orm:"m2m:user_roles,joinfk:UserID,joinref:RoleID"`
+	Roles      []Role     `orm:"m2m:user_roles,joinfk:user_id,joinref:role_id"`
 	Place      geo.Point
 	HTTPPlace  geo.Point
 	Home       Audit      `orm:"embedded,embeddedprefix:home_"`

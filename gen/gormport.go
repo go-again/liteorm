@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"liteorm.org/internal/relkey"
 	"liteorm.org/internal/scan"
 )
 
@@ -209,7 +210,7 @@ func (p *porter) portStruct(st *ast.StructType) {
 
 // portField decides how a named field of st ports.
 func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
-	model, isModel := p.decls.models[st]
+	_, isModel := p.decls.models[st]
 	plan := fieldPlan{softDelete: p.decls.isGormType(field.Type, gormDeletedAt)}
 	gormContent, hasGorm := tagLookup(field, scan.TagGorm)
 	if !hasGorm && !plan.softDelete {
@@ -217,7 +218,20 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 			return plan
 		}
 		var content string
-		content, plan.notes = nameUntagged(model, st, field, p.decls)
+		content, plan.notes = nameUntagged(field, p.decls)
+		if !hasColumnTag(field) {
+			rel := p.decls.portRelation(st, field, "")
+			if rel.note != "" {
+				plan.notes = append(plan.notes, rel.note)
+			}
+			if rel.gormTag != "" {
+				plan.retag, plan.tag = true, addGormTag(field.Tag, rel.gormTag)
+				return plan
+			}
+			if len(rel.options) > 0 {
+				content = joinOptions(rel.options...)
+			}
+		}
 		if isModel && p.decls.idLosesKey(st, field) {
 			content = joinOptions(cmp.Or(content, "id"), string(scan.OptPK)+":false")
 		}
@@ -282,9 +296,18 @@ func (p *porter) portField(st *ast.StructType, field *ast.Field) fieldPlan {
 	if column && byName != "" && content != scan.ColumnSkip {
 		content = joinOptions(cmp.Or(content, scan.GormNaming.Column(fieldName)), byName)
 	}
-	if isModel && !column && use == useRelation && content != scan.ColumnSkip && !explicitRelationKeys(gormContent) {
-		if fk := relationFK(model, st, field, p.decls); fk != "" {
-			content = joinOptions(content, string(scan.OptFK)+":"+fk)
+	if !column && use == useRelation && content != scan.ColumnSkip {
+		_, hasOrm := tagLookup(field, scan.TagORM)
+		rel := p.decls.portRelation(st, field, gormContent)
+		if rel.note != "" {
+			notes = append(notes, rel.note)
+		}
+		if rel.gormTag != "" && !hasOrm {
+			plan.notes = notes
+			return plan // the gorm tag stays
+		}
+		if len(rel.options) > 0 {
+			content = setOptions(content, rel.options)
 		}
 	}
 	if existing, ok := tagLookup(field, scan.TagORM); ok {
@@ -397,6 +420,16 @@ func withGormContent(tag *ast.BasicLit, content string) string {
 		out = append(out, fmt.Sprintf("%s:%q", p.key, v))
 	}
 	return tagLiteral(strings.Join(out, " "))
+}
+
+// addGormTag returns the struct tag literal, nil for none, with a gorm tag of the given
+// content added.
+func addGormTag(tag *ast.BasicLit, content string) string {
+	inner := ""
+	if tag != nil {
+		inner, _ = strconv.Unquote(tag.Value)
+	}
+	return tagLiteral(strings.TrimSpace(fmt.Sprintf("%s %s:%q", inner, scan.TagGorm, content)))
 }
 
 // isTimeType reports whether t is time.Time, *time.Time or sql.NullTime,
@@ -1087,6 +1120,10 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 				v = "(" + v + ")" // GORM takes it for an expression, the orm tag for text on a string field
 			}
 			add(string(e.key) + ":" + v)
+		case scan.OptM2M:
+			add(string(e.key) + ":" + scan.GormJoinTable(e.value))
+		case scan.OptJoinFK, scan.OptJoinRef:
+			add(string(e.key) + ":" + relkey.GormJoinColumn(e.value))
 		case scan.OptEmbedded: // GORM embeds the field whatever the value
 			addKey(e.key)
 		case scan.OptAutoCreateTime, scan.OptAutoUpdateTime:
@@ -2114,25 +2151,23 @@ func (d *typeDecls) looksLikeGormModel(st *ast.StructType) bool {
 	return false
 }
 
-// nameUntagged returns the orm tag content for an untagged field of model, or of
-// a mixin flattened into one when model is "" (empty when none is needed), plus
-// any notes: GORM's column name when it
-// differs from liteorm's default, or for a relation field the foreign key GORM
-// uses when liteorm would infer another. A field that already has an orm or db
-// tag keeps it.
-func nameUntagged(model string, st *ast.StructType, field *ast.Field, d *typeDecls) (string, []string) {
+// hasColumnTag reports whether field has an orm or db tag, which it then keeps.
+func hasColumnTag(field *ast.Field) bool {
+	_, orm := tagLookup(field, scan.TagORM)
+	_, db := tagLookup(field, scan.TagDB)
+	return orm || db
+}
+
+// nameUntagged returns the orm tag content for an untagged field of a model, or of
+// a mixin flattened into one (empty when none is needed), plus any notes: GORM's
+// column name when it differs from liteorm's default. A field that already has an
+// orm or db tag keeps it.
+func nameUntagged(field *ast.Field, d *typeDecls) (string, []string) {
 	if len(field.Names) == 0 {
 		return "", nil
 	}
-	for _, kind := range []scan.TagKind{scan.TagORM, scan.TagDB} {
-		if _, ok := tagLookup(field, kind); ok {
-			return "", nil
-		}
-	}
-	if model != "" { // a mixin has no relations of its own to key
-		if fk := relationFK(model, st, field, d); fk != "" {
-			return string(scan.OptFK) + ":" + fk, nil
-		}
+	if hasColumnTag(field) {
+		return "", nil
 	}
 	var differs []string
 	for _, n := range field.Names {
@@ -2158,55 +2193,6 @@ func nameUntagged(model string, st *ast.StructType, field *ast.Field, d *typeDec
 		return "", []string{fmt.Sprintf("fields %s share a declaration but need different GORM column names; split them and add orm:\"<column>\" to each", strings.Join(differs, ", "))}
 	}
 	return scan.GormNaming.Column(field.Names[0].Name), nil
-}
-
-// relationFK returns the foreign-key column GORM uses for a relation field of
-// model whose target is a struct declared in the file, when it differs from the
-// key liteorm infers for the ported (natively named) model; else "". GORM keys a
-// belongs-to on the owner's <Field>ID field and a has-one or has-many on the
-// target's <Owner>ID field.
-func relationFK(model string, st *ast.StructType, field *ast.Field, d *typeDecls) string {
-	if len(field.Names) != 1 {
-		return ""
-	}
-	target := d.typeName(field.Type)
-	if d.structs[target] == nil || columnKind(field.Type, d) == scalarColumn {
-		return ""
-	}
-	if _, slice := field.Type.(*ast.ArrayType); !slice {
-		// belongs-to when the owner declares <Field>ID, as GORM decides it
-		if hasField(st, field.Names[0].Name+"ID") {
-			gormFK := scan.GormNaming.Column(field.Names[0].Name + "ID")
-			if gormFK != scan.NativeNaming.Column(target)+"_id" {
-				return gormFK
-			}
-			return ""
-		}
-	}
-	gormFK := scan.GormNaming.Column(model + "ID")
-	if gormFK != scan.NativeNaming.Column(model)+"_id" {
-		return gormFK
-	}
-	return ""
-}
-
-// explicitRelationKeys reports whether a gorm tag already decides a relation's
-// keys (foreignKey, many2many, polymorphic), so no inferred key is added.
-func explicitRelationKeys(gormContent string) bool {
-	return slices.ContainsFunc(gormEntries(gormContent), func(e gormEntry) bool {
-		return e.key == scan.OptFK || e.key == scan.OptM2M || e.key == scan.OptPolymorphic
-	})
-}
-
-func hasField(st *ast.StructType, name string) bool {
-	for _, f := range st.Fields.List {
-		for _, n := range f.Names {
-			if n.Name == name {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 type fieldKind int
