@@ -71,6 +71,11 @@ type Config struct {
 	// after every transaction begun with another level than IsoDefault, before
 	// any other statement can use the connection.
 	ResetIsolation string
+	// Ended reports whether the database has ended the transaction of tx itself, which
+	// database/sql doesn't notice. It is asked when a statement that ends a savepoint has
+	// failed, with a context that has not ended, and must leave a transaction that is
+	// there as it is. Nil never asks.
+	Ended func(ctx context.Context, tx *sql.Tx) bool
 }
 
 func (c Config) normalize() NormalizeFunc {
@@ -398,6 +403,7 @@ func txOpts(d dialect.Dialect, o liteorm.TxOptions) (*sql.TxOptions, error) {
 
 type rowsAdapter struct {
 	rows     *sql.Rows
+	saves    *savepoint.Stack // the transaction the rows are of, which wants their error
 	norm     NormalizeFunc
 	readTime func(string) func(time.Time) time.Time // Config.ReadTime
 	times    timeColumns                            // what readTime returned for these rows
@@ -406,7 +412,14 @@ type rowsAdapter struct {
 func (r *rowsAdapter) Next() bool                 { return r.rows.Next() }
 func (r *rowsAdapter) Columns() ([]string, error) { return r.rows.Columns() }
 func (r *rowsAdapter) Close() error               { return r.rows.Close() }
-func (r *rowsAdapter) Err() error                 { return r.norm(r.rows.Err()) }
+
+func (r *rowsAdapter) Err() error {
+	err := r.norm(r.rows.Err())
+	if r.saves != nil {
+		r.saves.Failed(err)
+	}
+	return err
+}
 
 func (r *rowsAdapter) Values() ([]any, error) {
 	cols, err := r.rows.Columns()
@@ -445,22 +458,31 @@ type txQuerier struct {
 	runner
 	tx    *sql.Tx
 	d     dialect.Dialect
-	saves *savepoint.Stack // the transaction's open savepoints
-	n     int              // the savepoint's number in saves; 0 for the transaction itself
+	ended func(context.Context, *sql.Tx) bool // Config.Ended
+	saves *savepoint.Stack                    // the transaction's open savepoints
+	n     int                                 // the savepoint's number in saves; 0 for the transaction itself
 }
 
 func (q txQuerier) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
 	if err := q.saves.Check(q.n); err != nil {
 		return nil, err
 	}
-	return q.runner.QueryContext(ctx, query, args...)
+	rows, err := q.runner.QueryContext(ctx, query, args...)
+	if err != nil {
+		q.saves.Failed(err)
+		return nil, err
+	}
+	rows.(*rowsAdapter).saves = q.saves
+	return rows, nil
 }
 
 func (q txQuerier) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
 	if err := q.saves.Check(q.n); err != nil {
 		return nil, err
 	}
-	return q.runner.ExecContext(ctx, query, args...)
+	res, err := q.runner.ExecContext(ctx, query, args...)
+	q.saves.Failed(err)
+	return res, err
 }
 
 // Begin sets a savepoint under a name unique within the transaction, so
@@ -486,16 +508,27 @@ func newTxAdapter(tx *sql.Tx, cfg Config) *txAdapter {
 		runner: newRunner(tx, cfg),
 		tx:     tx,
 		d:      cfg.Dialect,
+		ended:  cfg.Ended,
 		saves:  &savepoint.Stack{},
 	}}
 }
 
-func (t *txAdapter) Commit(context.Context) error   { return t.norm(t.tx.Commit()) }
-func (t *txAdapter) Rollback(context.Context) error { return t.norm(t.tx.Rollback()) }
+func (t *txAdapter) Commit(context.Context) error   { return t.end(t.tx.Commit) }
+func (t *txAdapter) Rollback(context.Context) error { return t.end(t.tx.Rollback) }
+
+// end runs finish, the Commit or Rollback of t.tx. A transaction the database has ended
+// has nothing to finish, but its connection goes back to the pool.
+func (t *txAdapter) end(finish func() error) error {
+	if err := t.saves.Check(0); err != nil {
+		_ = t.tx.Rollback()
+		return err
+	}
+	return t.norm(finish())
+}
 
 // savepointTx is a nested transaction. Once it ends, or a savepoint set before
 // it does, its methods return savepoint.ErrEnded. A Commit or Rollback whose
-// statement fails leaves it open.
+// statement fails leaves it open, unless it failed because the transaction is gone.
 type savepointTx struct {
 	txQuerier
 	name string
@@ -516,7 +549,7 @@ func (s *savepointTx) Rollback(ctx context.Context) error {
 		return err
 	}
 	if _, err := s.tx.ExecContext(ctx, rollbackToSavepointSQL(s.d, s.name)); err != nil {
-		return s.norm(err)
+		return s.lost(ctx, err)
 	}
 	return s.release(ctx)
 }
@@ -524,11 +557,22 @@ func (s *savepointTx) Rollback(ctx context.Context) error {
 func (s *savepointTx) release(ctx context.Context) error {
 	if rel := releaseSavepointSQL(s.d, s.name); rel != "" {
 		if _, err := s.tx.ExecContext(ctx, rel); err != nil {
-			return s.norm(err)
+			return s.lost(ctx, err)
 		}
 	}
 	s.saves.End(s.n)
 	return nil
+}
+
+// lost returns err, the error of a statement that ends the savepoint. When the statement
+// failed because the database has ended the whole transaction, no other one is sent on it,
+// and the error says so.
+func (s *savepointTx) lost(ctx context.Context, err error) error {
+	err = s.norm(err)
+	if s.ended == nil || !s.ended(context.WithoutCancel(ctx), s.tx) {
+		return err
+	}
+	return s.saves.Lose(liteorm.ErrTransactionLost, err)
 }
 
 // Savepoint statements: the dialect's own ([dialect.Savepointer], e.g. T-SQL's

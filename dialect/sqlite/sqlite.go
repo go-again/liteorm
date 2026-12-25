@@ -473,7 +473,18 @@ var localConfig sqladapter.Config
 func init() {
 	// Assigned here, not in the declaration, because beginLocal refers back to
 	// localConfig.
-	localConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Begin: beginLocal, Args: bindTimes, Native: sqladapter.KeepMarks}
+	localConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Begin: beginLocal, Args: bindTimes, Native: sqladapter.KeepMarks, Ended: txEnded}
+}
+
+// txEnded reports whether tx has no transaction any more: SQLite rolls one back itself
+// when a write in it is interrupted, or fails under ON CONFLICT ROLLBACK. Only then can
+// another one begin, which holds no lock before it ends again.
+func txEnded(ctx context.Context, tx *sql.Tx) bool {
+	if _, err := tx.ExecContext(ctx, "BEGIN"); err != nil {
+		return false
+	}
+	_, _ = tx.ExecContext(ctx, "ROLLBACK")
+	return true
 }
 
 // bindTimes binds every time.Time in UTC, and a wall clock (a value of a field

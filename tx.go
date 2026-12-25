@@ -66,7 +66,8 @@ var (
 // what fn did is stored when that one commits. A savepoint takes no options, so
 // any other than the zero TxOptions is an error. Return a retryable error (see
 // IsRetryable) from the enclosing function too: the database may have ended the
-// whole transaction with it.
+// whole transaction with it. When it has, the error matches ErrTransactionLost, and so
+// does that of every later statement on db.
 //
 //	err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 //		if err := orm.NewRepo[Account](tx).Update(ctx, &from); err != nil {
@@ -143,7 +144,12 @@ func TransactionValue[R any](ctx context.Context, db Transactor, fn func(tx *Bou
 			return zero, err
 		}
 	}
-	if undoErr := own.abandon(ctx, nested); undoErr != nil && nested && !errors.Is(undoErr, sql.ErrTxDone) {
+	undoErr := own.abandon(ctx, nested)
+	switch {
+	case undoErr == nil || !nested:
+	case errors.Is(undoErr, ErrTransactionLost):
+		err = fmt.Errorf("%w; %w", err, undoErr)
+	case !errors.Is(undoErr, sql.ErrTxDone):
 		// What fn did may still be there for the enclosing transaction to commit.
 		err = fmt.Errorf("%w; rolling back to the savepoint failed: %w", err, undoErr)
 	}

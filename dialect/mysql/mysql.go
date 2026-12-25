@@ -98,13 +98,25 @@ func OpenConfig(ctx context.Context, cfg *driver.Config, opts ...liteorm.Option)
 		return nil, normalizeError(err)
 	}
 	d, probeErr := probeDialect(serverProbes(ctx, db))
-	out := liteorm.New(sqladapter.NewPool(db, sqladapter.Config{Dialect: d, Normalize: normalizeError, Args: bindZeroTime(cfg.Loc), Native: sqladapter.KeepMarks}), d, opts...)
+	out := liteorm.New(sqladapter.NewPool(db, sqladapter.Config{Dialect: d, Normalize: normalizeError, Args: bindZeroTime(cfg.Loc), Native: sqladapter.KeepMarks, Ended: txEnded}), d, opts...)
 	if probeErr != nil {
 		// Warn, not debug: on a server that does have functional indexes this
 		// makes AutoMigrate build stricter soft-delete unique indexes.
 		out.Logger().WarnContext(ctx, "mysql: server capability probe failed; assuming what it didn't report is missing (without functional indexes, soft-delete unique indexes cover all rows)", "err", probeErr)
 	}
 	return out, nil
+}
+
+// txEnded reports whether tx has no transaction any more: the server rolls one back
+// itself when it picks it to break a deadlock, and commits it before a statement such as
+// CREATE TABLE. A savepoint then lasts no longer than the statement that sets it.
+func txEnded(ctx context.Context, tx *sql.Tx) bool {
+	if _, err := tx.ExecContext(ctx, "SAVEPOINT liteorm_probe"); err != nil {
+		return false
+	}
+	_, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT liteorm_probe")
+	noSavepoint, ok := errors.AsType[*driver.MySQLError](err)
+	return ok && noSavepoint.Number == erDoesNotExist
 }
 
 // bindZeroTime returns a sqladapter.Config.Args function that binds the zero
@@ -200,7 +212,7 @@ func serverProbes(ctx context.Context, db *sql.DB) probes {
 		jsonType: func() (bool, error) {
 			rows, err := db.QueryContext(ctx, "SELECT JSON_ARRAY()")
 			if err != nil {
-				return lacks(err, erNoSuchFunction)
+				return lacks(err, erDoesNotExist)
 			}
 			defer func() { _ = rows.Close() }()
 			types, err := rows.ColumnTypes()
@@ -364,7 +376,7 @@ const (
 	erDupEntry             = 1062
 	erParseError           = 1064
 	erUnknownTable         = 1109 // no such table in information_schema
-	erNoSuchFunction       = 1305
+	erDoesNotExist         = 1305 // no function or savepoint of that name
 	erNoReferencedRow      = 1452 // child row with no parent
 	erRowIsReferenced      = 1451 // parent row still referenced
 	erBadNull              = 1048

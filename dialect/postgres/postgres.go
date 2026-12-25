@@ -383,8 +383,9 @@ func pgTxOpts(o liteorm.TxOptions) (pgx.TxOptions, error) {
 // are deliberately NOT exposed; Columns maps field-description names.
 type rowsAdapter struct {
 	rows    pgx.Rows
-	checked bool  // the columns fit the destinations of the first Scan
-	bytea   []int // the BYTEA columns; set with checked
+	checked bool             // the columns fit the destinations of the first Scan
+	bytea   []int            // the BYTEA columns; set with checked
+	saves   *savepoint.Stack // the transaction the rows are of, which wants their error
 }
 
 func (r *rowsAdapter) Next() bool { return r.rows.Next() }
@@ -421,7 +422,13 @@ func (r *rowsAdapter) Columns() ([]string, error) {
 	return cols, nil
 }
 func (r *rowsAdapter) Close() error { r.rows.Close(); return nil }
-func (r *rowsAdapter) Err() error   { return normalizeError(r.rows.Err()) }
+func (r *rowsAdapter) Err() error {
+	err := normalizeError(r.rows.Err())
+	if r.saves != nil {
+		r.saves.Failed(err)
+	}
+	return err
+}
 
 // Values is advanced/best-effort: on pgx-native it may surface pgtype values for
 // exotic columns. Prefer Scan.
@@ -453,14 +460,21 @@ func (t *txAdapter) QueryContext(ctx context.Context, query string, args ...any)
 	if err := t.saves.Check(t.n); err != nil {
 		return nil, err
 	}
-	return t.runner.QueryContext(ctx, query, args...)
+	rows, err := t.runner.QueryContext(ctx, query, args...)
+	t.saves.Failed(err)
+	if r, ok := rows.(*rowsAdapter); ok {
+		r.saves = t.saves
+	}
+	return rows, err
 }
 
 func (t *txAdapter) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
 	if err := t.saves.Check(t.n); err != nil {
 		return nil, err
 	}
-	return t.runner.ExecContext(ctx, query, args...)
+	res, err := t.runner.ExecContext(ctx, query, args...)
+	t.saves.Failed(err)
+	return res, err
 }
 
 func (t *txAdapter) Begin(ctx context.Context) (liteorm.Tx, error) {
@@ -480,14 +494,23 @@ func (t *txAdapter) Commit(ctx context.Context) error   { return t.end(ctx, t.tx
 func (t *txAdapter) Rollback(ctx context.Context) error { return t.end(ctx, t.tx.Rollback) }
 
 // end runs finish, the Commit or Rollback of t.tx. pgx closes a savepoint even
-// when its statement fails, so the savepoint ends either way.
+// when its statement fails, so the savepoint ends either way. A savepoint that fails to
+// end may do so because the transaction is gone, as after a COMMIT in a statement of the
+// caller's; no other statement is sent on it then.
 func (t *txAdapter) end(ctx context.Context, finish func(context.Context) error) error {
 	if err := t.saves.Check(t.n); err != nil {
+		if t.n == 0 { // the transaction is lost, but its connection goes back to the pool
+			_ = t.tx.Rollback(ctx)
+		}
 		return err
 	}
-	err := finish(ctx)
+	conn := t.tx.Conn()
+	err := normalizeError(finish(ctx))
 	t.saves.End(t.n)
-	return normalizeError(err)
+	if err != nil && t.n != 0 && !conn.IsClosed() && conn.PgConn().TxStatus() == 'I' {
+		return t.saves.Lose(liteorm.ErrTransactionLost, err)
+	}
+	return err
 }
 
 // copySource shims a liteorm.RowSource to pgx.CopyFromSource, resolving or

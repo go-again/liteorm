@@ -3,6 +3,7 @@ package liteorm
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 
 	"liteorm.org/internal/invalidarg"
 	"liteorm.org/internal/unsupported"
@@ -67,6 +68,16 @@ var (
 	// Not retryable: the login fails again until the credentials are right.
 	ErrAuth = errors.New("liteorm: authentication failed")
 )
+
+// ErrTransactionLost is matched by the error of every statement in a transaction, and of
+// its Commit, after the database has ended it without being told to, and by the error of
+// the nested transaction that found out. That happens on SQLite when the context of a
+// write ends while it runs, on MySQL with a deadlock, and wherever a statement such as a
+// CREATE TABLE on MySQL commits by itself. The error wraps the one that led to it, so
+// IsRetryable is true after a deadlock. No statement is sent any more, since it would run
+// on its own and be stored whatever becomes of the rest: return the error and begin the
+// work again. It is found when a nested transaction ends; it matches sql.ErrTxDone too.
+var ErrTransactionLost = fmt.Errorf("liteorm: the database has ended the transaction itself: %w", sql.ErrTxDone)
 
 // ErrInvalidArgument is wrapped by the error for a bind argument the databases
 // disagree on: an unsigned integer above math.MaxInt64, or a floating-point NaN

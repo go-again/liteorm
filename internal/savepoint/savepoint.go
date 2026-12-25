@@ -19,9 +19,11 @@ var ErrEnded = fmt.Errorf("liteorm: the savepoint was committed or rolled back, 
 // they were set; a number is never reused. The number 0 stands for the
 // transaction itself. The zero value is ready to use.
 type Stack struct {
-	mu   sync.Mutex
-	last int
-	open []int
+	mu     sync.Mutex
+	last   int
+	open   []int
+	failed error // the error of the last statement that failed since a savepoint last ended
+	lost   error // why no statement may run any more, once the database has ended the transaction
 }
 
 // Next returns the number of the next savepoint, which is unique within the
@@ -40,15 +42,16 @@ func (s *Stack) Push(n int) {
 	s.open = append(s.open, n)
 }
 
-// Check returns ErrEnded unless savepoint n is open. The transaction itself, 0,
-// always passes: its own handle reports its end.
+// Check returns the error of Lose after it was called, and else ErrEnded unless savepoint
+// n is open. The transaction itself, 0, passes until it is lost: its own handle reports
+// its end.
 func (s *Stack) Check(n int) error {
-	if n == 0 {
-		return nil
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !slices.Contains(s.open, n) {
+	if s.lost != nil {
+		return s.lost
+	}
+	if n != 0 && !slices.Contains(s.open, n) {
 		return ErrEnded
 	}
 	return nil
@@ -59,7 +62,34 @@ func (s *Stack) Check(n int) error {
 func (s *Stack) End(n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.failed = nil // the transaction outlived it
 	if i := slices.Index(s.open, n); i >= 0 {
 		s.open = s.open[:i]
 	}
+}
+
+// Failed records err as the error of a statement in the transaction, unless it is nil.
+func (s *Stack) Failed(err error) {
+	if err == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failed = err
+}
+
+// Lose records that the database has ended the transaction, which its handles don't know:
+// a statement they sent would run outside any transaction, and stay. From here on Check
+// returns an error that wraps sentinel and the error of the last statement that failed
+// since a savepoint ended, or cause when none has, and so does Lose.
+func (s *Stack) Lose(sentinel, cause error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed != nil {
+		cause = s.failed
+	}
+	if s.lost == nil {
+		s.lost = fmt.Errorf("%w, after the error: %w", sentinel, cause)
+	}
+	return s.lost
 }

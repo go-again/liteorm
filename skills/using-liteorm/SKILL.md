@@ -127,7 +127,7 @@ _ = tx.Commit(ctx)
 
 Inside `Transaction`/`TransactionRetry` don't call `Commit` or `Rollback` on the `tx` you were given: they return `liteorm.ErrManagedTransaction` and the transaction is rolled back. Return an error to roll back.
 
-Nested `tx.Begin(ctx)` opens a savepoint; `Rollback` undoes just that savepoint. Ending a savepoint also ends any opened after it; an ended handle returns an error matching `sql.ErrTxDone`. You pick one front-end's `NewRepo`/`Select` per call but pass the same `tx` to both.
+Nested `tx.Begin(ctx)` opens a savepoint; `Rollback` undoes just that savepoint. Ending a savepoint also ends any opened after it; an ended handle returns an error matching `sql.ErrTxDone`. When the database has ended the whole transaction (a cancelled write on SQLite, a deadlock on MySQL), the nested one's error and every later one on the outer `tx` match `liteorm.ErrTransactionLost`: return it. You pick one front-end's `NewRepo`/`Select` per call but pass the same `tx` to both.
 
 ## Ordering and NULLs
 

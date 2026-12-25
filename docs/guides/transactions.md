@@ -65,6 +65,18 @@ report, err := db.BeginTx(ctx, liteorm.TxOptions{
 })
 ```
 
+## When the database ends the transaction
+
+Some errors end the whole transaction in the database, and not just the statement:
+
+- on SQLite, an `INSERT`, `UPDATE` or `DELETE` whose context is cancelled or passes its deadline while it runs, and a conflict in an `INSERT OR ROLLBACK`;
+- on MySQL, a deadlock, and any statement that commits by itself, such as a `CREATE TABLE`;
+- on SQL Server, an error under `SET XACT_ABORT ON`, a deadlock and some conversion errors.
+
+On SQL Server what follows such an error is refused. On SQLite and MySQL a later statement on the same handle would run outside any transaction: it is stored at once, and rolling back doesn't undo it. So return the error of a failed statement from the transaction, and don't go on after one, above all when you gave that statement a shorter deadline than the rest.
+
+When the statement ran in a [nested transaction](#nested-transactions-are-savepoints), LiteORM notices that there is no savepoint left to go back to. The nested transaction's error then matches `liteorm.ErrTransactionLost`, and so does that of every later statement on the enclosing transaction and of its `Commit`, which send nothing to the database. The error names the one that ended the transaction, so `liteorm.IsRetryable` is still true after a deadlock. Without nesting nothing tells LiteORM, so a statement that may be cut short and that you want to go on after belongs in a nested transaction.
+
 ## The closure helper
 
 `liteorm.Transaction` runs a function in a transaction and handles the commit, rollback, and panic-rollback for you — the manual dance above, done correctly once. It commits when the function returns nil, rolls back when it returns an error (returning that error), and rolls back and re-raises if the function panics. A function that exits its goroutine instead of returning (`runtime.Goexit`, which `t.FailNow` and `t.Fatal` call in a test) also rolls the transaction back, so the connection is never left holding an open transaction.
@@ -173,7 +185,7 @@ func Register(ctx context.Context, db liteorm.Transactor, u *User) error {
 }
 ```
 
-Called with a `*DB`, `Register` commits its own transaction. Called with a `*BoundTx`, it runs in a savepoint: an error undoes what it did and leaves the caller's transaction as it was, and what it stored is committed with that one. The rollback runs even when the context has ended. If it fails, the error says so, and the caller should roll back too.
+Called with a `*DB`, `Register` commits its own transaction. Called with a `*BoundTx`, it runs in a savepoint: an error undoes what it did and leaves the caller's transaction as it was, and what it stored is committed with that one. The rollback runs even when the context has ended. If it fails, the error says so, and the caller should roll back too; when it fails because the database has [ended the whole transaction](#when-the-database-ends-the-transaction), the caller's transaction takes no more statements.
 
 A savepoint has the isolation level and the access mode of its transaction, so a `TxOptions` with anything set is an error that matches `liteorm.ErrUnsupported`, from `tx.BeginTx` as well.
 

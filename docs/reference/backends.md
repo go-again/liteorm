@@ -184,7 +184,7 @@ The front-ends hide most differences between the backends. The ones below remain
 
 ### Transactions
 
-- **After a failed statement.** On Postgres any error aborts the transaction: every later statement fails with SQLSTATE `25P02`, and `Commit` returns an error and rolls back. SQL Server does the same after some errors, such as text that doesn't convert to the column's type, and lets the transaction continue after a constraint violation. On SQLite and MySQL a constraint violation undoes only its own statement. Return the error from the transaction, or run a statement that may fail in a [savepoint](../guides/transactions.md#nested-transactions-are-savepoints), whose rollback leaves the transaction usable after a constraint violation on every backend.
+- **After a failed statement.** On Postgres any error aborts the transaction: every later statement fails with SQLSTATE `25P02`, and `Commit` returns an error and rolls back. SQL Server does the same after some errors, such as text that doesn't convert to the column's type, and lets the transaction continue after a constraint violation. On SQLite and MySQL a constraint violation undoes only its own statement. Return the error from the transaction, or run a statement that may fail in a [savepoint](../guides/transactions.md#nested-transactions-are-savepoints), whose rollback leaves the transaction usable after a constraint violation on every backend. Some errors [end the whole transaction](../guides/transactions.md#when-the-database-ends-the-transaction), such as a cancelled write on SQLite and a deadlock on MySQL.
 
 ### Writes and raw SQL
 
@@ -228,7 +228,7 @@ Everything else is an optional interface. LiteORM type-asserts for each one and 
 Three contracts the front-ends rely on:
 
 - **Errors.** Wrap a constraint, lock or read-only failure with its [sentinel](../guides/errors.md#the-sentinels) and the driver's error both, so `errors.Is` finds the first and `errors.As` the second.
-- **Transactions.** A `Begin` on a `Tx` is a savepoint, and a `Tx` used after its end returns an error matching `sql.ErrTxDone`.
+- **Transactions.** A `Begin` on a `Tx` is a savepoint, and a `Tx` used after its end returns an error matching `sql.ErrTxDone`. When going back to a savepoint fails because the database has ended the transaction, return an error matching `liteorm.ErrTransactionLost` there and from every later call on the outer `Tx`, and send nothing more.
 - **Pinned connections.** `RunOnConn` gives its callback a `Querier` that is a `Beginner` too, ends the rows and transactions the callback left open before it gives the connection back, and makes a later use fail with an error matching `sql.ErrConnDone`.
 
 ```go
