@@ -493,7 +493,7 @@ func (p *schemaPlan) addJunctionTables(ctx context.Context, sess liteorm.Session
 			return err
 		}
 		if len(jcols) == 0 {
-			p.stmts = append(p.stmts, createJoinTableSQL(rel, s.PK, sess.Dialect()))
+			p.stmts = append(p.stmts, createJoinTableSQL(rel, s, sess.Dialect()))
 		}
 	}
 	return nil
@@ -1227,19 +1227,19 @@ func indexSQL(s *Schema, d dialect.Dialect) ([]string, error) {
 	return out, nil
 }
 
-func createJoinTableSQL(rel *Relation, ownerPK *Field, d dialect.Dialect) string {
-	targetPK := pkField(rel.Target)
+// createJoinTableSQL renders the join table of the many-to-many relation rel of s.
+func createJoinTableSQL(rel *Relation, s *Schema, d dialect.Dialect) string {
 	var b strings.Builder
 	b.WriteString("CREATE TABLE ")
 	b.Write(d.QuoteIdent(nil, rel.JoinTable))
 	b.WriteString(" (\n  ")
 	b.Write(d.QuoteIdent(nil, rel.OwnerFK))
 	b.WriteByte(' ')
-	b.WriteString(fkColumnType(ownerPK, d))
+	b.WriteString(fkColumnType(s.fieldByColumn(rel.OwnerKey), d))
 	b.WriteString(" NOT NULL,\n  ")
 	b.Write(d.QuoteIdent(nil, rel.TargetFK))
 	b.WriteByte(' ')
-	b.WriteString(fkColumnType(targetPK, d))
+	b.WriteString(fkColumnType(columnsOnly(rel.Target).fieldByColumn(rel.TargetKey), d))
 	b.WriteString(" NOT NULL,\n  PRIMARY KEY (")
 	b.Write(d.QuoteIdent(nil, rel.OwnerFK))
 	b.WriteString(", ")
@@ -1248,15 +1248,12 @@ func createJoinTableSQL(rel *Relation, ownerPK *Field, d dialect.Dialect) string
 	return b.String()
 }
 
-// fkColumnType returns the column type of a column referencing key pk: the
+// fkColumnType returns the column type of a column referencing the key pk: the
 // key's own column type, including an explicit type: (a string key tagged
 // type:uuid gives a uuid column) and size:. An auto-increment key's type names
 // its generator (BIGSERIAL, or an explicit type:bigserial), so its referencing
 // column takes the plain type of its Go type (int64 -> BIGINT).
 func fkColumnType(pk *Field, d dialect.Dialect) string {
-	if pk == nil {
-		return d.ColumnType(&dialect.Field{GoType: "int64"})
-	}
 	if pk.AutoIncrement {
 		f := pk.dialField
 		f.AutoIncrement = false

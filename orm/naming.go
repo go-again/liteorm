@@ -44,8 +44,9 @@ const (
 // untagged acronym fields needs GormNaming or explicit column names. Inferred
 // relation keys accept either the native or the GORM name under NativeNaming
 // and NativePluralNaming, whichever column the model has, and only GORM's
-// under GormNaming (GPU ->
-// "gp_uid", as GORM names a GPUID field). Table names follow the strategy (or a
+// under GormNaming (GPU -> "gp_uid", as GORM names a GPUID field). Under GormNaming,
+// and in a field with a gorm tag, a relation is also resolved in GORM's order, which
+// tries a has-one before a belongs-to. Table names follow the strategy (or a
 // TableName method), never gorm tags.
 //
 // AutoMigrate refuses to add a column whose name is the other strategy's name

@@ -87,17 +87,23 @@ So a bare `ID` in a model without gorm tags is never written.
 
 ## Foreign-key naming
 
-For an [association](associations.md), the foreign key is inferred by convention as `<type>_id`, on whichever side owns the key: a belongs-to puts `<target>_id` on the owner (`Post.Author` → `author_id` on `Post`), and a has-many or has-one puts `<owner>_id` on the target (`Author.Posts` → `author_id` on `Post`).
+For an [association](associations.md), the foreign key is inferred from a name, on whichever side owns the key. LiteORM looks for these, in order, and the first that exists is the key:
 
-The two namings can disagree on that name for an acronym type, because gorm names the key as if it were a field `<Type>ID`: for `GPU` gorm's key is `gp_uid`, native naming's is `gpu_id`; for `ALBSnippet` they are `alb_snippet_id` and `albsnippet_id`. Under the default strategy LiteORM computes both candidates and uses whichever one the key-holding model has a field for. Neither present is a hard error naming both; both present is an ambiguity error naming both, so pick one with `fk:`. Under `GormNaming` only gorm's candidate is considered. Override with tags on the relation field:
+1. For a single-model field, `<field>_id` on the owner: `Post.Author` → `author_id` on `Post`, a belongs-to.
+2. For a single-model field, `<target type>_id` on the owner: `Post.Writer *Author` → `author_id` on `Post`, a belongs-to. It is an error when another belongs-to of the model joins on that column too.
+3. `<owner type>_id` on the target: `Author.Posts` → `author_id` on `Post`, a has-many for a slice and a has-one for a single model.
+
+No key is an error that names what was looked for. A key the tag names is always the one used. A relation field with a `gorm:` tag, and every relation under `GormNaming`, follows [gorm's rules](associations.md#relations-read-as-gorm-reads-them) first, which look for a has-one before a belongs-to.
+
+The two namings can disagree on that name for an acronym type, because gorm names the key as if it were a field `<Name>ID`: for `GPU` gorm's key is `gp_uid`, native naming's is `gpu_id`; for `ALBSnippet` they are `alb_snippet_id` and `albsnippet_id`. Under the default strategy LiteORM computes both candidates and uses whichever one the key-holding model has a field for. Neither present is a hard error naming both; both present is an ambiguity error naming both, so pick one with `fk:`. Under `GormNaming` only gorm's candidate is considered. Override with tags on the relation field:
 
 ```go
 type Post struct {
 	ID       int64
 	WriterID int64   `orm:"writer_id"`
 	EditorID int64   `orm:"editor_id"`
-	Author   *Author `orm:"fk:writer_id"`               // FK column is writer_id, not author_id
-	Editor   *Author `orm:"fk:editor_id,references:ID"` // and the key it references
+	Author   *Author `orm:"fk:writer_id"` // FK column is writer_id, not author_id
+	Editor   *Author                      // editor_id, found by the field's name
 }
 ```
 

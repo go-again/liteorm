@@ -54,6 +54,11 @@ const (
 	OptPolymorphicValue OptKey = "polymorphicvalue"
 	OptConstraint       OptKey = "constraint"
 
+	// OptBelongsTo is a gorm key, with any value but an empty one: GORM then looks for a
+	// belongs-to before a has-one. The orm tag has no such option, since a belongs-to
+	// comes first there.
+	OptBelongsTo OptKey = "belongsto"
+
 	// OptIgnore is the gorm ignore key: `-` and `-:all` skip the field,
 	// `-:migration` keeps it as a column AutoMigrate leaves alone, and any
 	// other value, an empty one included, leaves the field as it is (see

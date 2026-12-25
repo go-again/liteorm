@@ -1,6 +1,7 @@
 // Command gormgolden writes the golden naming data that liteorm's GormNaming
-// strategy is tested against: column, table and index names produced by GORM's
-// default schema.NamingStrategy for a broad list of Go identifiers.
+// strategy is tested against: the column, table, join table and index names of GORM's
+// default schema.NamingStrategy for a broad list of Go identifiers, and the singulars
+// GORM names the join keys of a many-to-many relation after.
 //
 // It is a separate module so the liteorm modules never depend on GORM. It is
 // not part of the repository's go.work; run it from this directory with:
@@ -19,6 +20,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/jinzhu/inflection"
 	"gorm.io/gorm/schema"
 )
 
@@ -69,9 +71,11 @@ var plurals = []string{
 }
 
 type name struct {
-	In     string `json:"in"`
-	Column string `json:"column"`
-	Table  string `json:"table"`
+	In        string `json:"in"`
+	Column    string `json:"column"`
+	Table     string `json:"table"`
+	JoinTable string `json:"join_table"`
+	Singular  string `json:"singular"`
 }
 
 type index struct {
@@ -99,7 +103,10 @@ func main() {
 			continue
 		}
 		seen[in] = true
-		g.Names = append(g.Names, name{In: in, Column: ns.ColumnName("", in), Table: ns.TableName(in)})
+		g.Names = append(g.Names, name{
+			In: in, Column: ns.ColumnName("", in), Table: ns.TableName(in),
+			JoinTable: ns.JoinTableName(in), Singular: inflection.Singular(in),
+		})
 	}
 
 	long := "VeryLongFieldNameThatPushesTheGeneratedIndexNamePastTheLimit"
@@ -131,11 +138,14 @@ func main() {
 	fmt.Printf("wrote %d names and %d index names to %s\n", len(g.Names), len(g.Indexes), *out)
 }
 
-// inputs is the full identifier list: the base names, the plurals, and every
+// inputs is the full identifier list: the base names, the plurals and their plurals, and every
 // initialism alone, as a prefix, as a suffix, mid-word and next to every other
 // initialism.
 func inputs() []string {
 	in := append(append([]string{}, base...), plurals...)
+	for _, p := range plurals {
+		in = append(in, inflection.Plural(p))
+	}
 	for _, a := range initialisms {
 		in = append(in, a, a+"Name", "User"+a, "My"+a+"Value", a+"2", a+"s", a+"_"+"Field")
 		for _, b := range initialisms {

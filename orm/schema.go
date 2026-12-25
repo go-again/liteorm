@@ -136,6 +136,10 @@ type Relation struct {
 	// non-polymorphic relation.
 	PolymorphicType  string // the target's owner-type column
 	PolymorphicValue string // the value PolymorphicType holds for this owner
+
+	// byType: a belongs-to whose OwnerKey is named after the target's type, not after
+	// the field (see checkSharedKeys).
+	byType bool
 }
 
 // Schema is a model's resolved metadata. The value returned by SchemaOf /
@@ -287,6 +291,9 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 		}
 	}
 	if err := walkRelations(t, nil, s); err != nil {
+		return nil, err
+	}
+	if err := checkSharedKeys(s); err != nil {
 		return nil, err
 	}
 	ix, err := resolveSearchIndexes(t, s)

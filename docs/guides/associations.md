@@ -38,17 +38,29 @@ A slice field whose element is another model: `Author.Posts []Post`. The foreign
 
 ### Belongs-to
 
-A single-model field (often a pointer): `Post.Author *Author`. The foreign key lives on the *owner* (`post.author_id`) and references the target's primary key. The same `<target_type>_id` convention applies, overridable with `fk` / `references`.
+A single-model field (often a pointer): `Post.Author *Author`. The foreign key lives on the *owner* (`post.author_id`) and references the target's primary key. The key is the one named after the *field*, so a model can refer to one type twice:
+
+```go
+type Ticket struct {
+	ID         int64
+	UserID     int64
+	ApproverID int64
+	User       *User // user_id
+	Approver   *User // approver_id
+}
+```
+
+When the model has no key of that name, the one named after the target's type is used: a `Writer *Author` joins on `author_id`. That works for one relation only. If another belongs-to of the model joins on that column too, resolving the model fails with an error that names both fields, since one of them must mean another key. Say which with `fk`.
 
 ### Has-one
 
 Also a single-model field (`User.Profile *Profile`), but the foreign key lives on the *target* (`profile.user_id`) and references the owner's primary key — the mirror image of belongs-to. By convention the key is `<owner_type>_id`.
 
-Has-one and belongs-to have the same Go shape (a non-slice struct or pointer), so LiteORM tells them apart by **where the foreign key is**: it looks for the key on the owner first (belongs-to), and falls through to the target (has-one) when the owner doesn't carry it. If neither side has the key, you get a hard error that names both columns it looked for. Override the column with `fk` (and the referenced key with `references`); the override is read against whichever side owns the key.
+Has-one and belongs-to have the same Go shape (a non-slice struct or pointer), so LiteORM tells them apart by **where the foreign key is**: it looks for the key on the owner first (belongs-to), and falls through to the target (has-one) when the owner doesn't carry it. If neither side has the key, you get a hard error that names the columns it looked for on each. Override the column with `fk` (and the referenced key with `references`); the override is read against whichever side owns the key.
 
 ### Many-to-many
 
-A slice field tagged with the junction table: `Post.Tags []Tag \`orm:"m2m:post_tags"\``. The junction links the two primary keys; by convention its columns are `<owner_type>_id` and `<target_type>_id` (`post_id`, `tag_id`). `AutoMigrate` creates the junction table for you when it doesn't exist, giving each key column the column type of the key it references, including an explicit `type:` (a `string` key tagged `type:uuid` gets a `uuid` column); a column referencing an auto-increment key gets the plain integer type.
+A slice field tagged with the junction table: `Post.Tags []Tag \`orm:"m2m:post_tags"\``. The junction links the two primary keys; by convention its columns are `<owner_type>_id` and `<target_type>_id` (`post_id`, `tag_id`); `joinfk` and `joinref` name others. In a relation of a type with itself both would have one name, so there the target's column is named after the field: `User.Friends []User` joins on `user_id` and `friend_id`. Two columns of one name are an error, also when the tag gives them. `fk` and `references` name the columns the junction refers to, of the owner and of the target, when they are not the primary keys. `AutoMigrate` creates the junction table for you when it doesn't exist, giving each key column the column type of the key it references, including an explicit `type:` (a `string` key tagged `type:uuid` gets a `uuid` column); a column referencing an auto-increment key gets the plain integer type.
 
 ### Polymorphic (has-many / has-one)
 
@@ -84,9 +96,19 @@ When your columns don't follow the convention, override per relation with tags:
 - `orm:"fk:<col>"` — the foreign-key column.
 - `orm:"references:<col>"` — the referenced (usually primary-key) column.
 
-The values may be column names or Go field names. In a `gorm:` tag the keys are `foreignKey`, `references` and `many2many`.
+The values may be column names or Go field names, one for each option, and a name that no column has is an error. In a `gorm:` tag the keys are `foreignKey`, `references` and `many2many`.
 
-A relation declared on an embedded struct (a shared base struct, exported or not) belongs to each model that embeds it, so its keys are inferred from that model: a `Comments []Comment` on a base struct embedded in `Post` joins on `comments.post_id`.
+A relation declared on an embedded struct (a shared base struct, exported or not) belongs to each model that embeds it, so its keys are inferred from that model: a `Comments []Comment` on a base struct embedded in `Post` joins on `comments.post_id`. A belongs-to looks for its key beside it in the embedded struct first, so two structs embedded with a prefix each use their own key.
+
+### Relations read as gorm reads them
+
+A relation field with a `gorm:` tag, and every relation under `orm.GormNaming`, joins on the columns gorm would join on. That differs from the rules above:
+
+- **A has-one comes before a belongs-to**, except in a relation of a type with itself or with a `belongsTo:` in the tag. When `Boss` has a `DeskID` and `Desk` a `BossID`, gorm takes `Boss.Desk` for a has-one through `desks.boss_id`.
+- **The key may be named after the column it refers to**: `Country Country` whose primary key is `Code` joins on `CountryCode`, or on `CountryID` when there is no such field. With `references:Code` alone the key is found the same way.
+- **The junction columns too**: `Visited []Country` gives `country_code`. In a relation of a type with itself the target's column is named after the field, `Friends []*User` giving `friend_id`. `joinForeignKey` and `joinReferences` hold Go field names, so `UserID` is the column `user_id`, and a junction name with capitals becomes a table name, `UserLanguage` the table `user_languages`.
+
+Where gorm refuses a model because it finds no key, the rules above still apply, so `Writer *Author` with an `AuthorID` works there too.
 
 ## Loading a relation
 

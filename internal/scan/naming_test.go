@@ -14,9 +14,11 @@ import (
 type gormGolden struct {
 	GormVersion string `json:"gorm_version"`
 	Names       []struct {
-		In     string `json:"in"`
-		Column string `json:"column"`
-		Table  string `json:"table"`
+		In        string `json:"in"`
+		Column    string `json:"column"`
+		Table     string `json:"table"`
+		JoinTable string `json:"join_table"`
+		Singular  string `json:"singular"`
 	} `json:"names"`
 	Indexes []struct {
 		Table  string `json:"table"`
@@ -49,6 +51,12 @@ func TestGormNamingMatchesGolden(t *testing.T) {
 		}
 		if got := GormNaming.Table(n.In); got != n.Table {
 			t.Errorf("GormNaming.Table(%q) = %q, GORM %s gives %q", n.In, got, g.GormVersion, n.Table)
+		}
+		if got := GormJoinTable(n.In); got != n.JoinTable {
+			t.Errorf("GormJoinTable(%q) = %q, GORM %s gives %q", n.In, got, g.GormVersion, n.JoinTable)
+		}
+		if got := Singular(n.In); got != n.Singular {
+			t.Errorf("Singular(%q) = %q, GORM %s gives %q", n.In, got, g.GormVersion, n.Singular)
 		}
 	}
 }

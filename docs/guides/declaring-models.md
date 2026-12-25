@@ -108,11 +108,11 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `embeddedprefix:p` (or `prefix:p`) | prefix the flattened columns of an embed, anonymous or named |
 | **Relation fields** ([associations](associations.md)) | |
 | `fk:col` | [override](associations.md#overriding-the-inferred-keys) the inferred foreign-key column, given as a column or Go field name |
-| `references:col` (or `ref:col`) | override the referenced key column |
+| `references:col` (or `ref:col`) | override the referenced key column; on an `m2m` field the target's, where `fk:` names the owner's |
 | `constraint:fk` | emit a `FOREIGN KEY` constraint for this relation (see [foreign keys are opt-in](indexes-constraints.md#foreign-keys-are-opt-in)) |
 | `m2m:join_table` | [many-to-many](associations.md#many-to-many) through the named junction |
 | `joinfk:col` | on an `m2m` field, the junction column that references this model (default `<owner_type>_id`) |
-| `joinref:col` | on an `m2m` field, the junction column that references the target model (default `<target_type>_id`) |
+| `joinref:col` | on an `m2m` field, the junction column that references the target model (default `<target_type>_id`, or `<field>_id` in the singular when the model refers to itself) |
 | `polymorphic:Name` (or `poly:Name`) | a [polymorphic](associations.md#polymorphic-has-many--has-one) has-many or has-one: the target's `<name>_id` and `<name>_type` columns name the owner |
 | `polymorphicid:col` | on a `polymorphic` field, override the owner-id column |
 | `polymorphictype:col` | on a `polymorphic` field, override the owner-type column |

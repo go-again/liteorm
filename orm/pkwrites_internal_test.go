@@ -212,8 +212,8 @@ func TestRelationsNeedASingleKey(t *testing.T) {
 		err  func() error
 		want string
 	}{
-		{func() error { _, err := SchemaOf[relNoKeyOwner](); return err }, "orm: relNoKeyOwner.Items (has-many): type orm.relNoKeyOwner has no primary key"},
-		{func() error { _, err := SchemaOf[relPairOwner](); return err }, "orm: relPairOwner.Items (many-to-many): type orm.relPairOwner has a composite primary key; a single-column one is required"},
+		{func() error { _, err := SchemaOf[relNoKeyOwner](); return err }, "orm: relNoKeyOwner.Items (has-many relNoKeyItem): type orm.relNoKeyOwner has no primary key"},
+		{func() error { _, err := SchemaOf[relPairOwner](); return err }, "orm: relPairOwner.Items (many-to-many relNoKeyItem): type orm.relPairOwner has a composite primary key; a single-column one is required"},
 		{func() error { _, err := SchemaOf[relToKeyless](); return err }, "orm: relToKeyless.Target (belongs-to relKeylessTarget): type orm.relKeylessTarget has no primary key"},
 		{func() error { _, err := SchemaOf[relM2MKeyless](); return err }, "orm: relM2MKeyless.Targets (many-to-many relKeylessTarget): type orm.relKeylessTarget has no primary key"},
 	}

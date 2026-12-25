@@ -186,7 +186,7 @@ func TestJoinTableKeyTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ddl := createJoinTableSQL(s.Relations["Sites"], s.PK, sqlgen.Postgres)
+	ddl := createJoinTableSQL(s.Relations["Sites"], s, sqlgen.Postgres)
 	for _, want := range []string{`"uuid_owner_id" uuid NOT NULL`, `"uuid_site_id" varchar(36) NOT NULL`} {
 		if !strings.Contains(ddl, want) {
 			t.Errorf("join table DDL lacks %s:\n%s", want, ddl)
@@ -196,7 +196,7 @@ func TestJoinTableKeyTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ddl = createJoinTableSQL(a.Relations["Sites"], a.PK, sqlgen.Postgres)
+	ddl = createJoinTableSQL(a.Relations["Sites"], a, sqlgen.Postgres)
 	if !strings.Contains(ddl, `"auto_typed_owner_id" BIGINT NOT NULL`) {
 		t.Errorf("join table DDL for an auto key:\n%s", ddl)
 	}

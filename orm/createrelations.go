@@ -97,6 +97,12 @@ type structID struct {
 
 func idOf(rv reflect.Value) structID { return structID{rv.Addr().Pointer(), rv.Type()} }
 
+// unsaved reports whether the many-to-many target rv, of the schema s, stands for a row to
+// insert: its primary key, or a part of it, is zero.
+func unsaved(rv reflect.Value, s *Schema) bool {
+	return slices.ContainsFunc(s.PKs, func(pk *Field) bool { return zeroKey(rv, pk) })
+}
+
 // graphRow is a row to insert. rel is the has-many or has-one relation that makes it a
 // child of owner, nil for the root and for a many-to-many target.
 type graphRow struct {
@@ -198,7 +204,7 @@ func (g *graphInsert) check() error {
 						return g.errTwice(child)
 					}
 					g.owned[id] = true
-				} else if !zeroKey(rv, child.s.PK) {
+				} else if !unsaved(rv, child.s) {
 					continue // linked only
 				}
 				if !seen[id] {
@@ -298,7 +304,7 @@ func (g *graphInsert) insert(ctx context.Context) error {
 						if queued[id] {
 							return g.errTwice(child)
 						}
-					} else if queued[id] || g.owned[id] || !zeroKey(rv, child.s.PK) {
+					} else if queued[id] || g.owned[id] || !unsaved(rv, child.s) {
 						continue // inserted in its own place, or there already
 					}
 					queued[id] = true
@@ -382,11 +388,12 @@ func (g *graphInsert) setOwner(row *graphRow) error {
 // junction rows.
 func (g *graphInsert) link(ctx context.Context, l *graphLink, inserted map[structID]bool) error {
 	keys := make([]any, len(l.targets))
+	key := l.s.fieldByColumn(l.rel.TargetKey)
 	var existing []int
 	for i, rv := range l.targets {
-		fv, err := rv.FieldByIndexErr(l.s.PK.Index)
+		fv, err := rv.FieldByIndexErr(key.Index)
 		if err != nil || fv.IsZero() {
-			return g.errf(l.paths[i], "the %s was not inserted, and has a zero key", l.s.Type.Name())
+			return g.errf(l.paths[i], "the join table refers to the %s of the %s, which is zero", key.GoName, l.s.Type.Name())
 		}
 		keys[i] = fv.Interface()
 		if !inserted[idOf(rv)] {

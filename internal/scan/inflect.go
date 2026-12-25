@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -205,4 +206,100 @@ func gormPlural(s string) string {
 		}
 	}
 	return s
+}
+
+// GormJoinTable returns the table GORM gives a many2many value: the value itself when it
+// has no capital, else the plural snake_case of it (UserLanguage -> user_languages).
+func GormJoinTable(name string) string {
+	if strings.ToLower(name) == name {
+		return name
+	}
+	return GormNaming.Table(name)
+}
+
+// singularRule rewrites what a pattern matches at the end of a word.
+type singularRule struct {
+	match   *regexp.Regexp
+	replace string
+}
+
+// gormSingularRules are GORM's rules for the singular of a word, the first match
+// deciding: pairs of a pattern and its replacement, in lower case.
+var gormSingularRules = [][2]string{
+	{"(database)s$", "${1}"},
+	{"(quiz)zes$", "${1}"},
+	{"(matr)ices$", "${1}ix"},
+	{"(vert|ind)ices$", "${1}ex"},
+	{"^(ox)en", "${1}"},
+	{"(alias|status)(es)?$", "${1}"},
+	{"(octop|vir)(us|i)$", "${1}us"},
+	{"^(a)x[ie]s$", "${1}xis"},
+	{"(cris|test)(is|es)$", "${1}is"},
+	{"(shoe)s$", "${1}"},
+	{"(o)es$", "${1}"},
+	{"(bus)(es)?$", "${1}"},
+	{"^(m|l)ice$", "${1}ouse"},
+	{"(x|ch|ss|sh)es$", "${1}"},
+	{"(c)ookies$", "${1}ookie"},
+	{"(m)ovies$", "${1}ovie"},
+	{"(s)eries$", "${1}eries"},
+	{"([^aeiouy]|qu)ies$", "${1}y"},
+	{"([lr])ves$", "${1}f"},
+	{"(tive)s$", "${1}"},
+	{"(hive)s$", "${1}"},
+	{"([^f])ves$", "${1}fe"},
+	{"(^analy)(sis|ses)$", "${1}sis"},
+	{"((a)naly|(b)a|(d)iagno|(p)arenthe|(p)rogno|(s)ynop|(t)he)(sis|ses)$", "${1}sis"},
+	{"([ti])a$", "${1}um"},
+	{"(n)ews$", "${1}ews"},
+	{"(ss)$", "${1}"},
+	{"s$", ""},
+}
+
+// compiledSingularRules holds each rule in the two forms GORM tries it in: in capitals,
+// then in any letter case.
+var compiledSingularRules = sync.OnceValue(func() []singularRule {
+	rules := make([]singularRule, 0, 2*len(gormSingularRules))
+	for _, r := range gormSingularRules {
+		rules = append(rules,
+			singularRule{regexp.MustCompile(strings.ToUpper(r[0])), strings.ToUpper(r[1])},
+			singularRule{regexp.MustCompile("(?i)" + r[0]), r[1]})
+	}
+	return rules
+})
+
+// Singular returns the singular of the Go field name, as GORM forms it for the join key
+// of a many-to-many relation of a type with itself: Friends -> Friend, Children -> Child.
+// Words registered with RegisterPlural count after GORM's own irregulars.
+func Singular(name string) string {
+	if gormUncountable[strings.ToLower(name)] {
+		return name
+	}
+	if s, ok := gormIrregularSingular(name); ok {
+		return s
+	}
+	for _, r := range compiledSingularRules() {
+		if r.match.MatchString(name) {
+			return r.match.ReplaceAllString(name, r.replace)
+		}
+	}
+	return name
+}
+
+// gormIrregularSingular returns the singular of the first irregular plural that name ends
+// in, in capitals, with a first capital or as registered.
+func gormIrregularSingular(name string) (string, bool) {
+	registeredMu.Lock()
+	defer registeredMu.Unlock()
+	title := func(s string) string { return strings.ToUpper(s[:min(1, len(s))]) + s[min(1, len(s)):] }
+	for _, pairs := range [][]pluralPair{gormIrregular, registeredPlurals} {
+		for _, p := range pairs {
+			for _, form := range []func(string) string{strings.ToUpper, title, strings.Clone} {
+				if base, ok := strings.CutSuffix(name, form(p.plural)); ok {
+					return base + form(p.singular), true
+				}
+			}
+		}
+	}
+	return "", false
 }

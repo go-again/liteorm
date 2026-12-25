@@ -32,6 +32,7 @@ errors.go         normalized error sentinels
 dialect/          Dialect contract + Feature bitset + Field + optional capabilities (Introspector, IndexDefinitionIntrospector, TableRenamer, TableLocker, DatabaseLocker, SchemaChangeLocker, Savepointer, ColumnTypeAlterer, ColumnTypeCanonicalizer, NativeTypeMapper, …)
 internal/sqlgen/  the SQL generator: Select/Insert/Update/Delete + 4 dialect renderers
 internal/goclass/ Go type name → storage class (bool, narrow/wide int, float, bytes, time, text) for column types and rowid keys
+internal/relkey/  which columns join an association, for the schema builder and the gorm porter
 internal/scan/    per-T scan-plan cache (All[T] / Iter[T] / Into[T]) + iter.Seq2 streaming + shared tag resolver
 internal/sqladapter/  shared database/sql → core adapter (sqlite/mysql/mssql)
 internal/sqlerr/  shared driver-error → sentinel classification (each backend's code table)
@@ -118,7 +119,7 @@ Always:
 | SQL rendering / placeholder renumbering | `internal/sqlgen/sqlgen.go` (Select) · `mutate.go` (Insert/Update/Delete) · `dialects.go` (4 renderers) |
 | Typed predicates / JSON / array / subquery | `query/predicate.go` · `jsonarray.go` · `subquery.go` |
 | Row scanning / tag resolution | `internal/scan/scan.go` · `tags.go` |
-| ORM schema / tags / relations | `orm/schema.go` · `orm/relations.go` |
+| ORM schema / tags / relations | `orm/schema.go` · `orm/relations.go` · `internal/relkey/` |
 | Eager load (N+1-safe) / m2m attach | `orm/load.go` |
 | Hooks | `orm/hooks.go` |
 | AutoMigrate / introspection / diff | `orm/migrate.go` · `orm/schemalock.go` (the lock and retry around the changes) · `orm/introspect.go` · `orm/index.go` (index resolution) · `orm/sqlcanon.go` (predicate matching) · `orm/adopt.go` (previous table names) |
