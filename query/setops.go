@@ -48,8 +48,8 @@ func (b *SelectBuilder[T]) compound(other *SelectBuilder[T], op sqlgen.SetOp, al
 	// drop it.
 	var armErr error
 	switch {
-	case sel.Lock != nil:
-		armErr = fmt.Errorf("query: a row lock cannot be set on a %s arm — %s", op, compoundLockAdvice(b.sess.Dialect()))
+	case other.sel.Lock != nil: // sel has none where the session leaves the lock out
+		armErr = fmt.Errorf("query: a row lock cannot be set on a %s arm — %s", op, b.compoundLockAdvice(b.sess.Dialect()))
 	case len(sel.OrderBy) > 0 || sel.HasLimit || sel.HasOffset:
 		armErr = fmt.Errorf("query: a %s arm cannot carry its own ORDER BY, LIMIT or OFFSET — apply them to the whole compound", op)
 	case len(sel.With) > 0:
@@ -80,12 +80,13 @@ func (b *SelectBuilder[T]) DistinctOn(cols ...Expr) *SelectBuilder[T] {
 	return b
 }
 
-// compoundLockAdvice says how to lock the rows of a compound query on d.
-func compoundLockAdvice(d dialect.Dialect) string {
+// compoundLockAdvice says how to lock the rows of a compound query on d. Where the
+// session leaves locks out, that is the way that works on every database that has them.
+func (b *SelectBuilder[T]) compoundLockAdvice(d dialect.Dialect) string {
 	switch f := d.Features(); {
 	case f.Has(dialect.FeatCompoundRowLock):
 		return "apply it to the whole compound"
-	case f.Has(dialect.FeatRowLocking):
+	case f.Has(dialect.FeatRowLocking), b.optionalLocks():
 		return "lock the rows in a separate SELECT … FOR UPDATE, or in a subquery (FromSubquery) the arm selects from"
 	}
 	return "the " + d.Name() + " dialect has no row locks"
@@ -94,7 +95,9 @@ func compoundLockAdvice(d dialect.Dialect) string {
 // ForUpdate locks the selected rows until the transaction ends: no other
 // transaction can update them or lock them for update. It renders FOR UPDATE, or
 // the table hint WITH (UPDLOCK, ROWLOCK) on a dialect with FeatRowLockHint (SQL
-// Server). It is gated by FeatRowLocking, a build error on SQLite.
+// Server). It is gated by FeatRowLocking: on SQLite it is a build error, or left out on
+// a session with liteorm.WithOptionalRowLocks, which says what that means for each of
+// ForUpdate, ForShare, SkipLocked and NoWait.
 //
 // On a compound query (Union and its siblings) it locks the rows of every arm,
 // and is gated by FeatCompoundRowLock: Postgres allows no row lock there, so lock
@@ -172,11 +175,27 @@ func gateFeatures(required dialect.Feature, d dialect.Dialect) error {
 	return nil
 }
 
+// optionalLocks reports the session's WithOptionalRowLocks setting.
+func (b *SelectBuilder[T]) optionalLocks() bool {
+	s, ok := b.sess.(interface{ OptionalRowLocks() bool })
+	return ok && s.OptionalRowLocks()
+}
+
+// leavesLockOut reports whether the query's row lock is left out: d has no row locks,
+// and the session says that they are optional there.
+func (b *SelectBuilder[T]) leavesLockOut(d dialect.Dialect) bool {
+	return b.sel.Lock != nil && !d.Features().Has(dialect.FeatRowLocking) && b.optionalLocks()
+}
+
 func (b *SelectBuilder[T]) checkFeatures(d dialect.Dialect) error {
-	if err := gateFeatures(b.requiredFeat, d); err != nil {
+	required, noLock := b.requiredFeat, b.leavesLockOut(d)
+	if noLock {
+		required &^= dialect.FeatRowLocking
+	}
+	if err := gateFeatures(required, d); err != nil {
 		return err
 	}
-	if b.sel.Lock != nil {
+	if b.sel.Lock != nil && !noLock {
 		return b.checkLock(d)
 	}
 	return nil
@@ -190,7 +209,7 @@ func (b *SelectBuilder[T]) checkLock(d dialect.Dialect) error {
 		return unsupported.Mark(fmt.Errorf("query: SKIP LOCKED is not supported by the %s dialect", d.Name()))
 	}
 	if len(b.sel.Union) > 0 && !f.Has(dialect.FeatCompoundRowLock) {
-		return unsupported.Mark(fmt.Errorf("query: a row lock on a compound query (UNION, INTERSECT, EXCEPT) is not supported by the %s dialect — %s", d.Name(), compoundLockAdvice(d)))
+		return unsupported.Mark(fmt.Errorf("query: a row lock on a compound query (UNION, INTERSECT, EXCEPT) is not supported by the %s dialect — %s", d.Name(), b.compoundLockAdvice(d)))
 	}
 	if !f.Has(dialect.FeatRowLockHint) {
 		return nil

@@ -26,6 +26,7 @@ Options, the same on every `Open` (see [Configuration](configuration.md)):
 | `liteorm.WithPool(liteorm.PoolLimits{MaxOpen: 20, …})` | size the connection pool (`MaxOpen`, `MaxIdle`, `MaxLifetime`, `MaxIdleTime`); `stats, ok := db.Stats()` reads its state, `db.Ping(ctx)` checks that the database answers |
 | `liteorm.WithStrictScan(true)` | a read into a struct fails on a result column without a field, or a field without a column |
 | `liteorm.WithNullAsZero(true)` | a `NULL` reads as the zero value of a struct field that can't hold one, instead of failing |
+| `liteorm.WithOptionalRowLocks(true)` | on SQLite a query with `ForUpdate`, `ForShare`, `SkipLocked` or `NoWait` runs without the lock, instead of failing |
 | `liteorm.WithClock(now)` | the clock behind automatic timestamps and soft deletes; `db.Now()` and `tx.Now()` read it |
 | `mssql.WithLocation(loc)` | SQL Server only: the zone of the times in zone-less columns, UTC without it |
 
@@ -111,7 +112,7 @@ Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedInd
 | Joins | `InnerJoin` · `LeftJoin` · `RightJoin` · `FullJoin` · `CrossJoin` · `Join` · `JoinSub` · `JoinLateral` |
 | Group | `GroupBy(Expr/RawExpr)` · `Having` |
 | Set ops | `Union` / `UnionAll` · `Intersect`(`All`) · `Except`(`All`) |
-| Locking | `ForUpdate` · `ForShare` · `SkipLocked` · `NoWait` (the last of the two wins) |
+| Locking | `ForUpdate` · `ForShare` · `SkipLocked` · `NoWait` (the last of the two wins); an error on SQLite without `liteorm.WithOptionalRowLocks(true)` |
 | CTE / subquery source | `WithCTE` · `WithRecursiveCTE` · `From` · `query.FromSubquery` |
 | Project / scalar | `Project` · `query.Pluck(ctx, b, col)` → `[]V` · `query.Into[T,R](ctx, b, fields...)` |
 | Aggregates | `query.Sum/Avg/Min/Max/CountCol(ctx, b, col)` · `SumAs`/`AvgAs`/... in `Into` |

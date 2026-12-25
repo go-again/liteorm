@@ -404,9 +404,9 @@ func Pin(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, gc *gosq
 
 // inheritOptions carries parent's settings onto a handle bound to one of its
 // connections: the logger, the WithLogArgs setting, the observers, the
-// WithStrictScan and WithNullAsZero settings and the clock. Statements on the bound
-// handle (e.g. SESSION/changeset capture) are then logged, observed and scanned
-// exactly as on parent.
+// WithStrictScan, WithNullAsZero and WithOptionalRowLocks settings and the clock.
+// Statements on the bound handle (e.g. SESSION/changeset capture) are then logged,
+// observed and scanned exactly as on parent.
 func inheritOptions(parent *liteorm.DB) []liteorm.Option {
 	return []liteorm.Option{
 		liteorm.WithLogger(parent.Logger()),
@@ -414,6 +414,7 @@ func inheritOptions(parent *liteorm.DB) []liteorm.Option {
 		liteorm.WithObserver(parent.Observers()...),
 		liteorm.WithStrictScan(parent.StrictScan()),
 		liteorm.WithNullAsZero(parent.NullAsZero()),
+		liteorm.WithOptionalRowLocks(parent.OptionalRowLocks()),
 		liteorm.WithClock(parent.Now),
 	}
 }

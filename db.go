@@ -33,9 +33,10 @@ type DB struct {
 type handle struct {
 	d dialect.Dialect
 	stmtObs
-	strictScan bool             // the WithStrictScan setting
-	nullAsZero bool             // the WithNullAsZero setting
-	clock      func() time.Time // the WithClock setting; nil is the real clock
+	strictScan       bool             // the WithStrictScan setting
+	nullAsZero       bool             // the WithNullAsZero setting
+	optionalRowLocks bool             // the WithOptionalRowLocks setting
+	clock            func() time.Time // the WithClock setting; nil is the real clock
 }
 
 // query runs a query on q, invoking the observers around it and logging it

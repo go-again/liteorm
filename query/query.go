@@ -268,6 +268,9 @@ func (b *SelectBuilder[T]) resolved() (sqlgen.Select, error) {
 	if err := b.checkFeatures(d); err != nil {
 		return sel, err
 	}
+	if b.leavesLockOut(d) {
+		sel.Lock = nil
+	}
 	sel.OrderBy = append([]string{}, b.sel.OrderBy...)
 	sel.GroupBy = append([]string{}, b.sel.GroupBy...)
 	if len(b.preds) == 0 && len(b.orderTerms) == 0 && len(b.groupExprs) == 0 && len(b.distinctOn) == 0 {
@@ -478,13 +481,15 @@ func (b *SelectBuilder[T]) run(ctx context.Context, sel sqlgen.Select) (liteorm.
 
 // wholeSet resolves b for terminal, an aggregate over every matching row, without
 // what never changes one: the order, limit and offset. A row lock is an error, since
-// Postgres refuses it on an aggregate, and leaving it out would go unnoticed.
+// Postgres refuses it on an aggregate, and leaving it out would go unnoticed. The
+// builder's own lock counts, not that of the resolved select, which has none where the
+// session leaves it out: a program finds the error on SQLite too.
 func (b *SelectBuilder[T]) wholeSet(terminal string) (sqlgen.Select, error) {
 	sel, err := b.resolved()
 	if err != nil {
 		return sel, err
 	}
-	if sel.Lock != nil {
+	if b.sel.Lock != nil {
 		return sel, fmt.Errorf("query: %s cannot lock the rows it reads — lock them with All or Pluck, or one of them with Exists, in the same transaction, and call %s without the lock", terminal, terminal)
 	}
 	sel.OrderBy, sel.HasLimit, sel.HasOffset = nil, false, false

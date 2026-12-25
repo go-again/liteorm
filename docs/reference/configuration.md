@@ -4,7 +4,7 @@ LiteORM is configured at `Open` time — there is no global default DB and no co
 
 ## Open-time options
 
-The options are functions of type `liteorm.Option`. They are portable — the same five work on every backend, because each backend's `Open` forwards them to `liteorm.New`.
+The options are functions of type `liteorm.Option`. They are portable — the same ones work on every backend, because each backend's `Open` forwards them to `liteorm.New`.
 
 | Option | Signature | Effect | Default |
 | --- | --- | --- | --- |
@@ -15,6 +15,7 @@ The options are functions of type `liteorm.Option`. They are portable — the sa
 | `WithClock` | `WithClock(now func() time.Time) Option` | The clock of the times LiteORM writes on its own: `autocreatetime`, `autoupdatetime` and soft deletes. | the current time, in UTC |
 | `WithStrictScan` | `WithStrictScan(v bool) Option` | With `true`, a read into a struct fails when a result column maps to no readable field, or a readable field has no result column. | `false` |
 | `WithNullAsZero` | `WithNullAsZero(v bool) Option` | With `true`, a `NULL` read into a struct field that can't hold one sets the field to its zero value instead of failing. | `false` |
+| `WithOptionalRowLocks` | `WithOptionalRowLocks(v bool) Option` | With `true`, a query with a row lock runs without the lock on SQLite, which has none, instead of failing. | `false` |
 
 ### WithLogger
 
@@ -111,6 +112,16 @@ db, err := sqlite.Open(ctx, "app.db", liteorm.WithNullAsZero(true))
 
 If the difference between "unknown" and zero matters to the program, leave the option off and give the field a type that holds `NULL`.
 
+### WithOptionalRowLocks
+
+By default `ForUpdate`, `ForShare`, `SkipLocked` and `NoWait` are an error on SQLite, which has no row locks. `WithOptionalRowLocks(true)` runs such a query there without the lock, for a program that runs on SQLite and on a server and locks a row between reading and writing it. It has no effect on the other backends.
+
+```go
+db, err := sqlite.Open(ctx, "app.db", liteorm.WithOptionalRowLocks(true))
+```
+
+A read-write transaction of a local SQLite database is the only writer from its start, so nothing changes the row in between. The lock's other effects don't come with it: see [code that also runs on SQLite](../guides/concurrency.md#code-that-also-runs-on-sqlite) for what `SkipLocked` and `NoWait` mean there, before you use the option with a work queue.
+
 ## Backend connection arguments
 
 Each backend's `Open` takes the portable options above plus a connection argument that carries the backend's own configuration: a path or a `gosqlite.Config` for SQLite; for the server backends a DSN or the driver's configuration, through `postgres.OpenConfig`, `mysql.OpenConfig` and `mssql.OpenConnector` (TLS, timeouts, driver flags and Postgres pool sizing are DSN parameters; `WithPool` sizes the pool on every backend). [Connecting to a database](../guides/connecting.md) lists every entry point, including the encrypted, vault and wrapped SQLite variants, and [Backends](backends.md#opening-each-backend) the DSN shapes.
@@ -148,6 +159,7 @@ db.Logger()   // the *slog.Logger in use
 db.LogArgs()  // the WithLogArgs setting (true by default)
 db.StrictScan() // the WithStrictScan setting (false by default)
 db.NullAsZero() // the WithNullAsZero setting (false by default)
+db.OptionalRowLocks() // the WithOptionalRowLocks setting (false by default)
 db.Now()      // the current time of the WithClock clock
 db.Dialect()  // the backend's dialect
 db.Observers() // the registered observers
@@ -157,7 +169,7 @@ stats, ok := db.Stats() // the connection pool's state; ok is false for a backen
 err := db.Ping(ctx)     // one round trip to the database, for a health check
 ```
 
-A transaction started from the DB (a `*liteorm.BoundTx`) carries the same logger, clock, `LogArgs`, `StrictScan` and `NullAsZero` settings, and observers, so statements inside a transaction log, are observed and scan identically; it reports them through the same `Logger()`, `LogArgs()`, `StrictScan()`, `NullAsZero()`, `Now()` and `Dialect()` methods.
+A transaction started from the DB (a `*liteorm.BoundTx`) carries the same logger, clock, `LogArgs`, `StrictScan`, `NullAsZero` and `OptionalRowLocks` settings, and observers, so statements inside a transaction log, are observed and scan identically; it reports them through the same `Logger()`, `LogArgs()`, `StrictScan()`, `NullAsZero()`, `OptionalRowLocks()`, `Now()` and `Dialect()` methods.
 
 ## See also
 
