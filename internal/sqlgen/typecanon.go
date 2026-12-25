@@ -21,9 +21,10 @@ func (postgresDialect) CanonicalColumnType(raw string) (string, bool) {
 // that a DATETIME, TIMESTAMP or TIME keeps its fractional-seconds precision
 // ("datetime" and "datetime(0)" are one type, "datetime(6)" another) and each
 // BLOB size is its own type, so a column too narrow for what liteorm declares
-// is reported as a change. Where the server has no JSON type, JSON is the text
+// is reported as a change. UNSIGNED is no part of a type. Where the server has no JSON type, JSON is the text
 // type it is an alias of.
 func (d mysqlDialect) CanonicalColumnType(raw string) (string, bool) {
+	raw = strings.TrimSuffix(strings.ToLower(raw), " unsigned")
 	c, ok := canonicalColumnType(mysqlTypeCanon, raw)
 	if d.NoJSONType && c == "json" {
 		return "text", true
@@ -32,9 +33,8 @@ func (d mysqlDialect) CanonicalColumnType(raw string) (string, bool) {
 		return c, ok
 	}
 	precision := "0"
-	t := strings.ToLower(raw)
-	if i, j := strings.IndexByte(t, '('), strings.IndexByte(t, ')'); i >= 0 && j > i {
-		precision = strings.TrimSpace(t[i+1 : j])
+	if i, j := strings.IndexByte(raw, '('), strings.IndexByte(raw, ')'); i >= 0 && j > i {
+		precision = strings.TrimSpace(raw[i+1 : j])
 	}
 	return c + "(" + precision + ")", true
 }

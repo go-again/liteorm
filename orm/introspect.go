@@ -718,13 +718,17 @@ func columnSteps(ctx context.Context, sess liteorm.Session, s *Schema, ch Change
 	for _, c := range ch.Removed {
 		live[strings.ToLower(c.Name)] = true
 	}
+	typed, err := withKeyTypes(ctx, sess, s, func(f *Field) bool { return slices.Contains(ch.Added, f) })
+	if err != nil {
+		return nil, err
+	}
 	for _, f := range ch.Added {
 		if v, ok := namingVariant(f, live, claimed); ok {
 			steps = append(steps, migrationStep{up: commentLine("naming collision (not added): " + namingCollisionError(s.Table, f, v).Error())})
 			continue
 		}
 		steps = append(steps, migrationStep{
-			up:   addColumnSQL(s.Table, f, d) + ";",
+			up:   addColumnSQL(s.Table, typed.fieldByColumn(f.Column), d) + ";",
 			down: dropColumnSQL(s.Table, f.Column, d) + ";",
 		})
 	}

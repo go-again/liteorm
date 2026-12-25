@@ -6,7 +6,7 @@ func TestOf(t *testing.T) {
 	for goType, want := range map[string]Class{
 		"bool": Bool,
 		"int8": NarrowInt, "int16": NarrowInt, "int32": NarrowInt,
-		"uint8": NarrowInt, "uint16": NarrowInt, "uint32": NarrowInt,
+		"uint8": NarrowInt, "uint16": NarrowInt, "uint32": WideInt,
 		"int": WideInt, "int64": WideInt, "uint": WideInt, "uint64": WideInt,
 		"float32": Float, "float64": Float,
 		"[]byte":    Bytes,

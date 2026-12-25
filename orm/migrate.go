@@ -409,7 +409,11 @@ func planSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrat
 		return plan, err
 	}
 	if len(existing) == 0 {
-		plan.stmts = append([]string{createTableSQL(s, d, foreignKeysFor(s, cfg))}, creates...)
+		typed, err := withKeyTypes(ctx, sess, s, func(*Field) bool { return true })
+		if err != nil {
+			return plan, err
+		}
+		plan.stmts = append([]string{createTableSQL(typed, d, foreignKeysFor(s, cfg))}, creates...)
 		plan.created = s.Fields
 	} else if err := plan.syncTable(ctx, sess, s, existing, cfg); err != nil {
 		return plan, err
@@ -437,10 +441,15 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 			return namingCollisionError(s.Table, f, live)
 		}
 	}
+	missing := func(f *Field) bool { return !f.NoMigrate && !have[strings.ToLower(f.Column)] }
+	typed, err := withKeyTypes(ctx, sess, s, missing)
+	if err != nil {
+		return err
+	}
 	// built is the index each statement creates, nil for one that adds a column.
 	var built []*indexSpec
-	for _, f := range s.Fields {
-		if !f.NoMigrate && !have[strings.ToLower(f.Column)] {
+	for _, f := range typed.Fields {
+		if missing(f) {
 			p.stmts = append(p.stmts, addColumnSQL(s.Table, f, d))
 			p.created = append(p.created, f)
 			built = append(built, nil)
@@ -502,9 +511,18 @@ func (p *schemaPlan) addJunctionTables(ctx context.Context, sess liteorm.Session
 		if err != nil {
 			return err
 		}
-		if len(jcols) == 0 {
-			p.stmts = append(p.stmts, createJoinTableSQL(rel, s, sess.Dialect()))
+		if len(jcols) > 0 {
+			continue
 		}
+		owner, err := keyAsLive(ctx, sess, s.Table, s.fieldByColumn(rel.OwnerKey))
+		if err != nil {
+			return err
+		}
+		target, err := keyAsLive(ctx, sess, scan.TableNameOf(rel.Target), columnsOnly(rel.Target).fieldByColumn(rel.TargetKey))
+		if err != nil {
+			return err
+		}
+		p.stmts = append(p.stmts, createJoinTableSQL(rel, owner, target, sess.Dialect()))
 	}
 	return nil
 }
@@ -1255,19 +1273,20 @@ func indexSQL(s *Schema, d dialect.Dialect) ([]string, error) {
 	return out, nil
 }
 
-// createJoinTableSQL renders the join table of the many-to-many relation rel of s.
-func createJoinTableSQL(rel *Relation, s *Schema, d dialect.Dialect) string {
+// createJoinTableSQL renders the join table of the many-to-many relation rel, whose rows
+// refer to the keys owner and target.
+func createJoinTableSQL(rel *Relation, owner, target *Field, d dialect.Dialect) string {
 	var b strings.Builder
 	b.WriteString("CREATE TABLE ")
 	b.Write(d.QuoteIdent(nil, rel.JoinTable))
 	b.WriteString(" (\n  ")
 	b.Write(d.QuoteIdent(nil, rel.OwnerFK))
 	b.WriteByte(' ')
-	b.WriteString(fkColumnType(s.fieldByColumn(rel.OwnerKey), d))
+	b.WriteString(fkColumnType(owner, d))
 	b.WriteString(" NOT NULL,\n  ")
 	b.Write(d.QuoteIdent(nil, rel.TargetFK))
 	b.WriteByte(' ')
-	b.WriteString(fkColumnType(columnsOnly(rel.Target).fieldByColumn(rel.TargetKey), d))
+	b.WriteString(fkColumnType(target, d))
 	b.WriteString(" NOT NULL,\n  PRIMARY KEY (")
 	b.Write(d.QuoteIdent(nil, rel.OwnerFK))
 	b.WriteString(", ")

@@ -1,8 +1,15 @@
 package orm
 
 import (
+	"context"
+	"maps"
+	"slices"
+	"strings"
+
+	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/goclass"
+	"liteorm.org/internal/scan"
 )
 
 // fieldTypeChanged reports whether the live type of f's column differs from f's, as
@@ -10,7 +17,7 @@ import (
 // one, though it decides the type's name: the type a binary field has without its size, or
 // with one when it has none, is no change.
 func fieldTypeChanged(d dialect.Dialect, f *Field, live string) bool {
-	if !typeChanged(d, live, columnType(f, d)) {
+	if !typeChanged(d, live, columnType(f, d)) || holdsUint32(d, f, live) {
 		return false
 	}
 	if declaredType(f, d) != "" || goclass.Of(f.dialField.GoType) != goclass.Bytes {
@@ -21,6 +28,89 @@ func fieldTypeChanged(d dialect.Dialect, f *Field, live string) bool {
 		other.Size = 1
 	}
 	return typeChanged(d, live, d.ColumnType(&other))
+}
+
+// holdsUint32 reports whether f is a uint32 whose live column has 32 bits without a sign,
+// which hold all of its values.
+func holdsUint32(d dialect.Dialect, f *Field, live string) bool {
+	return declaredType(f, d) == "" && f.dialField.GoType == "uint32" && unsigned(live) && !typeChanged(d, live, narrowType(d))
+}
+
+// unsigned reports whether live, an integer type of the catalog, has no sign.
+func unsigned(live string) bool { return strings.HasSuffix(strings.ToLower(live), " unsigned") }
+
+// narrowType returns d's type of a 32-bit integer.
+func narrowType(d dialect.Dialect) string { return d.ColumnType(&dialect.Field{GoType: "int32"}) }
+
+// keyAsLive returns key, a key of table, as the columns that refer to it are to declare it:
+// with the type its live column has, when that is one LiteORM gave the key's Go type in the
+// past or an unsigned form of the key's own, since a server may refuse a foreign key between
+// two different types. A key whose table doesn't exist yet, or whose column has any other
+// type, is returned as it is.
+func keyAsLive(ctx context.Context, sess liteorm.Session, table string, key *Field) (*Field, error) {
+	d := sess.Dialect()
+	now := fkColumnType(key, d)
+	if declaredType(key, d) != "" || key.Codec != "" {
+		return key, nil
+	}
+	cols, err := tryIntrospect(ctx, sess, table)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(cols, func(c ColumnInfo) bool { return strings.EqualFold(c.Name, key.Column) })
+	if i < 0 {
+		return key, nil
+	}
+	live, use := cols[i].Type, ""
+	former := key.dialField
+	if former.AutoIncrement, former.GoType = false, scan.GoTypeName(key.goType); former.GoType == "uint32" {
+		former.GoType = "int32"
+	}
+	switch before := d.ColumnType(&former); {
+	case unsigned(live) && (!typeChanged(d, live, now) || holdsUint32(d, key, live)):
+		use = strings.ToUpper(live)
+	case typeChanged(d, live, now) && !typeChanged(d, live, before):
+		use = before
+	default:
+		return key, nil
+	}
+	k := *key
+	k.sqlType, k.typeNamed, k.AutoIncrement, k.dialField.AutoIncrement = use, false, false, false
+	return &k, nil
+}
+
+// withKeyTypes returns s for the creation of columns, with each foreign key column of a
+// belongs-to relation in the type of the live key it refers to (see keyAsLive), if the model
+// gives both sides the same type. It returns s itself when that changes nothing.
+func withKeyTypes(ctx context.Context, sess liteorm.Session, s *Schema, creates func(*Field) bool) (*Schema, error) {
+	d, out := sess.Dialect(), s
+	for _, name := range slices.Sorted(maps.Keys(s.Relations)) {
+		rel := s.Relations[name]
+		if rel.Kind != RelBelongsTo {
+			continue
+		}
+		i := slices.IndexFunc(s.Fields, func(f *Field) bool { return f.Column == rel.OwnerKey })
+		key := columnsOnly(rel.Target).fieldByColumn(rel.TargetKey)
+		if i < 0 || key == nil || !creates(s.Fields[i]) || s.Fields[i].AutoIncrement || declaredType(s.Fields[i], d) != "" || typeChanged(d, columnType(s.Fields[i], d), fkColumnType(key, d)) {
+			continue
+		}
+		live, err := keyAsLive(ctx, sess, scan.TableNameOf(rel.Target), key)
+		if err != nil {
+			return nil, err
+		}
+		if live == key {
+			continue
+		}
+		if out == s {
+			c := *s
+			c.Fields = slices.Clone(s.Fields)
+			out = &c
+		}
+		f := *s.Fields[i]
+		f.sqlType, f.typeNamed = live.sqlType, false
+		out.Fields[i] = &f
+	}
+	return out, nil
 }
 
 // typeChanged reports whether a live column's type differs from the model's,

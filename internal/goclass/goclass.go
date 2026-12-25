@@ -12,8 +12,8 @@ type Class uint8
 const (
 	Text      Class = iota // any type not in another class
 	Bool                   // bool
-	NarrowInt              // int8, int16, int32, uint8, uint16, uint32
-	WideInt                // int, int64, uint, uint64
+	NarrowInt              // int8, int16, int32, uint8, uint16: what 32 bits with a sign hold
+	WideInt                // int, int64, uint, uint32, uint64
 	Float                  // float32, float64
 	Bytes                  // []byte
 	Time                   // time.Time
@@ -26,9 +26,9 @@ func Of(goType string) Class {
 	switch goType {
 	case "bool":
 		return Bool
-	case "int8", "int16", "int32", "uint8", "uint16", "uint32":
+	case "int8", "int16", "int32", "uint8", "uint16":
 		return NarrowInt
-	case "int", "int64", "uint", "uint64":
+	case "int", "int64", "uint", "uint32", "uint64":
 		return WideInt
 	case "float32", "float64":
 		return Float

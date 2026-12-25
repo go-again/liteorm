@@ -725,7 +725,9 @@ func (mysqlDialect) DefaultSchema() string               { return "" }
 func (mysqlDialect) ColumnsQuery(table string) string {
 	return `SELECT column_name AS name,
 	CASE WHEN data_type IN ('datetime', 'timestamp', 'time') AND datetime_precision > 0
-		THEN CONCAT(data_type, '(', datetime_precision, ')') ELSE data_type END AS type
+		THEN CONCAT(data_type, '(', datetime_precision, ')')
+	WHEN numeric_precision IS NOT NULL AND column_type LIKE '% unsigned%' THEN CONCAT(data_type, ' unsigned')
+	ELSE data_type END AS type
 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ` + mysqlLit(table) + ` ORDER BY ordinal_position`
 }
 
