@@ -3,6 +3,7 @@ package mssql
 import (
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"reflect"
 	"slices"
 	"strconv"
@@ -19,7 +20,7 @@ import (
 )
 
 // bind is the sqladapter.Config.ArgsFor function: it returns args with each value
-// the driver would bind by its Go type alone replaced by the type its place in query
+// the driver would bind by its Go type alone, or wrongly, replaced by the type its place in query
 // asks for, and without marks. It returns args itself when nothing changes, and
 // never modifies it.
 func (z *zone) bind(query string, args []any) []any {
@@ -43,6 +44,10 @@ func (z *zone) bind(query string, args []any) []any {
 
 // bindArg returns what the driver gets for a, marked as mark says, and whether that
 // may differ from a. compared tells the role of an argument without one.
+//
+// The driver sends an int8 as a TINYINT, which has no sign: -1 arrives as 255. It goes
+// as an INT instead, the type of an int8 field's column, and that of an output parameter as a
+// BIGINT.
 func (z *zone) bindArg(a any, mark typedarg.Arg, compared func() bool) (any, bool) {
 	switch v := a.(type) {
 	case typedarg.Arg:
@@ -62,6 +67,13 @@ func (z *zone) bindArg(a any, mark typedarg.Arg, compared func() bool) (any, boo
 		if z.loc != nil {
 			return mssqldriver.DateTime1(z.in(time.Time(v))), true
 		}
+	case int8:
+		return int32(v), true
+	case sql.Out:
+		if p, ok := v.Dest.(*int8); ok && p != nil {
+			v.Dest = &outInt8{p}
+			return v, true
+		}
 	case string:
 		if mark.Kind == typedarg.VarChar && isASCII(v) {
 			return mssqldriver.VarChar(v), true
@@ -72,6 +84,23 @@ func (z *zone) bindArg(a any, mark typedarg.Arg, compared func() bool) (any, boo
 		}
 	}
 	return a, false
+}
+
+// outInt8 is an int8 that takes the value of an output parameter, bound as a BIGINT.
+type outInt8 struct{ dest *int8 }
+
+func (o outInt8) Value() (driver.Value, error) { return int64(*o.dest), nil }
+
+func (o *outInt8) Scan(src any) error {
+	var n sql.Null[int8]
+	if err := n.Scan(src); err != nil {
+		return err
+	}
+	if !n.Valid {
+		return errors.New("mssql: converting NULL to int8 is unsupported")
+	}
+	*o.dest = n.V
+	return nil
 }
 
 // isNullBytes reports whether a, an argument of SQL a caller wrote, is the NULL of a
