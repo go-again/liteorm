@@ -126,6 +126,7 @@ func TestRowLockContentionAllBackends(t *testing.T) {
 				}
 			})
 			t.Run("shared", func(t *testing.T) {
+				t.Cleanup(func() { canceledUpdateGone(t, b.db) }) // after the rollbacks
 				holder := begin(t)
 				ids(t, job(holder, 1).ForShare())
 				if got := ids(t, job(begin(t), 1).ForShare().NoWait()); len(got) != 1 {
@@ -217,6 +218,7 @@ func existsLocks(t *testing.T, db *liteorm.DB, begin func(*testing.T) *liteorm.B
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Cleanup(func() { canceledUpdateGone(t, db) }) // after the rollbacks
 			holder := begin(t)
 			got, err := q(holder).Exists(ctx)
 			if name == "compound" && !feats.Has(dialect.FeatCompoundRowLock) {
@@ -251,6 +253,7 @@ func existsLocks(t *testing.T, db *liteorm.DB, begin func(*testing.T) *liteorm.B
 		})
 	}
 	t.Run("shared", func(t *testing.T) {
+		t.Cleanup(func() { canceledUpdateGone(t, db) }) // after the rollbacks
 		got, err := orm.NewRepo[rowLockJob](begin(t)).Filter(id.Eq(1)).Scopes(func(q *query.SelectBuilder[rowLockJob]) *query.SelectBuilder[rowLockJob] { return q.ForShare() }).Exists(ctx)
 		if err != nil || !got {
 			t.Fatalf("Exists = %v, %v; want true", got, err)
@@ -285,6 +288,28 @@ func existsLocks(t *testing.T, db *liteorm.DB, begin func(*testing.T) *liteorm.B
 			t.Errorf("Exists = %v, %v; want false", got, err)
 		}
 	})
+}
+
+// canceledUpdateGone waits until Postgres has no UPDATE of the table left. The server can
+// go on with one whose caller has given up, which then takes the row as soon as nobody
+// else holds it.
+func canceledUpdateGone(t *testing.T, db *liteorm.DB) {
+	t.Helper()
+	if db.Dialect().Name() != "postgres" {
+		return
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		var n int
+		if err := db.QueryRowContext(context.Background(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle' AND query LIKE 'UPDATE row_lock_jobs%'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("%d canceled statements are still running", n)
+		}
+	}
 }
 
 // TestMSSQLSkipLockedIsolation: SQL Server refuses SkipLocked with an update lock
