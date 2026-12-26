@@ -300,17 +300,18 @@ func requireWhere[T any](verb string, raw []sqlgen.Expr, preds []Predicate, d di
 }
 
 func init() {
-	capture.SetWriteWhere(func(sel any, verb string) ([]sqlgen.Expr, error) {
+	capture.SetWriteWhere(func(sel any, verb string, keyed bool) ([]sqlgen.Expr, error) {
 		return sel.(interface {
-			writeWhere(verb string) ([]sqlgen.Expr, error)
-		}).writeWhere(verb)
+			writeWhere(verb string, keyed bool) ([]sqlgen.Expr, error)
+		}).writeWhere(verb, keyed)
 	})
 }
 
 // writeWhere returns b's conditions for an UPDATE or DELETE of T's table that verb names
 // in errors. Such a statement has no other clause, so one that b has is an error, and so
-// are conditions that leave no row out.
-func (b *SelectBuilder[T]) writeWhere(verb string) ([]sqlgen.Expr, error) {
+// are conditions that leave no row out, unless the statement is keyed: it has the key of
+// its row beside them.
+func (b *SelectBuilder[T]) writeWhere(verb string, keyed bool) ([]sqlgen.Expr, error) {
 	if b.buildErr != nil {
 		return nil, b.buildErr
 	}
@@ -336,8 +337,8 @@ func (b *SelectBuilder[T]) writeWhere(verb string) ([]sqlgen.Expr, error) {
 	}
 	d := b.sess.Dialect()
 	where, err := renderPreds[T](b.sel.Where, b.preds, b.sel.Table, scan.FieldsOf[T](), d)
-	if err != nil {
-		return nil, err
+	if err != nil || keyed {
+		return where, err
 	}
 	return where, requireWhere[T](verb, b.sel.Where, b.preds, d)
 }

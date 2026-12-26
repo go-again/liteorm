@@ -1,12 +1,12 @@
 # Scopes
 
-A scope is a reusable, named read filter — the unit a team packages common conditions in (`ActiveOnly`, `OwnedBy(user)`, `Published`) and shares across queries. The [orm Repo](crud.md) applies scopes with `Repo.Scopes(...)`, and because each is just a typed function over the [query](query.md) builder, scopes compose by chaining.
+A scope is a reusable, named filter — the unit a team packages common conditions in (`ActiveOnly`, `OwnedBy(user)`, `Published`) and shares across queries and writes by key. The [orm Repo](crud.md) applies scopes with `Repo.Scopes(...)`, and because each is just a typed function over the [query](query.md) builder, scopes compose by chaining.
 
 For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](https://pkg.go.dev/liteorm.org/orm).
 
 ## What a scope is
 
-`orm.Scope[T]` is a function that receives the read's builder and returns it, having added conditions:
+`orm.Scope[T]` is a function that receives a query builder and returns it, having added conditions:
 
 ```go
 type Scope[T any] func(*query.SelectBuilder[T]) *query.SelectBuilder[T]
@@ -52,6 +52,25 @@ count, _  := active.Scopes(OwnedBy(ada.ID)).Count(ctx)
 ```
 
 `Scopes` composes freely with the Repo's inline read surface (`Where`, `Filter`, `OrderBy`, `Limit`, `Offset`) and every finisher (`Find`, `First`, `Count`, `Exists`, and the key lookups `Get`, `GetByKeys`, `FirstOrCreate`, `FirstOrInit`), so a tenant scope confines `Get(ctx, id)` exactly as it confines `Find` — reach for a named scope when the filter is reused, and inline `Where`/`Filter` for a one-off. The key lookups ignore the view's `OrderBy`, `Limit` and `Offset`; `FirstOrCreate` and `FirstOrInit` keep its `OrderBy` and ignore its `Limit` and `Offset`. A scope's filter confines what `FirstOrCreate` finds, not what it writes: when nothing matches it inserts `v` as given, so set the fields a scope filters on (the tenant, say) yourself, or the new row lands outside the view. See [CRUD with the Repo](crud.md) for that surface.
+
+## Writes stay in the view
+
+The conditions of a view — from `Scopes`, `Where` and `Filter` — hold for its writes by key as well. `Update`, `Updates`, `Save`, `Delete`, `ForceDelete` and `Restore` add them to the key in the statement, so a row outside the view isn't touched and the call returns `liteorm.ErrNoRows`, as for a key that no row has:
+
+```go
+mine := posts.Scopes(OwnedBy(ada.ID))
+
+err := mine.Update(ctx, &p) // ErrNoRows when p's row belongs to someone else
+err = mine.Delete(ctx, &p)  // the same
+```
+
+- **The database's row counts, not the struct.** The condition is checked against the row as it is stored. What `p.AuthorID` says makes no difference, and an update that writes the column can move the row out of the view.
+- **Conditions only.** A write by key on a view with an order, a limit, an offset, a join, a lock or another clause is an error that names the clause, and nothing runs. Branch such views off for the reads, as above.
+- **`Save`** updates the row when it is in the view, returns `ErrNoRows` when it exists outside, and inserts it when no row has the key.
+- **Inserts aren't confined.** `Create`, `CreateInBatches`, `CreateIfAbsent` and `CreateWithRelations` store `v` as given, whatever the view's conditions. `Upsert` and `UpsertInBatches` ignore them too, also when they update: a conflict with a row of another owner changes that row. Where owners must stay apart, use `Save`, or `Create` and `Update`.
+- **MySQL** refuses a condition with a subquery on the table that is written (error 1093). A condition with a subquery on another table works on every backend.
+
+A condition also makes a write depend on what the row held when it was read, such as its version: `posts.Where("version = ?", read).Update(ctx, &p)` is `ErrNoRows` when someone else has changed the row since.
 
 ## Scopes and soft delete
 

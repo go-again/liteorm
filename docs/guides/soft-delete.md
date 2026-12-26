@@ -91,7 +91,7 @@ Both paths fire the `BeforeDelete` / `AfterDelete` [hooks](hooks.md).
 
 ## Bringing a row back: Restore
 
-`Restore` is the symmetric partner to `Delete` — it clears the `deleted_at` timestamp, in the row and in the struct, returning a soft-deleted row to the live set. It reaches the row by primary key regardless of the delete scope (so it works on an already-deleted row), fires the update [hooks](hooks.md) (`BeforeSave`/`BeforeUpdate`, then `AfterUpdate`/`AfterSave`), and returns `liteorm.ErrNoRows` if no row matches. Like a soft `Delete`, it is an `UPDATE`, so it stamps an `autoupdatetime` field in the same statement:
+`Restore` is the symmetric partner to `Delete` — it clears the `deleted_at` timestamp, in the row and in the struct, returning a soft-deleted row to the live set. It reaches the row by primary key regardless of the delete scope (so it works on an already-deleted row), fires the update [hooks](hooks.md) (`BeforeSave`/`BeforeUpdate`, then `AfterUpdate`/`AfterSave`), and returns `liteorm.ErrNoRows` if no row matches. The `Where`, `Filter` and `Scopes` of a view [confine it](scopes.md#writes-stay-in-the-view), as they do `Delete` and `ForceDelete`. Like a soft `Delete`, it is an `UPDATE`, so it stamps an `autoupdatetime` field in the same statement:
 
 ```go
 posts.Delete(ctx, &p)  // soft delete

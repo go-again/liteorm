@@ -23,10 +23,12 @@ import (
 // writes a key the caller assigns, and an auto-increment one with OmitZero (see
 // Field). Only the hooks of the write that runs fire: Before/After Create or
 // Before/After Update, each with Before/AfterSave. A set key that only the database
-// assigns and that matches no row is liteorm.ErrNoRows, and so is a row outside the
-// soft-delete scope. A v with a set key gets its autoupdatetime fields stamped whichever
-// write runs; one with a zero key is inserted as Create does, which keeps a time that is
-// set. A nil v is an error.
+// assigns and that matches no row is liteorm.ErrNoRows, and so is a row that exists
+// outside the view, its soft-delete scope and its conditions (see Where): Save neither
+// writes it nor inserts another. A row that doesn't exist is inserted as v holds it,
+// whatever the conditions. A v with a set key gets its autoupdatetime fields stamped
+// whichever write runs; one with a zero key is inserted as Create does, which keeps a time
+// that is set. A nil v is an error.
 //
 // It takes two statements, so of several callers that save one new key at the same time
 // all but the first to insert can get liteorm.ErrUnique. Upsert is one statement.
@@ -35,6 +37,10 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 		return err
 	}
 	s, err := r.schema()
+	if err != nil {
+		return err
+	}
+	conds, err := r.writeConditions("Save", true)
 	if err != nil {
 		return err
 	}
@@ -54,17 +60,13 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 	}
 	if !generated {
 		// A key the insert writes may name a row that does not exist yet. Probe for it
-		// in any soft-delete state, so the hooks of only the write that runs fire and
-		// a soft-deleted row is not inserted twice.
-		q := query.Select[T](r.sess)
+		// by the key alone, so the hooks of only the write that runs fire and a row
+		// outside the view, a soft-deleted one say, is not inserted twice.
 		where, err := keyExprs(r.sess.Dialect(), s, keys)
 		if err != nil {
 			return err
 		}
-		for _, e := range where {
-			q = q.Where(e.SQL, e.Args...)
-		}
-		exists, err := q.Exists(ctx)
+		exists, err := rowExists(ctx, r.sess, s, where)
 		if err != nil {
 			return err
 		}
@@ -74,7 +76,7 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 			return r.Create(ctx, v)
 		}
 	}
-	return r.update(ctx, "Save", v)
+	return r.updateMatching(ctx, s, v, conds)
 }
 
 // FirstOrCreate looks up the first row matching conds; if one exists it is loaded
@@ -154,6 +156,10 @@ func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T
 // that the caller assigns isn't: after a conflict on another unique column the row keeps
 // its own key, unless DoUpdate or Set names the key, and v the one it holds.
 //
+// The conditions of the view don't confine it: on Where("tenant = ?", 1) it also updates
+// the row of another tenant that it conflicts with. Use Get and Update, or Save, on such a
+// view.
+//
 // An insert keeps an autoupdatetime field that is set, as Create does. The update of an
 // existing row stores the current time in its place, so the row never gets an old time
 // back; v keeps the value it holds.
@@ -198,7 +204,8 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 
 // UpsertInBatches upserts vs in chunks of batchSize, each row as Upsert does, with
 // one multi-row statement for each chunk. With DoNothing it inserts the rows that
-// conflict with none. The hooks, the auto timestamps, the size of a batch and what a
+// conflict with none. As with Upsert, the conditions of the view don't confine what it
+// updates. The hooks, the auto timestamps, the size of a batch and what a
 // failure undoes are as with CreateInBatches.
 //
 // It doesn't read back the keys the database assigns, nor the defaults it computes:
@@ -325,7 +332,9 @@ func createOnlyColumns(s *Schema) []string {
 // Restore clears the soft-delete timestamp of v's row and of v, bringing a soft-deleted row
 // back into the live set — the symmetric partner to Delete. It targets the row by
 // primary key regardless of the delete scope (so it can reach an already-deleted
-// row), fires Before/AfterUpdate, and returns liteorm.ErrNoRows if no row matches.
+// row), fires Before/AfterUpdate, and returns liteorm.ErrNoRows if no row has the key
+// and matches the conditions of the view (see Where). v's soft-delete field is then as it
+// was.
 // Like a soft Delete it is an UPDATE, so it stamps every autoupdatetime field and
 // writes it in the same statement; the hooks' Event.Columns are the soft-delete
 // column followed by those columns. It errors on a model without a soft-delete
@@ -344,11 +353,15 @@ func (r *Repo[T]) Restore(ctx context.Context, v *T) error {
 	if err := s.requirePK("Restore"); err != nil {
 		return err
 	}
+	conds, err := r.writeConditions("Restore", true)
+	if err != nil {
+		return err
+	}
 	undo := func() {}
 	if _, onDB := r.sess.(*liteorm.DB); onDB && hookSynced(s, r.sess.Dialect()) {
 		undo = snapshotSoftDelete(s, v) // the write below rolls back as a whole
 	}
-	err = r.withSidecars(ctx, s, nil, false, func(r *Repo[T]) error { return r.restoreRow(ctx, s, v) })
+	err = r.withSidecars(ctx, s, nil, false, func(r *Repo[T]) error { return r.restoreRow(ctx, s, v, conds) })
 	if err != nil {
 		undo()
 	}
@@ -364,8 +377,9 @@ func snapshotSoftDelete[T any](s *Schema, v *T) func() {
 	return func() { field.Set(saved) }
 }
 
-// restoreRow clears the soft-delete column of v's row, between the update hooks.
-func (r *Repo[T]) restoreRow(ctx context.Context, s *Schema, v *T) error {
+// restoreRow clears the soft-delete column of v's row if that matches conds, the view's
+// conditions, between the update hooks.
+func (r *Repo[T]) restoreRow(ctx context.Context, s *Schema, v *T, conds []sqlgen.Expr) error {
 	cols := append([]string{s.SoftDelete.Column}, autoUpdateColumns(s)...)
 	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
 	if err := fireBeforeUpdate(ctx, ev); err != nil {
@@ -380,7 +394,7 @@ func (r *Repo[T]) restoreRow(ctx context.Context, s *Schema, v *T) error {
 	if err != nil {
 		return err
 	}
-	up := sqlgen.Update{Table: s.Table, Set: set, Where: where}
+	up := sqlgen.Update{Table: s.Table, Set: set, Where: append(where, conds...)}
 	q, args, err := up.Build(d)
 	if err != nil {
 		return err

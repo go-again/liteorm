@@ -22,6 +22,7 @@ The gotchas that trip people up, with the fix.
 ## Soft delete
 
 - **Default reads exclude deleted rows.** Use `repo.IncludeDeleted()` or `repo.OnlyDeleted()` when you need them, and `ForceDelete` for a hard delete.
+- **`Upsert` and `Create` ignore the view.** `repo.Where("tenant = ?", t)` confines reads and writes by key (`Update`, `Save`, `Delete`, … → `ErrNoRows` outside), but an `Upsert` that conflicts with another tenant's row updates it. Use `Save`, or `Create` and `Update`, on such a view.
 - **`query.Delete` ignores soft delete**: its rows are gone for good. `repo.Where(...).DeleteMatching(ctx)` marks them deleted instead.
 - **The column must be a nullable time with the `soft_delete` tag** — `DeletedAt sql.NullTime \`orm:"deleted_at,soft_delete"\`` (`*time.Time` and `sql.Null[time.Time]` work too; in JSON only the pointer is `null` or the time, the others are objects). Any other type, a plain `time.Time` included, is a schema error. Without the tag the field is an ordinary column, except a `gorm.DeletedAt` (also in `gorm.Model`), which soft-deletes by its type; `soft_delete:false` turns that off.
 - **`FirstOrCreate` races.** It looks, then inserts: two callers may both find nothing, and one then gets `ErrUnique`. When exactly one of them must know that it was first, use `CreateIfAbsent(ctx, &v, "col")`, one statement, and read the row afterwards.

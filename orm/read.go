@@ -4,11 +4,13 @@ import (
 	"context"
 	"slices"
 
+	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
+	"liteorm.org/internal/sqlgen"
 	"liteorm.org/query"
 )
 
-// Scope is a reusable, named read transformer over the query builder — the unit
+// Scope is a reusable, named transformer over the query builder — the unit
 // teams package common filters in (ActiveOnly, OwnedBy(user), …) and pass to
 // Repo.Scopes. It receives and returns the builder, so scopes compose by
 // chaining.
@@ -51,27 +53,44 @@ func (r *Repo[T]) withScope(kind scopeKind, sc Scope[T]) *Repo[T] {
 	return &c
 }
 
-// Where adds a raw predicate fragment (with "?" placeholders) to the read scope.
-// It returns a Repo view, so reads stay the orm convenience layer while delegating
-// to the query builder underneath.
+// Where returns a Repo view with a raw predicate fragment (with "?" placeholders) added
+// to its conditions.
+//
+// The conditions of a view, which Filter and Scopes add to too, confine its reads and its
+// writes by key: Update, Updates, Save, Delete, ForceDelete and Restore change a row only
+// when it matches them, and return liteorm.ErrNoRows otherwise. A condition on the version
+// that was read makes an update fail when the row has changed since:
+//
+//	read := doc.Version
+//	doc.Version++
+//	err := repo.Where("version = ?", read).Update(ctx, &doc)
+//
+// A write by key takes conditions only. On a view with an order, a limit, an offset, a
+// join or another clause it is an error, before any hook runs.
+//
+// Create, CreateInBatches, CreateIfAbsent, CreateWithRelations, Upsert and
+// UpsertInBatches don't look at the conditions, so an upsert also updates a row outside
+// the view.
 func (r *Repo[T]) Where(frag string, args ...any) *Repo[T] {
 	return r.withScope(scopeFilter, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
 		return b.Where(frag, args...)
 	})
 }
 
-// Filter adds typed predicates (query.Col[V]…) to the read scope.
+// Filter returns a Repo view with typed predicates (query.Col[V]…) added to its
+// conditions, which hold for reads and for writes by key (see Where).
 func (r *Repo[T]) Filter(preds ...query.Predicate) *Repo[T] {
 	return r.withScope(scopeFilter, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
 		return b.Filter(preds...)
 	})
 }
 
-// OrderBy adds ORDER BY terms to the read scope, in call order: a typed column
-// with query.Asc or query.Desc (validated against the model and quoted by the
+// OrderBy returns a Repo view with ORDER BY terms for its reads, in call order: a typed
+// column with query.Asc or query.Desc (validated against the model and quoted by the
 // dialect) or a raw fragment with query.OrderExpr (emitted verbatim). A typed
 // term puts NULLs first ascending and last descending on every backend (see
-// query.OrderTerm). Get and GetByKeys ignore the order.
+// query.OrderTerm). Get and GetByKeys ignore the order, and a write by key refuses it
+// (see Where).
 func (r *Repo[T]) OrderBy(terms ...query.OrderTerm) *Repo[T] {
 	return r.withScope(scopeOrder, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
 		return b.OrderBy(terms...)
@@ -79,7 +98,7 @@ func (r *Repo[T]) OrderBy(terms ...query.OrderTerm) *Repo[T] {
 }
 
 // Limit caps the number of rows a read returns. Get, GetByKeys, FirstOrCreate and
-// FirstOrInit ignore it.
+// FirstOrInit ignore it, and a write by key refuses it (see Where).
 func (r *Repo[T]) Limit(n int) *Repo[T] {
 	return r.withPage(pageLimit, n, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
 		return b.Limit(n)
@@ -87,7 +106,7 @@ func (r *Repo[T]) Limit(n int) *Repo[T] {
 }
 
 // Offset skips the first n rows of a read. Get, GetByKeys, FirstOrCreate and
-// FirstOrInit ignore it.
+// FirstOrInit ignore it, and a write by key refuses it (see Where).
 func (r *Repo[T]) Offset(n int) *Repo[T] {
 	return r.withPage(pageOffset, n, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
 		return b.Offset(n)
@@ -115,10 +134,11 @@ func (r *Repo[T]) paging() (limit int, capped bool, offset int) {
 	return limit, capped, offset
 }
 
-// Scopes appends reusable scopes to the read, in order. Each scope is a function
-// over the query builder, so teams can package and share common filters. A scope
-// applies in full to every read, key lookups included, so keep ordering and
-// paging out of a scope meant for those.
+// Scopes returns a Repo view with reusable scopes added, in order. Each scope is a
+// function over the query builder, so teams can package and share common filters. A scope
+// applies in full to every read, key lookups included, and its conditions to every write
+// by key, which refuses the other clauses (see Where). So keep ordering and paging out of
+// a scope meant for those.
 func (r *Repo[T]) Scopes(scopes ...Scope[T]) *Repo[T] {
 	c := *r
 	c.readScopes = slices.Clone(r.readScopes)
@@ -152,6 +172,20 @@ func (r *Repo[T]) viewBuilder(upTo scopeKind) (*query.SelectBuilder[T], error) {
 		}
 	}
 	return q, nil
+}
+
+// writeConditions returns the conditions of the view's Where, Filter and Scopes for the
+// statement of the write verb, which goes by key when keyed is set. A view with another
+// clause, or a statement that would write every row, is an error.
+func (r *Repo[T]) writeConditions(verb string, keyed bool) ([]sqlgen.Expr, error) {
+	if keyed && len(r.readScopes) == 0 {
+		return nil, nil
+	}
+	q := query.Select[T](r.sess)
+	for _, sc := range r.readScopes {
+		q = sc.fn(q)
+	}
+	return capture.WriteWhere(q, verb, keyed)
 }
 
 // First returns the first row matching the current scopes, or liteorm.ErrNoRows.

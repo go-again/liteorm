@@ -9,10 +9,8 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
-	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
-	"liteorm.org/query"
 )
 
 // deletedScope selects which rows a read of a soft-delete model sees: live
@@ -28,20 +26,20 @@ const (
 // Repo is the declarative repository for T over a liteorm.Session: model
 // writes that fire hooks and stamp auto times, and reads that honour the
 // soft-delete scope. Reads run through the query front-end on the same
-// session.
+// session. The conditions of a view (see Where) hold for reads and for writes by key.
 type Repo[T any] struct {
 	sess       liteorm.Session
 	scope      deletedScope
 	selectCols []string       // if set, only these columns are written
 	omitCols   []string       // these columns are never written
-	readScopes []readScope[T] // composed onto reads (Find/First/Count/Exists)
+	readScopes []readScope[T] // composed onto reads; their conditions onto writes by key
 	preloads   []preload      // the relations that reads load with their rows
 }
 
 // NewRepo constructs a Repo[T] bound to sess (a *DB or a transaction).
 //
 // Its verbs take the model (Create, Update and Delete take a *T), so hooks and
-// the soft-delete scope can fire. Reads compose a thin filter layer
+// the soft-delete scope can fire. Views compose a thin filter layer
 // (Where/Filter/OrderBy/Limit/Offset/Scopes) over the query builder; use
 // query.Select[T] on the same Session for joins, unions, and projections.
 func NewRepo[T any](sess liteorm.Session) *Repo[T] { return &Repo[T]{sess: sess} }
@@ -356,6 +354,9 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope deletedScope, alias
 // rule is the same for Upsert, CreateIfAbsent, CreateInBatches, UpsertInBatches, and Save and
 // FirstOrCreate when they insert. CreateWithRelations inserts the related rows too.
 //
+// Nor does an insert look at the conditions of the view: Create on Where("tenant = ?", 1)
+// stores the tenant that v holds.
+//
 // Every insert stores the column's default for a zero field with OmitZero (see Field)
 // and sets the field to it. A default only the server can compute is left out of the
 // INSERT and read back, by the primary key where the INSERT returns no row.
@@ -545,10 +546,13 @@ func (r *Repo[T]) Find(ctx context.Context) ([]T, error) {
 }
 
 // Update writes v's non-key columns to the row identified by its PK, firing
-// Before/AfterUpdate hooks. It returns liteorm.ErrNoRows when no row in the
-// soft-delete scope has that key. When there is no column to write (a model made
-// only of primary-key columns, or a Select/Omit that leaves none), it writes
-// nothing and succeeds if the row exists. A nil v is an error.
+// Before/AfterUpdate hooks. It returns liteorm.ErrNoRows when no row of the view, its
+// soft-delete scope and its conditions (see Where), has that key. When there is no column
+// to write (a model made only of primary-key columns, or a Select/Omit that leaves none),
+// it writes nothing and succeeds if the view has the row. A nil v is an error.
+//
+// After liteorm.ErrNoRows, v keeps what the Before hooks set and the new time in its
+// autoupdatetime fields.
 func (r *Repo[T]) Update(ctx context.Context, v *T) error {
 	return r.update(ctx, "Update", v)
 }
@@ -564,17 +568,28 @@ func (r *Repo[T]) update(ctx context.Context, verb string, v *T) error {
 	if err := s.requirePK(verb); err != nil {
 		return err
 	}
+	conds, err := r.writeConditions(verb, true)
+	if err != nil {
+		return err
+	}
+	return r.updateMatching(ctx, s, v, conds)
+}
+
+// updateMatching writes v's non-key columns to the row that has its key and matches
+// conds, the view's conditions.
+func (r *Repo[T]) updateMatching(ctx context.Context, s *Schema, v *T, conds []sqlgen.Expr) error {
 	cols, err := r.updateColumns(s)
 	if err != nil {
 		return err
 	}
 	return r.withSidecars(ctx, s, nil, false, func(r *Repo[T]) error {
-		return r.updateRow(ctx, s, v, cols)
+		return r.updateRow(ctx, s, v, cols, conds)
 	})
 }
 
-// updateRow writes v's columns cols to its row, between the update hooks.
-func (r *Repo[T]) updateRow(ctx context.Context, s *Schema, v *T, cols []string) error {
+// updateRow writes v's columns cols to its row if that matches conds, between the
+// update hooks.
+func (r *Repo[T]) updateRow(ctx context.Context, s *Schema, v *T, cols []string, conds []sqlgen.Expr) error {
 	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
 	if err := fireBeforeUpdate(ctx, ev); err != nil {
 		return err
@@ -595,14 +610,11 @@ func (r *Repo[T]) updateRow(ctx context.Context, s *Schema, v *T, cols []string)
 	if pred, ok := r.scopePredicate(s); ok { // don't update an out-of-scope (e.g. soft-deleted) row
 		where = append(where, sqlgen.Expr{SQL: pred})
 	}
+	where = append(where, conds...)
 	if len(set) == 0 {
 		// Nothing to write (a model of key columns only, or a Select/Omit that
 		// leaves no updatable column): the row only has to exist.
-		q := query.Select[T](r.sess)
-		for _, e := range where {
-			q = q.Where(e.SQL, e.Args...)
-		}
-		exists, err := q.Exists(ctx)
+		exists, err := rowExists(ctx, r.sess, s, where)
 		if err != nil {
 			return err
 		}
@@ -620,12 +632,31 @@ func (r *Repo[T]) updateRow(ctx context.Context, s *Schema, v *T, cols []string)
 	if err != nil {
 		return err
 	}
-	// A keyed update that matched no row (a wrong PK, or a soft-deleted row that is
-	// out of the current scope) is ErrNoRows, not a silent no-op.
+	// A keyed update that matched no row (a wrong PK, or a row outside the view) is
+	// ErrNoRows, not a silent no-op.
 	if res.RowsAffected() == 0 {
 		return liteorm.ErrNoRows
 	}
 	return fireAfterUpdate(ctx, ev)
+}
+
+// rowExists reports whether a row of s's table matches where.
+func rowExists(ctx context.Context, sess liteorm.Session, s *Schema, where []sqlgen.Expr) (bool, error) {
+	sel := sqlgen.Select{Table: s.Table, Projection: []string{"1"}, Where: where, HasLimit: true, Limit: 1}
+	q, args, err := sel.Build(sess.Dialect())
+	if err != nil {
+		return false, err
+	}
+	rows, err := sess.QueryContext(ctx, q, args...)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	found := false
+	for rows.Next() {
+		found = true
+	}
+	return found, rows.Err()
 }
 
 // Delete removes v: a soft delete (UPDATE deleted_at = now) when the model has a
@@ -633,6 +664,10 @@ func (r *Repo[T]) updateRow(ctx context.Context, s *Schema, v *T, cols []string)
 // soft-delete field to the deletion time it wrote, before the AfterDelete hook
 // runs. Always scoped by PK (no WHERE-less delete). Fires Before/AfterDelete
 // hooks. A nil v is an error.
+//
+// It returns liteorm.ErrNoRows when no row of the view, its soft-delete scope and its
+// conditions (see Where), has that key. v's soft-delete field is then as it was, and its
+// autoupdatetime fields hold the new time when the delete is a soft one.
 func (r *Repo[T]) Delete(ctx context.Context, v *T) error {
 	return r.delete(ctx, "Delete", v, false)
 }
@@ -663,11 +698,7 @@ func (r *Repo[T]) DeleteMatching(ctx context.Context) (int64, error) {
 	if s.SoftDelete != nil && r.scope != scopeLive {
 		return 0, fmt.Errorf("orm: %s on %T deletes live rows softly, and the view includes deleted ones; use query.Delete to remove rows for good", verb, *new(T))
 	}
-	q := query.Select[T](r.sess)
-	for _, sc := range r.readScopes {
-		q = sc.fn(q)
-	}
-	where, err := capture.WriteWhere(q, verb)
+	where, err := r.writeConditions(verb, false)
 	if err != nil {
 		return 0, err
 	}
@@ -731,8 +762,9 @@ func execCount(ctx context.Context, sess liteorm.Session, st interface {
 	return res.RowsAffected(), nil
 }
 
-// ForceDelete always issues a hard DELETE, even for soft-delete models. A nil v
-// is an error.
+// ForceDelete always issues a hard DELETE, even for soft-delete models, whose row it
+// deletes whether or not it is deleted softly already. The conditions of the view hold as
+// for Delete. A nil v is an error.
 func (r *Repo[T]) ForceDelete(ctx context.Context, v *T) error {
 	return r.delete(ctx, "ForceDelete", v, true)
 }
@@ -748,18 +780,22 @@ func (r *Repo[T]) delete(ctx context.Context, verb string, v *T, force bool) err
 	if err := s.requirePK(verb); err != nil {
 		return err
 	}
+	conds, err := r.writeConditions(verb, true)
+	if err != nil {
+		return err
+	}
 	soft := s.SoftDelete != nil && !force
 	if soft { // the sidecar entry stays: one statement
-		return r.deleteRow(ctx, s, v, soft, force)
+		return r.deleteRow(ctx, s, v, conds, soft, force)
 	}
 	return r.withSidecars(ctx, s, nil, false, func(r *Repo[T]) error {
-		return r.deleteRow(ctx, s, v, soft, force)
+		return r.deleteRow(ctx, s, v, conds, soft, force)
 	})
 }
 
-// deleteRow deletes v's row, softly or not, between the delete hooks. force
-// ignores the view's soft-delete scope.
-func (r *Repo[T]) deleteRow(ctx context.Context, s *Schema, v *T, soft, force bool) error {
+// deleteRow deletes v's row if it matches conds, the view's conditions, softly or not,
+// between the delete hooks. force ignores the view's soft-delete scope.
+func (r *Repo[T]) deleteRow(ctx context.Context, s *Schema, v *T, conds []sqlgen.Expr, soft, force bool) error {
 	ev := &Event[T]{Sess: r.sess, Model: v}
 	if err := fireBeforeDelete(ctx, ev); err != nil {
 		return err
@@ -774,6 +810,7 @@ func (r *Repo[T]) deleteRow(ctx context.Context, s *Schema, v *T, soft, force bo
 			where = append(where, sqlgen.Expr{SQL: pred})
 		}
 	}
+	where = append(where, conds...)
 
 	deletedAt := sessionNow(r.sess)
 	var stmt string
@@ -797,8 +834,8 @@ func (r *Repo[T]) deleteRow(ctx context.Context, s *Schema, v *T, soft, force bo
 	if err != nil {
 		return err
 	}
-	// A keyed delete that matched no row (a wrong PK, or an already-deleted row out
-	// of the current scope) is ErrNoRows, not a silent no-op.
+	// A keyed delete that matched no row (a wrong PK, or a row outside the view, as one
+	// deleted already) is ErrNoRows, not a silent no-op.
 	if res.RowsAffected() == 0 {
 		return liteorm.ErrNoRows
 	}
