@@ -92,15 +92,19 @@ func (a *associationCore) replace(ctx context.Context, targets []reflect.Value) 
 // many-to-many, and the targets' own rows otherwise.
 type linkRows struct {
 	table string
-	key   string      // the column with the target's key
-	field *Field      // the target's field that key holds the value of
+	key   string      // the column with the target's key, "" when that isn't a single one
+	field *Field      // the target's field that key holds the value of, nil likewise
 	owned sqlgen.Expr // the condition that a row is the owner's
 }
 
 func (a *associationCore) linkRows(ownerKey any) (linkRows, error) {
 	if a.rel.Kind != RelManyToMany {
 		owned, err := a.ownerWhere(ownerKey)
-		return linkRows{table: a.cs.Table, key: a.cs.PK.Column, field: a.cs.PK, owned: owned}, err
+		rows := linkRows{table: a.cs.Table, field: a.cs.PK, owned: owned}
+		if a.cs.PK != nil {
+			rows.key = a.cs.PK.Column
+		}
+		return rows, err
 	}
 	owners, _, err := storedLink(a.sess.Dialect(), a.rel, a.ps.Type, a.cs.Type, ownerKey, nil)
 	return linkRows{
