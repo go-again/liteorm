@@ -43,6 +43,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `Preload` on a query with joins, or for rows read before | `orm.NewPreloader[User](db).With("Posts").With("A.B").Load(ctx, users)`, `LoadOne(ctx, &u)` for one row, or `orm.Load[User, Post](ctx, db, users, "Posts")` for one relation |
 | `db.Model(&u).Association("Posts").Append(...)` | `rel, err := orm.Assoc[User, Post](db, "Posts", &u)` → `rel.Append`/`Replace`/`Delete`/`Clear`/`Count` |
 | `db.AutoMigrate(&A{}, &B{})` | `orm.AutoMigrateAll(ctx, db, []any{A{}, B{}})`, options after the models |
+| `gormigrate.New(db, opts, migrations).Migrate()` | `migrate.NewGoMigrator(db, migrate.WithHistoryTable("migrations", "id")).Up(ctx, migrations)`, on the same history: [taking over from gormigrate](migrations.md#taking-over-from-gormigrate) |
 | `db.Migrator().HasTable(&User{})` / `HasColumn` | `orm.IntrospectTables(ctx, db)` lists the tables, `orm.IntrospectColumns(ctx, db, "users")` a table's columns, none when there is no such table |
 | `sqlDB, _ := db.DB(); sqlDB.Ping()` | `db.Ping(ctx)` |
 | `db.Scopes(fn)` | `repo.Scopes(fn)` |

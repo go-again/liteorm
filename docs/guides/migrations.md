@@ -383,6 +383,95 @@ if errors.As(err, &de) {
 
 A ledger whose `dirty` column holds something that isn't a boolean (`NULL`, or text a tool or a person wrote there) stops the run with an error quoting the value, since reading it as clean could run migrations on a half-changed schema. `Force` repairs it the same way.
 
+## Migrations in Go
+
+Some migrations need more than SQL: a call of `orm.AutoMigrate`, rows rewritten through a model, a look at what the database has. Write those as Go functions and run them with a `GoMigrator`:
+
+```go
+var migrations = []migrate.GoMigration{
+	{Name: "202601021504_users", Up: func(ctx context.Context, db liteorm.Transactor) error {
+		return orm.AutoMigrate[User](ctx, db)
+	}},
+	{Name: "202602031200_trim_names", Up: func(ctx context.Context, db liteorm.Transactor) error {
+		users := orm.NewRepo[User](db)
+		return users.FindInBatches(ctx, 500, func(batch []User) error {
+			for i := range batch {
+				batch[i].Name = strings.TrimSpace(batch[i].Name)
+				if err := users.Updates(ctx, &batch[i], "name"); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}},
+}
+
+ran, err := migrate.NewGoMigrator(db).Up(ctx, migrations) // the names of those that ran now
+```
+
+A Go migration has a name, not a version. The names that ran are kept in a history, the table `go_migrations` with one column `name`, and `Up` runs those of the list that the history lacks, in the order of the list. One that a merge adds in the middle runs too. Don't change the name of a migration that is out, and don't let its function use a model that goes on changing: declare a struct of its own beside it, with the columns the table had then.
+
+This runner and the one for SQL files keep separate records and don't know of each other. An app can use both, but nothing orders the migrations of one among those of the other. There is no way back: write a new migration that undoes the old.
+
+### What a Go migration runs in
+
+On SQLite, Postgres and SQL Server a Go migration runs in a transaction, and its name goes into the history in the same transaction. When the function returns an error, or the process dies, nothing of it is left and the next `Up` runs it again. The function gets the transaction as a [`liteorm.Transactor`](transactions.md): models, `AutoMigrate`, `CreateIfAbsent` and nested transactions all work on it. Use it for every statement. The `*liteorm.DB` outside takes another connection, which can't see the transaction's work and on SQLite can't write until it ends. After a deadlock or a lock timeout the function is called again, so what it does outside the database, such as writing a file, has to bear repeating.
+
+`NoTx: true` runs the function outside a transaction, on one connection, for what a transaction refuses: `CREATE INDEX CONCURRENTLY` on Postgres, `PRAGMA foreign_keys` on SQLite. The connection goes back to the pool afterwards, with whatever the function set on it. So turn `PRAGMA foreign_keys` on again in a `defer`, or a function that fails halfway leaves a connection behind that checks no foreign keys.
+
+MySQL and MariaDB commit at every `CREATE`, `ALTER` and `DROP`, so there **no Go migration runs in a transaction**, with or without `NoTx`. Put the statements that belong together into a `liteorm.Transaction(ctx, db, …)` inside the function, after the changes of the schema.
+
+### An unfinished migration
+
+A migration outside a transaction is in the history as `unfinished: <name>` while it runs. When its function returns an error or the process dies, that mark stays, and so does the work it had done. `Up` then runs nothing and returns a `*migrate.UnfinishedError` with the name, since only you can tell what is there:
+
+```go
+m := migrate.NewGoMigrator(db)
+
+var unfinished *migrate.UnfinishedError
+if _, err := m.Up(ctx, migrations); errors.As(err, &unfinished) {
+	// Look at the database, then one of the two:
+	err = m.Record(ctx, unfinished.Name) // its work is complete, or you completed it
+	err = m.Forget(ctx, unfinished.Name) // you undid it, or it can run again as it is
+}
+```
+
+An app whose functions can all run again after stopping anywhere, because they check what is there first, can call `Forget` and `Up` by itself.
+
+### Several instances of the app
+
+Instances that start together take turns: one runs a migration while the others wait, and then find it in the history. They wait until the context ends. On Postgres and SQL Server the lock ends with the transaction, and that of a `NoTx` migration, like every one on MySQL, belongs to a connection, so on Postgres run `NoTx` migrations over a direct connection, not through a pooler that shares connections by the transaction. SQLite has no lock that outlasts a transaction: there the others wait about ten seconds for a `NoTx` migration of another process, and then return an `UnfinishedError`.
+
+### Status
+
+`m.Status(ctx, migrations)` lists the migrations in order, each `migrate.StatePending`, `StateApplied` or `StateUnfinished`, and then the names that only the history has, as `StateUnknown`. It changes nothing, not even to make the table.
+
+A name in the history that the list lacks is an error for `Up`, since a newer version of the app may have been at the database. Pass `migrate.WithUnknownNamesAllowed()` when old migrations have been taken off the list, or when an older version of the app has to start on the database of a newer one.
+
+### A new database
+
+With many migrations it is quicker to give a new database its schema in one go:
+
+```go
+m := migrate.NewGoMigrator(db, migrate.WithInitialSchema(migrate.GoMigration{
+	Name: "initial_schema",
+	Up: func(ctx context.Context, db liteorm.Transactor) error {
+		return orm.AutoMigrateAll(ctx, db, []any{User{}, Post{}})
+	},
+}))
+```
+
+It runs when the database has no table, and the history then gets its name and those of all migrations in the list. A database that has tables and no history is taken to be older than the first migration, so every migration runs and the initial schema doesn't. When such a database already has the work of some, say so before the first `Up`, once: `m.Record(ctx, "202601021504_users")`.
+
+### Taking over from gormigrate
+
+`migrate.WithHistoryTable("migrations", "id")` goes on with the table gormigrate keeps under its default options; name the table and column of your `gormigrate.Options` if they differ. The names stay, so what ran isn't run again, and gormigrate reads what LiteORM adds: an older version of the app can still start on the database, unless it sets `ValidateUnknownMigrations`. Turn each `Migrate func(*gorm.DB) error` into an `Up`, and an `InitSchema` into `WithInitialSchema` with the name `SCHEMA_INIT`. What changes:
+
+- gormigrate ignores a name it doesn't know unless `ValidateUnknownMigrations` is set; here it is an error unless allowed.
+- gormigrate records a migration after its work, so one that a crash cut short runs again from the start. Here a transaction undoes it, or it is [unfinished](#an-unfinished-migration).
+- `InitSchema` runs on any database without a history, one with tables too.
+- `UseTransaction: true` puts the whole run into one transaction; here each migration has its own, and those before one that fails stay.
+
 ## Using hand-written migrations with AutoMigrate
 
 An application that runs `AutoMigrateAll` at startup and then its own SQL migrations through the runner has to mind the order when a migration changes what `AutoMigrate` looks at. `AutoMigrate` matches [existing indexes by definition](indexes-constraints.md#existing-indexes-are-matched-by-definition): while an old index stands in for a model's index, it creates nothing. So with "`AutoMigrateAll`, then a migration that drops the old index", the first start ends with neither index: the old one satisfied the model when `AutoMigrateAll` ran, the migration then dropped it, and no error says so. The model's index appears only at the next start.

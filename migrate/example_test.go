@@ -69,3 +69,26 @@ func ExampleMigrator() {
 	}
 	fmt.Println("rolled back", undone)
 }
+
+// A GoMigrator runs migrations written as Go functions, each once, whatever place in the
+// list it was added at. This one takes over the history that gormigrate kept.
+func ExampleGoMigrator() {
+	ctx := context.Background()
+	migs := []migrate.GoMigration{
+		{Name: "202601021504", Up: func(ctx context.Context, db liteorm.Transactor) error {
+			_, err := db.ExecContext(ctx, "UPDATE users SET name = TRIM(name)")
+			return err
+		}},
+		{Name: "202602031200", NoTx: true, Up: func(ctx context.Context, db liteorm.Transactor) error {
+			_, err := db.ExecContext(ctx, "CREATE INDEX CONCURRENTLY idx_users_name ON users (name)")
+			return err
+		}},
+	}
+	m := migrate.NewGoMigrator(db, migrate.WithHistoryTable("migrations", "id"))
+	ran, err := m.Up(ctx, migs)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println("ran", ran)
+}

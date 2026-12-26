@@ -65,6 +65,13 @@ var wrappedDetails = map[string]bool{
 	"migrate/migrate.go:Migrator.runStep":        true, // wrapped by stepError as "migrate: <step>: %w"
 	"migrate/migrate.go:toBool":                  true, // wrapped by Version as "migrate: column ... of ledger table ...: %w"
 	"migrate/migrate.go:parseFlag":               true,
+	"migrate/gomigrate.go:GoMigrator.Forget":     true, // wrapped as "migrate: forget <name>: %w"
+	"migrate/gomigrate.go:GoMigrator.run":        true, // wrapped by Up as "migrate: Go migration <name>: %w"
+	"migrate/gomigrate.go:GoMigrator.noTables":   true,
+	"migrate/gomigrate.go:GoMigrator.history":    true, // wrapped by every method as "migrate: ...: %w"
+	"migrate/gomigrate.go:GoMigrator.add":        true,
+	"migrate/gomigrate.go:GoMigrator.remove":     true,
+	"migrate/gomigrate.go:errLockHeld":           true,
 	"migrate/source.go:errLateNoTx":              true, // wrapped as "migrate: <file>: %w"
 	"migrate/source.go:errPreambleSQL":           true,
 	"migrate/source.go:parseDirective":           true,

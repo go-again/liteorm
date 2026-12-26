@@ -51,6 +51,54 @@ func (mssqlDialect) LockSchemaChangesSQL() string {
 // UnlockSchemaChangesSQL returns "": the lock ends with its transaction.
 func (mssqlDialect) UnlockSchemaChangesSQL() string { return "" }
 
+// --- Migration locks (dialect.MigrationLocker) -------------------------------
+
+// postgresMigrationLock is the key of the advisory lock, "migratns" in ASCII.
+const postgresMigrationLock = "7883946363647716979"
+
+// TryLockMigrationsSQL takes an advisory lock of the transaction or the session. The
+// two exclude each other.
+func (postgresDialect) TryLockMigrationsSQL(inTx bool) string {
+	f := "pg_try_advisory_lock"
+	if inTx {
+		f = "pg_try_advisory_xact_lock"
+	}
+	return "SELECT CASE WHEN " + f + "(" + postgresMigrationLock + ") THEN 1 ELSE 0 END"
+}
+
+// UnlockMigrationsSQL releases the session's advisory lock.
+func (postgresDialect) UnlockMigrationsSQL() string {
+	return "SELECT pg_advisory_unlock(" + postgresMigrationLock + ")"
+}
+
+// mysqlMigrationLock names the lock after the connected database (see
+// mysqlSchemaLock).
+const mysqlMigrationLock = "CONCAT('liteorm.migrate.', MD5(COALESCE(DATABASE(), '')))"
+
+// TryLockMigrationsSQL takes a named lock, which always belongs to the connection.
+func (mysqlDialect) TryLockMigrationsSQL(bool) string {
+	return "SELECT COALESCE(GET_LOCK(" + mysqlMigrationLock + ", 0), 0)"
+}
+
+// UnlockMigrationsSQL releases the connection's named lock.
+func (mysqlDialect) UnlockMigrationsSQL() string {
+	return "DO RELEASE_LOCK(" + mysqlMigrationLock + ")"
+}
+
+// TryLockMigrationsSQL takes an application lock of the transaction or the session.
+func (mssqlDialect) TryLockMigrationsSQL(inTx bool) string {
+	owner := "Session"
+	if inTx {
+		owner = "Transaction"
+	}
+	return "DECLARE @liteorm_lock INT; EXEC @liteorm_lock = sp_getapplock @Resource = N'liteorm.migrate', @LockMode = 'Exclusive', @LockOwner = '" + owner + "', @LockTimeout = 0; SELECT CASE WHEN @liteorm_lock >= 0 THEN 1 ELSE 0 END"
+}
+
+// UnlockMigrationsSQL releases the session's application lock.
+func (mssqlDialect) UnlockMigrationsSQL() string {
+	return "EXEC sp_releaseapplock @Resource = N'liteorm.migrate', @LockOwner = 'Session'"
+}
+
 // --- String literals (dialect.StringLiteralQuoter) ---------------------------
 
 // QuoteStringLiteral writes a string holding a backslash as an escape string,

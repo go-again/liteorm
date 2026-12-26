@@ -29,7 +29,7 @@ db.go             *DB and *BoundTx (both are Session)
 row.go            Row and QueryRowContext
 capability.go     LastInsertIder / BulkInserter + RowSource / StatsProvider / PoolSizer / ConnPinner (demand-driven)
 errors.go         normalized error sentinels
-dialect/          Dialect contract + Feature bitset + Field + optional capabilities (Introspector, IndexDefinitionIntrospector, TableRenamer, TableLocker, DatabaseLocker, SchemaChangeLocker, Savepointer, ColumnTypeAlterer, ColumnTypeCanonicalizer, NativeTypeMapper, …)
+dialect/          Dialect contract + Feature bitset + Field + optional capabilities (Introspector, IndexDefinitionIntrospector, TableRenamer, TableLocker, DatabaseLocker, SchemaChangeLocker, MigrationLocker, Savepointer, ColumnTypeAlterer, ColumnTypeCanonicalizer, NativeTypeMapper, …)
 internal/sqlgen/  the SQL generator: Select/Insert/Update/Delete + 4 dialect renderers
 internal/goclass/ Go type name → storage class (bool, narrow/wide int, float, bytes, time, text) for column types and rowid keys
 internal/relkey/  which columns join an association, for the schema builder and the gorm porter
@@ -40,7 +40,7 @@ internal/invalidarg/  resolves each driver.Valuer once and checks every argument
 internal/savepoint/  which savepoints of a transaction are open; internal/pinned/  what a RunPinned callback has open
 query/            Select[T], predicates, subqueries, JSON/array ops, Repo[T], Raw[T]
 orm/              schema, indexes, AutoMigrate (incl. table adoption), Repo, relations, Load, hooks, soft delete, introspect
-migrate/          the migration runner (Load, Up/Rollback, WritePair, splitStatements)
+migrate/          the migration runners: SQL files by version (Load, Up/Rollback, WritePair, splitStatements) and Go functions by name (GoMigrator)
 codec/            field codecs (json, text, gob, unixtime, Register) applied by the shared scan layer
 log/              the slog handler behind liteorm's query logging
 ```
@@ -123,7 +123,7 @@ Always:
 | Eager load (N+1-safe) / m2m attach | `orm/load.go` |
 | Hooks | `orm/hooks.go` |
 | AutoMigrate / introspection / diff | `orm/migrate.go` · `orm/schemalock.go` (the lock and retry around the changes) · `orm/introspect.go` · `orm/index.go` (index resolution) · `orm/sqlcanon.go` (predicate matching) · `orm/adopt.go` (previous table names) |
-| Migration runner / file formats | `migrate/migrate.go` · `migrate/source.go` · `migrate/emit.go` |
+| Migration runner / file formats | `migrate/migrate.go` · `migrate/source.go` · `migrate/emit.go` · `migrate/gomigrate.go` (Go functions) |
 | Codegen modes | `gen/gen.go` (columns/models) · `gen/queries.go` (SQL→Go) · `gen/gormport.go` (gorm porter) |
 | sqlc plugin | `cmd/sqlc-gen-liteorm/{main,generate,types}.go` |
 | SQLite vector/FTS/hybrid · large objects · changesets | `dialect/sqlite/search/search.go` · `dialect/sqlite/lob/lob.go` · `dialect/sqlite/changeset/changeset.go` |

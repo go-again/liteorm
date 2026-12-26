@@ -1,6 +1,6 @@
 ---
 name: migrations
-description: Use when evolving a liteorm schema — AutoMigrate for additive changes, GenerateMigration/Diff for reviewable SQL, the migrate runner (Load/New/Up/Rollback), or WritePair.
+description: Use when evolving a liteorm schema — AutoMigrate for additive changes, GenerateMigration/Diff for reviewable SQL, the migrate runner (Load/New/Up/Rollback), WritePair, or migrations written in Go (GoMigrator, also to take over from gormigrate).
 ---
 
 # migrations
@@ -140,6 +140,29 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
     return err
 })
 ```
+
+## Migrations in Go (GoMigrator)
+
+For work that takes more than SQL. Known by name, kept in a history table (default `go_migrations`, column `name`), not in the version ledger; one added in the middle of the list runs too.
+
+```go
+migs := []migrate.GoMigration{
+    {Name: "202601021504_users", Up: func(ctx context.Context, db liteorm.Transactor) error {
+        return orm.AutoMigrate[User](ctx, db)
+    }},
+    {Name: "202602031200_index", NoTx: true, Up: createIndexConcurrently},
+}
+m := migrate.NewGoMigrator(db)      // a *liteorm.DB
+ran, err := m.Up(ctx, migs)         // names that ran now
+st, err := m.Status(ctx, migs)      // []GoStatus{Name, State}: StatePending, StateApplied, StateUnfinished, StateUnknown
+```
+
+- Options: `WithHistoryTable("migrations", "id")` goes on with gormigrate's history; `WithInitialSchema(migrate.GoMigration{…})` runs on a database without tables and records the whole list; `WithUnknownNamesAllowed()` lets the history hold names the list lacks, else an error.
+- SQLite, Postgres, SQL Server: each runs in a transaction together with its history row. A failure or crash leaves nothing; the next `Up` runs it again. Use the `db` it is given for every statement, never the outer `*liteorm.DB`. It may be called twice (deadlock), so side effects outside the database must bear that.
+- MySQL and MariaDB: never in a transaction (DDL commits). Wrap data changes in `liteorm.Transaction(ctx, db, …)` inside. The same goes for `NoTx: true` elsewhere. A `NoTx` function that sets `PRAGMA foreign_keys` must set it back in a `defer`: its connection returns to the pool as it left it.
+- One that failed or died outside a transaction stays `unfinished`: `Up` returns `*migrate.UnfinishedError{Name}` until `m.Record(ctx, name)` (work complete) or `m.Forget(ctx, name)` (run it again).
+- Instances that start together take turns. `Record` also seeds the history of a database that has the tables already.
+- No down. Use a struct declared beside the migration, not the live model.
 
 ## WritePair: bridge generated SQL into the runner
 

@@ -101,6 +101,28 @@
 // caller's concern. A no-transaction step cannot be honoured inside the
 // caller's transaction, so Up, UpTo, Rollback and DownTo refuse a run that
 // includes one.
+//
+// # Go migrations
+//
+// A [GoMigrator] runs migrations written as Go functions ([GoMigration]), for work that
+// takes more than SQL: a call of orm.AutoMigrate, rows read and written through models, a
+// check of what is there. They have names instead of versions, and a history table with
+// the name of each that ran instead of the ledger, so one that was added in the middle of
+// the list runs too. The two runners know nothing of each other.
+//
+// On a dialect whose DDL is transactional each Go migration runs in a transaction of its
+// own, and its name goes into the history in that transaction: a failure, or the death of
+// the process, leaves neither. A Go migration with NoTx, and every one on MySQL and
+// MariaDB, which commit at each DDL statement, runs outside a transaction on one
+// connection. Its name is in the history as unfinished meanwhile, and stays so when it
+// fails or the process dies, whatever part of its work is done by then. [GoMigrator.Up]
+// then returns an [UnfinishedError] until [GoMigrator.Record] or [GoMigrator.Forget] is
+// called.
+//
+// Runners that start together take turns. Postgres, MySQL and SQL Server have a lock for
+// it (see [dialect.MigrationLocker]) and SQLite its write lock, which a migration outside a
+// transaction doesn't hold: there the others wait about ten seconds for it to finish, and
+// then return an UnfinishedError.
 package migrate
 
 import (
@@ -762,7 +784,7 @@ func (m *Migrator) setVersion(ctx context.Context, sess liteorm.Session, version
 // empty table, and on a transactional-DDL dialect creation and seeding commit
 // together so no runner ever observes an empty ledger.
 func (m *Migrator) ensureLedger(ctx context.Context) error {
-	exists, err := m.ledgerExists(ctx)
+	exists, err := tableExists(ctx, m.sess, m.table)
 	if err != nil {
 		return err
 	}
@@ -823,19 +845,6 @@ func (m *Migrator) createLedger(ctx context.Context, sess liteorm.Session, creat
 	seed = append(seed, " FROM (SELECT 1 AS one) seed WHERE NOT EXISTS (SELECT 1 FROM "+m.qi(m.table)+")"...)
 	_, err := sess.ExecContext(ctx, string(seed), int64(0), false)
 	return err
-}
-
-func (m *Migrator) ledgerExists(ctx context.Context) (bool, error) {
-	intro, ok := m.sess.Dialect().(dialect.Introspector)
-	if !ok {
-		return false, nil
-	}
-	rows, err := m.sess.QueryContext(ctx, intro.ColumnsQuery(m.table))
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = rows.Close() }()
-	return rows.Next(), rows.Err()
 }
 
 // toBool reads the dirty flag as a driver returns it: a boolean, an integer, a
