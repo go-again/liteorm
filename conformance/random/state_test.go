@@ -128,7 +128,7 @@ func (t *table) reconcile(got []row) error {
 
 func isOpen(v val) bool {
 	switch v.(type) {
-	case pending, anything:
+	case pending, anything, average:
 		return true
 	}
 	return false
@@ -289,7 +289,7 @@ func (st *state) aggregates(vals []val) (sum, mean, least, most val, n int64) {
 		}
 	}
 	if f, ok := toFloat(sum).(float64); ok {
-		mean = f / float64(n)
+		mean = average(f / float64(n))
 	}
 	return sum, mean, least, most, n
 }

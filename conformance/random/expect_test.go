@@ -250,6 +250,9 @@ func (st *state) upsert(o *op) expectation {
 	if !nothing && o.isOrm() && len(o.clauses) > 0 {
 		return fail(errRefused)
 	}
+	if !nothing && st.traits.features.Has(dialect.FeatSequentialSet) && readEachOther(o.sets) {
+		return fail(errRefused)
+	}
 	target := st.targetKey(o)
 	var e expectation
 	for _, r := range o.rows {
@@ -346,6 +349,22 @@ func assigned(a assignment, old row) val {
 		return add(old[a.c2], a.val, 1)
 	}
 	return a.val
+}
+
+// readEachOther tells whether no order of sets has each one read its column before another
+// has changed it, as a server needs that runs them one after another.
+func readEachOther(sets []assignment) bool {
+	rest := slices.Clone(sets)
+	for len(rest) > 0 {
+		next := slices.IndexFunc(rest, func(a assignment) bool {
+			return !slices.ContainsFunc(rest, func(o assignment) bool { return o.how == "expr" && o.c2 == a.col && o.col != a.col })
+		})
+		if next < 0 {
+			return true
+		}
+		rest = slices.Delete(rest, next, next+1)
+	}
+	return false
 }
 
 func add(a, b val, sign int) val {
@@ -467,6 +486,9 @@ func (st *state) updateWhere(o *op) expectation {
 	}
 	if unfiltered(o.clauses) {
 		return fail(errUnfiltered, errRefused)
+	}
+	if st.traits.features.Has(dialect.FeatSequentialSet) && readEachOther(o.sets) {
+		return fail(errRefused)
 	}
 	if o.verb == queryUpdateReturning && !st.traits.features.Has(dialect.FeatReturning) && !st.traits.features.Has(dialect.FeatOutput) {
 		return fail(errRefused)
