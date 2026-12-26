@@ -376,7 +376,7 @@ func TestBatchChecks(t *testing.T) {
 		"CREATE TABLE a (x int);\nCOMMIT;\nGO\nSELECT 1\nGO",
 		"/* first */ COMMIT /* then */;",
 	} {
-		err := m.checkStep(Migration{Version: 1, Name: "c", Up: body}, dirUp)
+		err := m.checkStep(t.Context(), Migration{Version: 1, Name: "c", Up: body}, dirUp)
 		if err == nil || !strings.Contains(err.Error(), "the step issues its own COMMIT") {
 			t.Errorf("checkStep(%q) = %v, want a COMMIT refusal", body, err)
 		}
@@ -384,10 +384,10 @@ func TestBatchChecks(t *testing.T) {
 	// On MySQL a step runs outside a transaction, where transaction control is
 	// connection-scoped; the check reads the SQL of an executable comment.
 	my := New(liteorm.New(&recQuerier{}, sqlgen.MySQL))
-	if err := my.checkStep(Migration{Version: 1, Name: "c", Up: "/*!40101 COMMIT */;"}, dirUp); err == nil || !strings.Contains(err.Error(), `"COMMIT" is connection-scoped`) {
+	if err := my.checkStep(t.Context(), Migration{Version: 1, Name: "c", Up: "/*!40101 COMMIT */;"}, dirUp); err == nil || !strings.Contains(err.Error(), `"COMMIT" is connection-scoped`) {
 		t.Errorf("checkStep on MySQL = %v, want COMMIT refused as connection-scoped", err)
 	}
-	if err := m.checkStep(Migration{Version: 1, Name: "c", Up: "CREATE PROCEDURE p AS\nBEGIN TRY\n  SELECT 1;\nEND TRY\nBEGIN CATCH\n  ROLLBACK;\nEND CATCH\nGO"}, dirUp); err != nil {
+	if err := m.checkStep(t.Context(), Migration{Version: 1, Name: "c", Up: "CREATE PROCEDURE p AS\nBEGIN TRY\n  SELECT 1;\nEND TRY\nBEGIN CATCH\n  ROLLBACK;\nEND CATCH\nGO"}, dirUp); err != nil {
 		t.Errorf("a procedure body's ROLLBACK refused: %v", err)
 	}
 }

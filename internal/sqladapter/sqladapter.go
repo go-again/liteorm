@@ -214,11 +214,18 @@ func newRunner(x sqlQuerier, cfg Config) runner {
 	return r
 }
 
+// Refused returns the error of Config.Refuse for query, which isn't sent, so that package
+// migrate can tell before a step begins that a statement of it won't run.
+func (r runner) Refused(ctx context.Context, query string) error {
+	if r.refuse == nil {
+		return nil
+	}
+	return r.refuse(ctx, r.x, query)
+}
+
 func (r runner) bind(ctx context.Context, query string, args []any) ([]any, error) {
-	if r.refuse != nil {
-		if err := r.refuse(ctx, r.x, query); err != nil {
-			return nil, err
-		}
+	if err := r.Refused(ctx, query); err != nil {
+		return nil, err
 	}
 	args, err := invalidarg.Resolve(args, r.native)
 	if err != nil || len(args) == 0 {

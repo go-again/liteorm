@@ -42,6 +42,11 @@
 // statement (PRAGMA, ATTACH, DETACH, SET, USE, transaction control) is refused
 // rather than run across pooled connections.
 //
+// A remote SQLite session has no connection of the server to itself outside a transaction.
+// A step that turns PRAGMA foreign_keys off or begins a transaction with a statement of its
+// own is refused there before any step runs. Put the whole rebuild between StatementBegin
+// and StatementEnd: the block is sent as one text, which the server runs on one connection.
+//
 // What such a step sets for its connection stays set when the connection goes back to the
 // pool, so a step undoes it: PRAGMA foreign_keys=ON after the rebuild. When the step fails
 // it may not have come to that, and the connection is closed instead; the pool opens
@@ -338,7 +343,7 @@ func (m *Migrator) UpTo(ctx context.Context, migs []Migration, target uint64) (i
 	// Refuse a step that can't run as asked before any step runs.
 	for _, mig := range migs {
 		if mig.Version > cur && mig.Version <= target {
-			if err := m.checkStep(mig, dirUp); err != nil {
+			if err := m.checkStep(ctx, mig, dirUp); err != nil {
 				return 0, err
 			}
 		}
@@ -410,7 +415,7 @@ func (m *Migrator) Rollback(ctx context.Context, migs []Migration) (int, error) 
 		if stmts, err := parseStatements(mig.Down, m.syntax()); err == nil && len(stmts) == 0 {
 			return 0, fmt.Errorf("migrate: migration %d (%s) is irreversible (no down)", mig.Version, mig.Name)
 		}
-		if err := m.checkStep(mig, dirDown); err != nil {
+		if err := m.checkStep(ctx, mig, dirDown); err != nil {
 			return 0, err
 		}
 		prev := uint64(0)
@@ -543,9 +548,10 @@ func (m *Migrator) stepDB(noTx bool) (*liteorm.DB, bool) {
 // checkStep refuses a step that cannot run the way it would be run: a
 // no-transaction step inside a caller-owned transaction, a connection-scoped
 // statement in a step that runs directly on a pool that cannot pin one
-// connection (see refuseConnScoped), or a statement that cannot work inside the
+// connection (see refuseConnScoped), one the session itself refuses there, as a remote
+// SQLite session does (see refuseUnsendable), or a statement that cannot work inside the
 // transaction the step would run in (see refuseTxUnsafe).
-func (m *Migrator) checkStep(mig Migration, dir direction) error {
+func (m *Migrator) checkStep(ctx context.Context, mig Migration, dir direction) error {
 	checks, err := stepChecks(mig.body(dir), m.syntax())
 	if err != nil {
 		return fmt.Errorf("migrate: %s: %w", stepLabel(mig, dir), err)
@@ -556,7 +562,10 @@ func (m *Migrator) checkStep(mig Migration, dir direction) error {
 		return fmt.Errorf("migrate: %s is marked no-transaction, which a Migrator inside a caller-owned transaction cannot honour; run it with a Migrator on the *liteorm.DB", stepLabel(mig, dir))
 	}
 	if _, ownTx := m.stepDB(noTx); !ownTx && !callerTx {
-		return m.refuseConnScoped(mig, dir, checks)
+		if err := m.refuseConnScoped(mig, dir, checks); err != nil {
+			return err
+		}
+		return m.refuseUnsendable(ctx, mig, dir)
 	}
 	return refuseTxUnsafe(mig, dir, checks, callerTx)
 }
@@ -610,6 +619,29 @@ func (m *Migrator) refuseConnScoped(mig Migration, dir direction, checks []stepC
 	for _, c := range checks {
 		if connScoped(c.words, c.inBody) {
 			return unsupported.Mark(fmt.Errorf("migrate: %s: %q is connection-scoped, and a no-transaction step must run all its statements on a single connection, which this backend cannot pin (it does not implement liteorm.ConnPinner); run the Migrator on a session bound to one connection", stepLabel(mig, dir), firstLine(c.sql)))
+		}
+	}
+	return nil
+}
+
+// refuseUnsendable checks a step that runs directly, outside any transaction, for a
+// statement that the session refuses to send, so that the step fails before the ledger is
+// marked dirty and before any statement has run. It asks about each statement as it is sent:
+// a StatementBegin … StatementEnd block is one.
+func (m *Migrator) refuseUnsendable(ctx context.Context, mig Migration, dir direction) error {
+	db, ok := m.sess.(*liteorm.DB)
+	if !ok {
+		return nil
+	}
+	q, ok := db.Querier().(interface {
+		Refused(ctx context.Context, query string) error
+	})
+	if !ok {
+		return nil
+	}
+	for _, stmt := range splitStatements(mig.body(dir), m.syntax()) {
+		if err := q.Refused(ctx, stmt); err != nil {
+			return fmt.Errorf("migrate: %s: %q can't run: %w", stepLabel(mig, dir), firstLine(stmt), err)
 		}
 	}
 	return nil

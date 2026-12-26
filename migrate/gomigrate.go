@@ -34,6 +34,10 @@ type GoMigration struct {
 	// INDEX CONCURRENTLY on Postgres or PRAGMA foreign_keys on SQLite.
 	// The connection goes back to the pool afterwards, so Up has to undo what it sets for
 	// the connection. When Up fails, the connection is closed instead.
+	// A remote SQLite session has no connection of the server to itself, so there Up can't
+	// turn PRAGMA foreign_keys off, or begin a transaction, with a statement of its own: that
+	// returns liteorm.ErrUnsupported. Nothing can tell before Up runs, so the migration is
+	// unfinished then. Send such statements and those that need them as one text.
 	NoTx bool
 }
 
