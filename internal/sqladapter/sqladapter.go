@@ -8,6 +8,7 @@
 package sqladapter
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -18,6 +19,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/invalidarg"
+	"liteorm.org/internal/openrows"
 	"liteorm.org/internal/pinned"
 	"liteorm.org/internal/savepoint"
 	"liteorm.org/internal/sqlgen"
@@ -82,6 +84,10 @@ type Config struct {
 	// failed, with a context that has not ended, and must leave a transaction that is
 	// there as it is. Nil never asks.
 	Ended func(ctx context.Context, tx *sql.Tx) bool
+	// OneResult says that a connection can't run a statement while the rows of another one
+	// are open. In a transaction and on a pinned connection such a statement is an error
+	// then, where the driver would break the connection or wait for itself.
+	OneResult bool
 }
 
 func (c Config) normalize() NormalizeFunc {
@@ -153,10 +159,15 @@ type runner struct {
 	native   func(driver.Valuer) bool
 	readTime func(string) func(time.Time) time.Time
 	feats    dialect.Feature
+	open     *openrows.Count // the open results of the connection x, when OneResult is set
 }
 
 func newRunner(x sqlQuerier, cfg Config) runner {
-	return runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, readTime: cfg.ReadTime, feats: cfg.Dialect.Features()}
+	r := runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, readTime: cfg.ReadTime, feats: cfg.Dialect.Features()}
+	if _, pool := x.(*sql.DB); !pool && cfg.OneResult {
+		r.open = new(openrows.Count)
+	}
+	return r
 }
 
 func (r runner) bind(query string, args []any) ([]any, error) {
@@ -174,6 +185,9 @@ func (r runner) bind(query string, args []any) ([]any, error) {
 }
 
 func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+	if err := r.open.Check(); err != nil {
+		return nil, err
+	}
 	args, err := r.bind(query, args)
 	if err != nil {
 		return nil, err
@@ -182,10 +196,13 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	if err != nil {
 		return nil, r.norm(err)
 	}
-	return &rowsAdapter{rows: rows, norm: r.norm, readTime: r.readTime}, nil
+	return &rowsAdapter{rows: rows, norm: r.norm, readTime: r.readTime, closed: r.open.Open()}, nil
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+	if err := r.open.Check(); err != nil {
+		return nil, err
+	}
 	args, err := r.bind(query, args)
 	if err != nil {
 		return nil, err
@@ -362,7 +379,7 @@ func (c *Conn) Begin(ctx context.Context) (liteorm.Tx, error) {
 }
 
 func (c *Conn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
-	if err := c.scope.Check(); err != nil {
+	if err := cmp.Or(c.scope.Check(), c.open.Check()); err != nil {
 		return nil, err
 	}
 	tx, err := c.beginner.BeginTx(ctx, opts)
@@ -426,11 +443,23 @@ type rowsAdapter struct {
 	norm     NormalizeFunc
 	readTime func(string) func(time.Time) time.Time // Config.ReadTime
 	times    timeColumns                            // what readTime returned for these rows
+	closed   func()                                 // ends their count in runner.open
 }
 
-func (r *rowsAdapter) Next() bool                 { return r.rows.Next() }
+func (r *rowsAdapter) Next() bool {
+	if r.rows.Next() {
+		return true
+	}
+	r.closed()
+	return false
+}
+
 func (r *rowsAdapter) Columns() ([]string, error) { return r.rows.Columns() }
-func (r *rowsAdapter) Close() error               { return r.rows.Close() }
+
+func (r *rowsAdapter) Close() error {
+	defer r.closed()
+	return r.rows.Close()
+}
 
 func (r *rowsAdapter) Err() error {
 	err := r.norm(r.rows.Err())
@@ -507,7 +536,7 @@ func (q txQuerier) ExecContext(ctx context.Context, query string, args ...any) (
 // Begin sets a savepoint under a name unique within the transaction, so
 // savepoints open at the same time never share one.
 func (q txQuerier) Begin(ctx context.Context) (liteorm.Tx, error) {
-	if err := q.saves.Check(q.n); err != nil {
+	if err := cmp.Or(q.saves.Check(q.n), q.open.Check()); err != nil {
 		return nil, err
 	}
 	n := q.saves.Next()

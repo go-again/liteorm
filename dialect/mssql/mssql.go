@@ -96,6 +96,7 @@ func newPool(db *sql.DB) *pool {
 		Native:         nativeValuer,
 		ResetIsolation: resetIsolation,
 		Ended:          txEnded,
+		OneResult:      true,
 	})}
 }
 
