@@ -154,3 +154,45 @@ func TestScanPanics(t *testing.T) {
 		})
 	}
 }
+
+// pnObserver panics after a statement when it is told to.
+type pnObserver struct{ on bool }
+
+func (*pnObserver) BeforeQuery(ctx context.Context, _ *liteorm.QueryEvent) context.Context {
+	return ctx
+}
+
+func (o *pnObserver) AfterQuery(context.Context, *liteorm.QueryEvent) {
+	if o.on {
+		o.on = false
+		panic("observer boom")
+	}
+}
+
+// TestObserverPanics: an observer that panics after a query doesn't keep its connection.
+func TestObserverPanics(t *testing.T) {
+	ctx := context.Background()
+	obs := &pnObserver{}
+	for _, b := range liveBackendsWith(t, t.TempDir()+"/panics.db", liteorm.WithObserver(obs)) {
+		t.Run(string(b.id), func(t *testing.T) {
+			dropTables(t, b.db, "pn_rows")
+			t.Cleanup(func() { dropTables(t, b.db, "pn_rows") })
+			if err := orm.AutoMigrate[pnRow](ctx, b.db); err != nil {
+				t.Fatal(err)
+			}
+			r := orm.NewRepo[pnRow](b.db)
+			for name, run := range map[string]func() error{
+				"Create": func() error { return r.Create(ctx, &pnRow{Plain: "a", Coded: pnCoded{"a"}}) },
+				"Find":   func() error { _, err := r.Find(ctx); return err },
+				"Exec":   func() error { _, err := b.db.ExecContext(ctx, "DELETE FROM pn_rows"); return err },
+			} {
+				var err error
+				obs.on = true
+				if v := recovered(t, func() { err = run() }); v != any("observer boom") {
+					t.Errorf("%s: panic %v, error %v", name, v, err)
+				}
+				usable(t, b.db, "pn_rows")
+			}
+		})
+	}
+}

@@ -55,7 +55,15 @@ func (h *handle) query(ctx context.Context, q Querier, query string, args []any)
 		failure = rows.Err() // the caller finds it there too, as without an observer
 	}
 	rows = release(rows)
+	// An observer that panics takes the rows from the caller, who would close them.
+	ended := false
+	defer func() {
+		if !ended && rows != nil {
+			_ = rows.Close()
+		}
+	}()
 	h.end(obsCtx, ev, failure, -1)
+	ended = true
 	return rows, err
 }
 
