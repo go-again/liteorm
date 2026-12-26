@@ -47,7 +47,8 @@ func (z *zone) bind(query string, args []any) []any {
 //
 // The driver sends an int8 as a TINYINT, which has no sign: -1 arrives as 255. It goes
 // as an INT instead, the type of an int8 field's column, and that of an output parameter as a
-// BIGINT.
+// BIGINT. For a NULL NullUniqueIdentifier it sends the bytes of an id after the length 0, which
+// the server reads as the next argument, so that one goes as a plain NULL.
 func (z *zone) bindArg(a any, mark typedarg.Arg, compared func() bool) (any, bool) {
 	switch v := a.(type) {
 	case typedarg.Arg:
@@ -66,6 +67,10 @@ func (z *zone) bindArg(a any, mark typedarg.Arg, compared func() bool) (any, boo
 	case mssqldriver.DateTime1:
 		if z.loc != nil {
 			return mssqldriver.DateTime1(z.in(time.Time(v))), true
+		}
+	case mssqldriver.NullUniqueIdentifier:
+		if !v.Valid {
+			return nil, true
 		}
 	case int8:
 		return int32(v), true

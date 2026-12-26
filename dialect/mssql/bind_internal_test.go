@@ -44,6 +44,8 @@ func TestBindDeclared(t *testing.T) {
 		"an unmarked time":   {at, at},
 		"an unmarked string": {"abc", "abc"},
 		"an int8":            {int8(-1), int32(-1)},
+		"a NULL id":          {mssqldriver.NullUniqueIdentifier{}, nil},
+		"an id":              {mssqldriver.NullUniqueIdentifier{UUID: mssqldriver.UniqueIdentifier{1}, Valid: true}, mssqldriver.NullUniqueIdentifier{UUID: mssqldriver.UniqueIdentifier{1}, Valid: true}},
 		"a marked int8":      {typedarg.Arg{Role: typedarg.Written, V: int8(-128)}, int32(-128)},
 		"a named int8":       {sql.Named("n", int8(-1)), sql.Named("n", int32(-1))},
 	} {

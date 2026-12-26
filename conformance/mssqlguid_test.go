@@ -343,3 +343,47 @@ func TestMSSQLUniqueIdentifierBytes(t *testing.T) {
 		t.Errorf("NULL in a string = %+v, want an error", one)
 	}
 }
+
+type guidNulls struct {
+	ID   int64
+	D    mssqldriver.NullUniqueIdentifier  `orm:"d,type:uniqueidentifier"`
+	PD   *mssqldriver.NullUniqueIdentifier `orm:"pd,type:uniqueidentifier"`
+	PU   *mssqldriver.UniqueIdentifier     `orm:"pu,type:uniqueidentifier"`
+	N    uuid.NullUUID                     `orm:"n,type:uniqueidentifier"`
+	PN   *uuid.UUID                        `orm:"pn,type:uniqueidentifier"`
+	S    *string                           `orm:"s,type:uniqueidentifier"`
+	Note string                            `orm:"note"`
+}
+
+func (guidNulls) TableName() string { return "guid_nulls" }
+
+// TestMSSQLUniqueIdentifierNull: a NULL is stored by every type that holds one, also ahead of
+// other columns.
+func TestMSSQLUniqueIdentifierNull(t *testing.T) {
+	type row = guidNulls
+	ctx := t.Context()
+	db := openMSSQL(t)
+	dropTables(t, db, "guid_nulls")
+	defer dropTables(t, db, "guid_nulls")
+	if err := orm.AutoMigrate[row](ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	repo := orm.NewRepo[row](db)
+	r := row{Note: "a"}
+	if err := repo.Create(ctx, &r); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := repo.CreateInBatches(ctx, []*row{{Note: "b"}, {Note: "c"}}, 2); err != nil {
+		t.Errorf("CreateInBatches: %v", err)
+	}
+	if err := repo.Update(ctx, &r); err != nil {
+		t.Errorf("Update: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE guid_nulls SET d = @p1, note = @p2 WHERE id = @p3", mssqldriver.NullUniqueIdentifier{}, "d", r.ID); err != nil {
+		t.Errorf("ExecContext: %v", err)
+	}
+	got, err := repo.Get(ctx, r.ID)
+	if err != nil || got.D.Valid || got.PD != nil || got.PU != nil || got.N.Valid || got.PN != nil || got.S != nil || got.Note != "d" {
+		t.Errorf("read %+v, %v", got, err)
+	}
+}
