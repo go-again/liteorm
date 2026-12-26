@@ -218,7 +218,7 @@ An index on the same columns with another direction than the model's, on any bac
 
 ## Composite primary keys
 
-Tag more than one field `pk` and the key spans all of them, in declaration order, as a table-level `PRIMARY KEY (a, b)` that is never auto-increment; see [composite keys](composite-keys.md#declaring-a-composite-key).
+Tag more than one field `pk` and the key spans all of them, in declaration order, as a table-level `PRIMARY KEY (a, b)`. No part of it is auto-increment unless its tag says `autoincrement`; see [composite keys](composite-keys.md#a-part-the-database-generates).
 
 ## Foreign keys are opt-in
 

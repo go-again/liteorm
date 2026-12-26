@@ -30,7 +30,8 @@ func NewRepo[T any](sess liteorm.Session) *Repo[T] {
 // Insert inserts v, reading the generated primary key back via RETURNING (or a
 // plain exec where the dialect lacks it). v is updated in place on RETURNING.
 // It writes every creatable column: not the key the database assigns (a single
-// integer key not tagged noauto), whatever its field holds, and not a field whose
+// integer key not tagged noauto), whatever its field holds, nor the autoincrement part of a
+// composite key when it isn't set, and not a field whose
 // permissions exclude creates (orm readonly, gorm -> or <-:false, update-only
 // <-:update), which the database fills with its default.
 func (r *Repo[T]) Insert(ctx context.Context, v *T) error {
@@ -42,15 +43,9 @@ func (r repoCore) insert(ctx context.Context, v any) error {
 	if err != nil {
 		return err
 	}
-	cols := scan.CreateColumnsOf(r.model)
-	row, err := scan.EncodeValuesOf(r.sess.Dialect(), rv, cols)
+	ins, err := r.row(sqlgen.Insert{Table: scan.TableNameOf(r.model), Columns: scan.CreateColumnsOf(r.model)}, rv)
 	if err != nil {
 		return err
-	}
-	ins := sqlgen.Insert{
-		Table:   scan.TableNameOf(r.model),
-		Columns: cols,
-		Rows:    [][]any{row},
 	}
 	return capture.Insert(ctx, r.sess, ins, v)
 }
@@ -79,11 +74,103 @@ func (r repoCore) insertMany(ctx context.Context, vs reflect.Value) error {
 	}
 	cols := scan.CreateColumnsOf(r.model)
 	table := scan.TableNameOf(r.model)
+	if part := scan.GeneratedPartOf(r.model); slices.Contains(cols, part) {
+		return r.insertGenerating(ctx, sqlgen.Insert{Table: table, Columns: cols}, vs, part)
+	}
 	if bi, ok := bulkInserter(r.sess); ok && len(cols) > 0 {
 		_, err := bi.CopyFrom(ctx, table, cols, &sliceRowSource{d: r.sess.Dialect(), vs: vs, cols: cols})
 		return err
 	}
 	return r.insertRows(ctx, sqlgen.Insert{Table: table, Columns: cols}, vs)
+}
+
+// row returns ins with the values of the struct rv for its row. A part of a composite key that
+// the database generates and rv doesn't set is left out.
+func (r repoCore) row(ins sqlgen.Insert, rv reflect.Value) (sqlgen.Insert, error) {
+	if part := scan.GeneratedPartOf(r.model); slices.Contains(ins.Columns, part) {
+		switch leaves, err := scan.LeavesGeneratedPart(r.sess.Dialect(), rv); {
+		case err != nil:
+			return ins, fmt.Errorf("query: %w", err)
+		case leaves:
+			ins = withoutKey(ins, part)
+		}
+	}
+	row, err := scan.EncodeValuesOf(r.sess.Dialect(), rv, ins.Columns)
+	ins.Rows = [][]any{row}
+	return ins, err
+}
+
+// withoutKey returns ins for rows that leave the key column part to the database. An upsert
+// that finds its row by that column is a plain insert, since no row has the new value.
+func withoutKey(ins sqlgen.Insert, part string) sqlgen.Insert {
+	ins.Columns, ins.Unset = subtract(ins.Columns, []string{part}), []string{part}
+	if ins.OnConflict != nil && slices.Contains(ins.OnConflict.Columns, part) {
+		ins.OnConflict = nil
+	}
+	return ins
+}
+
+// insertGenerating runs ins for the rows vs of a model with the key column part, which the
+// database generates for the rows that don't set it: consecutive rows that do, and those
+// that don't, take statements of their own. On a *liteorm.DB several run in one transaction.
+func (r repoCore) insertGenerating(ctx context.Context, ins sqlgen.Insert, vs reflect.Value, part string) error {
+	d := r.sess.Dialect()
+	leaves := make([]bool, vs.Len())
+	for i := range leaves {
+		var err error
+		if leaves[i], err = scan.LeavesGeneratedPart(d, vs.Index(i)); err != nil {
+			return fmt.Errorf("query: row %d: %w", i, err)
+		}
+	}
+	if bi, ok := bulkInserter(r.sess); ok && ins.OnConflict == nil && !slices.Contains(leaves, !leaves[0]) {
+		cols := ins.Columns
+		if leaves[0] {
+			cols = withoutKey(ins, part).Columns
+		}
+		_, err := bi.CopyFrom(ctx, ins.Table, cols, &sliceRowSource{d: d, vs: vs, cols: cols})
+		return err
+	}
+	insert := func(r repoCore) error {
+		for start, end := 0, 0; start < len(leaves); start = end {
+			for end = start; end < len(leaves) && leaves[end] == leaves[start]; end++ {
+			}
+			run, ins := vs.Slice(start, end), ins
+			if ins.WritesAutoIncrement = !leaves[start]; leaves[start] {
+				ins = withoutKey(ins, part)
+				if !capture.ReturnsWrittenRows(d) { // the database reports the key of a single row
+					if err := r.insertEach(ctx, ins, run); err != nil {
+						return err
+					}
+					continue
+				}
+			}
+			if err := r.insertRows(ctx, ins, run); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if db, ok := r.sess.(*liteorm.DB); ok && vs.Len() > 1 {
+		return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { return insert(repoCore{r.model, tx}) })
+	}
+	return insert(r)
+}
+
+// insertEach runs ins for each of the rows vs, whose structs stay as they are.
+func (r repoCore) insertEach(ctx context.Context, ins sqlgen.Insert, vs reflect.Value) error {
+	for i := range vs.Len() {
+		rv := reflect.New(r.model).Elem()
+		rv.Set(vs.Index(i))
+		row, err := scan.EncodeValuesOf(r.sess.Dialect(), rv, ins.Columns)
+		if err != nil {
+			return err
+		}
+		ins.Rows = [][]any{row}
+		if err := capture.InsertValue(ctx, r.sess, ins, rv); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // insertRows runs ins for the rows vs in multi-row statements, each bounded to stay
@@ -187,11 +274,9 @@ func (r repoCore) upsertOne(ctx context.Context, v any, oc OnConflictSpec) error
 	if err != nil {
 		return err
 	}
-	row, err := scan.EncodeValuesOf(r.sess.Dialect(), rv, ins.Columns)
-	if err != nil {
+	if ins, err = r.row(ins, rv); err != nil {
 		return err
 	}
-	ins.Rows = [][]any{row}
 	return capture.Insert(ctx, r.sess, ins, v)
 }
 
@@ -223,11 +308,9 @@ func (r repoCore) insertIfAbsent(ctx context.Context, v any, conflictColumns []s
 	if err != nil {
 		return false, err
 	}
-	row, err := scan.EncodeValuesOf(r.sess.Dialect(), rv, ins.Columns)
-	if err != nil {
+	if ins, err = r.row(ins, rv); err != nil {
 		return false, err
 	}
-	ins.Rows = [][]any{row}
 	return capture.InsertValueIfAbsent(ctx, r.sess, ins, rv)
 }
 
@@ -255,6 +338,9 @@ func (r repoCore) upsertMany(ctx context.Context, vs reflect.Value, oc OnConflic
 	ins, err := r.upsert(oc)
 	if err != nil {
 		return err
+	}
+	if part := scan.GeneratedPartOf(r.model); slices.Contains(ins.Columns, part) {
+		return r.insertGenerating(ctx, ins, vs, part)
 	}
 	return r.insertRows(ctx, ins, vs)
 }

@@ -77,7 +77,7 @@ type Field struct {
 	// omitzero:false. On the auto-increment primary key it needs no default: the
 	// database assigns the key when the field is zero, and an insert writes a key
 	// that is set. A key without a db, orm or gorm tag has it when another column of
-	// the model has a gorm tag. It is never set on any other column without a default.
+	// the model has a gorm tag, and an auto-increment part of a composite key always. It is never set on any other column without a default.
 	OmitZero   bool
 	SoftDelete bool   // the column is the model's soft-delete timestamp: a soft_delete option, or a gorm.DeletedAt
 	AutoCreate bool   // set to now() on Create when zero (autocreatetime)
@@ -110,6 +110,7 @@ type Field struct {
 	omitZeroSet bool        // an orm tag gives an auto-increment key omitzero and no default
 	gormTag     bool        // the options come from a gorm tag
 	untagged    bool        // the field has no db, orm or gorm tag
+	autoAsked   bool        // AutoIncrement is set by an option, and not only by the type of a key
 	embeddedID  bool        // the ID of a struct embedded with a prefix, which is no key of the model
 	idxErr      error       // an index tag that can't be honoured, surfaced by resolveIndexes
 }
@@ -180,6 +181,9 @@ type Schema struct {
 	// implies on its column.
 	Indexes []Index
 
+	// generatedPart is the field of a composite key that the database generates when an
+	// insert doesn't set it, or nil.
+	generatedPart *Field
 	// relations are the associations of Relations in declaration order.
 	relations []*Relation
 	// unstorable are the fields that only some backends store as they are; see
@@ -201,9 +205,18 @@ func (s *Schema) storableOn(sess liteorm.Session) error {
 	return nil
 }
 
+// generatedKey returns the field of the primary key that the database generates, or nil.
+func (s *Schema) generatedKey() *Field {
+	if s.PK != nil && s.PK.AutoIncrement {
+		return s.PK
+	}
+	return s.generatedPart
+}
+
 // CreateColumns returns the columns an insert writes: every writable field that
 // is not auto-increment and not update-only. An auto-increment key with OmitZero is
-// among them, since an insert writes it when it is set. Read-only fields (orm
+// among them, since an insert writes it when it is set, and so is an auto-increment part
+// of a composite key. Read-only fields (orm
 // "readonly", gorm "->" or "<-:false") and gorm update-only fields ("<-:update") are
 // left out.
 func (s *Schema) CreateColumns() []string {
@@ -292,9 +305,18 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 			s.PK.OmitZero = true // a model written for gorm, which writes a key that is set
 		}
 	} else if len(s.PKs) > 1 {
-		// A composite key is never auto-increment — its parts are caller-assigned.
-		// (The bare-`int64`-PK convention marks them auto; undo that for composites.)
+		// The parts of a composite key are caller-assigned: the bare-`int64`-PK convention
+		// marks them auto, which is undone here. One whose tag asks for it is generated
+		// when it isn't set.
 		for _, pk := range s.PKs {
+			if pk.autoAsked {
+				if s.generatedPart != nil {
+					return nil, fmt.Errorf("orm: model %s: %w", t.Name(), scan.TwoGeneratedKeys(s.generatedPart.Column, pk.Column))
+				}
+				s.generatedPart = pk
+				pk.OmitZero, pk.zeroDefault = true, zeroDefault{}
+				continue
+			}
 			if pk.AutoIncrement && pk.OmitZero {
 				if pk.omitZeroSet {
 					return nil, fmt.Errorf("orm: model %s: field %s: omitzero needs a default: on part of a composite key", t.Name(), pk.GoName)
@@ -498,6 +520,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		idxErr:     m.indexErr,
 		gormTag:    m.gormTag,
 		untagged:   untagged(sf),
+		autoAsked:  ci.Asked,
 		embeddedID: colPrefix != "" && ci.Name == "id" && !ci.PK,
 		dialField: dialect.Field{
 			Name: col, GoType: goType, PrimaryKey: ci.PK,

@@ -1175,10 +1175,10 @@ func generatedIndexName(table string, ix Index) bool {
 // unmatchedIndexes returns the unclaimed live indexes Diff reports for review:
 // all but expression indexes and non-unique indexes whose first key column is a
 // foreign-key column, which a foreign key may need (MySQL creates one for every
-// foreign key). The index a foreign key needs is of the kind CREATE INDEX builds,
+// foreign key), or which the key of s needs (see needsKeyIndex). The index a foreign key needs is of the kind CREATE INDEX builds,
 // so one of another kind is reported whatever its first column. Only Diff and
 // GenerateMigration need it; AutoMigrate never looks at unclaimed indexes.
-func unmatchedIndexes(ctx context.Context, sess liteorm.Session, table string, unclaimed []IndexInfo) ([]IndexInfo, error) {
+func unmatchedIndexes(ctx context.Context, sess liteorm.Session, s *Schema, unclaimed []IndexInfo) ([]IndexInfo, error) {
 	var out []IndexInfo
 	var fkCols map[string]bool
 	for _, l := range unclaimed {
@@ -1188,11 +1188,14 @@ func unmatchedIndexes(ctx context.Context, sess liteorm.Session, table string, u
 		if !l.Unique && !l.otherKind {
 			if fkCols == nil {
 				var err error
-				if fkCols, err = foreignKeyColumns(ctx, sess, table); err != nil {
+				if fkCols, err = foreignKeyColumns(ctx, sess, s.Table); err != nil {
 					return nil, err
 				}
 			}
 			if fkCols[strings.ToLower(l.Columns[0])] {
+				continue
+			}
+			if needsKeyIndex(sess.Dialect(), s) && len(l.Columns) == 1 && strings.EqualFold(l.Columns[0], s.generatedPart.Column) {
 				continue
 			}
 		}
@@ -1234,6 +1237,13 @@ func foreignKeyColumns(ctx context.Context, sess liteorm.Session, table string) 
 	return out, rows.Err()
 }
 
+// needsKeyIndex reports whether a table of s needs an index of its own for the generated part
+// of its composite key: d wants such a column first in some index, and it isn't in the key.
+func needsKeyIndex(d dialect.Dialect, s *Schema) bool {
+	leads, ok := d.(interface{ AutoIncrementLeadsIndex() bool })
+	return ok && leads.AutoIncrementLeadsIndex() && s.generatedPart != nil && s.generatedPart != s.PKs[0]
+}
+
 func createTableSQL(s *Schema, d dialect.Dialect, fks []foreignKey) string {
 	// A single PK renders inline ("id INTEGER PRIMARY KEY"); a composite PK renders
 	// as a table-level constraint, so the per-column defs omit PRIMARY KEY.
@@ -1264,6 +1274,11 @@ func createTableSQL(s *Schema, d dialect.Dialect, fks []foreignKey) string {
 		}
 		b.WriteByte(')')
 	}
+	if needsKeyIndex(d, s) {
+		b.WriteString(",\n  INDEX (") // named by the server, so that it takes no model index's name
+		b.Write(d.QuoteIdent(nil, s.generatedPart.Column))
+		b.WriteByte(')')
+	}
 	for _, fk := range fks {
 		b.WriteString(",\n  ")
 		b.WriteString(fk.sql(d))
@@ -1291,7 +1306,7 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 		if pk {
 			b.WriteString(" PRIMARY KEY")
 		}
-		if auto != "" {
+		if auto != "" && (pk || !f.PrimaryKey) { // it can't generate a part of a key
 			b.WriteByte(' ')
 			b.WriteString(auto)
 		}

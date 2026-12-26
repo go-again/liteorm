@@ -619,7 +619,7 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 	for _, c := range plan.changed {
 		ch.ChangedIndexes = append(ch.ChangedIndexes, c.change(s.Table, d))
 	}
-	if ch.RemovedIndexes, err = unmatchedIndexes(ctx, sess, s.Table, plan.unclaimed); err != nil {
+	if ch.RemovedIndexes, err = unmatchedIndexes(ctx, sess, s, plan.unclaimed); err != nil {
 		return Changes{}, indexPlan{}, err
 	}
 	return ch, plan, nil

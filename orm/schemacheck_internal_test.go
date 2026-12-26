@@ -7,6 +7,9 @@ import (
 	"testing"
 
 	"liteorm.org/codec"
+	"liteorm.org/dialect"
+	"liteorm.org/internal/scan"
+	"liteorm.org/internal/sqlgen"
 )
 
 type dupBase struct {
@@ -179,6 +182,53 @@ func TestRelationsOfOneName(t *testing.T) {
 			t.Errorf("%s: %v", tc.typ.Name(), err)
 		} else if got := s.Relations[tc.relation].OwnerKey; got != tc.key {
 			t.Errorf("%s.%s joins on %q, want %q", tc.typ.Name(), tc.relation, got, tc.key)
+		}
+	}
+}
+
+type gkBoth struct {
+	A int64 `orm:"a,pk,autoincrement"`
+	B int64 `gorm:"primaryKey;autoIncrement"`
+}
+
+type gkSecond struct {
+	TenantID int64 `orm:"tenant_id,pk"`
+	ID       int64 `orm:"id,pk,auto"`
+}
+
+type gkFirst struct {
+	ID       int64 `orm:"id,pk,autoincrement"`
+	TenantID int64 `orm:"tenant_id,pk"`
+}
+
+// A composite key has at most one generated column. Its table has the database generate it
+// where that can, and an index of its own where such a column has to lead one.
+func TestGeneratedPartOfKeyTable(t *testing.T) {
+	const both = `columns "a" and "b" of the primary key are both autoincrement`
+	if _, err := SchemaOf[gkBoth](); err == nil || !strings.Contains(err.Error(), both) {
+		t.Errorf("two generated columns: %v; want an error with %q", err, both)
+	}
+	if err := scan.ModelErrorOf(reflect.TypeFor[gkBoth](), sqlgen.Postgres); err == nil || !strings.Contains(err.Error(), both) {
+		t.Errorf("two generated columns in the query package: %v; want an error with %q", err, both)
+	}
+	for _, tc := range []struct {
+		typ  reflect.Type
+		d    dialect.Dialect
+		want string
+	}{
+		{reflect.TypeFor[gkSecond](), sqlgen.SQLite, `"tenant_id" INTEGER NOT NULL, "id" INTEGER NOT NULL, PRIMARY KEY ("tenant_id", "id")`},
+		{reflect.TypeFor[gkSecond](), sqlgen.Postgres, `"tenant_id" BIGINT NOT NULL, "id" BIGSERIAL NOT NULL, PRIMARY KEY ("tenant_id", "id")`},
+		{reflect.TypeFor[gkSecond](), sqlgen.MySQL, "`tenant_id` BIGINT NOT NULL, `id` BIGINT AUTO_INCREMENT NOT NULL, PRIMARY KEY (`tenant_id`, `id`), INDEX (`id`)"},
+		{reflect.TypeFor[gkFirst](), sqlgen.MySQL, "`id` BIGINT AUTO_INCREMENT NOT NULL, `tenant_id` BIGINT NOT NULL, PRIMARY KEY (`id`, `tenant_id`)"},
+		{reflect.TypeFor[gkSecond](), sqlgen.MSSQL, `[tenant_id] BIGINT NOT NULL, [id] BIGINT IDENTITY(1,1) NOT NULL, PRIMARY KEY ([tenant_id], [id])`},
+	} {
+		s, err := SchemaOfType(tc.typ)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Join(strings.Fields(createTableSQL(s, tc.d, nil)), " ")
+		if !strings.HasSuffix(got, "( "+tc.want+" )") {
+			t.Errorf("%s on %s:\n%s\nwant\n%s", tc.typ.Name(), tc.d.Name(), got, tc.want)
 		}
 	}
 }

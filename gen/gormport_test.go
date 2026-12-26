@@ -1528,7 +1528,8 @@ func TestPortSourceGeneratedKey(t *testing.T) {
 		"type Two struct {\n\tA uint `gorm:\"primaryKey\"`\n\tB uint `gorm:\"primaryKey\"`\n}\n\n" +
 		"type Orm struct {\n\tID uint `gorm:\"primaryKey\" orm:\"id\"`\n\tN int `gorm:\"index\"`\n}\n\n" +
 		"type Base struct{ ID uint `gorm:\"primaryKey\"` }\n\ntype Outer struct {\n\tBase\n\tN int\n}\n\n" +
-		"type Part struct{ PID uint `gorm:\"primaryKey\"` }\n\ntype Pair struct {\n\tPart Part `gorm:\"embedded\"`\n\tQID uint `gorm:\"primaryKey\"`\n}\n"
+		"type Part struct{ PID uint `gorm:\"primaryKey\"` }\n\ntype Pair struct {\n\tPart Part `gorm:\"embedded\"`\n\tQID uint `gorm:\"primaryKey\"`\n}\n" +
+		"\ntype Counted struct {\n\tA uint `gorm:\"primaryKey;autoIncrement:true\"`\n\tB uint `gorm:\"primaryKey\"`\n}\n"
 	for typ, want := range map[string]map[string]string{
 		"Named":    {"ID": `orm:"id,omitzero"`},
 		"JSON":     {"ID": `json:"id" orm:"id,omitzero"`},
@@ -1546,6 +1547,7 @@ func TestPortSourceGeneratedKey(t *testing.T) {
 		"Base":     {"ID": `orm:"id,pk,omitzero"`},
 		"Part":     {"PID": `orm:"p_id,pk"`},
 		"Pair":     {"QID": `orm:"q_id,pk"`},
+		"Counted":  {"A": `orm:"a,pk,autoincrement"`, "B": `orm:"b,pk"`},
 	} {
 		tags, out := portedTags(t, src, typ)
 		for field, w := range want {

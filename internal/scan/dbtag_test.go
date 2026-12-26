@@ -22,11 +22,11 @@ func TestDBTagOptions(t *testing.T) {
 	}
 	want := map[string]ColumnInfo{
 		"A": {Name: "a", PK: true},
-		"B": {Name: "b", Auto: true},
+		"B": {Name: "b", Auto: true, Asked: true},
 		"C": {Name: "id", PK: true},
 		"D": {Name: "d", Codec: "json"},
 		"E": {Name: "e", PK: true},
-		"F": {Name: "f", Auto: true},
+		"F": {Name: "f", Auto: true, Asked: true},
 		"G": {Name: "g", Codec: "json"},
 		"H": {Name: "h"},
 		"I": {Name: "i", PK: true},

@@ -730,7 +730,10 @@ func (mysqlDialect) ColumnType(f *dialect.Field) string       { return mysqlType
 func (mysqlDialect) ChooseColumnType(types dialect.ColumnTypes) string { return types.MySQL }
 
 func (mysqlDialect) AutoIncrement(*dialect.Field) string { return "AUTO_INCREMENT" }
-func (mysqlDialect) DefaultSchema() string               { return "" }
+
+// AutoIncrementLeadsIndex says that an AUTO_INCREMENT column has to be the first of some index.
+func (mysqlDialect) AutoIncrementLeadsIndex() bool { return true }
+func (mysqlDialect) DefaultSchema() string         { return "" }
 
 // ColumnsQuery reports each column's data_type, with the fractional-seconds
 // precision appended to a DATETIME, TIMESTAMP or TIME that has one

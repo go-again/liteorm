@@ -19,6 +19,7 @@ type ColumnInfo struct {
 	Name  string
 	PK    bool
 	Auto  bool
+	Asked bool // Auto is set by an option, and not only by the type of a key
 	Skip  bool
 	Codec string         // a field codec name (from `codec:`/`serializer:`), empty for none
 	Zone  *time.Location // the zone of a time column's wall clocks (from `tz:`), nil for none; ResolveModelColumn sets it
@@ -375,11 +376,12 @@ func finalize(sf reflect.StructField, n Naming, name string, opts tagOptions) Co
 	if opts.has(OptPK) {
 		pk = opts.on(OptPK)
 	}
+	asked := opts.on(OptAutoIncrement)
 	auto := pk && !opts.on(OptNoAuto) && opts.value(OptCodec) == "" && isIntKind(derefType(sf.Type).Kind())
 	if opts.has(OptAutoIncrement) {
-		auto = opts.on(OptAutoIncrement)
+		auto = asked
 	}
-	return ColumnInfo{Name: name, PK: pk, Auto: auto, Codec: opts.value(OptCodec)}
+	return ColumnInfo{Name: name, PK: pk, Auto: auto, Asked: asked, Codec: opts.value(OptCodec)}
 }
 
 // GormCheck splits a gorm check: value into its constraint name and

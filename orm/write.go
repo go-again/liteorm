@@ -516,7 +516,7 @@ func (r *repoCore) insertInBatches(ctx context.Context, verb string, models any,
 		}
 	}
 	batchSize = sqlgen.RowsPerInsert(r.sess.Dialect(), batchSize, len(vs), len(cols))
-	multi := len(vs) > batchSize || severalStatements(s, hooksOf(s.Type, r.sess), vs, cols)
+	multi := len(vs) > batchSize || severalStatements(r.sess.Dialect(), s, hooksOf(s.Type, r.sess), vs, cols)
 	return r.withSidecars(ctx, s, vs, multi, func(r *repoCore) error {
 		return r.insertBatches(ctx, verb, s, cols, vs, u, batchSize)
 	})
@@ -575,13 +575,17 @@ func batchElement(verb string, i int) string { return fmt.Sprintf("%s: element %
 // that puts the recorded values back, undoing the keys read back from rows a
 // rolled-back transaction removed. It returns nil when s has no such key.
 func snapshotKeys(s *Schema, vs []reflect.Value) func() {
-	if s.PK == nil || !s.PK.AutoIncrement && !s.PK.OmitZero {
+	key := s.generatedKey()
+	if key == nil && s.PK != nil && s.PK.OmitZero {
+		key = s.PK
+	}
+	if key == nil {
 		return nil
 	}
 	fields := make([]reflect.Value, 0, len(vs))
 	saved := make([]reflect.Value, 0, len(vs))
 	for _, v := range vs {
-		fv, err := v.FieldByIndexErr(s.PK.Index)
+		fv, err := v.FieldByIndexErr(key.Index)
 		if err != nil {
 			continue // the key sits in a nil embedded pointer
 		}

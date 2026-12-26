@@ -55,7 +55,8 @@ const (
 	FeatJSON
 	// FeatArray: native array column type (Postgres).
 	FeatArray
-	// FeatIdentity: IDENTITY/SERIAL/AUTO_INCREMENT autoincrement.
+	// FeatIdentity: IDENTITY/SERIAL/AUTO_INCREMENT autoincrement, of any one column of a
+	// table, so also of a part of a composite primary key.
 	FeatIdentity
 	// FeatLastInsertID: driver returns a usable LastInsertId (SQLite, MySQL).
 	FeatLastInsertID

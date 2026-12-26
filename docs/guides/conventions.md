@@ -57,7 +57,7 @@ A field that is the key only by its `id` name joins a key another field declares
 
 The `ID` of a [struct embedded with a prefix](declaring-models.md#embedded-structs) isn't named `id` in the model's table, so beside any other key it is an ordinary column: `ID int64` beside ``Author Author `orm:"embedded,embeddedprefix:author_"` `` keys the table on `id` alone. Tag that field `pk` to have it in the key. It is the key by its name only in a model that has no other.
 
-A composite key is never auto-increment: its parts are yours to assign. `Schema.PK` is the single-key convenience (nil for a composite key); `Schema.PKs` is always the full, ordered list.
+The parts of a composite key are yours to assign, whatever their types, except one that is tagged `autoincrement`, which the database [generates when it isn't set](composite-keys.md#a-part-the-database-generates). `Schema.PK` is the single-key convenience (nil for a composite key); `Schema.PKs` is always the full, ordered list.
 
 ### Setting the key of a new row
 
