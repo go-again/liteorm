@@ -8,9 +8,9 @@ require (
 	gorm.io/gorm v1.31.2
 	gorm.io/plugin/optimisticlock v1.1.3
 	gosqlite.org/gorm v0.17.0
-	liteorm.org v0.16.0
-	liteorm.org/dialect/postgres v0.16.0
-	liteorm.org/dialect/sqlite v0.16.0
+	liteorm.org v0.17.0
+	liteorm.org/dialect/postgres v0.17.0
+	liteorm.org/dialect/sqlite v0.17.0
 )
 
 require (

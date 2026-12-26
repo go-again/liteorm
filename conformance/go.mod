@@ -7,12 +7,12 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/microsoft/go-mssqldb v1.12.0
 	gosqlite.org v0.17.0
-	liteorm.org v0.16.0
-	liteorm.org/dialect/mssql v0.16.0
-	liteorm.org/dialect/mysql v0.16.0
-	liteorm.org/dialect/postgres v0.16.0
-	liteorm.org/dialect/sqlite v0.16.0
-	liteorm.org/gen v0.16.0
+	liteorm.org v0.17.0
+	liteorm.org/dialect/mssql v0.17.0
+	liteorm.org/dialect/mysql v0.17.0
+	liteorm.org/dialect/postgres v0.17.0
+	liteorm.org/dialect/sqlite v0.17.0
+	liteorm.org/gen v0.17.0
 )
 
 require (
