@@ -710,6 +710,9 @@ type boolScanner struct {
 	nulls nullRule
 }
 
+// ScansItself marks b as a typedarg.OwnScanner.
+func (boolScanner) ScansItself() {}
+
 func (b boolScanner) Scan(src any) error {
 	if src == nil {
 		if b.nulls.take(b.v) {

@@ -6,22 +6,30 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
+
+	"liteorm.org/internal/typedarg"
 )
 
 // scanGuards keeps a panic of the caller's code, a Scanner or a codec, from passing through
 // Rows.Scan of database/sql. That one doesn't give back the lock it scans under then, and
 // Close, which the unwinding calls next, waits for it for good.
 type scanGuards struct {
-	dest     []any // what Rows.Scan gets
-	guards   []scanGuard
+	cols     []guardedType
+	dest     []any       // what Rows.Scan gets, when a column needs a guard
+	guards   []scanGuard // of the columns that need one
 	panicked bool
 	value    any // of the panic
 }
 
+// guardedType says whether the destination of a column, of the type typ, needs a guard.
+type guardedType struct {
+	typ  reflect.Type
+	need bool
+}
+
 // scanGuard is the destination of one column.
 type scanGuard struct {
-	typ  reflect.Type // of the destination that needed was found for
-	need bool
 	done bool // it has the value of the current row
 	dest any
 	all  *scanGuards
@@ -34,17 +42,28 @@ var errScanPanicked = errors.New("liteorm: a scan destination panicked")
 // caller's code that have their value: a Scan method may add to what it holds.
 func (r *rowsAdapter) scanRow(dest []any, again bool) error {
 	g := &r.guards
-	if len(g.guards) != len(dest) {
+	if len(g.cols) != len(dest) {
+		g.cols, g.guards = make([]guardedType, len(dest)), nil
+	}
+	some := false
+	for i, d := range dest {
+		c := &g.cols[i]
+		if t := reflect.TypeOf(d); t != c.typ {
+			c.typ, c.need = t, runsCallersCode(t)
+		}
+		some = some || c.need
+	}
+	if !some {
+		return r.closed(r.rows.Scan(dest...))
+	}
+	if g.guards == nil {
 		g.dest, g.guards = make([]any, len(dest)), make([]scanGuard, len(dest))
 	}
 	for i, d := range dest {
 		c := &g.guards[i]
-		if t := reflect.TypeOf(d); c.all == nil || t != c.typ {
-			c.typ, c.need, c.all = t, runsCallersCode(t), g
-		}
 		c.done = c.done && again
-		if g.dest[i] = d; c.need {
-			c.dest, g.dest[i] = d, c
+		if g.dest[i] = d; g.cols[i].need {
+			c.dest, c.all, g.dest[i] = d, g, c
 		}
 	}
 	err := r.rows.Scan(g.dest...)
@@ -71,15 +90,31 @@ func (r *rowsAdapter) closed(err error) error {
 // runsCallersCode reports whether database/sql calls a Scan method of the program for a
 // destination of the type t: its own, or one behind the pointers it allocates.
 func runsCallersCode(t reflect.Type) bool {
-	for ; t != nil && t.Kind() == reflect.Pointer; t = t.Elem() {
+	if t == nil {
+		return false
+	}
+	if runs, ok := callersCode.Load(t); ok {
+		return runs.(bool)
+	}
+	runs := scansItself(t)
+	callersCode.Store(t, runs)
+	return runs
+}
+
+var callersCode sync.Map // of what runsCallersCode returned, by reflect.Type
+
+func scansItself(t reflect.Type) bool {
+	for ; t.Kind() == reflect.Pointer; t = t.Elem() {
 		if t.Implements(scannerType) {
 			// sql.Null[T] may hold a Scanner; the others, like sql.NullString, don't.
 			e := t.Elem()
 			return e.PkgPath() != "database/sql" || strings.Contains(e.Name(), "[")
 		}
 	}
-	return t != nil && t.Implements(scannerType)
+	return t.Implements(scannerType) && !t.Implements(ownScannerType)
 }
+
+var ownScannerType = reflect.TypeFor[typedarg.OwnScanner]()
 
 func (g *scanGuard) Scan(src any) (err error) {
 	if g.done {
