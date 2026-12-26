@@ -125,11 +125,23 @@ func (c *Conn) PrepareContext(ctx context.Context, query string) (driver.Stmt, e
 }
 
 func (c *Conn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	return c.inner.(driver.ExecerContext).ExecContext(ctx, query, args)
+	return c.inner.(driver.ExecerContext).ExecContext(ctx, query, wireArgs(args))
 }
 
 func (c *Conn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	return c.inner.(driver.QueryerContext).QueryContext(ctx, query, args)
+	return c.inner.(driver.QueryerContext).QueryContext(ctx, query, wireArgs(args))
+}
+
+// wireArgs returns args as they arrive over the wire, which knows no nil byte slice: one is
+// an empty blob on the server.
+func wireArgs(args []driver.NamedValue) []driver.NamedValue {
+	args = slices.Clone(args)
+	for i, a := range args {
+		if b, ok := a.Value.([]byte); ok && b == nil {
+			args[i].Value = []byte{}
+		}
+	}
+	return args
 }
 
 func (c *Conn) CheckNamedValue(nv *driver.NamedValue) error {

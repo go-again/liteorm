@@ -49,8 +49,12 @@ func WrapDB(db *sql.DB, opts ...liteorm.Option) *liteorm.DB {
 var errRemoteReadOnly = unsupported.Mark(errors.New("sqlite: read-only transactions are not supported on a remote session"))
 
 // remoteConfig adapts a remote session: its transactions begin as database/sql
-// ones, after checkRemoteTx, and times are bound as on a local database.
-var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Check: checkRemoteTx, Args: bindTimes, HoldsTime: holdsTime, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: txEnded, Volatile: inMemory}
+// ones, after checkRemoteTx, and arguments are stored as on a local database.
+var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Check: checkRemoteTx, Args: bindRemote, HoldsTime: holdsTime, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: txEnded, Volatile: inMemory}
+
+// bindRemote binds times as a local database does, and a nil byte slice as NULL: the quicSQL
+// driver sends one as an empty blob.
+func bindRemote(args []any) []any { return sqladapter.NullNilBytes(bindTimes(args)) }
 
 // checkRemoteTx refuses transaction options a remote session cannot honour.
 func checkRemoteTx(o liteorm.TxOptions) error {
