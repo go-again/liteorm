@@ -111,7 +111,7 @@ err = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 3}, func(tx *li
 
 `liteorm.TransactionValue(ctx, db, func(tx *liteorm.BoundTx) (R, error) {…}) (R, error)` and `liteorm.TransactionRetryValue` are the same helpers for a function that returns a value: you get it once the transaction has committed, and the zero `R` with any error.
 
-All four forms take a `liteorm.TxOptions` as a last argument (`liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable}`), and a `*BoundTx` in place of the `*DB` (parameter type `liteorm.Transactor`, a `Session` that can also begin a transaction, so a function that takes one runs statements on it as well): the function then runs in a savepoint, options are an error, and a retry form runs it once, since only the outermost transaction can be retried.
+All four forms take a `liteorm.TxOptions` as a last argument (`liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable}`), and a `*BoundTx` in place of the `*DB` (parameter type `liteorm.Transactor`, a `Session` with `QueryRowContext` that can also begin a transaction, so a function that takes one runs statements on it as well): the function then runs in a savepoint, options are an error, and a retry form runs it once, since only the outermost transaction can be retried.
 
 Or drive it by hand:
 
@@ -137,7 +137,7 @@ Other code in the same transaction (sqlc, a job queue, another ORM): lend LiteOR
 
 ## One row of raw SQL
 
-`QueryRowContext` on a `*liteorm.DB` or `*liteorm.BoundTx` works like `database/sql`'s: errors wait for `Scan`, which returns `liteorm.ErrNoRows` when there is no row. The SQL is sent as written, so use the backend's placeholders (`?` on SQLite and MySQL, `$1` on Postgres, `@p1` on SQL Server).
+`QueryRowContext` on a `*liteorm.DB`, `*liteorm.BoundTx` or `liteorm.Transactor` works like `database/sql`'s: errors wait for `Scan`, which returns `liteorm.ErrNoRows` when there is no row. The SQL is sent as written, so use the backend's placeholders (`?` on SQLite and MySQL, `$1` on Postgres, `@p1` on SQL Server).
 
 ```go
 var n int64

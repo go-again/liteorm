@@ -96,6 +96,10 @@ func TestGoMigrations(t *testing.T) {
 				if err := gmUsers(ctx, db); err != nil { // again, which changes nothing
 					return err
 				}
+				var n int64
+				if err := db.QueryRowContext(ctx, "SELECT count(*) FROM gm_users").Scan(&n); err != nil || n != 0 {
+					return fmt.Errorf("%d users, %w", n, err)
+				}
 				users := orm.NewRepo[gmUser](db)
 				if isNew, err := users.CreateIfAbsent(ctx, &gmUser{ID: 1, Name: "a"}, "id"); err != nil || !isNew {
 					return fmt.Errorf("CreateIfAbsent = %v, %w", isNew, err)
