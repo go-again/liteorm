@@ -109,6 +109,39 @@ if err != nil {
 
 This branch fires identically on a SQLite `SQLITE_CONSTRAINT_UNIQUE`, a Postgres `23505`, and a MySQL duplicate-key error.
 
+## Finding out which constraint
+
+A table often has several constraints of one kind: is it the email address that is taken, or the user name? `liteorm.ViolationOf(err)` returns a `liteorm.Violation` with the names the database reports, and `false` for an error that is no violation. It finds them however the error is wrapped, also in what `Transaction` returns:
+
+```go
+v, _ := liteorm.ViolationOf(err)
+switch {
+case !liteorm.IsUniqueViolation(err):
+	return err
+case v.Constraint == "ux_users_email" || slices.Contains(v.Columns, "email"): // the second for SQLite
+	return errEmailTaken
+default:
+	return errNameTaken
+}
+```
+
+A field the database doesn't report is empty, and each reports something else:
+
+| Broken | SQLite | Postgres | MySQL | MariaDB | SQL Server |
+|---|---|---|---|---|---|
+| unique constraint or primary key | table, columns | table, constraint | table, constraint | constraint | table, constraint |
+| unique index on an expression | constraint | table, constraint | table, constraint | — | — |
+| foreign key, a row without a parent | nothing | table, constraint | table, constraint, columns | table, constraint, columns | constraint |
+| foreign key, a parent with other rows | nothing | table, constraint | table, constraint, columns | table, constraint, columns | table, constraint, the column if it is one |
+| `NOT NULL` | table, column | table, column | column | column | table, column |
+| `CHECK` | constraint | table, constraint | constraint | table, constraint | table, constraint, the column if it is one |
+
+- `Constraint` is the name of the constraint or of the unique index. A constraint you don't name gets one from the database, so name those you ask for: `uniqueindex:name`, or the [names LiteORM gives](indexes-constraints.md#unique-columns). The primary key is `PRIMARY` on MySQL and MariaDB.
+- `Table` is the table that has the constraint, without its schema. For a parent that can't be deleted it is the table of the rows that refer to it, and in a partitioned table on Postgres it is the partition.
+- A `CHECK` without a name, which is what the [`check` option](indexes-constraints.md) of a field makes, has a name of the server's own on Postgres, MySQL and SQL Server. MariaDB reports the column of such a check, in `Columns`. SQLite writes its expression in the message, which isn't reported, unless it is a single word: then nothing tells it from a name.
+
+Only Postgres sends the names on their own. For the other databases LiteORM reads them from the message of the driver's error, and leaves out what isn't certain: a name with a dot in it where the message writes `table.column` without quotes, and everything when the server's messages are in another language than English. The sentinel is the same there, so treat an empty `Violation` as a violation you know no more about.
+
 ## Detecting not-found
 
 Single-row reads return `liteorm.ErrNoRows` when nothing matches, and so do the repositories' updates and deletes by primary key when no row has the key:

@@ -262,7 +262,9 @@ func normalizeError(err error) error {
 		return err
 	}
 	if me.Number == errConstraintConflict {
-		return sqlerr.Wrap(constraintSentinel(me), err)
+		err = sqlerr.Wrap(constraintSentinel(me), err)
+	} else {
+		err = sqlerr.Classify(sentinelByNumber, me.Number, err)
 	}
-	return sqlerr.Classify(sentinelByNumber, me.Number, err)
+	return sqlerr.WithViolation(err, violationOf(me.Number, me.Message))
 }

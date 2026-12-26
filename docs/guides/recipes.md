@@ -232,6 +232,8 @@ case err != nil:                     return c.JSON(500, ...)
 }
 ```
 
+To say which value is taken, look at the constraint: [`liteorm.ViolationOf`](errors.md#finding-out-which-constraint).
+
 ## See also
 
 - [Cheat sheet](../reference/cheatsheet.md) — the whole surface at a glance.

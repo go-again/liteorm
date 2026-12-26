@@ -1,7 +1,10 @@
 package liteorm
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 )
 
@@ -46,5 +49,39 @@ func TestIsRetryable(t *testing.T) {
 	}
 	if IsRetryable(ErrUnique) || IsRetryable(nil) {
 		t.Error("IsRetryable should not match a non-transient error or nil")
+	}
+}
+
+// reportedError is the error of a backend that says what constraint it is about.
+type reportedError struct {
+	error
+	v Violation
+}
+
+func (e reportedError) Unwrap() error        { return e.error }
+func (e reportedError) Violation() Violation { return e.v }
+
+func TestViolationOf(t *testing.T) {
+	want := Violation{Table: "users", Constraint: "users_email_key", Columns: []string{"email"}}
+	reported := reportedError{fmt.Errorf("%w: duplicate key", ErrUnique), want}
+	for _, err := range []error{
+		reported,
+		fmt.Errorf("create: %w", reported),
+		fmt.Errorf("%w; the last attempt failed: %w", context.Canceled, reported),
+		errors.Join(ErrTransactionLost, reported),
+	} {
+		if got, ok := ViolationOf(err); !ok || !reflect.DeepEqual(got, want) {
+			t.Errorf("%v: %+v, %v; want %+v", err, got, ok, want)
+		}
+	}
+	for _, sentinel := range []error{ErrUnique, ErrForeignKey, ErrNotNull, ErrCheck} {
+		if got, ok := ViolationOf(fmt.Errorf("create: %w", sentinel)); !ok || !reflect.DeepEqual(got, Violation{}) {
+			t.Errorf("%v: %+v, %v; want a violation that says nothing", sentinel, got, ok)
+		}
+	}
+	for _, err := range []error{nil, ErrNoRows, ErrDeadlock, errors.New("boom")} {
+		if got, ok := ViolationOf(err); ok {
+			t.Errorf("%v is no violation, got %+v", err, got)
+		}
 	}
 }

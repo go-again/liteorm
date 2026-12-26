@@ -603,7 +603,10 @@ func normalizeError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var ec interface{ ExtendedCode() int }
+	var ec interface {
+		error
+		ExtendedCode() int
+	}
 	var co interface{ Code() int }
 	var ext int
 	switch {
@@ -615,7 +618,11 @@ func normalizeError(err error) error {
 		return err
 	}
 	if sentinel, ok := sentinelByExtendedCode[ext]; ok {
-		return sqlerr.Wrap(sentinel, err)
+		err = sqlerr.Wrap(sentinel, err)
+		if ec != nil {
+			err = sqlerr.WithViolation(err, violationOf(ext, ec.Error()))
+		}
+		return err
 	}
 	return sqlerr.Classify(sentinelByPrimaryCode, ext&0xff, err)
 }

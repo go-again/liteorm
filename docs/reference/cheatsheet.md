@@ -160,7 +160,7 @@ On Postgres: `postgres.Listen`, `postgres.Notify`, `postgres.Pool` (see [Postgre
 | `orm.ErrAdoptionContended` | `WithPreviousTableNames` while other sessions keep changing the tables |
 | `search.ErrNoIndex` · `lob.ErrNotAllocated` · `postgres.ErrListenerClosed` | a model without a search index · a large object never written · a closed `Listener` |
 
-Test with `errors.Is(err, …)` or the helpers: `liteorm.IsUniqueViolation` · `IsForeignKeyViolation` · `IsNotNullViolation` · `IsCheckViolation` · `IsNoRows` · `IsRetryable` (deadlock/serialization/lock timeout). See [Errors](../guides/errors.md).
+Test with `errors.Is(err, …)` or the helpers: `liteorm.IsUniqueViolation` · `IsForeignKeyViolation` · `IsNotNullViolation` · `IsCheckViolation` · `IsNoRows` · `IsRetryable` (deadlock/serialization/lock timeout). `v, ok := liteorm.ViolationOf(err)` gives the `Table`, `Constraint` and `Columns` of a broken constraint, as far as the database reports them. See [Errors](../guides/errors.md).
 
 ## See also
 

@@ -168,6 +168,8 @@ errors.Is(err, liteorm.ErrUnsupported)    // the backend/dialect can't do this (
 errors.Is(err, liteorm.ErrManagedTransaction) // Commit/Rollback on the tx a Transaction function was given
 ```
 
+Which constraint: `v, ok := liteorm.ViolationOf(err)` (`ok` for any constraint sentinel) has `v.Table`, `v.Constraint`, `v.Columns`, each empty where the database doesn't report it. SQLite reports the columns of a unique constraint, not its name, and nothing for a foreign key; the others report the name. Portable: `v.Constraint == "ux_users_email" || slices.Contains(v.Columns, "email")`. Don't parse the message yourself.
+
 ## SQLite: one writer at a time
 
 `sqlite.Open` turns on WAL, a 5-second busy timeout and foreign keys, and begins read-write transactions with `BEGIN IMMEDIATE`. Readers never wait for the writer; writers queue for the busy timeout, then fail with `liteorm.ErrLockTimeout`. Keep write transactions short, don't call the network inside one, begin long reads with `db.BeginTx(ctx, liteorm.TxOptions{ReadOnly: true})`, and wrap contended writes in `TransactionRetry`. Inside a transaction, run everything on the `tx`: a write through `db` there waits for the transaction's own lock.

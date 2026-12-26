@@ -699,7 +699,7 @@ func normalizeError(err error) error {
 		return sqlerr.Wrap(sql.ErrTxDone, err)
 	}
 	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
-		return sqlerr.Classify(sentinelByState, pg.Code, err)
+		return sqlerr.WithViolation(sqlerr.Classify(sentinelByState, pg.Code, err), violationOf(pg))
 	}
 	return err
 }

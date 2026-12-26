@@ -142,7 +142,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 - **The owner id of a polymorphic relation has the type of the owner's key.** With `OwnerID string` and an integer key gorm makes the column a number; LiteORM returns an error. Declare `OwnerID` with the key's type.
 - **`autoIncrement` outside the key.** An insert stores a value that is set and leaves 0 to the database, as with gorm. Two things differ. A full `Update` or `Save` doesn't write a 0, which gorm's `Save` does, and on SQL Server, which can't change such a column, they leave it out. On SQLite, which generates nothing but the primary key, an insert that doesn't set the field is an error. See [a counter outside the key](conventions.md#a-counter-outside-the-key).
 - **Two fields on one column.** gorm uses the least nested one and never stores the other. LiteORM does the same when Go itself hides the other, a field of the same name in an anonymously embedded struct, and reports an error naming both fields otherwise.
-- **Normalized errors.** Constraint and not-found errors map to portable sentinels (`liteorm.ErrUnique`, `ErrNoRows` — which *is* `sql.ErrNoRows`); test with `errors.Is` or the [`Is…` helpers](errors.md).
+- **Normalized errors.** Constraint and not-found errors map to portable sentinels (`liteorm.ErrUnique`, `ErrNoRows` — which *is* `sql.ErrNoRows`); test with `errors.Is` or the [`Is…` helpers](errors.md). There is no `TranslateError` to turn on, and the driver's error stays in the chain. The constraint's name, for which gorm code reads the driver's error or its text, is in [`liteorm.ViolationOf(err)`](errors.md#finding-out-which-constraint).
 
 ### Transactions
 
