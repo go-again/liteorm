@@ -22,7 +22,11 @@ import (
 // ReturningChanges (each changed row before and after).
 //
 // It writes the columns you Set and no other: no autoupdatetime column is stamped.
-type UpdateBuilder[T any] struct {
+type UpdateBuilder[T any] struct{ core updateCore }
+
+// updateCore is an UpdateBuilder without its row type (see selectCore).
+type updateCore struct {
+	model        reflect.Type
 	sess         liteorm.Session
 	up           sqlgen.Update
 	set          []Assignment
@@ -33,7 +37,8 @@ type UpdateBuilder[T any] struct {
 
 // Update starts an UPDATE over T's table.
 func Update[T any](sess liteorm.Session) *UpdateBuilder[T] {
-	return &UpdateBuilder[T]{sess: sess, up: sqlgen.Update{Table: tableName[T]()}, buildErr: scan.ModelError[T](sess.Dialect())}
+	t := reflect.TypeFor[T]()
+	return &UpdateBuilder[T]{updateCore{model: t, sess: sess, up: sqlgen.Update{Table: scan.TableNameOf(t)}, buildErr: scan.ModelErrorOf(t, sess.Dialect())}}
 }
 
 // Set adds column assignments, each built from a typed column:
@@ -48,19 +53,19 @@ func Update[T any](sess liteorm.Session) *UpdateBuilder[T] {
 //
 //	Set(query.Col[string]("code").Unvalidated().To("new"))
 func (u *UpdateBuilder[T]) Set(assignments ...Assignment) *UpdateBuilder[T] {
-	u.set = append(u.set, assignments...)
+	appendAll(&u.core.set, assignments)
 	return u
 }
 
 // Where adds a raw AND-joined predicate fragment ("?" markers bound by args).
 func (u *UpdateBuilder[T]) Where(frag string, args ...any) *UpdateBuilder[T] {
-	u.up.Where = append(u.up.Where, sqlgen.Expr{SQL: frag, Args: args, Raw: true})
+	appendRaw(&u.core.up.Where, frag, args)
 	return u
 }
 
 // Filter adds typed, column-validated predicates (AND-joined).
 func (u *UpdateBuilder[T]) Filter(preds ...Predicate) *UpdateBuilder[T] {
-	u.preds = append(u.preds, preds...)
+	appendAll(&u.core.preds, preds)
 	return u
 }
 
@@ -70,12 +75,16 @@ func (u *UpdateBuilder[T]) Filter(preds ...Predicate) *UpdateBuilder[T] {
 // FeatUpdateFrom (Postgres / SQLite / SQL Server; MySQL uses UPDATE … JOIN and
 // raises a clear build error).
 func (u *UpdateBuilder[T]) From(source string, args ...any) *UpdateBuilder[T] {
-	u.up.From = &sqlgen.Expr{SQL: source, Args: args, Raw: true}
-	u.requiredFeat |= dialect.FeatUpdateFrom
+	u.core.from(source, args)
 	return u
 }
 
-func (u *UpdateBuilder[T]) resolved() (sqlgen.Update, error) {
+func (u *updateCore) from(source string, args []any) {
+	u.up.From = &sqlgen.Expr{SQL: source, Args: args, Raw: true}
+	u.requiredFeat |= dialect.FeatUpdateFrom
+}
+
+func (u *updateCore) resolved() (sqlgen.Update, error) {
 	up := u.up
 	if u.buildErr != nil {
 		return up, u.buildErr
@@ -84,7 +93,7 @@ func (u *UpdateBuilder[T]) resolved() (sqlgen.Update, error) {
 	if err := gateFeatures(u.requiredFeat, d); err != nil {
 		return up, err
 	}
-	fields := scan.FieldsOf[T]()
+	fields := scan.FieldsOfType(u.model)
 	up.Set = make([]sqlgen.SetClause, len(u.set))
 	for i := range u.set {
 		var err error
@@ -95,12 +104,12 @@ func (u *UpdateBuilder[T]) resolved() (sqlgen.Update, error) {
 			return up, err
 		}
 	}
-	where, err := renderPreds(reflect.TypeFor[T](), u.up.Where, u.preds, up.Table, fields, d)
+	where, err := renderPreds(u.model, u.up.Where, u.preds, up.Table, fields, d)
 	if err != nil {
 		return up, err
 	}
 	up.Where = where
-	if err := requireWhere(reflect.TypeFor[T](), "UPDATE", u.up.Where, u.preds, d); err != nil {
+	if err := requireWhere(u.model, "UPDATE", u.up.Where, u.preds, d); err != nil {
 		return up, err
 	}
 	return up, nil
@@ -128,21 +137,21 @@ func checkUpdatable(col colRef, table string, fields scan.Fields) error {
 
 // statement resolves the UPDATE; with returning it reads back the columns a
 // SELECT of T reads.
-func (u *UpdateBuilder[T]) statement(d dialect.Dialect, returning bool) (stmt, error) {
+func (u *updateCore) statement(d dialect.Dialect, returning bool) (stmt, error) {
 	up, err := u.resolved()
 	if err != nil {
 		return nil, err
 	}
 	if returning {
-		up.Returning = scan.ReadColumns[T]()
-		up.ReturningTypes = outputTypes[T](d, up.Returning)
+		up.Returning = scan.ReadColumnsOf(u.model)
+		up.ReturningTypes = outputTypes(d, u.model, up.Returning)
 	}
 	return up, nil
 }
 
 // Exec runs the UPDATE and returns the number of rows affected.
 func (u *UpdateBuilder[T]) Exec(ctx context.Context) (int64, error) {
-	return execBuilt(ctx, u.sess, u)
+	return execBuilt(ctx, u.core.sess, &u.core)
 }
 
 // Returning runs the UPDATE and returns the changed rows as []T via RETURNING
@@ -150,14 +159,18 @@ func (u *UpdateBuilder[T]) Exec(ctx context.Context) (int64, error) {
 // T reads, an empty, non-nil slice when it changed none. It errors on a dialect with
 // neither (MySQL).
 func (u *UpdateBuilder[T]) Returning(ctx context.Context) ([]T, error) {
-	return returningRows[T](ctx, u.sess, u)
+	return returningRows[T](ctx, u.core.model, u.core.sess, &u.core)
 }
 
 // DeleteBuilder builds a multi-row DELETE over T's table — the WHERE-based
 // counterpart to Repo.Delete (which deletes one row by primary key). Correlated
 // deletes are expressed via Where/Filter with a subquery predicate (InQuery /
 // Exists). Returning yields the deleted rows.
-type DeleteBuilder[T any] struct {
+type DeleteBuilder[T any] struct{ core deleteCore }
+
+// deleteCore is a DeleteBuilder without its row type (see selectCore).
+type deleteCore struct {
+	model    reflect.Type
 	sess     liteorm.Session
 	del      sqlgen.Delete
 	preds    []Predicate
@@ -168,33 +181,34 @@ type DeleteBuilder[T any] struct {
 // those of a model with a soft-delete column: orm's Repo.DeleteMatching marks them as
 // deleted instead.
 func Delete[T any](sess liteorm.Session) *DeleteBuilder[T] {
-	return &DeleteBuilder[T]{sess: sess, del: sqlgen.Delete{Table: tableName[T]()}, buildErr: scan.ModelError[T](sess.Dialect())}
+	t := reflect.TypeFor[T]()
+	return &DeleteBuilder[T]{deleteCore{model: t, sess: sess, del: sqlgen.Delete{Table: scan.TableNameOf(t)}, buildErr: scan.ModelErrorOf(t, sess.Dialect())}}
 }
 
 // Where adds a raw AND-joined predicate fragment ("?" markers bound by args).
 func (b *DeleteBuilder[T]) Where(frag string, args ...any) *DeleteBuilder[T] {
-	b.del.Where = append(b.del.Where, sqlgen.Expr{SQL: frag, Args: args, Raw: true})
+	appendRaw(&b.core.del.Where, frag, args)
 	return b
 }
 
 // Filter adds typed, column-validated predicates (AND-joined).
 func (b *DeleteBuilder[T]) Filter(preds ...Predicate) *DeleteBuilder[T] {
-	b.preds = append(b.preds, preds...)
+	appendAll(&b.core.preds, preds)
 	return b
 }
 
-func (b *DeleteBuilder[T]) resolved() (sqlgen.Delete, error) {
+func (b *deleteCore) resolved() (sqlgen.Delete, error) {
 	del := b.del
 	if b.buildErr != nil {
 		return del, b.buildErr
 	}
 	d := b.sess.Dialect()
-	where, err := renderPreds(reflect.TypeFor[T](), b.del.Where, b.preds, b.del.Table, scan.FieldsOf[T](), d)
+	where, err := renderPreds(b.model, b.del.Where, b.preds, b.del.Table, scan.FieldsOfType(b.model), d)
 	if err != nil {
 		return del, err
 	}
 	del.Where = where
-	if err := requireWhere(reflect.TypeFor[T](), "DELETE", b.del.Where, b.preds, d); err != nil {
+	if err := requireWhere(b.model, "DELETE", b.del.Where, b.preds, d); err != nil {
 		return del, err
 	}
 	return del, nil
@@ -202,21 +216,21 @@ func (b *DeleteBuilder[T]) resolved() (sqlgen.Delete, error) {
 
 // statement resolves the DELETE; with returning it reads back the columns a
 // SELECT of T reads.
-func (b *DeleteBuilder[T]) statement(d dialect.Dialect, returning bool) (stmt, error) {
+func (b *deleteCore) statement(d dialect.Dialect, returning bool) (stmt, error) {
 	del, err := b.resolved()
 	if err != nil {
 		return nil, err
 	}
 	if returning {
-		del.Returning = scan.ReadColumns[T]()
-		del.ReturningTypes = outputTypes[T](d, del.Returning)
+		del.Returning = scan.ReadColumnsOf(b.model)
+		del.ReturningTypes = outputTypes(d, b.model, del.Returning)
 	}
 	return del, nil
 }
 
 // Exec runs the DELETE and returns the number of rows affected.
 func (b *DeleteBuilder[T]) Exec(ctx context.Context) (int64, error) {
-	return execBuilt(ctx, b.sess, b)
+	return execBuilt(ctx, b.core.sess, &b.core)
 }
 
 // Returning runs the DELETE and returns the deleted rows as []T via RETURNING
@@ -224,7 +238,7 @@ func (b *DeleteBuilder[T]) Exec(ctx context.Context) (int64, error) {
 // T reads, an empty, non-nil slice when it deleted none. It errors on a dialect with
 // neither.
 func (b *DeleteBuilder[T]) Returning(ctx context.Context) ([]T, error) {
-	return returningRows[T](ctx, b.sess, b)
+	return returningRows[T](ctx, b.core.model, b.core.sess, &b.core)
 }
 
 // stmt is a statement model that renders for a dialect (sqlgen.Update,
@@ -233,7 +247,7 @@ type stmt interface {
 	Build(d dialect.Dialect) (string, []any, error)
 }
 
-// writeBuilder is a WHERE-scoped write builder (UpdateBuilder, DeleteBuilder):
+// writeBuilder is a WHERE-scoped write builder (updateCore, deleteCore):
 // it resolves to a statement, reading back the written rows when returning.
 type writeBuilder interface {
 	statement(d dialect.Dialect, returning bool) (stmt, error)
@@ -253,27 +267,33 @@ func execBuilt(ctx context.Context, sess liteorm.Session, w writeBuilder) (int64
 	return execAffected(ctx, sess, q, args)
 }
 
-// returningRows resolves w with its written rows read back, runs it, and scans
+// returningRows resolves w, a write of the model, with its written rows read back, runs it, and scans
 // the rows into []T. It errors on a dialect that cannot return rows from a
 // write.
-func returningRows[T any](ctx context.Context, sess liteorm.Session, w writeBuilder) ([]T, error) {
-	d := sess.Dialect()
-	if err := checkReturning(d); err != nil {
-		return nil, err
-	}
-	st, err := w.statement(d, true)
-	if err != nil {
-		return nil, err
-	}
-	q, args, err := st.Build(d)
-	if err != nil {
-		return nil, err
-	}
+func returningRows[T any](ctx context.Context, model reflect.Type, sess liteorm.Session, w writeBuilder) ([]T, error) {
 	out := []T{}
-	if err := rowsInto(ctx, sess, &out, q, args); err != nil {
+	if err := returningInto(ctx, model, sess, w, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// returningInto is returningRows into the slice of the model that out points to.
+func returningInto(ctx context.Context, model reflect.Type, sess liteorm.Session, w writeBuilder, out any) error {
+	scan.MustBeModel(model, reflect.TypeOf(out).Elem().Elem())
+	d := sess.Dialect()
+	if err := checkReturning(d); err != nil {
+		return err
+	}
+	st, err := w.statement(d, true)
+	if err != nil {
+		return err
+	}
+	q, args, err := st.Build(d)
+	if err != nil {
+		return err
+	}
+	return rowsInto(ctx, sess, out, q, args)
 }
 
 // ErrUnfilteredWrite is wrapped by the error an UPDATE or DELETE builder, or
@@ -372,15 +392,15 @@ func (unfilteredWriteError) Unwrap() error { return ErrUnfilteredWrite }
 // characters of a column whose collation is not the database's. Any other field
 // gets the type for the Go type of its stored value (its codec's storage type,
 // for a field with a codec). It returns nil on other dialects.
-func outputTypes[T any](d dialect.Dialect, cols []string) []string {
+func outputTypes(d dialect.Dialect, t reflect.Type, cols []string) []string {
 	if !d.Features().Has(dialect.FeatOutput) {
 		return nil
 	}
 	types := make([]string, len(cols))
 	for i, col := range cols {
-		goType, sqlType, ok := scan.StorageType[T](d, col)
+		goType, sqlType, ok := scan.StorageTypeOf(d, t, col)
 		switch {
-		case scan.ArgKind[T](d, col) == typedarg.VarChar:
+		case scan.ArgKindOf(d, t, col) == typedarg.VarChar:
 			types[i] = sqlgen.OutputColumnType(d, "string")
 		case sqlType != "":
 			types[i] = sqlType

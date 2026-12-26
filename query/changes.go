@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"reflect"
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
@@ -24,28 +25,34 @@ type Change[T any] struct {
 // liteorm.ErrUnsupported and runs nothing: there, read the rows with a locking
 // Select and update them in one transaction.
 func (u *UpdateBuilder[T]) ReturningChanges(ctx context.Context) ([]Change[T], error) {
-	d := u.sess.Dialect()
-	if err := gateFeatures(dialect.FeatReturningOld, d); err != nil {
-		return nil, err
-	}
-	up, err := u.resolved()
-	if err != nil {
-		return nil, err
-	}
-	up.Changes = true
-	up.Returning = scan.ReadColumns[T]()
-	up.ReturningTypes = outputTypes[T](d, up.Returning)
-	q, args, err := up.Build(d)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := u.sess.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
 	out := []Change[T]{}
-	if err := scan.PairsInto(rows, &out, scan.ModeFor(u.sess, scan.CheckExact)); err != nil {
+	if err := u.core.returningChanges(ctx, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// returningChanges is ReturningChanges into the slice of Changes that out points to.
+func (u *updateCore) returningChanges(ctx context.Context, out any) error {
+	scan.MustBeModel(u.model, reflect.TypeOf(out).Elem().Elem().Field(0).Type)
+	d := u.sess.Dialect()
+	if err := gateFeatures(dialect.FeatReturningOld, d); err != nil {
+		return err
+	}
+	up, err := u.resolved()
+	if err != nil {
+		return err
+	}
+	up.Changes = true
+	up.Returning = scan.ReadColumnsOf(u.model)
+	up.ReturningTypes = outputTypes(d, u.model, up.Returning)
+	q, args, err := up.Build(d)
+	if err != nil {
+		return err
+	}
+	rows, err := u.sess.QueryContext(ctx, q, args...)
+	if err != nil {
+		return err
+	}
+	return scan.PairsInto(rows, out, scan.ModeFor(u.sess, scan.CheckExact))
 }

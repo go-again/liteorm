@@ -14,12 +14,18 @@ import (
 )
 
 // Repo is a typed repository for CRUD over T against a liteorm.Session.
-type Repo[T any] struct {
-	sess liteorm.Session
+type Repo[T any] struct{ core repoCore }
+
+// repoCore is a Repo without its type, which it knows at runtime only (see selectCore).
+type repoCore struct {
+	model reflect.Type
+	sess  liteorm.Session
 }
 
 // NewRepo constructs a Repo[T] bound to sess (a *DB or a transaction).
-func NewRepo[T any](sess liteorm.Session) *Repo[T] { return &Repo[T]{sess: sess} }
+func NewRepo[T any](sess liteorm.Session) *Repo[T] {
+	return &Repo[T]{repoCore{reflect.TypeFor[T](), sess}}
+}
 
 // Insert inserts v, reading the generated primary key back via RETURNING (or a
 // plain exec where the dialect lacks it). v is updated in place on RETURNING.
@@ -28,16 +34,21 @@ func NewRepo[T any](sess liteorm.Session) *Repo[T] { return &Repo[T]{sess: sess}
 // permissions exclude creates (orm readonly, gorm -> or <-:false, update-only
 // <-:update), which the database fills with its default.
 func (r *Repo[T]) Insert(ctx context.Context, v *T) error {
-	if err := nilModel("Insert", v); err != nil {
+	return r.core.insert(ctx, v)
+}
+
+func (r repoCore) insert(ctx context.Context, v any) error {
+	rv, err := r.structOf("Insert", v)
+	if err != nil {
 		return err
 	}
-	cols := scan.CreateColumns[T]()
-	row, err := scan.EncodeValues(r.sess.Dialect(), v, cols)
+	cols := scan.CreateColumnsOf(r.model)
+	row, err := scan.EncodeValuesOf(r.sess.Dialect(), rv, cols)
 	if err != nil {
 		return err
 	}
 	ins := sqlgen.Insert{
-		Table:   tableName[T](),
+		Table:   scan.TableNameOf(r.model),
 		Columns: cols,
 		Rows:    [][]any{row},
 	}
@@ -55,16 +66,21 @@ func (r *Repo[T]) Insert(ctx context.Context, v *T) error {
 // the rows behind. On a transaction session the statements run in that
 // transaction, and the caller decides whether to commit what went in.
 func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
-	if len(vs) == 0 {
+	return r.core.insertMany(ctx, reflect.ValueOf(vs))
+}
+
+func (r repoCore) insertMany(ctx context.Context, vs reflect.Value) error {
+	if vs.Len() == 0 {
 		return nil
 	}
-	if err := scan.ModelError[T](r.sess.Dialect()); err != nil {
+	scan.MustBeModel(r.model, vs.Type().Elem())
+	if err := scan.ModelErrorOf(r.model, r.sess.Dialect()); err != nil {
 		return err
 	}
-	cols := scan.CreateColumns[T]()
-	table := tableName[T]()
+	cols := scan.CreateColumnsOf(r.model)
+	table := scan.TableNameOf(r.model)
 	if bi, ok := bulkInserter(r.sess); ok && len(cols) > 0 {
-		_, err := bi.CopyFrom(ctx, table, cols, &sliceRowSource[T]{d: r.sess.Dialect(), vs: vs, cols: cols})
+		_, err := bi.CopyFrom(ctx, table, cols, &sliceRowSource{d: r.sess.Dialect(), vs: vs, cols: cols})
 		return err
 	}
 	return r.insertRows(ctx, sqlgen.Insert{Table: table, Columns: cols}, vs)
@@ -73,12 +89,12 @@ func (r *Repo[T]) InsertMany(ctx context.Context, vs []T) error {
 // insertRows runs ins for the rows vs in multi-row statements, each bounded to stay
 // under the dialect's insert limits. On a *liteorm.DB several statements run in one
 // transaction.
-func (r *Repo[T]) insertRows(ctx context.Context, ins sqlgen.Insert, vs []T) error {
-	maxRows := sqlgen.RowsPerInsert(r.sess.Dialect(), 0, len(vs), len(ins.Columns))
+func (r repoCore) insertRows(ctx context.Context, ins sqlgen.Insert, vs reflect.Value) error {
+	maxRows := sqlgen.RowsPerInsert(r.sess.Dialect(), 0, vs.Len(), len(ins.Columns))
 	if len(ins.Columns) == 0 {
 		maxRows = 1 // an INSERT of defaults writes one row
 	}
-	if db, ok := r.sess.(*liteorm.DB); ok && len(vs) > maxRows {
+	if db, ok := r.sess.(*liteorm.DB); ok && vs.Len() > maxRows {
 		return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 			return insertChunks(ctx, tx, ins, vs, maxRows)
 		})
@@ -88,12 +104,12 @@ func (r *Repo[T]) insertRows(ctx context.Context, ins sqlgen.Insert, vs []T) err
 
 // insertChunks runs ins for the rows vs, one multi-row statement per maxRows of
 // them, in order, stopping at the first error.
-func insertChunks[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, vs []T, maxRows int) error {
-	for start := 0; start < len(vs); start += maxRows {
-		end := min(start+maxRows, len(vs))
+func insertChunks(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, vs reflect.Value, maxRows int) error {
+	for start := 0; start < vs.Len(); start += maxRows {
+		end := min(start+maxRows, vs.Len())
 		rows := make([][]any, 0, end-start)
 		for i := start; i < end; i++ {
-			row, err := scan.EncodeValues(sess.Dialect(), &vs[i], ins.Columns)
+			row, err := scan.EncodeValuesOf(sess.Dialect(), vs.Index(i), ins.Columns)
 			if err != nil {
 				return err
 			}
@@ -122,18 +138,18 @@ func bulkInserter(sess liteorm.Session) (liteorm.BulkInserter, bool) {
 	return nil, false
 }
 
-type sliceRowSource[T any] struct {
+type sliceRowSource struct {
 	d    dialect.Dialect
-	vs   []T
+	vs   reflect.Value // a slice of the model
 	cols []string
 	i    int
 }
 
-func (s *sliceRowSource[T]) Next() bool { s.i++; return s.i <= len(s.vs) }
-func (s *sliceRowSource[T]) Values() ([]any, error) {
-	return scan.EncodeValues(s.d, &s.vs[s.i-1], s.cols)
+func (s *sliceRowSource) Next() bool { s.i++; return s.i <= s.vs.Len() }
+func (s *sliceRowSource) Values() ([]any, error) {
+	return scan.EncodeValuesOf(s.d, s.vs.Index(s.i-1), s.cols)
 }
-func (s *sliceRowSource[T]) Err() error { return nil }
+func (s *sliceRowSource) Err() error { return nil }
 
 // Upsert inserts v or, on conflict with oc.Columns, updates oc.Update. It
 // inserts the columns Insert writes; the default update list is every inserted
@@ -156,14 +172,19 @@ func (s *sliceRowSource[T]) Err() error { return nil }
 // oc.Set assigns what isn't the proposed value of a column, such as a counter that
 // grows by it.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
-	if err := nilModel("Upsert", v); err != nil {
+	return r.core.upsertOne(ctx, v, oc)
+}
+
+func (r repoCore) upsertOne(ctx context.Context, v any, oc OnConflictSpec) error {
+	rv, err := r.structOf("Upsert", v)
+	if err != nil {
 		return err
 	}
 	ins, err := r.upsert(oc)
 	if err != nil {
 		return err
 	}
-	row, err := scan.EncodeValues(r.sess.Dialect(), v, ins.Columns)
+	row, err := scan.EncodeValuesOf(r.sess.Dialect(), rv, ins.Columns)
 	if err != nil {
 		return err
 	}
@@ -187,19 +208,24 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
 //
 // When the row is there, nothing is read or changed, and v keeps the key it has.
 func (r *Repo[T]) InsertIfAbsent(ctx context.Context, v *T, conflictColumns ...string) (inserted bool, err error) {
-	if err := nilModel("InsertIfAbsent", v); err != nil {
+	return r.core.insertIfAbsent(ctx, v, conflictColumns)
+}
+
+func (r repoCore) insertIfAbsent(ctx context.Context, v any, conflictColumns []string) (inserted bool, err error) {
+	rv, err := r.structOf("InsertIfAbsent", v)
+	if err != nil {
 		return false, err
 	}
 	ins, err := r.upsert(OnConflict(conflictColumns...).DoNothing())
 	if err != nil {
 		return false, err
 	}
-	row, err := scan.EncodeValues(r.sess.Dialect(), v, ins.Columns)
+	row, err := scan.EncodeValuesOf(r.sess.Dialect(), rv, ins.Columns)
 	if err != nil {
 		return false, err
 	}
 	ins.Rows = [][]any{row}
-	return capture.InsertValueIfAbsent(ctx, r.sess, ins, reflect.ValueOf(v).Elem())
+	return capture.InsertValueIfAbsent(ctx, r.sess, ins, rv)
 }
 
 // UpsertMany upserts vs in bulk, each row as Upsert does, with multi-row
@@ -212,10 +238,15 @@ func (r *Repo[T]) InsertIfAbsent(ctx context.Context, v *T, conflictColumns ...s
 // row twice in a statement, and SQL Server to insert or update it twice, so that
 // even with DoNothing a new row given twice is an error there.
 func (r *Repo[T]) UpsertMany(ctx context.Context, vs []T, oc OnConflictSpec) error {
-	if len(vs) == 0 {
+	return r.core.upsertMany(ctx, reflect.ValueOf(vs), oc)
+}
+
+func (r repoCore) upsertMany(ctx context.Context, vs reflect.Value, oc OnConflictSpec) error {
+	if vs.Len() == 0 {
 		return nil
 	}
-	if err := scan.ModelError[T](r.sess.Dialect()); err != nil {
+	scan.MustBeModel(r.model, vs.Type().Elem())
+	if err := scan.ModelErrorOf(r.model, r.sess.Dialect()); err != nil {
 		return err
 	}
 	ins, err := r.upsert(oc)
@@ -226,20 +257,20 @@ func (r *Repo[T]) UpsertMany(ctx context.Context, vs []T, oc OnConflictSpec) err
 }
 
 // upsert returns the INSERT of the upsert oc, without its rows.
-func (r *Repo[T]) upsert(oc OnConflictSpec) (sqlgen.Insert, error) {
-	cols, table := scan.CreateColumns[T](), tableName[T]()
+func (r repoCore) upsert(oc OnConflictSpec) (sqlgen.Insert, error) {
+	cols, table := scan.CreateColumnsOf(r.model), scan.TableNameOf(r.model)
 	ins := sqlgen.Insert{Table: table, Columns: cols}
-	set, err := conflictSet(oc.Assignments, table, scan.FieldsOf[T](), scan.UpdateColumns[T](), r.sess.Dialect())
+	set, err := conflictSet(oc.Assignments, table, scan.FieldsOfType(r.model), scan.UpdateColumnsOf(r.model), r.sess.Dialect())
 	if err != nil {
 		return ins, err
 	}
 	update := oc.Update
 	if oc.Action == UpsertDoUpdate {
-		updatable := scan.UpdateColumns[T]()
+		updatable := scan.UpdateColumnsOf(r.model)
 		if len(update) == 0 && len(set) == 0 {
-			kept := slices.Concat(oc.Columns, scan.PrimaryKeys[T]())
+			kept := slices.Concat(oc.Columns, scan.PrimaryKeysOf(r.model))
 			update = slices.DeleteFunc(subtract(cols, kept), func(c string) bool { return !slices.Contains(updatable, c) })
-		} else if err := checkUpsertUpdate[T](update, cols, updatable); err != nil {
+		} else if err := checkUpsertUpdate(r.model, update, cols, updatable); err != nil {
 			return ins, err
 		}
 		if len(update)+len(set) == 0 {
@@ -248,7 +279,7 @@ func (r *Repo[T]) upsert(oc OnConflictSpec) (sqlgen.Insert, error) {
 	}
 	ins.OnConflict = &sqlgen.Conflict{
 		Columns: oc.Columns, Update: update, Set: set, Action: oc.Action,
-		SoftDeleteColumn: scan.LiveRowsConflictColumn(reflect.TypeFor[T](), oc.Columns),
+		SoftDeleteColumn: scan.LiveRowsConflictColumn(r.model, oc.Columns),
 	}
 	return ins, nil
 }
@@ -256,14 +287,14 @@ func (r *Repo[T]) upsert(oc OnConflictSpec) (sqlgen.Insert, error) {
 // checkUpsertUpdate rejects an explicit upsert update column whose field's
 // permissions keep it out of the insert or the update. A column T does not map,
 // and the auto-increment key, are left to the dialect.
-func checkUpsertUpdate[T any](update, inserted, updatable []string) error {
-	written := scan.Columns[T](true)
+func checkUpsertUpdate(t reflect.Type, update, inserted, updatable []string) error {
+	written := scan.ColumnsOf(t, true)
 	for _, u := range update {
 		if !slices.Contains(written, u) {
 			continue
 		}
 		if !slices.Contains(inserted, u) || !slices.Contains(updatable, u) {
-			return fmt.Errorf("query: upsert on %q cannot update column %q: its field is not both creatable and updatable", tableName[T](), u)
+			return fmt.Errorf("query: upsert on %q cannot update column %q: its field is not both creatable and updatable", scan.TableNameOf(t), u)
 		}
 	}
 	return nil
@@ -272,31 +303,38 @@ func checkUpsertUpdate[T any](update, inserted, updatable []string) error {
 // Find returns all rows matching the typed predicates, an empty, non-nil slice when there
 // is none.
 func (r *Repo[T]) Find(ctx context.Context, preds ...Predicate) ([]T, error) {
-	return Select[T](r.sess).Filter(preds...).All(ctx)
+	return Select[T](r.core.sess).Filter(preds...).All(ctx)
 }
 
 // Get fetches the row whose primary key equals the given key, or
 // liteorm.ErrNoRows. For a composite key, pass one value per key column in
 // declaration order: Get(ctx, tenantID, code).
 func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
-	var zero T
-	if err := scan.ModelError[T](r.sess.Dialect()); err != nil {
-		return zero, err
+	var v T
+	err := r.core.get(ctx, &v, keys)
+	return v, err
+}
+
+// get is Get into the struct that dst points to.
+func (r repoCore) get(ctx context.Context, dst any, keys []any) error {
+	if err := scan.ModelErrorOf(r.model, r.sess.Dialect()); err != nil {
+		return err
 	}
-	pks, err := scan.RequirePK(reflect.TypeFor[T](), "Get")
+	pks, err := scan.RequirePK(r.model, "Get")
 	if err != nil {
-		return zero, fmt.Errorf("query: %w", err)
+		return fmt.Errorf("query: %w", err)
 	}
 	if len(keys) != len(pks) {
-		return zero, fmt.Errorf("query: Get on %T needs %d primary-key value(s), got %d", zero, len(pks), len(keys))
+		return fmt.Errorf("query: Get on %s needs %d primary-key value(s), got %d", r.model, len(pks), len(keys))
 	}
 	d := r.sess.Dialect()
-	if keys, err = scan.KeyRow[T](d, pks, keys); err != nil {
-		return zero, err
+	if keys, err = scan.KeyRowOf(d, r.model, pks, keys); err != nil {
+		return err
 	}
-	q := Select[T](r.sess)
-	q.core.sel.Where = sqlgen.EqExprs(d, pks, keys)
-	return q.First(ctx)
+	var q selectCore
+	q.start(r.sess, r.model)
+	q.sel.Where = sqlgen.EqExprs(d, pks, keys)
+	return q.first(ctx, dst)
 }
 
 // Update writes v's updatable columns to the row identified by its primary key:
@@ -305,15 +343,20 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 // <-:false, create-only <-:create). It returns liteorm.ErrNoRows when no row
 // has v's key; rewriting a row with its current values matches it and succeeds.
 func (r *Repo[T]) Update(ctx context.Context, v *T) error {
-	if err := nilModel("Update", v); err != nil {
+	return r.core.update(ctx, v)
+}
+
+func (r repoCore) update(ctx context.Context, v any) error {
+	rv, err := r.structOf("Update", v)
+	if err != nil {
 		return err
 	}
-	pks, err := scan.RequirePK(reflect.TypeFor[T](), "Update")
+	pks, err := scan.RequirePK(r.model, "Update")
 	if err != nil {
 		return fmt.Errorf("query: %w", err)
 	}
-	cols := slices.DeleteFunc(scan.UpdateColumns[T](), func(c string) bool { return slices.Contains(pks, c) })
-	vals, err := scan.EncodeValues(r.sess.Dialect(), v, cols)
+	cols := slices.DeleteFunc(scan.UpdateColumnsOf(r.model), func(c string) bool { return slices.Contains(pks, c) })
+	vals, err := scan.EncodeValuesOf(r.sess.Dialect(), rv, cols)
 	if err != nil {
 		return err
 	}
@@ -322,11 +365,11 @@ func (r *Repo[T]) Update(ctx context.Context, v *T) error {
 		set[i] = sqlgen.SetClause{Column: c, Arg: vals[i]}
 	}
 	d := r.sess.Dialect()
-	keys, err := scan.KeyRow[T](d, pks, scan.Values(v, pks))
+	keys, err := scan.KeyRowOf(d, r.model, pks, scan.ValuesOf(rv, pks))
 	if err != nil {
 		return err
 	}
-	up := sqlgen.Update{Table: tableName[T](), Set: set, Where: sqlgen.EqExprs(d, pks, keys)}
+	up := sqlgen.Update{Table: scan.TableNameOf(r.model), Set: set, Where: sqlgen.EqExprs(d, pks, keys)}
 	q, args, err := up.Build(d)
 	if err != nil {
 		return err
@@ -338,22 +381,25 @@ func (r *Repo[T]) Update(ctx context.Context, v *T) error {
 // key column for a composite key). It returns liteorm.ErrNoRows when no row has
 // the key.
 func (r *Repo[T]) Delete(ctx context.Context, keys ...any) error {
-	var zero T
-	if err := scan.ModelError[T](r.sess.Dialect()); err != nil {
+	return r.core.delete(ctx, keys)
+}
+
+func (r repoCore) delete(ctx context.Context, keys []any) error {
+	if err := scan.ModelErrorOf(r.model, r.sess.Dialect()); err != nil {
 		return err
 	}
-	pks, err := scan.RequirePK(reflect.TypeFor[T](), "Delete")
+	pks, err := scan.RequirePK(r.model, "Delete")
 	if err != nil {
 		return fmt.Errorf("query: %w", err)
 	}
 	if len(keys) != len(pks) {
-		return fmt.Errorf("query: Delete on %T needs %d primary-key value(s), got %d", zero, len(pks), len(keys))
+		return fmt.Errorf("query: Delete on %s needs %d primary-key value(s), got %d", r.model, len(pks), len(keys))
 	}
 	d := r.sess.Dialect()
-	if keys, err = scan.KeyRow[T](d, pks, keys); err != nil {
+	if keys, err = scan.KeyRowOf(d, r.model, pks, keys); err != nil {
 		return err
 	}
-	del := sqlgen.Delete{Table: tableName[T](), Where: sqlgen.EqExprs(d, pks, keys)}
+	del := sqlgen.Delete{Table: scan.TableNameOf(r.model), Where: sqlgen.EqExprs(d, pks, keys)}
 	q, args, err := del.Build(d)
 	if err != nil {
 		return err
@@ -363,7 +409,7 @@ func (r *Repo[T]) Delete(ctx context.Context, keys ...any) error {
 
 // execOne runs a write addressed to one row by its primary key and returns
 // liteorm.ErrNoRows when it affected none.
-func (r *Repo[T]) execOne(ctx context.Context, q string, args []any) error {
+func (r repoCore) execOne(ctx context.Context, q string, args []any) error {
 	n, err := execAffected(ctx, r.sess, q, args)
 	if err != nil {
 		return err
@@ -437,12 +483,15 @@ func (o OnConflictSpec) DoNothing() OnConflictSpec {
 	return o
 }
 
-// nilModel returns the error for a Repo write verb handed a nil *T.
-func nilModel[T any](verb string, v *T) error {
-	if v != nil {
-		return nil
+// structOf returns the struct that v, a *T handed to the write verb, points to, or the
+// error for a nil one.
+func (r repoCore) structOf(verb string, v any) (reflect.Value, error) {
+	rv := reflect.ValueOf(v)
+	if rv.IsNil() {
+		return rv, fmt.Errorf("query: %s: nil *%s", verb, rv.Type().Elem())
 	}
-	return fmt.Errorf("query: %s: nil *%T", verb, *new(T))
+	scan.MustBeModel(r.model, rv.Type().Elem())
+	return rv.Elem(), nil
 }
 
 func subtract(all, remove []string) []string {

@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -62,7 +63,7 @@ func TestUpdateReturningOutputOrder(t *testing.T) {
 	up, _ := Update[tuser](mockSession{d: sqlgen.MSSQL}).
 		Set(Col[string]("name").ToExpr("s.name")).From("src AS s").Where("users.id = s.id").resolved()
 	up.Returning = []string{"id", "name"}
-	up.ReturningTypes = outputTypes[tuser](sqlgen.MSSQL, up.Returning)
+	up.ReturningTypes = outputTypes(sqlgen.MSSQL, reflect.TypeFor[tuser](), up.Returning)
 	q, _, err := up.Build(sqlgen.MSSQL)
 	if err != nil {
 		t.Fatal(err)
@@ -94,12 +95,12 @@ func TestOutputTypes(t *testing.T) {
 		Code    string         `orm:"code,type:varchar(10)"`
 	}
 	cols := []string{"id", "name", "nick", "small", "ok", "data", "created", "extra", "tags", "meta", "seen", "ref", "seen1", "code"}
-	got := outputTypes[typed](sqlgen.MSSQL, cols)
+	got := outputTypes(sqlgen.MSSQL, reflect.TypeFor[typed](), cols)
 	want := []string{"BIGINT", "NVARCHAR(MAX)", "NVARCHAR(MAX)", "INT", "BIT", "VARBINARY(MAX)", "DATETIME2", "NVARCHAR(MAX)", "VARBINARY(MAX)", "NVARCHAR(MAX)", "BIGINT", "uniqueidentifier", "datetime", "NVARCHAR(MAX)"}
 	if !slices.Equal(got, want) {
 		t.Errorf("outputTypes = %v, want %v", got, want)
 	}
-	if got := outputTypes[typed](sqlgen.Postgres, cols); got != nil {
+	if got := outputTypes(sqlgen.Postgres, reflect.TypeFor[typed](), cols); got != nil {
 		t.Errorf("outputTypes on a RETURNING dialect = %v, want nil", got)
 	}
 }

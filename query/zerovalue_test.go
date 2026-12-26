@@ -86,6 +86,9 @@ func TestConvertedToAnotherModel(t *testing.T) {
 	ctx := t.Context()
 	fs := &fakeSession{d: sqlgen.Postgres}
 	sel := (*SelectBuilder[pkOne])(Select[tuser](fs))
+	del := (*DeleteBuilder[pkOne])(Delete[tuser](fs).Where("1 = 1"))
+	up := (*UpdateBuilder[pkOne])(Update[tuser](&fakeSession{d: sqlgen.MSSQL}).Set(Col[string]("name").To("x")).Where("1 = 1"))
+	repo := (*Repo[pkOne])(NewRepo[tuser](fs))
 	for what, run := range map[string]func(){
 		"All":   func() { _, _ = sel.All(ctx) },
 		"First": func() { _, _ = sel.First(ctx) },
@@ -94,6 +97,14 @@ func TestConvertedToAnotherModel(t *testing.T) {
 				break
 			}
 		},
+		"Returning":        func() { _, _ = del.Returning(ctx) },
+		"ReturningChanges": func() { _, _ = up.ReturningChanges(ctx) },
+		"Repo.Insert":      func() { _ = repo.Insert(ctx, &pkOne{}) },
+		"Repo.InsertMany":  func() { _ = repo.InsertMany(ctx, []pkOne{{}}) },
+		"Repo.Upsert":      func() { _ = repo.Upsert(ctx, &pkOne{}, OnConflict("id")) },
+		"Repo.UpsertMany":  func() { _ = repo.UpsertMany(ctx, []pkOne{{}}, OnConflict("id")) },
+		"Repo.Update":      func() { _ = repo.Update(ctx, &pkOne{}) },
+		"Repo.Get":         func() { _, _ = repo.Get(ctx, 1) },
 	} {
 		msg := panicOf(run)
 		if !strings.Contains(msg, "a value of type query.pkOne where the model is query.tuser") {

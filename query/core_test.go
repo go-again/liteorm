@@ -1,4 +1,9 @@
 package query
 
-// buildSQL returns the statement that the terminals of b would run.
+import "liteorm.org/internal/sqlgen"
+
+// The tests read what a builder makes of its clauses by these names.
+
 func (b *SelectBuilder[T]) buildSQL() (string, []any, error) { return b.core.buildSQL() }
+func (u *UpdateBuilder[T]) resolved() (sqlgen.Update, error) { return u.core.resolved() }
+func (b *DeleteBuilder[T]) resolved() (sqlgen.Delete, error) { return b.core.resolved() }
