@@ -5,6 +5,7 @@ import (
 	"encoding/gob"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"time"
 )
 
@@ -77,6 +78,21 @@ func (gobCodec) StorageKind() StorageKind { return StoreBlob }
 // field round-trips (the instant 1970-01-01T00:00:00Z reads back as zero too);
 // a nil or zero *time.Time is stored as NULL.
 type unixTimeCodec struct{}
+
+// CheckType returns an error for an integer field, which the serializer of this name in
+// other libraries keeps in a time column.
+func (unixTimeCodec) CheckType(t reflect.Type) error {
+	base := t
+	for base.Kind() == reflect.Pointer {
+		base = base.Elem()
+	}
+	switch base.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return fmt.Errorf("codec: unixtime keeps a time.Time in an integer column, and the field is %s: make it a time.Time, with unixtime if the column is an integer, and without it if the column holds a time", t)
+	}
+	return nil
+}
 
 func (unixTimeCodec) Encode(v any) (any, error) {
 	switch t := v.(type) {
