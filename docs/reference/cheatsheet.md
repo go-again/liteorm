@@ -149,7 +149,7 @@ On Postgres: `postgres.Listen`, `postgres.Notify`, `postgres.Pool` (see [Postgre
 | Sentinel | Raised by |
 | --- | --- |
 | `liteorm.ErrNoRows` (is `sql.ErrNoRows`) | a single-row read, or a write by key, that matched nothing |
-| `liteorm.ErrUnique` · `ErrForeignKey` · `ErrNotNull` · `ErrCheck` | a constraint |
+| `liteorm.ErrUnique` · `ErrForeignKey` · `ErrNotNull` · `ErrCheck` · `ErrExclusion` (Postgres) | a constraint |
 | `liteorm.ErrDeadlock` · `ErrSerialization` · `ErrLockTimeout` | contention: retry the transaction |
 | `liteorm.ErrReadOnly` · `ErrInvalidArgument` | a write that can't be accepted · a value the databases disagree on |
 | `liteorm.ErrPermission` · `ErrAuth` | the user may not do that · the server refused the login |

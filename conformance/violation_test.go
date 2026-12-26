@@ -243,3 +243,29 @@ func TestViolationOfOddNames(t *testing.T) {
 		})
 	}
 }
+
+// TestExclusionViolation: a row that overlaps another one breaks an exclusion constraint.
+func TestExclusionViolation(t *testing.T) {
+	for _, b := range liveBackends(t) {
+		if b.id != conformance.BackendPostgres {
+			continue // no other database has them
+		}
+		dropTables(t, b.db, "vio_bookings")
+		t.Cleanup(func() { dropTables(t, b.db, "vio_bookings") })
+		if _, err := b.db.ExecContext(t.Context(), "CREATE TABLE vio_bookings (id INT PRIMARY KEY, during INT4RANGE, CONSTRAINT vio_free EXCLUDE USING gist (during WITH &&))"); err != nil {
+			t.Fatal(err)
+		}
+		book := func(id, from, to int64) error {
+			_, err := b.db.ExecContext(t.Context(), "INSERT INTO vio_bookings VALUES ($1, int4range($2, $3))", id, from, to)
+			return err
+		}
+		if err := errors.Join(book(1, 1, 5), book(2, 5, 9)); err != nil {
+			t.Fatal(err)
+		}
+		err := book(3, 4, 6)
+		want := liteorm.Violation{Table: "vio_bookings", Constraint: "vio_free"}
+		if got, ok := liteorm.ViolationOf(err); !ok || !errors.Is(err, liteorm.ErrExclusion) || errors.Is(err, liteorm.ErrUnique) || !reflect.DeepEqual(got, want) {
+			t.Errorf("%+v, %v; want %+v and ErrExclusion (%v)", got, ok, want, err)
+		}
+	}
+}

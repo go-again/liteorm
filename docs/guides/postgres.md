@@ -149,5 +149,5 @@ A `BYTEA` column also reads into a `string` or `*string`, which gets the bytes a
 
 - [Backends reference](../reference/backends.md) — capability matrix and DSN shapes.
 - [Dialects reference](../reference/dialects.md) — placeholder style, quoting, and feature flags.
-- [Errors](errors.md) — Postgres SQLSTATEs normalized to portable sentinels.
+- [Errors](errors.md) — Postgres SQLSTATEs normalized to portable sentinels, and `ErrExclusion` for an [exclusion constraint](errors.md#exclusion-constraints).
 - Full API: [`liteorm.org/dialect/postgres`](https://pkg.go.dev/liteorm.org/dialect/postgres) and [`liteorm.org/query`](https://pkg.go.dev/liteorm.org/query).

@@ -663,6 +663,7 @@ const (
 	stateForeignKeyViolation = "23503"
 	stateNotNullViolation    = "23502"
 	stateCheckViolation      = "23514"
+	stateExclusionViolation  = "23P01"
 	stateDeadlockDetected    = "40P01"
 	stateSerialization       = "40001"
 	stateLockNotAvailable    = "55P03" // lock_timeout or NOWAIT
@@ -678,6 +679,7 @@ var sentinelByState = map[string]error{
 	stateForeignKeyViolation: liteorm.ErrForeignKey,
 	stateNotNullViolation:    liteorm.ErrNotNull,
 	stateCheckViolation:      liteorm.ErrCheck,
+	stateExclusionViolation:  liteorm.ErrExclusion,
 	stateDeadlockDetected:    liteorm.ErrDeadlock,
 	stateSerialization:       liteorm.ErrSerialization,
 	stateLockNotAvailable:    liteorm.ErrLockTimeout,

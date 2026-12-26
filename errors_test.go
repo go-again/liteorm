@@ -74,7 +74,7 @@ func TestViolationOf(t *testing.T) {
 			t.Errorf("%v: %+v, %v; want %+v", err, got, ok, want)
 		}
 	}
-	for _, sentinel := range []error{ErrUnique, ErrForeignKey, ErrNotNull, ErrCheck} {
+	for _, sentinel := range []error{ErrUnique, ErrForeignKey, ErrNotNull, ErrCheck, ErrExclusion} {
 		if got, ok := ViolationOf(fmt.Errorf("create: %w", sentinel)); !ok || !reflect.DeepEqual(got, Violation{}) {
 			t.Errorf("%v: %+v, %v; want a violation that says nothing", sentinel, got, ok)
 		}

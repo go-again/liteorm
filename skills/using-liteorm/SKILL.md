@@ -156,6 +156,7 @@ errors.Is(err, liteorm.ErrUnique)
 errors.Is(err, liteorm.ErrForeignKey)
 errors.Is(err, liteorm.ErrNotNull)
 errors.Is(err, liteorm.ErrCheck)
+errors.Is(err, liteorm.ErrExclusion)      // overlapping rows; only Postgres has exclusion constraints
 errors.Is(err, liteorm.ErrDeadlock)
 errors.Is(err, liteorm.ErrSerialization)
 errors.Is(err, liteorm.ErrLockTimeout)

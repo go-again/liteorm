@@ -22,6 +22,10 @@ var (
 	ErrNotNull = errors.New("liteorm: not-null constraint violation")
 	// ErrCheck: a write broke a CHECK constraint.
 	ErrCheck = errors.New("liteorm: check constraint violation")
+	// ErrExclusion: a write broke an exclusion constraint, such as a booking that overlaps
+	// another one for the same room. Only Postgres has them (23P01), and reports a primary
+	// key or a unique constraint WITHOUT OVERLAPS the same way. Not retryable.
+	ErrExclusion = errors.New("liteorm: exclusion constraint violation")
 	// ErrDeadlock: the database broke a deadlock by aborting this transaction
 	// (Postgres 40P01, MySQL 1213, SQL Server 1205). Retryable.
 	ErrDeadlock = errors.New("liteorm: deadlock detected")
@@ -124,7 +128,7 @@ type Violation struct {
 
 // ViolationOf returns what the database reports about the constraint a write broke, and
 // whether err is a violation at all: it is true for every error that matches ErrUnique,
-// ErrForeignKey, ErrNotNull or ErrCheck, however it is wrapped, also when
+// ErrForeignKey, ErrNotNull, ErrCheck or ErrExclusion, however it is wrapped, also when
 // the database says no more than that and the Violation is empty.
 //
 //	if v, ok := liteorm.ViolationOf(err); ok && v.Constraint == "users_email_key" {
@@ -143,7 +147,7 @@ func ViolationOf(err error) (Violation, bool) {
 	if errors.As(err, &reported) {
 		return reported.Violation(), true
 	}
-	for _, broken := range []error{ErrUnique, ErrForeignKey, ErrNotNull, ErrCheck} {
+	for _, broken := range []error{ErrUnique, ErrForeignKey, ErrNotNull, ErrCheck, ErrExclusion} {
 		if errors.Is(err, broken) {
 			return Violation{}, true
 		}
