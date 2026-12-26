@@ -13,7 +13,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"iter"
 	"reflect"
 	"slices"
 	"strings"
@@ -54,7 +53,7 @@ type field struct {
 	textBytes bool
 	zone      *time.Location // the zone a time column's wall clocks are in, or nil
 	// access is the field's read and write permissions. A field reads never fill
-	// (orm writeonly, gorm ->:false) is left out of ReadColumns, and a value
+	// (orm writeonly, gorm ->:false) is left out of ReadColumnsOf, and a value
 	// arriving for it is discarded; it stays filterable.
 	access Access
 }
@@ -89,10 +88,6 @@ func (p *plan) modelErr(d dialect.Dialect) error {
 // cache holds one scan plan per type, derived under the current naming
 // configuration.
 var cache GenCache[reflect.Type, *plan]
-
-func planFor[T any]() *plan {
-	return planForType(reflect.TypeFor[T]())
-}
 
 // planForType returns the cached scan plan for a struct type known only at
 // runtime. It backs the reflection-based loaders (nested eager load) that cannot
@@ -186,14 +181,11 @@ func (p *plan) compositeKeyNotAuto() {
 	}
 }
 
-// ModelError returns the error that makes T unusable as a model on d — a
+// ModelErrorOf returns the error that makes t unusable as a model on d — a
 // misshaped column tag, or a field with no codec whose type d doesn't store (see
-// UnstorableError) — or nil. Every encode of T returns it, as does every scan
+// UnstorableError) — or nil. Every encode of a t returns it, as does every scan
 // except for an unstorable field, which a result type may have. The query
 // front-end checks it before building SQL so nothing executes.
-func ModelError[T any](d dialect.Dialect) error { return planFor[T]().modelErr(d) }
-
-// ModelErrorOf is ModelError for a model type known only at runtime.
 func ModelErrorOf(t reflect.Type, d dialect.Dialect) error { return planForType(t).modelErr(d) }
 
 // codecFor resolves a codec name to its registered Codec. A named-but-
@@ -247,7 +239,7 @@ func (l lateCodec) Deterministic() bool {
 }
 
 // unregisteredErr is the unregistered-codec message without a prefix:
-// EncodeValues wraps an Encode error with the column, and lateCodec.Decode adds
+// EncodeValuesOf wraps an Encode error with the column, and lateCodec.Decode adds
 // the prefix itself.
 func unregisteredErr(name string) error {
 	return fmt.Errorf("codec %q is not registered (register it during init, before first use)", name)
@@ -451,20 +443,11 @@ func First(rows Rows, dst any, mode Mode) (found bool, err error) {
 	return found, nil
 }
 
-// Iter streams rows as typed T values, lazily and early-stoppable, and closes
-// them when the loop ends. A driver goes on handing out the rows it has buffered
-// after ctx, the context the rows were queried with, is done; Iter does not: it
-// yields ctx's error in place of the next row and ends. It reads the rows in mode.
-func Iter[T any](ctx context.Context, rows Rows, mode Mode) iter.Seq2[T, error] {
-	return func(yield func(T, error) bool) {
-		var v T
-		Each(ctx, rows, &v, mode, func(err error) bool { return yield(v, err) })
-	}
-}
-
-// Each is Iter for a struct type known only at runtime: it reads each row into the struct
-// that dst points to and then calls yield, until that returns false. The struct is zero
-// before each row, and when yield gets the error that ends the rows.
+// Each reads each row into the struct that dst points to and then calls yield, until that
+// returns false. The struct is zero before each row, and when yield gets the error that ends
+// the rows. A driver goes on handing out the rows it has buffered after ctx, the context the
+// rows were queried with, is done; Each does not: it yields ctx's error in place of the next
+// row and ends. It reads the rows in mode, and closes them.
 func Each(ctx context.Context, rows Rows, dst any, mode Mode, yield func(error) bool) {
 	defer func() { _ = rows.Close() }()
 	v := reflect.ValueOf(dst).Elem()
@@ -561,7 +544,7 @@ func (p *plan) dest(rv reflect.Value, c string, skip *any, nulls nullRule) any {
 }
 
 // codecScanner decodes a column value into a codec'd field. It is the read twin
-// of EncodeValues, and rides the same sql.Scanner path the bool adapter proves
+// of EncodeValuesOf, and rides the same sql.Scanner path the bool adapter proves
 // works across every backend. NULL is the codec's to read when it is a
 // codec.NullDecoder; otherwise it zeroes a field whose zero value stands for it
 // and is for nulls to settle for any other, as it is for a field without a codec.
@@ -700,40 +683,24 @@ func AllKeyedReflect(rows Rows, keyCol string, elem reflect.Type, mode Mode) (ke
 	return keys, items, nil
 }
 
-// Columns returns the db column names of T in field order. When skipAuto is
+// ColumnsOf returns the db column names of the model t in field order. When skipAuto is
 // true, auto-increment primary-key columns are omitted (for INSERT). It is the
 // full column set, whatever each field's permissions: the set filters and
 // explicitly named columns are validated against.
-func Columns[T any](skipAuto bool) []string { return ColumnsOf(reflect.TypeFor[T](), skipAuto) }
-
-// ColumnsOf is Columns for a model type known only at runtime.
 func ColumnsOf(t reflect.Type, skipAuto bool) []string {
 	return planForType(t).columns(func(f *field) bool { return !skipAuto || !f.auto })
 }
 
-// ReadColumns returns the columns of T that reads fill, in field order: the
-// SELECT and RETURNING list for reading whole rows of T. A field that is not
-// readable (orm writeonly, gorm ->:false) is left out.
-func ReadColumns[T any]() []string {
-	return planFor[T]().columns(func(f *field) bool { return f.access.Read })
-}
-
-// CreateColumns returns the columns an insert of a whole T writes, in field
+// CreateColumnsOf returns the columns an insert of a whole t writes, in field
 // order: every column but the auto-increment key and the fields that are not
 // creatable (orm readonly, gorm -> or <-:false, update-only <-:update).
-func CreateColumns[T any]() []string { return CreateColumnsOf(reflect.TypeFor[T]()) }
-
-// CreateColumnsOf is CreateColumns for a model type known only at runtime.
 func CreateColumnsOf(t reflect.Type) []string {
 	return planForType(t).columns(func(f *field) bool { return !f.auto && f.access.Create })
 }
 
-// UpdateColumns returns the columns an update of a whole T sets, in field
+// UpdateColumnsOf returns the columns an update of a whole t sets, in field
 // order: every column but the auto-increment key and the fields that are not
 // updatable (orm readonly, gorm -> or <-:false, create-only <-:create).
-func UpdateColumns[T any]() []string { return UpdateColumnsOf(reflect.TypeFor[T]()) }
-
-// UpdateColumnsOf is UpdateColumns for a model type known only at runtime.
 func UpdateColumnsOf(t reflect.Type) []string {
 	return planForType(t).columns(func(f *field) bool { return !f.auto && f.access.Update })
 }
@@ -749,13 +716,10 @@ func (p *plan) columns(keep func(*field) bool) []string {
 	return cols
 }
 
-// Values returns the field values of v for the given db columns, in order. It
+// ValuesOf returns the field values of the struct rv for the given db columns, in order. It
 // does NOT apply field codecs — it is for raw field reads (keyset cursors,
-// zero-checks, the keys KeyRowOf takes). Use EncodeValues for values bound into
+// zero-checks, the keys KeyRowOf takes). Use EncodeValuesOf for values bound into
 // a column on the write path.
-func Values[T any](v *T, cols []string) []any { return ValuesOf(reflect.ValueOf(v).Elem(), cols) }
-
-// ValuesOf is Values for the struct rv, of a type known only at runtime.
 func ValuesOf(rv reflect.Value, cols []string) []any {
 	p := planForType(rv.Type())
 	out := make([]any, len(cols))
@@ -767,18 +731,13 @@ func ValuesOf(rv reflect.Value, cols []string) []any {
 	return out
 }
 
-// EncodeValues is the write-path twin of Values: it returns v's field values for
+// EncodeValuesOf is the write-path twin of ValuesOf: it returns the field values of rv for
 // the given columns, applying each codec'd field's Encode so the bound value is
 // the stored representation. A nil pointer field stores NULL (it is not encoded), and so
 // does a value the codec encodes as nothing (see stored).
 // A value for a column whose field declares its type or zone is marked for d
-// (MarkArg).
+// (MarkArgOf).
 // A codec error — including a named-but-unregistered codec — is returned.
-func EncodeValues[T any](d dialect.Dialect, v *T, cols []string) ([]any, error) {
-	return EncodeValuesOf(d, reflect.ValueOf(v).Elem(), cols)
-}
-
-// EncodeValuesOf is EncodeValues for the struct rv, of a type known only at runtime.
 func EncodeValuesOf(d dialect.Dialect, rv reflect.Value, cols []string) ([]any, error) {
 	p := planForType(rv.Type())
 	if err := p.modelErr(d); err != nil {
@@ -825,22 +784,8 @@ func (f *field) stored(v, enc any) any {
 	return enc
 }
 
-// PrimaryKey returns the db column name of T's first primary-key column, if any.
-func PrimaryKey[T any]() (string, bool) {
-	p := planFor[T]()
-	for _, f := range p.fields {
-		if f.pk {
-			return f.db, true
-		}
-	}
-	return "", false
-}
-
-// PrimaryKeys returns the db column names of T's primary key in declaration order
-// (one element for a simple key, more for a composite key).
-func PrimaryKeys[T any]() []string { return PrimaryKeysOf(reflect.TypeFor[T]()) }
-
-// PrimaryKeysOf is PrimaryKeys for a model type known only at runtime.
+// PrimaryKeysOf returns the db column names of the primary key of the model t in
+// declaration order (one element for a simple key, more for a composite key).
 func PrimaryKeysOf(t reflect.Type) []string {
 	p := planForType(t)
 	var out []string

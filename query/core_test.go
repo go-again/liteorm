@@ -1,8 +1,15 @@
 package query
 
-import "liteorm.org/internal/sqlgen"
+import (
+	"reflect"
 
-// The tests read what a builder makes of its clauses by these names.
+	"liteorm.org/internal/scan"
+	"liteorm.org/internal/sqlgen"
+)
+
+// The tests read a model's table, and what a builder makes of its clauses, by these names.
+
+func tableName[T any]() string { return scan.TableNameOf(reflect.TypeFor[T]()) }
 
 func (b *SelectBuilder[T]) buildSQL() (string, []any, error) { return b.core.buildSQL() }
 func (u *UpdateBuilder[T]) resolved() (sqlgen.Update, error) { return u.core.resolved() }

@@ -16,10 +16,7 @@ import (
 // names in them.
 type Fields struct{ p *plan }
 
-// FieldsOf returns the fields of T.
-func FieldsOf[T any]() Fields { return FieldsOfType(reflect.TypeFor[T]()) }
-
-// FieldsOfType is FieldsOf for a model type known only at runtime.
+// FieldsOfType returns the fields of the model t.
 func FieldsOfType(t reflect.Type) Fields { return Fields{planForType(t)} }
 
 // Has reports whether the model has the column col.

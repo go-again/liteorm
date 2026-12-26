@@ -29,11 +29,6 @@ import (
 	"liteorm.org/internal/unsupported"
 )
 
-// tableName derives T's table name via the shared resolver: a TableName() method
-// if present, else the name the naming strategy (orm.UseNamingStrategy) derives
-// from the type name, so the query and orm front-ends agree.
-func tableName[T any]() string { return scan.TableNameOf(reflect.TypeFor[T]()) }
-
 // readColCache holds the columns reads of a model fill, read-only. It is stamped
 // with the naming generation, so switching the naming strategy never serves stale
 // column names, and keyed by the model type alone: a FROM name or alias may be

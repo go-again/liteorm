@@ -9,16 +9,11 @@ import (
 	"liteorm.org/internal/goclass"
 )
 
-// StorageType reports how column col of T is stored on d. goType is the canonical Go type
-// name of what the column holds (see ColumnGoType), or, for a field with a codec, of what
-// the codec's storage kind holds. sqlType is the column type the field declares, by its tag
-// or by its type (see dialect.ColumnTyper), as written, or "" when it declares none. ok is
-// false when T has no column col.
-func StorageType[T any](d dialect.Dialect, col string) (goType, sqlType string, ok bool) {
-	return StorageTypeOf(d, reflect.TypeFor[T](), col)
-}
-
-// StorageTypeOf is StorageType for a model type known only at runtime.
+// StorageTypeOf reports how the column col of the model t is stored on d. goType is the
+// canonical Go type name of what the column holds (see ColumnGoType), or, for a field with
+// a codec, of what the codec's storage kind holds. sqlType is the column type the field
+// declares, by its tag or by its type (see dialect.ColumnTyper), as written, or "" when it
+// declares none. ok is false when t has no column col.
 func StorageTypeOf(d dialect.Dialect, t reflect.Type, col string) (goType, sqlType string, ok bool) {
 	p := planForType(t)
 	i, ok := p.byDB[col]
@@ -90,13 +85,10 @@ func schemaOptions(sf reflect.StructField) tagOptions {
 	return tagOptions{}
 }
 
-// HoldsNull reports whether column col of T can be NULL in a row a read of T
-// accepts. It is false for a primary key and for a field that can't read NULL (see
+// HoldsNullOf reports whether the column col of the model t can be NULL in a row a read of
+// it accepts. It is false for a primary key and for a field that can't read NULL (see
 // readsNull), since a read of one fails, and true for any other field, one reads
-// don't fill included, and for a column T does not have.
-func HoldsNull[T any](col string) bool { return HoldsNullOf(reflect.TypeFor[T](), col) }
-
-// HoldsNullOf is HoldsNull for a model type known only at runtime.
+// don't fill included, and for a column t does not have.
 func HoldsNullOf(t reflect.Type, col string) bool {
 	p := planForType(t)
 	i, ok := p.byDB[col]

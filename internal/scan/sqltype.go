@@ -41,35 +41,20 @@ func (p *plan) mark(d dialect.Dialect, cols []string, vals []any) {
 	}
 }
 
-// ArgKind returns the kind d gives the values of T's column col, by the column
-// type its field declares with `type:`, else by whether it stores bytes;
-// typedarg.None when T has no such column.
-func ArgKind[T any](d dialect.Dialect, col string) typedarg.Kind {
-	return ArgKindOf(d, reflect.TypeFor[T](), col)
-}
-
-// ArgKindOf is ArgKind for a model type known only at runtime.
+// ArgKindOf returns the kind d gives the values of the column col of the model t, by the
+// column type its field declares with `type:`, else by whether it stores bytes;
+// typedarg.None when t has no such column.
 func ArgKindOf(d dialect.Dialect, t reflect.Type, col string) typedarg.Kind {
 	return planForType(t).argKind(d, col)
 }
 
-// MarkArg returns v, a value compared with or stored in T's column col, marked
-// for the type of the column and the zone its field declares. It applies no codec.
-func MarkArg[T any](d dialect.Dialect, col string, v any) any {
-	return planFor[T]().markArg(d, col, v)
-}
-
-// MarkArgOf is MarkArg for a model type known only at runtime.
+// MarkArgOf returns v, a value compared with or stored in the column col of the model t,
+// marked for the type of the column and the zone its field declares. It applies no codec.
 func MarkArgOf(d dialect.Dialect, t reflect.Type, col string, v any) any {
 	return planForType(t).markArg(d, col, v)
 }
 
-// MarkArgs is MarkArg for one value per column of cols; it returns a new slice.
-func MarkArgs[T any](d dialect.Dialect, cols []string, vals []any) []any {
-	return MarkRowOf(d, reflect.TypeFor[T](), cols, vals)
-}
-
-// MarkRowOf is MarkArgs for a model type known only at runtime.
+// MarkRowOf is MarkArgOf for one value per column of cols; it returns a new slice.
 func MarkRowOf(d dialect.Dialect, t reflect.Type, cols []string, vals []any) []any {
 	out := make([]any, len(vals))
 	copy(out, vals)

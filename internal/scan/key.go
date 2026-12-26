@@ -14,12 +14,8 @@ import (
 // doesn't say it is deterministic is an error, since the value it gives now is not the one
 // that is stored.
 
-// KeyRow returns the values keys of T's columns cols, one each, as the columns store them.
-func KeyRow[T any](d dialect.Dialect, cols []string, keys []any) ([]any, error) {
-	return KeyRowOf(d, reflect.TypeFor[T](), cols, keys)
-}
-
-// KeyRowOf is KeyRow for a model type known only at runtime.
+// KeyRowOf returns the values keys of the columns cols of the model t, one each, as the
+// columns store them.
 func KeyRowOf(d dialect.Dialect, t reflect.Type, cols []string, keys []any) ([]any, error) {
 	p := planForType(t)
 	out := make([]any, len(keys))
