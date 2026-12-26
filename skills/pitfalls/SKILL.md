@@ -71,7 +71,7 @@ The gotchas that trip people up, with the fix.
 
 ## Ordering
 
-- **NULL sorts as the smallest value on every backend** for `query.Asc` / `query.Desc`, in `query.Select` and in `orm`'s `Repo.OrderBy` alike; use `.NullsFirst()` / `.NullsLast()` to choose. `query.OrderExpr("...")` is sent as written, so there Postgres puts NULLs last under `ASC` and the others first.
+- **NULL sorts as the smallest value on every backend** for `query.Asc` / `query.Desc`, in `query.Select` and in `orm`'s `Repo.OrderBy` alike; use `.NullsFirst()` / `.NullsLast()` to choose. `query.OrderExpr("...")` is sent as written, so there Postgres puts NULLs last under `ASC` and the others first. A `notnull` field is taken at its word: on Postgres its term names no NULL order, so where the live column has NULLs all the same (`AutoMigrate` adds a column to an existing table without `NOT NULL`), place them yourself.
 - **`LIMIT` without a total order is not stable paging.** End the `OrderBy` with the primary key.
 
 ## Performance

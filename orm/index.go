@@ -599,7 +599,7 @@ const (
 // gives no choice. A column that can hold a NULL keeps it low, as a typed ORDER BY
 // term asks for (see query.OrderTerm), so the index serves the term in both
 // directions; any other column keeps the dialect's order, since a term on it
-// names none. Both ask scan.HoldsNull, so they agree.
+// names none. Both ask scan.HoldsNullOf, so they agree.
 func nullOrders(s *Schema, cols []string, d dialect.Dialect) []nullOrder {
 	if !d.Features().Has(dialect.FeatNullsSortHigh | dialect.FeatNullsOrder) {
 		return nil

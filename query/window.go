@@ -31,7 +31,8 @@ func (w Window) OrderBy(terms ...OrderTerm) Window {
 	return w
 }
 
-func (w Window) render(d dialect.Dialect) string {
+// render renders w. mayBeNull reports whether a column can be NULL in the window's rows.
+func (w Window) render(d dialect.Dialect, mayBeNull func(OrderTerm) bool) string {
 	var parts []string
 	if len(w.partition) > 0 {
 		ps := make([]string, len(w.partition))
@@ -43,7 +44,7 @@ func (w Window) render(d dialect.Dialect) string {
 	if len(w.order) > 0 {
 		os := make([]string, len(w.order))
 		for i, t := range w.order {
-			os[i] = t.renderInto(d, true) // the window does not know the model
+			os[i] = t.renderInto(d, mayBeNull(t))
 		}
 		parts = append(parts, "ORDER BY "+strings.Join(os, ", "))
 	}
@@ -75,9 +76,12 @@ type WindowFunc struct {
 // <func> OVER (<window>) AS <alias>.
 func (wf WindowFunc) Over(w Window, alias string) Expr {
 	cols := slices.Concat(wf.cols, w.cols())
-	f := plainExpr(cols, func(d dialect.Dialect) string {
-		return wf.call(d) + " OVER (" + w.render(d) + ") AS " + quoteCol(d, alias)
-	})
+	f := Expr{cols: cols, renderIn: func(mayBeNull func(OrderTerm) bool, d dialect.Dialect) string {
+		return wf.call(d) + " OVER (" + w.render(d, mayBeNull) + ") AS " + quoteCol(d, alias)
+	}}
+	f.render = func(d dialect.Dialect) (string, []any) {
+		return f.renderIn(func(OrderTerm) bool { return true }, d), nil
+	}
 	for _, pf := range w.partition { // surface a bad partition expression rather than swallow it
 		if pf.err != nil && f.err == nil {
 			f.err = pf.err

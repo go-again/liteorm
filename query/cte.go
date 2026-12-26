@@ -111,6 +111,7 @@ func (b *selectCore) joinSub(kind JoinKind, alias string, sub Subquery, on strin
 		return
 	}
 	b.requiredFeat |= feat | in.featUnion()
+	b.outerJoined = b.outerJoined || kind.addsRows()
 	clause := string(kind) + " "
 	if lateral {
 		clause += "LATERAL "

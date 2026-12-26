@@ -70,6 +70,7 @@ type selectCore struct {
 	distinctOn   []Expr          // DISTINCT ON (cols) — Postgres
 	requiredFeat dialect.Feature // dialect features the requested clauses need (gated at build)
 	buildErr     error           // a deferred construction error (e.g. an invalid UNION arm)
+	outerJoined  bool            // a right or full join adds rows without one of the source
 }
 
 // Select starts a typed SELECT over T against sess.
@@ -144,9 +145,17 @@ func (b *SelectBuilder[T]) Having(frag string, args ...any) *SelectBuilder[T] {
 // Join adds a raw join clause, e.g. "JOIN orders ON orders.user_id = users.id".
 // The clause may carry "?" markers bound by args (rare in ON, but supported).
 func (b *SelectBuilder[T]) Join(clause string, args ...any) *SelectBuilder[T] {
-	appendRaw(&b.core.sel.Joins, clause, args)
+	b.core.join(clause, args)
 	return b
 }
+
+func (b *selectCore) join(clause string, args []any) {
+	b.outerJoined = b.outerJoined || outerJoins.MatchString(clause)
+	appendRaw(&b.sel.Joins, clause, args)
+}
+
+// outerJoins matches a raw join that keeps the rows of its right side.
+var outerJoins = regexp.MustCompile(`(?i)\b(RIGHT|FULL)\s+(OUTER\s+)?JOIN\b`)
 
 // JoinKind is the kind of a join that JoinSub and JoinLateral render. A value
 // other than the constants below is a build error.
@@ -188,6 +197,9 @@ func (k JoinKind) check(on string, nargs int) (dialect.Feature, error) {
 	}
 	return 0, fmt.Errorf("query: unknown join kind %q", string(k))
 }
+
+// addsRows reports whether a join of kind k has rows without one of the left side.
+func (k JoinKind) addsRows() bool { return k == RightJoin || k == FullJoin }
 
 // InnerJoin adds an INNER JOIN of table: the table identifier is quoted by the
 // dialect, the ON condition is raw SQL (it spans tables) and may carry "?"
@@ -237,6 +249,7 @@ func (b *selectCore) joinTable(kind JoinKind, table, on string, args []any) {
 		return
 	}
 	b.requiredFeat |= feat
+	b.outerJoined = b.outerJoined || kind.addsRows()
 	q := string(b.sess.Dialect().QuoteIdent(nil, table))
 	appendRaw(&b.sel.Joins, string(kind)+" "+q+" ON "+on, args)
 }
@@ -524,13 +537,9 @@ func (b *selectCore) query(ctx context.Context) (liteorm.Rows, error) {
 // queryProjected resolves the query and runs it with its select list replaced
 // by exprs, keeping its filters, order and paging.
 func (b *selectCore) queryProjected(ctx context.Context, exprs []sqlgen.Expr) (liteorm.Rows, error) {
-	sel, err := b.resolved()
-	if err != nil {
-		return nil, err
-	}
-	sel.Columns = nil
-	sel.ProjectionExprs = exprs
-	return b.run(ctx, sel)
+	p := *b
+	p.sel.Columns, p.sel.ProjectionExprs = nil, exprs
+	return p.query(ctx)
 }
 
 // run builds sel, a resolved copy of the builder's select, for the session's

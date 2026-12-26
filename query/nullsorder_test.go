@@ -1,10 +1,13 @@
 package query
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/sqlgen"
 )
@@ -66,5 +69,95 @@ func TestNullsOrderOnRawTerm(t *testing.T) {
 	}
 	if f := RowNumber().Over(NewWindow().OrderBy(raw), "rn"); f.err == nil {
 		t.Error("a window ordered by OrderExpr(…).NullsLast(): want an error")
+	}
+}
+
+// notNullable has the columns of nullable, NOT NULL where the type reads a NULL.
+type notNullable struct {
+	ID   int64
+	Nick *string    `orm:"nick,notnull"`
+	At   *time.Time `gorm:"not null"`
+}
+
+func (notNullable) TableName() string { return "people" }
+
+// TestTypedOrderNotNull: on Postgres a typed term of a NOT NULL column leaves out the order
+// of NULLs, unless the query's rows can have one in it.
+func TestTypedOrderNotNull(t *testing.T) {
+	db := mockSession{d: sqlgen.Postgres}
+	nick, at := Col[string]("nick"), Col[time.Time]("at")
+	people := func() *SelectBuilder[notNullable] { return Select[notNullable](db) }
+	other := Select[nullable](db)
+	const on = "boss.id = people.id"
+	for name, c := range map[string]struct {
+		q    *SelectBuilder[notNullable]
+		term OrderTerm
+		want string
+	}{
+		"own table":           {people(), Desc(nick), `"nick" DESC`},
+		"gorm tag":            {people(), Asc(at.Of("people")), `"people"."at" ASC`},
+		"placed":              {people(), Desc(nick).NullsLast(), `"nick" DESC NULLS LAST`},
+		"left join, own":      {people().LeftJoin("boss", on), Asc(nick.Of("people")), `"people"."nick" ASC`},
+		"left join, other":    {people().LeftJoin("boss", on), Asc(nick.Of("boss")), `"boss"."nick" ASC NULLS FIRST`},
+		"right join":          {people().RightJoin("boss", on), Asc(nick.Of("people")), `"people"."nick" ASC NULLS FIRST`},
+		"full join":           {people().FullJoin("boss", on), Asc(nick), `"nick" ASC NULLS FIRST`},
+		"raw right join":      {people().Join("right\n outer JOIN boss ON " + on), Desc(nick), `"nick" DESC NULLS LAST`},
+		"raw left join":       {people().Join("LEFT JOIN boss ON " + on), Desc(nick), `"nick" DESC`},
+		"right join of query": {people().JoinSub(RightJoin, "boss", other, on), Desc(nick), `"nick" DESC NULLS LAST`},
+		"union":               {people().Union(people()), Asc(nick), `"nick" ASC NULLS FIRST`},
+		"another table":       {people().From("archive"), Asc(nick), `"nick" ASC NULLS FIRST`},
+		"derived table":       {FromSubquery[notNullable](db, "people", other), Asc(nick), `"nick" ASC NULLS FIRST`},
+	} {
+		q, _, err := c.q.OrderBy(c.term).buildSQL()
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if _, got, _ := strings.Cut(q, " ORDER BY "); got != c.want {
+			t.Errorf("%s: ORDER BY %s, want %s", name, got, c.want)
+		}
+	}
+}
+
+// refusing records the last query and fails it.
+type refusing struct {
+	mockSession
+	sql string
+}
+
+func (r *refusing) QueryContext(_ context.Context, sql string, _ ...any) (liteorm.Rows, error) {
+	r.sql = sql
+	return nil, errors.New("refused")
+}
+
+// TestProjectedOrderNotNull: Into's window functions know which columns can be NULL in the
+// query, and an item of the select list hides the column whose name it has.
+func TestProjectedOrderNotNull(t *testing.T) {
+	db := &refusing{mockSession: mockSession{d: sqlgen.Postgres}}
+	nick := Col[*string]("nick")
+	people := func() *SelectBuilder[notNullable] { return Select[notNullable](db) }
+	window := func(c Column[*string]) Expr { return RowNumber().Over(NewWindow().OrderBy(Desc(c)), "rn") }
+	const on = "boss.id = people.id"
+	for name, c := range map[string]struct {
+		q    *SelectBuilder[notNullable]
+		item Expr
+		want string
+	}{
+		"window":               {people(), window(nick), `OVER (ORDER BY "nick" DESC) AS "rn"`},
+		"window, other":        {people().LeftJoin("boss", on), window(nick.Of("boss")), `(ORDER BY "boss"."nick" DESC NULLS LAST)`},
+		"window, right join":   {people().RightJoin("boss", on), window(nick.Of("people")), `(ORDER BY "people"."nick" DESC NULLS LAST)`},
+		"column":               {people().OrderBy(Asc(nick)), nick.Expr(), `ORDER BY "nick" ASC`},
+		"renamed":              {people().OrderBy(Asc(nick)), RawExpr(`lower(boss.nick) AS "nick"`), `ORDER BY "nick" ASC NULLS FIRST`},
+		"renamed, table named": {people().OrderBy(Asc(nick.Of("people"))), RawExpr("lower(boss.nick) as nick"), `ORDER BY "people"."nick" ASC`},
+		"other name":           {people().OrderBy(Asc(nick)), RawExpr("lower(nick) AS low"), `ORDER BY "nick" ASC`},
+	} {
+		_, _ = Into[notNullable, struct{ N string }](t.Context(), c.q, c.item)
+		if ends := strings.HasPrefix(c.want, "ORDER"); !strings.Contains(db.sql, c.want) || ends && !strings.HasSuffix(db.sql, c.want) {
+			t.Errorf("%s: %s, want %s", name, db.sql, c.want)
+		}
+	}
+	_, _ = people().Project(`max(boss.nick) AS nick`).OrderBy(Asc(nick)).All(t.Context())
+	if want := `ORDER BY "nick" ASC NULLS FIRST`; !strings.HasSuffix(db.sql, want) {
+		t.Errorf("Project: %s, want %s", db.sql, want)
 	}
 }

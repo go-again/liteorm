@@ -973,8 +973,8 @@ func (ixNullable) TableName() string { return "ix_nullable" }
 
 // Each dialect's indexes over columns that can be NULL: SQL Server's unique one
 // covers only the rows where every nullable column is set, never naming a
-// primary-key column, and Postgres's columns whose field can hold NULL are NULLS
-// FIRST, tagged notnull or not.
+// primary-key column, and Postgres's columns that can hold NULL, not one tagged
+// notnull, are NULLS FIRST.
 func TestIndexNullableColumnsPerDialect(t *testing.T) {
 	s, err := SchemaOf[ixNullable]()
 	if err != nil {
@@ -991,7 +991,7 @@ func TestIndexNullableColumnsPerDialect(t *testing.T) {
 		}},
 		{sqlgen.Postgres, []string{
 			`CREATE UNIQUE INDEX "ux_pk_part" ON "ix_nullable" ("code", "slot" NULLS FIRST)`,
-			`CREATE INDEX "ix_rank_name" ON "ix_nullable" ("rank" NULLS FIRST, "name")`,
+			`CREATE INDEX "ix_rank_name" ON "ix_nullable" ("rank", "name")`,
 			`CREATE INDEX "ix_expires" ON "ix_nullable" ("expires" NULLS FIRST) WHERE name <> ''`,
 		}},
 		{sqlgen.MSSQL, []string{

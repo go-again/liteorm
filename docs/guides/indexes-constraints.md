@@ -196,23 +196,25 @@ SQL Server doesn't accept a filtered index as the target of a foreign key, so ta
 
 ## NULLs in index order
 
-A typed order term sorts [NULL as the smallest value](query-reading.md#where-nulls-sort) on every backend. SQLite, MySQL and SQL Server keep NULLs that way in an index too; Postgres keeps them as the largest. So on Postgres `AutoMigrate` builds an index column whose field can hold a NULL as `NULLS FIRST`, and one index serves the column in both directions, `Asc` read forwards and `Desc` read backwards:
+A typed order term sorts [NULL as the smallest value](query-reading.md#where-nulls-sort) on every backend. SQLite, MySQL and SQL Server keep NULLs that way in an index too; Postgres keeps them as the largest. So on Postgres `AutoMigrate` builds an index column that can hold a NULL as `NULLS FIRST`, and one index serves the column in both directions, `Asc` read forwards and `Desc` read backwards:
 
 ```go
 type Task struct {
 	ID    int64
 	DueAt *time.Time `orm:"due_at,index"`
 	Title string     `orm:"title,index"`
+	Added *time.Time `orm:"added,index,notnull"`
 }
 // Postgres → CREATE INDEX "ix_task_due_at" ON "task" ("due_at" NULLS FIRST)
 // Postgres → CREATE INDEX "ix_task_title" ON "task" ("title")
+// Postgres → CREATE INDEX "ix_task_added" ON "task" ("added")
 ```
 
 A [descending](#descending-columns) column that can hold a NULL is `DESC NULLS LAST` there, which is what `Desc` asks for.
 
-This holds for every index of the model: plain, unique, composite (column by column), partial, and the one on the soft-delete column. A field can hold a NULL when its Go type can read one: a pointer, a slice, a map, a `sql.Null` type or another `Scanner`. A [codec](field-codecs.md#notes) changes that only when it reads NULL itself. The type decides, not the `notnull` tag, because it decides what the order term asks for as well.
+This holds for every index of the model: plain, unique, composite (column by column), partial, and the one on the soft-delete column. A column can hold a NULL when its field's Go type can read one and it is neither tagged `notnull` nor part of the primary key. The types that can: a pointer, a slice, a map, a `sql.Null` type or another `Scanner`. A [codec](field-codecs.md#notes) changes that only when it reads NULL itself. A soft-delete column is nullable even with `notnull`. The order term follows the same rule, so it can read the index.
 
-An index on the same columns with another direction than the model's, on any backend, or with Postgres's own NULL order, made by hand or by another tool, is a [changed index](migrations.md#changed-indexes): it still enforces and finds the same rows, but a typed order may not be able to read it, so the query sorts the table instead. An index of a kind that keeps no order, such as a hash or GIN index, has no direction or NULL order and is matched by its columns.
+An index on the same columns with another direction than the model's, on any backend, or with another NULL order on Postgres, made by hand or by another tool, is a [changed index](migrations.md#changed-indexes): it still enforces and finds the same rows, but a typed order may not be able to read it, so the query sorts the table instead. An index of a kind that keeps no order, such as a hash or GIN index, has no direction or NULL order and is matched by its columns.
 
 ## Composite primary keys
 

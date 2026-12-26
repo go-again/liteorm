@@ -39,9 +39,9 @@ type field struct {
 	pk    bool
 	auto  bool
 	codec codec.Codec // a field codec, or nil for a plain column
-	// nullable: the column can hold a NULL, by the field's tag, and so can the field,
-	// whoever reads it (see zeroIsNull).
-	nullable bool
+	// notNull: the column is NOT NULL, as one of the primary key or by the field's tag. A
+	// soft-delete column never is.
+	notNull bool
 	// sqlType is the column type the field's tag declares, "" for none.
 	sqlType string
 	named   bool // the field's type names the column type (see NamedColumnType), and the tag has neither type: nor codec:
@@ -106,7 +106,7 @@ func buildPlan(t reflect.Type) *plan {
 		p.err = fmt.Errorf("liteorm: model type %s is not a struct", t)
 		return p
 	}
-	hidden := ShadowedIn(t)
+	hidden, hiddenSoft := ShadowedIn(t), HiddenSoftDeletes(t)
 	var walk func(rt reflect.Type, prefix []int, colPrefix string)
 	walk = func(rt reflect.Type, prefix []int, colPrefix string) {
 		for i := range rt.NumField() {
@@ -143,7 +143,7 @@ func buildPlan(t reflect.Type) *plan {
 			p.byDB[name] = len(p.fields)
 			p.zoned = p.zoned || ci.Zone != nil
 			f := field{index: idx, typ: ft, db: name, pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), sqlType: declaredType(sf), zone: ci.Zone, access: FieldAccess(sf)}
-			f.nullable = !ci.PK && !schemaOptions(sf).on(OptNotNull) && zeroIsNull(ft)
+			f.notNull = (ci.PK || schemaOptions(sf).on(OptNotNull)) && !softDeletes(sf, name, hiddenSoft)
 			f.named = typeOption(sf) == "" && f.codec == nil && NamesColumnType(ft)
 			stored := ColumnGoType(ft)
 			f.textBytes = f.codec == nil && goclass.Of(stored) == goclass.Text && returnsBytes(ft)
@@ -778,7 +778,7 @@ type nothingEncoder interface {
 // stored returns what a write stores for v, which the codec of f encodes as enc: NULL for
 // the form that says there is none, when the column and the field can hold a NULL, else enc.
 func (f *field) stored(v, enc any) any {
-	if c, ok := f.codec.(nothingEncoder); ok && f.nullable && c.EncodesNothing(v, enc) {
+	if c, ok := f.codec.(nothingEncoder); ok && !f.notNull && zeroIsNull(f.typ) && c.EncodesNothing(v, enc) {
 		return nil
 	}
 	return enc

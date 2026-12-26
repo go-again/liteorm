@@ -180,8 +180,8 @@ func (c *migrateConfig) recordOptErr(err error) {
 // GenerateMigration never report it.
 //
 // On a dialect that sorts NULL as the largest value (dialect.FeatNullsSortHigh:
-// Postgres), an index column whose field can hold NULL is built NULLS FIRST, the
-// order query.Asc asks for and, read backwards, query.Desc, so one index serves
+// Postgres), an index column that can hold NULL, by its Go type and without
+// notnull, is built NULLS FIRST, the order query.Asc asks for and, read backwards, query.Desc, so one index serves
 // both.
 //
 // Live indexes are matched by definition — the same ordered columns, uniqueness,

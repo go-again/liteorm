@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -58,6 +59,44 @@ func TestHoldsNull(t *testing.T) {
 		}
 		if got := takesNull[nullKinds](col); got != want {
 			t.Errorf("TakesNull(%q) = %v, want %v", col, got, want)
+		}
+	}
+}
+
+// TestNotNullHoldsNone: a column that is NOT NULL holds no NULL, whatever its field reads.
+// A read of rows from elsewhere may still meet one. The soft-delete column is never NOT NULL.
+func TestNotNullHoldsNone(t *testing.T) {
+	type key struct {
+		Region *string `orm:"region,pk"`
+	}
+	type audit struct {
+		By *string `gorm:"not null"`
+	}
+	type model struct {
+		key
+		Orm     *string    `orm:"orm,notnull"`
+		Gorm    *string    `gorm:"not null"`
+		Off     *string    `gorm:"not null:false"`
+		Made    *string    `orm:"made,notnull,generated:lower(orm)"`
+		Codec   []string   `orm:"codec,notnull,codec:json"`
+		Set     scanSet    `orm:"set,notnull"`
+		Audit   audit      `gorm:"embedded;embeddedPrefix:audit_"`
+		Deleted *time.Time `orm:"deleted,soft_delete,notnull"`
+		Kept    *time.Time `orm:"kept,soft_delete:false,notnull"`
+	}
+	mt := reflect.TypeFor[model]()
+	for col, want := range map[string]bool{
+		"region": false, "orm": false, "gorm": false, "off": true, "made": false, "codec": false,
+		"set": false, "audit_by": false, "deleted": true, "kept": false,
+	} {
+		if _, ok := FieldsOf[model]().Of(col); !ok {
+			t.Fatalf("no column %s", col)
+		}
+		if got := HoldsNullOf(mt, col); got != want {
+			t.Errorf("HoldsNullOf(%q) = %v, want %v", col, got, want)
+		}
+		if got, want := ReadsNullOf(mt, col), col != "region"; got != want {
+			t.Errorf("ReadsNullOf(%q) = %v, want %v", col, got, want)
 		}
 	}
 }

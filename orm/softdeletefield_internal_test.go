@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"liteorm.org/internal/scan"
 )
 
 // sfClause stands in for clause.Interface; the Field of this package has the name of the
@@ -66,9 +68,9 @@ type (
 )
 
 func TestSoftDeleteByType(t *testing.T) {
-	was := gormDeletedAt
-	gormDeletedAt = typeName{reflect.TypeFor[sfDeletedAt]().PkgPath(), "sfDeletedAt"}
-	t.Cleanup(func() { gormDeletedAt = was })
+	was := scan.GormDeletedAt
+	scan.GormDeletedAt = scan.TypeName{PkgPath: reflect.TypeFor[sfDeletedAt]().PkgPath(), Name: "sfDeletedAt"}
+	t.Cleanup(func() { scan.GormDeletedAt = was })
 
 	type plain struct {
 		ID        int64
@@ -137,6 +139,9 @@ func TestSoftDeleteByType(t *testing.T) {
 			}
 			if s.SoftDelete == nil || s.SoftDelete.Column != want || s.SoftDelete.NotNull {
 				t.Errorf("%T: soft-delete column %+v, want %s", m, s.SoftDelete, want)
+			}
+			if !scan.HoldsNullOf(s.Type, want) {
+				t.Errorf("%T: %s can't hold NULL", m, want)
 			}
 		}
 	}

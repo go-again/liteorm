@@ -274,7 +274,7 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 	if t.Kind() != reflect.Struct {
 		return nil, fmt.Errorf("orm: model type %v is not a struct", t)
 	}
-	s := &Schema{Type: t, Table: tableName(t), Relations: map[string]*Relation{}, hiddenSoftDeletes: hiddenSoftDeletes(t)}
+	s := &Schema{Type: t, Table: tableName(t), Relations: map[string]*Relation{}, hiddenSoftDeletes: scan.HiddenSoftDeletes(t)}
 	if err := walkColumns(t, nil, "", s); err != nil {
 		return nil, err
 	}

@@ -85,11 +85,20 @@ func schemaOptions(sf reflect.StructField) tagOptions {
 	return tagOptions{}
 }
 
-// HoldsNullOf reports whether the column col of the model t can be NULL in a row a read of
-// it accepts. It is false for a primary key and for a field that can't read NULL (see
-// readsNull), since a read of one fails, and true for any other field, one reads
-// don't fill included, and for a column t does not have.
+// HoldsNullOf reports whether the column col of the table of the model t can be NULL in a
+// row a read of it accepts. It is false for a column that t makes NOT NULL, and otherwise
+// as ReadsNullOf says.
 func HoldsNullOf(t reflect.Type, col string) bool {
+	p := planForType(t)
+	i, ok := p.byDB[col]
+	return !ok || !p.fields[i].notNull && ReadsNullOf(t, col)
+}
+
+// ReadsNullOf reports whether a read into t accepts a NULL in the column col, wherever the
+// row comes from. It is false for a primary key and for a field that can't read NULL (see
+// readsNull), since a read of one fails, and true for any other field, one reads don't
+// fill included, and for a column t does not have.
+func ReadsNullOf(t reflect.Type, col string) bool {
 	p := planForType(t)
 	i, ok := p.byDB[col]
 	if !ok {

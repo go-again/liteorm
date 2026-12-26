@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	liteorm "liteorm.org"
@@ -20,6 +21,12 @@ import (
 // A typed term orders NULLs alike on every backend: before every value ascending
 // and after every value descending, unless NullsFirst or NullsLast says
 // otherwise. A raw term orders them as the database does.
+//
+// Where the database's own order differs (Postgres), the term names the order of NULLs only
+// for a column that can hold one, so that an ordinary index serves any other. A column with
+// notnull in the model holds none: if the live one, such as a column that AutoMigrate added
+// to a table with rows, has NULLs all the same, say where they go with NullsFirst or
+// NullsLast.
 type OrderTerm struct {
 	col   colRef     // the typed column; unused when raw is set
 	dir   orderDir   // the direction of a typed term
@@ -134,6 +141,9 @@ type Expr struct {
 	cols   []string
 	err    error // a construction error (e.g. an invalid scalar subquery), surfaced by Into
 	render func(d dialect.Dialect) (string, []any)
+	// renderIn is render, without binds, for an expression whose SQL depends on which
+	// columns can be NULL in the query it is part of; nil for any other.
+	renderIn func(mayBeNull func(OrderTerm) bool, d dialect.Dialect) string
 	// parts are the subqueries the expression renders, each built for the
 	// query's dialect before it renders (see Predicate.parts).
 	parts []fragmenter
@@ -326,16 +336,38 @@ func (b *selectCore) renderClauses(sel *sqlgen.Select, fields scan.Fields, d dia
 				return err
 			}
 		}
-		sel.OrderBy = append(sel.OrderBy, t.renderInto(d, b.mayBeNull(t.col)))
+		sel.OrderBy = append(sel.OrderBy, t.renderInto(d, b.mayBeNull(t)))
 	}
 	return nil
 }
 
-// mayBeNull reports whether col can be NULL in b's rows: a column of T's own
-// table is as its field is, and one of another source (an outer join's, say) may
-// always be.
-func (b *selectCore) mayBeNull(col colRef) bool {
-	return col.tbl != "" && col.tbl != b.source() || scan.HoldsNullOf(b.model, col.name)
+// mayBeNull reports whether the column of t can be NULL in b's rows. One of another source, a
+// left join's say, may always be, and so may every column where a right or full join adds
+// rows without one of b's own. A column of T's own table is as its field and its NOT NULL
+// say; rows of another table, a derived one or several queries have the fields but not the
+// constraint, and so has an item of the select list with the column's name. A term that
+// places NULLs itself knows of some, so it isn't held against the constraint either.
+func (b *selectCore) mayBeNull(t OrderTerm) bool {
+	col := t.col
+	switch {
+	case b.outerJoined || col.tbl != "" && col.tbl != b.source():
+		return true
+	case t.nulls != nullsLowest || b.sel.FromSubquery != nil || b.sel.Table != scan.TableNameOf(b.model) || len(b.sel.Union) > 0 || col.tbl == "" && b.renamed(col.name):
+		return scan.ReadsNullOf(b.model, col.name)
+	}
+	return scan.HoldsNullOf(b.model, col.name)
+}
+
+// renamed reports whether an item of b's select list, other than the column itself, is
+// called name. ORDER BY then means the item.
+func (b *selectCore) renamed(name string) bool {
+	is := func(sql string) bool {
+		words := strings.Fields(sql)
+		n := len(words)
+		return n > 2 && strings.EqualFold(words[n-2], "AS") && strings.EqualFold(strings.Trim(words[n-1], "\"`[]"), name)
+	}
+	return slices.ContainsFunc(b.sel.Projection, is) ||
+		slices.ContainsFunc(b.sel.ProjectionExprs, func(e sqlgen.Expr) bool { return is(e.SQL) })
 }
 
 // Into runs b projected onto the given expressions and scans each row into R (a
@@ -371,6 +403,10 @@ func (b *selectCore) projected(ctx context.Context, proj []Expr) (liteorm.Rows, 
 	}
 	exprs := make([]sqlgen.Expr, len(proj))
 	for i, f := range proj {
+		if f.renderIn != nil {
+			exprs[i].SQL = f.renderIn(b.mayBeNull, d)
+			continue
+		}
 		s, a := f.render(d)
 		exprs[i] = sqlgen.Expr{SQL: s, Args: a}
 	}
