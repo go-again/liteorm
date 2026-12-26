@@ -271,9 +271,10 @@ func (r *repoCore) exists(ctx context.Context) (bool, error) {
 // The view's Offset and Limit page the scan as a whole, in primary-key order:
 // Offset(n) skips the first n matching rows once, and Limit(n) caps the total
 // number of rows handed to fn across all batches (Limit(0) hands none). It
-// requires a single-column primary key. Iteration stops when the rows (or the
-// limit) run out or fn returns an error (which is propagated). A batchSize <= 0
-// defaults to 100.
+// requires a single-column primary key. fn may change the rows and the slice it gets,
+// by sorting it for one: each batch is a slice of its own, and the next one starts after
+// the last key that was read. Iteration stops when the rows (or the limit) run out or
+// fn returns an error (which is propagated). A batchSize <= 0 defaults to 100.
 func (r *Repo[T]) FindInBatches(ctx context.Context, batchSize int, fn func(batch []T) error) error {
 	return r.core.findInBatches(ctx, batchSize, func(batch any) error { return fn(*batch.(*[]T)) })
 }
@@ -319,21 +320,23 @@ func (r *repoCore) findInBatches(ctx context.Context, batchSize int, fn func(bat
 		if batch.Len() == 0 {
 			return nil
 		}
+		got := batch.Len()
+		// The hooks and fn may change the rows and the slice, so the key to go on from is
+		// taken before they run.
+		if got == n {
+			if cursor, err = scan.KeptKeyOf(r.sess.Dialect(), batch.Index(got-1), pkCol); err != nil {
+				return err
+			}
+		}
 		if err := r.loaded(ctx, out.Interface()); err != nil {
 			return err
 		}
 		if err := fn(out.Interface()); err != nil {
 			return err
 		}
-		if batch.Len() < n {
+		if got < n {
 			return nil
 		}
-		limit -= batch.Len()
-		last := batch.Index(batch.Len() - 1)
-		key, err := scan.KeyRowOf(r.sess.Dialect(), r.model, []string{pkCol}, scan.ValuesOf(last, []string{pkCol}))
-		if err != nil {
-			return err
-		}
-		cursor = key[0]
+		limit -= got
 	}
 }
