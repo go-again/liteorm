@@ -20,10 +20,10 @@ import (
 type Index struct {
 	// Name is the index name: the explicit tag name, else ux_<table>_<column>
 	// (unique) or ix_<table>_<column> (non-unique) — GORM's idx_<table>_<column>
-	// under GormNaming. A generated name too long for a backend is cut and ends in
-	// a hash of the full name: a native one in the schema, for every backend alike,
-	// and GORM's, which has up to 64 characters, when the index is built on a backend
-	// that keeps fewer (see dialect.IdentifierLimiter).
+	// under GormNaming. A generated name that is too long is cut and ends in a hash of
+	// the full name. A native one is the same on every backend. GORM's has up to 64
+	// characters here, and on a backend that keeps fewer (see dialect.IdentifierLimiter)
+	// the index is built under the shorter name GORM gives it there.
 	Name string
 	// Columns are the indexed columns in key order: ascending priority, ties in
 	// field declaration order.
@@ -51,7 +51,7 @@ type Index struct {
 	// default read filters on it); it is not declared by a tag.
 	Implied bool
 
-	generated bool // no tag gives Name
+	full string // Name before it was shortened, when it is generated; empty when a tag gives it
 }
 
 // defaultIndexPriority is the key position of a field that gives no priority,
@@ -408,18 +408,21 @@ func groupIndexDecls(s *Schema, naming scan.Naming) ([]*indexGroup, error) {
 			return nil, fmt.Errorf("%w (model %s)", f.idxErr, s.Table)
 		}
 		for _, d := range f.indexDecls {
-			name := d.name
+			name, full := d.name, ""
 			switch {
 			case name != "":
 			case d.composite != "":
-				name = naming.IndexName(s.Table, d.composite, naming.Column(d.composite), d.unique)
+				full = naming.IndexName(s.Table, d.composite, naming.Column(d.composite), d.unique)
 			default:
-				name = generatedName(s.Table, f, d.unique, naming)
+				full = generatedName(s.Table, f, d.unique, naming)
+			}
+			if full != "" {
+				name = scan.FitGormName(full, 0)
 			}
 			key := strings.ToLower(name)
 			g := byName[key]
 			if g == nil {
-				g = &indexGroup{Index: Index{Name: name, Unique: d.unique, generated: d.name == ""}, declared: f.GoName}
+				g = &indexGroup{Index: Index{Name: name, Unique: d.unique, full: full}, declared: f.GoName}
 				byName[key] = g
 				groups = append(groups, g)
 			}
@@ -452,7 +455,7 @@ func groupIndexDecls(s *Schema, naming scan.Naming) ([]*indexGroup, error) {
 	return groups, nil
 }
 
-// generatedName names the unnamed index of f on table. A plain index beside an
+// generatedName names the unnamed index of f on table, in full. A plain index beside an
 // unnamed unique one on the same field takes its native name where naming gives
 // both one name (GormNaming's idx_<table>_<column>), since the two are separate
 // indexes.
@@ -525,7 +528,8 @@ func addSoftDeleteIndex(s *Schema, naming scan.Naming) {
 	}) {
 		return
 	}
-	s.Indexes = append(s.Indexes, Index{Name: generatedName(s.Table, sd, false, naming), Columns: []string{sd.Column}, Implied: true, generated: true})
+	full := generatedName(s.Table, sd, false, naming)
+	s.Indexes = append(s.Indexes, Index{Name: scan.FitGormName(full, 0), Columns: []string{sd.Column}, Implied: true, full: full})
 }
 
 // markFieldIndexFlags sets each field's Unique (it alone carries a unique
@@ -687,14 +691,25 @@ func modelIndexSpecs(s *Schema, d dialect.Dialect) ([]indexSpec, error) {
 	return out, nil
 }
 
-// nameOn returns the name ix is built under on d: a generated one is shortened to
-// what the database keeps whole, so that two long names stay two; a name given in a
-// tag is used as it is.
+// nameOn returns the name ix is built under on d; one given in a tag is used as it is.
 func (ix Index) nameOn(d dialect.Dialect) string {
-	if l, ok := d.(dialect.IdentifierLimiter); ok && ix.generated {
-		return scan.FitIndexName(ix.Name, l.MaxIdentifierBytes())
+	if ix.full == "" {
+		return ix.Name
 	}
-	return ix.Name
+	return generatedNameOn(ix.full, d)
+}
+
+// generatedNameOn returns the name that an index or a constraint whose generated name is
+// full gets on d: the one GORM gives it there. Where the database counts bytes, a name
+// that GORM leaves too long, because it counts characters, is shortened further, so that
+// two long names stay two.
+func generatedNameOn(full string, d dialect.Dialect) string {
+	l, ok := d.(dialect.IdentifierLimiter)
+	if !ok {
+		return scan.FitGormName(full, 0)
+	}
+	limit := l.MaxIdentifierBytes()
+	return scan.FitIdentifier(scan.FitGormName(full, limit), limit)
 }
 
 // nullableColumns returns those of cols whose column s does not make NOT NULL,

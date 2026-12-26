@@ -139,17 +139,13 @@ func (fk *foreignKey) nameAfter(s *Schema, rel *Relation) {
 	}
 }
 
-// nameOn returns the name the constraint is created under on d: a derived one is shortened as
-// GORM does there, one given in a tag is used as it is.
+// nameOn returns the name the constraint is created under on d: a derived one is shortened
+// (see generatedNameOn), one given in a tag is used as it is.
 func (fk foreignKey) nameOn(d dialect.Dialect) string {
 	if !fk.generated {
 		return fk.name
 	}
-	limit := 0
-	if l, ok := d.(dialect.IdentifierLimiter); ok {
-		limit = l.MaxIdentifierBytes()
-	}
-	return scan.FitGormName(fk.name, limit)
+	return generatedNameOn(fk.name, d)
 }
 
 // sql renders the constraint as a clause of a CREATE TABLE.

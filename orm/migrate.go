@@ -1118,8 +1118,8 @@ func generatedIndexName(table string, ix Index) bool {
 		return false
 	}
 	col := ix.Columns[0]
-	return ix.generated || strings.EqualFold(ix.Name, scan.NativeNaming.IndexName(table, "", col, ix.Unique)) ||
-		strings.EqualFold(ix.Name, scan.GormIndexName(table, col))
+	return ix.full != "" || strings.EqualFold(ix.Name, scan.NativeNaming.IndexName(table, "", col, ix.Unique)) ||
+		strings.EqualFold(ix.Name, scan.FitGormName(scan.GormIndexName(table, col), 0))
 }
 
 // unmatchedIndexes returns the unclaimed live indexes Diff reports for review:

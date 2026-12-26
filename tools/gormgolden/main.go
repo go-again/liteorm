@@ -81,6 +81,7 @@ type name struct {
 type index struct {
 	Table  string `json:"table"`
 	Column string `json:"column"`
+	Limit  int    `json:"limit"`
 	Name   string `json:"name"`
 }
 
@@ -136,13 +137,13 @@ func main() {
 		{"very_long_table_name_for_the_index_truncation_rule", "SomeColumn"},
 		{strings.Repeat("t", 64), "ID"},
 	}
-	for _, p := range idx {
-		g.Indexes = append(g.Indexes, index{Table: p[0], Column: p[1], Name: ns.IndexName(p[0], p[1])})
-	}
 
 	// 63 is the limit that GORM's Postgres driver sets, 64 its default.
 	for _, limit := range []int{64, 63} {
 		ns := schema.NamingStrategy{IdentifierMaxLength: limit}
+		for _, p := range idx {
+			g.Indexes = append(g.Indexes, index{Table: p[0], Column: p[1], Limit: limit, Name: ns.IndexName(p[0], p[1])})
+		}
 		for _, p := range [][2]string{
 			{"orders", "Customer"},
 			{"orders", "TLSOwner"},

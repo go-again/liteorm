@@ -25,11 +25,9 @@ const (
 	// "api_key", HAProxyHTTPSRule -> "ha_proxy_http_s_rule"), and table names
 	// are GORM's plurals (ALBSnippet -> "alb_snippets", Person -> "people").
 	// An index declared without a name is named as GORM names it,
-	// idx_<table>_<column>; only where the database keeps less of an identifier than
-	// that name has (Postgres, 63 bytes) is it cut and ended in a hash, so that two
-	// long names stay two. A foreign key constraint is named as GORM names it too,
-	// fk_<table>_<relation> or as a gorm tag says. Use it to open a database GORM created without tagging
-	// every field.
+	// idx_<table>_<column>, and a foreign key constraint fk_<table>_<relation> or as a
+	// gorm tag says. Long names are shortened as GORM shortens them for the database. Use
+	// it to open a database GORM created without tagging every field.
 	GormNaming = scan.GormNaming
 )
 

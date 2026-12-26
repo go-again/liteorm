@@ -91,7 +91,9 @@ A column tagged both `unique` and `index` gets only the unique index, which alre
 
 ### Long index names
 
-gorm itself shortens an `idx_` name past 64 characters, to 64 that end in a hash of the full name. MySQL, MariaDB, SQL Server and SQLite keep all of them, so there `GormNaming` gives exactly gorm's name. Postgres keeps 63 bytes of an identifier and drops the rest, so two long names can become one, and the second `CREATE INDEX` fails. On Postgres LiteORM therefore cuts a gorm name longer than 63 bytes itself and ends it in a hash of the name, as it does with its own names. Such a name differs from the one gorm's index has in the catalog. That makes no difference to a database gorm created: `AutoMigrate` [matches the index by its definition](#existing-indexes-are-matched-by-definition), not by its name, and builds no second one.
+`GormNaming` shortens a long `idx_` name exactly as gorm does: one of more than 64 characters is cut to 64 that end in a hash of the full name, and on Postgres, which keeps 63 bytes of an identifier, one of more than 63 to 63. A migration that drops an index by gorm's name therefore finds it.
+
+An index that exists keeps the name it has, whichever version of gorm or LiteORM chose it: `AutoMigrate` [matches it by its definition](#existing-indexes-are-matched-by-definition), not by its name, and builds no second one. So read the name from the database before you drop an old index with a long name.
 
 A name you give in a tag is used as you wrote it on every backend; keep it within 63 bytes.
 

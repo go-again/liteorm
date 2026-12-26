@@ -91,8 +91,7 @@ func (n Naming) Table(typeName string) string {
 // table: GORM's idx_<table>_<column> under GormNaming (the column derived from
 // the Go field name, as GORM does), else ux_<table>_<column> for a unique index
 // and ix_<table>_<column> otherwise. A native name fits every backend (see
-// FitIndexName); GORM's may be too long for one that keeps fewer than 64
-// characters, which shortens it by the same rule when it builds the index.
+// FitIdentifier); GORM's is in full, to be shortened by FitGormName.
 func (n Naming) IndexName(table, goName, column string, unique bool) string {
 	if n == GormNaming {
 		return GormIndexName(table, gormSnake(goName))
@@ -101,14 +100,14 @@ func (n Naming) IndexName(table, goName, column string, unique bool) string {
 	if unique {
 		name = "ux_" + table + "_" + column
 	}
-	return FitIndexName(name, maxIndexName)
+	return FitIdentifier(name, maxIndexName)
 }
 
-// FitIndexName returns name when it is at most limit bytes long. A longer one is
+// FitIdentifier returns name when it is at most limit bytes long. A longer one is
 // cut, on a character boundary, and ends in an underscore and the first 8 hex
 // digits of the full name's SHA-1, so it depends on the full name alone and two
 // names that differ stay different.
-func FitIndexName(name string, limit int) string {
+func FitIdentifier(name string, limit int) string {
 	if len(name) <= limit {
 		return name
 	}
@@ -132,11 +131,10 @@ func nameHash(name string) string {
 	return hex.EncodeToString(sum[:4])
 }
 
-// GormIndexName is GORM's default index name for column of table:
-// idx_<table>_<column> with dots turned into underscores, and a name longer than
-// 64 characters shortened by FitGormName.
+// GormIndexName is GORM's default name, in full, of an index on column of table:
+// idx_<table>_<column> with dots turned into underscores.
 func GormIndexName(table, column string) string {
-	return FitGormName(strings.ReplaceAll("idx_"+table+"_"+column, ".", "_"), 0)
+	return strings.ReplaceAll("idx_"+table+"_"+column, ".", "_")
 }
 
 // GormForeignKeyName is GORM's default name, in full, of the foreign key constraint of

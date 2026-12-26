@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -226,8 +227,8 @@ type ixlLong struct {
 
 func (ixlLong) TableName() string { return "a_table_with_quite_a_long_name_x" }
 
-// GORM's index names are kept where the database keeps 64 characters, and shortened,
-// so that they stay apart, where it doesn't. A tag's name is never changed.
+// An unnamed index has GORM's name for the length of an identifier the database keeps. A
+// tag's name is never changed.
 func TestGormIndexNameLength(t *testing.T) {
 	UseNamingStrategy(GormNaming)
 	t.Cleanup(func() { UseNamingStrategy(NativeNaming) })
@@ -251,8 +252,8 @@ func TestGormIndexNameLength(t *testing.T) {
 				t.Fatalf("%s has %d bytes, want 64", gorm, len(gorm))
 			}
 			want := gorm
-			if s.Indexes[i].generated {
-				want = scan.FitIndexName(gorm, limit)
+			if s.Indexes[i].full != "" {
+				want = scan.FitGormName(s.Indexes[i].full, limit)
 			}
 			if spec.Name != want {
 				t.Errorf("%s: %s is built as %s, want %s", d.Name(), gorm, spec.Name, want)
@@ -261,6 +262,24 @@ func TestGormIndexNameLength(t *testing.T) {
 		}
 		if len(seen) != len(specs) {
 			t.Errorf("%s: %d indexes have %d names", d.Name(), len(specs), len(seen))
+		}
+	}
+}
+
+// TestGeneratedNameOn: two long names that differ stay different on every database, in
+// letters of more than one byte too, of which GORM leaves Postgres more than it keeps.
+func TestGeneratedNameOn(t *testing.T) {
+	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MySQL, sqlgen.MSSQL} {
+		for _, long := range []string{strings.Repeat("n", 70), strings.Repeat("ä", 50), strings.Repeat("ä", 70)} {
+			a, b := generatedNameOn(long+"1", d), generatedNameOn(long+"2", d)
+			if l, ok := d.(dialect.IdentifierLimiter); ok {
+				if n := l.MaxIdentifierBytes(); len(a) > n || len(b) > n {
+					t.Errorf("%s: %q has %d bytes, of which it keeps %d", d.Name(), a, len(a), n)
+				}
+			}
+			if a == b || utf8.RuneCountInString(a) > 64 || !utf8.ValidString(a) {
+				t.Errorf("%s: %q and %q, want two names of 64 characters or less", d.Name(), a, b)
+			}
 		}
 	}
 }

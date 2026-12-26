@@ -23,6 +23,7 @@ type gormGolden struct {
 	Indexes []struct {
 		Table  string `json:"table"`
 		Column string `json:"column"`
+		Limit  int    `json:"limit"`
 		Name   string `json:"name"`
 	} `json:"indexes"`
 	ForeignKeys []struct {
@@ -120,17 +121,18 @@ func TestGormGoldenCoversInitialisms(t *testing.T) {
 			t.Errorf("golden list lacks %q", w)
 		}
 	}
-	long := false
+	short := map[int]int{}
 	for _, ix := range g.Indexes {
-		if len("idx_"+ix.Table+"_"+GormNaming.Column(ix.Column)) > 64 {
-			long = true
+		full := GormNaming.IndexName(ix.Table, ix.Column, GormNaming.Column(ix.Column), false)
+		if got := FitGormName(full, ix.Limit); got != ix.Name {
+			t.Errorf("the index on %s.%s in %d characters = %q, GORM %s gives %q", ix.Table, ix.Column, ix.Limit, got, g.GormVersion, ix.Name)
 		}
-		if got := GormNaming.IndexName(ix.Table, ix.Column, GormNaming.Column(ix.Column), false); got != ix.Name {
-			t.Errorf("GormNaming.IndexName(%q, %q) = %q, want GORM's %q", ix.Table, ix.Column, got, ix.Name)
+		if len(full) > ix.Limit {
+			short[ix.Limit]++
 		}
 	}
-	if !long {
-		t.Error("golden index list has no name past GORM's 64-character limit")
+	if short[63] <= short[64] || short[64] == 0 {
+		t.Errorf("golden index names past the limit: %v, want some at 64 and more at 63", short)
 	}
 }
 
@@ -435,19 +437,19 @@ func TestNativeIndexNameLength(t *testing.T) {
 	}
 }
 
-// FitIndexName keeps a name that fits and cuts a longer one to the limit, on a
+// FitIdentifier keeps a name that fits and cuts a longer one to the limit, on a
 // character boundary, with a hash that keeps two of them apart.
-func TestFitIndexName(t *testing.T) {
+func TestFitIdentifier(t *testing.T) {
 	for _, limit := range []int{20, 63, 64, 128} {
 		fits := strings.Repeat("n", limit)
-		if got := FitIndexName(fits, limit); got != fits {
+		if got := FitIdentifier(fits, limit); got != fits {
 			t.Errorf("limit %d: a name of that length became %q", limit, got)
 		}
-		a, b := FitIndexName(fits+"1", limit), FitIndexName(fits+"2", limit)
+		a, b := FitIdentifier(fits+"1", limit), FitIdentifier(fits+"2", limit)
 		if len(a) != limit || len(b) != limit || a == b {
 			t.Errorf("limit %d: %q and %q, want two names of %d bytes", limit, a, b, limit)
 		}
-		if got := FitIndexName(strings.Repeat("é", limit), limit); len(got) > limit || !utf8.ValidString(got) {
+		if got := FitIdentifier(strings.Repeat("é", limit), limit); len(got) > limit || !utf8.ValidString(got) {
 			t.Errorf("limit %d: %q (%d bytes) is no valid name within it", limit, got, len(got))
 		}
 	}
