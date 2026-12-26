@@ -76,7 +76,7 @@ func detach(v any) (any, error) {
 		return reflect.AppendSlice(reflect.MakeSlice(rv.Type(), 0, rv.Len()), rv).Interface(), nil
 	}
 	pointer := rv.Kind() == reflect.Pointer
-	if vr, ok := v.(driver.Valuer); ok && !(pointer && !refers(rv.Type().Elem())) {
+	if vr, ok := v.(driver.Valuer); ok && (!pointer || refers(rv.Type().Elem())) {
 		dv, err := vr.Value()
 		if b, ok := dv.([]byte); ok {
 			dv = bytes.Clone(b)

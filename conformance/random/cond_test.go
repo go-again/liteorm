@@ -443,7 +443,7 @@ func typedPredicate[V any](c *cond, s *schema, sess liteorm.Session, of string) 
 	}
 	conv := func(v val) (out V, lit string) {
 		if at, ok := v.(time.Time); ok && c.zone != 0 && t == reflect.TypeFor[time.Time]() {
-			return any(c.inZone(at)).(V), goLit(v) + c.zoneText(v)
+			return c.inZone(at).(V), goLit(v) + c.zoneText(v)
 		}
 		toGo(column.kind, reflect.ValueOf(&out).Elem(), v)
 		return out, goField(column.kind, t, v)

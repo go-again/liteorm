@@ -765,7 +765,7 @@ func (m *migration) shrink(ctx context.Context, steps []migrateStep, failed erro
 				again = true
 				continue
 			}
-			for j := len(steps[i].rows) - 1; j >= 0; j-- {
+			for j := range slices.Backward(steps[i].rows) {
 				cand := slices.Clone(steps)
 				cand[i].rows = without(steps[i].rows, j)
 				again = try(cand) || again
