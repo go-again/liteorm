@@ -137,7 +137,7 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	}
 	rows, err := r.x.Query(ctx, query, withResultFormats(args)...)
 	if err != nil {
-		return nil, normalizeError(err)
+		return nil, withContextError(ctx, normalizeError(err))
 	}
 	return &rowsAdapter{rows: rows, open: r.open.Add(r.owner, func() error { rows.Close(); return nil })}, nil
 }
@@ -152,7 +152,7 @@ func (r runner) ExecContext(ctx context.Context, query string, args ...any) (lit
 	}
 	ct, err := r.x.Exec(ctx, query, args...)
 	if err != nil {
-		return nil, normalizeError(err)
+		return nil, withContextError(ctx, normalizeError(err))
 	}
 	return result{ct: ct}, nil
 }
@@ -179,7 +179,9 @@ func newSource(src pgxSource, open *openrows.Set) source {
 }
 
 // Ping sends the server an empty statement, satisfying liteorm.Pinger.
-func (s source) Ping(ctx context.Context) error { return normalizeError(s.src.Ping(ctx)) }
+func (s source) Ping(ctx context.Context) error {
+	return withContextError(ctx, normalizeError(s.src.Ping(ctx)))
+}
 
 func (s source) Begin(ctx context.Context) (liteorm.Tx, error) {
 	return s.BeginTx(ctx, liteorm.TxOptions{})
@@ -195,7 +197,7 @@ func (s source) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx
 	}
 	tx, err := s.src.BeginTx(ctx, o)
 	if err != nil {
-		return nil, normalizeError(err)
+		return nil, withContextError(ctx, normalizeError(err))
 	}
 	return newTxAdapter(tx, s.open), nil
 }
@@ -215,7 +217,7 @@ func (s source) CopyFrom(ctx context.Context, table string, columns []string, sr
 		// The server reports only that the client gave up, quoting the message.
 		return 0, cs.err
 	}
-	return n, normalizeError(err)
+	return n, withContextError(ctx, normalizeError(err))
 }
 
 // conn adapts a native *pgxpool.Pool to liteorm's contracts and capabilities.
@@ -557,23 +559,14 @@ func (t *txAdapter) Begin(ctx context.Context) (liteorm.Tx, error) {
 	return &txAdapter{runner: runner{x: inner, open: t.open, owner: t.owner}, tx: inner, saves: t.saves, n: n}, nil
 }
 
-// Commit commits the transaction. pgx closes the connection when a context ends while a
-// statement runs, and says only that from then on; the error names the end of ctx too.
+// Commit commits the transaction.
 func (t *txAdapter) Commit(ctx context.Context) error {
 	if t.n != 0 {
 		if err := cmp.Or(t.saves.Check(t.n), t.open.Check()); err != nil {
 			return err
 		}
 	}
-	err := t.end(ctx, t.tx.Commit)
-	ended := ctx.Err()
-	if err == nil || ended == nil || errors.Is(err, ended) || errors.Is(err, sql.ErrTxDone) {
-		return err
-	}
-	if _, ok := errors.AsType[*pgconn.PgError](err); ok {
-		return err
-	}
-	return fmt.Errorf("%w: %w", ended, err)
+	return withContextError(ctx, t.end(ctx, t.tx.Commit))
 }
 
 // Rollback of a savepoint closes the rows that are open first: the server takes no
@@ -695,6 +688,20 @@ func normalizeError(err error) error {
 		return sqlerr.Classify(sentinelByState, pg.Code, err)
 	}
 	return err
+}
+
+// withContextError returns err, the error of a call with ctx, with that of ctx when it has
+// ended. pgx closes the connection when a context ends while a statement runs, and says only
+// that from then on. What the server answered, and the end of the transaction, stay as they are.
+func withContextError(ctx context.Context, err error) error {
+	ended := ctx.Err()
+	if err == nil || ended == nil || errors.Is(err, ended) || errors.Is(err, sql.ErrTxDone) {
+		return err
+	}
+	if _, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ended, err)
 }
 
 // Compile-time checks against the core contracts and capabilities.

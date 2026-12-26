@@ -122,6 +122,7 @@ func TestPoolAfterCancelledTransaction(t *testing.T) {
 
 // TestCommitAfterCancelledStatement: the same when the context ends while a statement runs
 // and the function goes on after its error, on a server whose driver closes the connection.
+// What it still sends fails with the error of the context too.
 func TestCommitAfterCancelledStatement(t *testing.T) {
 	slow := map[string]string{"postgres": "SELECT pg_sleep(5)", "mysql": "SELECT SLEEP(5)", "mariadb": "SELECT SLEEP(5)", "mssql": "WAITFOR DELAY '00:00:05'"}
 	for _, b := range liveBackends(t) {
@@ -135,6 +136,15 @@ func TestCommitAfterCancelledStatement(t *testing.T) {
 			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
 				if _, err := tx.ExecContext(ctx, stmt); !errors.Is(err, context.DeadlineExceeded) {
 					t.Errorf("the statement: %v", err)
+				}
+				if _, err := tx.ExecContext(ctx, "SELECT 1"); !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("the next statement: %v", err)
+				}
+				if _, err := orm.NewRepo[lateCommit](tx).Count(ctx); !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("the next query: %v", err)
+				}
+				if _, err := tx.Begin(ctx); !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("the next savepoint: %v", err)
 				}
 				return nil
 			})
