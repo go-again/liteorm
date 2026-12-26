@@ -58,7 +58,10 @@ type QueryEvent struct {
 	// Args is the bind arguments, always the real values — WithLogArgs(false)
 	// redacts arguments in the statement LOG only, not here. An observer that
 	// forwards Args to a tracing/metrics/audit sink must redact sensitive values
-	// itself.
+	// itself. The slice is the event's own: replacing an element changes what the
+	// observers after it and the statement log see, not what the statement binds. The
+	// values are the statement's, so don't change one in place, such as the bytes of
+	// a []byte.
 	Args     []any
 	Start    time.Time     // when execution began
 	Duration time.Duration // how long it took, for a query up to its first row (set before AfterQuery)
@@ -111,6 +114,9 @@ func (o stmtObs) active(ctx context.Context) bool {
 // threading each observer's returned context forward.
 func (o stmtObs) begin(ctx context.Context, op QueryOp, query string, args []any) (context.Context, *QueryEvent) {
 	ev := &QueryEvent{Op: op, SQL: query, Args: typedarg.Plain(args), Start: time.Now(), Rows: -1}
+	if len(o.observers) > 0 {
+		ev.Args = slices.Clone(ev.Args) // an observer may redact them there
+	}
 	for _, ob := range o.observers {
 		ctx = ob.BeforeQuery(ctx, ev)
 	}
