@@ -25,7 +25,7 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 	}
 	// No other transaction can modify this row until we commit.
 	if _, err := query.Update[Account](tx).
-		Set("balance", acct.Balance-amount).
+		Set(query.Col[int64]("balance").To(acct.Balance - amount)).
 		Filter(query.Col[int64]("id").Eq(id)).
 		Exec(ctx); err != nil {
 		return err
@@ -137,7 +137,7 @@ func pullBatch(ctx context.Context, db *liteorm.DB, n int) error {
 				return err // whole batch rolls back; jobs stay pending
 			}
 			if _, err := query.Update[Job](tx).
-				Set("status", "done").
+				Set(query.Col[string]("status").To("done")).
 				Filter(query.Col[int64]("id").Eq(j.ID)).
 				Exec(ctx); err != nil {
 				return err
