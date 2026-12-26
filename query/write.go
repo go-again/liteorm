@@ -19,6 +19,8 @@ import (
 // columns, scope it with Where/Filter, optionally correlate with another source
 // via From, then Exec (rows affected), Returning (the changed rows as []T) or
 // ReturningChanges (each changed row before and after).
+//
+// It writes the columns you Set and no other: no autoupdatetime column is stamped.
 type UpdateBuilder[T any] struct {
 	sess         liteorm.Session
 	up           sqlgen.Update

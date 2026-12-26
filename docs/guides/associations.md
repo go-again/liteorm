@@ -308,7 +308,7 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 })
 ```
 
-The refusal holds for `Create`, `Upsert`, `CreateInBatches`, `UpsertInBatches`, and `Save` and `FirstOrCreate` when they insert. It is checked again after the `Before*` [hooks](hooks.md), which may set a field; those that ran SQL have run it by then. A belongs-to struct whose foreign key is set is fine: only the key is written. A write narrowed with `Select` says which columns it writes, so it isn't checked. `Update` and `Updates` never raise the error: a model loaded with its relations is saved as it is.
+The refusal holds for `Create`, `Upsert`, `CreateInBatches`, `UpsertInBatches`, and `Save` and `FirstOrCreate` when they insert. It is checked again after the `Before*` [hooks](hooks.md), which may set a field; those that ran SQL have run it by then. A belongs-to struct whose foreign key is set is fine: only the key is written, also when the struct has another one. A write narrowed with `Select` says which columns it writes, so it isn't checked. `Update` and `Updates` never raise the error: a model loaded with its relations is saved as it is.
 
 ### Linking existing rows
 

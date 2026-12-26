@@ -7,7 +7,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | gorm | LiteORM |
 | --- | --- |
 | `db.Create(&u)` | `repo.Create(ctx, &u)` |
-| `db.Save(&u)` | `repo.Save(ctx, &u)` |
+| `db.Save(&u)` | `repo.Save(ctx, &u)`; for a new row whose key several callers may save at once, [`Upsert`](crud.md#save-upsert-and-find-or-create), since only one of the `Save`s inserts it and the others get `ErrUnique`, where gorm's insert updates on a conflict |
 | `db.First(&u, id)` / `Take` | `repo.Get(ctx, id)` (→ `ErrNoRows`) |
 | `db.Find(&us)` | `repo.Find(ctx)` (scoped) · or `query.Select[T](db).All(ctx)` |
 | `db.Where("age > ?", n)` | `.Where("age > ?", n)` (raw) · or `.Filter(query.Col[int]("age").Gt(n))` (typed) |
@@ -21,6 +21,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `db.Select("id", "name").First(&u)` | `query.Select[User](db).Project("id", "name").First(ctx)` |
 | `db.Table("user_groups").Where(…).Scan(&rows)` | `query.Raw[Row](ctx, db, …)`, or a struct for the table with a `TableName()` |
 | `db.Pluck("email", &out)` | `query.Pluck(ctx, query.Select[User](db), query.Col[string]("email"))` |
+| `db.Model(&u).Update("name", v)` | `u.Name = v`, then `repo.Updates(ctx, &u, "name", "updated_at")`: [`updated_at` is written only when named](#whats-different-and-why) |
 | `db.Updates(values)` | `repo.Update(ctx, &v)` · partial: `repo.Updates(ctx, &v, "col", ...)` |
 | `db.Model(&User{}).Where("1 = 1").Update("nick", nil)` | `query.Update[User](db).Set(query.Col[*string]("nick").ToNull()).Where("1 = 1").Exec(ctx)` |
 | `db.Delete(&u)` | `repo.Delete(ctx, &u)` (soft when the model has a `soft_delete` column) |
@@ -109,6 +110,8 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 - **The soft-delete column is indexed.** `soft_delete` implies a plain index on its column, the equivalent of the `index` on `gorm.Model`'s `DeletedAt`; gorm's existing `idx_<table>_deleted_at` is adopted rather than duplicated, so a database gorm created needs no SQL (see [soft delete](soft-delete.md#the-soft-delete-column-is-indexed)).
 - **A soft delete also sets the update time.** `Delete` and `Restore` on a soft-delete model stamp its `autoupdatetime` fields in the same statement; gorm's soft delete writes only `DeletedAt`, so `UpdatedAt` keeps the time of the last edit there. Code that shows or compares `UpdatedAt` on deleted rows sees the time of the delete instead.
 - **An upsert that updates always stamps the update time.** An `UpdatedAt` that is set is kept by an insert and replaced by an update in both. They differ in an upsert that names the column, `clause.AssignmentColumns([]string{"name", "updated_at"})`: gorm stores the value of the struct when it holds one, LiteORM's `DoUpdate("name", "updated_at")` the current time. `.Set(updated.ToExpr("?", updated.Proposed()))` stores the struct's.
+- **A partial update leaves the update time alone.** gorm writes `UpdatedAt` with every `Update`, `Updates` and `Select(…).Updates`. `repo.Updates(ctx, &u, "name")` and a write under `repo.Select("name")` write the columns you name and no other, so name the update time as well: `repo.Updates(ctx, &u, "name", "updated_at")` stores the current time in it. `query.Update` stamps nothing: add `query.Col[time.Time]("updated_at").To(db.Now())` to its `Set`. A `repo.Update` and a `Save` of the whole row stamp it as in gorm.
+- **A belongs-to struct never sets its foreign key.** gorm stores the key of the struct in the foreign key field, whatever that field holds, and inserts a struct that is a new row: `post.Author = other` and `Save(&post)` change the author. LiteORM writes the field, `post.AuthorID = other.ID`, and ignores the struct beside it. Only an insert whose foreign key is zero while the struct is set is an error; an update says nothing, since a row that was loaded with its relations is saved as it is. Look for assignments to a relation field before a `Save`.
 - **Linking rows leaves the owner alone.** gorm's `Association("Tags").Append(…)` also sets `UpdatedAt` of the owner; `Assoc` and `Attach` write only the link. `repo.Updates(ctx, &u, "updated_at")` stamps the owner.
 - **`size:` takes an integer or `max`.** `size:max` and a negative size are text with no limit, as in gorm. Any other value that is not an integer, which gorm also reads as no limit, is an error when the model is resolved.
 - **`size:` on a `[]byte` field makes a `VARBINARY(n)` on SQL Server too.** gorm does so on MySQL only, and makes every binary column a `VARBINARY(MAX)` on SQL Server, which can't be a key or an index column. In a database gorm made there the column stays as it is, but a new one refuses a value longer than `n` bytes, so check the size of such fields, or tag them `size:max`.
@@ -217,7 +220,7 @@ err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 })
 ```
 
-Do it for every table with a time column, soft-deleted rows included, and before anything else writes. `query.Update` leaves an `UpdatedAt` alone, where `Repo.Updates` would stamp it. The gorm version of the program still reads the converted rows, but its own comparisons over them are then the ones that go wrong.
+Do it for every table with a time column, soft-deleted rows included, and before anything else writes. `query.Update` leaves an `UpdatedAt` alone, where `Repo.Update` would stamp it. The gorm version of the program still reads the converted rows, but its own comparisons over them are then the ones that go wrong.
 
 **Or keep writing what gorm wrote.** For the drivers of the first row of the table, open the database with the zone and the format they used:
 

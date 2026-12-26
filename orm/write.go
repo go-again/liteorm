@@ -27,6 +27,9 @@ import (
 // soft-delete scope. A v with a set key gets its autoupdatetime fields stamped whichever
 // write runs; one with a zero key is inserted as Create does, which keeps a time that is
 // set. A nil v is an error.
+//
+// It takes two statements, so of several callers that save one new key at the same time
+// all but the first to insert can get liteorm.ErrUnique. Upsert is one statement.
 func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 	if err := nilModel("Save", v); err != nil {
 		return err
@@ -397,7 +400,8 @@ func (r *Repo[T]) restoreRow(ctx context.Context, s *Schema, v *T) error {
 // v to its row, firing Before/AfterUpdate hooks — a partial update. A name that
 // matches no field is an error. With columns named it is Select(cols...).Update,
 // and the named columns replace any Select scope of the view; with none it
-// updates the full writable set, like Update. A nil v is an error.
+// updates the full writable set, like Update. An autoupdatetime column gets the current
+// time only when it is named: Updates(ctx, v, "title", "updated_at"). A nil v is an error.
 func (r *Repo[T]) Updates(ctx context.Context, v *T, cols ...string) error {
 	if len(cols) == 0 {
 		return r.update(ctx, "Updates", v)
