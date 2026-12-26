@@ -17,8 +17,9 @@ import (
 
 // WithTimestampLocation says which time zone the TIMESTAMP columns of the database hold
 // their times in, for a database that keeps local time in them, such as one another
-// application fills. Without the option, and with a nil loc, it is UTC. It covers arrays and ranges of TIMESTAMP too, and no other type: a
-// TIMESTAMPTZ column stores the instant itself.
+// application fills. Without the option, and with a nil loc, it is UTC. It covers arrays
+// and ranges of TIMESTAMP too, and no other type: a TIMESTAMPTZ column stores the instant
+// itself.
 //
 // It works both ways. A time.Time is written to such a column, or compared with it, as its
 // wall clock in loc, and a value read from one is that wall clock in loc, so the instant is
