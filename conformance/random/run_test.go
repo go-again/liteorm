@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -116,6 +117,28 @@ func (c *cond) queries(s *schema) bool {
 	return c != nil && (c.inner == s || c.icond.queries(s) || slices.ContainsFunc(c.subs, func(sub *cond) bool { return sub.queries(s) }))
 }
 
+// tooWide tells whether a condition of o compares a 32-bit column with a number beyond it.
+func (o *op) tooWide() bool {
+	in := func(c clause) bool { return c.cond.tooWide(o.schema) }
+	return slices.ContainsFunc(o.clauses, in) || slices.ContainsFunc(o.conds, func(c *cond) bool { return c.tooWide(o.schema) }) ||
+		slices.ContainsFunc(o.arms, func(arm []clause) bool { return slices.ContainsFunc(arm, in) })
+}
+
+func (c *cond) tooWide(s *schema) bool {
+	if c == nil {
+		return false
+	}
+	if col := &s.cols[c.col]; (col.kind == kindInt || col.kind == kindUint) && slices.Contains([]string{"int8", "int16", "int32", "uint8", "uint16"}, numberType(col).Kind().String()) &&
+		slices.ContainsFunc(c.vals, func(v val) bool {
+			i, signed := v.(int64)
+			u, _ := v.(uint64)
+			return signed && int64(int32(i)) != i || u > math.MaxInt32
+		}) {
+		return true
+	}
+	return c.icond.tooWide(c.inner) || slices.ContainsFunc(c.subs, func(sub *cond) bool { return sub.tooWide(s) })
+}
+
 // target is a database to run sequences on.
 type target struct {
 	traits traits
@@ -182,7 +205,7 @@ func (r *runner) step(ctx context.Context, sess liteorm.Session, o *op, indent s
 	o = r.st.resolveOp(o)
 	next := r.st.clone()
 	want := next.expect(o)
-	if want.skipped || r.st.ambiguous(o) || r.target.traits.noSelfQuery && o.writes() && o.queries(o.schema) {
+	if want.skipped || r.target.traits.typedParams && o.tooWide() || r.st.ambiguous(o) || r.target.traits.noSelfQuery && o.writes() && o.queries(o.schema) {
 		r.skips++
 		return noError, nil
 	}
@@ -479,7 +502,7 @@ func targets(t *testing.T) []*target {
 		}})
 	}
 	// The databases compare text by its bytes, as Go does.
-	server(traits{name: "postgres", batchKeys: true}, "LITEORM_PG_DSN", "DROP DATABASE IF EXISTS {name} WITH (FORCE)", "CREATE DATABASE {name} TEMPLATE template0 LOCALE 'C' ENCODING 'UTF8'",
+	server(traits{name: "postgres", batchKeys: true, typedParams: true}, "LITEORM_PG_DSN", "DROP DATABASE IF EXISTS {name} WITH (FORCE)", "CREATE DATABASE {name} TEMPLATE template0 LOCALE 'C' ENCODING 'UTF8'",
 		func(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 			return postgres.Open(ctx, dsn, opts...)
 		},

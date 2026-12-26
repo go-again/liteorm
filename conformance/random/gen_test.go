@@ -77,9 +77,9 @@ func (g *generator) value(s *schema, i int) val {
 			return float64(g.IntN(17)-4) / 4
 		}
 		if numberType(c).Bits() == 32 {
-			return pickOne(g, 0, 1.5, -0.25, 1<<24, 0.0009765625)
+			return pickOne(g, 0, 1.5, -0.25, 1<<24, 0.0009765625, float64(float32(0.1)), math.MaxFloat32, math.SmallestNonzeroFloat32)
 		}
-		return pickOne(g, 0, 0.1, -1e300, 1e-300, 123456789.125, 1<<53)
+		return pickOne(g, 0, 0.1, -1e300, 1e-300, 123456789.125, 1<<53, math.MaxFloat64, -math.MaxFloat64, 0.30000000000000004)
 	case kindString:
 		if c.size == 0 && !s.small(i) && s.table == "rnd_edges" && g.chance(5) {
 			return strings.Repeat("x", 250)
@@ -194,7 +194,18 @@ func (g *generator) key(s *schema) row {
 }
 
 // operand is a value to compare a column with: often one that a row holds.
-func (g *generator) operand(s *schema, i int) val {
+// With wide it may be one that no value of the field reaches.
+func (g *generator) operand(s *schema, i int, wide bool) val {
+	if wide && g.chance(10) {
+		switch s.cols[i].kind {
+		case kindInt:
+			return pickOne[int64](g, math.MinInt64, math.MaxInt64, 1<<53+1, -129, 128, 1<<31, -1<<31-1)
+		case kindUint:
+			return pickOne[uint64](g, math.MaxInt64, 256, 1<<32)
+		case kindString:
+			return strings.Repeat("x", pickOne(g, 256, 4001, 9000))
+		}
+	}
 	if g.chance(60) || s.cols[i].pk {
 		return valueRef{g.IntN(1000), i}
 	}
@@ -223,29 +234,32 @@ func (g *generator) cond(s *schema, depth int, raw bool) *cond {
 		}
 		return c
 	}
-	comparable := s.pickCols(func(i int, c *column) bool { return c.kind != kindJSON && c.kind != kindBytes })
+	comparable := s.pickCols(func(i int, c *column) bool { return c.kind != kindJSON })
 	c.col = pickOne(g, comparable...)
 	col := &s.cols[c.col]
-	c.form = g.weighted(6, 2, 2)
+	c.form = g.weighted(6, 2, 2, 4)
+	if g.chance(40) {
+		c.zone = pickOne(g, 2, -5, 14)
+	}
 	c.neg = g.chance(35)
 	kinds := []condKind{condCmp, condNull, condIn, condLike, condCols, condSub, condExists}
 	c.kind = kinds[g.weighted(10, 4, 6, 4, 2, 2, 2)]
 	switch c.kind {
 	case condCmp:
 		c.op = pickOne(g, "=", "<>", "<", "<=", ">", ">=")
-		if col.kind == kindBool {
+		if col.kind == kindBool || col.kind == kindBytes {
 			c.op = pickOne(g, "=", "<>")
 		}
-		c.vals = []val{g.operand(s, c.col)}
-		if g.chance(4) && (raw || c.form > 0) {
+		c.vals = []val{g.operand(s, c.col, raw || c.form < 3)}
+		if g.chance(4) && col.kind != kindBytes && (raw || c.form == 1 || c.form == 2) {
 			c.vals[0] = nil
 		}
 	case condIn:
 		n := []int{0, 1, 2, 3, 40}[g.weighted(3, 4, 6, 4, 1)]
 		for range n {
-			c.vals = append(c.vals, g.operand(s, c.col))
+			c.vals = append(c.vals, g.operand(s, c.col, raw || c.form < 3))
 		}
-		if n > 0 && g.chance(15) && (raw || c.form > 0) {
+		if n > 0 && g.chance(15) && col.kind != kindBytes && (raw || c.form == 1 || c.form == 2) {
 			c.vals[g.IntN(n)] = nil
 		}
 		if n == 0 {
@@ -263,7 +277,7 @@ func (g *generator) cond(s *schema, depth int, raw bool) *cond {
 		same := s.pickCols(func(i int, o *column) bool { return o.kind == col.kind })
 		c.col2 = pickOne(g, same...)
 		c.op = pickOne(g, "=", "<>", "<", ">=")
-		if col.kind == kindBool {
+		if col.kind == kindBool || col.kind == kindBytes {
 			c.op = pickOne(g, "=", "<>")
 		}
 		if !raw {

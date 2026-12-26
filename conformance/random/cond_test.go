@@ -48,7 +48,8 @@ type cond struct {
 	like  likeKind
 	subs  []*cond
 	raw   bool // written in SQL, with all that is below it
-	form  int  // for a typed value: 0 plain, 1 a pointer, 2 a sql.Null
+	form  int  // for a typed value: 0 plain, 1 a pointer, 2 a sql.Null, 3 as wide as the field
+	zone  int  // the hours that the zone of a time is off UTC
 	noise int  // for a raw one: which text that holds a ? but no parameter goes with it
 	inner *schema
 	icol  int // the column of inner that a subquery selects
@@ -247,8 +248,8 @@ func (c *cond) sqlText(s *schema, sess liteorm.Session, table string, args *[]an
 		return q
 	}
 	bind := func(v val) string {
-		*args = append(*args, arg(v))
-		*lits = append(*lits, goArg(v))
+		*args = append(*args, c.inZone(arg(v)))
+		*lits = append(*lits, goArg(v)+c.zoneText(v))
 		return "?"
 	}
 	not := ""
@@ -265,7 +266,7 @@ func (c *cond) sqlText(s *schema, sess liteorm.Session, table string, args *[]an
 		list := make([]any, len(c.vals))
 		texts := make([]string, len(c.vals))
 		for i, v := range c.vals {
-			list[i], texts[i] = arg(v), goArg(v)
+			list[i], texts[i] = c.inZone(arg(v)), goArg(v)+c.zoneText(v)
 		}
 		*args = append(*args, list)
 		*lits = append(*lits, "[]any{"+strings.Join(texts, ", ")+"}")
@@ -339,6 +340,21 @@ func trailingComment(c *cond, text string) string {
 	return text
 }
 
+// inZone returns v, a time, in the zone of c.
+func (c *cond) inZone(v any) any {
+	if at, ok := v.(time.Time); ok && c.zone != 0 {
+		return at.In(time.FixedZone("", c.zone*3600))
+	}
+	return v
+}
+
+func (c *cond) zoneText(v val) string {
+	if _, ok := v.(time.Time); ok && c.zone != 0 {
+		return fmt.Sprintf(".In(time.FixedZone(\"\", %d))", c.zone*3600)
+	}
+	return ""
+}
+
 // predicate builds c from typed predicates and, where c is raw, from RawPredicate.
 func (c *cond) predicate(s *schema, sess liteorm.Session, qualify bool) (query.Predicate, string) {
 	if c.raw {
@@ -370,6 +386,24 @@ func (c *cond) predicate(s *schema, sess liteorm.Session, qualify bool) (query.P
 	of := ""
 	if qualify {
 		of = s.table
+	}
+	if c.form == 3 {
+		switch numberType(col).Kind() {
+		case reflect.Int8:
+			return typedPredicate[int8](c, s, sess, of)
+		case reflect.Int16:
+			return typedPredicate[int16](c, s, sess, of)
+		case reflect.Int32:
+			return typedPredicate[int32](c, s, sess, of)
+		case reflect.Uint8:
+			return typedPredicate[uint8](c, s, sess, of)
+		case reflect.Uint16:
+			return typedPredicate[uint16](c, s, sess, of)
+		case reflect.Uint32:
+			return typedPredicate[uint32](c, s, sess, of)
+		case reflect.Float32:
+			return typedPredicate[float32](c, s, sess, of)
+		}
 	}
 	switch col.kind {
 	case kindInt:
@@ -408,6 +442,9 @@ func typedPredicate[V any](c *cond, s *schema, sess liteorm.Session, of string) 
 		q, text = q.Of(of), fmt.Sprintf("%s.Of(%q)", text, of)
 	}
 	conv := func(v val) (out V, lit string) {
+		if at, ok := v.(time.Time); ok && c.zone != 0 && t == reflect.TypeFor[time.Time]() {
+			return any(c.inZone(at)).(V), goLit(v) + c.zoneText(v)
+		}
 		toGo(column.kind, reflect.ValueOf(&out).Elem(), v)
 		return out, goField(column.kind, t, v)
 	}
@@ -517,6 +554,8 @@ func (st *state) resolveVal(v val, s *schema) val {
 			return int64(987654)
 		case kindString:
 			return "missing"
+		case kindBytes:
+			return blob("")
 		}
 		return (&column{kind: s.cols[ref.col].kind, typ: reflect.TypeFor[string]()}).zero()
 	}

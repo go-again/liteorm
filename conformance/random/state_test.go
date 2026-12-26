@@ -22,6 +22,7 @@ type traits struct {
 	anyConflict   bool // an upsert acts on a conflict with any unique key (MySQL, MariaDB)
 	batchKeys     bool // a batch reads the generated keys back
 	fullUnique    bool // a unique index covers the rows deleted softly too (MariaDB)
+	typedParams   bool // a parameter has the type of its column, and a number that doesn't fit is an error (Postgres)
 	noSelfQuery   bool // a write takes no subquery on the table it writes (MySQL)
 }
 
@@ -33,6 +34,9 @@ func (t *traits) compare(a, b val) int {
 				return strings.Compare(x+strings.Repeat(" ", n-len(x)), y+strings.Repeat(" ", n-len(y)))
 			}
 		}
+	}
+	if x, ok := a.(blob); ok && t.padsSpace { // with zero bytes, as its text with spaces
+		return strings.Compare(strings.TrimRight(string(x), "\x00"), strings.TrimRight(string(b.(blob)), "\x00"))
 	}
 	return compareVals(a, b)
 }
