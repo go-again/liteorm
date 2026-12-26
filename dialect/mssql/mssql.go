@@ -105,7 +105,6 @@ func newPool(db *sql.DB, ids guids) *pool {
 		KeepBytes:      ids.keepBytes,
 		Native:         nativeValuer,
 		ResetIsolation: resetIsolation,
-		OwnTxContext:   true,
 		Ended:          txEnded,
 		OneResult:      true,
 	})}
