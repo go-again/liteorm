@@ -404,3 +404,98 @@ func TestKeyedWritesRefuseClauses(t *testing.T) {
 		}
 	}
 }
+
+// TestUpsertRefusesView: an upsert that can update a row is an error on a view with a
+// clause that can leave rows out, before a hook or a statement runs. One that only inserts
+// works there, and so does one on a view with an order, a limit or an offset alone.
+func TestUpsertRefusesView(t *testing.T) {
+	ctx := context.Background()
+	type q = *query.SelectBuilder[vwNote]
+	type repo = *orm.Repo[vwNote]
+	var log statementLog
+	for _, b := range liveBackendsWith(t, filepath.Join(t.TempDir(), "vw.db"), log.options()...) {
+		t.Run(string(b.id), func(t *testing.T) {
+			now := time.Date(2031, 2, 3, 4, 5, 6, 0, time.UTC)
+			db := vwSetup(t, b, &now, log.options()...)
+			vwSeed(t, db, now)
+			notes := orm.NewRepo[vwNote](db)
+			upserts := map[string]func(repo, *vwNote, query.OnConflictSpec) error{
+				"Upsert": func(r repo, v *vwNote, oc query.OnConflictSpec) error { return r.Upsert(ctx, v, oc) },
+				"UpsertInBatches": func(r repo, v *vwNote, oc query.OnConflictSpec) error {
+					return r.UpsertInBatches(ctx, []*vwNote{v}, oc, 10)
+				},
+			}
+			updating := []query.OnConflictSpec{
+				query.OnConflict("id"), query.OnConflict("id").DoUpdate("title"),
+				query.OnConflict("id").Set(query.Col[int]("version").Inc(1)),
+			}
+			views := map[string]repo{
+				"Where":          notes.Where("tenant = ?", 1),
+				"Filter":         notes.Filter(query.Col[int]("tenant").Eq(1)),
+				"an empty list":  notes.Filter(query.Col[int]("tenant").NotIn()),
+				"Scopes":         notes.Scopes(func(b q) q { return b.Where("tenant = ?", 1) }),
+				"Where, OrderBy": notes.Where("tenant = ?", 1).OrderBy(query.Asc(query.Col[int]("version"))),
+				"a join":         notes.Scopes(func(b q) q { return b.Join("vw_tenants", "vw_tenants.id = vw_notes.tenant") }),
+				"a grouping":     notes.Scopes(func(b q) q { return b.GroupBy(query.Col[int]("tenant").Expr()) }),
+				"a compound":     notes.Scopes(func(b q) q { return b.Union(query.Select[vwNote](db)) }),
+				"another source": notes.Scopes(func(b q) q { return b.From("vw_items") }),
+				"deleted rows":   notes.IncludeDeleted().Where("tenant = ?", 1),
+			}
+			for verb, upsert := range upserts {
+				log.execs, log.query = nil, liteorm.QueryEvent{}
+				for name, view := range views {
+					for _, oc := range updating {
+						v := vwNote{ID: 1, Tenant: 1, Title: "new"}
+						err := upsert(view, &v, oc)
+						if err == nil || !strings.HasPrefix(err.Error(), "orm: "+verb+" on ") || !strings.Contains(err.Error(), "use Save, or Create and Update") {
+							t.Errorf("%s on a view with %s: %v; want it refused, by name", verb, name, err)
+						}
+						if len(v.Fired) > 0 || !v.UpdatedAt.IsZero() {
+							t.Errorf("%s on a view with %s changed the model: %+v", verb, name, v)
+						}
+					}
+				}
+				if len(log.execs) > 0 || log.query.SQL != "" {
+					t.Errorf("a refused %s ran %q and %q", verb, log.execs, log.query.SQL)
+				}
+
+				for i, view := range []repo{
+					notes, notes.Filter(), notes.Scopes(func(b q) q { return b }), notes.Limit(1), notes.Offset(5), notes.IncludeDeleted(),
+					notes.OrderBy(query.Asc(query.Col[int]("version"))).Limit(1),
+				} {
+					title := verb + string(rune('a'+i))
+					if err := upsert(view, &vwNote{ID: 2, Tenant: 2, Title: title, Due: now}, query.OnConflict("id").DoUpdate("title")); err != nil {
+						t.Fatalf("%s on view %d without a condition: %v", verb, i, err)
+					}
+					if got, err := notes.Get(ctx, 2); err != nil || got.Title != title {
+						t.Errorf("%s on view %d without a condition stored %+v, %v; want %s", verb, i, got, err, title)
+					}
+				}
+
+				// DoNothing inserts a row, whatever the view, and leaves one that is there.
+				mine, id := notes.Where("tenant = ?", 1), int64(10+len(verb))
+				for _, title := range []string{"first", "second"} {
+					if err := upsert(mine, &vwNote{ID: id, Tenant: 2, Title: title, Due: now}, query.OnConflict("id").DoNothing()); err != nil {
+						t.Errorf("%s with DoNothing: %v", verb, err)
+					}
+				}
+				if got, err := notes.Get(ctx, id); err != nil || got.Title != "first" {
+					t.Errorf("%s with DoNothing: %+v, %v; want the first title", verb, got, err)
+				}
+			}
+			mine := notes.Where("tenant = ?", 1)
+			if err := mine.UpsertInBatches(ctx, nil, query.OnConflict("id"), 10); err != nil {
+				t.Errorf("UpsertInBatches of nothing: %v", err)
+			}
+			if created, err := mine.CreateIfAbsent(ctx, &vwNote{ID: 30, Tenant: 2, Due: now}, "id"); err != nil || !created {
+				t.Errorf("CreateIfAbsent: %t, %v", created, err)
+			}
+			if err := mine.Create(ctx, &vwNote{ID: 31, Tenant: 2, Due: now}); err != nil {
+				t.Errorf("Create: %v", err)
+			}
+			if err := mine.CreateInBatches(ctx, []*vwNote{{ID: 32, Tenant: 2, Due: now}}, 10); err != nil {
+				t.Errorf("CreateInBatches: %v", err)
+			}
+		})
+	}
+}

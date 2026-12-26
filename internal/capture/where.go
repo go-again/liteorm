@@ -22,3 +22,16 @@ func SetWriteWhere(f writeWhereFunc) { writeWhere = f }
 func WriteWhere(sel any, verb string, keyed bool) ([]sqlgen.Expr, error) {
 	return writeWhere(sel, verb, keyed)
 }
+
+// filtered is the resolver the query front-end installs for Filtered.
+var filtered func(sel any) (bool, error)
+
+// SetFiltered installs the resolver Filtered calls. The query package calls it once, when
+// it is initialized.
+func SetFiltered(f func(sel any) (bool, error)) { filtered = f }
+
+// Filtered reports whether sel, a *query.SelectBuilder, has a clause that can leave a row
+// of its table out: a condition, a join, a grouping, a DISTINCT ON, a compound query or
+// another source. An order, a limit and an offset don't count, nor does a clause that only
+// says how the rows are read.
+func Filtered(sel any) (bool, error) { return filtered(sel) }

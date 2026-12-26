@@ -305,6 +305,9 @@ func init() {
 			writeWhere(verb string, keyed bool) ([]sqlgen.Expr, error)
 		}).writeWhere(verb, keyed)
 	})
+	capture.SetFiltered(func(sel any) (bool, error) {
+		return sel.(interface{ filtered() (bool, error) }).filtered()
+	})
 }
 
 // writeWhere returns b's conditions for an UPDATE or DELETE of T's table that verb names
@@ -341,6 +344,15 @@ func (b *SelectBuilder[T]) writeWhere(verb string, keyed bool) ([]sqlgen.Expr, e
 		return where, err
 	}
 	return where, requireWhere[T](verb, b.sel.Where, b.preds, d)
+}
+
+// filtered reports whether b has a clause that can leave a row of T's table out (see
+// capture.Filtered). A condition counts whatever its values are, so that the answer
+// doesn't change with the length of a list.
+func (b *SelectBuilder[T]) filtered() (bool, error) {
+	return len(b.sel.Where) > 0 || len(b.preds) > 0 || len(b.sel.Joins) > 0 ||
+		len(b.groupExprs) > 0 || len(b.sel.Having) > 0 || len(b.distinctOn) > 0 ||
+		len(b.sel.Union) > 0 || b.sel.FromSubquery != nil || b.sel.Table != tableName[T](), b.buildErr
 }
 
 // unfilteredWriteError is a refusal from requireWhere: it reads as its own

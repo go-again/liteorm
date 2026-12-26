@@ -82,7 +82,7 @@ Every tag option is in [the tag grammar](../guides/declaring-models.md#the-tag-g
 | Delete | `Delete` · `Where(...).DeleteMatching(ctx)` (every matching row, soft if the model is, no hooks) · `ForceDelete` · `Restore` (un-soft-delete) |
 | Write scoping (return a view) | `Select(cols...)` · `Omit(cols...)` |
 
-Keyed `Update`/`Updates`/`Save`/`Delete`/`ForceDelete`/`Restore` stay in the view: they add the conditions of `Where`/`Filter`/`Scopes` to the key, return `liteorm.ErrNoRows` when no row matches, and refuse a view with an order, limit or other clause. Inserts and `Upsert` ignore the conditions. `Create`/`Update`/`Delete` fire [hooks](../guides/hooks.md).
+Keyed `Update`/`Updates`/`Save`/`Delete`/`ForceDelete`/`Restore` stay in the view: they add the conditions of `Where`/`Filter`/`Scopes` to the key, return `liteorm.ErrNoRows` when no row matches, and refuse a view with an order, limit or other clause. Inserts ignore the conditions; an `Upsert` that can update (not `DoNothing`) is an error on a view that has any. `Create`/`Update`/`Delete` fire [hooks](../guides/hooks.md).
 
 ## Associations (orm)
 

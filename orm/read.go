@@ -68,9 +68,9 @@ func (r *Repo[T]) withScope(kind scopeKind, sc Scope[T]) *Repo[T] {
 // A write by key takes conditions only. On a view with an order, a limit, an offset, a
 // join or another clause it is an error, before any hook runs.
 //
-// Create, CreateInBatches, CreateIfAbsent, CreateWithRelations, Upsert and
-// UpsertInBatches don't look at the conditions, so an upsert also updates a row outside
-// the view.
+// Create, CreateInBatches, CreateIfAbsent and CreateWithRelations don't look at the
+// conditions. Upsert and UpsertInBatches, which could update a row outside them, are an
+// error on a view that has any, except with DoNothing.
 func (r *Repo[T]) Where(frag string, args ...any) *Repo[T] {
 	return r.withScope(scopeFilter, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
 		return b.Where(frag, args...)

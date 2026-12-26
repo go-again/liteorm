@@ -156,9 +156,11 @@ func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T
 // that the caller assigns isn't: after a conflict on another unique column the row keeps
 // its own key, unless DoUpdate or Set names the key, and v the one it holds.
 //
-// The conditions of the view don't confine it: on Where("tenant = ?", 1) it also updates
-// the row of another tenant that it conflicts with. Use Get and Update, or Save, on such a
-// view.
+// The row it conflicts with is found by the conflict columns alone. On a view with
+// conditions, such as Where("tenant = ?", 1), it could be the row of another tenant, so
+// there Upsert is an error, before any hook runs, unless oc is DoNothing, which updates no
+// row. Use Save, or Create and Update, on such a view. The order, the limit and the offset
+// of a view are ignored.
 //
 // An insert keeps an autoupdatetime field that is set, as Create does. The update of an
 // existing row stores the current time in its place, so the row never gets an old time
@@ -204,9 +206,9 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 
 // UpsertInBatches upserts vs in chunks of batchSize, each row as Upsert does, with
 // one multi-row statement for each chunk. With DoNothing it inserts the rows that
-// conflict with none. As with Upsert, the conditions of the view don't confine what it
-// updates. The hooks, the auto timestamps, the size of a batch and what a
-// failure undoes are as with CreateInBatches.
+// conflict with none, and as with Upsert anything else is an error on a view with
+// conditions. The hooks, the auto timestamps, the size of a batch and what a failure
+// undoes are as with CreateInBatches.
 //
 // It doesn't read back the keys the database assigns, nor the defaults it computes:
 // the rows a statement returns don't say which element each belongs to. An element
@@ -225,6 +227,9 @@ func (r *Repo[T]) UpsertInBatches(ctx context.Context, vs []*T, oc query.OnConfl
 // upsert returns how an insert of the columns cols treats a conflicting row under
 // oc. verb names the caller in an error.
 func (r *Repo[T]) upsert(verb string, s *Schema, cols []string, oc query.OnConflictSpec) (upsert, error) {
+	if err := r.checkUpsertView(verb, oc); err != nil {
+		return upsert{}, err
+	}
 	conflict, err := upsertConflict[T](verb, s, cols, oc)
 	if err != nil {
 		return upsert{}, err
