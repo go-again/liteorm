@@ -517,7 +517,7 @@ func (r *repoCore) insertInBatches(ctx context.Context, verb string, models any,
 		}
 	}
 	for i, v := range vs {
-		if err := r.checkRelations(batchElement(verb, i), s, v); err != nil {
+		if err := r.checkElement(verb, i, s, v); err != nil {
 			return err
 		}
 	}
@@ -541,7 +541,7 @@ func (r *repoCore) insertBatches(ctx context.Context, verb string, s *Schema, co
 			if err := ops[i].before(ctx, hookBeforeCreate); err != nil {
 				return err
 			}
-			if err := r.checkRelations(batchElement(verb, n+i), s, v); err != nil {
+			if err := r.checkElement(verb, n+i, s, v); err != nil {
 				return err
 			}
 			var err error
@@ -573,8 +573,15 @@ func (r *repoCore) insertBatches(ctx context.Context, verb string, s *Schema, co
 	return nil
 }
 
-// batchElement names element i of a call of the batch write verb for an error.
-func batchElement(verb string, i int) string { return fmt.Sprintf("%s: element %d", verb, i) }
+// checkElement is checkRelations for element i of a call of the batch write verb. It names
+// the element only for an error, because formatting that costs more than the check.
+func (r *repoCore) checkElement(verb string, i int, s *Schema, v reflect.Value) error {
+	err := r.checkRelations(verb, s, v)
+	if err != nil {
+		err = r.checkRelations(fmt.Sprintf("%s: element %d", verb, i), s, v)
+	}
+	return err
+}
 
 // snapshotKeys records the primary key of each element of vs that the database
 // generates, an auto-increment one or one left to its default, and its other
