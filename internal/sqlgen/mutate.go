@@ -127,12 +127,8 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 		return q, args, err
 	}
 	table := string(d.QuoteIdent(nil, ins.Table))
-	var b []byte
-	if strings.Count(ins.Table, ".") < 2 { // a server knows this of the tables of the current database
-		b = append(b, "IF ISNULL(OBJECTPROPERTY(OBJECT_ID(N'"...)
-		b = append(b, strings.ReplaceAll(table, "'", "''")...)
-		b = append(b, "'), 'TableHasIdentity'), 1) = 1 "...)
-	}
+	b := append([]byte("IF ISNULL(OBJECTPROPERTY(OBJECT_ID(N'"), strings.ReplaceAll(table, "'", "''")...)
+	b = append(b, "'), 'TableHasIdentity'), 1) = 1 "...)
 	b = append(append(b, "SET IDENTITY_INSERT "...), table...)
 	set := len(b)
 	b = append(b, " ON; "...)
