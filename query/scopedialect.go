@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
@@ -13,41 +15,76 @@ import (
 )
 
 // scopeDialect is the dialect a condition renders for where its columns need more than
-// their names: next to other sources that may have one of the same name, and in an upsert,
-// where the existing row and the proposed one are both in scope.
+// their names: next to other sources that may have one of the same name, in an upsert,
+// where the existing row and the proposed one are both in scope, and in a write to another
+// table than the model's.
 type scopeDialect struct {
 	dialect.Dialect
 	// source, when set, qualifies a column argument of a raw condition that doesn't name a
 	// table of its own.
 	source string
-	// existing is the name, quoted, of the existing row of an upsert into table, or "" where
-	// there is none in scope. inner says that this is a subquery, in which a column without
-	// a table is the subquery's own.
+	// existing is what the row that the statement writes goes by, quoted, where that isn't
+	// table: the existing row of an upsert, or the row of another table than the model's. It
+	// is "" where there is none in scope. inner says that this is a subquery, in which a
+	// column without a table is the subquery's own.
 	table, existing string
 	inner           bool
+	// written is the table of an UPDATE or DELETE that isn't table.
+	written string
 	// proposed says that an upsert is around, which has a proposed row.
 	proposed bool
 }
 
-// names reports whether r is a column of the existing row of an upsert.
+// names reports whether r is a column of the row that existing stands for.
 func (s scopeDialect) names(r colRef) bool {
-	return s.existing != "" && (r.tbl == s.table || r.tbl == "" && !s.inner)
+	return s.existing != "" && (r.tbl == s.table || r.tbl == "" && s.proposed && !s.inner)
 }
 
 // within returns the dialect that b, a subquery in a condition that renders for d, renders
 // for.
 func (b *selectCore) within(d dialect.Dialect) dialect.Dialect {
 	s, ok := d.(scopeDialect)
-	if !ok || !s.proposed {
+	if !ok || !s.proposed && s.existing == "" {
 		return b.sess.Dialect()
 	}
 	s.inner, s.source = true, ""
-	// Where b reads the table of the upsert itself, that name is its own row.
-	reads := func(j sqlgen.Expr) bool { return strings.Contains(strings.ToLower(j.SQL), strings.ToLower(s.table)) }
-	if b.source() == s.table || slices.ContainsFunc(b.sel.Joins, reads) {
-		s.existing = ""
+	// Where b reads the table that is written itself, that name is its own row.
+	for _, name := range []string{s.table, s.written} {
+		reads := func(j sqlgen.Expr) bool { return hasWord(j.SQL, name) }
+		if name != "" && (b.source() == name || slices.ContainsFunc(b.sel.Joins, reads)) {
+			s.existing = ""
+		}
 	}
 	return s
+}
+
+// hasWord reports whether word stands in text on its own, in whatever case, and not as a
+// part of a longer name.
+func hasWord(text, word string) bool {
+	text, word = strings.ToLower(text), strings.ToLower(word)
+	inName := func(r rune) bool { return r == '_' || r == '$' || unicode.IsLetter(r) || unicode.IsDigit(r) }
+	for from := 0; ; {
+		at := strings.Index(text[from:], word)
+		if at < 0 || word == "" {
+			return false
+		}
+		at += from
+		last, _ := utf8.DecodeLastRuneInString(text[:at])
+		next, _ := utf8.DecodeRuneInString(text[at+len(word):])
+		if !inName(last) && !inName(next) {
+			return true
+		}
+		from = at + len(word)
+	}
+}
+
+// writing returns d for the conditions of an UPDATE or DELETE of table, for a model whose
+// own table is another one: a column qualified with that is one of table.
+func writing(d dialect.Dialect, own, table string) dialect.Dialect {
+	if own == table {
+		return d
+	}
+	return scopeDialect{Dialect: d, table: own, written: table, existing: quoteCol(d, table)}
 }
 
 // beside returns d for conditions on source that stand next to other sources.

@@ -41,6 +41,32 @@ func Update[T any](sess liteorm.Session) *UpdateBuilder[T] {
 	return &UpdateBuilder[T]{updateCore{model: t, sess: sess, up: sqlgen.Update{Table: scan.TableNameOf(t)}, buildErr: scan.ModelErrorOf(t, sess.Dialect())}}
 }
 
+// Table writes the rows of another table than T's, one with the same columns: an archive, a
+// partition or a copy, whose name is only known at run time.
+//
+//	query.Update[Event](sess).Table("events_2024").Set(sent.To(true)).Filter(id.In(ids...))
+//
+// The name is quoted as a whole, as that of a TableName method is. The conditions, the types
+// and the codecs are those of T, and a statement without conditions is refused as ever. A
+// typed column qualified with T's own table is one of the other table then, also in ToExpr
+// and in a subquery of a condition. A subquery still reads the table of its own model, unless
+// it has a SelectBuilder.From; one that reads T's table or the other one can't refer to the
+// row being written that way, and neither can a further arm of a Union. SQL text is sent as
+// it is written.
+func (u *UpdateBuilder[T]) Table(name string) *UpdateBuilder[T] {
+	u.core.up.Table, u.core.buildErr = writeTable(name, u.core.buildErr)
+	return u
+}
+
+// writeTable returns the table an UPDATE or DELETE is told to write, and its build error so
+// far.
+func writeTable(name string, buildErr error) (string, error) {
+	if name == "" && buildErr == nil {
+		buildErr = errors.New("query: Table needs the name of the table to write")
+	}
+	return name, buildErr
+}
+
 // Set adds column assignments, each built from a typed column:
 //
 //	Set(query.Col[bool]("active").To(false), query.Col[int64]("version").Inc(1))
@@ -95,26 +121,27 @@ func (u *updateCore) resolved() (sqlgen.Update, error) {
 		return up, err
 	}
 	fields := scan.FieldsOfType(u.model)
+	own := scan.TableNameOf(u.model)
 	up.Set = make([]sqlgen.SetClause, len(u.set))
 	for i := range u.set {
 		var err error
-		if up.Set[i], err = clause(&u.set[i], up.Table, fields, u.sess); err != nil {
+		if up.Set[i], err = clause(u.set[i].moved(own, up.Table), up.Table, fields, u.sess); err != nil {
 			return up, err
 		}
 		if err := checkUpdatable(u.set[i].col, up.Table, fields); err != nil {
 			return up, err
 		}
 	}
-	on := d
+	on := writing(d, own, up.Table)
 	if u.up.From != nil {
-		on = beside(d, up.Table)
+		on = beside(on, up.Table)
 	}
 	where, err := renderPreds(u.model, u.up.Where, u.preds, up.Table, fields, on)
 	if err != nil {
 		return up, err
 	}
 	up.Where = where
-	if err := requireWhere(u.model, "UPDATE", where[:len(u.up.Where)], u.preds, d); err != nil {
+	if err := requireWhere(up.Table, "UPDATE", where[:len(u.up.Where)], u.preds, d); err != nil {
 		return up, err
 	}
 	return up, nil
@@ -190,6 +217,13 @@ func Delete[T any](sess liteorm.Session) *DeleteBuilder[T] {
 	return &DeleteBuilder[T]{deleteCore{model: t, sess: sess, del: sqlgen.Delete{Table: scan.TableNameOf(t)}, buildErr: scan.ModelErrorOf(t, sess.Dialect())}}
 }
 
+// Table deletes from another table than T's, one with the same columns, as
+// UpdateBuilder.Table does.
+func (b *DeleteBuilder[T]) Table(name string) *DeleteBuilder[T] {
+	b.core.del.Table, b.core.buildErr = writeTable(name, b.core.buildErr)
+	return b
+}
+
 // Where adds a raw AND-joined predicate fragment ("?" markers bound by args). A column
 // among args is written into it as its name, as in SelectBuilder.Where.
 func (b *DeleteBuilder[T]) Where(frag string, args ...any) *DeleteBuilder[T] {
@@ -209,12 +243,12 @@ func (b *deleteCore) resolved() (sqlgen.Delete, error) {
 		return del, b.buildErr
 	}
 	d := b.sess.Dialect()
-	where, err := renderPreds(b.model, b.del.Where, b.preds, b.del.Table, scan.FieldsOfType(b.model), d)
+	where, err := renderPreds(b.model, b.del.Where, b.preds, b.del.Table, scan.FieldsOfType(b.model), writing(d, scan.TableNameOf(b.model), b.del.Table))
 	if err != nil {
 		return del, err
 	}
 	del.Where = where
-	if err := requireWhere(b.model, "DELETE", where[:len(b.del.Where)], b.preds, d); err != nil {
+	if err := requireWhere(del.Table, "DELETE", where[:len(b.del.Where)], b.preds, d); err != nil {
 		return del, err
 	}
 	return del, nil
@@ -315,9 +349,9 @@ var ErrUnfilteredWrite = errors.New("query: unfiltered write")
 // whole-table write. Filters that are all true for every row (an empty And, NOT
 // IN of an empty list) count as no WHERE, so an empty filter list never writes the
 // whole table. An explicit raw Where("1 = 1") opts in.
-func requireWhere(t reflect.Type, verb string, raw []sqlgen.Expr, preds []Predicate, d dialect.Dialect) error {
+func requireWhere(table, verb string, raw []sqlgen.Expr, preds []Predicate, d dialect.Dialect) error {
 	if len(raw) == 0 && len(preds) == 0 {
-		return unfilteredWriteError{fmt.Errorf("query: refusing a WHERE-less %s on %q — add a Where/Filter (use Where(\"1 = 1\") to affect every row on purpose)", verb, scan.TableNameOf(t))}
+		return unfilteredWriteError{fmt.Errorf("query: refusing a WHERE-less %s on %q — add a Where/Filter (use Where(\"1 = 1\") to affect every row on purpose)", verb, table)}
 	}
 	for _, e := range raw {
 		if !e.MatchesAll(d) {
@@ -329,7 +363,7 @@ func requireWhere(t reflect.Type, verb string, raw []sqlgen.Expr, preds []Predic
 			return nil
 		}
 	}
-	return unfilteredWriteError{fmt.Errorf("query: refusing a %s on %q whose filters match every row — add a Where/Filter that selects rows (use Where(\"1 = 1\") to affect every row on purpose)", verb, scan.TableNameOf(t))}
+	return unfilteredWriteError{fmt.Errorf("query: refusing a %s on %q whose filters match every row — add a Where/Filter that selects rows (use Where(\"1 = 1\") to affect every row on purpose)", verb, table)}
 }
 
 func init() {
@@ -386,7 +420,7 @@ func (b *selectCore) writeWhere(verb string, keyed bool) ([]sqlgen.Expr, error) 
 	if err != nil || keyed {
 		return where, err
 	}
-	return where, requireWhere(b.model, verb, where[:len(b.sel.Where)], b.preds, d)
+	return where, requireWhere(b.sel.Table, verb, where[:len(b.sel.Where)], b.preds, d)
 }
 
 // filtered reports whether b has a clause that can leave a row of the model's table out (see

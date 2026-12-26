@@ -43,10 +43,17 @@ func (r colRef) arg(typ reflect.Type, v any, use argUse) *colArg {
 // bindArgs replaces each colArg of args, the arguments of a predicate over a
 // model of the given fields read from table, with the value to bind.
 func bindArgs(args []any, fields scan.Fields, table string, d dialect.Dialect) error {
+	s, _ := d.(scopeDialect)
+	d = plainDialect(d)
 	for i, a := range args {
 		ca, ok := a.(*colArg)
 		if !ok {
 			continue
+		}
+		if s.written != "" && !s.inner {
+			moved := *ca
+			moved.col = ca.col.moved(s.table, s.written)
+			ca = &moved
 		}
 		v, err := bindArg(ca, fields, table, d)
 		if err != nil {

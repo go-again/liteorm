@@ -174,6 +174,24 @@ A column passed to `ToExpr` as an argument, and the one `Inc` and `Dec` change, 
 
 For a correlated DELETE, scope it with a subquery predicate (`InQuery` / `Exists`) — portable across every dialect. See [joins & subqueries](query-joins.md).
 
+## Writing another table
+
+`Table(name)` runs an update or a delete on another table with the columns of `T`: a table for each month or tenant, or an archive, whose name is only known at run time. `SelectBuilder.From` does it for reads:
+
+```go
+table := fmt.Sprintf("events_%d", year)
+old, err := query.Select[Event](db).From(table).Filter(query.Col[bool]("sent").Eq(false)).All(ctx)
+// ...
+n, err := query.Update[Event](db).Table(table).
+	Set(query.Col[bool]("sent").To(true)).
+	Filter(query.Col[int64]("id").In(ids...)).
+	Exec(ctx)
+```
+
+Everything else is as for the table of `T`: the checks against the model, the codecs, what `Returning` reads back, and the refusal of a write without conditions. The builders have no soft delete, so `Delete` removes the rows of either table for good. The name is one identifier, [as in `TableName()`](declaring-models.md): it takes no schema.
+
+A typed column that is qualified with `T`'s own table, such as a generated `EventColumns.ID.Of("events")` that code shares between the tables, follows to the other one, in `Set`, in conditions and in their subqueries. A subquery reads the table of its own model all the same, so give it a `From` when it should read the other table. SQL text, such as a `Where` fragment or the source of `UPDATE … FROM`, is sent as you write it.
+
 ## UPDATE … FROM
 
 `From(source)` adds a correlated `UPDATE … FROM` — set columns from another table (or a `VALUES` list), which is also how you set many rows to *different* values in one statement. `ToExpr` assigns a raw expression rather than a bound value. Gated by `FeatUpdateFrom` (Postgres / SQLite / SQL Server; MySQL, which uses `UPDATE … JOIN`, raises a clear build error):

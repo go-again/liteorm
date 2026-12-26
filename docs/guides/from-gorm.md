@@ -20,6 +20,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `db.Limit(1).Find(&u)`, no error when there is none | `repo.Limit(1).Find(ctx)` and `len`, or `First` and `errors.Is(err, liteorm.ErrNoRows)` |
 | `db.Select("id", "name").First(&u)` | `query.Select[User](db).Project("id", "name").First(ctx)` |
 | `db.Table("user_groups").Where(…).Scan(&rows)` | `query.Raw[Row](ctx, db, …)`, or a struct for the table with a `TableName()` |
+| `db.Table("events_2024").Where(…).Update("sent", true)` or `.Delete(&Event{})` | `query.Update[Event](db).Table("events_2024")` or `query.Delete[Event](db).Table("events_2024")` with `Filter` and `Exec`; `query.Select[Event](db).From("events_2024")` to read. `query` has no soft delete: set the column of a [soft-delete model](soft-delete.md) with `Update` |
 | `db.Pluck("email", &out)` | `query.Pluck(ctx, query.Select[User](db), query.Col[string]("email"))` |
 | `db.Model(&u).Update("name", v)` | `u.Name = v`, then `repo.Updates(ctx, &u, "name", "updated_at")`: [`updated_at` is written only when named](#whats-different-and-why) |
 | `db.Updates(values)` | `repo.Update(ctx, &v)` · partial: `repo.Updates(ctx, &v, "col", ...)` |

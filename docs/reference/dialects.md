@@ -26,7 +26,7 @@ Identifiers are quoted in the dialect's native style, with embedded quote charac
 | MySQL | `` `name` `` | (none) |
 | SQL Server | `[name]` | `dbo` |
 
-A table name is quoted as one identifier, so schema-qualified table names (`audit.events` from `TableName()` or passed to `From`) are not supported: `audit.events` names a table called `audit.events` in the connection's default schema. To work in another schema, make it the connection's default (Postgres `search_path`, the SQL Server login's default schema, the MySQL database in the DSN).
+A table name is quoted as one identifier, so schema-qualified table names (`audit.events` from `TableName()` or passed to `From` or `Table`) are not supported: `audit.events` names a table called `audit.events` in the connection's default schema. To work in another schema, make it the connection's default (Postgres `search_path`, the SQL Server login's default schema, the MySQL database in the DSN).
 
 ## Column types
 
