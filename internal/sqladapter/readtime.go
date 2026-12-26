@@ -31,7 +31,7 @@ func (r *rowsAdapter) Scan(dest ...any) error {
 	if (r.readTime != nil || r.readText != nil) && !r.reads.asked {
 		types, err := r.rows.ColumnTypes()
 		if err != nil {
-			return err
+			return r.closed(err)
 		}
 		cols := make([]columnRead, len(types))
 		some := false

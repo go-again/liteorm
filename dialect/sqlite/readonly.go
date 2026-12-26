@@ -23,12 +23,7 @@ import (
 // rather than returned to the pool, so the pool never hands out a connection
 // that refuses writes.
 func beginReadOnly(ctx context.Context, sc *sql.Conn, cfg sqladapter.Config, opts liteorm.TxOptions, release bool) (liteorm.Tx, error) {
-	// database/sql rolls a transaction back from a goroutine of its own when
-	// the context it began with is done, which could still be running when
-	// query_only is restored. The transaction therefore gets a context that only
-	// this package cancels, and readOnlyTx rolls back when ctx is done.
-	txCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	t := &readOnlyTx{sc: sc, release: release, ctx: ctx, cancel: cancel}
+	t := &readOnlyTx{sc: sc, release: release, ctx: ctx}
 	var on int
 	if err := sc.QueryRowContext(ctx, "PRAGMA query_only").Scan(&on); err != nil {
 		return nil, errors.Join(normalizeError(err), t.restoreConn())
@@ -39,16 +34,8 @@ func beginReadOnly(ctx context.Context, sc *sql.Conn, cfg sqladapter.Config, opt
 			return nil, errors.Join(normalizeError(err), t.restoreConn())
 		}
 	}
-	stop := context.AfterFunc(ctx, cancel) // ctx still interrupts the begin itself
-	tx, err := sqladapter.BeginTx(txCtx, sc, cfg, opts)
-	if began := stop(); err == nil && !began {
-		_ = tx.Rollback(txCtx)
-		err = ctx.Err()
-	}
+	tx, err := sqladapter.BeginTx(ctx, sc, cfg, opts)
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, context.Canceled) {
-			err = ctxErr // the deadline, where txCtx only reports the cancellation
-		}
 		return nil, errors.Join(err, t.restoreConn())
 	}
 	t.Tx = tx
@@ -65,10 +52,9 @@ func beginReadOnly(ctx context.Context, sc *sql.Conn, cfg sqladapter.Config, opt
 type readOnlyTx struct {
 	liteorm.Tx
 	sc      *sql.Conn
-	release bool               // close sc when the transaction ends
-	restore bool               // turn query_only back off when the transaction ends
-	ctx     context.Context    // the context the caller began the transaction with
-	cancel  context.CancelFunc // releases the transaction's own context
+	release bool            // close sc when the transaction ends
+	restore bool            // turn query_only back off when the transaction ends
+	ctx     context.Context // the context the caller began the transaction with
 
 	mu    sync.Mutex // held while the transaction ends
 	stop  func() bool
@@ -79,27 +65,21 @@ type readOnlyTx struct {
 func (t *readOnlyTx) Inner() liteorm.Tx { return t.Tx }
 
 func (t *readOnlyTx) Commit(ctx context.Context) error {
-	return t.end(func() error {
-		if err := t.ctx.Err(); err != nil {
-			_ = t.Tx.Rollback(ctx)
-			return err
-		}
-		return t.Tx.Commit(ctx)
-	})
+	return t.end(func() error { return t.Tx.Commit(ctx) })
 }
 
 func (t *readOnlyTx) Rollback(ctx context.Context) error {
 	return t.end(func() error { return t.Tx.Rollback(ctx) })
 }
 
-// end runs finish, which ends the transaction, then restores the connection.
-// The connection is restored by the time any call to Commit or Rollback
+// end runs finish, which ends the transaction, or says that it has ended, then restores
+// the connection. The connection is restored by the time any call to Commit or Rollback
 // returns.
 func (t *readOnlyTx) end(finish func() error) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.ended {
-		return sql.ErrTxDone
+		return finish()
 	}
 	t.ended = true
 	t.stop()
@@ -111,7 +91,6 @@ func (t *readOnlyTx) end(finish func() error) error {
 // restored the connection is closed and dropped from the pool, which is not an
 // error for the caller.
 func (t *readOnlyTx) restoreConn() error {
-	t.cancel()
 	if t.restore {
 		if _, err := t.sc.ExecContext(context.WithoutCancel(t.ctx), "PRAGMA query_only = 0"); err != nil {
 			// Returning driver.ErrBadConn from Raw makes database/sql close the

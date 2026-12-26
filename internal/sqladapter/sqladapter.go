@@ -99,11 +99,6 @@ type Config struct {
 	// after every transaction begun with another level than IsoDefault, before
 	// any other statement can use the connection.
 	ResetIsolation string
-	// OwnTxContext makes a transaction begin with a context that ends only after it. A
-	// backend sets it when its driver ends a transaction under the context it began with:
-	// a rollback under one that is done can leave the connection unusable, and the pool
-	// hands it to the next caller.
-	OwnTxContext bool
 	// Ended reports whether the database has ended the transaction of tx itself, or its
 	// connection is closed, which database/sql doesn't notice. It is asked when a statement
 	// that sets or ends a savepoint has failed, with a context that has not ended, and must
@@ -162,16 +157,14 @@ func BeginTx(ctx context.Context, src TxBeginner, cfg Config, opts liteorm.TxOpt
 	if cfg.ResetIsolation != "" && opts.IsoLevel != liteorm.IsoDefault {
 		return beginIsolated(ctx, src, cfg, o)
 	}
-	if cfg.OwnTxContext && ctx.Done() != nil {
+	if ctx.Done() != nil {
 		return beginOwn(ctx, src, &isolatedTx{cfg: cfg}, o)
 	}
 	tx, err := src.BeginTx(ctx, o)
 	if err != nil {
 		return nil, norm(err)
 	}
-	t := newTxAdapter(tx, cfg)
-	t.begun = ctx
-	return t, nil
+	return newTxAdapter(tx, cfg), nil
 }
 
 // sqlQuerier is the statement surface *sql.DB, *sql.Conn and *sql.Tx share.
@@ -195,8 +188,9 @@ type runner struct {
 	readText  func(string) func([]byte) string
 	keepBytes func(reflect.Type) bool
 	feats     dialect.Feature
-	open      *openrows.Set // the open results of the connection x, when OneResult is set
-	owner     any           // the transaction x, for open; nil for a connection
+	open      *openrows.Set   // the open results of the connection x, when OneResult is set
+	owner     any             // the transaction x, for open; nil for a connection
+	begun     context.Context // of an isolatedTx: the context the caller began it with
 }
 
 func newRunner(x sqlQuerier, cfg Config) runner {
@@ -231,11 +225,30 @@ func (r runner) bind(query string, args []any) ([]any, error) {
 // failed returns the error of a statement under ctx. A driver may close the connection when
 // ctx ends and report that, if it sees it first; the error is the one of ctx then too.
 func (r runner) failed(ctx context.Context, err error) error {
-	err = r.norm(err)
+	err = cause(ctx, r.begun, r.norm(err))
 	if ended := ctx.Err(); ended != nil && errors.Is(err, driver.ErrBadConn) {
 		return fmt.Errorf("%w: %w", ended, err)
 	}
 	return err
+}
+
+// cause returns err, or the error of begun, the context the transaction began with, when that
+// one has ended it: database/sql sees only the transaction's own context, which is cancelled
+// then, also where the caller's has passed its deadline. ctx is the context of the statement.
+func cause(ctx, begun context.Context, err error) error {
+	if begun != nil && errors.Is(err, context.Canceled) && !errors.Is(ctx.Err(), context.Canceled) {
+		return cmp.Or(begun.Err(), err)
+	}
+	return err
+}
+
+// normRows returns the function that normalizes the errors of rows read under ctx.
+func (r runner) normRows(ctx context.Context) NormalizeFunc {
+	if r.begun == nil {
+		return r.norm
+	}
+	begun, norm := r.begun, r.norm
+	return func(err error) error { return cause(ctx, begun, norm(err)) }
 }
 
 func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
@@ -250,7 +263,7 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	if err != nil {
 		return nil, r.failed(ctx, err)
 	}
-	return &rowsAdapter{rows: rows, norm: r.norm, readTime: r.readTime, textTime: r.textTime, readText: r.readText, keepBytes: r.keepBytes, open: r.open.Add(r.owner, rows.Close)}, nil
+	return &rowsAdapter{rows: rows, norm: r.normRows(ctx), readTime: r.readTime, textTime: r.textTime, readText: r.readText, keepBytes: r.keepBytes, open: r.open.Add(r.owner, rows.Close)}, nil
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
@@ -516,7 +529,10 @@ func (r *rowsAdapter) Next() bool {
 	return false
 }
 
-func (r *rowsAdapter) Columns() ([]string, error) { return r.rows.Columns() }
+func (r *rowsAdapter) Columns() ([]string, error) {
+	cols, err := r.rows.Columns()
+	return cols, r.closed(err)
+}
 
 func (r *rowsAdapter) Close() error {
 	defer r.open.Done()
@@ -532,7 +548,7 @@ func (r *rowsAdapter) Err() error {
 }
 
 func (r *rowsAdapter) Values() ([]any, error) {
-	cols, err := r.rows.Columns()
+	cols, err := r.Columns()
 	if err != nil {
 		return nil, err
 	}
@@ -613,8 +629,6 @@ func (q txQuerier) Begin(ctx context.Context) (liteorm.Tx, error) {
 
 type txAdapter struct {
 	txQuerier
-	begun    context.Context // the context it began with, nil for one that other code began
-	finished bool            // Commit or Rollback has run
 }
 
 func newTxAdapter(tx *sql.Tx, cfg Config) *txAdapter {
@@ -629,17 +643,7 @@ func newTxAdapter(tx *sql.Tx, cfg Config) *txAdapter {
 	}}
 }
 
-// Commit commits the transaction. database/sql rolls it back as soon as the context it began
-// with ends, and from then on says only that it is done; the error names the context's too.
-func (t *txAdapter) Commit(context.Context) error {
-	cut := !t.finished && t.saves.Check(0) == nil
-	err := t.end(t.tx.Commit)
-	if cut && t.begun != nil && t.begun.Err() != nil && errors.Is(err, sql.ErrTxDone) {
-		return fmt.Errorf("%w: %w", t.begun.Err(), err)
-	}
-	return err
-}
-
+func (t *txAdapter) Commit(context.Context) error   { return t.end(t.tx.Commit) }
 func (t *txAdapter) Rollback(context.Context) error { return t.end(t.tx.Rollback) }
 
 // end runs finish, the Commit or Rollback of t.tx. A transaction the database has ended
@@ -653,7 +657,6 @@ func (t *txAdapter) end(finish func() error) error {
 		_ = t.tx.Rollback()
 		return err
 	}
-	t.finished = true
 	return t.norm(finish())
 }
 

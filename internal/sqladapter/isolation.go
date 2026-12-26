@@ -50,8 +50,10 @@ func beginIsolatedOn(ctx context.Context, sc *sql.Conn, cfg Config, o *sql.TxOpt
 
 // beginOwn begins t on src with a context that only this package cancels. database/sql
 // rolls a transaction back from a goroutine of its own when the context it began with is
-// done, which could still be running when the connection is reset, and which some drivers
-// can't do well (see Config.OwnTxContext). So t rolls back itself when ctx is done.
+// done. Its Rollback and Commit return before that has sent the ROLLBACK, and the next
+// statement on a pinned connection could still run in the transaction and be lost with it.
+// Some drivers also roll back under that context, which can leave the connection unusable.
+// So t rolls back itself when ctx is done.
 func beginOwn(ctx context.Context, src TxBeginner, t *isolatedTx, o *sql.TxOptions) (liteorm.Tx, error) {
 	cfg := t.cfg
 	txCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -71,11 +73,13 @@ func beginOwn(ctx context.Context, src TxBeginner, t *isolatedTx, o *sql.TxOptio
 		}
 		return nil, cfg.normalize()(err)
 	}
-	t.Tx = newTxAdapter(tx, cfg)
+	a := newTxAdapter(tx, cfg)
+	a.begun = ctx
+	t.Tx = a
 	t.mu.Lock() // the rollback below may start before t.stop is set
 	defer t.mu.Unlock()
 	t.stop = context.AfterFunc(ctx, func() {
-		_ = t.end(func() error { t.cut = true; return t.Tx.Rollback(ctx) })
+		_ = t.end(func() error { t.cut = t.cutShort(); return nil })
 	})
 	return t, nil
 }
@@ -94,7 +98,7 @@ type isolatedTx struct {
 	mu    sync.Mutex // held while the transaction ends
 	stop  func() bool
 	ended bool
-	cut   bool // it was rolled back because ctx is done
+	cut   error // for a later Commit, when the transaction was rolled back and ctx is done
 }
 
 // Inner returns the transaction t adds the reset to (see pinned.Unwrap).
@@ -102,26 +106,29 @@ func (t *isolatedTx) Inner() liteorm.Tx { return t.Tx }
 
 func (t *isolatedTx) Commit(ctx context.Context) error {
 	err := t.end(func() error {
-		if err := t.ctx.Err(); err != nil {
-			_ = t.Tx.Rollback(ctx)
-			return err
+		if t.ctx.Err() != nil {
+			return t.cutShort()
 		}
 		return t.Tx.Commit(ctx)
 	})
-	if errors.Is(err, sql.ErrTxDone) && t.cutShort() {
-		return fmt.Errorf("%w: %w", t.ctx.Err(), err)
+	if t.cut != nil && errors.Is(err, sql.ErrTxDone) { // it is set before end returns, once
+		return fmt.Errorf("%w: %w", t.cut, err)
 	}
 	return err
 }
 
-func (t *isolatedTx) cutShort() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.cut
+// cutShort rolls back the transaction, whose context is done, and returns the error of a
+// Commit: the context's, and that the database had ended the transaction already, if so.
+func (t *isolatedTx) cutShort() error {
+	err := t.ctx.Err()
+	if lost := t.Tx.Rollback(t.ctx); errors.Is(lost, liteorm.ErrTransactionLost) {
+		return fmt.Errorf("%w: %w", err, lost)
+	}
+	return err
 }
 
 func (t *isolatedTx) Rollback(ctx context.Context) error {
-	return t.end(func() error { return t.Tx.Rollback(ctx) })
+	return t.end(func() error { t.cut = t.ctx.Err(); return t.Tx.Rollback(ctx) })
 }
 
 // end runs finish, which ends the transaction, then resets the connection. The
