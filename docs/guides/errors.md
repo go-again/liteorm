@@ -15,6 +15,7 @@ All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 | `liteorm.ErrForeignKey` | a foreign-key constraint |
 | `liteorm.ErrNotNull` | a not-null constraint |
 | `liteorm.ErrCheck` | a check constraint |
+| `liteorm.ErrExclusion` | an exclusion constraint, which only Postgres has |
 | `liteorm.ErrDeadlock` | a deadlock was detected (retryable) |
 | `liteorm.ErrSerialization` | a serialization failure (retryable) |
 | `liteorm.ErrLockTimeout` | gave up waiting for a lock (retryable) |
@@ -49,10 +50,11 @@ Not every backend can produce every sentinel. Test for the ones relevant to your
 
 | Sentinel | SQLite | Postgres | MySQL | SQL Server |
 |---|---|---|---|---|
-| `ErrUnique` | `SQLITE_CONSTRAINT_UNIQUE`, `_PRIMARYKEY`, `_ROWID` | `23505` | `1062` | `2627`, `2601`, `1505` |
-| `ErrForeignKey` | `SQLITE_CONSTRAINT_FOREIGNKEY` | `23503` | `1452`, `1451` | `547` (a FOREIGN KEY or REFERENCE conflict) |
+| `ErrUnique` | `SQLITE_CONSTRAINT_UNIQUE`, `_PRIMARYKEY`, `_ROWID` | `23505` | `1062` | `2627`, `2601`, `1505`, also before a `1750` |
+| `ErrForeignKey` | `SQLITE_CONSTRAINT_FOREIGNKEY`, and `_TRIGGER` for a key with `RESTRICT` | `23503`, `23001` | `1452`, `1451` | `547` (a FOREIGN KEY or REFERENCE conflict) |
 | `ErrNotNull` | `SQLITE_CONSTRAINT_NOTNULL` | `23502` | `1048`, `1364` | `515` |
 | `ErrCheck` | `SQLITE_CONSTRAINT_CHECK` | `23514` | `3819`, MariaDB `4025` | `547` (a CHECK conflict) |
+| `ErrExclusion` | — | `23P01` | — | — |
 | `ErrDeadlock` | — | `40P01` | `1213` | `1205` |
 | `ErrSerialization` | `SQLITE_BUSY_SNAPSHOT` | `40001` | —, MariaDB `1020` | `3960`, `3961` |
 | `ErrLockTimeout` | `SQLITE_BUSY`, `SQLITE_LOCKED` | `55P03` | `1205`, `3572` | `1222` |
@@ -108,6 +110,51 @@ if err != nil {
 ```
 
 This branch fires identically on a SQLite `SQLITE_CONSTRAINT_UNIQUE`, a Postgres `23505`, and a MySQL duplicate-key error.
+
+## Exclusion constraints
+
+An [exclusion constraint](https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-EXCLUSION) keeps rows apart that overlap rather than ones that are equal, such as two bookings of a room. Only Postgres has them, so declare one in a [migration](migrations.md). A write that breaks it is `ErrExclusion`, not `ErrUnique`, and so is one that breaks a primary key or a unique constraint `WITHOUT OVERLAPS`:
+
+```go
+err := repo.Create(ctx, &Booking{Room: 7, During: during})
+if errors.Is(err, liteorm.ErrExclusion) {
+	return errRoomTaken
+}
+```
+
+## Finding out which constraint
+
+A table often has several constraints of one kind: is it the email address that is taken, or the user name? `liteorm.ViolationOf(err)` returns a `liteorm.Violation` with the names the database reports, and `false` for an error that is no violation. It finds them however the error is wrapped, also in what `Transaction` returns:
+
+```go
+v, _ := liteorm.ViolationOf(err)
+switch {
+case !liteorm.IsUniqueViolation(err):
+	return err
+case v.Constraint == "ux_users_email" || slices.Contains(v.Columns, "email"): // the second for SQLite
+	return errEmailTaken
+default:
+	return errNameTaken
+}
+```
+
+A field the database doesn't report is empty, and each reports something else:
+
+| Broken | SQLite | Postgres | MySQL | MariaDB | SQL Server |
+|---|---|---|---|---|---|
+| unique constraint or primary key | table, columns | table, constraint | table, constraint | constraint | table, constraint |
+| unique index on an expression | constraint | table, constraint | table, constraint | — | — |
+| foreign key, a row without a parent | nothing | table, constraint | table, constraint, columns | table, constraint, columns | constraint |
+| foreign key, a parent with other rows | nothing | table, constraint | table, constraint, columns | table, constraint, columns | table, constraint, the column if it is one |
+| `NOT NULL` | table, column | table, column | column | column | table, column |
+| `CHECK` | constraint | table, constraint | constraint | table, constraint | table, constraint, the column if it is one |
+| exclusion constraint | — | table, constraint | — | — | — |
+
+- `Constraint` is the name of the constraint or of the unique index. A constraint you don't name gets one from the database, so name those you ask for: `uniqueindex:name`, or the [names LiteORM gives](indexes-constraints.md#unique-columns). The primary key is `PRIMARY` on MySQL and MariaDB.
+- `Table` is the table that has the constraint, without its schema. For a parent that can't be deleted it is the table of the rows that refer to it, and in a partitioned table on Postgres it is the partition.
+- A `CHECK` without a name, which is what the [`check` option](indexes-constraints.md) of a field makes, has a name of the server's own on Postgres, MySQL and SQL Server. MariaDB reports the column of such a check, in `Columns`. SQLite writes its expression in the message, which isn't reported, unless it is a single word: then nothing tells it from a name.
+
+Only Postgres sends the names on their own. For the other databases LiteORM reads them from the message of the driver's error, and leaves out what isn't certain: a name with a dot in it where the message writes `table.column` without quotes, everything when the server's messages are in another language than English, and a foreign key on MySQL when the user has no rights on the other table, since the message then says nothing. The sentinel is the same there, so treat an empty `Violation` as a violation you know no more about.
 
 ## Detecting not-found
 

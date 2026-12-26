@@ -22,8 +22,15 @@ import (
 //
 // sql is a condition as Where takes it. It has a "?" for each of args, an operator
 // that has a ? is written "??", and a slice after an IN becomes one parameter per
-// element. The predicate puts it in parentheses, so an OR inside it stays inside. The
-// columns it names are not checked against the model.
+// element. The predicate puts it in parentheses, so an OR inside it stays inside.
+//
+// A column among args is written into the condition as its name instead of being bound:
+//
+//	query.RawPredicate("? < now() - ?::interval", createdAt, 24*time.Hour)
+//
+// It is checked against the model, quoted, and qualified with the table of the query when
+// that has a join. Another table's column says so with Column.Of. A column that is named in
+// sql itself is sent as it is.
 //
 // A blank sql, or one with more or fewer "?" than args, is an error of the statement
 // that uses the predicate.
@@ -35,6 +42,7 @@ func RawPredicate(sql string, args ...any) Predicate {
 			return "(" + s + ")", a
 		},
 		parts: []fragmenter{c},
+		cols:  columnsIn(c.args),
 	}
 	if strings.TrimSpace(sql) == "" {
 		p.err = errors.New("query: RawPredicate without SQL")
@@ -53,17 +61,26 @@ type rawCondition struct {
 
 // fragment renders the condition with "?" markers, its lists written out.
 func (c *rawCondition) fragment(d dialect.Dialect) (string, []any, error) {
-	s, a, err := sqlgen.RenderMarkers(sqlgen.MarkerDialect{Dialect: d}, c.sql, c.args)
-	if err != nil {
+	// The markers are counted before the columns take theirs.
+	if _, _, err := sqlgen.RenderMarkers(sqlgen.MarkerDialect{Dialect: d}, c.sql, c.args); err != nil {
 		return "", nil, fmt.Errorf("query: RawPredicate(%q): %w", c.sql, err)
 	}
+	e, err := nameArgs(d, sqlgen.Expr{SQL: c.sql, Args: c.args})
+	if err != nil {
+		return "", nil, err
+	}
+	s, a := sqlgen.ExpandLists(d, e.SQL, e.Args)
 	return sqlgen.CloseComment(d, s), slices.Clone(a), nil
 }
 
 // truth tells the conditions that are the same for every row: a column IN, or NOT IN,
 // an empty list. Any other text is taken to depend on the row, 1 = 1 included.
 func (c *rawCondition) truth(d dialect.Dialect) truth {
-	switch not, ok := (sqlgen.Expr{SQL: c.sql, Args: c.args, Raw: true}).EmptyList(d); {
+	e, err := nameArgs(d, sqlgen.Expr{SQL: c.sql, Args: c.args, Raw: true})
+	if err != nil {
+		return truthDepends // an error of the statement, via fragment
+	}
+	switch not, ok := e.EmptyList(d); {
 	case !ok:
 		return truthDepends
 	case not:

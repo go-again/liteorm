@@ -181,7 +181,8 @@ const (
 	errSnapshotDDL        = 3961 // snapshot transaction aborted: concurrent DDL on a table it reads
 	errLockTimeout        = 1222 // LOCK_TIMEOUT or a NOWAIT hint
 	errReadOnlyDatabase   = 3906
-	errConstraintConflict = 547 // a FOREIGN KEY or CHECK constraint (see constraintSentinel)
+	errNoConstraint       = 1750 // "Could not create constraint or index. See previous errors."
+	errConstraintConflict = 547  // a FOREIGN KEY or CHECK constraint (see constraintSentinel)
 	errObjectPermission   = 229
 	errColumnPermission   = 230
 	errStatementDenied    = 262 // CREATE TABLE, CREATE DATABASE, …
@@ -251,6 +252,15 @@ func unquoted(msg string) string {
 	return b.String()
 }
 
+// cause returns the error that made the server send me. After an ALTER TABLE that can't add
+// a constraint it sends one more, which only says to look at the one before.
+func cause(me mssqldriver.Error) mssqldriver.Error {
+	if n := len(me.All); me.Number == errNoConstraint && n > 1 {
+		return me.All[n-2]
+	}
+	return me
+}
+
 // normalizeError maps mssql.Error numbers to liteorm sentinels, dual-wrapping so
 // both errors.Is (sentinel) and errors.As (driver error) stay reachable.
 func normalizeError(err error) error {
@@ -261,8 +271,11 @@ func normalizeError(err error) error {
 	if !errors.As(err, &me) {
 		return err
 	}
+	me = cause(me)
 	if me.Number == errConstraintConflict {
-		return sqlerr.Wrap(constraintSentinel(me), err)
+		err = sqlerr.Wrap(constraintSentinel(me), err)
+	} else {
+		err = sqlerr.Classify(sentinelByNumber, me.Number, err)
 	}
-	return sqlerr.Classify(sentinelByNumber, me.Number, err)
+	return sqlerr.WithViolation(err, violationOf(me.Number, me.Message))
 }

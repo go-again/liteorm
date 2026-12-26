@@ -169,6 +169,12 @@ func (r *repoCore) firstInto(ctx context.Context, v any, conds []query.Predicate
 // columns it assigns, with those of DoUpdate, whatever Select or Omit say, so name an
 // autoupdatetime column in DoUpdate to stamp it too, or assign it a time with Set.
 //
+// Choose the rows to update with [query.OnConflictSpec.Filter]. When the existing row
+// doesn't meet its conditions, nothing is written, the After hooks don't run and Upsert
+// returns liteorm.ErrNoRows, as Update does for a row outside its view. v keeps the key it
+// has, and what the Before hooks and the time stamps set. A transaction stays usable after
+// it. Filter doesn't make an upsert on a view with conditions possible.
+//
 // A hook-synced search index (see SyncHooks) gets v's embedding under the key of the row
 // that was inserted or updated, also when v holds another key, as after a conflict on
 // another unique column; an embedding that is a column too is indexed as the row then
@@ -223,6 +229,9 @@ func (r *repoCore) upsertOne(ctx context.Context, v any, oc query.OnConflictSpec
 // sidecar (see SyncHooks), which needs the keys, is upserted row by row, and gets
 // them. As with Upsert, the elements that are skipped leave the sidecar as it is.
 //
+// It takes no Filter, since it couldn't say which elements that left out: use Upsert for
+// each of them, in one transaction.
+//
 // No two elements of vs may have the same values in the conflict columns. SQLite,
 // MySQL and MariaDB treat such elements in turn, but Postgres refuses to update one
 // row twice in a statement, and SQL Server to insert or update it twice, so that
@@ -242,6 +251,9 @@ func (r *repoCore) upsert(verb string, s *Schema, cols []string, oc query.OnConf
 		return upsert{}, err
 	}
 	if conflict.Set, err = capture.ConflictSet(oc.Assignments, s.Type, s.Table, r.sess); err != nil {
+		return upsert{}, err
+	}
+	if conflict.Where, err = capture.ConflictWhere(oc, s.Type, s.Table, r.sess.Dialect()); err != nil {
 		return upsert{}, err
 	}
 	conflict.SoftDeleteColumn = liveRowsConflictColumn(s, oc.Columns)
@@ -514,6 +526,9 @@ func (r *repoCore) insertInBatches(ctx context.Context, verb string, models any,
 	if oc != nil {
 		if u, err = r.upsert(verb, s, cols, *oc); err != nil {
 			return err
+		}
+		if len(u.Where) > 0 {
+			return fmt.Errorf("orm: %s on %s takes no Filter, since it couldn't say which rows it left out: use Upsert for each row, in one transaction", verb, s.Type)
 		}
 	}
 	for i, v := range vs {

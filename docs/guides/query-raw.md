@@ -132,6 +132,17 @@ _, err = query.Update[Session](tx).Set(query.Col[bool]("active").To(false)).Filt
 
 The condition is always put in parentheses, so an `OR` in it can't reach past them. Unlike in `Where`, a number of `?` other than that of the arguments is an error before the statement is sent, and so is a blank text. The rules for [question marks](#question-marks-in-a-fragment) and [lists](#a-list-after-in) are those of every fragment.
 
+A column token among the arguments of a `RawPredicate` or a `Where` is written into the SQL as its name, instead of being bound as a value. It is checked against the model and quoted, and next to a join it is qualified with the query's own table. Another table's column says so with `.Of("orders")`, and is `.Unvalidated()` too when the model has none of that name:
+
+```go
+at := query.Col[time.Time]("created_at")
+stale, err := query.Select[Session](db).
+	Filter(query.RawPredicate("? < now() - ?::interval", at, 24*time.Hour)). // Postgres: by the server's clock
+	All(ctx)
+```
+
+This holds for selects, updates, deletes, `Repo` views and the [`Filter` of an upsert](query-writing.md#update-the-row-only-on-a-condition), where `.Proposed()` names the row of the insert. Names in the text itself are sent as you write them. The other raw fragments, `Having`, the joins and `orm.LoadWhere`, take values only.
+
 ### Question marks in a fragment
 
 Every `?` in a fragment stands for the next argument, except inside a string literal (`'really?'`), a quoted identifier (`"ok?"`, `` `ok?` ``, and `[ok?]` where the dialect quotes with brackets), or a comment, where it is part of the text. A Postgres dollar-quoted string (`$$ok?$$`) is a literal too, and what is a comment depends on the dialect: `#` starts one on MySQL, block comments nest on Postgres and SQL Server, and in an executable comment (`/*! … */` on MySQL and MariaDB, `/*M! … */` on MariaDB) a `?` is a marker, since the server runs that text. A quote inside a literal is part of it when it is doubled (`'it''s ?'`), the spelling every backend reads. On MySQL and MariaDB a backslash also escapes the character after it in a string literal, `'…'` or `"…"`, so `'it\'s ?'` is one literal holding a `?`, as the server reads it; under a `sql_mode` with `NO_BACKSLASH_ESCAPES` the backslash is an ordinary character there, and `mysql.Open` reads the session's mode to match (`dialect.FeatBackslashEscapes`). Set that mode in the server's configuration or with the DSN parameter `sql_mode`, so that every connection has it, not with `SET SESSION` after `Open`. A column whose name holds a `?` works in the typed API and in a fragment that quotes it. A fragment, or a whole built statement, that contains a NUL byte is an error.

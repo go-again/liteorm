@@ -119,6 +119,11 @@ func (b *selectCore) fail(err error) {
 // NOT IN, becomes one parameter per element. An empty one is the empty set, as in
 // In and NotIn of no values. Anywhere else, as in "id = ANY(?)", a slice is bound
 // as one value, and so is a []byte or a driver.Valuer everywhere.
+//
+// A column among args is written into the condition as its name instead of being bound, as
+// in Where("? < now() - ?::interval", createdAt, "24 hours"): checked against the model,
+// quoted, and qualified with the query's own table when there is a join. Another table's
+// column says so with Of, and is Unvalidated when the model has none of that name.
 func (b *SelectBuilder[T]) Where(frag string, args ...any) *SelectBuilder[T] {
 	appendRaw(&b.core.sel.Where, frag, args)
 	return b
@@ -308,7 +313,10 @@ func checkPaging(sel sqlgen.Select) error {
 // resolved returns a copy of the select with typed predicates validated against
 // T's columns and rendered into the WHERE list, and the typed ORDER BY / GROUP BY
 // terms validated and rendered into their clauses.
-func (b *selectCore) resolved() (sqlgen.Select, error) {
+func (b *selectCore) resolved() (sqlgen.Select, error) { return b.resolvedOn(b.sess.Dialect()) }
+
+// resolvedOn is resolved for d, the dialect of b's session or one that wraps it.
+func (b *selectCore) resolvedOn(d dialect.Dialect) (sqlgen.Select, error) {
 	sel := b.sel
 	if b.buildErr != nil {
 		return sel, b.buildErr
@@ -316,7 +324,6 @@ func (b *selectCore) resolved() (sqlgen.Select, error) {
 	if err := checkPaging(sel); err != nil {
 		return sel, err
 	}
-	d := b.sess.Dialect()
 	if err := b.checkFeatures(d); err != nil {
 		return sel, err
 	}
@@ -325,11 +332,14 @@ func (b *selectCore) resolved() (sqlgen.Select, error) {
 	}
 	sel.OrderBy = append([]string{}, b.sel.OrderBy...)
 	sel.GroupBy = append([]string{}, b.sel.GroupBy...)
-	if len(b.preds) == 0 && len(b.orderTerms) == 0 && len(b.groupExprs) == 0 && len(b.distinctOn) == 0 {
+	if len(b.preds) == 0 && len(b.orderTerms) == 0 && len(b.groupExprs) == 0 && len(b.distinctOn) == 0 && !hasColumnArg(b.sel.Where) {
 		sel.Where = append([]sqlgen.Expr{}, b.sel.Where...)
 		return sel, nil
 	}
 	fields := scan.FieldsOfType(b.model)
+	if len(b.sel.Joins) > 0 {
+		d = beside(d, b.source())
+	}
 	where, err := renderPreds(b.model, b.sel.Where, b.preds, b.source(), fields, d)
 	if err != nil {
 		return sel, err
@@ -350,12 +360,15 @@ func (b *selectCore) source() string {
 	return b.sel.Table
 }
 
-// renderPreds appends the typed predicates to a copy of base — each validated
+// renderPreds appends the typed predicates to a copy of base, the raw conditions — each validated
 // against the model's fields and rendered for the dialect, its values bound as
 // columns of table — returning the combined WHERE list. Shared by the Select,
 // Update, and Delete builders.
 func renderPreds(t reflect.Type, base []sqlgen.Expr, preds []Predicate, table string, fields scan.Fields, d dialect.Dialect) ([]sqlgen.Expr, error) {
-	out := append([]sqlgen.Expr{}, base...)
+	out, err := nameConditions(t, base, fields, d)
+	if err != nil {
+		return nil, err
+	}
 	for _, p := range preds {
 		if err := checkPred(t, p, fields, d); err != nil {
 			return nil, err
@@ -430,11 +443,11 @@ func (b *selectCore) featUnion() dialect.Feature {
 // enclosing query renumbers them for its dialect. Identifiers and limits still
 // render through the real dialect.
 func (b *selectCore) fragment(d dialect.Dialect) (string, []any, error) {
-	sel, err := b.resolved()
+	sel, err := b.resolvedOn(b.within(d))
 	if err != nil {
 		return "", nil, err
 	}
-	return sel.Build(sqlgen.MarkerDialect{Dialect: d})
+	return sel.Build(sqlgen.MarkerDialect{Dialect: plainDialect(d)})
 }
 
 func (b *selectCore) buildSQL() (string, []any, error) {

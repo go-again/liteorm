@@ -117,6 +117,10 @@ func TestUpsertShapeErrors(t *testing.T) {
 		{"target in another letter case", ins(sqlgen.Conflict{Columns: []string{"Email"}, Update: []string{"name"}}), nil},
 		{"update column not inserted", ins(sqlgen.Conflict{Columns: []string{"email"}, Update: []string{"age"}}), []dialect.Dialect{sqlgen.MSSQL}},
 		{"nothing with update columns", ins(sqlgen.Conflict{Columns: []string{"email"}, Update: []string{"name"}, Action: sqlgen.ConflictDoNothing}), all},
+		{"update on a condition", ins(sqlgen.Conflict{Columns: []string{"email"}, Update: []string{"name"}, Where: []sqlgen.Expr{{SQL: "1 = 1"}}}), []dialect.Dialect{sqlgen.MySQL}},
+		{"nothing on a condition", ins(sqlgen.Conflict{Columns: []string{"email"}, Action: sqlgen.ConflictDoNothing, Where: []sqlgen.Expr{{SQL: "1 = 1"}}}), all},
+		{"condition without a marker", ins(sqlgen.Conflict{Columns: []string{"email"}, Update: []string{"name"}, Where: []sqlgen.Expr{{SQL: "1 = 1", Args: []any{sqlgen.ColumnRef{Column: "name"}}}}}), all},
+		{"condition on a value that isn't inserted", ins(sqlgen.Conflict{Columns: []string{"email"}, Update: []string{"name"}, Where: []sqlgen.Expr{{SQL: "? = 1", Args: []any{sqlgen.ColumnRef{Column: "age", Proposed: true}}}}}), all},
 		{"unknown action", ins(sqlgen.Conflict{Columns: []string{"email"}, Update: []string{"name"}, Action: sqlgen.ConflictDoNothing + 1}), all},
 	}
 	for _, c := range cases {

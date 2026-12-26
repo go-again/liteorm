@@ -71,6 +71,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | Capability | Flag | SQLite | Postgres | MySQL | SQL Server |
 | --- | --- | --- | --- | --- | --- |
 | Upsert clause | `FeatInsertOnConflict` / `FeatOnDuplicateKey` / `FeatMerge` | `ON CONFLICT` | `ON CONFLICT` | `ON DUPLICATE KEY` | `MERGE` |
+| Condition for the update of an upsert ([`Filter`](../guides/query-writing.md#update-the-row-only-on-a-condition)) | `FeatInsertOnConflict` / `FeatMerge` | `DO UPDATE … WHERE` | `DO UPDATE … WHERE` | — | `WHEN MATCHED AND` |
 | The assignments of a statement run one after another (the builder puts one that is given a column to read before the assignment of that column) | `FeatSequentialSet` | — | — | yes | — |
 | Insert/update output | `FeatReturning` / `FeatOutput` | `RETURNING` | `RETURNING` | — | `OUTPUT` |
 | Old row from an update (`ReturningChanges`) | `FeatReturningOld` | — | 18+ | — | yes |
@@ -230,7 +231,7 @@ Everything else is an optional interface. LiteORM type-asserts for each one and 
 
 Three contracts the front-ends rely on:
 
-- **Errors.** Wrap a constraint, lock or read-only failure with its [sentinel](../guides/errors.md#the-sentinels) and the driver's error both, so `errors.Is` finds the first and `errors.As` the second.
+- **Errors.** Wrap a constraint, lock or read-only failure with its [sentinel](../guides/errors.md#the-sentinels) and the driver's error both, so `errors.Is` finds the first and `errors.As` the second. For [`liteorm.ViolationOf`](../guides/errors.md#finding-out-which-constraint), put an error into the chain that has a method `Violation() liteorm.Violation`; without one it returns an empty `Violation`.
 - **Transactions.** A `Begin` on a `Tx` is a savepoint, and a `Tx` used after its end returns an error matching `sql.ErrTxDone`. When the context given to `Begin` ends, roll the transaction back; `Rollback` returns once that is done, and `Commit` returns an error matching the context's. When setting a savepoint or going back to one fails because the database has ended the transaction, or the connection is closed, return an error matching `liteorm.ErrTransactionLost` there and from every later call on the outer `Tx`, and send nothing more.
 - **Pinned connections.** `RunOnConn` gives its callback a `Querier` that is a `Beginner` too, ends the rows and transactions the callback left open before it gives the connection back, and makes a later use fail with an error matching `sql.ErrConnDone`.
 

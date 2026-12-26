@@ -65,7 +65,7 @@ func (Post) TableName() string { return "posts" }
 
 `uniqueindex:name` does the same under the name you give; in the gorm tag that is `uniqueIndex:name`. A named unique index keeps its name, and when several fields share it they form one composite unique index (see [composite indexes](#composite-indexes)) — never one stricter single-column index per field.
 
-A violation surfaces as a normalized `liteorm.ErrUnique` regardless of backend — see [errors](errors.md).
+A violation surfaces as a normalized `liteorm.ErrUnique` regardless of backend — see [errors](errors.md), also for how to tell [which index](errors.md#finding-out-which-constraint) it was.
 
 ### Unique columns on soft-delete models
 

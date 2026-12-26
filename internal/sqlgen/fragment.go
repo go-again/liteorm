@@ -2,6 +2,7 @@ package sqlgen
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -31,6 +32,56 @@ func RenderMarkers(d dialect.Dialect, text string, args []any) (string, []any, e
 		return "", nil, fmt.Errorf("liteorm: the SQL has %d ? markers for %d arguments (a ? that is an operator is written ??)", n-1-len(bound)+len(args), len(args))
 	}
 	return finish(b, bound)
+}
+
+// ErrFewMarkers is the error, a detail to wrap, of an expression with an argument to write
+// into the text and no marker for it.
+var ErrFewMarkers = errors.New("fewer ? markers than arguments")
+
+// NameArgs returns e with some of its arguments written into the text in place of their
+// markers, and the others left to bind. name returns the text for an argument, or "" for
+// one that is bound.
+func NameArgs(d dialect.Dialect, e Expr, name func(arg any) (string, error)) (Expr, error) {
+	var texts []string // by argument
+	left := 0
+	for i, a := range e.Args {
+		text, err := name(a)
+		if err != nil {
+			return e, err
+		}
+		if text == "" {
+			continue
+		}
+		if texts == nil {
+			texts = make([]string, len(e.Args))
+		}
+		texts[i] = text
+		left++
+	}
+	if left == 0 {
+		return e, nil
+	}
+	bound := make([]any, 0, len(e.Args)-left)
+	for i, a := range e.Args {
+		if texts[i] == "" {
+			bound = append(bound, a)
+		}
+	}
+	n := 0
+	text := appendSQL(nil, MarkerDialect{d}, e.SQL, func(b []byte) []byte {
+		at := argIndex(e.Args, n)
+		n++
+		if at < 0 || texts[at] == "" {
+			return append(b, '?')
+		}
+		left--
+		return append(b, texts[at]...)
+	})
+	if left > 0 {
+		return e, ErrFewMarkers
+	}
+	e.SQL, e.Args = string(text), bound
+	return e, nil
 }
 
 func hasNamedArg(args []any) bool {

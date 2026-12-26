@@ -1,6 +1,7 @@
 package sqlgen
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -54,6 +55,12 @@ type Conflict struct {
 	Update  []string
 	Set     []SetClause
 	Action  ConflictAction
+	// Where are the conditions, joined by AND, under which ConflictDoUpdate updates the
+	// existing row. One that doesn't meet them is left as it is, and the proposed row isn't
+	// inserted either. An argument may be a ColumnRef, as in Set. The text names a column of
+	// the existing row after ExistingRow, since a bare name is ambiguous on some databases.
+	// ON DUPLICATE KEY UPDATE has no conditions, so there Where is an error.
+	Where []Expr
 	// SoftDeleteColumn, when set, limits the conflict target to the live rows
 	// of a soft-delete table, those whose SoftDeleteColumn IS NULL: the rows a
 	// live-rows-only unique index constrains. ON CONFLICT renders it as the
@@ -176,11 +183,9 @@ func (ins Insert) build(d dialect.Dialect) (string, []any, error) {
 	b, args := appendValues(b, d, ins.Rows, &n, nil)
 	place(d, args, typedarg.Written)
 	if ins.OnConflict != nil {
-		written := len(args)
 		if b, args, err = ins.appendUpsert(b, d, &n, args); err != nil {
 			return "", nil, err
 		}
-		place(d, args[written:], typedarg.Written)
 	}
 	return finish(appendReturningTail(b, d, ins.Returning, output, insertedTable), args)
 }
@@ -223,6 +228,9 @@ func (ins Insert) validate() error {
 			if len(c.Set) > 0 {
 				return fmt.Errorf("liteorm: upsert into %q: DO NOTHING takes no assignments, got one of %q", ins.Table, c.Set[0].Column)
 			}
+			if len(c.Where) > 0 {
+				return fmt.Errorf("liteorm: upsert into %q has conditions for the row to update, but no column to update", ins.Table)
+			}
 		default:
 			return fmt.Errorf("liteorm: upsert into %q: unknown conflict action %d", ins.Table, c.Action)
 		}
@@ -236,10 +244,15 @@ func (ins Insert) validate() error {
 }
 
 // checkAssigned rejects an upsert that assigns a column twice, which some databases
-// refuse and others settle in favour of the last one, and an assignment that reads
-// the proposed value of a column the insert gives none.
+// refuse and others settle in favour of the last one, and an assignment or a condition
+// that reads the proposed value of a column the insert gives none.
 func (ins Insert) checkAssigned() error {
 	c := ins.OnConflict
+	for _, e := range c.Where {
+		if err := ins.checkProposed(e.Args); err != nil {
+			return err
+		}
+	}
 	if len(c.Set) == 0 {
 		return nil
 	}
@@ -253,10 +266,19 @@ func (ins Insert) checkAssigned() error {
 			return fmt.Errorf("liteorm: upsert into %q assigns column %q twice", ins.Table, s.Column)
 		}
 		seen[col] = true
-		for _, a := range s.Args {
-			if r, ok := a.(ColumnRef); ok && r.Proposed && !containsColumn(ins.Columns, r.Column) && !containsColumn(ins.Unset, r.Column) {
-				return fmt.Errorf("liteorm: upsert into %q has no proposed value for column %q, which the insert does not write", ins.Table, r.Column)
-			}
+		if err := ins.checkProposed(s.Args); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkProposed rejects args when one names the proposed value of a column the insert
+// gives none.
+func (ins Insert) checkProposed(args []any) error {
+	for _, a := range args {
+		if r, ok := a.(ColumnRef); ok && r.Proposed && !containsColumn(ins.Columns, r.Column) && !containsColumn(ins.Unset, r.Column) {
+			return fmt.Errorf("liteorm: upsert into %q has no proposed value for column %q, which the insert does not write", ins.Table, r.Column)
 		}
 	}
 	return nil
@@ -428,13 +450,15 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 		}
 	}
 	if c.Action == ConflictDoUpdate {
-		b = append(b, " WHEN MATCHED THEN UPDATE SET "...)
-		n, written := len(args)+1, len(args)
+		b = append(b, " WHEN MATCHED"...)
+		n := len(args) + 1
 		var err error
-		if b, args, err = ins.appendConflictSet(b, d, &n, args); err != nil {
+		if b, args, err = ins.appendConflictWhere(b, d, " AND ", &n, args); err != nil {
 			return "", nil, err
 		}
-		place(d, args[written:], typedarg.Written)
+		if b, args, err = ins.appendConflictSet(append(b, " THEN UPDATE SET "...), d, &n, args); err != nil {
+			return "", nil, err
+		}
 	}
 	b = ins.appendMergeInsert(b, d)
 	if returning {
@@ -593,7 +617,7 @@ func (ins Insert) appendUpsert(b []byte, d dialect.Dialect, n *int, args []any) 
 }
 
 // appendOnConflict renders `ON CONFLICT [(cols) [WHERE "col" IS NULL]] DO
-// NOTHING | DO UPDATE SET …`.
+// NOTHING | DO UPDATE SET … [WHERE …]`.
 func (ins Insert) appendOnConflict(b []byte, d dialect.Dialect, n *int, args []any) ([]byte, []any, error) {
 	c := ins.OnConflict
 	b = append(b, " ON CONFLICT"...)
@@ -610,7 +634,11 @@ func (ins Insert) appendOnConflict(b []byte, d dialect.Dialect, n *int, args []a
 	if c.Action == ConflictDoNothing {
 		return append(b, " DO NOTHING"...), args, nil
 	}
-	return ins.appendConflictSet(append(b, " DO UPDATE SET "...), d, n, args)
+	b, args, err := ins.appendConflictSet(append(b, " DO UPDATE SET "...), d, n, args)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ins.appendConflictWhere(b, d, " WHERE ", n, args)
 }
 
 // appendOnDuplicateKey renders `ON DUPLICATE KEY UPDATE …`. That syntax has no
@@ -618,6 +646,9 @@ func (ins Insert) appendOnConflict(b []byte, d dialect.Dialect, n *int, args []a
 // that needs a conflict column.
 func (ins Insert) appendOnDuplicateKey(b []byte, d dialect.Dialect, n *int, args []any) ([]byte, []any, error) {
 	c := ins.OnConflict
+	if len(c.Where) > 0 {
+		return nil, nil, CheckConflictWhere(d, ins.Table)
+	}
 	b = append(b, " ON DUPLICATE KEY UPDATE "...)
 	if c.Action == ConflictDoNothing {
 		if len(c.Columns) == 0 {
@@ -650,7 +681,50 @@ func (ins Insert) appendConflictSet(b []byte, d dialect.Dialect, n *int, args []
 	if merge {
 		lhs = "tgt."
 	}
-	return appendSet(b, d, ins.Table, lhs, set, names, n, args)
+	written := len(args)
+	b, args, err := appendSet(b, d, ins.Table, lhs, set, names, n, args)
+	if err != nil {
+		return nil, nil, err
+	}
+	place(d, args[written:], typedarg.Written)
+	return b, args, nil
+}
+
+// CheckConflictWhere returns the error for an upsert into table on a dialect d whose upsert
+// has no conditions, and nil for any other d.
+func CheckConflictWhere(d dialect.Dialect, table string) error {
+	if feat := d.Features(); feat.Has(dialect.FeatInsertOnConflict) || feat.Has(dialect.FeatMerge) {
+		return nil
+	}
+	return unsupported.Mark(fmt.Errorf("liteorm: upsert into %q: the %s dialect has no condition for the update of a conflicting row; insert the row if it is absent, and update it with the condition in a second statement if not", table, d.Name()))
+}
+
+// appendConflictWhere renders the conditions of an upsert that updates the conflicting
+// row, joined by AND, after keyword, and nothing when there are none.
+func (ins Insert) appendConflictWhere(b []byte, d dialect.Dialect, keyword string, n *int, args []any) ([]byte, []any, error) {
+	where := make([]Expr, len(ins.OnConflict.Where))
+	for i, e := range ins.OnConflict.Where {
+		var err error
+		if where[i], err = nameColumns(d, e, func(b []byte, r ColumnRef) ([]byte, error) { return ins.appendRowColumn(b, d, r) }); err != nil {
+			if errors.Is(err, ErrFewMarkers) {
+				err = fmt.Errorf("liteorm: a condition of the upsert into %q has %w: %q", ins.Table, err, e.SQL)
+			}
+			return nil, nil, err
+		}
+	}
+	compared := len(args)
+	b, args = appendAndList(b, d, keyword, where, n, args)
+	place(d, args[compared:], typedarg.Compared)
+	return b, args, nil
+}
+
+// ExistingRow returns the name, quoted, that an upsert into table on d has for the row it
+// conflicts with.
+func ExistingRow(d dialect.Dialect, table string) string {
+	if d.Features().Has(dialect.FeatMerge) {
+		return "tgt"
+	}
+	return string(d.QuoteIdent(nil, table))
 }
 
 // appendRowColumn renders r, a column of the existing row of an upsert or of the
@@ -662,11 +736,7 @@ func (ins Insert) appendRowColumn(b []byte, d dialect.Dialect, r ColumnRef) ([]b
 	feat := d.Features()
 	merge := feat.Has(dialect.FeatMerge)
 	if !r.Proposed {
-		if merge {
-			b = append(b, "tgt."...)
-		} else {
-			b = append(d.QuoteIdent(b, ins.Table), '.')
-		}
+		b = append(append(b, ExistingRow(d, ins.Table)...), '.')
 		return d.QuoteIdent(b, r.Column), nil
 	}
 	switch {
@@ -724,52 +794,28 @@ func appendSet(b []byte, d dialect.Dialect, table, lhs string, set []SetClause, 
 			args = append(args, s.Arg)
 			continue
 		}
-		text, bound, err := nameColumns(d, s, names)
+		e, err := nameColumns(d, Expr{SQL: s.SQL, Args: s.Args, Raw: true}, names)
+		if errors.Is(err, ErrFewMarkers) {
+			err = fmt.Errorf("liteorm: the expression assigned to column %q has %w: %q", s.Column, err, s.SQL)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
-		b, args = Expr{SQL: text, Args: bound, Raw: true}.appendTo(b, args, d, n)
+		b, args = e.appendTo(b, args, d, n)
 	}
 	return b, args, nil
 }
 
-// nameColumns writes the ColumnRef arguments of s into its expression in place of
-// their markers, and returns the text with the arguments that are left to bind.
-func nameColumns(d dialect.Dialect, s SetClause, names func([]byte, ColumnRef) ([]byte, error)) (string, []any, error) {
-	refs := 0
-	bound := make([]any, 0, len(s.Args))
-	for _, a := range s.Args {
-		if _, ok := a.(ColumnRef); ok {
-			refs++
-		} else {
-			bound = append(bound, a)
+// nameColumns returns e with its ColumnRef arguments written into the text by names.
+func nameColumns(d dialect.Dialect, e Expr, names func([]byte, ColumnRef) ([]byte, error)) (Expr, error) {
+	return NameArgs(d, e, func(arg any) (string, error) {
+		r, ok := arg.(ColumnRef)
+		if !ok {
+			return "", nil
 		}
-	}
-	if refs == 0 {
-		return s.SQL, s.Args, nil
-	}
-	var err error
-	n := 0
-	text := appendSQL(nil, MarkerDialect{d}, s.SQL, func(b []byte) []byte {
-		at := argIndex(s.Args, n)
-		n++
-		if at >= 0 && err == nil {
-			if r, ok := s.Args[at].(ColumnRef); ok {
-				refs--
-				named, nameErr := names(b, r)
-				if nameErr != nil {
-					err = nameErr
-					return b
-				}
-				return named
-			}
-		}
-		return append(b, '?')
+		b, err := names(nil, r)
+		return string(b), err
 	})
-	if err == nil && refs > 0 {
-		err = fmt.Errorf("liteorm: the expression assigned to column %q has fewer ? markers than arguments: %q", s.Column, s.SQL)
-	}
-	return string(text), bound, err
 }
 
 // readsFirst orders set for a dialect that runs the assignments of a statement one

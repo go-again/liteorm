@@ -22,6 +22,10 @@ var (
 	ErrNotNull = errors.New("liteorm: not-null constraint violation")
 	// ErrCheck: a write broke a CHECK constraint.
 	ErrCheck = errors.New("liteorm: check constraint violation")
+	// ErrExclusion: a write broke an exclusion constraint, such as a booking that overlaps
+	// another one for the same room. Only Postgres has them (23P01), and reports a primary
+	// key or a unique constraint WITHOUT OVERLAPS the same way. Not retryable.
+	ErrExclusion = errors.New("liteorm: exclusion constraint violation")
 	// ErrDeadlock: the database broke a deadlock by aborting this transaction
 	// (Postgres 40P01, MySQL 1213, SQL Server 1205). Retryable.
 	ErrDeadlock = errors.New("liteorm: deadlock detected")
@@ -105,6 +109,51 @@ var ErrUnsupported = unsupported.Err
 // database/sql.ErrNoRows so errors.Is works uniformly across backends (pgx
 // returns the same sentinel).
 var ErrNoRows = sql.ErrNoRows
+
+// Violation is what the database reports about the constraint a write broke. Each field is
+// empty where the database doesn't report it; the guide on errors has a table of what each
+// one does.
+type Violation struct {
+	// Table is the table the constraint belongs to, without its schema: for a row that
+	// can't be deleted because others refer to it, the table of those. In Postgres it is the
+	// partition for a partitioned table.
+	Table string
+	// Constraint is the name of the constraint, or of the unique index. MySQL and MariaDB
+	// name every primary key PRIMARY.
+	Constraint string
+	// Columns are the columns of the constraint, in its order; for a CHECK, the only column
+	// it reads.
+	Columns []string
+}
+
+// ViolationOf returns what the database reports about the constraint a write broke, and
+// whether err is a violation at all: it is true for every error that matches ErrUnique,
+// ErrForeignKey, ErrNotNull, ErrCheck or ErrExclusion, however it is wrapped, also when
+// the database says no more than that and the Violation is empty.
+//
+//	if v, ok := liteorm.ViolationOf(err); ok && v.Constraint == "users_email_key" {
+//		return errEmailTaken
+//	}
+//
+// Postgres reports the names on their own. The other databases only have a message, which
+// is read strictly: a name that could be read in two ways, such as one with a dot in a
+// message that writes table.column, is left out, and so is everything in a message in
+// another language than English. SQLite says nothing about a foreign key.
+//
+// A backend outside this module reports them with an error in the chain that has a method
+// Violation() liteorm.Violation.
+func ViolationOf(err error) (Violation, bool) {
+	var reported interface{ Violation() Violation }
+	if errors.As(err, &reported) {
+		return reported.Violation(), true
+	}
+	for _, broken := range []error{ErrUnique, ErrForeignKey, ErrNotNull, ErrCheck, ErrExclusion} {
+		if errors.Is(err, broken) {
+			return Violation{}, true
+		}
+	}
+	return Violation{}, false
+}
 
 // Classification helpers over the sentinels above — small conveniences so callers
 // can write `if liteorm.IsUniqueViolation(err)` instead of spelling out

@@ -74,7 +74,7 @@ Every tag option is in [the tag grammar](../guides/declaring-models.md#the-tag-g
 | Group | Methods |
 | --- | --- |
 | Create | `Create` · `CreateInBatches(vs, n)` · `CreateWithRelations(v)` (with the rows in its has-many, has-one and many-to-many fields) |
-| Insert-or-update | `Save` (by identity) · `Upsert(v, query.OnConflict(...).DoUpdate(...))` or `.DoNothing()` or `.Set(assignments...)` · `UpsertInBatches(vs, oc, n)` · `CreateIfAbsent(v, "user_id", "client_id")` (→ `created`, exact for callers at the same time) · `FirstOrCreate(v, conds...)` · `FirstOrInit(v, conds...)` (no write) |
+| Insert-or-update | `Save` (by identity) · `Upsert(v, query.OnConflict(...).DoUpdate(...))` or `.DoNothing()` or `.Set(assignments...)`, with `.Filter(preds...)` only a row that meets them, else `ErrNoRows` (not MySQL/MariaDB) · `UpsertInBatches(vs, oc, n)` · `CreateIfAbsent(v, "user_id", "client_id")` (→ `created`, exact for callers at the same time) · `FirstOrCreate(v, conds...)` · `FirstOrInit(v, conds...)` (no write) |
 | Read by key | `Get(keys...)` (→ `ErrNoRows`) · `GetByKeys(keys...)` (batch, single-PK) |
 | Read (scoped) | `Find` · `First` · `Count` · `Exists` · `FindInBatches(n, fn)` |
 | Read scopes (chain, return a view) | `Where` · `Filter(preds...)` · `OrderBy(query.Asc/Desc/OrderExpr)` · `Limit` · `Offset` · `Scopes(...)` · `IncludeDeleted` · `OnlyDeleted` |
@@ -126,9 +126,9 @@ Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedInd
 | Window / scalar subq | `RowNumber`/`Rank`/`DenseRank`/`Lag`/`Lead`/`WindowSum`...`.Over(query.NewWindow()..., alias)` · `ScalarSubquery` |
 | Query plan | `ExplainPlan(ctx)` → `*liteorm.Plan` (SQLite, local or remote; else `ErrUnsupported`) · `liteorm.ExplainPlan(ctx, sess, sql, args...)` · `sqlite.ExplainPlanNative` — see [query plans](../guides/performance.md#inspecting-a-query-plan) |
 
-Predicates: `query.Col[V]("col").Eq/Ne/Gt/Ge/Lt/Le/In/NotIn/Like/IsNull/IsNotNull` · `query.And/Or/Not` · `query.RawPredicate("sql", args...)` (a raw condition for `Filter`, `Or` and `Not`) · `Exists`/`NotExists` · `query.JSON(...).Key(...)` (key extraction on SQLite and Postgres; `.ContainsJSON` on Postgres) / Postgres `query.Array[E](...)` (`ContainsAll` · `ContainedBy` · `Overlaps` · `Has`).
+Predicates: `query.Col[V]("col").Eq/Ne/Gt/Ge/Lt/Le/In/NotIn/Like/IsNull/IsNotNull` · `query.And/Or/Not` · `query.RawPredicate("sql", args...)` (a raw condition for `Filter`, `Or` and `Not`; a column token among its args, or those of `Where`, is written as its name) · `Exists`/`NotExists` · `query.JSON(...).Key(...)` (key extraction on SQLite and Postgres; `.ContainsJSON` on Postgres) / Postgres `query.Array[E](...)` (`ContainsAll` · `ContainedBy` · `Overlaps` · `Has`).
 
-CRUD: `query.NewRepo[T](sess)` → `Insert` · `InsertMany` (bulk) · `Get` · `Find(preds...)` · `Update` · `Delete` (both `ErrNoRows` when no row has the key) · `InsertIfAbsent(v, "url")` (→ `inserted`) · `Upsert` · `UpsertMany` (bulk). Multi-row writes: `query.Update[T](sess).Set(assignments...).Where/Filter(...).Exec(ctx)` (returns affected count), with `query.Col[V]("col").To(v)/ToNull()/ToExpr(sql, args...)/Inc(n)/Dec(n)` as assignments, in an upsert's `OnConflict(...).Set(...)` too (a column token among `ToExpr`'s arguments is the stored value, `col.Proposed()` the one being inserted), and `query.Delete[T](sess)...Exec`. Escape hatches: `query.Raw[T](ctx, sess, sql, args...)` for rows into a struct (the backend's placeholders), `query.RawWithMarkers[T]` and `query.ExecWithMarkers` for a whole statement with `?` markers on every backend, `db.QueryRowContext(ctx, sql, args...).Scan(&a, &b)` for one row by hand.
+CRUD: `query.NewRepo[T](sess)` → `Insert` · `InsertMany` (bulk) · `Get` · `Find(preds...)` · `Update` · `Delete` (both `ErrNoRows` when no row has the key) · `InsertIfAbsent(v, "url")` (→ `inserted`) · `Upsert` · `UpsertMany` (bulk). Multi-row writes: `query.Update[T](sess).Set(assignments...).Where/Filter(...).Exec(ctx)` (returns affected count), with `query.Col[V]("col").To(v)/ToNull()/ToExpr(sql, args...)/Inc(n)/Dec(n)` as assignments, in an upsert's `OnConflict(...).Set(...)` too (a column token among `ToExpr`'s arguments is the stored value, `col.Proposed()` the one being inserted), and `query.Delete[T](sess)...Exec`; `.Table(name)` on either writes another table with the same columns. Escape hatches: `query.Raw[T](ctx, sess, sql, args...)` for rows into a struct (the backend's placeholders), `query.RawWithMarkers[T]` and `query.ExecWithMarkers` for a whole statement with `?` markers on every backend, `db.QueryRowContext(ctx, sql, args...).Scan(&a, &b)` for one row by hand.
 
 ## SQLite extras
 
@@ -149,7 +149,7 @@ On Postgres: `postgres.Listen`, `postgres.Notify`, `postgres.Pool` (see [Postgre
 | Sentinel | Raised by |
 | --- | --- |
 | `liteorm.ErrNoRows` (is `sql.ErrNoRows`) | a single-row read, or a write by key, that matched nothing |
-| `liteorm.ErrUnique` · `ErrForeignKey` · `ErrNotNull` · `ErrCheck` | a constraint |
+| `liteorm.ErrUnique` · `ErrForeignKey` · `ErrNotNull` · `ErrCheck` · `ErrExclusion` (Postgres) | a constraint |
 | `liteorm.ErrDeadlock` · `ErrSerialization` · `ErrLockTimeout` | contention: retry the transaction |
 | `liteorm.ErrReadOnly` · `ErrInvalidArgument` | a write that can't be accepted · a value the databases disagree on |
 | `liteorm.ErrPermission` · `ErrAuth` | the user may not do that · the server refused the login |
@@ -160,7 +160,7 @@ On Postgres: `postgres.Listen`, `postgres.Notify`, `postgres.Pool` (see [Postgre
 | `orm.ErrAdoptionContended` | `WithPreviousTableNames` while other sessions keep changing the tables |
 | `search.ErrNoIndex` · `lob.ErrNotAllocated` · `postgres.ErrListenerClosed` | a model without a search index · a large object never written · a closed `Listener` |
 
-Test with `errors.Is(err, …)` or the helpers: `liteorm.IsUniqueViolation` · `IsForeignKeyViolation` · `IsNotNullViolation` · `IsCheckViolation` · `IsNoRows` · `IsRetryable` (deadlock/serialization/lock timeout). See [Errors](../guides/errors.md).
+Test with `errors.Is(err, …)` or the helpers: `liteorm.IsUniqueViolation` · `IsForeignKeyViolation` · `IsNotNullViolation` · `IsCheckViolation` · `IsNoRows` · `IsRetryable` (deadlock/serialization/lock timeout). `v, ok := liteorm.ViolationOf(err)` gives the `Table`, `Constraint` and `Columns` of a broken constraint, as far as the database reports them. See [Errors](../guides/errors.md).
 
 ## See also
 

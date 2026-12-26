@@ -38,7 +38,8 @@ func (b *selectCore) with(name string, sub Subquery, recursive bool) {
 }
 
 // From overrides the FROM source to `name` — typically a CTE defined with
-// WithCTE/WithRecursiveCTE, but it also works as a plain table-name override. The
+// WithCTE/WithRecursiveCTE, but it also works as a plain table-name override, as
+// UpdateBuilder.Table and DeleteBuilder.Table are for writes. The
 // selected columns are re-qualified to `name` (unless a raw Project is set).
 func (b *SelectBuilder[T]) From(name string) *SelectBuilder[T] {
 	b.core.from(name)

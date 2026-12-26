@@ -563,6 +563,7 @@ const (
 	sqliteConstraintForeignKey = 787
 	sqliteConstraintNotNull    = 1299
 	sqliteConstraintCheck      = 275
+	sqliteConstraintTrigger    = 1811
 	sqliteBusySnapshot         = 517
 
 	sqliteBusy     = 5
@@ -594,6 +595,18 @@ var sentinelByPrimaryCode = map[int]error{
 	sqliteAuth:     liteorm.ErrPermission, // the connection's authorizer refused the statement
 }
 
+// isRestrict reports whether err, the error of a trigger, is that of a foreign key with ON
+// DELETE or ON UPDATE RESTRICT, which SQLite makes a trigger of its own of. Only the message
+// tells it from another one's RAISE.
+func isRestrict(err error) bool {
+	if err == nil {
+		return false
+	}
+	const msg = "FOREIGN KEY constraint failed"
+	got := strings.TrimSuffix(err.Error(), fmt.Sprintf(" (%d)", sqliteConstraintTrigger))
+	return got == msg || got == "constraint failed: "+msg
+}
+
 // normalizeError maps SQLite constraint/lock errors to liteorm sentinels using
 // the driver's EXTENDED result codes (gosqlite's Code() masks to the primary
 // code, so ExtendedCode() is required to tell unique/FK/not-null/check apart).
@@ -603,7 +616,10 @@ func normalizeError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var ec interface{ ExtendedCode() int }
+	var ec interface {
+		error
+		ExtendedCode() int
+	}
 	var co interface{ Code() int }
 	var ext int
 	switch {
@@ -614,8 +630,15 @@ func normalizeError(err error) error {
 	default:
 		return err
 	}
+	if ext == sqliteConstraintTrigger && isRestrict(ec) {
+		return sqlerr.Wrap(liteorm.ErrForeignKey, err)
+	}
 	if sentinel, ok := sentinelByExtendedCode[ext]; ok {
-		return sqlerr.Wrap(sentinel, err)
+		err = sqlerr.Wrap(sentinel, err)
+		if ec != nil {
+			err = sqlerr.WithViolation(err, violationOf(ext, ec.Error()))
+		}
+		return err
 	}
 	return sqlerr.Classify(sentinelByPrimaryCode, ext&0xff, err)
 }

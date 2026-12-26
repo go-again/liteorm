@@ -156,6 +156,7 @@ errors.Is(err, liteorm.ErrUnique)
 errors.Is(err, liteorm.ErrForeignKey)
 errors.Is(err, liteorm.ErrNotNull)
 errors.Is(err, liteorm.ErrCheck)
+errors.Is(err, liteorm.ErrExclusion)      // overlapping rows; only Postgres has exclusion constraints
 errors.Is(err, liteorm.ErrDeadlock)
 errors.Is(err, liteorm.ErrSerialization)
 errors.Is(err, liteorm.ErrLockTimeout)
@@ -167,6 +168,8 @@ errors.Is(err, liteorm.ErrInvalidArgument) // a uint64 above math.MaxInt64, NaN 
 errors.Is(err, liteorm.ErrUnsupported)    // the backend/dialect can't do this (RETURNING on MySQL, DISTINCT ON off Postgres, …); refused before any SQL runs
 errors.Is(err, liteorm.ErrManagedTransaction) // Commit/Rollback on the tx a Transaction function was given
 ```
+
+Which constraint: `v, ok := liteorm.ViolationOf(err)` (`ok` for any constraint sentinel) has `v.Table`, `v.Constraint`, `v.Columns`, each empty where the database doesn't report it. SQLite reports the columns of a unique constraint, not its name, and nothing for a foreign key; the others report the name. Portable: `v.Constraint == "ux_users_email" || slices.Contains(v.Columns, "email")`. Don't parse the message yourself.
 
 ## SQLite: one writer at a time
 

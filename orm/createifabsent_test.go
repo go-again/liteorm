@@ -3,6 +3,7 @@ package orm_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	liteorm "liteorm.org"
@@ -16,11 +17,15 @@ type deadlocking struct {
 	liteorm.Querier
 	deadlocks, ran int
 	fails          error
+	leavesRow      bool // the statement that runs writes no row
 }
 
 func (d *deadlocking) ExecContext(context.Context, string, ...any) (liteorm.Result, error) {
 	if d.ran++; d.ran <= d.deadlocks {
 		return nil, d.fails
+	}
+	if d.leavesRow {
+		return noRow{}, nil
 	}
 	return oneRow{}, nil
 }
@@ -28,6 +33,10 @@ func (d *deadlocking) ExecContext(context.Context, string, ...any) (liteorm.Resu
 type oneRow struct{}
 
 func (oneRow) RowsAffected() int64 { return 1 }
+
+type noRow struct{}
+
+func (noRow) RowsAffected() int64 { return 0 }
 
 // deadlockingPool is deadlocking with a pool of connections.
 type deadlockingPool struct{ *deadlocking }
@@ -139,4 +148,32 @@ func TestInsertRepeats(t *testing.T) {
 			t.Errorf("got %v, want an error with both", err)
 		}
 	})
+}
+
+// TestUpsertFilterRepeats: an upsert with conditions runs again after a deadlock too, and
+// then says whether the conditions left the row alone.
+func TestUpsertFilterRepeats(t *testing.T) {
+	ctx := t.Context()
+	oc := query.OnConflict("id").DoUpdate("n").Filter(query.Col[int64]("n").Lt(5))
+	for _, leaves := range []bool{false, true} {
+		var want error
+		if leaves {
+			want = liteorm.ErrNoRows
+		}
+		db := deadlocking{deadlocks: 2, fails: liteorm.ErrDeadlock, leavesRow: leaves}
+		pool := liteorm.New(deadlockingPool{&db}, sqlgen.SQLite)
+		v := cdLink{ID: 1}
+		if err := orm.NewRepo[cdLink](pool).Upsert(ctx, &v, oc); !errors.Is(err, want) || db.ran != 3 || v.hooks != 1 {
+			t.Errorf("orm: %v after %d statements and %d hooks; want %v after 3 and 1", err, db.ran, v.hooks, want)
+		}
+		db.ran = 0
+		if err := query.NewRepo[cdLink](pool).Upsert(ctx, &v, oc); !errors.Is(err, want) || db.ran != 3 {
+			t.Errorf("query: %v after %d statements; want %v after 3", err, db.ran, want)
+		}
+	}
+	db := deadlocking{}
+	err := orm.NewRepo[cdLink](liteorm.New(&db, sqlgen.SQLite)).UpsertInBatches(ctx, []*cdLink{{ID: 1}}, oc, 0)
+	if err == nil || !strings.Contains(err.Error(), "takes no Filter") || db.ran != 0 {
+		t.Errorf("UpsertInBatches: %v after %d statements; want an error before any", err, db.ran)
+	}
 }

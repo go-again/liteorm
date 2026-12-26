@@ -273,6 +273,10 @@ func (s *sliceRowSource) Err() error { return nil }
 // oc.Set assigns what isn't the proposed value of a column, such as a counter that
 // grows by it.
 //
+// With oc.Filter an existing row that doesn't meet the conditions is left as it is, and
+// the error is liteorm.ErrNoRows; v then keeps what it holds. A transaction stays usable
+// after it.
+//
 // After a deadlock the statement runs again as that of InsertIfAbsent does: on a
 // *liteorm.DB, a few times, and not in a transaction.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
@@ -329,7 +333,8 @@ func (r repoCore) insertIfAbsent(ctx context.Context, v any, conflictColumns []s
 }
 
 // UpsertMany upserts vs in bulk, each row as Upsert does, with multi-row
-// statements, and with DoNothing it inserts the rows that conflict with none. It
+// statements, and with DoNothing it inserts the rows that conflict with none. It takes no
+// OnConflictSpec.Filter, since it couldn't say which rows that left out. It
 // does not read primary keys back (use Upsert per row when you need the
 // generated id). It is all or nothing on a *liteorm.DB, as InsertMany is.
 //
@@ -352,6 +357,9 @@ func (r repoCore) upsertMany(ctx context.Context, vs reflect.Value, oc OnConflic
 	ins, err := r.upsert(oc)
 	if err != nil {
 		return err
+	}
+	if len(ins.OnConflict.Where) > 0 {
+		return fmt.Errorf("query: UpsertMany into %q takes no Filter, since it couldn't say which rows it left out: use Upsert for each row, in one transaction", ins.Table)
 	}
 	if len(scan.CountersOf(r.model)) > 0 {
 		return r.insertCounted(ctx, ins, vs, oc.named())
@@ -383,8 +391,12 @@ func (r repoCore) upsert(oc OnConflictSpec) (sqlgen.Insert, error) {
 			return ins, fmt.Errorf("query: upsert into %q has no columns to update: use DoNothing to keep the row as it is, or name columns in DoUpdate", table)
 		}
 	}
+	where, err := oc.where(r.model, table, r.sess.Dialect())
+	if err != nil {
+		return ins, err
+	}
 	ins.OnConflict = &sqlgen.Conflict{
-		Columns: oc.Columns, Update: update, Set: set, Action: oc.Action,
+		Columns: oc.Columns, Update: update, Set: set, Action: oc.Action, Where: where,
 		SoftDeleteColumn: scan.LiveRowsConflictColumn(r.model, oc.Columns),
 	}
 	return ins, nil
@@ -541,7 +553,7 @@ const (
 )
 
 // OnConflictSpec describes an upsert conflict target and what to do on a
-// conflict. Build it with OnConflict and DoUpdate, Set or DoNothing. Update and
+// conflict. Build it with OnConflict and DoUpdate, Set, Filter or DoNothing. Update and
 // Assignments apply to UpsertDoUpdate only: a spec with UpsertDoNothing and either of
 // them is an error from Upsert.
 type OnConflictSpec struct {
@@ -549,6 +561,9 @@ type OnConflictSpec struct {
 	Update      []string     // the columns to overwrite; empty for the default set, or for none when there are Assignments
 	Assignments []Assignment // what else to change in the existing row; see Set
 	Action      UpsertAction // what to do with a conflicting row
+
+	filter   []Predicate // which existing rows to update; see Filter
+	filtered bool        // Filter was called, with conditions or without
 }
 
 // named reports whether o names what to update in the existing row.

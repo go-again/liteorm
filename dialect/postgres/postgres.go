@@ -759,8 +759,10 @@ func (c *copySource) Values() ([]any, error) {
 const (
 	stateUniqueViolation     = "23505"
 	stateForeignKeyViolation = "23503"
+	stateRestrictViolation   = "23001" // a foreign key with RESTRICT, 23503 before Postgres 18
 	stateNotNullViolation    = "23502"
 	stateCheckViolation      = "23514"
+	stateExclusionViolation  = "23P01"
 	stateDeadlockDetected    = "40P01"
 	stateSerialization       = "40001"
 	stateLockNotAvailable    = "55P03" // lock_timeout or NOWAIT
@@ -774,8 +776,10 @@ const (
 var sentinelByState = map[string]error{
 	stateUniqueViolation:     liteorm.ErrUnique,
 	stateForeignKeyViolation: liteorm.ErrForeignKey,
+	stateRestrictViolation:   liteorm.ErrForeignKey,
 	stateNotNullViolation:    liteorm.ErrNotNull,
 	stateCheckViolation:      liteorm.ErrCheck,
+	stateExclusionViolation:  liteorm.ErrExclusion,
 	stateDeadlockDetected:    liteorm.ErrDeadlock,
 	stateSerialization:       liteorm.ErrSerialization,
 	stateLockNotAvailable:    liteorm.ErrLockTimeout,
@@ -797,7 +801,7 @@ func normalizeError(err error) error {
 		return sqlerr.Wrap(sql.ErrTxDone, err)
 	}
 	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
-		return sqlerr.Classify(sentinelByState, pg.Code, err)
+		return sqlerr.WithViolation(sqlerr.Classify(sentinelByState, pg.Code, err), violationOf(pg))
 	}
 	return err
 }

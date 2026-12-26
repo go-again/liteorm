@@ -20,6 +20,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `db.Limit(1).Find(&u)`, no error when there is none | `repo.Limit(1).Find(ctx)` and `len`, or `First` and `errors.Is(err, liteorm.ErrNoRows)` |
 | `db.Select("id", "name").First(&u)` | `query.Select[User](db).Project("id", "name").First(ctx)` |
 | `db.Table("user_groups").Where(…).Scan(&rows)` | `query.Raw[Row](ctx, db, …)`, or a struct for the table with a `TableName()` |
+| `db.Table("events_2024").Where(…).Update("sent", true)` or `.Delete(&Event{})` | `query.Update[Event](db).Table("events_2024")` or `query.Delete[Event](db).Table("events_2024")` with `Filter` and `Exec`; `query.Select[Event](db).From("events_2024")` to read. `query` has no soft delete: set the column of a [soft-delete model](soft-delete.md) with `Update` |
 | `db.Pluck("email", &out)` | `query.Pluck(ctx, query.Select[User](db), query.Col[string]("email"))` |
 | `db.Model(&u).Update("name", v)` | `u.Name = v`, then `repo.Updates(ctx, &u, "name", "updated_at")`: [`updated_at` is written only when named](#whats-different-and-why) |
 | `db.Updates(values)` | `repo.Update(ctx, &v)` · partial: `repo.Updates(ctx, &v, "col", ...)` |
@@ -36,6 +37,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `db.Where(cond).Assign(values).FirstOrCreate(&v)` | `repo.Upsert(ctx, &v, query.OnConflict("col").DoUpdate("a"))` when `cond` is a unique key; otherwise `FirstOrCreate` and `Updates` in a transaction |
 | `clause.OnConflict{...}` upsert | `repo.Upsert(ctx, &v, query.OnConflict("col").DoUpdate("a", "b"))`; of a slice, `repo.UpsertInBatches(ctx, vs, oc, n)`, which reads no keys back. Leave a `Where` beside it out: gorm ignores it, and LiteORM [refuses it](scopes.md#writes-stay-in-the-view) |
 | `res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&v)`, then `res.RowsAffected == 1` | `created, err := repo.CreateIfAbsent(ctx, &v, "user_id", "client_id")`, right on [every backend](crud.md#save-upsert-and-find-or-create). When nobody asks, `repo.Upsert(ctx, &v, query.OnConflict("url").DoNothing())` |
+| `clause.OnConflict{..., Where: clause.Where{Exprs: ...}}` | `query.OnConflict("k").DoUpdate("a").Filter(at.Lt(cutoff))`, with typed columns of the existing row. A row that doesn't meet it is `liteorm.ErrNoRows` instead of `RowsAffected == 0`. On MySQL, where gorm drops the condition and updates the row, it is an error |
 | `clause.OnConflict{UpdateAll: true}` | `repo.Upsert(ctx, &v, query.OnConflict("id"))`: every column but the key and the `autoCreateTime` ones, as in gorm, which also leaves out those with a default the database computes |
 | `clause.OnConflict{DoUpdates: clause.Assignments(map[string]any{"n": gorm.Expr("t.n + EXCLUDED.n")})}` | `n := query.Col[int64]("n")`, then `query.OnConflict("col").Set(n.ToExpr("? + ?", n, n.Proposed()))`, one form for every backend |
 | `db.Omit(clause.Associations).Save(&u)` / `Omit("Posts")` on an update | `repo.Update(ctx, &u)`: an update never writes a relation. An insert of a struct with a filled relation takes `repo.Omit("Posts").Create(ctx, &u)` |
@@ -141,7 +143,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 - **The owner id of a polymorphic relation has the type of the owner's key.** With `OwnerID string` and an integer key gorm makes the column a number; LiteORM returns an error. Declare `OwnerID` with the key's type.
 - **`autoIncrement` outside the key.** An insert stores a value that is set and leaves 0 to the database, as with gorm. Two things differ. A full `Update` or `Save` doesn't write a 0, which gorm's `Save` does, and on SQL Server, which can't change such a column, they leave it out. On SQLite, which generates nothing but the primary key, an insert that doesn't set the field is an error. See [a counter outside the key](conventions.md#a-counter-outside-the-key).
 - **Two fields on one column.** gorm uses the least nested one and never stores the other. LiteORM does the same when Go itself hides the other, a field of the same name in an anonymously embedded struct, and reports an error naming both fields otherwise.
-- **Normalized errors.** Constraint and not-found errors map to portable sentinels (`liteorm.ErrUnique`, `ErrNoRows` — which *is* `sql.ErrNoRows`); test with `errors.Is` or the [`Is…` helpers](errors.md).
+- **Normalized errors.** Constraint and not-found errors map to portable sentinels (`liteorm.ErrUnique`, `ErrNoRows` — which *is* `sql.ErrNoRows`); test with `errors.Is` or the [`Is…` helpers](errors.md). There is no `TranslateError` to turn on, and the driver's error stays in the chain. The constraint's name, for which gorm code reads the driver's error or its text, is in [`liteorm.ViolationOf(err)`](errors.md#finding-out-which-constraint).
 
 ### Transactions
 
