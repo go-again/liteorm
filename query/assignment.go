@@ -87,13 +87,16 @@ func (c Column[V]) Dec(by V) Assignment { return c.assign(assignDec, by) }
 
 // ProposedColumn is a column of the row an upsert would have inserted, had it not
 // met an existing one. Build it with Column.Proposed and pass it to Column.ToExpr in
-// an assignment of OnConflictSpec.Set. Anywhere else it is an error.
+// an assignment of OnConflictSpec.Set, or to a RawPredicate in OnConflictSpec.Filter.
+// Anywhere else it is an error.
 type ProposedColumn struct{ col colRef }
 
 // Proposed is the value that the insert of an upsert proposes for the column. In
-// OnConflictSpec.Set, the column itself is the value of the existing row:
+// OnConflictSpec.Set and OnConflictSpec.Filter, the column itself is the value of the
+// existing row:
 //
 //	hits.ToExpr("? + ?", hits, hits.Proposed())
+//	query.RawPredicate("? < ?", version, version.Proposed())
 //
 // To store the proposed value as it is, name the column in OnConflictSpec.DoUpdate.
 // The insert must write the column.
@@ -110,15 +113,19 @@ func (p ProposedColumn) asRef() (ref sqlgen.ColumnRef, col colRef) {
 	return sqlgen.ColumnRef{Table: p.col.tbl, Column: p.col.name, Proposed: true}, p.col
 }
 
+// columnArg is an argument that names a column instead of binding a value: a Column or a
+// ProposedColumn.
+type columnArg interface {
+	asRef() (sqlgen.ColumnRef, colRef)
+}
+
 // exprArgs returns args with each column in them, a Column or a ProposedColumn, as a
 // reference to it, checked against the
 // fields of the model of table.
 func exprArgs(args []any, table string, fields scan.Fields) ([]any, error) {
 	var out []any
 	for i, a := range args {
-		c, ok := a.(interface {
-			asRef() (sqlgen.ColumnRef, colRef)
-		})
+		c, ok := a.(columnArg)
 		if !ok {
 			continue
 		}

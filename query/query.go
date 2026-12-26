@@ -308,7 +308,10 @@ func checkPaging(sel sqlgen.Select) error {
 // resolved returns a copy of the select with typed predicates validated against
 // T's columns and rendered into the WHERE list, and the typed ORDER BY / GROUP BY
 // terms validated and rendered into their clauses.
-func (b *selectCore) resolved() (sqlgen.Select, error) {
+func (b *selectCore) resolved() (sqlgen.Select, error) { return b.resolvedOn(b.sess.Dialect()) }
+
+// resolvedOn is resolved for d, the dialect of b's session or one that wraps it.
+func (b *selectCore) resolvedOn(d dialect.Dialect) (sqlgen.Select, error) {
 	sel := b.sel
 	if b.buildErr != nil {
 		return sel, b.buildErr
@@ -316,7 +319,6 @@ func (b *selectCore) resolved() (sqlgen.Select, error) {
 	if err := checkPaging(sel); err != nil {
 		return sel, err
 	}
-	d := b.sess.Dialect()
 	if err := b.checkFeatures(d); err != nil {
 		return sel, err
 	}
@@ -361,7 +363,7 @@ func renderPreds(t reflect.Type, base []sqlgen.Expr, preds []Predicate, table st
 			return nil, err
 		}
 		s, a := p.render(d)
-		if err := bindArgs(a, fields, table, d); err != nil {
+		if err := bindArgs(a, fields, table, plainDialect(d)); err != nil {
 			return nil, err
 		}
 		out = append(out, sqlgen.Expr{SQL: s, Args: a})
@@ -430,11 +432,26 @@ func (b *selectCore) featUnion() dialect.Feature {
 // enclosing query renumbers them for its dialect. Identifiers and limits still
 // render through the real dialect.
 func (b *selectCore) fragment(d dialect.Dialect) (string, []any, error) {
-	sel, err := b.resolved()
+	on := b.sess.Dialect()
+	if e, ok := d.(existingRow); ok {
+		on = e.within(b)
+	}
+	sel, err := b.resolvedOn(on)
 	if err != nil {
 		return "", nil, err
 	}
-	return sel.Build(sqlgen.MarkerDialect{Dialect: d})
+	q, args, err := sel.Build(sqlgen.MarkerDialect{Dialect: plainDialect(d)})
+	if err != nil {
+		return "", nil, err
+	}
+	for _, a := range args {
+		if c, ok := a.(columnArg); ok {
+			if ref, _ := c.asRef(); ref.Table == "" && !ref.Proposed {
+				return "", nil, fmt.Errorf("query: column %q is an argument in a subquery, which doesn't say of which row: write its name into the SQL, or qualify it with Of", ref.Column)
+			}
+		}
+	}
+	return q, args, nil
 }
 
 func (b *selectCore) buildSQL() (string, []any, error) {

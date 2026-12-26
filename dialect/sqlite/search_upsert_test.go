@@ -2,9 +2,11 @@ package sqlite_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	_ "gosqlite.org/vec"
@@ -222,6 +224,17 @@ func (k upKind[T]) run(t *testing.T) {
 			title := query.Col[string]("title")
 			return r.Upsert(ctx, k.model(9, "a", "new", 2), onSlug.Set(title.To("set")))
 		}, map[string]int{"a": 2}},
+		{"updated under a condition", func(t *testing.T, r repo) error {
+			return r.Upsert(ctx, k.model(9, "a", "new", 2), onSlug.DoUpdate("title").Filter(query.Col[string]("title").Eq("old")))
+		}, map[string]int{"a": 2}},
+		{"left alone by a condition", func(t *testing.T, r repo) error {
+			v := k.model(9, "a", "new", 2)
+			err := r.Upsert(ctx, v, onSlug.DoUpdate("title").Filter(query.Col[string]("title").Eq("other")))
+			if !errors.Is(err, liteorm.ErrNoRows) || !reflect.DeepEqual(v, k.model(9, "a", "new", 2)) {
+				return fmt.Errorf("the upsert gave %v and %+v, want ErrNoRows and the model as it was", err, v)
+			}
+			return nil
+		}, map[string]int{"a": 1}},
 		{"batch updated", func(t *testing.T, r repo) error {
 			return r.UpsertInBatches(ctx, []*T{
 				k.model(5, "b", "", 2), k.model(6, "a", "", 3), k.model(7, "b", "", 4), k.model(8, "c", "", 5),

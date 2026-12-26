@@ -4,6 +4,7 @@ import (
 	"reflect"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 )
@@ -20,6 +21,21 @@ var conflictSet conflictSetFunc
 // SetConflictSet installs the resolver ConflictSet calls. The query package calls it
 // once, when it is initialized.
 func SetConflictSet(f conflictSetFunc) { conflictSet = f }
+
+// conflictWhere is the resolver the query front-end installs for ConflictWhere.
+var conflictWhere func(oc any, t reflect.Type, table string, d dialect.Dialect) ([]sqlgen.Expr, error)
+
+// SetConflictWhere installs the resolver ConflictWhere calls. The query package calls it
+// once, when it is initialized.
+func SetConflictWhere(f func(oc any, t reflect.Type, table string, d dialect.Dialect) ([]sqlgen.Expr, error)) {
+	conflictWhere = f
+}
+
+// ConflictWhere returns the conditions under which oc, a query.OnConflictSpec, updates the
+// existing row in an upsert of the model t into table on d.
+func ConflictWhere(oc any, t reflect.Type, table string, d dialect.Dialect) ([]sqlgen.Expr, error) {
+	return conflictWhere(oc, t, table, d)
+}
 
 // ConflictSet returns the clauses of assignments, the []query.Assignment that an
 // upsert of the model t into table makes on a conflict, on sess.

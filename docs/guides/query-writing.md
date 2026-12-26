@@ -73,6 +73,37 @@ err := repo.Upsert(ctx, &hour, query.OnConflict("day", "page").
 
 Only the columns that `Set` and `DoUpdate` name change; naming one in both is an error, and so is assigning a column that updates don't write, by its permissions or as a key the database assigns, unless it is `Unvalidated`. `Inc` and `Dec` change the existing value by a fixed number. Pass the columns of an expression as arguments rather than writing their names into the text: a bare name is ambiguous on Postgres, and MySQL reads there the new value of a column set earlier in the list.
 
+### Update the row only on a condition
+
+Chain `.Filter(...)` with the conditions the existing row has to meet, typed predicates as in a `Select`. When it doesn't meet them, nothing is written, `v` keeps what it holds and `Upsert` returns `liteorm.ErrNoRows`; a row that was inserted or updated is `nil`. It renders as `DO UPDATE SET … WHERE …` on Postgres and SQLite and as `WHEN MATCHED AND … THEN UPDATE` on SQL Server:
+
+```go
+version := query.Col[int64]("version")
+err := repo.Upsert(ctx, &doc, query.OnConflict("slug").
+	DoUpdate("version", "body").
+	Filter(query.RawPredicate("? < ?", version, version.Proposed()))) // only a newer version
+if errors.Is(err, liteorm.ErrNoRows) {
+	// the stored version is as new, and stays
+}
+```
+
+A typed column is the one of the existing row, as it was before the upsert. Two rows are in scope here, so a name in the text of a `RawPredicate` that isn't qualified is ambiguous on Postgres and SQL Server: pass the columns as arguments, the column itself for the existing row and its `.Proposed()` for the one being inserted. In a subquery, `.Of("docs")`, with the upsert's own table, is the existing row.
+
+The database tests the conditions and updates the row in one step, so of several callers only those whose conditions still hold get through. That needs an update that makes the conditions false: see [claiming an idempotency key](recipes.md#claim-an-idempotency-key).
+
+After `ErrNoRows` a transaction goes on as usual (return another error than this one from its function, or it is rolled back), and the row that was met stays locked until the transaction ends, so you can read it there and nobody can delete it before:
+
+| Backend | What is locked after a `Filter` that left the row alone |
+| --- | --- |
+| Postgres | the row, as by `SELECT … FOR UPDATE` |
+| SQL Server | the row and its key, by the `HOLDLOCK` of the `MERGE` |
+| SQLite | the database, for other writers |
+| MySQL, MariaDB | — (no `Filter`) |
+
+MySQL and MariaDB have no such condition: there `Filter` is an error that matches `liteorm.ErrUnsupported`, before anything runs. Use [two statements](recipes.md#claim-an-idempotency-key). `Filter` is also an error with `.DoNothing()`, without a condition or with conditions that every row meets (`query.ErrUnfilteredWrite`, as for a multi-row [`Update`](#multi-row-update-and-delete)), and in `UpsertMany`, which couldn't say which rows it left out: call `Upsert` for each, in one transaction.
+
+### Deadlocks, and rows to skip
+
 Upserts at the same time can end in a deadlock. On a `*liteorm.DB` a single `Upsert` [runs again](crud.md#save-upsert-and-find-or-create) after one; `UpsertMany`, and any upsert in a transaction, returns `liteorm.ErrDeadlock`.
 
 To *ignore* a conflicting row instead of updating it — the typed form of `INSERT OR IGNORE`, and the canonical SQL `ON CONFLICT DO NOTHING` — chain `.DoNothing()`. It is portable: a no-op `ON DUPLICATE KEY UPDATE` on MySQL, a `MERGE` with no matched arm on SQL Server. A skipped insert returns no generated key. The spec records the choice in its `Action` field, `query.UpsertDoUpdate` (the default) or `query.UpsertDoNothing`; a spec built by hand with `UpsertDoNothing` and update columns is an error from `Upsert`.

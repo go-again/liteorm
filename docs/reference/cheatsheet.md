@@ -74,7 +74,7 @@ Every tag option is in [the tag grammar](../guides/declaring-models.md#the-tag-g
 | Group | Methods |
 | --- | --- |
 | Create | `Create` · `CreateInBatches(vs, n)` · `CreateWithRelations(v)` (with the rows in its has-many, has-one and many-to-many fields) |
-| Insert-or-update | `Save` (by identity) · `Upsert(v, query.OnConflict(...).DoUpdate(...))` or `.DoNothing()` or `.Set(assignments...)` · `UpsertInBatches(vs, oc, n)` · `CreateIfAbsent(v, "user_id", "client_id")` (→ `created`, exact for callers at the same time) · `FirstOrCreate(v, conds...)` · `FirstOrInit(v, conds...)` (no write) |
+| Insert-or-update | `Save` (by identity) · `Upsert(v, query.OnConflict(...).DoUpdate(...))` or `.DoNothing()` or `.Set(assignments...)`, with `.Filter(preds...)` only a row that meets them, else `ErrNoRows` (not MySQL/MariaDB) · `UpsertInBatches(vs, oc, n)` · `CreateIfAbsent(v, "user_id", "client_id")` (→ `created`, exact for callers at the same time) · `FirstOrCreate(v, conds...)` · `FirstOrInit(v, conds...)` (no write) |
 | Read by key | `Get(keys...)` (→ `ErrNoRows`) · `GetByKeys(keys...)` (batch, single-PK) |
 | Read (scoped) | `Find` · `First` · `Count` · `Exists` · `FindInBatches(n, fn)` |
 | Read scopes (chain, return a view) | `Where` · `Filter(preds...)` · `OrderBy(query.Asc/Desc/OrderExpr)` · `Limit` · `Offset` · `Scopes(...)` · `IncludeDeleted` · `OnlyDeleted` |

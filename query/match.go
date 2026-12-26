@@ -16,7 +16,7 @@ import "liteorm.org/dialect"
 func Match(col, q string) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			return quoteCol(d, col) + " MATCH ?", []any{q}
+			return colRef{name: col}.sql(d) + " MATCH ?", []any{q}
 		},
 		cols: []string{col},
 		feat: dialect.FeatMatch,

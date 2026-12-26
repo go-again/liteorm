@@ -322,7 +322,11 @@ func insertRow(ctx context.Context, sess liteorm.Session, s *Schema, rv reflect.
 			return rowWrite{skipped: true}, err
 		}
 	case synced:
-		return upsertIndexed(ctx, sess, s, rv, ins)
+		row, err := upsertIndexed(ctx, sess, s, rv, ins)
+		if err == nil && row.skipped && len(ins.OnConflict.Where) > 0 {
+			err = liteorm.ErrNoRows
+		}
+		return row, err
 	default:
 		if err := capture.InsertValue(ctx, sess, ins, rv); err != nil {
 			return rowWrite{}, err

@@ -71,6 +71,7 @@ Each dialect advertises optional capabilities as feature flags the query builder
 | Capability | Flag | SQLite | Postgres | MySQL | SQL Server |
 | --- | --- | --- | --- | --- | --- |
 | Upsert clause | `FeatInsertOnConflict` / `FeatOnDuplicateKey` / `FeatMerge` | `ON CONFLICT` | `ON CONFLICT` | `ON DUPLICATE KEY` | `MERGE` |
+| Condition for the update of an upsert ([`Filter`](../guides/query-writing.md#update-the-row-only-on-a-condition)) | `FeatInsertOnConflict` / `FeatMerge` | `DO UPDATE … WHERE` | `DO UPDATE … WHERE` | — | `WHEN MATCHED AND` |
 | The assignments of a statement run one after another (the builder puts one that is given a column to read before the assignment of that column) | `FeatSequentialSet` | — | — | yes | — |
 | Insert/update output | `FeatReturning` / `FeatOutput` | `RETURNING` | `RETURNING` | — | `OUTPUT` |
 | Old row from an update (`ReturningChanges`) | `FeatReturningOld` | — | 18+ | — | yes |

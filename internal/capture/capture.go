@@ -27,7 +27,8 @@ import (
 // ins writes itself is v's already, and is read back only by an upsert. An
 // upsert that updates the conflicting row reads back that row's key. An insert
 // skipped by a DO NOTHING conflict, or an upsert that leaves the row as it was,
-// returns no key and leaves v's key unchanged.
+// returns no key and leaves v's key unchanged. One that leaves it because of
+// ins.OnConflict.Where is liteorm.ErrNoRows.
 func Insert(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, v any) error {
 	rv := reflect.ValueOf(v)
 	if rv.IsNil() {
@@ -40,8 +41,12 @@ func Insert(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, v any)
 // only at runtime. An insert that can conflict, an upsert, is tried again after a deadlock
 // (see repeatOnDeadlock).
 func InsertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value) error {
+	conditional := ins.OnConflict != nil && len(ins.OnConflict.Where) > 0
 	insert := func() error {
-		_, err := insertValue(ctx, sess, ins, rv, false)
+		stored, err := insertValue(ctx, sess, ins, rv, conditional)
+		if err == nil && conditional && !stored {
+			return liteorm.ErrNoRows
+		}
 		return err
 	}
 	if ins.OnConflict == nil {
