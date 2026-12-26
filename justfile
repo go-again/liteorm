@@ -149,7 +149,7 @@ tidy-check:
 license-check:
     @bash dev/license-check.sh
 
-# Fail when the code compiled for one more model has grown (VERBOSE=1 prints the sizes).
+# Fail when one more model compiles to more code, or unused methods are linked (VERBOSE=1 prints the sizes).
 generic-size:
     @bash dev/generic-size.sh
 

@@ -4,6 +4,7 @@
 # orm.Repo[T], and not in the type-free core it calls, costs each program as many times as it
 # has models. The size of the machine code doesn't depend on the load or the speed of the
 # host, as the time does. The limits are half again the size on arm64 and amd64.
+# Fail too when a linked program keeps the methods that nothing calls.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -58,4 +59,25 @@ check 'query.Update[B](nil)' 4600 28
 check 'query.Delete[B](nil)' 2500 17
 check 'query.Col[S]("x")' 49000 105
 check 'orm.Assoc[A, C](nil, "Cs", nil)' 3700 27
+
+# A call of reflect's MethodByName with a name that isn't a constant, or of Method, makes the
+# linker keep every exported method of every type, called or not.
+cat >"$dir/size.go" <<'EOF'
+package main
+
+import "liteorm.org/orm"
+
+type Model struct{ ID int64 }
+
+func (*Model) NeverCalled() { println("never called") }
+
+func main() { _ = orm.NewRepo[Model](nil).Create(nil, new(Model)) }
+EOF
+go build -o "$dir/size.exe" "./$dir"
+symbols="$(go tool nm "$dir/size.exe")"
+case "$symbols" in
+*NeverCalled*) echo "a linked program keeps the methods nothing calls: name the methods that reflection looks up by constants"; fail=1 ;;
+*main.main*) ;;
+*) echo "a linked program has no symbol main.main: the check is broken"; fail=1 ;;
+esac
 [ "$fail" -eq 0 ] && echo "generic size ok"

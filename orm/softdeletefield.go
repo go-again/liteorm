@@ -43,10 +43,16 @@ func isGormDeletedAt(t reflect.Type) bool {
 // marks deleted rows has DeleteClauses or QueryClauses, whatever else it has.
 func gormClauses(t reflect.Type) string {
 	pt := reflect.PointerTo(elemType(t))
-	for _, name := range []string{"DeleteClauses", "QueryClauses", "UpdateClauses", "CreateClauses"} {
-		if m, ok := pt.MethodByName(name); ok && isGormClauses(m.Type) {
-			return name
-		}
+	is := func(m reflect.Method, ok bool) bool { return ok && isGormClauses(m.Type) }
+	switch { // the names are constants, as in hookMethods
+	case is(pt.MethodByName("DeleteClauses")):
+		return "DeleteClauses"
+	case is(pt.MethodByName("QueryClauses")):
+		return "QueryClauses"
+	case is(pt.MethodByName("UpdateClauses")):
+		return "UpdateClauses"
+	case is(pt.MethodByName("CreateClauses")):
+		return "CreateClauses"
 	}
 	return ""
 }
