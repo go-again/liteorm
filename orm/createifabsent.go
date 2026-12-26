@@ -2,7 +2,12 @@ package orm
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"time"
 
+	liteorm "liteorm.org"
 	"liteorm.org/query"
 )
 
@@ -14,6 +19,11 @@ import (
 // The insert is one statement. Of several callers that insert the same row at the same
 // time, one gets true. The others wait for the transaction that has inserted the row to
 // end, and then get false, or insert their own when it was rolled back.
+//
+// Callers that wait for each other can end in a deadlock, on SQL Server also when they
+// insert different rows. On a *liteorm.DB the insert that the database gave up for it runs
+// again, a few times; the hooks don't. In a transaction the error is liteorm.ErrDeadlock,
+// since the database has undone what came before in it: see [liteorm.TransactionRetry].
 //
 // conflictColumns are the columns of the primary key or of a unique index. A row that
 // violates another unique constraint is a liteorm.ErrUnique, except on MySQL and MariaDB,
@@ -51,4 +61,30 @@ func (r *Repo[T]) CreateIfAbsent(ctx context.Context, v *T, conflictColumns ...s
 		return err
 	})
 	return created && err == nil, err
+}
+
+// deadlockAttempts is how often a statement runs that ends in a deadlock each time.
+const deadlockAttempts = 8
+
+// repeatOnDeadlock runs statement, and runs it again after a deadlock, in which the
+// database has undone it. It does so only on a pool of connections. On a transaction, and on
+// a pinned connection, which can be in one, more than the statement was undone.
+func repeatOnDeadlock(ctx context.Context, sess liteorm.Session, statement func() error) error {
+	attempts := 1
+	if db, ok := sess.(*liteorm.DB); ok {
+		if _, pool := db.Stats(); pool {
+			attempts = deadlockAttempts
+		}
+	}
+	for attempt := 1; ; attempt++ {
+		err := statement()
+		if !errors.Is(err, liteorm.ErrDeadlock) || attempt >= attempts {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w; the last attempt failed: %w", ctx.Err(), err)
+		case <-time.After(rand.N(time.Duration(attempt) * 10 * time.Millisecond)):
+		}
+	}
 }

@@ -254,7 +254,15 @@ func TestCreateIfAbsentConcurrent(t *testing.T) {
 					return orm.NewRepo[ciaConsent](b.db).CreateIfAbsent(ctx, &ciaConsent{UserID: name, ClientID: "c"}, "user_id", "client_id")
 				})
 				atOnce("a row with one", func(i int) (bool, error) {
-					return query.NewRepo[ciaDoc](b.db).InsertIfAbsent(ctx, &ciaDoc{Slug: name, Code: fmt.Sprint(name, " ", i)}, "slug")
+					return orm.NewRepo[ciaDoc](b.db).CreateIfAbsent(ctx, &ciaDoc{Slug: name, Code: fmt.Sprint(name, " ", i)}, "slug")
+				})
+				atOnce("InsertIfAbsent", func(i int) (bool, error) {
+					for { // it leaves a deadlock to the caller
+						ok, err := query.NewRepo[ciaDoc](b.db).InsertIfAbsent(ctx, &ciaDoc{Slug: "q" + name, Code: fmt.Sprint("q", name, " ", i)}, "slug")
+						if !errors.Is(err, liteorm.ErrDeadlock) {
+							return ok, err
+						}
+					}
 				})
 			}
 			for round := range 3 {
@@ -266,6 +274,32 @@ func TestCreateIfAbsentConcurrent(t *testing.T) {
 				if row, err := orm.NewRepo[ciaConsent](b.db).Get(ctx, user, "c"); err != nil || len(row.Scope) != callers {
 					t.Errorf("scope %q, %v; want %d letters", row.Scope, err, callers)
 				}
+			}
+		})
+	}
+}
+
+// TestCreateIfAbsentOtherRows: callers that insert different rows at the same time all
+// store theirs, also where the server locks the whole of a small table for each.
+func TestCreateIfAbsentOtherRows(t *testing.T) {
+	ctx := t.Context()
+	for _, b := range liveBackendsWith(t, filepath.Join(t.TempDir(), "cia.db")) {
+		t.Run(string(b.id), func(t *testing.T) {
+			t.Cleanup(func() { dropTables(t, b.db, "cia_doc") })
+			for range 8 {
+				dropTables(t, b.db, "cia_doc")
+				if err := orm.AutoMigrate[ciaDoc](ctx, b.db); err != nil {
+					t.Fatal(err)
+				}
+				var wg sync.WaitGroup
+				for i := range 12 {
+					wg.Go(func() {
+						if created, err := orm.NewRepo[ciaDoc](b.db).CreateIfAbsent(ctx, &ciaDoc{Slug: fmt.Sprint(i), Code: fmt.Sprint(i)}, "slug"); err != nil || !created {
+							t.Errorf("row %d: created %t, %v", i, created, err)
+						}
+					})
+				}
+				wg.Wait()
 			}
 		})
 	}
