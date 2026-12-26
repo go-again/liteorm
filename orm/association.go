@@ -244,13 +244,12 @@ func (a *associationCore) setTargets(op string, target reflect.Value, cols []sql
 	return nil
 }
 
-// clearTargets zeroes the link columns' fields on each target.
-func (a *associationCore) clearTargets(targets []reflect.Value) {
+// copyLink gives target the values that row, of the same type, has in the link columns'
+// fields.
+func (a *associationCore) copyLink(target, row reflect.Value) {
 	for _, c := range a.linkColumns(nil) {
 		if f := a.cs.fieldByColumn(c.Column); f != nil {
-			for _, t := range targets {
-				t.FieldByIndex(f.Index).SetZero()
-			}
+			target.FieldByIndex(f.Index).Set(row.FieldByIndex(f.Index))
 		}
 	}
 }
@@ -398,6 +397,12 @@ func (a *associationCore) link(ctx context.Context, op string, targets []reflect
 // rows; for has-many and has-one it nulls the target's foreign key (only for
 // rows that currently belong to this owner). A nil owner or a nil target (named
 // by its position) is an error returned before anything is written.
+//
+// For has-many and has-one it also clears the foreign key of the target structs. A
+// target whose row isn't the owner's is not detached: its struct gets the foreign key the
+// row has, which takes a query of its own, so that a later Update of the struct leaves the
+// row's link alone. In a caller's transaction the structs keep these values when it is
+// rolled back.
 func (a *Association[P, C]) Delete(ctx context.Context, targets ...*C) error {
 	return a.core.delete(ctx, a.core.structs(targets))
 }
@@ -433,7 +438,13 @@ func (a *associationCore) delete(ctx context.Context, targets []reflect.Value) e
 	if pkVals, err = scan.KeysOf(d, a.cs.Type, a.cs.PK.Column, pkVals); err != nil {
 		return err
 	}
+	ids, distinct, err := a.targetIDs(targets)
+	if err != nil {
+		return err
+	}
+	var kept map[any]reflect.Value // the rows that aren't the owner's
 	err = atomically(ctx, a.sess, len(pkVals) > size, func(sess liteorm.Session) error {
+		var detached int64
 		for chunk := range slices.Chunk(pkVals, size) {
 			up := sqlgen.Update{
 				Table: a.cs.Table,
@@ -444,17 +455,80 @@ func (a *associationCore) delete(ctx context.Context, targets []reflect.Value) e
 			if err != nil {
 				return err
 			}
-			if _, err := sess.ExecContext(ctx, q, qargs...); err != nil {
+			res, err := sess.ExecContext(ctx, q, qargs...)
+			if err != nil {
 				return err
 			}
+			detached += res.RowsAffected()
 		}
-		return nil
+		if detached == int64(distinct) {
+			return nil
+		}
+		kept, err = a.linksOf(ctx, sess, pkVals)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	a.clearTargets(targets)
+	for i, t := range targets {
+		row, ok := kept[ids[i]]
+		if !ok {
+			row = reflect.Zero(a.cs.Type)
+		}
+		a.copyLink(t, row)
+	}
 	return nil
+}
+
+// targetIDs returns the comparable form of each target's primary key, and how many
+// different ones there are.
+func (a *associationCore) targetIDs(targets []reflect.Value) (ids []any, distinct int, err error) {
+	norm := storedKey(a.cs, a.cs.PK)
+	seen := map[any]bool{}
+	ids = make([]any, len(targets))
+	for i, t := range targets {
+		if ids[i], err = norm(t.FieldByIndex(a.cs.PK.Index)); err != nil {
+			return nil, 0, err
+		}
+		seen[ids[i]] = true
+	}
+	return ids, len(seen), nil
+}
+
+// linksOf reads the link columns of the target rows with the primary keys pks, which are as
+// the column stores them, by the comparable form of their key.
+func (a *associationCore) linksOf(ctx context.Context, sess liteorm.Session, pks []any) (map[any]reflect.Value, error) {
+	d := sess.Dialect()
+	cols := []sqlgen.Column{{Name: a.cs.PK.Column}}
+	for _, c := range a.linkColumns(nil) {
+		cols = append(cols, sqlgen.Column{Name: c.Column})
+	}
+	norm := storedKey(a.cs, a.cs.PK)
+	out := map[any]reflect.Value{}
+	for chunk := range slices.Chunk(pks, inListChunk(0)) {
+		sel := sqlgen.Select{Table: a.cs.Table, Columns: cols, Where: []sqlgen.Expr{{SQL: inClause(d, a.cs.PK.Column, len(chunk)), Args: chunk}}}
+		q, args, err := sel.Build(d)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := sess.QueryContext(ctx, q, args...)
+		if err != nil {
+			return nil, err
+		}
+		got, err := scan.AllReflect(rows, a.cs.Type, scan.Mode{NullAsZero: true})
+		if err != nil {
+			return nil, err
+		}
+		for i := range got.Len() {
+			row := got.Index(i)
+			id, err := norm(row.FieldByIndex(a.cs.PK.Index))
+			if err != nil {
+				return nil, err
+			}
+			out[id] = row
+		}
+	}
+	return out, nil
 }
 
 // Clear detaches every target from the owner, deleting no target row: it
