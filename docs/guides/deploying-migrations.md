@@ -23,7 +23,7 @@ The question that decides how you sequence a migration: can it run while the old
 
 | Change | Online? | Note |
 | --- | --- | --- |
-| add a nullable column | yes | old code ignores it |
+| add a nullable column | yes | old code ignores it; with a `default:` SQL Server writes it into every row and locks the table meanwhile |
 | add a table or index | yes (usually) | index builds can lock — check your backend |
 | add a `NOT NULL` column with a default | usually | fine if the backend backfills; else two steps |
 | drop a column | no | old code may still `SELECT` it |

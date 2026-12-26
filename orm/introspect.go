@@ -916,6 +916,15 @@ func readTextRow(ctx context.Context, sess liteorm.Session, query string) ([]sql
 	return row, closeRows(rows)
 }
 
+// defaultFiller is implemented by a dialect on which a column added with a default is NULL
+// in the rows that exist, unless a clause after the default says otherwise.
+type defaultFiller interface {
+	// FillDefaultSQL returns that clause.
+	FillDefaultSQL() string
+}
+
+// addColumnSQL renders the statement that adds f's column to table. The rows that exist get
+// the column's default, on every dialect.
 func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 	var b strings.Builder
 	b.WriteString("ALTER TABLE ")
@@ -931,6 +940,10 @@ func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 	if f.HasDefault {
 		b.WriteString(" DEFAULT ")
 		b.WriteString(defaultLiteral(f, d)) // quote string defaults, matching columnDef (the CREATE TABLE path)
+		if df, ok := d.(defaultFiller); ok {
+			b.WriteByte(' ')
+			b.WriteString(df.FillDefaultSQL())
+		}
 	}
 	return b.String()
 }

@@ -1122,6 +1122,10 @@ func (mssqlDialect) SchemaTablesQuery() string {
 	return "SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID() ORDER BY name"
 }
 
+// FillDefaultSQL returns WITH VALUES: ALTER TABLE … ADD c type DEFAULT v leaves NULL in the
+// rows that exist when c can be NULL.
+func (mssqlDialect) FillDefaultSQL() string { return "WITH VALUES" }
+
 // --- Savepoints (dialect.Savepointer) ---------------------------------------
 
 // SavepointSQL renders T-SQL's SAVE TRANSACTION, which takes the place of

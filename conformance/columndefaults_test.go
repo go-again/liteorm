@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"liteorm.org/conformance"
+	"liteorm.org/migrate"
 	"liteorm.org/orm"
 )
 
@@ -74,5 +75,59 @@ func TestColumnDefaultSpellings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type beforeDefault struct {
+	ID int64 `orm:"id,pk,noauto"`
+}
+
+func (beforeDefault) TableName() string { return defaultsTable }
+
+type addedDefault struct {
+	ID     int64   `orm:"id,pk,noauto"`
+	Active bool    `orm:"active,default:'1'"`
+	Role   string  `orm:"role,default:member,size:50"`
+	Weight *int64  `orm:"weight,default:7"`
+	Note   *string `orm:"note"`
+}
+
+func (addedDefault) TableName() string { return defaultsTable }
+
+// TestAddedColumnFillsDefault: a column added with a default holds it in the rows that
+// exist, so that a plain field reads them, by AutoMigrate and by a generated migration.
+func TestAddedColumnFillsDefault(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		for how, add := range map[string]func() error{
+			"AutoMigrate": func() error { return orm.AutoMigrate[addedDefault](ctx, b.db) },
+			"GenerateMigration": func() error {
+				up, _, err := orm.GenerateMigration[addedDefault](ctx, b.db)
+				if err != nil {
+					return err
+				}
+				_, err = migrate.New(b.db, migrate.WithTable("column_defaults_versions")).Up(ctx, []migrate.Migration{{Version: 1, Name: "add", Up: up}})
+				return err
+			},
+		} {
+			t.Run(string(b.id)+"/"+how, func(t *testing.T) {
+				dropTables(t, b.db, defaultsTable, "column_defaults_versions")
+				t.Cleanup(func() { dropTables(t, b.db, defaultsTable, "column_defaults_versions") })
+				if err := orm.AutoMigrate[beforeDefault](ctx, b.db); err != nil {
+					t.Fatal(err)
+				}
+				mustExec(t, b.db, "INSERT INTO "+defaultsTable+" (id) VALUES (1)")
+				if err := add(); err != nil {
+					t.Fatal(err)
+				}
+				got, err := orm.NewRepo[addedDefault](b.db).First(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !got.Active || got.Role != "member" || got.Weight == nil || *got.Weight != 7 || got.Note != nil {
+					t.Errorf("the row from before = %+v; want the defaults, and no note", got)
+				}
+			})
+		}
 	}
 }
