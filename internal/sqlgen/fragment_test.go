@@ -101,7 +101,7 @@ func TestFragmentLiteralQuestionMark(t *testing.T) {
 }
 
 // TestFragmentDialectComments: what is a comment depends on the dialect. '#'
-// starts one on MySQL, where the server runs a /*! … */ and MariaDB a /*M! … */
+// starts one on MySQL, and -- only before whitespace, where the server runs a /*! … */ and MariaDB a /*M! … */
 // too.
 func TestFragmentDialectComments(t *testing.T) {
 	mark := func(d dialect.Dialect, text string) int {
@@ -119,6 +119,7 @@ func TestFragmentDialectComments(t *testing.T) {
 		postgres, sqlite, mysql, mariadb, mssql int
 	}{
 		{"a = ? # b?\n AND c = ?", 3, 3, 2, 2, 3},
+		{"a = ? AND b--1 = ? AND c = ? -- d?", 1, 1, 3, 3, 1},
 		{`a = ? /*! AND b = ? */`, 1, 1, 2, 2, 1},
 		{`a = ? /*M! AND b = ? */`, 1, 1, 1, 2, 1},
 		{`a = ? /* b? /* c? */ d = ? */`, 1, 2, 2, 2, 1},

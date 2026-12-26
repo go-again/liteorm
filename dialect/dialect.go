@@ -163,7 +163,8 @@ const (
 	// accepts, which stands for "no limit".
 	FeatOffsetRequiresLimit
 	// FeatHashComment: '#' starts a comment that runs to the end of its line
-	// (MySQL). Elsewhere '#' is an operator (Postgres) or not SQL at all.
+	// (MySQL). Elsewhere '#' is an operator (Postgres) or not SQL at all. With this
+	// flag '--' starts a comment only before whitespace: x--1 is x - -1.
 	FeatHashComment
 	// FeatExecutableComment: a /*! … */ comment holds SQL the server runs,
 	// optionally only from a server version on (/*!40101 SET … */), so it is

@@ -29,7 +29,7 @@ type statement struct {
 // comments, no executable comments, no nested comments, no bracket-quoted
 // identifiers, no GO batches and no backslash escapes outside E'…'.
 type syntax struct {
-	hashComments   bool // '#' starts a line comment (FeatHashComment)
+	hashComments   bool // '#' starts a line comment, and '--' mostly before whitespace only (FeatHashComment)
 	execComments   bool // /*! … */ is SQL the server runs (FeatExecutableComment)
 	mariaDBExec    bool // /*M! … */ is SQL the server runs (FeatMariaDBExecutableComment)
 	nestedComments bool // block comments nest (FeatNestedComment)
@@ -256,7 +256,7 @@ func split(sql string, blocks bool, syn syntax) (stmts []piece, body int, seps [
 		from := i
 		token := true // r[from:i] is a token of the statement, not space or a comment
 		switch {
-		case c == '-' && i+1 < n && r[i+1] == '-', c == '#' && syn.hashComments:
+		case startsLineComment(r, i, syn):
 			i = scanLineComment(r, i)
 			continue // a line comment is left out of the run text too
 		case isWordRune(c) && (i == 0 || !isWordRune(r[i-1])):
@@ -419,6 +419,33 @@ func (s *stmtState) word(w string, r []rune, i int, blocks bool, syn syntax) {
 		}
 	}
 	s.prev = w
+}
+
+// startsLineComment reports whether a line comment starts at r[i]: --, or # with
+// syn.hashComments. MySQL, whose syntax that is, takes -- for a comment only before
+// whitespace, so that x--1 is x - -1, and a statement cut there would run without its
+// WHERE. Many files have comments without the space all the same, so there a -- before
+// anything else is SQL only right after an operand, or between one and what looks like a
+// number, a variable or an expression in parentheses.
+func startsLineComment(r []rune, i int, syn syntax) bool {
+	if r[i] == '#' {
+		return syn.hashComments
+	}
+	if r[i] != '-' || nextRune(r, i+1) != '-' {
+		return false
+	}
+	next := nextRune(r, i+2)
+	if !syn.hashComments || next <= ' ' {
+		return true
+	}
+	j := i - 1
+	for j >= 0 && (r[j] == ' ' || r[j] == '\t') {
+		j--
+	}
+	if j < 0 || strings.ContainsRune("\r\n,(;", r[j]) {
+		return true
+	}
+	return j < i-1 && (next < '0' || next > '9') && !strings.ContainsRune(".(@", next)
 }
 
 // scanLineComment skips the -- comment at r[i] and returns the position of the
@@ -595,7 +622,7 @@ func skipSpace(r []rune, i int, syn syntax) int {
 		switch {
 		case isSpace(r[i]):
 			i++
-		case r[i] == '-' && i+1 < len(r) && r[i+1] == '-', r[i] == '#' && syn.hashComments:
+		case startsLineComment(r, i, syn):
 			i = scanLineComment(r, i)
 		case r[i] == '/' && i+1 < len(r) && r[i+1] == '*':
 			i = scanBlockComment(r, i, syn)
