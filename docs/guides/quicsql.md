@@ -47,6 +47,14 @@ When a statement of the block fails, the ones after it don't run, so foreign key
 
 **A statement that is cut short ends its transaction.** When the context of a statement in a remote transaction ends while the server runs it, or its answer is lost on the way, the transaction can't go on, also after a read. Every later statement on it and its `Commit` return an error that matches `liteorm.ErrTransactionLost` and wraps the one that led to it, and nothing of the transaction is stored. The server learns of it only when the transaction has been idle for its `tx_idle_timeout`; until then it holds the locks the transaction took, and other writers get `liteorm.ErrLockTimeout`. Give a transaction that has written a context that leaves it time to finish, and set a short `tx_idle_timeout` on the server.
 
+**Other differences from a local database.**
+
+- A transaction begins without the write lock, where a local one takes it at once. One that reads and then writes fails with `liteorm.ErrLockTimeout`, without waiting, when another client has written in between. Run it with `liteorm.TransactionRetry`.
+- The driver stores a time as text that leaves out zeros at the end of the fraction, such as `03:04:05Z` and `03:04:05.5Z`, and SQLite compares text. Within one second, `ORDER BY` and comparisons can therefore be wrong. A local database stores times in another form, so don't write one file both locally and through a server. Where the fraction matters, keep the time as a number of milliseconds or microseconds in an `int64` field; the [`unixtime` codec](field-codecs.md) does that for whole seconds.
+- Text that isn't valid UTF-8 is changed on the way. Store it in a `[]byte` field.
+- The server cuts a result at 100,000 rows by default, and reading it to the end returns an error. It refuses a request of more than 8 MiB. Both are settings of the server.
+- `RowsAffected` is 0 for a statement with `RETURNING` or one that begins with `WITH`, run through `ExecContext`.
+
 **Credentials require TLS.** A `token` (or any credential) rides in the DSN, so use a verified TLS transport — `transport=h2` or `h3`. The driver **fails closed**: it refuses to connect when a credential would ride an unverified or plaintext channel (`insecure=1`, `transport=h2c`, or the `h1` default) rather than send the token in the clear. A `transport=unix` socket is local and exempt. On a trusted local link, `allow_insecure_auth=1` lifts the refusal explicitly.
 
 ## mTLS and keyring auth: WrapDB
