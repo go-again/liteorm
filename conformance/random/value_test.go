@@ -86,6 +86,9 @@ func boolInt(b bool) int {
 	return 0
 }
 
+// average is the mean of some numbers, whose last digit depends on how the server divides.
+type average float64
+
 // sameVal tells whether got is the value want asks for.
 func sameVal(want, got val) bool {
 	switch want.(type) {
@@ -95,6 +98,10 @@ func sameVal(want, got val) bool {
 		return got != nil
 	case nil:
 		return got == nil
+	case average:
+		g, ok := got.(float64)
+		w := float64(want.(average))
+		return ok && math.Abs(g-w) <= 1e-15*math.Abs(w)
 	}
 	if got == nil || reflect.TypeOf(want) != reflect.TypeOf(got) {
 		return false

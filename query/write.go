@@ -297,10 +297,12 @@ func returningInto(ctx context.Context, model reflect.Type, sess liteorm.Session
 }
 
 // ErrUnfilteredWrite is wrapped by the error an UPDATE or DELETE builder, or
-// orm's Repo.DeleteMatching, returns, before running anything, when the statement would write every row:
-// it has no Where or Filter, or each of them is known to match every row: an
-// empty And, or a column that is NOT IN an empty list, in a Filter or as the
-// whole text of a Where or a RawPredicate. An explicit Where("1 = 1") writes every row on purpose.
+// orm's Repo.DeleteMatching, returns, before running anything, when the statement would
+// write every row: it has no Where or Filter, or each of them is known to match every row.
+// That is an empty And, a column that is NOT IN an empty list, and what And, Or and Not make
+// of such conditions. In the text of a Where or a RawPredicate it is known when the whole
+// text, comments aside, tests nothing but empty lists: "a NOT IN ? AND b NOT IN ?" say. An
+// explicit Where("1 = 1") writes every row on purpose.
 var ErrUnfilteredWrite = errors.New("query: unfiltered write")
 
 // requireWhere refuses a WHERE-less UPDATE/DELETE — a guard against an accidental

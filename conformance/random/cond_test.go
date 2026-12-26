@@ -206,16 +206,15 @@ func matchLike[C rune | uint16](s, pat []C) bool {
 	return len(s) > 0 && s[0] == pat[0] && matchLike(s[1:], pat[1:])
 }
 
+// noiseAnd is the noise that makes the condition a part of a longer text.
+const noiseAnd = 3
+
 // constant tells whether c is known to be true or false for every row without a look at the
 // data: an empty And or Or, or IN of an empty list. A write whose conditions are all known
-// to be true is refused. In a raw condition only NOT IN of an empty list counts, as the
-// whole text.
+// to be true is refused. A raw condition counts when its text has nothing but empty lists.
 func (c *cond) constant() (value, known bool) {
 	if c.raw {
-		for (c.kind == condAnd || c.kind == condOr) && len(c.subs) == 1 {
-			c = c.subs[0] // whose text is the whole
-		}
-		return c.neg, c.kind == condIn && len(c.vals) == 0
+		return c.emptyLists()
 	}
 	switch c.kind {
 	case condIn:
@@ -236,6 +235,34 @@ func (c *cond) constant() (value, known bool) {
 		return !ends, known
 	}
 	return false, false
+}
+
+// emptyLists is constant for a condition in a text.
+func (c *cond) emptyLists() (value, known bool) {
+	switch {
+	case c.noise == noiseAnd:
+		return false, false
+	case c.kind == condIn:
+		return c.neg, len(c.vals) == 0
+	case c.kind == condNot:
+		value, known = c.subs[0].emptyLists()
+		return !value && known, known
+	case c.kind != condAnd && c.kind != condOr || len(c.subs) == 0:
+		return false, false
+	}
+	value = c.kind == condAnd
+	for _, s := range c.subs {
+		v, k := s.emptyLists()
+		if !k {
+			return false, false
+		}
+		if c.kind == condAnd {
+			value = value && v
+		} else {
+			value = value || v
+		}
+	}
+	return value, true
 }
 
 // sqlText writes c in SQL with ? markers and appends its arguments.
@@ -324,7 +351,7 @@ func (c *cond) sqlText(s *schema, sess liteorm.Session, table string, args *[]an
 		out = "/* why? */ " + out
 	case 2:
 		out += " -- really?\n"
-	case 3:
+	case noiseAnd:
 		out = "'what''s ?' <> '' AND (" + out + ")"
 	case 4:
 		out = "\n\t" + out + " "
@@ -551,6 +578,12 @@ func (st *state) resolveVal(v val, s *schema) val {
 	if v == nil {
 		switch s.cols[ref.col].kind {
 		case kindInt:
+			switch numberType(&s.cols[ref.col]).Kind() { // a typed condition holds no more
+			case reflect.Int8:
+				return int64(117)
+			case reflect.Int16:
+				return int64(29876)
+			}
 			return int64(987654)
 		case kindString:
 			return "missing"

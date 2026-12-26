@@ -22,7 +22,7 @@ func TestUnsupportedFeatureErrors(t *testing.T) {
 	}{
 		{"returning", checkReturning(sqlgen.MySQL), "query: RETURNING is not supported by the mysql dialect"},
 		{"clause", gateFeatures(dialect.FeatDistinctOn, sqlgen.SQLite), "query: DISTINCT ON is not supported by the sqlite dialect"},
-		{"predicate", checkPred(reflect.TypeFor[tuser](), Predicate{feat: dialect.FeatArray}, scan.FieldsOfType(reflect.TypeFor[tuser]()), sqlgen.SQLite), "query: predicate requires a SQL feature the sqlite dialect does not support"},
+		{"predicate", checkPred(reflect.TypeFor[tuser](), Predicate{feat: dialect.FeatArray, render: And().render}, scan.FieldsOfType(reflect.TypeFor[tuser]()), sqlgen.SQLite), "query: predicate requires a SQL feature the sqlite dialect does not support"},
 	} {
 		if tc.err == nil {
 			t.Errorf("%s: no error", tc.name)

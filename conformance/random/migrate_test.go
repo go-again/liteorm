@@ -262,7 +262,12 @@ func (m *migration) runScript(ctx context.Context, script string, review bool) e
 		if !ok {
 			continue
 		}
-		if _, err := m.db.ExecContext(ctx, stmt); err != nil {
+		// A line can hold several statements, which count together or not at all, as in the
+		// transaction that the migration runner gives a step where the server allows it.
+		if err := liteorm.Transaction(ctx, m.db, func(tx *liteorm.BoundTx) error {
+			_, err := tx.ExecContext(ctx, stmt)
+			return err
+		}); err != nil {
 			return fmt.Errorf("%s: %w", stmt, err)
 		}
 	}

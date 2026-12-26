@@ -2,6 +2,7 @@ package random_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -130,6 +131,11 @@ func (r *runner) cancelStep(ctx context.Context, sess liteorm.Session, o *op, ne
 		}
 	}
 	inTx := sess != liteorm.Session(r.db)
+	if inTx && ctx.Err() != nil && errors.Is(got.err, sql.ErrTxDone) {
+		// The transaction's context ended, and that of the call may not know it yet.
+		r.cancels++
+		return errCancelled, nil
+	}
 	switch {
 	case own.Err() == nil && wrong != nil:
 		return got.class, wrong
@@ -145,7 +151,9 @@ func (r *runner) cancelStep(ctx context.Context, sess liteorm.Session, o *op, ne
 		return errCancelled, nil // the documentation says to end the transaction
 	}
 	// The statement ran or it didn't. A server that lost its client may still run it.
-	time.Sleep(20 * min(o.cancelWait, time.Millisecond))
+	if o.cancelWait > 0 && r.target.traits.name != "sqlite" {
+		time.Sleep(100 * time.Millisecond)
+	}
 	if r.compare(ctx, sess) == nil {
 		return errCancelled, nil
 	}

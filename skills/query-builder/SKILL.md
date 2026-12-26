@@ -78,7 +78,7 @@ query.And(
 
 A raw fragment takes a slice after `IN`: `Where("id IN ?", ids)`, `IN (?)` and the `NOT IN` forms render one parameter per element, in every fragment with arguments and in `RawWithMarkers`/`ExecWithMarkers` (not `query.Raw`). Empty: `IN` matches nothing, `NOT IN` everything. Elsewhere a slice is one value (`= ANY(?)` on Postgres); `[]byte` and a `driver.Valuer` always are.
 
-An empty `query.Or()` matches no row (`1=0`); an empty `query.And()` matches every row (`1=1`). An Update/Delete whose filters all match every row (empty `And()`, `NotIn()` of nothing, `Where("id NOT IN ?", empty)` alone) is refused like a WHERE-less write.
+An empty `query.Or()` matches no row (`1=0`); an empty `query.And()` matches every row (`1=1`). An Update/Delete whose filters all match every row (empty `And()`, `NotIn()` of nothing, `Where("id NOT IN ?", empty)` alone, or a text that joins only such tests) is refused like a WHERE-less write; a text with another condition isn't judged (`a NOT IN ? OR b = 1` with an empty list writes every row; use `query.Or`). A zero `query.Predicate{}` is an error.
 
 ## Joins
 

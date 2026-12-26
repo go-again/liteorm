@@ -5,6 +5,8 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"liteorm.org/dialect"
@@ -169,27 +171,52 @@ func TestExpandListsNumbering(t *testing.T) {
 	}
 }
 
-// TestMatchesAll: a fragment matches every row when it is a column NOT IN an
-// empty list and nothing else.
+// TestMatchesAll: a fragment matches every row when it is made of nothing but columns that
+// are IN or NOT IN an empty list, and true, whatever its comments and parentheses.
 func TestMatchesAll(t *testing.T) {
 	for frag, want := range map[string]bool{
-		"id NOT IN ?":              true,
-		" t.id not in ( ? ) ":      true,
-		`("t"."id" NOT IN ?)`:      true,
-		"(a, b) NOT IN ?":          true,
-		`((t.a, "b,c") NOT IN ?)`:  true,
-		"((a, b)) NOT IN (?)":      true,
-		"(a, 1 + b) NOT IN ?":      false,
-		"f(a, b) NOT IN ?":         false,
-		"id IN ?":                  false,
-		"NOT id NOT IN ?":          false,
-		"a = 1 AND id NOT IN ?":    false,
-		"NOT (id NOT IN ?)":        false,
-		"id NOT IN ? AND a = 1":    false,
-		"(id NOT IN ?) = (a <> 1)": false,
-		"1 = 1":                    false,
+		"id NOT IN ?":                               true,
+		" t.id not in ( ? ) ":                       true,
+		`("t"."id" NOT IN ?)`:                       true,
+		"(a, b) NOT IN ?":                           true,
+		`((t.a, "b,c") NOT IN ?)`:                   true,
+		"((a, b)) NOT IN (?)":                       true,
+		"/* why? */ id NOT IN ?":                    true,
+		"id NOT IN ? -- why?":                       true,
+		"(id NOT IN ? /* c */) --":                  true,
+		"-- a\n(a, /* ) */ b) NOT IN ?":             true,
+		`"--" NOT IN ?`:                             true,
+		"/* c */ a = 1 AND id NOT IN ?":             false,
+		"id NOT IN ? /* c */ AND a = 1":             false,
+		"(a, 1 + b) NOT IN ?":                       false,
+		"f(a, b) NOT IN ?":                          false,
+		"id IN ?":                                   false,
+		"NOT id NOT IN ?":                           false,
+		"a = 1 AND id NOT IN ?":                     false,
+		"NOT (id NOT IN ?)":                         false,
+		"id NOT IN ? AND a = 1":                     false,
+		"(id NOT IN ?) = (a <> 1)":                  false,
+		"1 = 1":                                     false,
+		"id NOT IN ?;":                              true,
+		"NOT id IN ?":                               true,
+		"not (id in (?))":                           true,
+		"NOT NOT id NOT IN ?":                       true,
+		"a NOT IN ? AND b NOT IN ?":                 true,
+		"(a NOT IN ?) AND -- b\n ((b, c) NOT IN ?)": true,
+		"a NOT IN ? AND b IN ?":                     false,
+		"a NOT IN ? OR b IN ?":                      true,
+		"a IN ? AND b IN ? OR c NOT IN ?":           true,
+		"a NOT IN ? OR b NOT IN ? AND c IN ?":       true,
+		"(a NOT IN ? OR b NOT IN ?) AND c IN ?":     false,
+		"a NOT IN ? AND b = 1":                      false,
+		"a NOT IN ? AND":                            false,
+		"(a NOT IN ?":                               false,
+		"a NOT IN ?)":                               false,
+		"a NOT IN ? b NOT IN ?":                     false,
+		"CASE WHEN a NOT IN ? THEN 1 ELSE 0 END":    false,
+		"'a' NOT IN ?":                              false,
 	} {
-		if got := (sqlgen.Expr{SQL: frag, Args: []any{[]int{}}, Raw: true}).MatchesAll(sqlgen.SQLite); got != want {
+		if got := (sqlgen.Expr{SQL: frag, Args: slices.Repeat([]any{[]int{}}, max(strings.Count(frag, "?"), 1)), Raw: true}).MatchesAll(sqlgen.SQLite); got != want {
 			t.Errorf("%s: %v, want %v", frag, got, want)
 		}
 	}

@@ -115,3 +115,23 @@ func TestConvertedToAnotherModel(t *testing.T) {
 		t.Errorf("ran %q", fs.queries)
 	}
 }
+
+// TestZeroPredicate: the zero value of a Predicate is an error of the statement that gets
+// it, alone or inside another one, and no condition that is left out.
+func TestZeroPredicate(t *testing.T) {
+	var none Predicate
+	name := Col[string]("name").Eq("x")
+	for what, p := range map[string]Predicate{"alone": none, "And": And(name, none), "Or": Or(none, name), "Not": Not(none), "And of one": And(none)} {
+		sess := &fakeSession{d: sqlgen.SQLite}
+		_, err := Delete[tuser](sess).Filter(name, p).Exec(t.Context())
+		if err == nil || !strings.HasPrefix(err.Error(), "query: a Predicate without a condition") {
+			t.Errorf("Delete, %s: %v", what, err)
+		}
+		if _, err := Select[tuser](sess).Filter(p).All(t.Context()); err == nil || !strings.HasPrefix(err.Error(), "query: a Predicate without a condition") {
+			t.Errorf("Select, %s: %v", what, err)
+		}
+		if len(sess.queries) != 0 {
+			t.Errorf("%s: ran %q", what, sess.queries)
+		}
+	}
+}
