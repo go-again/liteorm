@@ -13,7 +13,8 @@ package liteorm
 //
 // The field is set, not left alone, for a plain type, a named one, a time with a
 // tz: option and a field with a codec. The NULL itself is lost: an Update of the
-// whole struct then writes the zero value to the row.
+// whole struct then writes the zero value to the row. query's ToNull assignment, which
+// the setting allows for such a field, writes a NULL.
 //
 // Loading a relation takes a zero key for the NULL it was read from, and looks up
 // nothing for it, unless the key's column is a primary key or declared not null.

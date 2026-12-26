@@ -131,7 +131,9 @@ _, err := query.Update[Product](db).
 	Exec(ctx)
 ```
 
-Each assignment is checked against the model before any SQL runs: the column must be one that updates write, `V` must [fit the field's type](query-reading.md#the-value-type), `Inc` and `Dec` need a numeric field, and `ToNull` needs one that can hold NULL (a pointer, a `sql.Null*` or other `sql.Scanner` type, a slice, a map) and isn't in the primary key. For a nullable column behind a field that can't hold NULL, `ToExpr("NULL")` writes one anyway; the model then can't read that row back.
+Each assignment is checked against the model before any SQL runs: the column must be one that updates write, `V` must [fit the field's type](query-reading.md#the-value-type), `Inc` and `Dec` need a numeric field, and `ToNull` needs one that can hold NULL (a pointer, a `sql.Null*` or other `sql.Scanner` type, a slice, a map) and isn't in the primary key. `To` with a nil pointer or an invalid `sql.Null` follows the same rule.
+
+A plain field, a `string` or a `time.Time`, takes `ToNull` in two cases, unless its column is `notnull`: on a handle with [`WithNullAsZero`](../reference/configuration.md#withnullaszero), which reads the NULL as the zero value, and when it is tagged [`default:null`](declaring-models.md#zero-values-and-defaults), so that an insert stores NULL in the column too. In any other case the model couldn't read the row back; `ToExpr("NULL")` writes the NULL anyway.
 
 A primary key, and a field whose [permissions](declaring-models.md#read-and-write-permissions) exclude updates, are refused, so a multi-row update writes no column that `Repo.Update` wouldn't. To change one on purpose, such as a natural key, name it [`Unvalidated`](query-reading.md#waiving-column-validation): `query.Col[string]("code").Unvalidated().To("new")`. That skips every check of the column, and its field's codec too.
 

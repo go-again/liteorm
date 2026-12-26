@@ -58,10 +58,16 @@ func (c ColumnField) CodecStorage() (kind codec.StorageKind, ok bool) {
 	return codec.StorageKindOf(c.f.codec), true
 }
 
-// TakesNull reports whether the field has a Go value for NULL, which a read of
-// the column gives back (see readsNull), so that a write of the model could store
-// one. It is false for a primary key.
-func (c ColumnField) TakesNull() bool { return !c.IsKey() && c.f.readsNull() }
+// TakesNull reports whether an update may set the column to NULL: a read gives one back,
+// since the field has a value for it (see readsNull) or the handle reads it as zero
+// (nullAsZero), or an insert of the model stores one, by default:null. The last two don't
+// count for a column that is NOT NULL. It is false for a primary key.
+func (c ColumnField) TakesNull(nullAsZero bool) bool {
+	return !c.IsKey() && (c.f.readsNull() || !c.f.notNull && (nullAsZero || c.f.nullDefault))
+}
+
+// NotNull reports whether the column is NOT NULL, by its tag or as one of the primary key.
+func (c ColumnField) NotNull() bool { return c.f.notNull }
 
 // Encode returns v as a statement compares it with the column: encoded by the
 // field's codec, if it has one, and marked for the column type the field

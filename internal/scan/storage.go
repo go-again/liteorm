@@ -71,6 +71,9 @@ func declaredType(sf reflect.StructField) string {
 // tag, of its gorm tag; "" when neither has one.
 func typeOption(sf reflect.StructField) string { return schemaOptions(sf).value(OptType) }
 
+// IsNullDefault reports whether def, the value of a default: option, is NULL.
+func IsNullDefault(def string) bool { return strings.EqualFold(strings.Trim(def, "() "), "null") }
+
 // schemaOptions returns the options of sf's orm tag, or, when it has no orm tag, of its
 // gorm tag: those that describe the column itself.
 func schemaOptions(sf reflect.StructField) tagOptions {

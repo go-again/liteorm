@@ -234,7 +234,7 @@ func (r *repoCore) upsert(verb string, s *Schema, cols []string, oc query.OnConf
 	if err != nil {
 		return upsert{}, err
 	}
-	if conflict.Set, err = capture.ConflictSet(oc.Assignments, s.Type, s.Table, r.sess.Dialect()); err != nil {
+	if conflict.Set, err = capture.ConflictSet(oc.Assignments, s.Type, s.Table, r.sess); err != nil {
 		return upsert{}, err
 	}
 	conflict.SoftDeleteColumn = liveRowsConflictColumn(s, oc.Columns)

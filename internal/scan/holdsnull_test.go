@@ -105,5 +105,5 @@ func TestNotNullHoldsNone(t *testing.T) {
 // column T does not have.
 func takesNull[T any](col string) bool {
 	cf, ok := FieldsOf[T]().Of(col)
-	return !ok || cf.TakesNull()
+	return !ok || cf.TakesNull(false)
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/internal/typedarg"
@@ -87,6 +88,79 @@ func TestAssignments(t *testing.T) {
 		}
 		if want := `UPDATE "assigned" SET ` + c.want + ` WHERE 1 = 1`; q != want || !reflect.DeepEqual(args, c.args) && len(args)+len(c.args) > 0 {
 			t.Errorf("got  %s %#v\nwant %s %#v", q, args, want, c.args)
+		}
+	}
+}
+
+// zeroNulls is a session that reads NULL as zero.
+type zeroNulls struct{ mockSession }
+
+func (zeroNulls) NullAsZero() bool { return true }
+
+// TestAssignNull: NULL goes to a column of a plain field where a read takes it for zero or
+// an insert stores it by default:null, but not to a key or a notnull column, in an update
+// and in the assignments of an upsert.
+func TestAssignNull(t *testing.T) {
+	type model struct {
+		ID      int64     `orm:"id,pk"`
+		Name    string    `orm:"name"`
+		Kept    string    `orm:"kept,notnull"`
+		Mail    string    `gorm:"default:null"`
+		Sub     string    `orm:"sub,default:(NULL)"`
+		Must    string    `gorm:"not null;default:null"`
+		Default string    `orm:"def,default:nullable"`
+		Home    address   `orm:"home,codec:json"`
+		At      time.Time `orm:"at,codec:unixtime"`
+	}
+	plain, zero := mockSession{d: sqlgen.SQLite}, zeroNulls{mockSession{d: sqlgen.SQLite}}
+	field := func(col string) string { return `column "` + col + `" of table "model" cannot be set to NULL: ` }
+	const cannotRead = "its field cannot read one: make it a pointer or a sql.Null type, give it default:null, or read NULL as zero with liteorm.WithNullAsZero"
+	for _, c := range []struct {
+		a           Assignment
+		plain, zero string // the error, "" for none
+	}{
+		{Col[string]("name").ToNull(), field("name") + cannotRead, ""},
+		{Col[*string]("name").To(nil), field("name") + cannotRead, ""},
+		{Col[sql.NullString]("name").To(sql.NullString{}), field("name") + cannotRead, ""},
+		{Col[address]("home").ToNull(), field("home") + cannotRead, ""},
+		{Col[*address]("home").To(nil), field("home") + cannotRead, ""},
+		{Col[*time.Time]("at").To(nil), field("at") + cannotRead, ""},
+		{Col[string]("def").ToNull(), field("def") + cannotRead, ""},
+		{Col[string]("mail").ToNull(), "", ""},
+		{Col[*string]("mail").To(nil), "", ""},
+		{Col[string]("sub").ToNull(), "", ""},
+		{Col[string]("must").ToNull(), field("must") + "it is declared notnull", field("must") + "it is declared notnull"},
+		{Col[string]("kept").ToNull(), field("kept") + "it is declared notnull", field("kept") + "it is declared notnull"},
+		{Col[*string]("kept").To(nil), field("kept") + "it is declared notnull", field("kept") + "it is declared notnull"},
+		{Col[int64]("id").ToNull(), field("id") + "it is part of the primary key", field("id") + "it is part of the primary key"},
+	} {
+		for want, s := range map[*string]liteorm.Session{&c.plain: plain, &c.zero: zero} {
+			up, err := Update[model](s).Set(c.a).Where("1 = 1").resolved()
+			var set []sqlgen.SetClause
+			if err == nil {
+				set = up.Set
+			}
+			check := func(kind string, set []sqlgen.SetClause, err error) {
+				switch {
+				case *want != "":
+					if err == nil || err.Error() != "query: "+*want {
+						t.Errorf("%s on %T: %v, want %s", kind, s, err, *want)
+					}
+				case err != nil:
+					t.Errorf("%s of %s on %T: %v", kind, c.a.col.name, s, err)
+				default:
+					if v := reflect.ValueOf(set[0].Arg); v.IsValid() && !isNull(set[0].Arg) {
+						t.Errorf("%s of %s on %T binds %#v, want NULL", kind, c.a.col.name, s, set[0].Arg)
+					}
+				}
+			}
+			check("update", set, err)
+			ins, err := NewRepo[model](s).core.upsert(OnConflict("id").Set(c.a))
+			set = nil
+			if err == nil {
+				set = ins.OnConflict.Set
+			}
+			check("upsert", set, err)
 		}
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"slices"
 
-	"liteorm.org/dialect"
+	liteorm "liteorm.org"
 	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
@@ -46,10 +46,13 @@ const (
 // pointer, an invalid sql.Null) is a build error where ToNull is.
 func (c Column[V]) To(v V) Assignment { return c.assign(assignValue, v) }
 
-// ToNull assigns NULL. It is a build error on a primary key, and on a column
-// whose field has no value for NULL, so that a read could not give it back: the
-// field must be a pointer, a slice, a map or a type that scans NULL itself, such
-// as the sql.Null types. ToExpr("NULL") assigns it whatever the field is.
+// ToNull assigns NULL. It is a build error on a primary key, and on a column whose
+// field has no value for NULL, so that a read could not give it back: the field must be a
+// pointer, a slice, a map or a type that scans NULL itself, such as the sql.Null types. A
+// field of any other type takes NULL when its column isn't notnull and either the handle
+// has liteorm.WithNullAsZero, which reads it as the zero value, or the field is tagged
+// default:null, by which an insert of orm stores NULL for its zero value. ToExpr("NULL") assigns it whatever
+// the field is.
 func (c Column[V]) ToNull() Assignment { return c.assign(assignNull, nil) }
 
 // ToExpr assigns the raw SQL expression sql, whose "?" markers bind args:
@@ -138,8 +141,8 @@ func (c Column[V]) assign(kind assignKind, v any) Assignment {
 	return Assignment{col: c.ref, kind: kind, typ: reflect.TypeFor[V](), val: v}
 }
 
-// clause resolves a, for an update of table, against the fields of its model.
-func clause(a *Assignment, table string, fields scan.Fields, d dialect.Dialect) (sqlgen.SetClause, error) {
+// clause resolves a, for an update of table on sess, against the fields of its model.
+func clause(a *Assignment, table string, fields scan.Fields, sess liteorm.Session) (sqlgen.SetClause, error) {
 	set := sqlgen.SetClause{Column: a.col.name}
 	if a.kind == 0 {
 		return set, errors.New("query: empty Assignment: build one from a column, as in Col[string](\"name\").To(\"x\")")
@@ -154,7 +157,7 @@ func clause(a *Assignment, table string, fields scan.Fields, d dialect.Dialect) 
 	var err error
 	switch a.kind {
 	case assignNull:
-		err = checkNull(a, f, table)
+		err = checkNull(a, f, table, sess)
 	case assignExpr:
 		if a.sql == "" {
 			return set, fmt.Errorf("query: ToExpr on column %q of table %q has no expression", a.col.name, table)
@@ -175,20 +178,28 @@ func clause(a *Assignment, table string, fields scan.Fields, d dialect.Dialect) 
 			set.Arg = a.val
 			break
 		}
-		set.Arg, err = bindField(f, &colArg{col: a.col, typ: a.typ, v: a.val, use: useStore}, table, d)
+		set.Arg, err = bindField(f, &colArg{col: a.col, typ: a.typ, v: a.val, use: useStore}, table, sess.Dialect())
 		if err == nil && isNull(a.val) {
-			err = checkNull(a, f, table)
+			err = checkNull(a, f, table, sess)
 		}
 	}
 	return set, err
 }
 
-// checkNull rejects NULL for a column whose field has no value for it.
-func checkNull(a *Assignment, f scan.ColumnField, table string) error {
-	if a.col.unvalidated || f.TakesNull() {
+// checkNull rejects NULL for a column that may not hold one, or whose rows the model then
+// couldn't read on sess.
+func checkNull(a *Assignment, f scan.ColumnField, table string, sess liteorm.Session) error {
+	if a.col.unvalidated || f.TakesNull(scan.ModeFor(sess, scan.CheckNone).NullAsZero) {
 		return nil
 	}
-	return fmt.Errorf("query: column %q of table %q cannot be set to NULL: its field cannot hold one (make it a pointer or a sql.Null type)", a.col.name, table)
+	why := "its field cannot read one: make it a pointer or a sql.Null type, give it default:null, or read NULL as zero with liteorm.WithNullAsZero"
+	switch {
+	case f.IsKey():
+		why = "it is part of the primary key"
+	case f.NotNull():
+		why = "it is declared notnull"
+	}
+	return fmt.Errorf("query: column %q of table %q cannot be set to NULL: %s", a.col.name, table, why)
 }
 
 // checkNumeric rejects an Inc or Dec of a column that is not a plain
@@ -218,18 +229,18 @@ func describe(a *Assignment) string {
 }
 
 func init() {
-	capture.SetConflictSet(func(assignments any, table string, fields scan.Fields, updatable []string, d dialect.Dialect) ([]sqlgen.SetClause, error) {
-		return conflictSet(assignments.([]Assignment), table, fields, updatable, d)
+	capture.SetConflictSet(func(assignments any, table string, fields scan.Fields, updatable []string, sess liteorm.Session) ([]sqlgen.SetClause, error) {
+		return conflictSet(assignments.([]Assignment), table, fields, updatable, sess)
 	})
 }
 
 // conflictSet resolves set, what an upsert into table assigns on a conflict, against
 // the fields of its model, of which updates may write the columns updatable.
-func conflictSet(set []Assignment, table string, fields scan.Fields, updatable []string, d dialect.Dialect) ([]sqlgen.SetClause, error) {
+func conflictSet(set []Assignment, table string, fields scan.Fields, updatable []string, sess liteorm.Session) ([]sqlgen.SetClause, error) {
 	out := make([]sqlgen.SetClause, len(set))
 	for i := range set {
 		var err error
-		if out[i], err = clause(&set[i], table, fields, d); err != nil {
+		if out[i], err = clause(&set[i], table, fields, sess); err != nil {
 			return nil, err
 		}
 		if col := set[i].col; !col.unvalidated && !slices.Contains(updatable, col.name) {

@@ -39,7 +39,7 @@ type zeroDefault struct {
 // or the default of a field with a codec, is the server's to evaluate.
 func parseZeroDefault(f *Field) zeroDefault {
 	v := strings.TrimSpace(f.Default)
-	if strings.EqualFold(strings.Trim(v, "() "), "null") {
+	if scan.IsNullDefault(v) {
 		return zeroDefault{kind: defaultNull}
 	}
 	c, ok := defaultConstant(f, v)

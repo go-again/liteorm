@@ -97,7 +97,7 @@ func (u *updateCore) resolved() (sqlgen.Update, error) {
 	up.Set = make([]sqlgen.SetClause, len(u.set))
 	for i := range u.set {
 		var err error
-		if up.Set[i], err = clause(&u.set[i], up.Table, fields, d); err != nil {
+		if up.Set[i], err = clause(&u.set[i], up.Table, fields, u.sess); err != nil {
 			return up, err
 		}
 		if err := checkUpdatable(u.set[i].col, up.Table, fields); err != nil {

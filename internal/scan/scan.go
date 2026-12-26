@@ -42,6 +42,9 @@ type field struct {
 	// notNull: the column is NOT NULL, as one of the primary key or by the field's tag. A
 	// soft-delete column never is.
 	notNull bool
+	// nullDefault: the tag has default:null, by which an insert stores NULL for a field of
+	// any type.
+	nullDefault bool
 	// sqlType is the column type the field's tag declares, "" for none.
 	sqlType string
 	named   bool // the field's type names the column type (see NamedColumnType), and the tag has neither type: nor codec:
@@ -144,6 +147,7 @@ func buildPlan(t reflect.Type) *plan {
 			p.zoned = p.zoned || ci.Zone != nil
 			f := field{index: idx, typ: ft, db: name, pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), sqlType: declaredType(sf), zone: ci.Zone, access: FieldAccess(sf)}
 			f.notNull = (ci.PK || schemaOptions(sf).on(OptNotNull)) && !softDeletes(sf, name, hiddenSoft)
+			f.nullDefault = IsNullDefault(schemaOptions(sf).value(OptDefault))
 			f.named = typeOption(sf) == "" && f.codec == nil && NamesColumnType(ft)
 			stored := ColumnGoType(ft)
 			f.textBytes = f.codec == nil && goclass.Of(stored) == goclass.Text && returnsBytes(ft)

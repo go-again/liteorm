@@ -260,7 +260,7 @@ func (r repoCore) upsertMany(ctx context.Context, vs reflect.Value, oc OnConflic
 func (r repoCore) upsert(oc OnConflictSpec) (sqlgen.Insert, error) {
 	cols, table := scan.CreateColumnsOf(r.model), scan.TableNameOf(r.model)
 	ins := sqlgen.Insert{Table: table, Columns: cols}
-	set, err := conflictSet(oc.Assignments, table, scan.FieldsOfType(r.model), scan.UpdateColumnsOf(r.model), r.sess.Dialect())
+	set, err := conflictSet(oc.Assignments, table, scan.FieldsOfType(r.model), scan.UpdateColumnsOf(r.model), r.sess)
 	if err != nil {
 		return ins, err
 	}
