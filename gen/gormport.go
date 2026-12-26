@@ -230,7 +230,7 @@ func (p *porter) planField(st *ast.StructType, field *ast.Field) fieldPlan {
 		}
 		var content string
 		content, plan.notes = nameUntagged(field, p.decls)
-		if !hasColumnTag(field) {
+		if !hasColumnTag(field) && p.decls.isRelation(field) {
 			rel := p.decls.portRelation(st, field, "")
 			if rel.note != "" {
 				plan.notes = append(plan.notes, rel.note)
