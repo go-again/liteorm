@@ -116,6 +116,11 @@ func TestReplaceAllBackends(t *testing.T) {
 				join("rp_post_paths", "rp_path_id", "VARCHAR(60)"),
 				"CREATE TABLE rp_parts (id BIGINT NOT NULL PRIMARY KEY, post_id BIGINT NOT NULL)",
 				"CREATE TABLE rp_marks (id BIGINT NOT NULL PRIMARY KEY, post_id BIGINT)")
+			// Association.Count joins the targets, which have no tables here.
+			linksOf := func(table string, post int) (n int, err error) {
+				err = b.db.QueryRowContext(t.Context(), fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE rp_post_id = %d", table, post)).Scan(&n)
+				return n, err
+			}
 			t.Run("number key", func(t *testing.T) {
 				replaceKeepsLinks(t, b.db, count, "Nums", "rp_post_nums", "rp_num_id",
 					func(n int, _ bool) *RpNum { return &RpNum{ID: int64(n) + 1} }, func(n int) string { return fmt.Sprint(n + 1) })
@@ -148,7 +153,7 @@ func TestReplaceAllBackends(t *testing.T) {
 				if err := post.Replace(t.Context(), list...); err != nil {
 					t.Fatal(err)
 				}
-				if n, err := post.Count(t.Context()); err != nil || n != 1000 {
+				if n, err := linksOf("rp_post_paths", 3); err != nil || n != 1000 {
 					t.Errorf("%d links, %v; want the 1000 of the list", n, err)
 				}
 			})
@@ -167,7 +172,7 @@ func TestReplaceAllBackends(t *testing.T) {
 				if err := post.Replace(t.Context(), &RpNum{ID: 2}, &RpNum{ID: 3}, &RpNum{ID: 3}); err != nil {
 					t.Fatal(err)
 				}
-				if n, err := post.Count(t.Context()); err != nil || n != 2 {
+				if n, err := linksOf("rp_post_nums", 1); err != nil || n != 2 {
 					t.Errorf("%d links, %v; want one each to 2 and 3", n, err)
 				}
 				execAll(t, b.db, "DROP TABLE rp_post_nums", join("rp_post_nums", "rp_num_id", "BIGINT"))
