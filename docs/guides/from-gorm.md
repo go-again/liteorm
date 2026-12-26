@@ -252,6 +252,8 @@ db, err := postgres.Open(ctx, dsn, postgres.WithTimestampLocation(berlin))
 
 Leave `TimeZone` in the DSN, since it still decides what the server's own `now()` puts into such a column. Without `TimeZone`, gorm mixed what it stored when the program's times weren't in UTC, as `time.Now()` isn't on a server in Berlin: name the server's zone in the option to go on with such rows, or [convert them to UTC](connecting.md#timestamp-columns) once.
 
+Look for a time type whose `Scan` turns a time in UTC into local time, a common way around this in gorm programs. On such columns it needs `postgres.WithTimestampLocation(time.Local)`. Without the option, what LiteORM writes [reads back shifted](connecting.md#timestamp-columns), and a filter on a time misses rows that gorm wrote.
+
 ## How gorm tags are read
 
 The keys of a `gorm:"..."` tag mean what they mean to gorm, and most have an `orm` option of the same name (see [the tag grammar](declaring-models.md#the-tag-grammar)). Where a value reads differently in the two tags, the gorm tag follows gorm:

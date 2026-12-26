@@ -289,6 +289,59 @@ func TestTimestampDefaultKeepsOtherTypes(t *testing.T) {
 	}
 }
 
+// berlinStamp is a time type that corrects the zone of a TIMESTAMP column itself: it gives
+// the driver Berlin's wall clock, and takes a time that comes in UTC for one.
+type berlinStamp time.Time
+
+var berlin = time.FixedZone("Berlin", 2*60*60)
+
+func (s berlinStamp) Value() (driver.Value, error) { return time.Time(s).In(berlin), nil }
+
+func (s *berlinStamp) Scan(src any) error {
+	t, ok := src.(time.Time)
+	if !ok {
+		return errors.New("not a time")
+	}
+	if t.Location() == time.UTC {
+		t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), berlin)
+	}
+	*s = berlinStamp(t)
+	return nil
+}
+
+// TestTimestampOfCorrectingType: a type that corrects the zone itself keeps the instant when
+// the option names the zone it assumes.
+func TestTimestampOfCorrectingType(t *testing.T) {
+	type stamped struct {
+		ID int64       `orm:"id,pk,noauto"`
+		At berlinStamp `orm:"at,type:timestamp"`
+	}
+	at := time.Date(2026, 7, 1, 22, 30, 0, 0, time.UTC)
+	for _, mode := range []string{"", "exec", "simple_protocol"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, db := t.Context(), openWith(t, mode, postgres.WithTimestampLocation(berlin))
+			table := orm.NewRepo[stamped](db)
+			drop := func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS stamped") }
+			drop()
+			defer drop()
+			if err := orm.AutoMigrate[stamped](ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			if err := table.Create(ctx, &stamped{ID: 1, At: berlinStamp(at)}); err != nil {
+				t.Fatal(err)
+			}
+			row, err := table.Filter(query.Col[berlinStamp]("at").Eq(berlinStamp(at))).First(ctx)
+			if err != nil || !time.Time(row.At).Equal(at) {
+				t.Errorf("read %v, %v; want %v", time.Time(row.At), err, at)
+			}
+			var text string
+			if err := db.QueryRowContext(ctx, "SELECT at::text FROM stamped").Scan(&text); err != nil || text != "2026-07-02 00:30:00" {
+				t.Errorf("stored %s, %v", text, err)
+			}
+		})
+	}
+}
+
 // TestTimestampLocationAfterConnect: the option keeps the configuration's own hook, which
 // runs after it and can replace what it set.
 func TestTimestampLocationAfterConnect(t *testing.T) {

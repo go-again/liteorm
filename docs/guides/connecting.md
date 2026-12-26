@@ -113,6 +113,8 @@ db, err := postgres.Open(ctx, dsn, postgres.WithTimestampLocation(berlin))
 
 A `time.Time` is then stored as its wall clock in Berlin, a stored value is read back as that wall clock in Berlin, and a filter finds the rows that hold the same instant. That goes for arrays and ranges of `TIMESTAMP` too, and for no other column type. The zero time is stored as `0001-01-01 00:00:00` in any zone. The hour a clock change repeats is ambiguous: both passes are stored alike, and read back as one of the two.
 
+A time type of your own needs the option too when it corrects the zone itself: its `Value` gives local time, and its `Scan` takes a time that arrives in UTC for local time. With UTC in the column it would shift every time it reads. Name the zone that the type assumes, for most of them `postgres.WithTimestampLocation(time.Local)`; `Scan` then gets the right instant, not in UTC, and leaves it alone.
+
 A column that holds a mix, UTC in some rows and local time in others, has to be converted. This changes the rows that hold Berlin's time to UTC:
 
 ```sql
