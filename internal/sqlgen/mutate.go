@@ -706,7 +706,7 @@ func (ins Insert) appendConflictWhere(b []byte, d dialect.Dialect, keyword strin
 	for i, e := range ins.OnConflict.Where {
 		var err error
 		if where[i], err = nameColumns(d, e, func(b []byte, r ColumnRef) ([]byte, error) { return ins.appendRowColumn(b, d, r) }); err != nil {
-			if errors.Is(err, errFewMarkers) {
+			if errors.Is(err, ErrFewMarkers) {
 				err = fmt.Errorf("liteorm: a condition of the upsert into %q has %w: %q", ins.Table, err, e.SQL)
 			}
 			return nil, nil, err
@@ -795,7 +795,7 @@ func appendSet(b []byte, d dialect.Dialect, table, lhs string, set []SetClause, 
 			continue
 		}
 		e, err := nameColumns(d, Expr{SQL: s.SQL, Args: s.Args, Raw: true}, names)
-		if errors.Is(err, errFewMarkers) {
+		if errors.Is(err, ErrFewMarkers) {
 			err = fmt.Errorf("liteorm: the expression assigned to column %q has %w: %q", s.Column, err, s.SQL)
 		}
 		if err != nil {
@@ -806,46 +806,16 @@ func appendSet(b []byte, d dialect.Dialect, table, lhs string, set []SetClause, 
 	return b, args, nil
 }
 
-// errFewMarkers is the error of an expression with a ColumnRef that no marker is for.
-var errFewMarkers = errors.New("fewer ? markers than arguments")
-
-// nameColumns returns e with its ColumnRef arguments written into the text in place of
-// their markers, and the other arguments left to bind.
+// nameColumns returns e with its ColumnRef arguments written into the text by names.
 func nameColumns(d dialect.Dialect, e Expr, names func([]byte, ColumnRef) ([]byte, error)) (Expr, error) {
-	refs := 0
-	bound := make([]any, 0, len(e.Args))
-	for _, a := range e.Args {
-		if _, ok := a.(ColumnRef); ok {
-			refs++
-		} else {
-			bound = append(bound, a)
+	return NameArgs(d, e, func(arg any) (string, error) {
+		r, ok := arg.(ColumnRef)
+		if !ok {
+			return "", nil
 		}
-	}
-	if refs == 0 {
-		return e, nil
-	}
-	var err error
-	n := 0
-	text := appendSQL(nil, MarkerDialect{d}, e.SQL, func(b []byte) []byte {
-		at := argIndex(e.Args, n)
-		n++
-		if at >= 0 && err == nil {
-			if r, ok := e.Args[at].(ColumnRef); ok {
-				refs--
-				named, nameErr := names(b, r)
-				if nameErr != nil {
-					err = nameErr
-					return b
-				}
-				return named
-			}
-		}
-		return append(b, '?')
+		b, err := names(nil, r)
+		return string(b), err
 	})
-	if err == nil && refs > 0 {
-		err = errFewMarkers
-	}
-	return Expr{SQL: string(text), Args: bound, Raw: e.Raw}, err
 }
 
 // readsFirst orders set for a dialect that runs the assignments of a statement one

@@ -62,17 +62,17 @@ One caller gets the key, when nobody has it or whoever had it is older than a da
 type Key struct {
 	Key         string    `orm:"key,pk,size:100"`
 	RequestHash string    `orm:"request_hash"`
-	CreatedAt   time.Time `orm:"created_at"`
+	CreatedAt   time.Time `orm:"created_at,omitzero,default:now()"` // the server's clock
 }
 
 func claim(ctx context.Context, db *liteorm.DB, k Key) (winner Key, mine bool, err error) {
 	at := query.Col[time.Time]("created_at")
 	err = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 5}, func(tx *liteorm.BoundTx) error {
-		keys := query.NewRepo[Key](tx)
+		keys := orm.NewRepo[Key](tx)
 		winner, mine = k, true
 		err := keys.Upsert(ctx, &winner, query.OnConflict("key").
 			DoUpdate("request_hash", "created_at"). // created_at must be here
-			Filter(at.Lt(k.CreatedAt.Add(-24*time.Hour))))
+			Filter(query.RawPredicate("? < now() - ?::interval", at, 24*time.Hour)))
 		if errors.Is(err, liteorm.ErrNoRows) {
 			mine = false
 			winner, err = keys.Get(ctx, k.Key)
@@ -83,9 +83,12 @@ func claim(ctx context.Context, db *liteorm.DB, k Key) (winner Key, mine bool, e
 }
 ```
 
-`created_at` has to be among the updated columns. Without it the row stays old, the next caller meets the condition too, and every one of them gets the key.
+- **`created_at` has to be among the updated columns.** Without it the row stays old, the next caller meets the condition too, and every one of them gets the key.
+- **Use the `orm` repository, and leave `CreatedAt` zero.** Then the database stores its own `now()`, in a new row and in one that is taken over, and compares with the same clock, whatever the clocks of the servers in front of it say. The `query` repository stores the zero time as it is, the year 1: the row is old for good, and every caller gets the key.
 
-MySQL and MariaDB have no condition in an upsert. This works on every backend, with a statement for each step:
+The condition above is Postgres's. On SQLite it is `query.RawPredicate("? < datetime('now', '-1 day')", at)` and on SQL Server `query.RawPredicate("? < DATEADD(day, -1, CURRENT_TIMESTAMP)", at)`, with `default:(CURRENT_TIMESTAMP)` in the tag. When one clock in Go is good enough, set `CreatedAt` and use `Filter(at.Lt(k.CreatedAt.Add(-24*time.Hour)))`, the same on all three.
+
+MySQL and MariaDB have no condition in an upsert. This works on every backend, with a statement for each step and the time that the caller has set in `CreatedAt`:
 
 ```go
 func claimInSteps(ctx context.Context, db *liteorm.DB, k Key) (winner Key, mine bool, err error) {

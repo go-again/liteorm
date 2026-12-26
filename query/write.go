@@ -57,7 +57,8 @@ func (u *UpdateBuilder[T]) Set(assignments ...Assignment) *UpdateBuilder[T] {
 	return u
 }
 
-// Where adds a raw AND-joined predicate fragment ("?" markers bound by args).
+// Where adds a raw AND-joined predicate fragment ("?" markers bound by args). A column
+// among args is written into it as its name, as in SelectBuilder.Where.
 func (u *UpdateBuilder[T]) Where(frag string, args ...any) *UpdateBuilder[T] {
 	appendRaw(&u.core.up.Where, frag, args)
 	return u
@@ -104,12 +105,16 @@ func (u *updateCore) resolved() (sqlgen.Update, error) {
 			return up, err
 		}
 	}
-	where, err := renderPreds(u.model, u.up.Where, u.preds, up.Table, fields, d)
+	on := d
+	if u.up.From != nil {
+		on = beside(d, up.Table)
+	}
+	where, err := renderPreds(u.model, u.up.Where, u.preds, up.Table, fields, on)
 	if err != nil {
 		return up, err
 	}
 	up.Where = where
-	if err := requireWhere(u.model, "UPDATE", u.up.Where, u.preds, d); err != nil {
+	if err := requireWhere(u.model, "UPDATE", where[:len(u.up.Where)], u.preds, d); err != nil {
 		return up, err
 	}
 	return up, nil
@@ -185,7 +190,8 @@ func Delete[T any](sess liteorm.Session) *DeleteBuilder[T] {
 	return &DeleteBuilder[T]{deleteCore{model: t, sess: sess, del: sqlgen.Delete{Table: scan.TableNameOf(t)}, buildErr: scan.ModelErrorOf(t, sess.Dialect())}}
 }
 
-// Where adds a raw AND-joined predicate fragment ("?" markers bound by args).
+// Where adds a raw AND-joined predicate fragment ("?" markers bound by args). A column
+// among args is written into it as its name, as in SelectBuilder.Where.
 func (b *DeleteBuilder[T]) Where(frag string, args ...any) *DeleteBuilder[T] {
 	appendRaw(&b.core.del.Where, frag, args)
 	return b
@@ -208,7 +214,7 @@ func (b *deleteCore) resolved() (sqlgen.Delete, error) {
 		return del, err
 	}
 	del.Where = where
-	if err := requireWhere(b.model, "DELETE", b.del.Where, b.preds, d); err != nil {
+	if err := requireWhere(b.model, "DELETE", where[:len(b.del.Where)], b.preds, d); err != nil {
 		return del, err
 	}
 	return del, nil
@@ -380,7 +386,7 @@ func (b *selectCore) writeWhere(verb string, keyed bool) ([]sqlgen.Expr, error) 
 	if err != nil || keyed {
 		return where, err
 	}
-	return where, requireWhere(b.model, verb, b.sel.Where, b.preds, d)
+	return where, requireWhere(b.model, verb, where[:len(b.sel.Where)], b.preds, d)
 }
 
 // filtered reports whether b has a clause that can leave a row of the model's table out (see

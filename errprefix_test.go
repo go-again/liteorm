@@ -63,7 +63,7 @@ var wrappedDetails = map[string]bool{
 	"internal/scan/sqltype.go:convertInto":       true, // wrapped by ColumnField.Encode as "liteorm: encode column ...: %w"
 	"internal/scan/scan.go:UnsetCounters":        true, // wrapped by the inserts of both front-ends
 	"internal/scan/scan.go:unregisteredErr":      true, // wrapped by EncodeValues and lateCodec.Decode
-	"internal/sqlgen/mutate.go:errFewMarkers":    true, // wrapped as "liteorm: ... has %w: <SQL>"
+	"internal/sqlgen/fragment.go:ErrFewMarkers":  true, // wrapped as "liteorm: ... has %w: <SQL>"
 	"migrate/migrate.go:Migrator.runStep":        true, // wrapped by stepError as "migrate: <step>: %w"
 	"migrate/migrate.go:toBool":                  true, // wrapped by Version as "migrate: column ... of ledger table ...: %w"
 	"migrate/migrate.go:parseFlag":               true,

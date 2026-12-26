@@ -108,19 +108,18 @@ func TestConflictFilterRefused(t *testing.T) {
 		want string
 		is   error
 	}{
-		"nothing after":   {func(liteorm.Session) OnConflictSpec { return base.Filter(old).DoNothing() }, "DoNothing updates none", nil},
-		"nothing before":  {func(liteorm.Session) OnConflictSpec { return base.DoNothing().Filter(old) }, "DoNothing updates none", nil},
-		"no condition":    {func(liteorm.Session) OnConflictSpec { return base.Filter() }, "every row meets", ErrUnfilteredWrite},
-		"empty and":       {func(liteorm.Session) OnConflictSpec { return base.Filter(And()) }, "every row meets", ErrUnfilteredWrite},
-		"not in nothing":  {func(liteorm.Session) OnConflictSpec { return base.Filter(ver.NotIn()) }, "every row meets", ErrUnfilteredWrite},
-		"unset":           {func(liteorm.Session) OnConflictSpec { return base.Filter(old, Predicate{}) }, "without a condition", nil},
-		"unknown column":  {func(liteorm.Session) OnConflictSpec { return base.Filter(Col[int]("nope").Eq(1)) }, `unknown column "nope"`, nil},
-		"unknown raw":     {func(liteorm.Session) OnConflictSpec { return base.Filter(RawPredicate("? = 1", Col[int]("nope"))) }, `unknown column "nope"`, nil},
-		"wrong type":      {func(liteorm.Session) OnConflictSpec { return base.Filter(Col[string]("ver").Eq("x")) }, "is a int64 field", nil},
-		"other table raw": {func(liteorm.Session) OnConflictSpec { return base.Filter(RawPredicate("? = 1", ver.Of("other"))) }, `of "other"`, nil},
+		"nothing after":  {func(liteorm.Session) OnConflictSpec { return base.Filter(old).DoNothing() }, "DoNothing updates none", nil},
+		"nothing before": {func(liteorm.Session) OnConflictSpec { return base.DoNothing().Filter(old) }, "DoNothing updates none", nil},
+		"no condition":   {func(liteorm.Session) OnConflictSpec { return base.Filter() }, "every row meets", ErrUnfilteredWrite},
+		"empty and":      {func(liteorm.Session) OnConflictSpec { return base.Filter(And()) }, "every row meets", ErrUnfilteredWrite},
+		"not in nothing": {func(liteorm.Session) OnConflictSpec { return base.Filter(ver.NotIn()) }, "every row meets", ErrUnfilteredWrite},
+		"unset":          {func(liteorm.Session) OnConflictSpec { return base.Filter(old, Predicate{}) }, "without a condition", nil},
+		"unknown column": {func(liteorm.Session) OnConflictSpec { return base.Filter(Col[int]("nope").Eq(1)) }, `unknown column "nope"`, nil},
+		"unknown raw":    {func(liteorm.Session) OnConflictSpec { return base.Filter(RawPredicate("? = 1", Col[int]("nope"))) }, `unknown column "nope"`, nil},
+		"wrong type":     {func(liteorm.Session) OnConflictSpec { return base.Filter(Col[string]("ver").Eq("x")) }, "is a int64 field", nil},
 		"column in a subquery": {func(s liteorm.Session) OnConflictSpec {
 			return base.Filter(Exists(Select[claimOwner](s).Filter(RawPredicate("id = ?", ver))))
-		}, "doesn't say of which row", nil},
+		}, `unknown column "ver" on table "owners"`, nil},
 	} {
 		for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MSSQL} {
 			f := &fakeSession{d: d, affected: 1}

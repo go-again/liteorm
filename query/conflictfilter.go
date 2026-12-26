@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 
 	"liteorm.org/dialect"
 	"liteorm.org/internal/capture"
@@ -62,8 +61,8 @@ func (o OnConflictSpec) where(t reflect.Type, table string, d dialect.Dialect) (
 		return nil, err
 	}
 	fields := scan.FieldsOfType(t)
-	row := existingRow{Dialect: d, table: table, name: sqlgen.ExistingRow(d, table)}
-	where, err := renderPreds(t, nil, o.filter, table, fields, row)
+	rows := scopeDialect{Dialect: d, table: table, existing: sqlgen.ExistingRow(d, table), proposed: true}
+	where, err := renderPreds(t, nil, o.filter, table, fields, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -82,38 +81,4 @@ func init() {
 	capture.SetConflictWhere(func(oc any, t reflect.Type, table string, d dialect.Dialect) ([]sqlgen.Expr, error) {
 		return oc.(OnConflictSpec).where(t, table, d)
 	})
-}
-
-// existingRow is the dialect that the conditions of an upsert render for. Two rows are in
-// their scope, so a column of the existing one is qualified by the name the statement has
-// for it (see colRef.sql).
-type existingRow struct {
-	dialect.Dialect
-	table string // the table of the upsert
-	name  string // the name of the existing row, quoted
-	inner bool   // rendering a subquery, where a column without a table is the subquery's own
-}
-
-// names reports whether r is a column of the existing row.
-func (e existingRow) names(r colRef) bool {
-	return r.tbl == e.table || r.tbl == "" && !e.inner
-}
-
-// within returns the dialect that b, a subquery in a condition, renders for. Where b reads
-// the table of the upsert itself, that name is its own row.
-func (e existingRow) within(b *selectCore) dialect.Dialect {
-	reads := func(sql string) bool { return strings.Contains(strings.ToLower(sql), strings.ToLower(e.table)) }
-	if b.source() == e.table || slices.ContainsFunc(b.sel.Joins, func(j sqlgen.Expr) bool { return reads(j.SQL) }) {
-		return e.Dialect
-	}
-	e.inner = true
-	return e
-}
-
-// plainDialect returns d without what the conditions of an upsert add to it.
-func plainDialect(d dialect.Dialect) dialect.Dialect {
-	if e, ok := d.(existingRow); ok {
-		return e.Dialect
-	}
-	return d
 }

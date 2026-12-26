@@ -53,7 +53,8 @@ func (r *repoCore) with(v *repoCore, sc readScope) {
 }
 
 // Where returns a Repo view with a raw predicate fragment (with "?" placeholders) added
-// to its conditions.
+// to its conditions. A query.Column among args is written into it as its name, as in
+// [query.SelectBuilder.Where].
 //
 // The conditions of a view, which Filter and Scopes add to too, confine its reads and its
 // writes by key: Update, Updates, Save, Delete, ForceDelete and Restore change a row only
