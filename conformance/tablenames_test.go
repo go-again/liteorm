@@ -86,3 +86,36 @@ func TestNameTooLongForTheDatabase(t *testing.T) {
 		})
 	}
 }
+
+type noTableYet struct {
+	ID   int64
+	Name string
+}
+
+// TestGenerateMigrationWithoutTable: a model whose table doesn't exist has no script, which
+// could only add columns to it, and one with a name that the database would cut none either.
+func TestGenerateMigrationWithoutTable(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			dropTables(t, b.db, "no_table_yet", "long_column")
+			t.Cleanup(func() { dropTables(t, b.db, "no_table_yet", "long_column") })
+			if up, _, err := orm.GenerateMigration[noTableYet](ctx, b.db); err == nil || !strings.Contains(err.Error(), "no_table_yet") {
+				t.Errorf("without a table: %v, script %q; want an error that names it", err, up)
+			}
+			if err := orm.AutoMigrate[noTableYet](ctx, b.db); err != nil {
+				t.Fatal(err)
+			}
+			if up, _, err := orm.GenerateMigration[noTableYet](ctx, b.db); err != nil || up != "" {
+				t.Errorf("with the table: %v, script %q; want none", err, up)
+			}
+			if _, cuts := b.db.Dialect().(dialect.IdentifierLimiter); !cuts {
+				return
+			}
+			execAll(t, b.db, "CREATE TABLE long_column (id BIGINT PRIMARY KEY)")
+			if up, _, err := orm.GenerateMigration[longColumn](ctx, b.db); err == nil {
+				t.Errorf("a column name the database cuts: script %q, want an error", up)
+			}
+		})
+	}
+}

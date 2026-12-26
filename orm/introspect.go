@@ -639,6 +639,8 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 // constraint that a relation's tag declares, and that the live table lacks or has with other
 // actions, is only noted in a comment. Down
 // statements are in reverse order of the up statements they undo.
+//
+// It is an error when T has no table yet, which AutoMigrate creates.
 func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, down string, err error) {
 	s, err := SchemaOf[T]()
 	if err == nil {
@@ -647,11 +649,21 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 	if err != nil {
 		return "", "", err
 	}
+	d := sess.Dialect()
+	if err := checkNameLengths(s, d); err != nil {
+		return "", "", err
+	}
+	live, err := tryIntrospect(ctx, sess, s.Table)
+	if err != nil {
+		return "", "", err
+	}
+	if len(live) == 0 {
+		return "", "", fmt.Errorf("orm: there is no table %q to change: GenerateMigration writes the difference between a table and its model; create the table with AutoMigrate, or with a CREATE TABLE of your own", s.Table)
+	}
 	ch, plan, err := diffSchema(ctx, sess, s)
 	if err != nil {
 		return "", "", err
 	}
-	d := sess.Dialect()
 	var refs referencedIndexes
 	if len(plan.changed) > 0 {
 		if refs, err = readReferencedIndexes(ctx, sess, s.Table); err != nil {
