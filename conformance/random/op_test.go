@@ -67,6 +67,7 @@ const (
 	querySet             verb = "query.Union"
 	queryCTE             verb = "query.WithCTE"
 	queryDerived         verb = "query.FromSubquery"
+	queryRaw             verb = "query.RawWithMarkers"
 
 	transaction verb = "Transaction"
 )
@@ -681,9 +682,52 @@ func (m modelOf[T]) runQuery(ctx context.Context, sess liteorm.Session, o *op, v
 		}
 		out.code += ".Exec(ctx)"
 		out.n, out.err = b.Exec(ctx)
+	case queryRaw:
+		text, args, lits := m.rawSelect(sess, o)
+		out.code = fmt.Sprintf("query.RawWithMarkers[%s](%s)", m.name(), strings.Join(append([]string{"ctx", "db", quoteGo(text)}, lits...), ", "))
+		list(query.RawWithMarkers[T](ctx, sess, text, args...))
 	default:
 		m.runSelect(ctx, sess, o, out, list)
 	}
+}
+
+// boolForms are the literals of true and false that a raw select may have in the place of a
+// bool, each of which a bool field reads.
+var boolForms = [][2]string{{"'true'", "'false'"}, {"'t'", "'f'"}, {"'TRUE'", "'False'"}, {"'1'", "'0'"}, {"'0.50'", "'0.00'"}, {"7", "0"}, {"0.5", "0.0"}}
+
+// rawSelect returns a select of every column, some through an expression, with the "?"
+// markers of its arguments. o.stop picks the expressions: a database tells less of the type
+// of one than of a column.
+func (m modelOf[T]) rawSelect(sess liteorm.Session, o *op) (text string, args []any, lits []string) {
+	d := sess.Dialect()
+	quote := func(name string) string { return string(d.QuoteIdent(nil, name)) }
+	cols := make([]string, len(m.s.cols))
+	for i := range m.s.cols {
+		c := &m.s.cols[i]
+		name := quote(c.name)
+		switch {
+		case o.stop == 0:
+			cols[i] = name
+		case c.kind == kindBool:
+			f := boolForms[o.stop%len(boolForms)]
+			if c.typ.PkgPath() == "database/sql" {
+				f = boolForms[o.stop%4] // sql.Null reads a bool by rules of its own
+			}
+			cols[i] = fmt.Sprintf("CASE %s WHEN ? THEN %s WHEN ? THEN %s END AS %s", name, f[0], f[1], name)
+			args, lits = append(args, true, false), append(lits, "true", "false")
+		default:
+			cols[i] = fmt.Sprintf("COALESCE(%s, %s) AS %s", name, name, name)
+		}
+	}
+	text = "SELECT " + strings.Join(cols, ", ") + " FROM " + quote(m.s.table)
+	for i, c := range o.clauses {
+		sep := " AND "
+		if i == 0 {
+			sep = " WHERE "
+		}
+		text += sep + "(" + c.cond.sqlText(m.s, sess, "", &args, &lits) + ")"
+	}
+	return text, args, lits
 }
 
 func (m modelOf[T]) runSelect(ctx context.Context, sess liteorm.Session, o *op, out *outcome, list func([]T, error)) {

@@ -502,7 +502,7 @@ func (st *state) read(o *op) expectation {
 	paged := page(st.sorted(all, o.order), o.limit, o.offset)
 	total := o.totalOrder()
 	switch o.verb {
-	case ormFind, queryAll, queryFind, queryDerived:
+	case ormFind, queryAll, queryFind, queryDerived, queryRaw:
 		return expectation{outcome: outcome{rows: paged, ordered: total && o.verb != queryDerived}}
 	case ormFirst, queryFirst:
 		// First has a limit of its own, which takes the place of the view's.

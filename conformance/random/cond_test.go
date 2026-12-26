@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	liteorm "liteorm.org"
 	"liteorm.org/query"
@@ -171,6 +172,9 @@ func (st *state) like(c *cond, s, pat string) bool {
 	case likeContains:
 		return strings.Contains(s, pat)
 	}
+	if st.traits.utf16Like {
+		return matchLike(utf16.Encode([]rune(s)), utf16.Encode([]rune(pat)))
+	}
 	return matchLike([]rune(s), []rune(pat))
 }
 
@@ -183,7 +187,7 @@ func foldASCII(s string) string {
 	}, s)
 }
 
-func matchLike(s, pat []rune) bool {
+func matchLike[C rune | uint16](s, pat []C) bool {
 	if len(pat) == 0 {
 		return len(s) == 0
 	}
@@ -207,6 +211,9 @@ func matchLike(s, pat []rune) bool {
 // whole text.
 func (c *cond) constant() (value, known bool) {
 	if c.raw {
+		for (c.kind == condAnd || c.kind == condOr) && len(c.subs) == 1 {
+			c = c.subs[0] // whose text is the whole
+		}
 		return c.neg, c.kind == condIn && len(c.vals) == 0
 	}
 	switch c.kind {

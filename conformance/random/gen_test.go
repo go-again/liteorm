@@ -448,7 +448,7 @@ func (g *generator) op(depth int) *op {
 		{4, queryInsert}, {5, queryInsertMany}, {2, queryInsertIfAbsent}, {4, queryRepoUpdate}, {2, queryRepoDelete}, {2, queryGet}, {3, queryFind},
 		{4, queryUpsert}, {3, queryUpsertMany}, {7, queryUpdate}, {4, queryUpdateReturning}, {3, queryDelete}, {2, queryDeleteReturning},
 		{8, queryAll}, {3, queryFirst}, {3, queryCount}, {3, queryExists}, {4, queryIter}, {3, queryPluck}, {2, querySum}, {2, queryAvg}, {2, queryMin},
-		{2, queryMax}, {2, queryCountCol}, {4, queryGroup}, {5, querySet}, {2, queryCTE}, {2, queryDerived},
+		{2, queryMax}, {2, queryCountCol}, {4, queryGroup}, {5, querySet}, {2, queryCTE}, {2, queryDerived}, {4, queryRaw},
 	}
 	weights := make([]int, len(verbs))
 	for i, v := range verbs {
@@ -479,7 +479,7 @@ func (g *generator) op(depth int) *op {
 		conflict()
 		o.update = slices.DeleteFunc(o.update, func(c int) bool { return slices.Contains(o.target, c) })
 		o.sets = slices.DeleteFunc(o.sets, func(a assignment) bool { return slices.Contains(o.target, a.col) })
-		if o.verb == ormUpsert && g.chance(10) {
+		if o.verb == ormUpsert && g.chance(25) {
 			view(1)
 		}
 	case ormUpsertBatch, queryUpsertMany:
@@ -489,6 +489,9 @@ func (g *generator) op(depth int) *op {
 		conflict()
 		o.update = slices.DeleteFunc(o.update, func(c int) bool { return slices.Contains(o.target, c) })
 		o.sets = slices.DeleteFunc(o.sets, func(a assignment) bool { return slices.Contains(o.target, a.col) })
+		if o.verb == ormUpsertBatch && g.chance(25) {
+			view(1)
+		}
 	case ormSave:
 		o.rows = []row{g.changedRow(s)}
 		if g.chance(25) {
@@ -610,6 +613,11 @@ func (g *generator) op(depth int) *op {
 		for i := range o.order {
 			o.order[i].nulls = 0
 		}
+	case queryRaw:
+		for range g.IntN(3) {
+			o.clauses = append(o.clauses, clause{kind: byWhere, cond: g.cond(s, 2, true)})
+		}
+		o.stop = g.IntN(len(boolForms) + 1)
 	case queryCTE:
 		view(1)
 		if slices.ContainsFunc(o.clauses, func(c clause) bool { return c.cond.has(condExists) }) {

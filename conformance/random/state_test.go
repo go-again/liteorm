@@ -17,7 +17,8 @@ type traits struct {
 	name          string
 	features      dialect.Feature
 	likeFoldsCase bool // LIKE ignores the case of ASCII letters (SQLite)
-	padsSpace     bool // a comparison ignores trailing spaces (SQL Server)
+	padsSpace     bool // a comparison pads the shorter text with spaces (SQL Server)
+	utf16Like     bool // an underscore in LIKE is half of a character beyond U+FFFF (SQL Server)
 	anyConflict   bool // an upsert acts on a conflict with any unique key (MySQL, MariaDB)
 	batchKeys     bool // a batch reads the generated keys back
 	fullUnique    bool // a unique index covers the rows deleted softly too (MariaDB)
@@ -28,7 +29,8 @@ func (t *traits) compare(a, b val) int {
 	if t.padsSpace {
 		if x, ok := a.(string); ok {
 			if y, ok := b.(string); ok {
-				return strings.Compare(strings.TrimRight(x, " "), strings.TrimRight(y, " "))
+				n := max(len(x), len(y))
+				return strings.Compare(x+strings.Repeat(" ", n-len(x)), y+strings.Repeat(" ", n-len(y)))
 			}
 		}
 	}

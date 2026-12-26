@@ -301,7 +301,7 @@ func envInt(name string, def int) int {
 // and LITEORM_RANDOM_OPS how many operations each has. With LITEORM_RANDOM_KEEP the run goes
 // on after a difference and lists each kind once.
 func TestRandom(t *testing.T) {
-	first, count, size := envInt("LITEORM_RANDOM_SEED", 1), envInt("LITEORM_RANDOM_SEEDS", 15), envInt("LITEORM_RANDOM_OPS", 40)
+	first, count, size := envInt("LITEORM_RANDOM_SEED", 1), envInt("LITEORM_RANDOM_SEEDS", 50), envInt("LITEORM_RANDOM_OPS", 40)
 	keep := os.Getenv("LITEORM_RANDOM_KEEP") != ""
 	for _, tg := range targets(t) {
 		t.Run(tg.traits.name, func(t *testing.T) {
@@ -491,7 +491,7 @@ func targets(t *testing.T) []*target {
 		func(dsn string) string { return replacePath(dsn, name) })
 	server(traits{name: "mariadb", anyConflict: true, fullUnique: true}, "LITEORM_MARIADB_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin", openMySQL,
 		func(dsn string) string { return replacePath(dsn, name) })
-	server(traits{name: "mssql", batchKeys: true, padsSpace: true}, "LITEORM_MSSQL_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} COLLATE Latin1_General_100_BIN2",
+	server(traits{name: "mssql", batchKeys: true, padsSpace: true, utf16Like: true}, "LITEORM_MSSQL_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} COLLATE Latin1_General_100_BIN2",
 		func(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 			return mssql.Open(ctx, dsn, opts...)
 		},
