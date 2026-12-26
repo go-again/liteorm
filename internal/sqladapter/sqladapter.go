@@ -93,10 +93,10 @@ type Config struct {
 	// a rollback under one that is done can leave the connection unusable, and the pool
 	// hands it to the next caller.
 	OwnTxContext bool
-	// Ended reports whether the database has ended the transaction of tx itself, which
-	// database/sql doesn't notice. It is asked when a statement that ends a savepoint has
-	// failed, with a context that has not ended, and must leave a transaction that is
-	// there as it is. Nil never asks.
+	// Ended reports whether the database has ended the transaction of tx itself, or its
+	// connection is closed, which database/sql doesn't notice. It is asked when a statement
+	// that sets or ends a savepoint has failed, with a context that has not ended, and must
+	// leave a transaction that is there as it is. Nil never asks.
 	Ended func(ctx context.Context, tx *sql.Tx) bool
 }
 
@@ -554,7 +554,7 @@ func (q txQuerier) Begin(ctx context.Context) (liteorm.Tx, error) {
 	n := q.saves.Next()
 	name := fmt.Sprintf("liteorm_sp_%d", n)
 	if _, err := q.tx.ExecContext(ctx, saveSavepointSQL(q.d, name)); err != nil {
-		return nil, q.norm(err)
+		return nil, q.lost(ctx, err)
 	}
 	q.saves.Push(n)
 	q.n = n
@@ -651,15 +651,15 @@ func done(tx *sql.Tx) error {
 	return nil
 }
 
-// lost returns err, the error of a statement that ends the savepoint. When the statement
-// failed because the database has ended the whole transaction, no other one is sent on it,
+// lost returns err, the error of a statement that sets or ends a savepoint under ctx. When
+// the statement failed because the whole transaction is gone, no other one is sent on it,
 // and the error says so.
-func (s *savepointTx) lost(ctx context.Context, err error) error {
-	err = s.norm(err)
-	if s.ended == nil || !s.ended(context.WithoutCancel(ctx), s.tx) {
+func (q txQuerier) lost(ctx context.Context, err error) error {
+	err = q.failed(ctx, err)
+	if q.ended == nil || !q.ended(context.WithoutCancel(ctx), q.tx) {
 		return err
 	}
-	return s.saves.Lose(liteorm.ErrTransactionLost, err)
+	return q.saves.Lose(liteorm.ErrTransactionLost, err)
 }
 
 // Savepoint statements: the dialect's own ([dialect.Savepointer], e.g. T-SQL's

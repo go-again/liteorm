@@ -83,7 +83,7 @@ Using a handle after its end is an error on every backend, testable with the sta
 | Handle | Error |
 |---|---|
 | a transaction or savepoint after `Commit` or `Rollback`, or a savepoint that ended with an older one (see [savepoints](transactions.md#nested-transactions-are-savepoints)) | matches `sql.ErrTxDone` |
-| a transaction the database has [ended itself](transactions.md#when-the-database-ends-the-transaction), once a nested one found out | matches `liteorm.ErrTransactionLost` and `sql.ErrTxDone`, and wraps the error that led to it |
+| a transaction the database has [ended itself](transactions.md#when-the-database-ends-the-transaction), or whose connection is closed, once a nested one found out | matches `liteorm.ErrTransactionLost` and `sql.ErrTxDone`, and wraps the error that led to it |
 | the pinned `*liteorm.DB` of `DB.RunPinned` after the callback returned | matches `sql.ErrConnDone` |
 | the handle of `sqlite.Pin` or `sqlite.PinConn` after its `release` | matches `sql.ErrConnDone` |
 | a Postgres `Listener` after `Close` | `postgres.ErrListenerClosed` |

@@ -295,6 +295,10 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 				// The transaction goes on after the nested one, unless it is lost.
 				switch err := r.compare(ctx, tx); {
 				case isReadError(err):
+					if !errors.Is(err, liteorm.ErrTransactionLost) {
+						lost = fmt.Errorf("the transaction is lost, but its error doesn't say so: %w", err)
+						return lost
+					}
 					gone = true
 					r.losses++
 				case err != nil:

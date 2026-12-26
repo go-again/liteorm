@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -236,5 +237,105 @@ func TestTransactionLostByDeadlock(t *testing.T) {
 				t.Errorf("stored %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+// TestTransactionLostByClosedConnection: a connection that is closed while a nested
+// transaction runs, by the driver when the context of a statement ends or by the server,
+// takes the transaction with it, and the errors say so.
+func TestTransactionLostByClosedConnection(t *testing.T) {
+	ctx := context.Background()
+	slow := map[conformance.BackendID]string{
+		conformance.BackendPostgres: "SELECT pg_sleep(1)",
+		conformance.BackendMySQL:    "SELECT SLEEP(1)",
+		conformance.BackendMariaDB:  "SELECT SLEEP(1)",
+	}
+	own := map[conformance.BackendID]string{
+		conformance.BackendPostgres: "SELECT pg_backend_pid()",
+		conformance.BackendMySQL:    "SELECT CONNECTION_ID()",
+		conformance.BackendMariaDB:  "SELECT CONNECTION_ID()",
+		conformance.BackendMSSQL:    "SELECT CAST(@@SPID AS BIGINT)",
+	}
+	for _, b := range liveBackends(t) {
+		if own[b.id] == "" {
+			continue // SQLite runs in the process
+		}
+		cancelled := func(tx *liteorm.BoundTx) error {
+			short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+			defer cancel()
+			_, err := tx.ExecContext(short, slow[b.id])
+			return err
+		}
+		killed := func(tx *liteorm.BoundTx) error {
+			var id int64
+			rows, err := tx.QueryContext(ctx, own[b.id])
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				if err := rows.Scan(&id); err != nil {
+					return err
+				}
+			}
+			if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+				return err
+			}
+			kill := fmt.Sprintf("KILL %d", id)
+			if b.id == conformance.BackendPostgres {
+				kill = fmt.Sprintf("SELECT pg_terminate_backend(%d)", id)
+			}
+			if _, err := b.db.ExecContext(ctx, kill); err != nil {
+				return err
+			}
+			time.Sleep(100 * time.Millisecond)
+			return lostAdd(ctx, tx, "nested")
+		}
+		for name, end := range map[string]func(*liteorm.BoundTx) error{"cancelled": cancelled, "killed": killed} {
+			if name == "cancelled" && slow[b.id] == "" {
+				continue // the driver keeps the connection
+			}
+			for _, begins := range []bool{false, true} { // a savepoint that can't be set finds out too
+				t.Run(fmt.Sprintf("%s/%s/%t", b.id, name, begins), func(t *testing.T) {
+					dropTables(t, b.db, "lost_rows")
+					t.Cleanup(func() { dropTables(t, b.db, "lost_rows") })
+					if err := orm.AutoMigrate[lostRow](ctx, b.db); err != nil {
+						t.Fatal(err)
+					}
+					var cause error
+					isLost := func(what string, err error) {
+						t.Helper()
+						if !errors.Is(err, liteorm.ErrTransactionLost) || !errors.Is(err, sql.ErrTxDone) || !errors.Is(err, cause) {
+							t.Errorf("%s: %v; want ErrTransactionLost and %v", what, err, cause)
+						}
+						if name == "cancelled" && !errors.Is(err, context.DeadlineExceeded) {
+							t.Errorf("%s: %v; want the context's error too", what, err)
+						}
+					}
+					err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+						if err := lostAdd(ctx, tx, "before"); err != nil {
+							return err
+						}
+						if begins {
+							if cause = end(tx); cause == nil {
+								t.Fatal("the statement went through")
+							}
+						}
+						err := liteorm.Transaction(ctx, tx, func(sp *liteorm.BoundTx) error {
+							if cause = end(sp); cause == nil {
+								t.Error("the statement went through")
+							}
+							return cause
+						})
+						isLost("the nested transaction", err)
+						isLost("a write after it", lostAdd(ctx, tx, "late"))
+						return nil
+					})
+					isLost("the commit", err)
+					if got := lostNames(t, b.db); len(got) != 0 {
+						t.Errorf("stored %v", got)
+					}
+				})
+			}
+		}
 	}
 }

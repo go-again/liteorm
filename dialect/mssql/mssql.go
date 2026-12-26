@@ -103,14 +103,15 @@ func newPool(db *sql.DB) *pool {
 
 // txEnded reports whether tx has no transaction any more: the server rolls one back itself
 // when it picks it to break a deadlock, and for most errors under XACT_ABORT. The driver
-// refuses the statements of such a transaction with an error of its own, numbered 0.
+// refuses the statements of such a transaction with an error of its own, numbered 0. A
+// closed connection has none either.
 func txEnded(ctx context.Context, tx *sql.Tx) bool {
 	var open int
 	err := tx.QueryRowContext(ctx, "SELECT @@TRANCOUNT").Scan(&open)
 	if refused, ok := errors.AsType[mssqldriver.Error](err); ok {
 		return refused.Number == 0
 	}
-	return err == nil && open == 0
+	return err == nil && open == 0 || errors.Is(err, driver.ErrBadConn)
 }
 
 // nativeValuer reports whether the driver declares a parameter of v's own SQL
