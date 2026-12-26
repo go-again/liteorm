@@ -133,7 +133,11 @@ type op struct {
 	arms    [][]clause // the other sides of a set operation
 	body    []*op      // of a transaction
 	fail    bool       // the callback of the transaction returns an error at its end
-	conds   []*cond    // of FirstOrCreate and FirstOrInit
+
+	cancel      int           // the context ends at this statement, 0 for never
+	cancelAfter bool          // after the statement, not before it
+	cancelWait  time.Duration // so long after it began
+	conds       []*cond       // of FirstOrCreate and FirstOrInit
 }
 
 // outcome is what an operation gave back.

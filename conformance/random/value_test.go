@@ -323,5 +323,6 @@ const (
 	errForeignKey errClass = "ErrForeignKey"
 	errUnfiltered errClass = "ErrUnfilteredWrite"
 	errCallback   errClass = "the callback's error"
+	errCancelled  errClass = "the context's error"
 	errRefused    errClass = "an error from before the statement"
 )

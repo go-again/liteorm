@@ -65,6 +65,9 @@ func (o *op) simpler() []*op {
 		change(&c)
 		out = append(out, &c)
 	}
+	if o.cancel > 0 {
+		add(func(c *op) { c.cancel = 0 })
+	}
 	if o.verb == transaction {
 		for i := range o.body {
 			add(func(c *op) { c.body = without(o.body, i) })

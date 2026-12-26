@@ -163,13 +163,15 @@ func (f *failure) key() string {
 }
 
 type runner struct {
-	target *target
-	db     *liteorm.DB
-	st     *state
-	code   []string
-	done   int
-	skips  int
-	verb   verb
+	target          *target
+	db              *liteorm.DB
+	st              *state
+	code            []string
+	done            int
+	skips           int
+	idles           bool // look for connections in use after each operation
+	cancels, losses int
+	verb            verb
 }
 
 // reset empties the tables, or makes them again when fresh is set.
@@ -209,10 +211,16 @@ func (r *runner) step(ctx context.Context, sess liteorm.Session, o *op, indent s
 		r.skips++
 		return noError, nil
 	}
+	if o.cancel > 0 {
+		return r.cancelStep(ctx, sess, o, next, want, indent)
+	}
 	got := models[o.schema.table].run(ctx, sess, o)
 	r.done++
 	r.code = append(r.code, indent+got.code)
 	if err := want.check(&got); err != nil {
+		if ctx.Err() != nil && isCancelled(got.err) {
+			return errCancelled, nil
+		}
 		return got.class, err
 	}
 	if got.class == noError {
@@ -224,13 +232,34 @@ func (r *runner) step(ctx context.Context, sess liteorm.Session, o *op, indent s
 	return got.class, r.compare(ctx, sess)
 }
 
-// compare reads every table in full.
+// readError is the error of a database that couldn't read a table.
+type readError struct {
+	table string
+	err   error
+}
+
+func (e *readError) Error() string { return "reading table " + e.table + ": " + e.err.Error() }
+func (e *readError) Unwrap() error { return e.err }
+
+func isReadError(err error) bool {
+	_, ok := errors.AsType[*readError](err)
+	return ok
+}
+
+// compare reads every table in full. It can't once the context has ended.
 func (r *runner) compare(ctx context.Context, sess liteorm.Session) error {
+	if ctx.Err() != nil {
+		return nil
+	}
+	ctx = uncounted(ctx)
 	for _, m := range modelList {
 		s := m.describe()
 		got, err := m.dump(ctx, sess)
+		if err != nil && ctx.Err() != nil {
+			return nil // it ended just now
+		}
 		if err != nil {
-			return fmt.Errorf("reading table %s: %w", s.table, err)
+			return &readError{s.table, err}
 		}
 		if err := r.st.tables[s.table].reconcile(got); err != nil {
 			return err
@@ -241,14 +270,46 @@ func (r *runner) compare(ctx context.Context, sess liteorm.Session) error {
 
 func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, indent string) (errClass, error) {
 	before := r.st.clone()
+	parent, outer := ctx, indent
+	if o.cancel > 0 {
+		ctx = cancelAt(ctx, o.cancel, o.cancelAfter, o.cancelWait)
+		r.code = append(r.code, indent+"func() {", indent+"\tctx := "+o.cancelCode())
+		indent += "\t"
+	}
 	r.code = append(r.code, indent+"liteorm.Transaction(ctx, db, func(db *liteorm.BoundTx) error {")
 	var lost error
+	gone := false // no statement of the transaction works any more
+	cut := false  // a statement in it was cancelled
 	got := liteorm.Transaction(ctx, sess.(liteorm.Transactor), func(tx *liteorm.BoundTx) error {
 		for _, sub := range o.body {
 			class, err := r.step(ctx, tx, sub, indent+"\t")
 			if err != nil {
 				lost = err
 				return err
+			}
+			cut = cut || class == errCancelled
+			if class == errCancelled && ctx.Err() == nil {
+				if sub.verb != transaction {
+					return errAbort
+				}
+				// The transaction goes on after the nested one, unless it is lost.
+				switch err := r.compare(ctx, tx); {
+				case isReadError(err):
+					gone = true
+					r.losses++
+				case err != nil:
+					lost = fmt.Errorf("after a nested transaction that was cancelled: %w", err)
+					return lost
+				default:
+					continue
+				}
+			}
+			if gone || ctx.Err() != nil {
+				if o.fail {
+					r.code = append(r.code, indent+"\treturn errors.New(\"give up\")")
+					return errAbort
+				}
+				break
 			}
 			switch class {
 			case noError, errNoRows, errRefused, errUnfiltered, errCallback:
@@ -268,10 +329,29 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 		return nil
 	})
 	r.code = append(r.code, indent+"})")
+	if o.cancel > 0 {
+		r.code = append(r.code, outer+"}()")
+	}
 	if lost != nil {
 		return noError, lost
 	}
 	r.verb = transaction
+	if gone && got == nil {
+		return noError, errors.New("a transaction that is lost was committed")
+	}
+	if ended := gone || cut || ctx.Err() != nil; ended && got != nil {
+		if !gone && !isCancelled(got) && !errors.Is(got, errAbort) {
+			return noError, fmt.Errorf("the transaction was cancelled, but failed with: %w", got)
+		}
+		r.cancels++
+		now := r.st.now
+		r.st = before
+		r.st.now = now
+		if sess != liteorm.Session(r.db) {
+			return errCancelled, nil
+		}
+		return errCancelled, r.compare(parent, sess)
+	}
 	if got != nil && !errors.Is(got, errAbort) {
 		return noError, fmt.Errorf("the transaction failed: %w", got)
 	}
@@ -281,7 +361,7 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 		r.st, class = before, errCallback
 		r.st.now = now
 	}
-	return class, r.compare(ctx, sess)
+	return class, r.compare(parent, sess)
 }
 
 // run runs a sequence and gives the first difference.
@@ -292,6 +372,11 @@ func (r *runner) run(ctx context.Context, ops []*op, fresh bool) (*failure, erro
 	for i, o := range ops {
 		if _, err := r.step(ctx, r.db, o, "\t"); err != nil {
 			return &failure{at: i, verb: r.verb, err: err, code: slices.Clone(r.code)}, nil
+		}
+		if r.idles {
+			if err := r.idle(); err != nil {
+				return &failure{at: i, verb: r.verb, err: err, code: slices.Clone(r.code)}, nil
+			}
 		}
 	}
 	return nil, nil
@@ -325,7 +410,6 @@ func envInt(name string, def int) int {
 // on after a difference and lists each kind once.
 func TestRandom(t *testing.T) {
 	first, count, size := envInt("LITEORM_RANDOM_SEED", 1), envInt("LITEORM_RANDOM_SEEDS", 50), envInt("LITEORM_RANDOM_OPS", 40)
-	keep := os.Getenv("LITEORM_RANDOM_KEEP") != ""
 	for _, tg := range targets(t) {
 		t.Run(tg.traits.name, func(t *testing.T) {
 			t.Parallel()
@@ -338,36 +422,43 @@ func TestRandom(t *testing.T) {
 			defer db.Close()
 			r.db = db
 			r.target.traits.features = db.Dialect().Features()
-			fresh := true
-			seen := map[string]int{}
-			for seed := uint64(first); seed < uint64(first+count); seed++ {
-				ops := sequence(seed, size)
-				f, err := r.run(ctx, ops, fresh)
-				if err != nil {
-					t.Fatalf("seed %d: %v", seed, err)
-				}
-				fresh = f != nil
-				if f == nil {
-					continue
-				}
-				seen[f.key()]++
-				if seen[f.key()] > 1 {
-					continue
-				}
-				small, sf := r.shrink(ctx, ops[:f.at+1], f)
-				t.Errorf("seed %d, operation %d of %d, %d after shrinking\n%s", seed, f.at, size, len(small), sf.program(tg.traits.name, small))
-				if !keep {
-					break
-				}
-			}
-			t.Logf("%s: %d seeds of %d operations, %d calls, %d skipped", tg.traits.name, count, size, r.done, r.skips)
-			for k, n := range seen {
-				t.Logf("%5d x %s", n, k)
-			}
+			r.hunt(ctx, t, first, count, size, func(seed uint64) []*op { return sequence(seed, size) })
 			if stats, ok := db.Stats(); ok && stats.InUse != 0 {
 				t.Errorf("%d connections are still in use", stats.InUse)
 			}
 		})
+	}
+}
+
+// hunt runs the sequences of count seeds. It reports a difference with the shortest sequence
+// that has it and stops there, unless LITEORM_RANDOM_KEEP is set.
+func (r *runner) hunt(ctx context.Context, t *testing.T, first, count, size int, generate func(seed uint64) []*op) {
+	keep, name := os.Getenv("LITEORM_RANDOM_KEEP") != "", r.target.traits.name
+	fresh := true
+	seen := map[string]int{}
+	for seed := uint64(first); seed < uint64(first+count); seed++ {
+		ops := generate(seed)
+		f, err := r.run(ctx, ops, fresh)
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		fresh = f != nil
+		if f == nil {
+			continue
+		}
+		seen[f.key()]++
+		if seen[f.key()] > 1 {
+			continue
+		}
+		small, sf := r.shrink(ctx, ops[:f.at+1], f)
+		t.Errorf("seed %d, operation %d of %d, %d after shrinking\n%s", seed, f.at, size, len(small), sf.program(name, small))
+		if !keep {
+			break
+		}
+	}
+	t.Logf("%s: %d seeds of %d operations, %d calls, %d skipped", name, count, size, r.done, r.skips)
+	for k, n := range seen {
+		t.Logf("%5d x %s", n, k)
 	}
 }
 
@@ -439,7 +530,11 @@ func fromJSON[T any](s string) (v T) {
 func (f *failure) program(backend string, ops []*op) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s on %s: %v\n\n", f.verb, backend, f.err)
-	b.WriteString(helpers)
+	src := helpers
+	if strings.Contains(strings.Join(f.code, "\n"), "cancelAt(") {
+		src = strings.Replace(helpers, "sqlite.Open(ctx, \":memory:\")", "sqlite.Open(ctx, \":memory:\", liteorm.WithObserver(cancelObserver{}))", 1) + cancelHelpers
+	}
+	b.WriteString(src)
 	done := map[reflect.Type]bool{}
 	text := strings.Join(f.code, "\n")
 	var migrate []string
@@ -457,7 +552,7 @@ func (f *failure) program(backend string, ops []*op) string {
 		switch {
 		case strings.HasPrefix(c, "})"):
 			c = "}))"
-		case strings.HasPrefix(c, "return"), strings.HasPrefix(c, "if"), strings.HasPrefix(c, "for"):
+		case strings.HasPrefix(c, "func()"), strings.HasPrefix(c, "ctx :="), strings.HasPrefix(c, "}()"), strings.HasPrefix(c, "return"), strings.HasPrefix(c, "if"), strings.HasPrefix(c, "for"):
 		case strings.HasPrefix(c, "liteorm.Transaction"):
 			c = "show(" + c
 		default:

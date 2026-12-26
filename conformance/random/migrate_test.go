@@ -618,6 +618,9 @@ func (m *migration) insert(ctx context.Context, sh shape, r row) error {
 	m.code = append(m.code, fmt.Sprintf("\torm.NewRepo[%s](db).Create(ctx, &%s)", sh.name(), sh.source(r)))
 	err := sh.insert(ctx, m.db, r)
 	switch {
+	case err != nil && m.target.traits.noSelfQuery && strings.Contains(err.Error(), "Data truncated for functional index"):
+		// MySQL can't leave a time column out whose default is in an index over live rows.
+		m.stats["a default in an index over live rows"]++
 	case missing != "":
 		if !errors.Is(err, liteorm.ErrNotNull) {
 			return fmt.Errorf("an insert of %s without %s: %w", sh.name(), missing, err)
