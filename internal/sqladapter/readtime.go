@@ -10,44 +10,60 @@ import (
 	"liteorm.org/internal/typedarg"
 )
 
-// timeColumns are the conversions Config.ReadTime gives for the columns of one
-// result.
-type timeColumns struct {
-	asked   bool
-	convert []func(time.Time) time.Time // by column, nil for none; empty when no column has one
+// columnReads are the conversions Config.ReadTime and Config.ReadText give for the
+// columns of one result.
+type columnReads struct {
+	asked bool
+	cols  []columnRead // by column; empty when no column has one
 }
 
-// Scan scans the current row, converting the times of the columns that
-// Config.ReadTime names, reading NULL into a named byte-slice type (see bytesDest),
-// and a time from text as Config.TextTime says.
+// columnRead is how the values of one column are read; a nil function leaves the
+// driver's value.
+type columnRead struct {
+	time func(time.Time) time.Time
+	text func([]byte) string
+}
+
+// Scan scans the current row, converting the values of the columns that
+// Config.ReadTime and Config.ReadText name, reading NULL into a named byte-slice type
+// (see bytesDest), and a time from text as Config.TextTime says.
 func (r *rowsAdapter) Scan(dest ...any) error {
-	if r.readTime != nil && !r.times.asked {
+	if (r.readTime != nil || r.readText != nil) && !r.reads.asked {
 		types, err := r.rows.ColumnTypes()
 		if err != nil {
 			return err
 		}
-		convert := make([]func(time.Time) time.Time, len(types))
+		cols := make([]columnRead, len(types))
+		some := false
 		for i, t := range types {
 			name := t.DatabaseTypeName()
-			convert[i] = r.readTime(name)
+			if r.readTime != nil {
+				cols[i].time = r.readTime(name)
+			}
+			if r.readText != nil {
+				cols[i].text = r.readText(name)
+			}
+			some = some || cols[i].time != nil || cols[i].text != nil
 			if name == offsetType && i < len(dest) && scansWallClock(dest[i]) {
 				return typedarg.ZonedColumnError(t.Name(), name)
 			}
 		}
-		r.times.asked = true
-		if slices.ContainsFunc(convert, func(f func(time.Time) time.Time) bool { return f != nil }) {
-			r.times.convert = convert
+		r.reads.asked = true
+		if some {
+			r.reads.cols = cols
 		}
 	}
-	convert := r.times.convert
-	if len(dest) != len(convert) { // database/sql reports a count of destinations other than the columns'
-		convert = nil
+	cols := r.reads.cols
+	if len(dest) != len(cols) { // database/sql reports a count of destinations other than the columns'
+		cols = nil
 	}
 	var out []any // dest with its wrapped destinations, once there is one
 	for i, d := range dest {
 		var w any
-		if convert != nil && convert[i] != nil && !scansWallClock(d) {
-			w = &timeDest{dest: d, convert: convert[i]}
+		if cols != nil && cols[i].time != nil && !scansWallClock(d) {
+			w = &timeDest{dest: d, convert: cols[i].time}
+		} else if cols != nil && cols[i].text != nil && takesText(reflect.TypeOf(d), r.keepBytes) {
+			w = textDest{dest: d, text: cols[i].text}
 		} else if b, ok := namedBytes(d); ok {
 			w = bytesDest{b}
 		} else {
@@ -98,7 +114,7 @@ func (d *timeDest) Scan(src any) error {
 	return store(d.dest, src)
 }
 
-// store puts src, a time.Time or nil, in dest.
+// store puts src, a time.Time, a string or nil, in dest.
 func store(dest, src any) error {
 	if s, ok := dest.(sql.Scanner); ok {
 		return s.Scan(src)

@@ -33,7 +33,7 @@ func TestSQLDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, raw := range map[string]*sql.DB{"driver": sql.OpenDB(c), "wrapped connector": sql.OpenDB(otherConnector{})} {
-		db := liteorm.New(newPool(raw), sqlgen.MSSQL)
+		db := liteorm.New(newPool(raw, guids{}), sqlgen.MSSQL)
 		if got, ok := SQLDB(db); !ok || got != raw {
 			t.Errorf("SQLDB(%s) = %p, %v; want %p, true", name, got, ok, raw)
 		}

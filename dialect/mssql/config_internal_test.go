@@ -95,7 +95,7 @@ func TestOpenConfig_Refused(t *testing.T) {
 
 // TestOpenConfig_Live: OpenConfig refuses a server whose certificate nobody it trusts has
 // signed, as a test server's is, and a password with every kind of special character logs in
-// once that check is out of the way.
+// once that check is out of the way. An id is read as its text there.
 func TestOpenConfig_Live(t *testing.T) {
 	dsn := os.Getenv("LITEORM_MSSQL_DSN")
 	if dsn == "" {
@@ -140,6 +140,11 @@ func TestOpenConfig_Live(t *testing.T) {
 	var user, app string
 	if err := db.QueryRowContext(ctx, "SELECT SUSER_SNAME(), APP_NAME()").Scan(&user, &app); err != nil || user != login || app != cfg.AppName {
 		t.Errorf("logged in as %q from %q, %v", user, app, err)
+	}
+	const id = "b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+	var text string
+	if err := db.QueryRowContext(ctx, "SELECT CAST('"+id+"' AS UNIQUEIDENTIFIER)").Scan(&text); err != nil || text != id {
+		t.Errorf("an id read as a string = %q, %v; want %s", text, err, id)
 	}
 	_ = db.Close()
 	if _, err := admin.ExecContext(ctx, drop); err != nil {
