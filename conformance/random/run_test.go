@@ -1,0 +1,520 @@
+// Package random_test compares LiteORM with a model of a database in memory. From a seed
+// it makes a sequence of operations on a few models, runs it on a backend and checks what
+// each call returns, what its struct holds afterwards and every row of every table.
+package random_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	liteorm "liteorm.org"
+	"liteorm.org/dialect/mssql"
+	"liteorm.org/dialect/mysql"
+	"liteorm.org/dialect/postgres"
+	"liteorm.org/dialect/sqlite"
+)
+
+func numberType(c *column) reflect.Type {
+	t := c.typ
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() == reflect.Struct {
+		t = t.Field(0).Type
+	}
+	return t
+}
+
+// resolveOp gives o with the values that its references stand for now.
+func (st *state) resolveOp(o *op) *op {
+	out := *o
+	s := o.schema
+	cell := func(v val, i int) val {
+		ref, ok := v.(valueRef)
+		if !ok {
+			return v
+		}
+		if rows := st.tables[s.table].rows; len(rows) > 0 {
+			return rows[ref.n%len(rows)][ref.col]
+		}
+		if s.cols[i].pk {
+			return st.resolveVal(v, s)
+		}
+		return s.cols[i].zero()
+	}
+	out.rows = make([]row, len(o.rows))
+	for i, r := range o.rows {
+		out.rows[i] = make(row, len(r))
+		for j, v := range r {
+			out.rows[i][j] = cell(v, j)
+		}
+	}
+	out.keys = make([]row, len(o.keys))
+	for i, k := range o.keys {
+		out.keys[i] = make(row, len(k))
+		for j, v := range k {
+			out.keys[i][j] = cell(v, s.keys[j])
+		}
+	}
+	clauses := func(in []clause) []clause {
+		res := make([]clause, len(in))
+		for i, c := range in {
+			res[i] = clause{c.kind, st.resolve(c.cond, s)}
+		}
+		return res
+	}
+	out.clauses = clauses(o.clauses)
+	out.arms = make([][]clause, len(o.arms))
+	for i, a := range o.arms {
+		out.arms[i] = clauses(a)
+	}
+	out.conds = make([]*cond, len(o.conds))
+	for i, c := range o.conds {
+		out.conds[i] = st.resolve(c, s)
+	}
+	return &out
+}
+
+// ambiguous tells whether the rows of a batch upsert meet each other, which the
+// documentation leaves to the backend.
+func (st *state) ambiguous(o *op) bool {
+	if o.verb != ormUpsertBatch && o.verb != queryUpsertMany {
+		return false
+	}
+	t := &table{s: o.schema}
+	for _, r := range o.rows {
+		stored, _, _, _ := st.prepare(o, r, false)
+		if len(t.conflicts(st.traits, stored, -1)) > 0 {
+			return true
+		}
+		t.rows = append(t.rows, stored)
+	}
+	return false
+}
+
+// writes tells whether the conditions of o go into a statement that changes rows.
+func (o *op) writes() bool {
+	return slices.Contains([]verb{ormSave, ormUpdate, ormUpdates, ormDelete, ormForceDelete, ormRestore, ormDeleteMatching,
+		queryUpdate, queryUpdateReturning, queryDelete, queryDeleteReturning}, o.verb)
+}
+
+// queries tells whether a condition of o has a subquery on the table of s.
+func (o *op) queries(s *schema) bool {
+	return slices.ContainsFunc(o.clauses, func(c clause) bool { return c.cond.queries(s) })
+}
+
+func (c *cond) queries(s *schema) bool {
+	return c != nil && (c.inner == s || c.icond.queries(s) || slices.ContainsFunc(c.subs, func(sub *cond) bool { return sub.queries(s) }))
+}
+
+// target is a database to run sequences on.
+type target struct {
+	traits traits
+	open   func(ctx context.Context, clock func() time.Time) (*liteorm.DB, error)
+}
+
+// failure is a difference between the database and the model in memory.
+type failure struct {
+	at   int
+	verb verb
+	err  error
+	code []string // the calls up to the failure
+}
+
+// key says whether two failures are likely the same one.
+func (f *failure) key() string {
+	text := f.err.Error()
+	if i := strings.IndexAny(text, "\n0123456789"); i > 0 {
+		text = text[:i]
+	}
+	return string(f.verb) + ": " + text[:min(len(text), 60)]
+}
+
+type runner struct {
+	target *target
+	db     *liteorm.DB
+	st     *state
+	code   []string
+	done   int
+	skips  int
+	verb   verb
+}
+
+// reset empties the tables, or makes them again when fresh is set.
+func (r *runner) reset(ctx context.Context, fresh bool) error {
+	r.st = &state{tables: map[string]*table{}, traits: &r.target.traits, now: time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)}
+	r.code = nil
+	for _, m := range modelList {
+		s := m.describe()
+		r.st.tables[s.table] = &table{s: s}
+		name := string(r.db.Dialect().QuoteIdent(nil, s.table))
+		if fresh {
+			if _, err := r.db.ExecContext(ctx, "DROP TABLE IF EXISTS "+name); err != nil {
+				return err
+			}
+			if err := m.migrate(ctx, r.db); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := r.db.ExecContext(ctx, "DELETE FROM "+name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *runner) step(ctx context.Context, sess liteorm.Session, o *op, indent string) (class errClass, err error) {
+	r.st.now = r.st.now.Add(1001 * time.Millisecond)
+	r.verb = o.verb
+	if o.verb == transaction {
+		return r.transaction(ctx, sess, o, indent)
+	}
+	o = r.st.resolveOp(o)
+	next := r.st.clone()
+	want := next.expect(o)
+	if want.skipped || r.st.ambiguous(o) || r.target.traits.noSelfQuery && o.writes() && o.queries(o.schema) {
+		r.skips++
+		return noError, nil
+	}
+	got := models[o.schema.table].run(ctx, sess, o)
+	r.done++
+	r.code = append(r.code, indent+got.code)
+	if err := want.check(&got); err != nil {
+		return got.class, err
+	}
+	if got.class == noError {
+		r.st = next
+	}
+	if got.class != noError && sess != liteorm.Session(r.db) && got.class != errNoRows && got.class != errRefused && got.class != errUnfiltered {
+		return got.class, nil // the transaction is over, on Postgres at least
+	}
+	return got.class, r.compare(ctx, sess)
+}
+
+// compare reads every table in full.
+func (r *runner) compare(ctx context.Context, sess liteorm.Session) error {
+	for _, m := range modelList {
+		s := m.describe()
+		got, err := m.dump(ctx, sess)
+		if err != nil {
+			return fmt.Errorf("reading table %s: %w", s.table, err)
+		}
+		if err := r.st.tables[s.table].reconcile(got); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, indent string) (errClass, error) {
+	before := r.st.clone()
+	r.code = append(r.code, indent+"liteorm.Transaction(ctx, db, func(db *liteorm.BoundTx) error {")
+	var lost error
+	got := liteorm.Transaction(ctx, sess.(liteorm.Transactor), func(tx *liteorm.BoundTx) error {
+		for _, sub := range o.body {
+			class, err := r.step(ctx, tx, sub, indent+"\t")
+			if err != nil {
+				lost = err
+				return err
+			}
+			switch class {
+			case noError, errNoRows, errRefused, errUnfiltered, errCallback:
+			default:
+				r.code[len(r.code)-1] = indent + "\tif err := show(" + strings.TrimSpace(r.code[len(r.code)-1]) + "); err != nil { return err }"
+				if sub.verb == transaction {
+					continue // rolled back to its savepoint
+				}
+				return errAbort
+			}
+		}
+		if o.fail {
+			r.code = append(r.code, indent+"\treturn errors.New(\"give up\")")
+			return errAbort
+		}
+		r.code = append(r.code, indent+"\treturn nil")
+		return nil
+	})
+	r.code = append(r.code, indent+"})")
+	if lost != nil {
+		return noError, lost
+	}
+	r.verb = transaction
+	if got != nil && !errors.Is(got, errAbort) {
+		return noError, fmt.Errorf("the transaction failed: %w", got)
+	}
+	class := noError
+	if got != nil {
+		now := r.st.now
+		r.st, class = before, errCallback
+		r.st.now = now
+	}
+	return class, r.compare(ctx, sess)
+}
+
+// run runs a sequence and gives the first difference.
+func (r *runner) run(ctx context.Context, ops []*op, fresh bool) (*failure, error) {
+	if err := r.reset(ctx, fresh); err != nil {
+		return nil, err
+	}
+	for i, o := range ops {
+		if _, err := r.step(ctx, r.db, o, "\t"); err != nil {
+			return &failure{at: i, verb: r.verb, err: err, code: slices.Clone(r.code)}, nil
+		}
+	}
+	return nil, nil
+}
+
+func sequence(seed uint64, n int) []*op {
+	g := newGenerator(seed)
+	ops := make([]*op, n)
+	for i := range ops {
+		// The first operations fill the tables.
+		if i < 2*len(modelList) {
+			s := modelList[i%len(modelList)].describe()
+			ops[i] = &op{verb: ormCreateBatch, schema: s, rows: g.newRows(s, 3), limit: -1, offset: -1, batch: 1}
+			continue
+		}
+		ops[i] = g.op(2)
+	}
+	return ops
+}
+
+func envInt(name string, def int) int {
+	if n, err := strconv.Atoi(os.Getenv(name)); err == nil {
+		return n
+	}
+	return def
+}
+
+// TestRandom runs the sequences of a range of seeds on SQLite and on each server that has a
+// DSN set. LITEORM_RANDOM_SEEDS says how many seeds, LITEORM_RANDOM_SEED which is the first
+// and LITEORM_RANDOM_OPS how many operations each has. With LITEORM_RANDOM_KEEP the run goes
+// on after a difference and lists each kind once.
+func TestRandom(t *testing.T) {
+	first, count, size := envInt("LITEORM_RANDOM_SEED", 1), envInt("LITEORM_RANDOM_SEEDS", 15), envInt("LITEORM_RANDOM_OPS", 40)
+	keep := os.Getenv("LITEORM_RANDOM_KEEP") != ""
+	for _, tg := range targets(t) {
+		t.Run(tg.traits.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			r := &runner{target: tg}
+			db, err := tg.open(ctx, func() time.Time { return r.st.now })
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			r.db = db
+			r.target.traits.features = db.Dialect().Features()
+			fresh := true
+			seen := map[string]int{}
+			for seed := uint64(first); seed < uint64(first+count); seed++ {
+				ops := sequence(seed, size)
+				f, err := r.run(ctx, ops, fresh)
+				if err != nil {
+					t.Fatalf("seed %d: %v", seed, err)
+				}
+				fresh = f != nil
+				if f == nil {
+					continue
+				}
+				seen[f.key()]++
+				if seen[f.key()] > 1 {
+					continue
+				}
+				small, sf := r.shrink(ctx, ops[:f.at+1], f)
+				t.Errorf("seed %d, operation %d of %d, %d after shrinking\n%s", seed, f.at, size, len(small), sf.program(tg.traits.name, small))
+				if !keep {
+					break
+				}
+			}
+			t.Logf("%s: %d seeds of %d operations, %d calls, %d skipped", tg.traits.name, count, size, r.done, r.skips)
+			for k, n := range seen {
+				t.Logf("%5d x %s", n, k)
+			}
+			if stats, ok := db.Stats(); ok && stats.InUse != 0 {
+				t.Errorf("%d connections are still in use", stats.InUse)
+			}
+		})
+	}
+}
+
+// helpers are the functions that the printed program calls.
+const helpers = `package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	liteorm "liteorm.org"
+	"liteorm.org/dialect/sqlite"
+	"liteorm.org/orm"
+	"liteorm.org/query"
+)
+
+var (
+	_ sql.NullString
+	_ time.Time
+	_ = strings.Repeat
+	_ = errors.New
+	_ query.Predicate
+)
+
+func main() {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, ":memory:") // or the backend that failed
+	must(err)
+	defer db.Close()
+	run(ctx, db)
+}
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+// show prints what a call returned and gives its error.
+func show(results ...any) error {
+	fmt.Printf("%+v\n", results)
+	err, _ := results[len(results)-1].(error)
+	return err
+}
+
+// group is a row of a grouped query.
+type group[K any] struct {
+	K     K        ` + "`db:\"k\"`" + `
+	N     int64    ` + "`db:\"n\"`" + `
+	Total *float64 ` + "`db:\"total\"`" + `
+	Mean  *float64 ` + "`db:\"mean\"`" + `
+	Least *float64 ` + "`db:\"least\"`" + `
+	Most  *float64 ` + "`db:\"most\"`" + `
+}
+
+func fromJSON[T any](s string) (v T) {
+	must(json.Unmarshal([]byte(s), &v))
+	return v
+}
+
+`
+
+// program writes the failing calls as a Go program.
+func (f *failure) program(backend string, ops []*op) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s on %s: %v\n\n", f.verb, backend, f.err)
+	b.WriteString(helpers)
+	done := map[reflect.Type]bool{}
+	text := strings.Join(f.code, "\n")
+	var migrate []string
+	for _, m := range modelList {
+		s := m.describe()
+		if strings.Contains(text, s.typ.Name()) {
+			b.WriteString(s.goSource(done))
+			migrate = append(migrate, "\tmust(orm.AutoMigrate["+s.typ.Name()+"](ctx, db))")
+		}
+	}
+	b.WriteString("func run(ctx context.Context, db *liteorm.DB) {\n" + strings.Join(migrate, "\n") + "\n")
+	for _, c := range f.code {
+		indent := c[:len(c)-len(strings.TrimLeft(c, "\t"))]
+		c = strings.TrimLeft(c, "\t")
+		switch {
+		case strings.HasPrefix(c, "})"):
+			c = "}))"
+		case strings.HasPrefix(c, "return"), strings.HasPrefix(c, "if"), strings.HasPrefix(c, "for"):
+		case strings.HasPrefix(c, "liteorm.Transaction"):
+			c = "show(" + c
+		default:
+			c = "show(" + c + ")"
+		}
+		b.WriteString(indent + c + "\n")
+	}
+	b.WriteString("}\n")
+	return b.String()
+}
+
+func targets(t *testing.T) []*target {
+	dir := t.TempDir()
+	sqliteFeatures := traits{name: "sqlite", likeFoldsCase: true, batchKeys: true}
+	out := []*target{{traits: sqliteFeatures, open: func(ctx context.Context, clock func() time.Time) (*liteorm.DB, error) {
+		return sqlite.Open(ctx, filepath.Join(dir, "random.db"), liteorm.WithClock(clock))
+	}}}
+	name := os.Getenv("LITEORM_RANDOM_DB")
+	if name == "" {
+		name = "liteorm_random"
+	}
+	if only := os.Getenv("LITEORM_RANDOM_BACKEND"); only != "" && only != "sqlite" {
+		out = nil
+	}
+	server := func(tr traits, env string, drop, create string, open func(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error), replace func(dsn string) string) {
+		dsn := os.Getenv(env)
+		if only := os.Getenv("LITEORM_RANDOM_BACKEND"); dsn == "" || only != "" && only != tr.name {
+			return
+		}
+		out = append(out, &target{traits: tr, open: func(ctx context.Context, clock func() time.Time) (*liteorm.DB, error) {
+			admin, err := open(ctx, dsn)
+			if err != nil {
+				return nil, err
+			}
+			defer admin.Close()
+			for _, stmt := range []string{drop, create} {
+				if _, err := admin.ExecContext(ctx, strings.ReplaceAll(stmt, "{name}", name)); err != nil {
+					return nil, err
+				}
+			}
+			return open(ctx, replace(dsn), liteorm.WithClock(clock))
+		}})
+	}
+	// The databases compare text by its bytes, as Go does.
+	server(traits{name: "postgres", batchKeys: true}, "LITEORM_PG_DSN", "DROP DATABASE IF EXISTS {name} WITH (FORCE)", "CREATE DATABASE {name} TEMPLATE template0 LOCALE 'C' ENCODING 'UTF8'",
+		func(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
+			return postgres.Open(ctx, dsn, opts...)
+		},
+		func(dsn string) string { return replacePath(dsn, name) })
+	openMySQL := func(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
+		return mysql.Open(ctx, dsn, opts...)
+	}
+	server(traits{name: "mysql", anyConflict: true, noSelfQuery: true}, "LITEORM_MYSQL_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin", openMySQL,
+		func(dsn string) string { return replacePath(dsn, name) })
+	server(traits{name: "mariadb", anyConflict: true, fullUnique: true}, "LITEORM_MARIADB_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin", openMySQL,
+		func(dsn string) string { return replacePath(dsn, name) })
+	server(traits{name: "mssql", batchKeys: true, padsSpace: true}, "LITEORM_MSSQL_DSN", "DROP DATABASE IF EXISTS {name}", "CREATE DATABASE {name} COLLATE Latin1_General_100_BIN2",
+		func(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
+			return mssql.Open(ctx, dsn, opts...)
+		},
+		func(dsn string) string {
+			if i := strings.Index(dsn, "database="); i >= 0 {
+				rest := dsn[i:]
+				if j := strings.IndexByte(rest, '&'); j >= 0 {
+					return dsn[:i] + "database=" + name + rest[j:]
+				}
+				return dsn[:i] + "database=" + name
+			}
+			return dsn + "&database=" + name
+		})
+	return out
+}
+
+// replacePath puts another database name into a DSN that has it between the last slash and
+// the question mark.
+func replacePath(dsn, name string) string {
+	base, params, ok := strings.Cut(dsn, "?")
+	base = base[:strings.LastIndexByte(base, '/')+1] + name
+	if ok {
+		return base + "?" + params
+	}
+	return base
+}
