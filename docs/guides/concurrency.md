@@ -162,7 +162,25 @@ type Document struct {
 }
 ```
 
-Read the row (no lock), do your work, then write conditionally on the version you saw. The multi-row `query.Update` builder returns the rows-affected count, which is your conflict signal:
+Read the row (no lock), do your work, then write conditionally on the version you saw. With a repository, put the version in a view: an update by key [keeps to the conditions of its view](scopes.md#writes-stay-in-the-view) and returns `ErrNoRows` when the row no longer matches.
+
+```go
+// saveDocument writes d, unless its row has changed since d was read.
+func saveDocument(ctx context.Context, docs *orm.Repo[Document], d *Document) error {
+	read := d.Version
+	d.Version++
+	err := docs.Where("version = ?", read).Update(ctx, d)
+	if errors.Is(err, liteorm.ErrNoRows) {
+		d.Version = read
+		return errStaleWrite // changed or deleted since — reload and retry
+	}
+	return err
+}
+```
+
+`Save`, `Delete` and `Updates` work the same way; for `Updates`, name the version among the columns: `Updates(ctx, d, "body", "version")`. Give new rows a version of 1 or 0 in the struct, and make every writer of the table count up: an update that leaves the column alone goes unnoticed.
+
+Without the model at hand, the multi-row `query.Update` builder returns the rows-affected count, which is your conflict signal:
 
 ```go
 doc, err := query.Select[Document](db).
@@ -174,12 +192,15 @@ if err != nil {
 
 doc.Body = edited
 
+version := query.Col[int64]("version")
 n, err := query.Update[Document](db).
-	Set("body", doc.Body).
-	Inc("version", 1). // version = version + 1, atomically
+	Set(
+		query.Col[string]("body").To(doc.Body),
+		version.Inc(1), // version = version + 1, atomically
+	).
 	Filter(
 		query.Col[int64]("id").Eq(doc.ID),
-		query.Col[int64]("version").Eq(doc.Version), // only if nobody else wrote
+		version.Eq(doc.Version), // only if nobody else wrote
 	).
 	Exec(ctx)
 if err != nil {

@@ -33,11 +33,27 @@ func (*sfTenant) Scan(any) error                 { return nil }
 func (sfTenant) Value() (driver.Value, error)    { return nil, nil }
 func (*sfTenant) QueryClauses(*Field) []sfClause { return nil }
 
+// sfVersion counts the updates of its row, and refuses one from a stale copy, by the methods
+// of its type.
+type sfVersion sql.NullInt64
+
+func (v *sfVersion) Scan(x any) error              { return (*sql.NullInt64)(v).Scan(x) }
+func (v sfVersion) Value() (driver.Value, error)   { return sql.NullInt64(v).Value() }
+func (*sfVersion) CreateClauses(*Field) []sfClause { return nil }
+func (*sfVersion) UpdateClauses(*Field) []sfClause { return nil }
+
+// sfStamp changes inserts only.
+type sfStamp int64
+
+func (sfStamp) CreateClauses(*Field) []sfClause { return nil }
+
 // sfOther has methods of the same names and other forms.
 type sfOther string
 
 func (sfOther) QueryClauses() []string      { return nil }
 func (sfOther) DeleteClauses(string) string { return "" }
+func (sfOther) UpdateClauses(*Field) string { return "" }
+func (sfOther) CreateClauses() []sfClause   { return nil }
 
 type (
 	sfAlias   = sfDeletedAt
@@ -184,6 +200,18 @@ func TestSoftDeleteByType(t *testing.T) {
 		ID     int64
 		Tenant *sfTenant
 	}
+	type version struct {
+		ID      int64
+		Version sfVersion
+	}
+	type stamp struct {
+		ID    int64
+		Stamp *sfStamp `gorm:"not null"`
+	}
+	type versionOff struct {
+		ID      int64
+		Version sfVersion `gorm:"softDelete:false"`
+	}
 	type wrapped struct {
 		ID        int64
 		DeletedAt sfWrapped `gorm:"type:datetime"`
@@ -210,6 +238,8 @@ func TestSoftDeleteByType(t *testing.T) {
 		{unix{}, []string{"field DeletedAt", "DeleteClauses", "sfUnix", "soft_delete:false"}},
 		{unixMilli{}, []string{"sfUnix", "nullable time"}},
 		{tenant{}, []string{"field Tenant", "QueryClauses", "sfTenant"}},
+		{version{}, []string{"field Version", "UpdateClauses", "sfVersion", "int64", "soft_delete:false"}},
+		{stamp{}, []string{"field Stamp", "CreateClauses", "sfStamp"}},
 		{wrapped{}, []string{"DeleteClauses", "sfWrapped"}},
 		{zeroValue{}, []string{"DeletedAt", "zeroValue", "NULL"}},
 		{hidesText{}, []string{"type string", "hides"}},
@@ -225,6 +255,10 @@ func TestSoftDeleteByType(t *testing.T) {
 				t.Errorf("%T: error %q lacks %q", tc.model, err, w)
 			}
 		}
+	}
+
+	if s, err := SchemaOfType(reflect.TypeFor[versionOff]()); err != nil || s.SoftDelete != nil || len(s.Fields) != 2 {
+		t.Errorf("an ordinary column of a type with gorm's methods: %+v, %v", s, err)
 	}
 
 	type defined struct {

@@ -6,6 +6,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
+	gorm.io/plugin/optimisticlock v1.1.3
 	gosqlite.org/gorm v0.17.0
 	liteorm.org v0.16.0
 	liteorm.org/dialect/postgres v0.16.0

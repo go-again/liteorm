@@ -27,7 +27,7 @@ These are schema errors, because it isn't clear what a delete should do:
 
 - two soft-delete columns in one model;
 - a `gorm.DeletedAt` with a `zeroValue:` in its tag, which marks live rows with a time instead of `NULL`;
-- another type that changes gorm's queries or deletes, through a `QueryClauses` or `DeleteClauses` method, such as the numeric `DeletedAt` of `gorm.io/plugin/soft_delete`. With `soft_delete:false` it is an ordinary column, and the conditions on it are yours to write.
+- another type that changes gorm's queries or deletes, through a `QueryClauses` or `DeleteClauses` method, such as the numeric `DeletedAt` of `gorm.io/plugin/soft_delete`. With `soft_delete:false` it is an ordinary column, and the conditions on it are yours to write. The same goes for a type that changes gorm's updates or inserts, through `UpdateClauses` or `CreateClauses`, such as the [version of `gorm.io/plugin/optimisticlock`](from-gorm.md#whats-different-and-why).
 
 In JSON a `*time.Time` is `null` or the time, while a `sql.NullTime` is an object with the fields `Time` and `Valid`, so prefer the pointer in a model you marshal.
 

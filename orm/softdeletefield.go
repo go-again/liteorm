@@ -38,15 +38,15 @@ func isGormDeletedAt(t reflect.Type) bool {
 	return typeName{t.PkgPath(), t.Name()} == gormDeletedAt
 }
 
-// gormClauses returns the name of a method by which a field of type t changes every read or
-// every delete of its model under GORM, or "" for a type without one.
+// gormClauses returns the name of a method by which a field of type t changes every delete,
+// read, update or insert of its model under GORM, or "" for a type without one. A type that
+// marks deleted rows has DeleteClauses or QueryClauses, whatever else it has.
 func gormClauses(t reflect.Type) string {
 	pt := reflect.PointerTo(elemType(t))
-	if m, ok := pt.MethodByName("DeleteClauses"); ok && isGormClauses(m.Type) {
-		return m.Name
-	}
-	if m, ok := pt.MethodByName("QueryClauses"); ok && isGormClauses(m.Type) {
-		return m.Name
+	for _, name := range []string{"DeleteClauses", "QueryClauses", "UpdateClauses", "CreateClauses"} {
+		if m, ok := pt.MethodByName(name); ok && isGormClauses(m.Type) {
+			return name
+		}
 	}
 	return ""
 }
@@ -62,12 +62,17 @@ func isGormClauses(m reflect.Type) bool {
 // The soft_delete option decides, on or off. Without one, a gorm.DeletedAt is, and so is a
 // column in which a hidden field of that type is (see hiddenSoftDeletes). A type that
 // changes GORM's statements in another way is an error: as an ordinary column its rows
-// would be deleted for good, and the deleted ones read.
+// would be deleted for good and the deleted ones read, or a newer row overwritten from a
+// stale copy.
 func resolveSoftDelete(s *Schema, sf reflect.StructField, col string, ci scan.ColumnInfo, m *fieldMeta) error {
 	if !m.softDeleteSet {
 		own := isGormDeletedAt(sf.Type)
 		if method := gormClauses(sf.Type); method != "" && !own {
-			return fmt.Errorf("orm: model %s: field %s: gorm calls the %s method of %s to change the statements of the model, and orm does not: use a nullable time with soft_delete for a soft delete, or soft_delete:false for an ordinary column", s.Type.Name(), sf.Name, method, sf.Type)
+			instead := "a nullable time with soft_delete for a soft delete"
+			if method == "UpdateClauses" || method == "CreateClauses" {
+				instead = "an int64 for a version, with a condition on it in each update"
+			}
+			return fmt.Errorf("orm: model %s: field %s: gorm calls the %s method of %s to change the statements of the model, and orm does not: use %s, or soft_delete:false for an ordinary column", s.Type.Name(), sf.Name, method, sf.Type, instead)
 		}
 		m.softDelete = own || slices.ContainsFunc(s.hiddenSoftDeletes, func(c string) bool { return strings.EqualFold(c, col) })
 	}
