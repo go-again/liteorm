@@ -189,8 +189,11 @@ func (sqliteDialect) ChooseColumnType(types dialect.ColumnTypes) string { return
 
 func (sqliteDialect) AutoIncrement(*dialect.Field) string { return "AUTOINCREMENT" }
 func (sqliteDialect) DefaultSchema() string               { return "main" }
+
+// ColumnsQuery lists the generated columns too, which pragma_table_info leaves out, but
+// not the hidden columns of a virtual table (hidden = 1).
 func (sqliteDialect) ColumnsQuery(table string) string {
-	return "SELECT name, type FROM pragma_table_info(" + sqlLit(table) + ")"
+	return "SELECT name, type FROM pragma_table_xinfo(" + sqlLit(table) + ") WHERE hidden <> 1"
 }
 func (sqliteDialect) IndexesQuery(table string) string {
 	return "SELECT name FROM pragma_index_list(" + sqlLit(table) + ")"
