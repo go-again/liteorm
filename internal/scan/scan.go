@@ -375,18 +375,19 @@ func (c *cursor) bind(i int, rv reflect.Value) {
 		return
 	}
 	switch c.dest[i].(type) {
-	case sql.Scanner, *any:
+	case codecScanner, zoneScanner, boolScanner, *any:
 		return
 	}
-	// The field is the driver's to scan. A pointer to its type takes the NULL, and a
-	// value moves to the field after the read.
+	// The driver scans into the field, or the field scans itself. A pointer to its type
+	// takes the NULL, and a value moves to the field after the read.
 	fv := reflect.ValueOf(c.dest[i]).Elem()
-	if c.nulls == nullZeroes && zeroIsNull(fv.Type()) {
+	_, scans := c.dest[i].(sql.Scanner)
+	if t := fv.Type(); c.nulls == nullZeroes && (isNullWrapper(t) || !scans && zeroIsNull(t)) {
 		return
 	}
 	p := reflect.New(reflect.PointerTo(fv.Type()))
 	c.dest[i] = p.Interface()
-	c.held = append(c.held, heldField{ptr: p.Elem(), dst: fv})
+	c.held = append(c.held, heldField{ptr: p.Elem(), dst: fv, scans: scans})
 }
 
 // read scans the current row into what the columns are bound to.
@@ -396,10 +397,13 @@ func (c *cursor) read() error {
 		if err != nil {
 			break
 		}
-		if h.ptr.IsNil() {
-			c.nulls.take(h.dst)
-		} else {
+		switch {
+		case !h.ptr.IsNil():
 			h.dst.Set(h.ptr.Elem())
+		case c.nulls == nullZeroes && h.scans && h.dst.Addr().Interface().(sql.Scanner).Scan(nil) == nil:
+			// The type has a value for NULL. One that refuses it can't hold it.
+		default:
+			c.nulls.take(h.dst)
 		}
 	}
 	c.held = c.held[:0]
@@ -407,8 +411,11 @@ func (c *cursor) read() error {
 }
 
 // heldField is a field whose value is read through ptr, a pointer to its type that
-// is nil after a NULL.
-type heldField struct{ ptr, dst reflect.Value }
+// is nil after a NULL. scans marks one whose type is a sql.Scanner.
+type heldField struct {
+	ptr, dst reflect.Value
+	scans    bool
+}
 
 // nullRule is what a NULL does to a field that can't hold one.
 type nullRule uint8

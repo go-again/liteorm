@@ -3,6 +3,8 @@ package conformance_test
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -282,6 +284,85 @@ func TestNullAsZeroKey(t *testing.T) {
 			desks := []nzDesk{{}}
 			if err := orm.Load[nzDesk, nzChair](ctx, db, desks, "Chair"); err != nil || len(desks[0].Chair) != 1 {
 				t.Errorf("the chairs of desk 0: %+v, %v", desks[0].Chair, err)
+			}
+		})
+	}
+}
+
+// nzPicky and nzTags scan themselves and refuse a NULL; nzUnknown has a value for it.
+type (
+	nzPicky   struct{ Text string }
+	nzTags    []string
+	nzUnknown string
+)
+
+func (p *nzPicky) Scan(src any) (err error)      { p.Text, err = nzText(src); return err }
+func (p nzPicky) Value() (driver.Value, error)   { return p.Text, nil }
+func (v nzTags) Value() (driver.Value, error)    { return strings.Join(v, ","), nil }
+func (v nzUnknown) Value() (driver.Value, error) { return string(v), nil }
+func (v *nzUnknown) Scan(src any) error {
+	if src == nil {
+		*v = "unknown"
+		return nil
+	}
+	s, err := nzText(src)
+	*v = nzUnknown(s)
+	return err
+}
+
+func (v *nzTags) Scan(src any) error {
+	s, err := nzText(src)
+	if err == nil {
+		*v = strings.Split(s, ",")
+	}
+	return err
+}
+
+func nzText(src any) (string, error) {
+	switch s := src.(type) {
+	case string:
+		return s, nil
+	case []byte:
+		return string(s), nil
+	}
+	return "", fmt.Errorf("can't read a %T", src)
+}
+
+type nzSelfRow struct {
+	ID    int64
+	Picky nzPicky   `orm:"picky,type:text"`
+	Tags  nzTags    `orm:"tags,type:text"`
+	Mood  nzUnknown `orm:"mood,type:text"`
+}
+
+func (nzSelfRow) TableName() string { return "nz_self_rows" }
+
+// TestNullAsZeroScanner: with the option a NULL in the column of a type whose Scan
+// refuses it is the zero value; one whose Scan takes it decides. Without the option
+// the error of Scan fails the read.
+func TestNullAsZeroScanner(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			dropTables(t, b.db, "nz_self_rows")
+			t.Cleanup(func() { dropTables(t, b.db, "nz_self_rows") })
+			db := liteorm.New(b.db.Querier(), b.db.Dialect(), liteorm.WithNullAsZero(true))
+			if err := orm.AutoMigrate[nzSelfRow](ctx, db); err != nil {
+				t.Fatal(err)
+			}
+			set := nzSelfRow{Picky: nzPicky{"a"}, Tags: nzTags{"b", "c"}, Mood: "fine"}
+			if err := orm.NewRepo[nzSelfRow](db).Create(ctx, &set); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(ctx, "INSERT INTO nz_self_rows (picky) VALUES (NULL)"); err != nil {
+				t.Fatal(err)
+			}
+			got, err := query.Select[nzSelfRow](db).OrderBy(query.Asc(query.Col[int64]("id"))).All(ctx)
+			if want := []nzSelfRow{set, {ID: 2, Mood: "unknown"}}; err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("All: %+v, %v; want %+v", got, err, want)
+			}
+			if _, err := query.Select[nzSelfRow](b.db).All(ctx); err == nil || !strings.Contains(err.Error(), "can't read a <nil>") {
+				t.Errorf("without the option: %v", err)
 			}
 		})
 	}
