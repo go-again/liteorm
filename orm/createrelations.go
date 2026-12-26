@@ -117,6 +117,17 @@ type graphRow struct {
 	path  string // where it is, such as Flag.Segments[1]
 	owner *graphRow
 	rel   *Relation
+	// stored is a copy of rv as the insert left it, once an After hook had the row to change.
+	stored reflect.Value
+}
+
+// key returns the field f of the row, as it is stored once the row is inserted. It is zero
+// when f sits in a nil embedded pointer.
+func (r *graphRow) key(f *Field) reflect.Value {
+	if r.stored.IsValid() {
+		return fieldOrZero(r.stored, f.Index)
+	}
+	return fieldOrZero(r.rv, f.Index)
 }
 
 // graphLink is the junction rows of one many-to-many field.
@@ -259,17 +270,16 @@ func (g *graphInsert) checkRow(row *graphRow) error {
 	return nil
 }
 
-// ownerKey is the key of owner that the relation rel refers to, zero when it sits in a
-// nil embedded pointer.
+// ownerKey is the key of owner that the relation rel refers to.
 func ownerKey(owner *graphRow, rel *Relation) reflect.Value {
-	return fieldOrZero(owner.rv, owner.s.fieldByColumn(rel.OwnerKey).Index)
+	return owner.key(owner.s.fieldByColumn(rel.OwnerKey))
 }
 
 // insert writes the rows level by level, reading the relation fields of each after its
 // hooks have run, and then the junction rows.
 func (g *graphInsert) insert(ctx context.Context) error {
 	var links []*graphLink
-	queued := map[structID]bool{idOf(g.root.rv): true}
+	queued := map[structID]*graphRow{idOf(g.root.rv): g.root}
 	for queue := []*graphRow{g.root}; len(queue) > 0; {
 		for _, row := range queue {
 			if err := g.insertRow(ctx, row); err != nil {
@@ -298,13 +308,13 @@ func (g *graphInsert) insert(ctx context.Context) error {
 					link.s = child.s
 					id := idOf(rv)
 					if rel.Kind != RelManyToMany {
-						if queued[id] {
+						if queued[id] != nil {
 							return g.errTwice(child)
 						}
-					} else if queued[id] || g.owned[id] || !unsaved(rv, child.s) {
+					} else if queued[id] != nil || g.owned[id] || !unsaved(rv, child.s) {
 						continue // inserted in its own place, or there already
 					}
-					queued[id] = true
+					queued[id] = child
 					next = append(next, child)
 				}
 				if rel.Kind == RelManyToMany {
@@ -349,6 +359,10 @@ func (g *graphInsert) insertRow(ctx context.Context, row *graphRow) error {
 	if _, err := insertRow(ctx, g.sess, row.s, row.rv, w, upsert{}); err != nil {
 		return fail(err)
 	}
+	if hooks[hookAfterCreate].event != nil || hooks[hookAfterSave].event != nil {
+		row.stored = reflect.New(row.s.Type).Elem()
+		row.stored.Set(row.rv)
+	}
 	if err := syncSearchUpsert(ctx, g.sess, row.rv, rowWrite{columns: row.cols}, func() error {
 		for _, k := range []hookKind{hookAfterCreate, hookAfterSave} {
 			if err := hooks[k].run(ctx, g.sess, row.rv, row.cols); err != nil {
@@ -388,19 +402,21 @@ func (g *graphInsert) setOwner(row *graphRow) error {
 
 // link checks that the targets of l this call didn't insert exist, and inserts the
 // junction rows.
-func (g *graphInsert) link(ctx context.Context, l *graphLink, inserted map[structID]bool) error {
+func (g *graphInsert) link(ctx context.Context, l *graphLink, inserted map[structID]*graphRow) error {
 	keys := make([]any, len(l.targets))
 	key := l.s.fieldByColumn(l.rel.TargetKey)
 	var existing []int
 	for i, rv := range l.targets {
-		fv, err := rv.FieldByIndexErr(key.Index)
-		if err != nil || fv.IsZero() {
+		row := inserted[idOf(rv)]
+		if row == nil {
+			row = &graphRow{rv: rv}
+			existing = append(existing, i)
+		}
+		fv := row.key(key)
+		if fv.IsZero() {
 			return g.errf(l.paths[i], "the join table refers to the %s of the %s, which is zero", key.GoName, l.s.Type.Name())
 		}
 		keys[i] = fv.Interface()
-		if !inserted[idOf(rv)] {
-			existing = append(existing, i)
-		}
 	}
 	if err := g.checkExist(ctx, l, keys, existing); err != nil {
 		return err
