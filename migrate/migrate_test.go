@@ -339,6 +339,7 @@ func TestSplitStatementsDialectSyntax(t *testing.T) {
 		{"array subscript on Postgres", postgres, "SELECT ARRAY['a]'][1]; SELECT (ARRAY[';'])[1]; SELECT 2;",
 			[]string{"SELECT ARRAY['a]'][1]", "SELECT (ARRAY[';'])[1]", "SELECT 2"}},
 		{"bracket identifier on SQL Server", mssql, "SELECT [a;b] FROM t; SELECT 2;", []string{"SELECT [a;b] FROM t", "SELECT 2"}},
+		{"a closing bracket in an identifier", mssql, "SELECT [a]] -- 'b] FROM t; SELECT 2;", []string{"SELECT [a]] -- 'b] FROM t", "SELECT 2"}},
 		{"bracket identifier on SQLite", sqlite, "SELECT [a;b] FROM t; SELECT 2;", []string{"SELECT [a;b] FROM t", "SELECT 2"}},
 		{"GO separates batches on SQL Server", mssql, "CREATE TABLE a (x int)\nGO\nCREATE TABLE b (y int)\n  go  \r\n",
 			[]string{"CREATE TABLE a (x int)", "CREATE TABLE b (y int)"}},

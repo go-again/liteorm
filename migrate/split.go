@@ -509,7 +509,7 @@ func scanString(r []rune, i int, escapes bool, b *strings.Builder) int {
 }
 
 // scanQuotedIdent copies the quoted identifier at r[i] ("…", `…` or […]) to b
-// and returns the position after it.
+// and returns the position after it. The closing quote written twice stands for itself.
 func scanQuotedIdent(r []rune, i int, b *strings.Builder) int {
 	closer := r[i]
 	if closer == '[' {
@@ -520,9 +520,14 @@ func scanQuotedIdent(r []rune, i int, b *strings.Builder) int {
 	for i < len(r) {
 		b.WriteRune(r[i])
 		i++
-		if r[i-1] == closer {
+		if r[i-1] != closer {
+			continue
+		}
+		if i == len(r) || r[i] != closer {
 			break
 		}
+		b.WriteRune(r[i])
+		i++
 	}
 	return i
 }

@@ -115,7 +115,7 @@ func splitReference(sql string, blocks bool, syn syntax) (stmts []piece, body in
 		for i < n {
 			if r[i] == ' ' || r[i] == '\t' || r[i] == '\n' || r[i] == '\r' {
 				i++
-			} else if i+1 < n && r[i] == '-' && r[i+1] == '-' || r[i] == '#' && syn.hashComments {
+			} else if startsLineComment(r, i, syn) {
 				for i < n && r[i] != '\n' {
 					i++
 				}
@@ -152,7 +152,7 @@ func splitReference(sql string, blocks bool, syn syntax) (stmts []piece, body in
 		}
 		from := i
 		switch {
-		case i+1 < n && c == '-' && r[i+1] == '-' || c == '#' && syn.hashComments:
+		case startsLineComment(r, i, syn):
 			for i < n && r[i] != '\n' {
 				i++
 			}
@@ -248,10 +248,14 @@ func splitReference(sql string, blocks bool, syn syntax) (stmts []piece, body in
 			i++
 			for i < n {
 				b.WriteRune(r[i])
-				if r[i] == closer {
-					i++
+				i++
+				if r[i-1] != closer {
+					continue
+				}
+				if i == n || r[i] != closer {
 					break
 				}
+				b.WriteRune(r[i])
 				i++
 			}
 		case c == '$':
