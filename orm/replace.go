@@ -200,7 +200,7 @@ func (a *associationCore) without(targets []reflect.Value, f *Field, keys map[an
 	seen := maps.Clone(keys)
 	var out []reflect.Value
 	for _, t := range targets {
-		k, err := norm(t.FieldByIndex(f.Index))
+		k, err := norm(fieldOrZero(t, f.Index))
 		if err != nil {
 			return nil, err
 		}

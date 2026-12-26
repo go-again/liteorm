@@ -262,12 +262,7 @@ func (g *graphInsert) checkRow(row *graphRow) error {
 // ownerKey is the key of owner that the relation rel refers to, zero when it sits in a
 // nil embedded pointer.
 func ownerKey(owner *graphRow, rel *Relation) reflect.Value {
-	f := owner.s.fieldByColumn(rel.OwnerKey)
-	fv, err := owner.rv.FieldByIndexErr(f.Index)
-	if err != nil {
-		return reflect.Zero(owner.s.Type.FieldByIndex(f.Index).Type)
-	}
-	return fv
+	return fieldOrZero(owner.rv, owner.s.fieldByColumn(rel.OwnerKey).Index)
 }
 
 // insert writes the rows level by level, reading the relation fields of each after its

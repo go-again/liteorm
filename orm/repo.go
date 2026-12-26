@@ -320,6 +320,16 @@ func allocFieldByIndex(v reflect.Value, index []int) reflect.Value {
 	return v
 }
 
+// fieldOrZero is reflect.Value.FieldByIndex that returns the zero value of a field in a nil
+// embedded pointer.
+func fieldOrZero(v reflect.Value, index []int) reflect.Value {
+	fv, err := v.FieldByIndexErr(index)
+	if err != nil {
+		return reflect.Zero(v.Type().FieldByIndex(index).Type)
+	}
+	return fv
+}
+
 // isZeroStamp reports whether fv, a time or integer field, holds no stamp yet.
 func isZeroStamp(fv reflect.Value) bool {
 	if scan.HoldsTime(fv.Type()) {

@@ -126,7 +126,7 @@ func (a *associationCore) ownerKeyVal(op string) (any, error) {
 		return nil, nilOwner(a.on(op), a.ps.Type)
 	}
 	f := a.ps.fieldByColumn(a.rel.OwnerKey)
-	return a.owner.FieldByIndex(f.Index).Interface(), nil
+	return fieldOrZero(a.owner, f.Index).Interface(), nil
 }
 
 // on names op on this association for an error: "Append on User.Posts".
@@ -145,7 +145,7 @@ func (a *associationCore) targetPKValues(op string, targets []reflect.Value) ([]
 		if !t.IsValid() {
 			return nil, nilTarget(a.on(op), i, a.cs.Type)
 		}
-		vals[i] = t.FieldByIndex(a.cs.PK.Index).Interface()
+		vals[i] = fieldOrZero(t, a.cs.PK.Index).Interface()
 	}
 	return vals, nil
 }
@@ -185,7 +185,7 @@ func linkOwnerKey(op string, kf *Field, p reflect.Type, owner reflect.Value) (an
 	if !owner.IsValid() {
 		return nil, nilOwner(op, p)
 	}
-	fv := owner.FieldByIndex(kf.Index)
+	fv := fieldOrZero(owner, kf.Index)
 	if fv.IsZero() {
 		return nil, fmt.Errorf("orm: %s: the owner has a zero key %q; create it before linking to it", op, kf.Column)
 	}
@@ -201,7 +201,7 @@ func linkKeys(op string, kf *Field, c reflect.Type, targets []reflect.Value) ([]
 		if !t.IsValid() {
 			return nil, nilTarget(op, i, c)
 		}
-		fv := t.FieldByIndex(kf.Index)
+		fv := fieldOrZero(t, kf.Index)
 		if fv.IsZero() {
 			return nil, fmt.Errorf("orm: %s: target %d has a zero key %q; create it before linking it", op, i, kf.Column)
 		}
@@ -237,7 +237,7 @@ func (a *associationCore) setTargets(op string, target reflect.Value, cols []sql
 		if f == nil {
 			continue
 		}
-		if err := assignKey(target.FieldByIndex(f.Index), reflect.ValueOf(c.Arg)); err != nil {
+		if err := assignKey(allocFieldByIndex(target, f.Index), reflect.ValueOf(c.Arg)); err != nil {
 			return fmt.Errorf("orm: %s: field %s: %w", a.on(op), f.GoName, err)
 		}
 	}
@@ -249,7 +249,11 @@ func (a *associationCore) setTargets(op string, target reflect.Value, cols []sql
 func (a *associationCore) copyLink(target, row reflect.Value) {
 	for _, c := range a.linkColumns(nil) {
 		if f := a.cs.fieldByColumn(c.Column); f != nil {
-			target.FieldByIndex(f.Index).Set(row.FieldByIndex(f.Index))
+			v := fieldOrZero(row, f.Index)
+			if _, err := target.FieldByIndexErr(f.Index); err != nil && v.IsZero() {
+				continue // in a nil embedded pointer, which reads as zero
+			}
+			allocFieldByIndex(target, f.Index).Set(v)
 		}
 	}
 }
@@ -487,7 +491,7 @@ func (a *associationCore) targetIDs(targets []reflect.Value) (ids []any, distinc
 	seen := map[any]bool{}
 	ids = make([]any, len(targets))
 	for i, t := range targets {
-		if ids[i], err = norm(t.FieldByIndex(a.cs.PK.Index)); err != nil {
+		if ids[i], err = norm(fieldOrZero(t, a.cs.PK.Index)); err != nil {
 			return nil, 0, err
 		}
 		seen[ids[i]] = true
@@ -521,7 +525,7 @@ func (a *associationCore) linksOf(ctx context.Context, sess liteorm.Session, pks
 		}
 		for i := range got.Len() {
 			row := got.Index(i)
-			id, err := norm(row.FieldByIndex(a.cs.PK.Index))
+			id, err := norm(fieldOrZero(row, a.cs.PK.Index))
 			if err != nil {
 				return nil, err
 			}

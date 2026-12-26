@@ -361,9 +361,9 @@ func detach(ctx context.Context, sess liteorm.Session, field string, ends linkEn
 	}
 	keys := make([]any, len(ends.targets))
 	for i, tgt := range ends.targets {
-		keys[i] = tgt.FieldByIndex(tkField.Index).Interface()
+		keys[i] = fieldOrZero(tgt, tkField.Index).Interface()
 	}
-	owners, keys, err := storedLink(d, rel, ends.p, ends.c, ends.owner.FieldByIndex(okField.Index).Interface(), keys)
+	owners, keys, err := storedLink(d, rel, ends.p, ends.c, fieldOrZero(ends.owner, okField.Index).Interface(), keys)
 	if err != nil {
 		return err
 	}
