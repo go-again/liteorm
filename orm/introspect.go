@@ -625,7 +625,7 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 // GenerateMigration computes the diff for T and returns reviewable up/down SQL —
 // it does NOT execute anything (the two-track model: additive changes auto-apply
 // via AutoMigrate; destructive ones are emitted here for review). Added columns
-// become ADD/DROP; removed columns become a commented destructive DROP, and a type
+// become ADD/DROP; removed columns become a commented destructive DROP at the end, and a type
 // change a commented ALTER that keeps the rest of the live column's definition. Added
 // indexes become CREATE/DROP INDEX; a superseded live index becomes DROP of the
 // live index plus CREATE of the model's (one ALTER TABLE on a dialect with
@@ -663,6 +663,10 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 	if err != nil {
 		return "", "", err
 	}
+	drops, err := dropColumnSteps(ctx, sess, s, ch)
+	if err != nil {
+		return "", "", err
+	}
 	declared, err := declaredForeignKeys(ctx, sess, s)
 	if err != nil {
 		return "", "", err
@@ -679,7 +683,7 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 		}
 		fks = append(fks, migrationStep{up: commentLine(f.String() + "; " + do)})
 	}
-	up, down = renderMigration(slices.Concat(cols, idx, fks))
+	up, down = renderMigration(slices.Concat(cols, idx, drops, fks))
 	return up, down, nil
 }
 
@@ -741,9 +745,8 @@ func renderMigration(steps []migrationStep) (up, down string) {
 	return strings.Join(ups, "\n"), strings.Join(downs, "\n")
 }
 
-// columnSteps renders the column changes of ch: added columns (or a note when
-// one would duplicate a live column under its other naming), then removed
-// columns, then type changes.
+// columnSteps renders the added columns of ch (or a note when one would duplicate a
+// live column under its other naming), then the type changes.
 func columnSteps(ctx context.Context, sess liteorm.Session, s *Schema, ch Changes) ([]migrationStep, error) {
 	d := sess.Dialect()
 	var steps []migrationStep
@@ -766,13 +769,7 @@ func columnSteps(ctx context.Context, sess liteorm.Session, s *Schema, ch Change
 		}
 		steps = append(steps, migrationStep{
 			up:   addColumnSQL(s.Table, typed.fieldByColumn(f.Column), d) + ";",
-			down: dropColumnSQL(s.Table, f.Column, d) + ";",
-		})
-	}
-	for _, c := range ch.Removed {
-		steps = append(steps, migrationStep{
-			up:   commentLine(destructiveNote + dropColumnSQL(s.Table, c.Name, d) + ";"),
-			down: commentLine("restore column " + c.Name + " (" + c.Type + ") manually"),
+			down: dropColumnSQL(s.Table, f.Column, f.HasDefault, d) + ";",
 		})
 	}
 	for _, cc := range ch.Changed {
@@ -783,6 +780,30 @@ func columnSteps(ctx context.Context, sess liteorm.Session, s *Schema, ch Change
 		steps = append(steps, migrationStep{
 			up:   commentLine("reviewable type change (" + cc.From + " -> " + cc.To + "): " + change),
 			down: commentLine(undo),
+		})
+	}
+	return steps, nil
+}
+
+// dropColumnSteps renders the removed columns of ch. They go after the index changes: most
+// servers refuse to drop a column that an index has, and the others drop the index with it.
+func dropColumnSteps(ctx context.Context, sess liteorm.Session, s *Schema, ch Changes) ([]migrationStep, error) {
+	d := sess.Dialect()
+	hasDefault := map[string]bool{}
+	if _, ok := d.(defaultDropper); ok && len(ch.Removed) > 0 {
+		cols, err := IntrospectColumnsFull(ctx, sess, s.Table)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range cols {
+			hasDefault[c.Name] = c.Default != nil
+		}
+	}
+	var steps []migrationStep
+	for _, c := range ch.Removed {
+		steps = append(steps, migrationStep{
+			up:   commentLine(destructiveNote + dropColumnSQL(s.Table, c.Name, hasDefault[c.Name], d) + ";"),
+			down: commentLine("restore column " + c.Name + " (" + c.Type + ") manually"),
 		})
 	}
 	return steps, nil
@@ -956,8 +977,18 @@ func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 	return b.String()
 }
 
-func dropColumnSQL(table, col string, d dialect.Dialect) string {
+// defaultDropper is implemented by a dialect that refuses to drop a column with a default.
+type defaultDropper interface {
+	// DropDefaultSQL returns the statement that drops the column's default first.
+	DropDefaultSQL(table, column string) string
+}
+
+func dropColumnSQL(table, col string, hasDefault bool, d dialect.Dialect) string {
 	var b strings.Builder
+	if dd, ok := d.(defaultDropper); ok && hasDefault {
+		b.WriteString(dd.DropDefaultSQL(table, col))
+		b.WriteString("; ")
+	}
 	b.WriteString("ALTER TABLE ")
 	b.Write(d.QuoteIdent(nil, table))
 	b.WriteString(" DROP COLUMN ")
