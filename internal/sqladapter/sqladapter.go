@@ -21,6 +21,7 @@ import (
 	"liteorm.org/internal/pinned"
 	"liteorm.org/internal/savepoint"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/typedarg"
 	"liteorm.org/internal/unsupported"
 )
 
@@ -57,6 +58,11 @@ type Config struct {
 	// depends on its place in the statement. Like Args, it must not modify the
 	// slice.
 	ArgsFor func(query string, args []any) []any
+	// HoldsTime, when set, reports whether a column of the database gives t back as it is
+	// written. An argument it reports false for is refused with
+	// liteorm.ErrInvalidArgument. mark has the marks of the argument, and t is its wall
+	// clock where it is marked as one.
+	HoldsTime func(t time.Time, mark typedarg.Arg) bool
 	// ReadTime, when set, returns the function that converts each time.Time read
 	// from a column of a database type, named as sql.ColumnType.DatabaseTypeName
 	// does, or nil to read the driver's value. It is asked once per column of a
@@ -156,19 +162,25 @@ type runner struct {
 	args     func([]any) []any
 	argsFor  func(string, []any) []any
 	native   func(driver.Valuer) bool
+	holds    func(time.Time, typedarg.Arg) bool
 	readTime func(string) func(time.Time) time.Time
 	textTime func(string, bool) (time.Time, bool)
 	feats    dialect.Feature
 }
 
 func newRunner(x sqlQuerier, cfg Config) runner {
-	return runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, readTime: cfg.ReadTime, textTime: cfg.TextTime, feats: cfg.Dialect.Features()}
+	return runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, holds: cfg.HoldsTime, readTime: cfg.ReadTime, textTime: cfg.TextTime, feats: cfg.Dialect.Features()}
 }
 
 func (r runner) bind(query string, args []any) ([]any, error) {
 	args, err := invalidarg.Resolve(args, r.native)
 	if err != nil || len(args) == 0 {
 		return args, err
+	}
+	if r.holds != nil {
+		if err := refuseTimes(args, r.holds); err != nil {
+			return nil, err
+		}
 	}
 	if r.args != nil {
 		args = r.args(args)

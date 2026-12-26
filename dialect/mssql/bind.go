@@ -156,6 +156,20 @@ func (z *zone) bindTime(t time.Time, mark typedarg.Arg, compared func() bool) an
 	return t
 }
 
+// holds reports whether a column stores t as it is: with a year from 1 to 9999. The driver
+// moves any other time to the nearest one in these years, or to another day. That gives a
+// comparison the right rows, but is not to be stored. A time of day goes without its year, and
+// time.Parse gives one the year 0.
+func (z *zone) holds(t time.Time, mark typedarg.Arg) bool {
+	if mark.Role != typedarg.Written || mark.Kind == typedarg.TimeOfDay {
+		return true
+	}
+	if !mark.WallClock {
+		t = z.in(t)
+	}
+	return t.Year() >= 1 && t.Year() <= 9999
+}
+
 // bindWallClock returns what the driver gets for t, the date and time of day a
 // column of kind k stores, read in UTC: a type without an offset.
 func bindWallClock(t time.Time, k typedarg.Kind) any {

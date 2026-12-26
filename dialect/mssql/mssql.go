@@ -92,6 +92,7 @@ func newPool(db *sql.DB) *pool {
 		Normalize:      normalizeError,
 		Check:          checkTx,
 		ArgsFor:        z.bind,
+		HoldsTime:      z.holds,
 		ReadTime:       z.readTime,
 		Native:         nativeValuer,
 		ResetIsolation: resetIsolation,

@@ -24,6 +24,7 @@ import (
 	"liteorm.org/internal/sqladapter"
 	"liteorm.org/internal/sqlerr"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/typedarg"
 	"liteorm.org/internal/unsupported"
 )
 
@@ -483,7 +484,7 @@ func newConn(g *gosqlite.DB, zone textZone) *conn {
 // ReadOnly transaction begins through beginLocal, and every time.Time argument is bound in
 // UTC (see Open).
 func localConfig(zone textZone) sqladapter.Config {
-	cfg := sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Args: bindTimes, TextTime: zone.read, Native: sqladapter.KeepMarks, Ended: txEnded, Volatile: inMemory}
+	cfg := sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Args: bindTimes, HoldsTime: holdsTime, TextTime: zone.read, Native: sqladapter.KeepMarks, Ended: txEnded, Volatile: inMemory}
 	cfg.Begin = func(ctx context.Context, src sqladapter.TxBeginner, opts liteorm.TxOptions) (liteorm.Tx, error) {
 		return beginLocal(ctx, src, cfg, opts)
 	}
@@ -515,6 +516,13 @@ func txEnded(ctx context.Context, tx *sql.Tx) bool {
 // bindTimes binds every time.Time in UTC, and a wall clock (a value of a field
 // with a tz option) as text without a zone: the driver would write one into it.
 func bindTimes(args []any) []any { return sqladapter.UTCTimes(sqladapter.WallClockText(args)) }
+
+// holdsTime reports whether SQLite can store t as text that reads back and sorts as a time:
+// with a year of four digits.
+func holdsTime(t time.Time, _ typedarg.Arg) bool {
+	year := t.UTC().Year()
+	return year >= 0 && year <= 9999
+}
 
 // beginLocal begins a transaction on src, the pool or a pinned connection. A
 // ReadOnly transaction refuses writes (see beginReadOnly); on the pool it holds
