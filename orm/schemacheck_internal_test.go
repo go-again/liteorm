@@ -111,3 +111,74 @@ func TestSchemaErrorIsNotCached(t *testing.T) {
 		t.Errorf("tags column Go type = %q, want the codec's text storage %q", got, "string")
 	}
 }
+
+type rnCountry struct {
+	ID   int64
+	Name string
+}
+
+type rnAddress struct {
+	CountryID int64
+	Country   *rnCountry
+}
+
+type rnPlainAddress struct {
+	CountryID int64
+	Country   *rnCountry `orm:"-"`
+}
+
+type rnTwoAddresses struct {
+	ID       int64
+	Postal   rnAddress `orm:"embedded,embeddedprefix:postal_"`
+	Visiting rnAddress `orm:"embedded,embeddedprefix:visiting_"`
+}
+
+type rnBeside struct {
+	ID        int64
+	CountryID int64
+	Country   *rnCountry
+	Postal    rnAddress `orm:"embedded,embeddedprefix:postal_"`
+}
+
+type rnPromoted struct {
+	ID        int64
+	rnAddress `orm:"embeddedprefix:own_"`
+	Postal    rnAddress `orm:"embedded,embeddedprefix:postal_"`
+}
+
+type rnRenamed struct {
+	ID              int64
+	Postal          rnPlainAddress `orm:"embedded,embeddedprefix:postal_"`
+	Visiting        rnPlainAddress `orm:"embedded,embeddedprefix:visiting_"`
+	PostalCountry   *rnCountry     `orm:"fk:postal_country_id"`
+	VisitingCountry *rnCountry     `orm:"fk:visiting_country_id"`
+}
+
+// A relation is found by its field name, which is that of the field Go gives the name to,
+// or of the least nested one; two that are equally near are an error naming both.
+func TestRelationsOfOneName(t *testing.T) {
+	for _, tc := range []struct {
+		typ      reflect.Type
+		relation string
+		key, err string
+	}{
+		{reflect.TypeFor[rnTwoAddresses](), "Country", "", "relations Postal.Country and Visiting.Country have one name"},
+		{reflect.TypeFor[rnBeside](), "Country", "country_id", ""},
+		{reflect.TypeFor[rnPromoted](), "Country", "own_country_id", ""},
+		{reflect.TypeFor[rnRenamed](), "PostalCountry", "postal_country_id", ""},
+		{reflect.TypeFor[rnRenamed](), "VisitingCountry", "visiting_country_id", ""},
+	} {
+		s, err := SchemaOfType(tc.typ)
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("%s: %v; want an error with %q", tc.typ.Name(), err, tc.err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", tc.typ.Name(), err)
+		} else if got := s.Relations[tc.relation].OwnerKey; got != tc.key {
+			t.Errorf("%s.%s joins on %q, want %q", tc.typ.Name(), tc.relation, got, tc.key)
+		}
+	}
+}

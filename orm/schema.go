@@ -10,6 +10,7 @@
 package orm
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"reflect"
@@ -594,9 +595,29 @@ func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 			return err
 		}
 		s.relations = append(s.relations, rel)
+		if other := s.Relations[sf.Name]; other != nil {
+			switch c := cmp.Compare(nesting(s.Type, idx), nesting(s.Type, other.Index)); {
+			case c == 0:
+				return fmt.Errorf("orm: model %s: relations %s and %s have one name, by which a relation is found; declare them on %s under two names, each with its fk:, and tag the embedded field \"-\"",
+					s.Type.Name(), fieldPath(s.Type, other.Index), fieldPath(s.Type, idx), s.Type.Name())
+			case c > 0:
+				continue
+			}
+		}
 		s.Relations[sf.Name] = rel
 	}
 	return nil
+}
+
+// nesting ranks the field of t at index by how near its bare name is to t: by its depth, and
+// after every field that Go promotes for one in a named embed, which needs a path.
+func nesting(t reflect.Type, index []int) int {
+	for i := 1; i < len(index); i++ {
+		if !t.FieldByIndex(index[:i]).Anonymous {
+			return len(index) + 1<<16
+		}
+	}
+	return len(index)
 }
 
 func tableName(t reflect.Type) string { return scan.TableNameOf(t) }
