@@ -142,7 +142,7 @@ func (c *cond) tooWide(s *schema) bool {
 // target is a database to run sequences on.
 type target struct {
 	traits traits
-	open   func(ctx context.Context, clock func() time.Time) (*liteorm.DB, error)
+	open   func(ctx context.Context, clock func() time.Time, more ...liteorm.Option) (*liteorm.DB, error)
 }
 
 // failure is a difference between the database and the model in memory.
@@ -471,9 +471,9 @@ func (f *failure) program(backend string, ops []*op) string {
 
 func targets(t *testing.T) []*target {
 	dir := t.TempDir()
-	sqliteFeatures := traits{name: "sqlite", likeFoldsCase: true, batchKeys: true}
-	out := []*target{{traits: sqliteFeatures, open: func(ctx context.Context, clock func() time.Time) (*liteorm.DB, error) {
-		return sqlite.Open(ctx, filepath.Join(dir, "random.db"), liteorm.WithClock(clock))
+	sqliteFeatures := traits{name: "sqlite", noRetype: true, likeFoldsCase: true, batchKeys: true}
+	out := []*target{{traits: sqliteFeatures, open: func(ctx context.Context, clock func() time.Time, more ...liteorm.Option) (*liteorm.DB, error) {
+		return sqlite.Open(ctx, filepath.Join(dir, "random.db"), append(more, liteorm.WithClock(clock))...)
 	}}}
 	name := os.Getenv("LITEORM_RANDOM_DB")
 	if name == "" {
@@ -487,7 +487,7 @@ func targets(t *testing.T) []*target {
 		if only := os.Getenv("LITEORM_RANDOM_BACKEND"); dsn == "" || only != "" && only != tr.name {
 			return
 		}
-		out = append(out, &target{traits: tr, open: func(ctx context.Context, clock func() time.Time) (*liteorm.DB, error) {
+		out = append(out, &target{traits: tr, open: func(ctx context.Context, clock func() time.Time, more ...liteorm.Option) (*liteorm.DB, error) {
 			admin, err := open(ctx, dsn)
 			if err != nil {
 				return nil, err
@@ -498,7 +498,7 @@ func targets(t *testing.T) []*target {
 					return nil, err
 				}
 			}
-			return open(ctx, replace(dsn), liteorm.WithClock(clock))
+			return open(ctx, replace(dsn), append(more, liteorm.WithClock(clock))...)
 		}})
 	}
 	// The databases compare text by its bytes, as Go does.

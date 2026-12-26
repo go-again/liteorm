@@ -135,13 +135,14 @@ func (s *schema) addFields(t reflect.Type, index []int, path, prefix string, uni
 		}
 		if d, ok := opts["default"]; ok {
 			c.hasDef = true
-			c.def = parseDefault(c.kind, strings.Trim(d, "'"))
+			c.def = parseDefault(c.kind, strings.ReplaceAll(strings.Trim(d, "'"), "''", "'"))
 		}
 		s.cols = append(s.cols, c)
 		if has("unique") {
 			unique(len(s.cols)-1, "")
 		}
 		if v, ok := opts["uniqueindex"]; ok {
+			v, _, _ = strings.Cut(v, ":")
 			unique(len(s.cols)-1, v)
 		}
 	}
@@ -168,6 +169,14 @@ func parseDefault(k kind, s string) val {
 		return s == "1" || s == "true"
 	case kindString:
 		return s
+	case kindUint:
+		n, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			panic(err)
+		}
+		return n
+	case kindTime:
+		return anything{} // the time of the server
 	}
 	panic(fmt.Sprintf("a default for kind %d", k))
 }

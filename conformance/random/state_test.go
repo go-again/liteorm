@@ -24,6 +24,7 @@ type traits struct {
 	fullUnique    bool // a unique index covers the rows deleted softly too (MariaDB)
 	typedParams   bool // a parameter has the type of its column, and a number that doesn't fit is an error (Postgres)
 	noSelfQuery   bool // a write takes no subquery on the table it writes (MySQL)
+	noRetype      bool // the type of a column can't be changed in place, nor one be added with the time as its default (SQLite)
 }
 
 func (t *traits) compare(a, b val) int {
