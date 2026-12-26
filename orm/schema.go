@@ -77,7 +77,8 @@ type Field struct {
 	// omitzero:false. On the auto-increment primary key it needs no default: the
 	// database assigns the key when the field is zero, and an insert writes a key
 	// that is set. A key without a db, orm or gorm tag has it when another column of
-	// the model has a gorm tag, and an auto-increment part of a composite key always. It is never set on any other column without a default.
+	// the model has a gorm tag, and an auto-increment column that is only a part of the
+	// key, or outside it, always. It is never set on any other column without a default.
 	OmitZero   bool
 	SoftDelete bool   // the column is the model's soft-delete timestamp: a soft_delete option, or a gorm.DeletedAt
 	AutoCreate bool   // set to now() on Create when zero (autocreatetime)
@@ -88,9 +89,8 @@ type Field struct {
 	// that is not Readable at its zero value; filters on it stay valid. Creatable:
 	// inserts (Create, CreateInBatches, Upsert, UpsertInBatches, the insert of
 	// Save and FirstOrCreate) write it; Updatable: updates write it. Writable is
-	// Creatable || Updatable. CreateColumns also leaves out an auto-increment column
-	// without OmitZero, and UpdateColumns every auto-increment and primary-key
-	// column, whatever these say.
+	// Creatable || Updatable. CreateColumns also leaves out an auto-increment key
+	// without OmitZero, and UpdateColumns every primary-key column, whatever these say.
 	Readable    bool
 	Creatable   bool
 	Updatable   bool
@@ -184,6 +184,10 @@ type Schema struct {
 	// generatedPart is the field of a composite key that the database generates when an
 	// insert doesn't set it, or nil.
 	generatedPart *Field
+
+	// counters are the auto-increment fields that are only a part of the key, or outside it.
+	// An insert writes one that is set, and leaves it to the database otherwise.
+	counters []*Field
 	// relations are the associations of Relations in declaration order.
 	relations []*Relation
 	// unstorable are the fields that only some backends store as they are; see
@@ -217,9 +221,8 @@ func (s *Schema) generatedKey() *Field {
 }
 
 // CreateColumns returns the columns an insert writes: every writable field that
-// is not auto-increment and not update-only. An auto-increment key with OmitZero is
-// among them, since an insert writes it when it is set, and so is an auto-increment part
-// of a composite key. Read-only fields (orm
+// is no auto-increment key and not update-only. An auto-increment column with OmitZero is
+// among them, since an insert writes it when it is set. Read-only fields (orm
 // "readonly", gorm "->" or "<-:false") and gorm update-only fields ("<-:update") are
 // left out.
 func (s *Schema) CreateColumns() []string {
@@ -227,11 +230,13 @@ func (s *Schema) CreateColumns() []string {
 }
 
 // UpdateColumns returns the columns an update writes: every writable field that
-// is not auto-increment, not a primary key and not create-only. Read-only fields
+// is not a primary key and not create-only. Read-only fields
 // (orm "readonly", gorm "->" or "<-:false") and gorm create-only fields
-// ("<-:create") are left out.
+// ("<-:create") are left out. An auto-increment column is among them; an update of a whole
+// model leaves it as it is when its field isn't set, and always on SQL Server, which
+// refuses to change it.
 func (s *Schema) UpdateColumns() []string {
-	return s.writeColumns(func(f *Field) bool { return !f.AutoIncrement && !f.PrimaryKey && f.Updatable })
+	return s.writeColumns(func(f *Field) bool { return !f.PrimaryKey && f.Updatable })
 }
 
 // writeColumns returns the writable columns whose field satisfies keep, in
@@ -313,11 +318,8 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 		// when it isn't set.
 		for _, pk := range s.PKs {
 			if pk.autoAsked {
-				if s.generatedPart != nil {
-					return nil, fmt.Errorf("orm: model %s: %w", t.Name(), scan.TwoGeneratedKeys(s.generatedPart.Column, pk.Column))
-				}
-				s.generatedPart = pk
-				pk.OmitZero, pk.zeroDefault = true, zeroDefault{}
+				s.generatedPart = cmp.Or(s.generatedPart, pk)
+				s.counters = append(s.counters, pk)
 				continue
 			}
 			if pk.AutoIncrement && pk.OmitZero {
@@ -329,6 +331,14 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 			pk.AutoIncrement = false
 			pk.dialField.AutoIncrement = false
 		}
+	}
+	for _, f := range s.Fields {
+		if f.AutoIncrement && !f.PrimaryKey {
+			s.counters = append(s.counters, f)
+		}
+	}
+	for _, f := range s.counters {
+		f.OmitZero, f.zeroDefault = true, zeroDefault{}
 	}
 	if err := walkRelations(t, nil, s); err != nil {
 		return nil, err

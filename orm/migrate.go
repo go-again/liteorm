@@ -1196,7 +1196,7 @@ func unmatchedIndexes(ctx context.Context, sess liteorm.Session, s *Schema, uncl
 			if fkCols[strings.ToLower(l.Columns[0])] {
 				continue
 			}
-			if needsKeyIndex(sess.Dialect(), s) && len(l.Columns) == 1 && strings.EqualFold(l.Columns[0], s.generatedPart.Column) {
+			if f := indexedCounter(sess.Dialect(), s); f != nil && len(l.Columns) == 1 && strings.EqualFold(l.Columns[0], f.Column) {
 				continue
 			}
 		}
@@ -1238,11 +1238,19 @@ func foreignKeyColumns(ctx context.Context, sess liteorm.Session, table string) 
 	return out, rows.Err()
 }
 
-// needsKeyIndex reports whether a table of s needs an index of its own for the generated part
-// of its composite key: d wants such a column first in some index, and it isn't in the key.
-func needsKeyIndex(d dialect.Dialect, s *Schema) bool {
+// indexedCounter returns the auto-increment field of s for which its table needs an index of
+// its own, or nil: d wants such a column first in some index, and it isn't in the key.
+func indexedCounter(d dialect.Dialect, s *Schema) *Field {
 	leads, ok := d.(interface{ AutoIncrementLeadsIndex() bool })
-	return ok && leads.AutoIncrementLeadsIndex() && s.generatedPart != nil && s.generatedPart != s.PKs[0]
+	if !ok || !leads.AutoIncrementLeadsIndex() {
+		return nil
+	}
+	for _, f := range s.counters {
+		if !f.NoMigrate && (len(s.PKs) == 0 || f != s.PKs[0]) {
+			return f
+		}
+	}
+	return nil
 }
 
 func createTableSQL(s *Schema, d dialect.Dialect, fks []foreignKey) string {
@@ -1275,9 +1283,9 @@ func createTableSQL(s *Schema, d dialect.Dialect, fks []foreignKey) string {
 		}
 		b.WriteByte(')')
 	}
-	if needsKeyIndex(d, s) {
+	if f := indexedCounter(d, s); f != nil {
 		b.WriteString(",\n  INDEX (") // named by the server, so that it takes no model index's name
-		b.Write(d.QuoteIdent(nil, s.generatedPart.Column))
+		b.Write(d.QuoteIdent(nil, f.Column))
 		b.WriteByte(')')
 	}
 	for _, fk := range fks {
@@ -1307,7 +1315,7 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 		if pk {
 			b.WriteString(" PRIMARY KEY")
 		}
-		if auto != "" && (pk || !f.PrimaryKey) { // it can't generate a part of a key
+		if auto != "" && pk { // it generates nothing but the key
 			b.WriteByte(' ')
 			b.WriteString(auto)
 		}

@@ -119,7 +119,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `-` (first token) | skip this field — not a column, an embed or an association |
 | **Keys** ([conventions](conventions.md#primary-keys-and-auto-increment), [composite keys](composite-keys.md)) | |
 | `pk` (or `primarykey`) | primary key; on several fields, a composite one |
-| `autoincrement` (or `auto`) | auto-increment the key |
+| `autoincrement` (or `auto`) | the database counts the column up: the key, a part of one, or [another column](conventions.md#a-counter-outside-the-key) |
 | `noauto` | suppress the auto-increment a bare integer PK gets by convention |
 | **Column definition** ([indexes & constraints](indexes-constraints.md)) | |
 | `type:T` | explicit SQL column type, overriding the [dialect default](../reference/dialects.md#column-types). On SQL Server it also decides how values are bound: declare `datetime`, `smalldatetime`, `date`, `time`, `datetimeoffset`, `varchar(n)`, `char(n)` or `text` for a column of that type, whether or not `AutoMigrate` created it (see [declared types on SQL Server](../reference/dialects.md#declared-types-on-sql-server)). Three names are kinds of value and not SQL types: `type:bytes`, `type:string` and `type:uint` give the column the type a `[]byte`, a `string` or an unsigned integer field has on each backend (see [a string stored as bytes](#a-string-stored-as-bytes)) |

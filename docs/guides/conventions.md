@@ -49,6 +49,7 @@ A field named `ID` (column `id`) is the primary key by convention. Every single-
 | auto-increment on a key that isn't an integer type | tag it `orm:",pk,autoincrement"` |
 | a caller-assigned integer key (no auto-increment) | tag it `orm:",pk,noauto"` (gorm's `primaryKey;autoIncrement:false` means the same) |
 | a key the database assigns only when you leave it zero | tag it `orm:",pk,omitzero"`; a model with gorm tags means this without the option, see [setting the key of a new row](#setting-the-key-of-a-new-row) |
+| a number the database counts up beside the key | tag that field `orm:",autoincrement"` — see [a counter outside the key](#a-counter-outside-the-key) |
 | a key spanning several columns | tag each field `orm:",pk"` — see [composite keys](composite-keys.md) |
 
 The leading comma matters: the first token of an `orm` tag is always the column name, and a misplaced option such as `orm:"pk,autoincrement"` is rejected (see [the tag grammar](declaring-models.md#the-tag-grammar)).
@@ -86,6 +87,28 @@ So a bare `ID` in a model without gorm tags is never written.
 - An `Upsert` can name the key as its conflict column. When a set key meets a conflict on another column, the row keeps its own key and the struct gets it. A key that isn't auto-increment stays as it is in both (see [upserts](crud.md#save-upsert-and-find-or-create)).
 - **On Postgres a key you set doesn't advance the table's sequence**, so a later generated key can collide with it (`liteorm.ErrUnique`). After writing keys of your own, move the sequence past them: `SELECT setval(pg_get_serial_sequence('user', 'id'), (SELECT MAX(id) FROM "user"))`. SQLite, MySQL, MariaDB and SQL Server continue after the largest key by themselves.
 - On SQL Server the insert runs between `SET IDENTITY_INSERT ... ON` and `OFF` in one batch, which needs the `ALTER` permission on the table. Nothing of the setting is left on the connection, also when the insert fails. The server allows one table at a time, so an insert fails in a session where you switched the setting on for another table yourself.
+
+### A counter outside the key
+
+A field that isn't the key can be `autoincrement` too:
+
+```go
+type Ticket struct {
+	Ref   string `orm:"ref,pk,size:20"`
+	No    int64  `orm:"no,autoincrement"`
+	Title string
+}
+
+err = tickets.Create(ctx, &Ticket{Ref: "a"})         // the database assigns No, and the struct gets it
+err = tickets.Create(ctx, &Ticket{Ref: "b", No: 90}) // stored as 90
+```
+
+- An insert of either front-end stores a value that is set, and leaves 0 (or a nil pointer, or one to 0) to the database. The field gets the value as other [defaults of the server](declaring-models.md#zero-values-and-defaults) do: on MySQL and MariaDB not from a batch, nor from an `Upsert` of the `query` package. To have the database assign every value, tag the field `readonly` as well.
+- `Update` and `Save` write the field when it is set. One that is 0 keeps the row's number, so a struct you build by hand doesn't clear it. `Updates(ctx, &v, "no")` and `Select("no")` write what the field holds, also 0. An `Upsert` without `DoUpdate` follows the rule of `Update`.
+- **SQL Server can't change such a column.** `Update`, `Save` and the default columns of an `Upsert` leave it out there, whatever the field holds, and naming it returns the server's error.
+- **SQLite generates nothing but the primary key.** The column is a plain one there, and an insert whose field isn't set is an error that names the field.
+- MySQL, MariaDB and SQL Server allow one auto-increment column in a table, so there the key can't be one as well: tag an integer key `noauto`. MySQL and MariaDB want an index on the column, which `AutoMigrate` creates with it and `Diff` doesn't report.
+- On a table made without `AutoMigrate`, whose column may be a plain one, a value that is set is stored. One that isn't is an error when the column is `NOT NULL`; a nullable column gets NULL, except on SQLite, where it is an error too.
 
 ## Foreign-key naming
 

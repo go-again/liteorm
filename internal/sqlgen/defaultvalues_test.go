@@ -75,7 +75,8 @@ func TestInsertWritesAutoIncrement(t *testing.T) {
 	} {
 		set := c.ins
 		set.WritesAutoIncrement = true
-		want := "SET IDENTITY_INSERT [t] ON; " + c.want + "; SET IDENTITY_INSERT [t] OFF"
+		const identity = "IF ISNULL(OBJECTPROPERTY(OBJECT_ID(N'[t]'), 'TableHasIdentity'), 1) = 1 SET IDENTITY_INSERT [t] "
+		want := identity + "ON; " + c.want + "; " + identity + "OFF"
 		if q, args, err := set.Build(sqlgen.MSSQL); err != nil || q != want || len(args) != 2 {
 			t.Errorf("%s: Build = %q %v %v, want %q", name, q, args, err, want)
 		}

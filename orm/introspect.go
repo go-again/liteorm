@@ -948,6 +948,12 @@ func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 	b.Write(d.QuoteIdent(nil, f.Column))
 	b.WriteByte(' ')
 	b.WriteString(columnType(f, d))
+	if f.AutoIncrement && !d.Features().Has(dialect.FeatAutoIncrementAfterPrimaryKey) {
+		if auto := d.AutoIncrement(&f.dialField); auto != "" {
+			b.WriteByte(' ')
+			b.WriteString(auto)
+		}
+	}
 	if f.migratesDefault() {
 		b.WriteString(" DEFAULT ")
 		b.WriteString(defaultLiteral(f, d)) // quote string defaults, matching columnDef (the CREATE TABLE path)
@@ -955,6 +961,11 @@ func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 			b.WriteByte(' ')
 			b.WriteString(df.FillDefaultSQL())
 		}
+	}
+	if leads, ok := d.(interface{ AutoIncrementLeadsIndex() bool }); ok && f.AutoIncrement && leads.AutoIncrementLeadsIndex() {
+		b.WriteString(", ADD INDEX (") // the column has to be the first of an index from the start
+		b.Write(d.QuoteIdent(nil, f.Column))
+		b.WriteByte(')')
 	}
 	return b.String()
 }

@@ -8,7 +8,6 @@ import (
 
 	"liteorm.org/codec"
 	"liteorm.org/dialect"
-	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 )
 
@@ -201,16 +200,14 @@ type gkFirst struct {
 	TenantID int64 `orm:"tenant_id,pk"`
 }
 
-// A composite key has at most one generated column. Its table has the database generate it
-// where that can, and an index of its own where such a column has to lead one.
-func TestGeneratedPartOfKeyTable(t *testing.T) {
-	const both = `columns "a" and "b" of the primary key are both autoincrement`
-	if _, err := SchemaOf[gkBoth](); err == nil || !strings.Contains(err.Error(), both) {
-		t.Errorf("two generated columns: %v; want an error with %q", err, both)
-	}
-	if err := scan.ModelErrorOf(reflect.TypeFor[gkBoth](), sqlgen.Postgres); err == nil || !strings.Contains(err.Error(), both) {
-		t.Errorf("two generated columns in the query package: %v; want an error with %q", err, both)
-	}
+type gkBeside struct {
+	Code string `orm:"code,pk,size:20"`
+	No   int64  `orm:"no,autoincrement"`
+}
+
+// The table of a model has the database generate every autoincrement column where that can,
+// and an index of its own where such a column has to lead one.
+func TestGeneratedColumnsTable(t *testing.T) {
 	for _, tc := range []struct {
 		typ  reflect.Type
 		d    dialect.Dialect
@@ -220,6 +217,10 @@ func TestGeneratedPartOfKeyTable(t *testing.T) {
 		{reflect.TypeFor[gkSecond](), sqlgen.Postgres, `"tenant_id" BIGINT NOT NULL, "id" BIGSERIAL NOT NULL, PRIMARY KEY ("tenant_id", "id")`},
 		{reflect.TypeFor[gkSecond](), sqlgen.MySQL, "`tenant_id` BIGINT NOT NULL, `id` BIGINT AUTO_INCREMENT NOT NULL, PRIMARY KEY (`tenant_id`, `id`), INDEX (`id`)"},
 		{reflect.TypeFor[gkFirst](), sqlgen.MySQL, "`id` BIGINT AUTO_INCREMENT NOT NULL, `tenant_id` BIGINT NOT NULL, PRIMARY KEY (`id`, `tenant_id`)"},
+		{reflect.TypeFor[gkBoth](), sqlgen.Postgres, `"a" BIGSERIAL NOT NULL, "b" BIGSERIAL NOT NULL, PRIMARY KEY ("a", "b")`},
+		{reflect.TypeFor[gkBeside](), sqlgen.SQLite, `"code" TEXT PRIMARY KEY, "no" INTEGER`},
+		{reflect.TypeFor[gkBeside](), sqlgen.MySQL, "`code` VARCHAR(20) PRIMARY KEY, `no` BIGINT AUTO_INCREMENT, INDEX (`no`)"},
+		{reflect.TypeFor[gkBeside](), sqlgen.MSSQL, `[code] NVARCHAR(20) PRIMARY KEY, [no] BIGINT IDENTITY(1,1)`},
 		{reflect.TypeFor[gkSecond](), sqlgen.MSSQL, `[tenant_id] BIGINT NOT NULL, [id] BIGINT IDENTITY(1,1) NOT NULL, PRIMARY KEY ([tenant_id], [id])`},
 	} {
 		s, err := SchemaOfType(tc.typ)

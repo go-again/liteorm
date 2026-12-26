@@ -176,6 +176,17 @@ func (r *repoCore) updateColumns(s *Schema) ([]string, error) {
 	return r.scopeColumns(s, s.UpdateColumns(), nil)
 }
 
+// withoutKeptCounters returns cols, those of an update, without the auto-increment columns
+// that an update of rv leaves as they are unless Select or Updates names them (see
+// scan.WithoutKeptCounters).
+func (r *repoCore) withoutKeptCounters(s *Schema, rv reflect.Value, cols []string) []string {
+	return scan.WithoutKeptCounters(r.sess.Dialect(), rv, cols, func(col string) bool {
+		return slices.ContainsFunc(s.counters, func(f *Field) bool {
+			return f.Column == col && (slices.Contains(r.selectCols, col) || slices.Contains(r.selectCols, f.GoName))
+		})
+	})
+}
+
 // scopeColumns applies any Select/Omit scope to cols; Select always keeps the
 // columns of keep.
 func (r *repoCore) scopeColumns(s *Schema, cols []string, keep []*Field) ([]string, error) {
@@ -452,7 +463,9 @@ func softDeletePredicate(d dialect.Dialect, s *Schema, scope deletedScope, alias
 // zero key only, and a key that is set is written as it is. A key written this way
 // doesn't advance the sequence of a Postgres table, so a later generated key can
 // collide with it. On SQL Server the statement sets IDENTITY_INSERT on for itself,
-// which needs the ALTER permission on the table.
+// which needs the ALTER permission on the table. An auto-increment column that is only a part
+// of the key, or outside it, is written when it is set, and left to the database otherwise,
+// which is an error on SQLite.
 //
 // When T has a hook-synced vector index (see SyncHooks), Create, CreateIfAbsent, Upsert, Update,
 // Updates, Save, Restore, ForceDelete and a hard Delete on a *liteorm.DB run the
@@ -646,6 +659,10 @@ func (r *repoCore) find(ctx context.Context, out any) error {
 // to write (a model made only of primary-key columns, or a Select/Omit that leaves none),
 // it writes nothing and succeeds if the view has the row. A nil v is an error.
 //
+// An auto-increment column outside the key keeps the row's value when v doesn't set it, and
+// always on SQL Server, which refuses to change one. Select or Updates write one by its name,
+// whatever v holds.
+//
 // After liteorm.ErrNoRows, v keeps what the Before hooks set and the new time in its
 // autoupdatetime fields.
 func (r *Repo[T]) Update(ctx context.Context, v *T) error {
@@ -686,9 +703,19 @@ func (r *repoCore) updateMatching(ctx context.Context, s *Schema, rv reflect.Val
 // updateRow writes v's columns cols to its row if that matches conds, between the
 // update hooks.
 func (r *repoCore) updateRow(ctx context.Context, s *Schema, rv reflect.Value, cols []string, conds []sqlgen.Expr) error {
+	written := cols
+	if len(s.counters) > 0 {
+		cols = r.withoutKeptCounters(s, rv, written)
+	}
 	op := r.operation(rv, cols)
 	if err := op.before(ctx, hookBeforeUpdate); err != nil {
 		return err
+	}
+	if len(s.counters) > 0 { // a hook may set or clear one
+		if now := r.withoutKeptCounters(s, rv, written); !slices.Equal(now, cols) {
+			cols = now
+			op.writes(cols)
+		}
 	}
 	setAutoTimes(s, rv, sessionNow(r.sess), false)
 	vals, err := scan.EncodeValuesOf(r.sess.Dialect(), rv, cols)

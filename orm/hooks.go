@@ -408,6 +408,14 @@ func (o *operation) sync() {
 	o.columns, _ = reflect.TypeAssert[[]string](ev.FieldByName("Columns"))
 }
 
+// writes sets the columns that the operation writes, when they turn out to be others than
+// those it started with.
+func (o *operation) writes(cols []string) {
+	if o.columns = cols; o.started {
+		reflect.ValueOf(o.event).Elem().FieldByName("Columns").Set(reflect.ValueOf(cols))
+	}
+}
+
 // before runs the hooks before a write, of which k is the one for its kind.
 func (o *operation) before(ctx context.Context, k hookKind) error {
 	if err := o.fire(ctx, hookBeforeSave); err != nil {

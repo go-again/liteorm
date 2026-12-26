@@ -335,6 +335,9 @@ func (g *graphInsert) insertRow(ctx context.Context, row *graphRow) error {
 	for _, pk := range row.s.PKs {
 		g.saveKey(row.rv, pk)
 	}
+	for _, f := range row.s.counters {
+		g.saveKey(row.rv, f)
+	}
 	if row.rel != nil {
 		if err := g.setOwner(row); err != nil {
 			return err
@@ -500,7 +503,7 @@ func (g *graphInsert) countRows(ctx context.Context, l *graphLink, keys []any) (
 	return n, rows.Err()
 }
 
-// saveKey records the value of rv's key field f.
+// saveKey records the value of rv's field f, of a key or an auto-increment column.
 func (g *graphInsert) saveKey(rv reflect.Value, f *Field) {
 	saved := savedKey{rv: rv, index: f.Index}
 	if fv, err := rv.FieldByIndexErr(f.Index); err == nil {

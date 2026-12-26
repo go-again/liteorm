@@ -40,10 +40,10 @@ err := orm.NewRepo[OrderLine](sess).Create(ctx, &line) // line.LineID is the gen
 - A value that is set is stored as it is, on every backend and by both front-ends. One batch may hold rows of both kinds. The other single-key option for this, `omitzero`, isn't needed.
 - The numbers count up over the whole table: they don't start again at 1 for each order.
 - **SQLite can't generate a part of a key.** There an insert whose field isn't set is an error that names the field, and nothing is stored. Set the value yourself, or use a single-column key.
-- Two parts tagged `autoincrement` are a schema error.
+- Two parts may be tagged `autoincrement`. Only Postgres makes a table with two such columns; MySQL, MariaDB and SQL Server refuse it.
 - MySQL and MariaDB want such a column first in an index. When it isn't the first part of the key, `AutoMigrate` creates the table with an index on it, and `Diff` doesn't report that index.
 - On MySQL and MariaDB, which don't return the rows they write, a batch takes one `INSERT` for each row without a value.
-- `AutoMigrate` doesn't change a column of an existing table, and `Diff` doesn't compare how its values are generated. On a table without the generator an insert that leaves the value out is an error. Add the generator [yourself](#composite-keys-and-migrations).
+- `AutoMigrate` doesn't change a column of an existing table, and `Diff` doesn't compare how its values are generated. On a table without the generator an insert that leaves the value out is an error. An insert that sets the value works there too. Add the generator [yourself](#composite-keys-and-migrations).
 
 ## Keyed access: Get(ctx, a, b)
 
@@ -114,7 +114,7 @@ To have the database generate a column of a table that exists, give it the gener
 | --- | --- |
 | Postgres | `CREATE SEQUENCE order_line_line_id_seq OWNED BY order_line.line_id;` then `SELECT setval('order_line_line_id_seq', (SELECT COALESCE(MAX(line_id), 0) + 1 FROM order_line), false);` and `ALTER TABLE order_line ALTER COLUMN line_id SET DEFAULT nextval('order_line_line_id_seq');` |
 | MySQL, MariaDB | ``ALTER TABLE order_line ADD INDEX (line_id), MODIFY line_id BIGINT NOT NULL AUTO_INCREMENT;`` (no index if it is the first column of the key). A row with the value 0 gets a new one, unless the session has the SQL mode `NO_AUTO_VALUE_ON_ZERO` |
-| SQL Server | A column can't become an `IDENTITY`: create a new table, copy the rows with `SET IDENTITY_INSERT` on, and rename it. Until then an insert that sets the value is an error too |
+| SQL Server | A column can't become an `IDENTITY`: create a new table, copy the rows with `SET IDENTITY_INSERT` on, and rename it |
 
 ## See also
 
