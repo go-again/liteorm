@@ -21,6 +21,7 @@ type scanGuards struct {
 type scanGuard struct {
 	typ  reflect.Type // of the destination that needed was found for
 	need bool
+	done bool // it has the value of the current row
 	dest any
 	all  *scanGuards
 }
@@ -28,7 +29,9 @@ type scanGuard struct {
 var errScanPanicked = errors.New("liteorm: a scan destination panicked")
 
 // scanRow is Scan of the rows, raising a panic of a destination once that has returned.
-func (r *rowsAdapter) scanRow(dest []any) error {
+// again is for a second scan of the current row, which passes over the destinations of the
+// caller's code that have their value: a Scan method may add to what it holds.
+func (r *rowsAdapter) scanRow(dest []any, again bool) error {
 	g := &r.guards
 	if len(g.guards) != len(dest) {
 		g.dest, g.guards = make([]any, len(dest)), make([]scanGuard, len(dest))
@@ -38,6 +41,7 @@ func (r *rowsAdapter) scanRow(dest []any) error {
 		if t := reflect.TypeOf(d); c.all == nil || t != c.typ {
 			c.typ, c.need, c.all = t, runsCallersCode(t), g
 		}
+		c.done = c.done && again
 		if g.dest[i] = d; c.need {
 			c.dest, g.dest[i] = d, c
 		}
@@ -65,6 +69,9 @@ func runsCallersCode(t reflect.Type) bool {
 }
 
 func (g *scanGuard) Scan(src any) (err error) {
+	if g.done {
+		return nil
+	}
 	done := false
 	defer func() {
 		if !done {
@@ -75,6 +82,7 @@ func (g *scanGuard) Scan(src any) (err error) {
 	}()
 	err = scanBehindPointers(g.dest, src)
 	done = true
+	g.done = err == nil
 	return err
 }
 
