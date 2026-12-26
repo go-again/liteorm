@@ -163,7 +163,8 @@ func SQLDB(sess liteorm.Session) (*sql.DB, bool) {
 const (
 	errUniqueConstraint   = 2627 // PRIMARY KEY or UNIQUE constraint
 	errUniqueIndex        = 2601
-	errNotNull            = 515 // cannot insert NULL
+	errUniqueBuild        = 1505 // CREATE UNIQUE INDEX over rows that share a value
+	errNotNull            = 515  // cannot insert NULL
 	errDeadlockVictim     = 1205
 	errSnapshotUpdate     = 3960 // snapshot transaction aborted: a concurrent update of the same row
 	errSnapshotDDL        = 3961 // snapshot transaction aborted: concurrent DDL on a table it reads
@@ -184,6 +185,7 @@ const (
 var sentinelByNumber = map[int32]error{
 	errUniqueConstraint: liteorm.ErrUnique,
 	errUniqueIndex:      liteorm.ErrUnique,
+	errUniqueBuild:      liteorm.ErrUnique,
 	errNotNull:          liteorm.ErrNotNull,
 	errDeadlockVictim:   liteorm.ErrDeadlock,
 	errSnapshotUpdate:   liteorm.ErrSerialization,

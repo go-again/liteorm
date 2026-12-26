@@ -22,6 +22,7 @@ func TestNormalizeError(t *testing.T) {
 	}
 	check(2627, "", liteorm.ErrUnique)
 	check(2601, "", liteorm.ErrUnique)
+	check(1505, "", liteorm.ErrUnique)
 	check(515, "", liteorm.ErrNotNull)
 	check(1205, "", liteorm.ErrDeadlock)
 	check(1222, "Lock request time out period exceeded.", liteorm.ErrLockTimeout)
