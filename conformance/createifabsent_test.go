@@ -257,12 +257,7 @@ func TestCreateIfAbsentConcurrent(t *testing.T) {
 					return orm.NewRepo[ciaDoc](b.db).CreateIfAbsent(ctx, &ciaDoc{Slug: name, Code: fmt.Sprint(name, " ", i)}, "slug")
 				})
 				atOnce("InsertIfAbsent", func(i int) (bool, error) {
-					for { // it leaves a deadlock to the caller
-						ok, err := query.NewRepo[ciaDoc](b.db).InsertIfAbsent(ctx, &ciaDoc{Slug: "q" + name, Code: fmt.Sprint("q", name, " ", i)}, "slug")
-						if !errors.Is(err, liteorm.ErrDeadlock) {
-							return ok, err
-						}
-					}
+					return query.NewRepo[ciaDoc](b.db).InsertIfAbsent(ctx, &ciaDoc{Slug: "q" + name, Code: fmt.Sprint("q", name, " ", i)}, "slug")
 				})
 			}
 			for round := range 3 {
@@ -286,7 +281,9 @@ func TestCreateIfAbsentOtherRows(t *testing.T) {
 	for _, b := range liveBackendsWith(t, filepath.Join(t.TempDir(), "cia.db")) {
 		t.Run(string(b.id), func(t *testing.T) {
 			t.Cleanup(func() { dropTables(t, b.db, "cia_doc") })
-			for range 8 {
+			insert := ifAbsentForms[ciaDoc](ctx)
+			for round := range 8 {
+				insert := insert[[]string{"orm", "query"}[round%2]]
 				dropTables(t, b.db, "cia_doc")
 				if err := orm.AutoMigrate[ciaDoc](ctx, b.db); err != nil {
 					t.Fatal(err)
@@ -294,7 +291,7 @@ func TestCreateIfAbsentOtherRows(t *testing.T) {
 				var wg sync.WaitGroup
 				for i := range 12 {
 					wg.Go(func() {
-						if created, err := orm.NewRepo[ciaDoc](b.db).CreateIfAbsent(ctx, &ciaDoc{Slug: fmt.Sprint(i), Code: fmt.Sprint(i)}, "slug"); err != nil || !created {
+						if created, err := insert(b.db, &ciaDoc{Slug: fmt.Sprint(i), Code: fmt.Sprint(i)}, "slug"); err != nil || !created {
 							t.Errorf("row %d: created %t, %v", i, created, err)
 						}
 					})

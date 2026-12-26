@@ -8,6 +8,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/orm"
+	"liteorm.org/query"
 )
 
 // deadlocking is a database whose first statements end in a deadlock.
@@ -57,8 +58,9 @@ type cdLink struct {
 
 func (l *cdLink) BeforeCreate(context.Context, *orm.Event[cdLink]) error { l.hooks++; return nil }
 
-// TestCreateIfAbsentRepeats: CreateIfAbsent runs its statement again after a deadlock,
-// and nothing else, unless it is part of a transaction or runs on one connection.
+// TestCreateIfAbsentRepeats: CreateIfAbsent, and InsertIfAbsent of the query package, run
+// their statement again after a deadlock, and nothing else, unless it is part of a
+// transaction or runs on one connection.
 func TestCreateIfAbsentRepeats(t *testing.T) {
 	deadlock := errors.Join(errors.New("1205"), liteorm.ErrDeadlock)
 	for name, c := range map[string]struct {
@@ -75,12 +77,13 @@ func TestCreateIfAbsentRepeats(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, v := t.Context(), cdLink{ID: 1}
-			var sess liteorm.Session = liteorm.New(deadlockingPool{&c.db}, sqlgen.SQLite)
+			pool := liteorm.New(deadlockingPool{&c.db}, sqlgen.SQLite)
+			var sess liteorm.Session = pool
 			switch c.on {
 			case "pinned":
 				sess = liteorm.New(&c.db, sqlgen.SQLite)
 			case "tx":
-				tx, err := sess.(*liteorm.DB).Begin(ctx)
+				tx, err := pool.Begin(ctx)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -89,6 +92,11 @@ func TestCreateIfAbsentRepeats(t *testing.T) {
 			created, err := orm.NewRepo[cdLink](sess).CreateIfAbsent(ctx, &v, "id")
 			if !errors.Is(err, c.err) || created != (c.err == nil) || c.db.ran != c.runs || v.hooks != 1 {
 				t.Errorf("created %t, %v after %d statements and %d hooks; want %v after %d and 1", created, err, c.db.ran, v.hooks, c.err, c.runs)
+			}
+			c.db.ran = 0
+			inserted, err := query.NewRepo[cdLink](sess).InsertIfAbsent(ctx, &v, "id")
+			if !errors.Is(err, c.err) || inserted != (c.err == nil) || c.db.ran != c.runs {
+				t.Errorf("InsertIfAbsent: %t, %v after %d statements; want %v after %d", inserted, err, c.db.ran, c.err, c.runs)
 			}
 		})
 	}

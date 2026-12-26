@@ -175,6 +175,11 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
 // values in conflictColumns, and reports whether it did. The insert is one statement: of
 // several callers that insert the same row at the same time, one gets true.
 //
+// Callers that wait for each other can end in a deadlock, on SQL Server also when they
+// insert different rows. On a *liteorm.DB the insert that the database gave up for it runs
+// again, a few times. In a transaction the error is liteorm.ErrDeadlock, since the database
+// has undone what came before in it: see [liteorm.TransactionRetry].
+//
 // conflictColumns are the columns of the primary key or of a unique index. A row that
 // violates another unique constraint is a liteorm.ErrUnique, except on MySQL and MariaDB,
 // whose statement can't name a constraint: there a conflict on any of them gives false.

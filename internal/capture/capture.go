@@ -54,8 +54,17 @@ func UpsertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, r
 
 // InsertValueIfAbsent is InsertValue for an insert that skips a row which conflicts with
 // one in the table, whatever ins.OnConflict does with it. It reports whether the row was
-// stored, and is an error when the database doesn't tell.
+// stored, and is an error when the database doesn't tell. After a deadlock it tries again
+// (see repeatOnDeadlock).
 func InsertValueIfAbsent(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value) (stored bool, err error) {
+	err = repeatOnDeadlock(ctx, sess, func() error {
+		stored, err = insertIfAbsent(ctx, sess, ins, rv)
+		return err
+	})
+	return stored && err == nil, err
+}
+
+func insertIfAbsent(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value) (stored bool, err error) {
 	if ins.OnConflict != nil { // nil when nothing can conflict
 		c := *ins.OnConflict
 		c.Action = sqlgen.ConflictDoNothing
@@ -67,7 +76,7 @@ func InsertValueIfAbsent(ctx context.Context, sess liteorm.Session, ins sqlgen.I
 	return insertValue(ctx, sess, ins, rv, true)
 }
 
-// insertMarked is InsertValueIfAbsent on a dialect with ON DUPLICATE KEY UPDATE. The
+// insertMarked is insertIfAbsent on a dialect with ON DUPLICATE KEY UPDATE. The
 // statement marks what it did as the last insert id (see sqlgen.SkipMarks). When it
 // reports neither a mark nor a key that the database assigned, as on a table with
 // triggers, a second one on the same connection asks for the mark.

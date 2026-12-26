@@ -310,11 +310,8 @@ func insertRow(ctx context.Context, sess liteorm.Session, s *Schema, rv reflect.
 	synced := ins.OnConflict != nil && hookSynced(s, sess.Dialect())
 	switch {
 	case u.ifAbsent || synced && ins.OnConflict.Action == sqlgen.ConflictDoNothing:
-		var stored bool
-		if err := repeatOnDeadlock(ctx, sess, func() (err error) {
-			stored, err = capture.InsertValueIfAbsent(ctx, sess, ins, rv)
-			return err
-		}); err != nil || !stored {
+		stored, err := capture.InsertValueIfAbsent(ctx, sess, ins, rv)
+		if err != nil || !stored {
 			return rowWrite{skipped: true}, err
 		}
 	case synced:
