@@ -394,23 +394,51 @@ func (n nullRule) take(dst reflect.Value) bool {
 // All collects every row of rows as a typed T, an empty slice when there is none, or returns
 // nil and the error that stopped it part way. It reads the rows in mode, and closes them.
 func All[T any](rows Rows, mode Mode) ([]T, error) {
-	defer func() { _ = rows.Close() }()
-	c, err := planFor[T]().cursor(rows, mode)
-	if err != nil {
-		return nil, err
-	}
 	out := []T{}
-	for c.next() {
-		var v T
-		if err := c.scan(reflect.ValueOf(&v).Elem()); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	if err := c.err(); err != nil {
+	if err := AllInto(rows, &out, mode); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// AllInto appends every row of rows to the slice of structs that out points to, up to the
+// error that stops it. It reads the rows in mode, and closes them.
+func AllInto(rows Rows, out any, mode Mode) error {
+	defer func() { _ = rows.Close() }()
+	v := reflect.ValueOf(out).Elem()
+	c, err := planForType(v.Type().Elem()).cursor(rows, mode)
+	if err != nil {
+		return err
+	}
+	for n := v.Len(); c.next(); n++ {
+		v.Grow(1)
+		v.SetLen(n + 1)
+		if err := c.scan(v.Index(n)); err != nil {
+			return err
+		}
+	}
+	return c.err()
+}
+
+// First reads the first row of rows into the struct that dst points to and reports whether
+// there is one. With an error the struct is zero. It reads the rows in mode, and closes them.
+func First(rows Rows, dst any, mode Mode) (found bool, err error) {
+	defer func() { _ = rows.Close() }()
+	v := reflect.ValueOf(dst).Elem()
+	c, err := planForType(v.Type()).cursor(rows, mode)
+	if err != nil {
+		return false, err
+	}
+	for err == nil && c.next() {
+		if !found {
+			found, err = true, c.scan(v)
+		}
+	}
+	if err = cmp.Or(err, c.err()); err != nil {
+		v.SetZero()
+		return false, err
+	}
+	return found, nil
 }
 
 // Iter streams rows as typed T values, lazily and early-stoppable, and closes
@@ -419,29 +447,37 @@ func All[T any](rows Rows, mode Mode) ([]T, error) {
 // yields ctx's error in place of the next row and ends. It reads the rows in mode.
 func Iter[T any](ctx context.Context, rows Rows, mode Mode) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
-		defer func() { _ = rows.Close() }()
-		c, err := planFor[T]().cursor(rows, mode)
-		if err != nil {
-			var z T
-			yield(z, err)
+		var v T
+		Each(ctx, rows, &v, mode, func(err error) bool { return yield(v, err) })
+	}
+}
+
+// Each is Iter for a struct type known only at runtime: it reads each row into the struct
+// that dst points to and then calls yield, until that returns false. The struct is zero
+// before each row, and when yield gets the error that ends the rows.
+func Each(ctx context.Context, rows Rows, dst any, mode Mode, yield func(error) bool) {
+	defer func() { _ = rows.Close() }()
+	v := reflect.ValueOf(dst).Elem()
+	c, err := planForType(v.Type()).cursor(rows, mode)
+	if err != nil {
+		yield(err)
+		return
+	}
+	for c.next() {
+		v.SetZero()
+		err := c.scan(v)
+		if ctxErr := ctx.Err(); ctxErr != nil { // after the scan, which fails too once ctx is done
+			v.SetZero()
+			yield(ctxErr)
 			return
 		}
-		for c.next() {
-			var v T
-			err := c.scan(reflect.ValueOf(&v).Elem())
-			if ctxErr := ctx.Err(); ctxErr != nil { // after the scan, which fails too once ctx is done
-				var z T
-				yield(z, ctxErr)
-				return
-			}
-			if !yield(v, err) {
-				return
-			}
+		if !yield(err) {
+			return
 		}
-		if err := c.err(); err != nil {
-			var z T
-			yield(z, err)
-		}
+	}
+	if err := c.err(); err != nil {
+		v.SetZero()
+		yield(err)
 	}
 }
 
@@ -658,8 +694,11 @@ func AllKeyedReflect(rows Rows, keyCol string, elem reflect.Type, mode Mode) (ke
 // true, auto-increment primary-key columns are omitted (for INSERT). It is the
 // full column set, whatever each field's permissions: the set filters and
 // explicitly named columns are validated against.
-func Columns[T any](skipAuto bool) []string {
-	return planFor[T]().columns(func(f *field) bool { return !skipAuto || !f.auto })
+func Columns[T any](skipAuto bool) []string { return ColumnsOf(reflect.TypeFor[T](), skipAuto) }
+
+// ColumnsOf is Columns for a model type known only at runtime.
+func ColumnsOf(t reflect.Type, skipAuto bool) []string {
+	return planForType(t).columns(func(f *field) bool { return !skipAuto || !f.auto })
 }
 
 // ReadColumns returns the columns of T that reads fill, in field order: the
@@ -672,15 +711,21 @@ func ReadColumns[T any]() []string {
 // CreateColumns returns the columns an insert of a whole T writes, in field
 // order: every column but the auto-increment key and the fields that are not
 // creatable (orm readonly, gorm -> or <-:false, update-only <-:update).
-func CreateColumns[T any]() []string {
-	return planFor[T]().columns(func(f *field) bool { return !f.auto && f.access.Create })
+func CreateColumns[T any]() []string { return CreateColumnsOf(reflect.TypeFor[T]()) }
+
+// CreateColumnsOf is CreateColumns for a model type known only at runtime.
+func CreateColumnsOf(t reflect.Type) []string {
+	return planForType(t).columns(func(f *field) bool { return !f.auto && f.access.Create })
 }
 
 // UpdateColumns returns the columns an update of a whole T sets, in field
 // order: every column but the auto-increment key and the fields that are not
 // updatable (orm readonly, gorm -> or <-:false, create-only <-:create).
-func UpdateColumns[T any]() []string {
-	return planFor[T]().columns(func(f *field) bool { return !f.auto && f.access.Update })
+func UpdateColumns[T any]() []string { return UpdateColumnsOf(reflect.TypeFor[T]()) }
+
+// UpdateColumnsOf is UpdateColumns for a model type known only at runtime.
+func UpdateColumnsOf(t reflect.Type) []string {
+	return planForType(t).columns(func(f *field) bool { return !f.auto && f.access.Update })
 }
 
 // columns returns the db names of p's fields that keep accepts, in field order.
@@ -783,8 +828,11 @@ func PrimaryKey[T any]() (string, bool) {
 
 // PrimaryKeys returns the db column names of T's primary key in declaration order
 // (one element for a simple key, more for a composite key).
-func PrimaryKeys[T any]() []string {
-	p := planFor[T]()
+func PrimaryKeys[T any]() []string { return PrimaryKeysOf(reflect.TypeFor[T]()) }
+
+// PrimaryKeysOf is PrimaryKeys for a model type known only at runtime.
+func PrimaryKeysOf(t reflect.Type) []string {
+	p := planForType(t)
 	var out []string
 	for _, f := range p.fields {
 		if f.pk {
@@ -841,9 +889,11 @@ func SetPrimaryKey(rv reflect.Value, id int64) {
 // PrimaryKeyValue returns v's primary-key field value (int64, string, …) as an any
 // — the read counterpart of SetPrimaryKey. It reports false for a type with no
 // primary key.
-func PrimaryKeyValue[T any](v *T) (any, bool) {
-	p := planFor[T]()
-	rv := reflect.ValueOf(v).Elem()
+func PrimaryKeyValue[T any](v *T) (any, bool) { return PrimaryKeyValueOf(reflect.ValueOf(v).Elem()) }
+
+// PrimaryKeyValueOf is PrimaryKeyValue for the struct rv, of a type known only at runtime.
+func PrimaryKeyValueOf(rv reflect.Value) (any, bool) {
+	p := planForType(rv.Type())
 	for _, f := range p.fields {
 		if f.pk {
 			return fieldByIndexAlloc(rv, f.index).Interface(), true
@@ -852,23 +902,23 @@ func PrimaryKeyValue[T any](v *T) (any, bool) {
 	return nil, false
 }
 
-// SortByPrimaryKey sorts vs by their integer primary key, ascending.
-func SortByPrimaryKey[T any](vs []*T) {
-	key := func(v *T) int64 {
-		k, _ := PrimaryKeyValue(v)
+// SortByPrimaryKey sorts vs, structs of one type, by their integer primary key, ascending.
+func SortByPrimaryKey(vs []reflect.Value) {
+	key := func(v reflect.Value) int64 {
+		k, _ := PrimaryKeyValueOf(v)
 		rv := reflect.Indirect(reflect.ValueOf(k))
 		if rv.CanUint() {
 			return int64(rv.Uint())
 		}
 		return rv.Int()
 	}
-	slices.SortFunc(vs, func(a, b *T) int { return cmp.Compare(key(a), key(b)) })
+	slices.SortFunc(vs, func(a, b reflect.Value) int { return cmp.Compare(key(a), key(b)) })
 }
 
-// CopyColumns sets the fields of dst that hold the columns cols to those of src.
-func CopyColumns[T any](dst, src *T, cols []string) {
-	p := planFor[T]()
-	to, from := reflect.ValueOf(dst).Elem(), reflect.ValueOf(src).Elem()
+// CopyColumns sets the fields of the struct to that hold the columns cols to those of from,
+// a struct of the same type.
+func CopyColumns(to, from reflect.Value, cols []string) {
+	p := planForType(to.Type())
 	for _, c := range cols {
 		if fi, ok := p.byDB[c]; ok {
 			index := p.fields[fi].index

@@ -395,7 +395,7 @@ func inColumn[T, V any](rows scan.Rows, col colRef, table string) scan.Rows {
 	if !col.of(table) {
 		return rows
 	}
-	return scan.InColumn[T, V](rows, col.name)
+	return scan.InColumn(rows, reflect.TypeFor[T](), reflect.TypeFor[V](), col.name)
 }
 
 // PluckExpr projects a single raw scalar expression — not a typed column — and

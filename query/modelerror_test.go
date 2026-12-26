@@ -30,7 +30,7 @@ func TestEntryPointsRejectMisshapedModel(t *testing.T) {
 	if err := capture.Insert(ctx, sess, ins, &misshaped{}); !isTagErr(err) {
 		t.Errorf("capture.Insert: %v", err)
 	}
-	if err := capture.InsertMany(ctx, sess, ins, []*misshaped{{}}); !isTagErr(err) {
+	if err := captureMany(ctx, sess, ins, []*misshaped{{}}); !isTagErr(err) {
 		t.Errorf("capture.InsertMany: %v", err)
 	}
 	if _, _, err := Select[misshaped](sess).buildSQL(); !isTagErr(err) {

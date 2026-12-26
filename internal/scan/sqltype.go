@@ -44,7 +44,14 @@ func (p *plan) mark(d dialect.Dialect, cols []string, vals []any) {
 // ArgKind returns the kind d gives the values of T's column col, by the column
 // type its field declares with `type:`, else by whether it stores bytes;
 // typedarg.None when T has no such column.
-func ArgKind[T any](d dialect.Dialect, col string) typedarg.Kind { return planFor[T]().argKind(d, col) }
+func ArgKind[T any](d dialect.Dialect, col string) typedarg.Kind {
+	return ArgKindOf(d, reflect.TypeFor[T](), col)
+}
+
+// ArgKindOf is ArgKind for a model type known only at runtime.
+func ArgKindOf(d dialect.Dialect, t reflect.Type, col string) typedarg.Kind {
+	return planForType(t).argKind(d, col)
+}
 
 // MarkArg returns v, a value compared with or stored in T's column col, marked
 // for the type of the column and the zone its field declares. It applies no codec.

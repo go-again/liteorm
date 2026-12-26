@@ -384,6 +384,10 @@ func (r *Repo[T]) insertRows(ctx context.Context, s *Schema, vs []*T, rows []ins
 		}
 		return writes, nil
 	}
+	rvs := make([]reflect.Value, len(vs))
+	for i, v := range vs {
+		rvs[i] = reflect.ValueOf(v).Elem()
+	}
 	for start := 0; start < len(rows); {
 		w := rows[start]
 		end := start + 1
@@ -394,7 +398,7 @@ func (r *Repo[T]) insertRows(ctx context.Context, s *Schema, vs []*T, rows []ins
 		for _, row := range rows[start:end] {
 			ins.Rows = append(ins.Rows, row.vals)
 		}
-		if err := capture.InsertMany(ctx, r.sess, ins, vs[start:end]); err != nil {
+		if err := capture.InsertMany(ctx, r.sess, ins, s.Type, rvs[start:end]); err != nil {
 			return nil, err
 		}
 		start = end

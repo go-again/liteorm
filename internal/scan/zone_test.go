@@ -118,13 +118,13 @@ func TestZone_NullAndZero(t *testing.T) {
 func TestZone_InColumn(t *testing.T) {
 	wall := time.Date(2026, 7, 1, 9, 30, 0, 0, time.UTC)
 	rows := func() Rows { return &zoneRowsFake{cols: []string{"at"}, vals: []any{wall}} }
-	if got, err := Scalars[time.Time](InColumn[zoned, time.Time](rows(), "at")); err != nil || !got[0].Equal(wall.Add(5*time.Hour)) {
+	if got, err := Scalars[time.Time](InColumn(rows(), reflect.TypeFor[zoned](), reflect.TypeFor[time.Time](), "at")); err != nil || !got[0].Equal(wall.Add(5*time.Hour)) {
 		t.Errorf("at = %v, %v", got, err)
 	}
-	if got, err := Scalars[any](InColumn[zoned, any](rows(), "at")); err != nil || !got[0].(time.Time).Equal(wall.Add(5*time.Hour)) {
+	if got, err := Scalars[any](InColumn(rows(), reflect.TypeFor[zoned](), reflect.TypeFor[any](), "at")); err != nil || !got[0].(time.Time).Equal(wall.Add(5*time.Hour)) {
 		t.Errorf("at as any = %v, %v", got, err)
 	}
-	if got, err := Scalars[time.Time](InColumn[zoned, time.Time](rows(), "plain")); err != nil || !got[0].Equal(wall) {
+	if got, err := Scalars[time.Time](InColumn(rows(), reflect.TypeFor[zoned](), reflect.TypeFor[time.Time](), "plain")); err != nil || !got[0].Equal(wall) {
 		t.Errorf("plain = %v, %v", got, err)
 	}
 }

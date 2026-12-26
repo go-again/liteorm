@@ -27,11 +27,12 @@ import (
 // upsert that updates the conflicting row reads back that row's key. An insert
 // skipped by a DO NOTHING conflict, or an upsert that leaves the row as it was,
 // returns no key and leaves v's key unchanged.
-func Insert[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, v *T) error {
-	if v == nil {
-		return fmt.Errorf("liteorm: insert: nil *%T", *new(T))
+func Insert(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, v any) error {
+	rv := reflect.ValueOf(v)
+	if rv.IsNil() {
+		return fmt.Errorf("liteorm: insert: nil *%s", rv.Type().Elem())
 	}
-	return InsertValue(ctx, sess, ins, reflect.ValueOf(v).Elem())
+	return InsertValue(ctx, sess, ins, rv.Elem())
 }
 
 // InsertValue is Insert for the struct rv, which is addressable and of a type known
@@ -239,8 +240,8 @@ func generated(ins sqlgen.Insert, pk string, hasPK bool) []string {
 	return append([]string{pk}, ins.Unset...)
 }
 
-// InsertMany runs one multi-row INSERT (ins.Rows holds the batch, ins.Rows[i]
-// encoding vs[i]) and, on a dialect with RETURNING/OUTPUT, writes each
+// InsertMany runs one multi-row INSERT of the model t (ins.Rows holds the batch, ins.Rows[i]
+// encoding vs[i], a struct as InsertValue takes) and, on a dialect with RETURNING/OUTPUT, writes each
 // generated primary key, and the ins.Unset columns, back into its element of vs. Without RETURNING it
 // inserts the batch without reading keys back (callers that need generated keys
 // on such dialects insert per row).
@@ -261,24 +262,24 @@ func generated(ins sqlgen.Insert, pk string, hasPK bool) []string {
 //
 // An upsert reads nothing back: the rows it returns, fewer than vs when it skips
 // some, are in no order and don't say which element each belongs to.
-func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, vs []*T) error {
-	if i := slices.Index(vs, nil); i >= 0 {
-		return fmt.Errorf("liteorm: insert: element %d is a nil *%T", i, *new(T))
+func InsertMany(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t reflect.Type, vs []reflect.Value) error {
+	if i := slices.IndexFunc(vs, func(v reflect.Value) bool { return !v.IsValid() }); i >= 0 {
+		return fmt.Errorf("liteorm: insert: element %d is a nil *%s", i, t)
 	}
-	t, d := reflect.TypeFor[T](), sess.Dialect()
+	d := sess.Dialect()
 	if err := scan.ModelErrorOf(t, d); err != nil {
 		return err
 	}
 	pk, hasPK := autoKey(t, &ins)
 	hasPK = hasPK || pk != "" && len(ins.Unset) > 0 // the returned rows are told apart by it
-	intKey := hasPK && integerKey[T]()
+	intKey := hasPK && integerKey(t)
 	readBack := ReturnsWrittenRows(d) && ins.OnConflict == nil
 	single := len(ins.Columns) == 0 || len(ins.Unset) > 0 && !intKey && readBack
 	if single && len(vs) > 1 && len(ins.Rows) == len(vs) {
 		for i, v := range vs {
 			one := ins
 			one.Rows = ins.Rows[i : i+1]
-			if err := Insert(ctx, sess, one, v); err != nil {
+			if err := InsertValue(ctx, sess, one, v); err != nil {
 				return err
 			}
 		}
@@ -290,7 +291,7 @@ func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Ins
 		}
 		keysOnly := intKey && len(read) == 1
 		var keys []int64
-		var got []*T
+		var got []reflect.Value
 		n, err := returning(ctx, sess, t, ins, read, func(rows liteorm.Rows, i int) error {
 			switch {
 			case keysOnly:
@@ -300,10 +301,10 @@ func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Ins
 				}
 				keys = append(keys, k)
 			case len(vs) > 1:
-				got = append(got, new(T))
-				return scan.IntoSkipNull(rows, reflect.ValueOf(got[i]).Elem())
+				got = append(got, reflect.New(t).Elem())
+				return scan.IntoSkipNull(rows, got[i])
 			case i == 0:
-				return into(ins, rows, reflect.ValueOf(vs[0]).Elem())
+				return into(ins, rows, vs[0])
 			}
 			return nil
 		})
@@ -315,7 +316,7 @@ func InsertMany[T any](ctx context.Context, sess liteorm.Session, ins sqlgen.Ins
 		}
 		slices.Sort(keys)
 		for i, k := range keys {
-			scan.SetPrimaryKey(reflect.ValueOf(vs[i]).Elem(), k)
+			scan.SetPrimaryKey(vs[i], k)
 		}
 		if len(got) > 0 && ins.WritesAutoIncrement {
 			vs = slices.Clone(vs)
@@ -389,19 +390,13 @@ func setReturning(t reflect.Type, ins *sqlgen.Insert, d dialect.Dialect, cols []
 	}
 }
 
-// keyType is the Go type of T's primary-key field.
-func keyType[T any]() reflect.Type {
-	v, _ := scan.PrimaryKeyValue(new(T))
-	return reflect.TypeOf(v)
-}
-
-// integerKey reports whether T's primary key is an integer (or a pointer to
-// one).
-func integerKey[T any]() bool {
-	t := keyType[T]()
-	if t == nil {
+// integerKey reports whether the primary key of the model t is an integer (or a pointer to one).
+func integerKey(t reflect.Type) bool {
+	key, _ := scan.PrimaryKeyValueOf(reflect.New(t).Elem())
+	if key == nil {
 		return false
 	}
+	t = reflect.TypeOf(key)
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}

@@ -1,6 +1,8 @@
 package capture
 
 import (
+	"reflect"
+
 	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
@@ -20,7 +22,7 @@ var conflictSet conflictSetFunc
 func SetConflictSet(f conflictSetFunc) { conflictSet = f }
 
 // ConflictSet returns the clauses of assignments, the []query.Assignment that an
-// upsert of a T into table makes on a conflict.
-func ConflictSet[T any](assignments any, table string, d dialect.Dialect) ([]sqlgen.SetClause, error) {
-	return conflictSet(assignments, table, scan.FieldsOf[T](), scan.UpdateColumns[T](), d)
+// upsert of the model t into table makes on a conflict.
+func ConflictSet(assignments any, t reflect.Type, table string, d dialect.Dialect) ([]sqlgen.SetClause, error) {
+	return conflictSet(assignments, table, scan.FieldsOfType(t), scan.UpdateColumnsOf(t), d)
 }

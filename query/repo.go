@@ -283,7 +283,7 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 	if err := scan.ModelError[T](r.sess.Dialect()); err != nil {
 		return zero, err
 	}
-	pks, err := scan.RequirePK[T]("Get")
+	pks, err := scan.RequirePK(reflect.TypeFor[T](), "Get")
 	if err != nil {
 		return zero, fmt.Errorf("query: %w", err)
 	}
@@ -308,7 +308,7 @@ func (r *Repo[T]) Update(ctx context.Context, v *T) error {
 	if err := nilModel("Update", v); err != nil {
 		return err
 	}
-	pks, err := scan.RequirePK[T]("Update")
+	pks, err := scan.RequirePK(reflect.TypeFor[T](), "Update")
 	if err != nil {
 		return fmt.Errorf("query: %w", err)
 	}
@@ -342,7 +342,7 @@ func (r *Repo[T]) Delete(ctx context.Context, keys ...any) error {
 	if err := scan.ModelError[T](r.sess.Dialect()); err != nil {
 		return err
 	}
-	pks, err := scan.RequirePK[T]("Delete")
+	pks, err := scan.RequirePK(reflect.TypeFor[T](), "Delete")
 	if err != nil {
 		return fmt.Errorf("query: %w", err)
 	}

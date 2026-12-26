@@ -21,10 +21,10 @@ func TestRepoWritesRejectNil(t *testing.T) {
 		"Update": func() error { return r.Update(ctx, nil) },
 		"Upsert": func() error { return r.Upsert(ctx, nil, OnConflict("id")) },
 		"capture.Insert": func() error {
-			return capture.Insert[pkOne](ctx, fs, sqlgen.Insert{Table: "pk_ones"}, nil)
+			return capture.Insert(ctx, fs, sqlgen.Insert{Table: "pk_ones"}, (*pkOne)(nil))
 		},
 		"capture.InsertMany": func() error {
-			return capture.InsertMany(ctx, fs, sqlgen.Insert{Table: "pk_ones"}, []*pkOne{{}, nil})
+			return captureMany(ctx, fs, sqlgen.Insert{Table: "pk_ones"}, []*pkOne{{}, nil})
 		},
 	} {
 		err := func() (err error) {
@@ -94,7 +94,7 @@ func TestRepoInsertKeyOnlyModel(t *testing.T) {
 	fs.queries = nil
 	vs := []*keyOnly{{}, {}}
 	ins := sqlgen.Insert{Table: "key_onlys", Rows: [][]any{{}, {}}}
-	if err := capture.InsertMany(ctx, fs, ins, vs); err != nil {
+	if err := captureMany(ctx, fs, ins, vs); err != nil {
 		t.Fatal(err)
 	}
 	if len(fs.queries) != 2 || vs[0].ID != 2 || vs[1].ID != 3 {

@@ -10,8 +10,8 @@ import (
 // or in the zone of its tz option. It returns rows itself for a column with neither, for a
 // V that holds no time where there is a zone, and for one that can't hold what the codec
 // decodes, such as a string for a field that is a netip.Addr: that V reads the stored form.
-func InColumn[T, V any](rows Rows, col string) Rows {
-	p, v := planFor[T](), reflect.TypeFor[V]()
+func InColumn(rows Rows, t, v reflect.Type, col string) Rows {
+	p := planForType(t)
 	i, ok := p.byDB[col]
 	if !ok {
 		return rows

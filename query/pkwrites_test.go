@@ -154,7 +154,7 @@ func TestCapturingInsertStatements(t *testing.T) {
 				t.Errorf("ID = %d, want 5", v.ID)
 			}
 			vs := []*capRow{{Name: "a"}}
-			if err := capture.InsertMany(ctx, s, capInsert(1), vs); err != nil {
+			if err := captureMany(ctx, s, capInsert(1), vs); err != nil {
 				t.Fatal(err)
 			}
 			wantManyID := int64(5)

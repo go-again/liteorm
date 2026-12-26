@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -16,11 +17,11 @@ type pkKeyless struct {
 }
 
 func TestRequirePK(t *testing.T) {
-	pks, err := RequirePK[pkKeyed]("Get")
+	pks, err := RequirePK(reflect.TypeFor[pkKeyed](), "Get")
 	if err != nil || !slices.Equal(pks, []string{"tenant", "code"}) {
 		t.Errorf("RequirePK = %v, %v; want [tenant code]", pks, err)
 	}
-	_, err = RequirePK[pkKeyless]("Delete")
+	_, err = RequirePK(reflect.TypeFor[pkKeyless](), "Delete")
 	if want := "Delete: type scan.pkKeyless has no primary key"; err == nil || err.Error() != want {
 		t.Errorf("RequirePK on a keyless type = %v, want %q", err, want)
 	}
