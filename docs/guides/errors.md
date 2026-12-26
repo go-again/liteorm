@@ -50,7 +50,7 @@ Not every backend can produce every sentinel. Test for the ones relevant to your
 
 | Sentinel | SQLite | Postgres | MySQL | SQL Server |
 |---|---|---|---|---|
-| `ErrUnique` | `SQLITE_CONSTRAINT_UNIQUE`, `_PRIMARYKEY`, `_ROWID` | `23505` | `1062` | `2627`, `2601`, `1505` |
+| `ErrUnique` | `SQLITE_CONSTRAINT_UNIQUE`, `_PRIMARYKEY`, `_ROWID` | `23505` | `1062` | `2627`, `2601`, `1505`, also before a `1750` |
 | `ErrForeignKey` | `SQLITE_CONSTRAINT_FOREIGNKEY`, and `_TRIGGER` for a key with `RESTRICT` | `23503`, `23001` | `1452`, `1451` | `547` (a FOREIGN KEY or REFERENCE conflict) |
 | `ErrNotNull` | `SQLITE_CONSTRAINT_NOTNULL` | `23502` | `1048`, `1364` | `515` |
 | `ErrCheck` | `SQLITE_CONSTRAINT_CHECK` | `23514` | `3819`, MariaDB `4025` | `547` (a CHECK conflict) |

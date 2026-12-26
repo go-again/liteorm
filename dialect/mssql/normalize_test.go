@@ -55,6 +55,26 @@ func TestNormalizeError(t *testing.T) {
 	check(547, `Die INSERT-Anweisung steht in Konflikt mit der CHECK-Einschränkung "FK_x". Der Konflikt trat in der db-Datenbank, Tabelle "dbo.c", column 'n' auf.`, liteorm.ErrCheck)
 	check(547, `INSERT 语句与 FOREIGN KEY 约束"CK_x"冲突。该冲突发生于数据库"db"，表"dbo.p", column 'id'。`, liteorm.ErrForeignKey)
 
+	// 1750 says to look at the error before it, which may follow others.
+	refused := mssqldriver.Error{Number: 1750, Message: "Could not create constraint or index. See previous errors."}
+	duplicate := mssqldriver.Error{Number: 1505, Message: "The CREATE UNIQUE INDEX statement terminated because a duplicate key was found for the object name 'dbo.t' and the index name 'ux'. The duplicate key value is (1)."}
+	refused.All = []mssqldriver.Error{{Number: 547}, duplicate, refused}
+	err := normalizeError(refused)
+	if v, _ := liteorm.ViolationOf(err); !errors.Is(err, liteorm.ErrUnique) || v.Table != "t" || v.Constraint != "ux" {
+		t.Errorf("1750 after 1505 → %v, %+v; want ErrUnique for ux", err, v)
+	}
+	if !errors.As(err, &back) || back.Number != 1750 || err.Error() != liteorm.ErrUnique.Error()+": "+refused.Error() {
+		t.Errorf("1750 after 1505: the driver's error is out of reach in %v", err)
+	}
+	refused.All = []mssqldriver.Error{duplicate, {Number: 1778}, refused}
+	if _, ok := liteorm.ViolationOf(normalizeError(refused)); ok {
+		t.Error("1750 after 1778 (columns of two types) must not map to a constraint")
+	}
+	refused.All = nil
+	if err := normalizeError(refused); err.Error() != refused.Error() {
+		t.Errorf("1750 alone → %v", err)
+	}
+
 	if normalizeError(nil) != nil {
 		t.Error("nil must stay nil")
 	}
