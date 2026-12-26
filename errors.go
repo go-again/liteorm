@@ -81,8 +81,13 @@ var (
 // drivers for Postgres and MySQL do when the context of a statement ends while it runs. The
 // error wraps the one that led to it, so IsRetryable is true after a deadlock. No statement
 // is sent any more, since it would run on its own and be stored whatever becomes of the
-// rest: return the error and begin the work again. It is found when a nested transaction
-// begins or ends; it matches sql.ErrTxDone too.
+// rest: return the error and begin the work again. It matches sql.ErrTxDone too.
+//
+// It is found when a nested transaction begins or ends. On a remote SQLite session it is
+// also found without one, by the first use of the transaction after a statement that got no
+// answer: one whose context ended while it ran, a read included, or one the connection
+// failed under. That use sends a statement of its own to ask whether the transaction is
+// still there.
 var ErrTransactionLost = fmt.Errorf("liteorm: the database has ended the transaction itself: %w", sql.ErrTxDone)
 
 // ErrInvalidArgument is wrapped by the error for a bind argument the databases
