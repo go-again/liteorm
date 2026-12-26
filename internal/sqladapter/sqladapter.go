@@ -62,6 +62,11 @@ type Config struct {
 	// does, or nil to read the driver's value. It is asked once per column of a
 	// result.
 	ReadTime func(databaseType string) func(time.Time) time.Time
+	// TextTime, when set, returns the time a text holds, for a driver that returns a time
+	// as text where the database doesn't tell that it is one. It is asked when a text is
+	// to be read into a time.Time. wallClock says that the destination puts the date and
+	// time of day in a zone itself (typedarg.WallClockScanner).
+	TextTime func(text string, wallClock bool) (time.Time, bool)
 	// Native, when set, reports whether the driver binds a driver.Valuer by its
 	// Go type rather than by its Value alone, such as a type it declares a
 	// parameter type for. The driver gets such an argument as it is; any other
@@ -152,11 +157,12 @@ type runner struct {
 	argsFor  func(string, []any) []any
 	native   func(driver.Valuer) bool
 	readTime func(string) func(time.Time) time.Time
+	textTime func(string, bool) (time.Time, bool)
 	feats    dialect.Feature
 }
 
 func newRunner(x sqlQuerier, cfg Config) runner {
-	return runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, readTime: cfg.ReadTime, feats: cfg.Dialect.Features()}
+	return runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, readTime: cfg.ReadTime, textTime: cfg.TextTime, feats: cfg.Dialect.Features()}
 }
 
 func (r runner) bind(query string, args []any) ([]any, error) {
@@ -182,7 +188,7 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	if err != nil {
 		return nil, r.norm(err)
 	}
-	return &rowsAdapter{rows: rows, norm: r.norm, readTime: r.readTime}, nil
+	return &rowsAdapter{rows: rows, norm: r.norm, readTime: r.readTime, textTime: r.textTime}, nil
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
@@ -426,6 +432,9 @@ type rowsAdapter struct {
 	norm     NormalizeFunc
 	readTime func(string) func(time.Time) time.Time // Config.ReadTime
 	times    timeColumns                            // what readTime returned for these rows
+
+	textTime  func(string, bool) (time.Time, bool) // Config.TextTime
+	textTimes bool                                 // these rows have a time in text
 }
 
 func (r *rowsAdapter) Next() bool                 { return r.rows.Next() }

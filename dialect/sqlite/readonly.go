@@ -22,7 +22,7 @@ import (
 // A connection whose query_only setting cannot be restored is discarded
 // rather than returned to the pool, so the pool never hands out a connection
 // that refuses writes.
-func beginReadOnly(ctx context.Context, sc *sql.Conn, opts liteorm.TxOptions, release bool) (liteorm.Tx, error) {
+func beginReadOnly(ctx context.Context, sc *sql.Conn, cfg sqladapter.Config, opts liteorm.TxOptions, release bool) (liteorm.Tx, error) {
 	// database/sql rolls a transaction back from a goroutine of its own when
 	// the context it began with is done, which could still be running when
 	// query_only is restored. The transaction therefore gets a context that only
@@ -40,7 +40,7 @@ func beginReadOnly(ctx context.Context, sc *sql.Conn, opts liteorm.TxOptions, re
 		}
 	}
 	stop := context.AfterFunc(ctx, cancel) // ctx still interrupts the begin itself
-	tx, err := sqladapter.BeginTx(txCtx, sc, localConfig, opts)
+	tx, err := sqladapter.BeginTx(txCtx, sc, cfg, opts)
 	if began := stop(); err == nil && !began {
 		_ = tx.Rollback(txCtx)
 		err = ctx.Err()

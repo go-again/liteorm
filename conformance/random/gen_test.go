@@ -587,7 +587,7 @@ func (g *generator) op(depth int) *op {
 	case queryMin, queryMax:
 		view(2)
 		o.col = pickOne(g, s.pickCols(func(i int, c *column) bool {
-			return c.kind == kindInt || c.kind == kindFloat || c.kind == kindString
+			return c.kind == kindInt || c.kind == kindFloat || c.kind == kindString || c.kind == kindTime
 		})...)
 	case queryGroup:
 		view(2)

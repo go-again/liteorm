@@ -18,8 +18,8 @@ type timeColumns struct {
 }
 
 // Scan scans the current row, converting the times of the columns that
-// Config.ReadTime names, and reading NULL into a named byte-slice type (see
-// bytesDest).
+// Config.ReadTime names, reading NULL into a named byte-slice type (see bytesDest),
+// and a time from text as Config.TextTime says.
 func (r *rowsAdapter) Scan(dest ...any) error {
 	if r.readTime != nil && !r.times.asked {
 		types, err := r.rows.ColumnTypes()
@@ -61,7 +61,17 @@ func (r *rowsAdapter) Scan(dest ...any) error {
 	if out == nil {
 		out = dest
 	}
-	return r.rows.Scan(out...)
+	if r.textTimes {
+		if wrapped, ok := r.textTimeDests(out); ok {
+			out = wrapped
+		}
+		return r.rows.Scan(out...)
+	}
+	err := r.rows.Scan(out...)
+	if err != nil && r.textTime != nil {
+		err = r.scanTextTimes(out, err)
+	}
+	return err
 }
 
 // offsetType is the database type whose times have an offset of their own.
