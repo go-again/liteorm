@@ -24,7 +24,7 @@ Each backend also opens from its driver's own configuration, for what a string c
 | SQLite | `sqlite.Open(ctx, path)` | `sqlite.OpenConfig(ctx, gosqlite.Config{…})` |
 | Postgres | `postgres.Open(ctx, dsn)` | `postgres.OpenConfig(ctx, *pgxpool.Config)` |
 | MySQL, MariaDB | `mysql.Open(ctx, dsn)` | `mysql.OpenConfig(ctx, *mysql.Config)` |
-| SQL Server | `mssql.Open(ctx, dsn)` | `mssql.OpenConnector(ctx, driver.Connector)` |
+| SQL Server | `mssql.Open(ctx, dsn)` | `mssql.OpenConfig(ctx, mssql.Config{…})`, `mssql.OpenConnector(ctx, driver.Connector)` |
 
 Always `defer db.Close()` once you have a handle, and check the error. One handle serves the whole program: share it between goroutines rather than opening one for each (see [sharing handles between goroutines](context-session.md#sharing-handles-between-goroutines)). Every backend connects before `Open` returns: Postgres, MySQL and SQL Server ping the server, a local SQLite open applies its pragmas on a first connection, and a remote [quicSQL](#remote-quicsql) DSN runs a first statement on the server. So a bad DSN, wrong credentials, an unreachable server or an unopenable file is an error from `Open`, not from the first query. The `ctx` passed to `Open` bounds that step: a context that is already done fails `Open` before anything is opened or created, and one that ends while `Open` connects stops it where the driver can stop: for a local SQLite database the file open and its pragmas run to completion, and the check statement after them is interrupted; a vault container's load and a vault snapshot's inflation stop between reads, leaving the file as it was. The handle does not keep the context; each later call takes its own. `sqlite.WrapDB`, which adapts a `*sql.DB` you opened yourself, does not connect.
 
@@ -230,35 +230,35 @@ db, err := sqlite.OpenConfig(ctx, gosqlite.Config{
 
 ## Opening from a driver configuration
 
-Some settings don't fit in a DSN: a CA certificate embedded in the program, an access token or a password that is fetched for each connection, a custom dialer. `postgres.OpenConfig`, `mysql.OpenConfig` and `mssql.OpenConnector` take the driver's own configuration for these. `Open` parses its DSN and does the same, so everything this page says about `Open` holds for them too, `WithPool` and the settings LiteORM forces on (`clientFoundRows` and `parseTime` on MySQL) included. A configuration you pass is copied, never changed.
+Some settings don't fit in a DSN: a CA certificate embedded in the program, an access token or a password that is fetched for each connection, a custom dialer. `postgres.OpenConfig`, `mysql.OpenConfig` and `mssql.OpenConnector` take the driver's own configuration for these, and `mssql.OpenConfig` takes a small one of LiteORM's. `Open` parses its DSN and does the same, so everything this page says about `Open` holds for them too, `WithPool` and the settings LiteORM forces on (`clientFoundRows` and `parseTime` on MySQL) included. A configuration you pass is copied, never changed.
 
-On SQL Server, `msdsn.Parse` reads a DSN into a configuration to complete. This one trusts a CA that is embedded in the program:
+On SQL Server, `mssql.Config` has the settings most programs need, without a DSN or an import of the driver. This one trusts a CA that is embedded in the program:
 
 ```go
-import (
-	mssqldriver "github.com/microsoft/go-mssqldb"
-	"github.com/microsoft/go-mssqldb/msdsn"
-
-	"liteorm.org/dialect/mssql"
-)
-
 //go:embed ca.pem
 var caPEM []byte
 
-cfg, err := msdsn.Parse("sqlserver://app@db.example.com:1433?database=app&encrypt=true")
-if err != nil {
-	return err
+roots := x509.NewCertPool()
+if !roots.AppendCertsFromPEM(caPEM) {
+	return errors.New("ca.pem holds no certificate")
 }
-cfg.Password = password // as it is, with no escaping
-cfg.TLSConfig.RootCAs = x509.NewCertPool()
-cfg.TLSConfig.RootCAs.AppendCertsFromPEM(caPEM)
-
-db, err := mssql.OpenConnector(ctx, mssqldriver.NewConnectorConfig(cfg))
+db, err := mssql.OpenConfig(ctx, mssql.Config{
+	Host:     "db.example.com",
+	Database: "app",
+	User:     "app",
+	Password: password, // as it is, with no escaping
+	RootCAs:  roots,    // instead of the system's authorities, which nil stands for
+})
 ```
+
+Such a connection is always encrypted, and the server's certificate and name are always verified, so a test server with a certificate it made itself needs a DSN. `Host` is a name or an address alone: the port goes in `Port`, and a named instance needs a DSN.
+
+For everything else the driver can do, `mssql.OpenConnector` takes one of its connectors. `msdsn.Parse` of `github.com/microsoft/go-mssqldb/msdsn` reads a DSN into a configuration to complete, and `mssqldriver.NewConnectorConfig` makes a connector of it. Change fields of its `TLSConfig` instead of replacing it, since the driver sets some that SQL Server needs.
 
 To log in with an access token, such as one for a managed identity in Azure, give the driver a function that returns one. It is called for each connection the pool opens, so a token that expired is replaced:
 
 ```go
+// mssqldriver is github.com/microsoft/go-mssqldb
 connector, err := mssqldriver.NewConnectorWithAccessTokenProvider(
 	"sqlserver://db.example.com:1433?database=app&encrypt=true",
 	func(ctx context.Context) (string, error) { return tokens.Get(ctx) },

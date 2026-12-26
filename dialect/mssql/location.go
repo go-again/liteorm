@@ -42,7 +42,7 @@ import (
 // The timezone parameter of a SQL Server DSN is the driver's. It applies to reading
 // only, and WithLocation overrides it.
 //
-// A nil loc is UTC. The option is for Open and OpenConnector: on a handle of
+// A nil loc is UTC. The option is for the Open functions: on a handle of
 // another backend it logs a warning and has no effect.
 func WithLocation(loc *time.Location) liteorm.Option {
 	return func(db *liteorm.DB) {

@@ -7,7 +7,7 @@ The surface on one page. Each section links to the guide that explains it. For e
 ```go
 db, err := sqlite.Open(ctx, "app.db") // also sqlite.OpenEncrypted(ctx, path, key), sqlite.OpenConfig(ctx, cfg)
 // or: postgres.Open(ctx, dsn) (native pgx) · mysql.Open(ctx, dsn) · mssql.Open(ctx, dsn)
-// from a driver configuration: postgres.OpenConfig · mysql.OpenConfig · mssql.OpenConnector
+// from a driver configuration: postgres.OpenConfig · mysql.OpenConfig · mssql.OpenConnector; without the driver's packages: mssql.OpenConfig
 if err != nil {
 	return err
 }

@@ -62,7 +62,7 @@ import "liteorm.org/dialect/mssql"
 db, err := mssql.Open(ctx, "sqlserver://user:pass@host:1433?database=dbname&encrypt=true")
 ```
 
-The DSN is the go-mssqldb format: a `sqlserver://` URL or the ADO-style `server=…;user id=…;password=…;database=…` form. `mssql.OpenConnector` takes a connector of the driver instead, for a login by access token or an embedded CA (see [opening from a driver configuration](../guides/connecting.md#opening-from-a-driver-configuration)), and `mssql.WithLocation` names the zone of a database whose zone-less columns hold local time.
+The DSN is the go-mssqldb format: a `sqlserver://` URL or the ADO-style `server=…;user id=…;password=…;database=…` form. `mssql.OpenConfig` takes a `mssql.Config` with the host, the login and the CAs to trust instead, always encrypted and verified, and `mssql.OpenConnector` a connector of the driver, for a login by access token (see [opening from a driver configuration](../guides/connecting.md#opening-from-a-driver-configuration)), and `mssql.WithLocation` names the zone of a database whose zone-less columns hold local time.
 
 ## Capability matrix
 

@@ -3,11 +3,11 @@
 // MERGE upsert, OUTPUT instead of RETURNING, OFFSET/FETCH pagination, SAVE
 // TRANSACTION savepoints) and normalizes mssql.Error numbers to liteorm sentinels.
 //
-// Open takes a DSN and OpenConnector a driver connector. SQL Server's datetime2,
-// datetime, smalldatetime, date and time columns have no zone. LiteORM stores a
-// time.Time in them as UTC and reads them as UTC; for a database that keeps local
-// time in them, open it with WithLocation, the counterpart of the loc parameter of
-// a MySQL DSN.
+// Open takes a DSN, OpenConfig a Config and OpenConnector a driver connector. SQL
+// Server's datetime2, datetime, smalldatetime, date and time columns have no zone.
+// LiteORM stores a time.Time in them as UTC and reads them as UTC; for a database
+// that keeps local time in them, open it with WithLocation, the counterpart of the
+// loc parameter of a MySQL DSN.
 package mssql
 
 import (
@@ -27,8 +27,8 @@ import (
 )
 
 // Open opens a SQL Server database for the given DSN (sqlserver://… or ADO form)
-// and returns a liteorm.DB on the MSSQL dialect. OpenConnector takes a driver
-// connector instead.
+// and returns a liteorm.DB on the MSSQL dialect. OpenConfig takes a Config
+// instead, and OpenConnector a driver connector.
 //
 // Every time.Time argument is bound in UTC — a time.Time, a non-nil *time.Time,
 // a sql.NamedArg holding one, or a driver.Valuer whose value is one (such as
@@ -56,12 +56,11 @@ func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB,
 	return OpenConnector(ctx, c, opts...)
 }
 
-// OpenConnector is Open for a driver connector, for what a DSN cannot carry: a
-// *tls.Config with an embedded CA (mssql.NewConnectorConfig with a msdsn.Config),
-// a login by access token (mssql.NewConnectorWithAccessTokenProvider),
-// Connector.SessionInitSQL, or a password that a DSN would need escaped. c may be
-// a wrapper around the driver's connector, such as one that traces its calls.
-// Everything Open does holds.
+// OpenConnector is Open for a driver connector, for what neither a DSN nor a Config
+// can carry: a login by access token (mssql.NewConnectorWithAccessTokenProvider),
+// Connector.SessionInitSQL, or a *tls.Config of your own (mssql.NewConnectorConfig
+// with a msdsn.Config). c may be a wrapper around the driver's connector, such as
+// one that traces its calls. Everything Open does holds.
 //
 // SQL Server resets a session when its connection is reused, and runs
 // SessionInitSQL after that, so it is the place for session settings such as SET
