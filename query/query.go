@@ -619,7 +619,8 @@ func (b *selectCore) first(ctx context.Context, dst any) error {
 	return err
 }
 
-// Count returns the number of matching rows (ignoring order/limit/offset). A query
+// Count returns the number of matching rows (ignoring order/limit/offset), of a grouped
+// query that of its groups. A query
 // with a row lock (ForUpdate, ForShare, SkipLocked, NoWait) is an error, since not
 // every database locks the rows it counts: lock them with All or Pluck, or one of them
 // with Exists.
@@ -634,7 +635,12 @@ func (b *selectCore) count(ctx context.Context) (int64, error) {
 	}
 	d := b.sess.Dialect()
 	if len(sel.Union) > 0 || len(sel.GroupBy) > 0 || sel.Distinct || len(sel.DistinctOn) > 0 {
-		// Swapping the projection would count something else.
+		// Swapping the projection would count something else, except that of a grouped
+		// query that has none of its own: the model's columns, which few servers select
+		// from a group.
+		if len(sel.Union) == 0 && !sel.Distinct && len(sel.DistinctOn) == 0 && len(sel.Projection)+len(sel.ProjectionExprs) == 0 {
+			sel.Columns, sel.Projection = nil, []string{"1 AS n"}
+		}
 		sel = overCompound(sel, sqlgen.CountRows(d), d)
 	} else {
 		sel.Projection = []string{sqlgen.CountRows(d)}

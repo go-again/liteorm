@@ -52,7 +52,7 @@ A column whose field has a [codec](field-codecs.md) or a [time zone](declaring-m
 
 ## Distinct, GroupBy, Having
 
-`Distinct()` adds `SELECT DISTINCT`. `GroupBy(exprs...)` groups by typed columns (`Col[V]("x").Expr()`, validated against the model and quoted by the dialect) or raw terms wrapped in `RawExpr("...")`, in call order; `Having(frag, args...)` adds a raw, `AND`-joined `HAVING` condition (the `frag` carries positional `?` markers bound by `args`).
+`Distinct()` adds `SELECT DISTINCT`. `GroupBy(exprs...)` groups by typed columns (`Col[V]("x").Expr()`, validated against the model and quoted by the dialect) or raw terms wrapped in `RawExpr("...")`, in call order; `Having(frag, args...)` adds a raw, `AND`-joined `HAVING` condition (the `frag` carries positional `?` markers bound by `args`). `Count` of a grouped query is the number of its groups.
 
 ```go
 // SELECT DISTINCT "category" FROM "products"
