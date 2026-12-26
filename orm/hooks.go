@@ -325,7 +325,7 @@ func (h *modelHook) run(ctx context.Context, sess liteorm.Session, rv reflect.Va
 	ev := reflect.New(h.event)
 	ev.Elem().FieldByName("Sess").Set(reflect.ValueOf(&sess).Elem())
 	ev.Elem().FieldByName("Model").Set(embeddedPointer(rv, h.index))
-	ev.Elem().FieldByName("Columns").Set(reflect.ValueOf(cols))
+	ev.Elem().FieldByName("Columns").Set(reflect.ValueOf(slices.Clone(cols)))
 	out := h.fn.Call([]reflect.Value{rv.Addr(), reflect.ValueOf(&ctx).Elem(), ev})
 	err, _ := reflect.TypeAssert[error](out[0])
 	return err
@@ -363,7 +363,9 @@ func (ev *Event[T]) call(ctx context.Context, own any) error {
 	return own.(func(*T, context.Context, *Event[T]) error)(ev.Model, ctx, ev)
 }
 
-// operation is one write or read of a model with its hooks, which share an event.
+// operation is one write or read of a model with its hooks, which share an event. What
+// they change in it is for the hooks that follow: the operation goes on with its own
+// session, model and columns.
 type operation struct {
 	hooks   *modelHooks
 	event   hookEvent // the event of the model's own hooks, once started
@@ -386,26 +388,19 @@ func (o *operation) fire(ctx context.Context, k hookKind) error {
 	if hook.event == nil {
 		return nil
 	}
-	if hook.own == nil {
-		o.sync()
+	if hook.own != nil {
+		if !o.started {
+			o.event, o.started = o.event.of(o.sess, o.model.Addr().Interface(), slices.Clone(o.columns)), true
+		}
+		return o.event.call(ctx, hook.own)
+	}
+	if !o.started {
 		return hook.run(ctx, o.sess, o.model, o.columns)
 	}
-	if !o.started {
-		o.event, o.started = o.event.of(o.sess, o.model.Addr().Interface(), o.columns), true
-	}
-	return o.event.call(ctx, hook.own)
-}
-
-// sync takes over what the model's own hooks changed in their event, for the steps after
-// them that take no event of the type.
-func (o *operation) sync() {
-	if !o.started {
-		return
-	}
 	ev := reflect.ValueOf(o.event).Elem()
-	o.sess, _ = reflect.TypeAssert[liteorm.Session](ev.FieldByName("Sess"))
-	o.model = ev.FieldByName("Model").Elem()
-	o.columns, _ = reflect.TypeAssert[[]string](ev.FieldByName("Columns"))
+	sess, _ := reflect.TypeAssert[liteorm.Session](ev.FieldByName("Sess"))
+	cols, _ := reflect.TypeAssert[[]string](ev.FieldByName("Columns"))
+	return hook.run(ctx, sess, ev.FieldByName("Model").Elem(), cols)
 }
 
 // before runs the hooks before a write, of which k is the one for its kind.
@@ -434,7 +429,6 @@ func (o *operation) after(ctx context.Context, k hookKind, row rowWrite) error {
 	if err := o.fire(ctx, hookAfterSave); err != nil {
 		return err
 	}
-	o.sync()
 	if k == hookAfterUpdate {
 		row.columns = o.columns
 	}
