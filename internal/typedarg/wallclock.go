@@ -60,6 +60,13 @@ type WallClockScanner interface {
 	ScansWallClock()
 }
 
+// OwnScanner is a scan destination of LiteORM whose Scan runs none of the caller's code, so
+// that it can't panic with it.
+type OwnScanner interface {
+	sql.Scanner
+	ScansItself()
+}
+
 // ZonedColumnError is the error of reading column, of a type with a zone, into a
 // WallClockScanner.
 func ZonedColumnError(column, sqlType string) error {
