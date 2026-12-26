@@ -152,7 +152,9 @@ func (r *runner) cancelStep(ctx context.Context, sess liteorm.Session, o *op, ne
 	}
 	// The statement ran or it didn't. A server that lost its client may still run it.
 	if o.cancelWait > 0 && r.target.traits.name != "sqlite" {
-		time.Sleep(100 * time.Millisecond)
+		if err := r.settle(ctx); err != nil {
+			return errCancelled, err
+		}
 	}
 	if r.compare(ctx, sess) == nil {
 		return errCancelled, nil
@@ -165,6 +167,24 @@ func (r *runner) cancelStep(ctx context.Context, sess liteorm.Session, o *op, ne
 		return errCancelled, fmt.Errorf("a cancelled call left neither the rows from before nor all of its own: %w", err)
 	}
 	return errCancelled, nil
+}
+
+// settle waits for the statements of clients that are gone. Postgres tells when the last one
+// has ended, which takes long on a busy server; for the others a moment has to do.
+func (r *runner) settle(ctx context.Context) error {
+	time.Sleep(100 * time.Millisecond)
+	if r.target.traits.name != "postgres" {
+		return nil
+	}
+	for range 500 {
+		var n int
+		err := r.db.QueryRowContext(uncounted(ctx), "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid() AND state <> 'idle'").Scan(&n)
+		if err != nil || n == 0 {
+			return err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return errors.New("a statement of a client that is gone still runs")
 }
 
 // annotate lets the contexts of some operations end.
