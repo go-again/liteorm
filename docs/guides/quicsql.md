@@ -29,6 +29,24 @@ _ = orm.AutoMigrateAll(ctx, db, []any{User{}, Post{}})
 
 **No read-only transactions.** The quicSQL driver begins every transaction read-write, so `BeginTx` with `liteorm.TxOptions{ReadOnly: true}` returns an error on a remote session instead of beginning a transaction that would accept writes. To keep a client from writing, give it a read-only grant on the server.
 
+**Settings of a connection.** Outside a transaction the server runs each statement on any of its own connections, also on a handle that `RunPinned` or `WrapConn` pinned: what is pinned is a connection of the driver, not one of the server. A `PRAGMA` that sets something for its connection may therefore miss the statements after it, and it stays for whichever client the server gives that connection next. LiteORM refuses the two dangerous cases with `liteorm.ErrUnsupported`. One is a statement that only begins a transaction, `BEGIN` or `SAVEPOINT`: the transaction would stay open on that connection of the server, and what other clients write there next would be lost with it. Use `Begin` or `liteorm.Transaction`. The other is a statement that only turns `PRAGMA foreign_keys` off, because the table rebuild that usually follows would delete the rows that reference the table. Send such a rebuild as the text of one `ExecContext`, which the server runs on one connection. In a migration file that is a block:
+
+```sql
+-- liteorm:no-transaction
+-- +goose StatementBegin
+PRAGMA foreign_keys=OFF;
+CREATE TABLE parent_new (id INTEGER PRIMARY KEY, name TEXT NOT NULL, note TEXT);
+INSERT INTO parent_new (id, name) SELECT id, name FROM parent;
+DROP TABLE parent;
+ALTER TABLE parent_new RENAME TO parent;
+PRAGMA foreign_keys=ON;
+-- +goose StatementEnd
+```
+
+When a statement of the block fails, the ones after it don't run, so foreign keys stay off on that connection of the server until it is restarted. Try such a migration on a copy first.
+
+**A statement that is cut short ends its transaction.** When the context of a statement in a remote transaction ends while the server runs it, or its answer is lost on the way, the transaction can't go on, also after a read. Every later statement on it and its `Commit` return an error that matches `liteorm.ErrTransactionLost` and wraps the one that led to it, and nothing of the transaction is stored. The server learns of it only when the transaction has been idle for its `tx_idle_timeout`; until then it holds the locks the transaction took, and other writers get `liteorm.ErrLockTimeout`. Give a transaction that has written a context that leaves it time to finish, and set a short `tx_idle_timeout` on the server.
+
 **Credentials require TLS.** A `token` (or any credential) rides in the DSN, so use a verified TLS transport — `transport=h2` or `h3`. The driver **fails closed**: it refuses to connect when a credential would ride an unverified or plaintext channel (`insecure=1`, `transport=h2c`, or the `h1` default) rather than send the token in the clear. A `transport=unix` socket is local and exempt. On a trusted local link, `allow_insecure_auth=1` lifts the refusal explicitly.
 
 ## mTLS and keyring auth: WrapDB

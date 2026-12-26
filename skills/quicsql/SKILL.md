@@ -48,6 +48,8 @@ Anything not listed returns `sqlite.ErrUnsupportedBackend` on a remote session.
 - **A token needs TLS.** The driver fails closed — it refuses a credential over a plaintext/unverified transport (`h1`, `h2c`, `insecure=1`); use `transport=h2`/`h3` (a `transport=unix` socket is exempt; `allow_insecure_auth=1` overrides on a trusted local link).
 - Vector search needs `vec0` registered on the **server**; you don't register it client-side.
 - **No read-only transactions.** `BeginTx` with `liteorm.TxOptions{ReadOnly: true}` is an error on a remote session (the driver would begin a read-write one). Restrict writes with a read-only grant on the server.
+- **No connection of the server to yourself outside a transaction**, not even in `RunPinned`. A lone `BEGIN`, `SAVEPOINT` or `PRAGMA foreign_keys=OFF` returns `liteorm.ErrUnsupported`: use `liteorm.Transaction`, and send a table rebuild with its pragmas as the text of one `ExecContext` or as one `StatementBegin` … `StatementEnd` block of a migration file. Other pragmas reach some connection of the server and stay there for other clients.
+- **A statement whose context ends while it runs ends its transaction**, also a read. What follows matches `liteorm.ErrTransactionLost`; begin the work again. The server holds the locks until its `tx_idle_timeout`.
 
 ## Deeper
 
