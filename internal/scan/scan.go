@@ -59,6 +59,8 @@ type field struct {
 	// (orm writeonly, gorm ->:false) is left out of ReadColumnsOf, and a value
 	// arriving for it is discarded; it stays filterable.
 	access Access
+	// created: the field holds the time its row was created (see keepsCreateTime).
+	created bool
 }
 
 type plan struct {
@@ -145,7 +147,7 @@ func buildPlan(t reflect.Type) *plan {
 			name := colPrefix + ci.Name
 			p.byDB[name] = len(p.fields)
 			p.zoned = p.zoned || ci.Zone != nil
-			f := field{index: idx, typ: ft, db: name, pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), sqlType: declaredType(sf), zone: ci.Zone, access: FieldAccess(sf)}
+			f := field{index: idx, typ: ft, db: name, pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), sqlType: declaredType(sf), zone: ci.Zone, access: FieldAccess(sf), created: keepsCreateTime(sf)}
 			f.notNull = (ci.PK || schemaOptions(sf).on(OptNotNull)) && !softDeletes(sf, name, hiddenSoft)
 			f.nullDefault = IsNullDefault(schemaOptions(sf).value(OptDefault))
 			f.named = typeOption(sf) == "" && f.codec == nil && NamesColumnType(ft)
@@ -707,6 +709,13 @@ func CreateColumnsOf(t reflect.Type) []string {
 // updatable (orm readonly, gorm -> or <-:false, create-only <-:create).
 func UpdateColumnsOf(t reflect.Type) []string {
 	return planForType(t).columns(func(f *field) bool { return !f.auto && f.access.Update })
+}
+
+// CreateTimeColumnsOf returns the columns of t that hold the time their row was created (orm
+// autocreatetime), but for one that holds the time of its last update as well. An upsert
+// updates them only when it is told to.
+func CreateTimeColumnsOf(t reflect.Type) []string {
+	return planForType(t).columns(func(f *field) bool { return f.created })
 }
 
 // columns returns the db names of p's fields that keep accepts, in field order.

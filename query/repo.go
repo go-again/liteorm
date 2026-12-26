@@ -155,8 +155,9 @@ func (s *sliceRowSource) Err() error { return nil }
 // inserts the columns Insert writes; the default update list is every inserted
 // column that is neither a conflict column, nor a part of the primary key, nor
 // excluded from updates by its field's permissions (orm readonly, gorm -> or <-:false, create-only
-// <-:create). An explicit update column of a field that is not both creatable
-// and updatable is an error. It returns an error, before running anything, for
+// <-:create), nor an autocreatetime one, so the row keeps the time it was created; name such
+// a column in DoUpdate to overwrite it. An explicit update column of a field that is not
+// both creatable and updatable is an error. It returns an error, before running anything, for
 // a shape that can't run: a conflict column the insert does not write, such as a
 // key the database assigns, which can never conflict (tag it noauto to write it,
 // or use a natural unique key); update columns with UpsertDoNothing; no columns
@@ -271,7 +272,7 @@ func (r repoCore) upsert(oc OnConflictSpec) (sqlgen.Insert, error) {
 	if oc.Action == UpsertDoUpdate {
 		updatable := scan.UpdateColumnsOf(r.model)
 		if len(update) == 0 && len(set) == 0 {
-			kept := slices.Concat(oc.Columns, scan.PrimaryKeysOf(r.model))
+			kept := slices.Concat(oc.Columns, scan.PrimaryKeysOf(r.model), scan.CreateTimeColumnsOf(r.model))
 			update = slices.DeleteFunc(subtract(cols, kept), func(c string) bool { return !slices.Contains(updatable, c) })
 		} else if err := checkUpsertUpdate(r.model, update, cols, updatable); err != nil {
 			return ins, err
@@ -449,8 +450,8 @@ type OnConflictSpec struct {
 // OnConflict names the conflict-target columns. Chain DoUpdate to pick the
 // columns to overwrite, Set to assign other values, or DoNothing to ignore the
 // conflicting row; with none of them, every written column is updated that is neither a
-// conflict column nor a part of the primary key (Repo.Upsert also skips a column its
-// field's permissions keep out of updates).
+// conflict column nor a part of the primary key nor an autocreatetime column (Repo.Upsert
+// also skips a column its field's permissions keep out of updates).
 func OnConflict(cols ...string) OnConflictSpec { return OnConflictSpec{Columns: cols} }
 
 // DoUpdate sets the columns to overwrite on conflict with the values the insert

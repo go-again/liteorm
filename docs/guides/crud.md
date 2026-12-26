@@ -60,7 +60,7 @@ On top of the core verbs the Repo carries the ergonomic write helpers you reach 
 err := posts.Save(ctx, &p)
 
 // Upsert: INSERT ... ON CONFLICT DO UPDATE in one statement. Name the conflict
-// column(s) and which columns to update (narrow them to preserve e.g. created_at).
+// column(s) and which columns to update (by default all but the key and the created time).
 // Use .DoNothing() instead to ignore a conflicting row (portable INSERT OR IGNORE).
 err = posts.Upsert(ctx, &p, query.OnConflict("slug").DoUpdate("title", "body"))
 
@@ -85,7 +85,7 @@ found, err := posts.FirstOrInit(ctx, &p, query.Col[string]("slug").Eq("hello"))
 
 To know which write it is, `Save` looks for the row of a key that an insert writes first. When several callers save the same new key at once, each may find nothing, and then one inserts the row and the others get `ErrUnique`. Use `Upsert(ctx, &v, query.OnConflict("id"))` for such a row: it is one statement, and the last caller's values stay.
 
-`Upsert` writes the same columns `Create` does: the writable fields, narrowed by `Select`/`Omit`, never a `readonly` field, and the auto-increment key only when it is [set and `omitzero`](conventions.md#setting-the-key-of-a-new-row). Without `DoUpdate`, a conflict updates every written column except the conflict columns, the primary key and any create-only column (gorm `<-:create`); a `DoUpdate` column that isn't written, is an auto-increment key, or is create-only, is an error. [`Set`](query-writing.md#upsert) changes a column from an expression over the stored row and the one you pass. With it, only the columns it assigns and those of `DoUpdate` change, whatever `Select` and `Omit` say, so name an `autoupdatetime` column in `DoUpdate` to stamp it too. A conflict that updates such a column stores the current time, not the time `v` holds ([stamping rules](declaring-models.md#timestamp-stamping)).
+`Upsert` writes the same columns `Create` does: the writable fields, narrowed by `Select`/`Omit`, never a `readonly` field, and the auto-increment key only when it is [set and `omitzero`](conventions.md#setting-the-key-of-a-new-row). Without `DoUpdate`, a conflict updates every written column except the conflict columns, the primary key, any create-only column (gorm `<-:create`) and any `autocreatetime` column, so the row keeps the time it was created; a `DoUpdate` column that isn't written, is an auto-increment key, or is create-only, is an error. [`Set`](query-writing.md#upsert) changes a column from an expression over the stored row and the one you pass. With it, only the columns it assigns and those of `DoUpdate` change, whatever `Select` and `Omit` say, so name an `autoupdatetime` column in `DoUpdate` to stamp it too. A conflict that updates such a column stores the current time, not the time `v` holds ([stamping rules](declaring-models.md#timestamp-stamping)).
 
 An `Upsert` or `UpsertInBatches` that can update a row is an error on a view with conditions, `posts.Where("author_id = ?", 1).Upsert(…)`, since the row it finds by the conflict columns could be one outside them. With `.DoNothing()` it only inserts, and works on any view: see [writes stay in the view](scopes.md#writes-stay-in-the-view).
 

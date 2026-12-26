@@ -113,7 +113,7 @@ func TestOmitZeroStatements(t *testing.T) {
 			"INSERT INTO `oz_rows` (`slug`, `level`, `mail`, `created_at`) VALUES (?, ?, ?, ?)",
 		}},
 		{"upsert keeps the row's own value", func(r *Repo[ozRow]) error { return r.Upsert(ctx, &ozRow{}, upsert) }, []string{
-			"INSERT INTO `oz_rows` (`slug`, `level`, `mail`, `created_at`) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE `level` = VALUES(`level`), `mail` = VALUES(`mail`), `created_at` = VALUES(`created_at`)",
+			"INSERT INTO `oz_rows` (`slug`, `level`, `mail`, `created_at`) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE `level` = VALUES(`level`), `mail` = VALUES(`mail`)",
 		}},
 		{"upsert of a named column", func(r *Repo[ozRow]) error { return r.Upsert(ctx, &ozRow{}, upsert.DoUpdate("token")) }, []string{
 			"INSERT INTO `oz_rows` (`slug`, `level`, `mail`, `created_at`) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE `token` = VALUES(`token`)",

@@ -39,7 +39,7 @@ See [bulk insert](query-writing.md#bulk-insert) and [batches](crud.md#batches-cr
 
 ```go
 _ = orm.NewRepo[Language](db).Upsert(ctx, &Language{Code: "en", Name: "English"},
-	query.OnConflict("code").DoUpdate("name")) // narrow DoUpdate cols to preserve e.g. created_at
+	query.OnConflict("code").DoUpdate("name")) // only the name changes on a conflict
 
 // ignore a conflicting row instead of updating it — portable INSERT OR IGNORE:
 _ = orm.NewRepo[Visit](db).Upsert(ctx, &Visit{URL: u}, query.OnConflict("url").DoNothing())

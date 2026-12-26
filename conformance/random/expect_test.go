@@ -265,7 +265,7 @@ func (st *state) upsert(o *op) expectation {
 		update := o.update
 		if len(update) == 0 && len(o.sets) == 0 {
 			for _, c := range wrote {
-				if !slices.Contains(o.target, c) && !s.cols[c].pk && !s.cols[c].noUpdate {
+				if !slices.Contains(o.target, c) && !s.cols[c].pk && !s.cols[c].noUpdate && (!s.cols[c].created || s.cols[c].updated) {
 					update = append(update, c)
 				}
 			}
