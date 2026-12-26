@@ -44,6 +44,10 @@ type ForeignKey struct {
 	// ForeignKeyRestrict where the server calls it that; the zero value says that the dialect
 	// doesn't report it.
 	OnDelete, OnUpdate ForeignKeyAction
+	// Name is the constraint's name, given or made up by the server. A constraint of several
+	// columns has a ForeignKey for each, with the same name. It is "" where the dialect
+	// doesn't report it, as SQLite's catalog doesn't, whatever name CREATE TABLE gave.
+	Name string
 }
 
 // IntrospectTables lists the base tables of the connected database via the
@@ -222,7 +226,7 @@ func readLossyDefaults(ctx context.Context, sess liteorm.Session, table string, 
 
 // IntrospectForeignKeys returns the foreign keys of EVERY base table in a single
 // query via the dialect's [dialect.ForeignKeyIntrospector], keyed by referencing
-// table name. Returns an empty map (no error) when the dialect does not implement
+// table name, the columns of one constraint in its order. Returns an empty map (no error) when the dialect does not implement
 // the capability — foreign-key overlays are additive.
 func IntrospectForeignKeys(ctx context.Context, sess liteorm.Session) (map[string][]ForeignKey, error) {
 	fi, ok := sess.Dialect().(dialect.ForeignKeyIntrospector)
@@ -242,7 +246,7 @@ func IntrospectForeignKeys(ctx context.Context, sess liteorm.Session) (map[strin
 	for rows.Next() {
 		var tbl, onDelete, onUpdate string
 		var fk ForeignKey
-		dest := []any{&tbl, &fk.FromColumn, &fk.RefTable, &fk.RefColumn, &onDelete, &onUpdate}
+		dest := []any{&tbl, &fk.FromColumn, &fk.RefTable, &fk.RefColumn, &onDelete, &onUpdate, &fk.Name}
 		if err := rows.Scan(dest[:min(len(names), len(dest))]...); err != nil {
 			return nil, err
 		}

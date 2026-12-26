@@ -46,7 +46,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 | `db.AutoMigrate(&A{}, &B{})` | `orm.AutoMigrateAll(ctx, db, []any{A{}, B{}})`, options after the models |
 | `gormigrate.New(db, opts, migrations).Migrate()` | `migrate.NewGoMigrator(db, migrate.WithHistoryTable("migrations", "id")).Up(ctx, migrations)`, on the same history: [taking over from gormigrate](migrations.md#taking-over-from-gormigrate) |
 | `db.Migrator().HasTable(&User{})` / `HasColumn` | `orm.IntrospectTables(ctx, db)` lists the tables, `orm.IntrospectColumns(ctx, db, "users")` a table's columns, none when there is no such table |
-| `HasIndex` / `HasConstraint` | `orm.IntrospectIndexes(ctx, db, "users")` lists a table's indexes, `orm.IntrospectForeignKeys(ctx, db)` the foreign keys of all tables by their columns, without their names |
+| `HasIndex` / `HasConstraint` | `orm.IntrospectIndexes(ctx, db, "users")` lists a table's indexes, `orm.IntrospectForeignKeys(ctx, db)` the foreign keys of all tables, with their columns, actions and names (`""` on SQLite, whose catalog has none) |
 | `RenameTable`, `RenameIndex`, `DropIndex`, `DropConstraint`, `CreateView` and the like | the database's own statement through `db.ExecContext`; for a table, [`PreviousTableNames`](migrations.md#renaming-a-models-table) |
 | `sqlDB, _ := db.DB(); sqlDB.Ping()` | `db.Ping(ctx)` |
 | `db.Scopes(fn)` | `repo.Scopes(fn)` |

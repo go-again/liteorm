@@ -435,8 +435,10 @@ type ColumnDefaultReader interface {
 //	ref_col    TEXT  -- the referenced column
 //	on_delete  TEXT  -- the action on a delete: NO ACTION, RESTRICT, CASCADE, SET NULL or SET DEFAULT
 //	on_update  TEXT  -- the action on a change of the referenced key
+//	name       TEXT  -- the constraint's name, the same in each row of a constraint of several columns
 //
-// A query may leave out the last two columns; the actions are then unknown.
+// The rows of one constraint are in the order of its columns. A query may leave out the
+// last column, or the last three; the name, or the actions too, are then unknown.
 type ForeignKeyIntrospector interface {
 	// ForeignKeysQuery returns the SQL listing every foreign-key column in that
 	// shape.

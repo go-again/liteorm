@@ -245,6 +245,7 @@ WHERE m.type = 'table' AND ` + notInternalTable("m.name") + `
 ORDER BY m.name, ti.cid`
 }
 func (sqliteDialect) ForeignKeysQuery() string {
+	// No name: the pragma has none, only the text of CREATE TABLE.
 	// "to" is NULL for a constraint that names no column, which is one to the primary key.
 	return `SELECT m.name AS tbl, fk."from" AS from_col, fk."table" AS ref_table,
 	COALESCE(fk."to", (SELECT ti.name FROM pragma_table_info(fk."table") ti WHERE ti.pk = fk.seq + 1), '') AS ref_col,
@@ -575,7 +576,7 @@ func (postgresDialect) ForeignKeysQuery() string {
 		return "CASE " + col + " WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' END"
 	}
 	return `SELECT t.relname AS tbl, a.attname AS from_col, rt.relname AS ref_table, ra.attname AS ref_col,
-	` + action("c.confdeltype") + ` AS on_delete, ` + action("c.confupdtype") + ` AS on_update
+	` + action("c.confdeltype") + ` AS on_delete, ` + action("c.confupdtype") + ` AS on_update, c.conname AS name
 FROM pg_constraint c
 CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS k(col, ref, pos)
 JOIN pg_class t ON t.oid = c.conrelid
@@ -838,11 +839,12 @@ ORDER BY c.table_name, c.ordinal_position`
 }
 func (mysqlDialect) ForeignKeysQuery() string {
 	return `SELECT k.table_name AS tbl, k.column_name AS from_col, k.referenced_table_name AS ref_table, k.referenced_column_name AS ref_col,
-	r.delete_rule AS on_delete, r.update_rule AS on_update
+	r.delete_rule AS on_delete, r.update_rule AS on_update, k.constraint_name AS name
 FROM information_schema.key_column_usage k
 JOIN information_schema.referential_constraints r
 	ON r.constraint_schema = k.constraint_schema AND r.constraint_name = k.constraint_name AND r.table_name = k.table_name
-WHERE k.table_schema = DATABASE() AND k.referenced_table_name IS NOT NULL`
+WHERE k.table_schema = DATABASE() AND k.referenced_table_name IS NOT NULL
+ORDER BY k.table_name, k.constraint_name, k.ordinal_position`
 }
 func (mysqlDialect) IndexesQuery(table string) string {
 	return "SELECT DISTINCT index_name AS name FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = " + mysqlLit(table)
@@ -997,13 +999,14 @@ const mssqlTypeName = "CASE WHEN ty.name IN ('varchar', 'char') THEN ty.name + '
 
 func (mssqlDialect) ForeignKeysQuery() string {
 	return `SELECT pt.name AS tbl, pc.name AS from_col, rt.name AS ref_table, rc.name AS ref_col,
-	REPLACE(fk.delete_referential_action_desc, '_', ' ') AS on_delete, REPLACE(fk.update_referential_action_desc, '_', ' ') AS on_update
+	REPLACE(fk.delete_referential_action_desc, '_', ' ') AS on_delete, REPLACE(fk.update_referential_action_desc, '_', ' ') AS on_update, fk.name AS name
 FROM sys.foreign_key_columns fkc
 JOIN sys.foreign_keys fk ON fk.object_id = fkc.constraint_object_id
 JOIN sys.tables pt ON pt.object_id = fkc.parent_object_id
 JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
 JOIN sys.tables rt ON rt.object_id = fkc.referenced_object_id
-JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id`
+JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
+ORDER BY pt.name, fk.name, fkc.constraint_column_id`
 }
 
 // LockTableSQL reads one row under an exclusive table lock held to the end of

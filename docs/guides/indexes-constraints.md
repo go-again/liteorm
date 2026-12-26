@@ -320,7 +320,18 @@ A gorm tag can name the constraint itself, before a comma: `constraint:fk_buyer,
 
 A longer name than 64 characters is cut to 64 that end in a hash of the full name, and on Postgres one longer than 63 to 63, both exactly as gorm does. A name from a tag is used as it is.
 
-A constraint that exists is matched by its columns, not by its name: none is renamed, and none is added beside it because its name is another.
+A constraint that exists is matched by its columns, not by its name: none is renamed, and none is added beside it because its name is another. `orm.IntrospectForeignKeys` returns the live names, in `Name`, so that a migration can look for the constraint it drops:
+
+```go
+keys, err := orm.IntrospectForeignKeys(ctx, db)
+for _, fk := range keys["orders"] {
+	if fk.FromColumn == "customer_id" {
+		_, err = db.ExecContext(ctx, `ALTER TABLE orders DROP CONSTRAINT `+fk.Name)
+	}
+}
+```
+
+A constraint over several columns is one entry for each, all with its name. SQLite's catalog has no names, so `Name` is empty there. MySQL before 8.0.19 says `DROP FOREIGN KEY`.
 
 On SQLite, enforcement also needs the `foreign_keys` pragma, which `sqlite.Open` turns on for every connection; only a `sqlite.OpenConfig` call with your own pragma list has to include it — see [connecting](connecting.md).
 

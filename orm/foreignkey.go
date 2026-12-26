@@ -418,7 +418,7 @@ type foreignKeyDrift struct {
 func (f foreignKeyDrift) String() string {
 	is := "the table has no such constraint"
 	if f.live != nil {
-		is = "the constraint of the table has" + cmp.Or(actionClauses(f.live.OnDelete, f.live.OnUpdate), " no action")
+		is = strings.TrimSpace("the constraint "+f.live.Name) + " of the table has" + cmp.Or(actionClauses(f.live.OnDelete, f.live.OnUpdate), " no action")
 	}
 	return fmt.Sprintf("foreign key %s.%s to %s.%s%s of %s: %s", f.table, f.want.Column, f.want.RefTable, f.want.RefColumn, actionClauses(f.want.OnDelete, f.want.OnUpdate), f.want.source, is)
 }
@@ -428,10 +428,14 @@ func (f foreignKeyDrift) logAttrs() []slog.Attr {
 	if f.live != nil {
 		live = "FOREIGN KEY" + actionClauses(f.live.OnDelete, f.live.OnUpdate)
 	}
-	return []slog.Attr{
+	attrs := []slog.Attr{
 		slog.String("table", f.table), slog.String("column", f.want.Column), slog.String("references", f.want.RefTable+"."+f.want.RefColumn),
 		slog.String("relation", f.want.source), slog.String("model", "FOREIGN KEY"+actionClauses(f.want.OnDelete, f.want.OnUpdate)), slog.String("live", live),
 	}
+	if f.live != nil && f.live.Name != "" {
+		attrs = append(attrs, slog.String("live_name", f.live.Name))
+	}
+	return attrs
 }
 
 // tableForeignKeys are the constraints the models declare on one table.

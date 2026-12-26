@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	liteorm "liteorm.org"
 	"liteorm.org/conformance"
 	"liteorm.org/orm"
 )
@@ -105,6 +106,11 @@ func TestIntrospectForeignKeyActions(t *testing.T) {
 						want.OnUpdate = orm.ForeignKeyRestrict
 					}
 				}
+				if fks := all[c.table]; len(fks) == 1 { // the server makes one up
+					if want.Name = fks[0].Name; (want.Name == "") != (b.id == conformance.BackendSQLite) {
+						t.Errorf("the constraint's name is %q", want.Name)
+					}
+				}
 				if got := all[c.table]; len(got) != 1 || got[0] != want {
 					t.Errorf("read %+v, want %+v", got, want)
 				}
@@ -132,6 +138,73 @@ func TestIntrospectForeignKeyActions(t *testing.T) {
 					t.Errorf("after the key changed the child refers to %v, want %d", v, c.updated)
 				}
 			})
+		}
+	}
+}
+
+// TestIntrospectForeignKeyNames: a constraint is read with its name, one over several columns
+// with the same in each, in the order of the constraint. SQLite's catalog has no names.
+func TestIntrospectForeignKeyNames(t *testing.T) {
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			db := b.db
+			drop := func() { dropTables(t, db, "fkm_parts", "fkm_areas") }
+			drop()
+			t.Cleanup(drop)
+			execAll(t, db, "CREATE TABLE fkm_areas (region INT NOT NULL, id INT NOT NULL, one INT NOT NULL UNIQUE, PRIMARY KEY (region, id))",
+				"CREATE TABLE fkm_parts (id INT NOT NULL PRIMARY KEY, area INT, region INT, one INT, "+
+					"CONSTRAINT fkm_zone FOREIGN KEY (region, area) REFERENCES fkm_areas (region, id), CONSTRAINT "+string(db.Dialect().QuoteIdent(nil, "fkm Alone"))+" FOREIGN KEY (one) REFERENCES fkm_areas (one))")
+			all, err := orm.IntrospectForeignKeys(t.Context(), db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			names := map[string]string{"one": "fkm Alone", "area": "fkm_zone", "region": "fkm_zone"}
+			var zone []string
+			for _, fk := range all["fkm_parts"] {
+				want := names[fk.FromColumn]
+				delete(names, fk.FromColumn)
+				if b.id == conformance.BackendSQLite {
+					want = ""
+				}
+				if fk.Name != want {
+					t.Errorf("%s: name %q, want %q", fk.FromColumn, fk.Name, want)
+				}
+				if fk.FromColumn != "one" {
+					zone = append(zone, fk.FromColumn+" to "+fk.RefColumn)
+				}
+			}
+			if want := []string{"region to region", "area to id"}; !slices.Equal(zone, want) || len(names) > 0 {
+				t.Errorf("columns %q, want %q; not read: %v", zone, want, names)
+			}
+		})
+	}
+}
+
+// foreignKeyShape is SQLite with a query for foreign keys of its own.
+type foreignKeyShape struct {
+	sqliteForwarder
+	query string
+}
+
+func (d foreignKeyShape) ForeignKeysQuery() string { return d.query }
+
+// TestIntrospectForeignKeyShapes: a dialect's query may leave out the name, or the name and the
+// actions.
+func TestIntrospectForeignKeyShapes(t *testing.T) {
+	db := liveBackends(t)[0].db
+	key := orm.ForeignKey{FromColumn: "x", RefTable: "p", RefColumn: "id"}
+	acts := key
+	acts.OnDelete, acts.OnUpdate = orm.ForeignKeyCascade, orm.ForeignKeySetNull
+	named := acts
+	named.Name = "fk_x"
+	for query, want := range map[string]orm.ForeignKey{
+		"SELECT 'c', 'x', 'p', 'id'":                                key,
+		"SELECT 'c', 'x', 'p', 'id', 'CASCADE', 'SET NULL'":         acts,
+		"SELECT 'c', 'x', 'p', 'id', 'CASCADE', 'SET NULL', 'fk_x'": named,
+	} {
+		all, err := orm.IntrospectForeignKeys(t.Context(), liteorm.New(db.Querier(), foreignKeyShape{sqliteForwarder{db.Dialect()}, query}))
+		if err != nil || !slices.Equal(all["c"], []orm.ForeignKey{want}) {
+			t.Errorf("%s: %+v, %v; want %+v", query, all, err, want)
 		}
 	}
 }
