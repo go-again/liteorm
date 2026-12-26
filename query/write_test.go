@@ -237,6 +237,8 @@ func TestUnfilteredWriteSentinel(t *testing.T) {
 		"no WHERE Exec":       {second(Delete[tuser](sess).Exec(ctx)), `query: refusing a WHERE-less DELETE`},
 		"every-row Where":     {second(Delete[tuser](sess).Where("id NOT IN ?", []int64{}).resolved()), `query: refusing a DELETE on "users" whose filters match every row`},
 		"every-row mix":       {second(Delete[tuser](sess).Where("(id NOT IN (?))", []int64{}).Filter(always).resolved()), `query: refusing a DELETE on "users" whose filters match every row`},
+		"every-row comment":   {second(Delete[tuser](sess).Where("/* all but */ id NOT IN ?", []int64{}).resolved()), `query: refusing a DELETE on "users" whose filters match every row`},
+		"every-row lists":     {second(Delete[tuser](sess).Filter(RawPredicate("id NOT IN ? AND NOT (name IN ?)", []int64{}, []string{})).resolved()), `query: refusing a DELETE on "users" whose filters match every row`},
 		"every-row Returning": {second(Update[tuser](sess).Set(Col[string]("name").To("x")).Filter(always).Returning(ctx)), `query: refusing a UPDATE`},
 	} {
 		if !errors.Is(c.err, ErrUnfilteredWrite) {
