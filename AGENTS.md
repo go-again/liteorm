@@ -33,7 +33,7 @@ dialect/          Dialect contract + Feature bitset + Field + optional capabilit
 internal/sqlgen/  the SQL generator: Select/Insert/Update/Delete + 4 dialect renderers
 internal/goclass/ Go type name → storage class (bool, narrow/wide int, float, bytes, time, text) for column types and rowid keys
 internal/relkey/  which columns join an association, for the schema builder and the gorm porter
-internal/scan/    per-T scan-plan cache (All[T] / Iter[T] / Into[T]) + iter.Seq2 streaming + shared tag resolver
+internal/scan/    per-model scan-plan cache (All / First / Each / Into) + shared tag resolver
 internal/sqladapter/  shared database/sql → core adapter (sqlite/mysql/mssql)
 internal/sqlerr/  shared driver-error → sentinel classification (each backend's code table)
 internal/invalidarg/  resolves each driver.Valuer once and checks every argument before a statement (ErrInvalidArgument)
@@ -68,6 +68,7 @@ Dot-prefixed top-level dirs (`.plans/` for planning notes, plus local dependency
 5. **Soft-delete uniqueness is dialect-aware.** A unique column under soft delete gets a *partial* unique index (SQLite/Postgres/SQL Server) or a *functional* index (MySQL, which lacks partial indexes). Keep both paths.
 6. **The sqlc plugin's protobuf is vendored.** `cmd/sqlc-gen-liteorm/plugin/codegen.proto` is sqlc's file and `codegen.pb.go` is generated from it; re-vendor the `.proto` and regenerate with `just proto`, never edit either by hand. `just modernize` skips `.pb.go`/`.gen.go` (like golangci skips generated files).
 7. **Example generator helpers are not named `main.go`.** The `examples` recipe runs every `examples/**/main.go`; a codegen helper (e.g. `examples/queries/generate/`) uses `gen.go` so the runner skips it while `go generate` still compiles it.
+8. **Generic types are thin.** The compiler makes a copy of every method of a generic type for each type argument, called or not, so what `orm.Repo[T]`, `query.SelectBuilder[T]` or `query.Column[V]` do lives in a type-free core that works on the model's `reflect.Type`, and the generic methods only forward to it. `just generic-size` (part of `just lint`) fails when one more model compiles to more code than its limit.
 
 ## Conventions
 

@@ -133,6 +133,9 @@ jobs:
       - name: licence copies
         shell: bash
         run: bash dev/license-check.sh
+      - name: generic size
+        shell: bash
+        run: bash dev/generic-size.sh
 
   # Known-vulnerability scan of every module's reachable code (govulncheck,
   # pinned). Matches `just vulncheck`.
