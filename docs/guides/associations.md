@@ -6,7 +6,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 
 ## Declaring relations
 
-You declare a relation by giving a model a field whose type is another model (or a slice of one). The kind is inferred from the shape, and the foreign key is inferred by convention — with a hard error if it can't be found, so a typo never becomes silent wrong SQL.
+You declare a relation by giving a model a field whose type is another model, a slice of one, or a pointer to either. The kind is inferred from the shape, and the foreign key is inferred by convention — with a hard error if it can't be found, so a typo never becomes silent wrong SQL.
 
 ```go
 type Author struct {

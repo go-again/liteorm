@@ -65,9 +65,12 @@ func addEmbeds(m *relkey.Model, t reflect.Type, prefix []int, colPrefix string) 
 // taken as they are; the others are found by the rules of [relkey.Relation.Resolve] and
 // ResolveJoin, where a key that is absent or ambiguous is an error, never a silent guess.
 func inferRelation(owner reflect.Type, sf reflect.StructField, idx []int, s *Schema) (*Relation, error) {
-	target := sf.Type
-	for target.Kind() == reflect.Pointer || target.Kind() == reflect.Slice {
-		target = target.Elem()
+	target, slice := pointee(sf.Type), false
+	if target.Kind() == reflect.Slice {
+		target, slice = pointee(target.Elem()), true
+	}
+	if target.Kind() != reflect.Struct {
+		return nil, fmt.Errorf("orm: %s.%s: a relation field holds a model or a slice of them, or a pointer to either, not a %s", owner.Name(), sf.Name, sf.Type)
 	}
 	opts := relationOptions(sf)
 	kind, _ := scan.LookupTag(sf)
@@ -75,7 +78,7 @@ func inferRelation(owner reflect.Type, sf reflect.StructField, idx []int, s *Sch
 	naming := scan.ActiveNaming()
 	r := &relkey.Relation{
 		Owner: modelOf(owner), Target: modelOf(target), Self: owner == target,
-		Name: sf.Name, Index: idx, Slice: sf.Type.Kind() == reflect.Slice,
+		Name: sf.Name, Index: idx, Slice: slice,
 		Gorm: gormTag || naming == scan.GormNaming, Naming: naming,
 		ForeignKey: opts[scan.OptFK], References: opts[scan.OptReferences],
 		BelongsToFirst: opts[scan.OptBelongsTo] != "",
@@ -131,6 +134,14 @@ func inferRelation(owner reflect.Type, sf reflect.StructField, idx []int, s *Sch
 		return nil, fmt.Errorf("orm: %s.%s: %w", owner.Name(), sf.Name, err)
 	}
 	return rel, nil
+}
+
+// pointee returns the type that t, a pointer of any depth, points to, or t itself.
+func pointee(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t
 }
 
 // checkSharedKeys returns an error when a belongs-to found its foreign key by its
@@ -297,12 +308,22 @@ func (r *repoCore) checkRelations(verb string, s *Schema, rv reflect.Value) erro
 }
 
 // holdsRelated reports whether the relation field fv holds a related value: a slice
-// with elements, a non-nil pointer or a struct that is not zero.
+// with elements, a pointer to a struct or a struct that is not zero.
 func holdsRelated(fv reflect.Value) bool {
-	if fv.Kind() == reflect.Slice {
-		return fv.Len() > 0
+	held := pointed(fv)
+	if held.Kind() == reflect.Slice {
+		return held.Len() > 0
 	}
-	return !fv.IsZero()
+	return held.IsValid() && (fv.Kind() == reflect.Pointer || !fv.IsZero())
+}
+
+// pointed returns the value that v, a pointer of any depth, points to, v itself when it is
+// none, and the zero Value when there is a nil pointer on the way.
+func pointed(v reflect.Value) reflect.Value {
+	for v.Kind() == reflect.Pointer {
+		v = v.Elem()
+	}
+	return v
 }
 
 // zeroKey reports whether the key field f of the model value rv is zero, or a pointer

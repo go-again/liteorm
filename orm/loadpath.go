@@ -542,6 +542,7 @@ func (n *loadNode) assign(parents []reflect.Value, rel *Relation, found relatedR
 		case rel.Kind.ToMany():
 			// Replace, not append: loading a relation is idempotent, so a re-load
 			// (or an overlapping preload path) never accumulates duplicate rows.
+			fv = allocated(fv)
 			sl := reflect.MakeSlice(fv.Type(), len(rows), len(rows))
 			for i, row := range rows {
 				give(allocated(sl.Index(i)), row)
@@ -556,15 +557,16 @@ func (n *loadNode) assign(parents []reflect.Value, rel *Relation, found relatedR
 	}
 }
 
-// allocated returns v, or for a nil pointer the new struct it sets it to.
+// allocated returns v, or for a pointer of any depth what it points to, for which it
+// allocates each nil one.
 func allocated(v reflect.Value) reflect.Value {
-	if v.Kind() != reflect.Pointer {
-		return v
+	for v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			v.Set(reflect.New(v.Type().Elem()))
+		}
+		v = v.Elem()
 	}
-	if v.IsNil() {
-		v.Set(reflect.New(v.Type().Elem()))
-	}
-	return v.Elem()
+	return v
 }
 
 // unshare gives row, a copy of a loaded one, copies of its own of the rows that n loaded
@@ -582,17 +584,18 @@ func (n *loadNode) unshare(row reflect.Value) {
 		if err != nil {
 			continue
 		}
-		switch fv.Kind() {
-		case reflect.Slice:
-			if fv.IsNil() {
+		switch held := pointed(fv); {
+		case held.Kind() == reflect.Slice:
+			if held.IsNil() {
 				continue // a hook took it away
 			}
-			own := reflect.MakeSlice(fv.Type(), fv.Len(), fv.Len())
+			own := reflect.MakeSlice(held.Type(), held.Len(), held.Len())
 			for i := range own.Len() {
-				copyRow(own.Index(i), fv.Index(i), c)
+				copyRow(own.Index(i), held.Index(i), c)
 			}
-			fv.Set(own)
-		case reflect.Pointer:
+			fv.SetZero() // a pointer to the slice is this row's own too
+			allocated(fv).Set(own)
+		case fv.Kind() == reflect.Pointer:
 			own := reflect.New(fv.Type()).Elem()
 			copyRow(own, fv, c)
 			fv.Set(own)
@@ -605,11 +608,8 @@ func (n *loadNode) unshare(row reflect.Value) {
 // copyRow sets dst to a copy of src, a row that c loaded or a pointer to one, with
 // relations of its own.
 func copyRow(dst, src reflect.Value, c *loadNode) {
-	if src.Kind() == reflect.Pointer {
-		if src.IsNil() {
-			return
-		}
-		src = src.Elem()
+	if src = pointed(src); !src.IsValid() {
+		return
 	}
 	dst = allocated(dst)
 	dst.Set(src)

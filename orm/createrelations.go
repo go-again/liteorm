@@ -151,18 +151,15 @@ func (g *graphInsert) related(row *graphRow, rel *Relation) (rvs []reflect.Value
 		return nil, nil, nil
 	}
 	path := row.path + "." + rel.GoName
-	fv = reflect.Indirect(fv)
+	fv = pointed(fv)
 	if fv.Kind() != reflect.Slice {
 		return []reflect.Value{fv}, []string{path}, nil
 	}
 	for i := range fv.Len() {
 		at := fmt.Sprintf("%s[%d]", path, i)
-		el := fv.Index(i)
-		if el.Kind() == reflect.Pointer {
-			if el.IsNil() {
-				return nil, nil, g.errf(at, "nil *%s", rel.Target)
-			}
-			el = el.Elem()
+		el := pointed(fv.Index(i))
+		if !el.IsValid() {
+			return nil, nil, g.errf(at, "nil *%s", rel.Target)
 		}
 		rvs, paths = append(rvs, el), append(paths, at)
 	}

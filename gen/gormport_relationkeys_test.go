@@ -19,6 +19,7 @@ type User struct {
 	Name    string
 	Friends []*User   ` + "`gorm:\"many2many:user_friends\"`" + `
 	Visited []Country ` + "`gorm:\"many2many:UserVisit\"`" + `
+	Planned *[]Country ` + "`gorm:\"many2many:UserPlan\"`" + `
 	Rivals  []User    ` + "`gorm:\"many2many:rivals;joinForeignKey:LeftID;joinReferences:RightID\"`" + `
 }
 
@@ -108,6 +109,7 @@ type Toy struct {
 	for typ, want := range map[string]map[string]string{
 		"User": {
 			"Friends": `orm:"m2m:user_friends"`,
+			"Planned": `orm:"m2m:user_plans,joinref:country_code"`,
 			"Visited": `orm:"m2m:user_visits,joinref:country_code"`,
 			"Rivals":  `orm:"m2m:rivals,joinfk:left_id,joinref:right_id"`,
 		},

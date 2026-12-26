@@ -94,7 +94,11 @@ func (d *typeDecls) portRelationIn(h holder, st *ast.StructType, field *ast.Fiel
 		}
 		return relationPort{}
 	}
-	_, slice := d.unalias(field.Type).(*ast.ArrayType)
+	held := d.unalias(field.Type)
+	for star, ok := held.(*ast.StarExpr); ok; star, ok = held.(*ast.StarExpr) {
+		held = d.unalias(star.X)
+	}
+	_, slice := held.(*ast.ArrayType)
 	gorm := relkey.Relation{
 		Owner: d.relationModel(model, map[string]bool{}), Target: d.relationModel(target, map[string]bool{}), Self: model == target,
 		Name: field.Names[0].Name, Index: append(slices.Clone(h.index), fieldIndex(st, field)), Slice: slice,
