@@ -957,11 +957,12 @@ func (mssqlDialect) DefaultSchema() string               { return "dbo" }
 func mssqlObject(table string) string { return "QUOTENAME(N" + sqlLit(table) + ")" }
 
 // ColumnsQuery reads the table an unqualified reference resolves to: the one in
-// the login's default schema, else the one in dbo.
+// the login's default schema, else the one in dbo. The names are in upper case, as the
+// server defines them: a database with a case-sensitive collation finds no others.
 func (mssqlDialect) ColumnsQuery(table string) string {
-	return `SELECT column_name AS name, data_type AS type FROM information_schema.columns
-WHERE table_name = ` + sqlLit(table) + ` AND table_schema = OBJECT_SCHEMA_NAME(OBJECT_ID(` + mssqlObject(table) + `))
-ORDER BY ordinal_position`
+	return `SELECT COLUMN_NAME AS name, DATA_TYPE AS type FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_NAME = ` + sqlLit(table) + ` AND TABLE_SCHEMA = OBJECT_SCHEMA_NAME(OBJECT_ID(` + mssqlObject(table) + `))
+ORDER BY ORDINAL_POSITION`
 }
 func (mssqlDialect) ColumnsFullQuery(table string) string {
 	return mssqlColumnsFull("c.object_id = OBJECT_ID(" + mssqlObject(table) + ")")
