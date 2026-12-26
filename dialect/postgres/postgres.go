@@ -7,6 +7,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/invalidarg"
+	"liteorm.org/internal/openrows"
 	"liteorm.org/internal/pinned"
 	"liteorm.org/internal/savepoint"
 	"liteorm.org/internal/sqlerr"
@@ -117,9 +119,15 @@ type pgxQuerier interface {
 // runner runs statements on x and adapts the results to the core contracts,
 // resolving or refusing the arguments (internal/invalidarg) and normalizing
 // driver errors.
-type runner struct{ x pgxQuerier }
+type runner struct {
+	x    pgxQuerier
+	open *openrows.Set // the open results of a transaction or a pinned connection; nil for a pool
+}
 
 func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+	if err := r.open.Check(); err != nil {
+		return nil, err
+	}
 	args, err := invalidarg.Resolve(wallClocks(args), nativeValuer)
 	if err != nil {
 		return nil, err
@@ -128,10 +136,13 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	if err != nil {
 		return nil, normalizeError(err)
 	}
-	return &rowsAdapter{rows: rows}, nil
+	return &rowsAdapter{rows: rows, open: r.open.Add(func() error { rows.Close(); return nil })}, nil
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+	if err := r.open.Check(); err != nil {
+		return nil, err
+	}
 	args, err := invalidarg.Resolve(wallClocks(args), nativeValuer)
 	if err != nil {
 		return nil, err
@@ -159,7 +170,10 @@ type source struct {
 	src pgxSource
 }
 
-func newSource(src pgxSource) source { return source{runner: runner{x: src}, src: src} }
+// newSource makes a source over src, whose open results open counts when src is one connection.
+func newSource(src pgxSource, open *openrows.Set) source {
+	return source{runner: runner{x: src, open: open}, src: src}
+}
 
 // Ping sends the server an empty statement, satisfying liteorm.Pinger.
 func (s source) Ping(ctx context.Context) error { return normalizeError(s.src.Ping(ctx)) }
@@ -171,6 +185,9 @@ func (s source) Begin(ctx context.Context) (liteorm.Tx, error) {
 func (s source) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
 	o, err := pgTxOpts(opts)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.open.Check(); err != nil { // pgx closes a connection on which BEGIN fails
 		return nil, err
 	}
 	tx, err := s.src.BeginTx(ctx, o)
@@ -186,6 +203,9 @@ func (s source) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx
 // schema-qualified target is not supported on this path. A row with an invalid
 // argument stops the COPY, which then inserts nothing.
 func (s source) CopyFrom(ctx context.Context, table string, columns []string, src liteorm.RowSource) (int64, error) {
+	if err := s.open.Check(); err != nil {
+		return 0, err
+	}
 	cs := &copySource{src: src, columns: columns}
 	n, err := s.src.CopyFrom(ctx, pgx.Identifier{table}, columns, cs)
 	if cs.err != nil {
@@ -207,7 +227,7 @@ type conn struct {
 
 // open adopts pool, built from c.cfg.
 func (c *conn) open(pool *pgxpool.Pool) {
-	c.source, c.pool, c.cfg = newSource(pool), pool, nil
+	c.source, c.pool, c.cfg = newSource(pool, nil), pool, nil
 }
 
 // SizePool applies the limits of a liteorm.WithPool option to the configuration
@@ -246,7 +266,7 @@ func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) 
 		return normalizeError(err)
 	}
 	h := &heldConn{pc: pc}
-	p := &pinnedConn{source: newSource(h), scope: pinned.NewScope()}
+	p := &pinnedConn{source: newSource(h, new(openrows.Set)), scope: pinned.NewScope()}
 	defer func() {
 		left := p.scope.End(ctx)
 		if pinned.Discarded(err) {
@@ -405,12 +425,19 @@ func pgTxOpts(o liteorm.TxOptions) (pgx.TxOptions, error) {
 // are deliberately NOT exposed; Columns maps field-description names.
 type rowsAdapter struct {
 	rows    pgx.Rows
+	open    *openrows.Result // the rows in runner.open
 	checked bool             // the columns fit the destinations of the first Scan
 	bytea   []int            // the BYTEA columns; set with checked
 	saves   *savepoint.Stack // the transaction the rows are of, which wants their error
 }
 
-func (r *rowsAdapter) Next() bool { return r.rows.Next() }
+func (r *rowsAdapter) Next() bool {
+	if r.rows.Next() {
+		return true
+	}
+	r.open.Done()
+	return false
+}
 
 // Scan scans the current row. A TIMESTAMPTZ column is read as an instant in the
 // process's zone, so a destination that takes a wall clock refuses it. A BYTEA
@@ -443,13 +470,17 @@ func (r *rowsAdapter) Columns() ([]string, error) {
 	}
 	return cols, nil
 }
-func (r *rowsAdapter) Close() error { r.rows.Close(); return nil }
+func (r *rowsAdapter) Close() error {
+	defer r.open.Done()
+	r.rows.Close()
+	return nil
+}
 func (r *rowsAdapter) Err() error {
 	err := normalizeError(r.rows.Err())
 	if r.saves != nil {
 		r.saves.Failed(err)
 	}
-	return err
+	return cmp.Or(err, r.open.Err())
 }
 
 // Values is advanced/best-effort: on pgx-native it may surface pgtype values for
@@ -475,7 +506,7 @@ type txAdapter struct {
 }
 
 func newTxAdapter(tx pgx.Tx) *txAdapter {
-	return &txAdapter{runner: runner{x: tx}, tx: tx, saves: &savepoint.Stack{}}
+	return &txAdapter{runner: runner{x: tx, open: new(openrows.Set)}, tx: tx, saves: &savepoint.Stack{}}
 }
 
 func (t *txAdapter) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
@@ -503,6 +534,9 @@ func (t *txAdapter) Begin(ctx context.Context) (liteorm.Tx, error) {
 	if err := t.saves.Check(t.n); err != nil {
 		return nil, err
 	}
+	if err := t.open.Check(); err != nil {
+		return nil, err
+	}
 	conn := t.tx.Conn()
 	inner, err := t.tx.Begin(ctx)
 	if err != nil {
@@ -510,12 +544,17 @@ func (t *txAdapter) Begin(ctx context.Context) (liteorm.Tx, error) {
 	}
 	n := t.saves.Next()
 	t.saves.Push(n)
-	return &txAdapter{runner: runner{x: inner}, tx: inner, saves: t.saves, n: n}, nil
+	return &txAdapter{runner: runner{x: inner, open: t.open}, tx: inner, saves: t.saves, n: n}, nil
 }
 
 // Commit commits the transaction. pgx closes the connection when a context ends while a
 // statement runs, and says only that from then on; the error names the end of ctx too.
 func (t *txAdapter) Commit(ctx context.Context) error {
+	if t.n != 0 {
+		if err := cmp.Or(t.saves.Check(t.n), t.open.Check()); err != nil {
+			return err
+		}
+	}
 	err := t.end(ctx, t.tx.Commit)
 	ended := ctx.Err()
 	if err == nil || ended == nil || errors.Is(err, ended) || errors.Is(err, sql.ErrTxDone) {
@@ -527,7 +566,14 @@ func (t *txAdapter) Commit(ctx context.Context) error {
 	return fmt.Errorf("%w: %w", ended, err)
 }
 
-func (t *txAdapter) Rollback(ctx context.Context) error { return t.end(ctx, t.tx.Rollback) }
+// Rollback of a savepoint closes the rows that are open first: the server takes no
+// statement while it sends them.
+func (t *txAdapter) Rollback(ctx context.Context) error {
+	if t.n != 0 && t.saves.Check(t.n) == nil {
+		t.open.Close()
+	}
+	return t.end(ctx, t.tx.Rollback)
+}
 
 // end runs finish, the Commit or Rollback of t.tx. pgx closes a savepoint even
 // when its statement fails, so the savepoint ends either way. A savepoint that fails to

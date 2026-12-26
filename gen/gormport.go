@@ -230,7 +230,7 @@ func (p *porter) planField(st *ast.StructType, field *ast.Field) fieldPlan {
 		}
 		var content string
 		content, plan.notes = nameUntagged(field, p.decls)
-		if !hasColumnTag(field) {
+		if !hasColumnTag(field) && p.decls.isRelation(field) {
 			rel := p.decls.portRelation(st, field, "")
 			if rel.note != "" {
 				plan.notes = append(plan.notes, rel.note)
@@ -620,10 +620,12 @@ func (d *typeDecls) generatedKey(st *ast.StructType, field *ast.Field) bool {
 	return true
 }
 
-// idFields returns the columns named id, without an orm or db tag, of st and the structs
-// flattened into it.
+// idFields returns the columns of st and the structs flattened into it that are its key by
+// the name id, without an orm or db tag: those a prefix doesn't rename, or when there are
+// none, the others.
 func (d *typeDecls) idFields(st *ast.StructType, seen map[string]bool) []*ast.Field {
-	return d.columnsWhere(st, seen, func(f *ast.Field, entries []gormEntry) bool {
+	var prefixed []*ast.Field
+	fields := d.columnsWhere(st, "", seen, func(f *ast.Field, entries []gormEntry, prefix string) bool {
 		col := ""
 		for _, e := range entries {
 			switch e.key {
@@ -633,30 +635,42 @@ func (d *typeDecls) idFields(st *ast.StructType, seen map[string]bool) []*ast.Fi
 				col = e.value
 			}
 		}
-		return len(f.Names) == 1 && cmp.Or(col, scan.GormNaming.Column(f.Names[0].Name)) == "id"
+		if len(f.Names) != 1 || cmp.Or(col, scan.GormNaming.Column(f.Names[0].Name)) != "id" {
+			return false
+		}
+		if prefix != "" {
+			prefixed = append(prefixed, f)
+		}
+		return prefix == ""
 	})
+	if len(fields) == 0 {
+		return prefixed
+	}
+	return fields
 }
 
 // gormKeys returns the fields of st, and of the structs flattened into it, that are keys
 // through a gorm primaryKey that no orm or db tag beside it hides and no gorm ignore
 // entry skips.
 func (d *typeDecls) gormKeys(st *ast.StructType, seen map[string]bool) []*ast.Field {
-	return d.columnsWhere(st, seen, func(_ *ast.Field, entries []gormEntry) bool {
+	return d.columnsWhere(st, "", seen, func(_ *ast.Field, entries []gormEntry, _ string) bool {
 		return slices.ContainsFunc(entries, func(e gormEntry) bool { return e.key == scan.OptPK && e.on() })
 	})
 }
 
 // columnsWhere returns the fields of st, and of the structs flattened into it, that have
-// no orm or db tag, that no gorm ignore entry skips and whose gorm entries satisfy keep.
-// seen ends embedding cycles.
-func (d *typeDecls) columnsWhere(st *ast.StructType, seen map[string]bool, keep func(*ast.Field, []gormEntry) bool) []*ast.Field {
+// no orm or db tag, that no gorm ignore entry skips and whose gorm entries satisfy keep,
+// which also gets the prefix of the column, prefix for those of st itself. seen ends
+// embedding cycles.
+func (d *typeDecls) columnsWhere(st *ast.StructType, prefix string, seen map[string]bool, keep func(f *ast.Field, entries []gormEntry, prefix string) bool) []*ast.Field {
 	var out []*ast.Field
 	for _, f := range st.Fields.List {
 		if fieldUse(f) == useEmbedded {
 			name := d.typeName(f.Type)
 			if d.structs[name] != nil && !seen[name] {
 				seen[name] = true
-				out = append(out, d.columnsWhere(d.structType(name), seen, keep)...)
+				out = append(out, d.columnsWhere(d.structType(name), prefix+embeddedPrefixOf(f), seen, keep)...)
+				delete(seen, name)
 			}
 			continue
 		}
@@ -668,7 +682,7 @@ func (d *typeDecls) columnsWhere(st *ast.StructType, seen map[string]bool, keep 
 		}
 		g, _ := tagLookup(f, scan.TagGorm)
 		entries := gormEntries(g)
-		if len(f.Names) > 0 && !gormSkips(entries) && keep(f, entries) {
+		if len(f.Names) > 0 && !gormSkips(entries) && keep(f, entries, prefix) {
 			out = append(out, f)
 		}
 	}
@@ -676,7 +690,7 @@ func (d *typeDecls) columnsWhere(st *ast.StructType, seen map[string]bool, keep 
 }
 
 // embeddedIDNotes reports, for the model st, each id column of a struct it
-// embeds anonymously that gorm leaves out of the key beside the model's gorm
+// embeds anonymously and without a prefix that gorm leaves out of the key beside the model's gorm
 // primaryKey. The porter can't tag it pk:false in place, since the struct may
 // be embedded elsewhere.
 func (d *typeDecls) embeddedIDNotes(model string, st *ast.StructType) []string {
@@ -686,7 +700,7 @@ func (d *typeDecls) embeddedIDNotes(model string, st *ast.StructType) []string {
 	var notes []string
 	for _, f := range st.Fields.List {
 		name := d.typeName(f.Type)
-		if len(f.Names) > 0 || d.structs[name] == nil {
+		if len(f.Names) > 0 || d.structs[name] == nil || embeddedPrefixOf(f) != "" {
 			continue
 		}
 		for _, ef := range d.structType(name).Fields.List {
@@ -1248,6 +1262,10 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 			case portValue:
 				add(string(e.key) + ":" + e.value)
 			default:
+				if softDelete && e.key == "zerovalue" && e.value != "" {
+					notes = append(notes, fmt.Sprintf("%s: gorm marks a live row with the time %s, orm with NULL, so the ported model finds none of the live rows: set the column to NULL where it holds that time, and drop its default and NOT NULL, before the program runs on the database", fieldName, e.value))
+					continue
+				}
 				notes = append(notes, fmt.Sprintf("dropped unsupported gorm tag key %q", e))
 			}
 		}
@@ -2091,9 +2109,10 @@ func (d *typeDecls) inheritedTableName(name string) string {
 
 // tableNameNotes reports the models that get no TableName although GORM's
 // table name differs from liteorm's default: one that inherits a TableName
-// through an anonymous embed, and a struct embedded anonymously that is also a
+// through an anonymous embed, a struct embedded anonymously that is also a
 // table (a relation target) or looks like a model, where a method of its own
-// would be promoted into a struct embedding it.
+// would be promoted into a struct embedding it, and a struct that only might be
+// a model, since it holds the key of one.
 func (d *typeDecls) tableNameNotes() []posNote {
 	var notes []posNote
 	for _, name := range d.modelNames() {
@@ -2117,7 +2136,31 @@ func (d *typeDecls) tableNameNotes() []posNote {
 		}
 		notes = append(notes, posNote{d.structs[name].Pos(), msg})
 	}
+	for _, name := range d.structNames() {
+		if key := d.keyOfModel(name); key != "" && d.needsTableName(name) {
+			notes = append(notes, posNote{d.structs[name].Pos(), fmt.Sprintf(
+				"%s has no gorm tag and no ID, so it was not taken for a model and got no TableName(); if it is the model of a table, for which its %s speaks, GORM named that %q", name, key, scan.GormNaming.Table(name))})
+		}
+	}
 	return notes
+}
+
+// keyOfModel returns the field by which the struct name looks like a row that refers to a
+// model, UserID beside a model User, or "" when it has none, is a model or is part of another
+// struct.
+func (d *typeDecls) keyOfModel(name string) string {
+	st := d.structType(name)
+	if _, mixin := d.mixins[st]; mixin || d.isModel(name) || d.converts[name] || len(d.embedders[name]) > 0 {
+		return ""
+	}
+	for _, field := range st.Fields.List {
+		for _, n := range field.Names {
+			if m, ok := strings.CutSuffix(n.Name, "ID"); ok && d.structs[m] != nil && d.isModel(m) {
+				return n.Name
+			}
+		}
+	}
+	return ""
 }
 
 // unseenEmbedNotes reports each anonymous embed of a type declared outside the

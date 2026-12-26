@@ -101,9 +101,10 @@ const LastInsertIDQuery = "SELECT LAST_INSERT_ID()"
 // Unset names columns of the table the rows give no value for, so that they get
 // their defaults. An upsert may update one of them, to its default.
 //
-// WritesAutoIncrement says that one of Columns is the table's auto-increment column. On
+// WritesAutoIncrement says that one of Columns is an auto-increment column. On
 // a dialect with FeatIdentityInsert the statement is then rendered between SET
-// IDENTITY_INSERT table ON and OFF, in one batch with it. As a batch with parameters it
+// IDENTITY_INSERT table ON and OFF, in one batch with it, unless the table turns out to have
+// no such column, as one that a program made by hand. As a batch with parameters it
 // runs in a scope of its own, at whose end the server restores the setting, so an error
 // that stops the batch before OFF doesn't leave the connection with the setting on.
 type Insert struct {
@@ -126,7 +127,10 @@ func (ins Insert) Build(d dialect.Dialect) (string, []any, error) {
 	if err != nil || !ins.WritesAutoIncrement || !d.Features().Has(dialect.FeatIdentityInsert) {
 		return q, args, err
 	}
-	b := append([]byte("SET IDENTITY_INSERT "), d.QuoteIdent(nil, ins.Table)...)
+	table := string(d.QuoteIdent(nil, ins.Table))
+	b := append([]byte("IF ISNULL(OBJECTPROPERTY(OBJECT_ID(N'"), strings.ReplaceAll(table, "'", "''")...)
+	b = append(b, "'), 'TableHasIdentity'), 1) = 1 "...)
+	b = append(append(b, "SET IDENTITY_INSERT "...), table...)
 	set := len(b)
 	b = append(b, " ON; "...)
 	b = append(b, strings.TrimSuffix(q, ";")...)

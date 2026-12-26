@@ -91,3 +91,17 @@ func TestPortGormIndexEntryValues(t *testing.T) {
 		t.Errorf("an index GORM does not declare keeps the gorm tag: %s", r)
 	}
 }
+
+// TestPortSourceSoftDeleteZeroValue: rows that a time other than NULL marks as live need a
+// migration, which a note asks for.
+func TestPortSourceSoftDeleteZeroValue(t *testing.T) {
+	_, notes, err := PortSource([]byte("package m\n\nimport \"gorm.io/gorm\"\n\ntype Book struct {\n\tID        uint\n\tDeletedAt gorm.DeletedAt `gorm:\"zeroValue:'1970-01-01 00:00:01'\"`\n}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(notes, func(n Note) bool {
+		return strings.Contains(n.Message, "finds none of the live rows") && strings.Contains(n.Message, "'1970-01-01 00:00:01'")
+	}) {
+		t.Errorf("no note about the live rows: %+v", notes)
+	}
+}

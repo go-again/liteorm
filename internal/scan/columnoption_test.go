@@ -47,7 +47,7 @@ func TestColumnOptionMakesAColumn(t *testing.T) {
 				if relation {
 					continue
 				}
-				_, err := ResolveModelColumn(reflect.TypeFor[struct{}](), sf)
+				_, err := ResolveModelColumn(reflect.TypeFor[struct{}](), sf, "")
 				if _, ok := errors.AsType[*UnstorableError](err); !ok || !strings.Contains(err.Error(), "field At:") || !strings.Contains(err.Error(), "codec:json") {
 					t.Errorf("%v `%s`: %v; want an error naming the field and codec:json", typ, tag, err)
 				}
@@ -135,7 +135,7 @@ func TestSliceOfScannersIsNoAssociation(t *testing.T) {
 		if relation {
 			continue
 		}
-		_, err := ResolveModelColumn(mt, sf)
+		_, err := ResolveModelColumn(mt, sf, "")
 		if _, ok := errors.AsType[*UnstorableError](err); !ok || !strings.Contains(err.Error(), "native array column") {
 			t.Errorf("%s: %v; want an error about native array columns", sf.Name, err)
 		}

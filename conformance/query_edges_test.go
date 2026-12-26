@@ -274,6 +274,10 @@ func TestCompoundArmsAndCountAllBackends(t *testing.T) {
 			if err != nil || n != 3 {
 				t.Errorf("grouped Count = %d, %v; want 3", n, err)
 			}
+			n, err = base().GroupBy(query.Name("grp")).Having("COUNT(*) > ?", 1).Count(ctx)
+			if all, err2 := base().GroupBy(query.Name("grp")).Having("COUNT(*) > ?", 1).Project("grp").Count(ctx); err != nil || err2 != nil || n != all || n == 0 {
+				t.Errorf("grouped Count without a projection = %d, %v; want %d, %v", n, err, all, err2)
+			}
 			n, err = base().Distinct().Project("qp_items.id", "qp_tags.id").
 				InnerJoin("qp_tags", "qp_tags.item_id = qp_items.id").Count(ctx)
 			if err != nil || n != 3 {

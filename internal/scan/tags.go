@@ -19,6 +19,7 @@ type ColumnInfo struct {
 	Name  string
 	PK    bool
 	Auto  bool
+	Asked bool // Auto is set by an option, and not only by the type of a key
 	Skip  bool
 	Codec string         // a field codec name (from `codec:`/`serializer:`), empty for none
 	Zone  *time.Location // the zone of a time column's wall clocks (from `tz:`), nil for none; ResolveModelColumn sets it
@@ -60,16 +61,17 @@ func ResolveColumn(sf reflect.StructField) (ColumnInfo, error) {
 	return finalize(sf, n, "", tagOptions{}), nil
 }
 
-// ResolveModelColumn is ResolveColumn for a field sf of the struct type model,
-// applying the one rule that looks beyond the field: a field that is a key only
-// because its column is named id (no tag option makes it one) is no key when
-// another column of model is a key through a gorm primaryKey, which is how gorm
-// reads such a model (its id field stays an ordinary column). Beside a key an
-// orm or db tag declares, the id column stays part of a composite key.
+// ResolveModelColumn is ResolveColumn for a field sf of the struct type model, whose
+// column has the name prefix embedPrefix there, applying the one rule that looks beyond the
+// field: a field that is a key only because its column is named id (no tag option makes it
+// one) is no key when another column of model is a key through a gorm primaryKey, which is
+// how gorm reads such a model (its id field stays an ordinary column). Beside a key an orm
+// or db tag declares, the id column stays part of a composite key. In a struct embedded with
+// a prefix the column isn't named id after all, and it is no key beside any other one.
 //
 // A field whose type not every backend stores is an *UnstorableError, returned
 // with the column's identity.
-func ResolveModelColumn(model reflect.Type, sf reflect.StructField) (ColumnInfo, error) {
+func ResolveModelColumn(model reflect.Type, sf reflect.StructField, embedPrefix string) (ColumnInfo, error) {
 	ci, err := ResolveColumn(sf)
 	if err != nil || ci.Skip {
 		return ci, err
@@ -84,7 +86,7 @@ func ResolveModelColumn(model reflect.Type, sf reflect.StructField) (ColumnInfo,
 		return ci, nil
 	}
 	_, opts := columnOptions(sf)
-	if opts.has(OptPK) || !gormKeyed(model, nil, ShadowedIn(model), map[reflect.Type]bool{}) {
+	if opts.has(OptPK) || !keyedBesideName(model, embedPrefix != "") {
 		return ci, nil
 	}
 	ci.PK = false
@@ -232,35 +234,47 @@ func columnOptions(sf reflect.StructField) (TagKind, tagOptions) {
 	return kind, tagOptions{}
 }
 
-// gormKeyed reports whether a column of the struct type t, its flattened embeds
-// included, is a primary key through a gorm primaryKey option. t is at the index path
-// index of the model whose hidden fields are given. seen ends embedding cycles through
-// pointers.
-func gormKeyed(t reflect.Type, index []int, hidden Shadowed, seen map[reflect.Type]bool) bool {
-	if t.Kind() != reflect.Struct || seen[t] {
-		return false
-	}
-	seen[t] = true
-	for i := range t.NumField() {
-		sf := t.Field(i)
-		if !Flattened(sf) {
-			continue
+// keyedBesideName reports whether a column of the struct type model, its flattened embeds
+// included, is a key that takes the place of one that is a key only by its name: one through
+// a gorm primaryKey, and for a name with an embed's prefix, any through a tag and one named
+// id without a prefix.
+func keyedBesideName(model reflect.Type, prefixed bool) bool {
+	hidden := ShadowedIn(model)
+	var walk func(t reflect.Type, index []int, embedPrefix string, around []reflect.Type) bool
+	walk = func(t reflect.Type, index []int, embedPrefix string, around []reflect.Type) bool {
+		if t.Kind() != reflect.Struct || slices.Contains(around, t) {
+			return false
 		}
-		at := append(slices.Clone(index), i)
-		if _, emb := EmbeddedInfo(sf); emb {
-			if gormKeyed(derefType(sf.Type), at, hidden, seen) {
+		around = append(around, t)
+		for i := range t.NumField() {
+			sf := t.Field(i)
+			if !Flattened(sf) {
+				continue
+			}
+			at := append(slices.Clone(index), i)
+			if p, emb := EmbeddedInfo(sf); emb {
+				if walk(derefType(sf.Type), at, embedPrefix+p, around) {
+					return true
+				}
+				continue
+			}
+			if IsRelationField(sf) || hidden.Has(at) {
+				continue
+			}
+			kind, opts := columnOptions(sf)
+			if kind == TagGorm && !gormSkip(opts) && opts.on(OptPK) {
 				return true
 			}
-			continue
+			if !prefixed || !opts.has(OptPK) && embedPrefix != "" {
+				continue
+			}
+			if ci, err := ResolveColumn(sf); err == nil && ci.PK {
+				return true
+			}
 		}
-		if IsRelationField(sf) || hidden.Has(at) {
-			continue
-		}
-		if kind, opts := columnOptions(sf); kind == TagGorm && !gormSkip(opts) && opts.on(OptPK) {
-			return true
-		}
+		return false
 	}
-	return false
+	return walk(model, nil, "", nil)
 }
 
 // listColumn resolves the comma-separated db or orm tag of sf.
@@ -362,11 +376,12 @@ func finalize(sf reflect.StructField, n Naming, name string, opts tagOptions) Co
 	if opts.has(OptPK) {
 		pk = opts.on(OptPK)
 	}
+	asked := opts.on(OptAutoIncrement)
 	auto := pk && !opts.on(OptNoAuto) && opts.value(OptCodec) == "" && isIntKind(derefType(sf.Type).Kind())
 	if opts.has(OptAutoIncrement) {
-		auto = opts.on(OptAutoIncrement)
+		auto = asked
 	}
-	return ColumnInfo{Name: name, PK: pk, Auto: auto, Codec: opts.value(OptCodec)}
+	return ColumnInfo{Name: name, PK: pk, Auto: auto, Asked: asked, Codec: opts.value(OptCodec)}
 }
 
 // GormCheck splits a gorm check: value into its constraint name and

@@ -1292,7 +1292,11 @@ func TestPortSourceKeepsGormTagForCommaValues(t *testing.T) {
 		t.Errorf("Kind check = %q", kind.Check)
 	}
 	sess := &catalogSession{}
-	if err := orm.AutoMigrateAll(context.Background(), sess, []any{reflect.New(reflect.StructOf(fields)).Interface()}); err != nil {
+	type Item struct { // Price as ported; a type made from fields has no name for its table
+		ID    int64
+		Price float64 `gorm:"type:decimal(10,2);default:'a,b'" json:"price"`
+	}
+	if err := orm.AutoMigrate[Item](context.Background(), sess); err != nil {
 		t.Fatal(err)
 	}
 	if len(sess.execs) == 0 || !strings.Contains(sess.execs[0], "decimal(10,2)") {
@@ -1528,7 +1532,8 @@ func TestPortSourceGeneratedKey(t *testing.T) {
 		"type Two struct {\n\tA uint `gorm:\"primaryKey\"`\n\tB uint `gorm:\"primaryKey\"`\n}\n\n" +
 		"type Orm struct {\n\tID uint `gorm:\"primaryKey\" orm:\"id\"`\n\tN int `gorm:\"index\"`\n}\n\n" +
 		"type Base struct{ ID uint `gorm:\"primaryKey\"` }\n\ntype Outer struct {\n\tBase\n\tN int\n}\n\n" +
-		"type Part struct{ PID uint `gorm:\"primaryKey\"` }\n\ntype Pair struct {\n\tPart Part `gorm:\"embedded\"`\n\tQID uint `gorm:\"primaryKey\"`\n}\n"
+		"type Part struct{ PID uint `gorm:\"primaryKey\"` }\n\ntype Pair struct {\n\tPart Part `gorm:\"embedded\"`\n\tQID uint `gorm:\"primaryKey\"`\n}\n" +
+		"\ntype Counted struct {\n\tA uint `gorm:\"primaryKey;autoIncrement:true\"`\n\tB uint `gorm:\"primaryKey\"`\n}\n"
 	for typ, want := range map[string]map[string]string{
 		"Named":    {"ID": `orm:"id,omitzero"`},
 		"JSON":     {"ID": `json:"id" orm:"id,omitzero"`},
@@ -1546,6 +1551,7 @@ func TestPortSourceGeneratedKey(t *testing.T) {
 		"Base":     {"ID": `orm:"id,pk,omitzero"`},
 		"Part":     {"PID": `orm:"p_id,pk"`},
 		"Pair":     {"QID": `orm:"q_id,pk"`},
+		"Counted":  {"A": `orm:"a,pk,autoincrement"`, "B": `orm:"b,pk"`},
 	} {
 		tags, out := portedTags(t, src, typ)
 		for field, w := range want {
@@ -1553,6 +1559,45 @@ func TestPortSourceGeneratedKey(t *testing.T) {
 				t.Errorf("%s.%s: tag %s, want %s\n%s", typ, field, tags[field], w, out)
 			}
 		}
+	}
+}
+
+// The id of a struct embedded with a prefix is no key beside another one, so the model's own
+// key is still its single one, and the port resolves to the columns and key of the original.
+func TestPortSourceEmbeddedID(t *testing.T) {
+	src := "package m\n\ntype Author struct {\n\tID int64\n\tName string\n}\n\n" +
+		"type Post struct {\n\tID int64\n\tAuthor Author `gorm:\"embedded;embeddedPrefix:author_\"`\n\tN int `gorm:\"index\"`\n}\n\n" +
+		"type Coded struct {\n\tCode string `gorm:\"primaryKey\"`\n\tAuthor `gorm:\"embeddedPrefix:author_\"`\n}\n"
+	for typ, want := range map[string]map[string]string{
+		"Author": {"ID": `orm:"id,omitzero"`},
+		"Post":   {"ID": `orm:"id,omitzero"`, "Author": `orm:"embedded,embeddedprefix:author_"`},
+		"Coded":  {"Code": `orm:"code,pk"`},
+	} {
+		tags, out := portedTags(t, src, typ)
+		for field, w := range want {
+			if got := tags[field]; got != w {
+				t.Errorf("%s.%s: tag %s, want %s\n%s", typ, field, got, w, out)
+			}
+		}
+	}
+	_, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := noteWith(notes, "is no key in gorm"); ok {
+		t.Errorf("a note about an id column that is no key in the port either: %v", n)
+	}
+	type author struct {
+		ID   int64 `orm:"id,omitzero"`
+		Name string
+	}
+	type post struct {
+		ID     int64  `orm:"id,omitzero"`
+		Author author `orm:"embedded,embeddedprefix:author_"`
+	}
+	s, err := orm.SchemaOf[post]()
+	if err != nil || s.PK == nil || s.PK.Column != "id" || !s.PK.AutoIncrement || !s.PK.OmitZero {
+		t.Errorf("the ported model: %+v, %v; want the generated key id", s, err)
 	}
 }
 
@@ -1998,5 +2043,50 @@ func TestPortSourceConstraints(t *testing.T) {
 	}
 	if strings.Contains(tags["E"], "CASCADE") || strings.Contains(tags["E"], "constraint") {
 		t.Errorf("a setting that doesn't exist was ported: %s", tags["E"])
+	}
+}
+
+// TestPortSourceNotesPossibleModel: a struct without an ID and without a gorm tag isn't taken
+// for a model, and a note says so when it holds the key of one.
+func TestPortSourceNotesPossibleModel(t *testing.T) {
+	out, notes, err := PortSource([]byte(`package app
+
+type User struct {
+	ID   uint
+	Name string
+}
+
+type Membership struct {
+	UserID uint
+	Role   string
+}
+
+type LoginRequest struct{ Name, Password string }
+
+type Owned struct{ UserID uint }
+
+type Note struct {
+	Owned
+	ID uint
+}
+
+type Named struct{ UserID uint }
+
+func (Named) TableName() string { return "named" }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "(Membership) TableName") {
+		t.Errorf("Membership was taken for a model:\n%s", out)
+	}
+	var got []string
+	for _, n := range notes {
+		if strings.Contains(n.Message, "not taken for a model") {
+			got = append(got, n.Message)
+		}
+	}
+	if len(got) != 1 || !strings.HasPrefix(got[0], "Membership ") || !strings.Contains(got[0], `"memberships"`) {
+		t.Errorf("notes %q", got)
 	}
 }

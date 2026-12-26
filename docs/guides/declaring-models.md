@@ -119,7 +119,7 @@ The check covers a first token that is a bare flag option (`pk`, `primarykey`, `
 | `-` (first token) | skip this field — not a column, an embed or an association |
 | **Keys** ([conventions](conventions.md#primary-keys-and-auto-increment), [composite keys](composite-keys.md)) | |
 | `pk` (or `primarykey`) | primary key; on several fields, a composite one |
-| `autoincrement` (or `auto`) | auto-increment the key |
+| `autoincrement` (or `auto`) | the database counts the column up: the key, a part of one, or [another column](conventions.md#a-counter-outside-the-key) |
 | `noauto` | suppress the auto-increment a bare integer PK gets by convention |
 | **Column definition** ([indexes & constraints](indexes-constraints.md)) | |
 | `type:T` | explicit SQL column type, overriding the [dialect default](../reference/dialects.md#column-types). On SQL Server it also decides how values are bound: declare `datetime`, `smalldatetime`, `date`, `time`, `datetimeoffset`, `varchar(n)`, `char(n)` or `text` for a column of that type, whether or not `AutoMigrate` created it (see [declared types on SQL Server](../reference/dialects.md#declared-types-on-sql-server)). Three names are kinds of value and not SQL types: `type:bytes`, `type:string` and `type:uint` give the column the type a `[]byte`, a `string` or an unsigned integer field has on each backend (see [a string stored as bytes](#a-string-stored-as-bytes)) |
@@ -205,6 +205,8 @@ type Account struct {
 - The rule covers `Create`, `Upsert`, their batch forms, and `Save` and `FirstOrCreate` when they insert, for the columns the insert writes. An update stores the zero value, and so do the inserts of the `query` front-end.
 - A field that must be able to store its zero value beside a default needs a type that tells the two apart. A pointer or a `sql.Null` type takes the default only when it is nil or invalid; `new(false)` is stored as false.
 - A constant default is written by the insert itself. An expression, a time or date, or the default of a field with a codec is the server's to compute: the column is left out of the `INSERT` and its value read back, through `RETURNING` or `OUTPUT` in the same statement, on MySQL and MariaDB with a `SELECT` by the primary key after it. There `CreateInBatches` doesn't read such values back, as it doesn't the generated keys, and neither does an insert whose key is itself left to the server.
+- `default:(-)` stands for a default that the model doesn't describe, one that a migration of your own or a trigger gives the column. `AutoMigrate` creates and adds the column without a default, and with `omitzero` an insert leaves it out and reads it back like the default of an expression.
+- The default of a time column may be a date or a date and time as it stands, `default:2024-01-31` or `default:2024-01-31 12:30:00`. It is quoted in the DDL.
 - `default:null` stores NULL. Reading that NULL into a plain `string` or number is an error, as for [any NULL](#a-struct-is-a-table) without `WithNullAsZero`, so make the field a pointer if the rows are read back. Only an insert does this: an `Update` or `Save` of the whole struct stores `""` or `0`, so a second row with `""` fails on a unique index that let any number of `NULL`s in. Write the other columns with `Updates`, and clear this one with [`query.Update` and `ToNull()`](query-writing.md#multi-row-update-and-delete).
 - A zero primary key with a server default (`gorm:"primaryKey;default:gen_random_uuid()"`) gets the generated key. An auto-increment key needs no `default:` for that: see [setting the key of a new row](conventions.md#setting-the-key-of-a-new-row).
 - An `autocreatetime` or `autoupdatetime` field is stamped first, so its default is never used.
@@ -285,6 +287,8 @@ type Order struct {
 }
 ```
 
+An `ID` in a struct embedded with a prefix is an ordinary column (`author_id`) of a model that has a key of its own; [tagged `pk`](conventions.md#primary-keys-and-auto-increment), it joins that key.
+
 An anonymous embed of an unexported struct type flattens its exported fields the same way, so a shared `type base struct{ ID int64; CreatedAt time.Time }` embedded as `base` gives `id` and `created_at`. An embedded pointer to an unexported struct type (`*base`) is skipped: its fields can't be reached through a nil pointer.
 
 An embed may be a pointer (`*Timestamps`). A nil one is stored as an empty struct, not as `NULL`: a write that includes its columns allocates the struct in the value you pass and stores the zero values of its fields, `''` or `0`, with any `autocreatetime` or `autoupdatetime` field stamped. A read allocates it too, so it is never nil afterwards. Where "none" must differ from "empty", make the fields inside it pointers, which are stored as `NULL` when they are nil.
@@ -302,6 +306,8 @@ func (Post) TableName() string { return "posts" }
 ```
 
 A table name is one identifier: a schema-qualified name such as `audit.events` is not supported (it is quoted as a single name), so put the tables of another schema on a connection whose default schema it is.
+
+Postgres keeps 63 bytes of a name and cuts the rest without an error, so there `AutoMigrate` refuses a longer name of a table or a column. Give it a shorter one; for a table that exists, the first 63 bytes are the name it has.
 
 To opt into plurals process-wide, call `orm.UseNamingStrategy(orm.NativePluralNaming)` once at startup (and `orm.RegisterPlural` for irregulars); to open a database gorm created, use `orm.UseNamingStrategy(orm.GormNaming)` instead (see [names](from-gorm.md#names-opening-a-gorm-database)). A per-type `TableName()` still takes precedence. The naming rules — and how to override each — are detailed in [conventions](conventions.md).
 

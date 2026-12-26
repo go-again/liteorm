@@ -128,6 +128,11 @@ type insertValues struct {
 func newInsertValues(sess liteorm.Session, s *Schema, rv reflect.Value, cols []string, now time.Time) (insertValues, error) {
 	setAutoTimes(s, rv, now, true)
 	var unset, null []string
+	if len(s.counters) > 0 {
+		if _, err := scan.UnsetCounters(sess.Dialect(), rv, cols); err != nil {
+			return insertValues{}, fmt.Errorf("orm: %w", err)
+		}
+	}
 	for _, f := range s.Fields {
 		if !f.OmitZero || !slices.Contains(cols, f.Column) {
 			continue
@@ -159,8 +164,8 @@ func newInsertValues(sess liteorm.Session, s *Schema, rv reflect.Value, cols []s
 }
 
 // unsetValue reports whether fv, the value of the OmitZero field f, stands for "not
-// set". A pointer to 0 does for a key the database assigns, since MySQL generates a key
-// for 0 where other servers store it.
+// set". A pointer to 0 does for a column the database counts up, since MySQL generates a
+// number for 0 where other servers store it.
 func unsetValue(f *Field, fv reflect.Value) bool {
 	return fv.IsZero() || f.AutoIncrement && reflect.Indirect(fv).IsZero()
 }
@@ -169,8 +174,10 @@ func unsetValue(f *Field, fv reflect.Value) bool {
 // take more than one statement. Rows that write different columns take one for each
 // set, which a default only the server knows can cause, and so can a key that some
 // rows set and others leave to the database. A row that writes no column takes one of
-// its own. hooks are those of T.
-func severalStatements(s *Schema, hooks *modelHooks, vs []reflect.Value, cols []string) bool {
+// its own, and so does one that leaves a counter (see Schema.counters) to a database that
+// reports it for a single row only, or that can't tell the rows apart by it. hooks are those
+// of T.
+func severalStatements(d dialect.Dialect, s *Schema, hooks *modelHooks, vs []reflect.Value, cols []string) bool {
 	if len(vs) < 2 {
 		return false
 	}
@@ -191,7 +198,7 @@ func severalStatements(s *Schema, hooks *modelHooks, vs []reflect.Value, cols []
 				unset++
 			}
 		}
-		if unset > 0 && unset < len(vs) {
+		if unset > 0 && (unset < len(vs) || slices.Contains(s.counters, f) && (f != s.generatedPart || len(s.counters) > 1 || !capture.ReturnsWrittenRows(d))) {
 			return true
 		}
 		if unset > 0 {
@@ -321,7 +328,8 @@ func insertRow(ctx context.Context, sess liteorm.Session, s *Schema, rv reflect.
 			return rowWrite{}, err
 		}
 	}
-	computed := filterCols(w.unset, func(c string) bool { return s.PK == nil || !s.PK.AutoIncrement || c != s.PK.Column })
+	key := s.generatedKey()
+	computed := filterCols(w.unset, func(c string) bool { return key == nil || c != key.Column })
 	mayBeSkipped := !u.ifAbsent && ins.OnConflict != nil && ins.OnConflict.Action == sqlgen.ConflictDoNothing
 	if len(computed) == 0 || mayBeSkipped || capture.ReturnsWrittenRows(sess.Dialect()) {
 		return rowWrite{}, nil

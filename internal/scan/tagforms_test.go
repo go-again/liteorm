@@ -41,7 +41,7 @@ func TestResolveColumnTagForms(t *testing.T) {
 		"GormNoAuto":  {Name: "p", PK: true, Auto: true},
 		"OrmOverGorm": {Name: "f"},
 		"DBOverOrm":   {Name: "h"},
-		"OrmAuto":     {Name: "j", PK: true, Auto: true},
+		"OrmAuto":     {Name: "j", PK: true, Auto: true, Asked: true},
 		"OrmNoAuto":   {Name: "k", PK: true},
 		"Spaced":      {Name: "l", PK: true},
 		"OrmSkip":     {Skip: true},

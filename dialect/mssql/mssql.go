@@ -98,6 +98,7 @@ func newPool(db *sql.DB) *pool {
 		ResetIsolation: resetIsolation,
 		OwnTxContext:   true,
 		Ended:          txEnded,
+		OneResult:      true,
 	})}
 }
 

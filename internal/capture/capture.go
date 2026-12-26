@@ -93,8 +93,8 @@ func insertMarked(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, 
 	if err := scan.ModelErrorOf(t, d); err != nil {
 		return false, err
 	}
-	pk, _ := autoKey(t, &ins)
-	assigned := pk != "" && !ins.WritesAutoIncrement
+	generated := lastIDColumn(t, ins)
+	autoKey(d, t, &ins)
 	c := *ins.OnConflict
 	// Above any key a table counts up to, and not those of another statement.
 	mark := int64(1)<<61 + rand.Int64N(1<<61)
@@ -119,7 +119,7 @@ func insertMarked(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, 
 			}
 		}
 		marked := func() bool { return id == c.Marks.Stored || id == c.Marks.Skipped }
-		if !marked() && (!assigned || id == 0) {
+		if !marked() && (generated == "" || id == 0) {
 			if id, err = lastInsertID(ctx, sess); err != nil {
 				return fmt.Errorf("liteorm: the INSERT into %q ran, but reading whether it stored the row failed: %w", ins.Table, err)
 			}
@@ -128,7 +128,7 @@ func insertMarked(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, 
 			}
 		}
 		if stored = id != c.Marks.Skipped; stored && !marked() {
-			scan.SetPrimaryKey(rv, id)
+			scan.SetInteger(rv, generated, id)
 		}
 		return nil
 	}
@@ -184,7 +184,8 @@ func insertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, r
 	if err := scan.ModelErrorOf(t, d); err != nil {
 		return false, err
 	}
-	pk, hasPK := autoKey(t, &ins)
+	reported := lastIDColumn(t, ins)
+	pk, hasPK := autoKey(d, t, &ins)
 	read := generated(ins, pk, hasPK)
 	for _, c := range also {
 		if !slices.Contains(read, c) {
@@ -213,29 +214,66 @@ func insertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, r
 		return false, err
 	}
 	stored = res.RowsAffected() > 0
-	if hasPK && d.Features().Has(dialect.FeatLastInsertID) {
+	if reported == "" && hasPK {
+		reported = pk
+	} else if reported != pk && ins.OnConflict != nil {
+		reported = "" // the id may be that of the row it conflicts with
+	}
+	if reported != "" && d.Features().Has(dialect.FeatLastInsertID) {
 		// A statement that wrote no row (an upsert that did nothing, or set a
 		// row to its current values) reports no key, as 0: v's key is then left
 		// as it was.
 		if li, ok := res.(liteorm.LastInsertIder); ok {
 			if id, err := li.LastInsertId(); err == nil && id != 0 {
-				scan.SetPrimaryKey(rv, id)
+				scan.SetInteger(rv, reported, id)
 			}
 		}
 	}
 	return stored, nil
 }
 
+// lastIDColumn returns the column whose value the database generates for the row of ins, and
+// reports as the last insert id where it has one: the auto-increment key of the model t, or
+// else a counter (see scan.CountersOf). It is "" when ins writes them all.
+func lastIDColumn(t reflect.Type, ins sqlgen.Insert) string {
+	if pk, ok := scan.AutoPrimaryKey(t); ok && !slices.Contains(ins.Columns, pk) {
+		return pk
+	}
+	for _, c := range scan.CountersOf(t) {
+		if slices.Contains(ins.Unset, c) {
+			return c
+		}
+	}
+	return ""
+}
+
 // autoKey returns the auto-increment key of the model t and whether ins has to read it
 // back. A key that ins writes needs that only when ins is an upsert, which may update a
-// row with another key. autoKey marks ins as one that writes the key.
-func autoKey(t reflect.Type, ins *sqlgen.Insert) (pk string, readBack bool) {
+// row with another key. autoKey marks ins as one that writes an auto-increment column.
+//
+// Where the server reports what it generates as the last insert id, a counter (see
+// scan.CountersOf) that ins leaves out is written as NULL. The server generates it as well
+// then, and refuses the row when the column is NOT NULL and not AUTO_INCREMENT, where one
+// left out would be stored as 0 without strict mode.
+func autoKey(d dialect.Dialect, t reflect.Type, ins *sqlgen.Insert) (pk string, readBack bool) {
 	pk, ok := scan.AutoPrimaryKey(t)
+	counters := scan.CountersOf(t)
+	unset := func(c string) bool { return slices.Contains(ins.Unset, c) }
+	writesKey := ok && slices.Contains(ins.Columns, pk)
+	ins.WritesAutoIncrement = scan.WritesAutoIncrement(t, ins.Columns, ins.Unset)
+	if !ReturnsWrittenRows(d) && len(ins.Rows) == 1 && slices.ContainsFunc(counters, unset) {
+		ins.Columns, ins.Rows = slices.Clone(ins.Columns), [][]any{slices.Clone(ins.Rows[0])}
+		for _, c := range counters {
+			if unset(c) {
+				ins.Columns, ins.Rows[0] = append(ins.Columns, c), append(ins.Rows[0], nil)
+			}
+		}
+		ins.Unset = slices.DeleteFunc(slices.Clone(ins.Unset), func(c string) bool { return slices.Contains(counters, c) })
+	}
 	if !ok {
 		return "", false
 	}
-	ins.WritesAutoIncrement = slices.Contains(ins.Columns, pk)
-	return pk, !ins.WritesAutoIncrement || ins.OnConflict != nil
+	return pk, !writesKey || ins.OnConflict != nil
 }
 
 // generated returns the columns ins reads back: the key pk, when hasPK, and the Unset
@@ -265,7 +303,8 @@ func generated(ins sqlgen.Insert, pk string, hasPK bool) []string {
 //
 // An INSERT with no columns writes one row of defaults, so a batch of them runs
 // one Insert per row instead. So does one with Unset columns to read back and no
-// generated integer key to tell the returned rows apart by.
+// generated integer key to tell the returned rows apart by, or that has a composite key of
+// which the database generates a part, unless it returns the rows it wrote.
 //
 // An upsert reads nothing back: the rows it returns, fewer than vs when it skips
 // some, are in no order and don't say which element each belongs to.
@@ -277,12 +316,7 @@ func InsertMany(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t 
 	if err := scan.ModelErrorOf(t, d); err != nil {
 		return err
 	}
-	pk, hasPK := autoKey(t, &ins)
-	hasPK = hasPK || pk != "" && len(ins.Unset) > 0 // the returned rows are told apart by it
-	intKey := hasPK && integerKey(t)
-	readBack := ReturnsWrittenRows(d) && ins.OnConflict == nil
-	single := len(ins.Columns) == 0 || len(ins.Unset) > 0 && !intKey && readBack
-	if single && len(vs) > 1 && len(ins.Rows) == len(vs) {
+	insertEach := func() error {
 		for i, v := range vs {
 			one := ins
 			one.Rows = ins.Rows[i : i+1]
@@ -291,6 +325,20 @@ func InsertMany(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t 
 			}
 		}
 		return nil
+	}
+	// A composite key can have one generated value in several rows, and a database that
+	// returns no rows generates the key of each in a statement of its own (see autoKey).
+	part := scan.GeneratedPartOf(t)
+	if part != "" && len(ins.Unset) > 0 && (!ReturnsWrittenRows(d) || !slices.Contains(ins.Unset, part) || len(scan.CountersOf(t)) > 1) {
+		return insertEach()
+	}
+	pk, hasPK := autoKey(d, t, &ins)
+	hasPK = hasPK || pk != "" && len(ins.Unset) > 0 // the returned rows are told apart by it
+	intKey := hasPK && integerKey(t)
+	readBack := ReturnsWrittenRows(d) && ins.OnConflict == nil
+	single := len(ins.Columns) == 0 || len(ins.Unset) > 0 && !intKey && readBack
+	if single && len(vs) > 1 && len(ins.Rows) == len(vs) {
+		return insertEach()
 	}
 	if read := generated(ins, pk, hasPK); len(read) > 0 && readBack {
 		if hasPK && !intKey && len(vs) > 1 {
@@ -325,7 +373,7 @@ func InsertMany(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t 
 		for i, k := range keys {
 			scan.SetPrimaryKey(vs[i], k)
 		}
-		if len(got) > 0 && ins.WritesAutoIncrement {
+		if len(got) > 0 && slices.Contains(ins.Columns, pk) {
 			vs = slices.Clone(vs)
 			scan.SortByPrimaryKey(vs)
 		}

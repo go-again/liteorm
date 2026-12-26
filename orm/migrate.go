@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/goclass"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 )
@@ -447,6 +449,9 @@ type keptIndex struct {
 func planSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig) (schemaPlan, error) {
 	d := sess.Dialect()
 	var plan schemaPlan
+	if err := checkNameLengths(s, d); err != nil {
+		return plan, err
+	}
 	// Render every index first: one the dialect can't build fails here, before
 	// any DDL runs.
 	creates, err := indexSQL(s, d)
@@ -496,6 +501,44 @@ func planSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrat
 	return plan, plan.addSearch(ctx, sess, s)
 }
 
+// checkNameLengths refuses a name of a table or column of s that the database would cut:
+// it creates the shorter one without an error, and the next migration, which looks for the
+// whole name, creates it again.
+func checkNameLengths(s *Schema, d dialect.Dialect) error {
+	l, ok := d.(dialect.IdentifierLimiter)
+	if !ok {
+		return nil
+	}
+	limit := l.MaxIdentifierBytes()
+	check := func(what, name, remedy string) error {
+		if len(name) <= limit {
+			return nil
+		}
+		return fmt.Errorf("orm: model %s: the name of %s %q has %d bytes and %s keeps %d: %s", s.Type.Name(), what, name, len(name), d.Name(), limit, remedy)
+	}
+	if err := check("table", s.Table, "give the model a shorter TableName"); err != nil {
+		return err
+	}
+	for _, f := range s.Fields {
+		if f.NoMigrate {
+			continue
+		}
+		if err := check("column", f.Column, "name a shorter column in the tag of field "+f.GoName); err != nil {
+			return err
+		}
+	}
+	for _, rel := range relationsByName(s) {
+		if rel.Kind != RelManyToMany {
+			continue
+		}
+		remedy := "name a shorter one in the tag of field " + rel.GoName
+		if err := cmp.Or(check("join table", rel.JoinTable, remedy), check("join column", rel.OwnerFK, remedy), check("join column", rel.TargetFK, remedy)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // syncTable plans the model columns the live table (existing) lacks, the model
 // indexes it has no equivalent of and, when cfg asks for it, the replacement of
 // the live indexes the model supersedes. It refuses the whole table if one
@@ -513,6 +556,9 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 			return namingCollisionError(s.Table, f, live)
 		}
 	}
+	if err := checkEmbeddedIDs(ctx, sess, s); err != nil {
+		return err
+	}
 	missing := func(f *Field) bool { return !f.NoMigrate && !have[strings.ToLower(f.Column)] }
 	typed, err := withKeyTypes(ctx, sess, s, nil, missing)
 	if err != nil {
@@ -522,6 +568,9 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 	var built []*indexSpec
 	for _, f := range typed.Fields {
 		if missing(f) {
+			if f.PrimaryKey && f.AutoIncrement && !d.Features().Has(dialect.FeatIdentity) {
+				return fmt.Errorf("orm: table %q has no column %q, the auto-increment key of the model %s, and %s can't add one to a table that exists: the rows inserted into it would have no key; rebuild the table, or, for the join table of a relation, migrate its own model before that of the relation or in the same AutoMigrateAll", s.Table, f.Column, s.Type.Name(), d.Name())
+			}
 			p.stmts = append(p.stmts, addColumnSQL(s.Table, f, d))
 			p.created = append(p.created, f)
 			built = append(built, nil)
@@ -568,9 +617,33 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 	return nil
 }
 
+// checkEmbeddedIDs returns an error when the live table of s has the ID of a struct that s
+// embeds with a prefix in its primary key, which the model hasn't. Such a table doesn't
+// count the model's key, and may hold one value of it in several rows.
+func checkEmbeddedIDs(ctx context.Context, sess liteorm.Session, s *Schema) error {
+	if !slices.ContainsFunc(s.Fields, func(f *Field) bool { return f.embeddedID }) {
+		return nil
+	}
+	cols, err := IntrospectColumnsFull(ctx, sess, s.Table)
+	if err != nil {
+		return fmt.Errorf("orm: reading the columns of %q: %w", s.Table, err)
+	}
+	keyed := func(name string) bool {
+		return slices.ContainsFunc(cols, func(c ColumnInfo) bool { return c.PKPos > 0 && strings.EqualFold(c.Name, name) })
+	}
+	for _, f := range s.Fields {
+		if f.embeddedID && keyed(f.Column) {
+			return fmt.Errorf("orm: the primary key of table %q includes %q, but the model %s has it as an ordinary column, since it is the ID of an embedded struct; make the key of the table (%s), or tag %s pk to keep it in the key",
+				s.Table, f.Column, s.Type.Name(), strings.Join(s.pkColumns(), ", "), fieldPath(s.Type, f.Index))
+		}
+	}
+	return nil
+}
+
 // addJunctionTables plans the junction table of each many-to-many relation of
 // s that does not yet exist, in the order of the relations' field names so the
-// DDL sequence is stable. Two relations may share one table. It returns the foreign keys
+// DDL sequence is stable. Two relations may share one table. One that is the table of a
+// model in the same call is left to that model. It returns the foreign keys
 // declared on those that exist. One with foreign keys waits for the table of its target:
 // for the end of the call that migrates the target too, else for the target's own migration
 // if its model has a relation through the same table.
@@ -595,6 +668,9 @@ func (p *schemaPlan) addJunctionTables(ctx context.Context, sess liteorm.Session
 			if !cfg.migrates(rel.JoinTable) { // else its own model has compared them
 				declared = append(declared, tableForeignKeys{table: rel.JoinTable, keys: fks})
 			}
+			continue
+		}
+		if cfg.migrates(rel.JoinTable) { // its own model, later in the call, creates it
 			continue
 		}
 		if err := checkForeignKeys(d, rel.JoinTable, fks, func(string) bool { return true }); err != nil {
@@ -1149,10 +1225,10 @@ func generatedIndexName(table string, ix Index) bool {
 // unmatchedIndexes returns the unclaimed live indexes Diff reports for review:
 // all but expression indexes and non-unique indexes whose first key column is a
 // foreign-key column, which a foreign key may need (MySQL creates one for every
-// foreign key). The index a foreign key needs is of the kind CREATE INDEX builds,
+// foreign key), or which the key of s needs (see needsKeyIndex). The index a foreign key needs is of the kind CREATE INDEX builds,
 // so one of another kind is reported whatever its first column. Only Diff and
 // GenerateMigration need it; AutoMigrate never looks at unclaimed indexes.
-func unmatchedIndexes(ctx context.Context, sess liteorm.Session, table string, unclaimed []IndexInfo) ([]IndexInfo, error) {
+func unmatchedIndexes(ctx context.Context, sess liteorm.Session, s *Schema, unclaimed []IndexInfo) ([]IndexInfo, error) {
 	var out []IndexInfo
 	var fkCols map[string]bool
 	for _, l := range unclaimed {
@@ -1162,11 +1238,14 @@ func unmatchedIndexes(ctx context.Context, sess liteorm.Session, table string, u
 		if !l.Unique && !l.otherKind {
 			if fkCols == nil {
 				var err error
-				if fkCols, err = foreignKeyColumns(ctx, sess, table); err != nil {
+				if fkCols, err = foreignKeyColumns(ctx, sess, s.Table); err != nil {
 					return nil, err
 				}
 			}
 			if fkCols[strings.ToLower(l.Columns[0])] {
+				continue
+			}
+			if f := indexedCounter(sess.Dialect(), s); f != nil && len(l.Columns) == 1 && strings.EqualFold(l.Columns[0], f.Column) {
 				continue
 			}
 		}
@@ -1208,6 +1287,21 @@ func foreignKeyColumns(ctx context.Context, sess liteorm.Session, table string) 
 	return out, rows.Err()
 }
 
+// indexedCounter returns the auto-increment field of s for which its table needs an index of
+// its own, or nil: d wants such a column first in some index, and it isn't in the key.
+func indexedCounter(d dialect.Dialect, s *Schema) *Field {
+	leads, ok := d.(interface{ AutoIncrementLeadsIndex() bool })
+	if !ok || !leads.AutoIncrementLeadsIndex() {
+		return nil
+	}
+	for _, f := range s.counters {
+		if !f.NoMigrate && (len(s.PKs) == 0 || f != s.PKs[0]) {
+			return f
+		}
+	}
+	return nil
+}
+
 func createTableSQL(s *Schema, d dialect.Dialect, fks []foreignKey) string {
 	// A single PK renders inline ("id INTEGER PRIMARY KEY"); a composite PK renders
 	// as a table-level constraint, so the per-column defs omit PRIMARY KEY.
@@ -1238,6 +1332,11 @@ func createTableSQL(s *Schema, d dialect.Dialect, fks []foreignKey) string {
 		}
 		b.WriteByte(')')
 	}
+	if f := indexedCounter(d, s); f != nil {
+		b.WriteString(",\n  INDEX (") // named by the server, so that it takes no model index's name
+		b.Write(d.QuoteIdent(nil, f.Column))
+		b.WriteByte(')')
+	}
 	for _, fk := range fks {
 		b.WriteString(",\n  ")
 		b.WriteString(fk.sql(d))
@@ -1265,7 +1364,7 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 		if pk {
 			b.WriteString(" PRIMARY KEY")
 		}
-		if auto != "" {
+		if auto != "" && pk { // it generates nothing but the key
 			b.WriteByte(' ')
 			b.WriteString(auto)
 		}
@@ -1281,7 +1380,7 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 	if f.NotNull && !pk {
 		b.WriteString(" NOT NULL")
 	}
-	if f.HasDefault {
+	if f.migratesDefault() {
 		b.WriteString(" DEFAULT ")
 		b.WriteString(defaultLiteral(f, d))
 	}
@@ -1293,6 +1392,15 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 	return b.String()
 }
 
+// migratesDefault reports whether the DDL of f's column has a DEFAULT. With default:(-)
+// the database gives the column its value in a way the tag doesn't say.
+func (f *Field) migratesDefault() bool {
+	return f.HasDefault && strings.TrimSpace(f.Default) != "(-)"
+}
+
+// bareDate matches a date, or a date and a time, without quotes.
+var bareDate = regexp.MustCompile(`^\d{4}-\d\d-\d\d([ T]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?)?$`)
+
 // defaultLiteral renders a column's DEFAULT value for DDL. A string/text column
 // gets its default quoted as d's string literal, which stores exactly the tag's
 // value — matching how gorm treats a bare `default:` on a string field (e.g. gorm
@@ -1302,8 +1410,12 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 // default) or NULL, and for non-string columns (numbers, booleans, CURRENT_TIMESTAMP, …).
 // The literal of a text column without a limit is in parentheses where that is a type of
 // its own, since a server may give such a column no other default than an expression.
+// A bare date, or date and time, is quoted for a time column: as SQL it is a subtraction.
 func defaultLiteral(f *Field, d dialect.Dialect) string {
 	v := f.Default
+	if t := strings.TrimSpace(v); goclass.Of(f.dialField.GoType) == goclass.Time && bareDate.MatchString(t) {
+		return "'" + t + "'"
+	}
 	if f.dialField.GoType != "string" || v != "" && v[0] == '(' || strings.EqualFold(strings.TrimSpace(v), "null") {
 		return v
 	}

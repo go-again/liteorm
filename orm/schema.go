@@ -10,6 +10,7 @@
 package orm
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"reflect"
@@ -68,7 +69,7 @@ type Field struct {
 	Unique        bool   // the column alone carries a unique index (see Schema.Indexes)
 	HasIndex      bool   // the column is part of a non-unique index (see Schema.Indexes)
 	IndexName     string // name of the first non-unique index the column is part of
-	HasDefault    bool   // the column declares a default (Default)
+	HasDefault    bool   // the column declares a default (Default), if only as default:(-)
 	Default       string // the column default's SQL, when HasDefault
 	// OmitZero: an insert whose value for the field is the zero value stores the
 	// column's default instead, and the field gets it. It is the omitzero option of
@@ -76,7 +77,8 @@ type Field struct {
 	// omitzero:false. On the auto-increment primary key it needs no default: the
 	// database assigns the key when the field is zero, and an insert writes a key
 	// that is set. A key without a db, orm or gorm tag has it when another column of
-	// the model has a gorm tag. It is never set on any other column without a default.
+	// the model has a gorm tag, and an auto-increment column that is only a part of the
+	// key, or outside it, always. It is never set on any other column without a default.
 	OmitZero   bool
 	SoftDelete bool   // the column is the model's soft-delete timestamp: a soft_delete option, or a gorm.DeletedAt
 	AutoCreate bool   // set to now() on Create when zero (autocreatetime)
@@ -87,9 +89,8 @@ type Field struct {
 	// that is not Readable at its zero value; filters on it stay valid. Creatable:
 	// inserts (Create, CreateInBatches, Upsert, UpsertInBatches, the insert of
 	// Save and FirstOrCreate) write it; Updatable: updates write it. Writable is
-	// Creatable || Updatable. CreateColumns also leaves out an auto-increment column
-	// without OmitZero, and UpdateColumns every auto-increment and primary-key
-	// column, whatever these say.
+	// Creatable || Updatable. CreateColumns also leaves out an auto-increment key
+	// without OmitZero, and UpdateColumns every primary-key column, whatever these say.
 	Readable    bool
 	Creatable   bool
 	Updatable   bool
@@ -109,6 +110,8 @@ type Field struct {
 	omitZeroSet bool        // an orm tag gives an auto-increment key omitzero and no default
 	gormTag     bool        // the options come from a gorm tag
 	untagged    bool        // the field has no db, orm or gorm tag
+	autoAsked   bool        // AutoIncrement is set by an option, and not only by the type of a key
+	embeddedID  bool        // the ID of a struct embedded with a prefix, which is no key of the model
 	idxErr      error       // an index tag that can't be honoured, surfaced by resolveIndexes
 }
 
@@ -178,6 +181,13 @@ type Schema struct {
 	// implies on its column.
 	Indexes []Index
 
+	// generatedPart is the field of a composite key that the database generates when an
+	// insert doesn't set it, or nil.
+	generatedPart *Field
+
+	// counters are the auto-increment fields that are only a part of the key, or outside it.
+	// An insert writes one that is set, and leaves it to the database otherwise.
+	counters []*Field
 	// relations are the associations of Relations in declaration order.
 	relations []*Relation
 	// unstorable are the fields that only some backends store as they are; see
@@ -187,10 +197,13 @@ type Schema struct {
 	hiddenSoftDeletes []string
 }
 
-// storableOn returns the error that makes s unusable on sess's backend: a field
-// with no codec whose type the backend has no column for, such as a slice where
-// there are no native array columns.
+// storableOn returns the error that makes s unusable on sess's backend: no table to
+// name, or a field with no codec whose type the backend has no column for, such as a
+// slice where there are no native array columns.
 func (s *Schema) storableOn(sess liteorm.Session) error {
+	if s.Table == "" {
+		return fmt.Errorf("orm: model %v has no table name: declare it as a named type, or have its TableName method return one", s.Type)
+	}
 	for _, ue := range s.unstorable {
 		if !ue.StoredOn(sess.Dialect()) {
 			return fmt.Errorf("orm: model %s: %w", s.Type.Name(), ue)
@@ -199,8 +212,16 @@ func (s *Schema) storableOn(sess liteorm.Session) error {
 	return nil
 }
 
+// generatedKey returns the field of the primary key that the database generates, or nil.
+func (s *Schema) generatedKey() *Field {
+	if s.PK != nil && s.PK.AutoIncrement {
+		return s.PK
+	}
+	return s.generatedPart
+}
+
 // CreateColumns returns the columns an insert writes: every writable field that
-// is not auto-increment and not update-only. An auto-increment key with OmitZero is
+// is no auto-increment key and not update-only. An auto-increment column with OmitZero is
 // among them, since an insert writes it when it is set. Read-only fields (orm
 // "readonly", gorm "->" or "<-:false") and gorm update-only fields ("<-:update") are
 // left out.
@@ -209,11 +230,13 @@ func (s *Schema) CreateColumns() []string {
 }
 
 // UpdateColumns returns the columns an update writes: every writable field that
-// is not auto-increment, not a primary key and not create-only. Read-only fields
+// is not a primary key and not create-only. Read-only fields
 // (orm "readonly", gorm "->" or "<-:false") and gorm create-only fields
-// ("<-:create") are left out.
+// ("<-:create") are left out. An auto-increment column is among them; an update of a whole
+// model leaves it as it is when its field isn't set, and always on SQL Server, which
+// refuses to change it.
 func (s *Schema) UpdateColumns() []string {
-	return s.writeColumns(func(f *Field) bool { return !f.AutoIncrement && !f.PrimaryKey && f.Updatable })
+	return s.writeColumns(func(f *Field) bool { return !f.PrimaryKey && f.Updatable })
 }
 
 // writeColumns returns the writable columns whose field satisfies keep, in
@@ -290,9 +313,15 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 			s.PK.OmitZero = true // a model written for gorm, which writes a key that is set
 		}
 	} else if len(s.PKs) > 1 {
-		// A composite key is never auto-increment — its parts are caller-assigned.
-		// (The bare-`int64`-PK convention marks them auto; undo that for composites.)
+		// The parts of a composite key are caller-assigned: the bare-`int64`-PK convention
+		// marks them auto, which is undone here. One whose tag asks for it is generated
+		// when it isn't set.
 		for _, pk := range s.PKs {
+			if pk.autoAsked {
+				s.generatedPart = cmp.Or(s.generatedPart, pk)
+				s.counters = append(s.counters, pk)
+				continue
+			}
 			if pk.AutoIncrement && pk.OmitZero {
 				if pk.omitZeroSet {
 					return nil, fmt.Errorf("orm: model %s: field %s: omitzero needs a default: on part of a composite key", t.Name(), pk.GoName)
@@ -302,6 +331,14 @@ func buildSchema(t reflect.Type) (*Schema, error) {
 			pk.AutoIncrement = false
 			pk.dialField.AutoIncrement = false
 		}
+	}
+	for _, f := range s.Fields {
+		if f.AutoIncrement && !f.PrimaryKey {
+			s.counters = append(s.counters, f)
+		}
+	}
+	for _, f := range s.counters {
+		f.OmitZero, f.zeroDefault = true, zeroDefault{}
 	}
 	if err := walkRelations(t, nil, s); err != nil {
 		return nil, err
@@ -372,7 +409,7 @@ func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) erro
 		if scan.IsRelationField(sf) || scan.ShadowedIn(s.Type).Has(idx) {
 			continue
 		}
-		ci, err := scan.ResolveModelColumn(s.Type, sf)
+		ci, err := scan.ResolveModelColumn(s.Type, sf, colPrefix)
 		if ue, ok := errors.AsType[*scan.UnstorableError](err); ok && ue.SomeBackend() {
 			s.unstorable = append(s.unstorable, ue)
 			err = nil
@@ -496,6 +533,8 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		idxErr:     m.indexErr,
 		gormTag:    m.gormTag,
 		untagged:   untagged(sf),
+		autoAsked:  ci.Asked,
+		embeddedID: colPrefix != "" && ci.Name == "id" && !ci.PK,
 		dialField: dialect.Field{
 			Name: col, GoType: goType, PrimaryKey: ci.PK,
 			AutoIncrement: ci.Auto, Nullable: !notNull, Size: m.size, NoZone: ci.Zone != nil,
@@ -509,7 +548,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		if !f.AutoIncrement {
 			f.OmitZero, f.zeroDefault = true, parseZeroDefault(f)
 		}
-	case !m.gormTag:
+	case !m.gormTag && !f.embeddedID: // the option of an embedded ID is for the struct's own table
 		return fmt.Errorf("orm: model %s: field %s: omitzero needs a default: to store for a zero value, or an auto-increment primary key", s.Type.Name(), sf.Name)
 	}
 	s.Fields = append(s.Fields, f)
@@ -591,10 +630,30 @@ func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 		if err := checkKeyCodecs(s, rel); err != nil {
 			return err
 		}
-		s.Relations[sf.Name] = rel
 		s.relations = append(s.relations, rel)
+		if other := s.Relations[sf.Name]; other != nil {
+			switch c := cmp.Compare(nesting(s.Type, idx), nesting(s.Type, other.Index)); {
+			case c == 0:
+				return fmt.Errorf("orm: model %s: relations %s and %s have one name, by which a relation is found; declare them on %s under two names, each with its fk:, and tag the embedded field \"-\"",
+					s.Type.Name(), fieldPath(s.Type, other.Index), fieldPath(s.Type, idx), s.Type.Name())
+			case c > 0:
+				continue
+			}
+		}
+		s.Relations[sf.Name] = rel
 	}
 	return nil
+}
+
+// nesting ranks the field of t at index by how near its bare name is to t: by its depth, and
+// after every field that Go promotes for one in a named embed, which needs a path.
+func nesting(t reflect.Type, index []int) int {
+	for i := 1; i < len(index); i++ {
+		if !t.FieldByIndex(index[:i]).Anonymous {
+			return len(index) + 1<<16
+		}
+	}
+	return len(index)
 }
 
 func tableName(t reflect.Type) string { return scan.TableNameOf(t) }

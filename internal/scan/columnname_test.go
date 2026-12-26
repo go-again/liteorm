@@ -68,7 +68,7 @@ func TestNamedStructFieldIsAColumn(t *testing.T) {
 		if relation {
 			continue
 		}
-		_, err := ResolveModelColumn(mt, sf)
+		_, err := ResolveModelColumn(mt, sf, "")
 		ue, ok := errors.AsType[*UnstorableError](err)
 		array := slices.Contains(arrays, sf.Name)
 		if want := array || slices.Contains(refused, sf.Name); ok != want {

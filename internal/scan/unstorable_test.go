@@ -78,7 +78,7 @@ func TestUnstorableFields(t *testing.T) {
 		if relations[sf.Name] {
 			continue
 		}
-		_, err := ResolveModelColumn(mt, sf)
+		_, err := ResolveModelColumn(mt, sf, "")
 		ue, ok := errors.AsType[*UnstorableError](err)
 		if ok != refused[sf.Name] || err != nil && !ok {
 			t.Errorf("%s: err = %v, want refused %v", sf.Name, err, refused[sf.Name])

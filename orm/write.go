@@ -10,6 +10,7 @@ import (
 	"time"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
@@ -235,7 +236,7 @@ func (r *repoCore) upsert(verb string, s *Schema, cols []string, oc query.OnConf
 	if err := r.checkUpsertView(verb, oc); err != nil {
 		return upsert{}, err
 	}
-	conflict, err := upsertConflict(verb, s, cols, oc)
+	conflict, err := upsertConflict(r.sess.Dialect(), verb, s, cols, oc)
 	if err != nil {
 		return upsert{}, err
 	}
@@ -286,9 +287,10 @@ func liveRowsConflictColumn(s *Schema, cols []string) string {
 // takes no update columns or assignments, an explicit update list must be a subset
 // of them naming no create-only column, and the default update list is every written
 // column that is neither a conflict column, nor a part of the primary key, nor
-// create-only, or none when oc has assignments, which are left to the caller. verb names
+// create-only, or none when oc has assignments, which are left to the caller. An
+// auto-increment column that d refuses to change isn't in the default list either. verb names
 // the caller in an error.
-func upsertConflict(verb string, s *Schema, cols []string, oc query.OnConflictSpec) (*sqlgen.Conflict, error) {
+func upsertConflict(d dialect.Dialect, verb string, s *Schema, cols []string, oc query.OnConflictSpec) (*sqlgen.Conflict, error) {
 	c := &sqlgen.Conflict{Columns: oc.Columns, Action: oc.Action}
 	createOnly := createOnlyColumns(s)
 	switch oc.Action {
@@ -320,6 +322,9 @@ func upsertConflict(verb string, s *Schema, cols []string, oc query.OnConflictSp
 		return c, nil
 	}
 	kept := slices.Concat(oc.Columns, createOnly, s.pkColumns())
+	if d.Features().Has(dialect.FeatIdentityInsert) {
+		kept = append(kept, scan.CountersOf(s.Type)...)
+	}
 	c.Update = filterCols(cols, func(col string) bool { return !slices.Contains(kept, col) })
 	if len(c.Update) == 0 {
 		return nil, fmt.Errorf("orm: %s on %s has no columns to update: use DoNothing to keep the row as it is, or name columns in DoUpdate", verb, s.Type)
@@ -328,11 +333,11 @@ func upsertConflict(verb string, s *Schema, cols []string, oc query.OnConflictSp
 }
 
 // createOnlyColumns returns the columns of s an update never writes but a
-// create does: the create-only ones (gorm "<-:create") and an auto-increment key.
+// create does: the create-only ones (gorm "<-:create") and those of an auto-increment key.
 func createOnlyColumns(s *Schema) []string {
 	var out []string
 	for _, f := range s.Fields {
-		if f.Creatable && (!f.Updatable || f.AutoIncrement) {
+		if f.Creatable && (!f.Updatable || f.AutoIncrement && f.PrimaryKey) {
 			out = append(out, f.Column)
 		}
 	}
@@ -516,7 +521,7 @@ func (r *repoCore) insertInBatches(ctx context.Context, verb string, models any,
 		}
 	}
 	batchSize = sqlgen.RowsPerInsert(r.sess.Dialect(), batchSize, len(vs), len(cols))
-	multi := len(vs) > batchSize || severalStatements(s, hooksOf(s.Type, r.sess), vs, cols)
+	multi := len(vs) > batchSize || severalStatements(r.sess.Dialect(), s, hooksOf(s.Type, r.sess), vs, cols)
 	return r.withSidecars(ctx, s, vs, multi, func(r *repoCore) error {
 		return r.insertBatches(ctx, verb, s, cols, vs, u, batchSize)
 	})
@@ -571,23 +576,34 @@ func (r *repoCore) insertBatches(ctx context.Context, verb string, s *Schema, co
 func batchElement(verb string, i int) string { return fmt.Sprintf("%s: element %d", verb, i) }
 
 // snapshotKeys records the primary key of each element of vs that the database
-// generates, an auto-increment one or one left to its default, and returns a function
-// that puts the recorded values back, undoing the keys read back from rows a
-// rolled-back transaction removed. It returns nil when s has no such key.
+// generates, an auto-increment one or one left to its default, and its other
+// auto-increment fields. It returns a function
+// that puts the recorded values back, undoing the ones read back from rows a
+// rolled-back transaction removed, or nil when s has no such field.
 func snapshotKeys(s *Schema, vs []reflect.Value) func() {
-	if s.PK == nil || !s.PK.AutoIncrement && !s.PK.OmitZero {
+	key := s.generatedKey()
+	if key == nil && s.PK != nil && s.PK.OmitZero {
+		key = s.PK
+	}
+	generated := s.counters
+	if key != nil && !slices.Contains(generated, key) {
+		generated = append(slices.Clip(generated), key)
+	}
+	if len(generated) == 0 {
 		return nil
 	}
-	fields := make([]reflect.Value, 0, len(vs))
-	saved := make([]reflect.Value, 0, len(vs))
+	fields := make([]reflect.Value, 0, len(vs)*len(generated))
+	saved := make([]reflect.Value, 0, len(vs)*len(generated))
 	for _, v := range vs {
-		fv, err := v.FieldByIndexErr(s.PK.Index)
-		if err != nil {
-			continue // the key sits in a nil embedded pointer
+		for _, f := range generated {
+			fv, err := v.FieldByIndexErr(f.Index)
+			if err != nil {
+				continue // it sits in a nil embedded pointer
+			}
+			old := reflect.New(fv.Type()).Elem()
+			old.Set(fv)
+			fields, saved = append(fields, fv), append(saved, old)
 		}
-		old := reflect.New(fv.Type()).Elem()
-		old.Set(fv)
-		fields, saved = append(fields, fv), append(saved, old)
 	}
 	return func() {
 		for i, fv := range fields {

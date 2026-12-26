@@ -99,7 +99,7 @@ func OpenConfig(ctx context.Context, cfg *driver.Config, opts ...liteorm.Option)
 		return nil, normalizeError(err)
 	}
 	d, probeErr := probeDialect(serverProbes(ctx, db))
-	out := liteorm.New(sqladapter.NewPool(db, sqladapter.Config{Dialect: d, Normalize: normalizeError, Args: bindZeroTime(cfg.Loc), Native: sqladapter.KeepMarks, Ended: txEnded}), d, opts...)
+	out := liteorm.New(sqladapter.NewPool(db, sqladapter.Config{Dialect: d, Normalize: normalizeError, Args: bindZeroTime(cfg.Loc), Native: sqladapter.KeepMarks, Ended: txEnded, OneResult: true}), d, opts...)
 	if probeErr != nil {
 		// Warn, not debug: on a server that does have functional indexes this
 		// makes AutoMigrate build stricter soft-delete unique indexes.

@@ -61,6 +61,7 @@ var wrappedDetails = map[string]bool{
 	"internal/scan/zone.go:columnZone":           true, // via ResolveModelColumn, wrapped as "liteorm: model M: %w"
 	"internal/scan/tags.go:ormColumnName":        true,
 	"internal/scan/sqltype.go:convertInto":       true, // wrapped by ColumnField.Encode as "liteorm: encode column ...: %w"
+	"internal/scan/scan.go:UnsetCounters":        true, // wrapped by the inserts of both front-ends
 	"internal/scan/scan.go:unregisteredErr":      true, // wrapped by EncodeValues and lateCodec.Decode
 	"migrate/migrate.go:Migrator.runStep":        true, // wrapped by stepError as "migrate: <step>: %w"
 	"migrate/migrate.go:toBool":                  true, // wrapped by Version as "migrate: column ... of ledger table ...: %w"

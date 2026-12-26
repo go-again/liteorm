@@ -259,7 +259,7 @@ func TestGormIgnoreBareAndEmpty(t *testing.T) {
 	mt := reflect.TypeFor[model]()
 	for name, wantPK := range map[string]bool{"ID": false, "Code": true} {
 		sf, _ := mt.FieldByName(name)
-		ci, err := ResolveModelColumn(mt, sf)
+		ci, err := ResolveModelColumn(mt, sf, "")
 		if err != nil || ci.Skip || ci.PK != wantPK {
 			t.Errorf("%s: %+v, %v; want a column with PK %v", name, ci, err, wantPK)
 		}

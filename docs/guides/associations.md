@@ -60,7 +60,7 @@ Has-one and belongs-to have the same Go shape (a non-slice struct or pointer), s
 
 ### Many-to-many
 
-A slice field tagged with the junction table: `Post.Tags []Tag \`orm:"m2m:post_tags"\``. The junction links the two primary keys; by convention its columns are `<owner_type>_id` and `<target_type>_id` (`post_id`, `tag_id`); `joinfk` and `joinref` name others. In a relation of a type with itself both would have one name, so there the target's column is named after the field: `User.Friends []User` joins on `user_id` and `friend_id`. Two columns of one name are an error, also when the tag gives them. `fk` and `references` name the columns the junction refers to, of the owner and of the target, when they are not the primary keys. `AutoMigrate` creates the junction table for you when it doesn't exist, giving each key column the column type of the key it references, including an explicit `type:` (a `string` key tagged `type:uuid` gets a `uuid` column); a column referencing an auto-increment key gets the plain integer type.
+A slice field tagged with the junction table: `Post.Tags []Tag \`orm:"m2m:post_tags"\``. The junction links the two primary keys; by convention its columns are `<owner_type>_id` and `<target_type>_id` (`post_id`, `tag_id`); `joinfk` and `joinref` name others. In a relation of a type with itself both would have one name, so there the target's column is named after the field: `User.Friends []User` joins on `user_id` and `friend_id`. Two columns of one name are an error, also when the tag gives them. `fk` and `references` name the columns the junction refers to, of the owner and of the target, when they are not the primary keys. `AutoMigrate` creates the junction table for you when it doesn't exist, giving each key column the column type of the key it references, including an explicit `type:` (a `string` key tagged `type:uuid` gets a `uuid` column); a column referencing an auto-increment key gets the plain integer type. When the junction table has a model of its own, for columns of its own or a key, pass that model to the same `AutoMigrateAll`, in any place, or migrate it first: the table is then made from the model.
 
 ### Polymorphic (has-many / has-one)
 
@@ -98,7 +98,19 @@ When your columns don't follow the convention, override per relation with tags:
 
 The values may be column names or Go field names, one for each option, and a name that no column has is an error. In a `gorm:` tag the keys are `foreignKey`, `references` and `many2many`.
 
-A relation declared on an embedded struct (a shared base struct, exported or not) belongs to each model that embeds it, so its keys are inferred from that model: a `Comments []Comment` on a base struct embedded in `Post` joins on `comments.post_id`. A belongs-to looks for its key beside it in the embedded struct first, so two structs embedded with a prefix each use their own key.
+A relation declared on an embedded struct (a shared base struct, exported or not) belongs to each model that embeds it, so its keys are inferred from that model: a `Comments []Comment` on a base struct embedded in `Post` joins on `comments.post_id`. A belongs-to looks for its key beside it in the embedded struct first, so a struct embedded with a prefix uses its own key.
+
+A relation is found by the name of its field alone, so one inside an embedded struct has no path of its own. Of two with one name, the model has the one that Go gives the name to, else the less nested one. Two that are equally near, such as the `Country` in each of two addresses embedded with a prefix, are a schema error. Tag the field in the embedded struct `orm:"-"` and declare the relations on the model:
+
+```go
+type Order struct {
+	ID              int64
+	Shipping        Address  `orm:"embedded,embeddedprefix:ship_"` // CountryID → ship_country_id
+	Billing         Address  `orm:"embedded,embeddedprefix:bill_"` // CountryID → bill_country_id
+	ShippingCountry *Country `orm:"fk:ship_country_id"`
+	BillingCountry  *Country `orm:"fk:bill_country_id"`
+}
+```
 
 ### Constraints and cascading deletes
 

@@ -577,6 +577,9 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 	if err != nil {
 		return Changes{}, indexPlan{}, err
 	}
+	if err := checkEmbeddedIDs(ctx, sess, s); err != nil {
+		return Changes{}, indexPlan{}, err
+	}
 	d := sess.Dialect()
 	model := map[string]bool{}
 	ch := Changes{Table: s.Table}
@@ -616,7 +619,7 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 	for _, c := range plan.changed {
 		ch.ChangedIndexes = append(ch.ChangedIndexes, c.change(s.Table, d))
 	}
-	if ch.RemovedIndexes, err = unmatchedIndexes(ctx, sess, s.Table, plan.unclaimed); err != nil {
+	if ch.RemovedIndexes, err = unmatchedIndexes(ctx, sess, s, plan.unclaimed); err != nil {
 		return Changes{}, indexPlan{}, err
 	}
 	return ch, plan, nil
@@ -966,13 +969,24 @@ func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 	b.Write(d.QuoteIdent(nil, f.Column))
 	b.WriteByte(' ')
 	b.WriteString(columnType(f, d))
-	if f.HasDefault {
+	if f.AutoIncrement && !d.Features().Has(dialect.FeatAutoIncrementAfterPrimaryKey) {
+		if auto := d.AutoIncrement(&f.dialField); auto != "" {
+			b.WriteByte(' ')
+			b.WriteString(auto)
+		}
+	}
+	if f.migratesDefault() {
 		b.WriteString(" DEFAULT ")
 		b.WriteString(defaultLiteral(f, d)) // quote string defaults, matching columnDef (the CREATE TABLE path)
 		if df, ok := d.(defaultFiller); ok {
 			b.WriteByte(' ')
 			b.WriteString(df.FillDefaultSQL())
 		}
+	}
+	if leads, ok := d.(interface{ AutoIncrementLeadsIndex() bool }); ok && f.AutoIncrement && leads.AutoIncrementLeadsIndex() {
+		b.WriteString(", ADD INDEX (") // the column has to be the first of an index from the start
+		b.Write(d.QuoteIdent(nil, f.Column))
+		b.WriteByte(')')
 	}
 	return b.String()
 }

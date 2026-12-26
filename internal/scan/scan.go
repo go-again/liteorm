@@ -38,6 +38,7 @@ type field struct {
 	db    string
 	pk    bool
 	auto  bool
+	asked bool        // auto is set by an option of the tag
 	codec codec.Codec // a field codec, or nil for a plain column
 	// notNull: the column is NOT NULL, as one of the primary key or by the field's tag. A
 	// soft-delete column never is.
@@ -70,8 +71,9 @@ type plan struct {
 	// order. One the backend doesn't store makes the type unusable as a model there,
 	// but not as the shape of a result, whose driver may scan the field itself.
 	unstorable []*UnstorableError
-	marks      bool // some field has marks
-	zoned      bool // a field has a zone
+	marks      bool  // some field has marks
+	counters   []int // the indexes in fields of the counters (see CountersOf)
+	zoned      bool  // a field has a zone
 }
 
 // modelErr is the error that makes p's type unusable as a model on d, or nil. A
@@ -128,7 +130,7 @@ func buildPlan(t reflect.Type) *plan {
 			if IsRelationField(sf) || hidden.Has(idx) {
 				continue
 			}
-			ci, err := ResolveModelColumn(t, sf)
+			ci, err := ResolveModelColumn(t, sf, colPrefix)
 			if ue, ok := errors.AsType[*UnstorableError](err); ok {
 				p.unstorable = append(p.unstorable, ue)
 				err = nil
@@ -145,7 +147,7 @@ func buildPlan(t reflect.Type) *plan {
 			name := colPrefix + ci.Name
 			p.byDB[name] = len(p.fields)
 			p.zoned = p.zoned || ci.Zone != nil
-			f := field{index: idx, typ: ft, db: name, pk: ci.PK, auto: ci.Auto, codec: codecFor(ci.Codec), sqlType: declaredType(sf), zone: ci.Zone, access: FieldAccess(sf)}
+			f := field{index: idx, typ: ft, db: name, pk: ci.PK, auto: ci.Auto, asked: ci.Asked, codec: codecFor(ci.Codec), sqlType: declaredType(sf), zone: ci.Zone, access: FieldAccess(sf)}
 			f.notNull = (ci.PK || schemaOptions(sf).on(OptNotNull)) && !softDeletes(sf, name, hiddenSoft)
 			f.nullDefault = IsNullDefault(schemaOptions(sf).value(OptDefault))
 			f.named = typeOption(sf) == "" && f.codec == nil && NamesColumnType(ft)
@@ -160,29 +162,118 @@ func buildPlan(t reflect.Type) *plan {
 		}
 	}
 	walk(t, nil, "")
-	p.compositeKeyNotAuto()
+	p.resolveCounters()
 	p.marks = slices.ContainsFunc(p.fields, func(f field) bool { return f.marks() })
 	return p
 }
 
-// compositeKeyNotAuto clears the auto-increment mark of every key column when
-// p's primary key has more than one column: the parts of a composite key are
-// caller-assigned, so inserts write them and read none back.
-func (p *plan) compositeKeyNotAuto() {
-	n := 0
+// resolveCounters clears the auto-increment mark of the columns of a primary key with more
+// than one, which are caller-assigned, so inserts write them and read none back. One whose
+// tag asks for it keeps the mark. It then lists p's counters.
+func (p *plan) resolveCounters() {
+	keys := 0
 	for i := range p.fields {
 		if p.fields[i].pk {
-			n++
+			keys++
 		}
-	}
-	if n < 2 {
-		return
 	}
 	for i := range p.fields {
-		if p.fields[i].pk {
-			p.fields[i].auto = false
+		f := &p.fields[i]
+		if f.pk && keys > 1 && !f.asked {
+			f.auto = false
+		}
+		if f.auto && (!f.pk || keys > 1) {
+			p.counters = append(p.counters, i)
 		}
 	}
+}
+
+// CountersOf returns the counters of the model t in field order: the auto-increment columns
+// that are only a part of the primary key, or outside it. An insert writes a counter when
+// its field is set, and leaves it to the database otherwise.
+func CountersOf(t reflect.Type) []string {
+	p := planForType(t)
+	var cols []string
+	for _, i := range p.counters {
+		cols = append(cols, p.fields[i].db)
+	}
+	return cols
+}
+
+// GeneratedPartOf returns the first column of the composite primary key of the model t that
+// is a counter, or "" when it has none.
+func GeneratedPartOf(t reflect.Type) string {
+	if f := planForType(t).generatedPart(); f != nil {
+		return f.db
+	}
+	return ""
+}
+
+func (p *plan) generatedPart() *field {
+	for _, i := range p.counters {
+		if p.fields[i].pk {
+			return &p.fields[i]
+		}
+	}
+	return nil
+}
+
+// UnsetCounters returns the counters among cols that an insert of the struct rv leaves to
+// the database, since their fields are not set. A pointer to 0 isn't either, as MySQL
+// generates a number for 0. It is an error on a dialect that generates only the primary key.
+func UnsetCounters(d dialect.Dialect, rv reflect.Value, cols []string) ([]string, error) {
+	p := planForType(rv.Type())
+	var unset []string
+	for _, i := range p.counters {
+		f := &p.fields[i]
+		if f.isSet(rv) || !slices.Contains(cols, f.db) {
+			continue
+		}
+		if !d.Features().Has(dialect.FeatIdentity) {
+			why := "it is not the primary key"
+			if f.pk {
+				why = "it is only a part of the primary key"
+			}
+			return nil, fmt.Errorf("field %s of %s is not set, and %s can't generate it, because %s: set it before the insert", p.typ.FieldByIndex(f.index).Name, p.typ.Name(), d.Name(), why)
+		}
+		unset = append(unset, f.db)
+	}
+	return unset, nil
+}
+
+// WritesAutoIncrement reports whether an insert that writes the columns cols of the model t,
+// and leaves the columns unset to the database, gives the auto-increment column of the table
+// a value.
+func WritesAutoIncrement(t reflect.Type, cols, unset []string) bool {
+	in := func(cols []string) func(string) bool {
+		return func(c string) bool { return slices.Contains(cols, c) }
+	}
+	counters := CountersOf(t)
+	if pk, ok := AutoPrimaryKey(t); ok && !slices.Contains(counters, pk) {
+		return slices.Contains(cols, pk)
+	}
+	return slices.ContainsFunc(counters, in(cols)) && !slices.ContainsFunc(counters, in(unset))
+}
+
+// isSet reports whether the field of the struct rv holds a number other than 0.
+func (f *field) isSet(rv reflect.Value) bool {
+	fv, err := rv.FieldByIndexErr(f.index)
+	return err == nil && !fv.IsZero() && !reflect.Indirect(fv).IsZero()
+}
+
+// WithoutKeptCounters returns cols, the columns of an update, without the counters that it
+// leaves as they are: the ones that the struct rv doesn't set, and all of them where the
+// server refuses to change one. A counter for which named returns true stays.
+func WithoutKeptCounters(d dialect.Dialect, rv reflect.Value, cols []string, named func(col string) bool) []string {
+	p := planForType(rv.Type())
+	fixed := d.Features().Has(dialect.FeatIdentityInsert)
+	for _, i := range p.counters {
+		f := &p.fields[i]
+		if (fixed || !f.isSet(rv)) && slices.Contains(cols, f.db) && !named(f.db) {
+			cols = slices.DeleteFunc(slices.Clone(cols), func(c string) bool { return c == f.db })
+		}
+	}
+	return cols
 }
 
 // ModelErrorOf returns the error that makes t unusable as a model on d — a
@@ -332,18 +423,19 @@ func (c *cursor) bind(i int, rv reflect.Value) {
 		return
 	}
 	switch c.dest[i].(type) {
-	case sql.Scanner, *any:
+	case codecScanner, zoneScanner, boolScanner, *any:
 		return
 	}
-	// The field is the driver's to scan. A pointer to its type takes the NULL, and a
-	// value moves to the field after the read.
+	// The driver scans into the field, or the field scans itself. A pointer to its type
+	// takes the NULL, and a value moves to the field after the read.
 	fv := reflect.ValueOf(c.dest[i]).Elem()
-	if c.nulls == nullZeroes && zeroIsNull(fv.Type()) {
+	_, scans := c.dest[i].(sql.Scanner)
+	if t := fv.Type(); c.nulls == nullZeroes && (isNullWrapper(t) || !scans && zeroIsNull(t)) {
 		return
 	}
 	p := reflect.New(reflect.PointerTo(fv.Type()))
 	c.dest[i] = p.Interface()
-	c.held = append(c.held, heldField{ptr: p.Elem(), dst: fv})
+	c.held = append(c.held, heldField{ptr: p.Elem(), dst: fv, scans: scans})
 }
 
 // read scans the current row into what the columns are bound to.
@@ -353,10 +445,13 @@ func (c *cursor) read() error {
 		if err != nil {
 			break
 		}
-		if h.ptr.IsNil() {
-			c.nulls.take(h.dst)
-		} else {
+		switch {
+		case !h.ptr.IsNil():
 			h.dst.Set(h.ptr.Elem())
+		case c.nulls == nullZeroes && h.scans && h.dst.Addr().Interface().(sql.Scanner).Scan(nil) == nil:
+			// The type has a value for NULL. One that refuses it can't hold it.
+		default:
+			c.nulls.take(h.dst)
 		}
 	}
 	c.held = c.held[:0]
@@ -364,8 +459,11 @@ func (c *cursor) read() error {
 }
 
 // heldField is a field whose value is read through ptr, a pointer to its type that
-// is nil after a NULL.
-type heldField struct{ ptr, dst reflect.Value }
+// is nil after a NULL. scans marks one whose type is a sql.Scanner.
+type heldField struct {
+	ptr, dst reflect.Value
+	scans    bool
+}
 
 // nullRule is what a NULL does to a field that can't hold one.
 type nullRule uint8
@@ -688,25 +786,29 @@ func AllKeyedReflect(rows Rows, keyCol string, elem reflect.Type, mode Mode) (ke
 }
 
 // ColumnsOf returns the db column names of the model t in field order. When skipAuto is
-// true, auto-increment primary-key columns are omitted (for INSERT). It is the
+// true, an auto-increment primary key is omitted (for INSERT). It is the
 // full column set, whatever each field's permissions: the set filters and
 // explicitly named columns are validated against.
 func ColumnsOf(t reflect.Type, skipAuto bool) []string {
-	return planForType(t).columns(func(f *field) bool { return !skipAuto || !f.auto })
+	p := planForType(t)
+	return p.columns(func(f *field) bool { return !skipAuto || !p.isAutoKey(f) })
 }
 
 // CreateColumnsOf returns the columns an insert of a whole t writes, in field
 // order: every column but the auto-increment key and the fields that are not
-// creatable (orm readonly, gorm -> or <-:false, update-only <-:update).
+// creatable (orm readonly, gorm -> or <-:false, update-only <-:update). The counters are
+// among them: a row that doesn't set one leaves it out (see UnsetCounters).
 func CreateColumnsOf(t reflect.Type) []string {
-	return planForType(t).columns(func(f *field) bool { return !f.auto && f.access.Create })
+	p := planForType(t)
+	return p.columns(func(f *field) bool { return !p.isAutoKey(f) && f.access.Create })
 }
 
 // UpdateColumnsOf returns the columns an update of a whole t sets, in field
 // order: every column but the auto-increment key and the fields that are not
-// updatable (orm readonly, gorm -> or <-:false, create-only <-:create).
+// updatable (orm readonly, gorm -> or <-:false, create-only <-:create). The counters
+// outside the key are among them; see WithoutKeptCounters for those a row leaves out.
 func UpdateColumnsOf(t reflect.Type) []string {
-	return planForType(t).columns(func(f *field) bool { return !f.auto && f.access.Update })
+	return planForType(t).columns(func(f *field) bool { return (!f.auto || !f.pk) && f.access.Update })
 }
 
 // columns returns the db names of p's fields that keep accepts, in field order.
@@ -801,47 +903,63 @@ func PrimaryKeysOf(t reflect.Type) []string {
 	return out
 }
 
-// AutoPrimaryKey returns the column name of the primary key of t only when it is a
-// single auto-increment column — the only case where an INSERT has a
-// database-generated key to read back. A composite key, or a single
-// caller-assigned key, returns false.
+// AutoPrimaryKey returns the column name of the primary key of t that the database
+// generates: a single auto-increment column, or the generated part of a composite key. These
+// are the only cases where an INSERT has a database-generated key to read back.
 func AutoPrimaryKey(t reflect.Type) (string, bool) {
 	p := planForType(t)
-	col, n := "", 0
-	for _, f := range p.fields {
-		if f.pk {
-			n++
-			if f.auto {
-				col = f.db
-			}
-		}
-	}
-	if n == 1 && col != "" {
-		return col, true
+	if f := p.keyField(); f != nil && f.auto {
+		return f.db, true
 	}
 	return "", false
 }
 
+// isAutoKey reports whether f is a primary key of one column that the database generates.
+func (p *plan) isAutoKey(f *field) bool {
+	return f.auto && f.pk && p.generatedPart() == nil
+}
+
+// keyField returns the field that stands for the primary key of p: the generated part of a
+// composite one, else the first, or nil when p has none.
+func (p *plan) keyField() *field {
+	if f := p.generatedPart(); f != nil {
+		return f
+	}
+	if i := slices.IndexFunc(p.fields, func(f field) bool { return f.pk }); i >= 0 {
+		return &p.fields[i]
+	}
+	return nil
+}
+
 // SetPrimaryKey assigns id into the integer (or pointer-to-integer) primary-key
-// field of the struct rv, after an INSERT that reports generated keys as integers.
+// field of the struct rv, the generated one of a composite key, after an INSERT that
+// reports generated keys as integers.
 func SetPrimaryKey(rv reflect.Value, id int64) {
+	if f := planForType(rv.Type()).keyField(); f != nil {
+		f.setInteger(rv, id)
+	}
+}
+
+// SetInteger assigns id into the integer (or pointer-to-integer) field of the struct rv for
+// the column col.
+func SetInteger(rv reflect.Value, col string, id int64) {
 	p := planForType(rv.Type())
-	for _, f := range p.fields {
-		if !f.pk {
-			continue
-		}
-		fv := fieldByIndexAlloc(rv, f.index)
-		if fv.Kind() == reflect.Pointer && isIntKind(fv.Type().Elem().Kind()) {
-			fv.Set(reflect.New(fv.Type().Elem()))
-			fv = fv.Elem()
-		}
-		switch {
-		case fv.CanInt():
-			fv.SetInt(id)
-		case fv.CanUint():
-			fv.SetUint(uint64(id))
-		}
-		return
+	if i, ok := p.byDB[col]; ok {
+		p.fields[i].setInteger(rv, id)
+	}
+}
+
+func (f *field) setInteger(rv reflect.Value, id int64) {
+	fv := fieldByIndexAlloc(rv, f.index)
+	if fv.Kind() == reflect.Pointer && isIntKind(fv.Type().Elem().Kind()) {
+		fv.Set(reflect.New(fv.Type().Elem()))
+		fv = fv.Elem()
+	}
+	switch {
+	case fv.CanInt():
+		fv.SetInt(id)
+	case fv.CanUint():
+		fv.SetUint(uint64(id))
 	}
 }
 
@@ -852,13 +970,11 @@ func PrimaryKeyValue[T any](v *T) (any, bool) { return PrimaryKeyValueOf(reflect
 
 // PrimaryKeyValueOf is PrimaryKeyValue for the struct rv, of a type known only at runtime.
 func PrimaryKeyValueOf(rv reflect.Value) (any, bool) {
-	p := planForType(rv.Type())
-	for _, f := range p.fields {
-		if f.pk {
-			return fieldByIndexAlloc(rv, f.index).Interface(), true
-		}
+	f := planForType(rv.Type()).keyField()
+	if f == nil {
+		return nil, false
 	}
-	return nil, false
+	return fieldByIndexAlloc(rv, f.index).Interface(), true
 }
 
 // SortByPrimaryKey sorts vs, structs of one type, by their integer primary key, ascending.

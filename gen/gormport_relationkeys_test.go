@@ -156,3 +156,35 @@ type Toy struct {
 		}
 	}
 }
+
+// TestPortSourceStructColumnOfAcronym: an untagged struct that converts itself is a column
+// also in a model whose name has capitals in a row, where a relation would need its key named.
+func TestPortSourceStructColumnOfAcronym(t *testing.T) {
+	const src = `package m
+
+import "database/sql/driver"
+
+type Money struct{ Cents int64 }
+
+func (m *Money) Scan(src any) error           { return nil }
+func (m Money) Value() (driver.Value, error) { return m.Cents, nil }
+
+type Line struct{ ID, HRTeamID int64 }
+
+type HRTeam struct {
+	ID     int64
+	Budget Money
+	Spent  *Money
+	Lines  []Line
+}
+`
+	out, _, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"\tBudget Money\n", "\tSpent  *Money\n"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("no %q in the port:\n%s", want, out)
+		}
+	}
+}

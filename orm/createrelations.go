@@ -337,6 +337,9 @@ func (g *graphInsert) insertRow(ctx context.Context, row *graphRow) error {
 	for _, pk := range row.s.PKs {
 		g.saveKey(row.rv, pk)
 	}
+	for _, f := range row.s.counters {
+		g.saveKey(row.rv, f)
+	}
 	if row.rel != nil {
 		if err := g.setOwner(row); err != nil {
 			return err
@@ -470,7 +473,11 @@ func (g *graphInsert) checkExist(ctx context.Context, l *graphLink, keys []any, 
 				return g.errf(l.paths[i], "%w", err)
 			}
 			if n == 0 {
-				return g.errf(l.paths[i], "no %s has the key %v; create it first, or clear the key to insert it: %w", l.s.Type.Name(), keys[i], liteorm.ErrNoRows)
+				advice := "create it first"
+				if l.s.generatedKey() != nil {
+					advice += ", or clear the key to insert it"
+				}
+				return g.errf(l.paths[i], "no %s has the key %v; %s: %w", l.s.Type.Name(), keys[i], advice, liteorm.ErrNoRows)
 			}
 		}
 		return nil
@@ -506,7 +513,7 @@ func (g *graphInsert) countRows(ctx context.Context, l *graphLink, keys []any) (
 	return n, rows.Err()
 }
 
-// saveKey records the value of rv's key field f.
+// saveKey records the value of rv's field f, of a key or an auto-increment column.
 func (g *graphInsert) saveKey(rv reflect.Value, f *Field) {
 	saved := savedKey{rv: rv, index: f.Index}
 	if fv, err := rv.FieldByIndexErr(f.Index); err == nil {

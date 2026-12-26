@@ -66,11 +66,13 @@ type Model struct {
 	// sqlTypes holds the SQL type of each column whose field declares it (see
 	// declaredType), recorded by FromDB.
 	sqlTypes map[string]string
+	// computed are the columns whose value the database computes, recorded by FromDB.
+	computed map[string]bool
 }
 
 // tag returns the struct tag of f's field in the model struct: a db tag with
 // its column, and pk for a primary-key column. A field that declares its SQL
-// type has an orm tag, as a db tag takes no type.
+// type, or that no write may name, has an orm tag, as a db tag takes neither option.
 func (m Model) tag(f Field) string {
 	key, opts := scan.TagDB, f.Column
 	if m.keys[f.Column] {
@@ -79,6 +81,12 @@ func (m Model) tag(f Field) string {
 	if t := m.sqlTypes[f.Column]; t != "" {
 		key = scan.TagORM
 		opts += ",type:" + t
+	}
+	if m.computed[f.Column] {
+		key = scan.TagORM
+		opts += ",readonly"
+	}
+	if key == scan.TagORM {
 		if scan.IsFlagOption(f.Column) || strings.Contains(f.Column, ":") {
 			opts = "column:" + opts // the first token would read as an option
 		}
@@ -278,6 +286,9 @@ func typeExpr(t reflect.Type, m *Model) (string, bool) {
 // is the table's only one is read as auto-increment; tag it noauto in a copy of
 // the model if the application assigns it.
 //
+// A column that the database computes from others (GENERATED ALWAYS AS, a computed column
+// of SQL Server), or a ROWVERSION, is tagged readonly, since a write that names it fails.
+//
 // On SQL Server the field of a DATETIME, SMALLDATETIME, VARCHAR or CHAR column
 // declares that type (orm:"at,type:datetime", orm:"code,pk,type:varchar(20)"),
 // so its values are bound as the column's type and compare equal to what is
@@ -304,7 +315,11 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 				info[c.Name] = c
 			}
 		}
-		m := Model{GoName: modelNames.Unique(GoName(tbl)), Table: tbl}
+		computed, err := computedColumns(ctx, sess, tbl)
+		if err != nil {
+			return nil, err
+		}
+		m := Model{GoName: modelNames.Unique(GoName(tbl)), Table: tbl, computed: computed}
 		var fieldNames Idents
 		fieldNames.reserve(modelTableNameMethod)
 		for _, c := range cols {
@@ -330,6 +345,29 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// computedColumns returns the columns of table whose value the database computes, on a
+// dialect that can tell.
+func computedColumns(ctx context.Context, sess liteorm.Session, table string) (map[string]bool, error) {
+	d, ok := sess.Dialect().(interface{ ComputedColumnsQuery(table string) string })
+	if !ok {
+		return nil, nil
+	}
+	rows, err := sess.QueryContext(ctx, d.ComputedColumnsQuery(table))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	computed := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		computed[name] = true
+	}
+	return computed, rows.Err()
 }
 
 // modelTableNameMethod is the method WriteModels declares on each model struct.
