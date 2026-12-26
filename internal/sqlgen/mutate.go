@@ -58,7 +58,8 @@ type Conflict struct {
 	// of a soft-delete table, those whose SoftDeleteColumn IS NULL: the rows a
 	// live-rows-only unique index constrains. ON CONFLICT renders it as the
 	// target's WHERE, which a partial unique index needs to be matched; MERGE
-	// adds it to its ON condition, so a soft-deleted row is never updated. ON
+	// adds it to its ON condition, for the target and for the source, so a
+	// soft-deleted row is never updated, and one that is written meets no row. ON
 	// DUPLICATE KEY UPDATE names no target and takes none: there the index is a
 	// functional one that already leaves soft-deleted rows out.
 	SoftDeleteColumn string
@@ -416,6 +417,11 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 		b = append(b, " AND tgt."...)
 		b = d.QuoteIdent(b, c.SoftDeleteColumn)
 		b = append(b, " IS NULL"...)
+		if containsColumn(ins.Columns, c.SoftDeleteColumn) {
+			b = append(b, " AND src."...)
+			b = d.QuoteIdent(b, c.SoftDeleteColumn)
+			b = append(b, " IS NULL"...)
+		}
 	}
 	if c.Action == ConflictDoUpdate {
 		b = append(b, " WHEN MATCHED THEN UPDATE SET "...)
