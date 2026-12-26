@@ -57,6 +57,20 @@ type cwrNote struct {
 	CreatedAt time.Time `gorm:"autoCreateTime"`
 }
 
+// cwrWord has a key that the caller sets.
+type cwrWord struct {
+	Text string `orm:"text,pk,type:varchar(20)"`
+}
+
+func (cwrWord) TableName() string { return "cwr_words" }
+
+type cwrTopic struct {
+	ID    int64
+	Words []cwrWord `orm:"m2m:cwr_topic_words,joinfk:topic_id,joinref:word"`
+}
+
+func (cwrTopic) TableName() string { return "cwr_topics" }
+
 type cwrTag struct {
 	ID        uint       `gorm:"primarykey"`
 	Value     string     `gorm:"size:40;uniqueIndex:ux_cwr_tags_value"`
@@ -338,6 +352,16 @@ func TestCreateWithRelationsFailures(t *testing.T) {
 			}
 		})
 	}
+
+	cwrCase(t, "a missing row under a key of the caller's", func(t *testing.T, db *liteorm.DB, _ *orm.Repo[cwrFlag]) {
+		dropTables(t, db, "cwr_topic_words", "cwr_topics", "cwr_words")
+		t.Cleanup(func() { dropTables(t, db, "cwr_topic_words", "cwr_topics", "cwr_words") })
+		if err := orm.AutoMigrateAll(ctx, db, []any{cwrWord{}, cwrTopic{}}); err != nil {
+			t.Fatal(err)
+		}
+		err := orm.NewRepo[cwrTopic](db).CreateWithRelations(ctx, &cwrTopic{Words: []cwrWord{{Text: "go"}}})
+		cwrWantErr(t, err, liteorm.ErrNoRows, "orm: CreateWithRelations: cwrTopic.Words[0]: no cwrWord has the key go; create it first: ")
+	})
 
 	cwrCase(t, "a link that can't be written", func(t *testing.T, db *liteorm.DB, flags *orm.Repo[cwrFlag]) {
 		dropTables(t, db, "cwr_flag_tags")

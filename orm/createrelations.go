@@ -460,7 +460,11 @@ func (g *graphInsert) checkExist(ctx context.Context, l *graphLink, keys []any, 
 				return g.errf(l.paths[i], "%w", err)
 			}
 			if n == 0 {
-				return g.errf(l.paths[i], "no %s has the key %v; create it first, or clear the key to insert it: %w", l.s.Type.Name(), keys[i], liteorm.ErrNoRows)
+				advice := "create it first"
+				if l.s.generatedKey() != nil {
+					advice += ", or clear the key to insert it"
+				}
+				return g.errf(l.paths[i], "no %s has the key %v; %s: %w", l.s.Type.Name(), keys[i], advice, liteorm.ErrNoRows)
 			}
 		}
 		return nil
