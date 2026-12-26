@@ -173,6 +173,11 @@ func (r *repoCore) firstInto(ctx context.Context, v any, conds []query.Predicate
 // holds it. A row that DoNothing skips leaves the index as it is, though the
 // After hooks run for it.
 //
+// Upserts at the same time can end in a deadlock. On a *liteorm.DB the statement that the
+// database gave up for it runs again, a few times, and no hook runs twice. In a transaction,
+// and for a model with a hook-synced search index, whose write is one, the error is
+// liteorm.ErrDeadlock (see [liteorm.TransactionRetry]).
+//
 // A nil v is an error, and so is a relation field that Create would refuse.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) error {
 	return r.core.upsertOne(ctx, v, oc)

@@ -51,17 +51,20 @@ func (tx deadlockingTx) ExecContext(ctx context.Context, query string, args ...a
 	return tx.db.ExecContext(ctx, query, args...)
 }
 
+func (deadlockingTx) Rollback(context.Context) error { return nil }
+
 type cdLink struct {
 	ID    int64 `orm:"id,pk,noauto"`
+	N     int64 `orm:"n"`
 	hooks int
 }
 
 func (l *cdLink) BeforeCreate(context.Context, *orm.Event[cdLink]) error { l.hooks++; return nil }
 
-// TestCreateIfAbsentRepeats: CreateIfAbsent, and InsertIfAbsent of the query package, run
-// their statement again after a deadlock, and nothing else, unless it is part of a
-// transaction or runs on one connection.
-func TestCreateIfAbsentRepeats(t *testing.T) {
+// TestInsertRepeats: CreateIfAbsent and Upsert, and InsertIfAbsent and Upsert of the query
+// package, run their statement again after a deadlock, and nothing else, unless it is part of
+// a transaction or runs on one connection. A Create and an upsert of several rows don't.
+func TestInsertRepeats(t *testing.T) {
 	deadlock := errors.Join(errors.New("1205"), liteorm.ErrDeadlock)
 	for name, c := range map[string]struct {
 		db   deadlocking
@@ -97,6 +100,33 @@ func TestCreateIfAbsentRepeats(t *testing.T) {
 			inserted, err := query.NewRepo[cdLink](sess).InsertIfAbsent(ctx, &v, "id")
 			if !errors.Is(err, c.err) || inserted != (c.err == nil) || c.db.ran != c.runs {
 				t.Errorf("InsertIfAbsent: %t, %v after %d statements; want %v after %d", inserted, err, c.db.ran, c.err, c.runs)
+			}
+			for _, oc := range []query.OnConflictSpec{query.OnConflict("id").DoNothing(), query.OnConflict("id").DoUpdate("n")} {
+				c.db.ran, v.hooks = 0, 0
+				if err := orm.NewRepo[cdLink](sess).Upsert(ctx, &v, oc); !errors.Is(err, c.err) || c.db.ran != c.runs || v.hooks != 1 {
+					t.Errorf("Upsert: %v after %d statements and %d hooks; want %v after %d and 1", err, c.db.ran, v.hooks, c.err, c.runs)
+				}
+				c.db.ran = 0
+				if err := query.NewRepo[cdLink](sess).Upsert(ctx, &v, oc); !errors.Is(err, c.err) || c.db.ran != c.runs {
+					t.Errorf("Upsert of query: %v after %d statements; want %v after %d", err, c.db.ran, c.err, c.runs)
+				}
+			}
+			if c.on != "pool" {
+				return
+			}
+			for name, write := range map[string]func() error{
+				"Create": func() error { return orm.NewRepo[cdLink](sess).Create(ctx, &v) },
+				"Insert": func() error { return query.NewRepo[cdLink](sess).Insert(ctx, &v) },
+				"UpsertInBatches": func() error {
+					return orm.NewRepo[cdLink](sess).UpsertInBatches(ctx, []*cdLink{&v}, query.OnConflict("id").DoUpdate("n"), 10)
+				},
+				"UpsertMany": func() error {
+					return query.NewRepo[cdLink](sess).UpsertMany(ctx, []cdLink{v}, query.OnConflict("id").DoUpdate("n"))
+				},
+			} {
+				if c.db.ran = 0; !errors.Is(write(), c.db.fails) || c.db.ran != 1 {
+					t.Errorf("%s ran %d statements, want one that fails", name, c.db.ran)
+				}
 			}
 		})
 	}

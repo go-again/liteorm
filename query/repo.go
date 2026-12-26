@@ -171,6 +171,9 @@ func (s *sliceRowSource) Err() error { return nil }
 //
 // oc.Set assigns what isn't the proposed value of a column, such as a counter that
 // grows by it.
+//
+// After a deadlock the statement runs again as that of InsertIfAbsent does: on a
+// *liteorm.DB, a few times, and not in a transaction.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc OnConflictSpec) error {
 	return r.core.upsertOne(ctx, v, oc)
 }

@@ -73,6 +73,8 @@ err := repo.Upsert(ctx, &hour, query.OnConflict("day", "page").
 
 Only the columns that `Set` and `DoUpdate` name change; naming one in both is an error, and so is assigning a column that updates don't write, by its permissions or as a key the database assigns, unless it is `Unvalidated`. `Inc` and `Dec` change the existing value by a fixed number. Pass the columns of an expression as arguments rather than writing their names into the text: a bare name is ambiguous on Postgres, and MySQL reads there the new value of a column set earlier in the list.
 
+Upserts at the same time can end in a deadlock. On a `*liteorm.DB` a single `Upsert` [runs again](crud.md#save-upsert-and-find-or-create) after one; `UpsertMany`, and any upsert in a transaction, returns `liteorm.ErrDeadlock`.
+
 To *ignore* a conflicting row instead of updating it — the typed form of `INSERT OR IGNORE`, and the canonical SQL `ON CONFLICT DO NOTHING` — chain `.DoNothing()`. It is portable: a no-op `ON DUPLICATE KEY UPDATE` on MySQL, a `MERGE` with no matched arm on SQL Server. A skipped insert returns no generated key. The spec records the choice in its `Action` field, `query.UpsertDoUpdate` (the default) or `query.UpsertDoNothing`; a spec built by hand with `UpsertDoNothing` and update columns is an error from `Upsert`.
 
 ```go

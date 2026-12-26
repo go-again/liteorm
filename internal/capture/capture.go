@@ -36,10 +36,17 @@ func Insert(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, v any)
 }
 
 // InsertValue is Insert for the struct rv, which is addressable and of a type known
-// only at runtime.
+// only at runtime. An insert that can conflict, an upsert, is tried again after a deadlock
+// (see repeatOnDeadlock).
 func InsertValue(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, rv reflect.Value) error {
-	_, err := insertValue(ctx, sess, ins, rv, false)
-	return err
+	insert := func() error {
+		_, err := insertValue(ctx, sess, ins, rv, false)
+		return err
+	}
+	if ins.OnConflict == nil {
+		return insert()
+	}
+	return repeatOnDeadlock(ctx, sess, insert)
 }
 
 // UpsertValue is InsertValue for an insert that updates the row it conflicts with. It
