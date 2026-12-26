@@ -17,20 +17,18 @@ type Subquery interface {
 }
 
 // InQuery renders `col IN (subquery)`; the subquery must Project one column.
-func (c Column[V]) InQuery(sub Subquery) Predicate { return c.inSub("IN", sub) }
+func (c Column[V]) InQuery(sub Subquery) Predicate { return c.ref.inSub("IN", sub.base()) }
 
 // NotInQuery renders `col NOT IN (subquery)`.
-func (c Column[V]) NotInQuery(sub Subquery) Predicate { return c.inSub("NOT IN", sub) }
+func (c Column[V]) NotInQuery(sub Subquery) Predicate { return c.ref.inSub("NOT IN", sub.base()) }
 
-func (c Column[V]) inSub(op string, sub Subquery) Predicate { return c.colRef.inSub(op, sub.base()) }
-
-func (c colRef) inSub(op string, sub *selectCore) Predicate {
+func (r colRef) inSub(op string, sub *selectCore) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
 			f, a, _ := sub.fragment(d) // a build error fails the query first, via parts
-			return c.sql(d) + " " + op + " (" + f + ")", a
+			return r.sql(d) + " " + op + " (" + f + ")", a
 		},
-		cols:  c.validated(),
+		cols:  r.validated(),
 		feat:  sub.featUnion(),
 		err:   sub.validateColumns(),
 		parts: []fragmenter{sub},

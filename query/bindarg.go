@@ -35,8 +35,9 @@ type colArg struct {
 	use argUse
 }
 
-func (c Column[V]) arg(v V, use argUse) *colArg {
-	return &colArg{col: c.colRef, typ: reflect.TypeFor[V](), v: v, use: use}
+// arg returns v, a value of the type typ, as an argument of the column.
+func (r colRef) arg(typ reflect.Type, v any, use argUse) *colArg {
+	return &colArg{col: r, typ: typ, v: v, use: use}
 }
 
 // bindArgs replaces each colArg of args, the arguments of a predicate over a

@@ -109,11 +109,11 @@ func DenseRank() WindowFunc {
 
 // Lag is LAG(c, offset): column c of the row offset positions before the
 // current one within the window, NULL where there is none.
-func Lag[V any](c Column[V], offset int) WindowFunc { return offsetFunc("LAG", c.colRef, offset) }
+func Lag[V any](c Column[V], offset int) WindowFunc { return offsetFunc("LAG", c.ref, offset) }
 
 // Lead is LEAD(c, offset): column c of the row offset positions after the
 // current one within the window, NULL where there is none.
-func Lead[V any](c Column[V], offset int) WindowFunc { return offsetFunc("LEAD", c.colRef, offset) }
+func Lead[V any](c Column[V], offset int) WindowFunc { return offsetFunc("LEAD", c.ref, offset) }
 
 func offsetFunc(fn string, col colRef, offset int) WindowFunc {
 	return WindowFunc{cols: col.validated(), call: func(d dialect.Dialect) string {
@@ -139,7 +139,7 @@ func WindowMin[V any](c Column[V]) WindowFunc { return aggWindow(aggMin, c) }
 func WindowMax[V any](c Column[V]) WindowFunc { return aggWindow(aggMax, c) }
 
 func aggWindow[V any](fn aggFunc, c Column[V]) WindowFunc {
-	return WindowFunc{cols: c.validated(), call: aggOf(fn, c).sql}
+	return WindowFunc{cols: c.ref.validated(), call: aggOf(fn, c).sql}
 }
 
 // ScalarSubquery renders a subquery as a single SELECT-list value: (sub) AS alias.

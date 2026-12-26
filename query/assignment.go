@@ -94,9 +94,11 @@ type ProposedColumn struct{ col colRef }
 //
 // To store the proposed value as it is, name the column in OnConflictSpec.DoUpdate.
 // The insert must write the column.
-func (c Column[V]) Proposed() ProposedColumn { return ProposedColumn{c.colRef} }
+func (c Column[V]) Proposed() ProposedColumn { return ProposedColumn{c.ref} }
 
-// asRef returns r as an argument that names the column in an expression.
+// asRef returns c as an argument that names the column in an expression.
+func (c Column[V]) asRef() (ref sqlgen.ColumnRef, col colRef) { return c.ref.asRef() }
+
 func (r colRef) asRef() (ref sqlgen.ColumnRef, col colRef) {
 	return sqlgen.ColumnRef{Table: r.tbl, Column: r.name}, r
 }
@@ -133,7 +135,7 @@ func exprArgs(args []any, table string, fields scan.Fields) ([]any, error) {
 }
 
 func (c Column[V]) assign(kind assignKind, v any) Assignment {
-	return Assignment{col: c.colRef, kind: kind, typ: reflect.TypeFor[V](), val: v}
+	return Assignment{col: c.ref, kind: kind, typ: reflect.TypeFor[V](), val: v}
 }
 
 // clause resolves a, for an update of table, against the fields of its model.

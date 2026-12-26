@@ -1,6 +1,7 @@
 package query
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 
@@ -124,10 +125,12 @@ func (t truth) not() truth {
 //
 // None of this applies to a column that is Unvalidated, or qualified (Of) with
 // another table than the query's own: its values bind as they are.
-type Column[V any] struct{ colRef }
+type Column[V any] struct{ ref colRef }
 
 // colRef is the value-type-erased identity of a Column: its name, optional
-// table/alias qualifier, and whether model-schema validation is waived. Every
+// table/alias qualifier, and whether model-schema validation is waived. It is compiled
+// once where the methods of Column are for each V (see selectCore), and does their work;
+// Column doesn't embed it, which would give each V a copy of its methods too. Every
 // position that renders a column (predicates, expressions, aggregates, order
 // terms, window functions, subquery membership) goes through sql and validated,
 // so Of and Unvalidated compose everywhere.
@@ -154,7 +157,7 @@ func Col[V any](name string) Column[V] { return Column[V]{colRef{name: name}} }
 // "table"."col" — for a joined table or to correlate a subquery to its outer
 // query (see EqCol). Validation still checks the bare column name against the
 // query's model.
-func (c Column[V]) Of(table string) Column[V] { c.tbl = table; return c }
+func (c Column[V]) Of(table string) Column[V] { c.ref.tbl = table; return c }
 
 // Unvalidated waives the model-schema validation that normally rejects a column
 // not declared on the model (a typo guard). Use it for columns that exist on the
@@ -168,7 +171,7 @@ func (c Column[V]) Of(table string) Column[V] { c.tbl = table; return c }
 // Its values bind as they are: no type is checked and no codec applies.
 // Everything else composes as usual: operators, Of, Expr, Asc/Desc, Pluck, the
 // aggregates (SumAs…, Sum…), window functions and window ordering, and InQuery.
-func (c Column[V]) Unvalidated() Column[V] { c.unvalidated = true; return c }
+func (c Column[V]) Unvalidated() Column[V] { c.ref.unvalidated = true; return c }
 
 // validated is the column list a predicate/expression carries for model-schema
 // validation: the column name normally, or nil when unvalidated (skips the check,
@@ -193,21 +196,26 @@ func (r colRef) sql(d dialect.Dialect) string {
 }
 
 func (c Column[V]) cmp(op string, v V, use argUse) Predicate {
-	return c.binary(" "+op+" ?", c.arg(v, use))
+	return c.ref.cmp(op, reflect.TypeFor[V](), v, use)
+}
+
+// cmp is the predicate `col op ?` binding v, a value of the type typ.
+func (r colRef) cmp(op string, typ reflect.Type, v any, use argUse) Predicate {
+	return r.binary(" "+op+" ?", r.arg(typ, v, use))
 }
 
 // like is the predicate `col <op>` binding a pattern.
-func (c Column[V]) like(op, pattern string) Predicate {
-	return c.binary(op, Column[string](c).arg(pattern, useOperand))
+func (r colRef) like(op, pattern string) Predicate {
+	return r.binary(op, r.arg(reflect.TypeFor[string](), pattern, useOperand))
 }
 
 // binary is the predicate of the column followed by op, which binds arg.
-func (c Column[V]) binary(op string, arg *colArg) Predicate {
+func (r colRef) binary(op string, arg *colArg) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
 			return arg.col.sql(d) + op, []any{arg}
 		},
-		cols: c.validated(),
+		cols: r.validated(),
 	}
 }
 
@@ -233,25 +241,26 @@ func (c Column[V]) Le(v V) Predicate { return c.cmp("<=", v, useOrder) }
 // Like matches a SQL LIKE pattern. The pattern is bound verbatim, so its % and _
 // are wildcards — use HasPrefix/HasSuffix/Contains when you want a literal needle
 // with its wildcards escaped.
-func (c Column[V]) Like(pattern string) Predicate { return c.like(" LIKE ?", pattern) }
+func (c Column[V]) Like(pattern string) Predicate { return c.ref.like(" LIKE ?", pattern) }
 
 // HasPrefix matches a column that starts with the literal prefix. Any LIKE
 // metacharacter (%, _, and [ on SQL Server) in the needle is escaped so it
 // matches literally:
 // HasPrefix("100%") does not match "1000". HasPrefix, HasSuffix and Contains
 // render `col LIKE ? ESCAPE '~'` and are portable across all four backends.
-func (c Column[V]) HasPrefix(prefix string) Predicate { return c.likeEsc(escapeLike(prefix) + "%") }
+func (c Column[V]) HasPrefix(prefix string) Predicate { return c.ref.likeEsc("", prefix, "%") }
 
 // HasSuffix matches a column that ends with the literal suffix (see
 // HasPrefix).
-func (c Column[V]) HasSuffix(suffix string) Predicate { return c.likeEsc("%" + escapeLike(suffix)) }
+func (c Column[V]) HasSuffix(suffix string) Predicate { return c.ref.likeEsc("%", suffix, "") }
 
 // Contains matches a column that contains the literal substring sub anywhere
 // (see HasPrefix).
-func (c Column[V]) Contains(sub string) Predicate { return c.likeEsc("%" + escapeLike(sub) + "%") }
+func (c Column[V]) Contains(sub string) Predicate { return c.ref.likeEsc("%", sub, "%") }
 
-func (c Column[V]) likeEsc(pattern string) Predicate {
-	return c.like(` LIKE ? ESCAPE '~'`, pattern)
+// likeEsc matches the literal needle with the wildcards before and after around it.
+func (r colRef) likeEsc(before, needle, after string) Predicate {
+	return r.like(` LIKE ? ESCAPE '~'`, before+escapeLike(needle)+after)
 }
 
 // escapeLike escapes the LIKE metacharacters %, _ and [ (and the escape char ~) so
@@ -268,12 +277,14 @@ func escapeLike(s string) string {
 // Col[int64]("post_id").EqCol(Col[int64]("id").Of("posts")). Only c is validated
 // against the (subquery's) model; other references an outer scope and is emitted
 // as written, so qualify it with Of.
-func (c Column[V]) EqCol(other Column[V]) Predicate {
+func (c Column[V]) EqCol(other Column[V]) Predicate { return c.ref.eqCol(other.ref) }
+
+func (r colRef) eqCol(other colRef) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			return c.sql(d) + " = " + other.sql(d), nil
+			return r.sql(d) + " = " + other.sql(d), nil
 		},
-		cols: c.validated(),
+		cols: r.validated(),
 	}
 }
 
@@ -286,56 +297,65 @@ func (c Column[V]) In(vs ...V) Predicate { return c.inList("IN", vs) }
 func (c Column[V]) NotIn(vs ...V) Predicate { return c.inList("NOT IN", vs) }
 
 func (c Column[V]) inList(op string, vs []V) Predicate {
+	p := c.ref.inList(op, len(vs))
+	p.render = func(d dialect.Dialect) (string, []any) {
+		args, typ := make([]any, len(vs)), reflect.TypeFor[V]()
+		for i, v := range vs {
+			args[i] = c.ref.arg(typ, v, useEqual)
+		}
+		return c.ref.listSQL(d, op, len(vs)), args
+	}
+	return p
+}
+
+// inList is the predicate `col op (?, …)` of n values, for which listSQL renders the text.
+func (r colRef) inList(op string, n int) Predicate {
 	t := truthDepends
-	if len(vs) == 0 {
+	if n == 0 {
 		t = truthNever
 		if op == "NOT IN" {
 			t = truthAlways
 		}
 	}
-	return Predicate{
-		truth: sameTruth(t),
-		render: func(d dialect.Dialect) (string, []any) {
-			if len(vs) == 0 {
-				// IN () is invalid SQL; an empty set is always-false for IN and
-				// always-true for NOT IN.
-				if op == "NOT IN" {
-					return "1=1", nil
-				}
-				return "1=0", nil
-			}
-			var b strings.Builder
-			b.WriteString(c.sql(d))
-			b.WriteByte(' ')
-			b.WriteString(op)
-			b.WriteString(" (")
-			args := make([]any, len(vs))
-			for i, v := range vs {
-				if i > 0 {
-					b.WriteString(", ")
-				}
-				b.WriteByte('?')
-				args[i] = c.arg(v, useEqual)
-			}
-			b.WriteByte(')')
-			return b.String(), args
-		},
-		cols: c.validated(),
+	return Predicate{truth: sameTruth(t), cols: r.validated()}
+}
+
+func (r colRef) listSQL(d dialect.Dialect, op string, n int) string {
+	if n == 0 {
+		// IN () is invalid SQL; an empty set is always-false for IN and
+		// always-true for NOT IN.
+		if op == "NOT IN" {
+			return "1=1"
+		}
+		return "1=0"
 	}
+	var b strings.Builder
+	b.WriteString(r.sql(d))
+	b.WriteByte(' ')
+	b.WriteString(op)
+	b.WriteString(" (")
+	for i := range n {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteByte('?')
+	}
+	b.WriteByte(')')
+	return b.String()
 }
 
 // IsNull tests col IS NULL.
-func (c Column[V]) IsNull() Predicate { return c.nullCheck(" IS NULL") }
+func (c Column[V]) IsNull() Predicate { return c.ref.nullCheck(" IS NULL") }
 
 // IsNotNull tests col IS NOT NULL.
-func (c Column[V]) IsNotNull() Predicate { return c.nullCheck(" IS NOT NULL") }
+func (c Column[V]) IsNotNull() Predicate { return c.ref.nullCheck(" IS NOT NULL") }
 
-func (c Column[V]) nullCheck(suffix string) Predicate {
+func (r colRef) nullCheck(suffix string) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			return c.sql(d) + suffix, nil
+			return r.sql(d) + suffix, nil
 		},
-		cols: c.validated(),
+		cols: r.validated(),
 	}
 }
 

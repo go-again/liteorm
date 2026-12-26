@@ -55,10 +55,10 @@ func (dir orderDir) keyword() string {
 // Asc orders by a typed column ascending, NULLs first; the column is validated
 // against the model (unless it is Unvalidated) and quoted by the dialect
 // (qualified when the column carries Of).
-func Asc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.colRef, dir: ascending} }
+func Asc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.ref, dir: ascending} }
 
 // Desc orders by a typed column descending, NULLs last.
-func Desc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.colRef, dir: descending} }
+func Desc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.ref, dir: descending} }
 
 // OrderExpr is the raw escape hatch for an ORDER BY term the typed helpers can't
 // express (a function, a collation). It is emitted as written (see RawExpr).
@@ -148,8 +148,10 @@ func plainExpr(cols []string, render func(d dialect.Dialect) string) Expr {
 // (qualified when the column carries Of) and validated against the model unless
 // the column is Unvalidated.
 func (c Column[V]) Expr() Expr {
-	return plainExpr(c.validated(), c.sql)
+	return c.ref.expr()
 }
+
+func (r colRef) expr() Expr { return plainExpr(r.validated(), r.sql) }
 
 // Name references a column by name (quoted by the dialect, validated against the
 // model) for a clause position. It takes the bare name: qualify a column with
@@ -186,7 +188,7 @@ type aggregate struct {
 }
 
 func aggOf[V any](fn aggFunc, c Column[V]) aggregate {
-	return aggregate{fn: fn, col: c.colRef, class: goclass.Of(scan.GoTypeName(reflect.TypeFor[V]()))}
+	return aggregate{fn: fn, col: c.ref, class: goclass.Of(scan.GoTypeName(reflect.TypeFor[V]()))}
 }
 
 // sql renders the call. On a dialect whose AVG and SUM compute in the column's
@@ -218,11 +220,15 @@ func (a aggregate) sql(d dialect.Dialect) string {
 	return string(a.fn) + "(" + arg + ")"
 }
 
-func aggExpr[V any](fn aggFunc, c Column[V], alias string) Expr {
-	a := aggOf(fn, c)
-	return plainExpr(c.validated(), func(d dialect.Dialect) string {
+// expr is the projection item a AS alias.
+func (a aggregate) expr(alias string) Expr {
+	return plainExpr(a.col.validated(), func(d dialect.Dialect) string {
 		return a.sql(d) + " AS " + quoteCol(d, alias)
 	})
+}
+
+func aggExpr[V any](fn aggFunc, c Column[V], alias string) Expr {
+	return aggOf(fn, c).expr(alias)
 }
 
 // SumAs is the projection item SUM(c) AS alias, for Into over a grouped query
@@ -380,16 +386,17 @@ func (b *selectCore) projected(ctx context.Context, proj []Expr) (liteorm.Rows, 
 // field's own type, a pointer to it or a sql.Null of it included. Any other V, such as a
 // string for a netip.Addr, reads the stored form, and so does an Unvalidated column.
 func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) ([]V, error) {
-	rows, err := b.core.pluck(ctx, col.Expr(), col.colRef, reflect.TypeFor[V]())
+	rows, err := b.core.pluck(ctx, col.ref, reflect.TypeFor[V]())
 	if err != nil {
 		return nil, err
 	}
 	return scan.Scalars[V](rows)
 }
 
-// pluck runs b with f, the expression of the column col, as its select list, and returns
-// the rows to be read as values of the type v.
-func (b *selectCore) pluck(ctx context.Context, f Expr, col colRef, v reflect.Type) (scan.Rows, error) {
+// pluck runs b with the column col as its select list, and returns the rows to be read as
+// values of the type v.
+func (b *selectCore) pluck(ctx context.Context, col colRef, v reflect.Type) (scan.Rows, error) {
+	f := col.expr()
 	if f.err != nil {
 		return nil, f.err
 	}
