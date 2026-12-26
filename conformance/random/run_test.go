@@ -171,6 +171,7 @@ type runner struct {
 	skips           int
 	idles           bool // look for connections in use after each operation
 	cancels, losses int
+	late            int // transactions stored although their COMMIT was cancelled
 	verb            verb
 }
 
@@ -280,6 +281,7 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 	var lost error
 	gone := false // no statement of the transaction works any more
 	cut := false  // a statement in it was cancelled
+	open := false // the context hadn't ended when the COMMIT was sent
 	got := liteorm.Transaction(ctx, sess.(liteorm.Transactor), func(tx *liteorm.BoundTx) error {
 		for _, sub := range o.body {
 			class, err := r.step(ctx, tx, sub, indent+"\t")
@@ -330,6 +332,7 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 			return errAbort
 		}
 		r.code = append(r.code, indent+"\treturn nil")
+		open = ctx.Err() == nil
 		return nil
 	})
 	r.code = append(r.code, indent+"})")
@@ -348,13 +351,29 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 			return noError, fmt.Errorf("the transaction was cancelled, but failed with: %w", got)
 		}
 		r.cancels++
-		now := r.st.now
+		after := r.st
 		r.st = before
-		r.st.now = now
+		r.st.now = after.now
 		if sess != liteorm.Session(r.db) {
 			return errCancelled, nil
 		}
-		return errCancelled, r.compare(parent, sess)
+		// When the context ends while the COMMIT is on its way, the server may do it all the
+		// same, a moment later. The other drivers take no context for it.
+		late := open && !gone && !cut && r.target.traits.name == "postgres"
+		if late {
+			time.Sleep(100 * time.Millisecond)
+		}
+		err := r.compare(parent, sess)
+		if err != nil && late {
+			before, r.st = r.st, after
+			r.late++
+			if r.compare(parent, sess) != nil {
+				r.st = before
+				return errCancelled, fmt.Errorf("a cancelled COMMIT left neither the rows from before nor all of its own: %w", err)
+			}
+			return errCancelled, nil
+		}
+		return errCancelled, err
 	}
 	if got != nil && !errors.Is(got, errAbort) {
 		return noError, fmt.Errorf("the transaction failed: %w", got)

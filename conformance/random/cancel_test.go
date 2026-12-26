@@ -239,7 +239,7 @@ func TestRandomCancel(t *testing.T) {
 				annotate(g, ops[2*len(modelList):], os.Getenv("LITEORM_RANDOM_DURING") != "")
 				return ops
 			})
-			t.Logf("%d cancelled calls and transactions, %d transactions lost", r.cancels, r.losses)
+			t.Logf("%d cancelled calls and transactions, %d transactions lost, %d stored by a cancelled COMMIT", r.cancels, r.losses, r.late)
 		})
 	}
 }
