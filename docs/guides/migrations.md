@@ -478,6 +478,8 @@ It runs when the database has no table, and the history then gets its name and t
 - `InitSchema` runs on any database without a history, one with tables too.
 - `UseTransaction: true` puts the whole run into one transaction; here each migration has its own, and those before one that fails stay.
 
+The same goes for an app with a runner of its own that keeps the names of its migrations in a table, also in one that holds other things, such as a table of keys and values: `WithHistoryTable` takes the table and the column of names, its other columns stay NULL or get their default, and `WithUnknownNamesAllowed` lets the other rows be. Take the app's own check and mark out of each function, since the runner writes the name. A function that returned without a mark, to be asked again at every start, now runs once; keep what has to run at every start out of the list.
+
 ## Using hand-written migrations with AutoMigrate
 
 An application that runs `AutoMigrateAll` at startup and then its own SQL migrations through the runner has to mind the order when a migration changes what `AutoMigrate` looks at. `AutoMigrate` matches [existing indexes by definition](indexes-constraints.md#existing-indexes-are-matched-by-definition): while an old index stands in for a model's index, it creates nothing. So with "`AutoMigrateAll`, then a migration that drops the old index", the first start ends with neither index: the old one satisfied the model when `AutoMigrateAll` ran, the migration then dropped it, and no error says so. The model's index appears only at the next start.

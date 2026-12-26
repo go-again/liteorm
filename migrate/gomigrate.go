@@ -110,7 +110,7 @@ const (
 // WithHistoryTable sets the table that keeps the history, and its column of names. The
 // default is "go_migrations" and "name". A table that exists is used as it is, so
 // WithHistoryTable("migrations", "id") takes over the history gormigrate kept under its
-// default options. Any other column of the table must have a default.
+// default options. Any other column of the table must have a default or accept NULL.
 func WithHistoryTable(table, column string) GoOption {
 	return func(m *GoMigrator) { m.table, m.column = table, column }
 }
