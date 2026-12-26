@@ -317,7 +317,7 @@ func TestSeveralStatements(t *testing.T) {
 		{[]*key{{}, {}}, []string{"id"}, true}, // each row is one of defaults
 		{[]*key{{ID: 1}, {ID: 2}}, []string{"id"}, false},
 	} {
-		if got := severalStatements(s, new(modelHooks), tc.vs, tc.cols); got != tc.want {
+		if got := severalStatements(s, new(modelHooks), structsOf(tc.vs), tc.cols); got != tc.want {
 			t.Errorf("%d rows of %q: %v, want %v", len(tc.vs), tc.cols, got, tc.want)
 		}
 	}
@@ -325,7 +325,7 @@ func TestSeveralStatements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !severalStatements(hs, hooksOf(hs.Type, keySession{}), []*ozHooked{{}, {}}, hs.CreateColumns()) {
+	if !severalStatements(hs, hooksOf(hs.Type, keySession{}), structsOf([]*ozHooked{{}, {}}), hs.CreateColumns()) {
 		t.Error("a Before hook may set a key, and the batch would run outside a transaction")
 	}
 }
@@ -336,3 +336,12 @@ type ozHooked struct {
 }
 
 func (h *ozHooked) BeforeCreate(context.Context, *Event[ozHooked]) error { return nil }
+
+// structsOf returns the structs that ptrs, a slice of pointers, point to.
+func structsOf(ptrs any) []reflect.Value {
+	var out []reflect.Value
+	for _, p := range reflect.ValueOf(ptrs).Seq2() {
+		out = append(out, p.Elem())
+	}
+	return out
+}

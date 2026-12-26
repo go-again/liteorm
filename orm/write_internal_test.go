@@ -288,7 +288,7 @@ func TestKeyLookupsIgnorePaging(t *testing.T) {
 	repo := NewRepo[wrPost](nil)
 	paged := func(rec *recordSession) *Repo[wrPost] {
 		r := *repo
-		r.sess = rec
+		r.core.sess = rec
 		return r.Where("title <> ?", "x").Offset(5).Limit(1).OrderBy(query.Desc(query.Col[string]("title")))
 	}
 	t.Run("Get", func(t *testing.T) {

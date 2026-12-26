@@ -39,19 +39,17 @@ const (
 // readScope is one composed read scope and its kind. A Limit or Offset scope
 // also records its bound and value, so FindInBatches can apply them once across
 // its batches rather than to each batch.
-type readScope[T any] struct {
-	fn    Scope[T]
+type readScope struct {
+	fn    func(*builder) *builder
 	kind  scopeKind
 	bound pageBound
 	n     int
 }
 
-// withScope returns a Repo view with sc appended to its read scopes. The slice is
-// copied so sibling Repo views never alias each other's scope chain.
-func (r *Repo[T]) withScope(kind scopeKind, sc Scope[T]) *Repo[T] {
-	c := *r
-	c.readScopes = append(slices.Clone(r.readScopes), readScope[T]{fn: sc, kind: kind})
-	return &c
+// with makes v the view of r with sc appended to its read scopes. The slice is copied so
+// sibling Repo views never alias each other's scope chain.
+func (r *repoCore) with(v *repoCore, sc readScope) {
+	r.view(v, func(c *repoCore) { c.readScopes = append(slices.Clone(r.readScopes), sc) })
 }
 
 // Where returns a Repo view with a raw predicate fragment (with "?" placeholders) added
@@ -73,17 +71,17 @@ func (r *Repo[T]) withScope(kind scopeKind, sc Scope[T]) *Repo[T] {
 // conditions. Upsert and UpsertInBatches, which could update a row outside them, are an
 // error on a view that has any, except with DoNothing.
 func (r *Repo[T]) Where(frag string, args ...any) *Repo[T] {
-	return r.withScope(scopeFilter, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
-		return b.Where(frag, args...)
-	})
+	v := new(Repo[T])
+	r.core.where(&v.core, frag, args)
+	return v
 }
 
 // Filter returns a Repo view with typed predicates (query.Col[V]…) added to its
 // conditions, which hold for reads and for writes by key (see Where).
 func (r *Repo[T]) Filter(preds ...query.Predicate) *Repo[T] {
-	return r.withScope(scopeFilter, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
-		return b.Filter(preds...)
-	})
+	v := new(Repo[T])
+	r.core.filter(&v.core, preds)
+	return v
 }
 
 // OrderBy returns a Repo view with ORDER BY terms for its reads, in call order: a typed
@@ -93,37 +91,61 @@ func (r *Repo[T]) Filter(preds ...query.Predicate) *Repo[T] {
 // query.OrderTerm). Get and GetByKeys ignore the order, and a write by key refuses it
 // (see Where).
 func (r *Repo[T]) OrderBy(terms ...query.OrderTerm) *Repo[T] {
-	return r.withScope(scopeOrder, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
-		return b.OrderBy(terms...)
-	})
+	v := new(Repo[T])
+	r.core.orderBy(&v.core, terms)
+	return v
 }
 
 // Limit caps the number of rows a read returns. Get, GetByKeys, FirstOrCreate and
 // FirstOrInit ignore it, and a write by key refuses it (see Where).
 func (r *Repo[T]) Limit(n int) *Repo[T] {
-	return r.withPage(pageLimit, n, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
-		return b.Limit(n)
-	})
+	v := new(Repo[T])
+	r.core.page(&v.core, pageLimit, n)
+	return v
 }
 
 // Offset skips the first n rows of a read. Get, GetByKeys, FirstOrCreate and
 // FirstOrInit ignore it, and a write by key refuses it (see Where).
 func (r *Repo[T]) Offset(n int) *Repo[T] {
-	return r.withPage(pageOffset, n, func(b *query.SelectBuilder[T]) *query.SelectBuilder[T] {
-		return b.Offset(n)
-	})
+	v := new(Repo[T])
+	r.core.page(&v.core, pageOffset, n)
+	return v
 }
 
-// withPage is withScope for a Limit or Offset scope, recording its bound and n.
-func (r *Repo[T]) withPage(bound pageBound, n int, sc Scope[T]) *Repo[T] {
-	c := r.withScope(scopePage, sc)
-	c.readScopes[len(c.readScopes)-1].bound, c.readScopes[len(c.readScopes)-1].n = bound, n
-	return c
+// scoped appends the scope that applies n scopes of the caller's.
+func (r *repoCore) scoped(v *repoCore, n int, fn func(*builder) *builder) {
+	if n == 0 {
+		*v = *r
+		return
+	}
+	r.with(v, readScope{kind: scopeFilter, fn: fn})
+}
+
+func (r *repoCore) where(v *repoCore, frag string, args []any) {
+	r.with(v, readScope{kind: scopeFilter, fn: func(b *builder) *builder { return b.Where(frag, args...) }})
+}
+
+func (r *repoCore) filter(v *repoCore, preds []query.Predicate) {
+	r.with(v, readScope{kind: scopeFilter, fn: func(b *builder) *builder { return b.Filter(preds...) }})
+}
+
+func (r *repoCore) orderBy(v *repoCore, terms []query.OrderTerm) {
+	r.with(v, readScope{kind: scopeOrder, fn: func(b *builder) *builder { return b.OrderBy(terms...) }})
+}
+
+// page appends the Limit or Offset scope of n.
+func (r *repoCore) page(v *repoCore, bound pageBound, n int) {
+	r.with(v, readScope{kind: scopePage, bound: bound, n: n, fn: func(b *builder) *builder {
+		if bound == pageLimit {
+			return b.Limit(n)
+		}
+		return b.Offset(n)
+	}})
 }
 
 // paging returns the view's effective Limit and Offset (the last of each wins):
 // limit and whether one is set, and the offset (0 when none is set).
-func (r *Repo[T]) paging() (limit int, capped bool, offset int) {
+func (r *repoCore) paging() (limit int, capped bool, offset int) {
 	for _, sc := range r.readScopes {
 		switch sc.bound {
 		case pageLimit:
@@ -141,29 +163,33 @@ func (r *Repo[T]) paging() (limit int, capped bool, offset int) {
 // by key, which refuses the other clauses (see Where). So keep ordering and paging out of
 // a scope meant for those.
 func (r *Repo[T]) Scopes(scopes ...Scope[T]) *Repo[T] {
-	c := *r
-	c.readScopes = slices.Clone(r.readScopes)
-	for _, sc := range scopes {
-		c.readScopes = append(c.readScopes, readScope[T]{fn: sc, kind: scopeFilter})
-	}
-	return &c
+	scopes = append([]Scope[T](nil), scopes...)
+	v := new(Repo[T])
+	r.core.scoped(&v.core, len(scopes), func(b *builder) *builder {
+		q := (*query.SelectBuilder[T])(b)
+		for _, sc := range scopes {
+			q = sc(q)
+		}
+		return (*builder)(q)
+	})
+	return v
 }
 
-// selectBuilder constructs a query.SelectBuilder[T] carrying the soft-delete scope
+// selectBuilder starts a SELECT carrying the soft-delete scope
 // and every composed read scope — the single place orm reads turn into a query.
-func (r *Repo[T]) selectBuilder() (*query.SelectBuilder[T], error) {
+func (r *repoCore) selectBuilder() (*builder, error) {
 	return r.viewBuilder(scopePage)
 }
 
 // viewBuilder is selectBuilder restricted to the read scopes of kind at most
 // upTo: scopeFilter for key lookups, scopeOrder for lookups that keep the view's
 // order but not its paging, scopePage for everything.
-func (r *Repo[T]) viewBuilder(upTo scopeKind) (*query.SelectBuilder[T], error) {
+func (r *repoCore) viewBuilder(upTo scopeKind) (*builder, error) {
 	s, err := r.schema()
 	if err != nil {
 		return nil, err
 	}
-	q := query.Select[T](r.sess)
+	q := r.newSelect()
 	if pred, ok := r.scopePredicate(s); ok {
 		q = q.Where(pred)
 	}
@@ -178,40 +204,43 @@ func (r *Repo[T]) viewBuilder(upTo scopeKind) (*query.SelectBuilder[T], error) {
 // writeConditions returns the conditions of the view's Where, Filter and Scopes for the
 // statement of the write verb, which goes by key when keyed is set. A view with another
 // clause, or a statement that would write every row, is an error.
-func (r *Repo[T]) writeConditions(verb string, keyed bool) ([]sqlgen.Expr, error) {
+func (r *repoCore) writeConditions(verb string, keyed bool) ([]sqlgen.Expr, error) {
 	if keyed && len(r.readScopes) == 0 {
 		return nil, nil
 	}
-	q := query.Select[T](r.sess)
+	q := r.newSelect()
 	for _, sc := range r.readScopes {
 		q = sc.fn(q)
 	}
-	return capture.WriteWhere(q, verb, keyed)
+	return capture.WriteWhere(q, r.model, verb, keyed)
 }
 
 // First returns the first row matching the current scopes, or liteorm.ErrNoRows.
 func (r *Repo[T]) First(ctx context.Context) (T, error) {
-	var zero T
+	var v T
+	err := r.core.first(ctx, &v)
+	return v, err
+}
+
+// first is First into the struct that dst points to.
+func (r *repoCore) first(ctx context.Context, dst any) error {
 	q, err := r.rowBuilder(scopePage)
 	if err != nil {
-		return zero, err
+		return err
 	}
-	got, err := q.First(ctx)
-	if err != nil {
-		return zero, err
+	if err := first(ctx, q, dst); err != nil {
+		return err
 	}
-	if err := r.loadRelations(ctx, &got); err != nil {
-		return zero, err
-	}
-	if err := fireAfterFind(ctx, (*Event[T])(nil), r.sess, reflect.ValueOf(&got).Elem()); err != nil {
-		return zero, err
-	}
-	return got, nil
+	return r.hydrated(ctx, dst)
 }
 
 // Count returns how many rows match the current scopes, ignoring their order, limit
 // and offset. A scope that locks the rows is an error (see query.SelectBuilder.Count).
 func (r *Repo[T]) Count(ctx context.Context) (int64, error) {
+	return r.core.count(ctx)
+}
+
+func (r *repoCore) count(ctx context.Context) (int64, error) {
 	q, err := r.selectBuilder()
 	if err != nil {
 		return 0, err
@@ -222,6 +251,10 @@ func (r *Repo[T]) Count(ctx context.Context) (int64, error) {
 // Exists reports whether any row matches the current scopes, ignoring their order,
 // limit and offset. With a scope that locks the rows it locks the one it finds.
 func (r *Repo[T]) Exists(ctx context.Context) (bool, error) {
+	return r.core.exists(ctx)
+}
+
+func (r *repoCore) exists(ctx context.Context) (bool, error) {
 	q, err := r.selectBuilder()
 	if err != nil {
 		return false, err
@@ -242,6 +275,11 @@ func (r *Repo[T]) Exists(ctx context.Context) (bool, error) {
 // limit) run out or fn returns an error (which is propagated). A batchSize <= 0
 // defaults to 100.
 func (r *Repo[T]) FindInBatches(ctx context.Context, batchSize int, fn func(batch []T) error) error {
+	return r.core.findInBatches(ctx, batchSize, func(batch any) error { return fn(*batch.(*[]T)) })
+}
+
+// findInBatches is FindInBatches with fn called on a pointer to each batch.
+func (r *repoCore) findInBatches(ctx context.Context, batchSize int, fn func(batch any) error) error {
 	s, err := r.schema()
 	if err != nil {
 		return err
@@ -273,25 +311,26 @@ func (r *Repo[T]) FindInBatches(ctx context.Context, batchSize int, fn func(batc
 		} else if offset != 0 {
 			q = q.Offset(offset)
 		}
-		batch, err := q.OrderBy(query.OrderExpr(pkExpr + " ASC")).Limit(n).All(ctx)
-		if err != nil {
+		out := reflect.New(reflect.SliceOf(r.model))
+		if err := all(ctx, q.OrderBy(query.OrderExpr(pkExpr+" ASC")).Limit(n), out.Interface()); err != nil {
 			return err
 		}
-		if len(batch) == 0 {
+		batch := out.Elem()
+		if batch.Len() == 0 {
 			return nil
 		}
-		if err := r.loaded(ctx, batch); err != nil {
+		if err := r.loaded(ctx, out.Interface()); err != nil {
 			return err
 		}
-		if err := fn(batch); err != nil {
+		if err := fn(out.Interface()); err != nil {
 			return err
 		}
-		if len(batch) < n {
+		if batch.Len() < n {
 			return nil
 		}
-		limit -= len(batch)
-		last := batch[len(batch)-1]
-		key, err := scan.KeyRow[T](r.sess.Dialect(), []string{pkCol}, scan.Values(&last, []string{pkCol}))
+		limit -= batch.Len()
+		last := batch.Index(batch.Len() - 1)
+		key, err := scan.KeyRowOf(r.sess.Dialect(), r.model, []string{pkCol}, scan.ValuesOf(last, []string{pkCol}))
 		if err != nil {
 			return err
 		}

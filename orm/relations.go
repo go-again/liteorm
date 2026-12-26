@@ -271,11 +271,10 @@ func polymorphicSpec(opts map[scan.OptKey]string) (p polymorphic, ok bool) {
 // of its relation fields holds: the rows of a has-many, has-one or many-to-many, or a
 // belongs-to whose foreign key is zero. A field named in Omit is left out on purpose,
 // and under Select so is every relation. verb names the write.
-func (r *Repo[T]) checkRelations(verb string, s *Schema, v *T) error {
+func (r *repoCore) checkRelations(verb string, s *Schema, rv reflect.Value) error {
 	if len(s.relations) == 0 || len(r.selectCols) > 0 {
 		return nil
 	}
-	rv := reflect.ValueOf(v).Elem()
 	for _, rel := range s.relations {
 		if slices.Contains(r.omitCols, rel.GoName) {
 			continue

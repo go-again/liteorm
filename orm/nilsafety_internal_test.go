@@ -179,7 +179,7 @@ func TestNilEmbeddedSearchSync(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return syncSearchDelete(ctx, s, ss, v)
+		return syncSearchDelete(ctx, s, ss, reflect.ValueOf(v).Elem())
 	})
 	if err != nil {
 		t.Fatal(err)

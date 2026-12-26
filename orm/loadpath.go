@@ -70,18 +70,22 @@ func NewPreloader[Root any](sess liteorm.Session) *Preloader[Root] {
 // The options of several paths that end at the same relation add up. A relation that
 // several paths go through includes soft-deleted rows when one of them asks for it.
 func (p *Preloader[Root]) With(path string, opts ...LoadOption) *Preloader[Root] {
+	p.plan.with(path, opts)
+	return p
+}
+
+// with adds the relation path to the plan of which n is the root.
+func (n *loadNode) with(path string, opts []LoadOption) {
 	if path == "" {
-		return p
+		return
 	}
 	lo := buildLoadOpts(opts)
-	n := &p.plan
 	for seg := range strings.SplitSeq(path, ".") {
 		n = n.child(seg)
 		n.opts.scope = max(n.opts.scope, lo.scope)
 	}
 	n.opts.where = append(n.opts.where, lo.where...)
 	n.opts.order = append(n.opts.order, lo.order...)
-	return p
 }
 
 // child returns n's node for the relation field, adding one if there is none.

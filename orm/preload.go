@@ -9,7 +9,6 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/internal/scan"
-	"liteorm.org/query"
 )
 
 // preload is a relation path that a Repo view loads with its rows.
@@ -48,34 +47,38 @@ type preload struct {
 // projects columns without the one a relation of the view joins on, since the relation
 // would come back empty.
 func (r *Repo[T]) Preload(path string, opts ...LoadOption) *Repo[T] {
-	c := *r
-	c.preloads = append(slices.Clone(r.preloads), preload{path, opts})
-	return &c
+	v := new(Repo[T])
+	r.core.preload(&v.core, path, opts)
+	return v
 }
 
-// preloader returns the Preloader of the view's relations.
-func (r *Repo[T]) preloader() *Preloader[T] {
-	p := NewPreloader[T](r.sess)
+func (r *repoCore) preload(v *repoCore, path string, opts []LoadOption) {
+	r.view(v, func(c *repoCore) { c.preloads = append(slices.Clone(r.preloads), preload{path, opts}) })
+}
+
+// plan returns the relations that r's reads load.
+func (r *repoCore) plan() *loadNode {
+	plan := new(loadNode)
 	for _, l := range r.preloads {
-		p.With(l.path, l.opts...)
+		plan.with(l.path, l.opts)
 	}
-	return p
+	return plan
 }
 
 // preloadPlan returns the plan of the view's relations, or the error of a Preload that
 // names none of s, T's schema.
-func (r *Repo[T]) preloadPlan(s *Schema) (*loadNode, error) {
+func (r *repoCore) preloadPlan(s *Schema) (*loadNode, error) {
 	if slices.ContainsFunc(r.preloads, func(l preload) bool { return l.path == "" }) {
 		return nil, errors.New("orm: Preload needs the name of a relation field, and got an empty one")
 	}
-	plan := &r.preloader().plan
+	plan := r.plan()
 	return plan, plan.check(s)
 }
 
 // rowBuilder is viewBuilder for a read whose rows the view's relations are loaded on. It
 // returns the error of a Preload that names no relation, and its query fails when it
 // doesn't read a column that a relation joins on.
-func (r *Repo[T]) rowBuilder(upTo scopeKind) (*query.SelectBuilder[T], error) {
+func (r *repoCore) rowBuilder(upTo scopeKind) (*builder, error) {
 	if len(r.preloads) == 0 {
 		return r.viewBuilder(upTo)
 	}
@@ -139,28 +142,50 @@ func (s joinedSession) OptionalRowLocks() bool {
 	return ok && o.OptionalRowLocks()
 }
 
-// loadRelations loads the view's relations onto v, a row that was read through it.
-func (r *Repo[T]) loadRelations(ctx context.Context, v *T) error {
+// loadRelations loads the relations of the view on the row rv.
+func (r *repoCore) loadRelations(ctx context.Context, rv reflect.Value) error {
 	if len(r.preloads) == 0 {
 		return nil
 	}
-	return r.preloader().LoadOne(ctx, v)
+	return r.plan().load(ctx, r.sess, []reflect.Value{rv})
 }
 
-// loaded loads the view's relations onto the rows of a read, and then runs their AfterFind
-// hook.
-func (r *Repo[T]) loaded(ctx context.Context, rows []T) error {
+// hydrated loads the relations of the view on the struct that dst points to, a row just
+// read, and runs its AfterFind hook. With an error the struct is zero.
+func (r *repoCore) hydrated(ctx context.Context, dst any) error {
+	rv := reflect.ValueOf(dst).Elem()
+	err := r.loadRelations(ctx, rv)
+	if err == nil {
+		err = fireAfterFind(ctx, r.event, r.sess, rv)
+	}
+	if err != nil {
+		rv.SetZero()
+	}
+	return err
+}
+
+// loaded loads the relations of the view on the rows of the slice that out points to and
+// runs their AfterFind hooks.
+func (r *repoCore) loaded(ctx context.Context, out any) error {
+	hooks := hooksOf(r.model, r.sess)
+	if len(r.preloads) == 0 && !hooks.has(hookAfterFind) {
+		return nil
+	}
+	slice := reflect.ValueOf(out).Elem()
+	rows := make([]reflect.Value, slice.Len())
+	for i := range rows {
+		rows[i] = slice.Index(i)
+	}
 	if len(r.preloads) > 0 {
-		if err := r.preloader().Load(ctx, rows); err != nil {
+		if err := r.plan().load(ctx, r.sess, rows); err != nil {
 			return err
 		}
 	}
-	if !hooksOf(reflect.TypeFor[T](), r.sess).has(hookAfterFind) {
-		return nil
-	}
-	for i := range rows {
-		if err := fireAfterFind(ctx, (*Event[T])(nil), r.sess, reflect.ValueOf(&rows[i]).Elem()); err != nil {
-			return err
+	if hooks.has(hookAfterFind) {
+		for _, rv := range rows {
+			if err := fireAfterFind(ctx, r.event, r.sess, rv); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

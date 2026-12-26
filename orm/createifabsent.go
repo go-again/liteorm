@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"reflect"
 
 	"liteorm.org/query"
 )
@@ -31,8 +32,13 @@ import (
 // fail with liteorm.ErrUnique. A soft-deleted row counts as there, unless conflictColumns
 // are those of a unique index over the live rows only.
 func (r *Repo[T]) CreateIfAbsent(ctx context.Context, v *T, conflictColumns ...string) (created bool, err error) {
+	return r.core.createIfAbsent(ctx, v, conflictColumns)
+}
+
+func (r *repoCore) createIfAbsent(ctx context.Context, v any, conflictColumns []string) (created bool, err error) {
 	const verb = "CreateIfAbsent"
-	if err := nilModel(verb, v); err != nil {
+	rv, err := r.structOf(verb, v)
+	if err != nil {
 		return false, err
 	}
 	s, err := r.schema()
@@ -48,11 +54,11 @@ func (r *Repo[T]) CreateIfAbsent(ctx context.Context, v *T, conflictColumns ...s
 		return false, err
 	}
 	u.ifAbsent = true
-	if err := r.checkRelations(verb, s, v); err != nil {
+	if err := r.checkRelations(verb, s, rv); err != nil {
 		return false, err
 	}
-	err = r.withSidecars(ctx, s, []*T{v}, false, func(r *Repo[T]) error {
-		created, err = r.insert(ctx, verb, s, v, cols, u)
+	err = r.withSidecars(ctx, s, []reflect.Value{rv}, false, func(r *repoCore) error {
+		created, err = r.insert(ctx, verb, s, rv, cols, u)
 		return err
 	})
 	return created && err == nil, err

@@ -33,7 +33,12 @@ import (
 // It takes two statements, so of several callers that save one new key at the same time
 // all but the first to insert can get liteorm.ErrUnique. Upsert is one statement.
 func (r *Repo[T]) Save(ctx context.Context, v *T) error {
-	if err := nilModel("Save", v); err != nil {
+	return r.core.save(ctx, v)
+}
+
+func (r *repoCore) save(ctx context.Context, v any) error {
+	rv, err := r.structOf("Save", v)
+	if err != nil {
 		return err
 	}
 	s, err := r.schema()
@@ -49,14 +54,14 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 		return err
 	}
 	if len(s.PKs) == 0 {
-		return r.Create(ctx, v)
+		return r.create(ctx, v)
 	}
 	cols := s.pkColumns()
 	// An insert that doesn't write the auto-increment key would store v under another one.
 	generated := s.PK != nil && s.PK.AutoIncrement && !slices.Contains(written, s.PK.Column)
-	keys := scan.Values(v, cols)
+	keys := scan.ValuesOf(rv, cols)
 	if slices.ContainsFunc(keys, isZeroValue) {
-		return r.Create(ctx, v)
+		return r.create(ctx, v)
 	}
 	if !generated {
 		// A key the insert writes may name a row that does not exist yet. Probe for it
@@ -72,11 +77,11 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 		}
 		if !exists {
 			// Stamped before the insert, which would keep a time that v holds.
-			setAutoTimes(s, reflect.ValueOf(v).Elem(), sessionNow(r.sess), false)
-			return r.Create(ctx, v)
+			setAutoTimes(s, rv, sessionNow(r.sess), false)
+			return r.create(ctx, v)
 		}
 	}
-	return r.updateMatching(ctx, s, v, conds)
+	return r.updateMatching(ctx, s, rv, conds)
 }
 
 // FirstOrCreate looks up the first row matching conds; if one exists it is loaded
@@ -88,21 +93,11 @@ func (r *Repo[T]) Save(ctx context.Context, v *T) error {
 // view filters on before calling it, or the new row may fall outside the view.
 // The conds are the lookup; v supplies the new row.
 func (r *Repo[T]) FirstOrCreate(ctx context.Context, v *T, conds ...query.Predicate) (created bool, err error) {
-	got, err := r.firstMatching(ctx, conds)
-	if err == nil {
-		if err := r.loadRelations(ctx, &got); err != nil {
-			return false, err
-		}
-		*v = got
-		if err := fireAfterFind(ctx, (*Event[T])(nil), r.sess, reflect.ValueOf(v).Elem()); err != nil {
-			return false, err
-		}
-		return false, nil
-	}
-	if !errors.Is(err, liteorm.ErrNoRows) {
+	found, err := r.core.firstInto(ctx, v, conds)
+	if err != nil || found {
 		return false, err
 	}
-	return true, r.Create(ctx, v)
+	return true, r.core.create(ctx, v)
 }
 
 // FirstOrInit looks up the first row matching conds; if one exists it is loaded
@@ -113,32 +108,32 @@ func (r *Repo[T]) FirstOrCreate(ctx context.Context, v *T, conds ...query.Predic
 // non-persisting sibling of FirstOrCreate: use it to load-or-prepare a value,
 // then decide whether to Save it yourself.
 func (r *Repo[T]) FirstOrInit(ctx context.Context, v *T, conds ...query.Predicate) (found bool, err error) {
-	got, err := r.firstMatching(ctx, conds)
-	if err == nil {
-		if err := r.loadRelations(ctx, &got); err != nil {
-			return false, err
-		}
-		*v = got
-		if err := fireAfterFind(ctx, (*Event[T])(nil), r.sess, reflect.ValueOf(v).Elem()); err != nil {
-			return false, err
-		}
-		return true, nil
-	}
-	if errors.Is(err, liteorm.ErrNoRows) {
-		return false, nil // not found: leave v as-is, persist nothing
-	}
-	return false, err
+	return r.core.firstInto(ctx, v, conds)
 }
 
-// firstMatching returns the first row of the Repo view (its filters and order,
-// without its paging) that also matches conds, or liteorm.ErrNoRows.
-func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T, error) {
+// firstInto sets the struct that v points to to the first row of the Repo view (its filters
+// and order, without its paging) that also matches conds, and reports whether there is one.
+func (r *repoCore) firstInto(ctx context.Context, v any, conds []query.Predicate) (found bool, err error) {
 	q, err := r.rowBuilder(scopeOrder)
 	if err != nil {
-		var zero T
-		return zero, err
+		return false, err
 	}
-	return q.Filter(conds...).First(ctx)
+	got := reflect.New(r.model)
+	if err := first(ctx, q.Filter(conds...), got.Interface()); err != nil {
+		if errors.Is(err, liteorm.ErrNoRows) {
+			err = nil
+		}
+		return false, err
+	}
+	if err := r.loadRelations(ctx, got.Elem()); err != nil {
+		return false, err
+	}
+	rv := reflect.ValueOf(v).Elem()
+	rv.Set(got.Elem())
+	if err := fireAfterFind(ctx, r.event, r.sess, rv); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Upsert inserts v, or on a conflict with oc's columns updates the existing row,
@@ -180,7 +175,12 @@ func (r *Repo[T]) firstMatching(ctx context.Context, conds []query.Predicate) (T
 //
 // A nil v is an error, and so is a relation field that Create would refuse.
 func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) error {
-	if err := nilModel("Upsert", v); err != nil {
+	return r.core.upsertOne(ctx, v, oc)
+}
+
+func (r *repoCore) upsertOne(ctx context.Context, v any, oc query.OnConflictSpec) error {
+	rv, err := r.structOf("Upsert", v)
+	if err != nil {
 		return err
 	}
 	s, err := r.schema()
@@ -195,11 +195,11 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 	if err != nil {
 		return err
 	}
-	if err := r.checkRelations("Upsert", s, v); err != nil {
+	if err := r.checkRelations("Upsert", s, rv); err != nil {
 		return err
 	}
-	return r.withSidecars(ctx, s, []*T{v}, false, func(r *Repo[T]) error {
-		_, err := r.insert(ctx, "Upsert", s, v, cols, u)
+	return r.withSidecars(ctx, s, []reflect.Value{rv}, false, func(r *repoCore) error {
+		_, err := r.insert(ctx, "Upsert", s, rv, cols, u)
 		return err
 	})
 }
@@ -221,16 +221,16 @@ func (r *Repo[T]) Upsert(ctx context.Context, v *T, oc query.OnConflictSpec) err
 // row twice in a statement, and SQL Server to insert or update it twice, so that
 // even with DoNothing a new row given twice is an error there.
 func (r *Repo[T]) UpsertInBatches(ctx context.Context, vs []*T, oc query.OnConflictSpec, batchSize int) error {
-	return r.insertInBatches(ctx, "UpsertInBatches", vs, &oc, batchSize)
+	return r.core.insertInBatches(ctx, "UpsertInBatches", vs, &oc, batchSize)
 }
 
 // upsert returns how an insert of the columns cols treats a conflicting row under
 // oc. verb names the caller in an error.
-func (r *Repo[T]) upsert(verb string, s *Schema, cols []string, oc query.OnConflictSpec) (upsert, error) {
+func (r *repoCore) upsert(verb string, s *Schema, cols []string, oc query.OnConflictSpec) (upsert, error) {
 	if err := r.checkUpsertView(verb, oc); err != nil {
 		return upsert{}, err
 	}
-	conflict, err := upsertConflict[T](verb, s, cols, oc)
+	conflict, err := upsertConflict(verb, s, cols, oc)
 	if err != nil {
 		return upsert{}, err
 	}
@@ -283,29 +283,29 @@ func liveRowsConflictColumn(s *Schema, cols []string) string {
 // column that is neither a conflict column, nor a part of the primary key, nor
 // create-only, or none when oc has assignments, which are left to the caller. verb names
 // the caller in an error.
-func upsertConflict[T any](verb string, s *Schema, cols []string, oc query.OnConflictSpec) (*sqlgen.Conflict, error) {
+func upsertConflict(verb string, s *Schema, cols []string, oc query.OnConflictSpec) (*sqlgen.Conflict, error) {
 	c := &sqlgen.Conflict{Columns: oc.Columns, Action: oc.Action}
 	createOnly := createOnlyColumns(s)
 	switch oc.Action {
 	case query.UpsertDoUpdate:
 	case query.UpsertDoNothing:
 		if len(oc.Update) > 0 {
-			return nil, fmt.Errorf("orm: %s on %T: DoNothing takes no update columns, got %q", verb, *new(T), oc.Update)
+			return nil, fmt.Errorf("orm: %s on %s: DoNothing takes no update columns, got %q", verb, s.Type, oc.Update)
 		}
 		if len(oc.Assignments) > 0 {
-			return nil, fmt.Errorf("orm: %s on %T: DoNothing takes no assignments, got %d", verb, *new(T), len(oc.Assignments))
+			return nil, fmt.Errorf("orm: %s on %s: DoNothing takes no assignments, got %d", verb, s.Type, len(oc.Assignments))
 		}
 		return c, nil
 	default:
-		return nil, fmt.Errorf("orm: %s on %T: unknown upsert action %d", verb, *new(T), oc.Action)
+		return nil, fmt.Errorf("orm: %s on %s: unknown upsert action %d", verb, s.Type, oc.Action)
 	}
 	if len(oc.Update) > 0 {
 		for _, u := range oc.Update {
 			if !slices.Contains(cols, u) {
-				return nil, fmt.Errorf("orm: %s on %T: update column %q is not written (unknown, readonly, auto-increment, or excluded by Select/Omit)", verb, *new(T), u)
+				return nil, fmt.Errorf("orm: %s on %s: update column %q is not written (unknown, readonly, auto-increment, or excluded by Select/Omit)", verb, s.Type, u)
 			}
 			if slices.Contains(createOnly, u) {
-				return nil, fmt.Errorf("orm: %s on %T: update column %q is written on create only", verb, *new(T), u)
+				return nil, fmt.Errorf("orm: %s on %s: update column %q is written on create only", verb, s.Type, u)
 			}
 		}
 		c.Update = oc.Update
@@ -317,7 +317,7 @@ func upsertConflict[T any](verb string, s *Schema, cols []string, oc query.OnCon
 	kept := slices.Concat(oc.Columns, createOnly, s.pkColumns())
 	c.Update = filterCols(cols, func(col string) bool { return !slices.Contains(kept, col) })
 	if len(c.Update) == 0 {
-		return nil, fmt.Errorf("orm: %s on %T has no columns to update: use DoNothing to keep the row as it is, or name columns in DoUpdate", verb, *new(T))
+		return nil, fmt.Errorf("orm: %s on %s has no columns to update: use DoNothing to keep the row as it is, or name columns in DoUpdate", verb, s.Type)
 	}
 	return c, nil
 }
@@ -345,7 +345,12 @@ func createOnlyColumns(s *Schema) []string {
 // column followed by those columns. It errors on a model without a soft-delete
 // column, and on a nil v.
 func (r *Repo[T]) Restore(ctx context.Context, v *T) error {
-	if err := nilModel("Restore", v); err != nil {
+	return r.core.restore(ctx, v)
+}
+
+func (r *repoCore) restore(ctx context.Context, v any) error {
+	rv, err := r.structOf("Restore", v)
+	if err != nil {
 		return err
 	}
 	s, err := r.schema()
@@ -353,7 +358,7 @@ func (r *Repo[T]) Restore(ctx context.Context, v *T) error {
 		return err
 	}
 	if s.SoftDelete == nil {
-		return fmt.Errorf("orm: Restore requires a soft-delete column on %T", *new(T))
+		return fmt.Errorf("orm: Restore requires a soft-delete column on %s", s.Type)
 	}
 	if err := s.requirePK("Restore"); err != nil {
 		return err
@@ -364,19 +369,19 @@ func (r *Repo[T]) Restore(ctx context.Context, v *T) error {
 	}
 	undo := func() {}
 	if _, onDB := r.sess.(*liteorm.DB); onDB && hookSynced(s, r.sess.Dialect()) {
-		undo = snapshotSoftDelete(s, v) // the write below rolls back as a whole
+		undo = snapshotSoftDelete(s, rv) // the write below rolls back as a whole
 	}
-	err = r.withSidecars(ctx, s, nil, false, func(r *Repo[T]) error { return r.restoreRow(ctx, s, v, conds) })
+	err = r.withSidecars(ctx, s, nil, false, func(r *repoCore) error { return r.restoreRow(ctx, s, rv, conds) })
 	if err != nil {
 		undo()
 	}
 	return err
 }
 
-// snapshotSoftDelete records v's soft-delete field and returns a function that
+// snapshotSoftDelete records rv's soft-delete field and returns a function that
 // puts the recorded value back.
-func snapshotSoftDelete[T any](s *Schema, v *T) func() {
-	field := allocFieldByIndex(reflect.ValueOf(v).Elem(), s.SoftDelete.Index)
+func snapshotSoftDelete(s *Schema, rv reflect.Value) func() {
+	field := allocFieldByIndex(rv, s.SoftDelete.Index)
 	saved := reflect.New(field.Type()).Elem()
 	saved.Set(field)
 	return func() { field.Set(saved) }
@@ -384,18 +389,18 @@ func snapshotSoftDelete[T any](s *Schema, v *T) func() {
 
 // restoreRow clears the soft-delete column of v's row if that matches conds, the view's
 // conditions, between the update hooks.
-func (r *Repo[T]) restoreRow(ctx context.Context, s *Schema, v *T, conds []sqlgen.Expr) error {
+func (r *repoCore) restoreRow(ctx context.Context, s *Schema, rv reflect.Value, conds []sqlgen.Expr) error {
 	cols := append([]string{s.SoftDelete.Column}, autoUpdateColumns(s)...)
-	op := newOperation((*Event[T])(nil), r.sess, reflect.ValueOf(v).Elem(), cols)
+	op := r.operation(rv, cols)
 	if err := op.before(ctx, hookBeforeUpdate); err != nil {
 		return err
 	}
-	set, err := softDeleteSet(r.sess.Dialect(), s, v, sessionNow(r.sess), time.Time{})
+	set, err := softDeleteSet(r.sess.Dialect(), s, rv, sessionNow(r.sess), time.Time{})
 	if err != nil {
 		return err
 	}
 	d := r.sess.Dialect()
-	where, err := pkWhere(d, s, reflect.ValueOf(v).Elem())
+	where, err := pkWhere(d, s, rv)
 	if err != nil {
 		return err
 	}
@@ -411,7 +416,7 @@ func (r *Repo[T]) restoreRow(ctx context.Context, s *Schema, v *T, conds []sqlge
 	if res.RowsAffected() == 0 {
 		return liteorm.ErrNoRows
 	}
-	setSoftDeleted(s, v, time.Time{})
+	setSoftDeleted(s, rv, time.Time{})
 	return op.afterUpdate(ctx)
 }
 
@@ -422,20 +427,27 @@ func (r *Repo[T]) restoreRow(ctx context.Context, s *Schema, v *T, conds []sqlge
 // updates the full writable set, like Update. An autoupdatetime column gets the current
 // time only when it is named: Updates(ctx, v, "title", "updated_at"). A nil v is an error.
 func (r *Repo[T]) Updates(ctx context.Context, v *T, cols ...string) error {
+	return r.core.updates(ctx, v, cols)
+}
+
+func (r *repoCore) updates(ctx context.Context, v any, cols []string) error {
 	if len(cols) == 0 {
 		return r.update(ctx, "Updates", v)
 	}
-	if err := nilModel("Updates", v); err != nil {
+	_, err := r.structOf("Updates", v)
+	if err != nil {
 		return err
 	}
 	s, err := r.schema()
 	if err != nil {
 		return err
 	}
-	if _, err := colSet[T](s, "Updates", cols); err != nil {
+	if _, err := colSet(s, "Updates", cols); err != nil {
 		return err
 	}
-	return r.Select(cols...).update(ctx, "Updates", v)
+	var named repoCore
+	r.selecting(&named, cols)
+	return named.update(ctx, "Updates", v)
 }
 
 // CreateInBatches inserts vs in chunks of batchSize, firing Before/AfterCreate
@@ -465,20 +477,24 @@ func (r *Repo[T]) Updates(ctx context.Context, v *T, cols ...string) error {
 // row is written. On a transaction session the batches run in the caller's
 // transaction, which decides what a failure undoes.
 func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) error {
-	return r.insertInBatches(ctx, "CreateInBatches", vs, nil, batchSize)
+	return r.core.insertInBatches(ctx, "CreateInBatches", vs, nil, batchSize)
 }
 
-// insertInBatches is CreateInBatches, and with oc UpsertInBatches. verb names the
-// caller in an error.
-func (r *Repo[T]) insertInBatches(ctx context.Context, verb string, vs []*T, oc *query.OnConflictSpec, batchSize int) error {
-	if len(vs) == 0 {
+// insertInBatches is CreateInBatches of models, a []*T, and with oc UpsertInBatches. verb
+// names the caller in an error.
+func (r *repoCore) insertInBatches(ctx context.Context, verb string, models any, oc *query.OnConflictSpec, batchSize int) error {
+	ptrs := reflect.ValueOf(models)
+	if ptrs.Len() == 0 {
 		return nil
 	}
-	for i, v := range vs {
-		if v == nil {
-			return fmt.Errorf("orm: %s: element %d is a nil *%T", verb, i, *new(T))
+	vs := make([]reflect.Value, ptrs.Len())
+	for i := range vs {
+		if ptrs.Index(i).IsNil() {
+			return fmt.Errorf("orm: %s: element %d is a nil *%s", verb, i, ptrs.Type().Elem().Elem())
 		}
+		vs[i] = ptrs.Index(i).Elem()
 	}
+	scan.MustBeModel(r.model, ptrs.Type().Elem().Elem())
 	s, err := r.schema()
 	if err != nil {
 		return err
@@ -500,21 +516,21 @@ func (r *Repo[T]) insertInBatches(ctx context.Context, verb string, vs []*T, oc 
 	}
 	batchSize = sqlgen.RowsPerInsert(r.sess.Dialect(), batchSize, len(vs), len(cols))
 	multi := len(vs) > batchSize || severalStatements(s, hooksOf(s.Type, r.sess), vs, cols)
-	return r.withSidecars(ctx, s, vs, multi, func(r *Repo[T]) error {
+	return r.withSidecars(ctx, s, vs, multi, func(r *repoCore) error {
 		return r.insertBatches(ctx, verb, s, cols, vs, u, batchSize)
 	})
 }
 
 // insertBatches inserts vs in batches of batchSize rows on r's session, updating the
 // rows they conflict with when u is set.
-func (r *Repo[T]) insertBatches(ctx context.Context, verb string, s *Schema, cols []string, vs []*T, u upsert, batchSize int) error {
+func (r *repoCore) insertBatches(ctx context.Context, verb string, s *Schema, cols []string, vs []reflect.Value, u upsert, batchSize int) error {
 	n := 0 // elements of the batches before this one
 	for batch := range slices.Chunk(vs, batchSize) {
 		rows := make([]insertValues, len(batch))
 		now := sessionNow(r.sess)
 		ops := make([]operation, len(batch))
 		for i, v := range batch {
-			ops[i] = newOperation((*Event[T])(nil), r.sess, reflect.ValueOf(v).Elem(), cols)
+			ops[i] = r.operation(v, cols)
 			if err := ops[i].before(ctx, hookBeforeCreate); err != nil {
 				return err
 			}
@@ -522,7 +538,7 @@ func (r *Repo[T]) insertBatches(ctx context.Context, verb string, s *Schema, col
 				return err
 			}
 			var err error
-			if rows[i], err = newInsertValues(r.sess, s, reflect.ValueOf(v).Elem(), cols, now); err != nil {
+			if rows[i], err = newInsertValues(r.sess, s, v, cols, now); err != nil {
 				return err
 			}
 		}
@@ -557,14 +573,14 @@ func batchElement(verb string, i int) string { return fmt.Sprintf("%s: element %
 // generates, an auto-increment one or one left to its default, and returns a function
 // that puts the recorded values back, undoing the keys read back from rows a
 // rolled-back transaction removed. It returns nil when s has no such key.
-func snapshotKeys[T any](s *Schema, vs []*T) func() {
+func snapshotKeys(s *Schema, vs []reflect.Value) func() {
 	if s.PK == nil || !s.PK.AutoIncrement && !s.PK.OmitZero {
 		return nil
 	}
 	fields := make([]reflect.Value, 0, len(vs))
 	saved := make([]reflect.Value, 0, len(vs))
 	for _, v := range vs {
-		fv, err := reflect.ValueOf(v).Elem().FieldByIndexErr(s.PK.Index)
+		fv, err := v.FieldByIndexErr(s.PK.Index)
 		if err != nil {
 			continue // the key sits in a nil embedded pointer
 		}

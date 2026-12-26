@@ -15,7 +15,7 @@ import (
 // and its sidecar entry are written together or not at all, and a failure puts
 // each generated key back to its value before the call. multi asks for that
 // transaction whatever T declares.
-func (r *Repo[T]) withSidecars(ctx context.Context, s *Schema, vs []*T, multi bool, write func(r *Repo[T]) error) error {
+func (r *repoCore) withSidecars(ctx context.Context, s *Schema, vs []reflect.Value, multi bool, write func(r *repoCore) error) error {
 	multi = multi || hookSynced(s, r.sess.Dialect())
 	var restore func()
 	if _, onDB := r.sess.(*liteorm.DB); onDB && multi {
@@ -127,7 +127,7 @@ func syncSearchUpsert(ctx context.Context, sess liteorm.Session, mv reflect.Valu
 // syncSearchDelete removes a row from its hook-mode vector sidecars on a hard
 // delete (a soft delete leaves the sidecar row in place; the search helpers
 // exclude soft-deleted rows at query time).
-func syncSearchDelete[T any](ctx context.Context, sess liteorm.Session, s *Schema, v *T) error {
+func syncSearchDelete(ctx context.Context, sess liteorm.Session, s *Schema, rv reflect.Value) error {
 	if len(s.SearchIndexes) == 0 || s.PK == nil {
 		return nil
 	}
@@ -135,7 +135,7 @@ func syncSearchDelete[T any](ctx context.Context, sess liteorm.Session, s *Schem
 	if !ok {
 		return nil
 	}
-	kv, err := reflect.ValueOf(v).Elem().FieldByIndexErr(s.PK.Index)
+	kv, err := rv.FieldByIndexErr(s.PK.Index)
 	if err != nil {
 		return nil // the key sits in a nil embedded pointer: no row to remove
 	}

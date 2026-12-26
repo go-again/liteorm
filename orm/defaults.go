@@ -170,7 +170,7 @@ func unsetValue(f *Field, fv reflect.Value) bool {
 // set, which a default only the server knows can cause, and so can a key that some
 // rows set and others leave to the database. A row that writes no column takes one of
 // its own. hooks are those of T.
-func severalStatements[T any](s *Schema, hooks *modelHooks, vs []*T, cols []string) bool {
+func severalStatements(s *Schema, hooks *modelHooks, vs []reflect.Value, cols []string) bool {
 	if len(vs) < 2 {
 		return false
 	}
@@ -187,7 +187,7 @@ func severalStatements[T any](s *Schema, hooks *modelHooks, vs []*T, cols []stri
 		}
 		unset := 0
 		for _, v := range vs {
-			if fv, err := reflect.ValueOf(v).Elem().FieldByIndexErr(f.Index); err != nil || unsetValue(f, fv) {
+			if fv, err := v.FieldByIndexErr(f.Index); err != nil || unsetValue(f, fv) {
 				unset++
 			}
 		}
@@ -373,20 +373,16 @@ func upsertIndexed(ctx context.Context, sess liteorm.Session, s *Schema, rv refl
 // them, one statement for each row when a search sidecar needs to know which. Only then
 // it returns what became of each row; nil says that all are in the table as vs has them,
 // as far as a sidecar is concerned.
-func (r *Repo[T]) insertRows(ctx context.Context, s *Schema, vs []*T, rows []insertValues, u upsert) ([]rowWrite, error) {
+func (r *repoCore) insertRows(ctx context.Context, s *Schema, vs []reflect.Value, rows []insertValues, u upsert) ([]rowWrite, error) {
 	if u.Conflict != nil && hookSynced(s, r.sess.Dialect()) {
 		writes := make([]rowWrite, len(vs))
 		for i, v := range vs {
 			var err error
-			if writes[i], err = insertRow(ctx, r.sess, s, reflect.ValueOf(v).Elem(), rows[i], u); err != nil {
+			if writes[i], err = insertRow(ctx, r.sess, s, v, rows[i], u); err != nil {
 				return nil, err
 			}
 		}
 		return writes, nil
-	}
-	rvs := make([]reflect.Value, len(vs))
-	for i, v := range vs {
-		rvs[i] = reflect.ValueOf(v).Elem()
 	}
 	for start := 0; start < len(rows); {
 		w := rows[start]
@@ -398,7 +394,7 @@ func (r *Repo[T]) insertRows(ctx context.Context, s *Schema, vs []*T, rows []ins
 		for _, row := range rows[start:end] {
 			ins.Rows = append(ins.Rows, row.vals)
 		}
-		if err := capture.InsertMany(ctx, r.sess, ins, s.Type, rvs[start:end]); err != nil {
+		if err := capture.InsertMany(ctx, r.sess, ins, s.Type, vs[start:end]); err != nil {
 			return nil, err
 		}
 		start = end

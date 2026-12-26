@@ -62,8 +62,9 @@ type SelectBuilder[T any] struct{ core selectCore }
 // The compiler makes a copy of every method of a generic type for each T that a program
 // names, whether it calls the method or not. So the types that a program makes for each of
 // its models hold a core like this one, compiled once, which does all the work, and their
-// methods stay a line or two that convert to and from T. The few functions marked noinline
-// are called by many of these methods, and inlined they would be most of what a copy takes.
+// methods stay a line or two that convert to and from T. The few functions marked noinline,
+// here and in the orm package, are called by many of these methods, and inlined they would
+// be most of what a copy takes.
 type selectCore struct {
 	model        reflect.Type
 	sess         liteorm.Session

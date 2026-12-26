@@ -72,7 +72,7 @@ func TestArgumentRoles(t *testing.T) {
 		"Upsert":          {func(r *Repo[roleDoc]) error { return r.Upsert(ctx, doc(), query.OnConflict("key")) }, "cwwww"},
 		"Update":          {func(r *Repo[roleDoc]) error { return r.Update(ctx, doc()) }, "wwwc"},
 		"optimistic lock": {func(r *Repo[roleDoc]) error {
-			_, err := query.Update[roleDoc](r.sess).Set(col.To(at)).Filter(col.Eq(at)).Exec(ctx)
+			_, err := query.Update[roleDoc](r.core.sess).Set(col.To(at)).Filter(col.Eq(at)).Exec(ctx)
 			return err
 		}, "wc"},
 		"Updates":       {func(r *Repo[roleDoc]) error { return r.Updates(ctx, doc(), "at") }, "wc"},

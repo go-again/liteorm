@@ -48,12 +48,17 @@ import (
 // a row that exists, which it no longer does: build the values inside the callback of a
 // transaction that is retried.
 func (r *Repo[T]) CreateWithRelations(ctx context.Context, v *T) error {
+	return r.core.createWithRelations(ctx, v)
+}
+
+func (r *repoCore) createWithRelations(ctx context.Context, v any) error {
 	const verb = "CreateWithRelations"
-	if err := nilModel(verb, v); err != nil {
+	rv, err := r.structOf(verb, v)
+	if err != nil {
 		return err
 	}
 	if len(r.selectCols) > 0 {
-		return fmt.Errorf("orm: %s: Select names the columns of a single row; use Omit to leave out a column or relation of %T", verb, *v)
+		return fmt.Errorf("orm: %s: Select names the columns of a single row; use Omit to leave out a column or relation of %s", verb, r.model)
 	}
 	s, err := r.schema()
 	if err != nil {
@@ -63,7 +68,7 @@ func (r *Repo[T]) CreateWithRelations(ctx context.Context, v *T) error {
 	if err != nil {
 		return err
 	}
-	root := &graphRow{rv: reflect.ValueOf(v).Elem(), s: s, cols: cols, path: s.Type.Name()}
+	root := &graphRow{rv: rv, s: s, cols: cols, path: s.Type.Name()}
 	g := &graphInsert{omit: r.omitCols, root: root, owned: map[structID]bool{}}
 	if err := g.check(); err != nil {
 		return err

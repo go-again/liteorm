@@ -325,11 +325,23 @@ func requireWhere(t reflect.Type, verb string, raw []sqlgen.Expr, preds []Predic
 }
 
 func init() {
-	capture.SetWriteWhere(func(sel any, verb string, keyed bool) ([]sqlgen.Expr, error) {
-		return sel.(Subquery).base().writeWhere(verb, keyed)
+	of := func(sel any, t reflect.Type) *selectCore {
+		b := sel.(Subquery).base()
+		scan.MustBeModel(b.model, t)
+		return b
+	}
+	capture.SetWriteWhere(func(sel any, t reflect.Type, verb string, keyed bool) ([]sqlgen.Expr, error) {
+		return of(sel, t).writeWhere(verb, keyed)
 	})
-	capture.SetFiltered(func(sel any) (bool, error) {
-		return sel.(Subquery).base().filtered()
+	capture.SetFiltered(func(sel any, t reflect.Type) (bool, error) { return of(sel, t).filtered() })
+	capture.SetBuilder(func(sess liteorm.Session, t reflect.Type) any {
+		b := new(SelectBuilder[struct{}])
+		b.core.start(sess, t)
+		return b
+	}, func(ctx context.Context, sel any, t reflect.Type) (liteorm.Rows, scan.Mode, error) {
+		b := of(sel, t)
+		rows, err := b.query(ctx)
+		return rows, b.readMode(), err
 	})
 }
 
