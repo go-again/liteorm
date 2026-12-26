@@ -526,6 +526,9 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 	var built []*indexSpec
 	for _, f := range typed.Fields {
 		if missing(f) {
+			if f.PrimaryKey && f.AutoIncrement && !d.Features().Has(dialect.FeatIdentity) {
+				return fmt.Errorf("orm: table %q has no column %q, the auto-increment key of the model %s, and %s can't add one to a table that exists: the rows inserted into it would have no key; rebuild the table, or, for the join table of a relation, migrate its own model before that of the relation or in the same AutoMigrateAll", s.Table, f.Column, s.Type.Name(), d.Name())
+			}
 			p.stmts = append(p.stmts, addColumnSQL(s.Table, f, d))
 			p.created = append(p.created, f)
 			built = append(built, nil)
@@ -597,7 +600,8 @@ func checkEmbeddedIDs(ctx context.Context, sess liteorm.Session, s *Schema) erro
 
 // addJunctionTables plans the junction table of each many-to-many relation of
 // s that does not yet exist, in the order of the relations' field names so the
-// DDL sequence is stable. Two relations may share one table. It returns the foreign keys
+// DDL sequence is stable. Two relations may share one table. One that is the table of a
+// model in the same call is left to that model. It returns the foreign keys
 // declared on those that exist. One with foreign keys waits for the table of its target:
 // for the end of the call that migrates the target too, else for the target's own migration
 // if its model has a relation through the same table.
@@ -622,6 +626,9 @@ func (p *schemaPlan) addJunctionTables(ctx context.Context, sess liteorm.Session
 			if !cfg.migrates(rel.JoinTable) { // else its own model has compared them
 				declared = append(declared, tableForeignKeys{table: rel.JoinTable, keys: fks})
 			}
+			continue
+		}
+		if cfg.migrates(rel.JoinTable) { // its own model, later in the call, creates it
 			continue
 		}
 		if err := checkForeignKeys(d, rel.JoinTable, fks, func(string) bool { return true }); err != nil {
