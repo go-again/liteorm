@@ -201,6 +201,16 @@ func (r runner) bind(query string, args []any) ([]any, error) {
 	return args, nil
 }
 
+// failed returns the error of a statement under ctx. A driver may close the connection when
+// ctx ends and report that, if it sees it first; the error is the one of ctx then too.
+func (r runner) failed(ctx context.Context, err error) error {
+	err = r.norm(err)
+	if ended := ctx.Err(); ended != nil && errors.Is(err, driver.ErrBadConn) {
+		return fmt.Errorf("%w: %w", ended, err)
+	}
+	return err
+}
+
 func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
 	args, err := r.bind(query, args)
 	if err != nil {
@@ -208,7 +218,7 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	}
 	rows, err := r.x.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, r.norm(err)
+		return nil, r.failed(ctx, err)
 	}
 	return &rowsAdapter{rows: rows, norm: r.norm, readTime: r.readTime, textTime: r.textTime}, nil
 }
@@ -220,7 +230,7 @@ func (r runner) ExecContext(ctx context.Context, query string, args ...any) (lit
 	}
 	res, err := r.x.ExecContext(ctx, query, args...)
 	if err != nil {
-		return nil, r.norm(err)
+		return nil, r.failed(ctx, err)
 	}
 	if sqlgen.Blank(query, r.feats) {
 		res = driver.RowsAffected(0) // a driver may have no result for no statement, and then res panics

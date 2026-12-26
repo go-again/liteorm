@@ -119,3 +119,28 @@ func TestPoolAfterCancelledTransaction(t *testing.T) {
 		})
 	}
 }
+
+// TestCommitAfterCancelledStatement: the same when the context ends while a statement runs
+// and the function goes on after its error, on a server whose driver closes the connection.
+func TestCommitAfterCancelledStatement(t *testing.T) {
+	slow := map[string]string{"postgres": "SELECT pg_sleep(5)", "mysql": "SELECT SLEEP(5)", "mariadb": "SELECT SLEEP(5)", "mssql": "WAITFOR DELAY '00:00:05'"}
+	for _, b := range liveBackends(t) {
+		stmt := slow[string(b.id)]
+		if stmt == "" {
+			continue // SQLite has no statement that waits
+		}
+		t.Run(string(b.id), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+				if _, err := tx.ExecContext(ctx, stmt); !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("the statement: %v", err)
+				}
+				return nil
+			})
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("Transaction = %v", err)
+			}
+		})
+	}
+}

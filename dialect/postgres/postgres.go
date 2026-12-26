@@ -512,7 +512,20 @@ func (t *txAdapter) Begin(ctx context.Context) (liteorm.Tx, error) {
 	return &txAdapter{runner: runner{x: inner}, tx: inner, saves: t.saves, n: n}, nil
 }
 
-func (t *txAdapter) Commit(ctx context.Context) error   { return t.end(ctx, t.tx.Commit) }
+// Commit commits the transaction. pgx closes the connection when a context ends while a
+// statement runs, and says only that from then on; the error names the end of ctx too.
+func (t *txAdapter) Commit(ctx context.Context) error {
+	err := t.end(ctx, t.tx.Commit)
+	ended := ctx.Err()
+	if err == nil || ended == nil || errors.Is(err, ended) || errors.Is(err, sql.ErrTxDone) {
+		return err
+	}
+	if _, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ended, err)
+}
+
 func (t *txAdapter) Rollback(ctx context.Context) error { return t.end(ctx, t.tx.Rollback) }
 
 // end runs finish, the Commit or Rollback of t.tx. pgx closes a savepoint even
