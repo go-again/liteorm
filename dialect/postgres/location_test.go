@@ -86,8 +86,8 @@ func openWith(t *testing.T, mode string, opts ...liteorm.Option) *liteorm.DB {
 const eventText = `SELECT concat_ws(' ', at, ptr, null_at, native, own, slots[1], slots[2]), to_char(sent AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), chicago::text
 	FROM pg_location_events`
 
-// TestTimestampLocation: with a location, a TIMESTAMP column holds the wall clock there of
-// any time and reads back as the same instant, whichever way it is written and in each
+// TestTimestampLocation: a TIMESTAMP column holds the wall clock of any time in the location
+// given, UTC without one, and reads back as the same instant, whichever way it is written and in each
 // query mode of pgx; a TIMESTAMPTZ column holds the instant, and a column with a zone of
 // its own the wall clock of that one.
 func TestTimestampLocation(t *testing.T) {
@@ -99,14 +99,19 @@ func TestTimestampLocation(t *testing.T) {
 	instant := time.Date(2026, 7, 1, 22, 30, 0, 0, time.UTC)
 	tokyo := instant.In(time.FixedZone("Tokyo", 9*60*60))
 	for _, mode := range []string{"", "cache_describe", "describe_exec", "exec", "simple_protocol"} {
-		for wall, opt := range map[string]liteorm.Option{there: postgres.WithTimestampLocation(berlin), utc: postgres.WithTimestampLocation(nil)} {
-			t.Run(mode+"/"+wall, func(t *testing.T) {
+		for name, c := range map[string]struct {
+			opts []liteorm.Option
+			loc  *time.Location
+			wall string
+		}{
+			"default": {nil, time.UTC, utc},
+			"nil":     {[]liteorm.Option{postgres.WithTimestampLocation(nil)}, time.UTC, utc},
+			"Berlin":  {[]liteorm.Option{postgres.WithTimestampLocation(tokyo.Location()), postgres.WithTimestampLocation(berlin)}, berlin, there}, // the last one counts
+		} {
+			t.Run(mode+"/"+name, func(t *testing.T) {
 				ctx := t.Context()
-				loc := time.UTC
-				if wall == there {
-					loc = berlin
-				}
-				db := openWith(t, mode, opt, liteorm.WithClock(func() time.Time { return tokyo }))
+				loc, wall := c.loc, c.wall
+				db := openWith(t, mode, append(c.opts, liteorm.WithClock(func() time.Time { return tokyo }))...)
 				drop := func() { _, _ = db.ExecContext(ctx, "DROP TABLE IF EXISTS pg_location_events") }
 				drop()
 				defer drop()
@@ -249,18 +254,38 @@ func TestTimestampLocation(t *testing.T) {
 	}
 }
 
-// TestTimestampWithoutLocation: without the option a TIMESTAMP holds the wall clock of the
-// zone a time has in Go, and is read as UTC.
-func TestTimestampWithoutLocation(t *testing.T) {
+// TestTimestampDefaultKeepsOtherTypes: the zone of TIMESTAMP columns is no matter of the
+// other types. A DATE takes the date a time shows in Go, but in the query modes in which
+// the server doesn't tell the type it takes the one in the zone of TIMESTAMP columns.
+func TestTimestampDefaultKeepsOtherTypes(t *testing.T) {
 	tokyo := time.Date(2026, 7, 2, 7, 30, 0, 0, time.FixedZone("Tokyo", 9*60*60))
-	db := openWith(t, "")
-	var stored string
-	var back time.Time
-	if err := db.QueryRowContext(t.Context(), "SELECT $1::timestamp::text, $1::timestamp", tokyo).Scan(&stored, &back); err != nil {
-		t.Fatal(err)
-	}
-	if stored != "2026-07-02 07:30:00" || !back.Equal(time.Date(2026, 7, 2, 7, 30, 0, 0, time.UTC)) {
-		t.Errorf("stored %q, read %v; want the wall clock of the time, read as UTC", stored, back)
+	for mode, date := range map[string]string{"": "2026-07-02", "cache_describe": "2026-07-02", "exec": "2026-07-01", "simple_protocol": "2026-07-01"} {
+		for _, zone := range []string{"UTC", "America/New_York"} { // of the session
+			t.Run(mode+"/"+zone, func(t *testing.T) {
+				db := openWith(t, mode)
+				if err := db.RunPinned(t.Context(), func(p *liteorm.DB) error {
+					if _, err := p.ExecContext(t.Context(), "SET TimeZone = '"+zone+"'"); err != nil {
+						return err
+					}
+					var instant, inArray, inRange bool
+					var day, text string
+					var back time.Time
+					err := p.QueryRowContext(t.Context(), `SELECT $1::timestamptz = '2026-07-01 22:30:00+00', ($2::timestamptz[])[1] = '2026-07-01 22:30:00+00',
+						lower($3::tstzrange) = '2026-07-01 22:30:00+00', $1::timestamptz, $4::date::text, $5::text`,
+						tokyo, []time.Time{tokyo}, pgtype.Range[pgtype.Timestamptz]{Lower: pgtype.Timestamptz{Time: tokyo, Valid: true}, LowerType: pgtype.Inclusive, UpperType: pgtype.Unbounded, Valid: true},
+						tokyo, "2026-07-02 07:30:00").Scan(&instant, &inArray, &inRange, &back, &day, &text)
+					if err != nil {
+						return err
+					}
+					if !instant || !inArray || !inRange || !back.Equal(tokyo) || day != date || text != "2026-07-02 07:30:00" {
+						t.Errorf("timestamptz %v, array %v, range %v, back %v, date %s (want %s), string %s", instant, inArray, inRange, back, day, date, text)
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
 	}
 }
 

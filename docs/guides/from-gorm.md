@@ -243,13 +243,13 @@ There is no such setting for the format of `gormlite`; convert those rows.
 
 ## Times in a Postgres database
 
-gorm makes a `timestamptz` column for a `time.Time`, which both read alike. A column with `type:timestamp` has no zone. gorm stores the wall clock a time shows in the zone it has in Go, and with `TimeZone=Europe/Berlin` in the DSN reads it as a time in Berlin; without that, as UTC. LiteORM takes the zone from an option and not from the DSN:
+gorm makes a `timestamptz` column for a `time.Time`, which both read alike. A column with `type:timestamp` has no zone. gorm stores the wall clock a time shows in the zone it has in Go, and with `TimeZone=Europe/Berlin` in the DSN reads it as a time in Berlin; without that, as UTC. LiteORM stores and reads UTC there, whatever zone the time has in Go, or the zone that an option names; it doesn't look at the DSN:
 
 ```go
 db, err := postgres.Open(ctx, dsn, postgres.WithTimestampLocation(berlin))
 ```
 
-Leave `TimeZone` in the DSN, since it still decides what the server's own `now()` puts into such a column. Without the option LiteORM does what gorm does without `TimeZone`; see [TIMESTAMP columns](connecting.md#timestamp-columns).
+Leave `TimeZone` in the DSN, since it still decides what the server's own `now()` puts into such a column. Without `TimeZone`, gorm mixed what it stored when the program's times weren't in UTC, as `time.Now()` isn't on a server in Berlin: name the server's zone in the option to go on with such rows, or [convert them to UTC](connecting.md#timestamp-columns) once.
 
 ## How gorm tags are read
 

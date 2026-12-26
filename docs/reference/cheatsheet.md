@@ -29,7 +29,7 @@ Options, the same on every `Open` (see [Configuration](configuration.md)):
 | `liteorm.WithOptionalRowLocks(true)` | on SQLite a query with `ForUpdate`, `ForShare`, `SkipLocked` or `NoWait` runs without the lock, instead of failing |
 | `liteorm.WithClock(now)` | the clock behind automatic timestamps and soft deletes; `db.Now()` and `tx.Now()` read it |
 | `mssql.WithLocation(loc)` | SQL Server only: the zone of the times in zone-less columns, UTC without it |
-| `postgres.WithTimestampLocation(loc)` | Postgres only: the zone of the times in `TIMESTAMP` columns; a `TIMESTAMPTZ` column needs none |
+| `postgres.WithTimestampLocation(loc)` | Postgres only: the zone of the times in `TIMESTAMP` columns, UTC without it; a `TIMESTAMPTZ` column needs none |
 
 ## Transactions
 

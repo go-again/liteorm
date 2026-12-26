@@ -101,7 +101,7 @@ See [Postgres features](postgres.md) for LISTEN/NOTIFY, typed JSONB and array pr
 
 ### TIMESTAMP columns
 
-`AutoMigrate` gives a `time.Time` field a `TIMESTAMPTZ` column, which stores the instant. A `TIMESTAMP` column, in a table another program made or from `type:timestamp`, has no zone: pgx stores the wall clock a time shows in the zone it has in Go, and reads the column as UTC. A time in UTC keeps its instant, and so do LiteORM's own stamps, which are in UTC; 10:00 in Berlin is read back as 10:00 UTC. `postgres.WithTimestampLocation` names the zone such columns are in:
+`AutoMigrate` gives a `time.Time` field a `TIMESTAMPTZ` column, which stores the instant. A `TIMESTAMP` column, in a table another program made or from `type:timestamp`, has no zone. LiteORM keeps UTC in it: a `time.Time` in any zone is stored as its wall clock in UTC and read back as the same instant. If the columns hold local time, because another program fills them, `postgres.WithTimestampLocation` names their zone:
 
 ```go
 berlin, err := time.LoadLocation("Europe/Berlin")
@@ -111,7 +111,17 @@ if err != nil {
 db, err := postgres.Open(ctx, dsn, postgres.WithTimestampLocation(berlin))
 ```
 
-A `time.Time` in any zone is then stored as its wall clock in Berlin, a stored value is read back as that wall clock in Berlin, and a filter finds the rows that hold the same instant. That goes for arrays and ranges of `TIMESTAMP` too, and for no other column type. The zero time is stored as `0001-01-01 00:00:00` in any zone. If the columns hold UTC but your program's times don't, use `postgres.WithTimestampLocation(time.UTC)`. The hour a clock change repeats is ambiguous: both passes are stored alike, and read back as one of the two.
+A `time.Time` is then stored as its wall clock in Berlin, a stored value is read back as that wall clock in Berlin, and a filter finds the rows that hold the same instant. That goes for arrays and ranges of `TIMESTAMP` too, and for no other column type. The zero time is stored as `0001-01-01 00:00:00` in any zone. The hour a clock change repeats is ambiguous: both passes are stored alike, and read back as one of the two.
+
+A column that holds a mix, UTC in some rows and local time in others, has to be converted. This changes the rows that hold Berlin's time to UTC:
+
+```sql
+UPDATE events SET at = at AT TIME ZONE 'Europe/Berlin' AT TIME ZONE 'UTC' WHERE at > '0001-01-01' AND created_at < '2026-01-01'
+```
+
+`AT TIME ZONE` on a `TIMESTAMP` reads it as a time in that zone, and the second one writes that instant as UTC's wall clock. Give the condition that finds the rows to change, and run it once.
+
+In pgx's query modes `exec` and `simple_protocol`, which some connection poolers need, the server doesn't say what type a parameter has. Every `time.Time` is sent there as its wall clock in that zone with the offset. A `DATE` column takes the date from that, so a midnight in Berlin arrives as the day before. Bind such a date as a time in UTC, `time.Date(y, m, d, 0, 0, 0, 0, time.UTC)`, or as a string. In pgx's default mode a `DATE` column gets the date the time shows in Go.
 
 The option is about what goes between Go and the database. What the server computes, such as a `default:now()` on a `TIMESTAMP` column, is local time in the `TimeZone` of the session, so name the same zone in the DSN (`timezone=Europe/Berlin`) if the database relies on that. When the columns are in different zones, name the zone on the field instead: `orm:"starts_at,tz:America/Chicago"` takes precedence over the option; see [a column in another time zone](declaring-models.md#a-column-in-another-time-zone).
 

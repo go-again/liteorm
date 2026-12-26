@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -36,6 +37,9 @@ import (
 // also asks the server its version, for what only newer servers have
 // (dialect.FeatReturningOld); if that fails it logs a warning and takes the server
 // for an older one.
+//
+// A TIMESTAMP column holds the wall clock of the times written to it in UTC, or in the zone
+// of WithTimestampLocation. The TimeZone of the DSN doesn't change that.
 //
 // Pool settings come from the DSN (pool_max_conns and the other pgxpool
 // parameters) and from liteorm.WithPool, which overrides the DSN's where its
@@ -66,8 +70,9 @@ func OpenConfig(ctx context.Context, cfg *pgxpool.Config, opts ...liteorm.Option
 		return nil, errors.New("postgres: OpenConfig needs a configuration, got nil")
 	}
 	cfg = cfg.Copy()
-	c := &conn{cfg: cfg}
-	liteorm.New(c, sqlgen.Postgres, opts...) // applies WithPool to cfg
+	c := &conn{cfg: cfg, loc: time.UTC}
+	liteorm.New(c, sqlgen.Postgres, opts...) // applies WithPool and WithTimestampLocation to c
+	applyLocation(cfg, c.loc)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -196,6 +201,7 @@ func (s source) CopyFrom(ctx context.Context, table string, columns []string, sr
 type conn struct {
 	source
 	cfg  *pgxpool.Config // the configuration the pool is built from; nil once it is
+	loc  *time.Location  // the zone of TIMESTAMP columns; the pool is built with it
 	pool *pgxpool.Pool
 }
 

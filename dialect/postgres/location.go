@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	liteorm "liteorm.org"
 	"liteorm.org/internal/typedarg"
@@ -16,15 +17,13 @@ import (
 
 // WithTimestampLocation says which time zone the TIMESTAMP columns of the database hold
 // their times in, for a database that keeps local time in them, such as one another
-// application fills. It covers arrays and ranges of TIMESTAMP too, and no other type: a
+// application fills. Without the option, and with a nil loc, it is UTC. It covers arrays and ranges of TIMESTAMP too, and no other type: a
 // TIMESTAMPTZ column stores the instant itself.
 //
 // It works both ways. A time.Time is written to such a column, or compared with it, as its
 // wall clock in loc, and a value read from one is that wall clock in loc, so the instant is
-// kept. The zero time.Time stays 0001-01-01 00:00:00 in the column, whatever loc is.
-// Without the option a time.Time is written as the wall clock of the zone it has in Go, and
-// a column is read as if it held UTC, so only a time in UTC keeps its instant;
-// WithTimestampLocation(time.UTC) keeps every one. A nil loc is UTC.
+// kept whatever zone the time has in Go. The zero time.Time stays 0001-01-01 00:00:00 in
+// the column, whatever loc is.
 //
 // A pgtype.Timestamp is an instant like a time.Time. A string isn't changed, and neither is
 // what the server computes: now() in a TIMESTAMP column, in a default or an UPDATE, is
@@ -38,6 +37,10 @@ import (
 // which a TIMESTAMP and a TIMESTAMPTZ column both read right. A DATE column takes the date
 // of it, and in the other modes that of the zone the time has in Go.
 //
+// It holds for the connections of the pool, and so for what other code does on that pool
+// (see Pool) too. An AfterConnect hook of the configuration runs after it, and can
+// register other codecs.
+//
 // The option is for Open and OpenConfig: on a handle of another backend it logs a warning
 // and has no effect.
 func WithTimestampLocation(loc *time.Location) liteorm.Option {
@@ -50,17 +53,20 @@ func WithTimestampLocation(loc *time.Location) liteorm.Option {
 			db.Logger().Warn("postgres: WithTimestampLocation has no effect on a database this package did not open")
 			return
 		}
-		if c.cfg == nil {
-			return // the pool is built, with the option applied
+		c.loc = loc
+	}
+}
+
+// applyLocation makes each connection of a pool built from cfg treat TIMESTAMP values as
+// wall clocks in loc, before the hook that cfg has.
+func applyLocation(cfg *pgxpool.Config, loc *time.Location) {
+	next := cfg.AfterConnect
+	cfg.AfterConnect = func(ctx context.Context, pc *pgx.Conn) error {
+		setTimestampLocation(pc.TypeMap(), loc)
+		if next == nil {
+			return nil
 		}
-		next := c.cfg.AfterConnect
-		c.cfg.AfterConnect = func(ctx context.Context, pc *pgx.Conn) error {
-			setTimestampLocation(pc.TypeMap(), loc)
-			if next == nil {
-				return nil
-			}
-			return next(ctx, pc)
-		}
+		return next(ctx, pc)
 	}
 }
 
@@ -138,6 +144,9 @@ func (c *timestampCodec) PlanScan(m *pgtype.Map, oid uint32, format int16, targe
 	_, isWall := target.(typedarg.WallClockScanner)
 	if _, ok := target.(pgtype.TimestampScanner); !ok && !isWall {
 		return nil
+	}
+	if c.loc == time.UTC && !isWall { // as pgx reads it
+		return c.TimestampCodec.PlanScan(m, oid, format, target)
 	}
 	next := c.TimestampCodec.PlanScan(m, oid, format, new(pgtype.Timestamp))
 	switch {

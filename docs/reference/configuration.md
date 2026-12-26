@@ -87,7 +87,7 @@ db, err := sqlite.Open(ctx, "app.db", liteorm.WithClock(func() time.Time {
 
 `mssql.WithLocation(loc *time.Location)` is for SQL Server only. It names the zone in which the database's zone-less columns hold their times, UTC without it; see [columns that hold local time](../guides/connecting.md#columns-that-hold-local-time). On another backend's handle it logs a warning and has no effect.
 
-`postgres.WithTimestampLocation(loc *time.Location)` is its counterpart for the `TIMESTAMP` columns of a Postgres database, which without it take the wall clock of the zone a time has in Go and are read as UTC; see [TIMESTAMP columns](../guides/connecting.md#timestamp-columns).
+`postgres.WithTimestampLocation(loc *time.Location)` is its counterpart for the `TIMESTAMP` columns of a Postgres database, UTC without it too; see [TIMESTAMP columns](../guides/connecting.md#timestamp-columns).
 
 ### WithStrictScan
 
