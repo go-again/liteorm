@@ -148,6 +148,7 @@ type modelHook struct {
 	fn    reflect.Value // the method, with the model's pointer as its receiver
 	event reflect.Type  // the Event the method takes
 	index []int         // the embedded struct that event is for, nil for the model itself
+	own   any           // fn as a func(*T, context.Context, *Event[T]) error for a hook of the model itself, else nil
 }
 
 // modelHooks are the hooks of a model type.
@@ -189,7 +190,7 @@ func findHooks(t reflect.Type) (*modelHooks, []deadHook) {
 		} else if ev, model := eventOf(m.Type); ev == nil {
 			reason = fmt.Sprintf("a hook is a func(context.Context, *orm.Event[%s]) error, and this is a %s", t.Name(), methodType(m.Type))
 		} else if model == t {
-			h[k] = modelHook{fn: m.Func, event: ev}
+			h[k] = modelHook{fn: m.Func, event: ev, own: m.Func.Interface()}
 		} else if index, why := embeddedFor(t, model, method.of); why != "" {
 			reason = why
 		} else {
@@ -345,88 +346,106 @@ func embeddedPointer(rv reflect.Value, index []int) reflect.Value {
 	return reflect.NewAt(rv.Type(), rv.Addr().UnsafePointer())
 }
 
-// fire runs the hook k of T with ev, if T has it. own calls T's own; one of an embedded
-// struct goes through reflection, since its event's type isn't known here.
-func fire[T, H any](ctx context.Context, h *modelHooks, k hookKind, ev *Event[T], own func(H, context.Context, *Event[T]) error) error {
-	switch hook := &h[k]; {
-	case hook.event == nil:
-		return nil
-	case hook.index == nil:
-		return own(any(ev.Model).(H), ctx, ev)
-	default:
-		return hook.run(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem(), ev.Columns)
-	}
+// hookEvent is an *Event[T] whose T isn't known at compile time. Of a nil one only of is
+// called.
+type hookEvent interface {
+	// of returns a new event of the type for model, a *T.
+	of(sess liteorm.Session, model any, columns []string) hookEvent
+	// call runs own, a hook that T declares itself, with the event.
+	call(ctx context.Context, own any) error
 }
 
-func fireBeforeCreate[T any](ctx context.Context, ev *Event[T]) error {
-	h := hooksOf(reflect.TypeFor[T](), ev.Sess)
-	if err := fire(ctx, h, hookBeforeSave, ev, BeforeSaveHook[T].BeforeSave); err != nil {
-		return err
-	}
-	return fire(ctx, h, hookBeforeCreate, ev, BeforeCreateHook[T].BeforeCreate)
+func (*Event[T]) of(sess liteorm.Session, model any, columns []string) hookEvent {
+	return &Event[T]{sess, model.(*T), columns}
 }
 
-// fireAfterCreate runs the hooks after the insert of ev.Model and then writes the search
-// sidecars of row, what the insert did.
-func fireAfterCreate[T any](ctx context.Context, ev *Event[T], row rowWrite) error {
-	h := hooksOf(reflect.TypeFor[T](), ev.Sess)
-	if err := fire(ctx, h, hookAfterCreate, ev, AfterCreateHook[T].AfterCreate); err != nil {
-		return err
-	}
-	if err := fire(ctx, h, hookAfterSave, ev, AfterSaveHook[T].AfterSave); err != nil {
-		return err
-	}
-	return syncSearchUpsert(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem(), row)
+func (ev *Event[T]) call(ctx context.Context, own any) error {
+	return own.(func(*T, context.Context, *Event[T]) error)(ev.Model, ctx, ev)
 }
 
-func fireBeforeUpdate[T any](ctx context.Context, ev *Event[T]) error {
-	h := hooksOf(reflect.TypeFor[T](), ev.Sess)
-	if err := fire(ctx, h, hookBeforeSave, ev, BeforeSaveHook[T].BeforeSave); err != nil {
-		return err
-	}
-	return fire(ctx, h, hookBeforeUpdate, ev, BeforeUpdateHook[T].BeforeUpdate)
+// operation is one write or read of a model with its hooks, which share an event.
+type operation struct {
+	hooks   *modelHooks
+	event   hookEvent // the event of the model's own hooks, once started
+	started bool      // one of them has run or is running; until then event is nil
+	sess    liteorm.Session
+	model   reflect.Value
+	columns []string
 }
 
-func fireAfterUpdate[T any](ctx context.Context, ev *Event[T]) error {
-	h := hooksOf(reflect.TypeFor[T](), ev.Sess)
-	if err := fire(ctx, h, hookAfterUpdate, ev, AfterUpdateHook[T].AfterUpdate); err != nil {
-		return err
-	}
-	if err := fire(ctx, h, hookAfterSave, ev, AfterSaveHook[T].AfterSave); err != nil {
-		return err
-	}
-	return syncSearchUpsert(ctx, ev.Sess, reflect.ValueOf(ev.Model).Elem(), rowWrite{columns: ev.Columns})
+// newOperation starts one on the model value rv that writes the columns cols. event is a
+// nil *Event[T] for the type T of rv.
+func newOperation(event hookEvent, sess liteorm.Session, rv reflect.Value, cols []string) operation {
+	return operation{hooks: hooksOf(rv.Type(), sess), event: event, sess: sess, model: rv, columns: cols}
 }
 
-func fireBeforeDelete[T any](ctx context.Context, ev *Event[T]) error {
-	return fire(ctx, hooksOf(reflect.TypeFor[T](), ev.Sess), hookBeforeDelete, ev, BeforeDeleteHook[T].BeforeDelete)
-}
-
-func fireAfterDelete[T any](ctx context.Context, ev *Event[T]) error {
-	return fire(ctx, hooksOf(reflect.TypeFor[T](), ev.Sess), hookAfterDelete, ev, AfterDeleteHook[T].AfterDelete)
-}
-
-// fireAfterFindPtr runs the AfterFind hook on a single hydrated row, if T has one.
-func fireAfterFindPtr[T any](ctx context.Context, sess liteorm.Session, v *T) error {
-	h := hooksOf(reflect.TypeFor[T](), sess)
-	if !h.has(hookAfterFind) {
+// fire runs the hook k of the model, if it has it. One of an embedded struct goes through
+// reflection, since its event's type isn't known here.
+func (o *operation) fire(ctx context.Context, k hookKind) error {
+	hook := &o.hooks[k]
+	if hook.event == nil {
 		return nil
 	}
-	return fire(ctx, h, hookAfterFind, &Event[T]{Sess: sess, Model: v}, AfterFindHook[T].AfterFind)
+	if hook.own == nil {
+		o.sync()
+		return hook.run(ctx, o.sess, o.model, o.columns)
+	}
+	if !o.started {
+		o.event, o.started = o.event.of(o.sess, o.model.Addr().Interface(), o.columns), true
+	}
+	return o.event.call(ctx, hook.own)
 }
 
-// fireAfterFind runs the AfterFind hook on each hydrated row, if T has one. It is
-// a no-op (no per-row loop) for a model without the hook.
-func fireAfterFind[T any](ctx context.Context, sess liteorm.Session, rows []T) error {
-	if !hooksOf(reflect.TypeFor[T](), sess).has(hookAfterFind) {
-		return nil
+// sync takes over what the model's own hooks changed in their event, for the steps after
+// them that take no event of the type.
+func (o *operation) sync() {
+	if !o.started {
+		return
 	}
-	for i := range rows {
-		if err := fireAfterFindPtr(ctx, sess, &rows[i]); err != nil {
-			return err
-		}
+	ev := reflect.ValueOf(o.event).Elem()
+	o.sess, _ = reflect.TypeAssert[liteorm.Session](ev.FieldByName("Sess"))
+	o.model = ev.FieldByName("Model").Elem()
+	o.columns, _ = reflect.TypeAssert[[]string](ev.FieldByName("Columns"))
+}
+
+// before runs the hooks before a write, of which k is the one for its kind.
+func (o *operation) before(ctx context.Context, k hookKind) error {
+	if err := o.fire(ctx, hookBeforeSave); err != nil {
+		return err
 	}
-	return nil
+	return o.fire(ctx, k)
+}
+
+// afterCreate runs the hooks after the insert and then writes the search sidecars of row,
+// what the insert did.
+func (o *operation) afterCreate(ctx context.Context, row rowWrite) error {
+	return o.after(ctx, hookAfterCreate, row)
+}
+
+// afterUpdate runs the hooks after the update and then writes the search sidecars of the row.
+func (o *operation) afterUpdate(ctx context.Context) error {
+	return o.after(ctx, hookAfterUpdate, rowWrite{})
+}
+
+func (o *operation) after(ctx context.Context, k hookKind, row rowWrite) error {
+	if err := o.fire(ctx, k); err != nil {
+		return err
+	}
+	if err := o.fire(ctx, hookAfterSave); err != nil {
+		return err
+	}
+	o.sync()
+	if k == hookAfterUpdate {
+		row.columns = o.columns
+	}
+	return syncSearchUpsert(ctx, o.sess, o.model, row)
+}
+
+// fireAfterFind runs the AfterFind hook of the model value rv, which a read filled, if it
+// has one. event is as newOperation takes it.
+func fireAfterFind(ctx context.Context, event hookEvent, sess liteorm.Session, rv reflect.Value) error {
+	op := newOperation(event, sess, rv, nil)
+	return op.fire(ctx, hookAfterFind)
 }
 
 // fireAfterFindRelated runs the AfterFind hook of the model type t on each of rows, which

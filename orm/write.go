@@ -94,7 +94,7 @@ func (r *Repo[T]) FirstOrCreate(ctx context.Context, v *T, conds ...query.Predic
 			return false, err
 		}
 		*v = got
-		if err := fireAfterFindPtr(ctx, r.sess, v); err != nil {
+		if err := fireAfterFind(ctx, (*Event[T])(nil), r.sess, reflect.ValueOf(v).Elem()); err != nil {
 			return false, err
 		}
 		return false, nil
@@ -119,7 +119,7 @@ func (r *Repo[T]) FirstOrInit(ctx context.Context, v *T, conds ...query.Predicat
 			return false, err
 		}
 		*v = got
-		if err := fireAfterFindPtr(ctx, r.sess, v); err != nil {
+		if err := fireAfterFind(ctx, (*Event[T])(nil), r.sess, reflect.ValueOf(v).Elem()); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -386,8 +386,8 @@ func snapshotSoftDelete[T any](s *Schema, v *T) func() {
 // conditions, between the update hooks.
 func (r *Repo[T]) restoreRow(ctx context.Context, s *Schema, v *T, conds []sqlgen.Expr) error {
 	cols := append([]string{s.SoftDelete.Column}, autoUpdateColumns(s)...)
-	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
-	if err := fireBeforeUpdate(ctx, ev); err != nil {
+	op := newOperation((*Event[T])(nil), r.sess, reflect.ValueOf(v).Elem(), cols)
+	if err := op.before(ctx, hookBeforeUpdate); err != nil {
 		return err
 	}
 	set, err := softDeleteSet(r.sess.Dialect(), s, v, sessionNow(r.sess), time.Time{})
@@ -412,7 +412,7 @@ func (r *Repo[T]) restoreRow(ctx context.Context, s *Schema, v *T, conds []sqlge
 		return liteorm.ErrNoRows
 	}
 	setSoftDeleted(s, v, time.Time{})
-	return fireAfterUpdate(ctx, ev)
+	return op.afterUpdate(ctx)
 }
 
 // Updates writes only the named columns (matched by column or Go field name) of
@@ -512,16 +512,15 @@ func (r *Repo[T]) insertBatches(ctx context.Context, verb string, s *Schema, col
 	for batch := range slices.Chunk(vs, batchSize) {
 		rows := make([]insertValues, len(batch))
 		now := sessionNow(r.sess)
-		ops := make([]*Event[T], len(batch))
+		ops := make([]operation, len(batch))
 		for i, v := range batch {
-			ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
-			if err := fireBeforeCreate(ctx, ev); err != nil {
+			ops[i] = newOperation((*Event[T])(nil), r.sess, reflect.ValueOf(v).Elem(), cols)
+			if err := ops[i].before(ctx, hookBeforeCreate); err != nil {
 				return err
 			}
 			if err := r.checkRelations(batchElement(verb, n+i), s, v); err != nil {
 				return err
 			}
-			ops[i] = ev
 			var err error
 			if rows[i], err = newInsertValues(r.sess, s, reflect.ValueOf(v).Elem(), cols, now); err != nil {
 				return err
@@ -542,7 +541,7 @@ func (r *Repo[T]) insertBatches(ctx context.Context, verb string, s *Schema, col
 				row = writes[i]
 			}
 			row.columns = cols
-			if err := fireAfterCreate(ctx, ops[i], row); err != nil {
+			if err := ops[i].afterCreate(ctx, row); err != nil {
 				return err
 			}
 		}

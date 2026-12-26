@@ -155,7 +155,15 @@ func (r *Repo[T]) loaded(ctx context.Context, rows []T) error {
 			return err
 		}
 	}
-	return fireAfterFind(ctx, r.sess, rows)
+	if !hooksOf(reflect.TypeFor[T](), r.sess).has(hookAfterFind) {
+		return nil
+	}
+	for i := range rows {
+		if err := fireAfterFind(ctx, (*Event[T])(nil), r.sess, reflect.ValueOf(&rows[i]).Elem()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // LoadOne loads every planned relation of root, a row that the caller has in hand.

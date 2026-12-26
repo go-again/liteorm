@@ -401,8 +401,8 @@ func (r *Repo[T]) Create(ctx context.Context, v *T) error {
 // when u is set, between the create hooks. It returns false, without the hooks after the
 // write, when it skipped the row because u.ifAbsent is set.
 func (r *Repo[T]) insert(ctx context.Context, verb string, s *Schema, v *T, cols []string, u upsert) (stored bool, err error) {
-	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
-	if err := fireBeforeCreate(ctx, ev); err != nil {
+	op := newOperation((*Event[T])(nil), r.sess, reflect.ValueOf(v).Elem(), cols)
+	if err := op.before(ctx, hookBeforeCreate); err != nil {
 		return false, err
 	}
 	if err := r.checkRelations(verb, s, v); err != nil {
@@ -421,7 +421,7 @@ func (r *Repo[T]) insert(ctx context.Context, verb string, s *Schema, v *T, cols
 		return false, err
 	}
 	row.columns = cols
-	return true, fireAfterCreate(ctx, ev, row)
+	return true, op.afterCreate(ctx, row)
 }
 
 // Get fetches the row whose primary key equals the given key, or
@@ -590,8 +590,8 @@ func (r *Repo[T]) updateMatching(ctx context.Context, s *Schema, v *T, conds []s
 // updateRow writes v's columns cols to its row if that matches conds, between the
 // update hooks.
 func (r *Repo[T]) updateRow(ctx context.Context, s *Schema, v *T, cols []string, conds []sqlgen.Expr) error {
-	ev := &Event[T]{Sess: r.sess, Model: v, Columns: cols}
-	if err := fireBeforeUpdate(ctx, ev); err != nil {
+	op := newOperation((*Event[T])(nil), r.sess, reflect.ValueOf(v).Elem(), cols)
+	if err := op.before(ctx, hookBeforeUpdate); err != nil {
 		return err
 	}
 	setAutoTimes(s, reflect.ValueOf(v).Elem(), sessionNow(r.sess), false)
@@ -621,7 +621,7 @@ func (r *Repo[T]) updateRow(ctx context.Context, s *Schema, v *T, cols []string,
 		if !exists {
 			return liteorm.ErrNoRows
 		}
-		return fireAfterUpdate(ctx, ev)
+		return op.afterUpdate(ctx)
 	}
 	up := sqlgen.Update{Table: s.Table, Set: set, Where: where}
 	q, args, err := up.Build(r.sess.Dialect())
@@ -637,7 +637,7 @@ func (r *Repo[T]) updateRow(ctx context.Context, s *Schema, v *T, cols []string,
 	if res.RowsAffected() == 0 {
 		return liteorm.ErrNoRows
 	}
-	return fireAfterUpdate(ctx, ev)
+	return op.afterUpdate(ctx)
 }
 
 // rowExists reports whether a row of s's table matches where.
@@ -796,8 +796,8 @@ func (r *Repo[T]) delete(ctx context.Context, verb string, v *T, force bool) err
 // deleteRow deletes v's row if it matches conds, the view's conditions, softly or not,
 // between the delete hooks. force ignores the view's soft-delete scope.
 func (r *Repo[T]) deleteRow(ctx context.Context, s *Schema, v *T, conds []sqlgen.Expr, soft, force bool) error {
-	ev := &Event[T]{Sess: r.sess, Model: v}
-	if err := fireBeforeDelete(ctx, ev); err != nil {
+	op := newOperation((*Event[T])(nil), r.sess, reflect.ValueOf(v).Elem(), nil)
+	if err := op.fire(ctx, hookBeforeDelete); err != nil {
 		return err
 	}
 	d := r.sess.Dialect()
@@ -846,5 +846,5 @@ func (r *Repo[T]) deleteRow(ctx context.Context, s *Schema, v *T, conds []sqlgen
 			return err
 		}
 	}
-	return fireAfterDelete(ctx, ev)
+	return op.fire(ctx, hookAfterDelete)
 }

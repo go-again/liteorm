@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"reflect"
 	"slices"
 
 	"liteorm.org/internal/capture"
@@ -202,7 +203,7 @@ func (r *Repo[T]) First(ctx context.Context) (T, error) {
 	if err := r.loadRelations(ctx, &got); err != nil {
 		return zero, err
 	}
-	if err := fireAfterFindPtr(ctx, r.sess, &got); err != nil {
+	if err := fireAfterFind(ctx, (*Event[T])(nil), r.sess, reflect.ValueOf(&got).Elem()); err != nil {
 		return zero, err
 	}
 	return got, nil
