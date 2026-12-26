@@ -22,8 +22,8 @@ type genMix struct {
 
 func (genMix) TableName() string { return "gen_mix" }
 
-// GenerateMigration emits column changes before index changes, each group in a
-// fixed order, and its down script undoes the up script in reverse order.
+// GenerateMigration emits column changes before index changes, and the columns to drop
+// after them, each group in a fixed order, and its down script undoes the up script in reverse order.
 func TestGenerateMigrationFullScript(t *testing.T) {
 	ctx := context.Background()
 	db := openIndexDB(t)
@@ -38,24 +38,24 @@ func TestGenerateMigrationFullScript(t *testing.T) {
 	wantUp := `ALTER TABLE "gen_mix" ADD COLUMN "email" TEXT;
 ALTER TABLE "gen_mix" ADD COLUMN "price" INTEGER;
 -- naming collision (not added): orm: table gen_mix: field TLSMode resolves to column "tlsmode", but the table has "tls_mode", the same field under the other naming strategy; refusing to add a duplicate column (name the column explicitly, e.g. orm:"tls_mode", or use the naming strategy the table was created with)
--- destructive (review before applying): ALTER TABLE "gen_mix" DROP COLUMN "tls_mode";
--- destructive (review before applying): ALTER TABLE "gen_mix" DROP COLUMN "legacy";
--- destructive (review before applying): ALTER TABLE "gen_mix" DROP COLUMN "zombie";
 -- reviewable type change (INTEGER -> TEXT): the column type cannot be changed in place — rebuild gen_mix to change code to TEXT;
 DROP INDEX "ix_gen_mix_name";
 CREATE INDEX "ix_gen_mix_name" ON "gen_mix" ("name");
 CREATE UNIQUE INDEX "ux_gen_mix_email" ON "gen_mix" ("email");
 -- the UNIQUE table constraint behind sqlite_autoindex_gen_mix_1 cannot be dropped in place — rebuild gen_mix without it
--- destructive (review before applying): DROP INDEX "ux_gen_mix_legacy";`
-	wantDown := `-- if dropped, restore with: CREATE UNIQUE INDEX "ux_gen_mix_legacy" ON "gen_mix" ("legacy");
+-- destructive (review before applying): DROP INDEX "ux_gen_mix_legacy";
+-- destructive (review before applying): ALTER TABLE "gen_mix" DROP COLUMN "tls_mode";
+-- destructive (review before applying): ALTER TABLE "gen_mix" DROP COLUMN "legacy";
+-- destructive (review before applying): ALTER TABLE "gen_mix" DROP COLUMN "zombie";`
+	wantDown := `-- restore column zombie (TEXT) manually
+-- restore column legacy (TEXT) manually
+-- restore column tls_mode (TEXT) manually
+-- if dropped, restore with: CREATE UNIQUE INDEX "ux_gen_mix_legacy" ON "gen_mix" ("legacy");
 -- if dropped: restore the UNIQUE table constraint behind sqlite_autoindex_gen_mix_1 by rebuilding gen_mix
 DROP INDEX "ux_gen_mix_email";
 DROP INDEX "ix_gen_mix_name";
 CREATE INDEX "ix_gen_mix_name" ON "gen_mix" ("name", "code");
 -- revert code to INTEGER manually
--- restore column zombie (TEXT) manually
--- restore column legacy (TEXT) manually
--- restore column tls_mode (TEXT) manually
 ALTER TABLE "gen_mix" DROP COLUMN "price";
 ALTER TABLE "gen_mix" DROP COLUMN "email";`
 	if up != wantUp {

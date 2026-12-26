@@ -287,7 +287,7 @@ type Order struct {
 
 An anonymous embed of an unexported struct type flattens its exported fields the same way, so a shared `type base struct{ ID int64; CreatedAt time.Time }` embedded as `base` gives `id` and `created_at`. An embedded pointer to an unexported struct type (`*base`) is skipped: its fields can't be reached through a nil pointer.
 
-An embed may be a pointer (`*Timestamps`). When it is nil, its columns read and write as their zero values, except that a write stamping an `autocreatetime` or `autoupdatetime` field inside it first allocates the embed, so the timestamp is written.
+An embed may be a pointer (`*Timestamps`). A nil one is stored as an empty struct, not as `NULL`: a write that includes its columns allocates the struct in the value you pass and stores the zero values of its fields, `''` or `0`, with any `autocreatetime` or `autoupdatetime` field stamped. A read allocates it too, so it is never nil afterwards. Where "none" must differ from "empty", make the fields inside it pointers, which are stored as `NULL` when they are nil.
 
 A field of the model hides one of the same name in a struct it embeds anonymously, as it does in Go, when both would be the same column or both are associations. The column, its type and its options are then those of the outer field, and nothing reads or writes the hidden one, so a model can give an embedded `ID` or `UserID` another type. Any other two fields that resolve to one column name, in any letter case — two explicit tags naming the same column, the same name in two structs embedded side by side, a field of a named embed, or an embed prefix that lands on an existing column — are a schema error naming both fields, reported before anything runs.
 

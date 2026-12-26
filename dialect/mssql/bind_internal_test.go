@@ -43,6 +43,9 @@ func TestBindDeclared(t *testing.T) {
 		"wall, zero time":    {wall(typedarg.None, time.Time{}), civil.DateTimeOf(time.Time{})},
 		"an unmarked time":   {at, at},
 		"an unmarked string": {"abc", "abc"},
+		"an int8":            {int8(-1), int32(-1)},
+		"a marked int8":      {typedarg.Arg{Role: typedarg.Written, V: int8(-128)}, int32(-128)},
+		"a named int8":       {sql.Named("n", int8(-1)), sql.Named("n", int32(-1))},
 	} {
 		in := []any{int64(1), c.in}
 		got := (&zone{}).bind("", in)

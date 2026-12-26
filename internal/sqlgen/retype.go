@@ -67,6 +67,16 @@ func (d mssqlDialect) RetypeSQL(table, column, newType string, live []sql.NullSt
 		alter + " ADD CONSTRAINT " + name + " DEFAULT " + dflt + " FOR " + string(d.QuoteIdent(nil, column)), "", true
 }
 
+// DropDefaultSQL returns the statement that drops the default of column, a constraint of its
+// own without which the server refuses to drop the column. The name the server gave the
+// constraint is another in every database, so the statement looks it up.
+func (d mssqlDialect) DropDefaultSQL(table, column string) string {
+	drop := "ALTER TABLE " + string(d.QuoteIdent(nil, table)) + " DROP CONSTRAINT "
+	return "EXEC (" + d.QuoteStringLiteral("DECLARE @drop NVARCHAR(MAX) = (SELECT "+d.QuoteStringLiteral(drop)+
+		" + QUOTENAME(name) FROM sys.default_constraints WHERE parent_object_id = OBJECT_ID("+mssqlObject(table)+
+		") AND COL_NAME(parent_object_id, parent_column_id) = "+d.QuoteStringLiteral(column)+") EXEC (@drop)") + ")"
+}
+
 // keptCollation returns the COLLATE clause that keeps collation for a column whose type
 // becomes newType: none for a type without a collation or one that names its own.
 func keptCollation(newType, collation string) string {

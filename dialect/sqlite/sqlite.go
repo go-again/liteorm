@@ -24,6 +24,7 @@ import (
 	"liteorm.org/internal/sqladapter"
 	"liteorm.org/internal/sqlerr"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/typedarg"
 	"liteorm.org/internal/unsupported"
 )
 
@@ -207,7 +208,7 @@ func OpenConfig(ctx context.Context, cfg gosqlite.Config, opts ...liteorm.Option
 	if err != nil {
 		return nil, err
 	}
-	return liteorm.New(newConn(g), sqlgen.SQLite, opts...), nil
+	return liteorm.New(newConn(g, zoneOf(cfg.URIParams)), sqlgen.SQLite, opts...), nil
 }
 
 // closeVFS closes cfg.VFSCloser, if any, for an open that fails before
@@ -266,7 +267,7 @@ func openMemory(ctx context.Context, cfg gosqlite.Config, opts ...liteorm.Option
 	if err != nil {
 		return nil, err
 	}
-	return liteorm.New(newConn(g), sqlgen.SQLite, opts...), nil
+	return liteorm.New(newConn(g, zoneOf(cfg.URIParams)), sqlgen.SQLite, opts...), nil
 }
 
 // closers closes each in order, returning the first error.
@@ -326,7 +327,7 @@ func OpenEncryptedConfig(ctx context.Context, cfg gosqlite.Config, copts crypto.
 	if err != nil {
 		return nil, err
 	}
-	return liteorm.New(newConn(g), sqlgen.SQLite, opts...), nil
+	return liteorm.New(newConn(g, zoneOf(cfg.URIParams)), sqlgen.SQLite, opts...), nil
 }
 
 // Wrap adapts a *gosqlite.DB that was opened by an external means — typically a
@@ -336,7 +337,7 @@ func OpenEncryptedConfig(ctx context.Context, cfg gosqlite.Config, copts crypto.
 // Open / OpenEncrypted / a vault entry point instead. The returned liteorm.DB
 // owns g: its Close drains the pool and runs any VFS teardown g carries.
 func Wrap(g *gosqlite.DB, opts ...liteorm.Option) *liteorm.DB {
-	return liteorm.New(newConn(g), sqlgen.SQLite, opts...)
+	return liteorm.New(newConn(g, textZone{}), sqlgen.SQLite, opts...)
 }
 
 // Native returns the *gosqlite.DB under a session this package opened
@@ -462,30 +463,32 @@ func PinConn(ctx context.Context, sess liteorm.Session) (bound *liteorm.DB, sc *
 
 // conn adapts a *gosqlite.DB (which embeds *sql.DB) to the core contracts
 // through the shared database/sql adapter, adding the VFS teardown on Close and
-// the gosqlite handle Conn returns. Connections it pins carry localConfig, so a
+// the gosqlite handle Conn returns. Connections it pins carry its config, so a
 // read-only transaction begins the same way on the pool and on a pinned
 // connection.
 type conn struct {
 	*sqladapter.Pool
-	gdb *gosqlite.DB // never modified, so Native and SQLDB may read it during a Close
+	gdb *gosqlite.DB      // never modified, so Native and SQLDB may read it during a Close
+	cfg sqladapter.Config // its localConfig
 
 	closeMu sync.Mutex  // serializes Close; guards the fields below
 	closing gosqlite.DB // gdb's copy, whose Close clears its fields as it releases them
 }
 
-func newConn(g *gosqlite.DB) *conn {
-	return &conn{Pool: sqladapter.NewPool(g.DB, localConfig), gdb: g, closing: *g}
+func newConn(g *gosqlite.DB, zone textZone) *conn {
+	cfg := localConfig(zone)
+	return &conn{Pool: sqladapter.NewPool(g.DB, cfg), gdb: g, cfg: cfg, closing: *g}
 }
 
-// localConfig adapts a database opened in-process: a ReadOnly transaction
-// begins through beginLocal, and every time.Time argument is bound in UTC (see
-// Open).
-var localConfig sqladapter.Config
-
-func init() {
-	// Assigned here, not in the declaration, because beginLocal refers back to
-	// localConfig.
-	localConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Begin: beginLocal, Args: bindTimes, Native: sqladapter.KeepMarks, Ended: txEnded, Volatile: inMemory}
+// localConfig adapts a database opened in-process, whose times in text are in zone: a
+// ReadOnly transaction begins through beginLocal, and every time.Time argument is bound in
+// UTC (see Open).
+func localConfig(zone textZone) sqladapter.Config {
+	cfg := sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Args: bindTimes, HoldsTime: holdsTime, TextTime: zone.read, Native: sqladapter.KeepMarks, Ended: txEnded, Volatile: inMemory}
+	cfg.Begin = func(ctx context.Context, src sqladapter.TxBeginner, opts liteorm.TxOptions) (liteorm.Tx, error) {
+		return beginLocal(ctx, src, cfg, opts)
+	}
+	return cfg
 }
 
 // inMemory reports whether the main database of sc has no file, or that can't be told.
@@ -514,22 +517,29 @@ func txEnded(ctx context.Context, tx *sql.Tx) bool {
 // with a tz option) as text without a zone: the driver would write one into it.
 func bindTimes(args []any) []any { return sqladapter.UTCTimes(sqladapter.WallClockText(args)) }
 
+// holdsTime reports whether SQLite can store t as text that reads back and sorts as a time:
+// with a year of four digits.
+func holdsTime(t time.Time, _ typedarg.Arg) bool {
+	year := t.UTC().Year()
+	return year >= 0 && year <= 9999
+}
+
 // beginLocal begins a transaction on src, the pool or a pinned connection. A
 // ReadOnly transaction refuses writes (see beginReadOnly); on the pool it holds
 // one connection until it ends.
-func beginLocal(ctx context.Context, src sqladapter.TxBeginner, opts liteorm.TxOptions) (liteorm.Tx, error) {
+func beginLocal(ctx context.Context, src sqladapter.TxBeginner, cfg sqladapter.Config, opts liteorm.TxOptions) (liteorm.Tx, error) {
 	if !opts.ReadOnly {
-		return sqladapter.BeginTx(ctx, src, localConfig, opts)
+		return sqladapter.BeginTx(ctx, src, cfg, opts)
 	}
 	switch s := src.(type) {
 	case *sql.Conn:
-		return beginReadOnly(ctx, s, opts, false)
+		return beginReadOnly(ctx, s, cfg, opts, false)
 	case *sql.DB:
 		sc, err := s.Conn(ctx)
 		if err != nil {
 			return nil, normalizeError(err)
 		}
-		return beginReadOnly(ctx, sc, opts, true)
+		return beginReadOnly(ctx, sc, cfg, opts, true)
 	default:
 		return nil, fmt.Errorf("sqlite: read-only transaction on %T", src)
 	}

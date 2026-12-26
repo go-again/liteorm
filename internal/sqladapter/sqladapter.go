@@ -21,6 +21,7 @@ import (
 	"liteorm.org/internal/pinned"
 	"liteorm.org/internal/savepoint"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/typedarg"
 	"liteorm.org/internal/unsupported"
 )
 
@@ -57,11 +58,21 @@ type Config struct {
 	// depends on its place in the statement. Like Args, it must not modify the
 	// slice.
 	ArgsFor func(query string, args []any) []any
+	// HoldsTime, when set, reports whether a column of the database gives t back as it is
+	// written. An argument it reports false for is refused with
+	// liteorm.ErrInvalidArgument. mark has the marks of the argument, and t is its wall
+	// clock where it is marked as one.
+	HoldsTime func(t time.Time, mark typedarg.Arg) bool
 	// ReadTime, when set, returns the function that converts each time.Time read
 	// from a column of a database type, named as sql.ColumnType.DatabaseTypeName
 	// does, or nil to read the driver's value. It is asked once per column of a
 	// result.
 	ReadTime func(databaseType string) func(time.Time) time.Time
+	// TextTime, when set, returns the time a text holds, for a driver that returns a time
+	// as text where the database doesn't tell that it is one. It is asked when a text is
+	// to be read into a time.Time. wallClock says that the destination puts the date and
+	// time of day in a zone itself (typedarg.WallClockScanner).
+	TextTime func(text string, wallClock bool) (time.Time, bool)
 	// Native, when set, reports whether the driver binds a driver.Valuer by its
 	// Go type rather than by its Value alone, such as a type it declares a
 	// parameter type for. The driver gets such an argument as it is; any other
@@ -77,10 +88,15 @@ type Config struct {
 	// after every transaction begun with another level than IsoDefault, before
 	// any other statement can use the connection.
 	ResetIsolation string
-	// Ended reports whether the database has ended the transaction of tx itself, which
-	// database/sql doesn't notice. It is asked when a statement that ends a savepoint has
-	// failed, with a context that has not ended, and must leave a transaction that is
-	// there as it is. Nil never asks.
+	// OwnTxContext makes a transaction begin with a context that ends only after it. A
+	// backend sets it when its driver ends a transaction under the context it began with:
+	// a rollback under one that is done can leave the connection unusable, and the pool
+	// hands it to the next caller.
+	OwnTxContext bool
+	// Ended reports whether the database has ended the transaction of tx itself, or its
+	// connection is closed, which database/sql doesn't notice. It is asked when a statement
+	// that sets or ends a savepoint has failed, with a context that has not ended, and must
+	// leave a transaction that is there as it is. Nil never asks.
 	Ended func(ctx context.Context, tx *sql.Tx) bool
 }
 
@@ -129,11 +145,16 @@ func BeginTx(ctx context.Context, src TxBeginner, cfg Config, opts liteorm.TxOpt
 	if cfg.ResetIsolation != "" && opts.IsoLevel != liteorm.IsoDefault {
 		return beginIsolated(ctx, src, cfg, o)
 	}
+	if cfg.OwnTxContext && ctx.Done() != nil {
+		return beginOwn(ctx, src, &isolatedTx{cfg: cfg}, o)
+	}
 	tx, err := src.BeginTx(ctx, o)
 	if err != nil {
 		return nil, norm(err)
 	}
-	return newTxAdapter(tx, cfg), nil
+	t := newTxAdapter(tx, cfg)
+	t.begun = ctx
+	return t, nil
 }
 
 // sqlQuerier is the statement surface *sql.DB, *sql.Conn and *sql.Tx share.
@@ -151,18 +172,25 @@ type runner struct {
 	args     func([]any) []any
 	argsFor  func(string, []any) []any
 	native   func(driver.Valuer) bool
+	holds    func(time.Time, typedarg.Arg) bool
 	readTime func(string) func(time.Time) time.Time
+	textTime func(string, bool) (time.Time, bool)
 	feats    dialect.Feature
 }
 
 func newRunner(x sqlQuerier, cfg Config) runner {
-	return runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, readTime: cfg.ReadTime, feats: cfg.Dialect.Features()}
+	return runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, holds: cfg.HoldsTime, readTime: cfg.ReadTime, textTime: cfg.TextTime, feats: cfg.Dialect.Features()}
 }
 
 func (r runner) bind(query string, args []any) ([]any, error) {
 	args, err := invalidarg.Resolve(args, r.native)
 	if err != nil || len(args) == 0 {
 		return args, err
+	}
+	if r.holds != nil {
+		if err := refuseTimes(args, r.holds); err != nil {
+			return nil, err
+		}
 	}
 	if r.args != nil {
 		args = r.args(args)
@@ -173,6 +201,16 @@ func (r runner) bind(query string, args []any) ([]any, error) {
 	return args, nil
 }
 
+// failed returns the error of a statement under ctx. A driver may close the connection when
+// ctx ends and report that, if it sees it first; the error is the one of ctx then too.
+func (r runner) failed(ctx context.Context, err error) error {
+	err = r.norm(err)
+	if ended := ctx.Err(); ended != nil && errors.Is(err, driver.ErrBadConn) {
+		return fmt.Errorf("%w: %w", ended, err)
+	}
+	return err
+}
+
 func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
 	args, err := r.bind(query, args)
 	if err != nil {
@@ -180,9 +218,9 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	}
 	rows, err := r.x.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, r.norm(err)
+		return nil, r.failed(ctx, err)
 	}
-	return &rowsAdapter{rows: rows, norm: r.norm, readTime: r.readTime}, nil
+	return &rowsAdapter{rows: rows, norm: r.norm, readTime: r.readTime, textTime: r.textTime}, nil
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
@@ -192,7 +230,7 @@ func (r runner) ExecContext(ctx context.Context, query string, args ...any) (lit
 	}
 	res, err := r.x.ExecContext(ctx, query, args...)
 	if err != nil {
-		return nil, r.norm(err)
+		return nil, r.failed(ctx, err)
 	}
 	if sqlgen.Blank(query, r.feats) {
 		res = driver.RowsAffected(0) // a driver may have no result for no statement, and then res panics
@@ -427,6 +465,9 @@ type rowsAdapter struct {
 	readTime func(string) func(time.Time) time.Time // Config.ReadTime
 	times    timeColumns                            // what readTime returned for these rows
 	guards   scanGuards
+
+	textTime  func(string, bool) (time.Time, bool) // Config.TextTime
+	textTimes bool                                 // these rows have a time in text
 }
 
 func (r *rowsAdapter) Next() bool                 { return r.rows.Next() }
@@ -514,17 +555,21 @@ func (q txQuerier) Begin(ctx context.Context) (liteorm.Tx, error) {
 	n := q.saves.Next()
 	name := fmt.Sprintf("liteorm_sp_%d", n)
 	if _, err := q.tx.ExecContext(ctx, saveSavepointSQL(q.d, name)); err != nil {
-		return nil, q.norm(err)
+		return nil, q.lost(ctx, err)
 	}
 	q.saves.Push(n)
 	q.n = n
 	return &savepointTx{txQuerier: q, name: name}, nil
 }
 
-type txAdapter struct{ txQuerier }
+type txAdapter struct {
+	txQuerier
+	begun    context.Context // the context it began with, nil for one that other code began
+	finished bool            // Commit or Rollback has run
+}
 
 func newTxAdapter(tx *sql.Tx, cfg Config) *txAdapter {
-	return &txAdapter{txQuerier{
+	return &txAdapter{txQuerier: txQuerier{
 		runner: newRunner(tx, cfg),
 		tx:     tx,
 		d:      cfg.Dialect,
@@ -533,7 +578,17 @@ func newTxAdapter(tx *sql.Tx, cfg Config) *txAdapter {
 	}}
 }
 
-func (t *txAdapter) Commit(context.Context) error   { return t.end(t.tx.Commit) }
+// Commit commits the transaction. database/sql rolls it back as soon as the context it began
+// with ends, and from then on says only that it is done; the error names the context's too.
+func (t *txAdapter) Commit(context.Context) error {
+	cut := !t.finished && t.saves.Check(0) == nil
+	err := t.end(t.tx.Commit)
+	if cut && t.begun != nil && t.begun.Err() != nil && errors.Is(err, sql.ErrTxDone) {
+		return fmt.Errorf("%w: %w", t.begun.Err(), err)
+	}
+	return err
+}
+
 func (t *txAdapter) Rollback(context.Context) error { return t.end(t.tx.Rollback) }
 
 // end runs finish, the Commit or Rollback of t.tx. A transaction the database has ended
@@ -543,6 +598,7 @@ func (t *txAdapter) end(finish func() error) error {
 		_ = t.tx.Rollback()
 		return err
 	}
+	t.finished = true
 	return t.norm(finish())
 }
 
@@ -596,15 +652,15 @@ func done(tx *sql.Tx) error {
 	return nil
 }
 
-// lost returns err, the error of a statement that ends the savepoint. When the statement
-// failed because the database has ended the whole transaction, no other one is sent on it,
+// lost returns err, the error of a statement that sets or ends a savepoint under ctx. When
+// the statement failed because the whole transaction is gone, no other one is sent on it,
 // and the error says so.
-func (s *savepointTx) lost(ctx context.Context, err error) error {
-	err = s.norm(err)
-	if s.ended == nil || !s.ended(context.WithoutCancel(ctx), s.tx) {
+func (q txQuerier) lost(ctx context.Context, err error) error {
+	err = q.failed(ctx, err)
+	if q.ended == nil || !q.ended(context.WithoutCancel(ctx), q.tx) {
 		return err
 	}
-	return s.saves.Lose(liteorm.ErrTransactionLost, err)
+	return q.saves.Lose(liteorm.ErrTransactionLost, err)
 }
 
 // Savepoint statements: the dialect's own ([dialect.Savepointer], e.g. T-SQL's

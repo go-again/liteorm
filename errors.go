@@ -72,11 +72,13 @@ var (
 // ErrTransactionLost is matched by the error of every statement in a transaction, and of
 // its Commit, after the database has ended it without being told to, and by the error of
 // the nested transaction that found out. That happens on SQLite when the context of a
-// write ends while it runs, on MySQL with a deadlock, and wherever a statement such as a
-// CREATE TABLE on MySQL commits by itself. The error wraps the one that led to it, so
-// IsRetryable is true after a deadlock. No statement is sent any more, since it would run
-// on its own and be stored whatever becomes of the rest: return the error and begin the
-// work again. It is found when a nested transaction ends; it matches sql.ErrTxDone too.
+// write ends while it runs, on MySQL with a deadlock, wherever a statement such as a
+// CREATE TABLE on MySQL commits by itself, and when the connection is closed, as the
+// drivers for Postgres and MySQL do when the context of a statement ends while it runs. The
+// error wraps the one that led to it, so IsRetryable is true after a deadlock. No statement
+// is sent any more, since it would run on its own and be stored whatever becomes of the
+// rest: return the error and begin the work again. It is found when a nested transaction
+// begins or ends; it matches sql.ErrTxDone too.
 var ErrTransactionLost = fmt.Errorf("liteorm: the database has ended the transaction itself: %w", sql.ErrTxDone)
 
 // ErrInvalidArgument is wrapped by the error for a bind argument the databases
@@ -85,7 +87,8 @@ var ErrTransactionLost = fmt.Errorf("liteorm: the database has ended the transac
 // column the value is for, so nothing runs; without the check one database would
 // store it, another store NULL and a third fail. The value may be a pointer, a
 // named type or a driver.Valuer; the elements of a slice bound as one argument
-// are not checked. Bind a larger integer as a string to a column that holds it.
+// are not checked. A time in a year that SQL Server or SQLite can't store is refused there
+// too, where the driver would change it. Bind a larger integer as a string to a column that holds it.
 var ErrInvalidArgument = invalidarg.Err
 
 // ErrUnsupported is matched by every error that reports an operation the

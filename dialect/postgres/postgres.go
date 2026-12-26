@@ -503,22 +503,36 @@ func (t *txAdapter) Begin(ctx context.Context) (liteorm.Tx, error) {
 	if err := t.saves.Check(t.n); err != nil {
 		return nil, err
 	}
+	conn := t.tx.Conn()
 	inner, err := t.tx.Begin(ctx)
 	if err != nil {
-		return nil, normalizeError(err)
+		return nil, t.lost(ctx, conn, normalizeError(err))
 	}
 	n := t.saves.Next()
 	t.saves.Push(n)
 	return &txAdapter{runner: runner{x: inner}, tx: inner, saves: t.saves, n: n}, nil
 }
 
-func (t *txAdapter) Commit(ctx context.Context) error   { return t.end(ctx, t.tx.Commit) }
+// Commit commits the transaction. pgx closes the connection when a context ends while a
+// statement runs, and says only that from then on; the error names the end of ctx too.
+func (t *txAdapter) Commit(ctx context.Context) error {
+	err := t.end(ctx, t.tx.Commit)
+	ended := ctx.Err()
+	if err == nil || ended == nil || errors.Is(err, ended) || errors.Is(err, sql.ErrTxDone) {
+		return err
+	}
+	if _, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ended, err)
+}
+
 func (t *txAdapter) Rollback(ctx context.Context) error { return t.end(ctx, t.tx.Rollback) }
 
 // end runs finish, the Commit or Rollback of t.tx. pgx closes a savepoint even
 // when its statement fails, so the savepoint ends either way. A savepoint that fails to
 // end may do so because the transaction is gone, as after a COMMIT in a statement of the
-// caller's; no other statement is sent on it then.
+// caller's (see lost).
 func (t *txAdapter) end(ctx context.Context, finish func(context.Context) error) error {
 	if err := t.saves.Check(t.n); err != nil {
 		if t.n == 0 { // the transaction is lost, but its connection goes back to the pool
@@ -528,14 +542,27 @@ func (t *txAdapter) end(ctx context.Context, finish func(context.Context) error)
 	}
 	conn := t.tx.Conn()
 	err := normalizeError(finish(ctx))
+	if err != nil && t.n != 0 {
+		err = t.lost(ctx, conn, err)
+	}
 	t.saves.End(t.n)
+	return err
+}
+
+// lost returns err, the error of a statement that sets or ends a savepoint on conn. When
+// there is no transaction on conn any more, or conn is closed, no other statement is sent,
+// and the error says so.
+func (t *txAdapter) lost(ctx context.Context, conn *pgx.Conn, err error) error {
 	if errors.Is(err, sql.ErrTxDone) {
 		return err // ended through its pgx.Tx, whose connection may be in other use by now
 	}
-	if err != nil && t.n != 0 && !conn.IsClosed() && conn.PgConn().TxStatus() == 'I' {
-		return t.saves.Lose(liteorm.ErrTransactionLost, err)
+	if !conn.IsClosed() && conn.PgConn().TxStatus() != 'I' {
+		return err
 	}
-	return err
+	if ended := ctx.Err(); ended != nil && !errors.Is(err, ended) {
+		err = fmt.Errorf("%w: %w", ended, err)
+	}
+	return t.saves.Lose(liteorm.ErrTransactionLost, err)
 }
 
 // copySource shims a liteorm.RowSource to pgx.CopyFromSource, resolving or

@@ -130,7 +130,7 @@ reuse := Post{Title: "Iterators are nice", Slug: "iterators-are-nice"}
 err := posts.Create(ctx, &reuse)
 ```
 
-An `Upsert` on such a unique column (or on the exact columns of a composite `uniqueindex`) targets the same live rows: it updates the live row holding the value, and when only a soft-deleted row holds it, it inserts a new live row and leaves the deleted one alone. On SQLite and Postgres it renders the conflict target as `ON CONFLICT (slug) WHERE deleted_at IS NULL`, the form those databases need to match a partial index; on SQL Server the `MERGE` matches live rows only. See [upsert](query-writing.md#upsert).
+An `Upsert` on such a unique column (or on the exact columns of a composite `uniqueindex`) targets the same live rows: it updates the live row holding the value, and when only a soft-deleted row holds it, it inserts a new live row and leaves the deleted one alone. On SQLite and Postgres it renders the conflict target as `ON CONFLICT (slug) WHERE deleted_at IS NULL`, the form those databases need to match a partial index; on SQL Server the `MERGE` matches live rows only. A row you upsert with its soft-delete field set is a deleted one, so it conflicts with none of them and is inserted. See [upsert](query-writing.md#upsert).
 
 ```go
 err := posts.Upsert(ctx, &Post{Title: "Iterators, revisited", Slug: "iterators-are-nice"}, query.OnConflict("slug").DoUpdate("title"))

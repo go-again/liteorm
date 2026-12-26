@@ -92,23 +92,26 @@ func newPool(db *sql.DB) *pool {
 		Normalize:      normalizeError,
 		Check:          checkTx,
 		ArgsFor:        z.bind,
+		HoldsTime:      z.holds,
 		ReadTime:       z.readTime,
 		Native:         nativeValuer,
 		ResetIsolation: resetIsolation,
+		OwnTxContext:   true,
 		Ended:          txEnded,
 	})}
 }
 
 // txEnded reports whether tx has no transaction any more: the server rolls one back itself
 // when it picks it to break a deadlock, and for most errors under XACT_ABORT. The driver
-// refuses the statements of such a transaction with an error of its own, numbered 0.
+// refuses the statements of such a transaction with an error of its own, numbered 0. A
+// closed connection has none either.
 func txEnded(ctx context.Context, tx *sql.Tx) bool {
 	var open int
 	err := tx.QueryRowContext(ctx, "SELECT @@TRANCOUNT").Scan(&open)
 	if refused, ok := errors.AsType[mssqldriver.Error](err); ok {
 		return refused.Number == 0
 	}
-	return err == nil && open == 0
+	return err == nil && open == 0 || errors.Is(err, driver.ErrBadConn)
 }
 
 // nativeValuer reports whether the driver declares a parameter of v's own SQL
@@ -162,7 +165,8 @@ func SQLDB(sess liteorm.Session) (*sql.DB, bool) {
 const (
 	errUniqueConstraint   = 2627 // PRIMARY KEY or UNIQUE constraint
 	errUniqueIndex        = 2601
-	errNotNull            = 515 // cannot insert NULL
+	errUniqueBuild        = 1505 // CREATE UNIQUE INDEX over rows that share a value
+	errNotNull            = 515  // cannot insert NULL
 	errDeadlockVictim     = 1205
 	errSnapshotUpdate     = 3960 // snapshot transaction aborted: a concurrent update of the same row
 	errSnapshotDDL        = 3961 // snapshot transaction aborted: concurrent DDL on a table it reads
@@ -183,6 +187,7 @@ const (
 var sentinelByNumber = map[int32]error{
 	errUniqueConstraint: liteorm.ErrUnique,
 	errUniqueIndex:      liteorm.ErrUnique,
+	errUniqueBuild:      liteorm.ErrUnique,
 	errNotNull:          liteorm.ErrNotNull,
 	errDeadlockVictim:   liteorm.ErrDeadlock,
 	errSnapshotUpdate:   liteorm.ErrSerialization,

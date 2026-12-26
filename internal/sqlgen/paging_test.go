@@ -80,8 +80,8 @@ func TestConflictSoftDeleteColumn(t *testing.T) {
 		{"postgres", ins, Postgres, ` ON CONFLICT ("email") WHERE "deleted_at" IS NULL DO UPDATE SET "name" = EXCLUDED."name"`},
 		{"postgres do nothing", nothing, Postgres, ` ON CONFLICT ("email") WHERE "deleted_at" IS NULL DO NOTHING`},
 		{"mysql", ins, MySQL, " ON DUPLICATE KEY UPDATE `name` = VALUES(`name`)"},
-		{"mssql", ins, MSSQL, ` ON tgt.[email] = src.[email] AND tgt.[deleted_at] IS NULL WHEN MATCHED THEN UPDATE SET tgt.[name] = src.[name]`},
-		{"mssql do nothing", nothing, MSSQL, ` ON tgt.[email] = src.[email] AND tgt.[deleted_at] IS NULL WHEN NOT MATCHED`},
+		{"mssql", ins, MSSQL, ` ON tgt.[email] = src.[email] AND tgt.[deleted_at] IS NULL AND src.[deleted_at] IS NULL WHEN MATCHED THEN UPDATE SET tgt.[name] = src.[name]`},
+		{"mssql do nothing", nothing, MSSQL, ` ON tgt.[email] = src.[email] AND tgt.[deleted_at] IS NULL AND src.[deleted_at] IS NULL WHEN NOT MATCHED`},
 	}
 	for _, c := range cases {
 		q, _, err := c.ins.Build(c.d)

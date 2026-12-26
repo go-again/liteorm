@@ -50,7 +50,7 @@ var errRemoteReadOnly = unsupported.Mark(errors.New("sqlite: read-only transacti
 
 // remoteConfig adapts a remote session: its transactions begin as database/sql
 // ones, after checkRemoteTx, and times are bound as on a local database.
-var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Check: checkRemoteTx, Args: bindTimes, Native: sqladapter.KeepMarks, Ended: txEnded, Volatile: inMemory}
+var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Check: checkRemoteTx, Args: bindTimes, HoldsTime: holdsTime, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: txEnded, Volatile: inMemory}
 
 // checkRemoteTx refuses transaction options a remote session cannot honour.
 func checkRemoteTx(o liteorm.TxOptions) error {

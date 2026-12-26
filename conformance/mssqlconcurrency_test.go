@@ -35,6 +35,18 @@ func openMSSQL(t *testing.T) *liteorm.DB {
 // database is dropped when the test ends. It skips without a DSN.
 func openMSSQLSnapshot(t *testing.T, allow bool, opts ...liteorm.Option) *liteorm.DB {
 	t.Helper()
+	setting := "OFF"
+	if allow {
+		setting = "ON"
+	}
+	return openMSSQLScratch(t, "snapshot_"+strings.ToLower(setting), "", "SET ALLOW_SNAPSHOT_ISOLATION "+setting, opts...)
+}
+
+// openMSSQLScratch creates a database next to the one LITEORM_MSSQL_DSN names, as
+// the clauses of its CREATE DATABASE and ALTER DATABASE say, and opens it. The
+// database is dropped when the test ends. It skips without a DSN.
+func openMSSQLScratch(t *testing.T, suffix, create, alter string, opts ...liteorm.Option) *liteorm.DB {
+	t.Helper()
 	admin := openMSSQL(t)
 	dsn, err := url.Parse(os.Getenv("LITEORM_MSSQL_DSN"))
 	if err != nil || dsn.Scheme != "sqlserver" {
@@ -44,13 +56,12 @@ func openMSSQLSnapshot(t *testing.T, allow bool, opts ...liteorm.Option) *liteor
 	if err := admin.QueryRowContext(t.Context(), "SELECT DB_NAME()").Scan(&name); err != nil {
 		t.Fatal(err)
 	}
-	setting := "OFF"
-	if allow {
-		setting = "ON"
-	}
-	name += "_snapshot_" + strings.ToLower(setting)
+	name += "_" + suffix
 	drop := "IF DB_ID('" + name + "') IS NOT NULL DROP DATABASE [" + name + "]"
-	execAll(t, admin, drop, "CREATE DATABASE ["+name+"]", "ALTER DATABASE ["+name+"] SET ALLOW_SNAPSHOT_ISOLATION "+setting)
+	execAll(t, admin, drop, "CREATE DATABASE ["+name+"] "+create)
+	if alter != "" {
+		execAll(t, admin, "ALTER DATABASE ["+name+"] "+alter)
+	}
 	t.Cleanup(func() {
 		if _, err := admin.ExecContext(context.Background(), drop); err != nil {
 			t.Errorf("drop the scratch database: %v", err)

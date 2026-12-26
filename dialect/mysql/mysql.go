@@ -9,6 +9,7 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"errors"
 	"strings"
 	"sync"
@@ -109,10 +110,12 @@ func OpenConfig(ctx context.Context, cfg *driver.Config, opts ...liteorm.Option)
 
 // txEnded reports whether tx has no transaction any more: the server rolls one back
 // itself when it picks it to break a deadlock, and commits it before a statement such as
-// CREATE TABLE. A savepoint then lasts no longer than the statement that sets it.
+// CREATE TABLE. A savepoint then lasts no longer than the statement that sets it. The
+// driver closes the connection when a context ends while a statement runs, and the server
+// rolls the transaction back then too.
 func txEnded(ctx context.Context, tx *sql.Tx) bool {
 	if _, err := tx.ExecContext(ctx, "SAVEPOINT liteorm_probe"); err != nil {
-		return false
+		return errors.Is(err, sqldriver.ErrBadConn)
 	}
 	_, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT liteorm_probe")
 	noSavepoint, ok := errors.AsType[*driver.MySQLError](err)

@@ -21,7 +21,7 @@ All of them live in the core package, `liteorm.org` (imported as `liteorm`):
 | `liteorm.ErrReadOnly` | a write in a read-only transaction or database (not retryable) |
 | `liteorm.ErrPermission` | the connected user is not allowed to do what the statement asks (not retryable) |
 | `liteorm.ErrAuth` | the server refused the login (not retryable) |
-| `liteorm.ErrInvalidArgument` | a bind argument the databases disagree on: an unsigned integer above `math.MaxInt64`, or a floating-point NaN or infinity |
+| `liteorm.ErrInvalidArgument` | a bind argument the databases disagree on: an unsigned integer above `math.MaxInt64`, a floating-point NaN or infinity, or a time in a year the database doesn't store |
 | `liteorm.ErrManagedTransaction` | `Commit` or `Rollback` on the transaction that `Transaction` or `TransactionRetry` (or its `Value` form) passed to your function, which the helper ends itself |
 | `liteorm.ErrUnsupported` | the backend or the dialect cannot perform the operation (matched by the three below and by LiteORM's errors for a feature the backend or dialect lacks) |
 | `liteorm.ErrNoTransactions` | `Begin`, `BeginTx`, `Transaction` or `TransactionRetry` on a backend that does not support transactions |
@@ -43,11 +43,13 @@ if errors.Is(err, liteorm.ErrUnsupported) {
 
 `ErrInvalidArgument` is refused before any SQL runs too, on every backend. A `uint64` (or `uint`) above `math.MaxInt64` doesn't fit the `BIGINT` its field maps to, and a NaN or an infinity is stored by one database, turned into NULL by another and refused by a third, so LiteORM refuses them everywhere, in writes and filters alike, whatever the column's type; inside a Postgres transaction the refusal doesn't abort the transaction. The check sees through pointers, named types and `driver.Valuer`s such as `sql.NullFloat64`; it doesn't look inside a slice bound as one argument, such as a Postgres array. The message names the argument's position (or the column, in a bulk insert), never its value. Use a nullable field for a missing measurement, and a string field on a `NUMERIC` or `BIGINT UNSIGNED` column for a larger integer.
 
+Two databases have a rule for times as well. SQL Server stores the years 1 to 9999, and its driver would move any other time into them, so writing one is refused. A time of day read with `time.Parse` is in the year 0: a field tagged `type:time` stores it. SQLite keeps times as text, which neither reads back nor sorts with a year before 0 or after 9999, so such a time is refused in writes and in filters.
+
 Not every backend can produce every sentinel. Test for the ones relevant to your code; an unrecognized error passes through unchanged so you can still inspect it. This is what each backend's native error maps to:
 
 | Sentinel | SQLite | Postgres | MySQL | SQL Server |
 |---|---|---|---|---|
-| `ErrUnique` | `SQLITE_CONSTRAINT_UNIQUE`, `_PRIMARYKEY`, `_ROWID` | `23505` | `1062` | `2627`, `2601` |
+| `ErrUnique` | `SQLITE_CONSTRAINT_UNIQUE`, `_PRIMARYKEY`, `_ROWID` | `23505` | `1062` | `2627`, `2601`, `1505` |
 | `ErrForeignKey` | `SQLITE_CONSTRAINT_FOREIGNKEY` | `23503` | `1452`, `1451` | `547` (a FOREIGN KEY or REFERENCE conflict) |
 | `ErrNotNull` | `SQLITE_CONSTRAINT_NOTNULL` | `23502` | `1048`, `1364` | `515` |
 | `ErrCheck` | `SQLITE_CONSTRAINT_CHECK` | `23514` | `3819`, MariaDB `4025` | `547` (a CHECK conflict) |
@@ -81,7 +83,7 @@ Using a handle after its end is an error on every backend, testable with the sta
 | Handle | Error |
 |---|---|
 | a transaction or savepoint after `Commit` or `Rollback`, or a savepoint that ended with an older one (see [savepoints](transactions.md#nested-transactions-are-savepoints)) | matches `sql.ErrTxDone` |
-| a transaction the database has [ended itself](transactions.md#when-the-database-ends-the-transaction), once a nested one found out | matches `liteorm.ErrTransactionLost` and `sql.ErrTxDone`, and wraps the error that led to it |
+| a transaction the database has [ended itself](transactions.md#when-the-database-ends-the-transaction), or whose connection is closed, once a nested one found out | matches `liteorm.ErrTransactionLost` and `sql.ErrTxDone`, and wraps the error that led to it |
 | the pinned `*liteorm.DB` of `DB.RunPinned` after the callback returned | matches `sql.ErrConnDone` |
 | the handle of `sqlite.Pin` or `sqlite.PinConn` after its `release` | matches `sql.ErrConnDone` |
 | a Postgres `Listener` after `Close` | `postgres.ErrListenerClosed` |

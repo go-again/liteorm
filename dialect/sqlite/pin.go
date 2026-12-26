@@ -21,7 +21,7 @@ var (
 // function that releases sc. release first ends the rows and transactions still
 // open on the bound DB, because sql.Conn.Close waits for them.
 func pin(ctx context.Context, sc *sql.Conn, parent *liteorm.DB) (bound *liteorm.DB, release func() error) {
-	c := &pinnedConn{Conn: sqladapter.NewConn(sc, localConfig), scope: pinned.NewScope()}
+	c := &pinnedConn{Conn: sqladapter.NewConn(sc, parent.Querier().(*conn).cfg), scope: pinned.NewScope()}
 	release = func() error {
 		var left error
 		if c.scope.End(ctx) != nil {

@@ -131,7 +131,7 @@ Nothing checks the claim, and a wrong one makes rows impossible to find. An encr
 
 ## Coming from gorm
 
-LiteORM reads gorm's `serializer:` tag key as an alias for `codec:`, and the built-in names (`json`, `gob`, `unixtime`) match gorm's serializers — so a `gorm:"serializer:json"` field works unchanged, no tag rewrite required. gorm has no `text` serializer: an app that registered one of its own for `MarshalText` types can drop it for `codec:text` or keep the tag, if its serializer stored the same text.
+LiteORM reads gorm's `serializer:` tag key as an alias for `codec:`, and `json` and `gob` store what gorm's serializers of those names store — so a `gorm:"serializer:json"` field works unchanged, no tag rewrite required. `unixtime` works the other way round: gorm's keeps an integer field in a time column, LiteORM's a `time.Time` field in an integer column. A field gorm wrote with `serializer:unixtime`, an `int64` say, is therefore an error of the schema, before any SQL runs. Make it a `time.Time` without a serializer, which reads and writes the same column; keep `unixtime` only for a column that holds integers. gorm has no `text` serializer: an app that registered one of its own for `MarshalText` types can drop it for `codec:text` or keep the tag, if its serializer stored the same text.
 
 ```go
 type Post struct {

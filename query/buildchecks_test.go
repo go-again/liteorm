@@ -269,7 +269,7 @@ func TestUpsertLiveRowsConflict(t *testing.T) {
 	}{
 		{sqlgen.SQLite, []string{"email"}, `ON CONFLICT ("email") WHERE "deleted_at" IS NULL DO UPDATE SET "name" = EXCLUDED."name"`},
 		{sqlgen.SQLite, []string{"name"}, `ON CONFLICT ("name") DO UPDATE`},
-		{sqlgen.MSSQL, []string{"email"}, `ON tgt.[email] = src.[email] AND tgt.[deleted_at] IS NULL WHEN MATCHED`},
+		{sqlgen.MSSQL, []string{"email"}, `ON tgt.[email] = src.[email] AND tgt.[deleted_at] IS NULL AND src.[deleted_at] IS NULL WHEN MATCHED`},
 	} {
 		f := &fakeSession{d: c.d}
 		if err := NewRepo[sdMember](f).Upsert(ctx, &sdMember{Email: "a", Name: "n"}, OnConflict(c.cols...).DoUpdate("name")); err != nil {
