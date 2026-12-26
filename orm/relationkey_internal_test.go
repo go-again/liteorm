@@ -70,3 +70,38 @@ func TestRelationKey(t *testing.T) {
 		t.Error("[]int: want a not-comparable error")
 	}
 }
+
+// byteID binds as bytes in an order of its own, and has a text.
+type byteID [16]byte
+
+func (id byteID) Value() (driver.Value, error) { return id[:], nil }
+
+func (byteID) MarshalText() ([]byte, error) {
+	return []byte("B0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"), nil
+}
+
+// TestUUIDKey: the forms of one id are the same key, and what is no id's text keeps the key
+// that relationKey gives it.
+func TestUUIDKey(t *testing.T) {
+	const id = "b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+	upper := "B0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"
+	binary := byteID{1}
+	for name, c := range map[string]struct {
+		in   reflect.Value
+		want any
+	}{
+		"lower case":  {reflect.ValueOf(id), id},
+		"upper case":  {reflect.ValueOf(upper), id},
+		"*string":     {reflect.ValueOf(&upper), id},
+		"NullString":  {reflect.ValueOf(sql.NullString{String: upper, Valid: true}), id},
+		"16 bytes":    {reflect.ValueOf(binary), id},
+		"*byteID":     {reflect.ValueOf(&binary), id},
+		"nil *byteID": {reflect.ValueOf((*byteID)(nil)), nil},
+		"[]byte":      {reflect.ValueOf([]byte("0123456789abcdeF")), "0123456789abcdeF"},
+		"other text":  {reflect.ValueOf("A"), "A"},
+	} {
+		if got, err := uuidKey(c.in); err != nil || got != c.want {
+			t.Errorf("%s: uuidKey = %#v, %v; want %#v", name, got, err, c.want)
+		}
+	}
+}
