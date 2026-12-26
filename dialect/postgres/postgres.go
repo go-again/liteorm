@@ -559,14 +559,28 @@ func (t *txAdapter) Begin(ctx context.Context) (liteorm.Tx, error) {
 	return &txAdapter{runner: runner{x: inner, open: t.open, owner: t.owner}, tx: inner, saves: t.saves, n: n}, nil
 }
 
-// Commit commits the transaction.
+// Commit commits the transaction. When ctx has ended, nothing is stored. When it ends once
+// the COMMIT is on its way, the call waits for the server's answer all the same: the server
+// would most likely store the work, and the error would say that it didn't. A savepoint is
+// released on ctx.
 func (t *txAdapter) Commit(ctx context.Context) error {
 	if t.n != 0 {
 		if err := cmp.Or(t.saves.Check(t.n), t.open.Check()); err != nil {
 			return err
 		}
+		return withContextError(ctx, t.end(ctx, t.tx.Commit))
 	}
-	return withContextError(ctx, t.end(ctx, t.tx.Commit))
+	sent := false
+	err := t.end(ctx, func(ctx context.Context) error {
+		if sent = ctx.Err() == nil; sent {
+			ctx = context.WithoutCancel(ctx)
+		}
+		return t.tx.Commit(ctx)
+	})
+	if sent { // the end of ctx since then is not why it failed
+		return err
+	}
+	return withContextError(ctx, err)
 }
 
 // Rollback of a savepoint closes the rows that are open first: the server takes no
