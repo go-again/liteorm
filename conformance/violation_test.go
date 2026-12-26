@@ -291,7 +291,7 @@ func TestExclusionViolation(t *testing.T) {
 		}
 		err := book(3, 4, 6)
 		want := liteorm.Violation{Table: "vio_bookings", Constraint: "vio_free"}
-		if got, ok := liteorm.ViolationOf(err); !ok || !errors.Is(err, liteorm.ErrExclusion) || errors.Is(err, liteorm.ErrUnique) || !reflect.DeepEqual(got, want) {
+		if got, ok := liteorm.ViolationOf(err); !ok || !liteorm.IsExclusionViolation(err) || errors.Is(err, liteorm.ErrUnique) || !reflect.DeepEqual(got, want) {
 			t.Errorf("%+v, %v; want %+v and ErrExclusion (%v)", got, ok, want, err)
 		}
 	}

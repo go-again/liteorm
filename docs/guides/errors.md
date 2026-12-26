@@ -94,7 +94,7 @@ Using a handle after its end is an error on every backend, testable with the sta
 
 ## Classifier helpers
 
-For the common checks there are one-line predicates over the sentinels, so you can skip spelling out `errors.Is`: `liteorm.IsUniqueViolation(err)`, `IsForeignKeyViolation`, `IsNotNullViolation`, `IsCheckViolation`, `IsNoRows`, and `IsRetryable` (true for a deadlock, a serialization failure or a lock timeout). Each matches anywhere in the wrapped error chain and is exactly equivalent to the corresponding `errors.Is`.
+For the common checks there are one-line predicates over the sentinels, so you can skip spelling out `errors.Is`: `liteorm.IsUniqueViolation(err)`, `IsForeignKeyViolation`, `IsNotNullViolation`, `IsCheckViolation`, `IsExclusionViolation`, `IsNoRows`, and `IsRetryable` (true for a deadlock, a serialization failure or a lock timeout). Each matches anywhere in the wrapped error chain and is exactly equivalent to the corresponding `errors.Is`.
 
 ## Detecting a unique-violation
 
@@ -117,7 +117,7 @@ An [exclusion constraint](https://www.postgresql.org/docs/current/ddl-constraint
 
 ```go
 err := repo.Create(ctx, &Booking{Room: 7, During: during})
-if errors.Is(err, liteorm.ErrExclusion) {
+if liteorm.IsExclusionViolation(err) {
 	return errRoomTaken
 }
 ```
