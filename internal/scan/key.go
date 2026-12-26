@@ -106,8 +106,8 @@ func refers(t reflect.Type) bool {
 		if t == reflect.TypeFor[time.Time]() {
 			return false
 		}
-		for i := range t.NumField() {
-			if refers(t.Field(i).Type) {
+		for f := range t.Fields() {
+			if refers(f.Type) {
 				return true
 			}
 		}
