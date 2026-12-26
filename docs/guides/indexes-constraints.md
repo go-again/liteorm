@@ -41,11 +41,10 @@ Age int `gorm:"column:age;check:age BETWEEN 0 AND 150"`
 
 A gorm check may name its constraint, as in `check:age_range,age BETWEEN 0 AND 150`: a first comma-separated part of letters, digits, `_` and `-` is the name, and the rest is the expression the column's `CHECK` carries; the constraint is declared unnamed on every backend.
 
-A default on a column that isn't text reaches the server as written, and the backends don't accept the same spellings. These work on all four:
+The default of a boolean field may be `true`, `t` or `1`, `false`, `f` or `0`, in any case and with or without quotes, and is stored as that value on every backend. A spelling that the server would refuse, or store as text, is written as its own: SQL Server gets `1` for `true`, Postgres `true` for `1`, and SQLite `1` for `'true'`. Any other default on a column that isn't text reaches the server as written, and the backends don't accept the same spellings. This works on all four:
 
 | Column | Write | Refused |
 | --- | --- | --- |
-| boolean | `default:'1'`, `default:'0'` | `default:true` by SQL Server, `default:1` by Postgres |
 | `time.Time` | `default:(CURRENT_TIMESTAMP)` | `default:CURRENT_TIMESTAMP` by MySQL, whose column is `DATETIME(6)` |
 
 The database applies a default only when an `INSERT` leaves the column out, and LiteORM writes every field. For a zero value to mean the default, add [`omitzero`](declaring-models.md#zero-values-and-defaults) (a `default:` in a gorm tag has it on). For a creation time that LiteORM itself writes, use [`autocreatetime`](declaring-models.md#timestamp-stamping) instead.

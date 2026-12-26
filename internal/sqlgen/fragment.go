@@ -162,12 +162,16 @@ func OpaqueLen(text string, i int, feats dialect.Feature) int {
 }
 
 // commentLen returns the length of the comment s starts with, 0 when it starts
-// with none: from -- (or # under FeatHashComment) to the end of the line, or from
+// with none: from -- (under FeatHashComment also from #, but from -- only before
+// whitespace) to the end of the line, or from
 // /* to */, counting nested ones under FeatNestedComment. A comment left open runs
 // to the end of s. One whose text the server runs is no comment.
 func commentLen(s string, feats dialect.Feature) int {
+	hash := feats.Has(dialect.FeatHashComment)
 	switch {
-	case strings.HasPrefix(s, "--"), s[0] == '#' && feats.Has(dialect.FeatHashComment):
+	case hash && len(s) > 2 && s[0] == '-' && s[2] > ' ':
+		return 0
+	case strings.HasPrefix(s, "--"), s[0] == '#' && hash:
 		if i := strings.IndexByte(s, '\n'); i >= 0 {
 			return i + 1
 		}

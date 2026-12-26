@@ -1411,10 +1411,15 @@ var bareDate = regexp.MustCompile(`^\d{4}-\d\d-\d\d([ T]\d\d:\d\d(:\d\d(\.\d+)?)
 // The literal of a text column without a limit is in parentheses where that is a type of
 // its own, since a server may give such a column no other default than an expression.
 // A bare date, or date and time, is quoted for a time column: as SQL it is a subtraction.
+// A spelling of true or false that would fail, or store something else, is written as one
+// the server takes.
 func defaultLiteral(f *Field, d dialect.Dialect) string {
 	v := f.Default
 	if t := strings.TrimSpace(v); goclass.Of(f.dialField.GoType) == goclass.Time && bareDate.MatchString(t) {
 		return "'" + t + "'"
+	}
+	if bd, ok := d.(boolDefaulter); ok && goclass.Of(f.dialField.GoType) == goclass.Bool {
+		return bd.BoolDefaultSQL(columnType(f, d), v)
 	}
 	if f.dialField.GoType != "string" || v != "" && v[0] == '(' || strings.EqualFold(strings.TrimSpace(v), "null") {
 		return v
@@ -1429,6 +1434,14 @@ func defaultLiteral(f *Field, d dialect.Dialect) string {
 		}
 	}
 	return v
+}
+
+// boolDefaulter is implemented by a dialect that doesn't take every spelling of true and
+// false as the default of a column, or stores something else.
+type boolDefaulter interface {
+	// BoolDefaultSQL returns the default v of a boolean field, whose column is a columnType,
+	// in a form that stores the truth value v spells, or v as it is when it spells none.
+	BoolDefaultSQL(columnType, v string) string
 }
 
 // declaredType returns the column type f declares on d, by its tag, else by its Go type

@@ -341,3 +341,20 @@ func TestLoadRejectsOrphanDownFile(t *testing.T) {
 		})
 	}
 }
+
+// TestLoadByteOrderMark: the mark an editor writes at the start of a file is no part of its
+// SQL, and a marker or a directive after it counts.
+func TestLoadByteOrderMark(t *testing.T) {
+	migs, err := Load(fstest.MapFS{
+		"1_plain.sql":      {Data: []byte("\ufeffCREATE TABLE a (x int);")},
+		"2_goose.sql":      {Data: []byte("\ufeff-- +goose Up\nSELECT 1;\n-- +goose Down\nSELECT 2;")},
+		"3_split.up.sql":   {Data: []byte("\ufeff-- liteorm:no-transaction\nSELECT 3;")},
+		"3_split.down.sql": {Data: []byte("\ufeff-- nothing to undo\n")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if migs[0].Up != "CREATE TABLE a (x int);" || strings.TrimSpace(migs[1].Up) != "SELECT 1;" || strings.TrimSpace(migs[1].Down) != "SELECT 2;" || !migs[2].UpNoTx || migs[2].Down != "" {
+		t.Errorf("%+v", migs)
+	}
+}

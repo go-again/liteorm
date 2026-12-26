@@ -129,7 +129,8 @@ func readMigrationFile(fsys fs.FS, file string) (migrationFile, error) {
 	if !ok {
 		return migrationFile{}, fmt.Errorf("migrate: unrecognized migration filename %q (want NNN_name.sql or NNN_name.up/down.sql)", file)
 	}
-	return migrationFile{file: file, content: string(content), version: ver, name: name, dir: dir}, nil
+	text := strings.TrimPrefix(string(content), "\ufeff") // the byte order mark some editors write
+	return migrationFile{file: file, content: text, version: ver, name: name, dir: dir}, nil
 }
 
 // addFile adds f to its version's migration: the direction a split file holds,

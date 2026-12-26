@@ -61,7 +61,9 @@
 // statement is sent with the block comments inside it, so an optimizer hint
 // (/*+ … */) reaches the server, and a MySQL executable comment (/*!40101 SET …
 // */) is SQL, even as a statement of its own; line comments, and comments
-// between statements, are dropped. On SQL Server a line holding only GO (in any
+// between statements, are dropped. On MySQL -- starts a comment only before a space
+// (x--1 is x - -1), but --note is read as one too, unless it follows an operand
+// without a space. On SQL Server a line holding only GO (in any
 // case) separates batches, as sqlcmd reads a script: a body with GO lines runs
 // batch by batch, each batch whole, so a CREATE PROCEDURE … AS body or a
 // variable declared earlier in the batch stays together (GO with a repeat count
