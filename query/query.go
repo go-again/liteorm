@@ -375,8 +375,8 @@ func renderPreds(t reflect.Type, base []sqlgen.Expr, preds []Predicate, table st
 // The dialect may be nil to skip the dialect checks (dialect-independent column
 // validation for subqueries).
 func checkPred(t reflect.Type, p Predicate, fields scan.Fields, d dialect.Dialect) error {
-	if p.err != nil {
-		return p.err
+	if err := p.problem(); err != nil {
+		return err
 	}
 	for _, c := range p.cols {
 		if !fields.Has(c) {

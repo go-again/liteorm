@@ -1,6 +1,7 @@
 package query
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -41,6 +42,15 @@ type Predicate struct {
 // fragmenter is a piece of SQL that is built for a dialect.
 type fragmenter interface {
 	fragment(d dialect.Dialect) (string, []any, error)
+}
+
+// problem is the error of a predicate that can't be rendered: the one it was made with, or
+// that it is the zero value, which is no condition.
+func (p Predicate) problem() error {
+	if p.err == nil && p.render == nil {
+		return errors.New("query: a Predicate without a condition (its zero value); use And() for one that is true for every row")
+	}
+	return p.err
 }
 
 // truthOn is the truth of p on d.
@@ -378,7 +388,7 @@ func Not(p Predicate) Predicate {
 		cols:  p.cols,
 		fits:  p.fits,
 		feat:  p.feat,
-		err:   p.err,
+		err:   p.problem(),
 		parts: p.parts,
 		truth: negatedTruth(p),
 	}
@@ -398,7 +408,7 @@ func combine(op string, ps []Predicate) Predicate {
 		fits = append(fits, p.fits...)
 		feat |= p.feat
 		if firstErr == nil {
-			firstErr = p.err
+			firstErr = p.problem()
 		}
 		parts = append(parts, p.parts...)
 	}
