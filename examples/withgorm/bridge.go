@@ -47,6 +47,10 @@ func lite(db *liteorm.DB, tx *gorm.DB) (*liteorm.BoundTx, error) {
 // GORM goes on using.
 type pgPool struct{ *sql.DB }
 
+// GetDBConn is what GORM's DB method returns. Leave the limits of that *sql.DB alone: the
+// connections belong to LiteORM's pool.
+func (p pgPool) GetDBConn() (*sql.DB, error) { return p.DB, nil }
+
 func (p pgPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
 	if opts != nil && *opts != (sql.TxOptions{}) {
 		return nil, fmt.Errorf("begin with %+v: map the options you use to pgx.TxOptions", *opts)
