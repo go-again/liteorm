@@ -204,18 +204,48 @@ func (r *typedKeyRows) Scan(dest ...any) error {
 	return err
 }
 
-// m2mLink resolves the join-table context for a many-to-many relation: the
-// relation, each side's key field, and the dialect.
-func m2mLink[P any, C any](sess liteorm.Session, field string) (rel *Relation, ownerField, targetField *Field, d dialect.Dialect, err error) {
-	ps, err := SchemaOf[P]()
+// linkEnds are the owner and the targets of many-to-many links, and their types. A nil one
+// is an invalid Value.
+type linkEnds struct {
+	p, c    reflect.Type
+	owner   reflect.Value
+	targets []reflect.Value
+}
+
+// linkEndsOf returns those of owner, a *P, and targets, a []*C.
+func linkEndsOf(owner, targets any) linkEnds {
+	o := reflect.ValueOf(owner)
+	return linkEnds{o.Type().Elem(), reflect.TypeOf(targets).Elem().Elem(), o.Elem(), structsOf(targets)}
+}
+
+// structsOf returns the structs that ptrs, a slice of pointers, point to, an invalid Value
+// for a nil one.
+func structsOf(ptrs any) []reflect.Value {
+	s := reflect.ValueOf(ptrs)
+	out := make([]reflect.Value, s.Len())
+	for i := range out {
+		out[i] = s.Index(i).Elem()
+	}
+	return out
+}
+
+// indexNil returns the index of the first of structs that is a nil one, or -1.
+func indexNil(structs []reflect.Value) int {
+	return slices.IndexFunc(structs, func(v reflect.Value) bool { return !v.IsValid() })
+}
+
+// m2mLink resolves the join-table context for a many-to-many relation of the type p to c:
+// the relation, each side's key field, and the dialect.
+func m2mLink(sess liteorm.Session, p, c reflect.Type, field string) (rel *Relation, ownerField, targetField *Field, d dialect.Dialect, err error) {
+	ps, err := schemaOf(p)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
 	rel, ok := ps.Relations[field]
 	if !ok || rel.Kind != RelManyToMany {
-		return nil, nil, nil, nil, fmt.Errorf("orm: %s has no many-to-many relation %q", reflect.TypeFor[P]().Name(), field)
+		return nil, nil, nil, nil, fmt.Errorf("orm: %s has no many-to-many relation %q", p.Name(), field)
 	}
-	cs, err := SchemaOf[C]()
+	cs, err := schemaOf(c)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -234,23 +264,27 @@ func m2mLink[P any, C any](sess liteorm.Session, field string) (rel *Relation, o
 // transaction, so a rejected link leaves none of them. On any other session, such
 // as a transaction, the enclosing transaction decides what a failure undoes.
 func Attach[P any, C any](ctx context.Context, sess liteorm.Session, field string, owner *P, targets ...*C) error {
-	rel, okField, tkField, d, err := m2mLink[P, C](sess, field)
+	return attach(ctx, sess, field, linkEndsOf(owner, targets))
+}
+
+func attach(ctx context.Context, sess liteorm.Session, field string, ends linkEnds) error {
+	rel, okField, tkField, d, err := m2mLink(sess, ends.p, ends.c, field)
 	if err != nil {
 		return err
 	}
-	if len(targets) == 0 {
+	if len(ends.targets) == 0 {
 		return nil
 	}
-	op := "Attach on " + reflect.TypeFor[P]().Name() + "." + field
-	ownerKey, err := linkOwnerKey(op, okField, owner)
+	op := "Attach on " + ends.p.Name() + "." + field
+	ownerKey, err := linkOwnerKey(op, okField, ends.p, ends.owner)
 	if err != nil {
 		return err
 	}
-	keys, err := linkKeys(op, tkField, targets)
+	keys, err := linkKeys(op, tkField, ends.c, ends.targets)
 	if err != nil {
 		return err
 	}
-	owners, keys, err := storedLink[P, C](d, rel, ownerKey, keys)
+	owners, keys, err := storedLink(d, rel, ends.p, ends.c, ownerKey, keys)
 	if err != nil {
 		return err
 	}
@@ -301,22 +335,26 @@ func insertLinks(ctx context.Context, sess liteorm.Session, rel *Relation, owner
 // position), is an error returned before any link is removed. More links than one
 // statement can bind are removed in one transaction on a *liteorm.DB.
 func Detach[P any, C any](ctx context.Context, sess liteorm.Session, field string, owner *P, targets ...*C) error {
-	rel, okField, tkField, d, err := m2mLink[P, C](sess, field)
+	return detach(ctx, sess, field, linkEndsOf(owner, targets))
+}
+
+func detach(ctx context.Context, sess liteorm.Session, field string, ends linkEnds) error {
+	rel, okField, tkField, d, err := m2mLink(sess, ends.p, ends.c, field)
 	if err != nil {
 		return err
 	}
-	op := "Detach on " + reflect.TypeFor[P]().Name() + "." + field
-	if owner == nil {
-		return nilOwner[P](op)
+	op := "Detach on " + ends.p.Name() + "." + field
+	if !ends.owner.IsValid() {
+		return nilOwner(op, ends.p)
 	}
-	if i := slices.Index(targets, nil); i >= 0 {
-		return nilTarget[C](op, i)
+	if i := indexNil(ends.targets); i >= 0 {
+		return nilTarget(op, i, ends.c)
 	}
-	keys := make([]any, len(targets))
-	for i, tgt := range targets {
-		keys[i] = reflect.ValueOf(tgt).Elem().FieldByIndex(tkField.Index).Interface()
+	keys := make([]any, len(ends.targets))
+	for i, tgt := range ends.targets {
+		keys[i] = tgt.FieldByIndex(tkField.Index).Interface()
 	}
-	owners, keys, err := storedLink[P, C](d, rel, reflect.ValueOf(owner).Elem().FieldByIndex(okField.Index).Interface(), keys)
+	owners, keys, err := storedLink(d, rel, ends.p, ends.c, ends.owner.FieldByIndex(okField.Index).Interface(), keys)
 	if err != nil {
 		return err
 	}
@@ -340,14 +378,14 @@ func Detach[P any, C any](ctx context.Context, sess liteorm.Session, field strin
 	})
 }
 
-// storedLink returns the keys of a link of the many-to-many relation rel as its join
-// table stores them, which is how the columns they reference do. It returns the owner's
-// key as a slice of one.
-func storedLink[P any, C any](d dialect.Dialect, rel *Relation, owner any, targets []any) (owners, keys []any, err error) {
-	if owners, err = scan.KeysOf(d, reflect.TypeFor[P](), rel.OwnerKey, []any{owner}); err != nil {
+// storedLink returns the keys of a link of rel, a many-to-many relation of the type p to c,
+// as its join table stores them, which is how the columns they reference do. It returns the
+// owner's key as a slice of one.
+func storedLink(d dialect.Dialect, rel *Relation, p, c reflect.Type, owner any, targets []any) (owners, keys []any, err error) {
+	if owners, err = scan.KeysOf(d, p, rel.OwnerKey, []any{owner}); err != nil {
 		return nil, nil, err
 	}
-	keys, err = scan.KeysOf(d, reflect.TypeFor[C](), rel.TargetKey, targets)
+	keys, err = scan.KeysOf(d, c, rel.TargetKey, targets)
 	return owners, keys, err
 }
 

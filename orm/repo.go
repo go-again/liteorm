@@ -62,8 +62,10 @@ func (r *repoCore) view(v *repoCore, change func(c *repoCore)) {
 // *query.SelectBuilder[T] of the model, since all of them have one underlying type.
 type builder = query.SelectBuilder[struct{}]
 
-// newSelect starts a SELECT of r's model.
-func (r *repoCore) newSelect() *builder { return capture.NewSelect(r.sess, r.model).(*builder) }
+// newSelect starts a SELECT of the model t.
+func newSelect(sess liteorm.Session, t reflect.Type) *builder {
+	return capture.NewSelect(sess, t).(*builder)
+}
 
 // all appends the rows of q, a query on r's model, to the slice that out points to.
 func all(ctx context.Context, q *builder, out any) error {

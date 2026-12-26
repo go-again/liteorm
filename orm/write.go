@@ -483,18 +483,14 @@ func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) e
 // insertInBatches is CreateInBatches of models, a []*T, and with oc UpsertInBatches. verb
 // names the caller in an error.
 func (r *repoCore) insertInBatches(ctx context.Context, verb string, models any, oc *query.OnConflictSpec, batchSize int) error {
-	ptrs := reflect.ValueOf(models)
-	if ptrs.Len() == 0 {
+	vs, model := structsOf(models), reflect.TypeOf(models).Elem().Elem()
+	if len(vs) == 0 {
 		return nil
 	}
-	vs := make([]reflect.Value, ptrs.Len())
-	for i := range vs {
-		if ptrs.Index(i).IsNil() {
-			return fmt.Errorf("orm: %s: element %d is a nil *%s", verb, i, ptrs.Type().Elem().Elem())
-		}
-		vs[i] = ptrs.Index(i).Elem()
+	if i := indexNil(vs); i >= 0 {
+		return fmt.Errorf("orm: %s: element %d is a nil *%s", verb, i, model)
 	}
-	scan.MustBeModel(r.model, ptrs.Type().Elem().Elem())
+	scan.MustBeModel(r.model, model)
 	s, err := r.schema()
 	if err != nil {
 		return err

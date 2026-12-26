@@ -154,7 +154,8 @@ func TestZeroRepo(t *testing.T) {
 	}
 }
 
-// The core of a Repo doesn't read or write through a pointer to another model.
+// The cores of a Repo and an Association don't read or write through a pointer to another
+// model.
 func TestCoreOfAnotherModel(t *testing.T) {
 	ctx, rec := t.Context(), &recordSession{d: sqlgen.SQLite}
 	repo := &Repo[vwOther]{core: NewRepo[vwDoc](rec).core}
@@ -180,6 +181,13 @@ func TestCoreOfAnotherModel(t *testing.T) {
 		if msg := panicOf(run); !strings.Contains(msg, "a value of type orm.vwOther where the model is orm.vwDoc") {
 			t.Errorf("%s panicked with %q", what, msg)
 		}
+	}
+	notes, err := Assoc[vwDoc, vwNote](rec, "Notes", &vwDoc{ID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg := panicOf(func() { _ = (*Association[vwDoc, vwOther])(notes).Append(ctx, v) }); !strings.Contains(msg, "a value of type orm.vwOther where the model is orm.vwNote") {
+		t.Errorf("Append panicked with %q", msg)
 	}
 	if len(rec.stmts) > 0 {
 		t.Errorf("ran %q", rec.stmts)
@@ -213,10 +221,12 @@ func TestScopeConvertedFromAnotherModel(t *testing.T) {
 // first with values of the second.
 func TestTypesOfTwoModelsDontConvert(t *testing.T) {
 	type sameFields vwDoc
-	repo, event := reflect.TypeFor[*Repo[vwDoc]](), reflect.TypeFor[*Event[vwDoc]]()
+	repo, assoc, event := reflect.TypeFor[*Repo[vwDoc]](), reflect.TypeFor[*Association[vwDoc, vwNote]](), reflect.TypeFor[*Event[vwDoc]]()
 	for _, c := range []struct{ from, to reflect.Type }{
 		{repo, reflect.TypeFor[*Repo[vwOther]]()},
 		{repo, reflect.TypeFor[*Repo[sameFields]]()},
+		{assoc, reflect.TypeFor[*Association[vwOther, vwNote]]()},
+		{assoc, reflect.TypeFor[*Association[sameFields, vwNote]]()},
 		{event, reflect.TypeFor[*Event[vwOther]]()},
 		{event, reflect.TypeFor[*Event[sameFields]]()},
 	} {

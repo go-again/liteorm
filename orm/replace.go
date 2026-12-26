@@ -31,6 +31,10 @@ import (
 // links there is nothing to lock, and two calls at once may leave the targets of both.
 // MySQL may fail one of several calls for an owner with liteorm.ErrDeadlock.
 func (a *Association[P, C]) Replace(ctx context.Context, targets ...*C) error {
+	return a.core.replaceAll(ctx, a.core.structs(targets))
+}
+
+func (a *associationCore) replaceAll(ctx context.Context, targets []reflect.Value) error {
 	return atomically(ctx, a.sess, true, func(sess liteorm.Session) error {
 		on := *a
 		on.sess = sess
@@ -38,13 +42,13 @@ func (a *Association[P, C]) Replace(ctx context.Context, targets ...*C) error {
 	})
 }
 
-func (a *Association[P, C]) replace(ctx context.Context, targets []*C) error {
+func (a *associationCore) replace(ctx context.Context, targets []reflect.Value) error {
 	ownerKey, keys, err := a.linkTargets("Replace", targets)
 	if err != nil {
 		return err
 	}
 	if len(targets) == 0 {
-		return a.Clear(ctx)
+		return a.clear(ctx)
 	}
 	rows, err := a.linkRows(ownerKey)
 	if err != nil {
@@ -93,12 +97,12 @@ type linkRows struct {
 	owned sqlgen.Expr // the condition that a row is the owner's
 }
 
-func (a *Association[P, C]) linkRows(ownerKey any) (linkRows, error) {
+func (a *associationCore) linkRows(ownerKey any) (linkRows, error) {
 	if a.rel.Kind != RelManyToMany {
 		owned, err := a.ownerWhere(ownerKey)
 		return linkRows{table: a.cs.Table, key: a.cs.PK.Column, field: a.cs.PK, owned: owned}, err
 	}
-	owners, _, err := storedLink[P, C](a.sess.Dialect(), a.rel, ownerKey, nil)
+	owners, _, err := storedLink(a.sess.Dialect(), a.rel, a.ps.Type, a.cs.Type, ownerKey, nil)
 	return linkRows{
 		table: a.rel.JoinTable, key: a.rel.TargetFK, field: a.cs.fieldByColumn(a.rel.TargetKey),
 		owned: sqlgen.Expr{SQL: a.qi(a.rel.OwnerFK) + " = ?", Args: owners},
@@ -108,7 +112,7 @@ func (a *Association[P, C]) linkRows(ownerKey any) (linkRows, error) {
 // unlink breaks the owner's links among rows that where picks, all of them without one,
 // and returns how many it broke: it deletes the rows of a join table, and sets the
 // foreign key NULL otherwise.
-func (a *Association[P, C]) unlink(ctx context.Context, rows linkRows, where ...sqlgen.Expr) (int64, error) {
+func (a *associationCore) unlink(ctx context.Context, rows linkRows, where ...sqlgen.Expr) (int64, error) {
 	where = append([]sqlgen.Expr{rows.owned}, where...)
 	var (
 		q    string
@@ -136,7 +140,7 @@ func (a *Association[P, C]) unlink(ctx context.Context, rows linkRows, where ...
 
 // unlinkOthers breaks the owner's links to targets that aren't among keys, which are as
 // the column stores them.
-func (a *Association[P, C]) unlinkOthers(ctx context.Context, rows linkRows, keys []any) error {
+func (a *associationCore) unlinkOthers(ctx context.Context, rows linkRows, keys []any) error {
 	d := a.sess.Dialect()
 	size := inListChunk(len(rows.owned.Args) + len(a.detachSet()))
 	if len(keys) <= size {
@@ -180,7 +184,7 @@ func (a *Association[P, C]) unlinkOthers(ctx context.Context, rows linkRows, key
 }
 
 // lockOne locks one of rows on a dialect with row locks, the one every call finds first.
-func (a *Association[P, C]) lockOne(ctx context.Context, rows linkRows) error {
+func (a *associationCore) lockOne(ctx context.Context, rows linkRows) error {
 	if !a.sess.Dialect().Features().Has(dialect.FeatRowLocking) {
 		return nil
 	}
@@ -191,12 +195,12 @@ func (a *Association[P, C]) lockOne(ctx context.Context, rows linkRows) error {
 // without returns the targets whose key f isn't among keys, each once. One that only the
 // database holds equal to a key there is in the result: the insert finds that link by the
 // unique key of the join table.
-func (a *Association[P, C]) without(targets []*C, f *Field, keys map[any]any) ([]*C, error) {
+func (a *associationCore) without(targets []reflect.Value, f *Field, keys map[any]any) ([]reflect.Value, error) {
 	norm := storedKey(a.cs, f)
 	seen := maps.Clone(keys)
-	var out []*C
+	var out []reflect.Value
 	for _, t := range targets {
-		k, err := norm(reflect.ValueOf(t).Elem().FieldByIndex(f.Index))
+		k, err := norm(t.FieldByIndex(f.Index))
 		if err != nil {
 			return nil, err
 		}
@@ -210,7 +214,7 @@ func (a *Association[P, C]) without(targets []*C, f *Field, keys map[any]any) ([
 
 // linkedKeys returns the targets' keys in the owner's rows that where picks, by their
 // comparable form.
-func (a *Association[P, C]) linkedKeys(ctx context.Context, rows linkRows, where sqlgen.Expr) (map[any]any, error) {
+func (a *associationCore) linkedKeys(ctx context.Context, rows linkRows, where sqlgen.Expr) (map[any]any, error) {
 	norm := storedKey(a.cs, rows.field)
 	keys := map[any]any{}
 	sel := sqlgen.Select{Table: rows.table, Projection: []string{a.qi(rows.key)}, Where: []sqlgen.Expr{rows.owned, where}}
@@ -229,7 +233,7 @@ func (a *Association[P, C]) linkedKeys(ctx context.Context, rows linkRows, where
 // eachLocked calls fn for each row of sel, with the row locked on a dialect with row
 // locks. A locking read also sees the rows of now where a plain one, in a transaction
 // that has read before, doesn't.
-func (a *Association[P, C]) eachLocked(ctx context.Context, sel sqlgen.Select, fn func(liteorm.Rows) error) error {
+func (a *associationCore) eachLocked(ctx context.Context, sel sqlgen.Select, fn func(liteorm.Rows) error) error {
 	d := a.sess.Dialect()
 	if d.Features().Has(dialect.FeatRowLocking) {
 		sel.Lock = &sqlgen.Lock{Strength: sqlgen.LockUpdate}
@@ -253,7 +257,7 @@ func (a *Association[P, C]) eachLocked(ctx context.Context, sel sqlgen.Select, f
 
 // unlinkedWhere returns the condition that a target's row doesn't point at the owner:
 // the opposite of ownerWhere, a NULL foreign key included.
-func (a *Association[P, C]) unlinkedWhere(ownerKey any) (sqlgen.Expr, error) {
+func (a *associationCore) unlinkedWhere(ownerKey any) (sqlgen.Expr, error) {
 	set, err := a.storedSet(a.linkColumns(ownerKey))
 	if err != nil {
 		return sqlgen.Expr{}, err

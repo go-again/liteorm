@@ -14,7 +14,7 @@ func (r *repoCore) checkUpsertView(verb string, oc query.OnConflictSpec) error {
 	if oc.Action == query.UpsertDoNothing || len(r.readScopes) == 0 {
 		return nil
 	}
-	q := r.newSelect()
+	q := newSelect(r.sess, r.model)
 	for _, sc := range r.readScopes {
 		q = sc.fn(q)
 	}

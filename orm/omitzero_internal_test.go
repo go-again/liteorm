@@ -336,12 +336,3 @@ type ozHooked struct {
 }
 
 func (h *ozHooked) BeforeCreate(context.Context, *Event[ozHooked]) error { return nil }
-
-// structsOf returns the structs that ptrs, a slice of pointers, point to.
-func structsOf(ptrs any) []reflect.Value {
-	var out []reflect.Value
-	for _, p := range reflect.ValueOf(ptrs).Seq2() {
-		out = append(out, p.Elem())
-	}
-	return out
-}

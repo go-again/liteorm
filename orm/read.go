@@ -189,7 +189,7 @@ func (r *repoCore) viewBuilder(upTo scopeKind) (*builder, error) {
 	if err != nil {
 		return nil, err
 	}
-	q := r.newSelect()
+	q := newSelect(r.sess, r.model)
 	if pred, ok := r.scopePredicate(s); ok {
 		q = q.Where(pred)
 	}
@@ -208,7 +208,7 @@ func (r *repoCore) writeConditions(verb string, keyed bool) ([]sqlgen.Expr, erro
 	if keyed && len(r.readScopes) == 0 {
 		return nil, nil
 	}
-	q := r.newSelect()
+	q := newSelect(r.sess, r.model)
 	for _, sc := range r.readScopes {
 		q = sc.fn(q)
 	}

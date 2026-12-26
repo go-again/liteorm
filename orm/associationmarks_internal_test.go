@@ -132,7 +132,7 @@ func TestMarkedLinkKeepsTheTarget(t *testing.T) {
 		t.Errorf("Append sets %v, %v; want eu", shop.RegionCode, err)
 	}
 	for col, v := range map[string]any{"region_code": at, "nope": "x"} {
-		if got, err := a.stored(col, v); err != nil || got != v {
+		if got, err := a.core.stored(col, v); err != nil || got != v {
 			t.Errorf("stored(%q, %v) = %v, %v: a value the column's type says nothing about is marked", col, v, got, err)
 		}
 	}
