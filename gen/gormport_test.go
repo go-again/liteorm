@@ -2045,3 +2045,48 @@ func TestPortSourceConstraints(t *testing.T) {
 		t.Errorf("a setting that doesn't exist was ported: %s", tags["E"])
 	}
 }
+
+// TestPortSourceNotesPossibleModel: a struct without an ID and without a gorm tag isn't taken
+// for a model, and a note says so when it holds the key of one.
+func TestPortSourceNotesPossibleModel(t *testing.T) {
+	out, notes, err := PortSource([]byte(`package app
+
+type User struct {
+	ID   uint
+	Name string
+}
+
+type Membership struct {
+	UserID uint
+	Role   string
+}
+
+type LoginRequest struct{ Name, Password string }
+
+type Owned struct{ UserID uint }
+
+type Note struct {
+	Owned
+	ID uint
+}
+
+type Named struct{ UserID uint }
+
+func (Named) TableName() string { return "named" }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "(Membership) TableName") {
+		t.Errorf("Membership was taken for a model:\n%s", out)
+	}
+	var got []string
+	for _, n := range notes {
+		if strings.Contains(n.Message, "not taken for a model") {
+			got = append(got, n.Message)
+		}
+	}
+	if len(got) != 1 || !strings.HasPrefix(got[0], "Membership ") || !strings.Contains(got[0], `"memberships"`) {
+		t.Errorf("notes %q", got)
+	}
+}

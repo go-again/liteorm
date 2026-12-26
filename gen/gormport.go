@@ -2109,9 +2109,10 @@ func (d *typeDecls) inheritedTableName(name string) string {
 
 // tableNameNotes reports the models that get no TableName although GORM's
 // table name differs from liteorm's default: one that inherits a TableName
-// through an anonymous embed, and a struct embedded anonymously that is also a
+// through an anonymous embed, a struct embedded anonymously that is also a
 // table (a relation target) or looks like a model, where a method of its own
-// would be promoted into a struct embedding it.
+// would be promoted into a struct embedding it, and a struct that only might be
+// a model, since it holds the key of one.
 func (d *typeDecls) tableNameNotes() []posNote {
 	var notes []posNote
 	for _, name := range d.modelNames() {
@@ -2135,7 +2136,31 @@ func (d *typeDecls) tableNameNotes() []posNote {
 		}
 		notes = append(notes, posNote{d.structs[name].Pos(), msg})
 	}
+	for _, name := range d.structNames() {
+		if key := d.keyOfModel(name); key != "" && d.needsTableName(name) {
+			notes = append(notes, posNote{d.structs[name].Pos(), fmt.Sprintf(
+				"%s has no gorm tag and no ID, so it was not taken for a model and got no TableName(); if it is the model of a table, for which its %s speaks, GORM named that %q", name, key, scan.GormNaming.Table(name))})
+		}
+	}
 	return notes
+}
+
+// keyOfModel returns the field by which the struct name looks like a row that refers to a
+// model, UserID beside a model User, or "" when it has none, is a model or is part of another
+// struct.
+func (d *typeDecls) keyOfModel(name string) string {
+	st := d.structType(name)
+	if _, mixin := d.mixins[st]; mixin || d.isModel(name) || d.converts[name] || len(d.embedders[name]) > 0 {
+		return ""
+	}
+	for _, field := range st.Fields.List {
+		for _, n := range field.Names {
+			if m, ok := strings.CutSuffix(n.Name, "ID"); ok && d.structs[m] != nil && d.isModel(m) {
+				return n.Name
+			}
+		}
+	}
+	return ""
 }
 
 // unseenEmbedNotes reports each anonymous embed of a type declared outside the
