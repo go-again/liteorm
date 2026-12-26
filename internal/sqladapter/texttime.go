@@ -16,7 +16,7 @@ func (r *rowsAdapter) scanTextTimes(dest []any, failed error) error {
 		return failed
 	}
 	if r.scanRow(out, true) != nil {
-		if err := r.rows.Err(); err != nil {
+		if err := r.norm(r.rows.Err()); err != nil {
 			return err
 		}
 		return failed

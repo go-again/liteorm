@@ -529,7 +529,10 @@ func (r *rowsAdapter) Next() bool {
 	return false
 }
 
-func (r *rowsAdapter) Columns() ([]string, error) { return r.rows.Columns() }
+func (r *rowsAdapter) Columns() ([]string, error) {
+	cols, err := r.rows.Columns()
+	return cols, r.closed(err)
+}
 
 func (r *rowsAdapter) Close() error {
 	defer r.open.Done()
@@ -545,7 +548,7 @@ func (r *rowsAdapter) Err() error {
 }
 
 func (r *rowsAdapter) Values() ([]any, error) {
-	cols, err := r.rows.Columns()
+	cols, err := r.Columns()
 	if err != nil {
 		return nil, err
 	}

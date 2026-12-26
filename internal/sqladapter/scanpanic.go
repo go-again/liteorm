@@ -3,6 +3,7 @@ package sqladapter
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 )
@@ -51,6 +52,18 @@ func (r *rowsAdapter) scanRow(dest []any, again bool) error {
 		v := g.value
 		g.panicked, g.value = false, nil
 		panic(v)
+	}
+	return r.closed(err)
+}
+
+// closed returns err, the error of a method of the rows, with the one that closed them, if
+// any. When the end of a transaction's context does, database/sql says only that they are.
+func (r *rowsAdapter) closed(err error) error {
+	if err == nil {
+		return nil
+	}
+	if why := r.norm(r.rows.Err()); why != nil && !errors.Is(err, why) {
+		return fmt.Errorf("%w: %w", why, err)
 	}
 	return err
 }

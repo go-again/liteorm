@@ -169,6 +169,10 @@ func TestErrorsAfterTransactionContext(t *testing.T) {
 						ok := func(err error) bool {
 							return errors.Is(err, want) || err == nil && b.db.Dialect().Name() == "postgres"
 						}
+						var id int64
+						if err := rows.Scan(&id); !ok(err) {
+							t.Errorf("Scan: %v", err)
+						}
 						rows.Next()
 						if err := rows.Err(); !ok(err) {
 							t.Errorf("Err: %v", err)
