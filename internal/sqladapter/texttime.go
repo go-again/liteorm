@@ -8,10 +8,17 @@ import (
 
 // scanTextTimes scans the current row again after a scan of it has failed, reading text
 // into the destinations that hold a time as Config.TextTime says. It returns failed, the
-// error of the first scan, when that doesn't help. Later rows are read this way at once.
+// error of the first scan, when that doesn't help, and the error of the rows when they have
+// ended in between, with their context. Later rows are read this way at once.
 func (r *rowsAdapter) scanTextTimes(dest []any, failed error) error {
 	out, ok := r.textTimeDests(dest)
-	if !ok || r.rows.Scan(out...) != nil {
+	if !ok {
+		return failed
+	}
+	if r.rows.Scan(out...) != nil {
+		if err := r.rows.Err(); err != nil {
+			return err
+		}
 		return failed
 	}
 	r.textTimes = true

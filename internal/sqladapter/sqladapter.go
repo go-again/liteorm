@@ -144,7 +144,9 @@ func BeginTx(ctx context.Context, src TxBeginner, cfg Config, opts liteorm.TxOpt
 	if err != nil {
 		return nil, norm(err)
 	}
-	return newTxAdapter(tx, cfg), nil
+	t := newTxAdapter(tx, cfg)
+	t.begun = ctx
+	return t, nil
 }
 
 // sqlQuerier is the statement surface *sql.DB, *sql.Conn and *sql.Tx share.
@@ -541,10 +543,14 @@ func (q txQuerier) Begin(ctx context.Context) (liteorm.Tx, error) {
 	return &savepointTx{txQuerier: q, name: name}, nil
 }
 
-type txAdapter struct{ txQuerier }
+type txAdapter struct {
+	txQuerier
+	begun    context.Context // the context it began with, nil for one that other code began
+	finished bool            // Commit or Rollback has run
+}
 
 func newTxAdapter(tx *sql.Tx, cfg Config) *txAdapter {
-	return &txAdapter{txQuerier{
+	return &txAdapter{txQuerier: txQuerier{
 		runner: newRunner(tx, cfg),
 		tx:     tx,
 		d:      cfg.Dialect,
@@ -553,7 +559,17 @@ func newTxAdapter(tx *sql.Tx, cfg Config) *txAdapter {
 	}}
 }
 
-func (t *txAdapter) Commit(context.Context) error   { return t.end(t.tx.Commit) }
+// Commit commits the transaction. database/sql rolls it back as soon as the context it began
+// with ends, and from then on says only that it is done; the error names the context's too.
+func (t *txAdapter) Commit(context.Context) error {
+	cut := !t.finished && t.saves.Check(0) == nil
+	err := t.end(t.tx.Commit)
+	if cut && t.begun != nil && t.begun.Err() != nil && errors.Is(err, sql.ErrTxDone) {
+		return fmt.Errorf("%w: %w", t.begun.Err(), err)
+	}
+	return err
+}
+
 func (t *txAdapter) Rollback(context.Context) error { return t.end(t.tx.Rollback) }
 
 // end runs finish, the Commit or Rollback of t.tx. A transaction the database has ended
@@ -563,6 +579,7 @@ func (t *txAdapter) end(finish func() error) error {
 		_ = t.tx.Rollback()
 		return err
 	}
+	t.finished = true
 	return t.norm(finish())
 }
 

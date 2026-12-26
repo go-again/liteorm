@@ -3,6 +3,7 @@ package sqlite_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -114,5 +115,38 @@ func TestTextTime_NotATime(t *testing.T) {
 	at, err := query.Raw[time.Time](ctx, db, "SELECT CURRENT_TIMESTAMP UNION ALL SELECT '2026-03-04 05:06:07 +0200 CEST'")
 	if err != nil || len(at) != 2 || time.Since(at[0]).Abs() > time.Hour || !at[1].Equal(time.Date(2026, 3, 4, 3, 6, 7, 0, time.UTC)) {
 		t.Errorf("times in text = %v, %v", at, err)
+	}
+}
+
+// endsContext is a scan destination that ends the context of the rows it is read from.
+type endsContext struct{ cancel context.CancelFunc }
+
+func (e endsContext) Scan(any) error {
+	e.cancel()
+	time.Sleep(20 * time.Millisecond) // database/sql waits for the scan to close the rows
+	return nil
+}
+
+// TestTextTime_ContextEnds: the context's error is what a read returns that ends between
+// the first look at a time in text and the second.
+func TestTextTime_ContextEnds(t *testing.T) {
+	db, err := sqlite.Open(t.Context(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rows, err := db.QueryContext(ctx, "SELECT 1, COALESCE('2024-01-02 03:04:05', NULL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatal(rows.Err())
+	}
+	var at time.Time
+	if err := rows.Scan(endsContext{cancel}, &at); !errors.Is(err, context.Canceled) {
+		t.Errorf("Scan = %v; want the context's error", err)
 	}
 }

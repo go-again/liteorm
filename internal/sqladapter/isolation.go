@@ -69,7 +69,9 @@ func beginIsolatedOn(ctx context.Context, sc *sql.Conn, cfg Config, o *sql.TxOpt
 	t.Tx = newTxAdapter(tx, cfg)
 	t.mu.Lock() // the rollback below may start before t.stop is set
 	defer t.mu.Unlock()
-	t.stop = context.AfterFunc(ctx, func() { _ = t.Rollback(ctx) })
+	t.stop = context.AfterFunc(ctx, func() {
+		_ = t.end(func() error { t.cut = true; return t.Tx.Rollback(ctx) })
+	})
 	return t, nil
 }
 
@@ -87,19 +89,30 @@ type isolatedTx struct {
 	mu    sync.Mutex // held while the transaction ends
 	stop  func() bool
 	ended bool
+	cut   bool // it was rolled back because ctx is done
 }
 
 // Inner returns the transaction t adds the reset to (see pinned.Unwrap).
 func (t *isolatedTx) Inner() liteorm.Tx { return t.Tx }
 
 func (t *isolatedTx) Commit(ctx context.Context) error {
-	return t.end(func() error {
+	err := t.end(func() error {
 		if err := t.ctx.Err(); err != nil {
 			_ = t.Tx.Rollback(ctx)
 			return err
 		}
 		return t.Tx.Commit(ctx)
 	})
+	if errors.Is(err, sql.ErrTxDone) && t.cutShort() {
+		return fmt.Errorf("%w: %w", t.ctx.Err(), err)
+	}
+	return err
+}
+
+func (t *isolatedTx) cutShort() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.cut
 }
 
 func (t *isolatedTx) Rollback(ctx context.Context) error {

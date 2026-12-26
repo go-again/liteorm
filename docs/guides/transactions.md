@@ -8,7 +8,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org](https:/
 
 `db.Begin(ctx)` starts a transaction. Commit it with `.Commit(ctx)` to persist your work, or `.Rollback(ctx)` to discard it. A deferred rollback is the safe idiom — it's a no-op once you've committed.
 
-`Rollback` ends the transaction even when its context is already cancelled, so a deferred rollback is safe on a request whose deadline has passed. On SQLite, MySQL and SQL Server the context is not used: `database/sql` has already rolled the transaction back if the context given to `Begin` was cancelled (and `Rollback` then returns `sql.ErrTxDone`), and rolls it back otherwise. On Postgres the `ROLLBACK` statement fails with the context's error, and the connection is closed instead, which makes the server discard the transaction. Either way nothing is committed, and a deferred `Rollback`'s error can be ignored.
+`Rollback` ends the transaction even when its context is already cancelled, so a deferred rollback is safe on a request whose deadline has passed. On SQLite, MySQL and SQL Server the context is not used: `database/sql` has already rolled the transaction back if the context given to `Begin` was cancelled (and `Rollback` then returns `sql.ErrTxDone`), and rolls it back otherwise. On Postgres the `ROLLBACK` statement fails with the context's error, and the connection is closed instead, which makes the server discard the transaction. Either way nothing is committed, and a deferred `Rollback`'s error can be ignored. A `Commit` after the context has ended returns an error that matches the context's, `context.Canceled` or `context.DeadlineExceeded`, on every backend.
 
 ```go
 tx, err := db.Begin(ctx)
