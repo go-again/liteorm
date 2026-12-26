@@ -549,9 +549,9 @@ func (a *associationCore) clear(ctx context.Context) error {
 	return err
 }
 
-// Count returns how many targets are currently linked to the owner. When the
-// target model has a soft-delete column, soft-deleted targets are not counted, so
-// Count agrees with what Load returns for the relation. A nil owner is an error.
+// Count returns how many targets are currently linked to the owner. Soft-deleted targets
+// are not counted, nor are many-to-many links whose target row is gone, so Count agrees
+// with what Load returns for the relation. A nil owner is an error.
 func (a *Association[P, C]) Count(ctx context.Context) (int64, error) { return a.core.count(ctx) }
 
 func (a *associationCore) count(ctx context.Context) (int64, error) {
@@ -560,22 +560,14 @@ func (a *associationCore) count(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	d := a.sess.Dialect()
-	pred, live := softDeletePredicate(d, a.cs, scopeLive, "")
 	if a.rel.Kind == RelManyToMany {
 		owners, _, err := storedLink(d, a.rel, a.ps.Type, a.cs.Type, ownerKey, nil)
 		if err != nil {
 			return 0, err
 		}
-		where := []sqlgen.Expr{{SQL: a.qi(a.rel.OwnerFK) + " = ?", Args: owners}}
-		if live { // count only links whose target row is live
-			where = append(where, sqlgen.Expr{SQL: a.qi(a.rel.TargetFK) + " IN (SELECT " +
-				a.qi(a.rel.TargetKey) + " FROM " + a.qi(a.cs.Table) + " WHERE " + pred + ")"})
-		}
-		sel := sqlgen.Select{
-			Table:      a.rel.JoinTable,
-			Projection: []string{sqlgen.CountRows(d)},
-			Where:      where,
-		}
+		// The join of a load, so that a link whose target row is gone doesn't count.
+		sel := m2mSelect(d, a.rel, a.cs, owners, loadOpts{})
+		sel.Projection = []string{sqlgen.CountRows(d)}
 		q, args, err := sel.Build(d)
 		if err != nil {
 			return 0, err
@@ -598,7 +590,7 @@ func (a *associationCore) count(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	qb := newSelect(a.sess, a.cs.Type).Where(owned.SQL, owned.Args...)
-	if live {
+	if pred, live := softDeletePredicate(d, a.cs, scopeLive, ""); live {
 		qb = qb.Where(pred)
 	}
 	return qb.Count(ctx)

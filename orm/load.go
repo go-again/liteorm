@@ -131,35 +131,44 @@ func Load[P any, C any](ctx context.Context, sess liteorm.Session, parents []P, 
 // those a read of the target fills (as Repo reads select them), qualified by the target
 // table.
 func m2mQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, opts loadOpts) (string, []any, error) {
-	const joinAlias = "j"
-	qualified := func(table, col string) string {
-		return string(d.QuoteIdent(append(d.QuoteIdent(nil, table), '.'), col))
-	}
-	list := []string{qualified(joinAlias, rel.OwnerFK) + " AS " + string(d.QuoteIdent(nil, m2mKeyColumn))}
+	list := []string{qualified(d, joinAlias, rel.OwnerFK) + " AS " + string(d.QuoteIdent(nil, m2mKeyColumn))}
 	cols := scan.ReadColumnsOf(rel.Target)
 	for _, c := range cols {
-		list = append(list, qualified(cs.Table, c))
+		list = append(list, qualified(d, cs.Table, c))
 	}
 	if len(cols) == 0 {
 		list = append(list, string(d.QuoteIdent(nil, cs.Table))+".*")
 	}
+	sel := m2mSelect(d, rel, cs, ownerVals, opts)
+	sel.Projection = list
+	return sel.Build(d)
+}
+
+// m2mSelect is the query of m2mQuery without its columns.
+func m2mSelect(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, opts loadOpts) sqlgen.Select {
 	sel := sqlgen.Select{
-		Table:      cs.Table,
-		Projection: list,
+		Table: cs.Table,
 		Joins: []sqlgen.Expr{{SQL: "JOIN " + string(d.QuoteIdent(nil, rel.JoinTable)) + " AS " + string(d.QuoteIdent(nil, joinAlias)) +
-			" ON " + qualified(joinAlias, rel.TargetFK) + " = " + qualified(cs.Table, rel.TargetKey)}},
-		Where: []sqlgen.Expr{{SQL: inList(qualified(joinAlias, rel.OwnerFK), len(ownerVals)), Args: ownerVals}},
+			" ON " + qualified(d, joinAlias, rel.TargetFK) + " = " + qualified(d, cs.Table, rel.TargetKey)}},
+		Where: []sqlgen.Expr{{SQL: inList(qualified(d, joinAlias, rel.OwnerFK), len(ownerVals)), Args: ownerVals}},
 	}
 	if pred, ok := softDeletePredicate(d, cs, opts.scope, cs.Table); ok {
 		sel.Where = append(sel.Where, sqlgen.Expr{SQL: pred})
 	}
 	sel.Where = append(sel.Where, opts.where...)
 	sel.OrderBy = opts.order
-	return sel.Build(d)
+	return sel
 }
 
-// m2mKeyColumn is the alias m2mQuery gives the join table's owner key.
-const m2mKeyColumn = "__k"
+// qualified returns the quoted name of the column col of table.
+func qualified(d dialect.Dialect, table, col string) string {
+	return string(d.QuoteIdent(append(d.QuoteIdent(nil, table), '.'), col))
+}
+
+const (
+	joinAlias    = "j"   // the name of the join table in m2mSelect
+	m2mKeyColumn = "__k" // the alias m2mQuery gives the join table's owner key
+)
 
 // scanM2M scans the rows of an m2mQuery into target elements and, alongside each,
 // its owner key. The key is scanned into a new value of the type of the owner's key field,
