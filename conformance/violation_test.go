@@ -161,6 +161,33 @@ func TestViolationOf(t *testing.T) {
 	}
 }
 
+// TestViolationOfRestrict: a parent held by a foreign key with ON DELETE or ON UPDATE
+// RESTRICT breaks the foreign key, which Postgres reports with a code of its own since
+// version 18.
+func TestViolationOfRestrict(t *testing.T) {
+	for _, b := range liveBackends(t) {
+		if b.id == conformance.BackendMSSQL {
+			continue // no RESTRICT
+		}
+		t.Run(string(b.id), func(t *testing.T) {
+			vioTables(t, b.db, " ON DELETE RESTRICT ON UPDATE RESTRICT")
+			want := liteorm.Violation{Table: "vio_items", Constraint: "vio_owner"}
+			switch b.id {
+			case conformance.BackendSQLite:
+				want = liteorm.Violation{}
+			case conformance.BackendMySQL, conformance.BackendMariaDB:
+				want.Columns = []string{"owner_id"}
+			}
+			for _, stmt := range []string{"DELETE FROM vio_owners WHERE id = 1", "UPDATE vio_owners SET id = 2 WHERE id = 1"} {
+				_, err := b.db.ExecContext(t.Context(), stmt)
+				if got, ok := liteorm.ViolationOf(err); !ok || !errors.Is(err, liteorm.ErrForeignKey) || !reflect.DeepEqual(got, want) {
+					t.Errorf("%s: %+v, %v; want %+v (%v)", stmt, got, ok, want, err)
+				}
+			}
+		})
+	}
+}
+
 // TestViolationOfCommit: the names are there when the constraint is checked by the COMMIT.
 func TestViolationOfCommit(t *testing.T) {
 	for _, b := range liveBackends(t) {

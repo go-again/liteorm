@@ -19,6 +19,7 @@ func TestNormalizeError(t *testing.T) {
 	}{
 		{"23505", liteorm.ErrUnique},
 		{"23503", liteorm.ErrForeignKey},
+		{"23001", liteorm.ErrForeignKey},
 		{"23502", liteorm.ErrNotNull},
 		{"23514", liteorm.ErrCheck},
 		{"23P01", liteorm.ErrExclusion},
