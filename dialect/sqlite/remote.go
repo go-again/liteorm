@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -54,11 +55,37 @@ var errRemoteReadOnly = unsupported.Mark(errors.New("sqlite: read-only transacti
 
 // remoteConfig adapts a remote session: its transactions begin as database/sql
 // ones, after checkRemoteTx, and arguments are stored as on a local database.
-var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Check: checkRemoteTx, Refuse: refuseConnState, Args: bindRemote, HoldsTime: holdsTime, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: remoteTxEnded, Unanswered: unanswered, Volatile: inMemory}
+var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeRemote, Check: checkRemoteTx, Refuse: refuseConnState, Args: bindRemote, HoldsTime: holdsTime, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: remoteTxEnded, Unanswered: unanswered, Volatile: inMemory}
 
 // bindRemote binds times as a local database does, and a nil byte slice as NULL: the quicSQL
 // driver sends one as an empty blob.
 func bindRemote(args []any) []any { return sqladapter.NullNilBytes(bindTimes(args)) }
+
+// normalizeRemote is normalizeError for the errors of a remote session.
+func normalizeRemote(err error) error { return normalizeCoded(err, lostCode) }
+
+// lostCode returns the extended result code of an error with the code ext and the message msg.
+// In a transaction the quicSQL server names the code, and has no name for most extended ones:
+// it sends the primary code instead. The message still has the number, which the server's
+// driver puts behind SQLite's own text. Only the codes that LiteORM tells apart and the server
+// has no name for are read there, each behind the text SQLite gives it: any other number is
+// part of what a trigger raised, whose own code comes after it.
+func lostCode(ext int, msg string) int {
+	msg = strings.TrimSuffix(msg, " (SQLITE_BUSY)")
+	for _, lost := range [...]struct {
+		code int
+		text string
+	}{
+		{sqliteBusySnapshot, "database is locked"},
+		{sqliteConstraintRowid, "constraint failed: UNIQUE constraint failed: "},
+		{sqliteConstraintTrigger, "constraint failed: "},
+	} {
+		if ext == lost.code&0xff && strings.HasPrefix(msg, lost.text) && strings.HasSuffix(msg, fmt.Sprintf(" (%d)", lost.code)) {
+			return lost.code
+		}
+	}
+	return ext
+}
 
 // Errors of refuseConnState.
 var (

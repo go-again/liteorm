@@ -612,7 +612,11 @@ func isRestrict(err error) bool {
 // code, so ExtendedCode() is required to tell unique/FK/not-null/check apart).
 // Dual-wraps so both errors.Is (sentinel) and errors.As (driver error) stay
 // reachable.
-func normalizeError(err error) error {
+func normalizeError(err error) error { return normalizeCoded(err, nil) }
+
+// normalizeCoded is normalizeError for an error whose result code is what code, unless nil,
+// makes of the one it has and its message.
+func normalizeCoded(err error, code func(ext int, msg string) int) error {
 	if err == nil {
 		return nil
 	}
@@ -625,6 +629,9 @@ func normalizeError(err error) error {
 	switch {
 	case errors.As(err, &ec):
 		ext = ec.ExtendedCode()
+		if code != nil {
+			ext = code(ext, ec.Error())
+		}
 	case errors.As(err, &co):
 		ext = co.Code()
 	default:

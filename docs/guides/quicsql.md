@@ -49,7 +49,7 @@ When a statement of the block fails, the ones after it don't run, so foreign key
 
 **Other differences from a local database.**
 
-- A transaction begins without the write lock, where a local one takes it at once. One that reads and then writes fails with `liteorm.ErrLockTimeout`, without waiting, when another client has written in between. Run it with `liteorm.TransactionRetry`.
+- A transaction begins without the write lock, where a local one takes it at once. One that reads and then writes fails with `liteorm.ErrSerialization`, without waiting, when another client has written in between. Run it with `liteorm.TransactionRetry`.
 - The driver stores a time as text that leaves out zeros at the end of the fraction, such as `03:04:05Z` and `03:04:05.5Z`, and SQLite compares text. Within one second, `ORDER BY` and comparisons can therefore be wrong. A local database stores times in another form, so don't write one file both locally and through a server. Where the fraction matters, keep the time as a number of milliseconds or microseconds in an `int64` field; the [`unixtime` codec](field-codecs.md) does that for whole seconds.
 - Text that isn't valid UTF-8 is changed on the way. Store it in a `[]byte` field.
 - The server cuts a result at 100,000 rows by default, and reading it to the end returns an error. It refuses a request of more than 8 MiB. Both are settings of the server.

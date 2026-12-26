@@ -64,3 +64,30 @@ func TestNormalizeError_Codes(t *testing.T) {
 		t.Fatal("BUSY_SNAPSHOT must map to ErrSerialization only")
 	}
 }
+
+// TestLostCode: a number at the end of a message is a result code only behind the text that
+// SQLite gives that code, and only where the error has no more than the primary one.
+func TestLostCode(t *testing.T) {
+	for _, c := range []struct {
+		ext  int
+		msg  string
+		want int
+	}{
+		{5, "database is locked (517)", 517},
+		{5, "database is locked (517) (SQLITE_BUSY)", 517},
+		{5, "database is locked (5) (SQLITE_BUSY)", 5},
+		{19, "constraint failed: UNIQUE constraint failed: t.rowid (2579)", 2579},
+		{19, "constraint failed: FOREIGN KEY constraint failed (1811)", 1811},
+		{19, "constraint failed: UNIQUE constraint failed: t.rowid (2579) (1811)", 1811},
+		{19, "constraint failed: taken (2579)", 19},
+		{19, "constraint failed: taken (787)", 19}, // the server has a name for 787
+		{19, "taken (1811)", 19},
+		{19, "constraint failed: taken (517)", 19},
+		{1, "database is locked (517)", 1},
+		{2067, "constraint failed: UNIQUE constraint failed: t.a (1811)", 2067},
+	} {
+		if got := lostCode(c.ext, c.msg); got != c.want {
+			t.Errorf("lostCode(%d, %q) = %d, want %d", c.ext, c.msg, got, c.want)
+		}
+	}
+}

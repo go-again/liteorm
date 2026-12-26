@@ -111,13 +111,40 @@ type Conn struct {
 // answer. It has no result code, as nothing that isn't SQLite's answer has.
 var errStale = errors.New("liteorm: 400 Bad Request: invalid or expired baton")
 
-// answered returns err, the error of a statement under ctx. Like the driver, which learns how
-// to go on with a transaction from each answer, it can't when the end of ctx cut one off.
+// answered returns err, the error of a statement under ctx, as the driver gives it. The driver
+// learns how to go on with a transaction from each answer, so it can't when the end of ctx cut
+// one off, and an answer in a transaction has only the codes that the server has a name for.
 func (c *Conn) answered(ctx context.Context, err error) error {
-	if err != nil && ctx.Err() != nil && c.inTx {
+	if err == nil || !c.inTx {
+		return err
+	}
+	if ctx.Err() != nil {
 		c.stale = true
 	}
+	if e, ok := errors.AsType[*gosqlite.Error](err); ok {
+		return &txError{msg: e.Error(), code: namedCode(e.ExtendedCode())}
+	}
 	return err
+}
+
+// txError is SQLite's error for a statement in a transaction.
+type txError struct {
+	msg  string
+	code int
+}
+
+func (e *txError) Error() string     { return e.msg }
+func (e *txError) Code() int         { return e.code & 0xff }
+func (e *txError) ExtendedCode() int { return e.code }
+
+// namedCode returns the extended result code ext if the server has a name for it, and its
+// primary code otherwise.
+func namedCode(ext int) int {
+	switch ext {
+	case 2067, 1555, 787, 1299, 275: // UNIQUE, PRIMARY KEY, FOREIGN KEY, NOT NULL, CHECK
+		return ext
+	}
+	return ext & 0xff
 }
 
 // tx is a transaction of a Conn. The server rolls a stale one back itself.
