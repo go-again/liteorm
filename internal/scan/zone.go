@@ -78,21 +78,6 @@ func loadZone(name string) (*time.Location, error) {
 	return kept.(*time.Location), nil
 }
 
-// InColumnZone returns rows, a single-column result whose values are to be read
-// as V, with T's column col read in the zone of its tz: option. It returns rows
-// itself for a column without the option, and for a V that holds no time.
-func InColumnZone[T, V any](rows Rows, col string) Rows {
-	p := planFor[T]()
-	i, ok := p.byDB[col]
-	if !ok || p.fields[i].zone == nil {
-		return rows
-	}
-	if f := familyOf(reflect.TypeFor[V]()); f != familyTime && f != familyUnknown {
-		return rows
-	}
-	return zoneRows{Rows: rows, zone: p.fields[i].zone}
-}
-
 // zoneRows reads every column in zone.
 type zoneRows struct {
 	Rows

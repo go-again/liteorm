@@ -369,6 +369,10 @@ func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) 
 // column-validated and dialect-quoted — for the common "give me all the emails /
 // ids" read without allocating full rows. The slice is empty, not nil, when no row matches.
 // It honors the builder's filters/order/limit.
+//
+// A column whose field has a codec is decoded for a V that can hold the field's value, the
+// field's own type, a pointer to it or a sql.Null of it included. Any other V, such as a
+// string for a netip.Addr, reads the stored form, and so does an Unvalidated column.
 func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) ([]V, error) {
 	f := col.Expr()
 	if f.err != nil {
@@ -382,16 +386,16 @@ func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]
 	if err != nil {
 		return nil, err
 	}
-	return scan.Scalars[V](inColumnZone[T, V](rows, col.colRef, b.source()))
+	return scan.Scalars[V](inColumn[T, V](rows, col.colRef, b.source()))
 }
 
-// inColumnZone returns rows, a result of the values of col as V, read in the
-// zone of col's tz option if col is a column of T, read from table.
-func inColumnZone[T, V any](rows scan.Rows, col colRef, table string) scan.Rows {
+// inColumn returns rows, a result of the values of col as V, read as col's field is, with
+// its codec or its tz option, if col is a column of T, read from table.
+func inColumn[T, V any](rows scan.Rows, col colRef, table string) scan.Rows {
 	if !col.of(table) {
 		return rows
 	}
-	return scan.InColumnZone[T, V](rows, col.name)
+	return scan.InColumn[T, V](rows, col.name)
 }
 
 // PluckExpr projects a single raw scalar expression — not a typed column — and
@@ -431,6 +435,8 @@ func PluckExprFirst[T any, V any](ctx context.Context, b *SelectBuilder[T], expr
 // DISTINCT ON or compound b is an error, for which use Into with SumAs and its
 // siblings, and so is a b with a row lock, as it is for SelectBuilder.Count. Avg,
 // Min, Max and CountCol work the same way.
+//
+// Of a field with a codec Sum and Avg add up the stored values, and return them as they are.
 func Sum[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
 	return scalarAgg[T, V](ctx, b, aggOf(aggSum, col))
 }
@@ -441,12 +447,14 @@ func Avg[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) 
 	return scalarAgg[T, float64](ctx, b, aggOf(aggAvg, col))
 }
 
-// Min returns MIN(col) over b's rows (see Sum).
+// Min returns MIN(col) over b's rows (see Sum). It is the least by the order of the
+// database, which for a field with a codec is that of the stored form, and is decoded as
+// Pluck decodes it.
 func Min[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
 	return scalarAgg[T, V](ctx, b, aggOf(aggMin, col))
 }
 
-// Max returns MAX(col) over b's rows (see Sum).
+// Max returns MAX(col) over b's rows (see Sum), the greatest by the order Min goes by.
 func Max[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
 	return scalarAgg[T, V](ctx, b, aggOf(aggMax, col))
 }
@@ -477,5 +485,8 @@ func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], agg aggre
 	if err != nil {
 		return zero, err
 	}
-	return scanScalar[R](inColumnZone[T, R](rows, agg.col, b.source()))
+	if agg.fn != aggMin && agg.fn != aggMax { // which return no value of the column
+		return scanScalar[R](rows)
+	}
+	return scanScalar[R](inColumn[T, R](rows, agg.col, b.source()))
 }

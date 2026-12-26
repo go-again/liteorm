@@ -113,18 +113,18 @@ func TestZone_NullAndZero(t *testing.T) {
 	}
 }
 
-// InColumnZone reads one column as its field would, when the element type can
+// InColumn reads one column as its field would, when the element type can
 // hold a time.
-func TestZone_InColumnZone(t *testing.T) {
+func TestZone_InColumn(t *testing.T) {
 	wall := time.Date(2026, 7, 1, 9, 30, 0, 0, time.UTC)
 	rows := func() Rows { return &zoneRowsFake{cols: []string{"at"}, vals: []any{wall}} }
-	if got, err := Scalars[time.Time](InColumnZone[zoned, time.Time](rows(), "at")); err != nil || !got[0].Equal(wall.Add(5*time.Hour)) {
+	if got, err := Scalars[time.Time](InColumn[zoned, time.Time](rows(), "at")); err != nil || !got[0].Equal(wall.Add(5*time.Hour)) {
 		t.Errorf("at = %v, %v", got, err)
 	}
-	if got, err := Scalars[any](InColumnZone[zoned, any](rows(), "at")); err != nil || !got[0].(time.Time).Equal(wall.Add(5*time.Hour)) {
+	if got, err := Scalars[any](InColumn[zoned, any](rows(), "at")); err != nil || !got[0].(time.Time).Equal(wall.Add(5*time.Hour)) {
 		t.Errorf("at as any = %v, %v", got, err)
 	}
-	if got, err := Scalars[time.Time](InColumnZone[zoned, time.Time](rows(), "plain")); err != nil || !got[0].Equal(wall) {
+	if got, err := Scalars[time.Time](InColumn[zoned, time.Time](rows(), "plain")); err != nil || !got[0].Equal(wall) {
 		t.Errorf("plain = %v, %v", got, err)
 	}
 }

@@ -46,6 +46,8 @@ emails, _ := query.Pluck(ctx, query.Select[User](db).Filter(active), query.Col[s
 // emails is []string, honoring the builder's filters/order/limit
 ```
 
+A column whose field has a [codec](field-codecs.md) or a [time zone](declaring-models.md#a-column-in-another-time-zone) is read as the field is, for a `V` that can hold its value: the field's type, a pointer to it, a `sql.Null` of it. Any other `V` reads the stored form, such as `query.Col[string]("addr")` for a `netip.Addr` with `codec:text`, and so does an `Unvalidated()` column.
+
 `PluckExpr[T, V](ctx, b, expr, args...)` does the same for a raw scalar expression — `MAX(x)`, `COALESCE(a, b)`, `LENGTH(t)`, `rowid` — and `PluckExprFirst` returns just the first value (V's zero if there are no rows).
 
 ## Distinct, GroupBy, Having
@@ -84,7 +86,7 @@ avgPrice, _ := query.Avg(ctx, query.Select[Product](db), query.Col[float64]("pri
 cheapest, _ := query.Min(ctx, query.Select[Product](db), query.Col[float64]("price"))
 ```
 
-`Sum`/`Min`/`Max` return the column's type, `Avg` returns `float64`, and `CountCol` returns `int64`. The column token's type decides the arithmetic: the average of an integer or float column keeps its fraction on every backend, and the sum of an integer column is computed in 64 bits, so a column of 32-bit integers can add up to more than one of them holds — name the column with `query.Col[int64]` to read such a sum. A column of another type, such as a decimal, is aggregated as the database does it. (`.Count(ctx)` remains the row-count terminal.) A whole-set aggregate can't combine with `GroupBy` / `DistinctOn` / a set operation — use `Into` for grouped aggregates instead.
+`Sum`/`Min`/`Max` return the column's type, `Avg` returns `float64`, and `CountCol` returns `int64`. The column token's type decides the arithmetic: the average of an integer or float column keeps its fraction on every backend, and the sum of an integer column is computed in 64 bits, so a column of 32-bit integers can add up to more than one of them holds — name the column with `query.Col[int64]` to read such a sum. A column of another type, such as a decimal, is aggregated as the database does it. `Min` and `Max` of a column with a codec return its field's value, decoded, and choose it by the order of what is stored, as an `ORDER BY` does: a `codec:text` address is the first in the alphabet. `Sum` and `Avg` add up the stored numbers and return them as they are. (`.Count(ctx)` remains the row-count terminal.) A whole-set aggregate can't combine with `GroupBy` / `DistinctOn` / a set operation — use `Into` for grouped aggregates instead.
 
 ## Grouped aggregates with Into
 

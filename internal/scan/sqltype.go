@@ -225,7 +225,7 @@ func convertInto(dst, src reflect.Value) error {
 	case st.AssignableTo(dt):
 		dst.Set(src)
 		return nil
-	case st.ConvertibleTo(dt) && (st.Kind() == dt.Kind() || familyOf(st) != familyOther && familyOf(st) == familyOf(dt)):
+	case converts(st, dt):
 		c := src.Convert(dt)
 		if isIntKind(dt.Kind()) && !sameInteger(src, c) {
 			return errors.New("the value overflows a field of type " + field.String())
@@ -234,6 +234,13 @@ func convertInto(dst, src reflect.Value) error {
 		return nil
 	}
 	return fmt.Errorf("a %s is not a value of the field, a %s", st, field)
+}
+
+// converts reports whether convertInto takes a value of type src for one of type dst,
+// neither a pointer nor a sql.Null: the same type, or another of its kind or family.
+func converts(src, dst reflect.Type) bool {
+	return src.AssignableTo(dst) || src.ConvertibleTo(dst) &&
+		(src.Kind() == dst.Kind() || familyOf(src) != familyOther && familyOf(src) == familyOf(dst))
 }
 
 // sameInteger reports whether a and b hold one integer.
