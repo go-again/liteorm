@@ -346,11 +346,11 @@ func setStamp(fv reflect.Value, now time.Time, unit scan.AutoTimeUnit) {
 	scan.SetTime(fv, now)
 }
 
-// autoUpdateColumns returns the columns of s's autoupdatetime fields.
+// autoUpdateColumns returns the columns of the autoupdatetime fields of s that updates write.
 func autoUpdateColumns(s *Schema) []string {
 	var out []string
 	for _, f := range s.Fields {
-		if f.AutoUpdate {
+		if f.AutoUpdate && f.Updatable {
 			out = append(out, f.Column)
 		}
 	}
