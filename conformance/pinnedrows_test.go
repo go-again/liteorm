@@ -99,6 +99,40 @@ func TestPinnedHandleBesideItsTransaction(t *testing.T) {
 					usable(t, b.db, "shr_rows")
 				})
 			}
+			t.Run("a deferred rollback of a finished transaction", func(t *testing.T) {
+				for name, end := range map[string]func(tx *liteorm.BoundTx) error{
+					"commit":   func(tx *liteorm.BoundTx) error { return tx.Commit(ctx) },
+					"rollback": func(tx *liteorm.BoundTx) error { return tx.Rollback(ctx) },
+				} {
+					err := b.db.RunPinned(ctx, func(p *liteorm.DB) error {
+						tx, err := p.Begin(ctx)
+						if err != nil {
+							return err
+						}
+						if err := end(tx); err != nil {
+							return err
+						}
+						rows, err := p.QueryContext(ctx, "SELECT id FROM shr_rows")
+						if err != nil {
+							return err
+						}
+						defer func() { _ = rows.Close() }()
+						rows.Next()
+						_ = tx.Rollback(ctx) // what a defer in the code of the transaction does
+						n := 1
+						for rows.Next() {
+							n++
+						}
+						if err := rows.Err(); err != nil || n < 2000 {
+							t.Errorf("after the %s: read %d rows, %v", name, n, err)
+						}
+						return nil
+					})
+					if err != nil {
+						t.Error(name, err)
+					}
+				}
+			})
 			t.Run("rows of the handle at the commit", func(t *testing.T) {
 				var err error
 				if v := recovered(t, func() {

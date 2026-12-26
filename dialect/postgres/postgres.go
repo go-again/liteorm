@@ -506,6 +506,7 @@ type txAdapter struct {
 	tx    pgx.Tx
 	saves *savepoint.Stack // the transaction's open savepoints
 	n     int              // the savepoint's number in saves; 0 for the transaction itself
+	ended bool             // Commit or Rollback of the transaction itself has run
 }
 
 // newTxAdapter adapts tx. open is the open results of the connection it is on, or nil when
@@ -590,7 +591,10 @@ func (t *txAdapter) Rollback(ctx context.Context) error {
 // caller's (see lost).
 func (t *txAdapter) end(ctx context.Context, finish func(context.Context) error) error {
 	if t.n == 0 {
-		t.open.CloseOthers(t.owner) // the server takes no statement while it sends them
+		if !t.ended { // else the rows are of what came after it on the connection
+			t.open.CloseOthers(t.owner) // the server takes no statement while it sends them
+		}
+		t.ended = true
 		defer t.open.Forget(t.owner)
 	}
 	if err := t.saves.Check(t.n); err != nil {

@@ -632,7 +632,9 @@ func (t *txAdapter) Rollback(context.Context) error { return t.end(t.tx.Rollback
 // end runs finish, the Commit or Rollback of t.tx. A transaction the database has ended
 // has nothing to finish, but its connection goes back to the pool.
 func (t *txAdapter) end(finish func() error) error {
-	t.open.CloseOthers(t.owner) // the server takes no statement while it sends them
+	if done(t.tx) == nil { // else the rows are of what came after it on the connection
+		t.open.CloseOthers(t.owner) // the server takes no statement while it sends them
+	}
 	defer t.open.Forget(t.owner)
 	if err := t.saves.Check(0); err != nil {
 		_ = t.tx.Rollback()
