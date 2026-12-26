@@ -785,7 +785,8 @@ func resolveAutoTimes(sf reflect.StructField, m *fieldMeta) error {
 // validateCodecs fails schema build (and so AutoMigrate) loudly when a field
 // names a codec that is not registered — naming the field — rather than silently
 // storing the raw Go value, or when a primary key has a codec by which no row could
-// be found again: one that doesn't say it is deterministic. A key the database
+// be found again: one that doesn't say it is deterministic. So does a field of a type the
+// codec says it can't store. A key the database
 // generates can't have one at all. A key that isn't a primary key, such as a foreign
 // key, is checked when a statement compares it.
 func validateCodecs(s *Schema) error {
@@ -802,6 +803,11 @@ func validateCodecs(s *Schema) error {
 			return fmt.Errorf("orm: field %s.%s is a primary key, and codec %q doesn't say that it always stores a value the same way, so no row could be found by its key: implement codec.Deterministic if it does", s.Table, f.GoName, f.Codec)
 		case f.AutoIncrement:
 			return fmt.Errorf("orm: field %s.%s is an auto-increment key and cannot use codec %q: the database makes the key, not the codec", s.Table, f.GoName, f.Codec)
+		}
+		if tc, ok := c.(interface{ CheckType(t reflect.Type) error }); ok {
+			if err := tc.CheckType(f.goType); err != nil {
+				return fmt.Errorf("orm: field %s.%s: %w", s.Table, f.GoName, err)
+			}
 		}
 	}
 	return nil

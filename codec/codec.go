@@ -8,7 +8,7 @@
 // liteorm's shared scan layer, the transform applies uniformly through BOTH
 // front-ends — a column written through the orm and read back through the query
 // builder (or vice versa) is encoded and decoded the same way. Built-in codecs
-// json, gob, and unixtime are registered automatically; register your own
+// json, gob, unixtime, and text are registered automatically; register your own
 // (encryption, compression, a domain encoding) with Register, during init,
 // before the first query or migration.
 //

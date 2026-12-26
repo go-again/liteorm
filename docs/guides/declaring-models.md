@@ -79,7 +79,7 @@ A field whose type is a struct, a pointer to one or a slice of them is read by i
 | The field | What it is |
 | --- | --- |
 | a `time.Time`, or a type that implements `sql.Scanner` or `driver.Valuer` (`sql.NullTime`, a UUID type) | a column |
-| a `netip.Addr`, `netip.Prefix` or `net.IPNet` | a column, [on Postgres](postgres.md#network-address-fields); elsewhere it needs a codec |
+| a `netip.Addr`, `netip.Prefix` or `net.IPNet` | a column, [on Postgres](postgres.md#network-address-fields); elsewhere it needs a codec, such as [`codec:text`](field-codecs.md#types-with-a-text-form) |
 | has a [codec](field-codecs.md) (`orm:"meta,codec:json"`, `gorm:"serializer:json"`) | a column |
 | an anonymous embed, or tagged `embedded` | [flattened](#embedded-structs) into the table's columns |
 | its tag has a relation option (`fk:`, `references:`, `m2m:`, `polymorphic:`, `constraint:`, `onDelete:`, `onUpdate:` and their gorm spellings) | an [association](associations.md) |

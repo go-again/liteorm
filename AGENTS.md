@@ -41,7 +41,7 @@ internal/savepoint/  which savepoints of a transaction are open; internal/pinned
 query/            Select[T], predicates, subqueries, JSON/array ops, Repo[T], Raw[T]
 orm/              schema, indexes, AutoMigrate (incl. table adoption), Repo, relations, Load, hooks, soft delete, introspect
 migrate/          the migration runner (Load, Up/Rollback, WritePair, splitStatements)
-codec/            field codecs (json, gob, unixtime, Register) applied by the shared scan layer
+codec/            field codecs (json, text, gob, unixtime, Register) applied by the shared scan layer
 log/              the slog handler behind liteorm's query logging
 ```
 

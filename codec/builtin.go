@@ -8,12 +8,13 @@ import (
 	"time"
 )
 
-// Built-in codecs, registered under the same names gorm uses for its
+// Built-in codecs. json, gob and unixtime have the names gorm uses for its
 // serializers, so a `gorm:"serializer:json"` model works unchanged.
 func init() {
 	Register("json", jsonCodec{})
 	Register("gob", gobCodec{})
 	Register("unixtime", unixTimeCodec{})
+	Register("text", textCodec{})
 }
 
 // jsonCodec stores a field as JSON text.
@@ -43,9 +44,9 @@ func (jsonCodec) Decode(src any, dst any) error {
 
 func (jsonCodec) StorageKind() StorageKind { return StoreText }
 
-// EncodesNothing reports whether stored is the null of JSON, which a nullable column stores
-// as NULL.
-func (jsonCodec) EncodesNothing(stored any) bool { return stored == "null" }
+// EncodesNothing reports whether stored, a value's JSON, is null, which a nullable column
+// stores as NULL.
+func (jsonCodec) EncodesNothing(_, stored any) bool { return stored == "null" }
 
 // Deterministic is true: encoding/json sorts the keys of a map.
 func (jsonCodec) Deterministic() bool { return true }

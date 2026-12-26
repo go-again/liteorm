@@ -81,22 +81,27 @@ func (c ColumnField) Encode(d dialect.Dialect, v any) (any, error) {
 // and the field can hold one. A comparison keeps the encoded form, since no row compares
 // equal or unequal to NULL.
 func (c ColumnField) Store(d dialect.Dialect, v any) (any, error) {
-	v, err := c.f.encode(v)
+	v, err := c.f.encodeFor(v, true)
 	if err != nil {
 		return nil, err
 	}
-	return c.Mark(d, c.f.stored(v)), nil
+	return c.Mark(d, v), nil
 }
 
 // encode is ColumnField.Encode without the mark.
-func (f *field) encode(v any) (any, error) {
+func (f *field) encode(v any) (any, error) { return f.encodeFor(v, false) }
+
+// encodeFor is ColumnField.Store without the mark when store is set, else encode.
+func (f *field) encodeFor(v any, store bool) (any, error) {
 	if f.codec == nil {
 		return v, nil
 	}
 	fv := reflect.New(f.typ).Elem()
 	null, err := assign(fv, v)
 	if err == nil && !null {
-		v, err = f.codec.Encode(fv.Interface())
+		if v, err = f.codec.Encode(fv.Interface()); store {
+			v = f.stored(fv.Interface(), v)
+		}
 	}
 	switch {
 	case err != nil:

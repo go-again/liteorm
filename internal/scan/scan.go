@@ -748,7 +748,7 @@ func EncodeValuesOf(d dialect.Dialect, rv reflect.Value, cols []string) ([]any, 
 		if err != nil {
 			return nil, fmt.Errorf("liteorm: encode column %q: %w", c, err)
 		}
-		out[i] = f.stored(enc)
+		out[i] = f.stored(fv.Interface(), enc)
 	}
 	p.mark(d, cols, out)
 	return out, nil
@@ -757,14 +757,14 @@ func EncodeValuesOf(d dialect.Dialect, rv reflect.Value, cols []string) ([]any, 
 // nothingEncoder is a codec with an encoded form that says there is no value, such as the
 // null of JSON.
 type nothingEncoder interface {
-	// EncodesNothing reports whether stored, what Encode returned, is that form.
-	EncodesNothing(stored any) bool
+	// EncodesNothing reports whether stored, what Encode returned for v, is that form.
+	EncodesNothing(v, stored any) bool
 }
 
-// stored returns what a write stores for enc, a value as the codec of f encodes it: NULL for
+// stored returns what a write stores for v, which the codec of f encodes as enc: NULL for
 // the form that says there is none, when the column and the field can hold a NULL, else enc.
-func (f *field) stored(enc any) any {
-	if c, ok := f.codec.(nothingEncoder); ok && f.nullable && c.EncodesNothing(enc) {
+func (f *field) stored(v, enc any) any {
+	if c, ok := f.codec.(nothingEncoder); ok && f.nullable && c.EncodesNothing(v, enc) {
 		return nil
 	}
 	return enc

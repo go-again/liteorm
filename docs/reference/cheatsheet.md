@@ -65,7 +65,7 @@ type Post struct {
 func (Post) TableName() string { return "posts" }
 ```
 
-Every tag option is in [the tag grammar](../guides/declaring-models.md#the-tag-grammar). Codecs: `json`, `gob` and `unixtime` are built in; register your own with `codec.Register(name, codec.Func(enc, dec))` (see [Field codecs](../guides/field-codecs.md)). Hooks: `BeforeCreate`, `AfterCreate` and the same pair for `Update`, `Delete` and `Save`, plus `AfterFind` (see [Hooks](../guides/hooks.md)).
+Every tag option is in [the tag grammar](../guides/declaring-models.md#the-tag-grammar). Codecs: `json`, `text`, `gob` and `unixtime` are built in; register your own with `codec.Register(name, codec.Func(enc, dec))` (see [Field codecs](../guides/field-codecs.md)). Hooks: `BeforeCreate`, `AfterCreate` and the same pair for `Update`, `Delete` and `Save`, plus `AfterFind` (see [Hooks](../guides/hooks.md)).
 
 ## `orm.Repo[T]` — the declarative repository
 

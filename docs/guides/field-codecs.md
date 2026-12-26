@@ -6,7 +6,7 @@ A codec is attached by name with a struct tag and lives in `liteorm.org/codec`. 
 
 ## Attach a codec
 
-Tag the field with `codec:<name>`. The built-in codecs `json`, `gob`, and `unixtime` are always available; importing nothing extra is required.
+Tag the field with `codec:<name>`. The built-in codecs `json`, `text`, `gob` and `unixtime` are always available; importing nothing extra is required.
 
 ```go
 import (
@@ -24,13 +24,14 @@ repo.Create(ctx, &Document{Meta: map[string]any{"k": "v"}}) // marshalled on wri
 got, _ := repo.Get(ctx, 1)                                  // unmarshalled on read
 ```
 
-The column type follows the codec's storage, not the Go field's type: `json` stores **TEXT**, `gob` stores **BLOB**, `unixtime` stores **INTEGER**. `AutoMigrate` provisions the column accordingly, so you never hand-write the column type. An explicit `type:` override still wins if you give one.
+The column type follows the codec's storage, not the Go field's type: `json` and `text` store **TEXT**, `gob` stores **BLOB**, `unixtime` stores **INTEGER**. `AutoMigrate` provisions the column accordingly, so you never hand-write the column type. An explicit `type:` override still wins if you give one.
 
 MySQL, MariaDB and SQL Server need to know how long a text can be. A codec's text has no limit there (`LONGTEXT`, `NVARCHAR(MAX)`), unless the field has a `size:`, which counts the characters of the encoded value. A key, a column of an index and one that refers to a key can't be without a limit on these servers, and hold 255 characters when no `size:` says otherwise. A table that exists keeps its columns: a `VARCHAR(255)` made for such a field goes on refusing what is longer, and [`Diff`](migrations.md) reports it on MySQL and MariaDB. A `default:` on a `LONGTEXT` column needs MySQL 8.0.13 or later.
 
 | Built-in | Stores | For |
 | --- | --- | --- |
 | `json` | TEXT | a struct, map, or slice field as JSON; [nothing](#null-in-a-json-column) is NULL |
+| `text` | TEXT | a type with the methods `MarshalText` and `UnmarshalText`, such as a `netip.Addr`, [as that text](#types-with-a-text-form) |
 | `gob` | BLOB | any gob-encodable Go value |
 | `unixtime` | INTEGER | a `time.Time` as Unix seconds; the zero `time.Time` is stored as `0` and `0` reads back as the zero time, and a nil or zero `*time.Time` is NULL |
 
@@ -53,6 +54,25 @@ UPDATE documents SET meta = NULL WHERE meta = 'null'
 ```
 
 For a column of the type `jsonb` or `json` the condition is `meta = 'null'::jsonb` or `meta::text = 'null'` on Postgres, and `JSON_TYPE(meta) = 'NULL'` on MySQL.
+
+### Types with a text form
+
+`codec:text` stores what the `MarshalText` of the field's type returns and reads it back with `UnmarshalText`. It fits `netip.Addr` and `netip.Prefix`, `net.IP`, `big.Int`, and the key and ID types of many libraries; the methods may be those of the type or of a pointer to it. A type without them is a schema error that names the field and the missing method, and so is an interface, and a slice or map of such values: those are for `codec:json`.
+
+```go
+type Node struct {
+	ID       key.NodePublic `orm:"id,pk,codec:text"` // a type of your own or of a library
+	Addr     netip.Addr     `orm:"addr,codec:text"`
+	Fallback *netip.Addr    `orm:"fallback,codec:text"`
+}
+
+node, err := repo.Get(ctx, id)
+rows, err := repo.Filter(query.Col[netip.Addr]("addr").In(a, b)).Find(ctx)
+```
+
+A nil pointer is `NULL`. The zero value of a type is whatever text the type makes of it, which for a `netip.Addr` is the empty text, and an empty text read from the database is given to `UnmarshalText`, which for a `netip.Addr` makes the zero value and for a type that takes no empty text is an error. A column with a unique index therefore holds one row with the zero value and any number with a nil pointer, so use a pointer for an address that may be missing. A nil slice or map, such as a nil `net.IP`, is `NULL` as well, except in a `notnull` field or a key.
+
+The text sorts as text: `100.64.0.10` comes before `100.64.0.9` in an `ORDER BY`, and `Gt` and the other comparisons for order are an error.
 
 ## Write your own
 
@@ -83,7 +103,7 @@ A codec written as its own type implements `codec.Codec`, and `codec.StorageType
 
 ## Codecs on keys
 
-A row is found by encoding its key again and comparing that with what is stored, so a primary key can have a codec only when the codec encodes a value the same way every time. A codec says so by implementing `codec.Deterministic`. Of the built-in codecs `json` and `unixtime` do, and `gob`, which writes a map in random order, doesn't. A codec that doesn't implement it is a schema error on a primary key. For one made with `codec.Func`, `codec.MarkDeterministic` says it:
+A row is found by encoding its key again and comparing that with what is stored, so a primary key can have a codec only when the codec encodes a value the same way every time. A codec says so by implementing `codec.Deterministic`. Of the built-in codecs `json`, `text` and `unixtime` do, and `gob`, which writes a map in random order, doesn't. A codec that doesn't implement it is a schema error on a primary key. For one made with `codec.Func`, `codec.MarkDeterministic` says it:
 
 ```go
 codec.Register("slug", codec.MarkDeterministic(codec.Func(encodeSlug, decodeSlug)))
@@ -111,7 +131,7 @@ Nothing checks the claim, and a wrong one makes rows impossible to find. An encr
 
 ## Coming from gorm
 
-LiteORM reads gorm's `serializer:` tag key as an alias for `codec:`, and the built-in names (`json`, `gob`, `unixtime`) match gorm's serializers — so a `gorm:"serializer:json"` field works unchanged, no tag rewrite required.
+LiteORM reads gorm's `serializer:` tag key as an alias for `codec:`, and the built-in names (`json`, `gob`, `unixtime`) match gorm's serializers — so a `gorm:"serializer:json"` field works unchanged, no tag rewrite required. gorm has no `text` serializer: an app that registered one of its own for `MarshalText` types can drop it for `codec:text` or keep the tag, if its serializer stored the same text.
 
 ```go
 type Post struct {
@@ -126,7 +146,7 @@ type Post struct {
 - **NULL is preserved.** A nil-pointer field stores `NULL` rather than an encoded zero, a JSON `null` does [too](#null-in-a-json-column), and a `NULL` column reads as nil into a pointer, slice, map or interface field and as the invalid value into a `sql.Null` type — the codec is not invoked for either. Into any other field, such as a struct with `codec:json` or a `time.Time` with `codec:unixtime`, a `NULL` is an error naming the column and the field, as it is [without a codec](declaring-models.md#a-struct-is-a-table), so "unknown" is never mistaken for a zero value. Use a pointer, give the field `notnull` and a `default:` holding an encoded value (`default:'{}'`), or implement `codec.NullDecoder`. The built-in codecs don't implement it. With [`liteorm.WithNullAsZero`](../reference/configuration.md#withnullaszero) the field is set to its zero value instead, also when a `DecodeNull` returns an error.
 - **Keys need a deterministic codec.** See [codecs on keys](#codecs-on-keys).
 - **`gob` trusts its input.** `encoding/gob` is not hardened against adversarial input, so use the `gob` codec only on columns that your own code writes; for data anyone else can write, use `json` or your own codec.
-- **Assignments and filters are encoded.** `query.Col[V]("meta").To(v)` in an `Update` stores what an insert of `v` stores. In a filter `Eq`, `Ne`, `In` and `NotIn` compare the column with the encoded value, so they are useful for a [deterministic](#codecs-on-keys) codec (`json`, `unixtime`) and match nothing for one that doesn't (encryption with a random nonce, `gob` on a map). `Gt`, `Ge`, `Lt` and `Le` work for a codec that stores integers, such as `unixtime`, and are an error before any SQL runs for the others, whose encoded form doesn't sort as the values do. `Like`, `Contains` and the other pattern operators match the stored text.
+- **Assignments and filters are encoded.** `query.Col[V]("meta").To(v)` in an `Update` stores what an insert of `v` stores. In a filter `Eq`, `Ne`, `In` and `NotIn` compare the column with the encoded value, so they are useful for a [deterministic](#codecs-on-keys) codec (`json`, `text`, `unixtime`) and match nothing for one that doesn't (encryption with a random nonce, `gob` on a map). `Gt`, `Ge`, `Lt` and `Le` work for a codec that stores integers, such as `unixtime`, and are an error before any SQL runs for the others, whose encoded form doesn't sort as the values do. `Like`, `Contains` and the other pattern operators match the stored text. A value compared with a column of a joined table is bound as it is, since the model says nothing about that table: pass the stored form there.
 - **Reads are decoded everywhere.** Every typed read path decodes — `orm` repository reads, `query.Select`, `query.Raw[T]` into the model type, `RETURNING` read-backs, and eager-loaded rows. A raw read into a *different* struct whose field has no codec tag sees the stored (encoded) value, which is how you inspect the bytes at rest.
 
 ## See also
