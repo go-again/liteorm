@@ -29,7 +29,7 @@ import (
 // On a dialect with row locks it locks links of the owner first, so that Replace calls
 // for one owner take turns and the set of the last one remains. For an owner without
 // links there is nothing to lock, and two calls at once may leave the targets of both.
-// MySQL may fail one of several calls for an owner with liteorm.ErrDeadlock.
+// MySQL and SQL Server may fail one of several calls at once with liteorm.ErrDeadlock.
 func (a *Association[P, C]) Replace(ctx context.Context, targets ...*C) error {
 	return a.core.replaceAll(ctx, a.core.structs(targets))
 }
