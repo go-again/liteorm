@@ -96,6 +96,7 @@ func newPool(db *sql.DB) *pool {
 		ReadTime:       z.readTime,
 		Native:         nativeValuer,
 		ResetIsolation: resetIsolation,
+		OwnTxContext:   true,
 		Ended:          txEnded,
 	})}
 }

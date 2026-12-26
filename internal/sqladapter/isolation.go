@@ -45,15 +45,20 @@ func beginIsolated(ctx context.Context, src TxBeginner, cfg Config, o *sql.TxOpt
 // beginIsolatedOn is beginIsolated on sc, which it closes when the transaction
 // ends, or fails to begin, if release is set.
 func beginIsolatedOn(ctx context.Context, sc *sql.Conn, cfg Config, o *sql.TxOptions, release bool) (liteorm.Tx, error) {
-	// database/sql rolls a transaction back from a goroutine of its own when
-	// the context it began with is done, which could still be running when the
-	// connection is reset. The transaction therefore gets a context that only
-	// this package cancels, and isolatedTx rolls back when ctx is done.
+	return beginOwn(ctx, sc, &isolatedTx{sc: sc, cfg: cfg, release: release}, o)
+}
+
+// beginOwn begins t on src with a context that only this package cancels. database/sql
+// rolls a transaction back from a goroutine of its own when the context it began with is
+// done, which could still be running when the connection is reset, and which some drivers
+// can't do well (see Config.OwnTxContext). So t rolls back itself when ctx is done.
+func beginOwn(ctx context.Context, src TxBeginner, t *isolatedTx, o *sql.TxOptions) (liteorm.Tx, error) {
+	cfg := t.cfg
 	txCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, cancel) // ctx still interrupts the begin itself
-	tx, err := sc.BeginTx(txCtx, o)
+	tx, err := src.BeginTx(txCtx, o)
 	began := stop()
-	t := &isolatedTx{sc: sc, cfg: cfg, release: release, ctx: ctx, cancel: cancel}
+	t.ctx, t.cancel = ctx, cancel
 	if err == nil && !began {
 		_ = tx.Rollback()
 		err = context.Canceled
@@ -75,12 +80,12 @@ func beginIsolatedOn(ctx context.Context, sc *sql.Conn, cfg Config, o *sql.TxOpt
 	return t, nil
 }
 
-// isolatedTx is a transaction on a connection it returns to the default
-// isolation level when the transaction ends: when it commits, rolls back, or
-// the context it began with is done.
+// isolatedTx is a transaction that has a context of its own and rolls back when the one it
+// began with is done. When it ends, it returns its connection to the default isolation
+// level, if it has another.
 type isolatedTx struct {
 	liteorm.Tx
-	sc      *sql.Conn
+	sc      *sql.Conn // the connection to reset, or nil
 	cfg     Config
 	release bool               // close sc when the transaction ends
 	ctx     context.Context    // the context the caller began the transaction with
@@ -140,6 +145,9 @@ func (t *isolatedTx) end(finish func() error) error {
 // reset is closed and dropped from the pool, which is not an error for the
 // caller: the transaction's own outcome stands.
 func (t *isolatedTx) reset() {
+	if t.sc == nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.ctx), resetTimeout)
 	defer cancel()
 	if _, err := t.sc.ExecContext(ctx, t.cfg.ResetIsolation); err != nil {

@@ -9,6 +9,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/orm"
+	"liteorm.org/query"
 )
 
 type lateCommit struct {
@@ -77,6 +78,43 @@ func TestCommitAfterContextEnded(t *testing.T) {
 			cancel()
 			if err := tx.Commit(late); !errors.Is(err, sql.ErrTxDone) || errors.Is(err, context.Canceled) {
 				t.Errorf("a second Commit: %v", err)
+			}
+		})
+	}
+}
+
+// TestPoolAfterCancelledTransaction: a transaction whose context ends in the middle of a
+// read gives a connection back to the pool that the next caller can use.
+func TestPoolAfterCancelledTransaction(t *testing.T) {
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			dropTables(t, b.db, "late_commits")
+			t.Cleanup(func() { dropTables(t, b.db, "late_commits") })
+			if err := orm.AutoMigrate[lateCommit](t.Context(), b.db); err != nil {
+				t.Fatal(err)
+			}
+			if err := orm.NewRepo[lateCommit](b.db).CreateInBatches(t.Context(), []*lateCommit{{ID: 1}, {ID: 2}, {ID: 3}}, 3); err != nil {
+				t.Fatal(err)
+			}
+			for range 200 {
+				ctx, cancel := context.WithCancel(t.Context())
+				err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+					return liteorm.Transaction(ctx, tx, func(tx *liteorm.BoundTx) error {
+						for _, err := range query.Select[lateCommit](tx).Iter(ctx) {
+							cancel()
+							if err != nil {
+								return err
+							}
+						}
+						return nil
+					})
+				})
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("Transaction = %v", err)
+				}
+				if n, err := orm.NewRepo[lateCommit](b.db).Count(t.Context()); err != nil || n != 3 {
+					t.Fatalf("the next statement: %d, %v", n, err)
+				}
 			}
 		})
 	}

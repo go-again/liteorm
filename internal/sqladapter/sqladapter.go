@@ -88,6 +88,11 @@ type Config struct {
 	// after every transaction begun with another level than IsoDefault, before
 	// any other statement can use the connection.
 	ResetIsolation string
+	// OwnTxContext makes a transaction begin with a context that ends only after it. A
+	// backend sets it when its driver ends a transaction under the context it began with:
+	// a rollback under one that is done can leave the connection unusable, and the pool
+	// hands it to the next caller.
+	OwnTxContext bool
 	// Ended reports whether the database has ended the transaction of tx itself, which
 	// database/sql doesn't notice. It is asked when a statement that ends a savepoint has
 	// failed, with a context that has not ended, and must leave a transaction that is
@@ -139,6 +144,9 @@ func BeginTx(ctx context.Context, src TxBeginner, cfg Config, opts liteorm.TxOpt
 	}
 	if cfg.ResetIsolation != "" && opts.IsoLevel != liteorm.IsoDefault {
 		return beginIsolated(ctx, src, cfg, o)
+	}
+	if cfg.OwnTxContext && ctx.Done() != nil {
+		return beginOwn(ctx, src, &isolatedTx{cfg: cfg}, o)
 	}
 	tx, err := src.BeginTx(ctx, o)
 	if err != nil {
