@@ -1262,6 +1262,10 @@ func portGormContent(fieldName, gormContent string, softDelete bool) (string, []
 			case portValue:
 				add(string(e.key) + ":" + e.value)
 			default:
+				if softDelete && e.key == "zerovalue" && e.value != "" {
+					notes = append(notes, fmt.Sprintf("%s: gorm marks a live row with the time %s, orm with NULL, so the ported model finds none of the live rows: set the column to NULL where it holds that time, and drop its default and NOT NULL, before the program runs on the database", fieldName, e.value))
+					continue
+				}
 				notes = append(notes, fmt.Sprintf("dropped unsupported gorm tag key %q", e))
 			}
 		}
