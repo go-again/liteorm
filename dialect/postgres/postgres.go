@@ -120,8 +120,11 @@ type pgxQuerier interface {
 // resolving or refusing the arguments (internal/invalidarg) and normalizing
 // driver errors.
 type runner struct {
-	x    pgxQuerier
-	open *openrows.Set // the open results of a transaction or a pinned connection; nil for a pool
+	x pgxQuerier
+	// open is the open results of a pinned connection and the transaction on it, or of a
+	// transaction on one from the pool; nil for a pool.
+	open  *openrows.Set
+	owner any // the transaction of x, for open; nil for a connection
 }
 
 func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
@@ -136,7 +139,7 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	if err != nil {
 		return nil, normalizeError(err)
 	}
-	return &rowsAdapter{rows: rows, open: r.open.Add(func() error { rows.Close(); return nil })}, nil
+	return &rowsAdapter{rows: rows, open: r.open.Add(r.owner, func() error { rows.Close(); return nil })}, nil
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
@@ -194,7 +197,7 @@ func (s source) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx
 	if err != nil {
 		return nil, normalizeError(err)
 	}
-	return newTxAdapter(tx), nil
+	return newTxAdapter(tx, s.open), nil
 }
 
 // CopyFrom is the native bulk-insert fast path (Postgres COPY). The liteorm
@@ -505,8 +508,14 @@ type txAdapter struct {
 	n     int              // the savepoint's number in saves; 0 for the transaction itself
 }
 
-func newTxAdapter(tx pgx.Tx) *txAdapter {
-	return &txAdapter{runner: runner{x: tx, open: new(openrows.Set)}, tx: tx, saves: &savepoint.Stack{}}
+// newTxAdapter adapts tx. open is the open results of the connection it is on, or nil when
+// nobody else has that.
+func newTxAdapter(tx pgx.Tx, open *openrows.Set) *txAdapter {
+	if open == nil {
+		open = new(openrows.Set)
+	}
+	saves := &savepoint.Stack{}
+	return &txAdapter{runner: runner{x: tx, open: open, owner: saves}, tx: tx, saves: saves}
 }
 
 func (t *txAdapter) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
@@ -544,7 +553,7 @@ func (t *txAdapter) Begin(ctx context.Context) (liteorm.Tx, error) {
 	}
 	n := t.saves.Next()
 	t.saves.Push(n)
-	return &txAdapter{runner: runner{x: inner, open: t.open}, tx: inner, saves: t.saves, n: n}, nil
+	return &txAdapter{runner: runner{x: inner, open: t.open, owner: t.owner}, tx: inner, saves: t.saves, n: n}, nil
 }
 
 // Commit commits the transaction. pgx closes the connection when a context ends while a
@@ -580,6 +589,10 @@ func (t *txAdapter) Rollback(ctx context.Context) error {
 // end may do so because the transaction is gone, as after a COMMIT in a statement of the
 // caller's (see lost).
 func (t *txAdapter) end(ctx context.Context, finish func(context.Context) error) error {
+	if t.n == 0 {
+		t.open.CloseOthers(t.owner) // the server takes no statement while it sends them
+		defer t.open.Forget(t.owner)
+	}
 	if err := t.saves.Check(t.n); err != nil {
 		if t.n == 0 { // the transaction is lost, but its connection goes back to the pool
 			_ = t.tx.Rollback(ctx)

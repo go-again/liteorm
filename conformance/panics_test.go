@@ -2,6 +2,7 @@ package conformance_test
 
 import (
 	"context"
+	"database/sql/driver"
 	"fmt"
 	"testing"
 	"time"
@@ -192,6 +193,71 @@ func TestObserverPanics(t *testing.T) {
 					t.Errorf("%s: panic %v, error %v", name, v, err)
 				}
 				usable(t, b.db, "pn_rows")
+			}
+		})
+	}
+}
+
+// pnArg panics as an argument when it is told to.
+type pnArg string
+
+func (v pnArg) Value() (driver.Value, error) {
+	if v == "boom" {
+		panic("value boom")
+	}
+	return string(v), nil
+}
+
+func (v *pnArg) Scan(src any) error { *v = pnArg(fmt.Sprint(src)); return nil }
+
+type pnArgRow struct {
+	ID  int64
+	Arg pnArg `orm:"arg,size:20"`
+}
+
+func (pnArgRow) TableName() string { return "pn_args" }
+
+// TestValuerPanics: a Valuer that panics as an argument doesn't keep the connection.
+func TestValuerPanics(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			dropTables(t, b.db, "pn_args")
+			t.Cleanup(func() { dropTables(t, b.db, "pn_args") })
+			if err := orm.AutoMigrate[pnArgRow](ctx, b.db); err != nil {
+				t.Fatal(err)
+			}
+			boom := query.Col[pnArg]("arg").Eq("boom")
+			raw := "SELECT id FROM pn_args WHERE arg = " + string(b.db.Dialect().AppendPlaceholder(nil, 1))
+			for name, run := range map[string]func(s liteorm.Session) error{
+				"Create": func(s liteorm.Session) error { return orm.NewRepo[pnArgRow](s).Create(ctx, &pnArgRow{Arg: "boom"}) },
+				"Find":   func(s liteorm.Session) error { _, err := orm.NewRepo[pnArgRow](s).Filter(boom).Find(ctx); return err },
+				"raw": func(s liteorm.Session) error {
+					rows, err := s.QueryContext(ctx, raw, pnArg("boom"))
+					if err == nil {
+						err = rows.Close()
+					}
+					return err
+				},
+				"Exec": func(s liteorm.Session) error { _, err := query.Delete[pnArgRow](s).Filter(boom).Exec(ctx); return err },
+			} {
+				t.Run(name, func(t *testing.T) {
+					for where, on := range map[string]func() error{
+						"the handle": func() error { return run(b.db) },
+						"a transaction": func() error {
+							return liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error { return run(tx) })
+						},
+						"a pinned one": func() error { return b.db.RunPinned(ctx, func(db *liteorm.DB) error { return run(db) }) },
+					} {
+						t.Run(where, func(t *testing.T) {
+							var err error
+							if v := recovered(t, func() { err = on() }); v != any("value boom") {
+								t.Errorf("panic %v, error %v", v, err)
+							}
+							usable(t, b.db, "pn_args")
+						})
+					}
+				})
 			}
 		})
 	}

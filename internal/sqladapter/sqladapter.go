@@ -104,6 +104,8 @@ type Config struct {
 	// are open. In a transaction and on a pinned connection such a statement is an error
 	// then, where the driver would break the connection or wait for itself.
 	OneResult bool
+
+	open *openrows.Set // those of the connection that a transaction begins on, when it is pinned
 }
 
 func (c Config) normalize() NormalizeFunc {
@@ -183,12 +185,15 @@ type runner struct {
 	textTime func(string, bool) (time.Time, bool)
 	feats    dialect.Feature
 	open     *openrows.Set // the open results of the connection x, when OneResult is set
+	owner    any           // the transaction x, for open; nil for a connection
 }
 
 func newRunner(x sqlQuerier, cfg Config) runner {
 	r := runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, holds: cfg.HoldsTime, readTime: cfg.ReadTime, textTime: cfg.TextTime, feats: cfg.Dialect.Features()}
 	if _, pool := x.(*sql.DB); !pool && cfg.OneResult {
-		r.open = new(openrows.Set)
+		if r.open = cfg.open; r.open == nil {
+			r.open = new(openrows.Set)
+		}
 	}
 	return r
 }
@@ -234,7 +239,7 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	if err != nil {
 		return nil, r.failed(ctx, err)
 	}
-	return &rowsAdapter{rows: rows, norm: r.norm, readTime: r.readTime, textTime: r.textTime, open: r.open.Add(rows.Close)}, nil
+	return &rowsAdapter{rows: rows, norm: r.norm, readTime: r.readTime, textTime: r.textTime, open: r.open.Add(r.owner, rows.Close)}, nil
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
@@ -270,7 +275,9 @@ type sqlBeginner interface {
 
 func newBeginner(src sqlBeginner, cfg Config) beginner {
 	cfg.Normalize = cfg.normalize()
-	return beginner{runner: newRunner(src, cfg), src: src, cfg: cfg}
+	r := newRunner(src, cfg)
+	cfg.open = r.open // the transactions on a connection share it
+	return beginner{runner: r, src: src, cfg: cfg}
 }
 
 // Ping runs SELECT 1, satisfying liteorm.Pinger. PingContext is no substitute: it
@@ -598,8 +605,10 @@ type txAdapter struct {
 }
 
 func newTxAdapter(tx *sql.Tx, cfg Config) *txAdapter {
+	r := newRunner(tx, cfg)
+	r.owner = tx
 	return &txAdapter{txQuerier: txQuerier{
-		runner: newRunner(tx, cfg),
+		runner: r,
 		tx:     tx,
 		d:      cfg.Dialect,
 		ended:  cfg.Ended,
@@ -623,6 +632,8 @@ func (t *txAdapter) Rollback(context.Context) error { return t.end(t.tx.Rollback
 // end runs finish, the Commit or Rollback of t.tx. A transaction the database has ended
 // has nothing to finish, but its connection goes back to the pool.
 func (t *txAdapter) end(finish func() error) error {
+	t.open.CloseOthers(t.owner) // the server takes no statement while it sends them
+	defer t.open.Forget(t.owner)
 	if err := t.saves.Check(0); err != nil {
 		_ = t.tx.Rollback()
 		return err

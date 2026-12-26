@@ -65,9 +65,9 @@ func (r *rowsAdapter) Scan(dest ...any) error {
 		if wrapped, ok := r.textTimeDests(out); ok {
 			out = wrapped
 		}
-		return r.scanRow(out)
+		return r.scanRow(out, false)
 	}
-	err := r.scanRow(out)
+	err := r.scanRow(out, false)
 	if err != nil && r.textTime != nil {
 		err = r.scanTextTimes(out, err)
 	}
