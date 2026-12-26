@@ -216,7 +216,7 @@ func TestExistsStatements(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 			continue
 		}
-		if got := c.b.sess.(*fakeSession).queries; len(got) != 1 || got[0] != c.want {
+		if got := c.b.core.sess.(*fakeSession).queries; len(got) != 1 || got[0] != c.want {
 			t.Errorf("%s ran %q, want %q", c.name, got, c.want)
 		}
 	}

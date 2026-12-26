@@ -149,12 +149,13 @@ func aggWindow[V any](fn aggFunc, c Column[V]) WindowFunc {
 // per-row computed value beyond IN/EXISTS. Raw Project remains the escape hatch
 // for anything more exotic.
 func ScalarSubquery(alias string, sub Subquery) Expr {
+	in := sub.base()
 	return Expr{
-		err: sub.validateColumns(),
+		err: in.validateColumns(),
 		render: func(d dialect.Dialect) (string, []any) {
-			frag, args, _ := sub.fragment(d) // a build error fails the query first, via parts
+			frag, args, _ := in.fragment(d) // a build error fails the query first, via parts
 			return "(" + frag + ") AS " + quoteCol(d, alias), args
 		},
-		parts: []fragmenter{sub},
+		parts: []fragmenter{in},
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -94,12 +95,12 @@ func (u *UpdateBuilder[T]) resolved() (sqlgen.Update, error) {
 			return up, err
 		}
 	}
-	where, err := renderPreds[T](u.up.Where, u.preds, up.Table, fields, d)
+	where, err := renderPreds(reflect.TypeFor[T](), u.up.Where, u.preds, up.Table, fields, d)
 	if err != nil {
 		return up, err
 	}
 	up.Where = where
-	if err := requireWhere[T]("UPDATE", u.up.Where, u.preds, d); err != nil {
+	if err := requireWhere(reflect.TypeFor[T](), "UPDATE", u.up.Where, u.preds, d); err != nil {
 		return up, err
 	}
 	return up, nil
@@ -188,12 +189,12 @@ func (b *DeleteBuilder[T]) resolved() (sqlgen.Delete, error) {
 		return del, b.buildErr
 	}
 	d := b.sess.Dialect()
-	where, err := renderPreds[T](b.del.Where, b.preds, b.del.Table, scan.FieldsOf[T](), d)
+	where, err := renderPreds(reflect.TypeFor[T](), b.del.Where, b.preds, b.del.Table, scan.FieldsOf[T](), d)
 	if err != nil {
 		return del, err
 	}
 	del.Where = where
-	if err := requireWhere[T]("DELETE", b.del.Where, b.preds, d); err != nil {
+	if err := requireWhere(reflect.TypeFor[T](), "DELETE", b.del.Where, b.preds, d); err != nil {
 		return del, err
 	}
 	return del, nil
@@ -268,7 +269,11 @@ func returningRows[T any](ctx context.Context, sess liteorm.Session, w writeBuil
 	if err != nil {
 		return nil, err
 	}
-	return rowsOf[T](ctx, sess, q, args)
+	out := []T{}
+	if err := rowsInto(ctx, sess, &out, q, args); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ErrUnfilteredWrite is wrapped by the error an UPDATE or DELETE builder, or
@@ -282,9 +287,9 @@ var ErrUnfilteredWrite = errors.New("query: unfiltered write")
 // whole-table write. Filters that are all true for every row (an empty And, NOT
 // IN of an empty list) count as no WHERE, so an empty filter list never writes the
 // whole table. An explicit raw Where("1 = 1") opts in.
-func requireWhere[T any](verb string, raw []sqlgen.Expr, preds []Predicate, d dialect.Dialect) error {
+func requireWhere(t reflect.Type, verb string, raw []sqlgen.Expr, preds []Predicate, d dialect.Dialect) error {
 	if len(raw) == 0 && len(preds) == 0 {
-		return unfilteredWriteError{fmt.Errorf("query: refusing a WHERE-less %s on %q — add a Where/Filter (use Where(\"1 = 1\") to affect every row on purpose)", verb, tableName[T]())}
+		return unfilteredWriteError{fmt.Errorf("query: refusing a WHERE-less %s on %q — add a Where/Filter (use Where(\"1 = 1\") to affect every row on purpose)", verb, scan.TableNameOf(t))}
 	}
 	for _, e := range raw {
 		if !e.MatchesAll(d) {
@@ -296,17 +301,15 @@ func requireWhere[T any](verb string, raw []sqlgen.Expr, preds []Predicate, d di
 			return nil
 		}
 	}
-	return unfilteredWriteError{fmt.Errorf("query: refusing a %s on %q whose filters match every row — add a Where/Filter that selects rows (use Where(\"1 = 1\") to affect every row on purpose)", verb, tableName[T]())}
+	return unfilteredWriteError{fmt.Errorf("query: refusing a %s on %q whose filters match every row — add a Where/Filter that selects rows (use Where(\"1 = 1\") to affect every row on purpose)", verb, scan.TableNameOf(t))}
 }
 
 func init() {
 	capture.SetWriteWhere(func(sel any, verb string, keyed bool) ([]sqlgen.Expr, error) {
-		return sel.(interface {
-			writeWhere(verb string, keyed bool) ([]sqlgen.Expr, error)
-		}).writeWhere(verb, keyed)
+		return sel.(Subquery).base().writeWhere(verb, keyed)
 	})
 	capture.SetFiltered(func(sel any) (bool, error) {
-		return sel.(interface{ filtered() (bool, error) }).filtered()
+		return sel.(Subquery).base().filtered()
 	})
 }
 
@@ -314,7 +317,7 @@ func init() {
 // in errors. Such a statement has no other clause, so one that b has is an error, and so
 // are conditions that leave no row out, unless the statement is keyed: it has the key of
 // its row beside them.
-func (b *SelectBuilder[T]) writeWhere(verb string, keyed bool) ([]sqlgen.Expr, error) {
+func (b *selectCore) writeWhere(verb string, keyed bool) ([]sqlgen.Expr, error) {
 	if b.buildErr != nil {
 		return nil, b.buildErr
 	}
@@ -331,28 +334,28 @@ func (b *SelectBuilder[T]) writeWhere(verb string, keyed bool) ([]sqlgen.Expr, e
 		{"a projection", len(b.sel.Projection) > 0 || len(b.sel.ProjectionExprs) > 0},
 		{"a compound query", len(b.sel.Union) > 0},
 		{"a common table expression", len(b.sel.With) > 0},
-		{"another source", b.sel.FromSubquery != nil || b.sel.Table != tableName[T]()},
+		{"another source", b.sel.FromSubquery != nil || b.sel.Table != scan.TableNameOf(b.model)},
 		{"a row lock", b.sel.Lock != nil},
 	} {
 		if c.set {
-			return nil, fmt.Errorf("query: %s on %q takes conditions only, not %s", verb, tableName[T](), c.clause)
+			return nil, fmt.Errorf("query: %s on %q takes conditions only, not %s", verb, scan.TableNameOf(b.model), c.clause)
 		}
 	}
 	d := b.sess.Dialect()
-	where, err := renderPreds[T](b.sel.Where, b.preds, b.sel.Table, scan.FieldsOf[T](), d)
+	where, err := renderPreds(b.model, b.sel.Where, b.preds, b.sel.Table, scan.FieldsOfType(b.model), d)
 	if err != nil || keyed {
 		return where, err
 	}
-	return where, requireWhere[T](verb, b.sel.Where, b.preds, d)
+	return where, requireWhere(b.model, verb, b.sel.Where, b.preds, d)
 }
 
-// filtered reports whether b has a clause that can leave a row of T's table out (see
+// filtered reports whether b has a clause that can leave a row of the model's table out (see
 // capture.Filtered). A condition counts whatever its values are, so that the answer
 // doesn't change with the length of a list.
-func (b *SelectBuilder[T]) filtered() (bool, error) {
+func (b *selectCore) filtered() (bool, error) {
 	return len(b.sel.Where) > 0 || len(b.preds) > 0 || len(b.sel.Joins) > 0 ||
 		len(b.groupExprs) > 0 || len(b.sel.Having) > 0 || len(b.distinctOn) > 0 ||
-		len(b.sel.Union) > 0 || b.sel.FromSubquery != nil || b.sel.Table != tableName[T](), b.buildErr
+		len(b.sel.Union) > 0 || b.sel.FromSubquery != nil || b.sel.Table != scan.TableNameOf(b.model), b.buildErr
 }
 
 // unfilteredWriteError is a refusal from requireWhere: it reads as its own

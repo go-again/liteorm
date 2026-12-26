@@ -295,7 +295,7 @@ func (r *Repo[T]) Get(ctx context.Context, keys ...any) (T, error) {
 		return zero, err
 	}
 	q := Select[T](r.sess)
-	q.sel.Where = sqlgen.EqExprs(d, pks, keys)
+	q.core.sel.Where = sqlgen.EqExprs(d, pks, keys)
 	return q.First(ctx)
 }
 

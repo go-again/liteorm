@@ -14,33 +14,35 @@ import (
 // own is a build error. INTERSECT is gated by FeatIntersectExcept (a build
 // error on MySQL).
 func (b *SelectBuilder[T]) Intersect(other *SelectBuilder[T]) *SelectBuilder[T] {
-	return b.compound(other, sqlgen.SetIntersect, false)
+	b.core.compound(&other.core, sqlgen.SetIntersect, false)
+	return b
 }
 
 // IntersectAll is Intersect but keeps duplicate rows (INTERSECT ALL).
 func (b *SelectBuilder[T]) IntersectAll(other *SelectBuilder[T]) *SelectBuilder[T] {
-	return b.compound(other, sqlgen.SetIntersect, true)
+	b.core.compound(&other.core, sqlgen.SetIntersect, true)
+	return b
 }
 
 // Except appends other as an EXCEPT arm (rows in the receiver but not in
 // other; duplicates removed). The rules of Intersect apply, including the
 // FeatIntersectExcept gate.
 func (b *SelectBuilder[T]) Except(other *SelectBuilder[T]) *SelectBuilder[T] {
-	return b.compound(other, sqlgen.SetExcept, false)
+	b.core.compound(&other.core, sqlgen.SetExcept, false)
+	return b
 }
 
 // ExceptAll is Except but keeps duplicate rows (EXCEPT ALL).
 func (b *SelectBuilder[T]) ExceptAll(other *SelectBuilder[T]) *SelectBuilder[T] {
-	return b.compound(other, sqlgen.SetExcept, true)
+	b.core.compound(&other.core, sqlgen.SetExcept, true)
+	return b
 }
 
-func (b *SelectBuilder[T]) compound(other *SelectBuilder[T], op sqlgen.SetOp, all bool) *SelectBuilder[T] {
+func (b *selectCore) compound(other *selectCore, op sqlgen.SetOp, all bool) {
 	sel, err := other.resolved()
 	if err != nil {
-		if b.buildErr == nil {
-			b.buildErr = err
-		}
-		return b
+		b.fail(err)
+		return
 	}
 	// An arm renders only its SELECT…HAVING core: the receiver's ORDER BY,
 	// LIMIT, OFFSET and lock apply to the whole compound, and its WITH heads the
@@ -58,31 +60,28 @@ func (b *SelectBuilder[T]) compound(other *SelectBuilder[T], op sqlgen.SetOp, al
 		armErr = fmt.Errorf("query: a %s arm cannot itself be a compound — chain the arms on the receiver (a.Union(b).Union(c)), or select from the inner compound with FromSubquery", op)
 	}
 	if armErr != nil {
-		if b.buildErr == nil {
-			b.buildErr = armErr
-		}
-		return b
+		b.fail(armErr)
+		return
 	}
 	if op != sqlgen.SetUnion {
 		b.requiredFeat |= dialect.FeatIntersectExcept
 	}
 	b.requiredFeat |= other.requiredFeat
 	b.sel.Union = append(b.sel.Union, sqlgen.CompoundTerm{Op: op, All: all, Select: sel})
-	return b
 }
 
 // DistinctOn adds SELECT DISTINCT ON (cols) — keep the first row of each distinct
 // combination of the given typed columns (validated + quoted). Postgres-only
 // (gated by FeatDistinctOn); pair it with an OrderBy whose leading terms match.
 func (b *SelectBuilder[T]) DistinctOn(cols ...Expr) *SelectBuilder[T] {
-	b.distinctOn = append(b.distinctOn, cols...)
-	b.requiredFeat |= dialect.FeatDistinctOn
+	appendAll(&b.core.distinctOn, cols)
+	b.core.requiredFeat |= dialect.FeatDistinctOn
 	return b
 }
 
 // compoundLockAdvice says how to lock the rows of a compound query on d. Where the
 // session leaves locks out, that is the way that works on every database that has them.
-func (b *SelectBuilder[T]) compoundLockAdvice(d dialect.Dialect) string {
+func (b *selectCore) compoundLockAdvice(d dialect.Dialect) string {
 	switch f := d.Features(); {
 	case f.Has(dialect.FeatCompoundRowLock):
 		return "apply it to the whole compound"
@@ -110,7 +109,10 @@ func (b *SelectBuilder[T]) compoundLockAdvice(d dialect.Dialect) string {
 //
 // Exists locks the row it finds. Count, Sum, Avg, Min, Max and CountCol return an
 // error, since not every database locks the rows an aggregate reads.
-func (b *SelectBuilder[T]) ForUpdate() *SelectBuilder[T] { return b.lock(sqlgen.LockUpdate) }
+func (b *SelectBuilder[T]) ForUpdate() *SelectBuilder[T] {
+	b.core.lock(sqlgen.LockUpdate)
+	return b
+}
 
 // ForShare takes a shared lock on the selected rows until the transaction ends:
 // other transactions can read and share-lock them but not update them. It renders
@@ -121,15 +123,18 @@ func (b *SelectBuilder[T]) ForUpdate() *SelectBuilder[T] { return b.lock(sqlgen.
 // A shared lock and one for update exclude each other, except with
 // FeatRowLockHint: SQL Server grants both on the same row, and makes the holder of
 // the update lock wait only when it writes.
-func (b *SelectBuilder[T]) ForShare() *SelectBuilder[T] { return b.lock(sqlgen.LockShare) }
+func (b *SelectBuilder[T]) ForShare() *SelectBuilder[T] {
+	b.core.lock(sqlgen.LockShare)
+	return b
+}
 
-func (b *SelectBuilder[T]) lock(strength sqlgen.LockStrength) *SelectBuilder[T] {
+//go:noinline
+func (b *selectCore) lock(strength sqlgen.LockStrength) {
 	if b.sel.Lock == nil {
 		b.sel.Lock = &sqlgen.Lock{}
 	}
 	b.sel.Lock.Strength = strength
 	b.requiredFeat |= dialect.FeatRowLocking
-	return b
 }
 
 // SkipLocked makes a locking read skip rows already locked by another
@@ -140,7 +145,7 @@ func (b *SelectBuilder[T]) lock(strength sqlgen.LockStrength) *SelectBuilder[T] 
 // refuses it with an update lock in a transaction at the serializable or snapshot
 // isolation level, and ends that transaction.
 func (b *SelectBuilder[T]) SkipLocked() *SelectBuilder[T] {
-	b.ensureLock().Wait = sqlgen.LockSkipLocked
+	b.core.lockWait(sqlgen.LockSkipLocked)
 	return b
 }
 
@@ -148,15 +153,15 @@ func (b *SelectBuilder[T]) SkipLocked() *SelectBuilder[T] {
 // another transaction, instead of blocking. It implies a lock as SkipLocked
 // does, and the last of the two calls wins.
 func (b *SelectBuilder[T]) NoWait() *SelectBuilder[T] {
-	b.ensureLock().Wait = sqlgen.LockNoWait
+	b.core.lockWait(sqlgen.LockNoWait)
 	return b
 }
 
-func (b *SelectBuilder[T]) ensureLock() *sqlgen.Lock {
+func (b *selectCore) lockWait(wait sqlgen.LockWait) {
 	if b.sel.Lock == nil {
 		b.lock(sqlgen.LockUpdate)
 	}
-	return b.sel.Lock
+	b.sel.Lock.Wait = wait
 }
 
 // gateFeatures rejects a statement whose requested clauses need a feature the
@@ -176,18 +181,18 @@ func gateFeatures(required dialect.Feature, d dialect.Dialect) error {
 }
 
 // optionalLocks reports the session's WithOptionalRowLocks setting.
-func (b *SelectBuilder[T]) optionalLocks() bool {
+func (b *selectCore) optionalLocks() bool {
 	s, ok := b.sess.(interface{ OptionalRowLocks() bool })
 	return ok && s.OptionalRowLocks()
 }
 
 // leavesLockOut reports whether the query's row lock is left out: d has no row locks,
 // and the session says that they are optional there.
-func (b *SelectBuilder[T]) leavesLockOut(d dialect.Dialect) bool {
+func (b *selectCore) leavesLockOut(d dialect.Dialect) bool {
 	return b.sel.Lock != nil && !d.Features().Has(dialect.FeatRowLocking) && b.optionalLocks()
 }
 
-func (b *SelectBuilder[T]) checkFeatures(d dialect.Dialect) error {
+func (b *selectCore) checkFeatures(d dialect.Dialect) error {
 	required, noLock := b.requiredFeat, b.leavesLockOut(d)
 	if noLock {
 		required &^= dialect.FeatRowLocking
@@ -203,7 +208,7 @@ func (b *SelectBuilder[T]) checkFeatures(d dialect.Dialect) error {
 
 // checkLock rejects a row lock that d, which has row locks, cannot take on the
 // rows the query reads.
-func (b *SelectBuilder[T]) checkLock(d dialect.Dialect) error {
+func (b *selectCore) checkLock(d dialect.Dialect) error {
 	f := d.Features()
 	if b.sel.Lock.Wait == sqlgen.LockSkipLocked && !f.Has(dialect.FeatSkipLocked) {
 		return unsupported.Mark(fmt.Errorf("query: SKIP LOCKED is not supported by the %s dialect", d.Name()))

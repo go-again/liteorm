@@ -32,9 +32,7 @@ import (
 // tableName derives T's table name via the shared resolver: a TableName() method
 // if present, else the name the naming strategy (orm.UseNamingStrategy) derives
 // from the type name, so the query and orm front-ends agree.
-func tableName[T any]() string {
-	return scan.TableNameOf(reflect.TypeFor[T]())
-}
+func tableName[T any]() string { return scan.TableNameOf(reflect.TypeFor[T]()) }
 
 // readColCache holds the columns reads of a model fill, read-only. It is stamped
 // with the naming generation, so switching the naming strategy never serves stale
@@ -42,10 +40,13 @@ func tableName[T any]() string {
 // different on every call.
 var readColCache scan.GenCache[reflect.Type, []string]
 
-// columnsOf returns T's SELECT list qualified by table: the columns reads fill,
+// columnsOf returns the SELECT list of the model t qualified by table: the columns reads fill,
 // without the fields that are not readable (which filters may still name).
-func columnsOf[T any](table string) []sqlgen.Column {
-	names := readColCache.Get(reflect.TypeFor[T](), scan.ReadColumns[T])
+func columnsOf(t reflect.Type, table string) []sqlgen.Column {
+	names, ok := readColCache.Lookup(t)
+	if !ok {
+		names = readColCache.Get(t, func() []string { return scan.ReadColumnsOf(t) })
+	}
 	out := make([]sqlgen.Column, len(names))
 	for i, c := range names {
 		out[i] = sqlgen.Column{Table: table, Name: c}
@@ -54,7 +55,17 @@ func columnsOf[T any](table string) []sqlgen.Column {
 }
 
 // SelectBuilder is a typed SELECT builder. T fixes the result type at compile time.
-type SelectBuilder[T any] struct {
+type SelectBuilder[T any] struct{ core selectCore }
+
+// selectCore is a SelectBuilder without its row type, which it knows at runtime only.
+//
+// The compiler makes a copy of every method of a generic type for each T that a program
+// names, whether it calls the method or not. So the types that a program makes for each of
+// its models hold a core like this one, compiled once, which does all the work, and their
+// methods stay a line or two that convert to and from T. The few functions marked noinline
+// are called by many of these methods, and inlined they would be most of what a copy takes.
+type selectCore struct {
+	model        reflect.Type
 	sess         liteorm.Session
 	sel          sqlgen.Select
 	preds        []Predicate
@@ -67,11 +78,38 @@ type SelectBuilder[T any] struct {
 
 // Select starts a typed SELECT over T against sess.
 func Select[T any](sess liteorm.Session) *SelectBuilder[T] {
-	tbl := tableName[T]()
-	return &SelectBuilder[T]{
-		sess:     sess,
-		sel:      sqlgen.Select{Table: tbl, Columns: columnsOf[T](tbl)},
-		buildErr: scan.ModelError[T](sess.Dialect()),
+	b := new(SelectBuilder[T])
+	b.core.start(sess, reflect.TypeFor[T]())
+	return b
+}
+
+// start makes b the SELECT of the rows of the model t.
+func (b *selectCore) start(sess liteorm.Session, t reflect.Type) {
+	b.sess, b.model = sess, t
+	b.sel.Table = scan.TableNameOf(t)
+	b.sel.Columns = columnsOf(t, b.sel.Table)
+	b.buildErr = scan.ModelErrorOf(t, sess.Dialect())
+}
+
+// base returns b without its row type, for what takes a builder of any.
+func (b *SelectBuilder[T]) base() *selectCore { return &b.core }
+
+// appendRaw appends frag with its args to the clause that to points to.
+//
+//go:noinline
+func appendRaw(to *[]sqlgen.Expr, frag string, args []any) {
+	*to = append(*to, sqlgen.Expr{SQL: frag, Args: args, Raw: true})
+}
+
+// appendAll appends vs to the clause that to points to.
+//
+//go:noinline
+func appendAll[E any](to *[]E, vs []E) { *to = append(*to, vs...) }
+
+// fail records err as the error of building b, unless there is one.
+func (b *selectCore) fail(err error) {
+	if b.buildErr == nil {
+		b.buildErr = err
 	}
 }
 
@@ -85,32 +123,32 @@ func Select[T any](sess liteorm.Session) *SelectBuilder[T] {
 // In and NotIn of no values. Anywhere else, as in "id = ANY(?)", a slice is bound
 // as one value, and so is a []byte or a driver.Valuer everywhere.
 func (b *SelectBuilder[T]) Where(frag string, args ...any) *SelectBuilder[T] {
-	b.sel.Where = append(b.sel.Where, sqlgen.Expr{SQL: frag, Args: args, Raw: true})
+	appendRaw(&b.core.sel.Where, frag, args)
 	return b
 }
 
 // Filter adds typed, column-validated predicates (AND-joined with any Where).
 func (b *SelectBuilder[T]) Filter(preds ...Predicate) *SelectBuilder[T] {
-	b.preds = append(b.preds, preds...)
+	appendAll(&b.core.preds, preds)
 	return b
 }
 
 // Distinct adds SELECT DISTINCT.
 func (b *SelectBuilder[T]) Distinct() *SelectBuilder[T] {
-	b.sel.Distinct = true
+	b.core.sel.Distinct = true
 	return b
 }
 
 // Having adds a raw HAVING predicate (AND-joined); frag carries "?" markers.
 func (b *SelectBuilder[T]) Having(frag string, args ...any) *SelectBuilder[T] {
-	b.sel.Having = append(b.sel.Having, sqlgen.Expr{SQL: frag, Args: args, Raw: true})
+	appendRaw(&b.core.sel.Having, frag, args)
 	return b
 }
 
 // Join adds a raw join clause, e.g. "JOIN orders ON orders.user_id = users.id".
 // The clause may carry "?" markers bound by args (rare in ON, but supported).
 func (b *SelectBuilder[T]) Join(clause string, args ...any) *SelectBuilder[T] {
-	b.sel.Joins = append(b.sel.Joins, sqlgen.Expr{SQL: clause, Args: args, Raw: true})
+	appendRaw(&b.core.sel.Joins, clause, args)
 	return b
 }
 
@@ -160,44 +198,51 @@ func (k JoinKind) check(on string, nargs int) (dialect.Feature, error) {
 // markers bound by args. An empty ON condition is a build error. LeftJoin,
 // RightJoin and FullJoin take the same arguments.
 func (b *SelectBuilder[T]) InnerJoin(table, on string, args ...any) *SelectBuilder[T] {
-	return b.joinTable(InnerJoin, table, on, args)
+	b.core.joinTable(InnerJoin, table, on, args)
+	return b
 }
 
 // LeftJoin adds a LEFT JOIN of table, keeping every row of the left side; its
 // arguments are those of InnerJoin.
 func (b *SelectBuilder[T]) LeftJoin(table, on string, args ...any) *SelectBuilder[T] {
-	return b.joinTable(LeftJoin, table, on, args)
+	b.core.joinTable(LeftJoin, table, on, args)
+	return b
 }
 
 // RightJoin adds a RIGHT JOIN of table, keeping every row of the right side;
 // its arguments are those of InnerJoin.
 func (b *SelectBuilder[T]) RightJoin(table, on string, args ...any) *SelectBuilder[T] {
-	return b.joinTable(RightJoin, table, on, args)
+	b.core.joinTable(RightJoin, table, on, args)
+	return b
 }
 
 // FullJoin adds a FULL JOIN of table, keeping every row of both sides; its
 // arguments are those of InnerJoin. It is a build error on a dialect without
 // [dialect.FeatFullJoin].
 func (b *SelectBuilder[T]) FullJoin(table, on string, args ...any) *SelectBuilder[T] {
-	return b.joinTable(FullJoin, table, on, args)
+	b.core.joinTable(FullJoin, table, on, args)
+	return b
 }
 
 // CrossJoin adds a CROSS JOIN of the (quoted) table.
 func (b *SelectBuilder[T]) CrossJoin(table string) *SelectBuilder[T] {
-	return b.Join(string(CrossJoin) + " " + string(b.sess.Dialect().QuoteIdent(nil, table)))
+	b.core.crossJoin(table)
+	return b
 }
 
-func (b *SelectBuilder[T]) joinTable(kind JoinKind, table, on string, args []any) *SelectBuilder[T] {
+func (b *selectCore) crossJoin(table string) {
+	appendRaw(&b.sel.Joins, string(CrossJoin)+" "+string(b.sess.Dialect().QuoteIdent(nil, table)), nil)
+}
+
+func (b *selectCore) joinTable(kind JoinKind, table, on string, args []any) {
 	feat, err := kind.check(on, len(args))
 	if err != nil {
-		if b.buildErr == nil {
-			b.buildErr = err
-		}
-		return b
+		b.fail(err)
+		return
 	}
 	b.requiredFeat |= feat
 	q := string(b.sess.Dialect().QuoteIdent(nil, table))
-	return b.Join(string(kind)+" "+q+" ON "+on, args...)
+	appendRaw(&b.sel.Joins, string(kind)+" "+q+" ON "+on, args)
 }
 
 // Project overrides the SELECT list with raw column expressions — used to select
@@ -205,7 +250,7 @@ func (b *SelectBuilder[T]) joinTable(kind JoinKind, table, on string, args []any
 // Project the model's readable columns are selected (a field that is not
 // readable, orm writeonly or gorm ->:false, is left out).
 func (b *SelectBuilder[T]) Project(cols ...string) *SelectBuilder[T] {
-	b.sel.Projection = append(b.sel.Projection, cols...)
+	appendAll(&b.core.sel.Projection, cols)
 	return b
 }
 
@@ -215,22 +260,20 @@ func (b *SelectBuilder[T]) Project(cols ...string) *SelectBuilder[T] {
 // carries any of its own is a build error. A row lock then locks the rows of
 // every arm; it is gated by [dialect.FeatCompoundRowLock] (MySQL, SQL Server).
 func (b *SelectBuilder[T]) Union(other *SelectBuilder[T]) *SelectBuilder[T] {
-	return b.union(other, false)
+	b.core.compound(&other.core, sqlgen.SetUnion, false)
+	return b
 }
 
 // UnionAll is Union but keeps duplicate rows.
 func (b *SelectBuilder[T]) UnionAll(other *SelectBuilder[T]) *SelectBuilder[T] {
-	return b.union(other, true)
-}
-
-func (b *SelectBuilder[T]) union(other *SelectBuilder[T], all bool) *SelectBuilder[T] {
-	return b.compound(other, sqlgen.SetUnion, all)
+	b.core.compound(&other.core, sqlgen.SetUnion, true)
+	return b
 }
 
 // Limit sets a row limit. Limit(0) returns no rows on every backend; a
 // negative limit is a build error.
 func (b *SelectBuilder[T]) Limit(n int) *SelectBuilder[T] {
-	b.sel.Limit, b.sel.HasLimit = n, true
+	b.core.sel.Limit, b.core.sel.HasLimit = n, true
 	return b
 }
 
@@ -238,7 +281,7 @@ func (b *SelectBuilder[T]) Limit(n int) *SelectBuilder[T] {
 // on a backend whose OFFSET must follow a LIMIT the query renders the largest
 // one. A negative offset is a build error.
 func (b *SelectBuilder[T]) Offset(n int) *SelectBuilder[T] {
-	b.sel.Offset, b.sel.HasOffset = n, true
+	b.core.sel.Offset, b.core.sel.HasOffset = n, true
 	return b
 }
 
@@ -256,7 +299,7 @@ func checkPaging(sel sqlgen.Select) error {
 // resolved returns a copy of the select with typed predicates validated against
 // T's columns and rendered into the WHERE list, and the typed ORDER BY / GROUP BY
 // terms validated and rendered into their clauses.
-func (b *SelectBuilder[T]) resolved() (sqlgen.Select, error) {
+func (b *selectCore) resolved() (sqlgen.Select, error) {
 	sel := b.sel
 	if b.buildErr != nil {
 		return sel, b.buildErr
@@ -277,8 +320,8 @@ func (b *SelectBuilder[T]) resolved() (sqlgen.Select, error) {
 		sel.Where = append([]sqlgen.Expr{}, b.sel.Where...)
 		return sel, nil
 	}
-	fields := scan.FieldsOf[T]()
-	where, err := renderPreds[T](b.sel.Where, b.preds, b.source(), fields, d)
+	fields := scan.FieldsOfType(b.model)
+	where, err := renderPreds(b.model, b.sel.Where, b.preds, b.source(), fields, d)
 	if err != nil {
 		return sel, err
 	}
@@ -291,7 +334,7 @@ func (b *SelectBuilder[T]) resolved() (sqlgen.Select, error) {
 
 // source is the name the query's own rows go by: its table, or the alias of the
 // derived table it reads.
-func (b *SelectBuilder[T]) source() string {
+func (b *selectCore) source() string {
 	if b.sel.FromSubquery != nil {
 		return b.sel.FromAlias
 	}
@@ -302,10 +345,10 @@ func (b *SelectBuilder[T]) source() string {
 // against the model's fields and rendered for the dialect, its values bound as
 // columns of table — returning the combined WHERE list. Shared by the Select,
 // Update, and Delete builders.
-func renderPreds[T any](base []sqlgen.Expr, preds []Predicate, table string, fields scan.Fields, d dialect.Dialect) ([]sqlgen.Expr, error) {
+func renderPreds(t reflect.Type, base []sqlgen.Expr, preds []Predicate, table string, fields scan.Fields, d dialect.Dialect) ([]sqlgen.Expr, error) {
 	out := append([]sqlgen.Expr{}, base...)
 	for _, p := range preds {
-		if err := checkPred[T](p, fields, d); err != nil {
+		if err := checkPred(t, p, fields, d); err != nil {
 			return nil, err
 		}
 		s, a := p.render(d)
@@ -322,19 +365,19 @@ func renderPreds[T any](base []sqlgen.Expr, preds []Predicate, table string, fie
 // dialect feature, a subquery that can't be built).
 // The dialect may be nil to skip the dialect checks (dialect-independent column
 // validation for subqueries).
-func checkPred[T any](p Predicate, fields scan.Fields, d dialect.Dialect) error {
+func checkPred(t reflect.Type, p Predicate, fields scan.Fields, d dialect.Dialect) error {
 	if p.err != nil {
 		return p.err
 	}
 	for _, c := range p.cols {
 		if !fields.Has(c) {
-			return unknownColErr[T](c)
+			return unknownColErr(t, c)
 		}
 	}
 	for _, c := range p.fits {
 		if f, ok := fields.Of(c.col); ok {
 			if why := c.misfit(f); why != "" {
-				return fmt.Errorf("query: column %q of table %q %s", c.col, tableName[T](), why)
+				return fmt.Errorf("query: column %q of table %q %s", c.col, scan.TableNameOf(t), why)
 			}
 		}
 	}
@@ -351,13 +394,13 @@ func checkPred[T any](p Predicate, fields scan.Fields, d dialect.Dialect) error 
 // builder's predicates. It powers subquery validation (a subquery is validated
 // eagerly when it is placed in a predicate, so the outer query reports the error
 // before rendering).
-func (b *SelectBuilder[T]) validateColumns() error {
+func (b *selectCore) validateColumns() error {
 	if b.buildErr != nil {
 		return b.buildErr
 	}
-	fields := scan.FieldsOf[T]()
+	fields := scan.FieldsOfType(b.model)
 	for _, p := range b.preds {
-		if err := checkPred[T](p, fields, nil); err != nil {
+		if err := checkPred(b.model, p, fields, nil); err != nil {
 			return err
 		}
 	}
@@ -366,7 +409,7 @@ func (b *SelectBuilder[T]) validateColumns() error {
 
 // featUnion is the OR of every predicate's required feature, propagated to an
 // enclosing subquery predicate so the outer feature gate catches it.
-func (b *SelectBuilder[T]) featUnion() dialect.Feature {
+func (b *selectCore) featUnion() dialect.Feature {
 	var f dialect.Feature
 	for _, p := range b.preds {
 		f |= p.feat
@@ -377,7 +420,7 @@ func (b *SelectBuilder[T]) featUnion() dialect.Feature {
 // fragment renders this builder as a subquery body using "?" placeholders, so an
 // enclosing query renumbers them for its dialect. Identifiers and limits still
 // render through the real dialect.
-func (b *SelectBuilder[T]) fragment(d dialect.Dialect) (string, []any, error) {
+func (b *selectCore) fragment(d dialect.Dialect) (string, []any, error) {
 	sel, err := b.resolved()
 	if err != nil {
 		return "", nil, err
@@ -385,7 +428,7 @@ func (b *SelectBuilder[T]) fragment(d dialect.Dialect) (string, []any, error) {
 	return sel.Build(sqlgen.MarkerDialect{Dialect: d})
 }
 
-func (b *SelectBuilder[T]) buildSQL() (string, []any, error) {
+func (b *selectCore) buildSQL() (string, []any, error) {
 	sel, err := b.resolved()
 	if err != nil {
 		return "", nil, err
@@ -398,6 +441,10 @@ func (b *SelectBuilder[T]) buildSQL() (string, []any, error) {
 // so it works everywhere the query does — local or over a remote backend. Only
 // dialects that support query plans (SQLite) return one; others error.
 func (b *SelectBuilder[T]) ExplainPlan(ctx context.Context) (*liteorm.Plan, error) {
+	return b.core.explainPlan(ctx)
+}
+
+func (b *selectCore) explainPlan(ctx context.Context) (*liteorm.Plan, error) {
 	q, args, err := b.buildSQL()
 	if err != nil {
 		return nil, err
@@ -408,17 +455,27 @@ func (b *SelectBuilder[T]) ExplainPlan(ctx context.Context) (*liteorm.Plan, erro
 // All runs the query and returns all rows as typed T, an empty, non-nil slice when
 // there is none. An error part way through the rows returns nil.
 func (b *SelectBuilder[T]) All(ctx context.Context) ([]T, error) {
-	rows, err := b.query(ctx)
-	if err != nil {
+	out := []T{}
+	if err := b.core.all(ctx, &out); err != nil {
 		return nil, err
 	}
-	return scan.All[T](rows, b.readMode())
+	return out, nil
+}
+
+// all appends the rows of b to the slice of the model that out points to.
+func (b *selectCore) all(ctx context.Context, out any) error {
+	scan.MustBeModel(b.model, reflect.TypeOf(out).Elem().Elem())
+	rows, err := b.query(ctx)
+	if err != nil {
+		return err
+	}
+	return scan.AllInto(rows, out, b.readMode())
 }
 
 // readMode is how the rows of b are read as T. Under strict scanning, the default
 // select list is T's readable columns, so both sets have to match; a list given to
 // Project may leave fields out on purpose.
-func (b *SelectBuilder[T]) readMode() scan.Mode {
+func (b *selectCore) readMode() scan.Mode {
 	if len(b.sel.Projection) > 0 {
 		return scan.ModeFor(b.sess, scan.CheckColumns)
 	}
@@ -433,23 +490,34 @@ func (b *SelectBuilder[T]) readMode() scan.Mode {
 // yielded, whatever the driver has buffered: the sequence ends with ctx's error,
 // unless every row was already read. Range the sequence on one goroutine.
 func (b *SelectBuilder[T]) Iter(ctx context.Context) iter.Seq2[T, error] {
+	each := b.core.each(ctx)
+	return func(yield func(T, error) bool) {
+		var v T
+		each(&v, func(err error) bool { return yield(v, err) })
+	}
+}
+
+// each builds b and returns a function that runs it: it reads each row into the struct dst
+// points to and then calls yield, as scan.Each does.
+func (b *selectCore) each(ctx context.Context) func(dst any, yield func(error) bool) {
 	q, args, err := b.buildSQL()
 	if err != nil {
-		return errSeq[T](err)
+		return func(_ any, yield func(error) bool) { yield(err) }
 	}
-	mode := b.readMode()
-	return func(yield func(T, error) bool) {
-		rows, err := b.sess.QueryContext(ctx, q, args...)
+	model, sess, mode := b.model, b.sess, b.readMode()
+	return func(dst any, yield func(error) bool) {
+		scan.MustBeModel(model, reflect.TypeOf(dst).Elem())
+		rows, err := sess.QueryContext(ctx, q, args...)
 		if err != nil {
-			errSeq[T](err)(yield)
+			yield(err)
 			return
 		}
-		scan.Iter[T](ctx, rows, mode)(yield)
+		scan.Each(ctx, rows, dst, mode, yield)
 	}
 }
 
 // query resolves and runs the query as built.
-func (b *SelectBuilder[T]) query(ctx context.Context) (liteorm.Rows, error) {
+func (b *selectCore) query(ctx context.Context) (liteorm.Rows, error) {
 	sel, err := b.resolved()
 	if err != nil {
 		return nil, err
@@ -459,7 +527,7 @@ func (b *SelectBuilder[T]) query(ctx context.Context) (liteorm.Rows, error) {
 
 // queryProjected resolves the query and runs it with its select list replaced
 // by exprs, keeping its filters, order and paging.
-func (b *SelectBuilder[T]) queryProjected(ctx context.Context, exprs []sqlgen.Expr) (liteorm.Rows, error) {
+func (b *selectCore) queryProjected(ctx context.Context, exprs []sqlgen.Expr) (liteorm.Rows, error) {
 	sel, err := b.resolved()
 	if err != nil {
 		return nil, err
@@ -471,7 +539,7 @@ func (b *SelectBuilder[T]) queryProjected(ctx context.Context, exprs []sqlgen.Ex
 
 // run builds sel, a resolved copy of the builder's select, for the session's
 // dialect and runs it.
-func (b *SelectBuilder[T]) run(ctx context.Context, sel sqlgen.Select) (liteorm.Rows, error) {
+func (b *selectCore) run(ctx context.Context, sel sqlgen.Select) (liteorm.Rows, error) {
 	q, args, err := sel.Build(b.sess.Dialect())
 	if err != nil {
 		return nil, err
@@ -484,7 +552,7 @@ func (b *SelectBuilder[T]) run(ctx context.Context, sel sqlgen.Select) (liteorm.
 // Postgres refuses it on an aggregate, and leaving it out would go unnoticed. The
 // builder's own lock counts, not that of the resolved select, which has none where the
 // session leaves it out: a program finds the error on SQLite too.
-func (b *SelectBuilder[T]) wholeSet(terminal string) (sqlgen.Select, error) {
+func (b *selectCore) wholeSet(terminal string) (sqlgen.Select, error) {
 	sel, err := b.resolved()
 	if err != nil {
 		return sel, err
@@ -525,16 +593,25 @@ func scanScalar[R any](rows scan.Rows) (R, error) {
 // First returns the first matching row, or liteorm.ErrNoRows. It limits only
 // the statement it runs: the builder keeps its own limit, so it can be reused.
 func (b *SelectBuilder[T]) First(ctx context.Context) (T, error) {
-	var zero T
-	one := *b // the limit is a scalar, so a shallow copy shares nothing First changes
-	out, err := one.Limit(1).All(ctx)
+	var v T
+	err := b.core.first(ctx, &v)
+	return v, err
+}
+
+// first reads the first row of b into the struct of the model that dst points to.
+func (b *selectCore) first(ctx context.Context, dst any) error {
+	scan.MustBeModel(b.model, reflect.TypeOf(dst).Elem())
+	one := *b // the limit is a scalar, so a shallow copy shares nothing first changes
+	one.sel.Limit, one.sel.HasLimit = 1, true
+	rows, err := one.query(ctx)
 	if err != nil {
-		return zero, err
+		return err
 	}
-	if len(out) == 0 {
-		return zero, liteorm.ErrNoRows
+	found, err := scan.First(rows, dst, b.readMode())
+	if err == nil && !found {
+		err = liteorm.ErrNoRows
 	}
-	return out[0], nil
+	return err
 }
 
 // Count returns the number of matching rows (ignoring order/limit/offset). A query
@@ -542,6 +619,10 @@ func (b *SelectBuilder[T]) First(ctx context.Context) (T, error) {
 // every database locks the rows it counts: lock them with All or Pluck, or one of them
 // with Exists.
 func (b *SelectBuilder[T]) Count(ctx context.Context) (int64, error) {
+	return b.core.count(ctx)
+}
+
+func (b *selectCore) count(ctx context.Context) (int64, error) {
 	sel, err := b.wholeSet("Count")
 	if err != nil {
 		return 0, err
@@ -569,6 +650,10 @@ func (b *SelectBuilder[T]) Count(ctx context.Context) (int64, error) {
 // locks what the lock does there (see ForUpdate). With SkipLocked it reports whether
 // a row is free, and locks it.
 func (b *SelectBuilder[T]) Exists(ctx context.Context) (bool, error) {
+	return b.core.exists(ctx)
+}
+
+func (b *selectCore) exists(ctx context.Context) (bool, error) {
 	sel, err := b.resolved()
 	if err != nil {
 		return false, err
@@ -602,13 +687,6 @@ func (b *SelectBuilder[T]) Exists(ctx context.Context) (bool, error) {
 	return found, rows.Err()
 }
 
-func errSeq[T any](err error) iter.Seq2[T, error] {
-	return func(yield func(T, error) bool) {
-		var z T
-		yield(z, err)
-	}
-}
-
 // Raw runs a raw SQL query and returns its rows as typed T (the escape hatch), an empty,
 // non-nil slice when there is none.
 //
@@ -625,7 +703,11 @@ func errSeq[T any](err error) iter.Seq2[T, error] {
 // markers on every backend.
 func Raw[T any](ctx context.Context, sess liteorm.Session, query string, args ...any) ([]T, error) {
 	if !scan.OneColumn(reflect.TypeFor[T]()) {
-		return rowsOf[T](ctx, sess, query, args)
+		out := []T{}
+		if err := rowsInto(ctx, sess, &out, query, args); err != nil {
+			return nil, err
+		}
+		return out, nil
 	}
 	rows, err := sess.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -659,13 +741,14 @@ func ExecWithMarkers(ctx context.Context, sess liteorm.Session, query string, ar
 	return sess.ExecContext(ctx, q, bound...)
 }
 
-// rowsOf runs a query and fills one struct T per row, by column name.
-func rowsOf[T any](ctx context.Context, sess liteorm.Session, query string, args []any) ([]T, error) {
+// rowsInto runs a query and appends one struct per row, filled by column name, to the slice
+// that out points to.
+func rowsInto(ctx context.Context, sess liteorm.Session, out any, query string, args []any) error {
 	rows, err := sess.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return scan.All[T](rows, scan.ModeFor(sess, scan.CheckExact))
+	return scan.AllInto(rows, out, scan.ModeFor(sess, scan.CheckExact))
 }
 
 // columnRef matches a select-list item that is a plain, optionally qualified,

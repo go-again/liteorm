@@ -1,6 +1,7 @@
 package query
 
 import (
+	"reflect"
 	"slices"
 
 	liteorm "liteorm.org"
@@ -13,59 +14,69 @@ import (
 // reference it as the FROM source with From(name). sub may have a different row
 // type than the enclosing query. Gated by FeatCTE.
 func (b *SelectBuilder[T]) WithCTE(name string, sub Subquery) *SelectBuilder[T] {
-	return b.with(name, sub, false)
+	b.core.with(name, sub, false)
+	return b
 }
 
 // WithRecursiveCTE prepends a recursive CTE (the body's recursive arm refers
 // back to `name`, typically via a raw Join). It marks the whole WITH as
 // RECURSIVE.
 func (b *SelectBuilder[T]) WithRecursiveCTE(name string, sub Subquery) *SelectBuilder[T] {
-	return b.with(name, sub, true)
+	b.core.with(name, sub, true)
+	return b
 }
 
-func (b *SelectBuilder[T]) with(name string, sub Subquery, recursive bool) *SelectBuilder[T] {
-	sel, err := sub.resolved()
+func (b *selectCore) with(name string, sub Subquery, recursive bool) {
+	in := sub.base()
+	sel, err := in.resolved()
 	if err != nil {
-		if b.buildErr == nil {
-			b.buildErr = err
-		}
-		return b
+		b.fail(err)
+		return
 	}
-	b.requiredFeat |= dialect.FeatCTE | sub.featUnion()
+	b.requiredFeat |= dialect.FeatCTE | in.featUnion()
 	b.sel.With = append(b.sel.With, sqlgen.CTE{Name: name, Recursive: recursive, Select: sel})
-	return b
 }
 
 // From overrides the FROM source to `name` — typically a CTE defined with
 // WithCTE/WithRecursiveCTE, but it also works as a plain table-name override. The
 // selected columns are re-qualified to `name` (unless a raw Project is set).
 func (b *SelectBuilder[T]) From(name string) *SelectBuilder[T] {
+	b.core.from(name)
+	return b
+}
+
+func (b *selectCore) from(name string) {
 	b.sel.Table = name
 	b.sel.FromSubquery = nil
 	if len(b.sel.Projection) == 0 {
-		b.sel.Columns = columnsOf[T](name)
+		b.sel.Columns = columnsOf(b.model, name)
 	}
-	return b
 }
 
 // FromSubquery starts a SELECT whose FROM is the derived table (sub) AS alias. T is
 // the row shape the subquery produces; its columns are qualified by alias. Derived
 // tables are universally supported, so this is not feature-gated.
 func FromSubquery[T any](sess liteorm.Session, alias string, sub Subquery) *SelectBuilder[T] {
-	b := &SelectBuilder[T]{sess: sess, buildErr: scan.ModelError[T](sess.Dialect())}
-	if b.buildErr != nil {
-		return b
+	b := new(SelectBuilder[T])
+	b.core.startFrom(sess, reflect.TypeFor[T](), alias, sub.base())
+	return b
+}
+
+// startFrom makes b a SELECT of rows of the model t from the derived table sub AS alias.
+func (b *selectCore) startFrom(sess liteorm.Session, t reflect.Type, alias string, sub *selectCore) {
+	b.sess, b.model = sess, t
+	if b.buildErr = scan.ModelErrorOf(t, sess.Dialect()); b.buildErr != nil {
+		return
 	}
 	sel, err := sub.resolved()
 	if err != nil {
 		b.buildErr = err
-		return b
+		return
 	}
 	b.requiredFeat |= sub.featUnion()
 	b.sel.FromSubquery = &sel
 	b.sel.FromAlias = alias
-	b.sel.Columns = columnsOf[T](alias)
-	return b
+	b.sel.Columns = columnsOf(t, alias)
 }
 
 // JoinSub joins a subquery as a derived table: `<kind> (sub) AS alias ON <on>`.
@@ -73,33 +84,33 @@ func FromSubquery[T any](sess liteorm.Session, alias string, sub Subquery) *Sele
 // CrossJoin takes none and renders no ON. A kind outside the JoinKind
 // constants, or an ON condition that does not fit the kind, is a build error.
 func (b *SelectBuilder[T]) JoinSub(kind JoinKind, alias string, sub Subquery, on string, args ...any) *SelectBuilder[T] {
-	return b.joinSub(kind, alias, sub, on, false, args)
+	b.core.joinSub(kind, alias, sub, on, false, args)
+	return b
 }
 
 // JoinLateral is JoinSub with the LATERAL keyword, so the subquery may reference
 // columns of earlier FROM items. Postgres only (gated by FeatLateral).
 func (b *SelectBuilder[T]) JoinLateral(kind JoinKind, alias string, sub Subquery, on string, args ...any) *SelectBuilder[T] {
-	b.requiredFeat |= dialect.FeatLateral
-	return b.joinSub(kind, alias, sub, on, true, args)
+	b.core.joinSub(kind, alias, sub, on, true, args)
+	return b
 }
 
-func (b *SelectBuilder[T]) joinSub(kind JoinKind, alias string, sub Subquery, on string, lateral bool, args []any) *SelectBuilder[T] {
+func (b *selectCore) joinSub(kind JoinKind, alias string, sub Subquery, on string, lateral bool, args []any) {
+	if lateral {
+		b.requiredFeat |= dialect.FeatLateral
+	}
 	feat, err := kind.check(on, len(args))
 	if err != nil {
-		if b.buildErr == nil {
-			b.buildErr = err
-		}
-		return b
+		b.fail(err)
+		return
 	}
-	d := b.sess.Dialect()
-	frag, subArgs, err := sub.fragment(d)
+	d, in := b.sess.Dialect(), sub.base()
+	frag, subArgs, err := in.fragment(d)
 	if err != nil {
-		if b.buildErr == nil {
-			b.buildErr = err
-		}
-		return b
+		b.fail(err)
+		return
 	}
-	b.requiredFeat |= feat | sub.featUnion()
+	b.requiredFeat |= feat | in.featUnion()
 	clause := string(kind) + " "
 	if lateral {
 		clause += "LATERAL "
@@ -110,5 +121,4 @@ func (b *SelectBuilder[T]) joinSub(kind JoinKind, alias string, sub Subquery, on
 		clause += " ON " + sqlgen.CloseComment(d, on)
 	}
 	b.sel.Joins = append(b.sel.Joins, sqlgen.Expr{SQL: clause, Args: slices.Concat(subArgs, args)})
-	return b
 }

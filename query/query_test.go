@@ -37,7 +37,7 @@ func (m mockSession) Logger() *slog.Logger     { return slog.Default() }
 // renderFor renders p as a filter of T's table, with the values it binds.
 func renderFor[T any](t *testing.T, p Predicate, d dialect.Dialect) (string, []any) {
 	t.Helper()
-	out, err := renderPreds[T](nil, []Predicate{p}, tableName[T](), scan.FieldsOf[T](), d)
+	out, err := renderPreds(reflect.TypeFor[T](), nil, []Predicate{p}, tableName[T](), scan.FieldsOf[T](), d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestCountOverCompound(t *testing.T) {
 	// Count of a UNION must wrap as a derived table, not produce count(*) UNION count(*).
 	a := Select[tuser](sess).Filter(Col[int]("age").Lt(18))
 	b := Select[tuser](sess).Filter(Col[int]("age").Gt(65))
-	sel, err := a.Union(b).resolved()
+	sel, err := a.Union(b).core.resolved()
 	if err != nil {
 		t.Fatal(err)
 	}

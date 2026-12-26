@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 
+	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/goclass"
 	"liteorm.org/internal/scan"
@@ -119,7 +120,7 @@ func (t OrderTerm) renderInto(d dialect.Dialect, mayBeNull bool) string {
 // with OrderExpr (emitted verbatim). A typed term puts NULLs first ascending and
 // last descending on every backend (see OrderTerm).
 func (b *SelectBuilder[T]) OrderBy(terms ...OrderTerm) *SelectBuilder[T] {
-	b.orderTerms = append(b.orderTerms, terms...)
+	appendAll(&b.core.orderTerms, terms)
 	return b
 }
 
@@ -247,21 +248,22 @@ func CountAs[V any](c Column[V], alias string) Expr { return aggExpr(aggCount, c
 // Column.Expr or Name (validated against the model and quoted by the dialect)
 // or a raw fragment with RawExpr (emitted verbatim).
 func (b *SelectBuilder[T]) GroupBy(exprs ...Expr) *SelectBuilder[T] {
-	b.groupExprs = append(b.groupExprs, exprs...)
+	appendAll(&b.core.groupExprs, exprs)
 	return b
 }
 
-// unknownCol returns an error naming the first of cols that fields does not have.
-func unknownCol[T any](fields scan.Fields, cols ...string) error {
+// unknownCol returns an error naming the first of cols that fields, those of the model t,
+// does not have.
+func unknownCol(t reflect.Type, fields scan.Fields, cols ...string) error {
 	for _, c := range cols {
 		if !fields.Has(c) {
-			return unknownColErr[T](c)
+			return unknownColErr(t, c)
 		}
 	}
 	return nil
 }
 
-func unknownColErr[T any](col string) error { return unknownColumn(col, tableName[T]()) }
+func unknownColErr(t reflect.Type, col string) error { return unknownColumn(col, scan.TableNameOf(t)) }
 
 func unknownColumn(col, table string) error {
 	if of, name, ok := strings.Cut(col, "."); ok {
@@ -274,11 +276,11 @@ func unknownColumn(col, table string) error {
 // []string clause that can't carry binds): it surfaces the expression's
 // construction error and rejects a parameterized expression (e.g. a scalar
 // subquery) rather than silently emitting a placeholder with no argument.
-func clauseExpr[T any](f Expr, what string, fields scan.Fields, d dialect.Dialect) (string, error) {
+func clauseExpr(t reflect.Type, f Expr, what string, fields scan.Fields, d dialect.Dialect) (string, error) {
 	if f.err != nil {
 		return "", f.err
 	}
-	if err := unknownCol[T](fields, f.cols...); err != nil {
+	if err := unknownCol(t, fields, f.cols...); err != nil {
 		return "", err
 	}
 	if err := buildParts(f.parts, d); err != nil {
@@ -294,16 +296,16 @@ func clauseExpr[T any](f Expr, what string, fields scan.Fields, d dialect.Dialec
 // renderClauses validates and renders the typed DISTINCT ON / GROUP BY / ORDER BY
 // terms into sel, against T's columns. It is called from resolved after
 // predicates.
-func (b *SelectBuilder[T]) renderClauses(sel *sqlgen.Select, fields scan.Fields, d dialect.Dialect) error {
+func (b *selectCore) renderClauses(sel *sqlgen.Select, fields scan.Fields, d dialect.Dialect) error {
 	for _, f := range b.distinctOn {
-		s, err := clauseExpr[T](f, "DISTINCT ON", fields, d)
+		s, err := clauseExpr(b.model, f, "DISTINCT ON", fields, d)
 		if err != nil {
 			return err
 		}
 		sel.DistinctOn = append(sel.DistinctOn, s)
 	}
 	for _, f := range b.groupExprs {
-		s, err := clauseExpr[T](f, "GROUP BY", fields, d)
+		s, err := clauseExpr(b.model, f, "GROUP BY", fields, d)
 		if err != nil {
 			return err
 		}
@@ -314,7 +316,7 @@ func (b *SelectBuilder[T]) renderClauses(sel *sqlgen.Select, fields scan.Fields,
 			return err
 		}
 		if t.raw == "" {
-			if err := unknownCol[T](fields, t.col.validated()...); err != nil {
+			if err := unknownCol(b.model, fields, t.col.validated()...); err != nil {
 				return err
 			}
 		}
@@ -326,8 +328,8 @@ func (b *SelectBuilder[T]) renderClauses(sel *sqlgen.Select, fields scan.Fields,
 // mayBeNull reports whether col can be NULL in b's rows: a column of T's own
 // table is as its field is, and one of another source (an outer join's, say) may
 // always be.
-func (b *SelectBuilder[T]) mayBeNull(col colRef) bool {
-	return col.tbl != "" && col.tbl != b.source() || scan.HoldsNull[T](col.name)
+func (b *selectCore) mayBeNull(col colRef) bool {
+	return col.tbl != "" && col.tbl != b.source() || scan.HoldsNullOf(b.model, col.name)
 }
 
 // Into runs b projected onto the given expressions and scans each row into R (a
@@ -337,16 +339,24 @@ func (b *SelectBuilder[T]) mayBeNull(col colRef) bool {
 // fully custom shape, Raw[R] remains the escape hatch. Under strict scanning
 // (liteorm.WithStrictScan) the projection has to fill every readable field of R.
 func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) ([]R, error) {
+	rows, err := b.core.projected(ctx, proj)
+	if err != nil {
+		return nil, err
+	}
+	return scan.All[R](rows, scan.ModeFor(b.core.sess, scan.CheckExact))
+}
+
+// projected runs b with proj as its select list.
+func (b *selectCore) projected(ctx context.Context, proj []Expr) (liteorm.Rows, error) {
 	if len(proj) == 0 {
 		return nil, fmt.Errorf("query: Into requires at least one projection expression")
 	}
-	fields := scan.FieldsOf[T]()
-	d := b.sess.Dialect()
+	fields, d := scan.FieldsOfType(b.model), b.sess.Dialect()
 	for _, f := range proj {
 		if f.err != nil {
 			return nil, f.err
 		}
-		if err := unknownCol[T](fields, f.cols...); err != nil {
+		if err := unknownCol(b.model, fields, f.cols...); err != nil {
 			return nil, err
 		}
 		if err := buildParts(f.parts, d); err != nil {
@@ -358,11 +368,7 @@ func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) 
 		s, a := f.render(d)
 		exprs[i] = sqlgen.Expr{SQL: s, Args: a}
 	}
-	rows, err := b.queryProjected(ctx, exprs)
-	if err != nil {
-		return nil, err
-	}
-	return scan.All[R](rows, scan.ModeFor(b.sess, scan.CheckExact))
+	return b.queryProjected(ctx, exprs)
 }
 
 // Pluck projects a single typed column and returns its values as []V —
@@ -374,11 +380,20 @@ func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) 
 // field's own type, a pointer to it or a sql.Null of it included. Any other V, such as a
 // string for a netip.Addr, reads the stored form, and so does an Unvalidated column.
 func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) ([]V, error) {
-	f := col.Expr()
+	rows, err := b.core.pluck(ctx, col.Expr(), col.colRef, reflect.TypeFor[V]())
+	if err != nil {
+		return nil, err
+	}
+	return scan.Scalars[V](rows)
+}
+
+// pluck runs b with f, the expression of the column col, as its select list, and returns
+// the rows to be read as values of the type v.
+func (b *selectCore) pluck(ctx context.Context, f Expr, col colRef, v reflect.Type) (scan.Rows, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	if err := unknownCol[T](scan.FieldsOf[T](), f.cols...); err != nil {
+	if err := unknownCol(b.model, scan.FieldsOfType(b.model), f.cols...); err != nil {
 		return nil, err
 	}
 	s, a := f.render(b.sess.Dialect())
@@ -386,16 +401,16 @@ func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]
 	if err != nil {
 		return nil, err
 	}
-	return scan.Scalars[V](inColumn[T, V](rows, col.colRef, b.source()))
+	return b.inColumn(rows, col, v), nil
 }
 
-// inColumn returns rows, a result of the values of col as V, read as col's field is, with
-// its codec or its tz option, if col is a column of T, read from table.
-func inColumn[T, V any](rows scan.Rows, col colRef, table string) scan.Rows {
-	if !col.of(table) {
+// inColumn returns rows, a result of the values of col as the type v, read as col's field
+// is, with its codec or its tz option, if col is a column of the model, read from b's source.
+func (b *selectCore) inColumn(rows scan.Rows, col colRef, v reflect.Type) scan.Rows {
+	if !col.of(b.source()) {
 		return rows
 	}
-	return scan.InColumn(rows, reflect.TypeFor[T](), reflect.TypeFor[V](), col.name)
+	return scan.InColumn(rows, b.model, v, col.name)
 }
 
 // PluckExpr projects a single raw scalar expression — not a typed column — and
@@ -405,7 +420,7 @@ func inColumn[T, V any](rows scan.Rows, col colRef, table string) scan.Rows {
 // column-validated) and may carry "?" markers bound by args; it honors the
 // builder's filters/order/limit.
 func PluckExpr[T any, V any](ctx context.Context, b *SelectBuilder[T], expr string, args ...any) ([]V, error) {
-	rows, err := b.queryProjected(ctx, []sqlgen.Expr{{SQL: expr, Args: args, Raw: true}})
+	rows, err := b.core.queryProjected(ctx, []sqlgen.Expr{{SQL: expr, Args: args, Raw: true}})
 	if err != nil {
 		return nil, err
 	}
@@ -438,55 +453,65 @@ func PluckExprFirst[T any, V any](ctx context.Context, b *SelectBuilder[T], expr
 //
 // Of a field with a codec Sum and Avg add up the stored values, and return them as they are.
 func Sum[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
-	return scalarAgg[T, V](ctx, b, aggOf(aggSum, col))
+	return scalarAgg[V](ctx, &b.core, aggOf(aggSum, col))
 }
 
 // Avg returns AVG(col) over b's rows as a float64, with its fraction for an
 // integer column too (see Sum).
 func Avg[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (float64, error) {
-	return scalarAgg[T, float64](ctx, b, aggOf(aggAvg, col))
+	return scalarAgg[float64](ctx, &b.core, aggOf(aggAvg, col))
 }
 
 // Min returns MIN(col) over b's rows (see Sum). It is the least by the order of the
 // database, which for a field with a codec is that of the stored form, and is decoded as
 // Pluck decodes it.
 func Min[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
-	return scalarAgg[T, V](ctx, b, aggOf(aggMin, col))
+	return scalarAgg[V](ctx, &b.core, aggOf(aggMin, col))
 }
 
 // Max returns MAX(col) over b's rows (see Sum), the greatest by the order Min goes by.
 func Max[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (V, error) {
-	return scalarAgg[T, V](ctx, b, aggOf(aggMax, col))
+	return scalarAgg[V](ctx, &b.core, aggOf(aggMax, col))
 }
 
 // CountCol returns COUNT(col) over b's rows (COUNT_BIG on SQL Server): the
 // number of rows whose col is not NULL (see Sum). Count counts every row.
 func CountCol[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]) (int64, error) {
-	return scalarAgg[T, int64](ctx, b, aggOf(aggCount, col))
+	return scalarAgg[int64](ctx, &b.core, aggOf(aggCount, col))
 }
 
-func scalarAgg[T any, R any](ctx context.Context, b *SelectBuilder[T], agg aggregate) (R, error) {
-	var zero R
-	if err := unknownCol[T](scan.FieldsOf[T](), agg.col.validated()...); err != nil {
+func scalarAgg[R any](ctx context.Context, b *selectCore, agg aggregate) (R, error) {
+	rows, err := b.aggregate(ctx, agg, reflect.TypeFor[R]())
+	if err != nil {
+		var zero R
 		return zero, err
+	}
+	return scanScalar[R](rows)
+}
+
+// aggregate runs agg over the rows of b and returns its row, to be read as a value of the
+// type v.
+func (b *selectCore) aggregate(ctx context.Context, agg aggregate, v reflect.Type) (scan.Rows, error) {
+	if err := unknownCol(b.model, scan.FieldsOfType(b.model), agg.col.validated()...); err != nil {
+		return nil, err
 	}
 	sel, err := b.wholeSet(string(agg.fn))
 	if err != nil {
-		return zero, err
+		return nil, err
 	}
 	// A whole-set aggregate can't combine with grouping, DISTINCT ON, or a set
 	// operation — use Into for grouped aggregates rather than emit wrong SQL.
 	if len(sel.GroupBy) > 0 || len(sel.DistinctOn) > 0 || len(sel.Union) > 0 {
-		return zero, fmt.Errorf("query: %s is a whole-set aggregate and cannot combine with GroupBy/DistinctOn/set operations — use Into for grouped aggregates", agg.fn)
+		return nil, fmt.Errorf("query: %s is a whole-set aggregate and cannot combine with GroupBy/DistinctOn/set operations — use Into for grouped aggregates", agg.fn)
 	}
 	sel.Columns = nil
 	sel.Projection = []string{agg.sql(b.sess.Dialect())}
 	rows, err := b.run(ctx, sel)
 	if err != nil {
-		return zero, err
+		return nil, err
 	}
 	if agg.fn != aggMin && agg.fn != aggMax { // which return no value of the column
-		return scanScalar[R](rows)
+		return rows, nil
 	}
-	return scanScalar[R](inColumn[T, R](rows, agg.col, b.source()))
+	return b.inColumn(rows, agg.col, v), nil
 }

@@ -37,7 +37,7 @@ func TestOptionalRowLocks(t *testing.T) {
 			return b.Union(o).ForUpdate()
 		},
 		"ForUpdate in a derived": func(b *SelectBuilder[tuser]) *SelectBuilder[tuser] {
-			return FromSubquery[tuser](b.sess, "u", b.ForUpdate())
+			return FromSubquery[tuser](b.core.sess, "u", b.ForUpdate())
 		},
 	}
 	for name, lock := range locks {
@@ -71,7 +71,7 @@ func TestOptionalRowLocks(t *testing.T) {
 			return err
 		},
 		"arm": func(b *SelectBuilder[tuser]) error {
-			_, _, err := Select[tuser](b.sess).Union(b.ForUpdate()).buildSQL()
+			_, _, err := Select[tuser](b.core.sess).Union(b.ForUpdate()).buildSQL()
 			return err
 		},
 	} {

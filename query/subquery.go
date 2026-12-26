@@ -1,9 +1,6 @@
 package query
 
-import (
-	"liteorm.org/dialect"
-	"liteorm.org/internal/sqlgen"
-)
+import "liteorm.org/dialect"
 
 // Subquery is a SELECT nested in another statement: the body of a predicate
 // (InQuery, NotInQuery), a CTE (WithCTE, WithRecursiveCTE), a derived table
@@ -15,10 +12,8 @@ import (
 // outer query renders, so any error in it (an unknown column, a clause the
 // dialect lacks) surfaces from the outer query's terminal before any SQL runs.
 type Subquery interface {
-	fragment(d dialect.Dialect) (string, []any, error)
-	resolved() (sqlgen.Select, error)
-	validateColumns() error
-	featUnion() dialect.Feature
+	// base returns the builder without its row type.
+	base() *selectCore
 }
 
 // InQuery renders `col IN (subquery)`; the subquery must Project one column.
@@ -27,7 +22,9 @@ func (c Column[V]) InQuery(sub Subquery) Predicate { return c.inSub("IN", sub) }
 // NotInQuery renders `col NOT IN (subquery)`.
 func (c Column[V]) NotInQuery(sub Subquery) Predicate { return c.inSub("NOT IN", sub) }
 
-func (c Column[V]) inSub(op string, sub Subquery) Predicate {
+func (c Column[V]) inSub(op string, sub Subquery) Predicate { return c.colRef.inSub(op, sub.base()) }
+
+func (c colRef) inSub(op string, sub *selectCore) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
 			f, a, _ := sub.fragment(d) // a build error fails the query first, via parts
@@ -47,12 +44,12 @@ func (c Column[V]) inSub(op string, sub Subquery) Predicate {
 //
 //	query.Select[User](db).Filter(query.Exists(
 //	    query.Select[Order](db).Project("1").Where("orders.user_id = users.id")))
-func Exists[T any](sub *SelectBuilder[T]) Predicate { return existsPred("EXISTS", sub) }
+func Exists[T any](sub *SelectBuilder[T]) Predicate { return existsPred("EXISTS", &sub.core) }
 
 // NotExists renders `NOT EXISTS (subquery)`.
-func NotExists[T any](sub *SelectBuilder[T]) Predicate { return existsPred("NOT EXISTS", sub) }
+func NotExists[T any](sub *SelectBuilder[T]) Predicate { return existsPred("NOT EXISTS", &sub.core) }
 
-func existsPred(op string, sub Subquery) Predicate {
+func existsPred(op string, sub *selectCore) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
 			f, a, _ := sub.fragment(d) // a build error fails the query first, via parts

@@ -2,6 +2,7 @@ package query
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	liteorm "liteorm.org"
@@ -21,7 +22,7 @@ func TestUnsupportedFeatureErrors(t *testing.T) {
 	}{
 		{"returning", checkReturning(sqlgen.MySQL), "query: RETURNING is not supported by the mysql dialect"},
 		{"clause", gateFeatures(dialect.FeatDistinctOn, sqlgen.SQLite), "query: DISTINCT ON is not supported by the sqlite dialect"},
-		{"predicate", checkPred[tuser](Predicate{feat: dialect.FeatArray}, scan.FieldsOf[tuser](), sqlgen.SQLite), "query: predicate requires a SQL feature the sqlite dialect does not support"},
+		{"predicate", checkPred(reflect.TypeFor[tuser](), Predicate{feat: dialect.FeatArray}, scan.FieldsOf[tuser](), sqlgen.SQLite), "query: predicate requires a SQL feature the sqlite dialect does not support"},
 	} {
 		if tc.err == nil {
 			t.Errorf("%s: no error", tc.name)

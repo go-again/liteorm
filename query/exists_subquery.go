@@ -20,6 +20,10 @@ import "liteorm.org/dialect"
 // an error in it (an unknown column, a clause or operator the dialect lacks)
 // fails the outer query.
 func ExistsSubquery[T any](alias string, sub *SelectBuilder[T]) Expr {
+	return existsExpr(alias, &sub.core)
+}
+
+func existsExpr(alias string, sub *selectCore) Expr {
 	return Expr{
 		err: sub.validateColumns(),
 		render: func(d dialect.Dialect) (string, []any) {

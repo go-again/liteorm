@@ -401,6 +401,16 @@ func All[T any](rows Rows, mode Mode) ([]T, error) {
 	return out, nil
 }
 
+// MustBeModel panics unless t is model. The front-ends know the type of a model at runtime
+// only, and take a pointer to one or more of its structs as an any. They check with this
+// that it is one to the right type, which the methods of their generic types see to, unless
+// a program converted one of those to another, as a *SelectBuilder[A] to a *SelectBuilder[B].
+func MustBeModel(model, t reflect.Type) {
+	if t != model {
+		panic(fmt.Sprintf("liteorm: a value of type %v where the model is %v", t, model))
+	}
+}
+
 // AllInto appends every row of rows to the slice of structs that out points to, up to the
 // error that stops it. It reads the rows in mode, and closes them.
 func AllInto(rows Rows, out any, mode Mode) error {
