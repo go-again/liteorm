@@ -166,7 +166,7 @@ func TestNilEmbeddedSearchSync(t *testing.T) {
 	s := &recordSession{d: d}
 	v := &neSearch{Title: "t"}
 	err := noPanic(t, "syncSearchUpsert", func() error {
-		return syncSearchUpsert(ctx, s, reflect.ValueOf(v).Elem(), rowWrite{})
+		return syncSearchUpsert(ctx, s, reflect.ValueOf(v).Elem(), rowWrite{}, nil)
 	})
 	if err != nil {
 		t.Fatal(err)

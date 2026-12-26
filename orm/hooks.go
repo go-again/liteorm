@@ -411,28 +411,28 @@ func (o *operation) before(ctx context.Context, k hookKind) error {
 	return o.fire(ctx, k)
 }
 
-// afterCreate runs the hooks after the insert and then writes the search sidecars of row,
-// what the insert did.
+// afterCreate writes the search sidecars of row, what the insert did, and runs the hooks
+// after it.
 func (o *operation) afterCreate(ctx context.Context, row rowWrite) error {
 	return o.after(ctx, hookAfterCreate, row)
 }
 
-// afterUpdate runs the hooks after the update and then writes the search sidecars of the row.
+// afterUpdate writes the search sidecars of the row and runs the hooks after the update.
 func (o *operation) afterUpdate(ctx context.Context) error {
-	return o.after(ctx, hookAfterUpdate, rowWrite{})
+	return o.after(ctx, hookAfterUpdate, rowWrite{columns: o.columns})
 }
 
 func (o *operation) after(ctx context.Context, k hookKind, row rowWrite) error {
-	if err := o.fire(ctx, k); err != nil {
-		return err
+	var hooks func() error
+	if o.hooks[k].event != nil || o.hooks[hookAfterSave].event != nil {
+		hooks = func() error {
+			if err := o.fire(ctx, k); err != nil {
+				return err
+			}
+			return o.fire(ctx, hookAfterSave)
+		}
 	}
-	if err := o.fire(ctx, hookAfterSave); err != nil {
-		return err
-	}
-	if k == hookAfterUpdate {
-		row.columns = o.columns
-	}
-	return syncSearchUpsert(ctx, o.sess, o.model, row)
+	return syncSearchUpsert(ctx, o.sess, o.model, row, hooks)
 }
 
 // fireAfterFind runs the AfterFind hook of the model value rv, which a read filled, if it

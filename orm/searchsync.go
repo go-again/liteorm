@@ -71,26 +71,63 @@ func embeddingColumn(s *Schema, ix SearchIndex) *Field {
 // that column; an empty one, a NULL, has no entry. One that only the sidecar keeps is
 // indexed whatever the columns written, but an empty one leaves the entry as it is, since
 // nothing tells a model without its embedding from one read without it.
-func syncSearchUpsert(ctx context.Context, sess liteorm.Session, mv reflect.Value, row rowWrite) error {
+//
+// It runs hooks, the After hooks of the write or nil, when the entries are there: they may
+// change the key and the embedding in mv, or write the row again. Only an embedding of the
+// sidecar's own that they gave the model is indexed after them, under the key of the row.
+func syncSearchUpsert(ctx context.Context, sess liteorm.Session, mv reflect.Value, row rowWrite, hooks func() error) error {
+	own, err := syncSearchRow(ctx, sess, mv, row)
+	if err != nil || hooks == nil {
+		return err
+	}
+	for i, e := range own {
+		if emb := modelField(mv, e.field); hasEmbedding(emb) {
+			own[i].indexed = reflect.AppendSlice(reflect.MakeSlice(emb.Type(), 0, emb.Len()), emb).Interface()
+		}
+	}
+	if err := hooks(); err != nil {
+		return err
+	}
+	for _, e := range own {
+		if emb := modelField(mv, e.field); hasEmbedding(emb) && !reflect.DeepEqual(emb.Interface(), e.indexed) {
+			if err := e.write(emb); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ownEmbedding is an embedding of a written row that only the sidecar keeps.
+type ownEmbedding struct {
+	field   string                        // the field of the model
+	indexed any                           // a copy of what the entry holds, nil for none written
+	write   func(emb reflect.Value) error // writes the entry of the row
+}
+
+// syncSearchRow writes the entries of syncSearchUpsert, and returns the embeddings that
+// are no column.
+func syncSearchRow(ctx context.Context, sess liteorm.Session, mv reflect.Value, row rowWrite) ([]ownEmbedding, error) {
 	if row.skipped {
-		return nil
+		return nil, nil
 	}
 	s, err := schemaOf(mv.Type())
 	if err != nil || len(s.SearchIndexes) == 0 || s.PK == nil {
-		return err
+		return nil, err
 	}
 	rs, ok := sess.Dialect().(dialect.SearchRowSyncer)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	held := mv
 	if row.stored.IsValid() {
 		held = row.stored
 	}
+	var own []ownEmbedding
 	for _, ix := range s.SearchIndexes {
 		spec, err := searchSpecOf(s, ix)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if spec.Kind != dialect.SearchVector || spec.Sync != dialect.SearchSyncHooks {
 			continue // trigger-synced (or non-vector) indexes maintain themselves
@@ -99,29 +136,38 @@ func syncSearchUpsert(ctx context.Context, sess liteorm.Session, mv reflect.Valu
 		if err != nil {
 			continue // the key sits in a nil embedded pointer: no row to sync
 		}
+		key := kv.Interface()
+		write := func(emb reflect.Value) error {
+			stmts, err := rs.UpsertSearchRowSQL(spec, key, emb.Interface())
+			if err != nil {
+				return err
+			}
+			return execSearchStmts(ctx, sess, stmts)
+		}
 		from, column := mv, embeddingColumn(s, ix)
-		if column != nil {
-			if from = held; !row.stored.IsValid() && !slices.Contains(row.columns, column.Column) {
-				continue
+		if column == nil {
+			own = append(own, ownEmbedding{field: ix.Fields[0], write: write})
+		} else if from = held; !row.stored.IsValid() && !slices.Contains(row.columns, column.Column) {
+			continue
+		}
+		if emb := modelField(from, ix.Fields[0]); hasEmbedding(emb) {
+			err = write(emb)
+		} else if column != nil {
+			var stmts []dialect.SearchStmt
+			if stmts, err = rs.DeleteSearchRowSQL(spec, key); err == nil {
+				err = execSearchStmts(ctx, sess, stmts)
 			}
 		}
-		emb := modelField(from, ix.Fields[0])
-		empty := !emb.IsValid() || emb.Kind() != reflect.Slice || emb.Len() == 0
-		var stmts []dialect.SearchStmt
-		switch {
-		case !empty:
-			stmts, err = rs.UpsertSearchRowSQL(spec, kv.Interface(), emb.Interface())
-		case column != nil:
-			stmts, err = rs.DeleteSearchRowSQL(spec, kv.Interface())
-		}
 		if err != nil {
-			return err
-		}
-		if err := execSearchStmts(ctx, sess, stmts); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return own, nil
+}
+
+// hasEmbedding reports whether emb, a field that modelField returned, holds one.
+func hasEmbedding(emb reflect.Value) bool {
+	return emb.IsValid() && emb.Kind() == reflect.Slice && emb.Len() > 0
 }
 
 // syncSearchDelete removes a row from its hook-mode vector sidecars on a hard

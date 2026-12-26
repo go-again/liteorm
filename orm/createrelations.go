@@ -349,12 +349,14 @@ func (g *graphInsert) insertRow(ctx context.Context, row *graphRow) error {
 	if _, err := insertRow(ctx, g.sess, row.s, row.rv, w, upsert{}); err != nil {
 		return fail(err)
 	}
-	for _, k := range []hookKind{hookAfterCreate, hookAfterSave} {
-		if err := hooks[k].run(ctx, g.sess, row.rv, row.cols); err != nil {
-			return fail(err)
+	if err := syncSearchUpsert(ctx, g.sess, row.rv, rowWrite{columns: row.cols}, func() error {
+		for _, k := range []hookKind{hookAfterCreate, hookAfterSave} {
+			if err := hooks[k].run(ctx, g.sess, row.rv, row.cols); err != nil {
+				return err
+			}
 		}
-	}
-	if err := syncSearchUpsert(ctx, g.sess, row.rv, rowWrite{columns: row.cols}); err != nil {
+		return nil
+	}); err != nil {
 		return fail(err)
 	}
 	return nil
