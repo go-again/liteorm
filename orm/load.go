@@ -131,7 +131,7 @@ func Load[P any, C any](ctx context.Context, sess liteorm.Session, parents []P, 
 // those a read of the target fills (as Repo reads select them), qualified by the target
 // table.
 func m2mQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, opts loadOpts) (string, []any, error) {
-	list := []string{qualified(d, joinAlias, rel.OwnerFK) + " AS " + string(d.QuoteIdent(nil, m2mKeyColumn))}
+	list := []string{qualified(d, joinAlias(cs), rel.OwnerFK) + " AS " + string(d.QuoteIdent(nil, m2mKeyColumn))}
 	cols := scan.ReadColumnsOf(rel.Target)
 	for _, c := range cols {
 		list = append(list, qualified(d, cs.Table, c))
@@ -146,11 +146,12 @@ func m2mQuery(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, opt
 
 // m2mSelect is the query of m2mQuery without its columns.
 func m2mSelect(d dialect.Dialect, rel *Relation, cs *Schema, ownerVals []any, opts loadOpts) sqlgen.Select {
+	join := joinAlias(cs)
 	sel := sqlgen.Select{
 		Table: cs.Table,
-		Joins: []sqlgen.Expr{{SQL: "JOIN " + string(d.QuoteIdent(nil, rel.JoinTable)) + " AS " + string(d.QuoteIdent(nil, joinAlias)) +
-			" ON " + qualified(d, joinAlias, rel.TargetFK) + " = " + qualified(d, cs.Table, rel.TargetKey)}},
-		Where: []sqlgen.Expr{{SQL: inList(qualified(d, joinAlias, rel.OwnerFK), len(ownerVals)), Args: ownerVals}},
+		Joins: []sqlgen.Expr{{SQL: "JOIN " + string(d.QuoteIdent(nil, rel.JoinTable)) + " AS " + string(d.QuoteIdent(nil, join)) +
+			" ON " + qualified(d, join, rel.TargetFK) + " = " + qualified(d, cs.Table, rel.TargetKey)}},
+		Where: []sqlgen.Expr{{SQL: inList(qualified(d, join, rel.OwnerFK), len(ownerVals)), Args: ownerVals}},
 	}
 	if pred, ok := softDeletePredicate(d, cs, opts.scope, cs.Table); ok {
 		sel.Where = append(sel.Where, sqlgen.Expr{SQL: pred})
@@ -165,10 +166,16 @@ func qualified(d dialect.Dialect, table, col string) string {
 	return string(d.QuoteIdent(append(d.QuoteIdent(nil, table), '.'), col))
 }
 
-const (
-	joinAlias    = "j"   // the name of the join table in m2mSelect
-	m2mKeyColumn = "__k" // the alias m2mQuery gives the join table's owner key
-)
+// joinAlias is the name of the join table in m2mSelect, which cs's table must not have.
+func joinAlias(cs *Schema) string {
+	if strings.EqualFold(cs.Table, "j") {
+		return "j2"
+	}
+	return "j"
+}
+
+// m2mKeyColumn is the alias m2mQuery gives the join table's owner key.
+const m2mKeyColumn = "__k"
 
 // scanM2M scans the rows of an m2mQuery into target elements and, alongside each,
 // its owner key. The key is scanned into a new value of the type of the owner's key field,
