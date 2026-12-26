@@ -159,13 +159,13 @@ type runner struct {
 	native   func(driver.Valuer) bool
 	readTime func(string) func(time.Time) time.Time
 	feats    dialect.Feature
-	open     *openrows.Count // the open results of the connection x, when OneResult is set
+	open     *openrows.Set // the open results of the connection x, when OneResult is set
 }
 
 func newRunner(x sqlQuerier, cfg Config) runner {
 	r := runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, readTime: cfg.ReadTime, feats: cfg.Dialect.Features()}
 	if _, pool := x.(*sql.DB); !pool && cfg.OneResult {
-		r.open = new(openrows.Count)
+		r.open = new(openrows.Set)
 	}
 	return r
 }
@@ -196,7 +196,7 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	if err != nil {
 		return nil, r.norm(err)
 	}
-	return &rowsAdapter{rows: rows, norm: r.norm, readTime: r.readTime, closed: r.open.Open()}, nil
+	return &rowsAdapter{rows: rows, norm: r.norm, readTime: r.readTime, open: r.open.Add(rows.Close)}, nil
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
@@ -443,21 +443,21 @@ type rowsAdapter struct {
 	norm     NormalizeFunc
 	readTime func(string) func(time.Time) time.Time // Config.ReadTime
 	times    timeColumns                            // what readTime returned for these rows
-	closed   func()                                 // ends their count in runner.open
+	open     *openrows.Result                       // the rows in runner.open
 }
 
 func (r *rowsAdapter) Next() bool {
 	if r.rows.Next() {
 		return true
 	}
-	r.closed()
+	r.open.Done()
 	return false
 }
 
 func (r *rowsAdapter) Columns() ([]string, error) { return r.rows.Columns() }
 
 func (r *rowsAdapter) Close() error {
-	defer r.closed()
+	defer r.open.Done()
 	return r.rows.Close()
 }
 
@@ -466,7 +466,7 @@ func (r *rowsAdapter) Err() error {
 	if r.saves != nil {
 		r.saves.Failed(err)
 	}
-	return err
+	return cmp.Or(err, r.open.Err())
 }
 
 func (r *rowsAdapter) Values() ([]any, error) {
@@ -583,7 +583,7 @@ type savepointTx struct {
 }
 
 func (s *savepointTx) Commit(ctx context.Context) error {
-	if err := s.saves.Check(s.n); err != nil {
+	if err := cmp.Or(s.saves.Check(s.n), s.open.Check()); err != nil {
 		return err
 	}
 	// Releasing a savepoint keeps its changes pending in the outer tx. A dialect
@@ -596,6 +596,7 @@ func (s *savepointTx) Rollback(ctx context.Context) error {
 	if err := s.saves.Check(s.n); err != nil {
 		return err
 	}
+	s.open.Close() // the server takes no statement while it sends rows
 	if _, err := s.tx.ExecContext(ctx, rollbackToSavepointSQL(s.d, s.name)); err != nil {
 		return s.lost(ctx, err)
 	}

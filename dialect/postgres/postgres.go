@@ -7,6 +7,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -120,7 +121,7 @@ type pgxQuerier interface {
 // driver errors.
 type runner struct {
 	x    pgxQuerier
-	open *openrows.Count // the open results of a transaction or a pinned connection; nil for a pool
+	open *openrows.Set // the open results of a transaction or a pinned connection; nil for a pool
 }
 
 func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
@@ -135,7 +136,7 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	if err != nil {
 		return nil, normalizeError(err)
 	}
-	return &rowsAdapter{rows: rows, closed: r.open.Open()}, nil
+	return &rowsAdapter{rows: rows, open: r.open.Add(func() error { rows.Close(); return nil })}, nil
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
@@ -170,7 +171,7 @@ type source struct {
 }
 
 // newSource makes a source over src, whose open results open counts when src is one connection.
-func newSource(src pgxSource, open *openrows.Count) source {
+func newSource(src pgxSource, open *openrows.Set) source {
 	return source{runner: runner{x: src, open: open}, src: src}
 }
 
@@ -265,7 +266,7 @@ func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) 
 		return normalizeError(err)
 	}
 	h := &heldConn{pc: pc}
-	p := &pinnedConn{source: newSource(h, new(openrows.Count)), scope: pinned.NewScope()}
+	p := &pinnedConn{source: newSource(h, new(openrows.Set)), scope: pinned.NewScope()}
 	defer func() {
 		left := p.scope.End(ctx)
 		if pinned.Discarded(err) {
@@ -424,7 +425,7 @@ func pgTxOpts(o liteorm.TxOptions) (pgx.TxOptions, error) {
 // are deliberately NOT exposed; Columns maps field-description names.
 type rowsAdapter struct {
 	rows    pgx.Rows
-	closed  func()           // ends their count in runner.open
+	open    *openrows.Result // the rows in runner.open
 	checked bool             // the columns fit the destinations of the first Scan
 	bytea   []int            // the BYTEA columns; set with checked
 	saves   *savepoint.Stack // the transaction the rows are of, which wants their error
@@ -434,7 +435,7 @@ func (r *rowsAdapter) Next() bool {
 	if r.rows.Next() {
 		return true
 	}
-	r.closed()
+	r.open.Done()
 	return false
 }
 
@@ -470,7 +471,7 @@ func (r *rowsAdapter) Columns() ([]string, error) {
 	return cols, nil
 }
 func (r *rowsAdapter) Close() error {
-	defer r.closed()
+	defer r.open.Done()
 	r.rows.Close()
 	return nil
 }
@@ -479,7 +480,7 @@ func (r *rowsAdapter) Err() error {
 	if r.saves != nil {
 		r.saves.Failed(err)
 	}
-	return err
+	return cmp.Or(err, r.open.Err())
 }
 
 // Values is advanced/best-effort: on pgx-native it may surface pgtype values for
@@ -505,7 +506,7 @@ type txAdapter struct {
 }
 
 func newTxAdapter(tx pgx.Tx) *txAdapter {
-	return &txAdapter{runner: runner{x: tx, open: new(openrows.Count)}, tx: tx, saves: &savepoint.Stack{}}
+	return &txAdapter{runner: runner{x: tx, open: new(openrows.Set)}, tx: tx, saves: &savepoint.Stack{}}
 }
 
 func (t *txAdapter) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
@@ -545,8 +546,23 @@ func (t *txAdapter) Begin(ctx context.Context) (liteorm.Tx, error) {
 	return &txAdapter{runner: runner{x: inner, open: t.open}, tx: inner, saves: t.saves, n: n}, nil
 }
 
-func (t *txAdapter) Commit(ctx context.Context) error   { return t.end(ctx, t.tx.Commit) }
-func (t *txAdapter) Rollback(ctx context.Context) error { return t.end(ctx, t.tx.Rollback) }
+func (t *txAdapter) Commit(ctx context.Context) error {
+	if t.n != 0 {
+		if err := cmp.Or(t.saves.Check(t.n), t.open.Check()); err != nil {
+			return err
+		}
+	}
+	return t.end(ctx, t.tx.Commit)
+}
+
+// Rollback of a savepoint closes the rows that are open first: the server takes no
+// statement while it sends them.
+func (t *txAdapter) Rollback(ctx context.Context) error {
+	if t.n != 0 && t.saves.Check(t.n) == nil {
+		t.open.Close()
+	}
+	return t.end(ctx, t.tx.Rollback)
+}
 
 // end runs finish, the Commit or Rollback of t.tx. pgx closes a savepoint even
 // when its statement fails, so the savepoint ends either way. A savepoint that fails to
