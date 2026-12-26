@@ -234,7 +234,13 @@ func (sqliteDialect) TablesQuery() string {
 	return "SELECT name FROM sqlite_master WHERE type='table' AND " + notInternalTable("name") + " ORDER BY name"
 }
 func (sqliteDialect) ColumnsFullQuery(table string) string {
-	return `SELECT name, type, "notnull", dflt_value, pk FROM pragma_table_info(` + sqlLit(table) + `)`
+	return `SELECT name, type, "notnull", dflt_value, pk FROM pragma_table_xinfo(` + sqlLit(table) + `) WHERE hidden <> 1`
+}
+
+// ComputedColumnsQuery lists the generated columns: virtual ones are hidden = 2, and
+// stored ones 3.
+func (sqliteDialect) ComputedColumnsQuery(table string) string {
+	return "SELECT name FROM pragma_table_xinfo(" + sqlLit(table) + ") WHERE hidden IN (2, 3)"
 }
 func (sqliteDialect) QueryPlanSQL(stmt string) string { return "EXPLAIN QUERY PLAN " + stmt }
 
@@ -243,8 +249,8 @@ func (sqliteDialect) QueryPlanSQL(stmt string) string { return "EXPLAIN QUERY PL
 // one query each (no per-table round trips).
 func (sqliteDialect) AllColumnsFullQuery() string {
 	return `SELECT m.name AS tbl, ti.name, ti.type, ti."notnull", ti.dflt_value, ti.pk
-FROM sqlite_master m JOIN pragma_table_info(m.name) ti
-WHERE m.type = 'table' AND ` + notInternalTable("m.name") + `
+FROM sqlite_master m JOIN pragma_table_xinfo(m.name) ti
+WHERE m.type = 'table' AND ti.hidden <> 1 AND ` + notInternalTable("m.name") + `
 ORDER BY m.name, ti.cid`
 }
 func (sqliteDialect) ForeignKeysQuery() string {
@@ -549,6 +555,12 @@ WHERE table_name = ` + pgLit(table) + ` AND table_schema = (SELECT n.nspname FRO
 	JOIN pg_namespace n ON n.oid = r.relnamespace WHERE r.oid = to_regclass(quote_ident(` + pgLit(table) + `)))
 ORDER BY ordinal_position`
 }
+
+// ComputedColumnsQuery lists the columns that are GENERATED ALWAYS AS an expression.
+func (postgresDialect) ComputedColumnsQuery(table string) string {
+	return `SELECT column_name FROM information_schema.columns
+WHERE table_schema = current_schema() AND table_name = ` + pgLit(table) + ` AND is_generated = 'ALWAYS'`
+}
 func (postgresDialect) ColumnsFullQuery(table string) string {
 	return pgColumnsFull("c.table_name = " + pgLit(table))
 }
@@ -749,6 +761,12 @@ func (mysqlDialect) ColumnsQuery(table string) string {
 	WHEN numeric_precision IS NOT NULL AND column_type LIKE '% unsigned%' THEN CONCAT(data_type, ' unsigned')
 	ELSE data_type END AS type
 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ` + mysqlLit(table) + ` ORDER BY ordinal_position`
+}
+
+// ComputedColumnsQuery lists the columns that are GENERATED ALWAYS AS an expression.
+func (mysqlDialect) ComputedColumnsQuery(table string) string {
+	return `SELECT column_name FROM information_schema.columns
+WHERE table_schema = DATABASE() AND table_name = ` + mysqlLit(table) + ` AND generation_expression <> ''`
 }
 
 // ColumnsFullQuery yields the fixed five-column shape (name, type, notnull, dflt,
@@ -968,6 +986,12 @@ func (mssqlDialect) ColumnsQuery(table string) string {
 	return `SELECT column_name AS name, data_type AS type FROM information_schema.columns
 WHERE table_name = ` + sqlLit(table) + ` AND table_schema = OBJECT_SCHEMA_NAME(OBJECT_ID(` + mssqlObject(table) + `))
 ORDER BY ordinal_position`
+}
+
+// ComputedColumnsQuery lists the computed columns and one of type ROWVERSION, which the
+// server writes itself too.
+func (mssqlDialect) ComputedColumnsQuery(table string) string {
+	return "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(" + mssqlObject(table) + ") AND (is_computed = 1 OR system_type_id = TYPE_ID('timestamp'))"
 }
 func (mssqlDialect) ColumnsFullQuery(table string) string {
 	return mssqlColumnsFull("c.object_id = OBJECT_ID(" + mssqlObject(table) + ")")
