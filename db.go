@@ -195,13 +195,14 @@ func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (Resul
 	return db.exec(ctx, db.q, query, args)
 }
 
-// Begin starts a transaction. It returns ErrNoTransactions if the backend is
-// not a Beginner.
+// Begin starts a transaction, which lasts no longer than ctx: when ctx ends, it is rolled
+// back, whatever context its statements and its Commit have. It returns ErrNoTransactions
+// if the backend is not a Beginner.
 func (db *DB) Begin(ctx context.Context) (*BoundTx, error) {
 	return db.BeginTx(ctx, TxOptions{})
 }
 
-// BeginTx starts a transaction with options. It returns ErrNoTransactions if
+// BeginTx is Begin with options. It returns ErrNoTransactions if
 // the backend is not a Beginner.
 func (db *DB) BeginTx(ctx context.Context, opts TxOptions) (*BoundTx, error) {
 	b, ok := db.q.(Beginner)

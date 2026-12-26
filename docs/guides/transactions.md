@@ -8,7 +8,13 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org](https:/
 
 `db.Begin(ctx)` starts a transaction. Commit it with `.Commit(ctx)` to persist your work, or `.Rollback(ctx)` to discard it. A deferred rollback is the safe idiom — it's a no-op once you've committed.
 
-`Rollback` ends the transaction even when its context is already cancelled, so a deferred rollback is safe on a request whose deadline has passed. On SQLite, MySQL and SQL Server the context you pass is not used. When the one given to `Begin` ends, LiteORM rolls the transaction back by itself; `Rollback` waits for that and may then return `sql.ErrTxDone`. Once it has returned, the connection is free for the next statement, also on a connection that `RunPinned` holds. On Postgres the `ROLLBACK` statement fails with the context's error, and the connection is closed instead, which makes the server discard the transaction. Either way nothing is committed, and a deferred `Rollback`'s error can be ignored. A `Commit` after the context has ended returns an error that matches the context's, `context.Canceled` or `context.DeadlineExceeded`, on every backend, and nothing is stored. Once the `COMMIT` is on its way, the end of the context no longer stops it: the call waits for the server and returns its answer, so a deadline doesn't limit how long the `COMMIT` itself takes.
+`Rollback` ends the transaction even when its context is already cancelled, so a deferred rollback is safe on a request whose deadline has passed, and its error can be ignored.
+
+**A transaction ends with the context it began with.** When the context given to `Begin` ends, LiteORM rolls the transaction back by itself and gives its connection back to the pool, whatever contexts the statements and the `Commit` have, and also when nobody calls `Rollback`. So don't begin with a context that has a deadline for the `BEGIN` alone and commit with another. A statement that runs at that moment with a context of its own is stopped on Postgres; on the other backends the rollback waits for it. Afterwards the rows of the transaction and its `Commit` return an error that matches the context's, `context.Canceled` or `context.DeadlineExceeded`, and nothing is stored. The other calls return that error or `sql.ErrTxDone`.
+
+`Rollback` waits until the transaction has ended and may then return `sql.ErrTxDone`. Once it has returned, the connection is free for the next statement, also on a connection that `RunPinned` holds. The driver closes the connection when it has to stop a statement or leaves many rows unread, as with [the context of a single statement](#when-the-database-ends-the-transaction); what a `RunPinned` callback does after that fails. On SQLite, MySQL and SQL Server the context you pass to `Rollback` is not used. On Postgres the `ROLLBACK` runs on it: when it has ended, and the one of `Begin` hasn't, the connection is closed instead, which makes the server discard the transaction.
+
+A `Commit` with a context that has ended also returns its error, on every backend, and nothing is stored. Once the `COMMIT` is on its way, the end of the context no longer stops it: the call waits for the server and returns its answer, so a deadline doesn't limit how long the `COMMIT` itself takes.
 
 ```go
 tx, err := db.Begin(ctx)
@@ -253,7 +259,7 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 })
 ```
 
-The second result is false for a `*DB` and for a session of another backend. The code that is lent the transaction must not commit it or roll it back. If it does, `Transaction` returns an error that matches `sql.ErrTxDone`, whatever became of the work.
+The second result is false for a `*DB` and for a session of another backend. The code that is lent the transaction must not commit it or roll it back. If it does, `Transaction` returns an error that matches `sql.ErrTxDone`, whatever became of the work. The transaction ends with the context of its `Begin` for the other code too. On Postgres LiteORM can't see what that code does with the `*pgx.Conn` it gets from the transaction's `Conn`, or through `LargeObjects`; once it has called one of them, the end of the context closes the network connection under it, and the pool gets the connection's place back when the transaction is committed or rolled back.
 
 **LiteORM in a transaction that other code began.** `WrapTx` of the backend's package takes the `*liteorm.DB` and the driver's transaction, a `pgx.Tx` on Postgres and a `*sql.Tx` elsewhere, and returns a `*liteorm.BoundTx`. Its statements run with the logger, observers and scan settings of that `*DB`:
 
@@ -282,6 +288,7 @@ return pgxTx.Commit(ctx)
 - `Commit` and `Rollback` on the result do nothing but return an error that matches `liteorm.ErrManagedTransaction`.
 - `liteorm.Transaction` on it runs in a savepoint, so what the function did can fail and be undone while the other code goes on.
 - Once the other code has ended the transaction, a statement on the result fails with an error that matches `sql.ErrTxDone`.
+- What the end of a context does to the transaction is up to whoever began it. pgx, unlike `database/sql`, leaves it open.
 - A transaction is for one goroutine at a time, whichever side uses it. Close the rows of one side before the other runs a statement.
 - Savepoints that the other code opens nest with LiteORM's as long as each side finishes its own before it returns.
 

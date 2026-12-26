@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -187,6 +188,8 @@ func (s source) Begin(ctx context.Context) (liteorm.Tx, error) {
 	return s.BeginTx(ctx, liteorm.TxOptions{})
 }
 
+// BeginTx begins a transaction that is rolled back when ctx ends (see binding). A context
+// that can't end costs nothing.
 func (s source) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
 	o, err := pgTxOpts(opts)
 	if err != nil {
@@ -199,7 +202,14 @@ func (s source) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx
 	if err != nil {
 		return nil, withContextError(ctx, normalizeError(err))
 	}
-	return newTxAdapter(tx, s.open), nil
+	if ctx.Done() == nil {
+		return newTxAdapter(tx, s.open), nil
+	}
+	h, _ := s.src.(*heldConn)
+	bound := bind(ctx, tx, h)
+	t := newTxAdapter(bound, s.open)
+	bound.b.start(t.open, t.owner)
+	return t, nil
 }
 
 // CopyFrom is the native bulk-insert fast path (Postgres COPY). The liteorm
@@ -271,9 +281,11 @@ func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) 
 		return normalizeError(err)
 	}
 	h := &heldConn{pc: pc}
+	h.gate.init()
 	p := &pinnedConn{source: newSource(h, new(openrows.Set)), scope: pinned.NewScope()}
 	defer func() {
 		left := p.scope.End(ctx)
+		h.gate.settle()
 		if pinned.Discarded(err) {
 			h.close(ctx)
 		}
@@ -293,6 +305,27 @@ const closeTimeout = 5 * time.Second
 type heldConn struct {
 	mu sync.RWMutex // read-held by a call on pc, so release waits for it
 	pc *pgxpool.Conn
+
+	gate  gate                    // of the transactions with a binding
+	bound atomic.Pointer[binding] // the last of them
+}
+
+// enter takes the connection for a call with ctx, and returns the context to make it with.
+// While a transaction with a binding is open, the call goes through that, and leaves it when
+// it is done; else the binding is nil. h.mu is read-held.
+func (h *heldConn) enter(ctx context.Context) (context.Context, *binding, error) {
+	if h.pc == nil {
+		return nil, nil, pinned.ErrReleased
+	}
+	b := h.bound.Load()
+	if b == nil {
+		return ctx, nil, nil
+	}
+	ctx, through, err := b.enterBeside(ctx)
+	if !through {
+		b = nil
+	}
+	return ctx, b, err
 }
 
 // close closes the connection, so that release doesn't put it back in the pool.
@@ -314,35 +347,55 @@ func (h *heldConn) release() {
 func (h *heldConn) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	if h.pc == nil {
-		return nil, pinned.ErrReleased
+	ctx, b, err := h.enter(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return h.pc.Query(ctx, query, args...)
+	if b == nil {
+		return h.pc.Query(ctx, query, args...)
+	}
+	defer b.leave()
+	return b.opened(h.pc.Query(ctx, query, args...))
 }
 
 func (h *heldConn) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	if h.pc == nil {
-		return pgconn.CommandTag{}, pinned.ErrReleased
+	ctx, b, err := h.enter(ctx)
+	if err != nil {
+		return pgconn.CommandTag{}, err
 	}
-	return h.pc.Exec(ctx, query, args...)
+	if b == nil {
+		return h.pc.Exec(ctx, query, args...)
+	}
+	defer b.leave()
+	tag, err := h.pc.Exec(ctx, query, args...)
+	return tag, withContextError(b.ctx, err)
 }
 
 func (h *heldConn) Ping(ctx context.Context) error {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	if h.pc == nil {
-		return pinned.ErrReleased
+	ctx, b, err := h.enter(ctx)
+	if err != nil {
+		return err
 	}
-	return h.pc.Ping(ctx)
+	if b == nil {
+		return h.pc.Ping(ctx)
+	}
+	defer b.leave()
+	return withContextError(b.ctx, h.pc.Ping(ctx))
 }
 
 func (h *heldConn) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	if h.pc == nil {
-		return nil, pinned.ErrReleased
+	ctx, b, err := h.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if b != nil {
+		defer b.leave()
 	}
 	return h.pc.BeginTx(ctx, opts)
 }
@@ -350,10 +403,16 @@ func (h *heldConn) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, err
 func (h *heldConn) CopyFrom(ctx context.Context, table pgx.Identifier, columns []string, src pgx.CopyFromSource) (int64, error) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	if h.pc == nil {
-		return 0, pinned.ErrReleased
+	ctx, b, err := h.enter(ctx)
+	if err != nil {
+		return 0, err
 	}
-	return h.pc.CopyFrom(ctx, table, columns, src)
+	if b == nil {
+		return h.pc.CopyFrom(ctx, table, columns, src)
+	}
+	defer b.leave()
+	n, err := h.pc.CopyFrom(ctx, table, columns, src)
+	return n, withContextError(b.ctx, err)
 }
 
 // pinnedConn adapts one acquired pool connection to the core contracts.
@@ -469,6 +528,11 @@ func (r *rowsAdapter) Scan(dest ...any) error {
 }
 func (r *rowsAdapter) Columns() ([]string, error) {
 	fds := r.rows.FieldDescriptions()
+	if len(fds) == 0 { // those of a result that was cut off are gone
+		if err := r.Err(); err != nil {
+			return nil, err
+		}
+	}
 	cols := make([]string, len(fds))
 	for i, fd := range fds {
 		cols[i] = fd.Name
@@ -506,6 +570,7 @@ func (r result) RowsAffected() int64 { return r.ct.RowsAffected() }
 type txAdapter struct {
 	runner
 	tx    pgx.Tx
+	bound *binding         // ties the transaction to the context it began with, or nil
 	saves *savepoint.Stack // the transaction's open savepoints
 	n     int              // the savepoint's number in saves; 0 for the transaction itself
 	ended bool             // Commit or Rollback of the transaction itself has run
@@ -518,11 +583,31 @@ func newTxAdapter(tx pgx.Tx, open *openrows.Set) *txAdapter {
 		open = new(openrows.Set)
 	}
 	saves := &savepoint.Stack{}
-	return &txAdapter{runner: runner{x: tx, open: open, owner: saves}, tx: tx, saves: saves}
+	t := &txAdapter{runner: runner{x: tx, open: open, owner: saves}, tx: tx, saves: saves}
+	if b, ok := tx.(*boundTx); ok {
+		t.bound = b.b
+	}
+	return t
+}
+
+// check returns why t takes no statement, or nil.
+func (t *txAdapter) check() error {
+	if err := t.saves.Check(t.n); err != nil || t.bound == nil {
+		return err
+	}
+	return normalizeError(t.bound.check())
+}
+
+// conn returns the connection t is on.
+func (t *txAdapter) conn() *pgx.Conn {
+	if t.bound != nil {
+		return t.bound.conn
+	}
+	return t.tx.Conn()
 }
 
 func (t *txAdapter) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
-	if err := t.saves.Check(t.n); err != nil {
+	if err := t.check(); err != nil {
 		return nil, err
 	}
 	rows, err := t.runner.QueryContext(ctx, query, args...)
@@ -534,7 +619,7 @@ func (t *txAdapter) QueryContext(ctx context.Context, query string, args ...any)
 }
 
 func (t *txAdapter) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
-	if err := t.saves.Check(t.n); err != nil {
+	if err := t.check(); err != nil {
 		return nil, err
 	}
 	res, err := t.runner.ExecContext(ctx, query, args...)
@@ -543,29 +628,30 @@ func (t *txAdapter) ExecContext(ctx context.Context, query string, args ...any) 
 }
 
 func (t *txAdapter) Begin(ctx context.Context) (liteorm.Tx, error) {
-	if err := t.saves.Check(t.n); err != nil {
+	if err := t.check(); err != nil {
 		return nil, err
 	}
 	if err := t.open.Check(); err != nil {
 		return nil, err
 	}
-	conn := t.tx.Conn()
+	conn := t.conn()
 	inner, err := t.tx.Begin(ctx)
 	if err != nil {
 		return nil, t.lost(ctx, conn, normalizeError(err))
 	}
 	n := t.saves.Next()
 	t.saves.Push(n)
-	return &txAdapter{runner: runner{x: inner, open: t.open, owner: t.owner}, tx: inner, saves: t.saves, n: n}, nil
+	return &txAdapter{runner: runner{x: inner, open: t.open, owner: t.owner}, tx: inner, bound: t.bound, saves: t.saves, n: n}, nil
 }
 
-// Commit commits the transaction. When ctx has ended, nothing is stored. When it ends once
+// Commit commits the transaction. When ctx has ended, or the context the transaction began
+// with, nothing is stored. When one ends once
 // the COMMIT is on its way, the call waits for the server's answer all the same: the server
 // would most likely store the work, and the error would say that it didn't. A savepoint is
 // released on ctx.
 func (t *txAdapter) Commit(ctx context.Context) error {
 	if t.n != 0 {
-		if err := cmp.Or(t.saves.Check(t.n), t.open.Check()); err != nil {
+		if err := cmp.Or(t.check(), t.open.Check()); err != nil {
 			return err
 		}
 		return withContextError(ctx, t.end(ctx, t.tx.Commit))
@@ -580,13 +666,18 @@ func (t *txAdapter) Commit(ctx context.Context) error {
 	if sent { // the end of ctx since then is not why it failed
 		return err
 	}
+	if err != nil && t.bound != nil && errors.Is(err, liteorm.ErrTransactionLost) {
+		if ended := t.bound.ctx.Err(); ended != nil && !errors.Is(err, ended) {
+			return fmt.Errorf("%w: %w", ended, err)
+		}
+	}
 	return withContextError(ctx, err)
 }
 
 // Rollback of a savepoint closes the rows that are open first: the server takes no
 // statement while it sends them.
 func (t *txAdapter) Rollback(ctx context.Context) error {
-	if t.n != 0 && t.saves.Check(t.n) == nil {
+	if t.n != 0 && t.check() == nil {
 		t.open.Close()
 	}
 	return t.end(ctx, t.tx.Rollback)
@@ -598,7 +689,7 @@ func (t *txAdapter) Rollback(ctx context.Context) error {
 // caller's (see lost).
 func (t *txAdapter) end(ctx context.Context, finish func(context.Context) error) error {
 	if t.n == 0 {
-		if !t.ended { // else the rows are of what came after it on the connection
+		if !t.ended && (t.bound == nil || !t.bound.isOver()) { // else the rows are of what came after it on the connection
 			t.open.CloseOthers(t.owner) // the server takes no statement while it sends them
 		}
 		t.ended = true
@@ -610,7 +701,7 @@ func (t *txAdapter) end(ctx context.Context, finish func(context.Context) error)
 		}
 		return err
 	}
-	conn := t.tx.Conn()
+	conn := t.conn()
 	err := normalizeError(finish(ctx))
 	if err != nil && t.n != 0 {
 		err = t.lost(ctx, conn, err)
@@ -626,13 +717,18 @@ func (t *txAdapter) lost(ctx context.Context, conn *pgx.Conn, err error) error {
 	if errors.Is(err, sql.ErrTxDone) {
 		return err // ended through its pgx.Tx, whose connection may be in other use by now
 	}
-	if !conn.IsClosed() && conn.PgConn().TxStatus() != 'I' {
+	if t.bound != nil && !t.bound.gone() || t.bound == nil && !noTransaction(conn) {
 		return err
 	}
 	if ended := ctx.Err(); ended != nil && !errors.Is(err, ended) {
 		err = fmt.Errorf("%w: %w", ended, err)
 	}
 	return t.saves.Lose(liteorm.ErrTransactionLost, err)
+}
+
+// noTransaction reports whether no transaction is open on conn, or conn is closed.
+func noTransaction(conn *pgx.Conn) bool {
+	return conn.IsClosed() || conn.PgConn().TxStatus() == 'I'
 }
 
 // copySource shims a liteorm.RowSource to pgx.CopyFromSource, resolving or
