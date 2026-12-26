@@ -61,6 +61,9 @@ type Config struct {
 	// depends on its place in the statement. Like Args, it must not modify the
 	// slice.
 	ArgsFor func(query string, args []any) []any
+	// Refuse, when set, returns an error for a statement that can't do outside a transaction
+	// what it says, on src, a *sql.DB or a *sql.Conn. The statement is not sent then.
+	Refuse func(ctx context.Context, src any, query string) error
 	// HoldsTime, when set, reports whether a column of the database gives t back as it is
 	// written. An argument it reports false for is refused with
 	// liteorm.ErrInvalidArgument. mark has the marks of the argument, and t is its wall
@@ -183,6 +186,7 @@ type sqlQuerier interface {
 type runner struct {
 	x         sqlQuerier
 	norm      NormalizeFunc
+	refuse    func(context.Context, any, string) error // Config.Refuse; nil in a transaction
 	args      func([]any) []any
 	argsFor   func(string, []any) []any
 	native    func(driver.Valuer) bool
@@ -204,10 +208,18 @@ func newRunner(x sqlQuerier, cfg Config) runner {
 			r.open = new(openrows.Set)
 		}
 	}
+	if _, tx := x.(*sql.Tx); !tx {
+		r.refuse = cfg.Refuse
+	}
 	return r
 }
 
-func (r runner) bind(query string, args []any) ([]any, error) {
+func (r runner) bind(ctx context.Context, query string, args []any) ([]any, error) {
+	if r.refuse != nil {
+		if err := r.refuse(ctx, r.x, query); err != nil {
+			return nil, err
+		}
+	}
 	args, err := invalidarg.Resolve(args, r.native)
 	if err != nil || len(args) == 0 {
 		return args, err
@@ -259,7 +271,7 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	if err := r.open.Check(); err != nil {
 		return nil, err
 	}
-	args, err := r.bind(query, args)
+	args, err := r.bind(ctx, query, args)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +286,7 @@ func (r runner) ExecContext(ctx context.Context, query string, args ...any) (lit
 	if err := r.open.Check(); err != nil {
 		return nil, err
 	}
-	args, err := r.bind(query, args)
+	args, err := r.bind(ctx, query, args)
 	if err != nil {
 		return nil, err
 	}

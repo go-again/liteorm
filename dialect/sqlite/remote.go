@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"regexp"
+	"strings"
 	"time"
 
 	liteorm "liteorm.org"
@@ -52,11 +54,51 @@ var errRemoteReadOnly = unsupported.Mark(errors.New("sqlite: read-only transacti
 
 // remoteConfig adapts a remote session: its transactions begin as database/sql
 // ones, after checkRemoteTx, and arguments are stored as on a local database.
-var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Check: checkRemoteTx, Args: bindRemote, HoldsTime: holdsTime, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: remoteTxEnded, Unanswered: unanswered, Volatile: inMemory}
+var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Check: checkRemoteTx, Refuse: refuseConnState, Args: bindRemote, HoldsTime: holdsTime, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: remoteTxEnded, Unanswered: unanswered, Volatile: inMemory}
 
 // bindRemote binds times as a local database does, and a nil byte slice as NULL: the quicSQL
 // driver sends one as an empty blob.
 func bindRemote(args []any) []any { return sqladapter.NullNilBytes(bindTimes(args)) }
+
+// Errors of refuseConnState.
+var (
+	errRemoteForeignKeys = unsupported.Mark(errors.New("sqlite: PRAGMA foreign_keys can't be turned off on a remote session: outside a transaction the server runs each statement on any of its connections, so the setting would miss the statements after it and stay for other clients; send it, the statements that need it and PRAGMA foreign_keys=ON as the text of one ExecContext, or as one block of a migration file"))
+	errRemoteBegin       = unsupported.Mark(errors.New("sqlite: BEGIN and SAVEPOINT can't be sent as statements of their own on a remote session: outside a transaction the server runs each statement on any of its connections, so the transaction would stay open there and take in what other clients write; use Begin or liteorm.Transaction, or send the whole transaction as the text of one ExecContext"))
+)
+
+// Texts that are one statement, with blanks, comments and semicolons around it.
+var (
+	foreignKeysOff = loneStatement(`PRAGMA\s+(?:[^\s.;=(]+\s*\.\s*)?["'\x60\[]?foreign_keys["'\x60\]]?\s*[=(]\s*["']?([^\s"');]+)["']?\s*\)?`)
+	beginAlone     = loneStatement(`(?:BEGIN(?:\s+(?:DEFERRED|IMMEDIATE|EXCLUSIVE))?(?:\s+TRANSACTION(?:\s+[^\s;]+)?)?|SAVEPOINT\s+[^;]+)`)
+)
+
+// loneStatement compiles a pattern that matches a text of nothing but the statement pattern.
+func loneStatement(pattern string) *regexp.Regexp {
+	const blank = `(?:\s|;|--[^\n]*(?:\n|$)|/\*.*?\*/)*`
+	return regexp.MustCompile(`(?is)^` + blank + pattern + blank + `$`)
+}
+
+// refuseConnState refuses a query that does nothing but turn foreign keys off or begin a
+// transaction, when src reaches a quicSQL server: a pinned connection of the driver is none
+// of the server's, so what it leaves there meets the statements of other clients. A table
+// rebuild without the setting would delete the rows that reference the table, and a write in
+// a transaction nobody ends is lost although it succeeded.
+func refuseConnState(ctx context.Context, src any, query string) error {
+	var refusal error
+	if m := foreignKeysOff.FindStringSubmatch(query); m != nil {
+		switch strings.ToLower(m[1]) {
+		case "1", "on", "true", "yes":
+		default:
+			refusal = errRemoteForeignKeys
+		}
+	} else if beginAlone.MatchString(query) {
+		refusal = errRemoteBegin
+	}
+	if refusal == nil || !remote.Server(ctx, src) {
+		return nil
+	}
+	return refusal
+}
 
 // unanswered reports whether err, of a statement in a remote transaction, came without an
 // answer of SQLite, whose errors have a result code. The quicSQL driver has no type for the

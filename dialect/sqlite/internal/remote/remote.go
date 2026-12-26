@@ -43,3 +43,31 @@ func WithConn[C any](ctx context.Context, db *sql.DB, notSupported error, fn fun
 		return fn(c)
 	})
 }
+
+// Server reports whether src, a *sql.DB or a *sql.Conn, reaches a quicSQL server, by what
+// its driver's connections can do: a pool of another driver wrapped as a remote session has
+// the database in this process. It reports false when no connection can be had.
+func Server(ctx context.Context, src any) bool {
+	var sc *sql.Conn
+	switch s := src.(type) {
+	case *sql.Conn:
+		sc = s
+	case *sql.DB:
+		c, err := s.Conn(ctx)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = c.Close() }()
+		sc = c
+	default:
+		return false
+	}
+	server := false
+	_ = sc.Raw(func(dc any) error {
+		_, server = dc.(interface {
+			StartCapture(ctx context.Context, tables []string) error
+		})
+		return nil
+	})
+	return server
+}
