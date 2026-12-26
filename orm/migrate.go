@@ -12,6 +12,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/goclass"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
 )
@@ -1322,7 +1323,7 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 	if f.NotNull && !pk {
 		b.WriteString(" NOT NULL")
 	}
-	if f.HasDefault {
+	if f.migratesDefault() {
 		b.WriteString(" DEFAULT ")
 		b.WriteString(defaultLiteral(f, d))
 	}
@@ -1334,6 +1335,15 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 	return b.String()
 }
 
+// migratesDefault reports whether the DDL of f's column has a DEFAULT. With default:(-)
+// the database gives the column its value in a way the tag doesn't say.
+func (f *Field) migratesDefault() bool {
+	return f.HasDefault && strings.TrimSpace(f.Default) != "(-)"
+}
+
+// bareDate matches a date, or a date and a time, without quotes.
+var bareDate = regexp.MustCompile(`^\d{4}-\d\d-\d\d([ T]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?)?$`)
+
 // defaultLiteral renders a column's DEFAULT value for DDL. A string/text column
 // gets its default quoted as d's string literal, which stores exactly the tag's
 // value — matching how gorm treats a bare `default:` on a string field (e.g. gorm
@@ -1343,8 +1353,12 @@ func columnDef(f *Field, d dialect.Dialect, inlinePK bool) string {
 // default) or NULL, and for non-string columns (numbers, booleans, CURRENT_TIMESTAMP, …).
 // The literal of a text column without a limit is in parentheses where that is a type of
 // its own, since a server may give such a column no other default than an expression.
+// A bare date, or date and time, is quoted for a time column: as SQL it is a subtraction.
 func defaultLiteral(f *Field, d dialect.Dialect) string {
 	v := f.Default
+	if t := strings.TrimSpace(v); goclass.Of(f.dialField.GoType) == goclass.Time && bareDate.MatchString(t) {
+		return "'" + t + "'"
+	}
 	if f.dialField.GoType != "string" || v != "" && v[0] == '(' || strings.EqualFold(strings.TrimSpace(v), "null") {
 		return v
 	}

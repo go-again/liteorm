@@ -948,7 +948,7 @@ func addColumnSQL(table string, f *Field, d dialect.Dialect) string {
 	b.Write(d.QuoteIdent(nil, f.Column))
 	b.WriteByte(' ')
 	b.WriteString(columnType(f, d))
-	if f.HasDefault {
+	if f.migratesDefault() {
 		b.WriteString(" DEFAULT ")
 		b.WriteString(defaultLiteral(f, d)) // quote string defaults, matching columnDef (the CREATE TABLE path)
 		if df, ok := d.(defaultFiller); ok {

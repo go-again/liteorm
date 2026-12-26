@@ -69,7 +69,7 @@ type Field struct {
 	Unique        bool   // the column alone carries a unique index (see Schema.Indexes)
 	HasIndex      bool   // the column is part of a non-unique index (see Schema.Indexes)
 	IndexName     string // name of the first non-unique index the column is part of
-	HasDefault    bool   // the column declares a default (Default)
+	HasDefault    bool   // the column declares a default (Default), if only as default:(-)
 	Default       string // the column default's SQL, when HasDefault
 	// OmitZero: an insert whose value for the field is the zero value stores the
 	// column's default instead, and the field gets it. It is the omitzero option of

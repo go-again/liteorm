@@ -270,6 +270,7 @@ The keys of a `gorm:"..."` tag mean what they mean to gorm, and most have an `or
 - **Ignored fields.** `-` and `-:all` skip the field. `-:migration` keeps it as a [`nomigrate`](declaring-models.md#the-tag-grammar) column. Any other value, an empty one (`-:`) included, leaves the field as it is.
 - **Permissions.** `->` and `<-` mean the same in both tags: see [read and write permissions](declaring-models.md#read-and-write-permissions).
 - **Time stamps.** Under `GormNaming` an untagged `CreatedAt` or `UpdatedAt` is stamped by its name. `autoCreateTime:false` or `autoCreateTime:` opts the field out; `autoCreateTime:0` stamps.
+- **Defaults.** `default:(-)`, the default of a column that a migration must not declare, means the same in both tags. A field tagged `->` as well, a generated column, isn't read back by `Create`, as it is by gorm where the server has `RETURNING`: `Get` the row when the program needs the value at once.
 - **Unknown keys** are ignored, where an `orm` tag rejects them.
 
 ## The automated path
