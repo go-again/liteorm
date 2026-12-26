@@ -128,7 +128,7 @@ func buildPlan(t reflect.Type) *plan {
 			if IsRelationField(sf) || hidden.Has(idx) {
 				continue
 			}
-			ci, err := ResolveModelColumn(t, sf)
+			ci, err := ResolveModelColumn(t, sf, colPrefix)
 			if ue, ok := errors.AsType[*UnstorableError](err); ok {
 				p.unstorable = append(p.unstorable, ue)
 				err = nil

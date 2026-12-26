@@ -513,6 +513,9 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 			return namingCollisionError(s.Table, f, live)
 		}
 	}
+	if err := checkEmbeddedIDs(ctx, sess, s); err != nil {
+		return err
+	}
 	missing := func(f *Field) bool { return !f.NoMigrate && !have[strings.ToLower(f.Column)] }
 	typed, err := withKeyTypes(ctx, sess, s, nil, missing)
 	if err != nil {
@@ -564,6 +567,29 @@ func (p *schemaPlan) syncTable(ctx context.Context, sess liteorm.Session, s *Sch
 	}
 	if fks := refs.blocking(built); len(fks) > 0 {
 		return fmt.Errorf("orm: table %s: %s", s.Table, blockedBy(fks))
+	}
+	return nil
+}
+
+// checkEmbeddedIDs returns an error when the live table of s has the ID of a struct that s
+// embeds with a prefix in its primary key, which the model hasn't. Such a table doesn't
+// count the model's key, and may hold one value of it in several rows.
+func checkEmbeddedIDs(ctx context.Context, sess liteorm.Session, s *Schema) error {
+	if !slices.ContainsFunc(s.Fields, func(f *Field) bool { return f.embeddedID }) {
+		return nil
+	}
+	cols, err := IntrospectColumnsFull(ctx, sess, s.Table)
+	if err != nil {
+		return fmt.Errorf("orm: reading the columns of %q: %w", s.Table, err)
+	}
+	keyed := func(name string) bool {
+		return slices.ContainsFunc(cols, func(c ColumnInfo) bool { return c.PKPos > 0 && strings.EqualFold(c.Name, name) })
+	}
+	for _, f := range s.Fields {
+		if f.embeddedID && keyed(f.Column) {
+			return fmt.Errorf("orm: the primary key of table %q includes %q, but the model %s has it as an ordinary column, since it is the ID of an embedded struct; make the key of the table (%s), or tag %s pk to keep it in the key",
+				s.Table, f.Column, s.Type.Name(), strings.Join(s.pkColumns(), ", "), fieldPath(s.Type, f.Index))
+		}
 	}
 	return nil
 }

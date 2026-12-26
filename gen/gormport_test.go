@@ -1556,6 +1556,45 @@ func TestPortSourceGeneratedKey(t *testing.T) {
 	}
 }
 
+// The id of a struct embedded with a prefix is no key beside another one, so the model's own
+// key is still its single one, and the port resolves to the columns and key of the original.
+func TestPortSourceEmbeddedID(t *testing.T) {
+	src := "package m\n\ntype Author struct {\n\tID int64\n\tName string\n}\n\n" +
+		"type Post struct {\n\tID int64\n\tAuthor Author `gorm:\"embedded;embeddedPrefix:author_\"`\n\tN int `gorm:\"index\"`\n}\n\n" +
+		"type Coded struct {\n\tCode string `gorm:\"primaryKey\"`\n\tAuthor `gorm:\"embeddedPrefix:author_\"`\n}\n"
+	for typ, want := range map[string]map[string]string{
+		"Author": {"ID": `orm:"id,omitzero"`},
+		"Post":   {"ID": `orm:"id,omitzero"`, "Author": `orm:"embedded,embeddedprefix:author_"`},
+		"Coded":  {"Code": `orm:"code,pk"`},
+	} {
+		tags, out := portedTags(t, src, typ)
+		for field, w := range want {
+			if got := tags[field]; got != w {
+				t.Errorf("%s.%s: tag %s, want %s\n%s", typ, field, got, w, out)
+			}
+		}
+	}
+	_, notes, err := PortSource([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := noteWith(notes, "is no key in gorm"); ok {
+		t.Errorf("a note about an id column that is no key in the port either: %v", n)
+	}
+	type author struct {
+		ID   int64 `orm:"id,omitzero"`
+		Name string
+	}
+	type post struct {
+		ID     int64  `orm:"id,omitzero"`
+		Author author `orm:"embedded,embeddedprefix:author_"`
+	}
+	s, err := orm.SchemaOf[post]()
+	if err != nil || s.PK == nil || s.PK.Column != "id" || !s.PK.AutoIncrement || !s.PK.OmitZero {
+		t.Errorf("the ported model: %+v, %v; want the generated key id", s, err)
+	}
+}
+
 // An id field whose gorm ignore entry leaves it a column (-:migration, an
 // empty value or one GORM doesn't define) loses the key beside a gorm
 // primaryKey, as scan reads it; a primaryKey on a skipped field is no key.

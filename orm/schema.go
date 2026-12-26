@@ -109,6 +109,7 @@ type Field struct {
 	omitZeroSet bool        // an orm tag gives an auto-increment key omitzero and no default
 	gormTag     bool        // the options come from a gorm tag
 	untagged    bool        // the field has no db, orm or gorm tag
+	embeddedID  bool        // the ID of a struct embedded with a prefix, which is no key of the model
 	idxErr      error       // an index tag that can't be honoured, surfaced by resolveIndexes
 }
 
@@ -372,7 +373,7 @@ func walkColumns(t reflect.Type, prefix []int, colPrefix string, s *Schema) erro
 		if scan.IsRelationField(sf) || scan.ShadowedIn(s.Type).Has(idx) {
 			continue
 		}
-		ci, err := scan.ResolveModelColumn(s.Type, sf)
+		ci, err := scan.ResolveModelColumn(s.Type, sf, colPrefix)
 		if ue, ok := errors.AsType[*scan.UnstorableError](err); ok && ue.SomeBackend() {
 			s.unstorable = append(s.unstorable, ue)
 			err = nil
@@ -496,6 +497,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		idxErr:     m.indexErr,
 		gormTag:    m.gormTag,
 		untagged:   untagged(sf),
+		embeddedID: colPrefix != "" && ci.Name == "id" && !ci.PK,
 		dialField: dialect.Field{
 			Name: col, GoType: goType, PrimaryKey: ci.PK,
 			AutoIncrement: ci.Auto, Nullable: !notNull, Size: m.size, NoZone: ci.Zone != nil,
@@ -509,7 +511,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		if !f.AutoIncrement {
 			f.OmitZero, f.zeroDefault = true, parseZeroDefault(f)
 		}
-	case !m.gormTag:
+	case !m.gormTag && !f.embeddedID: // the option of an embedded ID is for the struct's own table
 		return fmt.Errorf("orm: model %s: field %s: omitzero needs a default: to store for a zero value, or an auto-increment primary key", s.Type.Name(), sf.Name)
 	}
 	s.Fields = append(s.Fields, f)
@@ -591,8 +593,8 @@ func walkRelations(t reflect.Type, prefix []int, s *Schema) error {
 		if err := checkKeyCodecs(s, rel); err != nil {
 			return err
 		}
-		s.Relations[sf.Name] = rel
 		s.relations = append(s.relations, rel)
+		s.Relations[sf.Name] = rel
 	}
 	return nil
 }

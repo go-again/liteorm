@@ -55,6 +55,8 @@ The leading comma matters: the first token of an `orm` tag is always the column 
 
 A field that is the key only by its `id` name joins a key another field declares with an `orm` or `db` tag: `ID int64` beside ``Code string `orm:"code,pk"` `` is a composite `(id, code)` key. Beside a field that is a key through a gorm `primaryKey`, it is an ordinary column instead, as gorm reads the model: `ID int64` beside ``Code string `gorm:"primaryKey"` `` keys the table on `code` alone, and `id` is written like any other column. Tag the `id` field `pk` (in either tag) to keep it in the key.
 
+The `ID` of a [struct embedded with a prefix](declaring-models.md#embedded-structs) isn't named `id` in the model's table, so beside any other key it is an ordinary column: `ID int64` beside ``Author Author `orm:"embedded,embeddedprefix:author_"` `` keys the table on `id` alone. Tag that field `pk` to have it in the key. It is the key by its name only in a model that has no other.
+
 A composite key is never auto-increment: its parts are yours to assign. `Schema.PK` is the single-key convenience (nil for a composite key); `Schema.PKs` is always the full, ordered list.
 
 ### Setting the key of a new row

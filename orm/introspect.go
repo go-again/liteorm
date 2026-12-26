@@ -577,6 +577,9 @@ func diffSchema(ctx context.Context, sess liteorm.Session, s *Schema) (Changes, 
 	if err != nil {
 		return Changes{}, indexPlan{}, err
 	}
+	if err := checkEmbeddedIDs(ctx, sess, s); err != nil {
+		return Changes{}, indexPlan{}, err
+	}
 	d := sess.Dialect()
 	model := map[string]bool{}
 	ch := Changes{Table: s.Table}

@@ -285,6 +285,8 @@ type Order struct {
 }
 ```
 
+An `ID` in a struct embedded with a prefix is an ordinary column (`author_id`) of a model that has a key of its own; [tagged `pk`](conventions.md#primary-keys-and-auto-increment), it joins that key.
+
 An anonymous embed of an unexported struct type flattens its exported fields the same way, so a shared `type base struct{ ID int64; CreatedAt time.Time }` embedded as `base` gives `id` and `created_at`. An embedded pointer to an unexported struct type (`*base`) is skipped: its fields can't be reached through a nil pointer.
 
 An embed may be a pointer (`*Timestamps`). When it is nil, its columns read and write as their zero values, except that a write stamping an `autocreatetime` or `autoupdatetime` field inside it first allocates the embed, so the timestamp is written.

@@ -95,8 +95,10 @@ func (d *typeDecls) portRelationIn(h holder, st *ast.StructType, field *ast.Fiel
 		return relationPort{}
 	}
 	_, slice := d.unalias(field.Type).(*ast.ArrayType)
+	ownerModel, _ := d.relationModel(model, map[string]bool{})
+	targetModel, _ := d.relationModel(target, map[string]bool{})
 	gorm := relkey.Relation{
-		Owner: d.relationModel(model, map[string]bool{}), Target: d.relationModel(target, map[string]bool{}), Self: model == target,
+		Owner: ownerModel, Target: targetModel, Self: model == target,
 		Name: field.Names[0].Name, Index: append(slices.Clone(h.index), fieldIndex(st, field)), Slice: slice,
 		Gorm: true, Naming: scan.GormNaming,
 		ForeignKey: opts[scan.OptFK], References: opts[scan.OptReferences],
@@ -205,10 +207,10 @@ func fieldIndex(st *ast.StructType, field *ast.Field) int {
 
 // relationModel describes the columns of the struct name under the names GORM gives them,
 // which are the ones its port has. A struct embedded from elsewhere can't be looked into:
-// when the model has no key otherwise, it is taken to hold an ID, as gorm.Model does. seen
-// ends embedding cycles.
-func (d *typeDecls) relationModel(name string, seen map[string]bool) *relkey.Model {
-	m := &relkey.Model{Type: name, Label: name}
+// when the model has no key otherwise, it is taken to hold an ID, as gorm.Model does.
+// byName is set when the key is one by its name only. seen ends embedding cycles.
+func (d *typeDecls) relationModel(name string, seen map[string]bool) (m *relkey.Model, byName bool) {
+	m = &relkey.Model{Type: name, Label: name}
 	seen[name] = true
 	defer delete(seen, name)
 	st := d.structType(name)
@@ -228,7 +230,8 @@ func (d *typeDecls) relationModel(name string, seen map[string]bool) *relkey.Mod
 			case d.structs[embedded] == nil || seen[embedded]:
 				unknown = i
 			default:
-				addEmbedded(m, d.relationModel(embedded, seen), i, embeddedPrefixOf(f))
+				e, named := d.relationModel(embedded, seen)
+				addEmbedded(m, e, named, i, embeddedPrefixOf(f))
 			}
 			continue
 		}
@@ -244,6 +247,7 @@ func (d *typeDecls) relationModel(name string, seen map[string]bool) *relkey.Mod
 		}
 	}
 	if len(m.PKs()) == 0 {
+		byName = true
 		at := slices.IndexFunc(m.Fields, func(f relkey.Field) bool { return f.Column == "id" })
 		if at < 0 && unknown >= 0 {
 			at = len(m.Fields)
@@ -251,14 +255,20 @@ func (d *typeDecls) relationModel(name string, seen map[string]bool) *relkey.Mod
 		}
 		if at >= 0 {
 			m.Fields[at].PK = true
+		} else { // the id a prefix renamed
+			for i, f := range m.Fields {
+				m.Fields[i].PK = slices.ContainsFunc(m.Embeds, func(e relkey.Embed) bool {
+					return slices.ContainsFunc(e.PKs, func(pk []int) bool { return slices.Equal(pk, f.Index) })
+				})
+			}
 		}
 	}
-	return m
+	return m, byName
 }
 
 // addEmbedded adds the columns of e, a struct flattened into m by the field at index i
-// with the column prefix prefix.
-func addEmbedded(m, e *relkey.Model, i int, prefix string) {
+// with the column prefix prefix. A key e has by its name isn't one of m for that.
+func addEmbedded(m, e *relkey.Model, byName bool, i int, prefix string) {
 	in := func(index []int) []int { return append([]int{i}, index...) }
 	self := relkey.Embed{Index: []int{i}, Type: e.Type, Prefix: prefix}
 	for _, pk := range e.PKs() {
@@ -273,7 +283,7 @@ func addEmbedded(m, e *relkey.Model, i int, prefix string) {
 		m.Embeds = append(m.Embeds, s)
 	}
 	for _, f := range e.Fields {
-		f.Index, f.Column = in(f.Index), prefix+f.Column
+		f.Index, f.Column, f.PK = in(f.Index), prefix+f.Column, f.PK && !byName
 		m.Fields = append(m.Fields, f)
 	}
 }

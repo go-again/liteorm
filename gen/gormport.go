@@ -620,10 +620,12 @@ func (d *typeDecls) generatedKey(st *ast.StructType, field *ast.Field) bool {
 	return true
 }
 
-// idFields returns the columns named id, without an orm or db tag, of st and the structs
-// flattened into it.
+// idFields returns the columns of st and the structs flattened into it that are its key by
+// the name id, without an orm or db tag: those a prefix doesn't rename, or when there are
+// none, the others.
 func (d *typeDecls) idFields(st *ast.StructType, seen map[string]bool) []*ast.Field {
-	return d.columnsWhere(st, seen, func(f *ast.Field, entries []gormEntry) bool {
+	var prefixed []*ast.Field
+	fields := d.columnsWhere(st, "", seen, func(f *ast.Field, entries []gormEntry, prefix string) bool {
 		col := ""
 		for _, e := range entries {
 			switch e.key {
@@ -633,30 +635,42 @@ func (d *typeDecls) idFields(st *ast.StructType, seen map[string]bool) []*ast.Fi
 				col = e.value
 			}
 		}
-		return len(f.Names) == 1 && cmp.Or(col, scan.GormNaming.Column(f.Names[0].Name)) == "id"
+		if len(f.Names) != 1 || cmp.Or(col, scan.GormNaming.Column(f.Names[0].Name)) != "id" {
+			return false
+		}
+		if prefix != "" {
+			prefixed = append(prefixed, f)
+		}
+		return prefix == ""
 	})
+	if len(fields) == 0 {
+		return prefixed
+	}
+	return fields
 }
 
 // gormKeys returns the fields of st, and of the structs flattened into it, that are keys
 // through a gorm primaryKey that no orm or db tag beside it hides and no gorm ignore
 // entry skips.
 func (d *typeDecls) gormKeys(st *ast.StructType, seen map[string]bool) []*ast.Field {
-	return d.columnsWhere(st, seen, func(_ *ast.Field, entries []gormEntry) bool {
+	return d.columnsWhere(st, "", seen, func(_ *ast.Field, entries []gormEntry, _ string) bool {
 		return slices.ContainsFunc(entries, func(e gormEntry) bool { return e.key == scan.OptPK && e.on() })
 	})
 }
 
 // columnsWhere returns the fields of st, and of the structs flattened into it, that have
-// no orm or db tag, that no gorm ignore entry skips and whose gorm entries satisfy keep.
-// seen ends embedding cycles.
-func (d *typeDecls) columnsWhere(st *ast.StructType, seen map[string]bool, keep func(*ast.Field, []gormEntry) bool) []*ast.Field {
+// no orm or db tag, that no gorm ignore entry skips and whose gorm entries satisfy keep,
+// which also gets the prefix of the column, prefix for those of st itself. seen ends
+// embedding cycles.
+func (d *typeDecls) columnsWhere(st *ast.StructType, prefix string, seen map[string]bool, keep func(f *ast.Field, entries []gormEntry, prefix string) bool) []*ast.Field {
 	var out []*ast.Field
 	for _, f := range st.Fields.List {
 		if fieldUse(f) == useEmbedded {
 			name := d.typeName(f.Type)
 			if d.structs[name] != nil && !seen[name] {
 				seen[name] = true
-				out = append(out, d.columnsWhere(d.structType(name), seen, keep)...)
+				out = append(out, d.columnsWhere(d.structType(name), prefix+embeddedPrefixOf(f), seen, keep)...)
+				delete(seen, name)
 			}
 			continue
 		}
@@ -668,7 +682,7 @@ func (d *typeDecls) columnsWhere(st *ast.StructType, seen map[string]bool, keep 
 		}
 		g, _ := tagLookup(f, scan.TagGorm)
 		entries := gormEntries(g)
-		if len(f.Names) > 0 && !gormSkips(entries) && keep(f, entries) {
+		if len(f.Names) > 0 && !gormSkips(entries) && keep(f, entries, prefix) {
 			out = append(out, f)
 		}
 	}
@@ -676,7 +690,7 @@ func (d *typeDecls) columnsWhere(st *ast.StructType, seen map[string]bool, keep 
 }
 
 // embeddedIDNotes reports, for the model st, each id column of a struct it
-// embeds anonymously that gorm leaves out of the key beside the model's gorm
+// embeds anonymously and without a prefix that gorm leaves out of the key beside the model's gorm
 // primaryKey. The porter can't tag it pk:false in place, since the struct may
 // be embedded elsewhere.
 func (d *typeDecls) embeddedIDNotes(model string, st *ast.StructType) []string {
@@ -686,7 +700,7 @@ func (d *typeDecls) embeddedIDNotes(model string, st *ast.StructType) []string {
 	var notes []string
 	for _, f := range st.Fields.List {
 		name := d.typeName(f.Type)
-		if len(f.Names) > 0 || d.structs[name] == nil {
+		if len(f.Names) > 0 || d.structs[name] == nil || embeddedPrefixOf(f) != "" {
 			continue
 		}
 		for _, ef := range d.structType(name).Fields.List {
