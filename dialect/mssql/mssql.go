@@ -37,6 +37,12 @@ import (
 // backends. A DATETIMEOFFSET column stores the same instant with offset +00:00.
 // WithLocation is for a database whose zone-less columns hold local time.
 //
+// A string and a sql.Scanner read a UNIQUEIDENTIFIER as its text, in lower case, and a
+// []byte and an any as the driver's bytes, in which the first three groups are reversed.
+// When the DSN sets guid conversion they aren't, and the ids that the driver's own
+// UniqueIdentifier stores and reads are others than the server shows; use a uuid.UUID or a
+// string then.
+//
 // The value of a field that declares its column's type (orm:"at,type:datetime")
 // is sent as that type where the default would be a wider one: a time as
 // DATETIME for datetime and smalldatetime, as DATE for date and as TIME for time,
@@ -71,11 +77,12 @@ func OpenConnector(ctx context.Context, c driver.Connector, opts ...liteorm.Opti
 		return nil, errors.New("mssql: OpenConnector needs a connector, got nil")
 	}
 	db := sql.OpenDB(c)
-	if err := db.PingContext(ctx); err != nil {
+	ids, err := readGUIDs(ctx, db)
+	if err != nil {
 		_ = db.Close()
 		return nil, normalizeError(err)
 	}
-	return liteorm.New(newPool(db), sqlgen.MSSQL, opts...), nil
+	return liteorm.New(newPool(db, ids), sqlgen.MSSQL, opts...), nil
 }
 
 // pool is the adapter of a database this package opened, which SQLDB and
@@ -85,7 +92,7 @@ type pool struct {
 	zone *zone
 }
 
-func newPool(db *sql.DB) *pool {
+func newPool(db *sql.DB, ids guids) *pool {
 	z := &zone{}
 	return &pool{zone: z, Pool: sqladapter.NewPool(db, sqladapter.Config{
 		Dialect:        sqlgen.MSSQL,
@@ -94,6 +101,8 @@ func newPool(db *sql.DB) *pool {
 		ArgsFor:        z.bind,
 		HoldsTime:      z.holds,
 		ReadTime:       z.readTime,
+		ReadText:       ids.readText,
+		KeepBytes:      ids.keepBytes,
 		Native:         nativeValuer,
 		ResetIsolation: resetIsolation,
 		OwnTxContext:   true,

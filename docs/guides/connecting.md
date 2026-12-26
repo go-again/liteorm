@@ -155,6 +155,8 @@ import "liteorm.org/dialect/mssql"
 db, err := mssql.Open(ctx, "sqlserver://user:pass@host:1433?database=dbname&encrypt=true")
 ```
 
+How the ids of `UNIQUEIDENTIFIER` columns are read is in [SQL Server ids](../reference/dialects.md#sql-server-ids).
+
 ### Columns that hold local time
 
 `DATETIME2`, `DATETIME`, `SMALLDATETIME`, `DATE` and `TIME` columns have no zone. LiteORM writes a `time.Time` to them in UTC and reads them as UTC. Declare the type of a `DATE` or `TIME` column on its field (`orm:"day,type:date"`), so that a filter sends the date or the time of day alone (see [declared types](../reference/dialects.md#declared-types-on-sql-server)). If another application fills your database with local times, name their zone with `mssql.WithLocation`, which does for SQL Server what the `loc` option of the DSN does for MySQL:

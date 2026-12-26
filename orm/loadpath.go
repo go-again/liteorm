@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"database/sql/driver"
+	"encoding"
 	"fmt"
 	"math"
 	"reflect"
@@ -168,8 +169,11 @@ func fetchRelated(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	}
 
 	norm := relationKey
-	if ownerField.Codec != "" && ownerField.Codec == targetField.Codec {
+	switch {
+	case ownerField.Codec != "" && ownerField.Codec == targetField.Codec, holdsUUID(ownerField):
 		norm = storedKey(ps, ownerField)
+	case holdsUUID(targetField):
+		norm = storedKey(cs, targetField)
 	}
 	byKey, ownerVals, err := groupByOwnerKey(sess, parents, ownerField, norm)
 	if err != nil {
@@ -335,14 +339,18 @@ var (
 )
 
 // normalizeKey returns a value of one side of a relation join as a comparable map key: nil
-// for one that matches nothing. It is relationKey, or for keys with a codec what storedKey
-// returns.
+// for one that matches nothing. It is relationKey, or for keys with a codec and for UUIDs what
+// storedKey returns.
 type normalizeKey func(reflect.Value) (any, error)
 
 // storedKey returns the normalizeKey for values of the key field f of s, or of a field with
 // the same codec. Those of a field with a codec are compared by what the codec stores, since
-// the values, such as maps, may not be comparable themselves.
+// the values, such as maps, may not be comparable themselves, and those of a UUID column by
+// uuidKey.
 func storedKey(s *Schema, f *Field) normalizeKey {
+	if holdsUUID(f) {
+		return uuidKey
+	}
 	if f.Codec == "" {
 		return relationKey
 	}
@@ -353,6 +361,39 @@ func storedKey(s *Schema, f *Field) normalizeKey {
 		}
 		return relationKey(reflect.ValueOf(stored))
 	}
+}
+
+// holdsUUID reports whether f is declared as a column of the server's type for a UUID.
+func holdsUUID(f *Field) bool {
+	t := strings.TrimSpace(f.sqlType)
+	return f.Codec == "" && (strings.EqualFold(t, "uuid") || strings.EqualFold(t, "uniqueidentifier"))
+}
+
+// uuidKey is relationKey for the values of a UUID column. The server compares them whatever
+// the letter case of their text, and a type that binds one as 16 bytes, in an order of its
+// own, has a text too: both make the key of the text in lower case.
+func uuidKey(v reflect.Value) (any, error) {
+	k, err := relationKey(v)
+	id, ok := k.(string)
+	if !ok {
+		return k, err
+	}
+	if len(id) == 16 {
+		for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+			v = v.Elem()
+		}
+		if m, ok := v.Interface().(encoding.TextMarshaler); ok {
+			text, err := m.MarshalText()
+			if err != nil {
+				return nil, err
+			}
+			id = string(text)
+		}
+	}
+	if len(id) == 36 {
+		id = strings.ToLower(id)
+	}
+	return id, nil
 }
 
 // relationKey normalizes one side of a relation join to a comparable map key, so

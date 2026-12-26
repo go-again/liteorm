@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"strings"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
@@ -440,8 +441,12 @@ func setReturning(t reflect.Type, ins *sqlgen.Insert, d dialect.Dialect, cols []
 		return
 	}
 	for _, c := range cols {
-		stored, _, _ := scan.StorageTypeOf(d, t, c)
-		ins.ReturningTypes = append(ins.ReturningTypes, sqlgen.OutputColumnType(d, stored))
+		stored, declared, _ := scan.StorageTypeOf(d, t, c)
+		typ := sqlgen.OutputColumnType(d, stored)
+		if strings.EqualFold(strings.TrimSpace(declared), "uniqueidentifier") {
+			typ = declared // as text it would have the server's letter case, not that of a row read later
+		}
+		ins.ReturningTypes = append(ins.ReturningTypes, typ)
 	}
 }
 

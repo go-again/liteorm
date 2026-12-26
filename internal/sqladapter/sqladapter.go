@@ -14,6 +14,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	liteorm "liteorm.org"
@@ -75,6 +76,14 @@ type Config struct {
 	// to be read into a time.Time. wallClock says that the destination puts the date and
 	// time of day in a zone itself (typedarg.WallClockScanner).
 	TextTime func(text string, wallClock bool) (time.Time, bool)
+	// ReadText, when set, returns the function that gives the text of each []byte
+	// read from a column of a database type, named as for ReadTime, or nil to read
+	// the driver's value. A string and a sql.Scanner get the text, and a []byte and
+	// an any the driver's bytes. It is asked once per column of a result.
+	ReadText func(databaseType string) func([]byte) string
+	// KeepBytes, when set, reports whether a sql.Scanner, given as the type its values
+	// have, gets the driver's bytes in spite of ReadText.
+	KeepBytes func(scanner reflect.Type) bool
 	// Native, when set, reports whether the driver binds a driver.Valuer by its
 	// Go type rather than by its Value alone, such as a type it declares a
 	// parameter type for. The driver gets such an argument as it is; any other
@@ -175,21 +184,23 @@ type sqlQuerier interface {
 // normalizing driver errors. It resolves or refuses the arguments as
 // internal/invalidarg does, then rewrites them through args when set.
 type runner struct {
-	x        sqlQuerier
-	norm     NormalizeFunc
-	args     func([]any) []any
-	argsFor  func(string, []any) []any
-	native   func(driver.Valuer) bool
-	holds    func(time.Time, typedarg.Arg) bool
-	readTime func(string) func(time.Time) time.Time
-	textTime func(string, bool) (time.Time, bool)
-	feats    dialect.Feature
-	open     *openrows.Set // the open results of the connection x, when OneResult is set
-	owner    any           // the transaction x, for open; nil for a connection
+	x         sqlQuerier
+	norm      NormalizeFunc
+	args      func([]any) []any
+	argsFor   func(string, []any) []any
+	native    func(driver.Valuer) bool
+	holds     func(time.Time, typedarg.Arg) bool
+	readTime  func(string) func(time.Time) time.Time
+	textTime  func(string, bool) (time.Time, bool)
+	readText  func(string) func([]byte) string
+	keepBytes func(reflect.Type) bool
+	feats     dialect.Feature
+	open      *openrows.Set // the open results of the connection x, when OneResult is set
+	owner     any           // the transaction x, for open; nil for a connection
 }
 
 func newRunner(x sqlQuerier, cfg Config) runner {
-	r := runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, holds: cfg.HoldsTime, readTime: cfg.ReadTime, textTime: cfg.TextTime, feats: cfg.Dialect.Features()}
+	r := runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, holds: cfg.HoldsTime, readTime: cfg.ReadTime, textTime: cfg.TextTime, readText: cfg.ReadText, keepBytes: cfg.KeepBytes, feats: cfg.Dialect.Features()}
 	if _, pool := x.(*sql.DB); !pool && cfg.OneResult {
 		if r.open = cfg.open; r.open == nil {
 			r.open = new(openrows.Set)
@@ -239,7 +250,7 @@ func (r runner) QueryContext(ctx context.Context, query string, args ...any) (li
 	if err != nil {
 		return nil, r.failed(ctx, err)
 	}
-	return &rowsAdapter{rows: rows, norm: r.norm, readTime: r.readTime, textTime: r.textTime, open: r.open.Add(r.owner, rows.Close)}, nil
+	return &rowsAdapter{rows: rows, norm: r.norm, readTime: r.readTime, textTime: r.textTime, readText: r.readText, keepBytes: r.keepBytes, open: r.open.Add(r.owner, rows.Close)}, nil
 }
 
 func (r runner) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
@@ -483,13 +494,15 @@ func txOpts(d dialect.Dialect, o liteorm.TxOptions) (*sql.TxOptions, error) {
 }
 
 type rowsAdapter struct {
-	rows     *sql.Rows
-	saves    *savepoint.Stack // the transaction the rows are of, which wants their error
-	norm     NormalizeFunc
-	readTime func(string) func(time.Time) time.Time // Config.ReadTime
-	times    timeColumns                            // what readTime returned for these rows
-	open     *openrows.Result                       // the rows in runner.open
-	guards   scanGuards
+	rows      *sql.Rows
+	saves     *savepoint.Stack // the transaction the rows are of, which wants their error
+	norm      NormalizeFunc
+	readTime  func(string) func(time.Time) time.Time // Config.ReadTime
+	readText  func(string) func([]byte) string       // Config.ReadText
+	keepBytes func(reflect.Type) bool                // Config.KeepBytes
+	reads     columnReads                            // what readTime and readText returned for these rows
+	open      *openrows.Result                       // the rows in runner.open
+	guards    scanGuards
 
 	textTime  func(string, bool) (time.Time, bool) // Config.TextTime
 	textTimes bool                                 // these rows have a time in text

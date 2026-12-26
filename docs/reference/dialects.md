@@ -76,6 +76,14 @@ A raw fragment (`Where("updated_at = ?", t)`, `ToExpr`, `query.Raw`) doesn't kno
 
 A MySQL table created with `DATETIME` (whole seconds, rounded) or `BLOB` (64 KiB) columns for these fields keeps them: `AutoMigrate` never changes a column's type, and `Diff` reports each such column in `Changed`, from `datetime` to `DATETIME(6)` or from `blob` to `LONGBLOB`, so `GenerateMigration` writes the commented `MODIFY COLUMN` to review. The length of a binary column is ignored like that of a text one: a `LONGBLOB` column for a field with a `size:`, or a `VARBINARY` column of any length for a `[]byte` field, is no change.
 
+### SQL Server ids
+
+A `UNIQUEIDENTIFIER` column is read as its text, `b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11`, by a string and by every `sql.Scanner`: `uuid.UUID` and `uuid.NullUUID` of `github.com/google/uuid`, and `UniqueIdentifier` and `NullUniqueIdentifier` of `github.com/microsoft/go-mssqldb`. The text is in lower case, as on Postgres; SQL Server itself shows it in upper case, so compare ids as text with `strings.EqualFold`. Declare the type on the field: `orm:"id,pk,type:uniqueidentifier"`.
+
+A `[]byte` and an `any` get the bytes the driver returns. The server keeps the first three groups of an id in reverse, so these aren't the bytes of its text: an id that starts with `b0eebc99` starts with `99 bc ee b0`. They find the row when they are passed back, but don't make a `uuid.UUID` of them. A `Scan` method of your own gets the text, not the 16 bytes.
+
+With the driver's DSN parameter `guid conversion=true`, use `uuid.UUID` or a string, which read and store the same ids as without it, and not the driver's `UniqueIdentifier` and `NullUniqueIdentifier`: the driver then reverses these twice, so they read back what they stored, but the server and every other type show another id. A `[]byte` and an `any` get the bytes in the order of the text under that parameter, and those no longer find the row.
+
 ### SQL Server date and time types
 
 The SQL Server driver takes the types of `github.com/golang-sql/civil` (`civil.Date`, `civil.DateTime`, `civil.Time`) as parameters, but doesn't scan a column into them, and they implement neither `sql.Scanner` nor `driver.Valuer`. A model field of one of them is therefore an error naming the field, and a `query.Raw` into one returns the driver's scan error. Use the driver's own wrappers from `github.com/microsoft/go-mssqldb`, which hold a civil value in both directions and `NULL` with `Valid` false:
