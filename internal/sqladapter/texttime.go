@@ -8,18 +8,22 @@ import (
 
 // scanTextTimes scans the current row again after a scan of it has failed, reading text
 // into the destinations that hold a time as Config.TextTime says. It returns failed, the
-// error of the first scan, when that doesn't help, and the error of the rows when they have
-// ended in between, with their context. Later rows are read this way at once.
+// error of the first scan, when a text holds no time, the error of the second when that
+// could not read another column, and the error of the rows when they have ended in between,
+// with their context. Later rows are read this way at once.
 func (r *rowsAdapter) scanTextTimes(dest []any, failed error) error {
 	out, ok := r.textTimeDests(dest)
 	if !ok {
 		return failed
 	}
-	if r.scanRow(out, true) != nil {
-		if err := r.norm(r.rows.Err()); err != nil {
-			return err
+	if err := r.scanRow(out, true); err != nil {
+		if why := r.norm(r.rows.Err()); why != nil {
+			return why
 		}
-		return failed
+		if slices.ContainsFunc(out, func(d any) bool { t, ok := d.(*textTimeDest); return ok && t.failed }) {
+			return failed
+		}
+		return err
 	}
 	r.textTimes = true
 	return nil
@@ -70,6 +74,8 @@ func holdsTime(dest any) bool {
 type textTimeDest struct {
 	dest any
 	read func(text string, wallClock bool) (time.Time, bool)
+	// failed: dest didn't take the value
+	failed bool
 }
 
 func (d *textTimeDest) Scan(src any) error {
@@ -82,5 +88,7 @@ func (d *textTimeDest) Scan(src any) error {
 			src = t
 		}
 	}
-	return store(d.dest, src)
+	err := store(d.dest, src)
+	d.failed = err != nil
+	return err
 }
