@@ -61,7 +61,7 @@ func (r *rowsAdapter) Scan(dest ...any) error {
 	if out == nil {
 		out = dest
 	}
-	return r.rows.Scan(out...)
+	return r.scanRow(out)
 }
 
 // offsetType is the database type whose times have an offset of their own.

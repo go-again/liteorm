@@ -426,6 +426,7 @@ type rowsAdapter struct {
 	norm     NormalizeFunc
 	readTime func(string) func(time.Time) time.Time // Config.ReadTime
 	times    timeColumns                            // what readTime returned for these rows
+	guards   scanGuards
 }
 
 func (r *rowsAdapter) Next() bool                 { return r.rows.Next() }
