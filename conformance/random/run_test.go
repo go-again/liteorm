@@ -412,6 +412,9 @@ func envInt(name string, def int) int {
 // DSN set. LITEORM_RANDOM_SEEDS says how many seeds, LITEORM_RANDOM_SEED which is the first
 // and LITEORM_RANDOM_OPS how many operations each has. With LITEORM_RANDOM_KEEP the run goes
 // on after a difference and lists each kind once.
+//
+// Each test makes a database of its own on the servers and drops it at the end. With
+// LITEORM_RANDOM_DB it takes the database of that name, made anew, and leaves it there.
 func TestRandom(t *testing.T) {
 	first, count, size := envInt("LITEORM_RANDOM_SEED", 1), envInt("LITEORM_RANDOM_SEEDS", 50), envInt("LITEORM_RANDOM_OPS", 40)
 	for _, tg := range targets(t) {
@@ -575,8 +578,9 @@ func targets(t *testing.T) []*target {
 		return sqlite.Open(ctx, filepath.Join(dir, "random.db"), append(more, liteorm.WithClock(clock))...)
 	}}}
 	name := os.Getenv("LITEORM_RANDOM_DB")
-	if name == "" {
-		name = "liteorm_random"
+	own := name == ""
+	if own {
+		name = fmt.Sprintf("liteorm_random_%d_%d", os.Getpid(), time.Now().UnixNano())
 	}
 	if only := os.Getenv("LITEORM_RANDOM_BACKEND"); only != "" && only != "sqlite" {
 		out = nil
@@ -596,6 +600,18 @@ func targets(t *testing.T) []*target {
 				if _, err := admin.ExecContext(ctx, strings.ReplaceAll(stmt, "{name}", name)); err != nil {
 					return nil, err
 				}
+			}
+			if own {
+				t.Cleanup(func() { // after the test has closed its connections
+					admin, err := open(context.Background(), dsn)
+					if err == nil {
+						defer admin.Close()
+						_, err = admin.ExecContext(context.Background(), strings.ReplaceAll(drop, "{name}", name))
+					}
+					if err != nil {
+						t.Errorf("dropping the database %s on %s: %v", name, tr.name, err)
+					}
+				})
 			}
 			return open(ctx, replace(dsn), append(more, liteorm.WithClock(clock))...)
 		}})
