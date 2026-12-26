@@ -1,8 +1,10 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect/sqlite/internal/remote"
@@ -50,11 +52,33 @@ var errRemoteReadOnly = unsupported.Mark(errors.New("sqlite: read-only transacti
 
 // remoteConfig adapts a remote session: its transactions begin as database/sql
 // ones, after checkRemoteTx, and arguments are stored as on a local database.
-var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Check: checkRemoteTx, Args: bindRemote, HoldsTime: holdsTime, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: txEnded, Volatile: inMemory}
+var remoteConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Check: checkRemoteTx, Args: bindRemote, HoldsTime: holdsTime, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: remoteTxEnded, Unanswered: unanswered, Volatile: inMemory}
 
 // bindRemote binds times as a local database does, and a nil byte slice as NULL: the quicSQL
 // driver sends one as an empty blob.
 func bindRemote(args []any) []any { return sqladapter.NullNilBytes(bindTimes(args)) }
+
+// unanswered reports whether err, of a statement in a remote transaction, came without an
+// answer of SQLite, whose errors have a result code. The quicSQL driver has no type for the
+// others: the context of the statement ended while the server ran it, the network failed, or
+// the server has no such transaction any more.
+func unanswered(err error) bool {
+	var code interface{ ExtendedCode() int }
+	return !errors.As(err, &code) && !errors.Is(err, sql.ErrTxDone) && !errors.Is(err, liteorm.ErrInvalidArgument)
+}
+
+// remoteTxEnded reports whether tx has no transaction any more, or the server doesn't take
+// statements for it: after one that got no answer, the driver can't go on with the
+// transaction, which the server rolls back when it has been idle for a while.
+func remoteTxEnded(ctx context.Context, tx *sql.Tx) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, err := tx.ExecContext(ctx, "BEGIN"); err != nil {
+		return unanswered(err) // SQLite answers that a transaction is open
+	}
+	_, _ = tx.ExecContext(ctx, "ROLLBACK")
+	return true
+}
 
 // checkRemoteTx refuses transaction options a remote session cannot honour.
 func checkRemoteTx(o liteorm.TxOptions) error {

@@ -104,6 +104,10 @@ type Config struct {
 	// that sets or ends a savepoint has failed, with a context that has not ended, and must
 	// leave a transaction that is there as it is. Nil never asks.
 	Ended func(ctx context.Context, tx *sql.Tx) bool
+	// Unanswered, when set, reports whether err, of a statement in a transaction, is not the
+	// database's answer to it, so the way to the database failed or was cut short. Ended is
+	// asked before the next use of the transaction, and nothing is sent when it reports true.
+	Unanswered func(err error) bool
 	// OneResult says that a connection can't run a statement while the rows of another one
 	// are open. In a transaction and on a pinned connection such a statement is an error
 	// then, where the driver would break the connection or wait for itself.
@@ -585,17 +589,19 @@ type txQuerier struct {
 	tx    *sql.Tx
 	d     dialect.Dialect
 	ended func(context.Context, *sql.Tx) bool // Config.Ended
+	cut   func(error) bool                    // Config.Unanswered
 	saves *savepoint.Stack                    // the transaction's open savepoints
 	n     int                                 // the savepoint's number in saves; 0 for the transaction itself
 }
 
 func (q txQuerier) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
+	q.settle(ctx)
 	if err := q.saves.Check(q.n); err != nil {
 		return nil, err
 	}
 	rows, err := q.runner.QueryContext(ctx, query, args...)
 	if err != nil {
-		q.saves.Failed(err)
+		q.after(err)
 		return nil, err
 	}
 	rows.(*rowsAdapter).saves = q.saves
@@ -603,17 +609,39 @@ func (q txQuerier) QueryContext(ctx context.Context, query string, args ...any) 
 }
 
 func (q txQuerier) ExecContext(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
+	q.settle(ctx)
 	if err := q.saves.Check(q.n); err != nil {
 		return nil, err
 	}
 	res, err := q.runner.ExecContext(ctx, query, args...)
-	q.saves.Failed(err)
+	if err != nil {
+		q.after(err)
+	}
 	return res, err
+}
+
+// after records err, the error of a statement. When it is not the database's answer, settle
+// asks whether the transaction is still there before anything else is sent on it, and not
+// here, so that a statement whose context ended returns at once.
+func (q txQuerier) after(err error) {
+	q.saves.Failed(err)
+	if q.cut != nil && q.cut(err) {
+		q.saves.Doubt(err)
+	}
+}
+
+// settle finds out whether the transaction is gone after a statement without an answer. The
+// statements that follow return an error that says so then.
+func (q txQuerier) settle(ctx context.Context) {
+	if err := q.saves.Settle(); err != nil && q.ended != nil && q.ended(context.WithoutCancel(ctx), q.tx) {
+		_ = q.saves.Lose(liteorm.ErrTransactionLost, err)
+	}
 }
 
 // Begin sets a savepoint under a name unique within the transaction, so
 // savepoints open at the same time never share one.
 func (q txQuerier) Begin(ctx context.Context) (liteorm.Tx, error) {
+	q.settle(ctx)
 	if err := cmp.Or(q.saves.Check(q.n), q.open.Check()); err != nil {
 		return nil, err
 	}
@@ -639,6 +667,7 @@ func newTxAdapter(tx *sql.Tx, cfg Config) *txAdapter {
 		tx:     tx,
 		d:      cfg.Dialect,
 		ended:  cfg.Ended,
+		cut:    cfg.Unanswered,
 		saves:  &savepoint.Stack{},
 	}}
 }
@@ -653,6 +682,7 @@ func (t *txAdapter) end(finish func() error) error {
 		t.open.CloseOthers(t.owner) // the server takes no statement while it sends them
 	}
 	defer t.open.Forget(t.owner)
+	t.settle(context.Background())
 	if err := t.saves.Check(0); err != nil {
 		_ = t.tx.Rollback()
 		return err
@@ -669,6 +699,7 @@ type savepointTx struct {
 }
 
 func (s *savepointTx) Commit(ctx context.Context) error {
+	s.settle(ctx)
 	if err := cmp.Or(s.saves.Check(s.n), s.open.Check()); err != nil {
 		return err
 	}
@@ -679,6 +710,7 @@ func (s *savepointTx) Commit(ctx context.Context) error {
 }
 
 func (s *savepointTx) Rollback(ctx context.Context) error {
+	s.settle(ctx)
 	if err := s.saves.Check(s.n); err != nil {
 		return err
 	}
