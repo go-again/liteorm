@@ -170,6 +170,7 @@ post, err := orm.NewRepo[Post](db).
 
 - **Which calls.** `Find`, `First`, `Get`, `GetByKeys`, `FindInBatches` (for each batch), and a row that `FirstOrCreate` or `FirstOrInit` finds. `Count`, `Exists` and writes ignore it.
 - **Queries.** One for the rows and one for each relation, however many rows there are, as with `Load`. The conditions, the order, the limit and a row lock of the view apply to its own rows only.
+- **The way back.** Each row gets related rows of its own, never ones it shares with another. A path that goes back where it came from, such as `Preload("Author.Posts")` on posts, therefore copies all posts of an author for each of them, and memory grows with the square of their number. Leave out the way back, or load those posts once and look them up by key.
 - **Soft delete.** Deleted related rows are left out, on a view with `IncludeDeleted()` too, unless the path has `orm.LoadIncludeDeleted()`.
 - **Errors.** A name that is no relation is an error before anything is read. When loading a relation fails, the read returns the error and no rows. A [scope](scopes.md) that projects columns has to keep the ones the relations join on, the primary key for most and the foreign key for a belongs-to; without them the read is an error.
 - **Hooks.** The row's own `AfterFind` hook runs last, and sees its relations.
