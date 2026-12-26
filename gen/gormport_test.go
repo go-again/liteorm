@@ -1292,7 +1292,11 @@ func TestPortSourceKeepsGormTagForCommaValues(t *testing.T) {
 		t.Errorf("Kind check = %q", kind.Check)
 	}
 	sess := &catalogSession{}
-	if err := orm.AutoMigrateAll(context.Background(), sess, []any{reflect.New(reflect.StructOf(fields)).Interface()}); err != nil {
+	type Item struct { // Price as ported; a type made from fields has no name for its table
+		ID    int64
+		Price float64 `gorm:"type:decimal(10,2);default:'a,b'" json:"price"`
+	}
+	if err := orm.AutoMigrate[Item](context.Background(), sess); err != nil {
 		t.Fatal(err)
 	}
 	if len(sess.execs) == 0 || !strings.Contains(sess.execs[0], "decimal(10,2)") {

@@ -193,10 +193,13 @@ type Schema struct {
 	hiddenSoftDeletes []string
 }
 
-// storableOn returns the error that makes s unusable on sess's backend: a field
-// with no codec whose type the backend has no column for, such as a slice where
-// there are no native array columns.
+// storableOn returns the error that makes s unusable on sess's backend: no table to
+// name, or a field with no codec whose type the backend has no column for, such as a
+// slice where there are no native array columns.
 func (s *Schema) storableOn(sess liteorm.Session) error {
+	if s.Table == "" {
+		return fmt.Errorf("orm: model %v has no table name: declare it as a named type, or have its TableName method return one", s.Type)
+	}
 	for _, ue := range s.unstorable {
 		if !ue.StoredOn(sess.Dialect()) {
 			return fmt.Errorf("orm: model %s: %w", s.Type.Name(), ue)
