@@ -55,7 +55,7 @@ err := repo.InsertMany(ctx, []Product{
 
 ## Upsert
 
-`Upsert(ctx, v, query.OnConflict("col"))` inserts `v` or, on a conflict with the named columns, updates the row. By default every inserted column that is neither a conflict column, nor a part of the primary key, nor excluded from updates by its permissions is overwritten; chain `.DoUpdate(...)` to overwrite only specific columns (naming one whose field is not both creatable and updatable is an error):
+`Upsert(ctx, v, query.OnConflict("col"))` inserts `v` or, on a conflict with the named columns, updates the row. By default every inserted column that is neither a conflict column, nor a part of the primary key, nor an `autocreatetime` column, nor excluded from updates by its permissions is overwritten; chain `.DoUpdate(...)` to overwrite only specific columns (naming one whose field is not both creatable and updatable is an error):
 
 ```go
 restock := Product{Name: "USB Cable", Category: "electronics", Price: 8.49, Stock: 500, Active: true}

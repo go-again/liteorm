@@ -54,6 +54,41 @@ func IsZeroTime(fv reflect.Value) bool {
 	return fv.Convert(timeType).Interface().(time.Time).IsZero()
 }
 
+// The fields stamped under GormNaming without an autocreatetime or autoupdatetime option:
+// CreatedAt on create, UpdatedAt on create and update.
+const (
+	CreatedAtField = "CreatedAt"
+	UpdatedAtField = "UpdatedAt"
+)
+
+// NamedStamp reports whether sf is stamped by its name, one of CreatedAtField and
+// UpdatedAtField, where no option of its tag says otherwise: the naming is GormNaming, and
+// the field an integer or a time (see StampedByName).
+func NamedStamp(sf reflect.StructField) bool {
+	if sf.Name != CreatedAtField && sf.Name != UpdatedAtField || ActiveNaming() != GormNaming {
+		return false
+	}
+	t := sf.Type
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t.Kind() >= reflect.Int && t.Kind() <= reflect.Uint64 || StampedByName(sf.Type)
+}
+
+// keepsCreateTime reports whether sf holds the time its row was created: it is an
+// autocreatetime field, and no autoupdatetime one.
+func keepsCreateTime(sf reflect.StructField) bool {
+	opts := schemaOptions(sf)
+	stamps := func(key OptKey, name string) bool {
+		if o, ok := opts.opts[key]; ok {
+			on, _, _, _ := ParseAutoTime(opts.kind, o)
+			return on
+		}
+		return sf.Name == name && NamedStamp(sf)
+	}
+	return stamps(OptAutoCreateTime, CreatedAtField) && !stamps(OptAutoUpdateTime, UpdatedAtField)
+}
+
 // StampedByName reports whether a CreatedAt or UpdatedAt field of type t is a time that a
 // naming strategy stamps by the field's name: t is one of the types of HoldsTime, and has no
 // GormDataType method that says it is something else than a time or an integer, such as a

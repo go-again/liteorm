@@ -225,7 +225,7 @@ Under `GormNaming`, a `CreatedAt` field without an `autocreatetime` option is st
 - `Save` of a struct with a set key stamps the update time whether it updates the row or inserts one. With a zero key it is a `Create`, which keeps a time that is set, as the insert of `FirstOrCreate` does.
 - Stamping happens after the `Before*` [hooks](hooks.md) run and before the row is encoded, so on an insert a time that a hook sets is kept, while on an update an updated time a hook sets is overwritten.
 - The field is stamped in memory either way, but under a `Select` [write scope](crud.md#partial-writes-updates-select-omit) its column is written only when you name it.
-- `Upsert` updates every written column on a conflict by default, `created_at` included; narrow it with `DoUpdate` to keep the original created time.
+- An `Upsert`, of the repository or of the `query` builder, that updates an existing row leaves its `autocreatetime` columns alone, so the row keeps the time it was created. Name the column in `DoUpdate` to overwrite it. One that is `autoupdatetime` too is updated.
 
 ### A column in another time zone
 

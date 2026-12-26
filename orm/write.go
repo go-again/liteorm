@@ -143,9 +143,10 @@ func (r *repoCore) firstInto(ctx context.Context, v any, conds []query.Predicate
 // writable fields, narrowed by Select/Omit, never a readonly field, and the
 // auto-increment key only when it has OmitZero (see Field) and is set. On a conflict it
 // updates oc's DoUpdate columns, or by default every written column that is neither a
-// conflict column, nor a part of the primary key, nor create-only (gorm "<-:create"); a
-// DoUpdate column outside the written set, or a create-only or auto-increment one, is
-// an error, and so is a conflict column the insert does not write. It fires the Create
+// conflict column, nor a part of the primary key, nor create-only (gorm "<-:create"), nor
+// an autocreatetime column, so the row keeps the time it was created; a DoUpdate column
+// outside the written set, or a create-only or auto-increment one, is an error, and so is
+// a conflict column the insert does not write. It fires the Create
 // hook set (Before/AfterCreate and Before/AfterSave), whose Event.Columns are the written
 // columns. Because it is one statement, the hooks fire the same way whether the row is
 // inserted or updated. A generated key is read back where the dialect supports it. One
@@ -162,11 +163,11 @@ func (r *repoCore) firstInto(ctx context.Context, v any, conds []query.Predicate
 // existing row stores the current time in its place, so the row never gets an old time
 // back; v keeps the value it holds.
 //
-// Narrow the update with OnConflict(cols...).DoUpdate(cols...) to preserve a column like
-// created_at, and assign another value than the proposed one, such as a counter that
-// grows by it, with Set: it changes only the columns it assigns, with those of DoUpdate,
-// whatever Select or Omit say, so name an autoupdatetime column in DoUpdate to stamp it
-// too, or assign it a time with Set.
+// Narrow the update with OnConflict(cols...).DoUpdate(cols...) to preserve other columns, or
+// name an autocreatetime column there to store v's time in it. Assign another value than
+// the proposed one, such as a counter that grows by it, with Set: it changes only the
+// columns it assigns, with those of DoUpdate, whatever Select or Omit say, so name an
+// autoupdatetime column in DoUpdate to stamp it too, or assign it a time with Set.
 //
 // A hook-synced search index (see SyncHooks) gets v's embedding under the key of the row
 // that was inserted or updated, also when v holds another key, as after a conflict on
@@ -287,9 +288,9 @@ func liveRowsConflictColumn(s *Schema, cols []string) string {
 // takes no update columns or assignments, an explicit update list must be a subset
 // of them naming no create-only column, and the default update list is every written
 // column that is neither a conflict column, nor a part of the primary key, nor
-// create-only, or none when oc has assignments, which are left to the caller. An
-// auto-increment column that d refuses to change isn't in the default list either. verb names
-// the caller in an error.
+// create-only, nor the time the row was created (autocreatetime), or none when oc has
+// assignments, which are left to the caller. An auto-increment column that d refuses to
+// change isn't in the default list either. verb names the caller in an error.
 func upsertConflict(d dialect.Dialect, verb string, s *Schema, cols []string, oc query.OnConflictSpec) (*sqlgen.Conflict, error) {
 	c := &sqlgen.Conflict{Columns: oc.Columns, Action: oc.Action}
 	createOnly := createOnlyColumns(s)
@@ -321,7 +322,7 @@ func upsertConflict(d dialect.Dialect, verb string, s *Schema, cols []string, oc
 	if len(oc.Assignments) > 0 {
 		return c, nil
 	}
-	kept := slices.Concat(oc.Columns, createOnly, s.pkColumns())
+	kept := slices.Concat(oc.Columns, createOnly, s.pkColumns(), scan.CreateTimeColumnsOf(s.Type))
 	if d.Features().Has(dialect.FeatIdentityInsert) {
 		kept = append(kept, scan.CountersOf(s.Type)...)
 	}

@@ -786,14 +786,6 @@ func stampKindOf(t reflect.Type) stampKind {
 	return stampNone
 }
 
-// autoTimeByName are the field names stamped under GormNaming without an
-// autocreatetime or autoupdatetime option: CreatedAt on create, UpdatedAt on
-// create and update.
-const (
-	createdAtField = "CreatedAt"
-	updatedAtField = "UpdatedAt"
-)
-
 // resolveAutoTimes settles m's stamps for sf. Under GormNaming an untagged
 // CreatedAt or UpdatedAt field of a time (see scan.StampedByName) or integer type is
 // stamped by name; an autocreatetime or autoupdatetime option, on or off, decides
@@ -802,11 +794,11 @@ const (
 // and nanoseconds.
 func resolveAutoTimes(sf reflect.StructField, m *fieldMeta) error {
 	kind := stampKindOf(sf.Type)
-	if (kind == stampInt || scan.StampedByName(sf.Type)) && scan.ActiveNaming() == scan.GormNaming {
-		if sf.Name == createdAtField && !m.autoCreate.set {
+	if scan.NamedStamp(sf) {
+		if sf.Name == scan.CreatedAtField && !m.autoCreate.set {
 			m.autoCreate.on = true
 		}
-		if sf.Name == updatedAtField && !m.autoUpdate.set {
+		if sf.Name == scan.UpdatedAtField && !m.autoUpdate.set {
 			m.autoUpdate.on = true
 		}
 	}
