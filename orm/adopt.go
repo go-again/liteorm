@@ -102,21 +102,6 @@ type adoption struct {
 	dropCurrent bool // the current table exists and is empty: drop it first
 }
 
-// adoptPreviousTable adopts the previous table of one model (AutoMigrate[T]).
-func adoptPreviousTable(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig) error {
-	return adopt(ctx, sess, []adoptTarget{{s: s, extra: cfg.previousTables}})
-}
-
-// adoptPreviousTables adopts the previous tables of a set of models
-// (AutoMigrateAll), as one unit and before any table is created.
-func adoptPreviousTables(ctx context.Context, sess liteorm.Session, schemas []*Schema) error {
-	targets := make([]adoptTarget, len(schemas))
-	for i, s := range schemas {
-		targets[i] = adoptTarget{s: s}
-	}
-	return adopt(ctx, sess, targets)
-}
-
 // adoptAttempts bounds how often adopt plans again when the tables it has to
 // lock change between planning and locking.
 const adoptAttempts = 3

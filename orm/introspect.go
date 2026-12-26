@@ -669,7 +669,11 @@ func GenerateMigration[T any](ctx context.Context, sess liteorm.Session) (up, do
 	}
 	var fks []migrationStep
 	for _, f := range drifted {
-		fks = append(fks, migrationStep{up: commentLine(f.String() + "; change it yourself")})
+		do := "change it yourself"
+		if f.live == nil && addsConstraints(d) {
+			do = "add it yourself, or let AutoMigrate do it with orm.WithMissingForeignKeys"
+		}
+		fks = append(fks, migrationStep{up: commentLine(f.String() + "; " + do)})
 	}
 	up, down = renderMigration(slices.Concat(cols, idx, fks))
 	return up, down, nil

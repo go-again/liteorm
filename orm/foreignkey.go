@@ -401,6 +401,11 @@ func foreignKeyError(d dialect.Dialect, table string, fks []foreignKey, err erro
 	return fmt.Errorf("orm: create table %s with the foreign keys %s%s: %w", table, strings.Join(list, "; "), hint, err)
 }
 
+// addForeignKeyError is err, from the addition of the constraint fk to table.
+func addForeignKeyError(table string, fk foreignKey, err error) error {
+	return fmt.Errorf("orm: add to table %s the foreign key %s to %s.%s of %s: %w", table, fk.Column, fk.RefTable, fk.RefColumn, fk.source, err)
+}
+
 // foreignKeyDrift is a constraint that a relation's tag declares and that the existing table
 // doesn't have as declared.
 type foreignKeyDrift struct {
@@ -431,8 +436,9 @@ func (f foreignKeyDrift) logAttrs() []slog.Attr {
 
 // tableForeignKeys are the constraints the models declare on one table.
 type tableForeignKeys struct {
-	table string
-	keys  []foreignKey
+	table   string
+	keys    []foreignKey
+	notNull func(column string) bool // whether the column is never NULL
 }
 
 // driftedForeignKeys compares the declared constraints with those of the catalog, which it
@@ -448,33 +454,54 @@ func driftedForeignKeys(ctx context.Context, sess liteorm.Session, tables []tabl
 	if !slices.ContainsFunc(tables, declared) {
 		return nil, nil
 	}
+	live, err := liveForeignKeys(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
+	return compareForeignKeys(tables, live, false), nil
+}
+
+// liveForeignKeys returns the constraints of the catalog by lower-cased table name, whose
+// case some servers don't keep.
+func liveForeignKeys(ctx context.Context, sess liteorm.Session) (map[string][]ForeignKey, error) {
 	all, err := IntrospectForeignKeys(ctx, sess)
 	if err != nil {
 		return nil, err
 	}
-	live := map[string][]ForeignKey{} // by lower-cased table name, whose case some servers don't keep
+	live := map[string][]ForeignKey{}
 	for t, fks := range all {
 		live[strings.ToLower(t)] = append(live[strings.ToLower(t)], fks...)
 	}
+	return live, nil
+}
+
+// compareForeignKeys returns the constraints of tables that the live ones differ from: the
+// declared ones, and with undeclared also those that WithForeignKeys alone asks for and that
+// are missing.
+func compareForeignKeys(tables []tableForeignKeys, live map[string][]ForeignKey, undeclared bool) []foreignKeyDrift {
 	var out []foreignKeyDrift
 	for _, t := range tables {
 		for _, fk := range t.keys {
-			if !fk.declared {
+			if !fk.declared && !undeclared {
 				continue
 			}
-			have := live[strings.ToLower(t.table)]
-			i := slices.IndexFunc(have, func(l ForeignKey) bool {
-				return strings.EqualFold(l.FromColumn, fk.Column) && strings.EqualFold(l.RefTable, fk.RefTable) && strings.EqualFold(l.RefColumn, fk.RefColumn)
-			})
-			switch {
-			case i < 0:
-				out = append(out, foreignKeyDrift{table: t.table, want: fk})
-			case !sameAction(fk.OnDelete, have[i].OnDelete) || !sameAction(fk.OnUpdate, have[i].OnUpdate):
-				out = append(out, foreignKeyDrift{table: t.table, want: fk, live: &have[i]})
+			drift := foreignKeyDrift{table: t.table, want: fk}
+			same := false
+			for _, l := range live[strings.ToLower(t.table)] {
+				if !strings.EqualFold(l.FromColumn, fk.Column) || !strings.EqualFold(l.RefTable, fk.RefTable) || !strings.EqualFold(l.RefColumn, fk.RefColumn) {
+					continue
+				}
+				drift.live = &l
+				if same = sameAction(fk.OnDelete, l.OnDelete) && sameAction(fk.OnUpdate, l.OnUpdate); same {
+					break
+				}
+			}
+			if !same && (fk.declared || drift.live == nil) {
+				out = append(out, drift)
 			}
 		}
 	}
-	return out, nil
+	return out
 }
 
 // sameAction reports whether a live constraint does what the model's action says. RESTRICT
@@ -501,7 +528,7 @@ func childForeignKeys(s *Schema, cfg migrateConfig) []tableForeignKeys {
 		if t, err := schemaOf(rel.Target); err == nil && slices.ContainsFunc(relatives(t, RelBelongsTo, migrateConfig{}), func(o *Schema) bool { return o.Type == s.Type }) {
 			continue
 		}
-		out = append(out, tableForeignKeys{table: table, keys: []foreignKey{s.foreignKey(rel)}})
+		out = append(out, tableForeignKeys{table: table, keys: []foreignKey{s.foreignKey(rel)}, notNull: columnsOnly(rel.Target).notNullColumn})
 	}
 	return out
 }
@@ -518,7 +545,7 @@ func declaredForeignKeys(ctx context.Context, sess liteorm.Session, s *Schema) (
 	if err != nil {
 		return nil, err
 	}
-	out := append([]tableForeignKeys{{s.Table, own}}, childForeignKeys(s, migrateConfig{})...)
+	out := append([]tableForeignKeys{{table: s.Table, keys: own}}, childForeignKeys(s, migrateConfig{})...)
 	for _, rel := range relationsByName(s) {
 		if rel.Kind != RelManyToMany {
 			continue
@@ -528,7 +555,7 @@ func declaredForeignKeys(ctx context.Context, sess liteorm.Session, s *Schema) (
 			return nil, err
 		}
 		if len(fks) > 0 {
-			out = append(out, tableForeignKeys{rel.JoinTable, fks})
+			out = append(out, tableForeignKeys{table: rel.JoinTable, keys: fks})
 		}
 	}
 	existing := out[:1]
@@ -545,8 +572,8 @@ func declaredForeignKeys(ctx context.Context, sess liteorm.Session, s *Schema) (
 }
 
 // constraintsOfChildren returns the constraints of childForeignKeys, whose tables exist. It is
-// an error when s or such a table doesn't exist yet: the table would be created, or was, without
-// the constraint that s declares.
+// an error when such a table doesn't exist yet, or s doesn't and nothing adds the constraint
+// later: the table would be created, or was, without the constraint that s declares.
 func constraintsOfChildren(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig, creating bool) ([]tableForeignKeys, error) {
 	children := childForeignKeys(s, cfg)
 	for _, c := range children {
@@ -554,7 +581,7 @@ func constraintsOfChildren(ctx context.Context, sess liteorm.Session, s *Schema,
 		if err != nil {
 			return nil, err
 		}
-		if creating || len(cols) == 0 {
+		if creating && !cfg.missingForeignKeys || len(cols) == 0 {
 			return nil, fmt.Errorf("orm: %s: its foreign key constraint is one of the table %s, whose own migration doesn't know it: migrate both models with AutoMigrateAll, %s first, or give the other model a belongs-to relation to %s", c.keys[0].source, c.table, s.Type.Name(), s.Type.Name())
 		}
 	}

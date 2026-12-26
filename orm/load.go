@@ -398,6 +398,12 @@ func (s *Schema) fieldByColumn(col string) *Field {
 	return nil
 }
 
+// notNullColumn reports whether the model makes the column col NOT NULL.
+func (s *Schema) notNullColumn(col string) bool {
+	f := s.fieldByColumn(col)
+	return f != nil && (f.NotNull || f.PrimaryKey)
+}
+
 // inListChunk is how many values one IN list may bind in a statement that binds
 // extra other arguments, so the statement stays within sqlgen.MaxBindArgs. A
 // keyed read or write over more values runs one statement per chunk.

@@ -244,9 +244,23 @@ type Order struct {
 
 Three rules follow from how the constraint is emitted:
 
-- It is written only into a **newly created** table, so migrate the referenced table first (or use `AutoMigrateAll`, which migrates its arguments in the order you list them). Adding a constraint to a table that already exists is never automatic — it can fail on existing rows — so do that through a reviewable migration. When a tag declares a constraint that the existing table lacks or has with other actions, `AutoMigrate` logs a warning and `GenerateMigration` notes it in a comment; `Diff` compares columns and indexes only.
+- It is written only into a **newly created** table, so migrate the referenced table first (or use `AutoMigrateAll`, which migrates its arguments in the order you list them). A table that already exists keeps the constraints it has, unless you ask [for the missing ones](#constraints-on-a-table-that-exists).
 - `WithForeignKeys()` applies to one model with `AutoMigrate[T]` and to every model of the set with `AutoMigrateAll`. For the constraint on some relations only, use the tag, which lives on the model.
 - The column has to have the type of the key. LiteORM gives a new column that of the live key it refers to.
+
+### Constraints on a table that exists
+
+When a tag declares a constraint that the existing table lacks or has with other actions, `AutoMigrate` logs a warning at every start and `GenerateMigration` notes it in a comment; `Diff` compares columns and indexes only. To have the missing ones added on Postgres, MySQL, MariaDB and SQL Server, ask for them:
+
+```go
+err := orm.AutoMigrateAll(ctx, db, []any{Order{}, Customer{}}, orm.WithMissingForeignKeys())
+```
+
+- It adds every constraint that the call would give a new table: those the tags declare, and with `WithForeignKeys()` beside it those of all belongs-to relations. They come last, when every table of the call exists, so the models can be listed in any order and refer to one another in a circle.
+- A constraint between the same columns counts as the model's under any name and is not added again. One with other actions stays, with the warning; drop it yourself and run `AutoMigrate` again to get the model's. A constraint over several columns, which a model can't declare, counts for each of them.
+- The server checks every row. If rows refer to nothing, `AutoMigrate` returns the server's error with the table and the columns, and it matches `liteorm.ErrForeignKey`. The tables are done one after another, so the constraints added before it stay; repair the rows and run it again. `SELECT … FROM orders o WHERE o.customer_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM customers c WHERE c.id = o.customer_id)` finds them beforehand.
+- **The check locks the tables**, for as long as it takes to read the referring one. On Postgres both tables can be read meanwhile, but not written; MySQL and MariaDB copy the referring table and refuse writes to it; SQL Server lets nobody read or write either. On a large table in use, choose the time for it, or write a migration in the server's own steps, such as `NOT VALID` and `VALIDATE CONSTRAINT` on Postgres.
+- **SQLite can't add a constraint to a table that exists.** When one is missing there, `AutoMigrate` returns an error that names the tables and the columns and matches `errors.ErrUnsupported`, before it changes anything. Rebuild the table: create a new one with the constraint, copy the rows, drop the old one and rename the new one, in a [migration](migrations.md#the-migration-runner) of your own. A program that runs on SQLite and on a server passes the option only where it works.
 
 ### What happens to the referring rows
 

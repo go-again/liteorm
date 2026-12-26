@@ -85,7 +85,7 @@ type Order struct {
 }
 ```
 
-Constraints are emitted only into a *newly created* table, so migrate the referenced table first. Adding or changing one on a table that already exists is never automatic, since it can fail on existing rows, so do that through a reviewable migration. For a constraint a tag declares, `AutoMigrate` logs a warning when the existing table lacks it or has it with other actions, and `GenerateMigration` writes a comment. The actions, constraints declared on a has-many or many-to-many field, and what each backend refuses are in [foreign keys are opt-in](indexes-constraints.md#foreign-keys-are-opt-in).
+Constraints are emitted only into a *newly created* table, so migrate the referenced table first. A table that already exists is left alone: for a constraint a tag declares, `AutoMigrate` logs a warning when the table lacks it or has it with other actions, and `GenerateMigration` writes a comment. `orm.WithMissingForeignKeys()` adds the missing ones, except on SQLite: see [constraints on a table that exists](indexes-constraints.md#constraints-on-a-table-that-exists). The actions, constraints declared on a has-many or many-to-many field, and what each backend refuses are in [foreign keys are opt-in](indexes-constraints.md#foreign-keys-are-opt-in).
 
 ### Renaming a model's table
 

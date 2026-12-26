@@ -27,7 +27,12 @@ const schemaAttempts = 5
 // a lock timeout) and the session is not a caller's transaction, which such a
 // failure may have ended.
 func applySchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig) (schemaPlan, error) {
-	plan, err := planSchema(ctx, sess, s, cfg)
+	return applyPlan(ctx, sess, func(sess liteorm.Session) (schemaPlan, error) { return planSchema(ctx, sess, s, cfg) })
+}
+
+// applyPlan is applySchema for the changes that plan reads from the catalog.
+func applyPlan(ctx context.Context, sess liteorm.Session, planOn func(liteorm.Session) (schemaPlan, error)) (schemaPlan, error) {
+	plan, err := planOn(sess)
 	if err != nil {
 		return plan, err
 	}
@@ -38,7 +43,7 @@ func applySchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migra
 		}
 		var applied schemaPlan
 		err := withSchemaLock(ctx, sess, func(sess liteorm.Session) (err error) {
-			if applied, err = planSchema(ctx, sess, s, cfg); err != nil {
+			if applied, err = planOn(sess); err != nil {
 				return err
 			}
 			return applied.exec(ctx, sess)
@@ -50,7 +55,7 @@ func applySchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migra
 			return applied, err
 		}
 		var perr error
-		if plan, perr = planSchema(ctx, sess, s, cfg); perr != nil {
+		if plan, perr = planOn(sess); perr != nil {
 			return applied, err
 		}
 		if slices.Equal(plan.stmts, applied.stmts) && (!onDB || !liteorm.IsRetryable(err)) {

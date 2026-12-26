@@ -17,8 +17,8 @@ import (
 )
 
 // MigrateOption configures AutoMigrate and AutoMigrateAll. Every option is
-// opt-in: without one, no foreign-key constraint is created and no live index is
-// replaced.
+// opt-in: without one, no foreign-key constraint is created but those a tag declares, and
+// no live index is replaced.
 type MigrateOption func(*migrateConfig)
 
 type migrateConfig struct {
@@ -40,6 +40,8 @@ type migrateConfig struct {
 	changedIndexFuncs []func(IndexChange)
 	// replaceChangedIndexes is set by WithReplaceChangedIndexes.
 	replaceChangedIndexes bool
+	// missingForeignKeys is set by WithMissingForeignKeys.
+	missingForeignKeys bool
 	// models are the schemas AutoMigrateAll migrates in the call.
 	models []*Schema
 }
@@ -47,9 +49,8 @@ type migrateConfig struct {
 // WithForeignKeys makes AutoMigrate emit a FOREIGN KEY constraint for every
 // belongs-to relation on a NEWLY created table (referencing the target's primary
 // key). It is off by default — liteorm ships relations as plain columns so additive
-// migration and bulk loads stay simple. Adding a constraint to an already-existing
-// table is never automatic (it can fail on dirty data); do that with a reviewable
-// migration. A single relation of any kind can opt in without this global flag via
+// migration and bulk loads stay simple. A table that exists gets no
+// constraint, since that can fail on its rows; [WithMissingForeignKeys] adds them. A single relation of any kind can opt in without this global flag via
 // the `orm:"constraint:fk"` tag, or by naming what the constraint does, as in
 // `orm:"onDelete:cascade"`; `constraint:-` keeps the flag off a relation. Migrate
 // referenced tables first, so the target exists when the constraint is created. The
@@ -254,11 +255,17 @@ func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...Migra
 	if err := checkLOBOverrides(cfg, s); err != nil {
 		return err
 	}
-	if err := adoptPreviousTable(ctx, sess, s, cfg); err != nil {
+	targets := []adoptTarget{{s: s, extra: cfg.previousTables}}
+	if err := checkMissingForeignKeys(ctx, sess, targets, cfg); err != nil {
 		return err
 	}
-	_, err = migrateSchema(ctx, sess, s, cfg)
-	return err
+	if err := adopt(ctx, sess, targets); err != nil {
+		return err
+	}
+	if _, err = migrateSchema(ctx, sess, s, cfg); err != nil {
+		return err
+	}
+	return addMissingForeignKeys(ctx, sess, []*Schema{s}, cfg)
 }
 
 // AutoMigrateAll runs AutoMigrate for several models in one call, in the order
@@ -271,6 +278,8 @@ func AutoMigrate[T any](ctx context.Context, sess liteorm.Session, opts ...Migra
 // before the table that points at it. A foreign key constraint that a has-many or
 // has-one relation declares goes on the other model's table when both are in the
 // set, and a join table with constraints is created once both of its tables exist.
+// With WithMissingForeignKeys the order doesn't matter: a constraint on a table that
+// is listed later is added at the end.
 //
 // Every option applies to every model. An option that names one model's parts is
 // an error, reported before anything changes: WithPreviousTableNames always (use
@@ -311,10 +320,17 @@ func AutoMigrateAll(ctx context.Context, sess liteorm.Session, models []any, opt
 			return err
 		}
 	}
-	if err := adoptPreviousTables(ctx, sess, schemas); err != nil {
+	cfg.models = schemas
+	targets := make([]adoptTarget, len(schemas))
+	for i, s := range schemas {
+		targets[i] = adoptTarget{s: s}
+	}
+	if err := checkMissingForeignKeys(ctx, sess, targets, cfg); err != nil {
 		return err
 	}
-	cfg.models = schemas
+	if err := adopt(ctx, sess, targets); err != nil {
+		return err
+	}
 	var postponed []*Schema
 	for _, s := range schemas {
 		later, err := migrateSchema(ctx, sess, s, cfg)
@@ -330,7 +346,7 @@ func AutoMigrateAll(ctx context.Context, sess liteorm.Session, models []any, opt
 			return err
 		}
 	}
-	return nil
+	return addMissingForeignKeys(ctx, sess, schemas, cfg)
 }
 
 func buildMigrateConfig(opts []MigrateOption) migrateConfig {
@@ -352,7 +368,14 @@ func migrateSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg mig
 		return false, err
 	}
 	for _, f := range plan.driftedKeys {
-		sess.Logger().LogAttrs(ctx, slog.LevelWarn, "orm: a foreign key differs from the model's constraint and was left as it is", f.logAttrs()...)
+		attrs := f.logAttrs()
+		if f.live == nil && addsConstraints(sess.Dialect()) {
+			if cfg.missingForeignKeys {
+				continue // it is added when every table exists
+			}
+			attrs = append(attrs, slog.String("added_by", "orm.WithMissingForeignKeys"))
+		}
+		sess.Logger().LogAttrs(ctx, slog.LevelWarn, "orm: a foreign key differs from the model's constraint and was left as it is", attrs...)
 	}
 	for _, c := range plan.replaced {
 		sess.Logger().LogAttrs(ctx, slog.LevelInfo, "orm: replaced a live index that differed from the model", c.logAttrs()...)
@@ -405,6 +428,7 @@ type schemaPlan struct {
 	created  []*Field      // the columns stmts create
 
 	constraints map[string]tableForeignKeys // the foreign keys that a statement of stmts creates
+	added       map[string]foreignKeyDrift  // the foreign key that a statement of stmts adds to a table that exists
 	driftedKeys []foreignKeyDrift           // declared foreign keys that existing tables have otherwise
 	postponed   bool                        // a join table waits for the table of its target
 }
@@ -443,11 +467,7 @@ func planSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrat
 		return plan, err
 	}
 	if creating {
-		notNull := func(column string) bool {
-			f := s.fieldByColumn(column)
-			return f != nil && (f.NotNull || f.PrimaryKey)
-		}
-		if err := checkForeignKeys(d, s.Table, fks, notNull); err != nil {
+		if err := checkForeignKeys(d, s.Table, fks, s.notNullColumn); err != nil {
 			return plan, err
 		}
 		if err := findMissingTables(ctx, sess, fks, s.Table); err != nil {
@@ -457,13 +477,14 @@ func planSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrat
 		if err != nil {
 			return plan, err
 		}
+		fks = slices.DeleteFunc(fks, func(fk foreignKey) bool { return cfg.addableLater(d, fk) })
 		plan.stmts = append([]string{plan.withConstraints(createTableSQL(typed, d, fks), s.Table, fks)}, creates...)
 		plan.created = s.Fields
 	} else {
 		if err := plan.syncTable(ctx, sess, s, existing, cfg); err != nil {
 			return plan, err
 		}
-		declared = append(declared, tableForeignKeys{s.Table, fks})
+		declared = append(declared, tableForeignKeys{table: s.Table, keys: fks})
 	}
 	joins, err := plan.addJunctionTables(ctx, sess, s, cfg)
 	if err != nil {
@@ -572,7 +593,7 @@ func (p *schemaPlan) addJunctionTables(ctx context.Context, sess liteorm.Session
 		}
 		if len(jcols) > 0 {
 			if !cfg.migrates(rel.JoinTable) { // else its own model has compared them
-				declared = append(declared, tableForeignKeys{rel.JoinTable, fks})
+				declared = append(declared, tableForeignKeys{table: rel.JoinTable, keys: fks})
 			}
 			continue
 		}
@@ -613,7 +634,7 @@ func (p *schemaPlan) withConstraints(stmt, table string, fks []foreignKey) strin
 		if p.constraints == nil {
 			p.constraints = map[string]tableForeignKeys{}
 		}
-		p.constraints[stmt] = tableForeignKeys{table, fks}
+		p.constraints[stmt] = tableForeignKeys{table: table, keys: fks}
 	}
 	return stmt
 }
@@ -654,6 +675,9 @@ func (p *schemaPlan) exec(ctx context.Context, sess liteorm.Session) error {
 		if _, err := sess.ExecContext(ctx, stmt); err != nil {
 			if c, ok := p.constraints[stmt]; ok {
 				return foreignKeyError(sess.Dialect(), c.table, c.keys, err)
+			}
+			if f, ok := p.added[stmt]; ok {
+				return addForeignKeyError(f.table, f.want, err)
 			}
 			return err
 		}
