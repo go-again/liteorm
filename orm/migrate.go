@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -448,6 +449,9 @@ type keptIndex struct {
 func planSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrateConfig) (schemaPlan, error) {
 	d := sess.Dialect()
 	var plan schemaPlan
+	if err := checkNameLengths(s, d); err != nil {
+		return plan, err
+	}
 	// Render every index first: one the dialect can't build fails here, before
 	// any DDL runs.
 	creates, err := indexSQL(s, d)
@@ -495,6 +499,44 @@ func planSchema(ctx context.Context, sess liteorm.Session, s *Schema, cfg migrat
 		return plan, err
 	}
 	return plan, plan.addSearch(ctx, sess, s)
+}
+
+// checkNameLengths refuses a name of a table or column of s that the database would cut:
+// it creates the shorter one without an error, and the next migration, which looks for the
+// whole name, creates it again.
+func checkNameLengths(s *Schema, d dialect.Dialect) error {
+	l, ok := d.(dialect.IdentifierLimiter)
+	if !ok {
+		return nil
+	}
+	limit := l.MaxIdentifierBytes()
+	check := func(what, name, remedy string) error {
+		if len(name) <= limit {
+			return nil
+		}
+		return fmt.Errorf("orm: model %s: the name of %s %q has %d bytes and %s keeps %d: %s", s.Type.Name(), what, name, len(name), d.Name(), limit, remedy)
+	}
+	if err := check("table", s.Table, "give the model a shorter TableName"); err != nil {
+		return err
+	}
+	for _, f := range s.Fields {
+		if f.NoMigrate {
+			continue
+		}
+		if err := check("column", f.Column, "name a shorter column in the tag of field "+f.GoName); err != nil {
+			return err
+		}
+	}
+	for _, rel := range relationsByName(s) {
+		if rel.Kind != RelManyToMany {
+			continue
+		}
+		remedy := "name a shorter one in the tag of field " + rel.GoName
+		if err := cmp.Or(check("join table", rel.JoinTable, remedy), check("join column", rel.OwnerFK, remedy), check("join column", rel.TargetFK, remedy)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // syncTable plans the model columns the live table (existing) lacks, the model
