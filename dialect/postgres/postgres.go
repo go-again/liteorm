@@ -238,7 +238,8 @@ func (c *conn) Close() error { c.pool.Close(); return nil }
 // it, satisfying liteorm.ConnPinner. The pinned connection keeps the COPY fast
 // path, so bulk inserts inside a pinned session use it too. A transaction fn
 // left open is rolled back first; a connection still sending rows fn left open
-// is closed instead of going back to the pool.
+// is closed instead of going back to the pool, and so is one after an error that
+// pinned.Discard marked.
 func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) (err error) {
 	pc, err := c.pool.Acquire(ctx)
 	if err != nil {
@@ -248,6 +249,9 @@ func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) 
 	p := &pinnedConn{source: newSource(h), scope: pinned.NewScope()}
 	defer func() {
 		left := p.scope.End(ctx)
+		if pinned.Discarded(err) {
+			h.close(ctx)
+		}
 		h.release()
 		if err == nil {
 			err = left
@@ -256,11 +260,23 @@ func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) 
 	return fn(p)
 }
 
+// closeTimeout bounds how long closing one connection may take.
+const closeTimeout = 5 * time.Second
+
 // heldConn is an acquired pool connection that can be used after its release: a
 // *pgxpool.Conn panics then, a heldConn returns pinned.ErrReleased.
 type heldConn struct {
 	mu sync.RWMutex // read-held by a call on pc, so release waits for it
 	pc *pgxpool.Conn
+}
+
+// close closes the connection, so that release doesn't put it back in the pool.
+func (h *heldConn) close(ctx context.Context) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+	defer cancel()
+	_ = h.pc.Conn().Close(ctx)
 }
 
 func (h *heldConn) release() {

@@ -14,6 +14,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 
 	gosqlite "gosqlite.org"
 	"gosqlite.org/vfs/crypto"
@@ -484,7 +485,18 @@ var localConfig sqladapter.Config
 func init() {
 	// Assigned here, not in the declaration, because beginLocal refers back to
 	// localConfig.
-	localConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Begin: beginLocal, Args: bindTimes, Native: sqladapter.KeepMarks, Ended: txEnded}
+	localConfig = sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Begin: beginLocal, Args: bindTimes, Native: sqladapter.KeepMarks, Ended: txEnded, Volatile: inMemory}
+}
+
+// inMemory reports whether the main database of sc has no file, or that can't be told.
+// SQLite drops such a database with its last connection. The one of Open(ctx, ":memory:")
+// has a file, in the VFS of its handle, which keeps it.
+func inMemory(ctx context.Context, sc *sql.Conn) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var file sql.NullString
+	err := sc.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&file)
+	return err != nil || file.String == ""
 }
 
 // txEnded reports whether tx has no transaction any more: SQLite rolls one back itself

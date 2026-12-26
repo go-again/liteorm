@@ -42,6 +42,15 @@
 // statement (PRAGMA, ATTACH, DETACH, SET, USE, transaction control) is refused
 // rather than run across pooled connections.
 //
+// What such a step sets for its connection stays set when the connection goes back to the
+// pool, so a step undoes it: PRAGMA foreign_keys=ON after the rebuild. When the step fails
+// it may not have come to that, and the connection is closed instead; the pool opens
+// another one when it needs it. The exception is SQLite's own in-memory database in a pool
+// of the caller's (sqlite.WrapDB) or with a shared cache. It can be gone with the
+// connection, which is therefore kept, and the error says so. sqlite.Open(ctx, ":memory:")
+// is not affected. A [Migrator] on a handle that is pinned already leaves the connection
+// to its owner: DB.RunPinned closes it when its function returns the migration's error.
+//
 // # Statements
 //
 // A step body is split into statements on top-level ';', ignoring semicolons in
@@ -115,7 +124,8 @@
 // the process, leaves neither. A Go migration with NoTx, and every one on MySQL and
 // MariaDB, which commit at each DDL statement, runs outside a transaction on one
 // connection. Its name is in the history as unfinished meanwhile, and stays so when it
-// fails or the process dies, whatever part of its work is done by then. [GoMigrator.Up]
+// fails or the process dies, whatever part of its work is done by then. When it fails its
+// connection is closed, as with a no-transaction step. [GoMigrator.Up]
 // then returns an [UnfinishedError] until [GoMigrator.Record] or [GoMigrator.Forget] is
 // called.
 //
@@ -138,6 +148,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/pinned"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/internal/unsupported"
 )
@@ -730,7 +741,12 @@ func (m *Migrator) runDirect(ctx context.Context, from, to uint64, body string) 
 		return m.setVersion(ctx, sess, to, false)
 	}
 	if db, ok := m.sess.(*liteorm.DB); ok && canPin(db) {
-		return db.RunPinned(ctx, func(pinned *liteorm.DB) error { return run(pinned) })
+		return db.RunPinned(ctx, func(conn *liteorm.DB) error {
+			if err := run(conn); err != nil {
+				return pinned.Discard(err) // with whatever the statements before it set
+			}
+			return nil
+		})
 	}
 	return run(m.sess)
 }

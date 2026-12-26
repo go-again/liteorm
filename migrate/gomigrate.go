@@ -11,6 +11,7 @@ import (
 
 	liteorm "liteorm.org"
 	"liteorm.org/dialect"
+	"liteorm.org/internal/pinned"
 	"liteorm.org/internal/sqlgen"
 	"liteorm.org/internal/unsupported"
 )
@@ -32,7 +33,7 @@ type GoMigration struct {
 	// NoTx runs Up outside a transaction, for what can't run in one, such as CREATE
 	// INDEX CONCURRENTLY on Postgres or PRAGMA foreign_keys on SQLite.
 	// The connection goes back to the pool afterwards, so Up has to undo what it sets for
-	// the connection, also when it fails.
+	// the connection. When Up fails, the connection is closed instead.
 	NoTx bool
 }
 
@@ -506,7 +507,7 @@ func (m *GoMigrator) run(ctx context.Context, mig GoMigration, due dueFunc, name
 			return err
 		}
 		if err := mig.Up(ctx, db); err != nil {
-			return fmt.Errorf("%w; it did not run in a transaction, so what it did before stays, and the history has it as unfinished", err)
+			return pinned.Discard(fmt.Errorf("%w; it did not run in a transaction, so what it did before stays, and the history has it as unfinished", err))
 		}
 		// The work is done, whatever has become of ctx.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -517,7 +518,7 @@ func (m *GoMigrator) run(ctx context.Context, mig GoMigration, due dueFunc, name
 			}
 			return m.add(ctx, tx, names...)
 		}); err != nil {
-			return fmt.Errorf("its work is done, but the history has it as unfinished: %w", err)
+			return pinned.Discard(fmt.Errorf("its work is done, but the history has it as unfinished: %w", err))
 		}
 		ran = true
 		return nil

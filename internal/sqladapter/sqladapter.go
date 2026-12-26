@@ -67,6 +67,10 @@ type Config struct {
 	// parameter type for. The driver gets such an argument as it is; any other
 	// Valuer reaches it as the value it yields.
 	Native func(driver.Valuer) bool
+	// Volatile, when set, reports whether the database of sc may be gone once sc is closed,
+	// as one that lives in the memory of its connections. Such a connection stays in the
+	// pool when it would be discarded (see pinned.Discard).
+	Volatile func(ctx context.Context, sc *sql.Conn) bool
 	// ResetIsolation, when set, is the statement that returns a connection to
 	// the backend's default isolation level. A backend whose connections keep a
 	// transaction's level after it ends sets it; it runs on the connection
@@ -261,14 +265,23 @@ func (p *Pool) Close() error { return p.db.Close() }
 // RunOnConn takes one connection from the pool, runs fn on a Conn over it, and
 // returns it to the pool, satisfying liteorm.ConnPinner. The Conn carries the
 // pool's Config. Rows and transactions fn left open are ended first, because
-// sql.Conn.Close waits for them.
+// sql.Conn.Close waits for them. After an error that pinned.Discard marked the
+// connection is closed instead.
 func (p *Pool) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) error {
 	sc, err := p.db.Conn(ctx)
 	if err != nil {
 		return p.norm(err)
 	}
 	defer func() { _ = sc.Close() }()
-	return NewConn(sc, p.cfg).RunOnConn(ctx, fn)
+	err = NewConn(sc, p.cfg).RunOnConn(ctx, fn)
+	if !pinned.Discarded(err) {
+		return err
+	}
+	if p.cfg.Volatile != nil && p.cfg.Volatile(ctx, sc) {
+		return fmt.Errorf("%w; the connection is kept, with the settings that were made on it, because closing it can lose the in-memory database", err)
+	}
+	_ = sc.Raw(func(any) error { return driver.ErrBadConn }) // database/sql then closes it
+	return err
 }
 
 // Stats reports the database/sql connection-pool statistics, satisfying

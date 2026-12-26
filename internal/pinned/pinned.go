@@ -21,6 +21,22 @@ var ErrReleased = fmt.Errorf("liteorm: the pinned connection was released when R
 // errOpenTx reports a transaction its callback did not finish.
 var errOpenTx = errors.New("liteorm: the RunPinned callback returned without ending a transaction it began, which was rolled back")
 
+// discard marks an error for Discarded. It reads as the error it wraps.
+type discard struct{ error }
+
+func (d discard) Unwrap() error { return d.error }
+
+// Discard returns err, not nil, marked as one that leaves its connection in an unknown
+// state. When a RunPinned callback returns it, or an error that wraps it, the connection
+// is closed instead of going back to the pool.
+func Discard(err error) error { return discard{err} }
+
+// Discarded reports whether err is or wraps an error from Discard.
+func Discarded(err error) bool {
+	_, ok := errors.AsType[discard](err)
+	return ok
+}
+
 // endTimeout bounds the rollback of the transactions a callback left open.
 const endTimeout = 5 * time.Second
 
