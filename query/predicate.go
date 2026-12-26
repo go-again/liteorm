@@ -199,8 +199,14 @@ func quoteCol(d dialect.Dialect, name string) string {
 
 // sql renders the column reference, qualified by its table/alias when set.
 func (r colRef) sql(d dialect.Dialect) string {
-	if s, ok := d.(scopeDialect); ok && s.names(r) {
-		return s.existing + "." + quoteCol(d, r.name)
+	if s, ok := d.(scopeDialect); ok {
+		row := s.existing()
+		if r.tbl != "" {
+			r.tbl, row = s.follow(r.tbl)
+		}
+		if row != "" {
+			return row + "." + quoteCol(d, r.name)
+		}
 	}
 	if r.tbl == "" {
 		return quoteCol(d, r.name)

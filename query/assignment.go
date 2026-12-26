@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	liteorm "liteorm.org"
+	"liteorm.org/dialect"
 	"liteorm.org/internal/capture"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
@@ -148,31 +149,22 @@ func (c Column[V]) assign(kind assignKind, v any) Assignment {
 	return Assignment{col: c.ref, kind: kind, typ: reflect.TypeFor[V](), val: v}
 }
 
-// moved returns a for an update of table instead of the model's own table: a column
-// qualified with own is one of table.
-func (a *Assignment) moved(own, table string) *Assignment {
-	if own == table {
+// followed returns a with its columns qualified as they are where they render for d.
+func (a *Assignment) followed(d dialect.Dialect) *Assignment {
+	if _, ok := d.(scopeDialect); !ok {
 		return a
 	}
 	to := *a
-	to.col = to.col.moved(own, table)
+	to.col = a.col.followed(d)
 	to.args = slices.Clone(a.args)
 	for i, arg := range to.args {
 		if c, ok := arg.(columnArg); ok {
 			if ref, col := c.asRef(); !ref.Proposed {
-				to.args[i] = col.moved(own, table)
+				to.args[i] = col.followed(d)
 			}
 		}
 	}
 	return &to
-}
-
-// moved returns r as a column of table when it is one of own.
-func (r colRef) moved(own, table string) colRef {
-	if r.tbl == own {
-		r.tbl = table
-	}
-	return r
 }
 
 // clause resolves a, for an update of table on sess, against the fields of its model.

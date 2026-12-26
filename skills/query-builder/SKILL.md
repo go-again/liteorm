@@ -250,7 +250,7 @@ rows, _ := query.Update[Product](sess).Set(query.Col[int64]("stock").ToExpr("sto
 del, _ := query.Delete[Product](sess).Filter(query.Col[string]("category").Eq("legacy")).Exec(ctx)
 ```
 
-`.Table("events_2024")` on `Update`/`Delete` writes another table with the columns of `T` (`Select` has `.From(name)`): one identifier, no schema. A typed column `Of("events")`, `T`'s own table, follows to it; raw SQL text and the table a subquery reads don't.
+`.Table("events_2024")` on `Update`/`Delete` writes another table with the columns of `T` (`Select` has `.From(name)`): one identifier, no schema. A typed column `Of("events")`, `T`'s own table, follows to it, after `.From(name)` too; raw SQL text doesn't. When the own table is read as well (a join, a query around this one), the column is that table's.
 
 `From(source)` adds a correlated `UPDATE … FROM` (set columns from another table / a `VALUES` list — the "set many rows to different values" pattern). Gated by `FeatUpdateFrom` (Postgres/SQLite/SQL Server; MySQL errors). Correlated DELETE: scope with a subquery predicate (`InQuery`/`Exists`).
 

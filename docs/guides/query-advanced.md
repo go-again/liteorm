@@ -31,6 +31,15 @@ subtree, err := query.Select[Category](db).
 
 The same code runs on all four backends: it renders `WITH RECURSIVE` on SQLite, Postgres and MySQL (the dialects with `FeatRecursiveKeyword`) and a plain `WITH` on SQL Server, whose recursive CTEs take no keyword. Keep the recursive arm within what every backend accepts — a `UNION ALL` of an anchor and an inner join back to the CTE — and it stays portable.
 
+### Reading another table
+
+`From(name)` takes the name of a table too, one with the columns of `T`, such as an archive. For writes that is [`Table(name)`](query-writing.md#writing-another-table).
+
+A typed column qualified with `T`'s own table, `query.Col[int64]("id").Of("events")`, is then one of the table you named, in every clause and in the subqueries of a condition. Two things to know:
+
+- When the own table is read as well, by a join or by a query around this one, the column is that table's, as SQL has it. So `From("events_2024")` joined with `events` still tells the two apart.
+- Where a subquery on the same model has a `From` of its own, either table could be meant. The column is sent as it is and the database refuses it: write `Of("events_2024")`. The same goes for a query that is built into another one: a CTE's body, a derived table, a lateral join, a further arm of a `Union`.
+
 CTEs are gated by `FeatCTE` — every backend supports them — and a CTE body may have a different row type than the enclosing query, so its placeholders renumber into the outer statement automatically.
 
 ## Window functions

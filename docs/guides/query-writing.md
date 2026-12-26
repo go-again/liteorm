@@ -190,7 +190,7 @@ n, err := query.Update[Event](db).Table(table).
 
 Everything else is as for the table of `T`: the checks against the model, the codecs, what `Returning` reads back, and the refusal of a write without conditions. The builders have no soft delete, so `Delete` removes the rows of either table for good. The name is one identifier, [as in `TableName()`](declaring-models.md): it takes no schema.
 
-A typed column that is qualified with `T`'s own table, such as a generated `EventColumns.ID.Of("events")` that code shares between the tables, follows to the other one, in `Set`, in conditions and in their subqueries. A subquery reads the table of its own model all the same, so give it a `From` when it should read the other table. SQL text, such as a `Where` fragment or the source of `UPDATE … FROM`, is sent as you write it.
+A typed column that is qualified with `T`'s own table, such as a generated `EventColumns.ID.Of("events")` that code shares between the tables, follows to the other one, in `Set`, in conditions and in their subqueries. A subquery reads the table of its own model all the same, so give it a `From` when it should read the other table. Where the own table is read as well, by the `From` of the update or by a subquery, the column is that table's, as [for reads](query-advanced.md#reading-another-table). SQL text, such as a `Where` fragment or the source of `UPDATE … FROM`, is sent as you write it.
 
 ## UPDATE … FROM
 

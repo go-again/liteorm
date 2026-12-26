@@ -313,9 +313,11 @@ func checkPaging(sel sqlgen.Select) error {
 // resolved returns a copy of the select with typed predicates validated against
 // T's columns and rendered into the WHERE list, and the typed ORDER BY / GROUP BY
 // terms validated and rendered into their clauses.
-func (b *selectCore) resolved() (sqlgen.Select, error) { return b.resolvedOn(b.sess.Dialect()) }
+func (b *selectCore) resolved() (sqlgen.Select, error) { return b.resolvedOn(b.scoped()) }
 
-// resolvedOn is resolved for d, the dialect of b's session or one that wraps it.
+// resolvedOn is resolved for d, the dialect of b's session or one that wraps it. A query that
+// becomes a part of another one before that is complete takes its session's: a column with a
+// table may then be one of the other query.
 func (b *selectCore) resolvedOn(d dialect.Dialect) (sqlgen.Select, error) {
 	sel := b.sel
 	if b.buildErr != nil {

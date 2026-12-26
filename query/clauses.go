@@ -349,6 +349,9 @@ func (b *selectCore) renderClauses(sel *sqlgen.Select, fields scan.Fields, d dia
 // places NULLs itself knows of some, so it isn't held against the constraint either.
 func (b *selectCore) mayBeNull(t OrderTerm) bool {
 	col := t.col
+	if col.tbl != "" {
+		col = col.followed(b.scoped())
+	}
 	switch {
 	case b.outerJoined || col.tbl != "" && col.tbl != b.source():
 		return true
@@ -389,7 +392,7 @@ func (b *selectCore) projected(ctx context.Context, proj []Expr) (liteorm.Rows, 
 	if len(proj) == 0 {
 		return nil, fmt.Errorf("query: Into requires at least one projection expression")
 	}
-	fields, d := scan.FieldsOfType(b.model), b.sess.Dialect()
+	fields, d := scan.FieldsOfType(b.model), b.scoped(proj...)
 	for _, f := range proj {
 		if f.err != nil {
 			return nil, f.err
@@ -432,6 +435,7 @@ func Pluck[T any, V any](ctx context.Context, b *SelectBuilder[T], col Column[V]
 // pluck runs b with the column col as its select list, and returns the rows to be read as
 // values of the type v.
 func (b *selectCore) pluck(ctx context.Context, col colRef, v reflect.Type) (scan.Rows, error) {
+	col = col.followed(b.scoped())
 	f := col.expr()
 	if f.err != nil {
 		return nil, f.err
@@ -538,6 +542,7 @@ func (b *selectCore) aggregate(ctx context.Context, agg aggregate, v reflect.Typ
 	if err := unknownCol(b.model, scan.FieldsOfType(b.model), agg.col.validated()...); err != nil {
 		return nil, err
 	}
+	agg.col = agg.col.followed(b.scoped())
 	sel, err := b.wholeSet(string(agg.fn))
 	if err != nil {
 		return nil, err

@@ -28,7 +28,7 @@ func (b *SelectBuilder[T]) WithRecursiveCTE(name string, sub Subquery) *SelectBu
 
 func (b *selectCore) with(name string, sub Subquery, recursive bool) {
 	in := sub.base()
-	sel, err := in.resolved()
+	sel, err := in.resolvedOn(in.sess.Dialect())
 	if err != nil {
 		b.fail(err)
 		return
@@ -41,6 +41,14 @@ func (b *selectCore) with(name string, sub Subquery, recursive bool) {
 // WithCTE/WithRecursiveCTE, but it also works as a plain table-name override, as
 // UpdateBuilder.Table and DeleteBuilder.Table are for writes. The
 // selected columns are re-qualified to `name` (unless a raw Project is set).
+//
+// A typed column qualified with T's own table, Col[int64]("id").Of("events"), is one of name
+// then, in every clause and in the subqueries of a condition. It isn't where T's own table is
+// read as well, by a join or by a query around this one: the column is that table's, as in
+// SQL. Where a subquery has a From of its own for the same model, either could be meant, and
+// the column is sent as it is, for the database to refuse. So it is in a query that is
+// built into another one: a derived table, a common table expression, a lateral join and a
+// further arm of a compound. Name the table itself there.
 func (b *SelectBuilder[T]) From(name string) *SelectBuilder[T] {
 	b.core.from(name)
 	return b
@@ -69,7 +77,7 @@ func (b *selectCore) startFrom(sess liteorm.Session, t reflect.Type, alias strin
 	if b.buildErr = scan.ModelErrorOf(t, sess.Dialect()); b.buildErr != nil {
 		return
 	}
-	sel, err := sub.resolved()
+	sel, err := sub.resolvedOn(sub.sess.Dialect())
 	if err != nil {
 		b.buildErr = err
 		return

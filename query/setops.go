@@ -39,7 +39,7 @@ func (b *SelectBuilder[T]) ExceptAll(other *SelectBuilder[T]) *SelectBuilder[T] 
 }
 
 func (b *selectCore) compound(other *selectCore, op sqlgen.SetOp, all bool) {
-	sel, err := other.resolved()
+	sel, err := other.resolvedOn(other.sess.Dialect())
 	if err != nil {
 		b.fail(err)
 		return
