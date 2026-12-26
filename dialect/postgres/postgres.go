@@ -49,10 +49,12 @@ import (
 // values are non-zero.
 //
 // Close on the returned DB waits until every connection taken from the pool is
-// back: until each open transaction, unclosed Rows, running RunPinned callback
-// and open Listener has ended. No new statement can take a connection
-// meanwhile. End them, or cancel the contexts they run on, before Close; Close
-// itself takes no context and has no timeout.
+// back: until each open transaction, unclosed Rows and running RunPinned callback
+// has ended, and whatever took a connection from Pool has released it. End them before
+// Close, which takes no context and has no timeout; no new statement can take a connection
+// meanwhile. A transaction also ends with the context it began with, but Rows whose context
+// ended still need their Close. A Listener has a connection of its own, which Close leaves
+// open.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {

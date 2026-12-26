@@ -9,7 +9,7 @@ Import `liteorm.org/dialect/postgres`. These features require a session opened b
 
 ## LISTEN / NOTIFY
 
-`Notify` sends on any pooled connection; `Listen` acquires one dedicated connection (LISTEN is connection-scoped) and `Receive` blocks for messages.
+`Notify` sends on any pooled connection; `Listen` takes one connection out of the pool for good (LISTEN is connection-scoped) and `Receive` blocks for messages.
 
 ```go
 // Publish
@@ -17,7 +17,7 @@ _ = postgres.Notify(ctx, db, "jobs", "payload-string")   // channel + payload bo
 
 // Subscribe
 l, err := postgres.Listen(ctx, db, "jobs")               // *Listener; sess must be a *liteorm.DB
-defer l.Close(ctx)                                        // UNLISTEN + return conn to pool
+defer l.Close(ctx)                                        // closes its connection
 for {
     n, err := l.Receive(ctx)                              // blocks; on cancel err wraps ctx.Err() (use errors.Is)
     if err != nil { return err }
@@ -72,8 +72,8 @@ Geometric, `bit`/`varbit` and `tsvector` columns do not scan into a string: use 
 ## Pitfalls
 
 - `Listen` needs a `*liteorm.DB` opened by `dialect/postgres` — it returns an error otherwise.
-- Always `Close` a `Listener`: it runs `UNLISTEN *`, discards buffered notifications and returns the dedicated connection to the pool (or drops the connection if UNLISTEN fails).
-- `db.Close()` waits, without a timeout, for every connection taken from the pool: end open transactions, rows, pinned callbacks and Listeners first.
+- Always `Close` a `Listener`: only that closes its connection. The pool keeps its size, so a pool of one connection works beside a listener, and each listener is one server connection above the pool's limit (mind `max_connections`).
+- `db.Close()` waits, without a timeout, for every connection taken from the pool: close rows and end pinned callbacks and transactions first (a transaction also ends with the context it began with; rows need their `Close`). It doesn't wait for a `Listener`, which goes on receiving until its own `Close`.
 - JSONB `Contains` and all array operators are Postgres-only; the query builder rejects them at BUILD time on other dialects (a clear error, not bad SQL). Plain JSON path extraction is the exception and works on SQLite.
 
 ## Deeper

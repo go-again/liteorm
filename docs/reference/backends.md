@@ -197,7 +197,7 @@ The front-ends hide most differences between the backends. The ones below remain
 
 ### Closing
 
-- **`Close` while connections are in use.** On Postgres `Close` waits until every connection is back in the pool, so an open transaction, unfinished rows or an open `Listener` blocks it: end them first. The other backends don't wait, and work in progress can finish. A SQLite database that is in memory, encrypted or a vault can't be released meanwhile, so its `Close` returns an error wrapping `gosqlite.org/vfs.ErrInUse`; call it again once that work has ended.
+- **`Close` while connections are in use.** On Postgres `Close` waits until every connection is back in the pool, so an open transaction, unclosed rows or a running `RunPinned` callback blocks it: end them first. An open `Listener` doesn't block it, and goes on until its own `Close`; see [closing the pool](../guides/postgres.md#closing-the-pool). The other backends don't wait, and work in progress can finish. A SQLite database that is in memory, encrypted or a vault can't be released meanwhile, so its `Close` returns an error wrapping `gosqlite.org/vfs.ErrInUse`; call it again once that work has ended.
 
 ### Handled for you
 
