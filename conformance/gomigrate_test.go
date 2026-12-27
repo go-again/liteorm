@@ -361,6 +361,9 @@ func freshBackends(t *testing.T) []liveDB {
 			t.Fatalf("%s doesn't name the database %s", env, name)
 		}
 		drop := "DROP DATABASE IF EXISTS " + fresh
+		if env == "LITEORM_PG_DSN" {
+			drop += " WITH (FORCE)" // a pooler keeps its connections to it
+		}
 		execAll(t, b.db, drop, "CREATE DATABASE "+fresh)
 		t.Cleanup(func() { execAll(t, b.db, drop) })
 		db, err := open(ctx, dsn[:at+1]+fresh+dsn[at+1+len(name):])

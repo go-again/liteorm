@@ -572,12 +572,17 @@ func (m *GoMigrator) inTx(ctx context.Context, db *liteorm.DB, lock bool, fn fun
 	})
 }
 
-// locked runs fn with a handle bound to one connection. held says that the connection
-// holds the migration lock meanwhile, which it can where the dialect has one.
+// locked runs fn with a handle bound to one connection. held says that a connection holds
+// the migration lock meanwhile, which it can where the dialect has one.
 func (m *GoMigrator) locked(ctx context.Context, fn func(db *liteorm.DB, held bool) error) error {
-	return m.db.RunPinned(ctx, func(db *liteorm.DB) error {
+	pooled := false
+	err := m.db.RunPinned(ctx, func(db *liteorm.DB) error {
 		l, held := db.Dialect().(dialect.MigrationLocker)
 		if held {
+			var err error
+			if pooled, err = pinned.Pooled(ctx, db.Querier()); err != nil || pooled {
+				return err
+			}
 			if err := m.whenFree(ctx, func() error { return m.tryLock(ctx, db, false) }); err != nil {
 				return err
 			}
@@ -590,6 +595,43 @@ func (m *GoMigrator) locked(ctx context.Context, fn func(db *liteorm.DB, held bo
 		}
 		return fn(db, held)
 	})
+	if err != nil || !pooled {
+		return err
+	}
+	return m.lockedBeside(ctx, fn)
+}
+
+// lockedBeside is locked behind a pooler of connections. The server's connection that would
+// hold the lock may be another one by the next statement, and one that this program can't
+// get back to can't be unlocked: every runner would wait for it. So a transaction of a
+// second connection holds the lock, which keeps its connection of the server.
+func (m *GoMigrator) lockedBeside(ctx context.Context, fn func(db *liteorm.DB, held bool) error) error {
+	if s, ok := m.db.Stats(); !ok || s.MaxOpenConnections == 1 {
+		return errors.New("behind a connection pooler, a migration without a transaction needs a second connection for the lock: give the GoMigrator a pool of two or more")
+	}
+	var lock *liteorm.BoundTx
+	if err := m.whenFree(ctx, func() error {
+		tx, err := m.db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.IsoReadCommitted})
+		if err != nil {
+			return err
+		}
+		err = m.tryLock(ctx, tx, true)
+		if err == nil {
+			// The server keeps the snapshot of a query until the transaction runs something
+			// else, and CREATE INDEX CONCURRENTLY waits for that. A savepoint has none.
+			_, err = tx.Begin(ctx)
+		}
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return err
+		}
+		lock = tx
+		return nil
+	}); err != nil {
+		return err
+	}
+	defer func() { _ = lock.Rollback(context.WithoutCancel(ctx)) }()
+	return m.db.RunPinned(ctx, func(db *liteorm.DB) error { return fn(db, true) })
 }
 
 // errLockHeld says that another runner holds the migration lock.

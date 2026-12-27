@@ -450,6 +450,31 @@ func (p *pinnedConn) RunOnConn(_ context.Context, fn func(q liteorm.Querier) err
 	return fn(p)
 }
 
+// Pooled reports whether a pooler such as PgBouncer sits between the connection and the
+// server, for pinned.Pooled. The process the server names isn't the one that the login
+// named then, since a pooler makes that up. It can't tell whether the pooler shares its
+// connections by the transaction or by the session.
+func (p *pinnedConn) Pooled(ctx context.Context) (bool, error) {
+	h, ok := p.src.(*heldConn)
+	if !ok {
+		return false, nil
+	}
+	rows, err := h.Query(ctx, "SELECT pg_backend_pid()")
+	if err != nil {
+		return false, withContextError(ctx, normalizeError(err))
+	}
+	pid, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[uint32])
+	if err != nil {
+		return false, withContextError(ctx, normalizeError(err))
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.pc == nil {
+		return false, pinned.ErrReleased
+	}
+	return pid != h.pc.Conn().PgConn().PID(), nil
+}
+
 // Stats maps the pgxpool statistics onto liteorm.PoolStats (satisfying
 // liteorm.StatsProvider), so Postgres exposes pool health like the sql-backed
 // dialects. pgx tracks acquire waits rather than per-reason idle closes, so

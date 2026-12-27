@@ -1,0 +1,159 @@
+package conformance_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	liteorm "liteorm.org"
+	"liteorm.org/dialect/postgres"
+	"liteorm.org/migrate"
+	"liteorm.org/query"
+)
+
+// madeUpKey is a connection to Postgres whose login names a process that isn't the
+// server's, as a pooler does.
+type madeUpKey struct {
+	net.Conn
+	rest bytes.Buffer // read from the server and not by the client
+	done bool
+}
+
+func (c *madeUpKey) Read(p []byte) (int, error) {
+	if c.rest.Len() == 0 {
+		if c.done {
+			return c.Conn.Read(p)
+		}
+		head := make([]byte, 5)
+		if _, err := io.ReadFull(c.Conn, head); err != nil {
+			return 0, err
+		}
+		body := make([]byte, binary.BigEndian.Uint32(head[1:])-4)
+		if _, err := io.ReadFull(c.Conn, body); err != nil {
+			return 0, err
+		}
+		if head[0] == 'K' { // BackendKeyData: the process, then the secret
+			binary.BigEndian.PutUint32(body, 1<<30)
+			c.done = true
+		}
+		c.rest.Write(head)
+		c.rest.Write(body)
+	}
+	return c.rest.Read(p)
+}
+
+// poolerDB opens the Postgres test database as if it were behind a pooler.
+func poolerDB(t *testing.T, conns int32) *liteorm.DB {
+	t.Helper()
+	dsn := os.Getenv("LITEORM_PG_DSN")
+	if dsn == "" {
+		t.Skip("set LITEORM_PG_DSN to run the Postgres pooler scenario")
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ConnConfig.TLSConfig != nil {
+		t.Skip("the login can't be changed under TLS")
+	}
+	cfg.MaxConns = conns
+	dial := cfg.ConnConfig.DialFunc
+	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return &madeUpKey{Conn: c}, nil
+	}
+	db, err := postgres.OpenConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// TestGoMigrationBehindPooler: behind a pooler the lock of a migration without a transaction
+// doesn't belong to the connection that the migration runs on, where the pooler would lose
+// it. Runners take turns all the same, and one that failed leaves no lock.
+func TestGoMigrationBehindPooler(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	db := poolerDB(t, 2)
+	gmClean(t, db)
+	held := func(sess liteorm.Session, where string) int64 {
+		t.Helper()
+		n, err := query.Raw[int64](ctx, sess, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"+where)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n[0]
+	}
+	boom := errors.New("boom")
+	fail := true
+	var calls, busy atomic.Int64
+	migs := []migrate.GoMigration{
+		{Name: "users", Up: gmUsers},
+		{Name: "index", NoTx: true, Up: func(ctx context.Context, db liteorm.Transactor) error {
+			if busy.Add(1) != 1 {
+				t.Error("two runners at once")
+			}
+			defer busy.Add(-1)
+			if all, own := held(db, ""), held(db, " AND pid = pg_backend_pid()"); all != 1 || own != 0 {
+				t.Errorf("%d migration locks, %d of the migration's connection; want 1 and 0", all, own)
+			}
+			if fail {
+				return boom
+			}
+			calls.Add(1)
+			return gmExec("CREATE INDEX CONCURRENTLY gm_users_name ON gm_users (name)")(ctx, db)
+		}},
+	}
+	if _, err := migrate.NewGoMigrator(db).Up(ctx, migs); !errors.Is(err, boom) {
+		t.Fatalf("Up = %v, want the migration's error", err)
+	}
+	if n := held(db, ""); n != 0 {
+		t.Fatalf("%d locks are left after a migration that failed", n)
+	}
+	if _, err := db.ExecContext(ctx, "DELETE FROM go_migrations WHERE name <> 'users'"); err != nil {
+		t.Fatal(err)
+	}
+	fail = false
+	var wg sync.WaitGroup
+	for range 6 { // more than the pool has connections
+		wg.Go(func() {
+			if _, err := migrate.NewGoMigrator(db).Up(ctx, migs); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if calls.Load() != 1 {
+		t.Errorf("the migration ran %d times", calls.Load())
+	}
+
+	// Without a second connection there is nowhere to hold the lock.
+	never := []migrate.GoMigration{{Name: "never", NoTx: true, Up: func(context.Context, liteorm.Transactor) error {
+		t.Error("the migration ran without a lock")
+		return nil
+	}}}
+	if _, err := migrate.NewGoMigrator(poolerDB(t, 1)).Up(ctx, never); err == nil {
+		t.Error("a pool of one connection: no error")
+	}
+	if err := db.RunPinned(ctx, func(p *liteorm.DB) error {
+		_, err := migrate.NewGoMigrator(p).Up(ctx, never)
+		return err
+	}); err == nil {
+		t.Error("a pinned handle: no error")
+	}
+}

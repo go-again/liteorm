@@ -183,3 +183,16 @@ func Unwrap(q liteorm.Querier) liteorm.Querier {
 		q = w.Inner()
 	}
 }
+
+// Pooled reports whether a pooler sits between the pinned connection q and the server, so
+// that statements on q may run on several connections of the server. A backend that can tell
+// has a method Pooled; false is also the answer of one that can't.
+func Pooled(ctx context.Context, q liteorm.Querier) (bool, error) {
+	p, ok := q.(interface {
+		Pooled(ctx context.Context) (bool, error)
+	})
+	if !ok {
+		return false, nil
+	}
+	return p.Pooled(ctx)
+}
