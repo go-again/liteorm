@@ -41,7 +41,7 @@ func TestZeroRawSQLPredicates(t *testing.T) {
 		}
 	})
 
-	t.Run("Inc and PluckExpr", func(t *testing.T) {
+	t.Run("Inc and PluckRaw", func(t *testing.T) {
 		u := &User{Name: "zrs-counter", Age: 5}
 		if err := users.Create(ctx, u); err != nil {
 			t.Fatal(err)
@@ -58,7 +58,7 @@ func TestZeroRawSQLPredicates(t *testing.T) {
 		if got.Age != 7 {
 			t.Errorf("Age after two Inc = %d, want 7", got.Age)
 		}
-		max, err := query.PluckExprFirst[User, int64](ctx,
+		max, err := query.PluckRawFirst[User, int64](ctx,
 			query.Select[User](DB).Filter(query.Col[string]("name").HasPrefix("zrs-counter")), "MAX(age)")
 		if err != nil {
 			t.Fatal(err)
@@ -68,7 +68,7 @@ func TestZeroRawSQLPredicates(t *testing.T) {
 		}
 	})
 
-	t.Run("ExistsSubquery correlated projection", func(t *testing.T) {
+	t.Run("ExistsAs correlated projection", func(t *testing.T) {
 		yes := &User{Name: "zrs-acct-yes"}
 		no := &User{Name: "zrs-acct-no"}
 		if err := users.Create(ctx, yes); err != nil {
@@ -81,9 +81,9 @@ func TestZeroRawSQLPredicates(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		hasAccount := query.ExistsSubquery("has_account",
-			query.Select[Account](DB).Filter(
-				query.Col[int64]("user_id").EqCol(query.Col[int64]("id").Of("users"))))
+		hasAccount := query.ExistsAs(query.Select[Account](DB).Filter(
+			query.Col[int64]("user_id").EqCol(query.Col[int64]("id").Of("users"))),
+			"has_account")
 
 		type row struct {
 			ID         int64
@@ -91,13 +91,13 @@ func TestZeroRawSQLPredicates(t *testing.T) {
 			HasAccount bool
 		}
 		rows, err := query.Into[User, row](ctx,
-			query.Select[User](DB).Filter(query.Col[int64]("id").In(yes.ID, no.ID)).OrderBy(query.OrderExpr("id")),
+			query.Select[User](DB).Filter(query.Col[int64]("id").In(yes.ID, no.ID)).OrderBy(query.RawOrderTerm("id")),
 			query.Name("id"), query.Name("name"), hasAccount)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(rows) != 2 || !rows[0].HasAccount || rows[1].HasAccount {
-			t.Errorf("ExistsSubquery rows = %+v, want yes=true no=false", rows)
+			t.Errorf("ExistsAs rows = %+v, want yes=true no=false", rows)
 		}
 	})
 }

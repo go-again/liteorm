@@ -36,7 +36,7 @@ func vwBranch(ctx context.Context, r *Repo[vwDoc], n int) (string, error) {
 	id := query.Col[int64]("id")
 	v := r.Where(fmt.Sprintf("a%d", n)).Filter(id.Eq(int64(n))).
 		Scopes(func(b *query.SelectBuilder[vwDoc]) *query.SelectBuilder[vwDoc] { return b.Where(fmt.Sprintf("s%d", n)) }).
-		OrderBy(query.OrderExpr(fmt.Sprintf("o%d", n))).Limit(n).Offset(n)
+		OrderBy(query.RawOrderTerm(fmt.Sprintf("o%d", n))).Limit(n).Offset(n)
 	if n%2 == 0 {
 		v = v.IncludeDeleted()
 	}
@@ -121,7 +121,7 @@ func panicOf(run func()) (msg string) {
 func TestZeroRepo(t *testing.T) {
 	ctx := t.Context()
 	var repo Repo[vwDoc]
-	view := (&Repo[vwDoc]{}).Where("x").OrderBy(query.OrderExpr("x")).Limit(1).Select("Name").Omit("Body").
+	view := (&Repo[vwDoc]{}).Where("x").OrderBy(query.RawOrderTerm("x")).Limit(1).Select("Name").Omit("Body").
 		Preload("Notes").IncludeDeleted().Scopes()
 	if err := repo.CreateInBatches(ctx, nil, 0); err != nil {
 		t.Errorf("CreateInBatches of nothing: %v", err)

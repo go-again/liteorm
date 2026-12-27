@@ -44,7 +44,7 @@ func TestNullKeyRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 			codes := func() *query.SelectBuilder[nkCode] { return query.Select[nkCode](b.db) }
-			_, err := query.InsertFrom[nkPair](b.db, codes()).Set(name.ToExpr("?", name), query.Col[string]("region").To("x")).Exec(ctx)
+			_, err := query.InsertFrom[nkPair](b.db, codes()).Set(name.ToRaw("?", name), query.Col[string]("region").To("x")).Exec(ctx)
 			if !errors.Is(err, liteorm.ErrNotNull) {
 				t.Errorf("a key of two columns, one left out: %v, want ErrNotNull", err)
 			}

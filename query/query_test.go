@@ -171,7 +171,7 @@ func TestJoinsUnionSubquery(t *testing.T) {
 	t.Run("union renumbers placeholders across arms", func(t *testing.T) {
 		a := Select[tuser](pg).Filter(Col[int]("age").Lt(18))
 		b := Select[tuser](pg).Filter(Col[int]("age").Gt(65))
-		q, args, err := a.Union(b).OrderBy(OrderExpr("name")).buildSQL()
+		q, args, err := a.Union(b).OrderBy(RawOrderTerm("name")).buildSQL()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -199,7 +199,7 @@ func TestJoinsUnionSubquery(t *testing.T) {
 	t.Run("IN subquery", func(t *testing.T) {
 		// users whose id is in (select author_id from docs where ...)
 		sub := Select[tdoc](pg).Project("id").Filter(Col[string]("data").Eq("x"))
-		q, args, err := Select[tuser](pg).Filter(Col[int64]("id").InQuery(sub)).buildSQL()
+		q, args, err := Select[tuser](pg).Filter(Col[int64]("id").InSubquery(sub)).buildSQL()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -230,7 +230,7 @@ func TestJoinsUnionSubquery(t *testing.T) {
 
 	t.Run("subquery column error surfaces", func(t *testing.T) {
 		sub := Select[tdoc](sess).Project("id").Filter(Col[int]("nope").Eq(1))
-		_, _, err := Select[tuser](sess).Filter(Col[int64]("id").InQuery(sub)).buildSQL()
+		_, _, err := Select[tuser](sess).Filter(Col[int64]("id").InSubquery(sub)).buildSQL()
 		if err == nil {
 			t.Fatal("invalid column in subquery should error")
 		}

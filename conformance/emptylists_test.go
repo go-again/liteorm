@@ -33,7 +33,7 @@ func TestListWithoutRows(t *testing.T) {
 		"All of a set":    func(s liteorm.Session) (any, error) { return sel(s).Union(sel(s)).All(ctx) },
 		"Into":            func(s liteorm.Session) (any, error) { return query.Into[elItem, elItem](ctx, sel(s), name.Expr()) },
 		"Pluck":           func(s liteorm.Session) (any, error) { return query.Pluck(ctx, sel(s), name) },
-		"PluckExpr":       func(s liteorm.Session) (any, error) { return query.PluckExpr[elItem, string](ctx, sel(s), "name") },
+		"PluckRaw":        func(s liteorm.Session) (any, error) { return query.PluckRaw[elItem, string](ctx, sel(s), "name") },
 		"Raw":             func(s liteorm.Session) (any, error) { return query.Raw[elItem](ctx, s, all) },
 		"Raw of a scalar": func(s liteorm.Session) (any, error) { return query.Raw[string](ctx, s, scalar) },
 		"RawWithMarkers": func(s liteorm.Session) (any, error) {

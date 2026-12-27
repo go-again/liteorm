@@ -87,7 +87,7 @@ func (r *Repo[T]) Filter(preds ...query.Predicate) *Repo[T] {
 
 // OrderBy returns a Repo view with ORDER BY terms for its reads, in call order: a typed
 // column with query.Asc or query.Desc (validated against the model and quoted by the
-// dialect) or a raw fragment with query.OrderExpr (emitted verbatim). A typed
+// dialect) or a raw fragment with query.RawOrderTerm (emitted verbatim). A typed
 // term puts NULLs first ascending and last descending on every backend (see
 // query.OrderTerm). Get and GetByKeys ignore the order, and a write by key refuses it
 // (see Where).
@@ -314,7 +314,7 @@ func (r *repoCore) findInBatches(ctx context.Context, batchSize int, fn func(bat
 			q = q.Offset(offset)
 		}
 		out := reflect.New(reflect.SliceOf(r.model))
-		if err := all(ctx, q.OrderBy(query.OrderExpr(pkExpr+" ASC")).Limit(n), out.Interface()); err != nil {
+		if err := all(ctx, q.OrderBy(query.RawOrderTerm(pkExpr+" ASC")).Limit(n), out.Interface()); err != nil {
 			return err
 		}
 		batch := out.Elem()

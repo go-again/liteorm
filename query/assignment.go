@@ -17,7 +17,7 @@ import (
 // the update an upsert makes on a conflict, for OnConflictSpec.Set, or of the rows
 // that InsertFrom inserts. Build
 // it from a typed column, Col or a generated one: To sets a value, ToNull sets
-// NULL, ToExpr sets an SQL expression, and Inc and Dec change a number in place.
+// NULL, ToRaw sets an SQL expression, and Inc and Dec change a number in place.
 //
 // The column is validated against the model when the statement is built, unless
 // it is Unvalidated, and so is its value type (see Column). A column qualified
@@ -27,7 +27,7 @@ type Assignment struct {
 	kind assignKind
 	typ  reflect.Type // the column token's V
 	val  any          // the value of To, Inc and Dec
-	sql  string       // the expression of ToExpr
+	sql  string       // the expression of ToRaw
 	args []any
 }
 
@@ -53,29 +53,29 @@ func (c Column[V]) To(v V) Assignment { return c.assign(assignValue, v) }
 // pointer, a slice, a map or a type that scans NULL itself, such as the sql.Null types. A
 // field of any other type takes NULL when its column isn't notnull and either the handle
 // has liteorm.WithNullAsZero, which reads it as the zero value, or the field is tagged
-// default:null, by which an insert of orm stores NULL for its zero value. ToExpr("NULL") assigns it whatever
+// default:null, by which an insert of orm stores NULL for its zero value. ToRaw("NULL") assigns it whatever
 // the field is.
 func (c Column[V]) ToNull() Assignment { return c.assign(assignNull, nil) }
 
-// ToExpr assigns the raw SQL expression sql, whose "?" markers bind args:
-// ToExpr("price * ?", 1.1), or, with UpdateBuilder.From, ToExpr("src.price").
+// ToRaw assigns the raw SQL expression sql, whose "?" markers bind args:
+// ToRaw("price * ?", 1.1), or, with UpdateBuilder.From, ToRaw("src.price").
 // The expression and args are used as written: no codec applies and no type is
 // checked.
 //
 // A column among args is written into the expression as its name instead of being
-// bound: Col[int64]("total").ToExpr("? * ?", qty, price), where qty and price are
+// bound: Col[int64]("total").ToRaw("? * ?", qty, price), where qty and price are
 // columns. It is the value of the row before the statement, on every backend and
 // whatever the order of the assignments. In an upsert, Column.Proposed is the value
 // the insert would have stored:
 //
-//	hits.ToExpr("? + ?", hits, hits.Proposed())
+//	hits.ToRaw("? + ?", hits, hits.Proposed())
 //
 // In an insert from a query (InsertFrom) a column is one of the query's row.
 //
 // Name the columns of an upsert's expression this way. In the text itself a bare
 // name is ambiguous on some backends, and MySQL and MariaDB read there the new value
 // of a column that an earlier assignment has set.
-func (c Column[V]) ToExpr(sql string, args ...any) Assignment {
+func (c Column[V]) ToRaw(sql string, args ...any) Assignment {
 	a := c.assign(assignExpr, nil)
 	a.sql, a.args = sql, args
 	return a
@@ -90,7 +90,7 @@ func (c Column[V]) Inc(by V) Assignment { return c.assign(assignInc, by) }
 func (c Column[V]) Dec(by V) Assignment { return c.assign(assignDec, by) }
 
 // ProposedColumn is a column of the row an upsert would have inserted, had it not
-// met an existing one. Build it with Column.Proposed and pass it to Column.ToExpr in
+// met an existing one. Build it with Column.Proposed and pass it to Column.ToRaw in
 // an assignment of OnConflictSpec.Set, or to a RawPredicate in OnConflictSpec.Filter.
 // Anywhere else it is an error.
 type ProposedColumn struct{ col colRef }
@@ -99,7 +99,7 @@ type ProposedColumn struct{ col colRef }
 // OnConflictSpec.Set and OnConflictSpec.Filter, the column itself is the value of the
 // existing row:
 //
-//	hits.ToExpr("? + ?", hits, hits.Proposed())
+//	hits.ToRaw("? + ?", hits, hits.Proposed())
 //	query.RawPredicate("? < ?", version, version.Proposed())
 //
 // To store the proposed value as it is, name the column in OnConflictSpec.DoUpdate.
@@ -192,7 +192,7 @@ func clause(a *Assignment, table string, fields scan.Fields, sess liteorm.Sessio
 		set.Arg, err = nullArg(a, f, ok, table, sess)
 	case assignExpr:
 		if a.sql == "" {
-			return set, fmt.Errorf("query: ToExpr on column %q of table %q has no expression", a.col.name, table)
+			return set, fmt.Errorf("query: ToRaw on column %q of table %q has no expression", a.col.name, table)
 		}
 		set.SQL = a.sql
 		set.Args, err = exprArgs(a.args, table, fields)

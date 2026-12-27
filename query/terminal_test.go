@@ -57,13 +57,15 @@ func TestTerminalsLeaveBuilderUnchanged(t *testing.T) {
 			}
 			return nil
 		},
-		"Count":     func(b *SelectBuilder[tuser]) error { _, err := b.Count(ctx); return err },
-		"Exists":    func(b *SelectBuilder[tuser]) error { _, err := b.Exists(ctx); return err },
-		"Pluck":     func(b *SelectBuilder[tuser]) error { _, err := Pluck(ctx, b, age); return err },
-		"PluckExpr": func(b *SelectBuilder[tuser]) error { _, err := PluckExpr[tuser, int](ctx, b, "age"); return err },
-		"PluckExprFirst": func(b *SelectBuilder[tuser]) error {
-			_, err := PluckExprFirst[tuser, int](ctx, b, "age")
-			return err
+		"Count":    func(b *SelectBuilder[tuser]) error { _, err := b.Count(ctx); return err },
+		"Exists":   func(b *SelectBuilder[tuser]) error { _, err := b.Exists(ctx); return err },
+		"Pluck":    func(b *SelectBuilder[tuser]) error { _, err := Pluck(ctx, b, age); return err },
+		"PluckRaw": func(b *SelectBuilder[tuser]) error { _, err := PluckRaw[tuser, int](ctx, b, "age"); return err },
+		"PluckRawFirst": func(b *SelectBuilder[tuser]) error {
+			if _, err := PluckRawFirst[tuser, int](ctx, b, "age"); !errors.Is(err, liteorm.ErrNoRows) {
+				return err
+			}
+			return nil
 		},
 		"Into": func(b *SelectBuilder[tuser]) error {
 			type agg struct{ S int }
@@ -144,8 +146,8 @@ func TestTerminalStatements(t *testing.T) {
 		}, `SELECT max(age)` + where + ` GROUP BY age LIMIT 1`, true},
 		{"Pluck", scalar(int64(4)), func(b *SelectBuilder[tuser]) (any, error) { return Pluck(ctx, b, age) },
 			`SELECT "age"` + where + tail, []int{4}},
-		{"PluckExpr", scalar(int64(9)), func(b *SelectBuilder[tuser]) (any, error) {
-			return PluckExpr[tuser, int](ctx, b, "age + ?", 1)
+		{"PluckRaw", scalar(int64(9)), func(b *SelectBuilder[tuser]) (any, error) {
+			return PluckRaw[tuser, int](ctx, b, "age + ?", 1)
 		}, `SELECT age + $1 FROM "users" WHERE (name <> $2) AND "age" > $3` + tail, []int{9}},
 		{"Into", scalar(int64(11)), func(b *SelectBuilder[tuser]) (any, error) {
 			type agg struct{ V int }
@@ -179,7 +181,7 @@ func TestTerminalStatements(t *testing.T) {
 			t.Errorf("%s = %#v, want %#v", c.name, got, c.result)
 		}
 		wantArgs := []any{"x", 1}
-		if c.name == "PluckExpr" {
+		if c.name == "PluckRaw" {
 			wantArgs = []any{1, "x", 1}
 		}
 		if len(fs.args) == 1 && !reflect.DeepEqual(fs.args[0], wantArgs) {

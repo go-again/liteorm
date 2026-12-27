@@ -26,7 +26,7 @@ It complements the scenario-style `conformance` suite next door: that one proves
 | `joins_test.go` | inner and left joins across tables with cross-table projection |
 | `pagination_test.go` | keyset ("cursor") pagination and classic limit/offset |
 | `iterate_test.go` | lazy row streaming via `iter.Seq2` (range-over-func), early break |
-| `expressions_test.go` | atomic updates with `Set` and `ToExpr`, `Inc` or `Dec` (increment/decrement, computed bulk update) |
+| `expressions_test.go` | atomic updates with `Set` and `ToRaw`, `Inc` or `Dec` (increment/decrement, computed bulk update) |
 | `customtypes_test.go` | custom scalar types (`driver.Valuer`/`sql.Scanner`): CSV and JSON columns |
 | `hooks_test.go` | `Before*`/`After*` lifecycle hooks |
 | `transaction_test.go` | commit / rollback, nested savepoints, orm↔query interop on one transaction |

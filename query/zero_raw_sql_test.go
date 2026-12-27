@@ -9,14 +9,14 @@ import (
 )
 
 // Tests for the typed predicates and expressions that replace raw Where/Set/RawExpr
-// fragments: Match, HasPrefix/HasSuffix/Contains, EqCol, ExistsSubquery, and
+// fragments: Match, HasPrefix/HasSuffix/Contains, EqCol, ExistsAs, and
 // Update.Inc/Dec.
 
 func TestMatchPredicate(t *testing.T) {
 	lite := mockSession{d: sqlgen.SQLite}
 	pg := mockSession{d: sqlgen.Postgres}
 
-	q, args, err := Select[tuser](lite).Filter(Match("name", "rocket")).buildSQL()
+	q, args, err := Select[tuser](lite).Filter(Match(Col[string]("name"), "rocket")).buildSQL()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,10 +28,10 @@ func TestMatchPredicate(t *testing.T) {
 	}
 
 	// MATCH is SQLite-only — the feature gate rejects it elsewhere, even nested.
-	if _, _, err := Select[tuser](pg).Filter(Match("name", "x")).buildSQL(); err == nil {
+	if _, _, err := Select[tuser](pg).Filter(Match(Col[string]("name"), "x")).buildSQL(); err == nil {
 		t.Error("Match on postgres should be rejected by the feature gate")
 	}
-	if _, _, err := Select[tuser](pg).Filter(And(Col[int64]("id").Gt(0), Match("name", "x"))).buildSQL(); err == nil {
+	if _, _, err := Select[tuser](pg).Filter(And(Col[int64]("id").Gt(0), Match(Col[string]("name"), "x"))).buildSQL(); err == nil {
 		t.Error("nested Match on postgres should still be rejected")
 	}
 }
@@ -75,10 +75,10 @@ func TestEqColPredicate(t *testing.T) {
 	}
 }
 
-func TestExistsSubqueryRender(t *testing.T) {
+func TestExistsAsRender(t *testing.T) {
 	lite := mockSession{d: sqlgen.SQLite}
-	f := ExistsSubquery("has_order",
-		Select[tuser](lite).Filter(Col[int64]("id").EqCol(Col[int64]("id").Of("u"))))
+	f := ExistsAs(Select[tuser](lite).Filter(Col[int64]("id").EqCol(Col[int64]("id").Of("u"))),
+		"has_order")
 	if f.err != nil {
 		t.Fatalf("construction error: %v", f.err)
 	}
@@ -156,10 +156,10 @@ func TestUnvalidatedColumn(t *testing.T) {
 
 	// Subquery membership.
 	sub := Select[tdoc](lite).Project("id")
-	if q, _, err := Select[tuser](lite).Filter(scope.InQuery(sub)).buildSQL(); err != nil {
-		t.Errorf("InQuery on an unvalidated column rejected: %v", err)
+	if q, _, err := Select[tuser](lite).Filter(scope.InSubquery(sub)).buildSQL(); err != nil {
+		t.Errorf("InSubquery on an unvalidated column rejected: %v", err)
 	} else if !strings.Contains(q, `WHERE "scope" IN (SELECT id FROM "docs")`) {
-		t.Errorf("InQuery render: %s", q)
+		t.Errorf("InSubquery render: %s", q)
 	}
 }
 

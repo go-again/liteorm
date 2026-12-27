@@ -80,7 +80,7 @@ func checkRefused[T any](t *testing.T, want string) {
 		"Update":       func() error { _, err := Update[T](f).Set(id.To(1)).Filter(id.Eq(2)).Exec(ctx); return err },
 		"Delete":       func() error { _, err := Delete[T](f).Filter(id.Eq(2)).Exec(ctx); return err },
 		"InsertFrom": func() error {
-			_, err := InsertFrom[T](f, Select[tuser](f)).Set(Col[string]("name").ToExpr("?", id)).Exec(ctx)
+			_, err := InsertFrom[T](f, Select[tuser](f)).Set(Col[string]("name").ToRaw("?", id)).Exec(ctx)
 			return err
 		},
 	} {

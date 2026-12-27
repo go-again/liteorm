@@ -179,24 +179,24 @@ func TestSubqueryBuildErrorsAllBackends(t *testing.T) {
 			check("Exists", err)
 			_, err = query.Select[qpItem](b.db).Filter(query.NotExists(typo())).All(ctx)
 			check("NotExists", err)
-			_, err = query.Select[qpItem](b.db).Filter(query.Col[int64]("id").InQuery(typo())).All(ctx)
-			check("InQuery", err)
+			_, err = query.Select[qpItem](b.db).Filter(query.Col[int64]("id").InSubquery(typo())).All(ctx)
+			check("InSubquery", err)
 			_, err = query.Select[qpItem](b.db).Filter(query.Not(query.Or(query.Col[int64]("id").Eq(1), query.Exists(typo())))).All(ctx)
 			check("Exists nested in Not(Or)", err)
-			_, err = query.Delete[qpItem](b.db).Filter(query.Col[int64]("id").InQuery(typo())).Exec(ctx)
-			check("Delete InQuery", err)
+			_, err = query.Delete[qpItem](b.db).Filter(query.Col[int64]("id").InSubquery(typo())).Exec(ctx)
+			check("Delete InSubquery", err)
 			nested := query.Select[qpItem](b.db).Project("id").Filter(query.Exists(typo()))
-			_, err = query.Select[qpItem](b.db).Filter(query.Col[int64]("id").InQuery(nested)).All(ctx)
-			check("InQuery of a subquery with a bad Exists", err)
+			_, err = query.Select[qpItem](b.db).Filter(query.Col[int64]("id").InSubquery(nested)).All(ctx)
+			check("InSubquery of a subquery with a bad Exists", err)
 			type row struct {
 				ID  int64
 				Has bool
 				N   int64
 			}
-			_, err = query.Into[qpItem, row](ctx, query.Select[qpItem](b.db), query.Name("id"), query.ExistsSubquery("has", typo()))
-			check("ExistsSubquery", err)
-			_, err = query.Into[qpItem, row](ctx, query.Select[qpItem](b.db), query.Name("id"), query.ScalarSubquery("n", typo()))
-			check("ScalarSubquery", err)
+			_, err = query.Into[qpItem, row](ctx, query.Select[qpItem](b.db), query.Name("id"), query.ExistsAs(typo(), "has"))
+			check("ExistsAs", err)
+			_, err = query.Into[qpItem, row](ctx, query.Select[qpItem](b.db), query.Name("id"), query.SubqueryAs(typo(), "n"))
+			check("SubqueryAs", err)
 			_, err = query.Select[qpItem](b.db).WithCTE("c", typo()).From("c").All(ctx)
 			check("With", err)
 			if c := qpCount(t, b.db); c != 5 {
@@ -252,7 +252,7 @@ func TestCompoundArmsAndCountAllBackends(t *testing.T) {
 				"Limit":   base().Limit(1),
 				"Offset":  base().Offset(1),
 				"Order":   base().OrderBy(query.Asc(query.Col[int64]("id"))),
-				"OrderBy": base().OrderBy(query.OrderExpr("id")),
+				"OrderBy": base().OrderBy(query.RawOrderTerm("id")),
 				"With":    base().WithCTE("c", base()).From("c"),
 			} {
 				_, err := base().Union(arm).All(ctx)

@@ -35,8 +35,8 @@ type insertFromCore struct {
 //	n, err := query.InsertFrom[Work](tx, query.Select[Network](tx).Filter(active.Eq(true))).
 //		Set(
 //			kind.To("network"),                             // a value
-//			resourceID.ToExpr("?", query.Col[int64]("id")), // a column of the source
-//			due.ToExpr("now()"),                            // an expression of the database
+//			resourceID.ToRaw("?", query.Col[int64]("id")), // a column of the source
+//			due.ToRaw("now()"),                            // an expression of the database
 //			seq.To(0),
 //		).
 //		OnConflict(query.OnConflict("kind", "resource_id").DoNothing()).
@@ -48,7 +48,7 @@ type insertFromCore struct {
 //
 // Each assignment names the column of T it writes. To stores a value as an insert of a T
 // stores the field, with its codec, and To and ToNull refuse a NULL that UpdateBuilder.Set
-// refuses. ToExpr is an expression over a row of the source, or an aggregate as in any
+// refuses. ToRaw is an expression over a row of the source, or an aggregate as in any
 // query. A column among its arguments is one of the source, whatever T's columns are called:
 // checked against the source's model, as in SelectBuilder.Where, and written with the name
 // of its table or alias. In the text of the expression a name is sent as it is. These are
@@ -241,7 +241,7 @@ func (b *insertFromCore) value(a *Assignment, table string, creatable []string, 
 		return fail("cannot change column %q with Inc or Dec: a new row has no value to change", a.col.name)
 	case assignExpr:
 		if strings.TrimSpace(a.sql) == "" {
-			return v, fmt.Errorf("query: ToExpr on column %q of table %q has no expression", a.col.name, table)
+			return v, fmt.Errorf("query: ToRaw on column %q of table %q has no expression", a.col.name, table)
 		}
 		v.SQL, v.Args, err = src.expr(a.sql, a.args)
 	default:

@@ -70,7 +70,7 @@ To store something other than the proposed value, chain `.Set(...)` with the [as
 hits := query.Col[int64]("hits")
 err := repo.Upsert(ctx, &hour, query.OnConflict("day", "page").
 	DoUpdate("seen_at").                              // the proposed value
-	Set(hits.ToExpr("? + ?", hits, hits.Proposed()))) // the existing one plus the proposed one
+	Set(hits.ToRaw("? + ?", hits, hits.Proposed()))) // the existing one plus the proposed one
 ```
 
 Only the columns that `Set` and `DoUpdate` name change; naming one in both is an error, and so is assigning a column that updates don't write, by its permissions or as a key the database assigns. `Set` takes such a column when it is `Unvalidated`. `Inc` and `Dec` change the existing value by a fixed number. Pass the columns of an expression as arguments rather than writing their names into the text: a bare name is ambiguous on Postgres, and MySQL reads there the new value of a column set earlier in the list.
@@ -137,7 +137,7 @@ A conflict column must be among the columns the upsert writes. One it leaves out
 `UpsertMany(ctx, vs, oc)` upserts a slice with multi-row statements, chunked as [`InsertMany`](#bulk-insert) chunks them and all or nothing in the same way. With `.DoNothing()` it is a bulk insert that skips the rows that exist; `InsertManyIfAbsent` also counts those it stores. It reads no primary keys back. No two rows of the slice may have the same values in the conflict columns: Postgres refuses to update a row twice in one statement and SQL Server to insert or update it twice, while SQLite and MySQL take such rows in turn. Add them up first:
 
 ```go
-err := repo.UpsertMany(ctx, hours, query.OnConflict("day", "page").Set(hits.ToExpr("? + ?", hits, hits.Proposed())))
+err := repo.UpsertMany(ctx, hours, query.OnConflict("day", "page").Set(hits.ToRaw("? + ?", hits, hits.Proposed())))
 ```
 
 ## Multi-row UPDATE and DELETE
@@ -161,7 +161,7 @@ An assignment comes from the same typed column token as a predicate, and one `Se
 | --- | --- |
 | `.To(v)` | the value `v`, of the column's `V`; a field with a [codec](field-codecs.md) stores it encoded, exactly as an insert does |
 | `.ToNull()` | NULL |
-| `.ToExpr("price * ?", 1.1)` | a raw SQL expression with `?` markers; neither the expression nor its arguments are checked. A column token as an argument, `total.ToExpr("? * ?", qty, price)`, is written as the column's quoted name and checked against the model |
+| `.ToRaw("price * ?", 1.1)` | a raw SQL expression with `?` markers; neither the expression nor its arguments are checked. A column token as an argument, `total.ToRaw("? * ?", qty, price)`, is written as the column's quoted name and checked against the model |
 | `.Inc(n)` / `.Dec(n)` | its value plus or minus `n`, computed in the database, so concurrent updates don't lose one another's change |
 
 ```go
@@ -176,13 +176,13 @@ _, err := query.Update[Product](db).
 
 Each assignment is checked against the model before any SQL runs: the column must be one that updates write, `V` must [fit the field's type](query-reading.md#the-value-type), `Inc` and `Dec` need a numeric field, and `ToNull` needs one that can hold NULL (a pointer, a `sql.Null*` or other `sql.Scanner` type, a slice, a map) and isn't in the primary key. `To` with a nil pointer or an invalid `sql.Null` follows the same rule.
 
-A plain field, a `string` or a `time.Time`, takes `ToNull` in two cases, unless its column is `notnull`: on a handle with [`WithNullAsZero`](../reference/configuration.md#withnullaszero), which reads the NULL as the zero value, and when it is tagged [`default:null`](declaring-models.md#zero-values-and-defaults), so that an insert stores NULL in the column too. In any other case the model couldn't read the row back; `ToExpr("NULL")` writes the NULL anyway.
+A plain field, a `string` or a `time.Time`, takes `ToNull` in two cases, unless its column is `notnull`: on a handle with [`WithNullAsZero`](../reference/configuration.md#withnullaszero), which reads the NULL as the zero value, and when it is tagged [`default:null`](declaring-models.md#zero-values-and-defaults), so that an insert stores NULL in the column too. In any other case the model couldn't read the row back; `ToRaw("NULL")` writes the NULL anyway.
 
 A primary key, and a field whose [permissions](declaring-models.md#read-and-write-permissions) exclude updates, are refused, so a multi-row update writes no column that `Repo.Update` wouldn't. To change one on purpose, such as a natural key, name it [`Unvalidated`](query-reading.md#waiving-column-validation): `query.Col[string]("code").Unvalidated().To("new")`. That skips every check of the column, and its field's codec too.
 
-A column passed to `ToExpr` as an argument, and the one `Inc` and `Dec` change, is the value from before the statement, whatever the order of the assignments. MySQL and MariaDB run them one after another, so there LiteORM puts an expression that reads a column before the assignment of that column; two assignments that read each other's column, a swap, are an error matching `liteorm.ErrUnsupported` there. In the text of an expression a name means what the backend takes it for.
+A column passed to `ToRaw` as an argument, and the one `Inc` and `Dec` change, is the value from before the statement, whatever the order of the assignments. MySQL and MariaDB run them one after another, so there LiteORM puts an expression that reads a column before the assignment of that column; two assignments that read each other's column, a swap, are an error matching `liteorm.ErrUnsupported` there. In the text of an expression a name means what the backend takes it for.
 
-For a correlated DELETE, scope it with a subquery predicate (`InQuery` / `Exists`) — portable across every dialect. See [joins & subqueries](query-joins.md).
+For a correlated DELETE, scope it with a subquery predicate (`InSubquery` / `Exists`) — portable across every dialect. See [joins & subqueries](query-joins.md).
 
 ## INSERT … SELECT
 
@@ -200,8 +200,8 @@ var (
 n, err := query.InsertFrom[Work](tx, query.Select[Network](tx).Filter(query.Col[bool]("active").Eq(true))).
 	Set(
 		kind.To("network"),             // a value
-		resourceID.ToExpr("?", id),     // a column of the source
-		dueAt.ToExpr("now()"),          // an expression of the database
+		resourceID.ToRaw("?", id),     // a column of the source
+		dueAt.ToRaw("now()"),          // an expression of the database
 		seq.To(0),
 	).
 	OnConflict(query.OnConflict("kind", "resource_id").DoNothing()).
@@ -217,7 +217,7 @@ ON CONFLICT ("kind", "resource_id") DO NOTHING
 `Set` takes the assignments of an update, and each names the column it fills, so nothing depends on the order of a column list:
 
 - `To(v)` stores a value as an insert of a `T` stores the field, with its [codec](field-codecs.md). `To` and `ToNull` refuse a NULL that the model couldn't read, as in an update.
-- `ToExpr` is an expression over a row of the source. Pass the source's columns as arguments: they are checked against the source's model and written with the name of its table or alias. A name in the text is sent as it is. With `GroupBy` on the source an aggregate works too: `total.ToExpr("sum(?)", amount)`.
+- `ToRaw` is an expression over a row of the source. Pass the source's columns as arguments: they are checked against the source's model and written with the name of its table or alias. A name in the text is sent as it is. With `GroupBy` on the source an aggregate works too: `total.ToRaw("sum(?)", amount)`.
 - `Inc` and `Dec` are an error, since a new row has no value to change.
 
 An unknown column, one named twice, and one that an insert doesn't write are errors before anything runs. The last kind is a field that isn't creatable and a key the database assigns; tag such a key [`omitzero`](conventions.md#setting-the-key-of-a-new-row) to copy keys, or name the column `Unvalidated`.
@@ -227,7 +227,7 @@ An unknown column, one named twice, and one that an insert doesn't write are err
 **The source** can have filters, joins, groups, order, limit, common table expressions, a `FromSubquery` and [set operations](query-advanced.md), and it can read the table of `T` itself. It is built for the session you give `InsertFrom`. A few things differ from running it as a query of its own:
 
 - The assignments replace its select list, so `Project` has no effect.
-- `Distinct` and `DistinctOn` apply to the assigned values: `Select[Post](db).Distinct()` with `name.ToExpr("?", tag)` inserts each tag once. Give a fixed value with `To(5)` there: `ToExpr("?", 5)` is a type error on Postgres.
+- `Distinct` and `DistinctOn` apply to the assigned values: `Select[Post](db).Distinct()` with `name.ToRaw("?", tag)` inserts each tag once. Give a fixed value with `To(5)` there: `ToRaw("?", 5)` is a type error on Postgres.
 - With `Union`, `Intersect` or `Except` the arms keep their select lists, and the assignments read the columns of the result.
 - As in every `Select`, soft-deleted rows are among the rows. Add `Filter(deletedAt.IsNull())` to leave them out.
 
@@ -239,7 +239,7 @@ An unknown column, one named twice, and one that an insert doesn't write are err
 total, day := query.Col[int64]("total"), query.Col[string]("day")
 
 n, err := query.InsertFrom[DailyTotal](db, query.Select[Sale](db).Filter(day.Eq(today)).GroupBy(day.Expr())).
-	Set(day.ToExpr("?", day), total.ToExpr("sum(?)", query.Col[int64]("amount"))).
+	Set(day.ToRaw("?", day), total.ToRaw("sum(?)", query.Col[int64]("amount"))).
 	OnConflict(query.OnConflict("day").DoUpdate("total")).
 	Exec(ctx) // rows inserted or updated
 ```
@@ -271,12 +271,12 @@ A typed column that is qualified with `T`'s own table, such as a generated `Even
 
 ## UPDATE … FROM
 
-`From(source)` adds a correlated `UPDATE … FROM` — set columns from another table (or a `VALUES` list), which is also how you set many rows to *different* values in one statement. `ToExpr` assigns a raw expression rather than a bound value. Gated by `FeatUpdateFrom` (Postgres / SQLite / SQL Server; MySQL, which uses `UPDATE … JOIN`, raises a clear build error):
+`From(source)` adds a correlated `UPDATE … FROM` — set columns from another table (or a `VALUES` list), which is also how you set many rows to *different* values in one statement. `ToRaw` assigns a raw expression rather than a bound value. Gated by `FeatUpdateFrom` (Postgres / SQLite / SQL Server; MySQL, which uses `UPDATE … JOIN`, raises a clear build error):
 
 ```go
 // age += adjustments.delta, joined per row
 _, err := query.Update[Person](db).
-	Set(query.Col[int]("age").ToExpr("age + adj.delta")).
+	Set(query.Col[int]("age").ToRaw("age + adj.delta")).
 	From("adjustments AS adj").
 	Where("people.id = adj.person_id").
 	Exec(ctx)
@@ -288,7 +288,7 @@ _, err := query.Update[Person](db).
 
 ```go
 restocked, err := query.Update[Product](db).
-	Set(query.Col[int64]("stock").ToExpr("stock + ?", 100)). // a raw expression, not just a value
+	Set(query.Col[int64]("stock").ToRaw("stock + ?", 100)). // a raw expression, not just a value
 	Filter(query.Col[string]("category").Eq("electronics")).
 	Returning(ctx) // []Product, the updated rows
 ```

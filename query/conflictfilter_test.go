@@ -62,7 +62,7 @@ func TestConflictFilterSQL(t *testing.T) {
 		}, `EXISTS (SELECT 1 FROM "owners" WHERE owners.key = $new."key")`, nil},
 		// The inner query reads the table itself, which hides the row outside.
 		"own table": {func(s liteorm.Session) []Predicate {
-			return []Predicate{key.InQuery(Select[claim](s).Project("max(hash)").Filter(ver.Of("claims").Gt(3)))}
+			return []Predicate{key.InSubquery(Select[claim](s).Project("max(hash)").Filter(ver.Of("claims").Gt(3)))}
 		}, `$row."key" IN (SELECT max(hash) FROM "claims" WHERE "claims"."ver" > ?)`, []any{int64(3)}},
 	} {
 		for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MSSQL} {

@@ -12,7 +12,7 @@ import (
 )
 
 // End-to-end coverage for the typed APIs that replace raw SQL fragments:
-// OnConflict.DoNothing, Update.Inc, PluckExpr, ExistsSubquery, and query.Match
+// OnConflict.DoNothing, Update.Inc, PluckRaw, ExistsAs, and query.Match
 // against a real FTS5 table.
 
 func openDB(t *testing.T) *liteorm.DB {
@@ -82,7 +82,7 @@ func TestUpdateInc_InDatabase(t *testing.T) {
 		t.Errorf("N = %d, want 7 (5 + 1 + 1, incremented in the database)", got.N)
 	}
 
-	max, err := query.PluckExprFirst[counter, int64](ctx, query.Select[counter](db), "MAX(n)")
+	max, err := query.PluckRawFirst[counter, int64](ctx, query.Select[counter](db), "MAX(n)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ type ecomment struct {
 
 func (ecomment) TableName() string { return "ecomments" }
 
-func TestExistsSubquery_CorrelatedProjection(t *testing.T) {
+func TestExistsAs_CorrelatedProjection(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
 	if err := orm.AutoMigrate[epost](ctx, db); err != nil {
@@ -120,16 +120,16 @@ func TestExistsSubquery_CorrelatedProjection(t *testing.T) {
 	_ = pr.Create(ctx, p2)
 	_ = orm.NewRepo[ecomment](db).Create(ctx, &ecomment{PostID: p1.ID})
 
-	hasComment := query.ExistsSubquery("has_comment",
-		query.Select[ecomment](db).Filter(
-			query.Col[int64]("post_id").EqCol(query.Col[int64]("id").Of("eposts"))))
+	hasComment := query.ExistsAs(query.Select[ecomment](db).Filter(
+		query.Col[int64]("post_id").EqCol(query.Col[int64]("id").Of("eposts"))),
+		"has_comment")
 
 	type row struct {
 		ID         int64
 		Title      string
 		HasComment bool
 	}
-	rows, err := query.Into[epost, row](ctx, query.Select[epost](db).OrderBy(query.OrderExpr("id")),
+	rows, err := query.Into[epost, row](ctx, query.Select[epost](db).OrderBy(query.RawOrderTerm("id")),
 		query.Name("id"), query.Name("title"), hasComment)
 	if err != nil {
 		t.Fatal(err)
@@ -215,7 +215,7 @@ func TestMatch_AgainstFTS5(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	hits, err := query.Select[ftsDoc](db).Filter(query.Match("body", "fox")).All(ctx)
+	hits, err := query.Select[ftsDoc](db).Filter(query.Match(query.Col[string]("body"), "fox")).All(ctx)
 	if err != nil {
 		t.Fatalf("match: %v", err)
 	}

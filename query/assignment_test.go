@@ -64,10 +64,10 @@ func TestAssignments(t *testing.T) {
 		{Col[string]("nick").ToNull(), `"nick" = ?`, []any{nil}},
 		{Col[time.Time]("seen").ToNull(), `"seen" = ?`, []any{nil}},
 		{Col[[]byte]("blob").ToNull(), `"blob" = ?`, []any{nil}},
-		{Col[string]("name").ToExpr("NULL"), `"name" = NULL`, nil},
-		{Col[string]("name").ToExpr("upper(?)", "x"), `"name" = upper(?)`, []any{"x"}},
-		{Col[float64]("price").ToExpr("? * ? + small", Col[float64]("price"), 2), `"price" = "price" * ? + small`, []any{2}},
-		{Col[float64]("price").ToExpr("?", Col[int]("hidden").Unvalidated().Of("src")), `"price" = "src"."hidden"`, nil},
+		{Col[string]("name").ToRaw("NULL"), `"name" = NULL`, nil},
+		{Col[string]("name").ToRaw("upper(?)", "x"), `"name" = upper(?)`, []any{"x"}},
+		{Col[float64]("price").ToRaw("? * ? + small", Col[float64]("price"), 2), `"price" = "price" * ? + small`, []any{2}},
+		{Col[float64]("price").ToRaw("?", Col[int]("hidden").Unvalidated().Of("src")), `"price" = "src"."hidden"`, nil},
 		{Col[uint8]("small").Inc(2), `"small" = "small" + ?`, []any{uint8(2)}},
 		{Col[float64]("price").Dec(0.5), `"price" = "price" - ?`, []any{0.5}},
 		{Col[int]("price").Inc(1), `"price" = "price" + ?`, []any{1}},
@@ -175,7 +175,7 @@ func TestAssignmentsRefused(t *testing.T) {
 		{Assignment{}, "empty Assignment"},
 		{Col[int]("nope").To(1), `unknown column "nope"`},
 		{Col[int]("nope").ToNull(), `unknown column "nope"`},
-		{Col[int]("nope").ToExpr("1"), `unknown column "nope"`},
+		{Col[int]("nope").ToRaw("1"), `unknown column "nope"`},
 		{Col[int]("nope").Inc(1), `unknown column "nope"`},
 		{Col[string]("name").Of("other").To("x"), `of "other"`},
 		{Col[int]("is_on").To(5), "is a bool field"},
@@ -187,11 +187,11 @@ func TestAssignmentsRefused(t *testing.T) {
 		{Col[address]("home").ToNull(), "cannot be set to NULL"},
 		{Col[*string]("name").To(nil), "cannot be set to NULL"},
 		{Col[sql.NullString]("name").To(sql.NullString{}), "cannot be set to NULL"},
-		{Col[string]("name").ToExpr(""), "has no expression"},
-		{Col[string]("name").ToExpr("?", Col[int]("nope")), `unknown column "nope"`},
-		{Col[string]("name").ToExpr("?", Col[int]("nope").Proposed()), `unknown column "nope"`},
-		{Col[string]("name").ToExpr("?", Col[string]("name").Proposed()), "only an upsert has"},
-		{Col[string]("name").ToExpr("upper(name)", Col[string]("name")), "fewer ? markers"},
+		{Col[string]("name").ToRaw(""), "has no expression"},
+		{Col[string]("name").ToRaw("?", Col[int]("nope")), `unknown column "nope"`},
+		{Col[string]("name").ToRaw("?", Col[int]("nope").Proposed()), `unknown column "nope"`},
+		{Col[string]("name").ToRaw("?", Col[string]("name").Proposed()), "only an upsert has"},
+		{Col[string]("name").ToRaw("upper(name)", Col[string]("name")), "fewer ? markers"},
 		{Col[string]("name").Inc("x"), "by a number, not a string"},
 		{Col[*int]("small").Inc(nil), "by a number, not a NULL"},
 		{Col[int]("name").Inc(1), "its field is a string"},
@@ -237,7 +237,7 @@ func TestColumnTypeChecked(t *testing.T) {
 		if _, err := Delete[assigned](sess).Filter(p).resolved(); err == nil {
 			t.Errorf("%s: Delete accepted it", name)
 		}
-		outer := Select[assigned](sess).Filter(Col[int64]("id").InQuery(Select[assigned](sess).Project("id").Filter(p)))
+		outer := Select[assigned](sess).Filter(Col[int64]("id").InSubquery(Select[assigned](sess).Project("id").Filter(p)))
 		if _, _, err := outer.buildSQL(); err == nil || !strings.Contains(err.Error(), "value does not fit") {
 			t.Errorf("%s in a subquery: err = %v, want the mismatch", name, err)
 		}

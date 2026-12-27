@@ -159,7 +159,7 @@ func listAfterInElsewhere(t *testing.T, db *liteorm.DB, box laBox) {
 		t.Errorf("RawWithMarkers: %v, %v", ids, err)
 	}
 	n, err := query.Update[laItem](db).
-		Set(query.Col[float64]("weight").ToExpr("CASE WHEN id IN ? THEN weight + ? ELSE 0 END", []int64{1, 2}, 100)).
+		Set(query.Col[float64]("weight").ToRaw("CASE WHEN id IN ? THEN weight + ? ELSE 0 END", []int64{1, 2}, 100)).
 		Where("id NOT IN (?)", []int64{4}).Exec(ctx)
 	if err != nil || n != 3 {
 		t.Errorf("Update: %d, %v", n, err)

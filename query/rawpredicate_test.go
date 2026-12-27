@@ -37,7 +37,7 @@ func TestRawPredicateRenders(t *testing.T) {
 
 	pg := mockSession{d: sqlgen.Postgres}
 	sub := Select[tuser](pg).Project("id").Filter(RawPredicate("data ?? ?", "k"))
-	q, _, err := Select[tuser](pg).Filter(id.InQuery(sub), either).buildSQL()
+	q, _, err := Select[tuser](pg).Filter(id.InSubquery(sub), either).buildSQL()
 	if err != nil || !strings.Contains(q, `(data ? $1)`) || !strings.HasSuffix(q, `(age > $2 OR name IN ($3, $4))`) {
 		t.Errorf("in a subquery: %s, %v", q, err)
 	}

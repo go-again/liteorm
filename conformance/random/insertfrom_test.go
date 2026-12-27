@@ -69,7 +69,7 @@ type source struct {
 type join struct {
 	schema  *schema
 	left    bool
-	derived bool // a JoinSub under the name "other", with the conditions sub
+	derived bool // a JoinSubquery under the name "other", with the conditions sub
 	sub     []clause
 	col     int // of the source
 	jcol    int
@@ -174,7 +174,7 @@ func (m modelOf[T]) rowsFrom(sess liteorm.Session, src *source) (query.Subquery,
 		}
 		if j.derived {
 			sub, t := models[j.schema.table].rowsFrom(sess, &source{schema: j.schema, clauses: j.sub, group: -1, distinctOn: -1, limit: -1, offset: -1})
-			b, text = b.JoinSub(kind, j.name(), sub, on, args...), fmt.Sprintf("%s.JoinSub(%s, %q, %s, %s%s)", text, kindText, j.name(), t, quoteGo(on), lits)
+			b, text = b.JoinSubquery(kind, j.name(), sub, on, args...), fmt.Sprintf("%s.JoinSubquery(%s, %q, %s, %s%s)", text, kindText, j.name(), t, quoteGo(on), lits)
 		} else if j.left {
 			b, text = b.LeftJoin(j.name(), on, args...), fmt.Sprintf("%s.LeftJoin(%q, %s%s)", text, j.name(), quoteGo(on), lits)
 		} else {
@@ -292,7 +292,7 @@ func giveAs[V any](s *schema, sess liteorm.Session, src *source, g *give) (query
 	case 3:
 		expr = "CASE WHEN 'what''s ?' <> '' THEN " + expr + " END"
 	}
-	return col.ToExpr(expr, args...), text + ".ToExpr(" + quoteGo(expr) + lits + ")"
+	return col.ToRaw(expr, args...), text + ".ToRaw(" + quoteGo(expr) + lits + ")"
 }
 
 func (m modelOf[T]) runInsertFrom(ctx context.Context, sess liteorm.Session, o *op, out *outcome, list func([]T, error)) {

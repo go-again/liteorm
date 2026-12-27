@@ -31,7 +31,7 @@ func TestQuestionMarkInIdentifier(t *testing.T) {
 		sess := mockSession{d: c.d}
 		q, id := Col[string]("we?ird"), Col[int64]("id")
 		got, args, err := Select[oddName](sess).
-			Filter(q.Eq("a"), id.InQuery(Select[oddName](sess).Project("id").Filter(q.Eq("b"))), id.Eq(3)).
+			Filter(q.Eq("a"), id.InSubquery(Select[oddName](sess).Project("id").Filter(q.Eq("b"))), id.Eq(3)).
 			OrderBy(Asc(q)).buildSQL()
 		if err != nil {
 			t.Fatalf("%s: %v", c.d.Name(), err)
@@ -52,8 +52,8 @@ func TestNULInFragment(t *testing.T) {
 	sub := Select[tuser](sess).Project("id").Where("1 = 1\x00")
 	for name, b := range map[string]*SelectBuilder[tuser]{
 		"where":     Select[tuser](sess).Where("1 = 1\x00"),
-		"order":     Select[tuser](sess).OrderBy(OrderExpr("id\x00")),
-		"subquery":  Select[tuser](sess).Filter(Col[int64]("id").InQuery(sub)),
+		"order":     Select[tuser](sess).OrderBy(RawOrderTerm("id\x00")),
+		"subquery":  Select[tuser](sess).Filter(Col[int64]("id").InSubquery(sub)),
 		"projected": Select[tuser](sess).Project("id\x00"),
 	} {
 		if q, _, err := b.buildSQL(); err == nil || !strings.Contains(err.Error(), "NUL") {

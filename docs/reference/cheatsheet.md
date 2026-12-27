@@ -77,7 +77,7 @@ Every tag option is in [the tag grammar](../guides/declaring-models.md#the-tag-g
 | Insert-or-update | `Save` (by identity) · `Upsert(v, query.OnConflict(...).DoUpdate(...))` or `.DoNothing()` or `.Set(assignments...)`, with `.Filter(preds...)` only a row that meets them, else `ErrNoRows` (not MySQL/MariaDB) · `UpsertInBatches(vs, oc, n)` · `CreateIfAbsent(v, "user_id", "client_id")` (→ `created`, exact for callers at the same time) · `CreateInBatchesIfAbsent(vs, n, "slug")` (→ how many it stored) · `FirstOrCreate(v, conds...)` · `FirstOrInit(v, conds...)` (no write) |
 | Read by key | `Get(keys...)` (→ `ErrNoRows`) · `GetByKeys(keys...)` (batch, single-PK) |
 | Read (scoped) | `Find` · `First` · `Count` · `Exists` · `FindInBatches(n, fn)` |
-| Read scopes (chain, return a view) | `Where` · `Filter(preds...)` · `OrderBy(query.Asc/Desc/OrderExpr)` · `Limit` · `Offset` · `Scopes(...)` · `IncludeDeleted` · `OnlyDeleted` |
+| Read scopes (chain, return a view) | `Where` · `Filter(preds...)` · `OrderBy(query.Asc/Desc/RawOrderTerm)` · `Limit` · `Offset` · `Scopes(...)` · `IncludeDeleted` · `OnlyDeleted` |
 | Update | `Update` · `Updates(v, cols...)` (partial) |
 | Delete | `Delete` · `Where(...).DeleteMatching(ctx)` (every matching row, soft if the model is, no hooks) · `ForceDelete` · `Restore` (un-soft-delete) |
 | Write scoping (return a view) | `Select(cols...)` · `Omit(cols...)` |
@@ -115,20 +115,20 @@ Reviewable changes: `orm.Diff[T]` → `Changes{Added, Removed, Changed, AddedInd
 | Group | Surface |
 | --- | --- |
 | Terminals | `All` · `First` · `Count` · `Exists` · `Iter` (stream, `iter.Seq2`) |
-| Filter / order / page | `Where(frag, args...)` · `Filter(preds...)` · `OrderBy(Asc/Desc/OrderExpr)` (`.NullsFirst()` / `.NullsLast()` on `Asc`/`Desc`) · `Limit` · `Offset` · `Distinct` / `DistinctOn` |
-| Joins | `InnerJoin` · `LeftJoin` · `RightJoin` · `FullJoin` · `CrossJoin` · `Join` · `JoinAs` · `JoinSub` · `JoinLateral` |
+| Filter / order / page | `Where(frag, args...)` · `Filter(preds...)` · `OrderBy(Asc/Desc/RawOrderTerm)` (`.NullsFirst()` / `.NullsLast()` on `Asc`/`Desc`) · `Limit` · `Offset` · `Distinct` / `DistinctOn` |
+| Joins | `InnerJoin` · `LeftJoin` · `RightJoin` · `FullJoin` · `CrossJoin` · `Join` · `JoinAs` · `JoinSubquery` · `JoinLateral` |
 | Group | `GroupBy(Expr/RawExpr)` · `Having` |
 | Set ops | `Union` / `UnionAll` · `Intersect`(`All`) · `Except`(`All`) |
 | Locking | `ForUpdate` · `ForNoKeyUpdate` · `ForShare` · `ForKeyShare` · `SkipLocked` · `NoWait` (the last of the two wins); an error on SQLite without `liteorm.WithOptionalRowLocks(true)` |
 | CTE / subquery source | `WithCTE` · `WithRecursiveCTE` · `From` · `query.FromSubquery` |
 | Project / scalar | `Project` · `query.Pluck(ctx, b, col)` → `[]V` · `query.Into[T,R](ctx, b, fields...)` |
 | Aggregates | `query.Sum/Avg/Min/Max/CountCol(ctx, b, col)` · `SumAs`/`AvgAs`/... in `Into` |
-| Window / scalar subq | `RowNumber`/`Rank`/`DenseRank`/`Lag`/`Lead`/`WindowSum`...`.Over(query.NewWindow()..., alias)` · `ScalarSubquery` |
+| Window / scalar subq | `RowNumber`/`Rank`/`DenseRank`/`Lag`/`Lead`/`WindowSum`...`.Over(query.NewWindow()..., alias)` · `SubqueryAs` |
 | Query plan | `ExplainPlan(ctx)` → `*liteorm.Plan` (SQLite, local or remote; else `ErrUnsupported`) · `liteorm.ExplainPlan(ctx, sess, sql, args...)` · `sqlite.ExplainPlanNative` — see [query plans](../guides/performance.md#inspecting-a-query-plan) |
 
 Predicates: `query.Col[V]("col").Eq/Ne/Gt/Ge/Lt/Le/In/NotIn/Like/IsNull/IsNotNull` · `query.And/Or/Not` · `query.RawPredicate("sql", args...)` (a raw condition for `Filter`, `Or` and `Not`; a column token among its args, or those of `Where`, `Having` and the joins, is written as its name) · `Exists`/`NotExists` · `query.JSON(...).Key(...)` (key extraction on SQLite and Postgres; `.ContainsJSON` on Postgres) / Postgres `query.Array[E](...)` (`ContainsAll` · `ContainedBy` · `Overlaps` · `Has`).
 
-CRUD, with the defaults and keys of the tags as in `orm`: `query.NewRepo[T](sess)` → `Insert` · `InsertMany` (bulk) · `Get` · `Find(preds...)` · `Update` · `Delete` (both `ErrNoRows` when no row has the key) · `InsertIfAbsent(v, "url")` (→ `inserted`) · `InsertManyIfAbsent(vs, "url")` (→ how many it stored) · `Upsert` · `UpsertMany` (bulk). Multi-row writes: `query.Update[T](sess).Set(assignments...).Where/Filter(...).Exec(ctx)` (returns affected count), with `query.Col[V]("col").To(v)/ToNull()/ToExpr(sql, args...)/Inc(n)/Dec(n)` as assignments, in an upsert's `OnConflict(...).Set(...)` too (a column token among `ToExpr`'s arguments is the stored value, `col.Proposed()` the one being inserted), and `query.Delete[T](sess)...Exec`; `.Table(name)` on either writes another table with the same columns. `INSERT … SELECT`: `query.InsertFrom[T](sess, query.Select[S](sess)...).Set(col.To(v), col.ToExpr("?", sourceCol)...).OnConflict(query.OnConflict("k").DoNothing()).Exec(ctx)` (→ rows inserted, or updated with a `DoUpdate`/`Set` on the conflict) or `.Returning(ctx)`. Escape hatches: `query.Raw[T](ctx, sess, sql, args...)` for rows into a struct (the backend's placeholders), `query.RawWithMarkers[T]` and `query.ExecWithMarkers` for a whole statement with `?` markers on every backend, `db.QueryRow(ctx, sql, args...).Scan(&a, &b)` for one row by hand.
+CRUD, with the defaults and keys of the tags as in `orm`: `query.NewRepo[T](sess)` → `Insert` · `InsertMany` (bulk) · `Get` · `Find(preds...)` · `Update` · `Delete` (both `ErrNoRows` when no row has the key) · `InsertIfAbsent(v, "url")` (→ `inserted`) · `InsertManyIfAbsent(vs, "url")` (→ how many it stored) · `Upsert` · `UpsertMany` (bulk). Multi-row writes: `query.Update[T](sess).Set(assignments...).Where/Filter(...).Exec(ctx)` (returns affected count), with `query.Col[V]("col").To(v)/ToNull()/ToRaw(sql, args...)/Inc(n)/Dec(n)` as assignments, in an upsert's `OnConflict(...).Set(...)` too (a column token among `ToRaw`'s arguments is the stored value, `col.Proposed()` the one being inserted), and `query.Delete[T](sess)...Exec`; `.Table(name)` on either writes another table with the same columns. `INSERT … SELECT`: `query.InsertFrom[T](sess, query.Select[S](sess)...).Set(col.To(v), col.ToRaw("?", sourceCol)...).OnConflict(query.OnConflict("k").DoNothing()).Exec(ctx)` (→ rows inserted, or updated with a `DoUpdate`/`Set` on the conflict) or `.Returning(ctx)`. Escape hatches: `query.Raw[T](ctx, sess, sql, args...)` for rows into a struct (the backend's placeholders), `query.RawWithMarkers[T]` and `query.ExecWithMarkers` for a whole statement with `?` markers on every backend, `db.QueryRow(ctx, sql, args...).Scan(&a, &b)` for one row by hand.
 
 ## SQLite extras
 

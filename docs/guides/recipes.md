@@ -49,7 +49,7 @@ first, _ := orm.NewRepo[Visit](db).CreateIfAbsent(ctx, &Visit{URL: u}, "url")
 
 // add to a counter: the stored value plus the one passed, for a batch in one statement
 n := query.Col[int64]("n")
-_ = query.NewRepo[Tally](db).UpsertMany(ctx, tallies, query.OnConflict("key").Set(n.ToExpr("? + ?", n, n.Proposed())))
+_ = query.NewRepo[Tally](db).UpsertMany(ctx, tallies, query.OnConflict("key").Set(n.ToRaw("? + ?", n, n.Proposed())))
 ```
 
 Update the row only on a condition with [`Filter`](query-writing.md#update-the-row-only-on-a-condition).
@@ -145,11 +145,11 @@ See [All, Iter or FindInBatches](query-streaming.md#all-iter-or-findinbatches).
 
 ## Atomically increment a column
 
-Compute the new value in SQL — no read-modify-write race. `Inc`/`Dec` cover the common case; `ToExpr` handles any other expression:
+Compute the new value in SQL — no read-modify-write race. `Inc`/`Dec` cover the common case; `ToRaw` handles any other expression:
 
 ```go
 _, err := query.Update[Post](db).Set(query.Col[int64]("views").Inc(1)).Where("id = ?", id).Exec(ctx)
-// arbitrary expression: .Set(query.Col[int64]("views").ToExpr("views * ?", 2))
+// arbitrary expression: .Set(query.Col[int64]("views").ToRaw("views * ?", 2))
 ```
 
 ## Eager-load only some related rows
@@ -168,7 +168,7 @@ orm.Load[Author, Post](ctx, db, authors, "Posts",
 emails, _ := query.Pluck(ctx, query.Select[User](db).Filter(active), query.Col[string]("email")) // []string
 
 // a raw scalar expression (aggregate, function, rowid):
-maxViews, _ := query.PluckExprFirst[Post, int64](ctx, query.Select[Post](db), "MAX(views)")
+maxViews, _ := query.PluckRawFirst[Post, int64](ctx, query.Select[Post](db), "MAX(views)")
 ```
 
 ## Prefix or substring search (wildcards escaped)
@@ -185,9 +185,9 @@ rows, _ := query.Select[Item](db).Filter(query.Col[string]("id").HasPrefix(idPre
 A boolean column saying whether a correlated subquery matches; see [subqueries: IN and EXISTS](query-joins.md#subqueries-in-and-exists):
 
 ```go
-hasComment := query.ExistsSubquery("has_comment",
+hasComment := query.ExistsAs(
 	query.Select[Comment](db).Filter(
-		query.Col[int64]("post_id").EqCol(query.Col[int64]("id").Of("posts"))))
+		query.Col[int64]("post_id").EqCol(query.Col[int64]("id").Of("posts"))), "has_comment")
 
 type row struct {
 	ID         int64

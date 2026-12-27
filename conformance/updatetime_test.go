@@ -75,7 +75,7 @@ func TestInsertKeepsUpdateTime(t *testing.T) {
 		{"Upsert", upsert(byCode), now},
 		{"UpsertInBatches", upsertMany, now},
 		{"Upsert, DoUpdate", upsert(byCode.DoUpdate("name", "updated", "millis")), now},
-		{"Upsert, Set", upsert(byCode.DoUpdate("name", "millis").Set(updated.ToExpr("?", updated.Proposed()))), own},
+		{"Upsert, Set", upsert(byCode.DoUpdate("name", "millis").Set(updated.ToRaw("?", updated.Proposed()))), own},
 	}
 
 	for _, b := range liveBackends(t) {

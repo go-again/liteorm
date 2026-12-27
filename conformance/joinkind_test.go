@@ -50,7 +50,7 @@ func TestJoinSubKindsAllBackends(t *testing.T) {
 				{query.FullJoin, on, 4},
 				{query.CrossJoin, "", 9},
 			} {
-				n, err := query.Select[qjLeft](b.db).JoinSub(c.kind, "r", right(), c.on).Count(ctx)
+				n, err := query.Select[qjLeft](b.db).JoinSubquery(c.kind, "r", right(), c.on).Count(ctx)
 				if c.kind == query.FullJoin && !b.db.Dialect().Features().Has(dialect.FeatFullJoin) {
 					if err == nil {
 						t.Errorf("%s: want a build error on a dialect without FeatFullJoin", c.kind)
@@ -75,7 +75,7 @@ func TestJoinSubKindsAllBackends(t *testing.T) {
 				t.Error("FullJoin of a table: want a build error on a dialect without FeatFullJoin")
 			}
 
-			got, err := query.Select[qjLeft](b.db).JoinSub(query.InnerJoin, "r", right(), on).
+			got, err := query.Select[qjLeft](b.db).JoinSubquery(query.InnerJoin, "r", right(), on).
 				OrderBy(query.Asc(query.Col[int64]("id").Of("qj_left"))).All(ctx)
 			if err != nil {
 				t.Fatal(err)

@@ -43,7 +43,7 @@ func TestTypedOrderNulls(t *testing.T) {
 		"own table":            {Asc(Col[string]("name").Of("people")), `"people"."name" ASC`, `"people"."name" ASC`, "`people`.`name` ASC", `[people].[name] ASC`},
 		"other table":          {Asc(Col[string]("name").Of("boss")), `"boss"."name" ASC`, `"boss"."name" ASC NULLS FIRST`, "`boss`.`name` ASC", `[boss].[name] ASC`},
 		"unvalidated":          {Asc(Col[int64]("rank").Unvalidated()), `"rank" ASC`, `"rank" ASC NULLS FIRST`, "`rank` ASC", `[rank] ASC`},
-		"raw":                  {OrderExpr("nick DESC"), "nick DESC", "nick DESC", "nick DESC", "nick DESC"},
+		"raw":                  {RawOrderTerm("nick DESC"), "nick DESC", "nick DESC", "nick DESC", "nick DESC"},
 	} {
 		for _, w := range []struct {
 			d    dialect.Dialect
@@ -63,12 +63,12 @@ func TestTypedOrderNulls(t *testing.T) {
 // TestNullsOrderOnRawTerm: a placement on a raw term is refused, in a query and
 // in a window.
 func TestNullsOrderOnRawTerm(t *testing.T) {
-	raw := OrderExpr("lower(nick)").NullsLast()
+	raw := RawOrderTerm("lower(nick)").NullsLast()
 	if _, _, err := Select[nullable](mockSession{d: sqlgen.Postgres}).OrderBy(raw).buildSQL(); err == nil {
-		t.Error("OrderBy(OrderExpr(…).NullsLast()): want an error")
+		t.Error("OrderBy(RawOrderTerm(…).NullsLast()): want an error")
 	}
 	if f := RowNumber().Over(NewWindow().OrderBy(raw), "rn"); f.err == nil {
-		t.Error("a window ordered by OrderExpr(…).NullsLast(): want an error")
+		t.Error("a window ordered by RawOrderTerm(…).NullsLast(): want an error")
 	}
 }
 
@@ -103,7 +103,7 @@ func TestTypedOrderNotNull(t *testing.T) {
 		"full join":           {people().FullJoin("boss", on), Asc(nick), `"people"."nick" ASC NULLS FIRST`},
 		"raw right join":      {people().Join("right\n outer JOIN boss ON " + on), Desc(nick), `"people"."nick" DESC NULLS LAST`},
 		"raw left join":       {people().Join("LEFT JOIN boss ON " + on), Desc(nick), `"people"."nick" DESC`},
-		"right join of query": {people().JoinSub(RightJoin, "boss", other, on), Desc(nick), `"people"."nick" DESC NULLS LAST`},
+		"right join of query": {people().JoinSubquery(RightJoin, "boss", other, on), Desc(nick), `"people"."nick" DESC NULLS LAST`},
 		"union":               {people().Union(people()), Asc(nick), `"nick" ASC NULLS FIRST`},
 		"another table":       {people().From("archive"), Asc(nick), `"nick" ASC NULLS FIRST`},
 		"derived table":       {FromSubquery[notNullable](db, "people", other), Asc(nick), `"nick" ASC NULLS FIRST`},

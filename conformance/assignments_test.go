@@ -58,7 +58,7 @@ func TestAssignmentsStoreAsInsertDoes(t *testing.T) {
 			id := query.Col[int64]("id")
 			n, err := query.Update[asDoc](b.db).
 				Set(query.Col[[]string]("tags").To(tags), query.Col[map[string]string]("meta").To(meta), query.Col[time.Time]("login").To(login)).
-				Set(query.Col[bool]("is_on").To(true), query.Col[string]("nick").ToNull(), query.Col[int64]("n").Inc(5), query.Col[string]("name").ToExpr("UPPER(name)")).
+				Set(query.Col[bool]("is_on").To(true), query.Col[string]("nick").ToNull(), query.Col[int64]("n").Inc(5), query.Col[string]("name").ToRaw("UPPER(name)")).
 				Filter(id.Eq(updated.ID)).Exec(ctx)
 			if err != nil || n != 1 {
 				t.Fatalf("UPDATE = %d, %v", n, err)

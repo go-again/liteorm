@@ -98,9 +98,9 @@ func TestUpsertSet(t *testing.T) {
 					first := []usHour{row("d1", 1, 10, "a"), row("d1", 2, 20, "a"), row("d2", 1, 30, "a")}
 					again := []usHour{row("d1", 1, 1, "b"), row("d1", 3, 3, "b"), row("d2", 1, 2, "b")}
 					count := on.DoUpdate("seen").Set(
-						hits.ToExpr("? + ?", hits, hits.Proposed()),
-						last.ToExpr("?", hits),
-						query.Col[int64]("updates").ToExpr("COALESCE(?, 0) + ?", query.Col[int64]("updates"), 1))
+						hits.ToRaw("? + ?", hits, hits.Proposed()),
+						last.ToRaw("?", hits),
+						query.Col[int64]("updates").ToRaw("COALESCE(?, 0) + ?", query.Col[int64]("updates"), 1))
 					for _, vs := range [][]usHour{first, again} {
 						if err := upsert(ctx, vs, count); err != nil {
 							t.Fatal(err)
@@ -120,7 +120,7 @@ func TestUpsertSet(t *testing.T) {
 						t.Fatal(err)
 					}
 					// An expression with a list and arguments of its own, in a batch.
-					keep := hits.ToExpr("CASE WHEN ? IN ? THEN ? ELSE ? END", page, []int64{2, 3}, hits, hits.Proposed())
+					keep := hits.ToRaw("CASE WHEN ? IN ? THEN ? ELSE ? END", page, []int64{2, 3}, hits, hits.Proposed())
 					if err := upsert(ctx, []usHour{row("d1", 1, 5, "c"), row("d1", 2, 5, "c"), row("d1", 3, 5, "c")}, on.Set(keep)); err != nil {
 						t.Fatal(err)
 					}
@@ -142,7 +142,7 @@ func TestUpsertSet(t *testing.T) {
 						"twice":    on.DoUpdate("hits").Set(hits.Inc(1)),
 						"readonly": on.Set(query.Col[string]("created_by").To("x")),
 						"key":      on.Set(query.Col[int64]("id").Inc(1)),
-						"unknown":  on.Set(hits.ToExpr("?", query.Col[int64]("nope"))),
+						"unknown":  on.Set(hits.ToRaw("?", query.Col[int64]("nope"))),
 						"nothing":  on.DoNothing().Set(hits.Inc(1)),
 					} {
 						if err := upsert(ctx, []usHour{row("d1", 1, 1, "e")}, oc); err == nil {
@@ -179,13 +179,13 @@ func TestUpdateSetColumnArguments(t *testing.T) {
 				_, err := query.Update[usHour](b.db).Set(a...).Where("1 = 1").Exec(ctx)
 				return err
 			}
-			if err := set(hits.Inc(1), last.ToExpr("? * ?", hits, 10)); err != nil {
+			if err := set(hits.Inc(1), last.ToRaw("? * ?", hits, 10)); err != nil {
 				t.Fatal(err)
 			}
 			if got := usHours(t, b.db); got[0] != "d/0 hits=6 last=50 by=a" {
 				t.Errorf("%s", got[0])
 			}
-			err := set(hits.ToExpr("?", last), last.ToExpr("?", hits))
+			err := set(hits.ToRaw("?", last), last.ToRaw("?", hits))
 			want := "d/0 hits=50 last=6 by=a"
 			if b.db.Dialect().Features().Has(dialect.FeatSequentialSet) {
 				if !errors.Is(err, liteorm.ErrUnsupported) {
@@ -217,7 +217,7 @@ func TestUpsertManyStatements(t *testing.T) {
 	ctx := context.Background()
 	const rows = 4000
 	hits := query.Col[int64]("hits")
-	count := query.OnConflict("k").Set(hits.ToExpr("? + ?", hits, hits.Proposed()))
+	count := query.OnConflict("k").Set(hits.ToRaw("? + ?", hits, hits.Proposed()))
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			drop := func() { execAll(t, b.db, "DROP TABLE IF EXISTS us_totals") }
@@ -276,7 +276,7 @@ func TestUpsertManySameRowTwice(t *testing.T) {
 	name := "n"
 	hits := query.Col[int64]("hits")
 	twice := []usTotal{{Key: 1, Hits: 1, Name: &name}, {Key: 1, Hits: 2, Name: &name}}
-	count := query.OnConflict("k").Set(hits.ToExpr("? + ?", hits, hits.Proposed()))
+	count := query.OnConflict("k").Set(hits.ToRaw("? + ?", hits, hits.Proposed()))
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			drop := func() { execAll(t, b.db, "DROP TABLE IF EXISTS us_totals") }
@@ -369,7 +369,7 @@ func TestUpsertInBatchesModels(t *testing.T) {
 				return out
 			}
 			add := func(target string) query.OnConflictSpec {
-				return query.OnConflict(target).Set(n.ToExpr("? + ?", n, n.Proposed()))
+				return query.OnConflict(target).Set(n.ToRaw("? + ?", n, n.Proposed()))
 			}
 			if err := repo.UpsertInBatches(ctx, []*usKeyed{{ID: 50, Name: "a", N: 1, Code: "x"}, {ID: 51, Name: "b", N: 1}}, add("id"), 0); err != nil {
 				t.Fatal(err)

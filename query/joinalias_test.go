@@ -52,7 +52,7 @@ func TestColumnFollowsPastSubquery(t *testing.T) {
 		b    *SelectBuilder[tuser]
 		want string
 	}{
-		"JoinSub":                  {from(sqlgen.Postgres).JoinSub(InnerJoin, "o", Select[tuser](mockSession{d: sqlgen.Postgres}).Project("id"), "o.id = archive.id"), `"archive"."age"`},
+		"JoinSubquery":             {from(sqlgen.Postgres).JoinSubquery(InnerJoin, "o", Select[tuser](mockSession{d: sqlgen.Postgres}).Project("id"), "o.id = archive.id"), `"archive"."age"`},
 		"JoinLateral":              {from(sqlgen.Postgres).JoinLateral(InnerJoin, "o", Select[tuser](mockSession{d: sqlgen.Postgres}).Project("id"), "true"), `"archive"."age"`},
 		"raw subquery":             {from(sqlgen.SQLite).Join("JOIN ( select id, ')' AS x from users) o ON o.id = archive.id"), `"archive"."age"`},
 		"brackets":                 {from(sqlgen.MSSQL).Join("JOIN (SELECT id AS [)] FROM users) o ON o.[)] = archive.id"), `[archive].[age]`},

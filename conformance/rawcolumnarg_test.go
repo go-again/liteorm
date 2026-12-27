@@ -76,9 +76,9 @@ func TestRawConditionColumnArgs(t *testing.T) {
 			noteTask := taskID.Of("rc_notes").Unvalidated()
 			check("the condition of a join", sel().InnerJoin("rc_notes", "? = ? AND ? > ?", noteTask, id, n.Of("rc_notes"), 30), 4)
 			check("a raw join", sel().Join("JOIN rc_tasks p ON ? = ? AND ? > ?", id.Of("p"), parent, n, 30), 4)
-			check("a joined subquery", sel().JoinSub(query.InnerJoin, "s", query.Select[rcNote](db).Where("? > ?", n, 5),
+			check("a joined subquery", sel().JoinSubquery(query.InnerJoin, "s", query.Select[rcNote](db).Where("? > ?", n, 5),
 				"? = ? AND ? < ?", taskID.Of("s").Unvalidated(), id, n, 30), 2)
-			groups, err := query.PluckExpr[rcTask, int64](ctx, sel().InnerJoin("rc_notes", "? = ?", noteTask, id).
+			groups, err := query.PluckRaw[rcTask, int64](ctx, sel().InnerJoin("rc_notes", "? = ?", noteTask, id).
 				GroupBy(id.Of("rc_tasks").Expr()).Having("SUM(?) > ? AND MAX(?) < ?", n.Of("rc_notes"), 20, n, 40), "rc_tasks.id")
 			if err != nil || !slices.Equal(groups, []int64{2}) {
 				t.Errorf("having: %v, %v; want [2]", groups, err)

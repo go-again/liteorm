@@ -178,7 +178,7 @@ func TestNotNullOrder(t *testing.T) {
 							want = []int64{2, 1, 3}
 						}
 					}
-					rows, err := query.Into[nnoBeat, item](ctx, c.q().OrderBy(c.by(desc), query.OrderExpr("1")), c.id)
+					rows, err := query.Into[nnoBeat, item](ctx, c.q().OrderBy(c.by(desc), query.RawOrderTerm("1")), c.id)
 					var got []int64
 					for _, r := range rows {
 						got = append(got, *r.ID)

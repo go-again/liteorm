@@ -3,8 +3,8 @@ package query
 import "liteorm.org/dialect"
 
 // Subquery is a SELECT nested in another statement: the body of a predicate
-// (InQuery, NotInQuery), a CTE (WithCTE, WithRecursiveCTE), a derived table
-// (FromSubquery, JoinSub, JoinLateral) or a scalar subquery (ScalarSubquery).
+// (InSubquery, NotInSubquery), a CTE (WithCTE, WithRecursiveCTE), a derived table
+// (FromSubquery, JoinSubquery, JoinLateral) or a scalar subquery (SubqueryAs).
 // Any *SelectBuilder[T] satisfies it, whatever its row type T; build it like a
 // normal query and (for IN or a scalar) use Project to select the single
 // column. Its bind parameters are numbered with the enclosing statement's in
@@ -16,11 +16,11 @@ type Subquery interface {
 	base() *selectCore
 }
 
-// InQuery renders `col IN (subquery)`; the subquery must Project one column.
-func (c Column[V]) InQuery(sub Subquery) Predicate { return c.ref.inSub("IN", sub.base()) }
+// InSubquery renders `col IN (subquery)`; the subquery must Project one column.
+func (c Column[V]) InSubquery(sub Subquery) Predicate { return c.ref.inSub("IN", sub.base()) }
 
-// NotInQuery renders `col NOT IN (subquery)`.
-func (c Column[V]) NotInQuery(sub Subquery) Predicate { return c.ref.inSub("NOT IN", sub.base()) }
+// NotInSubquery renders `col NOT IN (subquery)`.
+func (c Column[V]) NotInSubquery(sub Subquery) Predicate { return c.ref.inSub("NOT IN", sub.base()) }
 
 func (r colRef) inSub(op string, sub *selectCore) Predicate {
 	return Predicate{

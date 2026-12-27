@@ -41,10 +41,10 @@ func TestWriteTable(t *testing.T) {
 			return &Update[wtItem](s).Table("old_items").Set(at.Of("items").To(when)).Filter(at.Of("items").Ne(when)).core
 		}, `UPDATE "old_items" SET "at" = $1 WHERE "old_items"."at" <> $2`, []any{when.Unix(), when.Unix()}},
 		{"expression", func(s mockSession) writeBuilder {
-			return &Update[wtItem](s).Table("old_items").Set(n.ToExpr("? + ? + ?", own(id), n, 1), owner.Of("items").Inc(2)).Where("? = ?", own(id), 7).core
+			return &Update[wtItem](s).Table("old_items").Set(n.ToRaw("? + ? + ?", own(id), n, 1), owner.Of("items").Inc(2)).Where("? = ?", own(id), 7).core
 		}, `UPDATE "old_items" SET "n" = "old_items"."id" + "n" + $1, "owner_id" = "old_items"."owner_id" + $2 WHERE "old_items"."id" = $3`, []any{1, int64(2), 7}},
 		{"from", func(s mockSession) writeBuilder {
-			return &Update[wtItem](s).Table("old_items").Set(n.ToExpr("s.n")).From("src AS s").Where("? = s.id", id).Filter(own(owner).EqCol(owner.Of("s"))).core
+			return &Update[wtItem](s).Table("old_items").Set(n.ToRaw("s.n")).From("src AS s").Where("? = s.id", id).Filter(own(owner).EqCol(owner.Of("s"))).core
 		}, `UPDATE "old_items" SET "n" = s.n FROM src AS s WHERE ("old_items"."id" = s.id) AND "old_items"."owner_id" = "s"."owner_id"`, nil},
 		{"delete", func(s mockSession) writeBuilder {
 			return &Delete[wtItem](s).Table("old_items").Filter(own(id).In(1, 2)).Where("? > 0", n).core
@@ -54,14 +54,14 @@ func TestWriteTable(t *testing.T) {
 		}, `DELETE FROM "old_items" WHERE ` + sub, nil},
 		{"nested subquery", func(s mockSession) writeBuilder {
 			inner := Select[tuser](s).Project("1").Filter(id.EqCol(own(owner)))
-			return &Delete[wtItem](s).Table("old_items").Filter(Not(id.InQuery(Select[tdoc](s).Project("id").Filter(Exists(inner))))).core
+			return &Delete[wtItem](s).Table("old_items").Filter(Not(id.InSubquery(Select[tdoc](s).Project("id").Filter(Exists(inner))))).core
 		}, `DELETE FROM "old_items" WHERE NOT ("id" IN (SELECT id FROM "docs" WHERE ` + sub + `))`, nil},
 		{"a longer name in a join", func(s mockSession) writeBuilder {
 			return &Delete[wtItem](s).Table("old_items").Filter(Exists(Select[tuser](s).Project("1").CrossJoin("items_tags").Filter(id.Of("users").EqCol(own(owner))))).core
 		}, `DELETE FROM "old_items" WHERE EXISTS (SELECT 1 FROM "users" CROSS JOIN "items_tags" WHERE "users"."id" = "old_items"."owner_id")`, nil},
 		// The subquery's own row has the name.
 		{"the model's table in a subquery", func(s mockSession) writeBuilder {
-			return &Delete[wtItem](s).Table("old_items").Filter(id.InQuery(Select[wtItem](s).Project("id").Filter(own(owner).Eq(5)))).core
+			return &Delete[wtItem](s).Table("old_items").Filter(id.InSubquery(Select[wtItem](s).Project("id").Filter(own(owner).Eq(5)))).core
 		}, `DELETE FROM "old_items" WHERE "id" IN (SELECT id FROM "items" WHERE "items"."owner_id" = $1)`, []any{int64(5)}},
 		{"the model's own table", func(s mockSession) writeBuilder {
 			return &Delete[wtItem](s).Table("old_items").Table("items").Filter(own(id).Eq(1)).core
@@ -147,7 +147,7 @@ func TestWriteTableErrors(t *testing.T) {
 		"a key":                {&Update[wtItem](s).Table("old_items").Set(id.Of("items").To(1)).Filter(id.Eq(1)).core, nil, "primary key"},
 		"another table's":      {&Update[wtItem](s).Table("old_items").Set(n.Of("users").To(1)).Filter(id.Eq(1)).core, nil, `cannot assign column "n" of "users"`},
 		"a proposed row":       {&Update[wtItem](s).Table("old_items").Set(n.To(1)).Filter(RawPredicate("? > 1", n.Proposed())).core, nil, "Proposed"},
-		"one of an expression": {&Update[wtItem](s).Table("old_items").Set(n.ToExpr("?", n.Proposed())).Filter(id.Eq(1)).core, nil, "no proposed row"},
+		"one of an expression": {&Update[wtItem](s).Table("old_items").Set(n.ToRaw("?", n.Proposed())).Filter(id.Eq(1)).core, nil, "no proposed row"},
 	} {
 		st, err := c.w.statement(s.d, false)
 		if err == nil {
@@ -244,7 +244,7 @@ func TestFromFollows(t *testing.T) {
 func TestWriteTableFrom(t *testing.T) {
 	s := mockSession{d: sqlgen.Postgres}
 	id, n := Col[int64]("id"), Col[int]("n")
-	st, err := Update[wtItem](s).Table("old_items").Set(n.ToExpr("?", n.Of("items"))).From("items").Filter(id.Of("old_items").EqCol(id.Of("items"))).core.statement(s.d, false)
+	st, err := Update[wtItem](s).Table("old_items").Set(n.ToRaw("?", n.Of("items"))).From("items").Filter(id.Of("old_items").EqCol(id.Of("items"))).core.statement(s.d, false)
 	if err != nil {
 		t.Fatal(err)
 	}

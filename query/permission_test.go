@@ -189,7 +189,7 @@ func TestUpdateRefusesColumnsUpdatesDontWrite(t *testing.T) {
 		"key":           {docs(Col[int64]("id").To(2)), `column "id": it is a primary key`},
 		"key Inc":       {docs(Col[int64]("id").Inc(1)), `column "id": it is a primary key`},
 		"composite key": {members(Col[string]("name").To("n")), `column "name": it is a primary key`},
-		"readonly":      {docs(Col[int]("views").ToExpr("views + 1")), `column "views": its field is not updatable`},
+		"readonly":      {docs(Col[int]("views").ToRaw("views + 1")), `column "views": its field is not updatable`},
 		"create-only":   {docs(Col[string]("born").To("b")), `column "born": its field is not updatable`},
 	} {
 		if c.err == nil || !strings.Contains(c.err.Error(), c.want) {

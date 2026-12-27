@@ -28,7 +28,7 @@ func BenchmarkSelectBuild(b *testing.B) {
 		_, _, err := Select[tuser](sess).
 			Where("age > ?", 18).
 			Filter(Col[string]("name").Eq("x")).
-			OrderBy(OrderExpr("id DESC")).
+			OrderBy(RawOrderTerm("id DESC")).
 			Limit(10).
 			buildSQL()
 		if err != nil {
@@ -82,7 +82,7 @@ func BenchmarkUpdateBuildAssignments(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		up, err := Update[tuser](sess).
-			Set(Col[string]("name").To("x"), Col[string]("email").ToExpr("lower(email)"), Col[int]("age").Inc(1)).
+			Set(Col[string]("name").To("x"), Col[string]("email").ToRaw("lower(email)"), Col[int]("age").Inc(1)).
 			Filter(Col[int64]("id").Eq(1)).
 			resolved()
 		if err != nil {

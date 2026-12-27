@@ -44,7 +44,7 @@ func TestRepoOrderByNulls(t *testing.T) {
 				"desc":             {query.Desc(score), []int64{5, 1, 3, 2, 4}},
 				"asc nulls last":   {query.Asc(score).NullsLast(), []int64{3, 1, 5, 2, 4}},
 				"desc nulls first": {query.Desc(score).NullsFirst(), []int64{2, 4, 5, 1, 3}},
-				"raw":              {query.OrderExpr("id * -1"), []int64{5, 4, 3, 2, 1}},
+				"raw":              {query.RawOrderTerm("id * -1"), []int64{5, 4, 3, 2, 1}},
 			} {
 				view := repo.OrderBy(c.term, query.Asc(id))
 				if name == "raw" {

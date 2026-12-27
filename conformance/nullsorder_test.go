@@ -52,7 +52,7 @@ func TestTypedOrderNullsAllBackends(t *testing.T) {
 					ID int64
 					N  int64
 				}
-				rows, err := query.Into[rankedRow, numbered](ctx, query.Select[rankedRow](b.db).OrderBy(query.OrderExpr("n")),
+				rows, err := query.Into[rankedRow, numbered](ctx, query.Select[rankedRow](b.db).OrderBy(query.RawOrderTerm("n")),
 					id.Expr(), query.RowNumber().Over(query.NewWindow().OrderBy(c.term, query.Asc(id)), "n"))
 				var windowed []int64
 				for _, r := range rows {

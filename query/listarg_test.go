@@ -24,8 +24,8 @@ func TestRawFragmentLists(t *testing.T) {
 		"LeftJoin":  func(s *fakeSession) { _, _ = Select[tuser](s).LeftJoin("u", frag, ids, tags).All(ctx) },
 		"RightJoin": func(s *fakeSession) { _, _ = Select[tuser](s).RightJoin("u", frag, ids, tags).All(ctx) },
 		"FullJoin":  func(s *fakeSession) { _, _ = Select[tuser](s).FullJoin("u", frag, ids, tags).All(ctx) },
-		"JoinSub": func(s *fakeSession) {
-			_, _ = Select[tuser](s).JoinSub(InnerJoin, "u", Select[tuser](s), frag, ids, tags).All(ctx)
+		"JoinSubquery": func(s *fakeSession) {
+			_, _ = Select[tuser](s).JoinSubquery(InnerJoin, "u", Select[tuser](s), frag, ids, tags).All(ctx)
 		},
 		"JoinLateral": func(s *fakeSession) {
 			_, _ = Select[tuser](s).JoinLateral(LeftJoin, "u", Select[tuser](s), frag, ids, tags).All(ctx)
@@ -33,18 +33,18 @@ func TestRawFragmentLists(t *testing.T) {
 		"a subquery": func(s *fakeSession) {
 			_, _ = Select[tuser](s).Filter(Exists(Select[tuser](s).Where(frag, ids, tags))).All(ctx)
 		},
-		"PluckExpr": func(s *fakeSession) { _, _ = PluckExpr[tuser, bool](ctx, Select[tuser](s), frag, ids, tags) },
-		"PluckExprFirst": func(s *fakeSession) {
-			_, _ = PluckExprFirst[tuser, bool](ctx, Select[tuser](s), frag, ids, tags)
+		"PluckRaw": func(s *fakeSession) { _, _ = PluckRaw[tuser, bool](ctx, Select[tuser](s), frag, ids, tags) },
+		"PluckRawFirst": func(s *fakeSession) {
+			_, _ = PluckRawFirst[tuser, bool](ctx, Select[tuser](s), frag, ids, tags)
 		},
 		"UpdateBuilder.Where": func(s *fakeSession) {
-			_, _ = Update[tuser](s).Set(name.ToExpr("name")).Where(frag, ids, tags).Exec(ctx)
+			_, _ = Update[tuser](s).Set(name.ToRaw("name")).Where(frag, ids, tags).Exec(ctx)
 		},
 		"UpdateBuilder.From": func(s *fakeSession) {
-			_, _ = Update[tuser](s).Set(name.ToExpr("name")).From("(SELECT 1 WHERE "+frag+") AS u", ids, tags).Where("1 = 1").Exec(ctx)
+			_, _ = Update[tuser](s).Set(name.ToRaw("name")).From("(SELECT 1 WHERE "+frag+") AS u", ids, tags).Where("1 = 1").Exec(ctx)
 		},
-		"ToExpr": func(s *fakeSession) {
-			_, _ = Update[tuser](s).Set(name.ToExpr(frag, ids, tags)).Where("1 = 1").Exec(ctx)
+		"ToRaw": func(s *fakeSession) {
+			_, _ = Update[tuser](s).Set(name.ToRaw(frag, ids, tags)).Where("1 = 1").Exec(ctx)
 		},
 		"DeleteBuilder.Where": func(s *fakeSession) { _, _ = Delete[tuser](s).Where(frag, ids, tags).Exec(ctx) },
 		"RawWithMarkers":      func(s *fakeSession) { _, _ = RawWithMarkers[tuser](ctx, s, "SELECT * FROM u WHERE "+frag, ids, tags) },

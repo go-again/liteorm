@@ -96,11 +96,11 @@ hits, _ := query.Raw[searchHit](ctx, db, q, args...)          // searchHit: ID `
 
 ## MATCH in a composed query
 
-`query.Match("col", q)` is the SQLite `MATCH` operator as a composable predicate — for filtering an FTS5 / spellfix1 / sqlite-vec virtual table inside an ordinary `query.Select` or `orm.Repo` chain, alongside `OrderBy`/`Limit`/other `Filter` predicates. It is feature-gated (rejected at build time off SQLite). Narrower than `search.For[T]` (which returns *ranked* models): use `Match` when you want the operator inside your own query, `search.For[T]` when you want ranking.
+`query.Match(query.Col[string]("col"), q)` is the SQLite `MATCH` operator as a composable predicate — for filtering an FTS5 / spellfix1 / sqlite-vec virtual table inside an ordinary `query.Select` or `orm.Repo` chain, alongside `OrderBy`/`Limit`/other `Filter` predicates. It is feature-gated (rejected at build time off SQLite). Narrower than `search.For[T]` (which returns *ranked* models): use `Match` when you want the operator inside your own query, `search.For[T]` when you want ranking.
 
 ```go
 hit, _ := orm.NewRepo[Vocab](db).
-    Filter(query.Match("word", term), query.Col[int]("scope").Unvalidated().Le(2)).
+    Filter(query.Match(query.Col[string]("word"), term), query.Col[int]("scope").Unvalidated().Le(2)).
     OrderBy(query.Asc(query.Col[int]("distance"))).
     First(ctx)
 ```
@@ -117,7 +117,7 @@ _ = sf.Add(ctx, "kennedy", "jefferson", "lincoln")        // one tx; dups ignore
 hits, _ := sf.Correct(ctx, "kenedy", search.WithCorrectLimit(3)) // []Correction{Word,Distance,…}, nearest first
 ```
 
-Also `Size`, `Drop`, `OpenSpellfix`, `WithCorrectDistance(n)`. Importing the `search` package registers the module. To fold a vocabulary match into a *larger* query, `query.Match("word", term)` works against the vtab directly (bind a model, `OrderBy(query.Asc(query.Col[int]("distance")))`).
+Also `Size`, `Drop`, `OpenSpellfix`, `WithCorrectDistance(n)`. Importing the `search` package registers the module. To fold a vocabulary match into a *larger* query, `query.Match(query.Col[string]("word"), term)` works against the vtab directly (bind a model, `OrderBy(query.Asc(query.Col[int]("distance")))`).
 
 ## Custom SQL functions / REGEXP
 

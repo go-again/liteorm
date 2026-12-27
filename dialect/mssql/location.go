@@ -19,7 +19,7 @@ import (
 //
 // SQL Server compares a zone-less column with a value that has an offset as if the
 // column were in UTC. A time.Time is therefore sent with its offset only where the
-// statement stores it: an insert, or an assignment of an update, one with ToExpr
+// statement stores it: an insert, or an assignment of an update, one with ToRaw
 // included. Where the statement reads it (a filter, a join, a select list) it is
 // sent as its wall clock in loc, a datetime2 with no offset, which is right for
 // every zone-less column and wrong for a datetimeoffset one. Declare such a column
@@ -33,7 +33,7 @@ import (
 // (query.Raw, Exec, Query) the clause a parameter is in tells, going
 // by its keywords. Where that can't tell, such as a comparison inside an
 // assignment, name the type: DateTimeOffset, or the driver's DateTime1, a datetime,
-// which is always sent as its wall clock in loc. A ToExpr that compares its argument
+// which is always sent as its wall clock in loc. A ToRaw that compares its argument
 // needs the same.
 //
 // An hour that a clock change repeats is ambiguous in a zone-less column: both

@@ -205,7 +205,7 @@ func ufDocs(t *testing.T, db *liteorm.DB, form string, upsert func(liteorm.Sessi
 		{"a list", 5, on.Filter(ufVersion.In(1, 4)), true},
 		{"after an argument of Set", 6, query.OnConflict("slug").Set(ufVersion.Inc(1), tags.To([]string{"v6"})).Filter(ufVersion.Eq(5)), true},
 		{"a subquery", 7, on.Filter(query.NotExists(query.Select[ufHold](db).Project("1").Filter(slug.EqCol(slug.Of("uf_docs"))))), true},
-		{"a subquery of the table", 8, on.Filter(ufVersion.InQuery(query.Select[ufDoc](db).Project("MAX(version)").Filter(slug.Of("uf_docs").Eq(form)))), true},
+		{"a subquery of the table", 8, on.Filter(ufVersion.InSubquery(query.Select[ufDoc](db).Project("MAX(version)").Filter(slug.Of("uf_docs").Eq(form)))), true},
 	} {
 		v := ufDoc{ID: 7777, Slug: form, Version: c.version, Tags: []string{fmt.Sprint("v", c.version)}, Seen: now}
 		err := upsert(db, &v, c.oc)

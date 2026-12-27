@@ -107,7 +107,7 @@ func TestRawPredicate(t *testing.T) {
 				{"IN of nothing", find(raw("id IN ?", none)), ""},
 				{"NOT IN of nothing", find(raw("id NOT IN ?", none)), "abcd"},
 				{"a ? in a literal", find(raw("id <> '?' AND id = ?", "a")), "a"},
-				{"in a subquery", find(id.InQuery(query.Select[rawSession](b.db).Project("id").Filter(raw("id > ?", "b"))), id.Ne("d")), "c"},
+				{"in a subquery", find(id.InSubquery(query.Select[rawSession](b.db).Project("id").Filter(raw("id > ?", "b"))), id.Ne("d")), "c"},
 			} {
 				if c.got != c.want {
 					t.Errorf("%s: got %q, want %q", c.name, c.got, c.want)
@@ -172,7 +172,7 @@ func TestRawPredicateOperator(t *testing.T) {
 		}
 		has := func(key string) query.Predicate { return query.RawPredicate("data::jsonb ?? ?", key) }
 		sub := query.Select[rawSession](b.db).Project("id").Filter(has("sub"))
-		n, err := query.Select[rawSession](b.db).Filter(query.Col[string]("id").InQuery(sub), query.Not(has("x"))).Count(ctx)
+		n, err := query.Select[rawSession](b.db).Filter(query.Col[string]("id").InSubquery(sub), query.Not(has("x"))).Count(ctx)
 		if err != nil || n != 1 {
 			t.Errorf("%d rows, %v", n, err)
 		}

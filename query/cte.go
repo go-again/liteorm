@@ -103,16 +103,16 @@ func (b *selectCore) startFrom(sess liteorm.Session, t reflect.Type, alias strin
 	b.sel.Columns = columnsOf(t, alias)
 }
 
-// JoinSub joins a subquery as a derived table: `<kind> (sub) AS alias ON <on>`.
+// JoinSubquery joins a subquery as a derived table: `<kind> (sub) AS alias ON <on>`.
 // on is raw SQL (it spans tables) that may carry "?" markers bound by args; a
 // CrossJoin takes none and renders no ON. A kind outside the JoinKind
 // constants, or an ON condition that does not fit the kind, is a build error.
-func (b *SelectBuilder[T]) JoinSub(kind JoinKind, alias string, sub Subquery, on string, args ...any) *SelectBuilder[T] {
+func (b *SelectBuilder[T]) JoinSubquery(kind JoinKind, alias string, sub Subquery, on string, args ...any) *SelectBuilder[T] {
 	b.core.joinSub(kind, alias, sub, on, false, args)
 	return b
 }
 
-// JoinLateral is JoinSub with the LATERAL keyword, so the subquery may reference
+// JoinLateral is JoinSubquery with the LATERAL keyword, so the subquery may reference
 // columns of earlier FROM items. Postgres only (gated by FeatLateral).
 func (b *SelectBuilder[T]) JoinLateral(kind JoinKind, alias string, sub Subquery, on string, args ...any) *SelectBuilder[T] {
 	b.core.joinSub(kind, alias, sub, on, true, args)

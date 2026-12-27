@@ -25,8 +25,8 @@ func TestValueCopies(t *testing.T) {
 		"Filter": func(_ *fakeSession, q *SelectBuilder[vcRow], n int) { q.Filter(a.Eq(int64(n))) },
 		"Having": func(_ *fakeSession, q *SelectBuilder[vcRow], n int) { q.GroupBy(a.Expr()).Having("a = ?", n) },
 		"Join":   func(_ *fakeSession, q *SelectBuilder[vcRow], n int) { q.Join("JOIN x ON x.id = ?", n) },
-		"JoinSub": func(s *fakeSession, q *SelectBuilder[vcRow], n int) {
-			q.JoinSub(CrossJoin, "x", sub(s, n), "")
+		"JoinSubquery": func(s *fakeSession, q *SelectBuilder[vcRow], n int) {
+			q.JoinSubquery(CrossJoin, "x", sub(s, n), "")
 		},
 		"Union":      func(s *fakeSession, q *SelectBuilder[vcRow], n int) { q.Union(Select[vcRow](s).Where("id < ?", n)) },
 		"WithCTE":    func(s *fakeSession, q *SelectBuilder[vcRow], n int) { q.WithCTE("c", sub(s, n)) },

@@ -64,7 +64,7 @@ func TestTypedGroupBy(t *testing.T) {
 func TestMixedRawAndTypedOrder(t *testing.T) {
 	// Raw and typed terms compose in call order: raw "email" verbatim, typed quoted.
 	q, _, err := Select[tuser](mockSession{d: sqlgen.SQLite}).
-		OrderBy(OrderExpr("email")).OrderBy(Desc(Col[int]("age"))).buildSQL()
+		OrderBy(RawOrderTerm("email")).OrderBy(Desc(Col[int]("age"))).buildSQL()
 	if err != nil {
 		t.Fatal(err)
 	}

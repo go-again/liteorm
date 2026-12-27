@@ -679,7 +679,7 @@ func (o OnConflictSpec) DoUpdate(cols ...string) OnConflictSpec {
 // Column.Proposed names the one the insert proposes in an expression:
 //
 //	hits := query.Col[int64]("hits")
-//	query.OnConflict("day", "page").Set(hits.ToExpr("? + ?", hits, hits.Proposed()))
+//	query.OnConflict("day", "page").Set(hits.ToRaw("? + ?", hits, hits.Proposed()))
 //
 // Only the columns assigned change, with those of DoUpdate if it is chained too; a
 // column that both name is an error. A column that updates don't write, by its

@@ -50,7 +50,7 @@ func TestUpsertAfterDeadlock(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	hits := query.Col[int64]("hits")
-	oc := query.OnConflict("name").DoUpdate("updated_at").Set(hits.ToExpr("? + ?", hits, hits.Proposed()))
+	oc := query.OnConflict("name").DoUpdate("updated_at").Set(hits.ToRaw("? + ?", hits, hits.Proposed()))
 	for _, b := range liveBackends(t) {
 		if b.id == conformance.BackendSQLite { // one writer at a time
 			continue

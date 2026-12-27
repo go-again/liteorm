@@ -87,18 +87,18 @@ func TestSubqueryBuildErrorSurfaces(t *testing.T) {
 		want string
 	}{
 		{"Exists of a locking read", Select[tuser](sess).Filter(Exists(locked)), "row locking"},
-		{"InQuery of a locking read", Select[tuser](sess).Filter(Col[int64]("id").InQuery(locked)), "row locking"},
+		{"InSubquery of a locking read", Select[tuser](sess).Filter(Col[int64]("id").InSubquery(locked)), "row locking"},
 		{"Exists with an unknown order column", Select[tuser](sess).Filter(Exists(typo)), `unknown column "typo"`},
 		{"NotExists inside Or", Select[tuser](sess).Filter(Or(Col[int64]("id").Eq(1), NotExists(typo))), `unknown column "typo"`},
-		{"NotInQuery inside Not", Select[tuser](sess).Filter(Not(Col[int64]("id").NotInQuery(typo))), `unknown column "typo"`},
+		{"NotInSubquery inside Not", Select[tuser](sess).Filter(Not(Col[int64]("id").NotInSubquery(typo))), `unknown column "typo"`},
 	} {
 		_, _, err := c.b.buildSQL()
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
 		}
 	}
-	if _, err := Delete[tuser](sess).Filter(Col[int64]("id").InQuery(typo)).resolved(); err == nil || !strings.Contains(err.Error(), "typo") {
-		t.Errorf("Delete InQuery: err = %v, want the subquery's error", err)
+	if _, err := Delete[tuser](sess).Filter(Col[int64]("id").InSubquery(typo)).resolved(); err == nil || !strings.Contains(err.Error(), "typo") {
+		t.Errorf("Delete InSubquery: err = %v, want the subquery's error", err)
 	}
 	if _, err := Update[tuser](sess).Set(Col[string]("name").To("x")).Filter(Exists(locked)).resolved(); err == nil || !strings.Contains(err.Error(), "row locking") {
 		t.Errorf("Update Exists: err = %v, want the subquery's error", err)
@@ -111,10 +111,10 @@ func TestSubqueryBuildErrorSurfaces(t *testing.T) {
 	type row struct{ ID int64 }
 	f := &fakeSession{d: sqlgen.SQLite}
 	for name, e := range map[string]Expr{
-		"ExistsSubquery":              ExistsSubquery("x", Select[tuser](f).OrderBy(Asc(Col[int64]("typo")))),
-		"ScalarSubquery":              ScalarSubquery("x", Select[tuser](f).Project("id").OrderBy(Asc(Col[int64]("typo")))),
-		"ScalarSubquery of a lock":    ScalarSubquery("x", Select[tuser](f).Project("id").ForUpdate()),
-		"window over a bad partition": RowNumber().Over(NewWindow().PartitionBy(ScalarSubquery("p", Select[tuser](f).Project("id").ForUpdate())), "rn"),
+		"ExistsAs":                    ExistsAs(Select[tuser](f).OrderBy(Asc(Col[int64]("typo"))), "x"),
+		"SubqueryAs":                  SubqueryAs(Select[tuser](f).Project("id").OrderBy(Asc(Col[int64]("typo"))), "x"),
+		"SubqueryAs of a lock":        SubqueryAs(Select[tuser](f).Project("id").ForUpdate(), "x"),
+		"window over a bad partition": RowNumber().Over(NewWindow().PartitionBy(SubqueryAs(Select[tuser](f).Project("id").ForUpdate(), "p")), "rn"),
 	} {
 		if _, err := Into[tuser, row](context.Background(), Select[tuser](f), Name("id"), e); err == nil {
 			t.Errorf("Into with %s: want the subquery's error", name)
@@ -148,7 +148,7 @@ func TestCompoundArmTail(t *testing.T) {
 	base := func() *SelectBuilder[tuser] { return Select[tuser](sess) }
 	for name, arm := range map[string]*SelectBuilder[tuser]{
 		"Order":   base().OrderBy(Asc(Col[int64]("id"))),
-		"OrderBy": base().OrderBy(OrderExpr("id")),
+		"OrderBy": base().OrderBy(RawOrderTerm("id")),
 		"Limit":   base().Limit(1),
 		"Limit 0": base().Limit(0),
 		"Offset":  base().Offset(1),

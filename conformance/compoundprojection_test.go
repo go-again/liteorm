@@ -16,7 +16,7 @@ type cpItem struct {
 
 func (cpItem) TableName() string { return "cp_items" }
 
-// TestProjectedCompound: Into, Pluck and PluckExpr read their expressions of the rows of the
+// TestProjectedCompound: Into, Pluck and PluckRaw read their expressions of the rows of the
 // whole set operation, also when they are as many as the model's columns, in another order.
 func TestProjectedCompound(t *testing.T) {
 	ctx := t.Context()
@@ -40,16 +40,20 @@ func TestProjectedCompound(t *testing.T) {
 			check("Into, an aggregate", total, err, []struct{ Total int64 }{{40}})
 			scores, err := query.Pluck(ctx, both().OrderBy(query.Asc(id)).Limit(1), score)
 			check("Pluck", scores, err, []int64{10})
-			highest, err := query.PluckExprFirst[cpItem, int64](ctx, both(), "MAX(score)")
-			check("PluckExprFirst", highest, err, 30)
+			highest, err := query.PluckRawFirst[cpItem, int64](ctx, both(), "MAX(score)")
+			check("PluckRawFirst", highest, err, 30)
+			first, err := query.PluckRawFirst[cpItem, int64](ctx, both().OrderBy(query.Desc(score)), "score + 1")
+			check("PluckRawFirst, in order", first, err, 31)
+			second, err := query.PluckRawFirst[cpItem, int64](ctx, both().OrderBy(query.Desc(score)).Offset(1), "score + 1")
+			check("PluckRawFirst, offset", second, err, 11)
 			// DISTINCT is that of the values, whichever arm they come from.
 			twice := func() *query.SelectBuilder[cpItem] {
 				return one(1).UnionAll(one(3)).UnionAll(one(1)).UnionAll(one(3)).Distinct()
 			}
 			scores, err = query.Pluck(ctx, twice().OrderBy(query.Desc(score)), score)
 			check("Pluck, distinct", scores, err, []int64{30, 10})
-			halves, err := query.PluckExpr[cpItem, int64](ctx, twice(), "score - score")
-			check("PluckExpr, distinct", halves, err, []int64{0})
+			halves, err := query.PluckRaw[cpItem, int64](ctx, twice(), "score - score")
+			check("PluckRaw, distinct", halves, err, []int64{0})
 			scored, err := query.Into[cpItem, struct{ Score int64 }](ctx, twice().OrderBy(query.Asc(score)).Limit(1), query.Name("score"))
 			check("Into, distinct", scored, err, []struct{ Score int64 }{{10}})
 			if b.db.Dialect().Features().Has(dialect.FeatDistinctOn) {
@@ -138,7 +142,7 @@ func TestDistinctCompound(t *testing.T) {
 			if err != nil || !slices.Equal(scores, []int64{10, 20}) {
 				t.Errorf("Pluck with a projected arm = %v, %v; want [10 20]", scores, err)
 			}
-			n, err := all().Filter(id.InQuery(upTo(1).Project("id").UnionAll(upTo(2).Project("id")).Distinct())).Count(ctx)
+			n, err := all().Filter(id.InSubquery(upTo(1).Project("id").UnionAll(upTo(2).Project("id")).Distinct())).Count(ctx)
 			if err != nil || n != 3 {
 				t.Errorf("rows in the compound = %d, %v; want 3", n, err)
 			}
@@ -201,13 +205,13 @@ func TestCompoundOrder(t *testing.T) {
 				return query.Select[cpItem](b.db).Project("id").Filter(id.In(ids...))
 			}
 			keys := key(1).Union(key(2)).Intersect(key(2, 3))
-			got, err := query.Pluck(ctx, query.Select[cpItem](b.db).Filter(id.InQuery(keys)), id)
+			got, err := query.Pluck(ctx, query.Select[cpItem](b.db).Filter(id.InSubquery(keys)), id)
 			if err != nil || !slices.Equal(got, []int64{2}) {
-				t.Errorf("InQuery = %v, %v; want [2]", got, err)
+				t.Errorf("InSubquery = %v, %v; want [2]", got, err)
 			}
-			got, err = query.Pluck(ctx, query.Select[cpItem](b.db).Filter(id.NotInQuery(keys)).OrderBy(query.Asc(id)), id)
+			got, err = query.Pluck(ctx, query.Select[cpItem](b.db).Filter(id.NotInSubquery(keys)).OrderBy(query.Asc(id)), id)
 			if err != nil || !slices.Equal(got, []int64{1, 3, 4}) {
-				t.Errorf("NotInQuery = %v, %v; want [1 3 4]", got, err)
+				t.Errorf("NotInSubquery = %v, %v; want [1 3 4]", got, err)
 			}
 		})
 	}

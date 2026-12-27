@@ -56,7 +56,7 @@ counts, err := query.Raw[int64](ctx, db, `SELECT count(*) FROM products`)
 names, err := query.Raw[sql.NullString](ctx, db, `SELECT nickname FROM users ORDER BY id`)
 ```
 
-A result of several columns is an error naming their number, and so is a `NULL` a `T` can't hold; read a nullable column into a pointer or a `sql.Null` type. [`WithNullAsZero`](../reference/configuration.md#withnullaszero), which is about struct fields, doesn't change that. Inside a typed query, [`Pluck` and `PluckExpr`](query-streaming.md#pluck-a-single-column) read one column the same way.
+A result of several columns is an error naming their number, and so is a `NULL` a `T` can't hold; read a nullable column into a pointer or a `sql.Null` type. [`WithNullAsZero`](../reference/configuration.md#withnullaszero), which is about struct fields, doesn't change that. Inside a typed query, [`Pluck` and `PluckRaw`](query-streaming.md#pluck-a-single-column) read one column the same way.
 
 ### Strict scanning
 
@@ -76,7 +76,7 @@ The setting applies to the whole database, its transactions and pinned connectio
 | `Raw` into a struct, `Into` | error | error |
 | `All`, `First`, `Iter`, `Returning`, the `orm` reads and eager loads | error | error |
 | `All`, `First`, `Iter` after `Project` | error | allowed: the projection leaves fields out on purpose |
-| `Raw` of a single column, `Pluck`, `PluckExpr`, aggregates | nothing to match | nothing to match |
+| `Raw` of a single column, `Pluck`, `PluckRaw`, aggregates | nothing to match | nothing to match |
 
 The queries LiteORM builds select exactly the columns their model reads, so strict scanning changes nothing for them. A field reads don't fill (`writeonly`), an association and a skipped field need no column, and a result column of a `writeonly` field counts as one without a field. The check runs whether or not the result has rows. To read part of a model with `Raw` in strict mode, declare a struct of the columns you select.
 
@@ -100,7 +100,7 @@ if errors.Is(err, liteorm.ErrNoRows) {
 You rarely need a fully raw statement. A raw fragment sits inside a builder query and takes `?` markers on every backend. Most one-off SQL fits *inside* a typed builder as a fragment, so you keep the typed predicates, ordering, and scanning around it:
 
 - `Where("frag", args...)` adds a raw, `AND`-joined predicate — for a condition that spans joined tables or uses SQL the typed predicates don't cover.
-- `OrderExpr("...")` and `RawExpr("...")` are raw terms for `OrderBy` and `GroupBy` (a collation, a function).
+- `RawOrderTerm("...")` and `RawExpr("...")` are raw terms for `OrderBy` and `GroupBy` (a collation, a function).
 - `Project("...")` overrides the SELECT list; `RawExpr("...")` is the raw item inside an [`Into`](query-streaming.md) projection.
 - `Having("frag", args...)` and a raw `Join("clause", args...)` cover the remaining clauses.
 
@@ -108,7 +108,7 @@ You rarely need a fully raw statement. A raw fragment sits inside a builder quer
 restock, err := query.Select[Product](db).
 	Filter(query.Col[bool]("active").Eq(true)).        // typed
 	Where("stock > ?", minStock).                      // raw fragment
-	OrderBy(query.OrderExpr("length(name) DESC")).     // raw ordering
+	OrderBy(query.RawOrderTerm("length(name) DESC")).     // raw ordering
 	All(ctx)
 ```
 
@@ -141,7 +141,7 @@ stale, err := query.Select[Session](db).
 	All(ctx)
 ```
 
-This holds for selects, updates, deletes, `Repo` views and the [`Filter` of an upsert](query-writing.md#update-the-row-only-on-a-condition), where `.Proposed()` names the row of the insert. Names in the text itself are sent as you write them. The other raw fragments, `PluckExpr`, the `From` of an update and `orm.LoadWhere`, take values only.
+This holds for selects, updates, deletes, `Repo` views and the [`Filter` of an upsert](query-writing.md#update-the-row-only-on-a-condition), where `.Proposed()` names the row of the insert. Names in the text itself are sent as you write them. The other raw fragments, `PluckRaw`, the `From` of an update and `orm.LoadWhere`, take values only.
 
 ### Question marks in a fragment
 
@@ -168,7 +168,7 @@ sel.Where("id NOT IN (?) AND kind = ?", ids, "book") // id NOT IN ($1, $2, $3) A
 
 An empty list compares with nothing, as the typed `In()` and `NotIn()` do: `IN` matches no row and `NOT IN` every row, a NULL included; so does a row of columns, `(a, b) IN ?`, on the backends that have them (SQL Server doesn't). An `Update`, `Delete` or `DeleteMatching` whose only condition is a column, or such a row, `NOT IN` an empty list is refused like a WHERE-less one, also when a `RawPredicate` says it or `query.Not` makes it of an `IN`. So is one whose text joins several such tests, and nothing else, with `AND`, `OR` or `NOT`: `a NOT IN ? AND b NOT IN ?` with two empty lists. Comments make no difference. Beside a condition of another kind the text is taken as it is: `a NOT IN ? OR b = 1` writes every row when the list is empty. Write that one with `query.Or`, which is refused.
 
-This happens in every fragment that takes arguments: `Where` of a query, an update, a delete and a `Repo`, `RawPredicate`, `Having`, the joins, `PluckExpr` and `PluckExprFirst`, `ToExpr`, `UpdateBuilder.From`, `orm.LoadWhere`, and in `RawWithMarkers` and `ExecWithMarkers`. `query.Raw` and the session's own `Query` and `Exec` send their arguments as they are.
+This happens in every fragment that takes arguments: `Where` of a query, an update, a delete and a `Repo`, `RawPredicate`, `Having`, the joins, `PluckRaw` and `PluckRawFirst`, `ToRaw`, `UpdateBuilder.From`, `orm.LoadWhere`, and in `RawWithMarkers` and `ExecWithMarkers`. `query.Raw` and the session's own `Query` and `Exec` send their arguments as they are.
 
 Only a marker that is the whole right side of an `IN` takes a list. Anywhere else the slice is bound as one value, so on Postgres `id = ANY(?)` still binds an array. A `[]byte` and a type that implements `driver.Valuer` are values everywhere. An element that is a slice itself is a row of values, for the databases that compare rows: `(a, b) IN ?` with `[][]any{{1, "x"}, {2, "y"}}` is `(a, b) IN (($1, $2), ($3, $4))`.
 
@@ -181,6 +181,6 @@ The builder deliberately has no API for engine-specific query hints (index hints
 ## See also
 
 - [Advanced SQL](query-advanced.md) — CTEs, window functions, set ops, and locking, all typed (try these before `Raw`).
-- [Streaming & aggregates](query-streaming.md) — `Pluck` / `PluckExpr` for single columns of a typed query.
+- [Streaming & aggregates](query-streaming.md) — `Pluck` / `PluckRaw` for single columns of a typed query.
 - [Reading data](query-reading.md) — the typed predicates a raw `Where` composes with.
 - [Errors](errors.md) — how a failing raw statement surfaces.

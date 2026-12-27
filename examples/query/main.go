@@ -249,7 +249,7 @@ func run() error {
 	section("IN (subquery)")
 	fiveStar := query.Select[Review](db).Project("product_id").Filter(query.Col[int64]("rating").Ge(5))
 	viaSub, err := query.Select[Product](db).
-		Filter(query.Col[int64]("id").InQuery(fiveStar)).
+		Filter(query.Col[int64]("id").InSubquery(fiveStar)).
 		OrderBy(query.Asc(query.Col[int64]("id"))).All(ctx)
 	if err != nil {
 		return err

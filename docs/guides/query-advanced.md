@@ -67,7 +67,7 @@ The functions: ranking `RowNumber()` / `Rank()` / `DenseRank()`, offset `Lag(col
 
 ## Scalar subqueries
 
-`ScalarSubquery(alias, sub)` puts a subquery in the SELECT list as a single per-row value — the typed answer to a computed column beyond `IN`/`EXISTS`. The subquery must select one column and yield at most one row; correlate it with a raw `Where` referencing the outer table, and its bind parameters renumber into the outer statement automatically:
+`SubqueryAs(sub, alias)` puts a subquery in the SELECT list as a single per-row value — the typed answer to a computed column beyond `IN`/`EXISTS`. The subquery must select one column and yield at most one row; correlate it with a raw `Where` referencing the outer table, and its bind parameters renumber into the outer statement automatically:
 
 ```go
 type WithCount struct {
@@ -79,7 +79,7 @@ openByUser := query.Select[Order](db).Project("count(*)").
 rows, err := query.Into[User, WithCount](ctx,
 	query.Select[User](db),
 	query.Col[string]("name").Expr(),
-	query.ScalarSubquery("open_orders", openByUser))
+	query.SubqueryAs(openByUser, "open_orders"))
 ```
 
 ## Set operations
@@ -107,7 +107,7 @@ Each one applies to the result of those before it, so `a.Union(b).Intersect(c)` 
 
 `INTERSECT` / `EXCEPT` are supported on SQLite, Postgres, and SQL Server; on MySQL they raise a clear build error, since the MySQL dialect doesn't enable them. An arm contributes only its `SELECT … WHERE … GROUP BY … HAVING`: an arm that carries its own `ORDER BY`, `LIMIT`, `OFFSET`, row lock or `WITH` is a build error rather than having it silently dropped. Apply them to the receiver, which applies them to the whole compound (a CTE declared on the receiver is visible to every arm). An arm that is itself a compound is a build error too: chain the arms on the receiver, `a.Union(b).Union(c)`, or select from the inner compound with `FromSubquery`. A row lock on the whole compound works on MySQL only; see [pessimistic locking](concurrency.md#pessimistic-locking).
 
-`Into`, `Pluck` and `PluckExpr` on a compound read their expressions of the rows of the whole compound: `query.Pluck(ctx, a.Union(b), name)` returns the name of each row that `a.Union(b)` finds. `Distinct` and `DistinctOn` then choose among those values: `query.Pluck(ctx, a.UnionAll(b).Distinct(), name)` returns each name once, whichever arm it comes from. When an arm has a select list of its own, from `Project`, the expressions replace the receiver's list only, so both lists have to match.
+`Into`, `Pluck` and `PluckRaw` on a compound read their expressions of the rows of the whole compound: `query.Pluck(ctx, a.Union(b), name)` returns the name of each row that `a.Union(b)` finds. `Distinct` and `DistinctOn` then choose among those values: `query.Pluck(ctx, a.UnionAll(b).Distinct(), name)` returns each name once, whichever arm it comes from. When an arm has a select list of its own, from `Project`, the expressions replace the receiver's list only, so both lists have to match.
 
 With `All`, `First`, `Iter` and `Count`, `Distinct` covers whole rows: `a.UnionAll(b).Distinct()` returns each row once, as `a.Union(b)` does. Like `OrderBy` it applies to the compound wherever it stands in the chain, so `a.Distinct().UnionAll(b)` is the same query. To remove only the duplicates of `a`, make it a further arm, `b.UnionAll(a.Distinct())`, or a derived table, `query.FromSubquery[Product](db, "a", a.Distinct()).UnionAll(b)`.
 

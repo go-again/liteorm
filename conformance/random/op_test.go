@@ -434,9 +434,9 @@ func assignTo[V any](s *schema, a assignment) (query.Assignment, string) {
 		return col.Dec(v), text + ".Dec(" + goLit(a.val) + ")"
 	case "expr":
 		other := query.Col[V](s.cols[a.c2].name)
-		return col.ToExpr("? + ?", other, arg(a.val)), fmt.Sprintf("%s.ToExpr(\"? + ?\", query.Col[%s](%q), %s)", text, typeName(reflect.TypeFor[V]()), s.cols[a.c2].name, goArg(a.val))
+		return col.ToRaw("? + ?", other, arg(a.val)), fmt.Sprintf("%s.ToRaw(\"? + ?\", query.Col[%s](%q), %s)", text, typeName(reflect.TypeFor[V]()), s.cols[a.c2].name, goArg(a.val))
 	case "proposed":
-		return col.ToExpr("? + ?", col, col.Proposed()), fmt.Sprintf("%s.ToExpr(\"? + ?\", %[1]s, %[1]s.Proposed())", text)
+		return col.ToRaw("? + ?", col, col.Proposed()), fmt.Sprintf("%s.ToRaw(\"? + ?\", %[1]s, %[1]s.Proposed())", text)
 	}
 	panic("unknown assignment " + a.how)
 }

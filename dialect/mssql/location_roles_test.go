@@ -80,9 +80,9 @@ func TestWithLocationBuilderPaths_Live(t *testing.T) {
 		"In":                   sel().Filter(slot.In(two)),
 		"Where":                sel().Where("slot = ?", two),
 		"Where on a CASE":      sel().Where("CASE WHEN id > 0 THEN slot END = ?", two),
-		"JoinSub":              sel().JoinSub(query.InnerJoin, "j", sub(), "j.id = local_slots.id AND local_slots.slot = ?", two),
+		"JoinSubquery":         sel().JoinSubquery(query.InnerJoin, "j", sub(), "j.id = local_slots.id AND local_slots.slot = ?", two),
 		"Join of VALUES":       sel().Join("JOIN (VALUES (?)) AS v(at) ON v.at = local_slots.slot", two),
-		"InQuery":              sel().Filter(id.InQuery(sub())),
+		"InSubquery":           sel().Filter(id.InSubquery(sub())),
 		"Exists":               sel().Filter(slot.Eq(two), query.Exists(sub())),
 		"FromSubquery":         query.FromSubquery[localSlot](db, "d", sel().Filter(slot.Eq(two))),
 		"declared offset":      sel().Filter(sent.Eq(two)),
@@ -101,7 +101,7 @@ func TestWithLocationBuilderPaths_Live(t *testing.T) {
 	if ids, err := query.Pluck(ctx, sel().Project("id").GroupBy(query.Name("id")).Having("MAX(slot) = ?", two), id); err != nil || len(ids) != 1 {
 		t.Errorf("Having finds %v, %v; want slot 2", ids, err)
 	}
-	if d, err := query.PluckExprFirst[localSlot, int64](ctx, sel().Filter(slot.Eq(two)), "DATEDIFF(minute, slot, ?)", two); err != nil || d != 0 {
+	if d, err := query.PluckRawFirst[localSlot, int64](ctx, sel().Filter(slot.Eq(two)), "DATEDIFF(minute, slot, ?)", two); err != nil || d != 0 {
 		t.Errorf("an argument of the select list is %d minutes off, %v", d, err)
 	}
 
@@ -130,9 +130,9 @@ func TestWithLocationBuilderPaths_Live(t *testing.T) {
 		set  query.Assignment
 		want time.Time
 	}{
-		"To":                   {sent.To(three), three},
-		"ToExpr":               {sent.ToExpr("?", three), three},
-		"ToExpr of a subquery": {sent.ToExpr("COALESCE((SELECT MAX(sent) FROM local_slots WHERE 1 = 0), ?)", at), at},
+		"To":                  {sent.To(three), three},
+		"ToRaw":               {sent.ToRaw("?", three), three},
+		"ToRaw of a subquery": {sent.ToRaw("COALESCE((SELECT MAX(sent) FROM local_slots WHERE 1 = 0), ?)", at), at},
 	} {
 		if n, err := query.Update[localSlot](db).Set(c.set).Filter(slot.Eq(three)).Exec(ctx); err != nil || n != 1 {
 			t.Errorf("%s updates %d rows, %v; want 1", name, n, err)
@@ -142,12 +142,12 @@ func TestWithLocationBuilderPaths_Live(t *testing.T) {
 		}
 	}
 	// An expression that compares takes a type that says so. The key takes Unvalidated to be assigned.
-	flagged := id.Unvalidated().ToExpr("CASE WHEN slot = ? THEN 99 ELSE 0 END", mssqldriver.DateTime1(three))
+	flagged := id.Unvalidated().ToRaw("CASE WHEN slot = ? THEN 99 ELSE 0 END", mssqldriver.DateTime1(three))
 	if _, err := query.Update[localSlot](db).Set(flagged).Filter(slot.Eq(three)).Exec(ctx); err != nil {
 		t.Error(err)
 	}
 	if n, err := sel().Filter(id.Eq(99)).Count(ctx); err != nil || n != 1 {
-		t.Errorf("a DateTime1 compared in ToExpr matches %d rows, %v; want 1", n, err)
+		t.Errorf("a DateTime1 compared in ToRaw matches %d rows, %v; want 1", n, err)
 	}
 
 	// An optimistic lock on the time read, and a delete by it.

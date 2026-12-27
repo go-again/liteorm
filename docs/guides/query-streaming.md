@@ -50,7 +50,7 @@ emails, _ := query.Pluck(ctx, query.Select[User](db).Filter(active), query.Col[s
 
 A column whose field has a [codec](field-codecs.md) or a [time zone](declaring-models.md#a-column-in-another-time-zone) is read as the field is, for a `V` that can hold its value: the field's type, a pointer to it, a `sql.Null` of it. Any other `V` reads the stored form, such as `query.Col[string]("addr")` for a `netip.Addr` with `codec:text`, and so does an `Unvalidated()` column.
 
-`PluckExpr[T, V](ctx, b, expr, args...)` does the same for a raw scalar expression — `MAX(x)`, `COALESCE(a, b)`, `LENGTH(t)`, `rowid` — and `PluckExprFirst` returns just the first value (V's zero if there are no rows).
+`PluckRaw[T, V](ctx, b, expr, args...)` does the same for a raw scalar expression — `MAX(x)`, `COALESCE(a, b)`, `LENGTH(t)`, `rowid` — and `PluckRawFirst` reads just the first value (`liteorm.ErrNoRows` if there are no rows).
 
 ## Distinct, GroupBy, Having
 
@@ -105,7 +105,7 @@ stats, err := query.Into[Product, byCategory](ctx,
 	query.SumAs(query.Col[float64]("price"), "revenue"))
 ```
 
-The aggregate projection helpers are `SumAs`/`AvgAs`/`MinAs`/`MaxAs`/`CountAs(col, alias)`; `Name("col")` projects a plain column and `RawExpr("…")` is the raw escape hatch within a projection. The result struct's columns must match the projection's names and aliases; with [strict scanning](query-raw.md#strict-scanning) a mismatch is an error. `Into` is also how you select window functions, scalar subqueries, and `ExistsSubquery` — see [advanced SQL](query-advanced.md) and [joins & subqueries](query-joins.md). For a fully custom shape, [`Raw`](query-raw.md) stays available.
+The aggregate projection helpers are `SumAs`/`AvgAs`/`MinAs`/`MaxAs`/`CountAs(col, alias)`; `Name("col")` projects a plain column and `RawExpr("…")` is the raw escape hatch within a projection. The result struct's columns must match the projection's names and aliases; with [strict scanning](query-raw.md#strict-scanning) a mismatch is an error. `Into` is also how you select window functions, scalar subqueries, and `ExistsAs` — see [advanced SQL](query-advanced.md) and [joins & subqueries](query-joins.md). For a fully custom shape, [`Raw`](query-raw.md) stays available.
 
 ## See also
 

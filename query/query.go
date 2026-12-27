@@ -168,7 +168,7 @@ func (b *selectCore) join(clause string, args []any) {
 // outerJoins matches a raw join that keeps the rows of its right side.
 var outerJoins = regexp.MustCompile(`(?i)\b(RIGHT|FULL)\s+(OUTER\s+)?JOIN\b`)
 
-// JoinKind is the kind of a join that JoinAs, JoinSub and JoinLateral render. A value
+// JoinKind is the kind of a join that JoinAs, JoinSubquery and JoinLateral render. A value
 // other than the constants below is a build error.
 type JoinKind string
 
@@ -763,9 +763,7 @@ func (b *SelectBuilder[T]) First(ctx context.Context) (T, error) {
 // first reads the first row of b into the struct of the model that dst points to.
 func (b *selectCore) first(ctx context.Context, dst any) error {
 	scan.MustBeModel(b.model, reflect.TypeOf(dst).Elem())
-	one := *b // the limit is a scalar, so a shallow copy shares nothing first changes
-	one.sel.Limit, one.sel.HasLimit = 1, true
-	rows, err := one.query(ctx)
+	rows, err := b.limitedTo(1).query(ctx)
 	if err != nil {
 		return err
 	}
@@ -774,6 +772,13 @@ func (b *selectCore) first(ctx context.Context, dst any) error {
 		err = liteorm.ErrNoRows
 	}
 	return err
+}
+
+// limitedTo returns a copy of b that reads at most n rows.
+func (b *selectCore) limitedTo(n int) *selectCore {
+	c := *b // the limit is a scalar, so a shallow copy shares nothing that changes
+	c.sel.Limit, c.sel.HasLimit = n, true
+	return &c
 }
 
 // Count returns the number of matching rows (ignoring order/limit/offset), of a grouped

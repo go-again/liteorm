@@ -146,13 +146,13 @@ func aggWindow[V any](fn aggFunc, c Column[V]) WindowFunc {
 	return WindowFunc{cols: c.ref.validated(), call: aggOf(fn, c).sql}
 }
 
-// ScalarSubquery renders a subquery as a single SELECT-list value: (sub) AS alias.
+// SubqueryAs renders a subquery as a single SELECT-list value: (sub) AS alias.
 // The subquery must select exactly one column and yield at most one row per outer
 // row; correlate it to the outer query with a raw Where referencing the outer
 // table's columns. Use it as a projection Expr in Into — the typed answer to a
 // per-row computed value beyond IN/EXISTS. Raw Project remains the escape hatch
 // for anything more exotic.
-func ScalarSubquery(alias string, sub Subquery) Expr {
+func SubqueryAs(sub Subquery, alias string) Expr {
 	in := sub.base()
 	return Expr{
 		err: in.validateColumns(),

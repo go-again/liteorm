@@ -134,7 +134,7 @@ func TestTimestampLocation(t *testing.T) {
 					t.Fatal(err)
 				}
 				three := newLocationEvent(3, tokyo)
-				if err := events.Upsert(ctx, &three, query.OnConflict("id").Set(at.ToExpr("?", at.Proposed()))); err != nil {
+				if err := events.Upsert(ctx, &three, query.OnConflict("id").Set(at.ToRaw("?", at.Proposed()))); err != nil {
 					t.Fatal(err)
 				}
 				if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {

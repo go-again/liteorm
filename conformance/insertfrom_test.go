@@ -128,8 +128,8 @@ func TestInsertFrom(t *testing.T) {
 				return query.InsertFrom[ifWork](sess, query.Select[ifNetwork](sess)).
 					Set(
 						ifKind.To("network"),
-						ifResource.ToExpr("?", ifID),
-						ifDue.ToExpr(ifNow(b)),
+						ifResource.ToRaw("?", ifID),
+						ifDue.ToRaw(ifNow(b)),
 						ifSeq.To(0),
 					).
 					OnConflict(oc).
@@ -186,7 +186,7 @@ func TestInsertFromAtOnce(t *testing.T) {
 				for range 6 {
 					wg.Go(func() {
 						n, err := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db)).
-							Set(ifKind.To(fmt.Sprint("round", round)), ifResource.ToExpr("?", ifID), ifDue.To(time.Now()), ifSeq.To(1)).
+							Set(ifKind.To(fmt.Sprint("round", round)), ifResource.ToRaw("?", ifID), ifDue.To(time.Now()), ifSeq.To(1)).
 							OnConflict(query.OnConflict("kind", "resource_id").DoNothing()).Exec(ctx)
 						mu.Lock()
 						defer mu.Unlock()
@@ -209,8 +209,8 @@ func TestInsertFromAtOnce(t *testing.T) {
 				wg.Go(func() {
 					for range 5 {
 						n, err := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db)).
-							Set(ifKind.To("updated"), ifResource.ToExpr("?", ifID), ifDue.To(time.Now()), ifSeq.To(1)).
-							OnConflict(query.OnConflict("kind", "resource_id").Set(ifSeq.ToExpr("? + ?", ifSeq, ifSeq.Proposed()))).Exec(ctx)
+							Set(ifKind.To("updated"), ifResource.ToRaw("?", ifID), ifDue.To(time.Now()), ifSeq.To(1)).
+							OnConflict(query.OnConflict("kind", "resource_id").Set(ifSeq.ToRaw("? + ?", ifSeq, ifSeq.Proposed()))).Exec(ctx)
 						if err != nil || n != int64(len(networks)) {
 							t.Errorf("an update: %d, %v; want %d", n, err, len(networks))
 						}
@@ -240,7 +240,7 @@ func TestInsertFromWaits(t *testing.T) {
 			ifSetUp(t, b)
 			enqueue := func(sess liteorm.Session, kind string) (a answer) {
 				a.n, a.err = query.InsertFrom[ifWork](sess, query.Select[ifNetwork](sess)).
-					Set(ifKind.To(kind), ifResource.ToExpr("?", ifID), ifDue.To(time.Now()), ifSeq.To(0)).
+					Set(ifKind.To(kind), ifResource.ToRaw("?", ifID), ifDue.To(time.Now()), ifSeq.To(0)).
 					OnConflict(query.OnConflict("kind", "resource_id").DoNothing()).Exec(ctx)
 				return a
 			}
@@ -285,14 +285,14 @@ func TestInsertFromSources(t *testing.T) {
 		set   []query.Assignment // beside kind and due_at
 		want  []string           // resource:seq
 	}
-	each := []query.Assignment{ifResource.ToExpr("?", ifID), ifSeq.ToExpr("? + ?", ifScore, 1)}
+	each := []query.Assignment{ifResource.ToRaw("?", ifID), ifSeq.ToRaw("? + ?", ifScore, 1)}
 	type sel = func() *query.SelectBuilder[ifNetwork]
 	sources := []source{
 		{"filters", func(b liveDB, s sel) query.Subquery {
 			return s().Filter(ifRegion.Eq("north")).Where("? > ?", ifScore, 10)
 		}, each, []string{"3:31", "5:51"}},
 		{"a subquery in a filter", func(b liveDB, s sel) query.Subquery {
-			return s().Filter(ifID.InQuery(s().Project("id").Filter(ifScore.Le(20))))
+			return s().Filter(ifID.InSubquery(s().Project("id").Filter(ifScore.Le(20))))
 		}, each, []string{"1:11", "2:21"}},
 		{"order, limit and offset", func(b liveDB, s sel) query.Subquery {
 			return s().OrderBy(query.Desc(ifScore)).Limit(2).Offset(1)
@@ -300,24 +300,24 @@ func TestInsertFromSources(t *testing.T) {
 		// The target's seq, and the item for it, must not be taken for the source's score.
 		{"order by a column with the name of a target column", func(b liveDB, s sel) query.Subquery {
 			return s().OrderBy(query.Desc(ifScore)).Limit(2)
-		}, []query.Assignment{ifResource.ToExpr("?", ifID), ifSeq.To(0), ifScore.ToExpr("0 - ?", ifScore)}, []string{"5:0", "6:0"}},
+		}, []query.Assignment{ifResource.ToRaw("?", ifID), ifSeq.To(0), ifScore.ToRaw("0 - ?", ifScore)}, []string{"5:0", "6:0"}},
 		{"limit alone", func(b liveDB, s sel) query.Subquery { return s().Filter(ifID.Eq(2)).Limit(5) }, each, []string{"2:21"}},
 		{"a join", func(b liveDB, s sel) query.Subquery {
 			return s().InnerJoin("if_networks_2", "if_networks_2.score = ? + ?", ifScore, 10).Filter(of(ifID).Le(2))
-		}, []query.Assignment{ifResource.ToExpr("?", ifID.Of("if_networks_2")), ifSeq.ToExpr("?", ifScore)}, []string{"2:10", "3:20"}},
+		}, []query.Assignment{ifResource.ToRaw("?", ifID.Of("if_networks_2")), ifSeq.ToRaw("?", ifScore)}, []string{"2:10", "3:20"}},
 		{"a raw join at the end", func(b liveDB, s sel) query.Subquery {
 			return s().Join("JOIN if_networks_2 ON if_networks_2.id = if_networks.id")
 		}, each, []string{"1:11", "2:21", "3:31", "4:41", "5:51", "6:61"}},
 		{"groups", func(b liveDB, s sel) query.Subquery {
 			return s().GroupBy(ifRegion.Expr()).Having("max(?) > ?", ifScore, 50)
-		}, []query.Assignment{ifResource.ToExpr("count(*)"), ifSeq.ToExpr("max(?)", ifScore)}, []string{"3:60"}},
+		}, []query.Assignment{ifResource.ToRaw("count(*)"), ifSeq.ToRaw("max(?)", ifScore)}, []string{"3:60"}},
 		{"distinct values", func(b liveDB, s sel) query.Subquery { return s().Distinct() },
-			[]query.Assignment{ifResource.ToExpr("? % 2", ifID), ifSeq.To(4)}, []string{"0:4", "1:4"}},
+			[]query.Assignment{ifResource.ToRaw("? % 2", ifID), ifSeq.To(4)}, []string{"0:4", "1:4"}},
 		{"distinct values, ordered and limited", func(b liveDB, s sel) query.Subquery {
 			return s().Distinct().OrderBy(query.Desc(ifScore)).Limit(2)
-		}, []query.Assignment{ifResource.ToExpr("?", ifScore), ifSeq.To(4)}, []string{"50:4", "60:4"}},
+		}, []query.Assignment{ifResource.ToRaw("?", ifScore), ifSeq.To(4)}, []string{"50:4", "60:4"}},
 		{"distinct values, limited", func(b liveDB, s sel) query.Subquery { return s().Distinct().Filter(ifID.Eq(4)).Limit(2) },
-			[]query.Assignment{ifResource.ToExpr("?", ifScore), ifSeq.To(4)}, []string{"40:4"}},
+			[]query.Assignment{ifResource.ToRaw("?", ifScore), ifSeq.To(4)}, []string{"40:4"}},
 		{"distinct bound values", func(b liveDB, s sel) query.Subquery { return s().Distinct() },
 			[]query.Assignment{ifResource.To(9), ifSeq.To(4)}, []string{"9:4"}},
 		{"distinct bound values of no row", func(b liveDB, s sel) query.Subquery { return s().Distinct().Filter(ifID.Eq(99)) },
@@ -329,28 +329,28 @@ func TestInsertFromSources(t *testing.T) {
 			return s().Filter(ifID.Eq(1)).UnionAll(s().Filter(ifID.Eq(6)))
 		}, each, []string{"1:11", "6:61"}},
 		{"distinct values of a union", func(b liveDB, s sel) query.Subquery { return s().UnionAll(s()).Distinct() },
-			[]query.Assignment{ifResource.ToExpr("? % 2", ifID), ifSeq.To(4)}, []string{"0:4", "1:4"}},
+			[]query.Assignment{ifResource.ToRaw("? % 2", ifID), ifSeq.To(4)}, []string{"0:4", "1:4"}},
 		{"a projected union", func(b liveDB, s sel) query.Subquery {
 			return s().Project("id", "score").Filter(ifID.Eq(1)).UnionAll(s().Project("score", "id").Filter(ifID.Eq(6)))
 		}, each, []string{"1:11", "60:7"}},
 		{"a common table expression", func(b liveDB, s sel) query.Subquery {
 			return s().WithCTE("best", s().Filter(ifScore.Gt(40))).From("best").Filter(of(ifID).Gt(0))
-		}, []query.Assignment{ifResource.ToExpr("?", of(ifID)), ifSeq.ToExpr("best.score")}, []string{"5:50", "6:60"}},
+		}, []query.Assignment{ifResource.ToRaw("?", of(ifID)), ifSeq.ToRaw("best.score")}, []string{"5:50", "6:60"}},
 		{"a union of a common table expression", func(b liveDB, s sel) query.Subquery {
 			return s().WithCTE("best", s().Filter(ifScore.Gt(40))).From("best").Filter(ifID.Eq(5)).UnionAll(s().Filter(ifID.Eq(1)))
-		}, []query.Assignment{ifResource.ToExpr("?", of(ifID)), ifSeq.ToExpr("?", ifScore)}, []string{"1:10", "5:50"}},
+		}, []query.Assignment{ifResource.ToRaw("?", of(ifID)), ifSeq.ToRaw("?", ifScore)}, []string{"1:10", "5:50"}},
 		{"a subquery", func(b liveDB, s sel) query.Subquery {
 			return query.FromSubquery[ifNetwork](b.db, "sub", s().Filter(ifID.Ge(3))).Filter(ifID.Le(4))
-		}, []query.Assignment{ifResource.ToExpr("?", ifID), ifSeq.ToExpr("sub.score")}, []string{"3:30", "4:40"}},
+		}, []query.Assignment{ifResource.ToRaw("?", ifID), ifSeq.ToRaw("sub.score")}, []string{"3:30", "4:40"}},
 		{"another table", func(b liveDB, s sel) query.Subquery {
 			return s().From("if_networks_2").Filter(of(ifID).Eq(4))
-		}, []query.Assignment{ifResource.ToExpr("?", of(ifID)), ifSeq.ToExpr("?", ifScore)}, []string{"4:40"}},
+		}, []query.Assignment{ifResource.ToRaw("?", of(ifID)), ifSeq.ToRaw("?", ifScore)}, []string{"4:40"}},
 		{"locked rows", func(b liveDB, s sel) query.Subquery {
 			if b.id == conformance.BackendSQLite {
 				return s().Filter(ifID.Le(2))
 			}
 			return s().Filter(ifID.Le(2)).ForUpdate()
-		}, []query.Assignment{ifResource.ToExpr("?", ifID), ifSeq.ToExpr("CASE WHEN ? IN ? THEN 1 ELSE 2 END", ifID, []int64{2, 3})}, []string{"1:2", "2:1"}},
+		}, []query.Assignment{ifResource.ToRaw("?", ifID), ifSeq.ToRaw("CASE WHEN ? IN ? THEN 1 ELSE 2 END", ifID, []int64{2, 3})}, []string{"1:2", "2:1"}},
 		{"a projection, which the assignments replace", func(b liveDB, s sel) query.Subquery {
 			return s().Project("nothing").Filter(ifID.Eq(4))
 		}, each, []string{"4:41"}},
@@ -419,7 +419,7 @@ func TestInsertFromDuplicates(t *testing.T) {
 			} {
 				execAll(t, b.db, "DELETE FROM if_work")
 				in := query.InsertFrom[ifWork](b.db, c.src).
-					Set(ifKind.ToExpr("?", ifRegion), ifResource.To(1), ifSeq.ToExpr("?", ifScore), ifDue.To(time.Now())).OnConflict(oc)
+					Set(ifKind.ToRaw("?", ifRegion), ifResource.To(1), ifSeq.ToRaw("?", ifScore), ifDue.To(time.Now())).OnConflict(oc)
 				if n, err := in.Exec(ctx); err != nil || n != 2 {
 					t.Errorf("%s: %d, %v; want 2", c.name, n, err)
 				}
@@ -431,7 +431,7 @@ func TestInsertFromDuplicates(t *testing.T) {
 				execAll(t, b.db, "DELETE FROM if_work")
 				best := query.Select[ifNetwork](b.db).DistinctOn(ifRegion.Expr()).OrderBy(query.Asc(ifRegion), query.Desc(ifScore))
 				n, err := query.InsertFrom[ifWork](b.db, best).
-					Set(ifKind.To("best"), ifResource.ToExpr("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).Exec(ctx)
+					Set(ifKind.To("best"), ifResource.ToRaw("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).Exec(ctx)
 				if got, want := ifShort(ifWorks(t, b.db)), []string{"best:5:1:7", "best:6:1:7"}; err != nil || n != 2 || !slices.Equal(got, want) {
 					t.Errorf("DISTINCT ON: %d, %v, %v; want %v", n, err, got, want)
 				}
@@ -439,7 +439,7 @@ func TestInsertFromDuplicates(t *testing.T) {
 				best = query.Select[ifNetwork](b.db).Filter(ifScore.Le(50)).UnionAll(query.Select[ifNetwork](b.db).Filter(ifScore.Gt(20))).
 					DistinctOn(ifRegion.Expr()).OrderBy(query.Asc(ifRegion), query.Desc(ifScore))
 				n, err = query.InsertFrom[ifWork](b.db, best).
-					Set(ifKind.To("best"), ifResource.ToExpr("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).Exec(ctx)
+					Set(ifKind.To("best"), ifResource.ToRaw("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).Exec(ctx)
 				if got, want := ifShort(ifWorks(t, b.db)), []string{"best:5:1:7", "best:6:1:7"}; err != nil || n != 2 || !slices.Equal(got, want) {
 					t.Errorf("DISTINCT ON of a union: %d, %v, %v; want %v", n, err, got, want)
 				}
@@ -452,7 +452,7 @@ func TestInsertFromDuplicates(t *testing.T) {
 			}
 			for run, want := range []int64{3, 3} { // six rows in two regions, half of them with no key
 				in := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db)).
-					Set(ifKind.ToExpr("CASE WHEN ? = 'north' THEN NULL ELSE 'null' END", ifRegion), ifResource.To(1), ifSeq.To(1), ifDue.To(time.Now())).OnConflict(oc)
+					Set(ifKind.ToRaw("CASE WHEN ? = 'north' THEN NULL ELSE 'null' END", ifRegion), ifResource.To(1), ifSeq.To(1), ifDue.To(time.Now())).OnConflict(oc)
 				if run == 0 {
 					want++
 				}
@@ -471,11 +471,11 @@ func TestInsertFromItself(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			ifSetUp(t, b)
 			if _, err := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db)).
-				Set(ifKind.To("a"), ifResource.ToExpr("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).Exec(ctx); err != nil {
+				Set(ifKind.To("a"), ifResource.ToRaw("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).Exec(ctx); err != nil {
 				t.Fatal(err)
 			}
 			again := query.InsertFrom[ifWork](b.db, query.Select[ifWork](b.db).Filter(ifResource.Le(4)).OrderBy(query.Asc(ifResource))).
-				Set(ifKind.To("b"), ifResource.ToExpr("?", ifResource), ifSeq.ToExpr("? + 1", ifSeq), ifDue.ToExpr("?", ifDue)).
+				Set(ifKind.To("b"), ifResource.ToRaw("?", ifResource), ifSeq.ToRaw("? + 1", ifSeq), ifDue.ToRaw("?", ifDue)).
 				OnConflict(query.OnConflict("kind", "resource_id").DoNothing())
 			for run, want := range []int64{4, 0} {
 				if n, err := again.Exec(ctx); err != nil || n != want {
@@ -483,7 +483,7 @@ func TestInsertFromItself(t *testing.T) {
 				}
 			}
 			if _, err := query.InsertFrom[ifWork](b.db, query.Select[ifWork](b.db).Filter(ifKind.Eq("b"))).
-				Set(ifKind.To("c"), ifResource.ToExpr("?", ifResource), ifSeq.ToExpr("? + 1", ifSeq), ifDue.ToExpr("?", ifDue)).Exec(ctx); err != nil {
+				Set(ifKind.To("c"), ifResource.ToRaw("?", ifResource), ifSeq.ToRaw("? + 1", ifSeq), ifDue.ToRaw("?", ifDue)).Exec(ctx); err != nil {
 				t.Error(err)
 			}
 			want := []string{"a:1:1:7", "a:2:1:7", "a:3:1:7", "a:4:1:7", "a:5:1:7", "a:6:1:7", "b:1:2:7", "b:2:2:7", "b:3:2:7", "b:4:2:7", "c:1:3:7", "c:2:3:7", "c:3:3:7", "c:4:3:7"}
@@ -505,7 +505,7 @@ func TestInsertFromWithTriggers(t *testing.T) {
 				Exec(context.Context) (int64, error)
 			} {
 				in := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db).Filter(ifID.Ge(3))).
-					Set(ifKind.To(kind), ifResource.ToExpr("?", ifID), ifSeq.To(1), ifDue.To(time.Now()))
+					Set(ifKind.To(kind), ifResource.ToRaw("?", ifID), ifSeq.To(1), ifDue.To(time.Now()))
 				if kind == "conflict" {
 					in.OnConflict(query.OnConflict("kind", "resource_id").DoNothing())
 				}
@@ -532,7 +532,7 @@ func TestInsertFromReturning(t *testing.T) {
 			ifSetUp(t, b)
 			in := func(max int64) ([]ifWork, error) {
 				return query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db).Filter(ifID.Le(max))).
-					Set(ifKind.To("r"), ifResource.ToExpr("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).
+					Set(ifKind.To("r"), ifResource.ToRaw("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).
 					OnConflict(query.OnConflict("kind", "resource_id").DoNothing()).Returning(ctx)
 			}
 			first, err := in(2)
@@ -571,7 +571,7 @@ func TestInsertFromUpdate(t *testing.T) {
 			in := func(what string, oc query.OnConflictSpec, from, seq, wantN int64, want ...string) {
 				t.Helper()
 				n, err := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db).Filter(ifID.Ge(from)).OrderBy(query.Asc(ifID))).
-					Set(ifKind.To("u"), ifResource.ToExpr("?", ifID), ifSeq.To(seq), ifScore.ToExpr("? + ?", ifScore, seq), ifDue.To(time.Now())).
+					Set(ifKind.To("u"), ifResource.ToRaw("?", ifID), ifSeq.To(seq), ifScore.ToRaw("? + ?", ifScore, seq), ifDue.To(time.Now())).
 					OnConflict(oc).Exec(ctx)
 				if err != nil || n != wantN {
 					t.Errorf("%s: %d, %v; want %d", what, n, err, wantN)
@@ -587,11 +587,11 @@ func TestInsertFromUpdate(t *testing.T) {
 			in("every column", key, 5, 2, 2, "5:2:52", "6:2:62")
 			in("the same values again", key.DoUpdate("seq"), 5, 2, 2, "5:2:52", "6:2:62")
 			in("one column, with a new row", key.DoUpdate("score"), 4, 3, 3, "4:3:43", "5:2:53", "6:2:63")
-			in("both rows", key.Set(ifSeq.ToExpr("? * 10 + ?", ifSeq, ifSeq.Proposed())), 5, 4, 2, "4:3:43", "5:24:53", "6:24:63")
+			in("both rows", key.Set(ifSeq.ToRaw("? * 10 + ?", ifSeq, ifSeq.Proposed())), 5, 4, 2, "4:3:43", "5:24:53", "6:24:63")
 			in("a value and a column", key.DoUpdate("seq").Set(ifScore.To(-1)), 6, 5, 1, "4:3:43", "5:24:53", "6:5:-1")
 			if !hasConflictFilter(b.db) {
 				_, err := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db)).
-					Set(ifKind.To("u"), ifResource.ToExpr("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).
+					Set(ifKind.To("u"), ifResource.ToRaw("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).
 					OnConflict(key.DoUpdate("seq").Filter(ifSeq.Lt(5))).Exec(ctx)
 				if !errors.Is(err, liteorm.ErrUnsupported) {
 					t.Errorf("a condition: %v, want ErrUnsupported", err)
@@ -602,7 +602,7 @@ func TestInsertFromUpdate(t *testing.T) {
 			in("a condition on both rows", key.DoUpdate("seq", "score").Filter(query.RawPredicate("? < ?", ifSeq, ifSeq.Proposed())), 3, 8, 3, "3:8:38", "4:8:48", "5:24:53", "6:8:68")
 			in("a condition that no row meets", key.DoUpdate("seq").Filter(ifSeq.Gt(100)), 3, 9, 0, "3:8:38", "4:8:48", "5:24:53", "6:8:68")
 			rows, err := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db).Filter(ifID.Ge(2))).
-				Set(ifKind.To("u"), ifResource.ToExpr("?", ifID), ifSeq.To(9), ifDue.To(time.Now())).
+				Set(ifKind.To("u"), ifResource.ToRaw("?", ifID), ifSeq.To(9), ifDue.To(time.Now())).
 				OnConflict(key.DoUpdate("seq").Filter(ifSeq.Eq(8))).Returning(ctx)
 			if want := []string{"u:2:9:7", "u:3:9:38", "u:4:9:48", "u:6:9:68"}; err != nil || !slices.Equal(ifShort(rows), want) {
 				t.Errorf("Returning gives %v, %v; want %v", ifShort(rows), err, want)
@@ -618,13 +618,13 @@ func TestInsertFromUpdateItself(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			ifSetUp(t, b)
 			if _, err := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db).Filter(ifID.Le(2))).
-				Set(ifKind.To("a"), ifResource.ToExpr("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).Exec(ctx); err != nil {
+				Set(ifKind.To("a"), ifResource.ToRaw("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).Exec(ctx); err != nil {
 				t.Fatal(err)
 			}
 			for run, want := range [][]string{{"a:1:1:7", "a:2:1:7", "a:3:5:7"}, {"a:1:1:7", "a:2:1:7", "a:3:7:7", "a:4:5:7"}} {
 				n, err := query.InsertFrom[ifWork](b.db, query.Select[ifWork](b.db).Filter(ifResource.Ge(2))).
-					Set(ifKind.ToExpr("?", ifKind), ifResource.ToExpr("? + 1", ifResource), ifSeq.To(5), ifDue.ToExpr("?", ifDue)).
-					OnConflict(query.OnConflict("kind", "resource_id").Set(ifSeq.ToExpr("? + 2", ifSeq))).Exec(ctx)
+					Set(ifKind.ToRaw("?", ifKind), ifResource.ToRaw("? + 1", ifResource), ifSeq.To(5), ifDue.ToRaw("?", ifDue)).
+					OnConflict(query.OnConflict("kind", "resource_id").Set(ifSeq.ToRaw("? + 2", ifSeq))).Exec(ctx)
 				if got := ifShort(ifWorks(t, b.db)); err != nil || n != int64(run+1) || !slices.Equal(got, want) {
 					t.Errorf("run %d: %d, %v, %v; want %v", run+1, n, err, got, want)
 				}
@@ -642,8 +642,8 @@ func TestInsertFromUpdateTwice(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			ifSetUp(t, b)
 			n, err := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db).Filter(ifID.Le(2)).OrderBy(query.Asc(ifID))).
-				Set(ifKind.To("t"), ifResource.To(1), ifSeq.ToExpr("?", ifScore), ifDue.To(time.Now())).
-				OnConflict(query.OnConflict("kind", "resource_id").Set(ifSeq.ToExpr("? + ?", ifSeq, ifSeq.Proposed()))).Exec(ctx)
+				Set(ifKind.To("t"), ifResource.To(1), ifSeq.ToRaw("?", ifScore), ifDue.To(time.Now())).
+				OnConflict(query.OnConflict("kind", "resource_id").Set(ifSeq.ToRaw("? + ?", ifSeq, ifSeq.Proposed()))).Exec(ctx)
 			got := ifShort(ifWorks(t, b.db))
 			if b.id == conformance.BackendPostgres || b.id == conformance.BackendMSSQL {
 				if err == nil || len(got) > 0 {
@@ -796,7 +796,7 @@ func TestInsertFromNextNumber(t *testing.T) {
 				}
 				return d[0].ID, nil
 			}
-			for slug, a := range map[string]query.Assignment{"zero": id.To(0), "zero expression": id.ToExpr("? - ?", ifID, ifID)} {
+			for slug, a := range map[string]query.Assignment{"zero": id.To(0), "zero expression": id.ToRaw("? - ?", ifID, ifID)} {
 				got, err := insert(slug, a)
 				if err != nil || (got == 0) == mysql {
 					t.Errorf("%s: id %d, %v", slug, got, err)
@@ -805,7 +805,7 @@ func TestInsertFromNextNumber(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			got, err := insert("null", id.ToExpr("? + NULL", ifID))
+			got, err := insert("null", id.ToRaw("? + NULL", ifID))
 			if mysql || b.id == conformance.BackendSQLite {
 				if err != nil || got == 0 {
 					t.Errorf("a NULL: id %d, %v; want the next number", got, err)
@@ -836,7 +836,7 @@ func TestInsertFromTags(t *testing.T) {
 			src := query.Select[ifNetwork](b.db).Filter(ifID.Le(2))
 			for run, want := range []int64{2, 0} {
 				n, err := query.InsertFrom[ifDoc](b.db, src).
-					Set(ifID.ToExpr("? + 100", ifID), slug.ToExpr("?", ifName)).OnConflict(oc).Exec(ctx)
+					Set(ifID.ToRaw("? + 100", ifID), slug.ToRaw("?", ifName)).OnConflict(oc).Exec(ctx)
 				if err != nil || n != want {
 					t.Fatalf("run %d: %d, %v; want %d", run+1, n, err, want)
 				}
@@ -860,7 +860,7 @@ func TestInsertFromTags(t *testing.T) {
 			}
 			all := func() *query.SelectBuilder[ifDoc] { return query.Select[ifDoc](b.db) }
 			if n, err := query.InsertFrom[ifDoc](b.db, all().Filter(deleted.IsNotNull())).
-				Set(slug.ToExpr("?", slug)).OnConflict(oc).Exec(ctx); err != nil || n != 1 {
+				Set(slug.ToRaw("?", slug)).OnConflict(oc).Exec(ctx); err != nil || n != 1 {
 				t.Errorf("a new row beside a deleted one: %d, %v; want 1", n, err)
 			}
 			// Rows that are deleted from the start conflict with none.

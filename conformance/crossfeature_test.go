@@ -131,7 +131,7 @@ func TestUpdateFromAnotherTable(t *testing.T) {
 		}
 		name := query.Col[string]("name")
 		n, err := query.Update[xfMember](b.db).
-			Set(name.ToExpr("(SELECT number FROM xf_account WHERE xf_account.member_id = xf_member.id)")).
+			Set(name.ToRaw("(SELECT number FROM xf_account WHERE xf_account.member_id = xf_member.id)")).
 			Where("EXISTS (SELECT 1 FROM xf_account WHERE xf_account.member_id = xf_member.id AND number IN ?)", []string{"no-a", "no-b"}).Exec(ctx)
 		if err != nil || n != 2 {
 			t.Fatalf("updated %d, %v; want 2", n, err)

@@ -62,7 +62,7 @@ func TestJoinWithItsOwnRows(t *testing.T) {
 			t.Cleanup(func() { execAll(t, b.db, "DROP VIEW sc_runners_view") })
 			all := func() *query.SelectBuilder[scRunner] { return query.Select[scRunner](b.db) }
 			const on = "other.id = sc_runners.next_id"
-			joined := func() *query.SelectBuilder[scRunner] { return all().JoinSub(query.InnerJoin, "other", all(), on) }
+			joined := func() *query.SelectBuilder[scRunner] { return all().JoinSubquery(query.InnerJoin, "other", all(), on) }
 			first := func() *query.SelectBuilder[scRunner] { return joined().OrderBy(query.Asc(mine)).Limit(3) }
 			check := func(what string, got any, err error, want any) {
 				t.Helper()
@@ -73,10 +73,10 @@ func TestJoinWithItsOwnRows(t *testing.T) {
 
 			ranks, err := query.Pluck(ctx, first(), theirRank)
 			check("Pluck", ranks, err, nextRanks(3))
-			ranks, err = query.PluckExpr[scRunner, int64](ctx, first(), "other.rank")
-			check("PluckExpr", ranks, err, nextRanks(3))
-			ranks, err = query.PluckExpr[scRunner, int64](ctx, first(), "/* theirs */ (other.rank)")
-			check("PluckExpr, with a comment and parentheses", ranks, err, nextRanks(3))
+			ranks, err = query.PluckRaw[scRunner, int64](ctx, first(), "other.rank")
+			check("PluckRaw", ranks, err, nextRanks(3))
+			ranks, err = query.PluckRaw[scRunner, int64](ctx, first(), "/* theirs */ (other.rank)")
+			check("PluckRaw, with a comment and parentheses", ranks, err, nextRanks(3))
 			ranks, err = query.Pluck(ctx, all().WithCTE("other", all()).InnerJoin("other", on).OrderBy(query.Asc(mine)).Limit(3), theirRank)
 			check("Pluck, a common table expression", ranks, err, nextRanks(3))
 
@@ -186,10 +186,10 @@ func TestJoinWithItsOwnRows(t *testing.T) {
 			check("a window", over, err, places)
 
 			best, err := query.Into[scRunner, struct{ Best int64 }](ctx, all().OrderBy(query.Asc(query.Col[int64]("id"))).Limit(1),
-				query.ScalarSubquery("best", joined().Project("other.rank").OrderBy(query.Asc(mine)).Limit(1)))
+				query.SubqueryAs(joined().Project("other.rank").OrderBy(query.Asc(mine)).Limit(1), "best"))
 			check("a scalar subquery", best, err, []struct{ Best int64 }{{nextRanks(1)[0]}})
 
-			if _, err := query.InsertFrom[scPlace](b.db, first()).Set(rank.ToExpr("?", theirRank), query.Col[int64]("place").To(1)).Exec(ctx); err != nil {
+			if _, err := query.InsertFrom[scPlace](b.db, first()).Set(rank.ToRaw("?", theirRank), query.Col[int64]("place").To(1)).Exec(ctx); err != nil {
 				t.Fatal(err)
 			}
 			ranks, err = query.Pluck(ctx, query.Select[scPlace](b.db).OrderBy(query.Asc(rank)), rank)

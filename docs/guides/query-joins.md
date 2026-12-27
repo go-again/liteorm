@@ -66,7 +66,7 @@ fiveStar := query.Select[Review](db).
 	Filter(query.Col[int64]("rating").Ge(5))
 
 viaSub, err := query.Select[Product](db).
-	Filter(query.Col[int64]("id").InQuery(fiveStar)). // NotInQuery too
+	Filter(query.Col[int64]("id").InSubquery(fiveStar)). // NotInSubquery too
 	OrderBy(query.Asc(query.Col[int64]("id"))).
 	All(ctx)
 ```
@@ -86,12 +86,12 @@ reviewed, err := query.Select[Product](db).
 
 `query.Exists` (a predicate for `Filter`) is distinct from the `SelectBuilder.Exists` terminal, which executes the query and returns a `bool`.
 
-To *project* whether a correlated subquery matches as a boolean result column (rather than filter on it), use `query.ExistsSubquery(alias, sub)` in `Into`. Correlate the subquery to the outer row with the typed `EqCol` — `query.Col[V]("inner").EqCol(query.Col[V]("outer").Of("table"))` — instead of a raw `Where`. It renders a portable `CASE WHEN EXISTS (...) THEN 1 ELSE 0 END`, so it scans into a `bool` on every backend, including SQL Server:
+To *project* whether a correlated subquery matches as a boolean result column (rather than filter on it), use `query.ExistsAs(sub, alias)` in `Into`. Correlate the subquery to the outer row with the typed `EqCol` — `query.Col[V]("inner").EqCol(query.Col[V]("outer").Of("table"))` — instead of a raw `Where`. It renders a portable `CASE WHEN EXISTS (...) THEN 1 ELSE 0 END`, so it scans into a `bool` on every backend, including SQL Server:
 
 ```go
-hasReview := query.ExistsSubquery("has_review",
+hasReview := query.ExistsAs(
 	query.Select[Review](db).Filter(
-		query.Col[int64]("product_id").EqCol(query.Col[int64]("id").Of("products"))))
+		query.Col[int64]("product_id").EqCol(query.Col[int64]("id").Of("products"))), "has_review")
 
 type row struct {
 	ID        int64
@@ -104,7 +104,7 @@ rows, err := query.Into[Product, row](ctx, query.Select[Product](db).OrderBy(que
 
 ## Derived tables and join-on-subquery
 
-A FROM source can also be a subquery. `FromSubquery[T](sess, alias, sub)` selects from a **derived table**, and `JoinSub(kind, alias, sub, on)` joins one — the subquery's placeholders renumber into the outer statement automatically:
+A FROM source can also be a subquery. `FromSubquery[T](sess, alias, sub)` selects from a **derived table**, and `JoinSubquery(kind, alias, sub, on)` joins one — the subquery's placeholders renumber into the outer statement automatically:
 
 ```go
 recent := query.Select[Order](db).Where("created_at > ?", cutoff)
@@ -114,7 +114,7 @@ big, err := query.FromSubquery[Order](db, "r", recent).
 	All(ctx)
 
 withOrders, err := query.Select[Customer](db).
-	JoinSub(query.InnerJoin, "o", recent, "o.customer_id = customers.id").
+	JoinSubquery(query.InnerJoin, "o", recent, "o.customer_id = customers.id").
 	All(ctx)
 ```
 
@@ -124,18 +124,18 @@ The `kind` is a `query.JoinKind`: `InnerJoin`, `LeftJoin`, `RightJoin`, `FullJoi
 
 ### A table joined with a subquery of itself
 
-A subquery or CTE can read the table it is joined with. Qualify the columns on both sides. In a raw `OrderExpr` or `RawExpr` too: in SQL a name alone there can mean the selected column, whichever table it comes from.
+A subquery or CTE can read the table it is joined with. Qualify the columns on both sides. In a raw `RawOrderTerm` or `RawExpr` too: in SQL a name alone there can mean the selected column, whichever table it comes from.
 
 ```go
 rank := query.Col[int64]("rank")
 
 // the rank of whoever comes next, for the three best
 next, err := query.Pluck(ctx, query.Select[Runner](db).
-	JoinSub(query.InnerJoin, "other", query.Select[Runner](db), "other.id = runners.next_id").
+	JoinSubquery(query.InnerJoin, "other", query.Select[Runner](db), "other.id = runners.next_id").
 	OrderBy(query.Asc(rank.Of("runners"))).Limit(3), rank.Of("other"))
 ```
 
-MySQL sorts, groups and numbers the rows of such a query by `other.rank`, because of a bug that MariaDB doesn't have. LiteORM gives the selected column an alias there (`other.rank AS _c1`), which avoids it; `Into` and `All` still read the column by its own name. A **view** of the same table has the same problem as a subquery, and since the builder can't tell a view from a table, it adds the alias in a join of tables too, where it changes nothing. Two cases it leaves to you, with an alias of your own that is no column of the table, such as `query.PluckExpr[Runner, int64](ctx, b, "other.rank AS next_rank")` or `Project("other.rank AS next_rank")`: SQL you write yourself; and such a query as the subquery of another one, in `FromSubquery`, `JoinSub` or `WithCTE`, whose column names the outer query reads.
+MySQL sorts, groups and numbers the rows of such a query by `other.rank`, because of a bug that MariaDB doesn't have. LiteORM gives the selected column an alias there (`other.rank AS _c1`), which avoids it; `Into` and `All` still read the column by its own name. A **view** of the same table has the same problem as a subquery, and since the builder can't tell a view from a table, it adds the alias in a join of tables too, where it changes nothing. Two cases it leaves to you, with an alias of your own that is no column of the table, such as `query.PluckRaw[Runner, int64](ctx, b, "other.rank AS next_rank")` or `Project("other.rank AS next_rank")`: SQL you write yourself; and such a query as the subquery of another one, in `FromSubquery`, `JoinSubquery` or `WithCTE`, whose column names the outer query reads.
 
 ## See also
 

@@ -236,7 +236,7 @@ func smallNumberConditions(t *testing.T, db *liteorm.DB) {
 		name string
 		a    query.Assignment
 		want int8
-	}{{"To", i8.To(-7), -7}, {"Inc", i8.Inc(-3), -10}, {"Dec", i8.Dec(-4), -6}, {"ToExpr", i8.ToExpr("? + ?", i8, int8(-1)), -7}} {
+	}{{"To", i8.To(-7), -7}, {"Inc", i8.Inc(-3), -10}, {"Dec", i8.Dec(-4), -6}, {"ToRaw", i8.ToRaw("? + ?", i8, int8(-1)), -7}} {
 		if got := set(c.a); got != c.want {
 			t.Errorf("%s stored %d, want %d", c.name, got, c.want)
 		}

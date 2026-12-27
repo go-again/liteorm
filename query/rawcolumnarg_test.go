@@ -64,7 +64,7 @@ func TestRawConditionColumnArgs(t *testing.T) {
 				LeftJoin("orders", "? = ? AND ? IN ?", id, Col[int64]("user_id").Of("orders").Unvalidated(), id, []int{1, 2}).Where("? = ?", name, "x").core.buildSQL())
 		}, ` JOIN docs AS d ON "d"."id" = "users"."id" AND "users"."age" > $1 LEFT JOIN "orders" ON "users"."id" = "orders"."user_id" AND "users"."id" IN ($2, $3) WHERE "users"."name" = $4`, []any{3, 1, 2, "x"}},
 		"a joined subquery": {func() (string, []any, error) {
-			return built(sel(pg).JoinSub(InnerJoin, "s", sel(pg).Where("name = '?' AND ? > ?", age, 1), "? = ? AND ? IN ? AND s.name = ?", id.Of("s"), id, age, []int{7}, "x").core.buildSQL())
+			return built(sel(pg).JoinSubquery(InnerJoin, "s", sel(pg).Where("name = '?' AND ? > ?", age, 1), "? = ? AND ? IN ? AND s.name = ?", id.Of("s"), id, age, []int{7}, "x").core.buildSQL())
 		}, ` WHERE name = '?' AND "age" > $1) AS "s" ON "s"."id" = "users"."id" AND "users"."age" IN ($2) AND s.name = $3`, []any{1, 7, "x"}},
 		"a lateral join": {func() (string, []any, error) {
 			return built(sel(pg).JoinLateral(LeftJoin, "s", sel(pg).Where("? = ?", id, id.Of("users")), "? = ?", id.Of("s"), id).core.buildSQL())
@@ -106,7 +106,7 @@ func TestRawConditionColumnArgs(t *testing.T) {
 		_, _, whereErr := sel(pg).Where(c.sql, c.args...).core.buildSQL()
 		_, _, predErr := sel(pg).Filter(RawPredicate(c.sql, c.args...)).core.buildSQL()
 		_, _, joinErr := sel(pg).LeftJoin("orders", c.sql, c.args...).core.buildSQL()
-		_, _, joinSubErr := sel(pg).JoinSub(InnerJoin, "s", sel(pg), c.sql, c.args...).core.buildSQL()
+		_, _, joinSubErr := sel(pg).JoinSubquery(InnerJoin, "s", sel(pg), c.sql, c.args...).core.buildSQL()
 		_, _, havingErr := sel(pg).Project("name").GroupBy(name.Expr()).Having(c.sql, c.args...).core.buildSQL()
 		_, _, subErr := sel(pg).Filter(Exists(sel(pg).Where(c.sql, c.args...))).core.buildSQL()
 		_, upErr := Update[tuser](pg).Set(age.To(1)).Where(c.sql, c.args...).core.resolved()

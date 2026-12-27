@@ -75,9 +75,9 @@ func TestRawWithMarkersCountsThem(t *testing.T) {
 func TestLiteralQuestionMarkInASubquery(t *testing.T) {
 	pg := mockSession{d: sqlgen.Postgres}
 	id := Col[int64]("id")
-	inner := Select[tdoc](pg).Project("id").Where("data ?? ?", "a").OrderBy(OrderExpr("data ? 'o'")).Limit(3)
-	mid := Select[tdoc](pg).Project("id").Filter(id.InQuery(inner)).Where("data ??| ?", "b")
-	q, args, err := Select[tdoc](pg).Filter(id.InQuery(mid)).Where("id > ?", 5).buildSQL()
+	inner := Select[tdoc](pg).Project("id").Where("data ?? ?", "a").OrderBy(RawOrderTerm("data ? 'o'")).Limit(3)
+	mid := Select[tdoc](pg).Project("id").Filter(id.InSubquery(inner)).Where("data ??| ?", "b")
+	q, args, err := Select[tdoc](pg).Filter(id.InSubquery(mid)).Where("id > ?", 5).buildSQL()
 	if err != nil {
 		t.Fatal(err)
 	}

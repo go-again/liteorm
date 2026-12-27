@@ -133,7 +133,7 @@ Other code in the same transaction (sqlc, a job queue, another ORM): lend LiteOR
 
 ## Ordering and NULLs
 
-`OrderBy` takes typed terms in both front-ends: `query.Select[User](db).OrderBy(query.Asc(query.Col[string]("name")))` and `orm.NewRepo[User](db).OrderBy(query.Desc(query.Col[int64]("id")))`. NULL sorts as the smallest value on every backend (first under `Asc`, last under `Desc`); chain `.NullsFirst()` / `.NullsLast()` to choose. A raw `query.OrderExpr("...")` keeps the server's own NULL order.
+`OrderBy` takes typed terms in both front-ends: `query.Select[User](db).OrderBy(query.Asc(query.Col[string]("name")))` and `orm.NewRepo[User](db).OrderBy(query.Desc(query.Col[int64]("id")))`. NULL sorts as the smallest value on every backend (first under `Asc`, last under `Desc`); chain `.NullsFirst()` / `.NullsLast()` to choose. A raw `query.RawOrderTerm("...")` keeps the server's own NULL order.
 
 ## One row of raw SQL
 

@@ -163,7 +163,7 @@ func (r colRef) of(table string) bool {
 func Col[V any](name string) Column[V] { return Column[V]{colRef{name: name}} }
 
 // Of qualifies the column with a table name or alias, so every rendering of it
-// (predicates, Expr, Asc/Desc, aggregates, window functions, InQuery) is
+// (predicates, Expr, Asc/Desc, aggregates, window functions, InSubquery) is
 // "table"."col" — for a joined table or to correlate a subquery to its outer
 // query (see EqCol). Validation still checks the bare column name against the
 // query's model.
@@ -180,7 +180,7 @@ func (c Column[V]) Of(table string) Column[V] { c.ref.tbl = table; return c }
 //
 // Its values bind as they are: no type is checked and no codec applies.
 // Everything else composes as usual: operators, Of, Expr, Asc/Desc, Pluck, the
-// aggregates (SumAs…, Sum…), window functions and window ordering, and InQuery.
+// aggregates (SumAs…, Sum…), window functions and window ordering, and InSubquery.
 func (c Column[V]) Unvalidated() Column[V] { c.ref.unvalidated = true; return c }
 
 // validated is the column list a predicate/expression carries for model-schema
@@ -294,7 +294,7 @@ func escapeLike(s string) string {
 }
 
 // EqCol renders a column-to-column equality (c = other) — for correlating a
-// subquery to its outer query, e.g. inside the subquery of an ExistsSubquery:
+// subquery to its outer query, e.g. inside the subquery of an ExistsAs:
 // Col[int64]("post_id").EqCol(Col[int64]("id").Of("posts")). Only c is validated
 // against the (subquery's) model; other references an outer scope and is emitted
 // as written, so qualify it with Of.

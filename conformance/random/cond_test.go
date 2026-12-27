@@ -534,9 +534,9 @@ func typedPredicate[V any](c *cond, s *schema, sess liteorm.Session, of string) 
 	case condSub:
 		sub, subText := models[c.inner.table].subquery(sess, c.inner.cols[c.icol].name, c.icond)
 		if c.neg {
-			return q.NotInQuery(sub), text + ".NotInQuery(" + subText + ")"
+			return q.NotInSubquery(sub), text + ".NotInSubquery(" + subText + ")"
 		}
-		return q.InQuery(sub), text + ".InQuery(" + subText + ")"
+		return q.InSubquery(sub), text + ".InSubquery(" + subText + ")"
 	case condExists:
 		return models[c.inner.table].exists(sess, c, s)
 	}

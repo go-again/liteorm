@@ -9,16 +9,19 @@ import "liteorm.org/dialect"
 // unsupported SQL. (Postgres and MySQL full-text use different operators; their
 // predicates belong under their own dialects.)
 //
+// The column of a virtual table that the model doesn't declare, such as the hidden one named
+// as the table, needs Unvalidated.
+//
 //	hit, err := orm.NewRepo[Vocab](db).
-//	    Filter(query.Match("word", term), query.Col[int]("scope").Le(2)).
+//	    Filter(query.Match(query.Col[string]("word"), term), query.Col[int]("scope").Le(2)).
 //	    OrderBy(query.Asc(query.Col[int]("distance"))).
 //	    First(ctx)
-func Match(col, q string) Predicate {
+func Match(col Column[string], q string) Predicate {
 	return Predicate{
 		render: func(d dialect.Dialect) (string, []any) {
-			return colRef{name: col}.sql(d) + " MATCH ?", []any{q}
+			return col.ref.sql(d) + " MATCH ?", []any{q}
 		},
-		cols: []string{col},
+		cols: col.ref.validated(),
 		feat: dialect.FeatMatch,
 	}
 }

@@ -39,7 +39,7 @@ func TestUpdateAssignsOnlyWhatUpdatesWrite(t *testing.T) {
 				_, err := query.Update[uaCountry](db).Set(as...).Filter(code.Eq("FX")).Exec(ctx)
 				return err
 			}
-			for col, a := range map[string]query.Assignment{"code": code.To("FR"), "added_by": addedBy.ToExpr("'x'")} {
+			for col, a := range map[string]query.Assignment{"code": code.To("FR"), "added_by": addedBy.ToRaw("'x'")} {
 				if err := update(name.To("changed"), a); err == nil || !strings.Contains(err.Error(), `cannot assign column "`+col+`"`) {
 					t.Errorf("%s: err = %v", col, err)
 				}

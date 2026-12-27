@@ -31,18 +31,18 @@ func TestUpdateBuilderRender(t *testing.T) {
 	}
 }
 
-func TestUpdateToExprAndFrom(t *testing.T) {
-	// ToExpr without From: a self-referential increment.
-	up, _ := Update[tuser](mockSession{d: sqlgen.SQLite}).Set(Col[int]("age").ToExpr("age + ?", 1)).Where("name = ?", "x").resolved()
+func TestUpdateToRawAndFrom(t *testing.T) {
+	// ToRaw without From: a self-referential increment.
+	up, _ := Update[tuser](mockSession{d: sqlgen.SQLite}).Set(Col[int]("age").ToRaw("age + ?", 1)).Where("name = ?", "x").resolved()
 	q, args, _ := up.Build(sqlgen.SQLite)
 	if q != `UPDATE "users" SET "age" = age + ? WHERE name = ?` || len(args) != 2 || args[0] != 1 || args[1] != "x" {
-		t.Errorf("ToExpr render: %q args=%v", q, args)
+		t.Errorf("ToRaw render: %q args=%v", q, args)
 	}
 
 	// UPDATE … FROM renders on the dialects that support it.
 	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MSSQL} {
 		up, err := Update[tuser](mockSession{d: d}).
-			Set(Col[string]("name").ToExpr("s.name")).From("src AS s").Where("users.id = s.id").resolved()
+			Set(Col[string]("name").ToRaw("s.name")).From("src AS s").Where("users.id = s.id").resolved()
 		if err != nil {
 			t.Fatalf("%s: %v", d.Name(), err)
 		}
@@ -53,7 +53,7 @@ func TestUpdateToExprAndFrom(t *testing.T) {
 	}
 	// MySQL doesn't support UPDATE … FROM — a clear build error.
 	if _, err := Update[tuser](mockSession{d: sqlgen.MySQL}).
-		Set(Col[string]("name").ToExpr("s.name")).From("src s").Where("x = y").resolved(); err == nil {
+		Set(Col[string]("name").ToRaw("s.name")).From("src s").Where("x = y").resolved(); err == nil {
 		t.Error("UPDATE…FROM on MySQL should error")
 	}
 }
@@ -61,7 +61,7 @@ func TestUpdateToExprAndFrom(t *testing.T) {
 func TestUpdateReturningOutputOrder(t *testing.T) {
 	// On MSSQL the OUTPUT clause sits after SET and before FROM.
 	up, _ := Update[tuser](mockSession{d: sqlgen.MSSQL}).
-		Set(Col[string]("name").ToExpr("s.name")).From("src AS s").Where("users.id = s.id").resolved()
+		Set(Col[string]("name").ToRaw("s.name")).From("src AS s").Where("users.id = s.id").resolved()
 	up.Returning = []string{"id", "name"}
 	up.ReturningTypes = outputTypes(sqlgen.MSSQL, reflect.TypeFor[tuser](), up.Returning)
 	q, _, err := up.Build(sqlgen.MSSQL)

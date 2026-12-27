@@ -108,7 +108,7 @@ func TestJoinSubRenders(t *testing.T) {
 	sess := mockSession{d: sqlgen.SQLite}
 	sub := Select[tuser](sess).Project("id").Filter(Col[int]("age").Gt(18))
 	q, args, err := Select[tuser](sess).
-		JoinSub(InnerJoin, "j", sub, "j.id = users.id").
+		JoinSubquery(InnerJoin, "j", sub, "j.id = users.id").
 		Where("users.name = ?", "x").
 		buildSQL()
 	if err != nil {
@@ -160,7 +160,7 @@ func TestJoinSubKinds(t *testing.T) {
 		{FullJoin, "j.id = users.id", `FULL JOIN (SELECT id FROM "users") AS "j" ON j.id = users.id`},
 		{CrossJoin, "", `CROSS JOIN (SELECT id FROM "users") AS "j"`},
 	} {
-		q, _, err := Select[tuser](sess).JoinSub(c.kind, "j", sub(sess), c.on).buildSQL()
+		q, _, err := Select[tuser](sess).JoinSubquery(c.kind, "j", sub(sess), c.on).buildSQL()
 		if err != nil {
 			t.Errorf("%s: %v", c.kind, err)
 			continue
@@ -184,7 +184,7 @@ func TestJoinSubKinds(t *testing.T) {
 		{"cross join with ON", CrossJoin, "j.id = users.id"},
 		{"inner join without ON", InnerJoin, ""},
 	} {
-		if q, _, err := Select[tuser](sess).JoinSub(c.kind, "j", sub(sess), c.on).buildSQL(); err == nil {
+		if q, _, err := Select[tuser](sess).JoinSubquery(c.kind, "j", sub(sess), c.on).buildSQL(); err == nil {
 			t.Errorf("%s: rendered %q, want an error", c.name, q)
 		}
 		if q, _, err := Select[tuser](sess).JoinLateral(c.kind, "j", sub(sess), c.on).buildSQL(); err == nil {
@@ -193,7 +193,7 @@ func TestJoinSubKinds(t *testing.T) {
 	}
 
 	my := mockSession{d: sqlgen.MySQL}
-	if q, _, err := Select[tuser](my).JoinSub(FullJoin, "j", sub(my), "true").buildSQL(); err == nil {
+	if q, _, err := Select[tuser](my).JoinSubquery(FullJoin, "j", sub(my), "true").buildSQL(); err == nil {
 		t.Errorf("FULL JOIN on MySQL rendered %q, want an error", q)
 	}
 }
@@ -297,7 +297,7 @@ func TestClauseColumnNextToJoin(t *testing.T) {
 		"another table":         {joined("pets.age").From("archive").OrderBy(Asc(age)), `ORDER BY "archive"."age" ASC`},
 		"a set operation":       {joined("age").GroupBy(age.Expr()).Union(sel().Project("age")).OrderBy(Asc(age)), `GROUP BY "users"."age" UNION SELECT age FROM "users" ORDER BY "age" ASC`},
 		"a derived table":       {FromSubquery[tuser](mockSession{d: sqlgen.SQLite}, "u", sel()).InnerJoin("pets", "true").OrderBy(Asc(age)), `ORDER BY "u"."age" ASC`},
-		"its subquery, no join": {joined("1").Filter(Col[int64]("id").InQuery(sel().Project("id").GroupBy(age.Expr()))), `GROUP BY "age")`},
+		"its subquery, no join": {joined("1").Filter(Col[int64]("id").InSubquery(sel().Project("id").GroupBy(age.Expr()))), `GROUP BY "age")`},
 	} {
 		q, _, err := c.b.buildSQL()
 		at := strings.Index(q, "ORDER BY")

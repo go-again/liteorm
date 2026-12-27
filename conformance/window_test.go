@@ -17,10 +17,10 @@ type Sale struct {
 
 func (Sale) TableName() string { return "sales" }
 
-// TestWindowAndScalarSubqueryLive exercises the projection expressions —
+// TestWindowAndSubqueryAsLive exercises the projection expressions —
 // window functions and a scalar subquery in the SELECT list — against a live
 // database, including placeholder renumbering across the projection and the WHERE.
-func TestWindowAndScalarSubqueryLive(t *testing.T) {
+func TestWindowAndSubqueryAsLive(t *testing.T) {
 	ctx := context.Background()
 	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "win.db"))
 	if err != nil {
@@ -77,7 +77,7 @@ func TestWindowAndScalarSubqueryLive(t *testing.T) {
 		got, err := query.Into[Sale, row](ctx,
 			query.Select[Sale](db).Where("amount < ?", 250).OrderBy(query.Asc(query.Col[int64]("amount"))),
 			query.Col[int64]("amount").Expr(),
-			query.ScalarSubquery("over100", over100))
+			query.SubqueryAs(over100, "over100"))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -201,7 +201,7 @@ The front-ends hide most differences between the backends. The ones below remain
 - **`CreateIfAbsent`, `InsertIfAbsent` and their bulk forms.** A conflict on a unique column you didn't name is `ErrUnique` on SQLite, Postgres and SQL Server, and `false`, or a row not counted, on MySQL and MariaDB, whose statement can't name a constraint. SQL Server needs the columns; without them the others take any unique constraint. Callers at the same time can end in a [deadlock](../guides/crud.md#save-upsert-and-find-or-create), most of all on SQL Server, as those of `Upsert` can.
 - **A row twice in one bulk upsert.** When two rows of an `UpsertMany`, `UpsertInBatches`, `InsertManyIfAbsent` or `CreateInBatchesIfAbsent`, or of the source of an `InsertFrom` that updates on a conflict, have the same values in the conflict columns, SQLite and MySQL apply them in turn. Postgres returns an error unless the upsert is a `DoNothing`. SQL Server returns one too, and also for a `DoNothing` when the row is new, except in an `InsertFrom`, which inserts the first of them everywhere. Its error for a row updated twice [ends the whole transaction](../guides/transactions.md#when-the-database-ends-the-transaction), also around a nested one.
 - **`query.InsertFrom` with `OnConflict`.** Postgres and SQLite render `ON CONFLICT`, SQL Server a `MERGE` and MySQL `ON DUPLICATE KEY UPDATE`. MySQL and MariaDB count a row that is left alone like a stored one, so there `Exec` counts in the user variable `@liteorm_rows` and runs two small statements more, on the same connection.
-- **Integer division in raw SQL.** In an expression you write (`PluckExpr`, `Raw`, a `Where` fragment), `7 / 2` is `3` on SQLite, Postgres and SQL Server and `3.5` on MySQL. Write `7 / 2.0` for the fraction; MySQL's `7 DIV 2` gives the integer.
+- **Integer division in raw SQL.** In an expression you write (`PluckRaw`, `Raw`, a `Where` fragment), `7 / 2` is `3` on SQLite, Postgres and SQL Server and `3.5` on MySQL. Write `7 / 2.0` for the fraction; MySQL's `7 DIV 2` gives the integer.
 
 ### Closing
 
@@ -211,7 +211,7 @@ The front-ends hide most differences between the backends. The ones below remain
 
 These differ between the servers but not through LiteORM:
 
-- **NULLs in `OrderBy`** sort in the same place on every backend; see [where NULLs sort](../guides/query-reading.md#where-nulls-sort). A raw `OrderExpr` keeps the server's order.
+- **NULLs in `OrderBy`** sort in the same place on every backend; see [where NULLs sort](../guides/query-reading.md#where-nulls-sort). A raw `RawOrderTerm` keeps the server's order.
 - **A `uint64` above `math.MaxInt64`, a NaN and an infinity** are refused before any SQL runs; see [column types](dialects.md#column-types).
 - **The zero `time.Time`** is written and read back on MySQL as on the others; see [times](dialects.md#times).
 

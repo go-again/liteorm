@@ -71,7 +71,7 @@ func TestMSSQLCaseSensitiveCollation(t *testing.T) {
 			if d, err := orm.Diff[collationWider](ctx, db); err != nil || !d.Empty() {
 				t.Fatalf("Diff after the change = %+v, %v; want no difference", d, err)
 			}
-			got, err := query.Select[collationWider](db).OrderBy(query.OrderExpr("id")).All(ctx)
+			got, err := query.Select[collationWider](db).OrderBy(query.RawOrderTerm("id")).All(ctx)
 			if err != nil || len(got) != 2 || got[0].Note != "-" || got[0].Name != "One" {
 				t.Fatalf("rows after the change = %+v, %v", got, err)
 			}

@@ -78,12 +78,12 @@ func TestMultiRowUpdateBuilder(t *testing.T) {
 	if n != 2 {
 		t.Errorf("multi-row update affected %d, want 2", n)
 	}
-	// ToExpr (a raw expression) over the rest.
-	if _, err := query.Update[User](DB).Set(query.Col[int]("age").ToExpr("age + ?", 10)).Where("name = ?", "mass-upd").Exec(ctx); err != nil {
+	// ToRaw (a raw expression) over the rest.
+	if _, err := query.Update[User](DB).Set(query.Col[int]("age").ToRaw("age + ?", 10)).Where("name = ?", "mass-upd").Exec(ctx); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := orm.NewRepo[User](DB).Where("name = ?", "mass-upd").OrderBy(query.Asc(query.Col[int64]("age"))).Find(ctx)
 	if len(got) != 4 || got[0].Age != 10 {
-		t.Errorf("ToExpr ages = %v, want starting at 10", userAges(got))
+		t.Errorf("ToRaw ages = %v, want starting at 10", userAges(got))
 	}
 }

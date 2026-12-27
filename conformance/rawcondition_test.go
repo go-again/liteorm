@@ -215,7 +215,7 @@ func TestRawConditionWithOr(t *testing.T) {
 				}, "a2 b2"},
 				{"a subquery", func() (string, error) {
 					sub := query.Select[rcItem](db).Project("id").Where(aOrB).Filter(owner.Eq(two))
-					return list(query.Select[rcItem](db).Filter(id.InQuery(sub)).All(ctx))
+					return list(query.Select[rcItem](db).Filter(id.InSubquery(sub)).All(ctx))
 				}, "a2 b2"},
 				{"a correlated subquery", func() (string, error) {
 					has := query.Exists(query.Select[rcItem](db).Project("1").Where("rc_items.owner_id = rc_owners.id").Where("rc_items.name = 'x' OR rc_items.name = 'c'"))
@@ -252,10 +252,10 @@ func TestRawConditionWithOr(t *testing.T) {
 				}, "a2 b2"},
 				{"a comment in the join of a subquery", func() (string, error) {
 					sub := query.Select[rcOwner](db).Project("id")
-					return list(query.Select[rcItem](db).JoinSub(query.InnerJoin, "o", sub, "o.id = rc_items.owner_id -- its owner").Filter(owner.Eq(two)).All(ctx))
+					return list(query.Select[rcItem](db).JoinSubquery(query.InnerJoin, "o", sub, "o.id = rc_items.owner_id -- its owner").Filter(owner.Eq(two)).All(ctx))
 				}, "a2 b2"},
 				{"a comment in the order", func() (string, error) {
-					return list(items.OrderBy(query.OrderExpr("id -- first")).Limit(1).Find(ctx))
+					return list(items.OrderBy(query.RawOrderTerm("id -- first")).Limit(1).Find(ctx))
 				}, "a1"},
 				{"a comment in the grouping", func() (string, error) {
 					keys, err := query.Pluck(ctx, query.Select[rcItem](db).GroupBy(query.RawExpr("owner_id -- each")).Having("count(*) = 2"), owner)
@@ -298,7 +298,7 @@ func TestRawConditionWithOr(t *testing.T) {
 						Where("rc_owners.name = ?", "one").Where("rc_items.deleted_at IS NULL").Exec(ctx)
 				}, 2, updated},
 				{"Update with a comment", 0, func() (int64, error) {
-					return query.Update[rcItem](db).Set(name.ToExpr("'z' -- new")).Where(aOrB+" -- old").Filter(owner.Eq(one), live).Exec(ctx)
+					return query.Update[rcItem](db).Set(name.ToRaw("'z' -- new")).Where(aOrB+" -- old").Filter(owner.Eq(one), live).Exec(ctx)
 				}, 2, updated},
 				{"Delete", 0, func() (int64, error) {
 					return query.Delete[rcItem](db).Where(aOrB).Filter(owner.Eq(one), live).Exec(ctx)

@@ -41,13 +41,13 @@ func TestArgumentRoles(t *testing.T) {
 			_, err := Select[roleEvent](s).Filter(
 				at.Eq(read), at.In(read, read), at.NotIn(read), Or(at.Gt(read), Not(gone.Le(null(read)))),
 				at.Of("other").Eq(read), Col[time.Time]("rowstamp").Unvalidated().Ge(read), OperatorPredicate(at, "!<", read, 0),
-				Col[int64]("id").InQuery(sub(s)), Exists(sub(s)),
+				Col[int64]("id").InSubquery(sub(s)), Exists(sub(s)),
 			).Where("at BETWEEN ? AND ?", read, null(read)).All(ctx)
 			return err
 		}, 15, 0},
 		"joins": {func(s *fakeSession) error {
 			_, err := Select[roleEvent](s).Join("JOIN a ON a.at = ?", read).LeftJoin("b", "b.at = ?", read).
-				JoinSub(InnerJoin, "c", sub(s), "c.at < ?", read).All(ctx)
+				JoinSubquery(InnerJoin, "c", sub(s), "c.at < ?", read).All(ctx)
 			return err
 		}, 5, 0},
 		"having": {func(s *fakeSession) error {
@@ -55,11 +55,11 @@ func TestArgumentRoles(t *testing.T) {
 			return err
 		}, 1, 0},
 		"select list": {func(s *fakeSession) error {
-			_, err := PluckExpr[roleEvent, int64](ctx, Select[roleEvent](s), "DATEDIFF(day, at, ?)", read)
+			_, err := PluckRaw[roleEvent, int64](ctx, Select[roleEvent](s), "DATEDIFF(day, at, ?)", read)
 			return err
 		}, 1, 0},
 		"projected subqueries": {func(s *fakeSession) error {
-			_, err := Into[roleEvent, roleEvent](ctx, Select[roleEvent](s), ScalarSubquery("n", sub(s)), ExistsSubquery("e", sub(s)))
+			_, err := Into[roleEvent, roleEvent](ctx, Select[roleEvent](s), SubqueryAs(sub(s), "n"), ExistsAs(sub(s), "e"))
 			return err
 		}, 4, 0},
 		"derived tables": {func(s *fakeSession) error {
@@ -73,7 +73,7 @@ func TestArgumentRoles(t *testing.T) {
 			return nil
 		}, 1, 0},
 		"update": {func(s *fakeSession) error {
-			_, err := Update[roleEvent](s).Set(at.To(stored), gone.To(null(stored)), at.ToExpr("COALESCE(at, ?)", stored)).
+			_, err := Update[roleEvent](s).Set(at.To(stored), gone.To(null(stored)), at.ToRaw("COALESCE(at, ?)", stored)).
 				From("(VALUES (?)) AS v(at)", read).Filter(at.Lt(read)).Where("slot = ?", read).Exec(ctx)
 			return err
 		}, 3, 3},

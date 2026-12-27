@@ -80,14 +80,14 @@ func TestWriteTable(t *testing.T) {
 
 			got, err := update().Set(n.Of("wt_events").Inc(100), name.To("x")).Filter(id.Of("wt_events").Eq(1)).Exec(ctx)
 			check("a key", got, err, 1, 101, 2, 3, 4)
-			got, err = update().Set(n.ToExpr("? + ? * ?", n.Of("wt_events"), id, 10)).Filter(at.Eq(when.Add(time.Hour))).Exec(ctx)
+			got, err = update().Set(n.ToRaw("? + ? * ?", n.Of("wt_events"), id, 10)).Filter(at.Eq(when.Add(time.Hour))).Exec(ctx)
 			check("a codec and an expression", got, err, 1, 101, 22, 3, 4)
 			got, err = update().Set(n.To(0)).Where("? = ? AND ? > ?", name, "e", id.Of("wt_events"), 1).
 				Filter(query.Exists(kinds().Filter(id.EqCol(kind.Of("wt_events")), n.Eq(10)))).Exec(ctx)
 			check("a subquery", got, err, 1, 101, 22, 0, 4)
 			want := []int64{101, 22, 0, 4}
 			if db.Dialect().Features().Has(dialect.FeatUpdateFrom) {
-				got, err = update().Set(n.ToExpr("wt_kinds.n")).From("wt_kinds").Where("? = wt_kinds.id", kind).Filter(id.Of("wt_events").In(3, 4)).Exec(ctx)
+				got, err = update().Set(n.ToRaw("wt_kinds.n")).From("wt_kinds").Where("? = wt_kinds.id", kind).Filter(id.Of("wt_events").In(3, 4)).Exec(ctx)
 				check("from", got, err, 2, 101, 22, 10, 20)
 				want = []int64{101, 22, 10, 20}
 			}
@@ -101,7 +101,7 @@ func TestWriteTable(t *testing.T) {
 				t.Errorf("without a condition: %v", err)
 			}
 			// A subquery on the model's own table reads that one.
-			got, err = query.Delete[wtEvent](db).Table(old).Filter(id.InQuery(query.Select[wtEvent](db).Project("id").Filter(n.Of("wt_events").Eq(2)))).Exec(ctx)
+			got, err = query.Delete[wtEvent](db).Table(old).Filter(id.InSubquery(query.Select[wtEvent](db).Project("id").Filter(n.Of("wt_events").Eq(2)))).Exec(ctx)
 			check("a delete by the own table", got, err, 1, slices.Delete(slices.Clone(want), 1, 2)...)
 			got, err = query.Delete[wtEvent](db).Table(old).Filter(id.Of("wt_events").Ne(1)).Exec(ctx)
 			check("a delete", got, err, 2, 101)

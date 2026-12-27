@@ -42,7 +42,7 @@ func TestDoNothingWithoutColumn(t *testing.T) {
 				t.Errorf("UpsertMany: %v", err)
 			}
 			n, err := query.InsertFrom[diUser](b.db, query.Select[diUser](b.db)).
-				Set(query.Col[string]("mail").ToExpr("CONCAT(mail, '')"), query.Col[string]("name").ToExpr("CONCAT(name, '1')")).OnConflict(skip).Exec(ctx)
+				Set(query.Col[string]("mail").ToRaw("CONCAT(mail, '')"), query.Col[string]("name").ToRaw("CONCAT(name, '1')")).OnConflict(skip).Exec(ctx)
 			if err != nil || n != 0 {
 				t.Errorf("InsertFrom stored %d rows, %v; want none", n, err)
 			}

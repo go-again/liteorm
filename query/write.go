@@ -48,7 +48,7 @@ func Update[T any](sess liteorm.Session) *UpdateBuilder[T] {
 //
 // The name is quoted as a whole, as that of a TableName method is. The conditions, the types
 // and the codecs are those of T, and a statement without conditions is refused as ever. A
-// typed column qualified with T's own table is one of the other table then, also in ToExpr
+// typed column qualified with T's own table is one of the other table then, also in ToRaw
 // and in a subquery of a condition, by the rule of SelectBuilder.From. SQL text is sent as it
 // is written.
 func (u *UpdateBuilder[T]) Table(name string) *UpdateBuilder[T] {
@@ -94,7 +94,7 @@ func (u *UpdateBuilder[T]) Filter(preds ...Predicate) *UpdateBuilder[T] {
 	return u
 }
 
-// From adds a correlated `FROM <source>` (UPDATE … FROM), so ToExpr and the
+// From adds a correlated `FROM <source>` (UPDATE … FROM), so ToRaw and the
 // WHERE may reference the source's columns. The source is raw SQL (a table, a
 // derived table, or a VALUES list) and may carry "?" markers. Gated by
 // FeatUpdateFrom (Postgres / SQLite / SQL Server; MySQL uses UPDATE … JOIN and
@@ -193,7 +193,7 @@ func (u *UpdateBuilder[T]) Returning(ctx context.Context) ([]T, error) {
 
 // DeleteBuilder builds a multi-row DELETE over T's table — the WHERE-based
 // counterpart to Repo.Delete (which deletes one row by primary key). Correlated
-// deletes are expressed via Where/Filter with a subquery predicate (InQuery /
+// deletes are expressed via Where/Filter with a subquery predicate (InSubquery /
 // Exists). Returning yields the deleted rows.
 type DeleteBuilder[T any] struct{ core deleteCore }
 

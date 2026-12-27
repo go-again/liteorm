@@ -42,7 +42,7 @@ var (
 func TestInsertFromSQL(t *testing.T) {
 	all := []dialect.Dialect{sqlgen.Postgres, sqlgen.SQLite, sqlgen.MySQL, sqlgen.MSSQL}
 	kindOf := func(s liteorm.Session, src Subquery) *InsertFromBuilder[ifJob] {
-		return InsertFrom[ifJob](s, src).Set(ifKind.To("network"), ifResource.ToExpr("?", ifID))
+		return InsertFrom[ifJob](s, src).Set(ifKind.To("network"), ifResource.ToRaw("?", ifID))
 	}
 	from := func(s liteorm.Session) *SelectBuilder[ifSource] { return Select[ifSource](s) }
 	for _, c := range []struct {
@@ -53,7 +53,7 @@ func TestInsertFromSQL(t *testing.T) {
 	}{
 		{
 			"plain", func(s liteorm.Session) *InsertFromBuilder[ifJob] {
-				return kindOf(s, from(s).Filter(ifScore.Gt(3))).Set(Col[*string]("note").ToExpr("now()"), Col[[]int]("tags").To([]int{1}))
+				return kindOf(s, from(s).Filter(ifScore.Gt(3))).Set(Col[*string]("note").ToRaw("now()"), Col[[]int]("tags").To([]int{1}))
 			},
 			[]string{
 				`INSERT INTO "jobs" ("kind", "resource_id", "note", "tags") SELECT $1, "networks"."id", now(), $2 FROM "networks" WHERE "score" > $3`,
@@ -137,8 +137,8 @@ func TestInsertFromSQL(t *testing.T) {
 		},
 		{
 			"an update", func(s liteorm.Session) *InsertFromBuilder[ifJob] {
-				return kindOf(s, from(s)).Set(Col[*string]("note").ToExpr("?", ifName)).
-					OnConflict(OnConflict("kind").DoUpdate("note").Set(ifResource.ToExpr("? + ? * ?", ifResource, ifResource.Proposed(), 2)))
+				return kindOf(s, from(s)).Set(Col[*string]("note").ToRaw("?", ifName)).
+					OnConflict(OnConflict("kind").DoUpdate("note").Set(ifResource.ToRaw("? + ? * ?", ifResource, ifResource.Proposed(), 2)))
 			},
 			[]string{
 				`INSERT INTO "jobs" ("kind", "resource_id", "note") SELECT $1, "networks"."id", "networks"."name" FROM "networks" ON CONFLICT ("kind") DO UPDATE SET "note" = EXCLUDED."note", "resource_id" = "jobs"."resource_id" + EXCLUDED."resource_id" * $2`,
@@ -162,7 +162,7 @@ func TestInsertFromSQL(t *testing.T) {
 		},
 		{
 			"a key, and a list", func(s liteorm.Session) *InsertFromBuilder[ifJob] {
-				return InsertFrom[ifJob](s, from(s)).Set(ifID.Unvalidated().To(5), ifKind.ToExpr("CASE WHEN ? IN ? THEN ? END -- why", ifID, []int{1, 2}, "x"))
+				return InsertFrom[ifJob](s, from(s)).Set(ifID.Unvalidated().To(5), ifKind.ToRaw("CASE WHEN ? IN ? THEN ? END -- why", ifID, []int{1, 2}, "x"))
 			},
 			[]string{
 				"INSERT INTO \"jobs\" (\"id\", \"kind\") SELECT $1, CASE WHEN \"networks\".\"id\" IN ($2, $3) THEN $4 END -- why\n FROM \"networks\"",
@@ -198,7 +198,7 @@ func TestInsertFromSQL(t *testing.T) {
 func TestInsertFromCount(t *testing.T) {
 	ctx := t.Context()
 	exec := func(s *fakeSession, conflict bool) (int64, error) {
-		b := InsertFrom[ifJob](s, Select[ifSource](s)).Set(ifKind.To("network"), ifResource.ToExpr("?", ifID))
+		b := InsertFrom[ifJob](s, Select[ifSource](s)).Set(ifKind.To("network"), ifResource.ToRaw("?", ifID))
 		if conflict {
 			b.OnConflict(OnConflict("kind", "resource_id").DoNothing())
 		}
@@ -226,7 +226,7 @@ func TestInsertFromCount(t *testing.T) {
 		t.Errorf("mysql, a count of another statement: %v", err)
 	}
 	update := &fakeSession{d: sqlgen.MySQL}
-	_, _ = InsertFrom[ifJob](update, Select[ifSource](update)).Set(ifKind.To("network"), ifResource.ToExpr("?", ifID)).OnConflict(OnConflict("kind")).Exec(ctx)
+	_, _ = InsertFrom[ifJob](update, Select[ifSource](update)).Set(ifKind.To("network"), ifResource.ToRaw("?", ifID)).OnConflict(OnConflict("kind")).Exec(ctx)
 	if len(update.queries) != 3 || !strings.Contains(update.queries[1], "@liteorm_rows + 1") || strings.Contains(update.queries[1], "@liteorm_rows - 1") {
 		t.Errorf("mysql, an update: ran %q; want each row counted once", update.queries)
 	}
@@ -239,7 +239,7 @@ func TestInsertFromCount(t *testing.T) {
 // TestInsertFromErrors: what can't work is an error before anything runs.
 func TestInsertFromErrors(t *testing.T) {
 	ctx := t.Context()
-	set := []Assignment{ifKind.To("network"), ifResource.ToExpr("?", ifID)}
+	set := []Assignment{ifKind.To("network"), ifResource.ToRaw("?", ifID)}
 	oc := OnConflict("kind", "resource_id").DoNothing()
 	for _, c := range []struct {
 		what string
@@ -253,27 +253,27 @@ func TestInsertFromErrors(t *testing.T) {
 		{what: "an empty assignment", set: []Assignment{{}}, want: "empty Assignment"},
 		{what: "an unknown column", set: []Assignment{ifName.To("x")}, want: `unknown column "name" on table "jobs"`},
 		{what: "a column of another table", set: []Assignment{ifKind.Of("networks").To("x")}, want: `cannot assign column "kind" of "networks"`},
-		{what: "a column twice", set: append(slices.Clone(set), ifKind.ToExpr("'x'")), want: `assigns column "kind" twice`},
+		{what: "a column twice", set: append(slices.Clone(set), ifKind.ToRaw("'x'")), want: `assigns column "kind" twice`},
 		{what: "a readonly column", set: []Assignment{Col[string]("state").To("x")}, want: `cannot assign column "state": its field is not creatable`},
 		{what: "a key the database assigns", set: []Assignment{ifID.To(1)}, want: `cannot assign column "id": the database assigns this key`},
 		{what: "a wrong type", set: []Assignment{Col[int64]("kind").To(1)}, want: `column "kind" of table "jobs" is a string field`},
 		{what: "a NULL that isn't readable", set: []Assignment{ifKind.ToNull()}, want: `column "kind" of table "jobs" cannot be set to NULL`},
 		{what: "an increment", set: []Assignment{ifResource.Inc(1)}, want: `cannot change column "resource_id" with Inc or Dec`},
-		{what: "an empty expression", set: []Assignment{ifKind.ToExpr(" ")}, want: "has no expression"},
-		{what: "an unknown column of the source", set: []Assignment{ifKind.ToExpr("?", Col[string]("note"))}, want: `unknown column "note" on table "networks"`},
-		{what: "too few markers", set: []Assignment{ifKind.ToExpr("name", ifName)}, want: `the expression "name" has fewer ? markers than arguments`},
-		{what: "a proposed row", set: []Assignment{ifKind.ToExpr("?", ifName.Proposed())}, want: "Proposed row"},
+		{what: "an empty expression", set: []Assignment{ifKind.ToRaw(" ")}, want: "has no expression"},
+		{what: "an unknown column of the source", set: []Assignment{ifKind.ToRaw("?", Col[string]("note"))}, want: `unknown column "note" on table "networks"`},
+		{what: "too few markers", set: []Assignment{ifKind.ToRaw("name", ifName)}, want: `the expression "name" has fewer ? markers than arguments`},
+		{what: "a proposed row", set: []Assignment{ifKind.ToRaw("?", ifName.Proposed())}, want: "Proposed row"},
 		{what: "an unknown column in a filter", set: set, src: func(s liteorm.Session) Subquery { return Select[ifSource](s).Filter(ifKind.Eq("x")) }, want: `unknown column "kind" on table "networks"`},
 		{what: "an unknown column in the order of a union", set: set, src: func(s liteorm.Session) Subquery {
 			return Select[ifSource](s).Union(Select[ifSource](s)).OrderBy(Asc(ifKind))
 		}, want: `unknown column "kind" on table "networks"`},
 		{what: "a conflict column that isn't written", set: set, oc: new(OnConflict("id").DoNothing()), want: `does not write conflict column "id"`},
 		{what: "an update of a column with no value", set: set, oc: new(OnConflict("kind").DoUpdate("note")), want: `cannot update column "note" on a conflict`},
-		{what: "a proposed value of a column with none", set: set, oc: new(OnConflict("kind").Set(ifResource.ToExpr("?", Col[*string]("note").Proposed()))), want: `no proposed value for column "note"`},
+		{what: "a proposed value of a column with none", set: set, oc: new(OnConflict("kind").Set(ifResource.ToRaw("?", Col[*string]("note").Proposed()))), want: `no proposed value for column "note"`},
 		{what: "an update of a key the database assigns", set: append(slices.Clone(set), ifID.Unvalidated().To(1)), oc: new(OnConflict("kind").DoUpdate("id")), want: `update column "id" is written on create only`},
 		{what: "nothing to update", set: set, oc: new(OnConflict("kind", "resource_id")), want: "has no columns to update"},
 		{what: "a column updated twice", set: set, oc: new(OnConflict("kind").DoUpdate("resource_id").Set(ifResource.To(1))), want: `assigns column "resource_id" twice`},
-		{what: "a column of the source in the update", set: set, oc: new(OnConflict("kind").Set(ifResource.ToExpr("?", ifScore))), want: `unknown column "score" on table "jobs"`},
+		{what: "a column of the source in the update", set: set, oc: new(OnConflict("kind").Set(ifResource.ToRaw("?", ifScore))), want: `unknown column "score" on table "jobs"`},
 		{what: "a filter with DoNothing", set: set, oc: new(oc.Filter(ifKind.Eq("x"))), want: "Filter chooses the rows to update"},
 		{what: "an update with DoNothing", set: set, oc: &OnConflictSpec{Columns: []string{"kind"}, Update: []string{"kind"}, Action: UpsertDoNothing}, want: "DO NOTHING takes no update columns"},
 	} {

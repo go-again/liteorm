@@ -301,7 +301,7 @@ func TestRetypeColumnConverts(t *testing.T) {
 		}
 		rtRun(t, b.db, stmts)
 		execAll(t, b.db, "INSERT INTO rv_items (big, short) VALUES (FALSE, 'cd')")
-		got, err := orm.NewRepo[rvItem](b.db).OrderBy(query.OrderExpr("id")).Find(ctx)
+		got, err := orm.NewRepo[rvItem](b.db).OrderBy(query.RawOrderTerm("id")).Find(ctx)
 		want := []rvItem{{1, false, true, 2.5, 9, 0, "false", "ab"}, {2, true, false, 1.5, 7, 1, "true", "cd"}}
 		if err != nil || !slices.Equal(got, want) {
 			t.Errorf("the rows = %+v, %v\nwant %+v", got, err, want)

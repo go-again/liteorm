@@ -147,7 +147,7 @@ func TestKeyedWritesStayInView(t *testing.T) {
 				"encoded":     notes.Filter(tenant.Eq(1), query.Col[txKey]("token").Eq(txKey{"t"}), query.Col[time.Time]("due").Eq(first)),
 				"qualified":   notes.Filter(tenant.Of("vw_notes").Eq(1)),
 				"quoted":      notes.Where(quoted+" = ?", 1),
-				"a subquery":  notes.Filter(tenant.InQuery(active)),
+				"a subquery":  notes.Filter(tenant.InSubquery(active)),
 				"raw query":   notes.Where("tenant IN (SELECT id FROM vw_tenants WHERE id = ?)", 1),
 				"correlated":  notes.Filter(query.Exists(query.Select[vwItem](db).Project("1").Where("vw_items.tenant = vw_notes.tenant AND vw_items.tenant < ?", 2))),
 				"always true": notes.Where("tenant = ?", 1).Where("1 = 1").Filter(query.And(), tenant.NotIn()).Where("tenant NOT IN ?", []int{}),

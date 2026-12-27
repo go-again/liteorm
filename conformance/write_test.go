@@ -43,7 +43,7 @@ func TestWriteBuildersLive(t *testing.T) {
 
 	t.Run("Update Returning yields the changed rows", func(t *testing.T) {
 		got, err := query.Update[Person](db).
-			Set(query.Col[int64]("age").ToExpr("age + ?", 1)).
+			Set(query.Col[int64]("age").ToRaw("age + ?", 1)).
 			Where("name = ?", "Bo").
 			Returning(ctx)
 		if err != nil {
@@ -57,7 +57,7 @@ func TestWriteBuildersLive(t *testing.T) {
 	t.Run("correlated UPDATE … FROM (set many rows from a source)", func(t *testing.T) {
 		// age += adjustments.delta, joined per person — different value per row.
 		n, err := query.Update[Person](db).
-			Set(query.Col[int64]("age").ToExpr("age + adj.delta")).
+			Set(query.Col[int64]("age").ToRaw("age + adj.delta")).
 			From("adjustments AS adj").
 			Where("people.id = adj.person_id").
 			Exec(ctx)

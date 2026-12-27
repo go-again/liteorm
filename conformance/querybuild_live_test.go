@@ -177,7 +177,7 @@ func TestCaptureKeysWithTrigger(t *testing.T) {
 				}
 			}
 			var logged []int64
-			if logged, err = query.PluckExpr[qcItem, int64](ctx, query.Select[qcItem](b.db).From("qc_log"), "COUNT(*)"); err != nil {
+			if logged, err = query.PluckRaw[qcItem, int64](ctx, query.Select[qcItem](b.db).From("qc_log"), "COUNT(*)"); err != nil {
 				t.Fatal(err)
 			}
 			if len(logged) != 1 || logged[0] != 7 {

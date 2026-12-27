@@ -41,42 +41,42 @@ func TestWindowAggAndOffsetRender(t *testing.T) {
 	}
 }
 
-func TestScalarSubqueryRender(t *testing.T) {
+func TestSubqueryAsRender(t *testing.T) {
 	sess := mockSession{d: sqlgen.SQLite}
 	sub := Select[tdoc](sess).Project("count(*)").Where("docs.id = users.id")
-	got, _ := ScalarSubquery("doc_count", sub).render(sqlgen.SQLite)
+	got, _ := SubqueryAs(sub, "doc_count").render(sqlgen.SQLite)
 	if got != `(SELECT count(*) FROM "docs" WHERE docs.id = users.id) AS "doc_count"` {
 		t.Errorf("scalar subquery: %q", got)
 	}
 	// A bind inside the subquery is carried through (renumbered by the outer build).
 	sub2 := Select[tdoc](sess).Project("count(*)").Where("docs.data <> ?", "x")
-	_, args := ScalarSubquery("c", sub2).render(sqlgen.SQLite)
+	_, args := SubqueryAs(sub2, "c").render(sqlgen.SQLite)
 	if len(args) != 1 || args[0] != "x" {
 		t.Errorf("scalar subquery args = %v, want [x]", args)
 	}
 }
 
-func TestScalarSubqueryValidatesColumns(t *testing.T) {
+func TestSubqueryAsValidatesColumns(t *testing.T) {
 	sess := mockSession{d: sqlgen.SQLite}
 	// An unknown column in the subquery is surfaced through Into's error channel.
 	bad := Select[tdoc](sess).Project("count(*)").Filter(Col[int]("nope").Eq(1))
-	f := ScalarSubquery("c", bad)
+	f := SubqueryAs(bad, "c")
 	if f.err == nil {
-		t.Error("ScalarSubquery should capture the subquery's column-validation error")
+		t.Error("SubqueryAs should capture the subquery's column-validation error")
 	}
 }
 
-func TestScalarSubqueryRejectedInGroupBy(t *testing.T) {
+func TestSubqueryAsRejectedInGroupBy(t *testing.T) {
 	sess := mockSession{d: sqlgen.SQLite}
 	// A scalar subquery belongs in Into's projection, not GROUP BY / DISTINCT ON
 	// (which can't carry binds). Misuse must error, not silently emit a bind-less
 	// placeholder.
-	withBind := ScalarSubquery("c", Select[tdoc](sess).Project("count(*)").Where("data <> ?", "z"))
+	withBind := SubqueryAs(Select[tdoc](sess).Project("count(*)").Where("data <> ?", "z"), "c")
 	if _, _, err := Select[tuser](sess).GroupBy(withBind).buildSQL(); err == nil {
 		t.Error("a parameterized scalar subquery in GROUP BY should error")
 	}
 	// And a subquery construction error surfaces through GROUP BY too (not just Into).
-	badCol := ScalarSubquery("c", Select[tdoc](sess).Project("count(*)").Filter(Col[int]("nope").Eq(1)))
+	badCol := SubqueryAs(Select[tdoc](sess).Project("count(*)").Filter(Col[int]("nope").Eq(1)), "c")
 	if _, _, err := Select[tuser](sess).DistinctOn(badCol).buildSQL(); err == nil {
 		t.Error("a scalar subquery with an unknown column in DISTINCT ON should surface the error")
 	}

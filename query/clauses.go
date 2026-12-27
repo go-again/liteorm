@@ -17,7 +17,7 @@ import (
 
 // OrderTerm is one ORDER BY element. Build a typed, column-validated term with
 // Asc/Desc (the column is quoted by the dialect), or a raw fragment with
-// OrderExpr (the escape hatch). Pass terms to SelectBuilder.OrderBy.
+// RawOrderTerm (the escape hatch). Pass terms to SelectBuilder.OrderBy.
 //
 // A typed term orders NULLs alike on every backend: before every value ascending
 // and after every value descending, unless NullsFirst or NullsLast says
@@ -68,12 +68,12 @@ func Asc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.ref, dir: ascen
 // Desc orders by a typed column descending, NULLs last.
 func Desc[V any](c Column[V]) OrderTerm { return OrderTerm{col: c.ref, dir: descending} }
 
-// OrderExpr is the raw escape hatch for an ORDER BY term the typed helpers can't
+// RawOrderTerm is the raw escape hatch for an ORDER BY term the typed helpers can't
 // express (a function, a collation). It is emitted as written (see RawExpr).
-func OrderExpr(raw string) OrderTerm { return OrderTerm{raw: raw} }
+func RawOrderTerm(raw string) OrderTerm { return OrderTerm{raw: raw} }
 
 // NullsFirst puts the rows whose column is NULL before the others, whatever the
-// direction. It applies to a typed Asc or Desc term; on an OrderExpr it is a
+// direction. It applies to a typed Asc or Desc term; on a RawOrderTerm it is a
 // build error.
 //
 // MySQL and SQL Server have no NULLS FIRST or NULLS LAST, so where the placement
@@ -89,7 +89,7 @@ func (t OrderTerm) NullsLast() OrderTerm { t.nulls = nullsLast; return t }
 // check returns the error that makes t unusable.
 func (t OrderTerm) check() error {
 	if t.raw != "" && t.nulls != nullsLowest {
-		return fmt.Errorf("query: NullsFirst and NullsLast apply to Asc and Desc; write the order of NULLs into OrderExpr(%q) itself", t.raw)
+		return fmt.Errorf("query: NullsFirst and NullsLast apply to Asc and Desc; write the order of NULLs into RawOrderTerm(%q) itself", t.raw)
 	}
 	return nil
 }
@@ -125,7 +125,7 @@ func (t OrderTerm) renderInto(d dialect.Dialect, mayBeNull bool) string {
 
 // OrderBy adds ORDER BY terms in call order: a typed column with Asc or Desc
 // (validated against the model and quoted by the dialect) or a raw fragment
-// with OrderExpr (emitted verbatim). A typed term puts NULLs first ascending and
+// with RawOrderTerm (emitted verbatim). A typed term puts NULLs first ascending and
 // last descending on every backend (see OrderTerm).
 //
 // In a query with a join, a typed column without Of is the one of T's own table, also when a
@@ -411,7 +411,7 @@ func (b *selectCore) renamed(name string) bool {
 // On a set operation (Union and its siblings) the expressions are over the rows of the whole
 // of it, and Distinct and DistinctOn choose among their values. Only where an arm has a
 // select list of its own, from Project, do they replace the receiver's list alone, and must
-// match the arm's. Pluck and PluckExpr do the same.
+// match the arm's. Pluck and PluckRaw do the same.
 func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) ([]R, error) {
 	rows, err := b.core.projected(ctx, proj)
 	if err != nil {
@@ -493,13 +493,13 @@ func (b *selectCore) inColumn(rows scan.Rows, col colRef, v reflect.Type) scan.R
 	return scan.InColumn(rows, b.model, v, col.name)
 }
 
-// PluckExpr projects a single raw scalar expression — not a typed column — and
+// PluckRaw projects a single raw scalar expression — not a typed column — and
 // returns the values as []V. It is the escape-hatch sibling of Pluck for
 // aggregates, functions, or implicit columns (MAX(x), COALESCE(a, b), LENGTH(t),
 // rowid, a window expression). The expression is emitted verbatim (not
 // column-validated) and may carry "?" markers bound by args; it honors the
 // builder's filters/order/limit.
-func PluckExpr[T any, V any](ctx context.Context, b *SelectBuilder[T], expr string, args ...any) ([]V, error) {
+func PluckRaw[T any, V any](ctx context.Context, b *SelectBuilder[T], expr string, args ...any) ([]V, error) {
 	rows, err := b.core.queryProjected(ctx, []sqlgen.Expr{{SQL: expr, Args: args, Raw: true}})
 	if err != nil {
 		return nil, err
@@ -507,17 +507,23 @@ func PluckExpr[T any, V any](ctx context.Context, b *SelectBuilder[T], expr stri
 	return scan.Scalars[V](rows)
 }
 
-// PluckExprFirst is PluckExpr returning only the first row's value (V's zero value
-// if no rows) — for a single-scalar read like
-// PluckExprFirst[ItemModel, int64](ctx, b, "MAX(updated_count)").
-func PluckExprFirst[T any, V any](ctx context.Context, b *SelectBuilder[T], expr string, args ...any) (V, error) {
+// PluckRawFirst is PluckRaw for the first row alone, as SelectBuilder.First is for All: it
+// reads one row, and returns liteorm.ErrNoRows when there is none. An aggregate without
+// GroupBy always has a row:
+//
+//	top, err := query.PluckRawFirst[ItemModel, int64](ctx, b, "COALESCE(MAX(updated_count), 0)")
+func PluckRawFirst[T any, V any](ctx context.Context, b *SelectBuilder[T], expr string, args ...any) (V, error) {
 	var zero V
-	vs, err := PluckExpr[T, V](ctx, b, expr, args...)
+	rows, err := b.core.limitedTo(1).queryProjected(ctx, []sqlgen.Expr{{SQL: expr, Args: args, Raw: true}})
+	if err != nil {
+		return zero, err
+	}
+	vs, err := scan.Scalars[V](rows)
 	if err != nil {
 		return zero, err
 	}
 	if len(vs) == 0 {
-		return zero, nil
+		return zero, liteorm.ErrNoRows
 	}
 	return vs[0], nil
 }

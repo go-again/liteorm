@@ -121,7 +121,7 @@ func TestDeleteMatching(t *testing.T) {
 
 			t.Run("for good", func(t *testing.T) {
 				_, tags := seed(t)
-				if n, err := tags.Filter(kind.In("a", "b"), rank.InQuery(query.Select[dmNote](db).Project("rnk").Filter(rank.Gt(0)))).DeleteMatching(ctx); err != nil || n != 2 {
+				if n, err := tags.Filter(kind.In("a", "b"), rank.InSubquery(query.Select[dmNote](db).Project("rnk").Filter(rank.Gt(0)))).DeleteMatching(ctx); err != nil || n != 2 {
 					t.Fatalf("%d rows, %v; want 2", n, err)
 				}
 				if _, left := state(t); !slices.Equal(left, []int{0, 3}) {
