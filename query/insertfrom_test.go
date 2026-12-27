@@ -112,6 +112,18 @@ func TestInsertFromSQL(t *testing.T) {
 			[]any{"network", int64(1), int64(2)},
 		},
 		{
+			"a union, distinct", func(s liteorm.Session) *InsertFromBuilder[ifJob] {
+				return kindOf(s, from(s).UnionAll(from(s)).Distinct())
+			},
+			[]string{
+				`INSERT INTO "jobs" ("kind", "resource_id") SELECT $1, "_c2" FROM (SELECT DISTINCT ("networks"."id") AS "_c2" FROM (SELECT "networks"."id", "networks"."name", "networks"."score" FROM "networks" UNION ALL SELECT "networks"."id", "networks"."name", "networks"."score" FROM "networks") AS "networks") AS "_src"`,
+				`INSERT INTO "jobs" ("kind", "resource_id") SELECT ?, "_c2" FROM (SELECT DISTINCT ("networks"."id") AS "_c2" FROM (SELECT "networks"."id", "networks"."name", "networks"."score" FROM "networks" UNION ALL SELECT "networks"."id", "networks"."name", "networks"."score" FROM "networks") AS "networks") AS "_src"`,
+				"INSERT INTO `jobs` (`kind`, `resource_id`) SELECT ?, `_c2` FROM (SELECT DISTINCT (`networks`.`id`) AS `_c2` FROM (SELECT `networks`.`id`, `networks`.`name`, `networks`.`score` FROM `networks` UNION ALL SELECT `networks`.`id`, `networks`.`name`, `networks`.`score` FROM `networks`) AS `networks`) AS `_src`",
+				`INSERT INTO [jobs] ([kind], [resource_id]) SELECT @p1, [_c2] FROM (SELECT DISTINCT ([networks].[id]) AS [_c2] FROM (SELECT [networks].[id], [networks].[name], [networks].[score] FROM [networks] UNION ALL SELECT [networks].[id], [networks].[name], [networks].[score] FROM [networks]) AS [networks]) AS [_src]`,
+			},
+			[]any{"network"},
+		},
+		{
 			"distinct", func(s liteorm.Session) *InsertFromBuilder[ifJob] {
 				return kindOf(s, from(s).Distinct().Filter(ifScore.Gt(3)))
 			},

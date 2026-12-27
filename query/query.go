@@ -571,7 +571,7 @@ func (b *selectCore) queryProjected(ctx context.Context, exprs []sqlgen.Expr) (l
 	if len(b.sel.Union) > 0 && !slices.ContainsFunc(b.sel.Union, func(a sqlgen.CompoundTerm) bool { return len(a.Select.Projection) > 0 }) {
 		whole := *b
 		whole.sel.Projection, whole.sel.Columns = nil, columnsOf(b.model, b.source())
-		src, err := whole.rowSource(b.sess)
+		src, err := whole.rowSource(b.sess, false)
 		if err != nil {
 			return nil, err
 		}

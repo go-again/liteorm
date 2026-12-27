@@ -328,6 +328,8 @@ func TestInsertFromSources(t *testing.T) {
 		{"a union with no order", func(b liveDB, s sel) query.Subquery {
 			return s().Filter(ifID.Eq(1)).UnionAll(s().Filter(ifID.Eq(6)))
 		}, each, []string{"1:11", "6:61"}},
+		{"distinct values of a union", func(b liveDB, s sel) query.Subquery { return s().UnionAll(s()).Distinct() },
+			[]query.Assignment{ifResource.ToExpr("? % 2", ifID), ifSeq.To(4)}, []string{"0:4", "1:4"}},
 		{"a projected union", func(b liveDB, s sel) query.Subquery {
 			return s().Project("id", "score").Filter(ifID.Eq(1)).UnionAll(s().Project("score", "id").Filter(ifID.Eq(6)))
 		}, each, []string{"1:11", "60:7"}},
@@ -432,6 +434,14 @@ func TestInsertFromDuplicates(t *testing.T) {
 					Set(ifKind.To("best"), ifResource.ToExpr("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).Exec(ctx)
 				if got, want := ifShort(ifWorks(t, b.db)), []string{"best:5:1:7", "best:6:1:7"}; err != nil || n != 2 || !slices.Equal(got, want) {
 					t.Errorf("DISTINCT ON: %d, %v, %v; want %v", n, err, got, want)
+				}
+				execAll(t, b.db, "DELETE FROM if_work")
+				best = query.Select[ifNetwork](b.db).Filter(ifScore.Le(50)).UnionAll(query.Select[ifNetwork](b.db).Filter(ifScore.Gt(20))).
+					DistinctOn(ifRegion.Expr()).OrderBy(query.Asc(ifRegion), query.Desc(ifScore))
+				n, err = query.InsertFrom[ifWork](b.db, best).
+					Set(ifKind.To("best"), ifResource.ToExpr("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).Exec(ctx)
+				if got, want := ifShort(ifWorks(t, b.db)), []string{"best:5:1:7", "best:6:1:7"}; err != nil || n != 2 || !slices.Equal(got, want) {
+					t.Errorf("DISTINCT ON of a union: %d, %v, %v; want %v", n, err, got, want)
 				}
 			}
 			execAll(t, b.db, "DELETE FROM if_work")
