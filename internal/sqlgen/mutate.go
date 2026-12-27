@@ -962,6 +962,11 @@ func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 	if u.Changes && !d.Features().Has(dialect.FeatReturningOld) {
 		return "", nil, unsupported.Mark(fmt.Errorf("liteorm: UPDATE %q cannot return its old rows on dialect %q", u.Table, d.Name()))
 	}
+	if u.From != nil {
+		if err := checkUpdateSource(d, u.Table, u.From.SQL); err != nil {
+			return "", nil, err
+		}
+	}
 	output := len(u.Returning) > 0 && d.Features().Has(dialect.FeatOutput)
 	var b []byte
 	var args []any

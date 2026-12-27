@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"liteorm.org/conformance"
 	"liteorm.org/dialect"
 	"liteorm.org/orm"
 	"liteorm.org/query"
@@ -90,6 +91,47 @@ func TestUpdateFromSameColumns(t *testing.T) {
 			slices.SortFunc(rows, func(a, b scRunner) int { return int(a.ID - b.ID) })
 			if want := []scRunner{{1, 12, 2, 24}, {2, 42, 1, 24}}; err != nil || !slices.Equal(rows, want) {
 				t.Errorf("Returning: %+v, %v; want %+v", rows, err, want)
+			}
+		})
+	}
+}
+
+// TestUpdateFromItself: an update that joins its own table under an alias writes the rows that
+// match, and is refused on SQL Server, which would write those of the alias.
+func TestUpdateFromItself(t *testing.T) {
+	ctx := t.Context()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			if !b.db.Dialect().Features().Has(dialect.FeatUpdateFrom) {
+				t.Skip("no UPDATE … FROM")
+			}
+			dropTables(t, b.db, "sc_runners")
+			t.Cleanup(func() { dropTables(t, b.db, "sc_runners") })
+			if err := orm.AutoMigrate[scRunner](ctx, b.db); err != nil {
+				t.Fatal(err)
+			}
+			if err := query.NewRepo[scRunner](b.db).InsertMany(ctx, []scRunner{{1, 10, 2, 5}, {2, 40, 1, 7}}); err != nil {
+				t.Fatal(err)
+			}
+			team := query.Col[int64]("team")
+			update := func(from string) (int64, error) {
+				return query.Update[scRunner](b.db).Set(team.ToRaw("n.team + 1")).From(from).Where("n.id = ?", 1).Exec(ctx)
+			}
+			want := int64(2)
+			if b.id == conformance.BackendMSSQL {
+				want = 0
+			}
+			if n, err := update("sc_runners AS n"); (err != nil) != (want == 0) || n != want {
+				t.Errorf("under an alias: %d rows, %v; want %d", n, err, want)
+			}
+			if n, err := update("(SELECT * FROM sc_runners) AS n"); err != nil || n != 2 {
+				t.Errorf("in a subquery: %d rows, %v; want 2", n, err)
+			}
+			if b.id == conformance.BackendMSSQL {
+				// Under its own name the table is the one to write.
+				if n, err := update("sc_runners JOIN sc_runners AS n ON n.next_id = sc_runners.id"); err != nil || n != 1 {
+					t.Errorf("joined: %d rows, %v; want 1", n, err)
+				}
 			}
 		})
 	}

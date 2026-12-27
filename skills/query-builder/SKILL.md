@@ -253,7 +253,7 @@ del, _ := query.Delete[Product](sess).Filter(query.Col[string]("category").Eq("l
 
 `.Table("events_2024")` on `Update`/`Delete` writes another table with the columns of `T` (`Select` has `.From(name)`): one identifier, no schema. A typed column `Of("events")`, `T`'s own table, follows to it, after `.From(name)` too; raw SQL text doesn't. When the own table is read as well (a join, a query around this one), the column is that table's.
 
-`From(source)` adds a correlated `UPDATE … FROM` (set columns from another table / a `VALUES` list — the "set many rows to different values" pattern). Gated by `FeatUpdateFrom` (Postgres/SQLite/SQL Server; MySQL errors). `Inc`/`Dec`, a column passed to `ToRaw`/`Where` and `Returning` mean the written table's columns; in `Filter` qualify with `.Of("people")` when the source has the name too. To read other rows of the written table use `From("(SELECT * FROM people) AS other")`, never `From("people AS other")`, which SQL Server takes for the rows to write. Correlated DELETE: scope with a subquery predicate (`InSubquery`/`Exists`).
+`From(source)` adds a correlated `UPDATE … FROM` (set columns from another table / a `VALUES` list — the "set many rows to different values" pattern). Gated by `FeatUpdateFrom` (Postgres/SQLite/SQL Server; MySQL errors). `Inc`/`Dec`, a column passed to `ToRaw`/`Where` and `Returning` mean the written table's columns; in `Filter` qualify with `.Of("people")` when the source has the name too. To read other rows of the written table use `From("(SELECT * FROM people) AS other")`, not `From("people AS other")`, a build error on SQL Server, which would take it for the rows to write. Correlated DELETE: scope with a subquery predicate (`InSubquery`/`Exists`).
 
 ## INSERT … SELECT
 

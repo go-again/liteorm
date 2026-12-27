@@ -101,8 +101,8 @@ func (u *UpdateBuilder[T]) Filter(preds ...Predicate) *UpdateBuilder[T] {
 // raises a clear build error).
 //
 // To read other rows of the table that is written, name it in a subquery,
-// "(SELECT * FROM people) AS other": SQL Server takes "people AS other" for the
-// rows to write.
+// "(SELECT * FROM people) AS other": SQL Server would take "people AS other" for the
+// rows to write, so that is a build error there.
 func (u *UpdateBuilder[T]) From(source string, args ...any) *UpdateBuilder[T] {
 	u.core.from(source, args)
 	return u
