@@ -242,7 +242,7 @@ func TestMSSQLDeclaredParameterTypes(t *testing.T) {
 			t.Fatal(err)
 		}
 		var text string
-		err := db.QueryRow(ctx, "SELECT TOP (1) t.text FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t WHERE t.text LIKE '(@p1%db_codes%' ORDER BY s.last_execution_time DESC").Scan(&text)
+		err := db.QueryRow(ctx, "SELECT TOP (1) t.text FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t "+ofThisDatabase+"AND t.text LIKE '(@p1%db_codes%' ORDER BY s.last_execution_time DESC").Scan(&text)
 		if err != nil {
 			t.Fatal(err)
 		}

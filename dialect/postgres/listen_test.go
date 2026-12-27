@@ -71,7 +71,7 @@ func TestListenerOwnConnection(t *testing.T) {
 		t.Errorf("the pool: %+v", stats)
 	}
 	servers := func() int64 {
-		return queryInt(t, notifier, "SELECT count(*) FROM pg_stat_activity WHERE application_name = $1", name)
+		return queryInt(t, notifier, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = $1", name)
 	}
 	if n := servers(); n != 4 {
 		t.Errorf("%d connections on the server, want the pool's and one for each listener", n)

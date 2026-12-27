@@ -88,7 +88,7 @@ func wantIdle(t testing.TB, db *liteorm.DB, name string) {
 		stats, _ := db.Stats()
 		busy := int64(-1)
 		if stats.InUse == 0 {
-			busy = queryInt(t, db, "SELECT count(*) FROM pg_stat_activity WHERE application_name = $1 AND pid <> pg_backend_pid() AND state <> 'idle'", name)
+			busy = queryInt(t, db, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = $1 AND pid <> pg_backend_pid() AND state <> 'idle'", name)
 		}
 		if busy == 0 {
 			return
