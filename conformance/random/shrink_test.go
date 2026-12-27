@@ -7,14 +7,14 @@ import (
 )
 
 // shrink looks for a shorter sequence that fails in the same way.
-func (r *runner) shrink(ctx context.Context, ops []*op, f *failure) ([]*op, *failure) {
+func (h *hunter[O]) shrink(ctx context.Context, ops []O, f *failure) ([]O, *failure) {
 	key := f.key()
 	deadline := time.Now().Add(20 * time.Second)
-	fails := func(try []*op) bool {
+	fails := func(try []O) bool {
 		if time.Now().After(deadline) {
 			return false
 		}
-		g, err := r.run(ctx, try, true)
+		g, err := h.run(ctx, try, true)
 		if err != nil || g == nil || g.key() != key {
 			return false
 		}
@@ -37,7 +37,7 @@ func (r *runner) shrink(ctx context.Context, ops []*op, f *failure) ([]*op, *fai
 			}
 		}
 		for i := range ops {
-			for _, simpler := range ops[i].simpler() {
+			for _, simpler := range h.simpler(ops[i]) {
 				try := slices.Clone(ops)
 				try[i] = simpler
 				if fails(try) {
@@ -51,7 +51,7 @@ func (r *runner) shrink(ctx context.Context, ops []*op, f *failure) ([]*op, *fai
 		}
 	}
 	// The kept failure is of the last sequence that failed.
-	if g, err := r.run(ctx, ops, true); err == nil && g != nil {
+	if g, err := h.run(ctx, ops, true); err == nil && g != nil {
 		f = g
 	}
 	return ops, f

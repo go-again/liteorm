@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // kind is the kind of value a column holds, whatever its Go type.
@@ -24,6 +26,7 @@ const (
 	kindTime
 	kindBytes
 	kindJSON // a field with the json codec; its value is the JSON text
+	kindUUID // its value is the text
 )
 
 // val is the value of a column in its plain form: nil for NULL, int64, uint64, float64,
@@ -156,6 +159,8 @@ func fromGo(k kind, v reflect.Value) val {
 		v = v.Field(0)
 	}
 	switch k {
+	case kindUUID:
+		return v.Interface().(uuid.UUID).String()
 	case kindInt:
 		return v.Int()
 	case kindUint:
@@ -196,6 +201,10 @@ func toGo(k kind, dst reflect.Value, v val) {
 	if dst.Kind() == reflect.Struct && dst.Type() != reflect.TypeFor[time.Time]() {
 		dst.FieldByName("Valid").SetBool(true)
 		dst = dst.Field(0)
+	}
+	if k == kindUUID {
+		dst.Set(reflect.ValueOf(uuid.MustParse(v.(string))))
+		return
 	}
 	switch v := v.(type) {
 	case int64:

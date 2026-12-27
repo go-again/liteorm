@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // column is a column of a model as this package reads it from the struct tags, by the
@@ -134,6 +136,9 @@ func (s *schema) addFields(t reflect.Type, index []int, path, prefix string, uni
 			opts[k] = v
 		}
 		has := func(k string) bool { _, ok := opts[k]; return ok }
+		if strings.HasPrefix(tag, "fk:") || strings.HasPrefix(tag, "m2m:") || strings.HasPrefix(tag, "polymorphic:") {
+			continue // a relation, not a column
+		}
 		at := append(slices.Clone(index), f.Index...)
 		if f.Anonymous || name == "embedded" || has("embedded") {
 			s.addFields(f.Type, at, path+f.Name+".", prefix+opts["embeddedprefix"]+opts["prefix"], unique)
@@ -215,6 +220,9 @@ func kindOf(t reflect.Type) (k kind, null bool) {
 			return kindJSON, null
 		}
 		t, null = t.Field(0).Type, true
+	}
+	if t == reflect.TypeFor[uuid.UUID]() {
+		return kindUUID, null
 	}
 	switch t.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:

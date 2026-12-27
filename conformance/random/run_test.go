@@ -1,6 +1,7 @@
 // Package random_test compares LiteORM with a model of a database in memory. From a seed
 // it makes a sequence of operations on a few models, runs it on a backend and checks what
 // each call returns, what its struct holds afterward and every row of every table.
+// TestRandomRelations does it with models that refer to each other.
 package random_test
 
 import (
@@ -526,15 +527,23 @@ func TestRandom(t *testing.T) {
 	}
 }
 
+// hunter runs the programs of a range of seeds. Its O is an operation.
+type hunter[O any] struct {
+	run      func(ctx context.Context, ops []O, fresh bool) (*failure, error)
+	generate func(seed uint64) []O
+	simpler  func(o O) []O // versions of o with one thing less
+	show     func(f *failure, ops []O) string
+}
+
 // hunt runs the sequences of count seeds. It reports a difference with the shortest sequence
 // that has it and stops there, unless LITEORM_RANDOM_KEEP is set.
-func (r *runner) hunt(ctx context.Context, t *testing.T, first, count, size int, generate func(seed uint64) []*op) {
-	keep, name := os.Getenv("LITEORM_RANDOM_KEEP") != "", r.target.traits.name
+func (h *hunter[O]) hunt(ctx context.Context, t *testing.T, first, count, size int) {
+	keep := os.Getenv("LITEORM_RANDOM_KEEP") != ""
 	fresh := true
 	seen := map[string]int{}
 	for seed := uint64(first); seed < uint64(first+count); seed++ {
-		ops := generate(seed)
-		f, err := r.run(ctx, ops, fresh)
+		ops := h.generate(seed)
+		f, err := h.run(ctx, ops, fresh)
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
@@ -546,16 +555,22 @@ func (r *runner) hunt(ctx context.Context, t *testing.T, first, count, size int,
 		if seen[f.key()] > 1 {
 			continue
 		}
-		small, sf := r.shrink(ctx, ops[:f.at+1], f)
-		t.Errorf("seed %d, operation %d of %d, %d after shrinking\n%s", seed, f.at, size, len(small), sf.program(name, small))
+		small, sf := h.shrink(ctx, ops[:f.at+1], f)
+		t.Errorf("seed %d, operation %d of %d, %d after shrinking\n%s", seed, f.at, size, len(small), h.show(sf, small))
 		if !keep {
 			break
 		}
 	}
-	t.Logf("%s: %d seeds of %d operations, %d calls, %d skipped", name, count, size, r.done, r.skips)
 	for k, n := range seen {
 		t.Logf("%5d x %s", n, k)
 	}
+}
+
+func (r *runner) hunt(ctx context.Context, t *testing.T, first, count, size int, generate func(seed uint64) []*op) {
+	name := r.target.traits.name
+	h := &hunter[*op]{run: r.run, generate: generate, simpler: (*op).simpler, show: func(f *failure, ops []*op) string { return f.program(name, ops) }}
+	h.hunt(ctx, t, first, count, size)
+	t.Logf("%s: %d seeds of %d operations, %d calls, %d skipped", name, count, size, r.done, r.skips)
 }
 
 // helpers are the functions that the printed program calls.
