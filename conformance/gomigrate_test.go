@@ -470,7 +470,11 @@ func TestGoMigrationWaits(t *testing.T) {
 				}}})
 				done <- err
 			}()
-			<-started
+			select {
+			case <-started:
+			case err := <-done:
+				t.Fatalf("Up returned without running the migration: %v", err)
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			defer cancel()
 			_, err := migrate.NewGoMigrator(b.db).Up(ctx, []migrate.GoMigration{{Name: "slow", Up: gmUsers}})

@@ -26,19 +26,27 @@ func (postgresDialect) LockSchemaChangesSQL() string {
 // UnlockSchemaChangesSQL returns "": the lock ends with its transaction.
 func (postgresDialect) UnlockSchemaChangesSQL() string { return "" }
 
-// mysqlSchemaLock names the lock after the connected database, since GET_LOCK
-// names are server-wide; the hash keeps it within the 64 characters allowed.
-const mysqlSchemaLock = "CONCAT('liteorm.schema.', MD5(COALESCE(DATABASE(), '')))"
+// lockName is the SQL for the name of the lock on what, which holds the connected
+// database, since GET_LOCK names are server-wide; the hash keeps it within the 64
+// characters allowed. Programs exclude each other only under the same name, so a
+// server that has MD5 keeps the name it always had.
+func (d mysqlDialect) lockName(what string) string {
+	hash := "MD5(COALESCE(DATABASE(), ''))"
+	if d.NoMD5 {
+		hash = "LEFT(SHA2(COALESCE(DATABASE(), ''), 256), 32)"
+	}
+	return "CONCAT('liteorm." + what + ".', " + hash + ")"
+}
 
 // LockSchemaChangesSQL takes a named lock held by the connection, waiting up to
 // a year: MySQL and MariaDB disagree on what a negative timeout means.
-func (mysqlDialect) LockSchemaChangesSQL() string {
-	return "SELECT COALESCE(GET_LOCK(" + mysqlSchemaLock + ", 31536000), 0)"
+func (d mysqlDialect) LockSchemaChangesSQL() string {
+	return "SELECT COALESCE(GET_LOCK(" + d.lockName("schema") + ", 31536000), 0)"
 }
 
 // UnlockSchemaChangesSQL releases the connection's named lock.
-func (mysqlDialect) UnlockSchemaChangesSQL() string {
-	return "DO RELEASE_LOCK(" + mysqlSchemaLock + ")"
+func (d mysqlDialect) UnlockSchemaChangesSQL() string {
+	return "DO RELEASE_LOCK(" + d.lockName("schema") + ")"
 }
 
 // LockSchemaChangesSQL takes a transaction-owned application lock, which is
@@ -71,18 +79,14 @@ func (postgresDialect) UnlockMigrationsSQL() string {
 	return "SELECT pg_advisory_unlock(" + postgresMigrationLock + ")"
 }
 
-// mysqlMigrationLock names the lock after the connected database (see
-// mysqlSchemaLock).
-const mysqlMigrationLock = "CONCAT('liteorm.migrate.', MD5(COALESCE(DATABASE(), '')))"
-
 // TryLockMigrationsSQL takes a named lock, which always belongs to the connection.
-func (mysqlDialect) TryLockMigrationsSQL(bool) string {
-	return "SELECT COALESCE(GET_LOCK(" + mysqlMigrationLock + ", 0), 0)"
+func (d mysqlDialect) TryLockMigrationsSQL(bool) string {
+	return "SELECT COALESCE(GET_LOCK(" + d.lockName("migrate") + ", 0), 0)"
 }
 
 // UnlockMigrationsSQL releases the connection's named lock.
-func (mysqlDialect) UnlockMigrationsSQL() string {
-	return "DO RELEASE_LOCK(" + mysqlMigrationLock + ")"
+func (d mysqlDialect) UnlockMigrationsSQL() string {
+	return "DO RELEASE_LOCK(" + d.lockName("migrate") + ")"
 }
 
 // TryLockMigrationsSQL takes an application lock of the transaction or the session.

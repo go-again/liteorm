@@ -95,6 +95,9 @@ type MySQLServer struct {
 	// Without it, the defaults of those columns are read from the table
 	// ([dialect.ColumnDefaultReader]).
 	FullBinaryDefaults bool
+	// NoMD5: the server has no MD5 function. MySQL 9.6 moved it to a component that
+	// is not installed by default.
+	NoMD5 bool
 }
 
 // MySQLFor returns the MySQL dialect for a server that differs as s says.

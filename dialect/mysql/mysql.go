@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	sqldriver "database/sql/driver"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -40,7 +41,9 @@ import (
 // as SQL (MariaDB) is introspected as MySQL reports it. On one that ignores DESC in
 // an index (MariaDB before 10.8, MySQL before 8.0) the dialect does not advertise
 // dialect.FeatDescendingIndex, and AutoMigrate refuses a model that declares a
-// descending index column.
+// descending index column. On one without the MD5 function (MySQL 9.6 and later, where
+// it is in a component that is not installed by default) the names of the locks of
+// AutoMigrate and the migrations are made with SHA2.
 //
 // Open also reads the session's sql_mode. Unless it has NO_BACKSLASH_ESCAPES, a
 // backslash escapes the next character in a string literal, and the dialect
@@ -187,6 +190,8 @@ type probes struct {
 	// fullBinaryDefaults: a MariaDB server's catalog reports a binary string
 	// default in full, as x'…'.
 	fullBinaryDefaults func() (bool, error)
+	// md5: the server has the MD5 function.
+	md5 func() (bool, error)
 }
 
 // serverProbes asks the server behind db. The first query, which every server
@@ -246,6 +251,13 @@ func serverProbes(ctx context.Context, db *sql.DB) probes {
 			}
 			return has, nil
 		},
+		md5: func() (bool, error) {
+			var hash sql.NullString
+			if err := db.QueryRowContext(ctx, "SELECT MD5('')").Scan(&hash); err != nil {
+				return lacks(err, erDoesNotExist, erNoDatabase, erProcAccessDenied)
+			}
+			return hash.Valid, nil
+		},
 	}
 }
 
@@ -275,19 +287,19 @@ func probeCount(ctx context.Context, db *sql.DB, query string) (bool, error) {
 }
 
 // lacks is a probe's answer when its statement failed with err: a server error
-// numbered missing says the server doesn't have what was asked about, and any
-// other error leaves that unknown.
-func lacks(err error, missing uint16) (bool, error) {
+// with a number in missing says the server doesn't have what was asked about, and
+// any other error leaves that unknown.
+func lacks(err error, missing ...uint16) (bool, error) {
 	var my *driver.MySQLError
-	if errors.As(err, &my) && my.Number == missing {
+	if errors.As(err, &my) && slices.Contains(missing, my.Number) {
 		return false, nil
 	}
 	return false, err
 }
 
 // probeDialect picks the dialect for the server p asks. Every server is asked
-// for its functional indexes and the session's sql_mode; one with functional
-// indexes (MySQL 8.0.13+) has the rest too, so it is asked nothing more. A
+// for its functional indexes, the session's sql_mode and the MD5 function; one with
+// functional indexes (MySQL 8.0.13+) has the rest too, so it is asked nothing more. A
 // failed probe never fails Open: the dialect then lacks what the probe asked
 // about, which is valid on every server but stricter for soft-delete unique
 // indexes, and the error is returned with it, for Open to log at warn level. A
@@ -299,8 +311,9 @@ func probeDialect(p probes) (dialect.Dialect, error) {
 	if errors.Is(modeErr, err) {
 		modeErr = nil // one query answers both probes
 	}
+	md5, md5Err := p.md5()
 	if functional {
-		return sqlgen.MySQLFor(sqlgen.MySQLServer{NoBackslashEscapes: noBackslash}), modeErr
+		return sqlgen.MySQLFor(sqlgen.MySQLServer{NoBackslashEscapes: noBackslash, NoMD5: !md5}), errors.Join(modeErr, md5Err)
 	}
 	forShare, shareErr := p.forShare()
 	jsonType, jsonErr := p.jsonType()
@@ -319,7 +332,8 @@ func probeDialect(p probes) (dialect.Dialect, error) {
 		NoDescendingIndexes: !descending,
 		FullBinaryDefaults:  fullBinary,
 		NoBackslashEscapes:  noBackslash,
-	}), errors.Join(err, modeErr, shareErr, jsonErr, commentErr, defaultErr, skipErr, descErr, binaryErr)
+		NoMD5:               !md5,
+	}), errors.Join(err, modeErr, md5Err, shareErr, jsonErr, commentErr, defaultErr, skipErr, descErr, binaryErr)
 }
 
 // hasFullBinaryDefaults reports whether the catalog of the server p asks reports a
@@ -377,6 +391,7 @@ const fullBinaryDefaultsQuery = `SELECT COUNT(*) FROM information_schema.system_
 // MySQL and MariaDB server error numbers liteorm classifies.
 const (
 	erDupEntry             = 1062
+	erNoDatabase           = 1046 // no database selected, which a function that isn't built in needs
 	erParseError           = 1064
 	erUnknownTable         = 1109 // no such table in information_schema
 	erDoesNotExist         = 1305 // no function or savepoint of that name
