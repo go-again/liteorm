@@ -66,6 +66,12 @@ import (
 // back as the zero time.Time, as on the other backends; the driver alone would
 // write 0000-00-00, which strict SQL mode refuses. That holds for DATETIME and
 // DATE columns; a TIMESTAMP column starts at 1970 and cannot hold it.
+//
+// The server sends the result of a query without arguments as text, and writes a number of
+// a FLOAT column with six digits in it: 16777216 as 16777200. Open therefore prepares a
+// SELECT without arguments the first time it runs, and always when its result has a FLOAT
+// column. It doesn't with the driver option interpolateParams, which asks for no prepared
+// statements: every number of a FLOAT column is rounded then, so use DOUBLE columns with it.
 func Open(ctx context.Context, dsn string, opts ...liteorm.Option) (*liteorm.DB, error) {
 	cfg, err := driver.ParseDSN(dsn)
 	if err != nil {
@@ -98,7 +104,11 @@ func OpenConfig(ctx context.Context, cfg *driver.Config, opts ...liteorm.Option)
 		return nil, normalizeError(err)
 	}
 	d, probeErr := probeDialect(serverProbes(ctx, db))
-	out := liteorm.New(sqladapter.NewPool(db, sqladapter.Config{Dialect: d, Normalize: normalizer(d), Args: bindZeroTime(cfg.Loc), Native: sqladapter.KeepMarks, Ended: txEnded, OneResult: true}), d, opts...)
+	conf := sqladapter.Config{Dialect: d, Normalize: normalizer(d), Args: bindZeroTime(cfg.Loc), Native: sqladapter.KeepMarks, Ended: txEnded, OneResult: true}
+	if !cfg.InterpolateParams { // which asks for no prepared statements
+		conf.Rounds = func(databaseType string) bool { return databaseType == "FLOAT" }
+	}
+	out := liteorm.New(sqladapter.NewPool(db, conf), d, opts...)
 	if probeErr != nil {
 		// Warn, not debug: on a server that does have functional indexes this
 		// makes AutoMigrate build stricter soft-delete unique indexes.

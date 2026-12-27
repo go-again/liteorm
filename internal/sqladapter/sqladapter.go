@@ -118,8 +118,13 @@ type Config struct {
 	// are open. In a transaction and on a pinned connection such a statement is an error
 	// then, where the driver would break the connection or wait for itself.
 	OneResult bool
+	// Rounds, when set, reports whether a query without arguments loses digits of a column
+	// of a database type, named as for ReadTime, where the same query prepared doesn't. A
+	// query with such a column is prepared then.
+	Rounds func(databaseType string) bool
 
-	open *openrows.Set // those of the connection that a transaction begins on, when it is pinned
+	exact *exactReads   // made by NewPool where Rounds is set
+	open  *openrows.Set // those of the connection that a transaction begins on, when it is pinned
 }
 
 func (c Config) normalize() NormalizeFunc {
@@ -200,13 +205,14 @@ type runner struct {
 	readText  func(string) func([]byte) string
 	keepBytes func(reflect.Type) bool
 	feats     dialect.Feature
+	exact     *exactReads     // Config.exact
 	open      *openrows.Set   // the open results of the connection x, when OneResult is set
 	owner     any             // the transaction x, for open; nil for a connection
 	begun     context.Context // of an isolatedTx: the context the caller began it with
 }
 
 func newRunner(x sqlQuerier, cfg Config) runner {
-	r := runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, holds: cfg.HoldsTime, holdsText: cfg.HoldsText, readTime: cfg.ReadTime, textTime: cfg.TextTime, readText: cfg.ReadText, keepBytes: cfg.KeepBytes, feats: cfg.Dialect.Features()}
+	r := runner{x: x, norm: cfg.normalize(), args: cfg.Args, argsFor: cfg.ArgsFor, native: cfg.Native, holds: cfg.HoldsTime, holdsText: cfg.HoldsText, readTime: cfg.ReadTime, textTime: cfg.TextTime, readText: cfg.ReadText, keepBytes: cfg.KeepBytes, feats: cfg.Dialect.Features(), exact: cfg.exact}
 	if _, pool := x.(*sql.DB); !pool && cfg.OneResult {
 		if r.open = cfg.open; r.open == nil {
 			r.open = new(openrows.Set)
@@ -291,11 +297,13 @@ func (r runner) Query(ctx context.Context, query string, args ...any) (liteorm.R
 	if err != nil {
 		return nil, err
 	}
-	rows, err := r.x.QueryContext(ctx, query, args...)
+	rows, stmt, err := r.exact.query(ctx, r.x, query, args)
 	if err != nil {
 		return nil, r.failed(ctx, err)
 	}
-	return &rowsAdapter{rows: rows, norm: r.normRows(ctx), readTime: r.readTime, textTime: r.textTime, readText: r.readText, keepBytes: r.keepBytes, open: r.open.Add(r.owner, rows.Close)}, nil
+	out := &rowsAdapter{rows: rows, stmt: stmt, norm: r.normRows(ctx), readTime: r.readTime, textTime: r.textTime, readText: r.readText, keepBytes: r.keepBytes}
+	out.open = r.open.Add(r.owner, out.closeRows)
+	return out, nil
 }
 
 func (r runner) Exec(ctx context.Context, query string, args ...any) (liteorm.Result, error) {
@@ -374,6 +382,9 @@ type Pool struct {
 
 // NewPool adapts db under cfg.
 func NewPool(db *sql.DB, cfg Config) *Pool {
+	if cfg.Rounds != nil {
+		cfg.exact = &exactReads{rounds: cfg.Rounds, feats: cfg.Dialect.Features()}
+	}
 	return &Pool{beginner: newBeginner(db, cfg), db: db}
 }
 
@@ -540,6 +551,7 @@ func txOpts(d dialect.Dialect, o liteorm.TxOptions) (*sql.TxOptions, error) {
 
 type rowsAdapter struct {
 	rows      *sql.Rows
+	stmt      *sql.Stmt        // the statement of rows, when exactReads prepared it
 	saves     *savepoint.Stack // the transaction the rows are of, which wants their error
 	norm      NormalizeFunc
 	readTime  func(string) func(time.Time) time.Time // Config.ReadTime
@@ -557,8 +569,21 @@ func (r *rowsAdapter) Next() bool {
 	if r.rows.Next() {
 		return true
 	}
+	if r.stmt != nil {
+		_ = r.closeRows()
+	}
 	r.open.Done()
 	return false
+}
+
+// closeRows closes the rows and then their statement: a driver may not close one whose rows
+// it still reads.
+func (r *rowsAdapter) closeRows() error {
+	err := r.rows.Close()
+	if r.stmt != nil {
+		_ = r.stmt.Close()
+	}
+	return err
 }
 
 func (r *rowsAdapter) Columns() ([]string, error) {
@@ -568,7 +593,7 @@ func (r *rowsAdapter) Columns() ([]string, error) {
 
 func (r *rowsAdapter) Close() error {
 	defer r.open.Done()
-	return r.rows.Close()
+	return r.closeRows()
 }
 
 func (r *rowsAdapter) Err() error {
