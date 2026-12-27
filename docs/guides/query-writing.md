@@ -219,7 +219,7 @@ An unknown column, one named twice, and one that an insert doesn't write are err
 **The source** can have filters, joins, groups, order, limit, common table expressions, a `FromSubquery` and [set operations](query-advanced.md), and it can read the table of `T` itself. It is built for the session you give `InsertFrom`. A few things differ from running it as a query of its own:
 
 - The assignments replace its select list, so `Project` has no effect.
-- `Distinct` and `DistinctOn` apply to the assigned values: `Select[Post](db).Distinct()` with `name.ToExpr("?", tag)` inserts each tag once.
+- `Distinct` and `DistinctOn` apply to the assigned values: `Select[Post](db).Distinct()` with `name.ToExpr("?", tag)` inserts each tag once. Give a fixed value with `To(5)` there: `ToExpr("?", 5)` is a type error on Postgres.
 - With `Union`, `Intersect` or `Except` the arms keep their select lists, and the assignments read the columns of the result.
 - As in every `Select`, soft-deleted rows are among the rows. Add `Filter(deletedAt.IsNull())` to leave them out.
 
