@@ -10,8 +10,8 @@ import (
 )
 
 // Typed sentinels for normalized constraint/transaction errors. Callers test
-// with errors.Is(err, liteorm.ErrUnique); each backend's normalizeError
-// dual-wraps the sentinel and the original driver error so both errors.Is and
+// with errors.Is(err, liteorm.ErrUnique); each backend wraps
+// the sentinel and the original driver error both, so that errors.Is and
 // errors.As stay reachable.
 var (
 	// ErrUnique: a write broke a unique or primary-key constraint.

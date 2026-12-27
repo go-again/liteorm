@@ -37,7 +37,7 @@ type Feature uint64
 const (
 	// FeatReturning: RETURNING clause at statement end (Postgres, SQLite).
 	FeatReturning Feature = 1 << iota
-	// FeatOutput: T-SQL OUTPUT clause instead of RETURNING (MSSQL). Unlike
+	// FeatOutput: T-SQL OUTPUT clause instead of RETURNING (SQL Server). Unlike
 	// RETURNING (which trails the statement), OUTPUT is positional — after the
 	// column list on INSERT, after SET on UPDATE, after the table on DELETE.
 	FeatOutput
@@ -45,9 +45,9 @@ const (
 	FeatInsertOnConflict
 	// FeatOnDuplicateKey: ON DUPLICATE KEY UPDATE upsert (MySQL).
 	FeatOnDuplicateKey
-	// FeatMerge: MERGE-based upsert (MSSQL).
+	// FeatMerge: MERGE-based upsert (SQL Server).
 	FeatMerge
-	// FeatOffsetFetch: OFFSET .. FETCH pagination instead of LIMIT/OFFSET (MSSQL).
+	// FeatOffsetFetch: OFFSET .. FETCH pagination instead of LIMIT/OFFSET (SQL Server).
 	FeatOffsetFetch
 	// FeatCTE: WITH common table expressions (incl. recursive). All four dialects
 	// support them; FeatRecursiveKeyword says how a recursive one is spelled.
@@ -73,14 +73,14 @@ const (
 	// FeatDistinctOn: SELECT DISTINCT ON (cols) (Postgres only).
 	FeatDistinctOn
 	// FeatIntersectExcept: INTERSECT / EXCEPT compound set operators (SQLite,
-	// Postgres, MSSQL; MySQL only since 8.0.31, so it is left off there).
+	// Postgres, SQL Server; MySQL only since 8.0.31, so it is left off there).
 	FeatIntersectExcept
 	// FeatLateral: LATERAL joins — a joined subquery may reference columns from
 	// earlier FROM items (Postgres; MySQL 8.0.14+ uses the same keyword but is left
 	// off conservatively).
 	FeatLateral
 	// FeatUpdateFrom: correlated UPDATE … FROM <source> WHERE … (Postgres, SQLite
-	// 3.33+, and T-SQL's UPDATE … FROM on MSSQL). MySQL uses UPDATE … JOIN instead,
+	// 3.33+, and T-SQL's UPDATE … FROM on SQL Server). MySQL uses UPDATE … JOIN instead,
 	// so it is left off.
 	FeatUpdateFrom
 	// FeatMatch: the MATCH operator for SQLite virtual-table predicates (FTS5,
@@ -88,7 +88,7 @@ const (
 	// operators and are not covered by this bit.
 	FeatMatch
 	// FeatTransactionalDDL: schema changes (CREATE/ALTER/DROP) take part in the
-	// surrounding transaction and roll back with it (SQLite, Postgres, MSSQL).
+	// surrounding transaction and roll back with it (SQLite, Postgres, SQL Server).
 	// MySQL commits implicitly on DDL, so it is left off. The migration runner
 	// wraps each step in a transaction only when this bit is set.
 	FeatTransactionalDDL
@@ -311,8 +311,9 @@ type IndexIntrospector interface {
 }
 
 // TableLister is an optional capability for enumerating the base tables of the
-// connected database (default schema). TablesQuery returns SQL yielding one row
-// per table with a single `name` column. It powers schema browsers and admin
+// connected database: those of the default schema, or of every schema for a dialect that is
+// a [SchemaTableLister] too. TablesQuery returns SQL yielding one row per table with a
+// single `name` column. It powers schema browsers and admin
 // tooling such as liteorm.org/studio.
 type TableLister interface {
 	// TablesQuery returns the SQL listing the base table names.

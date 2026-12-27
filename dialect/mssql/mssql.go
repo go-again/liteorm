@@ -1,5 +1,5 @@
 // Package mssql is liteorm's SQL Server backend over microsoft/go-mssqldb
-// (database/sql). It wires the MSSQL dialect (@pN placeholders, [bracket] quoting,
+// (database/sql). It wires the SQL Server dialect (@pN placeholders, [bracket] quoting,
 // MERGE upsert, OUTPUT instead of RETURNING, OFFSET/FETCH pagination, SAVE
 // TRANSACTION savepoints) and normalizes mssql.Error numbers to liteorm sentinels.
 //
@@ -27,7 +27,7 @@ import (
 )
 
 // Open opens a SQL Server database for the given DSN (sqlserver://… or ADO form)
-// and returns a liteorm.DB on the MSSQL dialect. OpenConfig takes a Config
+// and returns a liteorm.DB on the SQL Server dialect. OpenConfig takes a Config
 // instead, and OpenConnector a driver connector.
 //
 // Every time.Time argument is bound in UTC — a time.Time, a non-nil *time.Time,

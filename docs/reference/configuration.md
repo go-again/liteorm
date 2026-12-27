@@ -143,10 +143,11 @@ Options that belong to one call or one type live in the package that uses them. 
 | `orm.LoadOption` | `Repo.Preload`, `orm.Load`, `orm.LoadPath`, `Preloader.With` | `LoadWhere`, `LoadOrderBy`, `LoadIncludeDeleted` ([loading a relation](../guides/associations.md#loading-a-relation)) |
 | `orm.SearchIndex` methods | a model's `SearchIndexes()` | `WithName`, `WithSync`, `WithTokenizer`, `WithPrefix`, `WithDetail`, `WithWeights`, `WithMetric`, `WithEncoding` ([search indexes](../guides/sqlite-search.md#declaring-indexes-method-or-tags)) |
 | `migrate.Option` | `migrate.New` | `WithTable`, `WithRetryPolicy`, `WithNewerVersionAllowed` ([the migration runner](../guides/migrations.md#the-migration-runner)) |
+| `migrate.GoOption` | `migrate.NewGoMigrator` | `WithHistoryTable`, `WithInitialSchema`, `WithUnknownNamesAllowed` ([migrations in Go](../guides/migrations.md#migrations-in-go)) |
 | `devlog.Options` | `devlog.NewHandler` | `Level`, `NoColor`, `SlowThreshold`, `AbsPath` ([logging](../guides/logging.md#colored-development-output)); the `NO_COLOR` environment variable turns color off too |
 | `lob.ObjectOption` | `lob.OpenWriter`, `lob.WriteFrom`, `lob.Truncate` and the `Tx` forms | `WithCompression`, `WithVersioning` ([large objects](../guides/large-objects.md#more-operations)) |
 | `lob.VersionOption` | `lob.NewVersion` | `WithLabel` ([large objects](../guides/large-objects.md#more-operations)) |
-| `search.FusionOption` | `search.Hybrid` | `WithK`, `WithWeights` ([low-level search](../guides/sqlite-search.md#low-level-building-blocks)) |
+| `search.FusionOption` | `search.Hybrid`, `Searcher.Hybrid` | `WithK`, `WithWeights` ([low-level search](../guides/sqlite-search.md#low-level-building-blocks)) |
 | `search.CorrectOption` | `Spellfix` corrections | `WithCorrectDistance`, `WithCorrectLimit` ([fuzzy correction](../guides/sqlite-search.md#fuzzy-correction-with-spellfix1)) |
 | `changeset.ApplyOption` | `changeset.Apply` | `WithConflictHandler`, `WithTableFilter` ([applying a changeset](../guides/sqlite-changeset.md#applying-a-changeset)) |
 | `vault.Options` | `vault.OpenConfig`, `vault.OpenSnapshotConfig` | compression level, keys, recipients, `Authenticate` ([vault](../guides/vault.md)) |

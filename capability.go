@@ -62,7 +62,7 @@ type PoolStats struct {
 }
 
 // StatsProvider is implemented by backends whose driver exposes connection-pool
-// statistics — every database/sql-based backend (SQLite, MySQL, MSSQL) and the
+// statistics — every database/sql-based backend (SQLite, MySQL, SQL Server) and the
 // pgx-pool Postgres backend. DB.Stats() type-asserts for it and reports whether
 // stats are available.
 type StatsProvider interface {
@@ -99,7 +99,7 @@ type Pinger interface {
 // settings, temporary tables. The SQLite, MySQL, SQL Server and Postgres
 // backends implement it; a handle that is already pinned runs fn on itself. The
 // pinned Querier keeps the backend's fast paths (the Postgres one is a
-// BulkInserter too, so BulkInsert still uses COPY).
+// BulkInserter too, so query.Repo.InsertMany still uses COPY).
 type ConnPinner interface {
 	// RunOnConn calls fn with a Querier bound to one connection, taken from the
 	// pool for the duration of the call, and returns fn's error.

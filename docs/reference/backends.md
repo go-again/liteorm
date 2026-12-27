@@ -246,7 +246,7 @@ Three contracts the front-ends rely on:
 type backend struct{ db *sql.DB }
 
 func (b *backend) Query(ctx context.Context, q string, args ...any) (liteorm.Rows, error) {
-	rows, err := b.db.Query(ctx, q, args...)
+	rows, err := b.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, normalize(err) // the sentinel and the driver's error
 	}
@@ -254,7 +254,7 @@ func (b *backend) Query(ctx context.Context, q string, args ...any) (liteorm.Row
 }
 
 func (b *backend) Exec(ctx context.Context, q string, args ...any) (liteorm.Result, error) {
-	res, err := b.db.Exec(ctx, q, args...)
+	res, err := b.db.ExecContext(ctx, q, args...)
 	if err != nil {
 		return nil, normalize(err)
 	}

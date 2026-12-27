@@ -45,7 +45,7 @@ import (
 // as a []byte.
 //
 // A remote session has no read-only transactions: BeginTx with
-// TxOptions.ReadOnly returns an error (see errRemoteReadOnly). Restrict writes
+// TxOptions.ReadOnly returns an error that matches liteorm.ErrUnsupported. Restrict writes
 // with the server's grants instead. On a *sql.DB whose database is in this process
 // they work as on one that Open opened.
 //
