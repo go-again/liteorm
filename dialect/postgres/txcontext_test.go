@@ -482,6 +482,15 @@ func TestTransactionContextRace(t *testing.T) {
 				t.Errorf("%s: %v (context: %v)", strings.Join(steps, ", "), err, ctx.Err())
 			}
 		}
+		// onHandle checks a call on the pinned handle. After the transaction it goes to the
+		// connection alone, which is closed when the end of the context broke something off.
+		onHandle := func(step string, err error) {
+			if err != nil && ctx.Err() != nil && strings.Contains(err.Error(), "conn closed") {
+				ok = false
+				return
+			}
+			check(step, err)
+		}
 		lent := false
 		var body func(handle *liteorm.DB, tx liteorm.Session, begin func(context.Context) (*liteorm.BoundTx, error), depth int)
 		body = func(handle *liteorm.DB, tx liteorm.Session, begin func(context.Context) (*liteorm.BoundTx, error), depth int) {
@@ -567,15 +576,13 @@ func TestTransactionContextRace(t *testing.T) {
 						continue
 					}
 					_, err := handle.ExecContext(stmtCtx(), "SELECT 1")
-					if err != nil {
-						check("the handle", err)
-					}
+					onHandle("the handle", err)
 				case 10:
 					if handle == nil {
 						continue
 					}
 					_, err := handle.Querier().(liteorm.BulkInserter).CopyFrom(ctx, "pgtx_rows", []string{"id", "name"}, &slowSource{n: 5, id: 0})
-					check("a COPY on the handle", err)
+					onHandle("a COPY on the handle", err)
 				case 11:
 					if r.IntN(6) == 0 && handle == nil {
 						lent = true

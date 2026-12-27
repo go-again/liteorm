@@ -72,6 +72,7 @@ Geometric, `bit`/`varbit` and `tsvector` columns do not scan into a string: use 
 ## Pitfalls
 
 - **An overlap is `liteorm.ErrExclusion` (`liteorm.IsExclusionViolation(err)`), not `ErrUnique`.** So a write reports that breaks an `EXCLUDE` constraint, or a key `WITHOUT OVERLAPS`. Declare either in a migration; `liteorm.ViolationOf(err)` has its name.
+- pgx's text modes (`default_query_exec_mode=exec` or `simple_protocol` in the DSN) store and compare values like the default mode: a statement with a `[]byte`, a time, a slice or another argument that isn't a string, number or bool asks the server for its types, once per connection. Still different there: a number for a text column is stored as its digits, and a bool for a JSON column is an error (`json.RawMessage("true")`). On your own `postgres.Pool` a `[]byte` goes as `bytea`.
 - `Listen` needs a `*liteorm.DB` opened by `dialect/postgres` — it returns an error otherwise.
 - Always `Close` a `Listener`: only that closes its connection. The pool keeps its size, so a pool of one connection works beside a listener, and each listener is one server connection above the pool's limit (mind `max_connections`).
 - `db.Close()` waits, without a timeout, for every connection taken from the pool: close rows and end pinned callbacks and transactions first (a transaction also ends with the context it began with; rows need their `Close`). It doesn't wait for a `Listener`, which goes on receiving until its own `Close`.

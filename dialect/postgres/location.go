@@ -33,13 +33,10 @@ import (
 // An hour that a clock change repeats is ambiguous in a TIMESTAMP column: both passes of it
 // are stored alike, and read back as one of the two.
 //
-// The server tells the type of each parameter, except in pgx's query modes exec and
-// simple_protocol. A time.Time is sent there as its wall clock in loc with its offset,
-// which a TIMESTAMP and a TIMESTAMPTZ column both read right. A DATE column takes the date
-// of it, and in the other modes that of the zone the time has in Go.
-//
 // It holds for the connections of the pool, and so for what other code does on that pool
-// (see Pool) too. An AfterConnect hook of the configuration runs after it, and can
+// (see Pool) too. In pgx's query modes exec and simple_protocol that code sends a time.Time
+// as its wall clock in loc with its offset, which a TIMESTAMP and a TIMESTAMPTZ column both
+// read right, but a DATE column takes the date of it. An AfterConnect hook of the configuration runs after it, and can
 // register other codecs.
 //
 // The option is for Open and OpenConfig: on a handle of another backend it logs a warning

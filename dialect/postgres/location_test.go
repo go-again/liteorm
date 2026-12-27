@@ -255,11 +255,11 @@ func TestTimestampLocation(t *testing.T) {
 }
 
 // TestTimestampDefaultKeepsOtherTypes: the zone of TIMESTAMP columns is no matter of the
-// other types. A DATE takes the date a time shows in Go, but in the query modes in which
-// the server doesn't tell the type it takes the one in the zone of TIMESTAMP columns.
+// other types. A DATE takes the date a time shows in Go.
 func TestTimestampDefaultKeepsOtherTypes(t *testing.T) {
 	tokyo := time.Date(2026, 7, 2, 7, 30, 0, 0, time.FixedZone("Tokyo", 9*60*60))
-	for mode, date := range map[string]string{"": "2026-07-02", "cache_describe": "2026-07-02", "exec": "2026-07-01", "simple_protocol": "2026-07-01"} {
+	const date = "2026-07-02"
+	for _, mode := range queryModes {
 		for _, zone := range []string{"UTC", "America/New_York"} { // of the session
 			t.Run(mode+"/"+zone, func(t *testing.T) {
 				db := openWith(t, mode)

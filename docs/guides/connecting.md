@@ -123,9 +123,24 @@ UPDATE events SET at = at AT TIME ZONE 'Europe/Berlin' AT TIME ZONE 'UTC' WHERE 
 
 `AT TIME ZONE` on a `TIMESTAMP` reads it as a time in that zone, and the second one writes that instant as UTC's wall clock. Give the condition that finds the rows to change, and run it once.
 
-In pgx's query modes `exec` and `simple_protocol`, which some connection poolers need, the server doesn't say what type a parameter has. Every `time.Time` is sent there as its wall clock in that zone with the offset. A `DATE` column takes the date from that, so a midnight in Berlin arrives as the day before. Bind such a date as a time in UTC, `time.Date(y, m, d, 0, 0, 0, 0, time.UTC)`, or as a string. In pgx's default mode a `DATE` column gets the date the time shows in Go.
+A `DATE` column gets the date the time shows in Go, whatever the option says.
 
 The option is about what goes between Go and the database. What the server computes, such as a `default:now()` on a `TIMESTAMP` column, is local time in the `TimeZone` of the session, so name the same zone in the DSN (`timezone=Europe/Berlin`) if the database relies on that. When the columns are in different zones, name the zone on the field instead: `orm:"starts_at,tz:America/Chicago"` takes precedence over the option; see [a column in another time zone](declaring-models.md#a-column-in-another-time-zone).
+
+### pgx's query modes
+
+`default_query_exec_mode` in the DSN sets how pgx sends a statement. Leave it out unless something between LiteORM and the server needs another mode. LiteORM stores, compares and reads a value alike in each of them.
+
+| Mode | A statement | Round trips |
+| --- | --- | --- |
+| `cache_statement`, the default | is prepared once on each connection, under a name | one, and one more the first time |
+| `cache_describe` | isn't prepared under a name; its types are asked for once on each connection | the same |
+| `exec` | is sent with its arguments as text, without asking for their types | one |
+| `simple_protocol` | is sent as one text that holds the arguments | one |
+
+In `exec` and `simple_protocol` pgx goes by the Go type of an argument alone, which is wrong for many: a `[]byte` for a `TEXT` or `JSONB` column would arrive as `\x7b7d`. So LiteORM asks for the types there too when an argument is anything but a string, an integer, a `float64`, a boolean or NULL: once for each such statement on each connection, as `cache_describe` does. Two things are left. A number for a text column is stored as its digits, where the other modes return an error, and a boolean for a JSON column is an error; pass `json.RawMessage("true")`. In `simple_protocol` a statement with such an argument can't be several statements in one string, or one that takes no parameters, such as `ALTER TABLE`.
+
+What you run on the pool of `postgres.Pool` yourself is pgx's own affair: there a `[]byte` in these two modes is always a `BYTEA`. `describe_exec` isn't safe behind a pooler that shares connections by the transaction.
 
 ## MySQL
 
