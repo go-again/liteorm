@@ -115,7 +115,7 @@ func TestPinnedHandleAfterRunPinned(t *testing.T) {
 	for _, b := range singleConnBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
 			var kept *liteorm.DB
-			var tx *liteorm.BoundTx
+			var tx *liteorm.Tx
 			if err := runPinned(t, b.db, func(p *liteorm.DB) (err error) {
 				kept = p
 				tx, err = p.Begin(ctx)

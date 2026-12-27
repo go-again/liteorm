@@ -74,9 +74,9 @@ func TestDerivedHandlesCarrySettings(t *testing.T) {
 	}
 }
 
-// TestBoundTxLogArgs: a transaction and a savepoint nested in it report the
+// TestTxLogArgs: a transaction and a savepoint nested in it report the
 // WithLogArgs setting of the DB they come from, as DB.LogArgs does.
-func TestBoundTxLogArgs(t *testing.T) {
+func TestTxLogArgs(t *testing.T) {
 	ctx := context.Background()
 	for _, v := range []bool{true, false} {
 		db := New(&recConn{}, sqlgen.SQLite, WithLogArgs(v))

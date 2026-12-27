@@ -269,7 +269,7 @@ func (k upKind[T]) run(t *testing.T) {
 				if where != "tx" {
 					err = tc.write(t, orm.NewRepo[T](db))
 				} else {
-					err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { return tc.write(t, orm.NewRepo[T](tx)) })
+					err = liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error { return tc.write(t, orm.NewRepo[T](tx)) })
 				}
 				if err != nil {
 					t.Fatal(err)

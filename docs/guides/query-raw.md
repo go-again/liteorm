@@ -82,7 +82,7 @@ The queries LiteORM builds select exactly the columns their model reads, so stri
 
 ## One row by hand: QueryRow
 
-For a statement whose columns you scan yourself, `*liteorm.DB`, `*liteorm.BoundTx` and the `liteorm.Transactor` that stands for either have `QueryRow`, which works like `QueryRowContext` in `database/sql`. It takes the SQL verbatim, as `Raw` does, and puts every error off until `Scan`:
+For a statement whose columns you scan yourself, `*liteorm.DB`, `*liteorm.Tx` and the `liteorm.Transactor` that stands for either have `QueryRow`, which works like `QueryRowContext` in `database/sql`. It takes the SQL verbatim, as `Raw` does, and puts every error off until `Scan`:
 
 ```go
 var name string

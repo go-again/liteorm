@@ -39,9 +39,9 @@ func TestPinnedHandleBesideItsTransaction(t *testing.T) {
 			if err := orm.NewRepo[shrRow](b.db).CreateInBatches(ctx, rows, 0); err != nil {
 				t.Fatal(err)
 			}
-			for name, among := range map[string]func(p *liteorm.DB, tx *liteorm.BoundTx) (reads, writes liteorm.Session){
-				"rows of the transaction": func(p *liteorm.DB, tx *liteorm.BoundTx) (reads, writes liteorm.Session) { return tx, p },
-				"rows of the handle":      func(p *liteorm.DB, tx *liteorm.BoundTx) (reads, writes liteorm.Session) { return p, tx },
+			for name, among := range map[string]func(p *liteorm.DB, tx *liteorm.Tx) (reads, writes liteorm.Session){
+				"rows of the transaction": func(p *liteorm.DB, tx *liteorm.Tx) (reads, writes liteorm.Session) { return tx, p },
+				"rows of the handle":      func(p *liteorm.DB, tx *liteorm.Tx) (reads, writes liteorm.Session) { return p, tx },
 			} {
 				t.Run(name, func(t *testing.T) {
 					want := orm.NewRepo[shrRow](b.db)
@@ -52,7 +52,7 @@ func TestPinnedHandleBesideItsTransaction(t *testing.T) {
 					var written int64
 					if v := recovered(t, func() {
 						err = b.db.RunPinned(ctx, func(p *liteorm.DB) error {
-							return liteorm.Transaction(ctx, p, func(tx *liteorm.BoundTx) error {
+							return liteorm.Transaction(ctx, p, func(tx *liteorm.Tx) error {
 								reads, writes := among(p, tx)
 								for _, err := range query.Select[shrRow](reads).Iter(ctx) {
 									if err != nil {
@@ -84,7 +84,7 @@ func TestPinnedHandleBesideItsTransaction(t *testing.T) {
 					var err error
 					if v := recovered(t, func() {
 						err = b.db.RunPinned(ctx, func(p *liteorm.DB) error {
-							_ = liteorm.Transaction(ctx, p, func(tx *liteorm.BoundTx) error {
+							_ = liteorm.Transaction(ctx, p, func(tx *liteorm.Tx) error {
 								rows, err := tx.Query(ctx, "SELECT id FROM shr_rows")
 								if err == nil {
 									rows.Next()
@@ -100,9 +100,9 @@ func TestPinnedHandleBesideItsTransaction(t *testing.T) {
 				})
 			}
 			t.Run("a deferred rollback of a finished transaction", func(t *testing.T) {
-				for name, end := range map[string]func(tx *liteorm.BoundTx) error{
-					"commit":   func(tx *liteorm.BoundTx) error { return tx.Commit(ctx) },
-					"rollback": func(tx *liteorm.BoundTx) error { return tx.Rollback(ctx) },
+				for name, end := range map[string]func(tx *liteorm.Tx) error{
+					"commit":   func(tx *liteorm.Tx) error { return tx.Commit(ctx) },
+					"rollback": func(tx *liteorm.Tx) error { return tx.Rollback(ctx) },
 				} {
 					err := b.db.RunPinned(ctx, func(p *liteorm.DB) error {
 						tx, err := p.Begin(ctx)
@@ -137,7 +137,7 @@ func TestPinnedHandleBesideItsTransaction(t *testing.T) {
 				var err error
 				if v := recovered(t, func() {
 					err = b.db.RunPinned(ctx, func(p *liteorm.DB) error {
-						return liteorm.Transaction(ctx, p, func(tx *liteorm.BoundTx) error {
+						return liteorm.Transaction(ctx, p, func(tx *liteorm.Tx) error {
 							if err := orm.NewRepo[shrRow](tx).Create(ctx, &shrRow{Name: "kept"}); err != nil {
 								return err
 							}

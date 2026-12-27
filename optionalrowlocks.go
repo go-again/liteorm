@@ -42,4 +42,4 @@ func (db *DB) OptionalRowLocks() bool { return db.optionalRowLocks }
 
 // OptionalRowLocks reports the WithOptionalRowLocks setting of the DB the transaction
 // was started from.
-func (t *BoundTx) OptionalRowLocks() bool { return t.optionalRowLocks }
+func (t *Tx) OptionalRowLocks() bool { return t.optionalRowLocks }

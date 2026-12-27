@@ -153,7 +153,7 @@ LiteORM's `orm` front-end is deliberately close to gorm in spirit — declarativ
 gorm's `db.Transaction` maps to `liteorm.Transaction(ctx, db, fn)`: it commits when `fn` returns nil and rolls back on an error or panic. `liteorm.TransactionRetry` takes the same closure and re-runs it on a fresh transaction after a normalized serialization, deadlock or lock-timeout failure. You can still drive a transaction directly (a nested `Begin` is a savepoint) when you want manual control:
 
 ```go
-err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 	return orm.NewRepo[User](tx).Create(ctx, &u)
 })
 ```
@@ -170,7 +170,7 @@ sqlDB, _ := sqlite.SQLDB(db)
 g, err := gorm.Open(&gormsqlite.Dialector{Conn: sqlDB}, &gorm.Config{})
 
 // lite returns the transaction that tx is in as one of db.
-func lite(db *liteorm.DB, tx *gorm.DB) (*liteorm.BoundTx, error) {
+func lite(db *liteorm.DB, tx *gorm.DB) (*liteorm.Tx, error) {
 	conn, ok := tx.Statement.ConnPool.(*sql.Tx)
 	if !ok {
 		return nil, fmt.Errorf("%T is no transaction", tx.Statement.ConnPool)
@@ -231,7 +231,7 @@ LiteORM reads all of them as the right instant, so a ported program looks fine. 
 ```go
 db, err := sqlite.Open(ctx, "file:app.db?_time_format=sqlite") // now and from here on
 
-err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+err = liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 	clients, err := query.Select[Client](tx).All(ctx)
 	if err != nil {
 		return err

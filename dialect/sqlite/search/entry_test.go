@@ -208,7 +208,7 @@ func TestSearch_TransactionAndPinnedSessions(t *testing.T) {
 	ctx := context.Background()
 	db := openLocal(t)
 	seedArticles(t, db)
-	if err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{}, func(tx *liteorm.BoundTx) error {
+	if err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{}, func(tx *liteorm.Tx) error {
 		hits, err := search.For[article](tx).FullText(ctx, search.Term("lazy"), 5)
 		if err != nil {
 			return err

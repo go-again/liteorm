@@ -59,7 +59,7 @@ func TestRemote_CodesInTransaction(t *testing.T) {
 		_, err := db.Exec(ctx, stmt)
 		check("outside,", stmt, err, want)
 		outside, _ := liteorm.ViolationOf(err)
-		err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+		err = liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 			_, err := tx.Exec(ctx, stmt)
 			return err
 		})
@@ -69,7 +69,7 @@ func TestRemote_CodesInTransaction(t *testing.T) {
 		}
 	}
 
-	err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		if n := countRows(t, ctx, tx, "ro"); n != 0 {
 			t.Errorf("%d rows", n)
 		}

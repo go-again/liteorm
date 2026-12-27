@@ -91,7 +91,7 @@ func TestStrictScanAllBackends(t *testing.T) {
 					}
 				}
 				raw(t, db)
-				if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+				if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 					raw(t, tx)
 					sp, err := tx.Begin(ctx)
 					if err != nil {

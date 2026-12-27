@@ -134,9 +134,9 @@ var serializable = liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable}
 
 func TestResetIsolation_AfterTheTransactionEnds(t *testing.T) {
 	ctx := context.Background()
-	for name, end := range map[string]func(liteorm.Tx) error{
-		"commit":   func(tx liteorm.Tx) error { return tx.Commit(ctx) },
-		"rollback": func(tx liteorm.Tx) error { return tx.Rollback(ctx) },
+	for name, end := range map[string]func(liteorm.BackendTx) error{
+		"commit":   func(tx liteorm.BackendTx) error { return tx.Commit(ctx) },
+		"rollback": func(tx liteorm.BackendTx) error { return tx.Rollback(ctx) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newLevelPool(t, &levelServer{})

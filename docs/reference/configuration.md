@@ -173,7 +173,7 @@ stats, ok := db.Stats() // the connection pool's state; ok is false for a backen
 err := db.Ping(ctx)     // one round trip to the database, for a health check
 ```
 
-A transaction started from the DB (a `*liteorm.BoundTx`) carries the same logger, clock, `LogArgs`, `StrictScan`, `NullAsZero` and `OptionalRowLocks` settings, and observers, so statements inside a transaction log, are observed and scan identically; it reports them through the same `Logger()`, `LogArgs()`, `StrictScan()`, `NullAsZero()`, `OptionalRowLocks()`, `Now()` and `Dialect()` methods.
+A transaction started from the DB (a `*liteorm.Tx`) carries the same logger, clock, `LogArgs`, `StrictScan`, `NullAsZero` and `OptionalRowLocks` settings, and observers, so statements inside a transaction log, are observed and scan identically; it reports them through the same `Logger()`, `LogArgs()`, `StrictScan()`, `NullAsZero()`, `OptionalRowLocks()`, `Now()` and `Dialect()` methods.
 
 ## See also
 

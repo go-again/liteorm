@@ -1,7 +1,7 @@
 // Package sqlite is liteorm's SQLite backend. It wraps the sibling pure-Go
 // driver gosqlite.org (it does NOT reimplement SQLite) and adapts its
 // database/sql surface to liteorm's core contracts: Querier, Rows, Result,
-// Beginner, Tx (with savepoint-nested Begin), the LastInsertIder, StatsProvider
+// Beginner, BackendTx (with savepoint-nested Begin), the LastInsertIder, StatsProvider
 // and ConnPinner capabilities, and SQLite error normalization via the driver's
 // extended result codes.
 package sqlite
@@ -485,7 +485,7 @@ func newConn(g *gosqlite.DB, zone textZone) *conn {
 // UTC (see Open).
 func localConfig(zone textZone) sqladapter.Config {
 	cfg := sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeError, Args: bindTimes, HoldsTime: holdsTime, TextTime: zone.read, Native: sqladapter.KeepMarks, Ended: txEnded, Volatile: inMemory}
-	cfg.Begin = func(ctx context.Context, src sqladapter.TxBeginner, opts liteorm.TxOptions) (liteorm.Tx, error) {
+	cfg.Begin = func(ctx context.Context, src sqladapter.TxBeginner, opts liteorm.TxOptions) (liteorm.BackendTx, error) {
 		return beginLocal(ctx, src, cfg, opts)
 	}
 	return cfg
@@ -527,7 +527,7 @@ func holdsTime(t time.Time, _ typedarg.Arg) bool {
 // beginLocal begins a transaction on src, the pool or a pinned connection. A
 // ReadOnly transaction refuses writes (see beginReadOnly); on the pool it holds
 // one connection until it ends.
-func beginLocal(ctx context.Context, src sqladapter.TxBeginner, cfg sqladapter.Config, opts liteorm.TxOptions) (liteorm.Tx, error) {
+func beginLocal(ctx context.Context, src sqladapter.TxBeginner, cfg sqladapter.Config, opts liteorm.TxOptions) (liteorm.BackendTx, error) {
 	if !opts.ReadOnly {
 		return sqladapter.BeginTx(ctx, src, cfg, opts)
 	}

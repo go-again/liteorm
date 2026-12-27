@@ -170,7 +170,7 @@ var errStale = fmt.Errorf("stale read-modify-write: %w", liteorm.ErrSerializatio
 // addStock adds one to the item's stock in a transaction, retried on conflict.
 func addStock(ctx context.Context, db *liteorm.DB, id int64, attempts *atomic.Int64) error {
 	policy := liteorm.RetryPolicy{Max: 50}
-	return liteorm.TransactionRetry(ctx, db, policy, func(tx *liteorm.BoundTx) error {
+	return liteorm.TransactionRetry(ctx, db, policy, func(tx *liteorm.Tx) error {
 		attempts.Add(1)
 		it, err := query.Select[Item](tx).Filter(query.Col[int64]("id").Eq(id)).First(ctx)
 		if err != nil {

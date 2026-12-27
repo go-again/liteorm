@@ -231,7 +231,7 @@ func TestEmbeddedHooks(t *testing.T) {
 			dropTables(t, b.db, "eh_kids", "eh_owners")
 			must(orm.AutoMigrateAll(ctx, b.db, []any{ehOwner{}, ehKid{}}))
 			t.Run("Transaction", func(t *testing.T) {
-				must(liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error { verbs(t, tx); return nil }))
+				must(liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error { verbs(t, tx); return nil }))
 			})
 
 			t.Run("NilPointer", func(t *testing.T) {

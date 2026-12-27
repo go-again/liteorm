@@ -207,13 +207,13 @@ func (s source) Ping(ctx context.Context) error {
 	return withContextError(ctx, normalizeError(s.src.Ping(ctx)))
 }
 
-func (s source) Begin(ctx context.Context) (liteorm.Tx, error) {
+func (s source) Begin(ctx context.Context) (liteorm.BackendTx, error) {
 	return s.BeginTx(ctx, liteorm.TxOptions{})
 }
 
 // BeginTx begins a transaction that is rolled back when ctx ends (see binding). A context
 // that can't end costs nothing.
-func (s source) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+func (s source) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.BackendTx, error) {
 	o, err := pgTxOpts(opts)
 	if err != nil {
 		return nil, err
@@ -447,11 +447,11 @@ type pinnedConn struct {
 	scope *pinned.Scope // the transactions the callback has open
 }
 
-func (p *pinnedConn) Begin(ctx context.Context) (liteorm.Tx, error) {
+func (p *pinnedConn) Begin(ctx context.Context) (liteorm.BackendTx, error) {
 	return p.BeginTx(ctx, liteorm.TxOptions{})
 }
 
-func (p *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+func (p *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.BackendTx, error) {
 	tx, err := p.source.BeginTx(ctx, opts)
 	if err != nil {
 		return nil, err
@@ -705,7 +705,7 @@ func (t *txAdapter) Exec(ctx context.Context, query string, args ...any) (liteor
 	return res, err
 }
 
-func (t *txAdapter) Begin(ctx context.Context) (liteorm.Tx, error) {
+func (t *txAdapter) Begin(ctx context.Context) (liteorm.BackendTx, error) {
 	if err := t.check(); err != nil {
 		return nil, err
 	}
@@ -927,7 +927,7 @@ var (
 	_ liteorm.PoolSizer     = (*conn)(nil)
 	_ liteorm.Pinger        = (*conn)(nil)
 	_ liteorm.Pinger        = (*pinnedConn)(nil)
-	_ liteorm.Tx            = (*txAdapter)(nil)
+	_ liteorm.BackendTx     = (*txAdapter)(nil)
 	_ liteorm.Rows          = (*rowsAdapter)(nil)
 	_ liteorm.Result        = result{}
 )

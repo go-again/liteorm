@@ -89,7 +89,7 @@ func TestConversionOfDriverTimes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for run := range 2 {
-		if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { _, err := tx.Exec(ctx, convert); return err }); err != nil {
+		if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error { _, err := tx.Exec(ctx, convert); return err }); err != nil {
 			t.Fatal(err)
 		}
 		wrong, err := query.Raw[string](ctx, db, "SELECT id || ': ' || quote(at) || ', want ' || quote(want) FROM events WHERE at IS NOT want OR typeof(at) <> typeof(want)")

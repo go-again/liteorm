@@ -24,7 +24,7 @@ type GoMigration struct {
 	// database has run it. A list holds each name once; a name isn't empty, and has at
 	// most 243 characters.
 	Name string
-	// Up does the work. It is given the transaction it runs in, a *liteorm.BoundTx, or
+	// Up does the work. It is given the transaction it runs in, a *liteorm.Tx, or
 	// a *liteorm.DB bound to one connection where it runs in none: with NoTx, and
 	// always on MySQL and MariaDB. Run every statement on db, since the rest of the
 	// pool is outside the transaction. Up may be called again after a rollback, so what
@@ -237,7 +237,7 @@ func (m *GoMigrator) Record(ctx context.Context, names ...string) error {
 			return err
 		}
 	}
-	err := m.alone(ctx, func(ctx context.Context, tx *liteorm.BoundTx) error {
+	err := m.alone(ctx, func(ctx context.Context, tx *liteorm.Tx) error {
 		h, err := m.history(ctx, tx)
 		if err != nil {
 			return err
@@ -270,7 +270,7 @@ func (m *GoMigrator) Forget(ctx context.Context, name string) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
-	err := m.alone(ctx, func(ctx context.Context, tx *liteorm.BoundTx) error {
+	err := m.alone(ctx, func(ctx context.Context, tx *liteorm.Tx) error {
 		h, err := m.history(ctx, tx)
 		if err != nil {
 			return err
@@ -475,7 +475,7 @@ type dueFunc func(ctx context.Context, sess liteorm.Session, h history) (bool, e
 // run runs mig if it is due, records names, and reports whether it did.
 func (m *GoMigrator) run(ctx context.Context, mig GoMigration, due dueFunc, names []string) (ran bool, err error) {
 	// begin reads the history and reports whether mig has to run.
-	begin := func(ctx context.Context, tx *liteorm.BoundTx) (bool, error) {
+	begin := func(ctx context.Context, tx *liteorm.Tx) (bool, error) {
 		h, err := m.history(ctx, tx)
 		if err != nil {
 			return false, err
@@ -488,7 +488,7 @@ func (m *GoMigrator) run(ctx context.Context, mig GoMigration, due dueFunc, name
 		return due(ctx, tx, h)
 	}
 	if !mig.NoTx && m.transactional() {
-		err := m.inTx(ctx, m.db, true, func(ctx context.Context, tx *liteorm.BoundTx) (err error) {
+		err := m.inTx(ctx, m.db, true, func(ctx context.Context, tx *liteorm.Tx) (err error) {
 			if ran, err = begin(ctx, tx); err != nil || !ran {
 				return err
 			}
@@ -502,7 +502,7 @@ func (m *GoMigrator) run(ctx context.Context, mig GoMigration, due dueFunc, name
 	err = m.locked(ctx, func(db *liteorm.DB, held bool) error {
 		mark := unfinishedMark + mig.Name
 		started := false
-		if err := m.inTx(ctx, db, !held, func(ctx context.Context, tx *liteorm.BoundTx) (err error) {
+		if err := m.inTx(ctx, db, !held, func(ctx context.Context, tx *liteorm.Tx) (err error) {
 			if started, err = begin(ctx, tx); err != nil || !started {
 				return err
 			}
@@ -516,7 +516,7 @@ func (m *GoMigrator) run(ctx context.Context, mig GoMigration, due dueFunc, name
 		// The work is done, whatever has become of ctx.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		if err := m.inTx(ctx, db, !held, func(ctx context.Context, tx *liteorm.BoundTx) error {
+		if err := m.inTx(ctx, db, !held, func(ctx context.Context, tx *liteorm.Tx) error {
 			if err := m.remove(ctx, tx, mark); err != nil {
 				return err
 			}
@@ -537,7 +537,7 @@ func (m *GoMigrator) transactional() bool {
 }
 
 // alone runs fn in a transaction while no other runner is at work.
-func (m *GoMigrator) alone(ctx context.Context, fn func(ctx context.Context, tx *liteorm.BoundTx) error) error {
+func (m *GoMigrator) alone(ctx context.Context, fn func(ctx context.Context, tx *liteorm.Tx) error) error {
 	if m.transactional() {
 		return m.inTx(ctx, m.db, true, fn)
 	}
@@ -546,14 +546,14 @@ func (m *GoMigrator) alone(ctx context.Context, fn func(ctx context.Context, tx 
 
 // inTx runs fn in a transaction of db, once the history table exists. With lock the
 // transaction holds the migration lock, which it waits for; the caller holds it otherwise.
-func (m *GoMigrator) inTx(ctx context.Context, db *liteorm.DB, lock bool, fn func(ctx context.Context, tx *liteorm.BoundTx) error) error {
+func (m *GoMigrator) inTx(ctx context.Context, db *liteorm.DB, lock bool, fn func(ctx context.Context, tx *liteorm.Tx) error) error {
 	return m.whenFree(ctx, func() error {
 		if !m.transactional() {
 			if err := m.create(ctx, db); err != nil {
 				return err
 			}
 		}
-		return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+		return liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 			if lock {
 				// The lock comes first: what is read after it is what the last holder
 				// committed, and SQLite can't turn a read transaction into a write one
@@ -616,7 +616,7 @@ func (m *GoMigrator) lockedBeside(ctx context.Context, fn func(db *liteorm.DB, h
 	if s, ok := m.db.Stats(); !ok || s.MaxOpenConnections == 1 {
 		return errOneConnection
 	}
-	var lock *liteorm.BoundTx
+	var lock *liteorm.Tx
 	if err := m.whenFree(ctx, func() error {
 		tx, err := m.db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.IsoReadCommitted})
 		if err != nil {

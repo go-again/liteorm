@@ -118,7 +118,7 @@
 //
 // # Caller-owned transaction
 //
-// A [Migrator] built on a *liteorm.BoundTx runs every step inline in that
+// A [Migrator] built on a *liteorm.Tx runs every step inline in that
 // transaction and never commits or rolls back itself: the caller owns the
 // outcome. Committing applies the run; rolling back (for example after Up
 // returned an error) leaves the schema and the ledger as they were, including a
@@ -508,7 +508,7 @@ func (m *Migrator) runStep(ctx context.Context, from, to uint64, body string, no
 	}
 	// Retrying the whole step is safe: each attempt re-reads the ledger below
 	// and skips a step another runner applied meanwhile.
-	err = liteorm.TransactionRetry(ctx, db, m.retry, func(tx *liteorm.BoundTx) error {
+	err = liteorm.TransactionRetry(ctx, db, m.retry, func(tx *liteorm.Tx) error {
 		// ORDERING INVARIANT: the first statement of the step transaction is the
 		// ledger write, and the version is read only after it. The write takes the
 		// database's (SQLite) or the ledger row's (Postgres, SQL Server) write lock
@@ -571,7 +571,7 @@ func (m *Migrator) checkStep(ctx context.Context, mig Migration, dir direction) 
 		return fmt.Errorf("migrate: %s: %w", stepLabel(mig, dir), err)
 	}
 	noTx := mig.noTx(dir)
-	_, callerTx := m.sess.(*liteorm.BoundTx)
+	_, callerTx := m.sess.(*liteorm.Tx)
 	if callerTx && noTx {
 		return fmt.Errorf("migrate: %s is marked no-transaction, which a Migrator inside a caller-owned transaction cannot honor; run it with a Migrator on the *liteorm.DB", stepLabel(mig, dir))
 	}
@@ -908,7 +908,7 @@ func (m *Migrator) ensureLedger(ctx context.Context) error {
 	}
 	db, ok := m.sess.(*liteorm.DB)
 	if ok && m.sess.Dialect().Features().Has(dialect.FeatTransactionalDDL) {
-		err = liteorm.TransactionRetry(ctx, db, m.retry, func(tx *liteorm.BoundTx) error { return m.createLedger(ctx, tx, !exists) })
+		err = liteorm.TransactionRetry(ctx, db, m.retry, func(tx *liteorm.Tx) error { return m.createLedger(ctx, tx, !exists) })
 	} else {
 		err = m.createLedger(ctx, m.sess, !exists)
 	}
@@ -926,7 +926,7 @@ func (m *Migrator) ensureLedger(ctx context.Context) error {
 // (0, clean) row if the table is empty, through sess.
 func (m *Migrator) createLedger(ctx context.Context, sess liteorm.Session, create bool) error {
 	d := sess.Dialect()
-	if _, inTx := sess.(*liteorm.BoundTx); !create && inTx {
+	if _, inTx := sess.(*liteorm.Tx); !create && inTx {
 		// The table exists but has no row. Row locks can't guard an insert into
 		// an empty table, so where the dialect needs it take a table lock first:
 		// concurrent runners then queue here and the seed below sees the row a

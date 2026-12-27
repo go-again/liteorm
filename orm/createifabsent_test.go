@@ -43,16 +43,16 @@ type deadlockingPool struct{ *deadlocking }
 
 func (deadlockingPool) Stats() liteorm.PoolStats { return liteorm.PoolStats{} }
 
-func (p deadlockingPool) Begin(ctx context.Context) (liteorm.Tx, error) {
+func (p deadlockingPool) Begin(ctx context.Context) (liteorm.BackendTx, error) {
 	return p.BeginTx(ctx, liteorm.TxOptions{})
 }
 
-func (p deadlockingPool) BeginTx(context.Context, liteorm.TxOptions) (liteorm.Tx, error) {
+func (p deadlockingPool) BeginTx(context.Context, liteorm.TxOptions) (liteorm.BackendTx, error) {
 	return deadlockingTx{db: p.deadlocking}, nil
 }
 
 type deadlockingTx struct {
-	liteorm.Tx
+	liteorm.BackendTx
 	db *deadlocking
 }
 

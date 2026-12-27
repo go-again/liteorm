@@ -67,7 +67,7 @@ type Key struct {
 
 func claim(ctx context.Context, db *liteorm.DB, k Key) (winner Key, mine bool, err error) {
 	at := query.Col[time.Time]("created_at")
-	err = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 5}, func(tx *liteorm.BoundTx) error {
+	err = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 5}, func(tx *liteorm.Tx) error {
 		keys := orm.NewRepo[Key](tx)
 		winner, mine = k, true
 		err := keys.Upsert(ctx, &winner, query.OnConflict("key").
@@ -216,7 +216,7 @@ gone, _ := posts.OnlyDeleted().Find(ctx) // the deleted rows
 err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{
 	Max:     3,
 	Backoff: func(attempt int) time.Duration { return time.Duration(attempt) * 50 * time.Millisecond },
-}, func(tx *liteorm.BoundTx) error {
+}, func(tx *liteorm.Tx) error {
 	return doWork(ctx, tx) // your repo/query calls on tx
 })
 ```

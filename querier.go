@@ -1,4 +1,4 @@
-// Package liteorm is the driver-free core of LiteORM: the [DB] and [BoundTx]
+// Package liteorm is the driver-free core of LiteORM: the [DB] and [Tx]
 // handles (both a [Session]) that the query and orm front-ends run against,
 // transactions ([DB.Begin], [Transaction], [TransactionRetry]), the options a
 // backend's Open takes ([WithLogger], [WithLogArgs], [WithObserver], [WithPool],
@@ -11,7 +11,7 @@
 // # For backend authors
 //
 // A backend implements [Querier] (with [Rows] and [Result]) and, where its
-// database can, [Beginner] and [Tx] and the capability interfaces
+// database can, [Beginner] and [BackendTx] and the capability interfaces
 // ([LastInsertIder], [BulkInserter] with [RowSource], [StatsProvider],
 // [PoolSizer], [Pinger], [ConnPinner]); the front-ends type-assert for each capability
 // and fall back without it. [New] wraps the backend's Querier and dialect into
@@ -122,20 +122,21 @@ type TxOptions struct {
 // back, and Commit returns an error matching the context's.
 type Beginner interface {
 	// Begin starts a transaction with the default options.
-	Begin(ctx context.Context) (Tx, error)
+	Begin(ctx context.Context) (BackendTx, error)
 	// BeginTx starts a transaction with opts, or returns an error for an
 	// option the backend cannot honor.
-	BeginTx(ctx context.Context, opts TxOptions) (Tx, error)
+	BeginTx(ctx context.Context, opts TxOptions) (BackendTx, error)
 }
 
-// Tx is a transaction. Nested Begin is a savepoint, uniform across backends.
-type Tx interface {
+// BackendTx is a backend's transaction. Nested Begin is a savepoint, uniform across backends.
+// A program is given a *[Tx], which wraps one.
+type BackendTx interface {
 	Querier
 	// Begin starts a nested transaction: a savepoint inside this one. Ending a
 	// savepoint also ends every savepoint begun after it in the transaction:
 	// Rollback undoes their work too, Commit keeps it. The methods of an ended
 	// savepoint or transaction return an error matching sql.ErrTxDone.
-	Begin(ctx context.Context) (Tx, error)
+	Begin(ctx context.Context) (BackendTx, error)
 	// Commit commits the transaction, or releases the savepoint of a nested one.
 	Commit(ctx context.Context) error
 	// Rollback rolls the transaction back, or back to the savepoint of a
@@ -144,7 +145,7 @@ type Tx interface {
 }
 
 // Session is a query-executing handle that knows its dialect and logger: both
-// *DB and *BoundTx satisfy it, so the front-ends work identically on a
+// *DB and *Tx satisfy it, so the front-ends work identically on a
 // connection or inside a transaction.
 type Session interface {
 	Querier

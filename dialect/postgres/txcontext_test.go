@@ -142,17 +142,17 @@ func TestTransactionEndsWithContext(t *testing.T) {
 		_, err := sess.Exec(bg, "SELECT pg_sleep(30)")
 		return err
 	}
-	states := map[string]func(tx *liteorm.BoundTx) error{
-		"idle":        func(*liteorm.BoundTx) error { return nil },
-		"a statement": func(tx *liteorm.BoundTx) error { return sleep(tx) },
-		"a statement in a savepoint": func(tx *liteorm.BoundTx) error {
+	states := map[string]func(tx *liteorm.Tx) error{
+		"idle":        func(*liteorm.Tx) error { return nil },
+		"a statement": func(tx *liteorm.Tx) error { return sleep(tx) },
+		"a statement in a savepoint": func(tx *liteorm.Tx) error {
 			sp, err := tx.Begin(bg)
 			if err != nil {
 				return err
 			}
 			return sleep(sp)
 		},
-		"a read": func(tx *liteorm.BoundTx) error {
+		"a read": func(tx *liteorm.Tx) error {
 			rows, err := tx.Query(bg, "SELECT g, pg_sleep(0.05) FROM generate_series(1, 1000) g")
 			if err != nil {
 				return err
@@ -161,26 +161,26 @@ func TestTransactionEndsWithContext(t *testing.T) {
 			}
 			return rows.Err()
 		},
-		"open rows": func(tx *liteorm.BoundTx) error {
+		"open rows": func(tx *liteorm.Tx) error {
 			rows, err := tx.Query(bg, "SELECT g, repeat('x', 1000) FROM generate_series(1, 100000) g")
 			if err != nil || !rows.Next() {
 				return errors.Join(err, errors.New("no rows"))
 			}
 			return nil
 		},
-		"a batch": func(tx *liteorm.BoundTx) error {
+		"a batch": func(tx *liteorm.Tx) error {
 			raw, _ := postgres.Tx(tx)
 			b := &pgx.Batch{}
 			b.Queue("SELECT 1")
 			b.Queue("SELECT pg_sleep(30)")
 			return raw.SendBatch(bg, b).Close()
 		},
-		"a COPY": func(tx *liteorm.BoundTx) error {
+		"a COPY": func(tx *liteorm.Tx) error {
 			raw, _ := postgres.Tx(tx)
 			_, err := raw.CopyFrom(bg, pgx.Identifier{"pgtx_rows"}, []string{"id", "name"}, &slowSource{n: 30000, pause: time.Millisecond})
 			return err
 		},
-		"other code's statement": func(tx *liteorm.BoundTx) error {
+		"other code's statement": func(tx *liteorm.Tx) error {
 			raw, _ := postgres.Tx(tx)
 			var s string
 			return raw.QueryRow(bg, "SELECT pg_sleep(30)::text").Scan(&s)
@@ -492,8 +492,8 @@ func TestTransactionContextRace(t *testing.T) {
 			check(step, err)
 		}
 		lent := false
-		var body func(handle *liteorm.DB, tx liteorm.Session, begin func(context.Context) (*liteorm.BoundTx, error), depth int)
-		body = func(handle *liteorm.DB, tx liteorm.Session, begin func(context.Context) (*liteorm.BoundTx, error), depth int) {
+		var body func(handle *liteorm.DB, tx liteorm.Session, begin func(context.Context) (*liteorm.Tx, error), depth int)
+		body = func(handle *liteorm.DB, tx liteorm.Session, begin func(context.Context) (*liteorm.Tx, error), depth int) {
 			for range 1 + r.IntN(4) {
 				if !ok {
 					return

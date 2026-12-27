@@ -61,7 +61,7 @@ func TestClock(t *testing.T) {
 			check("Create", n, now, time.Time{})
 
 			now = now.Add(time.Hour)
-			if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+			if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 				return orm.NewRepo[ckNote](tx).Update(ctx, &n)
 			}); err != nil {
 				t.Fatal(err)

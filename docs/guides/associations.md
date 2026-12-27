@@ -308,7 +308,7 @@ When the call fails on a `*liteorm.DB`, no row is written and the structs get th
 To update or move related rows, or to insert them in batches, write each side on its own in one [transaction](transactions.md), and tell the insert to leave the field alone with `Omit`:
 
 ```go
-err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 	if err := orm.NewRepo[Post](tx).Omit("Comments").Create(ctx, &post); err != nil {
 		return err
 	}

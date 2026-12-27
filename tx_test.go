@@ -14,7 +14,7 @@ import (
 func TestTx_Commit(t *testing.T) {
 	fc := &recConn{}
 	db := New(fc, sqlgen.SQLite)
-	if err := Transaction(context.Background(), db, func(*BoundTx) error { return nil }); err != nil {
+	if err := Transaction(context.Background(), db, func(*Tx) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if fc.committed != 1 || fc.rolledback != 0 {
@@ -26,7 +26,7 @@ func TestTx_RollbackOnError(t *testing.T) {
 	fc := &recConn{}
 	db := New(fc, sqlgen.SQLite)
 	boom := errors.New("boom")
-	if err := Transaction(context.Background(), db, func(*BoundTx) error { return boom }); !errors.Is(err, boom) {
+	if err := Transaction(context.Background(), db, func(*Tx) error { return boom }); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want boom", err)
 	}
 	if fc.committed != 0 || fc.rolledback != 1 {
@@ -45,14 +45,14 @@ func TestTx_RollbackOnPanic(t *testing.T) {
 			t.Fatalf("panic must roll back: rolledback=%d", fc.rolledback)
 		}
 	}()
-	_ = Transaction(context.Background(), db, func(*BoundTx) error { panic("kaboom") })
+	_ = Transaction(context.Background(), db, func(*Tx) error { panic("kaboom") })
 }
 
 func TestTxRetry_RetriesUntilSuccess(t *testing.T) {
 	fc := &recConn{}
 	db := New(fc, sqlgen.SQLite)
 	calls := 0
-	err := TransactionRetry(context.Background(), db, RetryPolicy{Max: 5}, func(*BoundTx) error {
+	err := TransactionRetry(context.Background(), db, RetryPolicy{Max: 5}, func(*Tx) error {
 		calls++
 		if calls < 3 {
 			return fmt.Errorf("transient: %w", ErrSerialization)
@@ -73,7 +73,7 @@ func TestTxRetry_RetriesUntilSuccess(t *testing.T) {
 func TestTxRetry_GivesUpAfterMax(t *testing.T) {
 	db := New(&recConn{}, sqlgen.SQLite)
 	calls := 0
-	err := TransactionRetry(context.Background(), db, RetryPolicy{Max: 2}, func(*BoundTx) error {
+	err := TransactionRetry(context.Background(), db, RetryPolicy{Max: 2}, func(*Tx) error {
 		calls++
 		return fmt.Errorf("deadlock: %w", ErrDeadlock)
 	})
@@ -91,7 +91,7 @@ func TestTxRetry_RetriesCommitFailure(t *testing.T) {
 	fc := &recConn{commitFailsFor: 1}
 	db := New(fc, sqlgen.SQLite)
 	calls := 0
-	err := TransactionRetry(context.Background(), db, RetryPolicy{Max: 3}, func(*BoundTx) error {
+	err := TransactionRetry(context.Background(), db, RetryPolicy{Max: 3}, func(*Tx) error {
 		calls++
 		return nil
 	})
@@ -107,7 +107,7 @@ func TestTxRetry_NonRetryableStopsImmediately(t *testing.T) {
 	db := New(&recConn{}, sqlgen.SQLite)
 	boom := errors.New("boom")
 	calls := 0
-	err := TransactionRetry(context.Background(), db, RetryPolicy{Max: 5}, func(*BoundTx) error {
+	err := TransactionRetry(context.Background(), db, RetryPolicy{Max: 5}, func(*Tx) error {
 		calls++
 		return boom
 	})
@@ -122,7 +122,7 @@ func TestTx_RollbackOnGoexit(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = Transaction(context.Background(), db, func(*BoundTx) error {
+		_ = Transaction(context.Background(), db, func(*Tx) error {
 			runtime.Goexit()
 			return nil
 		})
@@ -139,14 +139,14 @@ func TestTransaction_CallbackMustNotEndIt(t *testing.T) {
 	ctx := context.Background()
 	boom := errors.New("boom")
 	for name, c := range map[string]struct {
-		fn   func(tx *BoundTx) error
+		fn   func(tx *Tx) error
 		want error
 	}{
-		"commit, error ignored":    {func(tx *BoundTx) error { _ = tx.Commit(ctx); return nil }, ErrManagedTransaction},
-		"commit, error returned":   {func(tx *BoundTx) error { return tx.Commit(ctx) }, ErrManagedTransaction},
-		"rollback, error ignored":  {func(tx *BoundTx) error { _ = tx.Rollback(ctx); return nil }, ErrManagedTransaction},
-		"deferred rollback":        {func(tx *BoundTx) error { defer func() { _ = tx.Rollback(ctx) }(); return nil }, ErrManagedTransaction},
-		"rollback, then own error": {func(tx *BoundTx) error { _ = tx.Rollback(ctx); return boom }, boom},
+		"commit, error ignored":    {func(tx *Tx) error { _ = tx.Commit(ctx); return nil }, ErrManagedTransaction},
+		"commit, error returned":   {func(tx *Tx) error { return tx.Commit(ctx) }, ErrManagedTransaction},
+		"rollback, error ignored":  {func(tx *Tx) error { _ = tx.Rollback(ctx); return nil }, ErrManagedTransaction},
+		"deferred rollback":        {func(tx *Tx) error { defer func() { _ = tx.Rollback(ctx) }(); return nil }, ErrManagedTransaction},
+		"rollback, then own error": {func(tx *Tx) error { _ = tx.Rollback(ctx); return boom }, boom},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fc := &recConn{}
@@ -165,10 +165,10 @@ func TestTransaction_CallbackMustNotEndIt(t *testing.T) {
 func TestTransaction_CallbackEndsNested(t *testing.T) {
 	ctx := context.Background()
 	fc := &recConn{}
-	err := Transaction(ctx, New(fc, sqlgen.SQLite), func(tx *BoundTx) error {
-		for _, end := range []func(*BoundTx) error{
-			func(sp *BoundTx) error { return sp.Commit(ctx) },
-			func(sp *BoundTx) error { return sp.Rollback(ctx) },
+	err := Transaction(ctx, New(fc, sqlgen.SQLite), func(tx *Tx) error {
+		for _, end := range []func(*Tx) error{
+			func(sp *Tx) error { return sp.Commit(ctx) },
+			func(sp *Tx) error { return sp.Rollback(ctx) },
 		} {
 			sp, err := tx.Begin(ctx)
 			if err != nil {
@@ -199,7 +199,7 @@ func TestTxRetry_ContextEndsBetweenAttempts(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			calls := 0
-			err := TransactionRetry(ctx, New(&recConn{}, sqlgen.SQLite), RetryPolicy{Max: 5, Backoff: backoff}, func(*BoundTx) error {
+			err := TransactionRetry(ctx, New(&recConn{}, sqlgen.SQLite), RetryPolicy{Max: 5, Backoff: backoff}, func(*Tx) error {
 				calls++
 				cancel()
 				return fmt.Errorf("transient: %w", ErrDeadlock)
@@ -219,19 +219,19 @@ func TestTxRetry_ContextEndsBetweenAttempts(t *testing.T) {
 func TestTransactionValue(t *testing.T) {
 	ctx := context.Background()
 	boom := errors.New("boom")
-	seven := func(tx *BoundTx) (int, error) { return 7, nil }
+	seven := func(tx *Tx) (int, error) { return 7, nil }
 	for _, c := range []struct {
 		name         string
 		conn         *recConn
-		fn           func(tx *BoundTx) (int, error)
+		fn           func(tx *Tx) (int, error)
 		want         int
 		wantErr      error
 		commit, back int
 	}{
 		{"commit", &recConn{}, seven, 7, nil, 1, 0},
-		{"error", &recConn{}, func(*BoundTx) (int, error) { return 7, boom }, 0, boom, 0, 1},
+		{"error", &recConn{}, func(*Tx) (int, error) { return 7, boom }, 0, boom, 0, 1},
 		{"commit fails", &recConn{commitFailsFor: 1}, seven, 0, ErrSerialization, 0, 0},
-		{"ended by the function", &recConn{}, func(tx *BoundTx) (int, error) { _ = tx.Commit(ctx); return 7, nil }, 0, ErrManagedTransaction, 0, 1},
+		{"ended by the function", &recConn{}, func(tx *Tx) (int, error) { _ = tx.Commit(ctx); return 7, nil }, 0, ErrManagedTransaction, 0, 1},
 	} {
 		got, err := TransactionValue(ctx, New(c.conn, sqlgen.SQLite), c.fn)
 		if got != c.want || !errors.Is(err, c.wantErr) {
@@ -247,7 +247,7 @@ func TestTransactionValue(t *testing.T) {
 // the attempts run out, or ctx ends between them, it is zero.
 func TestTransactionRetryValue(t *testing.T) {
 	calls := 0
-	attempt := func(*BoundTx) (int, error) {
+	attempt := func(*Tx) (int, error) {
 		calls++
 		if calls < 3 {
 			return calls, ErrDeadlock

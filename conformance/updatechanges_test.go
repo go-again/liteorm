@@ -91,7 +91,7 @@ func TestUpdateChangesAllBackends(t *testing.T) {
 			if got, err := update().Where("qty > 1000").ReturningChanges(ctx); err != nil || len(got) != 0 {
 				t.Errorf("an update of no rows = %v, %v; want none", got, err)
 			}
-			err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+			err = liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 				got, err := query.Update[ucItem](tx).Set(query.Col[int64]("qty").To(99)).Filter(query.Col[int64]("id").Eq(ids[2])).ReturningChanges(ctx)
 				if err != nil || len(got) != 1 || got[0].Before.Qty != 2 || got[0].After.Qty != 99 {
 					t.Errorf("in a transaction: %+v, %v", got, err)

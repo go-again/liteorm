@@ -98,7 +98,7 @@ When the conflict is on another unique column than the key, the row keeps its ow
 Inserts at the same time can end in a deadlock, on SQL Server also when they store different rows in a small table, which it reads whole to look for a conflict. On a `*liteorm.DB` `CreateIfAbsent` and `Upsert`, and the query repository's `InsertIfAbsent` and `Upsert`, run the insert that the database gave up for it again, a few times, and no hook runs twice. It takes as long as the server needs to notice a deadlock, a few seconds on SQL Server. So do `CreateInBatchesIfAbsent` and `InsertManyIfAbsent` when the rows fit in one statement; the other batch forms don't. Inside a transaction the database has undone more than this insert, so there the error is `liteorm.ErrDeadlock`, for [`liteorm.TransactionRetry`](transactions.md#retrying-on-contention) around the whole transaction.
 
 ```go
-err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 	created, err := orm.NewRepo[Consent](tx).CreateIfAbsent(ctx, &Consent{UserID: user, ClientID: client}, "user_id", "client_id")
 	if err != nil {
 		return err

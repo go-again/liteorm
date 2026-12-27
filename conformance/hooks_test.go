@@ -241,14 +241,14 @@ func TestTransaction_CommitAndRollback(t *testing.T) {
 	repo := orm.NewRepo[afModel](db)
 
 	// commit
-	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		return orm.NewRepo[afModel](tx).Create(ctx, &afModel{Name: "keep"})
 	}); err != nil {
 		t.Fatal(err)
 	}
 	// rollback
 	boom := errors.New("nope")
-	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		if err := orm.NewRepo[afModel](tx).Create(ctx, &afModel{Name: "drop"}); err != nil {
 			return err
 		}

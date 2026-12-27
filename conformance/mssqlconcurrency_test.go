@@ -89,7 +89,7 @@ func TestMSSQLSnapshotUpdateConflict(t *testing.T) {
 
 	// snapshotTx runs fn in a transaction at SNAPSHOT isolation, committing
 	// when fn succeeds.
-	snapshotTx := func(fn func(tx *liteorm.BoundTx) error) error {
+	snapshotTx := func(fn func(tx *liteorm.Tx) error) error {
 		tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.IsoSnapshot})
 		if err != nil {
 			return err
@@ -101,13 +101,13 @@ func TestMSSQLSnapshotUpdateConflict(t *testing.T) {
 		return tx.Commit(ctx)
 	}
 
-	err := snapshotTx(func(a *liteorm.BoundTx) error {
+	err := snapshotTx(func(a *liteorm.Tx) error {
 		if n := queryInt(t, a, "SELECT n FROM snap_rows WHERE id = 1"); n != 0 {
 			t.Fatalf("n = %d, want 0", n)
 		}
 		// A second snapshot transaction changes the row and commits while a's
 		// snapshot still sees the old version.
-		if err := snapshotTx(func(b *liteorm.BoundTx) error {
+		if err := snapshotTx(func(b *liteorm.Tx) error {
 			_, err := b.Exec(ctx, "UPDATE snap_rows SET n = 2 WHERE id = 1")
 			return err
 		}); err != nil {

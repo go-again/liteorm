@@ -182,7 +182,7 @@ func (r repoCore) insertSettled(ctx context.Context, ins sqlgen.Insert, vs refle
 		return nil
 	}
 	if db, ok := r.sess.(*liteorm.DB); ok && (len(runs) > 1 || vs.Len() > 1 && each(runs[0])) {
-		err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { return insert(repoCore{r.model, tx}) })
+		err = liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error { return insert(repoCore{r.model, tx}) })
 	} else {
 		err = insert(r)
 	}
@@ -230,7 +230,7 @@ func (r repoCore) insertRows(ctx context.Context, ins sqlgen.Insert, vs reflect.
 		maxRows = 1 // an INSERT of defaults writes one row
 	}
 	if db, ok := r.sess.(*liteorm.DB); ok && vs.Len() > maxRows {
-		err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+		err = liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 			stored, err = insertChunks(ctx, tx, ins, r.model, vs, maxRows)
 			return err
 		})

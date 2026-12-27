@@ -16,7 +16,7 @@ A locking read takes a lock on the rows it selects, held until the surrounding t
 | lock, but error immediately if any row is locked | `.NoWait()` |
 
 ```go
-err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 	// Lock the account row for the duration of the transaction.
 	acct, err := query.Select[Account](tx).
 		Filter(query.Col[int64]("id").Eq(id)).
@@ -127,7 +127,7 @@ type Job struct {
 }
 
 func pullBatch(ctx context.Context, db *liteorm.DB, n int) error {
-	return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	return liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		// Claim up to n pending jobs, skipping any a sibling worker already holds.
 		jobs, err := query.Select[Job](tx).
 			Filter(query.Col[string]("status").Eq("pending")).
@@ -231,7 +231,7 @@ The practical consequences: enable WAL mode so readers don't block the writer (a
 
 ## See also
 
-- [Sharing handles between goroutines](context-session.md#sharing-handles-between-goroutines) — what a `*DB`, a `*BoundTx` and an `Iter` sequence allow.
+- [Sharing handles between goroutines](context-session.md#sharing-handles-between-goroutines) — what a `*DB`, a `*Tx` and an `Iter` sequence allow.
 - [Transactions](transactions.md) — `Transaction`, `TransactionRetry`, savepoints, and running both front-ends on one tx.
 - [Errors](errors.md) — `ErrSerialization`, `ErrDeadlock`, `ErrLockTimeout`, and `IsRetryable`.
 - [Writing data](query-writing.md) — the `Update`/`Delete` builders and `Inc`/`RETURNING`.

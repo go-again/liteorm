@@ -51,11 +51,11 @@ func TestContextEndsDuringCommit(t *testing.T) {
 			}
 			// soon ends its context while the COMMIT waits.
 			soon := func(cancel context.CancelFunc) { time.AfterFunc(100*time.Millisecond, cancel) }
-			create := func(ctx context.Context, tx *liteorm.BoundTx, id int64) error {
+			create := func(ctx context.Context, tx *liteorm.Tx, id int64) error {
 				return orm.NewRepo[slowCommit](tx).Create(ctx, &slowCommit{ID: id})
 			}
 			transaction := func(ctx context.Context, cancel context.CancelFunc, db liteorm.Transactor, id int64) error {
-				return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+				return liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 					defer soon(cancel)
 					return create(ctx, tx, id)
 				})
@@ -68,7 +68,7 @@ func TestContextEndsDuringCommit(t *testing.T) {
 					return transaction(ctx, cancel, b.db, id)
 				}},
 				{"TransactionRetry", func(ctx context.Context, cancel context.CancelFunc, id int64) error {
-					return liteorm.TransactionRetry(ctx, b.db, liteorm.RetryPolicy{}, func(tx *liteorm.BoundTx) error {
+					return liteorm.TransactionRetry(ctx, b.db, liteorm.RetryPolicy{}, func(tx *liteorm.Tx) error {
 						defer soon(cancel)
 						return create(ctx, tx, id)
 					})

@@ -210,13 +210,13 @@ func TestModelsInEveryQueryMode(t *testing.T) {
 			if err := create(db, 1); err != nil {
 				t.Fatal(err)
 			}
-			if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
-				return liteorm.Transaction(ctx, tx, func(tx *liteorm.BoundTx) error { return create(tx, 2) })
+			if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
+				return liteorm.Transaction(ctx, tx, func(tx *liteorm.Tx) error { return create(tx, 2) })
 			}); err != nil {
 				t.Errorf("in a transaction: %v", err)
 			}
 			if err := db.RunPinned(ctx, func(p *liteorm.DB) error {
-				return liteorm.Transaction(ctx, p, func(tx *liteorm.BoundTx) error { return create(tx, 3) })
+				return liteorm.Transaction(ctx, p, func(tx *liteorm.Tx) error { return create(tx, 3) })
 			}); err != nil {
 				t.Errorf("on a pinned connection: %v", err)
 			}

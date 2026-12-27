@@ -118,7 +118,7 @@ func TestAssignmentMismatchLeavesTransactionUsable(t *testing.T) {
 				t.Fatal(err)
 			}
 			doc := &asDoc{Name: "x"}
-			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				if err := query.NewRepo[asDoc](tx).Insert(ctx, doc); err != nil {
 					return err
 				}

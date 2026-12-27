@@ -163,7 +163,7 @@ func TestConcurrentAutoMigrateInTransactions(t *testing.T) {
 			var wg sync.WaitGroup
 			for i := range errs {
 				wg.Go(func() {
-					errs[i] = liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+					errs[i] = liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 						return orm.AutoMigrate[cmTag](ctx, tx)
 					})
 				})

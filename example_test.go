@@ -19,7 +19,7 @@ var db *liteorm.DB
 // returns an error or panics.
 func ExampleTransaction() {
 	ctx := context.Background()
-	err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		if _, err := tx.Exec(ctx, "UPDATE accounts SET balance = balance - ? WHERE id = ?", 100, 1); err != nil {
 			return err
 		}
@@ -39,7 +39,7 @@ func ExampleTransactionRetry() {
 		Max:     5,
 		Backoff: func(attempt int) time.Duration { return time.Duration(attempt) * 10 * time.Millisecond },
 	}
-	err := liteorm.TransactionRetry(ctx, db, policy, func(tx *liteorm.BoundTx) error {
+	err := liteorm.TransactionRetry(ctx, db, policy, func(tx *liteorm.Tx) error {
 		_, err := tx.Exec(ctx, "UPDATE counters SET n = n + 1 WHERE name = ?", "visits")
 		return err
 	})

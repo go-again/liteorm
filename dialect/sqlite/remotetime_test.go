@@ -107,13 +107,13 @@ func TestRemote_TimesAsLocal(t *testing.T) {
 	}
 	each(t, local, "local")
 	each(t, remote, "remote")
-	if err := liteorm.Transaction(ctx, remote, func(tx *liteorm.BoundTx) error {
-		return liteorm.Transaction(ctx, tx, func(tx *liteorm.BoundTx) error { each(t, tx, "tx"); return nil })
+	if err := liteorm.Transaction(ctx, remote, func(tx *liteorm.Tx) error {
+		return liteorm.Transaction(ctx, tx, func(tx *liteorm.Tx) error { each(t, tx, "tx"); return nil })
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := remote.RunPinned(ctx, func(p *liteorm.DB) error {
-		return liteorm.Transaction(ctx, p, func(tx *liteorm.BoundTx) error { each(t, tx, "pinned"); return nil })
+		return liteorm.Transaction(ctx, p, func(tx *liteorm.Tx) error { each(t, tx, "pinned"); return nil })
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestRemote_LocalPoolKeepsItsTimes(t *testing.T) {
 	if err := insert(db); err != nil {
 		t.Fatal(err)
 	}
-	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { return insert(tx) }); err != nil {
+	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error { return insert(tx) }); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := query.Raw[int64](ctx, db, "SELECT count(*) FROM own WHERE at = 1700000000 AND typeof(at) = 'integer'"); err != nil || n[0] != 2 {
@@ -248,7 +248,7 @@ func TestRemote_TransactionFirst(t *testing.T) {
 	db := sqlite.WrapDB(sdb)
 	defer func() { _ = db.Close() }()
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		if got, err := query.Raw[string](ctx, tx, "SELECT ?", at); err != nil || got[0] != at.String() {
 			t.Errorf("bound as %v, %v; want %s", got, err, at)
 		}

@@ -1,6 +1,6 @@
 # Transactions
 
-A transaction in LiteORM is a `*liteorm.BoundTx` you get from `db.Begin(ctx)`. It satisfies the same `liteorm.Session` interface as `*liteorm.DB`, so every builder, repository, and helper in both front-ends works on it unchanged — you just pass the transaction where you'd otherwise pass the database.
+A transaction in LiteORM is a `*liteorm.Tx` you get from `db.Begin(ctx)`. It satisfies the same `liteorm.Session` interface as `*liteorm.DB`, so every builder, repository, and helper in both front-ends works on it unchanged — you just pass the transaction where you'd otherwise pass the database.
 
 For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org](https://pkg.go.dev/liteorm.org).
 
@@ -93,7 +93,7 @@ A change of the schema on MySQL and MariaDB is the case that comes without an er
 `liteorm.Transaction` runs a function in a transaction and handles the commit, rollback, and panic-rollback for you — the manual dance above, done correctly once. It commits when the function returns nil, rolls back when it returns an error (returning that error), and rolls back and re-raises if the function panics. A function that exits its goroutine instead of returning (`runtime.Goexit`, which `t.FailNow` and `t.Fatal` call in a test) also rolls the transaction back, so the connection is never left holding an open transaction.
 
 ```go
-err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 	if err := orm.NewRepo[Account](tx).Update(ctx, &from); err != nil {
 		return err // rolls back
 	}
@@ -106,19 +106,19 @@ The helper ends the transaction, so the function must not. Calling `Commit` or `
 [Options](#transaction-options) go last, on `Transaction` and on each of the forms below:
 
 ```go
-err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 	return transfer(ctx, tx, from, to, amount)
 }, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable})
 ```
 
-The second argument is a `liteorm.Transactor`, a `Session` that can begin a transaction, which is a `*DB` or a `*BoundTx`; on a transaction the function runs in a [savepoint](#a-transaction-inside-another).
+The second argument is a `liteorm.Transactor`, a `Session` that can begin a transaction, which is a `*DB` or a `*Tx`; on a transaction the function runs in a [savepoint](#a-transaction-inside-another).
 
 ### Returning a value
 
 `liteorm.TransactionValue` is the same helper for a function that returns a value beside its error, so a result needs no variable outside the closure:
 
 ```go
-order, err := liteorm.TransactionValue(ctx, db, func(tx *liteorm.BoundTx) (Order, error) {
+order, err := liteorm.TransactionValue(ctx, db, func(tx *liteorm.Tx) (Order, error) {
 	o := Order{CustomerID: customerID}
 	if err := orm.NewRepo[Order](tx).Create(ctx, &o); err != nil {
 		return o, err // rolls back; order is the zero Order
@@ -137,7 +137,7 @@ Under `serializable` (or `repeatable read`) isolation, a transaction can fail wi
 err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{
 	Max:     5,
 	Backoff: func(attempt int) time.Duration { return time.Duration(attempt) * 10 * time.Millisecond },
-}, func(tx *liteorm.BoundTx) error {
+}, func(tx *liteorm.Tx) error {
 	return transfer(ctx, tx, from, to, amount)
 })
 ```
@@ -152,7 +152,7 @@ Test for contention with `IsRetryable` rather than one sentinel, because which o
 
 ## Nested transactions are savepoints
 
-Calling `.Begin(ctx)` on a transaction opens a nested transaction implemented as a SAVEPOINT, and nesting can go as deep as you like. The nested handle is a `*liteorm.BoundTx` like the outer one:
+Calling `.Begin(ctx)` on a transaction opens a nested transaction implemented as a SAVEPOINT, and nesting can go as deep as you like. The nested handle is a `*liteorm.Tx` like the outer one:
 
 - `Commit` on the nested handle releases the savepoint (`RELEASE SAVEPOINT`; a no-op on SQL Server, which has no release). Its work stays pending in the outer transaction and is persisted only when the outer transaction commits.
 - `Rollback` on the nested handle rolls back to the savepoint and releases it, undoing only the work done since that savepoint; the outer transaction keeps everything before it and stays usable. Rows of a query that are still open, as when the function returns an error in the middle of a loop, are closed first, except on SQLite, which can roll back among them; what is left to read of them is then an error. `Commit` closes nothing: it is an error while rows are open, on every backend but SQLite.
@@ -187,7 +187,7 @@ After this runs, `Keeper` is persisted and `Doomed` is not.
 
 ```go
 func Register(ctx context.Context, db liteorm.Transactor, u *User) error {
-	return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	return liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		if err := orm.NewRepo[User](tx).Create(ctx, u); err != nil {
 			return err
 		}
@@ -196,7 +196,7 @@ func Register(ctx context.Context, db liteorm.Transactor, u *User) error {
 }
 ```
 
-Called with a `*DB`, `Register` commits its own transaction. Called with a `*BoundTx`, it runs in a savepoint: an error undoes what it did and leaves the caller's transaction as it was, and what it stored is committed with that one.
+Called with a `*DB`, `Register` commits its own transaction. Called with a `*Tx`, it runs in a savepoint: an error undoes what it did and leaves the caller's transaction as it was, and what it stored is committed with that one.
 
 A `Transactor` is also a `Session`, so such a function runs its other statements on the same handle and passes it to functions that take a `Session`:
 
@@ -206,7 +206,7 @@ func ChangeEmail(ctx context.Context, db liteorm.Transactor, id int64, email str
 	if err != nil || u.Email == email {
 		return err
 	}
-	return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	return liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		u.Email = email
 		if err := orm.NewRepo[User](tx).Update(ctx, &u); err != nil {
 			return err
@@ -228,7 +228,7 @@ A statement that fails on purpose, such as an insert that may hit a unique key, 
 
 ```go
 func Claim(ctx context.Context, db liteorm.Transactor, name string, id int64) (int64, error) {
-	err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		return orm.NewRepo[Handle](tx).Create(ctx, &Handle{Name: name, OwnerID: id})
 	})
 	if !errors.Is(err, liteorm.ErrUnique) {
@@ -245,10 +245,10 @@ A function that rolls back its whole transaction instead and carries on outside 
 
 A job queue, code generated by sqlc or a package that is still on another ORM can work in the same transaction as LiteORM, so that all of it is stored or none. Whoever begins the transaction ends it.
 
-**Other code in LiteORM's transaction.** `postgres.Tx(tx)` returns the `pgx.Tx` behind a `*BoundTx`; `mysql.SQLTx(tx)`, `mssql.SQLTx(tx)` and `sqlite.SQLTx(tx)` return the `*sql.Tx`:
+**Other code in LiteORM's transaction.** `postgres.Tx(tx)` returns the `pgx.Tx` behind a `*Tx`; `mysql.SQLTx(tx)`, `mssql.SQLTx(tx)` and `sqlite.SQLTx(tx)` return the `*sql.Tx`:
 
 ```go
-err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 	if err := orm.NewRepo[Order](tx).Create(ctx, &order); err != nil {
 		return err
 	}
@@ -263,7 +263,7 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 
 The second result is false for a `*DB` and for a session of another backend. The code that is lent the transaction must not commit it or roll it back. If it does, `Transaction` returns an error that matches `sql.ErrTxDone`, whatever became of the work. The transaction ends with the context of its `Begin` for the other code too. On Postgres LiteORM can't see what that code does with the `*pgx.Conn` it gets from the transaction's `Conn`, or through `LargeObjects`; once it has called one of them, the end of the context closes the network connection under it, and the pool gets the connection's place back when the transaction is committed or rolled back.
 
-**LiteORM in a transaction that other code began.** `WrapTx` of the backend's package takes the `*liteorm.DB` and the driver's transaction, a `pgx.Tx` on Postgres and a `*sql.Tx` elsewhere, and returns a `*liteorm.BoundTx`. Its statements run with the logger, observers and scan settings of that `*DB`:
+**LiteORM in a transaction that other code began.** `WrapTx` of the backend's package takes the `*liteorm.DB` and the driver's transaction, a `pgx.Tx` on Postgres and a `*sql.Tx` elsewhere, and returns a `*liteorm.Tx`. Its statements run with the logger, observers and scan settings of that `*DB`:
 
 ```go
 pool, _ := postgres.Pool(db)

@@ -27,7 +27,7 @@ var errWrapTx = errors.New("postgres: WrapTx takes a *liteorm.DB that this packa
 // the *pgx.Conn that its Raw method gives.
 //
 // It is an error when db is a database of another backend, or a pinned connection.
-func WrapTx(db *liteorm.DB, tx pgx.Tx) (*liteorm.BoundTx, error) {
+func WrapTx(db *liteorm.DB, tx pgx.Tx) (*liteorm.Tx, error) {
 	if db == nil || tx == nil {
 		return nil, errWrapTx
 	}
@@ -52,7 +52,7 @@ func WrapTx(db *liteorm.DB, tx pgx.Tx) (*liteorm.BoundTx, error) {
 // called, it closes the network connection instead, and the connection's place in the pool
 // is free when the transaction is committed or rolled back.
 func Tx(sess liteorm.Session) (pgx.Tx, bool) {
-	b, ok := sess.(*liteorm.BoundTx)
+	b, ok := sess.(*liteorm.Tx)
 	if !ok {
 		return nil, false
 	}

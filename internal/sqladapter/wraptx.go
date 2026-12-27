@@ -13,15 +13,17 @@ import (
 
 // WrapTx returns tx, which other code began and will end, as a transaction of db. The
 // result is false when db isn't on an adapter of this package.
-func WrapTx(db *liteorm.DB, tx *sql.Tx) (*liteorm.BoundTx, bool) {
-	b, ok := db.Querier().(interface{ adapt(*sql.Tx) liteorm.Tx })
+func WrapTx(db *liteorm.DB, tx *sql.Tx) (*liteorm.Tx, bool) {
+	b, ok := db.Querier().(interface {
+		adapt(*sql.Tx) liteorm.BackendTx
+	})
 	if !ok {
 		return nil, false
 	}
 	return db.WrapTx(b.adapt(tx)), true
 }
 
-func (b beginner) adapt(tx *sql.Tx) liteorm.Tx {
+func (b beginner) adapt(tx *sql.Tx) liteorm.BackendTx {
 	t := newTxAdapter(tx, b.cfg)
 	t.saves = sharedSaves(tx, t.saves)
 	return t
@@ -30,7 +32,7 @@ func (b beginner) adapt(tx *sql.Tx) liteorm.Tx {
 // SQLTx returns the *sql.Tx behind sess, a transaction or a savepoint of this package's
 // adapters, for other code to work in. The result is false for any other session.
 func SQLTx(sess liteorm.Session) (*sql.Tx, bool) {
-	b, ok := sess.(*liteorm.BoundTx)
+	b, ok := sess.(*liteorm.Tx)
 	if !ok {
 		return nil, false
 	}

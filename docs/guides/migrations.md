@@ -356,10 +356,10 @@ The block (or batch) runs verbatim, but the runner still looks at each statement
 
 ### Running inside your own transaction
 
-A `Migrator` built on a `*liteorm.BoundTx` is supported: it runs every step inline in that transaction and never commits or rolls back itself. You own the outcome. Commit to apply the run, or roll back (for example when `Up` returned an error) to leave the schema and the ledger exactly as they were, including a ledger table the run created. This is how to apply migrations atomically together with other work, such as seeding data:
+A `Migrator` built on a `*liteorm.Tx` is supported: it runs every step inline in that transaction and never commits or rolls back itself. You own the outcome. Commit to apply the run, or roll back (for example when `Up` returned an error) to leave the schema and the ledger exactly as they were, including a ledger table the run created. This is how to apply migrations atomically together with other work, such as seeding data:
 
 ```go
-err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 	if _, err := migrate.New(tx).Up(ctx, migs); err != nil {
 		return err // rolls back every step of this run
 	}

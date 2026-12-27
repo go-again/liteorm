@@ -82,7 +82,7 @@ func TestTextTime_Expressions(t *testing.T) {
 			}
 			t.Run("pool", func(t *testing.T) { check(t, db) })
 			t.Run("transaction", func(t *testing.T) {
-				if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { check(t, tx); return nil }); err != nil {
+				if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error { check(t, tx); return nil }); err != nil {
 					t.Fatal(err)
 				}
 			})

@@ -58,7 +58,7 @@ func TestInvalidArgumentsAllBackends(t *testing.T) {
 					one := m
 					refused(t, "Create", table.Create(ctx, &one))
 					refused(t, "InsertMany", query.NewRepo[measurement](b.db).InsertMany(ctx, []measurement{{Count: 1}, m}))
-					if err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+					if err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 						one := m
 						refused(t, "Create in a transaction", orm.NewRepo[measurement](tx).Create(ctx, &one))
 						// Refused before it is sent, so the transaction goes on, on

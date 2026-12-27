@@ -41,7 +41,7 @@ func TestNoKeyUpdateLockAllBackends(t *testing.T) {
 			first := func(sess liteorm.Session) *query.SelectBuilder[nkuParent] {
 				return query.Select[nkuParent](sess).Filter(query.Col[int64]("id").Eq(1))
 			}
-			begin := func(t *testing.T) *liteorm.BoundTx {
+			begin := func(t *testing.T) *liteorm.Tx {
 				t.Helper()
 				tx, err := b.db.Begin(ctx)
 				if err != nil {
@@ -120,7 +120,7 @@ func TestKeyShareLockAllBackends(t *testing.T) {
 				"CREATE TABLE nku_parents (id INTEGER NOT NULL PRIMARY KEY, n INTEGER NOT NULL)",
 				"INSERT INTO nku_parents (id, n) VALUES (1, 0), (2, 0)")
 			t.Cleanup(func() { execAll(t, b.db, "DROP TABLE IF EXISTS nku_parents") })
-			begin := func(t *testing.T) *liteorm.BoundTx {
+			begin := func(t *testing.T) *liteorm.Tx {
 				t.Helper()
 				tx, err := b.db.Begin(ctx)
 				if err != nil {

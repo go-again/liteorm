@@ -65,7 +65,7 @@ func TestTransaction_ReadThenWriteUnderContention(t *testing.T) {
 			for range workers {
 				done.Go(func() {
 					start.Wait()
-					errs <- liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+					errs <- liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 						var n int64
 						rows, err := tx.Query(ctx, "SELECT n FROM c")
 						if err != nil {

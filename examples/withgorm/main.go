@@ -48,7 +48,7 @@ var errSoldOut = errors.New("sold out")
 // record is the package on LiteORM. It takes a database or a transaction, as it will when
 // its callers have moved too.
 func record(ctx context.Context, db liteorm.Transactor, text string) error {
-	return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	return liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		return orm.NewRepo[Audit](tx).Create(ctx, &Audit{Text: text})
 	})
 }

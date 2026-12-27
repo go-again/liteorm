@@ -69,7 +69,7 @@ func (ciaLog) TableName() string { return "cia_log" }
 // addScope adds scope to what the user granted the client, and reports whether there was
 // a grant before.
 func addScope(ctx context.Context, db *liteorm.DB, user, client, scope string) (existed bool, err error) {
-	err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	err = liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		repo := orm.NewRepo[ciaConsent](tx)
 		created, err := repo.CreateIfAbsent(ctx, &ciaConsent{UserID: user, ClientID: client}, "user_id", "client_id")
 		if err != nil {
@@ -149,7 +149,7 @@ func TestCreateIfAbsent(t *testing.T) {
 					t.Errorf("%+v, %v; want id %d", got, err, id)
 				}
 				// A conflict leaves a transaction usable, and says nothing of the next insert.
-				err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+				err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 					check(tx, ciaDoc{Slug: form, Code: form}, false, "slug")
 					check(tx, ciaDoc{Slug: form + "tx", Code: form + "tx"}, true, "slug")
 					check(tx, ciaDoc{Slug: form, Code: form}, false, "slug")

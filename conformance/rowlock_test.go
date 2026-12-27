@@ -37,7 +37,7 @@ func TestRowLockContentionAllBackends(t *testing.T) {
 				"INSERT INTO row_lock_jobs (id, grp) VALUES (1, 0), (2, 0), (3, 0)")
 			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS row_lock_jobs") })
 			id := query.Col[int64]("id")
-			begin := func(t *testing.T) *liteorm.BoundTx {
+			begin := func(t *testing.T) *liteorm.Tx {
 				t.Helper()
 				tx, err := b.db.Begin(ctx)
 				if err != nil {
@@ -184,7 +184,7 @@ func TestRowLockContentionAllBackends(t *testing.T) {
 
 // existsLocks checks that Exists with a lock holds the row it reports, seen from a
 // second transaction.
-func existsLocks(t *testing.T, db *liteorm.DB, begin func(*testing.T) *liteorm.BoundTx, job func(liteorm.Session, int64) *query.SelectBuilder[rowLockJob]) {
+func existsLocks(t *testing.T, db *liteorm.DB, begin func(*testing.T) *liteorm.Tx, job func(liteorm.Session, int64) *query.SelectBuilder[rowLockJob]) {
 	ctx := context.Background()
 	id, grp := query.Col[int64]("id"), query.Col[int64]("grp")
 	feats := db.Dialect().Features()

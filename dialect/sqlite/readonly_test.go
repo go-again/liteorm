@@ -73,10 +73,10 @@ func TestReadOnlyTxRefusesWrites(t *testing.T) {
 // and on the one connection of a pool capped at one.
 func TestReadOnlyTxRestoresConnection(t *testing.T) {
 	ctx := context.Background()
-	end := map[string]func(*liteorm.BoundTx) error{
-		"commit":   func(tx *liteorm.BoundTx) error { return tx.Commit(ctx) },
-		"rollback": func(tx *liteorm.BoundTx) error { return tx.Rollback(ctx) },
-		"failed write then rollback": func(tx *liteorm.BoundTx) error {
+	end := map[string]func(*liteorm.Tx) error{
+		"commit":   func(tx *liteorm.Tx) error { return tx.Commit(ctx) },
+		"rollback": func(tx *liteorm.Tx) error { return tx.Rollback(ctx) },
+		"failed write then rollback": func(tx *liteorm.Tx) error {
 			if _, err := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (1)"); err == nil {
 				t.Error("write in a read-only transaction succeeded")
 			}
@@ -175,7 +175,7 @@ func TestReadOnlyTxCanceledContext(t *testing.T) {
 // ReadOnly transaction ends without waiting for Rollback, even with rows open:
 // its connection is writable again, and back in a one-connection pool.
 func TestReadOnlyTxReleasesConnectionWhenContextEnds(t *testing.T) {
-	begin := func(t *testing.T, on *liteorm.DB) (*liteorm.BoundTx, context.CancelFunc) {
+	begin := func(t *testing.T, on *liteorm.DB) (*liteorm.Tx, context.CancelFunc) {
 		ctx, cancel := context.WithCancel(context.Background())
 		tx, err := on.BeginTx(ctx, liteorm.TxOptions{ReadOnly: true})
 		if err != nil {
@@ -199,9 +199,9 @@ func TestReadOnlyTxReleasesConnectionWhenContextEnds(t *testing.T) {
 		}
 		return db
 	}
-	for name, end := range map[string]func(*liteorm.BoundTx) error{
-		"commit":   func(tx *liteorm.BoundTx) error { return tx.Commit(context.Background()) },
-		"rollback": func(tx *liteorm.BoundTx) error { return tx.Rollback(context.Background()) },
+	for name, end := range map[string]func(*liteorm.Tx) error{
+		"commit":   func(tx *liteorm.Tx) error { return tx.Commit(context.Background()) },
+		"rollback": func(tx *liteorm.Tx) error { return tx.Rollback(context.Background()) },
 	} {
 		t.Run("pool/"+name, func(t *testing.T) {
 			db := open(t)

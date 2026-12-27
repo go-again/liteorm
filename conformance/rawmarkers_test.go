@@ -47,7 +47,7 @@ func TestRawWithMarkers(t *testing.T) {
 			}
 
 			// In a transaction the session is another one.
-			err = liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			err = liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				_, err := query.ExecWithMarkers(ctx, tx, "UPDATE marked_notes SET note = ? WHERE id = ?", "done", 1)
 				return err
 			})

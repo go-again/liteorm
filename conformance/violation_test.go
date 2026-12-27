@@ -151,9 +151,9 @@ func TestViolationOf(t *testing.T) {
 						t.Errorf("%s, %s: %+v, %v; want %+v (%v)", c.what, how, got, ok, c.wants[b.id], err)
 					}
 				}
-				check("in a transaction", liteorm.Transaction(t.Context(), b.db, func(tx *liteorm.BoundTx) error { return c.run(t.Context(), tx) }))
-				check("in a nested one", liteorm.Transaction(t.Context(), b.db, func(tx *liteorm.BoundTx) error {
-					return liteorm.Transaction(t.Context(), tx, func(tx *liteorm.BoundTx) error { return c.run(t.Context(), tx) })
+				check("in a transaction", liteorm.Transaction(t.Context(), b.db, func(tx *liteorm.Tx) error { return c.run(t.Context(), tx) }))
+				check("in a nested one", liteorm.Transaction(t.Context(), b.db, func(tx *liteorm.Tx) error {
+					return liteorm.Transaction(t.Context(), tx, func(tx *liteorm.Tx) error { return c.run(t.Context(), tx) })
 				}))
 				check("on its own", c.run(t.Context(), b.db))
 			}
@@ -201,7 +201,7 @@ func TestViolationOfCommit(t *testing.T) {
 		}
 		t.Run(string(b.id), func(t *testing.T) {
 			vioTables(t, b.db, " DEFERRABLE INITIALLY DEFERRED")
-			err := liteorm.Transaction(t.Context(), b.db, func(tx *liteorm.BoundTx) error {
+			err := liteorm.Transaction(t.Context(), b.db, func(tx *liteorm.Tx) error {
 				if err := orm.NewRepo[vioItem](tx).Create(t.Context(), &vioItem{ID: 4, Owner: 9, Name: "o", N: new(int64(1))}); err != nil {
 					t.Error("the insert:", err)
 				}

@@ -36,7 +36,7 @@ func TestBulkInsertAtDialectLimitsAllBackends(t *testing.T) {
 				t.Fatal(err)
 			}
 			// In a transaction, where every backend inserts with VALUES.
-			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				rows := make([]limitNarrow, narrow)
 				for i := range rows {
 					rows[i].N = int64(i)

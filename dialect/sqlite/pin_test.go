@@ -143,7 +143,7 @@ func TestPin_InheritsLogArgValues(t *testing.T) {
 }
 
 // TestPin_RejectsTransaction confirms Pin requires a *liteorm.DB and rejects a
-// transaction handle (a *BoundTx is not pinnable to a single connection).
+// transaction handle (a *Tx is not pinnable to a single connection).
 func TestPin_RejectsTransaction(t *testing.T) {
 	ctx := context.Background()
 	db, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "pin3.db"))

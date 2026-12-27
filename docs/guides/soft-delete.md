@@ -103,7 +103,7 @@ posts.Restore(ctx, &p) // un-delete: deleted_at back to NULL, row live again
 To the database a soft delete is an `UPDATE` of a time column, so a [foreign key](indexes-constraints.md#what-happens-to-the-referring-rows) to the row neither refuses it nor does what its `onDelete:` says: the referring rows stay as they are, and refer to a row that reads leave out. Soft-delete them in the same transaction if they should go too, for which `DeleteMatching` is made:
 
 ```go
-err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 	if _, err := orm.NewRepo[Comment](tx).Filter(query.Col[int64]("post_id").Eq(p.ID)).DeleteMatching(ctx); err != nil {
 		return err
 	}

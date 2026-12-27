@@ -34,9 +34,9 @@ Options, the same on every `Open` (see [Configuration](configuration.md)):
 ## Transactions
 
 ```go
-err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { … })      // commits on nil, rolls back on an error or panic
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error { … })      // commits on nil, rolls back on an error or panic
 err = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 5}, fn)        // re-runs fn on a deadlock, serialization failure or lock timeout
-v, err := liteorm.TransactionValue(ctx, db, func(tx *liteorm.BoundTx) (V, error) { … }) // returns fn's value once committed; TransactionRetryValue retries
+v, err := liteorm.TransactionValue(ctx, db, func(tx *liteorm.Tx) (V, error) { … }) // returns fn's value once committed; TransactionRetryValue retries
 err = liteorm.Transaction(ctx, db, fn, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable}) // options go last, in every form
 err = liteorm.Transaction(ctx, tx, fn)                                          // on a transaction: a savepoint, which takes no options
 tx, err := db.BeginTx(ctx, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable, ReadOnly: true})
@@ -44,7 +44,7 @@ sp, err := tx.Begin(ctx)                                                        
 err = db.RunPinned(ctx, func(pinned *liteorm.DB) error { … })                   // several statements on one connection
 ```
 
-Share one with other code: `postgres.Tx(tx)` is LiteORM's as a `pgx.Tx`, `sqlite.SQLTx(tx)` · `mysql.SQLTx(tx)` · `mssql.SQLTx(tx)` as a `*sql.Tx`; `postgres.WrapTx(db, pgxTx)` and `WrapTx(db, sqlTx)` of the others make a `*BoundTx` of one that other code began. Whoever began it ends it. See [One transaction with other code](../guides/transactions.md#one-transaction-with-other-code).
+Share one with other code: `postgres.Tx(tx)` is LiteORM's as a `pgx.Tx`, `sqlite.SQLTx(tx)` · `mysql.SQLTx(tx)` · `mssql.SQLTx(tx)` as a `*sql.Tx`; `postgres.WrapTx(db, pgxTx)` and `WrapTx(db, sqlTx)` of the others make a `*Tx` of one that other code began. Whoever began it ends it. See [One transaction with other code](../guides/transactions.md#one-transaction-with-other-code).
 
 End a transaction you began with `Commit(ctx)` or `Rollback(ctx)`; the closure helpers end theirs. See [Transactions](../guides/transactions.md) and [Concurrency & locking](../guides/concurrency.md).
 

@@ -183,7 +183,7 @@ func TestPreload(t *testing.T) {
 			}
 
 			// A row in hand, in a transaction, and a locked view.
-			must(liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			must(liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				g, err := query.Select[plGroup](tx).Filter(id.Eq(ids[0].(int64))).ForUpdate().First(ctx)
 				if err != nil {
 					return err

@@ -38,7 +38,7 @@ The gotchas that trip people up, with the fix.
 - **`query.Raw[T]` fills a struct by column name, or reads one column.** Use `db:"col"` tags for aliases. A `T` such as `int64`, `string`, `time.Time` or `sql.NullString` takes a one-column result; several columns are an error. Its SQL takes the backend's own placeholders; `query.RawWithMarkers[T]` takes `?` markers on every backend.
 - **A mismatched alias is silent by default**: the column is discarded and the field stays zero. Open the DB with `liteorm.WithStrictScan(true)` to make either an error.
 - **NULL into a plain `bool` is an error**, as into a `string`, `int64` or `time.Time`. Use `*bool` or `sql.NullBool` for a nullable column, a column added to a table with rows included, or open the DB with `liteorm.WithNullAsZero(true)` to read such a NULL into any struct field as its zero value (a full `Update` then writes the zero back, which breaks a unique index at the second `""`: use `Updates` with column names, and `ToNull()` to write NULL; `Pluck` and scalar `Raw` still fail).
-- **For a scalar of a typed query**, use `query.Pluck` (a typed column, `[]V`) or `query.PluckExpr` / `PluckExprFirst` (a raw expression with `?` args, `[]V` / `V`), scan one row by hand (`db.QueryRow(ctx, sql, args...).Scan(&n)`, on a `*DB`, `*BoundTx` or `Transactor`; `sess.Query` + `rows.Scan(&n)` on any `Session`), or use the codegen scalar path (a `:one`/`:many` query whose result type is `int64`/`string`/etc. emits a direct `rows.Scan`).
+- **For a scalar of a typed query**, use `query.Pluck` (a typed column, `[]V`) or `query.PluckExpr` / `PluckExprFirst` (a raw expression with `?` args, `[]V` / `V`), scan one row by hand (`db.QueryRow(ctx, sql, args...).Scan(&n)`, on a `*DB`, `*Tx` or `Transactor`; `sess.Query` + `rows.Scan(&n)` on any `Session`), or use the codegen scalar path (a `:one`/`:many` query whose result type is `int64`/`string`/etc. emits a direct `rows.Scan`).
 
 ## Dialect-gated operators
 
@@ -48,7 +48,7 @@ The gotchas that trip people up, with the fix.
 
 ## Sessions & transactions
 
-- **Pick one front-end's Session and pass a transaction to both.** Both `query` and `orm` take a `liteorm.Session`; `*liteorm.DB` and a `*BoundTx` both satisfy it. Write via `orm.NewRepo[T](tx)` and read via `query.Select[T](tx)` on the same tx freely.
+- **Pick one front-end's Session and pass a transaction to both.** Both `query` and `orm` take a `liteorm.Session`; `*liteorm.DB` and a `*Tx` both satisfy it. Write via `orm.NewRepo[T](tx)` and read via `query.Select[T](tx)` on the same tx freely.
 - **Don't end a transaction you didn't begin.** `Commit`/`Rollback` on the `tx` passed to a `liteorm.Transaction` function return `liteorm.ErrManagedTransaction` and the work is rolled back; return an error to roll back. The same goes for one made by `WrapTx`, which the code that began it ends, and for one you lend with `postgres.Tx`/`SQLTx`: the borrower must leave it open.
 - **`liteorm.TransactionRetry(ctx, tx, …)` on a transaction doesn't retry.** A deadlock or a serialization failure ends or dooms the whole transaction, so return the error and let the outermost `TransactionRetry` run it all again.
 - **A transaction ends with the context of its `Begin`.** When that is done, LiteORM rolls back by itself, and `Commit(otherCtx)` returns `context.Canceled` or `context.DeadlineExceeded`. Don't begin with a short timeout meant for the `BEGIN` alone; begin with the context the whole transaction may take.

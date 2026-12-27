@@ -41,7 +41,7 @@ type begunWith struct {
 	ctx context.Context
 }
 
-func (b begunWith) Begin(context.Context) (*liteorm.BoundTx, error) { return b.DB.Begin(b.ctx) }
+func (b begunWith) Begin(context.Context) (*liteorm.Tx, error) { return b.DB.Begin(b.ctx) }
 
 type cancelObserver struct{}
 
@@ -93,7 +93,7 @@ type begunWith struct {
 	ctx context.Context
 }
 
-func (b begunWith) Begin(context.Context) (*liteorm.BoundTx, error) { return b.DB.Begin(b.ctx) }
+func (b begunWith) Begin(context.Context) (*liteorm.Tx, error) { return b.DB.Begin(b.ctx) }
 
 type cancelObserver struct{}
 

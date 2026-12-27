@@ -18,7 +18,7 @@ const resetTimeout = 5 * time.Second
 // beginIsolated begins a transaction with the isolation level o carries, on a
 // backend whose connections keep the level after the transaction ends. It holds
 // the connection until cfg.ResetIsolation has run on it.
-func beginIsolated(ctx context.Context, src TxBeginner, cfg Config, o *sql.TxOptions) (liteorm.Tx, error) {
+func beginIsolated(ctx context.Context, src TxBeginner, cfg Config, o *sql.TxOptions) (liteorm.BackendTx, error) {
 	switch s := src.(type) {
 	case *sql.Conn:
 		return beginIsolatedOn(ctx, s, cfg, o, false)
@@ -44,7 +44,7 @@ func beginIsolated(ctx context.Context, src TxBeginner, cfg Config, o *sql.TxOpt
 
 // beginIsolatedOn is beginIsolated on sc, which it closes when the transaction
 // ends, or fails to begin, if release is set.
-func beginIsolatedOn(ctx context.Context, sc *sql.Conn, cfg Config, o *sql.TxOptions, release bool) (liteorm.Tx, error) {
+func beginIsolatedOn(ctx context.Context, sc *sql.Conn, cfg Config, o *sql.TxOptions, release bool) (liteorm.BackendTx, error) {
 	return beginOwn(ctx, sc, &isolatedTx{sc: sc, cfg: cfg, release: release}, o)
 }
 
@@ -54,7 +54,7 @@ func beginIsolatedOn(ctx context.Context, sc *sql.Conn, cfg Config, o *sql.TxOpt
 // statement on a pinned connection could still run in the transaction and be lost with it.
 // Some drivers also roll back under that context, which can leave the connection unusable.
 // So t rolls back itself when ctx is done.
-func beginOwn(ctx context.Context, src TxBeginner, t *isolatedTx, o *sql.TxOptions) (liteorm.Tx, error) {
+func beginOwn(ctx context.Context, src TxBeginner, t *isolatedTx, o *sql.TxOptions) (liteorm.BackendTx, error) {
 	cfg := t.cfg
 	txCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, cancel) // ctx still interrupts the begin itself
@@ -75,7 +75,7 @@ func beginOwn(ctx context.Context, src TxBeginner, t *isolatedTx, o *sql.TxOptio
 	}
 	a := newTxAdapter(tx, cfg)
 	a.begun = ctx
-	t.Tx = a
+	t.BackendTx = a
 	t.mu.Lock() // the rollback below may start before t.stop is set
 	defer t.mu.Unlock()
 	t.stop = context.AfterFunc(ctx, func() {
@@ -88,7 +88,7 @@ func beginOwn(ctx context.Context, src TxBeginner, t *isolatedTx, o *sql.TxOptio
 // began with is done. When it ends, it returns its connection to the default isolation
 // level, if it has another.
 type isolatedTx struct {
-	liteorm.Tx
+	liteorm.BackendTx
 	sc      *sql.Conn // the connection to reset, or nil
 	cfg     Config
 	release bool               // close sc when the transaction ends
@@ -102,14 +102,14 @@ type isolatedTx struct {
 }
 
 // Inner returns the transaction t adds the reset to (see pinned.Unwrap).
-func (t *isolatedTx) Inner() liteorm.Tx { return t.Tx }
+func (t *isolatedTx) Inner() liteorm.BackendTx { return t.BackendTx }
 
 func (t *isolatedTx) Commit(ctx context.Context) error {
 	err := t.end(func() error {
 		if t.ctx.Err() != nil {
 			return t.cutShort()
 		}
-		return t.Tx.Commit(ctx)
+		return t.BackendTx.Commit(ctx)
 	})
 	if t.cut != nil && errors.Is(err, sql.ErrTxDone) { // it is set before end returns, once
 		return fmt.Errorf("%w: %w", t.cut, err)
@@ -121,14 +121,14 @@ func (t *isolatedTx) Commit(ctx context.Context) error {
 // Commit: the context's, and that the database had ended the transaction already, if so.
 func (t *isolatedTx) cutShort() error {
 	err := t.ctx.Err()
-	if lost := t.Tx.Rollback(t.ctx); errors.Is(lost, liteorm.ErrTransactionLost) {
+	if lost := t.BackendTx.Rollback(t.ctx); errors.Is(lost, liteorm.ErrTransactionLost) {
 		return fmt.Errorf("%w: %w", err, lost)
 	}
 	return err
 }
 
 func (t *isolatedTx) Rollback(ctx context.Context) error {
-	return t.end(func() error { t.cut = t.ctx.Err(); return t.Tx.Rollback(ctx) })
+	return t.end(func() error { t.cut = t.ctx.Err(); return t.BackendTx.Rollback(ctx) })
 }
 
 // end runs finish, which ends the transaction, then resets the connection. The

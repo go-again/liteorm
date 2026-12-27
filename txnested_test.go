@@ -19,9 +19,9 @@ type txConn struct {
 	undo error // the error of rolling back to a savepoint
 }
 
-func (c *txConn) Begin(ctx context.Context) (Tx, error) { return c.BeginTx(ctx, TxOptions{}) }
+func (c *txConn) Begin(ctx context.Context) (BackendTx, error) { return c.BeginTx(ctx, TxOptions{}) }
 
-func (c *txConn) BeginTx(_ context.Context, opts TxOptions) (Tx, error) {
+func (c *txConn) BeginTx(_ context.Context, opts TxOptions) (BackendTx, error) {
 	c.log, c.opts = append(c.log, "begin"), append(c.opts, opts)
 	return logTx{recTx: recTx{&c.recConn}, c: c}, nil
 }
@@ -32,7 +32,7 @@ type logTx struct {
 	depth int
 }
 
-func (t logTx) Begin(context.Context) (Tx, error) {
+func (t logTx) Begin(context.Context) (BackendTx, error) {
 	t.c.log = append(t.c.log, "save")
 	t.depth++
 	return t, nil
@@ -61,8 +61,8 @@ func (t logTx) Rollback(ctx context.Context) error {
 func TestTransactionOptions(t *testing.T) {
 	ctx := context.Background()
 	opts := TxOptions{IsoLevel: IsoSerializable, ReadOnly: true}
-	ok := func(*BoundTx) error { return nil }
-	value := func(*BoundTx) (int, error) { return 7, nil }
+	ok := func(*Tx) error { return nil }
+	value := func(*Tx) (int, error) { return 7, nil }
 	for name, run := range map[string]func(db *DB, opts ...TxOptions) error{
 		"Transaction":      func(db *DB, o ...TxOptions) error { return Transaction(ctx, db, ok, o...) },
 		"TransactionValue": func(db *DB, o ...TxOptions) error { _, err := TransactionValue(ctx, db, value, o...); return err },
@@ -87,7 +87,7 @@ func TestTransactionOptions(t *testing.T) {
 
 	c := &txConn{}
 	n := 0
-	if err := TransactionRetry(ctx, New(c, sqlgen.SQLite), RetryPolicy{Max: 3}, func(*BoundTx) error {
+	if err := TransactionRetry(ctx, New(c, sqlgen.SQLite), RetryPolicy{Max: 3}, func(*Tx) error {
 		if n++; n < 3 {
 			return ErrSerialization
 		}
@@ -102,32 +102,32 @@ func TestTransactionOptions(t *testing.T) {
 func TestTransactionNested(t *testing.T) {
 	ctx := context.Background()
 	boom := errors.New("boom")
-	nest := func(inner func(tx *BoundTx) error) (*txConn, error) {
+	nest := func(inner func(tx *Tx) error) (*txConn, error) {
 		c := &txConn{}
 		var err error
-		if outer := Transaction(ctx, New(c, sqlgen.SQLite), func(tx *BoundTx) error { err = inner(tx); return nil }); outer != nil {
+		if outer := Transaction(ctx, New(c, sqlgen.SQLite), func(tx *Tx) error { err = inner(tx); return nil }); outer != nil {
 			t.Fatal(outer)
 		}
 		return c, err
 	}
 	calls := 0
 	for name, tc := range map[string]struct {
-		inner func(tx *BoundTx) error
+		inner func(tx *Tx) error
 		want  error
 		log   string
 	}{
-		"commits":      {func(tx *BoundTx) error { return Transaction(ctx, tx, func(*BoundTx) error { return nil }) }, nil, "begin save release commit"},
-		"rolls back":   {func(tx *BoundTx) error { return Transaction(ctx, tx, func(*BoundTx) error { return boom }) }, boom, "begin save undo commit"},
-		"zero options": {func(tx *BoundTx) error { return Transaction(ctx, tx, func(*BoundTx) error { return nil }, TxOptions{}) }, nil, "begin save release commit"},
-		"options": {func(tx *BoundTx) error {
-			return Transaction(ctx, tx, func(*BoundTx) error { return nil }, TxOptions{ReadOnly: true})
+		"commits":      {func(tx *Tx) error { return Transaction(ctx, tx, func(*Tx) error { return nil }) }, nil, "begin save release commit"},
+		"rolls back":   {func(tx *Tx) error { return Transaction(ctx, tx, func(*Tx) error { return boom }) }, boom, "begin save undo commit"},
+		"zero options": {func(tx *Tx) error { return Transaction(ctx, tx, func(*Tx) error { return nil }, TxOptions{}) }, nil, "begin save release commit"},
+		"options": {func(tx *Tx) error {
+			return Transaction(ctx, tx, func(*Tx) error { return nil }, TxOptions{ReadOnly: true})
 		}, ErrUnsupported, "begin commit"},
-		"BeginTx": {func(tx *BoundTx) error { _, err := tx.BeginTx(ctx, TxOptions{IsoLevel: IsoSerializable}); return err }, ErrUnsupported, "begin commit"},
-		"ended by fn": {func(tx *BoundTx) error {
-			return Transaction(ctx, tx, func(sp *BoundTx) error { _ = sp.Commit(ctx); return nil })
+		"BeginTx": {func(tx *Tx) error { _, err := tx.BeginTx(ctx, TxOptions{IsoLevel: IsoSerializable}); return err }, ErrUnsupported, "begin commit"},
+		"ended by fn": {func(tx *Tx) error {
+			return Transaction(ctx, tx, func(sp *Tx) error { _ = sp.Commit(ctx); return nil })
 		}, ErrManagedTransaction, "begin save undo commit"},
-		"is tried once": {func(tx *BoundTx) error {
-			return TransactionRetry(ctx, tx, RetryPolicy{Max: 5}, func(*BoundTx) error { calls++; return ErrDeadlock })
+		"is tried once": {func(tx *Tx) error {
+			return TransactionRetry(ctx, tx, RetryPolicy{Max: 5}, func(*Tx) error { calls++; return ErrDeadlock })
 		}, ErrDeadlock, "begin save undo commit"},
 	} {
 		c, err := nest(tc.inner)
@@ -151,7 +151,7 @@ func TestTransactionNestedContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	inner, cancel := context.WithCancel(ctx)
-	if err := Transaction(inner, tx, func(*BoundTx) error { cancel(); return nil }); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "rolling back") {
+	if err := Transaction(inner, tx, func(*Tx) error { cancel(); return nil }); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "rolling back") {
 		t.Errorf("a canceled context: %v", err)
 	}
 	if got := strings.Join(c.log, " "); got != "begin save undo" {
@@ -159,7 +159,7 @@ func TestTransactionNestedContext(t *testing.T) {
 	}
 
 	c.undo = errors.New("no such savepoint")
-	if err := Transaction(ctx, tx, func(*BoundTx) error { return ErrDeadlock }); !IsRetryable(err) || !errors.Is(err, c.undo) {
+	if err := Transaction(ctx, tx, func(*Tx) error { return ErrDeadlock }); !IsRetryable(err) || !errors.Is(err, c.undo) {
 		t.Errorf("a failed rollback: %v", err)
 	}
 }

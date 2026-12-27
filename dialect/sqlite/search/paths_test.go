@@ -60,7 +60,7 @@ func TestSearch_LocalAndSQLPathsAgree(t *testing.T) {
 			t.Errorf("%s remote = %v, local = %v", name, summarize(got), summarize(want))
 		}
 		var inTx []search.Hit[article]
-		if err := liteorm.Transaction(ctx, local, func(tx *liteorm.BoundTx) error {
+		if err := liteorm.Transaction(ctx, local, func(tx *liteorm.Tx) error {
 			inTx, err = run(search.For[article](tx))
 			return err
 		}); err != nil {

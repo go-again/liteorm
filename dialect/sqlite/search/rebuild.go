@@ -62,7 +62,7 @@ func Rebuild[T any](ctx context.Context, sess liteorm.Session) error {
 		return nil
 	}
 	if db, ok := sess.(*liteorm.DB); ok {
-		return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { return run(tx) })
+		return liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error { return run(tx) })
 	}
 	return run(sess)
 }

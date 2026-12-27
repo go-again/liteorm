@@ -58,7 +58,7 @@ func TestLockTimeoutAllBackends(t *testing.T) {
 			checkLockTimeout(t, "blocked UPDATE", err)
 
 			if b.db.Dialect().Features().Has(dialect.FeatRowLocking) {
-				err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+				err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 					_, err := query.Select[ltRow](tx).Where("id = ?", 1).NoWait().All(ctx)
 					return err
 				})

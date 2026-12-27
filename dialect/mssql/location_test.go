@@ -88,7 +88,7 @@ func TestWithLocation_Live(t *testing.T) {
 			if err := repo.Upsert(ctx, &three, query.OnConflict("id").DoUpdate("d1", "d2", "small", "day", "sent")); err != nil {
 				t.Fatal(err)
 			}
-			if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+			if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 				_, err := tx.Exec(ctx, "INSERT INTO location_events (id, d1, d2, small, day, sent) SELECT 4, @p1, @p1, @p1, @p1, @p1", at)
 				if err != nil {
 					return err
@@ -206,7 +206,7 @@ func TestWithLocationPinned_Live(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
 	var got []string
 	err := db.RunPinned(t.Context(), func(p *liteorm.DB) error {
-		return liteorm.Transaction(t.Context(), p, func(tx *liteorm.BoundTx) error {
+		return liteorm.Transaction(t.Context(), p, func(tx *liteorm.Tx) error {
 			var wall string
 			var back time.Time
 			err := tx.QueryRow(t.Context(), "SELECT CONVERT(varchar(19), @p1, 126), CAST(@p1 AS datetime)", at).Scan(&wall, &back)

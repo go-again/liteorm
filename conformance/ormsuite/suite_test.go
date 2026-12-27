@@ -39,7 +39,7 @@ var suiteTables = []string{"user_languages", "accounts", "pets", "users", "langu
 func useDB(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
-	if err := liteorm.Transaction(ctx, suiteDB, func(tx *liteorm.BoundTx) error {
+	if err := liteorm.Transaction(ctx, suiteDB, func(tx *liteorm.Tx) error {
 		for _, table := range suiteTables {
 			if _, err := tx.Exec(ctx, "DELETE FROM "+table); err != nil {
 				return err

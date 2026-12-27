@@ -123,7 +123,7 @@ var ErrAdoptionContended = errors.New("orm: adopt previous tables: the tables to
 func adopt(ctx context.Context, sess liteorm.Session, targets []adoptTarget) error {
 	d := sess.Dialect()
 	b, canBegin := sess.(interface {
-		Begin(context.Context) (*liteorm.BoundTx, error)
+		Begin(context.Context) (*liteorm.Tx, error)
 	})
 	_, lockDB := d.(dialect.DatabaseLocker)
 	_, lockTables := d.(dialect.TableLocker)
@@ -177,7 +177,7 @@ func planUnlocked(ctx context.Context, sess liteorm.Session, targets []adoptTarg
 // since plans was made (a planned table vanished, or the plan under the lock
 // needs a table that isn't locked); the caller plans again.
 func adoptLocked(ctx context.Context, b interface {
-	Begin(context.Context) (*liteorm.BoundTx, error)
+	Begin(context.Context) (*liteorm.Tx, error)
 }, targets []adoptTarget, plans []*adoption) (stale, err error) {
 	tx, err := b.Begin(ctx)
 	if err != nil {

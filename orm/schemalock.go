@@ -79,7 +79,7 @@ func withSchemaLock(ctx context.Context, sess liteorm.Session, fn func(liteorm.S
 	d := sess.Dialect()
 	if d.Features().Has(dialect.FeatTransactionalDDL) {
 		b, ok := sess.(interface {
-			Begin(context.Context) (*liteorm.BoundTx, error)
+			Begin(context.Context) (*liteorm.Tx, error)
 		})
 		if !ok {
 			return fn(sess)
@@ -128,7 +128,7 @@ func withSchemaLock(ctx context.Context, sess liteorm.Session, fn func(liteorm.S
 		if _, ok := x.Querier().(liteorm.ConnPinner); ok {
 			return x.RunPinned(ctx, func(pinned *liteorm.DB) error { return locked(pinned) })
 		}
-	case *liteorm.BoundTx:
+	case *liteorm.Tx:
 		return locked(x)
 	}
 	return fn(sess)

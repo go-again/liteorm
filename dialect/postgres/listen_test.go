@@ -61,7 +61,7 @@ func TestListenerOwnConnection(t *testing.T) {
 	}
 	short, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := liteorm.Transaction(short, db, func(tx *liteorm.BoundTx) error {
+	if err := liteorm.Transaction(short, db, func(tx *liteorm.Tx) error {
 		_, err := tx.Exec(short, "SELECT 1")
 		return err
 	}); err != nil {
@@ -134,7 +134,7 @@ func TestListenFails(t *testing.T) {
 		_ = l.Close(t.Context())
 		t.Error("the empty channel was taken")
 	}
-	err := liteorm.Transaction(t.Context(), db, func(tx *liteorm.BoundTx) error {
+	err := liteorm.Transaction(t.Context(), db, func(tx *liteorm.Tx) error {
 		_, err := postgres.Listen(t.Context(), tx, "c")
 		return err
 	})

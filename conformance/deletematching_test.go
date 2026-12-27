@@ -142,7 +142,7 @@ func TestDeleteMatching(t *testing.T) {
 			t.Run("in a transaction", func(t *testing.T) {
 				seed(t)
 				fail := errors.New("undo")
-				err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+				err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 					if _, err := orm.NewRepo[dmNote](tx).Filter(kind.Eq("a")).DeleteMatching(ctx); err != nil {
 						return err
 					}

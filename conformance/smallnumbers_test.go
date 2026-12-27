@@ -117,7 +117,7 @@ func TestSmallNumbersAllBackends(t *testing.T) {
 				{"CreateIfAbsent", each(func(n *smallNumber) error { _, err := repo.CreateIfAbsent(ctx, n, "key"); return err })},
 				{"InsertMany", func() error { return plain.InsertMany(ctx, all()) }},
 				{"InsertMany in a transaction", func() error {
-					return liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+					return liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 						return query.NewRepo[smallNumber](tx).InsertMany(ctx, all())
 					})
 				}},

@@ -34,4 +34,4 @@ func (db *DB) NullAsZero() bool { return db.nullAsZero }
 
 // NullAsZero reports the WithNullAsZero setting of the DB the transaction was
 // started from.
-func (t *BoundTx) NullAsZero() bool { return t.nullAsZero }
+func (t *Tx) NullAsZero() bool { return t.nullAsZero }

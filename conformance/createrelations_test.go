@@ -377,7 +377,7 @@ func TestCreateWithRelationsFailures(t *testing.T) {
 func TestCreateWithRelationsInCallersTransaction(t *testing.T) {
 	ctx := context.Background()
 	cwrCase(t, "commit", func(t *testing.T, db *liteorm.DB, _ *orm.Repo[cwrFlag]) {
-		err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+		err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 			return orm.NewRepo[cwrFlag](tx).CreateWithRelations(ctx, cwrFixture())
 		})
 		if n := cwrCount(t, db); err != nil || n != 10 {

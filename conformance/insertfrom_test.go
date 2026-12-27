@@ -137,7 +137,7 @@ func TestInsertFrom(t *testing.T) {
 			}
 			before := time.Now()
 			for i, want := range []int64{6, 0, 0} {
-				err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+				err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 					n, err := enqueue(tx)
 					if n != want {
 						t.Errorf("run %d inserted %d rows, want %d", i+1, n, want)

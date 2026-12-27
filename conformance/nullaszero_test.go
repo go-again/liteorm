@@ -136,7 +136,7 @@ func TestNullAsZero(t *testing.T) {
 				got = append(got, v)
 			}
 			same("Iter", got, nil)
-			err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) (err error) {
+			err = liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) (err error) {
 				got, err = query.Select[nzRow](tx).OrderBy(byID).All(ctx)
 				return err
 			})

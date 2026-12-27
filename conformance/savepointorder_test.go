@@ -29,15 +29,15 @@ func TestOverlappingSavepoints(t *testing.T) {
 			}
 			for _, tc := range []struct {
 				name string
-				end  func(older, newer *liteorm.BoundTx) error
+				end  func(older, newer *liteorm.Tx) error
 				want []int64
 				// bothEnded is whether the newer savepoint is done too.
 				bothEnded bool
 			}{
-				{"roll back the older", func(older, _ *liteorm.BoundTx) error { return older.Rollback(ctx) }, []int64{1, 4}, true},
-				{"commit the older", func(older, _ *liteorm.BoundTx) error { return older.Commit(ctx) }, []int64{1, 2, 3, 4}, true},
-				{"roll back the newer", func(_, newer *liteorm.BoundTx) error { return newer.Rollback(ctx) }, []int64{1, 2, 4}, false},
-				{"commit the newer, roll back the older", func(older, newer *liteorm.BoundTx) error {
+				{"roll back the older", func(older, _ *liteorm.Tx) error { return older.Rollback(ctx) }, []int64{1, 4}, true},
+				{"commit the older", func(older, _ *liteorm.Tx) error { return older.Commit(ctx) }, []int64{1, 2, 3, 4}, true},
+				{"roll back the newer", func(_, newer *liteorm.Tx) error { return newer.Rollback(ctx) }, []int64{1, 2, 4}, false},
+				{"commit the newer, roll back the older", func(older, newer *liteorm.Tx) error {
 					return errors.Join(newer.Commit(ctx), older.Rollback(ctx))
 				}, []int64{1, 4}, true},
 			} {

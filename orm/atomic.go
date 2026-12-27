@@ -16,5 +16,5 @@ func atomically(ctx context.Context, sess liteorm.Session, multi bool, fn func(l
 	if !ok || !multi {
 		return fn(sess)
 	}
-	return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { return fn(tx) })
+	return liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error { return fn(tx) })
 }

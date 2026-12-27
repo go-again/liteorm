@@ -94,7 +94,7 @@ A model is just a struct with a `TableName() string` method. No method ⇒ the t
 Prefer the closure helper — it commits when `fn` returns nil and rolls back on an error or panic:
 
 ```go
-err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
     if err := orm.NewRepo[User](tx).Create(ctx, &u); err != nil {
         return err // rolls back
     }
@@ -104,19 +104,19 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 
 // Retry the whole transaction on a deadlock, serialization failure or lock timeout
 // (liteorm.IsRetryable); fn must be safe to run more than once.
-err = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 3}, func(tx *liteorm.BoundTx) error {
+err = liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 3}, func(tx *liteorm.Tx) error {
     return orm.NewRepo[User](tx).Update(ctx, &u)
 })
 ```
 
-`liteorm.TransactionValue(ctx, db, func(tx *liteorm.BoundTx) (R, error) {…}) (R, error)` and `liteorm.TransactionRetryValue` are the same helpers for a function that returns a value: you get it once the transaction has committed, and the zero `R` with any error.
+`liteorm.TransactionValue(ctx, db, func(tx *liteorm.Tx) (R, error) {…}) (R, error)` and `liteorm.TransactionRetryValue` are the same helpers for a function that returns a value: you get it once the transaction has committed, and the zero `R` with any error.
 
-All four forms take a `liteorm.TxOptions` as a last argument (`liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable}`), and a `*BoundTx` in place of the `*DB` (parameter type `liteorm.Transactor`, a `Session` with `QueryRow` that can also begin a transaction, so a function that takes one runs statements on it as well): the function then runs in a savepoint, options are an error, and a retry form runs it once, since only the outermost transaction can be retried.
+All four forms take a `liteorm.TxOptions` as a last argument (`liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable}`), and a `*Tx` in place of the `*DB` (parameter type `liteorm.Transactor`, a `Session` with `QueryRow` that can also begin a transaction, so a function that takes one runs statements on it as well): the function then runs in a savepoint, options are an error, and a retry form runs it once, since only the outermost transaction can be retried.
 
 Or drive it by hand:
 
 ```go
-tx, err := db.Begin(ctx)          // *BoundTx, also a Session; rolled back when ctx ends
+tx, err := db.Begin(ctx)          // *Tx, also a Session; rolled back when ctx ends
 defer tx.Rollback(ctx)           // no-op after Commit
 
 _ = orm.NewRepo[User](tx).Create(ctx, &u)             // write via orm
@@ -137,7 +137,7 @@ Other code in the same transaction (sqlc, a job queue, another ORM): lend LiteOR
 
 ## One row of raw SQL
 
-`QueryRow` on a `*liteorm.DB`, `*liteorm.BoundTx` or `liteorm.Transactor` works like `database/sql`'s: errors wait for `Scan`, which returns `liteorm.ErrNoRows` when there is no row. The SQL is sent as written, so use the backend's placeholders (`?` on SQLite and MySQL, `$1` on Postgres, `@p1` on SQL Server).
+`QueryRow` on a `*liteorm.DB`, `*liteorm.Tx` or `liteorm.Transactor` works like `database/sql`'s: errors wait for `Scan`, which returns `liteorm.ErrNoRows` when there is no row. The SQL is sent as written, so use the backend's placeholders (`?` on SQLite and MySQL, `$1` on Postgres, `@p1` on SQL Server).
 
 ```go
 var n int64
@@ -146,7 +146,7 @@ err := db.QueryRow(ctx, "SELECT count(*) FROM users WHERE name = ?", name).Scan(
 
 Always call `Scan`; until then the row holds a connection. It is a method of the two handles, not of the `Session` interface.
 
-`*liteorm.DB` is safe for concurrent use; a `*BoundTx` is one connection, so use it from one goroutine at a time.
+`*liteorm.DB` is safe for concurrent use; a `*Tx` is one connection, so use it from one goroutine at a time.
 
 ## Errors are normalized (errors.Is across backends)
 

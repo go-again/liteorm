@@ -64,6 +64,6 @@ func (db *DB) QueryRow(ctx context.Context, query string, args ...any) *Row {
 
 // QueryRow runs a query that returns at most one row inside the
 // transaction (see DB.QueryRow).
-func (t *BoundTx) QueryRow(ctx context.Context, query string, args ...any) *Row {
+func (t *Tx) QueryRow(ctx context.Context, query string, args ...any) *Row {
 	return newRow(t.query(ctx, t.tx, query, args))
 }

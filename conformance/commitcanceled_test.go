@@ -38,7 +38,7 @@ func TestCommitAfterContextEnded(t *testing.T) {
 			for name, opts := range map[string]liteorm.TxOptions{"default": {}, "serializable": {IsoLevel: liteorm.IsoSerializable}} {
 				for _, wait := range []time.Duration{0, 20 * time.Millisecond} {
 					late, cancel := context.WithCancel(ctx)
-					err := liteorm.Transaction(late, b.db, func(tx *liteorm.BoundTx) error {
+					err := liteorm.Transaction(late, b.db, func(tx *liteorm.Tx) error {
 						insert(late, tx)
 						cancel()
 						time.Sleep(wait)
@@ -98,8 +98,8 @@ func TestPoolAfterCanceledTransaction(t *testing.T) {
 			}
 			for range 200 {
 				ctx, cancel := context.WithCancel(t.Context())
-				err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
-					return liteorm.Transaction(ctx, tx, func(tx *liteorm.BoundTx) error {
+				err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
+					return liteorm.Transaction(ctx, tx, func(tx *liteorm.Tx) error {
 						for _, err := range query.Select[lateCommit](tx).Iter(ctx) {
 							cancel()
 							if err != nil {
@@ -133,7 +133,7 @@ func TestCommitAfterCanceledStatement(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 			defer cancel()
-			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				if _, err := tx.Exec(ctx, stmt); !errors.Is(err, context.DeadlineExceeded) {
 					t.Errorf("the statement: %v", err)
 				}

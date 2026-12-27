@@ -16,15 +16,18 @@ type fakeConn struct {
 
 func (f *fakeConn) Query(context.Context, string, ...any) (Rows, error)  { return nil, nil }
 func (f *fakeConn) Exec(context.Context, string, ...any) (Result, error) { return nil, nil }
-func (f *fakeConn) Begin(ctx context.Context) (Tx, error)                { return f.BeginTx(ctx, TxOptions{}) }
-func (f *fakeConn) BeginTx(context.Context, TxOptions) (Tx, error)       { f.begun++; return fakeTx{}, nil }
-func (f *fakeConn) Close() error                                         { f.closed = true; return nil }
+func (f *fakeConn) Begin(ctx context.Context) (BackendTx, error)         { return f.BeginTx(ctx, TxOptions{}) }
+func (f *fakeConn) BeginTx(context.Context, TxOptions) (BackendTx, error) {
+	f.begun++
+	return fakeTx{}, nil
+}
+func (f *fakeConn) Close() error { f.closed = true; return nil }
 
 type fakeTx struct{}
 
 func (fakeTx) Query(context.Context, string, ...any) (Rows, error)  { return nil, nil }
 func (fakeTx) Exec(context.Context, string, ...any) (Result, error) { return nil, nil }
-func (fakeTx) Begin(context.Context) (Tx, error)                    { return fakeTx{}, nil }
+func (fakeTx) Begin(context.Context) (BackendTx, error)             { return fakeTx{}, nil }
 func (fakeTx) Commit(context.Context) error                         { return nil }
 func (fakeTx) Rollback(context.Context) error                       { return nil }
 
@@ -73,7 +76,7 @@ func TestDBBeginWithoutBeginner(t *testing.T) {
 	if _, err := db.BeginTx(ctx, TxOptions{ReadOnly: true}); !errors.Is(err, ErrNoTransactions) {
 		t.Errorf("BeginTx on a backend that is not a Beginner = %v, want ErrNoTransactions", err)
 	}
-	if err := Transaction(ctx, db, func(*BoundTx) error { return nil }); !errors.Is(err, ErrNoTransactions) {
+	if err := Transaction(ctx, db, func(*Tx) error { return nil }); !errors.Is(err, ErrNoTransactions) {
 		t.Errorf("Transaction on a backend that is not a Beginner = %v, want ErrNoTransactions", err)
 	}
 	// Close on a non-Closer backend is a no-op, not an error.

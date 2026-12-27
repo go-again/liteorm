@@ -18,7 +18,7 @@ func (r *fakeRows) Close() error { r.closed++; return nil }
 
 // fakeTx ends once; a later Commit or Rollback returns sql.ErrTxDone.
 type fakeTx struct {
-	liteorm.Tx
+	liteorm.BackendTx
 	commitErr  error
 	staysOpen  bool // a Commit that fails leaves the transaction open
 	done       bool
@@ -135,7 +135,7 @@ func TestScope_Nil(t *testing.T) {
 	if got, err := s.Rows(r); got != liteorm.Rows(r) || err != nil {
 		t.Errorf("Rows = %v, %v", got, err)
 	}
-	if got, err := s.Tx(ctx, tx); got != liteorm.Tx(tx) || err != nil {
+	if got, err := s.Tx(ctx, tx); got != liteorm.BackendTx(tx) || err != nil {
 		t.Errorf("Tx = %v, %v", got, err)
 	}
 	if s.Check() != nil || s.End(ctx) != nil {

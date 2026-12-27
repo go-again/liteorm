@@ -137,8 +137,8 @@ func TestTimestampLocation(t *testing.T) {
 				if err := events.Upsert(ctx, &three, query.OnConflict("id").Set(at.ToExpr("?", at.Proposed()))); err != nil {
 					t.Fatal(err)
 				}
-				if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
-					return liteorm.Transaction(ctx, tx, func(tx *liteorm.BoundTx) error {
+				if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
+					return liteorm.Transaction(ctx, tx, func(tx *liteorm.Tx) error {
 						four := newLocationEvent(4, time.Time{})
 						if err := orm.NewRepo[locationEvent](tx).Create(ctx, &four); err != nil {
 							return err

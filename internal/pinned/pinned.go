@@ -83,11 +83,11 @@ func (s *Scope) Rows(r liteorm.Rows) (liteorm.Rows, error) {
 
 // Tx tracks t until it is committed or rolled back. After End it rolls t back
 // and returns ErrReleased.
-func (s *Scope) Tx(ctx context.Context, t liteorm.Tx) (liteorm.Tx, error) {
+func (s *Scope) Tx(ctx context.Context, t liteorm.BackendTx) (liteorm.BackendTx, error) {
 	if s == nil {
 		return t, nil
 	}
-	tt := &tx{Tx: t, scope: s}
+	tt := &tx{BackendTx: t, scope: s}
 	if !s.track(func() { s.txs[tt] = struct{}{} }) {
 		_ = t.Rollback(context.WithoutCancel(ctx))
 		return nil, ErrReleased
@@ -130,7 +130,7 @@ func (s *Scope) End(ctx context.Context) error {
 	defer cancel()
 	var err error
 	for t := range openTxs {
-		if rerr := t.Tx.Rollback(ctx); !errors.Is(rerr, sql.ErrTxDone) {
+		if rerr := t.BackendTx.Rollback(ctx); !errors.Is(rerr, sql.ErrTxDone) {
 			err = errOpenTx
 		}
 	}
@@ -153,12 +153,12 @@ func (r *rows) Close() error {
 // tx is a tracked transaction. It stays tracked when Commit or Rollback fails,
 // since the transaction may still be open.
 type tx struct {
-	liteorm.Tx
+	liteorm.BackendTx
 	scope *Scope
 }
 
-func (t *tx) Commit(ctx context.Context) error   { return t.end(t.Tx.Commit(ctx)) }
-func (t *tx) Rollback(ctx context.Context) error { return t.end(t.Tx.Rollback(ctx)) }
+func (t *tx) Commit(ctx context.Context) error   { return t.end(t.BackendTx.Commit(ctx)) }
+func (t *tx) Rollback(ctx context.Context) error { return t.end(t.BackendTx.Rollback(ctx)) }
 
 func (t *tx) end(err error) error {
 	if err == nil {
@@ -170,13 +170,13 @@ func (t *tx) end(err error) error {
 }
 
 // Inner returns the transaction t tracks.
-func (t *tx) Inner() liteorm.Tx { return t.Tx }
+func (t *tx) Inner() liteorm.BackendTx { return t.BackendTx }
 
 // Unwrap returns the transaction in q: q, or what it holds when it is of a type that
 // adds something to another transaction, which has an Inner method.
 func Unwrap(q liteorm.Querier) liteorm.Querier {
 	for {
-		w, ok := q.(interface{ Inner() liteorm.Tx })
+		w, ok := q.(interface{ Inner() liteorm.BackendTx })
 		if !ok {
 			return q
 		}

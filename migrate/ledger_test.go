@@ -27,18 +27,18 @@ func (q *recQuerier) Exec(_ context.Context, query string, _ ...any) (liteorm.Re
 	return affected(1), nil
 }
 
-func (q *recQuerier) Begin(ctx context.Context) (liteorm.Tx, error) {
+func (q *recQuerier) Begin(ctx context.Context) (liteorm.BackendTx, error) {
 	return q.BeginTx(ctx, liteorm.TxOptions{})
 }
 
-func (q *recQuerier) BeginTx(context.Context, liteorm.TxOptions) (liteorm.Tx, error) {
+func (q *recQuerier) BeginTx(context.Context, liteorm.TxOptions) (liteorm.BackendTx, error) {
 	q.stmts = append(q.stmts, "BEGIN")
 	return recTx{q}, nil
 }
 
 type recTx struct{ *recQuerier }
 
-func (t recTx) Begin(context.Context) (liteorm.Tx, error) { return t, nil }
+func (t recTx) Begin(context.Context) (liteorm.BackendTx, error) { return t, nil }
 func (t recTx) Commit(context.Context) error {
 	t.stmts = append(t.stmts, "COMMIT")
 	return nil

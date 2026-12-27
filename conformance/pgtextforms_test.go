@@ -87,7 +87,7 @@ func TestPostgresTextFormColumns(t *testing.T) {
 		}
 	}
 	read("the pool", db)
-	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { read("a transaction", tx); return nil }); err != nil {
+	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error { read("a transaction", tx); return nil }); err != nil {
 		t.Error(err)
 	}
 	if err := db.RunPinned(ctx, func(p *liteorm.DB) error { read("a pinned connection", p); return nil }); err != nil {

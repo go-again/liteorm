@@ -127,7 +127,7 @@ func TestBulkIfAbsent(t *testing.T) {
 					check("some new", n, err, 4, 9)
 					n, err = many(b.db, beats(0, 9), "hash")
 					check("none new", n, err, 0, 9)
-					err = liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) (err error) { n, err = many(tx, beats(8, 12), "hash"); return err })
+					err = liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) (err error) { n, err = many(tx, beats(8, 12), "hash"); return err })
 					check("in a transaction", n, err, 3, 12)
 					err = b.db.RunPinned(ctx, func(p *liteorm.DB) (err error) { n, err = many(p, beats(11, 13), "hash"); return err })
 					check("pinned", n, err, 1, 13)

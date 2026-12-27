@@ -42,7 +42,7 @@ func TestBackendAccessors_Live(t *testing.T) {
 					t.Fatalf("ping through the accessor: %v", err)
 				}
 			}
-			if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+			if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 				_, pgTx := postgres.Pool(tx)
 				_, myTx := mysql.SQLDB(tx)
 				_, msTx := mssql.SQLDB(tx)

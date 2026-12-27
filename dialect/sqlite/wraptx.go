@@ -27,7 +27,7 @@ var errWrapTx = errors.New("sqlite: WrapTx takes a *liteorm.DB that this package
 // when it begins, as LiteORM's own transactions do.
 //
 // It is an error when db is a database of another backend, or a pinned connection.
-func WrapTx(db *liteorm.DB, tx *sql.Tx) (*liteorm.BoundTx, error) {
+func WrapTx(db *liteorm.DB, tx *sql.Tx) (*liteorm.Tx, error) {
 	if db == nil || tx == nil {
 		return nil, errWrapTx
 	}

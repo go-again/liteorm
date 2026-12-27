@@ -469,7 +469,7 @@ func createInBatchesAtomic(t *testing.T, db *liteorm.DB) {
 	t.Run("CallerTransaction", func(t *testing.T) {
 		before := count()
 		ocBatchAfter = 0
-		err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+		err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 			if err := orm.NewRepo[OcBatch](tx).CreateInBatches(ctx, batch("t1", "t2", "t3"), 2); err != nil {
 				return err
 			}

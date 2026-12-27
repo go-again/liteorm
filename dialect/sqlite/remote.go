@@ -68,7 +68,7 @@ func remoteConfig() sqladapter.Config {
 	r := new(remoteSession)
 	cfg := sqladapter.Config{Dialect: sqlgen.SQLite, Normalize: normalizeRemote, Refuse: r.refuse, Args: r.bind, HoldsTime: holdsTime, HoldsText: r.holdsText, TextTime: textZone{}.read, Native: sqladapter.KeepMarks, Ended: remoteTxEnded, Unanswered: unanswered, Volatile: inMemory}
 	begin := cfg
-	cfg.Begin = func(ctx context.Context, src sqladapter.TxBeginner, opts liteorm.TxOptions) (liteorm.Tx, error) {
+	cfg.Begin = func(ctx context.Context, src sqladapter.TxBeginner, opts liteorm.TxOptions) (liteorm.BackendTx, error) {
 		if err := r.learn(ctx, src); err != nil { // a transaction can't be asked
 			return nil, normalizeRemote(err)
 		}

@@ -53,7 +53,7 @@ func (c *rowsConn) Query(context.Context, string, ...any) (Rows, error) {
 	}
 	return c.rows, nil
 }
-func (c *rowsConn) BeginTx(context.Context, TxOptions) (Tx, error) { return rowsTx{c: c}, nil }
+func (c *rowsConn) BeginTx(context.Context, TxOptions) (BackendTx, error) { return rowsTx{c: c}, nil }
 
 type rowsTx struct {
 	fakeTx

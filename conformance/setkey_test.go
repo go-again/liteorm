@@ -400,13 +400,13 @@ func TestSetKeyFailure(t *testing.T) {
 			run(t, db, func(insert func(liteorm.Session) error) error { return insert(db) })
 		})
 		t.Run(string(b.id)+"/transaction", func(t *testing.T) {
-			if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+			if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 				run(t, tx, func(insert func(liteorm.Session) error) error {
 					if b.id != conformance.BackendPostgres {
 						return insert(tx)
 					}
 					// After an error Postgres takes no statement until a savepoint is rolled back.
-					return liteorm.Transaction(ctx, tx, func(tx *liteorm.BoundTx) error { return insert(tx) })
+					return liteorm.Transaction(ctx, tx, func(tx *liteorm.Tx) error { return insert(tx) })
 				})
 				return nil
 			}); err != nil {

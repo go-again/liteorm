@@ -132,10 +132,10 @@ The splitter reads the session dialect's syntax: `#` line comments on MySQL, nes
 
 ### Running inside your own transaction (supported)
 
-`migrate.New(tx)` on a `*liteorm.BoundTx` runs every step inline; the caller commits or rolls back. A rollback leaves no trace, ledger included. A run that includes a no-transaction step is refused in this mode.
+`migrate.New(tx)` on a `*liteorm.Tx` runs every step inline; the caller commits or rolls back. A rollback leaves no trace, ledger included. A run that includes a no-transaction step is refused in this mode.
 
 ```go
-err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
     _, err := migrate.New(tx).Up(ctx, migs)
     return err
 })

@@ -67,11 +67,11 @@ func (c *pinnedConn) Ping(ctx context.Context) error {
 	return c.Conn.Ping(ctx)
 }
 
-func (c *pinnedConn) Begin(ctx context.Context) (liteorm.Tx, error) {
+func (c *pinnedConn) Begin(ctx context.Context) (liteorm.BackendTx, error) {
 	return c.BeginTx(ctx, liteorm.TxOptions{})
 }
 
-func (c *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+func (c *pinnedConn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.BackendTx, error) {
 	if c.scope.Check() != nil {
 		return nil, errPinReleased
 	}

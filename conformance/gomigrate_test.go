@@ -105,7 +105,7 @@ func TestGoMigrations(t *testing.T) {
 					return fmt.Errorf("CreateIfAbsent = %v, %w", isNew, err)
 				}
 				undone := errors.New("undone")
-				err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+				err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 					if err := orm.NewRepo[gmUser](tx).Create(ctx, &gmUser{ID: 2, Name: "b"}); err != nil {
 						return err
 					}
@@ -117,7 +117,7 @@ func TestGoMigrations(t *testing.T) {
 				if err := gmExec("CREATE TABLE gm_others (id INTEGER)")(ctx, db); err != nil {
 					return err
 				}
-				return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+				return liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 					return orm.NewRepo[gmUser](tx).Create(ctx, &gmUser{ID: 3, Name: "c"})
 				})
 			}

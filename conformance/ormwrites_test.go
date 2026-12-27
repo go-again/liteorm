@@ -242,7 +242,7 @@ func attachExistingLinkInTransaction(t *testing.T, db *liteorm.DB) {
 	if err := orm.Attach[WrPost, WrTag](ctx, db, "Tags", p, tag); err != nil {
 		t.Fatal(err)
 	}
-	err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		if err := orm.Attach[WrPost, WrTag](ctx, tx, "Tags", p, tag); err != nil {
 			return fmt.Errorf("attach existing link: %w", err)
 		}

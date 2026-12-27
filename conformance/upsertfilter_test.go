@@ -165,7 +165,7 @@ func ufKeys(t *testing.T, db *liteorm.DB, form string, upsert func(liteorm.Sessi
 		check(c.hash, c.won, at)
 	}
 	// The transaction goes on after it, and keeps what else it did.
-	err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		if err := upsert(tx, &ufKey{Key: "b", Hash: "b", Created: now}, ufOlder(now)); err != nil {
 			return err
 		}
@@ -257,7 +257,7 @@ func ufDocs(t *testing.T, db *liteorm.DB, form string, upsert func(liteorm.Sessi
 // day, and else returns the row of who has it.
 func ufClaim(ctx context.Context, db *liteorm.DB, k ufKey) (winner ufKey, mine bool, err error) {
 	retry := liteorm.RetryPolicy{Max: 20, Backoff: func(attempt int) time.Duration { return time.Duration(attempt) * time.Millisecond }}
-	err = liteorm.TransactionRetry(ctx, db, retry, func(tx *liteorm.BoundTx) error {
+	err = liteorm.TransactionRetry(ctx, db, retry, func(tx *liteorm.Tx) error {
 		keys := query.NewRepo[ufKey](tx)
 		winner, mine = k, true
 		err := keys.Upsert(ctx, &winner, ufOlder(k.Created))
@@ -447,17 +447,17 @@ func TestUpsertLeavesRowLocked(t *testing.T) {
 				t.Fatal(err)
 			}
 			for name, c := range map[string]struct {
-				meet func(tx *liteorm.BoundTx, k *ufKey) (bool, error)
+				meet func(tx *liteorm.Tx, k *ufKey) (bool, error)
 				held bool
 			}{
-				"Filter": {func(tx *liteorm.BoundTx, k *ufKey) (bool, error) {
+				"Filter": {func(tx *liteorm.Tx, k *ufKey) (bool, error) {
 					err := query.NewRepo[ufKey](tx).Upsert(ctx, k, ufOlder(now))
 					if errors.Is(err, liteorm.ErrNoRows) {
 						return false, nil
 					}
 					return true, err
 				}, true},
-				"InsertIfAbsent": {func(tx *liteorm.BoundTx, k *ufKey) (bool, error) {
+				"InsertIfAbsent": {func(tx *liteorm.Tx, k *ufKey) (bool, error) {
 					return query.NewRepo[ufKey](tx).InsertIfAbsent(ctx, k, "key")
 				}, b.id != conformance.BackendPostgres},
 			} {
@@ -473,7 +473,7 @@ func TestUpsertLeavesRowLocked(t *testing.T) {
 					t.Fatal(err)
 				}
 				key := name + "100"
-				err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+				err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 					if took, err := c.meet(tx, &ufKey{Key: key, Hash: "loser", Created: now}); err != nil || took {
 						t.Errorf("%s: %t, %v; want it to leave the row", name, took, err)
 					}

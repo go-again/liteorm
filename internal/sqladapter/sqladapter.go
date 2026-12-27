@@ -38,7 +38,7 @@ type TxCheck func(liteorm.TxOptions) error
 // BeginFunc begins a transaction on src, a *sql.DB or a pinned *sql.Conn, in
 // place of BeginTx. A backend uses it for transactions that need more than
 // database/sql's options, such as connection state held for the transaction.
-type BeginFunc func(ctx context.Context, src TxBeginner, opts liteorm.TxOptions) (liteorm.Tx, error)
+type BeginFunc func(ctx context.Context, src TxBeginner, opts liteorm.TxOptions) (liteorm.BackendTx, error)
 
 // Config is how an adapter talks to its backend: the dialect, how driver errors
 // are normalized, and how transactions begin.
@@ -155,10 +155,10 @@ type TxBeginner interface {
 }
 
 // BeginTx starts a transaction on src (a *sql.DB or a pinned *sql.Conn) and
-// adapts it to liteorm.Tx with savepoint-based nested transactions. Its
+// adapts it to liteorm.BackendTx with savepoint-based nested transactions. Its
 // statements normalize errors and rewrite arguments as cfg says; cfg.Check and
 // cfg.Begin are not consulted, so a Config.Begin function can call it.
-func BeginTx(ctx context.Context, src TxBeginner, cfg Config, opts liteorm.TxOptions) (liteorm.Tx, error) {
+func BeginTx(ctx context.Context, src TxBeginner, cfg Config, opts liteorm.TxOptions) (liteorm.BackendTx, error) {
 	norm := cfg.normalize()
 	o, err := txOpts(cfg.Dialect, opts)
 	if err != nil {
@@ -348,11 +348,11 @@ func (b beginner) Ping(ctx context.Context) error {
 	return b.norm(rows.Err())
 }
 
-func (b beginner) Begin(ctx context.Context) (liteorm.Tx, error) {
+func (b beginner) Begin(ctx context.Context) (liteorm.BackendTx, error) {
 	return b.BeginTx(ctx, liteorm.TxOptions{})
 }
 
-func (b beginner) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+func (b beginner) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.BackendTx, error) {
 	if b.cfg.Check != nil {
 		if err := b.cfg.Check(opts); err != nil {
 			return nil, err
@@ -475,11 +475,11 @@ func (c *Conn) Ping(ctx context.Context) error {
 	return c.beginner.Ping(ctx)
 }
 
-func (c *Conn) Begin(ctx context.Context) (liteorm.Tx, error) {
+func (c *Conn) Begin(ctx context.Context) (liteorm.BackendTx, error) {
 	return c.BeginTx(ctx, liteorm.TxOptions{})
 }
 
-func (c *Conn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx, error) {
+func (c *Conn) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.BackendTx, error) {
 	if err := cmp.Or(c.scope.Check(), c.open.Check()); err != nil {
 		return nil, err
 	}
@@ -668,7 +668,7 @@ func (q txQuerier) settle(ctx context.Context) {
 
 // Begin sets a savepoint under a name unique within the transaction, so
 // savepoints open at the same time never share one.
-func (q txQuerier) Begin(ctx context.Context) (liteorm.Tx, error) {
+func (q txQuerier) Begin(ctx context.Context) (liteorm.BackendTx, error) {
 	q.settle(ctx)
 	if err := cmp.Or(q.saves.Check(q.n), q.open.Check()); err != nil {
 		return nil, err
@@ -815,8 +815,8 @@ var (
 	_ liteorm.Beginner       = (*Conn)(nil)
 	_ liteorm.ConnPinner     = (*Conn)(nil)
 	_ liteorm.Pinger         = (*Conn)(nil)
-	_ liteorm.Tx             = (*txAdapter)(nil)
-	_ liteorm.Tx             = (*savepointTx)(nil)
+	_ liteorm.BackendTx      = (*txAdapter)(nil)
+	_ liteorm.BackendTx      = (*savepointTx)(nil)
 	_ liteorm.Rows           = (*rowsAdapter)(nil)
 	_ liteorm.Result         = resultAdapter{}
 	_ liteorm.LastInsertIder = resultAdapter{}

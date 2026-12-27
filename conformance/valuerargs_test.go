@@ -71,7 +71,7 @@ func TestValuerIsCalledOncePerArgument(t *testing.T) {
 			}{
 				{"Create", 1, func() error { return insert(b.db, 1) }},
 				{"Create in a transaction", 1, func() error {
-					return liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error { return insert(tx, 2) })
+					return liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error { return insert(tx, 2) })
 				}},
 				{"Create on a pinned handle", 1, func() error {
 					return b.db.RunPinned(ctx, func(p *liteorm.DB) error { return insert(p, 3) })

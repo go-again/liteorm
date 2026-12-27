@@ -58,7 +58,7 @@ func TestObserverRedactsArgs(t *testing.T) {
 			if !slices.Contains(obs.seen, any("ann@x")) {
 				t.Errorf("the observer saw %v, want the values", obs.seen)
 			}
-			check(liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			check(liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				users := orm.NewRepo[oaUser](tx)
 				if err := users.CreateInBatches(ctx, []*oaUser{{Name: "bob", Email: "bob@x"}, {Name: "cat", Email: "cat@x"}}, 10); err != nil {
 					return err

@@ -52,10 +52,10 @@ Because opening `:memory:` and running `AutoMigrate` is so cheap, per-test datab
 
 ## Rollback-based isolation
 
-When you'd rather migrate once and share the schema, give each test a transaction and roll it back at the end. Every builder and repository accepts a `*liteorm.BoundTx` in place of the `*liteorm.DB` (both satisfy `liteorm.Session`), so the code under test runs unchanged inside the transaction, and the deferred rollback discards everything it wrote:
+When you'd rather migrate once and share the schema, give each test a transaction and roll it back at the end. Every builder and repository accepts a `*liteorm.Tx` in place of the `*liteorm.DB` (both satisfy `liteorm.Session`), so the code under test runs unchanged inside the transaction, and the deferred rollback discards everything it wrote:
 
 ```go
-func withTx(t *testing.T, db *liteorm.DB, fn func(tx *liteorm.BoundTx)) {
+func withTx(t *testing.T, db *liteorm.DB, fn func(tx *liteorm.Tx)) {
 	t.Helper()
 	ctx := context.Background()
 	tx, err := db.Begin(ctx)
@@ -68,7 +68,7 @@ func withTx(t *testing.T, db *liteorm.DB, fn func(tx *liteorm.BoundTx)) {
 
 func TestTransfer(t *testing.T) {
 	db := sharedTestDB(t) // migrated once for the package
-	withTx(t, db, func(tx *liteorm.BoundTx) {
+	withTx(t, db, func(tx *liteorm.Tx) {
 		// run the code under test against tx; asserts here
 	})
 }
@@ -159,7 +159,7 @@ The one-line [classifiers](errors.md#classifier-helpers) (`liteorm.IsUniqueViola
 
 ## See also
 
-- [Transactions](transactions.md) — the `BoundTx` and savepoints behind rollback isolation.
+- [Transactions](transactions.md) — the `Tx` and savepoints behind rollback isolation.
 - [Errors](errors.md) — the normalized sentinels and classifier helpers you assert on.
 - [Connecting to a database](connecting.md) — opening SQLite, including `:memory:`.
 - [`examples/fixtures`](../../examples/fixtures) — the runnable seeding pattern.

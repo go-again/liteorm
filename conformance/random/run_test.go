@@ -357,11 +357,11 @@ func (r *runner) transaction(ctx context.Context, sess liteorm.Session, o *op, i
 		on, onCode, calls, r.begun = begunWith{r.db, ctx}, "begun", context.WithoutCancel(ctx), ctx
 		r.code = append(r.code, indent+"begun := begunWith{db, ctx}", indent+"ctx = context.WithoutCancel(ctx)")
 	}
-	r.code = append(r.code, indent+"liteorm.Transaction(ctx, "+onCode+", func(db *liteorm.BoundTx) error {")
+	r.code = append(r.code, indent+"liteorm.Transaction(ctx, "+onCode+", func(db *liteorm.Tx) error {")
 	var lost error
 	gone := false // no statement of the transaction works anymore
 	cut := false  // a statement in it was canceled
-	got := liteorm.Transaction(calls, on, func(tx *liteorm.BoundTx) error {
+	got := liteorm.Transaction(calls, on, func(tx *liteorm.Tx) error {
 		for _, sub := range o.body {
 			class, err := r.step(calls, tx, sub, indent+"\t")
 			if err != nil {

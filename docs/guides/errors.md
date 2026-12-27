@@ -189,7 +189,7 @@ if errors.As(err, &pgErr) {
 `ErrDeadlock`, `ErrSerialization` and `ErrLockTimeout` indicate the transaction can be retried. Test them together with `liteorm.IsRetryable` rather than one sentinel at a time, since the same contention surfaces as a different one on each backend, and let `liteorm.TransactionRetry` run the retry loop with a fresh transaction per attempt:
 
 ```go
-err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 5}, func(tx *liteorm.BoundTx) error {
+err := liteorm.TransactionRetry(ctx, db, liteorm.RetryPolicy{Max: 5}, func(tx *liteorm.Tx) error {
 	return doWork(ctx, tx)
 })
 ```

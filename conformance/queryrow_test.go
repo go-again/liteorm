@@ -46,7 +46,7 @@ func TestQueryRowAllBackends(t *testing.T) {
 				}
 			}
 			check(t, b.db.QueryRow)
-			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				check(t, tx.QueryRow)
 				return nil
 			})

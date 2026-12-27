@@ -198,13 +198,13 @@ func (db *DB) Exec(ctx context.Context, query string, args ...any) (Result, erro
 // Begin starts a transaction, which lasts no longer than ctx: when ctx ends, it is rolled
 // back, whatever context its statements and its Commit have. It returns ErrNoTransactions
 // if the backend is not a Beginner.
-func (db *DB) Begin(ctx context.Context) (*BoundTx, error) {
+func (db *DB) Begin(ctx context.Context) (*Tx, error) {
 	return db.BeginTx(ctx, TxOptions{})
 }
 
 // BeginTx is Begin with options. It returns ErrNoTransactions if
 // the backend is not a Beginner.
-func (db *DB) BeginTx(ctx context.Context, opts TxOptions) (*BoundTx, error) {
+func (db *DB) BeginTx(ctx context.Context, opts TxOptions) (*Tx, error) {
 	b, ok := db.q.(Beginner)
 	if !ok {
 		return nil, ErrNoTransactions
@@ -213,7 +213,7 @@ func (db *DB) BeginTx(ctx context.Context, opts TxOptions) (*BoundTx, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &BoundTx{handle: db.handle, tx: tx}, nil
+	return &Tx{handle: db.handle, tx: tx}, nil
 }
 
 // Stats returns connection-pool statistics if the backend exposes them (a
@@ -247,60 +247,60 @@ func (db *DB) Close() error {
 	return nil
 }
 
-// BoundTx is a transaction bound to its dialect + logger, so the front-ends
+// Tx is a transaction bound to its dialect + logger, so the front-ends
 // (which take a Session) work identically inside a transaction.
 //
-// A transaction runs on one connection, so a BoundTx, and anything derived from
+// A transaction runs on one connection, so a Tx, and anything derived from
 // it (a nested transaction, a query builder, a Repo, the rows of a query), is
 // for one goroutine at a time.
-type BoundTx struct {
+type Tx struct {
 	handle
-	tx Tx
+	tx BackendTx
 	// managed marks the transaction Transaction passes to its callback, which
 	// the callback must not end itself; nil otherwise.
 	managed *managedTx
 }
 
 // Dialect returns the transaction's dialect.
-func (t *BoundTx) Dialect() dialect.Dialect { return t.d }
+func (t *Tx) Dialect() dialect.Dialect { return t.d }
 
 // Logger returns the transaction's logger.
-func (t *BoundTx) Logger() *slog.Logger { return t.log }
+func (t *Tx) Logger() *slog.Logger { return t.log }
 
 // LogArgs reports whether bind-argument values are included in the
 // transaction's statement logs: the WithLogArgs setting of the DB it was
 // started from.
-func (t *BoundTx) LogArgs() bool { return t.logArgs }
+func (t *Tx) LogArgs() bool { return t.logArgs }
 
 // Query runs a query inside the transaction, under the same observers and
 // logging as the DB it was started from.
-func (t *BoundTx) Query(ctx context.Context, query string, args ...any) (Rows, error) {
+func (t *Tx) Query(ctx context.Context, query string, args ...any) (Rows, error) {
 	return t.query(ctx, t.tx, query, args)
 }
 
 // Exec runs a statement inside the transaction, under the same observers
 // and logging as the DB it was started from.
-func (t *BoundTx) Exec(ctx context.Context, query string, args ...any) (Result, error) {
+func (t *Tx) Exec(ctx context.Context, query string, args ...any) (Result, error) {
 	return t.exec(ctx, t.tx, query, args)
 }
 
 // Querier exposes the backend's transaction, for a type assertion on what it can do
-// beyond the Tx contract, as DB.Querier does for the backend.
-func (t *BoundTx) Querier() Querier { return t.tx }
+// beyond the BackendTx contract, as DB.Querier does for the backend.
+func (t *Tx) Querier() Querier { return t.tx }
 
 // Begin opens a nested transaction (a savepoint), uniform across backends.
-func (t *BoundTx) Begin(ctx context.Context) (*BoundTx, error) {
+func (t *Tx) Begin(ctx context.Context) (*Tx, error) {
 	inner, err := t.tx.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &BoundTx{handle: t.handle, tx: inner}, nil
+	return &Tx{handle: t.handle, tx: inner}, nil
 }
 
 // BeginTx opens a nested transaction as Begin does. A savepoint runs with the
 // isolation level and the access mode of the transaction it is in, so options
 // other than the zero TxOptions are an error that matches ErrUnsupported.
-func (t *BoundTx) BeginTx(ctx context.Context, opts TxOptions) (*BoundTx, error) {
+func (t *Tx) BeginTx(ctx context.Context, opts TxOptions) (*Tx, error) {
 	if opts != (TxOptions{}) {
 		return nil, unsupported.Mark(errors.New("liteorm: a nested transaction is a savepoint and takes no options: set them where the outermost transaction begins"))
 	}
@@ -310,7 +310,7 @@ func (t *BoundTx) BeginTx(ctx context.Context, opts TxOptions) (*BoundTx, error)
 // Commit commits the transaction (or releases the savepoint). On the transaction that
 // Transaction passes to its callback, and on one that other code began (see DB.WrapTx),
 // it does nothing but return an error that matches ErrManagedTransaction.
-func (t *BoundTx) Commit(ctx context.Context) error {
+func (t *Tx) Commit(ctx context.Context) error {
 	if t.managed != nil {
 		return t.managed.refuse()
 	}
@@ -320,7 +320,7 @@ func (t *BoundTx) Commit(ctx context.Context) error {
 // Rollback rolls back the transaction (or to the savepoint). On the transaction that
 // Transaction passes to its callback, and on one that other code began (see DB.WrapTx),
 // it does nothing but return an error that matches ErrManagedTransaction.
-func (t *BoundTx) Rollback(ctx context.Context) error {
+func (t *Tx) Rollback(ctx context.Context) error {
 	if t.managed != nil {
 		return t.managed.refuse()
 	}
@@ -330,5 +330,5 @@ func (t *BoundTx) Rollback(ctx context.Context) error {
 // Compile-time checks that the handles satisfy Session.
 var (
 	_ Session = (*DB)(nil)
-	_ Session = (*BoundTx)(nil)
+	_ Session = (*Tx)(nil)
 )

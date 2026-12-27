@@ -22,7 +22,7 @@ func TestRemote_TransactionLost(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			db := openRemoteFake(t)
-			err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+			err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 				if _, err := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (1)"); err != nil {
 					return err
 				}
@@ -60,7 +60,7 @@ func TestRemote_TransactionLost(t *testing.T) {
 func TestRemote_TransactionGoesOn(t *testing.T) {
 	ctx := context.Background()
 	db := openRemoteFake(t)
-	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		if _, err := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (NULL)"); !errors.Is(err, liteorm.ErrNotNull) {
 			t.Errorf("a NULL: %v, want ErrNotNull", err)
 		}

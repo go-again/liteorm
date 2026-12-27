@@ -116,7 +116,7 @@ func TestDatabaseAheadOfTheMigrations(t *testing.T) {
 			wantVersion(t, strict, 3, false)
 
 			// In the caller's transaction too.
-			if err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			if err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				_, err := nvNew(tx).Up(ctx, nvMigs(1, 2))
 				wantNewer(t, err, 3, "ends at 2")
 				_, err = nvNew(tx, migrate.WithNewerVersionAllowed()).Up(ctx, nvMigs(1, 2))

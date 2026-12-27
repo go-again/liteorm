@@ -40,9 +40,9 @@ func TestRemote_InvalidTextRefused(t *testing.T) {
 	p := &s
 	both := func(t *testing.T, check func(t *testing.T, sess liteorm.Transactor)) {
 		check(t, db)
-		if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+		if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 			check(t, tx)
-			return liteorm.Transaction(ctx, tx, func(tx *liteorm.BoundTx) error { check(t, tx); return nil })
+			return liteorm.Transaction(ctx, tx, func(tx *liteorm.Tx) error { check(t, tx); return nil })
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -100,7 +100,7 @@ func TestRemote_InvalidTextRefused(t *testing.T) {
 		}
 	}
 	read(local)
-	if err := liteorm.Transaction(ctx, local, func(tx *liteorm.BoundTx) error { read(tx); return nil }); err != nil {
+	if err := liteorm.Transaction(ctx, local, func(tx *liteorm.Tx) error { read(tx); return nil }); err != nil {
 		t.Fatal(err)
 	}
 }

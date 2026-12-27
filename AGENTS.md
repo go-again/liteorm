@@ -17,7 +17,7 @@ Supported Go: the **two most recent releases** (the pin lives in `go.mod`; never
 
 ## Architecture in one paragraph
 
-The **core module `liteorm.org` carries zero database drivers**. It defines lean contracts (`Querier`, `Rows`, `Result`, `Beginner`, `Tx`, `Session` in `querier.go`/`db.go`), demand-driven capability interfaces (`LastInsertIder`, `BulkInserter` with its `RowSource`, `StatsProvider`, `PoolSizer`, `ConnPinner` in `capability.go`; RETURNING/OUTPUT needs no interface, it is gated by the dialect's `Feature` bits), normalized error sentinels (`errors.go`), a `Dialect` contract with a `Feature` bitset (`dialect/`), an internal SQL generator (`internal/sqlgen`), a reflect-cached scanner (`internal/scan`), and the two front-ends (`query/`, `orm/`), plus `migrate/`, `codec/` and `log/`. Codegen (`gen/`) and each **backend are their own modules** (`dialect/sqlite`, `dialect/postgres`, `dialect/mysql`, `dialect/mssql`) that implements the core contracts and is wired in at `Open` time, so the core's dependency graph stays driver-free. A `go.work` ties the modules together for local development.
+The **core module `liteorm.org` carries zero database drivers**. It defines lean contracts (`Querier`, `Rows`, `Result`, `Beginner`, `BackendTx`, `Session` in `querier.go`/`db.go`), demand-driven capability interfaces (`LastInsertIder`, `BulkInserter` with its `RowSource`, `StatsProvider`, `PoolSizer`, `ConnPinner` in `capability.go`; RETURNING/OUTPUT needs no interface, it is gated by the dialect's `Feature` bits), normalized error sentinels (`errors.go`), a `Dialect` contract with a `Feature` bitset (`dialect/`), an internal SQL generator (`internal/sqlgen`), a reflect-cached scanner (`internal/scan`), and the two front-ends (`query/`, `orm/`), plus `migrate/`, `codec/` and `log/`. Codegen (`gen/`) and each **backend are their own modules** (`dialect/sqlite`, `dialect/postgres`, `dialect/mysql`, `dialect/mssql`) that implements the core contracts and is wired in at `Open` time, so the core's dependency graph stays driver-free. A `go.work` ties the modules together for local development.
 
 ## Repository layout
 
@@ -25,7 +25,7 @@ The **core module `liteorm.org` carries zero database drivers**. It defines lean
 
 ```
 querier.go        Querier / Rows / Result / Beginner / Tx / Session contracts
-db.go             *DB and *BoundTx (both are Session)
+db.go             *DB and *Tx (both are Session)
 row.go            Row and QueryRow
 capability.go     LastInsertIder / BulkInserter + RowSource / StatsProvider / PoolSizer / ConnPinner (demand-driven)
 errors.go         normalized error sentinels

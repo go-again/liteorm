@@ -137,7 +137,7 @@ func TestUserTypeCreatedLater(t *testing.T) {
 			case "pool":
 				err = work(db)
 			case "transaction":
-				err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { return work(tx) })
+				err = liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error { return work(tx) })
 			case "pinned":
 				err = db.RunPinned(ctx, func(db *liteorm.DB) error { return work(db) })
 			}

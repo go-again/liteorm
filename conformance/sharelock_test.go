@@ -108,7 +108,7 @@ func sharedLocksGrantUpdateLocks(t *testing.T, db *liteorm.DB) {
 		"ForUpdate": (*query.SelectBuilder[shareRow]).ForUpdate,
 	} {
 		t.Run(name, func(t *testing.T) {
-			begin := func() *liteorm.BoundTx {
+			begin := func() *liteorm.Tx {
 				tx, err := db.Begin(ctx)
 				if err != nil {
 					t.Fatal(err)
@@ -146,7 +146,7 @@ func sharedLocksGrantUpdateLocks(t *testing.T, db *liteorm.DB) {
 	}
 }
 
-func execTx(t *testing.T, tx *liteorm.BoundTx, stmt string) {
+func execTx(t *testing.T, tx *liteorm.Tx, stmt string) {
 	t.Helper()
 	if _, err := tx.Exec(context.Background(), stmt); err != nil {
 		t.Fatalf("%s: %v", stmt, err)
@@ -170,7 +170,7 @@ func TestRetryAfterConcurrentUpdate(t *testing.T) {
 			t.Cleanup(func() { _, _ = b.db.Exec(ctx, "DROP TABLE IF EXISTS share_rows") })
 			const increment = "UPDATE share_rows SET n = n + 1 WHERE id = 1"
 			attempts := 0
-			err := liteorm.TransactionRetry(ctx, b.db, liteorm.RetryPolicy{Max: 3}, func(tx *liteorm.BoundTx) error {
+			err := liteorm.TransactionRetry(ctx, b.db, liteorm.RetryPolicy{Max: 3}, func(tx *liteorm.Tx) error {
 				attempts++
 				if _, err := query.Select[shareRow](tx).All(ctx); err != nil {
 					return err

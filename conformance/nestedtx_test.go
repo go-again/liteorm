@@ -33,7 +33,7 @@ func TestTransactionInTransaction(t *testing.T) {
 			}
 			// add stores its names in one transaction, whatever it is called on.
 			add := func(ctx context.Context, on liteorm.Transactor, names ...string) (int64, error) {
-				return liteorm.TransactionValue(ctx, on, func(tx *liteorm.BoundTx) (int64, error) {
+				return liteorm.TransactionValue(ctx, on, func(tx *liteorm.Tx) (int64, error) {
 					var last int64
 					for _, n := range names {
 						r := ntRow{Name: n}
@@ -57,7 +57,7 @@ func TestTransactionInTransaction(t *testing.T) {
 			if _, err := add(ctx, b.db, "a", "b"); err != nil {
 				t.Fatal(err)
 			}
-			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				if id, err := add(ctx, tx, "c"); err != nil || id == 0 {
 					t.Errorf("nested: id %d, %v", id, err)
 				}
@@ -65,14 +65,14 @@ func TestTransactionInTransaction(t *testing.T) {
 					t.Errorf("a duplicate in the nested one: %v", err)
 				}
 				inner, cancel := context.WithCancel(ctx)
-				if err := liteorm.Transaction(inner, tx, func(sp *liteorm.BoundTx) error {
+				if err := liteorm.Transaction(inner, tx, func(sp *liteorm.Tx) error {
 					_, err := add(inner, sp, "e")
 					cancel()
 					return err
 				}); !errors.Is(err, context.Canceled) {
 					t.Errorf("a context that ended in the nested one: %v", err)
 				}
-				err := liteorm.Transaction(ctx, tx, func(*liteorm.BoundTx) error { return nil }, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable})
+				err := liteorm.Transaction(ctx, tx, func(*liteorm.Tx) error { return nil }, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable})
 				if !errors.Is(err, liteorm.ErrUnsupported) {
 					t.Errorf("an option on the nested one: %v", err)
 				}
@@ -88,7 +88,7 @@ func TestTransactionInTransaction(t *testing.T) {
 
 			// What a nested one stored goes with the enclosing transaction.
 			boom := errors.New("boom")
-			if err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			if err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				if _, err := add(ctx, tx, "g"); err != nil {
 					return err
 				}
@@ -110,7 +110,7 @@ func TestTransactionInTransaction(t *testing.T) {
 			if n, err := countAfter(b.db, "i"); err != nil || n != 5 {
 				t.Errorf("on the database: %d, %v", n, err)
 			}
-			if err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			if err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				if n, err := countAfter(tx, "j"); err != nil || n != 6 {
 					t.Errorf("on a transaction: %d, %v", n, err)
 				}
@@ -123,7 +123,7 @@ func TestTransactionInTransaction(t *testing.T) {
 			}
 
 			// SQL Server has no read-only transactions.
-			err = liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			err = liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				_, err := add(ctx, tx, "h")
 				return err
 			}, liteorm.TxOptions{ReadOnly: true})

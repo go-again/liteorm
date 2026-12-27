@@ -24,7 +24,7 @@ func TestTime_NamedZoneKeepsInstant(t *testing.T) {
 			return db.RunPinned(ctx, func(p *liteorm.DB) error { return fn(p) })
 		},
 		"transaction": func(db *liteorm.DB, fn func(q liteorm.Querier) error) error {
-			return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { return fn(tx) })
+			return liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error { return fn(tx) })
 		},
 	}
 	for name, run := range sessions {

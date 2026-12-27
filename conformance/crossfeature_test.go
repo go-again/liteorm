@@ -191,7 +191,7 @@ func TestBatchesOfAPage(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got []string
-		err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+		err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 			members := orm.NewRepo[xfMember](tx)
 			return members.Offset(1).Limit(5).FindInBatches(ctx, 2, func(ms []xfMember) error {
 				for i := range ms {

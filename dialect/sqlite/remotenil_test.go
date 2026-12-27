@@ -102,7 +102,7 @@ func TestRemote_NilBytesAreNull(t *testing.T) {
 			return query.NewRepo[remoteDoc](sess).Update(ctx, &d)
 		}},
 		{"transaction", func(sess liteorm.Session, d remoteDoc) error {
-			return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { return insert(tx, d) })
+			return liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error { return insert(tx, d) })
 		}},
 		{"pinned", func(_ liteorm.Session, d remoteDoc) error {
 			return db.RunPinned(ctx, func(p *liteorm.DB) error { return insert(p, d) })

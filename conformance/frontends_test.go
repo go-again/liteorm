@@ -270,7 +270,7 @@ func feRun[T any](t *testing.T, name string, b liveDB, c feCase[T]) {
 					}
 					err := error(nil)
 					if inTx {
-						err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { return run(tx) })
+						err = liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error { return run(tx) })
 					} else {
 						err = run(db)
 					}

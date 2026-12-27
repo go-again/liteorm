@@ -156,7 +156,7 @@ func ExampleOpen_transaction() {
 	_ = accounts.Create(ctx, &to)
 
 	transfer := func(amount int) error {
-		return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+		return liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 			repo := orm.NewRepo[Account](tx)
 			a, err := repo.Get(ctx, from.ID)
 			if err != nil {

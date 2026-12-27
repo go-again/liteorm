@@ -44,11 +44,11 @@ func (notBegunHereError) Is(target error) bool { return target == ErrManagedTran
 // one of db: its statements are run, logged, observed and scanned as those of db are. Use
 // the WrapTx function of the backend's package, which takes the driver's transaction and
 // is made of this one.
-func (db *DB) WrapTx(tx Tx) *BoundTx {
-	return &BoundTx{handle: db.handle, tx: tx, managed: &managedTx{err: errNotBegunHere}}
+func (db *DB) WrapTx(tx BackendTx) *Tx {
+	return &Tx{handle: db.handle, tx: tx, managed: &managedTx{err: errNotBegunHere}}
 }
 
-// Transactor is a Session that can begin a transaction: a *DB, or a *BoundTx, whose
+// Transactor is a Session that can begin a transaction: a *DB, or a *Tx, whose
 // nested transactions are savepoints. It is the parameter type of a function that runs
 // statements of its own and needs some of them to be one unit, whatever its caller
 // passes; Transaction and its siblings take one. A function that begins no transaction
@@ -59,20 +59,20 @@ type Transactor interface {
 	// DB.QueryRow).
 	QueryRow(ctx context.Context, query string, args ...any) *Row
 	// Begin starts a transaction with the default options.
-	Begin(ctx context.Context) (*BoundTx, error)
-	// BeginTx starts a transaction with opts. On a *BoundTx any option is an
+	Begin(ctx context.Context) (*Tx, error)
+	// BeginTx starts a transaction with opts. On a *Tx any option is an
 	// error.
-	BeginTx(ctx context.Context, opts TxOptions) (*BoundTx, error)
+	BeginTx(ctx context.Context, opts TxOptions) (*Tx, error)
 	// nested reports whether a transaction begun here is a savepoint.
 	nested() bool
 }
 
-func (*DB) nested() bool      { return false }
-func (*BoundTx) nested() bool { return true }
+func (*DB) nested() bool { return false }
+func (*Tx) nested() bool { return true }
 
 var (
 	_ Transactor = (*DB)(nil)
-	_ Transactor = (*BoundTx)(nil)
+	_ Transactor = (*Tx)(nil)
 )
 
 // Transaction runs fn inside a transaction: it begins one on db, calls fn with it, and
@@ -99,7 +99,7 @@ var (
 // whole transaction with it. When it has, the error matches ErrTransactionLost, and so
 // does that of every later statement on db.
 //
-//	err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+//	err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 //		if err := orm.NewRepo[Account](tx).Update(ctx, &from); err != nil {
 //			return err // rolls back
 //		}
@@ -107,14 +107,14 @@ var (
 //	})
 //
 // To get a value out of fn, use TransactionValue.
-func Transaction(ctx context.Context, db Transactor, fn func(tx *BoundTx) error, opts ...TxOptions) error {
+func Transaction(ctx context.Context, db Transactor, fn func(tx *Tx) error, opts ...TxOptions) error {
 	_, err := TransactionValue(ctx, db, noValue(fn), opts...)
 	return err
 }
 
 // noValue is fn as the function of a Value form, with nothing to return.
-func noValue(fn func(tx *BoundTx) error) func(tx *BoundTx) (struct{}, error) {
-	return func(tx *BoundTx) (struct{}, error) { return struct{}{}, fn(tx) }
+func noValue(fn func(tx *Tx) error) func(tx *Tx) (struct{}, error) {
+	return func(tx *Tx) (struct{}, error) { return struct{}{}, fn(tx) }
 }
 
 // TransactionValue is Transaction for a function that returns a value: it
@@ -123,19 +123,19 @@ func noValue(fn func(tx *BoundTx) error) func(tx *BoundTx) (struct{}, error) {
 // commit does, the value is the zero R whatever fn returned, since what it
 // describes was rolled back.
 //
-//	order, err := liteorm.TransactionValue(ctx, db, func(tx *liteorm.BoundTx) (Order, error) {
+//	order, err := liteorm.TransactionValue(ctx, db, func(tx *liteorm.Tx) (Order, error) {
 //		o := Order{CustomerID: id}
 //		if err := orm.NewRepo[Order](tx).Create(ctx, &o); err != nil {
 //			return o, err // rolls back; the caller gets a zero Order
 //		}
 //		return o, reserveStock(ctx, tx, o)
 //	})
-func TransactionValue[R any](ctx context.Context, db Transactor, fn func(tx *BoundTx) (R, error), opts ...TxOptions) (R, error) {
+func TransactionValue[R any](ctx context.Context, db Transactor, fn func(tx *Tx) (R, error), opts ...TxOptions) (R, error) {
 	var zero R
 	if len(opts) > 1 {
 		return zero, fmt.Errorf("liteorm: a transaction takes one TxOptions, not %d", len(opts))
 	}
-	var own *BoundTx
+	var own *Tx
 	var err error
 	if len(opts) == 1 {
 		own, err = db.BeginTx(ctx, opts[0])
@@ -147,7 +147,7 @@ func TransactionValue[R any](ctx context.Context, db Transactor, fn func(tx *Bou
 	}
 	nested := db.nested()
 	managed := &managedTx{err: ErrManagedTransaction}
-	tx := &BoundTx{handle: own.handle, tx: own.tx, managed: managed}
+	tx := &Tx{handle: own.handle, tx: own.tx, managed: managed}
 	// fn may leave without returning: a panic, or runtime.Goexit (t.FailNow in a
 	// test). The deferred rollback covers both, so the transaction and its
 	// connection are never held past this call; a panic keeps unwinding.
@@ -189,7 +189,7 @@ func TransactionValue[R any](ctx context.Context, db Transactor, fn func(tx *Bou
 // abandon rolls t back. A savepoint is rolled back by a statement, which must run
 // even when ctx has ended: what is left of the savepoint would be committed with
 // the enclosing transaction.
-func (t *BoundTx) abandon(ctx context.Context, nested bool) error {
+func (t *Tx) abandon(ctx context.Context, nested bool) error {
 	if nested {
 		ctx = context.WithoutCancel(ctx)
 	}
@@ -222,7 +222,7 @@ type RetryPolicy struct {
 // returned whatever p allows. An error worth a retry concerns the whole transaction,
 // which the database may have ended with it, so only the function that began that one
 // can run it again.
-func TransactionRetry(ctx context.Context, db Transactor, p RetryPolicy, fn func(tx *BoundTx) error, opts ...TxOptions) error {
+func TransactionRetry(ctx context.Context, db Transactor, p RetryPolicy, fn func(tx *Tx) error, opts ...TxOptions) error {
 	_, err := TransactionRetryValue(ctx, db, p, noValue(fn), opts...)
 	return err
 }
@@ -230,7 +230,7 @@ func TransactionRetry(ctx context.Context, db Transactor, p RetryPolicy, fn func
 // TransactionRetryValue is TransactionRetry for a function that returns a value:
 // it returns the value of the attempt that committed, or the zero R with an
 // error.
-func TransactionRetryValue[R any](ctx context.Context, db Transactor, p RetryPolicy, fn func(tx *BoundTx) (R, error), opts ...TxOptions) (R, error) {
+func TransactionRetryValue[R any](ctx context.Context, db Transactor, p RetryPolicy, fn func(tx *Tx) (R, error), opts ...TxOptions) (R, error) {
 	attempts := p.Max
 	if attempts <= 0 || db.nested() {
 		attempts = 1

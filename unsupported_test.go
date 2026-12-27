@@ -32,7 +32,7 @@ func TestErrUnsupported(t *testing.T) {
 		{"Ping", db.Ping(ctx), "liteorm: backend cannot ping its database"},
 		{"Begin", beginErr, "liteorm: backend does not support transactions"},
 		{"BeginTx", beginTxErr, "liteorm: backend does not support transactions"},
-		{"Transaction", Transaction(ctx, db, func(*BoundTx) error { return nil }), "liteorm: backend does not support transactions"},
+		{"Transaction", Transaction(ctx, db, func(*Tx) error { return nil }), "liteorm: backend does not support transactions"},
 		{"RunPinned", db.RunPinned(ctx, func(*DB) error { return nil }), "liteorm: backend cannot pin a connection"},
 		{"ExplainPlan", planErr, "liteorm: query plans are not supported by the sqlite dialect"},
 	} {

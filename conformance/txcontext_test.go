@@ -52,9 +52,9 @@ func seedCtxRows(t *testing.T, db *liteorm.DB) *orm.Repo[ctxRow] {
 // TestWriteAfterCanceledTransaction: once Rollback or Commit of a transaction whose context
 // ended has returned, a write on the same pinned connection is not part of it.
 func TestWriteAfterCanceledTransaction(t *testing.T) {
-	ends := map[string]func(ctx context.Context, tx *liteorm.BoundTx) error{
-		"rollback": func(ctx context.Context, tx *liteorm.BoundTx) error { return tx.Rollback(ctx) },
-		"commit":   func(ctx context.Context, tx *liteorm.BoundTx) error { return tx.Commit(ctx) },
+	ends := map[string]func(ctx context.Context, tx *liteorm.Tx) error{
+		"rollback": func(ctx context.Context, tx *liteorm.Tx) error { return tx.Rollback(ctx) },
+		"commit":   func(ctx context.Context, tx *liteorm.Tx) error { return tx.Commit(ctx) },
 	}
 	for _, b := range liveBackends(t) {
 		t.Run(string(b.id), func(t *testing.T) {
@@ -62,7 +62,7 @@ func TestWriteAfterCanceledTransaction(t *testing.T) {
 			repo := seedCtxRows(t, b.db)
 			// after runs a transaction that among leaves in some state, ends its context and
 			// then the transaction, and writes on the handle.
-			after := func(t *testing.T, end func(context.Context, *liteorm.BoundTx) error, among func(p *liteorm.DB, tx *liteorm.BoundTx) (undo func())) {
+			after := func(t *testing.T, end func(context.Context, *liteorm.Tx) error, among func(p *liteorm.DB, tx *liteorm.Tx) (undo func())) {
 				t.Helper()
 				var stored error
 				if err := b.db.RunPinned(ctx, func(p *liteorm.DB) error {
@@ -100,7 +100,7 @@ func TestWriteAfterCanceledTransaction(t *testing.T) {
 			}
 			for name, end := range ends {
 				t.Run(name+" while a row is scanned", func(t *testing.T) {
-					after(t, end, func(_ *liteorm.DB, tx *liteorm.BoundTx) func() {
+					after(t, end, func(_ *liteorm.DB, tx *liteorm.Tx) func() {
 						rows, err := tx.Query(ctx, "SELECT id FROM ctx_rows")
 						if err != nil || !rows.Next() {
 							t.Fatal(err)
@@ -113,7 +113,7 @@ func TestWriteAfterCanceledTransaction(t *testing.T) {
 				})
 				t.Run(name+" among rows of the handle", func(t *testing.T) {
 					for range 40 {
-						after(t, end, func(p *liteorm.DB, _ *liteorm.BoundTx) func() {
+						after(t, end, func(p *liteorm.DB, _ *liteorm.Tx) func() {
 							rows, err := p.Query(ctx, "SELECT id FROM ctx_rows")
 							if err != nil {
 								return func() {} // the transaction has rows open

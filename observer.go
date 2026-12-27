@@ -94,7 +94,7 @@ type Observer interface {
 	AfterQuery(ctx context.Context, ev *QueryEvent)
 }
 
-// stmtObs is the per-handle observability config shared by *DB and *BoundTx: the
+// stmtObs is the per-handle observability config shared by *DB and *Tx: the
 // registered observers plus the built-in slog logging, which consumes the same
 // event last.
 type stmtObs struct {

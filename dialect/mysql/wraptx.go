@@ -27,7 +27,7 @@ var errWrapTx = errors.New("mysql: WrapTx takes a *liteorm.DB that this package 
 // update that changes nothing is taken for one that found no row.
 //
 // It is an error when db is a database of another backend, or a pinned connection.
-func WrapTx(db *liteorm.DB, tx *sql.Tx) (*liteorm.BoundTx, error) {
+func WrapTx(db *liteorm.DB, tx *sql.Tx) (*liteorm.Tx, error) {
 	if db == nil || tx == nil {
 		return nil, errWrapTx
 	}

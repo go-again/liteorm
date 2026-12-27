@@ -29,4 +29,4 @@ func (db *DB) StrictScan() bool { return db.strictScan }
 
 // StrictScan reports the WithStrictScan setting of the DB the transaction was
 // started from.
-func (t *BoundTx) StrictScan() bool { return t.strictScan }
+func (t *Tx) StrictScan() bool { return t.strictScan }

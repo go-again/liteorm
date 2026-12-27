@@ -65,7 +65,7 @@ func optLockTable(t *testing.T, db *liteorm.DB, names ...string) {
 
 // addOne reads a row under a lock and stores what follows from it.
 func addOne(ctx context.Context, db liteorm.Transactor, name string) error {
-	return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	return liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		row, err := query.Select[optLockRow](tx).Filter(query.Col[string]("name").Eq(name)).ForUpdate().First(ctx)
 		if err != nil {
 			return err
@@ -91,7 +91,7 @@ func TestOptionalRowLocks(t *testing.T) {
 				wg.Go(func() {
 					for range each {
 						// InnoDB may refuse one of several waiters as a deadlock or a changed row.
-						if err := liteorm.TransactionRetry(ctx, b.db, liteorm.RetryPolicy{Max: 20}, func(tx *liteorm.BoundTx) error {
+						if err := liteorm.TransactionRetry(ctx, b.db, liteorm.RetryPolicy{Max: 20}, func(tx *liteorm.Tx) error {
 							return addOne(ctx, tx, "n")
 						}); err != nil {
 							t.Error(err)
@@ -109,14 +109,14 @@ func TestOptionalRowLocks(t *testing.T) {
 			// In a transaction, a savepoint and through a scope of orm.
 			scope := func(q *query.SelectBuilder[optLockRow]) *query.SelectBuilder[optLockRow] { return q.ForUpdate() }
 			log.take()
-			if err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			if err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				if _, err := query.Select[optLockRow](tx).ForShare().All(ctx); err != nil {
 					return err
 				}
 				if ok, err := query.Select[optLockRow](tx).ForUpdate().Exists(ctx); err != nil || !ok {
 					t.Errorf("Exists: %v, %v", ok, err)
 				}
-				return liteorm.Transaction(ctx, tx, func(sp *liteorm.BoundTx) error {
+				return liteorm.Transaction(ctx, tx, func(sp *liteorm.Tx) error {
 					_, err := orm.NewRepo[optLockRow](sp).Scopes(scope).Get(ctx, "n")
 					return err
 				})
@@ -205,7 +205,7 @@ func TestOptionalRowLocksSQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = deferred.Close() })
-	err = liteorm.Transaction(ctx, deferred, func(tx *liteorm.BoundTx) error {
+	err = liteorm.Transaction(ctx, deferred, func(tx *liteorm.Tx) error {
 		row, err := query.Select[optLockRow](tx).Filter(query.Col[string]("name").Eq("a")).ForUpdate().First(ctx)
 		if err != nil {
 			return err

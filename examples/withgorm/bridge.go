@@ -31,7 +31,7 @@ func openGORM(db *liteorm.DB) (*gorm.DB, error) {
 }
 
 // lite returns the transaction that tx is in as one of db.
-func lite(db *liteorm.DB, tx *gorm.DB) (*liteorm.BoundTx, error) {
+func lite(db *liteorm.DB, tx *gorm.DB) (*liteorm.Tx, error) {
 	switch conn := tx.Statement.ConnPool.(type) {
 	case *sql.Tx:
 		return sqlite.WrapTx(db, conn)

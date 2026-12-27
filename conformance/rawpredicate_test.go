@@ -77,7 +77,7 @@ func TestRawPredicate(t *testing.T) {
 			if err != nil || len(rows) != 2 || rows[0].ID != "a" || rows[1].ID != "b" {
 				t.Fatalf("select: %v, %v", rows, err)
 			}
-			err = liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			err = liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				n, err := query.Update[rawSession](tx).Set(query.Col[string]("kind").To("ended")).
 					Filter(inSession, query.Col[bool]("offline").Eq(true)).Exec(ctx)
 				if err != nil || n != 1 {

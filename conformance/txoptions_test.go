@@ -93,7 +93,7 @@ func TestTxOptionsAllBackends(t *testing.T) {
 }
 
 // showSetting reads a Postgres run-time setting inside tx.
-func showSetting(t *testing.T, tx *liteorm.BoundTx, name string) string {
+func showSetting(t *testing.T, tx *liteorm.Tx, name string) string {
 	t.Helper()
 	rows, err := tx.Query(context.Background(), "SHOW "+name)
 	if err != nil {

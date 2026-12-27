@@ -168,7 +168,7 @@ func TestRelatedAfterFind(t *testing.T) {
 
 			// In a transaction the hook runs in it, and the rows given run no hook again.
 			teams = read()
-			must(liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			must(liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				return orm.NewPreloader[afTeam](tx).With("Lead.Pets").With("Rooms").Load(ctx, teams)
 			}))
 			ran("Preloader", "pet rex", "person ann")

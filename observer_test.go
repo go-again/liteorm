@@ -27,8 +27,8 @@ func (c *recConn) Query(context.Context, string, ...any) (Rows, error) { return 
 func (c *recConn) Exec(context.Context, string, ...any) (Result, error) {
 	return fakeResult{n: c.rows}, c.err
 }
-func (c *recConn) Begin(ctx context.Context) (Tx, error) { return c.BeginTx(ctx, TxOptions{}) }
-func (c *recConn) BeginTx(context.Context, TxOptions) (Tx, error) {
+func (c *recConn) Begin(ctx context.Context) (BackendTx, error) { return c.BeginTx(ctx, TxOptions{}) }
+func (c *recConn) BeginTx(context.Context, TxOptions) (BackendTx, error) {
 	return recTx{c}, nil
 }
 
@@ -38,7 +38,7 @@ func (t recTx) Query(context.Context, string, ...any) (Rows, error) { return nil
 func (t recTx) Exec(context.Context, string, ...any) (Result, error) {
 	return fakeResult{n: t.c.rows}, t.c.err
 }
-func (t recTx) Begin(context.Context) (Tx, error) { return t, nil }
+func (t recTx) Begin(context.Context) (BackendTx, error) { return t, nil }
 func (t recTx) Commit(context.Context) error {
 	t.c.committed++
 	if t.c.committed <= t.c.commitFailsFor {

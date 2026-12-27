@@ -71,7 +71,7 @@ func TestRemote_ReadOnlyTxRefused(t *testing.T) {
 	defer func() { _ = sc.Close() }()
 	refused("WrapConn", sqlite.WrapConn(sc))
 
-	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		_, err := tx.Exec(ctx, "INSERT INTO ro (n) VALUES (1)")
 		return err
 	}); err != nil {

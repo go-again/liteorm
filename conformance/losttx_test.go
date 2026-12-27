@@ -37,7 +37,7 @@ func lostNames(t *testing.T, db *liteorm.DB) []string {
 
 // lostEnd makes the database end the transaction of tx itself, as something does on each
 // backend, and returns the error of the statement that did.
-func lostEnd(ctx context.Context, t *testing.T, id conformance.BackendID, tx *liteorm.BoundTx) error {
+func lostEnd(ctx context.Context, t *testing.T, id conformance.BackendID, tx *liteorm.Tx) error {
 	t.Helper()
 	exec := func(ctx context.Context, stmt string) error {
 		_, err := tx.Exec(ctx, stmt)
@@ -74,13 +74,13 @@ func TestTransactionLost(t *testing.T) {
 				t.Fatal(err)
 			}
 			var cause error
-			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				if err := lostAdd(ctx, tx, "before"); err != nil {
 					return err
 				}
 				boom := errors.New("boom")
-				err := liteorm.Transaction(ctx, tx, func(mid *liteorm.BoundTx) error {
-					err := liteorm.Transaction(ctx, mid, func(sp *liteorm.BoundTx) error {
+				err := liteorm.Transaction(ctx, tx, func(mid *liteorm.Tx) error {
+					err := liteorm.Transaction(ctx, mid, func(sp *liteorm.Tx) error {
 						cause = lostEnd(ctx, t, b.id, sp)
 						return boom
 					})
@@ -120,7 +120,7 @@ func TestTransactionLost(t *testing.T) {
 				t.Errorf("stored %v, want %v", got, want)
 			}
 			// The connection is fit for the next one.
-			if err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error { return lostAdd(ctx, tx, "next") }); err != nil {
+			if err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error { return lostAdd(ctx, tx, "next") }); err != nil {
 				t.Errorf("the next transaction: %v", err)
 			}
 		})
@@ -138,7 +138,7 @@ func TestTransactionKept(t *testing.T) {
 			if err := orm.AutoMigrate[lostRow](ctx, b.db); err != nil {
 				t.Fatal(err)
 			}
-			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				if err := lostAdd(ctx, tx, "before"); err != nil {
 					return err
 				}
@@ -212,13 +212,13 @@ func TestTransactionLostByDeadlock(t *testing.T) {
 				}
 			}
 			done := make(chan error, 1)
-			err = liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			err = liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				if err := change(tx, "a"); err != nil {
 					return err
 				}
 				go func() { done <- change(other, "a") }()
 				time.Sleep(200 * time.Millisecond) // until it waits
-				err := liteorm.Transaction(ctx, tx, func(sp *liteorm.BoundTx) error { return change(sp, "b") })
+				err := liteorm.Transaction(ctx, tx, func(sp *liteorm.Tx) error { return change(sp, "b") })
 				if !errors.Is(err, liteorm.ErrDeadlock) || !errors.Is(err, liteorm.ErrTransactionLost) {
 					t.Errorf("the nested transaction: %v, want ErrDeadlock and ErrTransactionLost", err)
 				}
@@ -260,13 +260,13 @@ func TestTransactionLostByClosedConnection(t *testing.T) {
 		if own[b.id] == "" {
 			continue // SQLite runs in the process
 		}
-		canceled := func(tx *liteorm.BoundTx) error {
+		canceled := func(tx *liteorm.Tx) error {
 			short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 			defer cancel()
 			_, err := tx.Exec(short, slow[b.id])
 			return err
 		}
-		killed := func(tx *liteorm.BoundTx) error {
+		killed := func(tx *liteorm.Tx) error {
 			var id int64
 			rows, err := tx.Query(ctx, own[b.id])
 			if err != nil {
@@ -290,7 +290,7 @@ func TestTransactionLostByClosedConnection(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 			return lostAdd(ctx, tx, "nested")
 		}
-		for name, end := range map[string]func(*liteorm.BoundTx) error{"canceled": canceled, "killed": killed} {
+		for name, end := range map[string]func(*liteorm.Tx) error{"canceled": canceled, "killed": killed} {
 			if name == "canceled" && slow[b.id] == "" {
 				continue // the driver keeps the connection
 			}
@@ -311,7 +311,7 @@ func TestTransactionLostByClosedConnection(t *testing.T) {
 							t.Errorf("%s: %v; want the context's error too", what, err)
 						}
 					}
-					err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+					err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 						if err := lostAdd(ctx, tx, "before"); err != nil {
 							return err
 						}
@@ -320,7 +320,7 @@ func TestTransactionLostByClosedConnection(t *testing.T) {
 								t.Fatal("the statement went through")
 							}
 						}
-						err := liteorm.Transaction(ctx, tx, func(sp *liteorm.BoundTx) error {
+						err := liteorm.Transaction(ctx, tx, func(sp *liteorm.Tx) error {
 							if cause = end(sp); cause == nil {
 								t.Error("the statement went through")
 							}

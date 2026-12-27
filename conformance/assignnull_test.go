@@ -63,7 +63,7 @@ func TestAssignNullToPlainField(t *testing.T) {
 				t.Fatal(err)
 			}
 			nulls(1, "update")
-			if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+			if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 				_, err := query.Update[anUser](tx).Set(toNull...).Filter(query.Col[int64]("id").Eq(made[1].ID)).Exec(ctx)
 				return err
 			}); err != nil {

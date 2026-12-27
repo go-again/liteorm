@@ -41,17 +41,17 @@ type otherTx struct {
 	exec             func(q string) error
 	commit, rollback func() error
 	// wrap gives the transaction to LiteORM.
-	wrap func() (*liteorm.BoundTx, error)
+	wrap func() (*liteorm.Tx, error)
 }
 
 func sqlOtherTx(ctx context.Context, b liveDB, tx *sql.Tx) otherTx {
-	wrap := map[conformance.BackendID]func(*liteorm.DB, *sql.Tx) (*liteorm.BoundTx, error){
+	wrap := map[conformance.BackendID]func(*liteorm.DB, *sql.Tx) (*liteorm.Tx, error){
 		conformance.BackendSQLite: sqlite.WrapTx, conformance.BackendMySQL: mysql.WrapTx, conformance.BackendMariaDB: mysql.WrapTx, conformance.BackendMSSQL: mssql.WrapTx,
 	}[b.id]
 	return otherTx{
 		exec:   func(q string) error { _, err := tx.ExecContext(ctx, q); return err },
 		commit: tx.Commit, rollback: tx.Rollback,
-		wrap: func() (*liteorm.BoundTx, error) { return wrap(b.db, tx) },
+		wrap: func() (*liteorm.Tx, error) { return wrap(b.db, tx) },
 	}
 }
 
@@ -67,7 +67,7 @@ func beginOther(ctx context.Context, t *testing.T, b liveDB) otherTx {
 			exec:     func(q string) error { _, err := tx.Exec(ctx, q); return err },
 			commit:   func() error { return tx.Commit(ctx) },
 			rollback: func() error { return tx.Rollback(ctx) },
-			wrap:     func() (*liteorm.BoundTx, error) { return postgres.WrapTx(b.db, tx) },
+			wrap:     func() (*liteorm.Tx, error) { return postgres.WrapTx(b.db, tx) },
 		}
 	}
 	var pool *sql.DB
@@ -91,7 +91,7 @@ func lend(ctx context.Context, t *testing.T, b liveDB, sess liteorm.Session) oth
 			exec:     func(q string) error { _, err := tx.Exec(ctx, q); return err },
 			commit:   func() error { return tx.Commit(ctx) },
 			rollback: func() error { return tx.Rollback(ctx) },
-			wrap:     func() (*liteorm.BoundTx, error) { return postgres.WrapTx(b.db, tx) },
+			wrap:     func() (*liteorm.Tx, error) { return postgres.WrapTx(b.db, tx) },
 		}
 	}
 	tx, ok := sqlTxOf(sess)
@@ -101,7 +101,7 @@ func lend(ctx context.Context, t *testing.T, b liveDB, sess liteorm.Session) oth
 	return sqlOtherTx(ctx, b, tx)
 }
 
-func mustWrap(t *testing.T, o otherTx) *liteorm.BoundTx {
+func mustWrap(t *testing.T, o otherTx) *liteorm.Tx {
 	t.Helper()
 	tx, err := o.wrap()
 	if err != nil {
@@ -113,7 +113,7 @@ func mustWrap(t *testing.T, o otherTx) *liteorm.BoundTx {
 // addUsers is a function that needs its statements to be one unit, and works in whatever
 // its caller has.
 func addUsers(ctx context.Context, db liteorm.Transactor, names ...string) error {
-	return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	return liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		for _, name := range names {
 			if err := orm.NewRepo[wtUser](tx).Create(ctx, &wtUser{Name: name}); err != nil {
 				return err
@@ -217,7 +217,7 @@ func TestWrapTx(t *testing.T) {
 		// The other side ends it in the middle of LiteORM's work.
 		for name, end := range map[string]func(otherTx) error{"committed": func(o otherTx) error { return o.commit() }, "rolled back": func(o otherTx) error { return o.rollback() }} {
 			o := beginOther(ctx, t, b)
-			err := liteorm.Transaction(ctx, mustWrap(t, o), func(*liteorm.BoundTx) error { return end(o) })
+			err := liteorm.Transaction(ctx, mustWrap(t, o), func(*liteorm.Tx) error { return end(o) })
 			if !errors.Is(err, sql.ErrTxDone) || errors.Is(err, liteorm.ErrTransactionLost) {
 				t.Errorf("%s in a nested transaction: %v", name, err)
 			}
@@ -235,14 +235,14 @@ func TestLendTx(t *testing.T) {
 		if _, ok := sqlTxOf(b.db); ok {
 			t.Error("a DB has a *sql.Tx")
 		}
-		add := func(tx *liteorm.BoundTx) error { return lend(ctx, t, b, tx).exec(addRaw) }
+		add := func(tx *liteorm.Tx) error { return lend(ctx, t, b, tx).exec(addRaw) }
 		inTx := func(db *liteorm.DB, opts ...liteorm.TxOptions) error {
 			return liteorm.Transaction(ctx, db, add, opts...)
 		}
 		for kind, run := range map[string]func() error{
 			"a transaction": func() error { return inTx(b.db) },
 			"a savepoint": func() error {
-				return liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error { return liteorm.Transaction(ctx, tx, add) })
+				return liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error { return liteorm.Transaction(ctx, tx, add) })
 			},
 			"an isolation level": func() error { return inTx(b.db, liteorm.TxOptions{IsoLevel: liteorm.IsoSerializable}) },
 			"a pinned connection": func() error {
@@ -266,7 +266,7 @@ func TestLendTx(t *testing.T) {
 		}
 
 		// Each backend's function knows its own transactions only.
-		err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+		err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 			_, pg := postgres.Tx(tx)
 			_, lite := sqlite.SQLTx(tx)
 			_, my := mysql.SQLTx(tx)
@@ -281,7 +281,7 @@ func TestLendTx(t *testing.T) {
 			t.Error(err)
 		}
 		// Code that ends a transaction it was lent is reported.
-		err = liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error { return lend(ctx, t, b, tx).commit() })
+		err = liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error { return lend(ctx, t, b, tx).commit() })
 		if !errors.Is(err, sql.ErrTxDone) {
 			t.Errorf("the other code committed: %v", err)
 		}
@@ -301,10 +301,10 @@ func TestLendAndWrapAgain(t *testing.T) {
 		ctx := t.Context()
 		// again calls inner with a second handle on the transaction of tx, as code between
 		// the two does that knows only the driver's.
-		again := func(tx *liteorm.BoundTx, inner func(*liteorm.BoundTx) error) error {
+		again := func(tx *liteorm.Tx, inner func(*liteorm.Tx) error) error {
 			return liteorm.Transaction(ctx, mustWrap(t, lend(ctx, t, b, tx)), inner)
 		}
-		create := func(tx *liteorm.BoundTx, name string) error {
+		create := func(tx *liteorm.Tx, name string) error {
 			return orm.NewRepo[wtUser](tx).Create(ctx, &wtUser{Name: name})
 		}
 		for _, c := range []struct {
@@ -317,15 +317,15 @@ func TestLendAndWrapAgain(t *testing.T) {
 			{"the outer one is undone", undo, nil, []string{"first", "last"}},
 			{"both are undone", undo, undo, []string{"first", "last"}},
 		} {
-			work := func(tx *liteorm.BoundTx) error {
+			work := func(tx *liteorm.Tx) error {
 				if err := create(tx, "first"); err != nil {
 					return err
 				}
-				err := liteorm.Transaction(ctx, tx, func(tx *liteorm.BoundTx) error {
+				err := liteorm.Transaction(ctx, tx, func(tx *liteorm.Tx) error {
 					if err := create(tx, "outer"); err != nil {
 						return err
 					}
-					if err := again(tx, func(tx *liteorm.BoundTx) error { return errors.Join(create(tx, "inner"), c.inner) }); !sameError(err, c.inner) {
+					if err := again(tx, func(tx *liteorm.Tx) error { return errors.Join(create(tx, "inner"), c.inner) }); !sameError(err, c.inner) {
 						t.Errorf("%s: the inner one: %v, want %v", c.name, err, c.inner)
 					}
 					return c.outer
@@ -371,9 +371,9 @@ func TestWrapTxRefuses(t *testing.T) {
 	wrapBackends(t, func(t *testing.T, b liveDB, _ func(liteorm.Session) []string) {
 		o := beginOther(ctx, t, b)
 		defer func() { _ = o.rollback() }()
-		for name, wrap := range map[string]func(*liteorm.DB, *sql.Tx) (*liteorm.BoundTx, error){
+		for name, wrap := range map[string]func(*liteorm.DB, *sql.Tx) (*liteorm.Tx, error){
 			"sqlite": sqlite.WrapTx, "mysql": mysql.WrapTx, "mssql": mssql.WrapTx,
-			"postgres": func(db *liteorm.DB, _ *sql.Tx) (*liteorm.BoundTx, error) { return postgres.WrapTx(db, nil) },
+			"postgres": func(db *liteorm.DB, _ *sql.Tx) (*liteorm.Tx, error) { return postgres.WrapTx(db, nil) },
 		} {
 			if _, err := wrap(b.db, nil); err == nil {
 				t.Errorf("%s takes no transaction", name)

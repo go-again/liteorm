@@ -210,7 +210,7 @@ func TestMigrateDownRollsBack(t *testing.T) {
 	}
 }
 
-// TestMigrateCallerOwnedTx: a Migrator on a *liteorm.BoundTx runs inline and
+// TestMigrateCallerOwnedTx: a Migrator on a *liteorm.Tx runs inline and
 // leaves commit/rollback to the caller.
 func TestMigrateCallerOwnedTx(t *testing.T) {
 	ctx := context.Background()

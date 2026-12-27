@@ -21,11 +21,11 @@ func TestTransactionCallbackCannotEndIt(t *testing.T) {
 				_, err := s.Exec(ctx, fmt.Sprintf("INSERT INTO qp_items (id, name, grp) VALUES (%d, 'n', 9)", id))
 				return err
 			}
-			for name, end := range map[string]func(tx *liteorm.BoundTx) error{
-				"Commit":   func(tx *liteorm.BoundTx) error { return tx.Commit(ctx) },
-				"Rollback": func(tx *liteorm.BoundTx) error { return tx.Rollback(ctx) },
+			for name, end := range map[string]func(tx *liteorm.Tx) error{
+				"Commit":   func(tx *liteorm.Tx) error { return tx.Commit(ctx) },
+				"Rollback": func(tx *liteorm.Tx) error { return tx.Rollback(ctx) },
 			} {
-				err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+				err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 					if err := insert(tx, 10); err != nil {
 						return err
 					}
@@ -39,7 +39,7 @@ func TestTransactionCallbackCannotEndIt(t *testing.T) {
 					t.Errorf("%s in the callback left %d rows, want 5", name, n)
 				}
 			}
-			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error {
+			err := liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error {
 				sp, err := tx.Begin(ctx)
 				if err != nil {
 					return err
@@ -65,8 +65,8 @@ func TestTransactionValueAllBackends(t *testing.T) {
 		t.Run(string(b.id), func(t *testing.T) {
 			setupQPItems(t, b)
 			failed := errors.New("failed")
-			insert := func(id int, end error) func(tx *liteorm.BoundTx) (int, error) {
-				return func(tx *liteorm.BoundTx) (int, error) {
+			insert := func(id int, end error) func(tx *liteorm.Tx) (int, error) {
+				return func(tx *liteorm.Tx) (int, error) {
 					if _, err := tx.Exec(ctx, fmt.Sprintf("INSERT INTO qp_items (id, name, grp) VALUES (%d, 'n', 9)", id)); err != nil {
 						return 0, err
 					}

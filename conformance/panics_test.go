@@ -139,7 +139,7 @@ func TestScanPanics(t *testing.T) {
 						for where, run := range map[string]func() error{
 							"the handle": func() error { return read(b.db) },
 							"a transaction": func() error {
-								return liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error { return read(tx) })
+								return liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error { return read(tx) })
 							},
 							"a pinned one": func() error { return b.db.RunPinned(ctx, func(db *liteorm.DB) error { return read(db) }) },
 						} {
@@ -245,7 +245,7 @@ func TestValuerPanics(t *testing.T) {
 					for where, on := range map[string]func() error{
 						"the handle": func() error { return run(b.db) },
 						"a transaction": func() error {
-							return liteorm.Transaction(ctx, b.db, func(tx *liteorm.BoundTx) error { return run(tx) })
+							return liteorm.Transaction(ctx, b.db, func(tx *liteorm.Tx) error { return run(tx) })
 						},
 						"a pinned one": func() error { return b.db.RunPinned(ctx, func(db *liteorm.DB) error { return run(db) }) },
 					} {

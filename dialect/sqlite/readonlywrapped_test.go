@@ -108,7 +108,7 @@ func TestReadOnlyTxNeedsQueryOnly(t *testing.T) {
 	if _, err := db.BeginTx(ctx, liteorm.TxOptions{ReadOnly: true}); !errors.Is(err, liteorm.ErrUnsupported) || !strings.Contains(err.Error(), "query_only") {
 		t.Errorf("BeginTx gave %v, want ErrUnsupported about query_only", err)
 	}
-	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+	if err := liteorm.Transaction(ctx, db, func(tx *liteorm.Tx) error {
 		_, err := tx.Exec(ctx, "CREATE TABLE t (n INTEGER)")
 		return err
 	}); err != nil {
