@@ -70,7 +70,7 @@ jobs:
           done
 
   # Static analysis — the same checks as `just lint` (gofmt, go vet,
-  # golangci-lint v2, modernize, go.mod tidiness, licence copies), so CI and
+  # golangci-lint v2, modernize, go.mod tidiness, license copies), so CI and
   # local lint stay identical. Tool versions are pinned so the gate only
   # changes with the repository.
   lint:
@@ -130,7 +130,7 @@ jobs:
       - name: go.mod tidy
         shell: bash
         run: bash dev/tidy.sh -check
-      - name: licence copies
+      - name: license copies
         shell: bash
         run: bash dev/license-check.sh
       - name: generic size

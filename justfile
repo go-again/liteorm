@@ -69,7 +69,7 @@ test-race:
 # fmt-check runs first — cheapest, and the most common local-only CI failure.
 
 # Lint = workspace check + format check + vet + golangci-lint + modernize
-# + tidy check + licence check + generic size, the same checks as the CI lint job.
+# + tidy check + license check + generic size, the same checks as the CI lint job.
 
 # Every static check (CI parity).
 lint: work-check fmt-check vet golangci modernize tidy-check license-check generic-size
@@ -320,7 +320,7 @@ clean:
 release VERSION:
     @bash dev/release.sh {{ VERSION }}
 
-# Run it on a scratch clone, or revert afterwards with `git checkout -- .`.
+# Run it on a scratch clone, or revert afterward with `git checkout -- .`.
 
 # Pin and gate a release without committing or tagging.
 release-dry-run VERSION:
