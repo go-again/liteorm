@@ -363,3 +363,44 @@ func TestGeneratedUnsignedBigInt(t *testing.T) {
 		})
 	}
 }
+
+// TestUnsignedBigIntDrift: Diff reports a column with a sign where the model declares one
+// without, and the statement it gives for that mends it.
+func TestUnsignedBigIntDrift(t *testing.T) {
+	type ubDrift struct {
+		ID    int64  `orm:"id,pk,noauto"`
+		N     uint64 `orm:"n,type:bigint unsigned"`
+		Plain uint64 `orm:"plain"`
+		Wide  int64  `orm:"wide,type:bigint"`
+	}
+	for _, b := range unsignedBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			ctx, db := t.Context(), b.db
+			dropTables(t, db, "ub_drift")
+			t.Cleanup(func() { dropTables(t, db, "ub_drift") })
+			execAll(t, db, "CREATE TABLE ub_drift (id BIGINT PRIMARY KEY, n BIGINT NOT NULL, plain BIGINT UNSIGNED NOT NULL, wide BIGINT UNSIGNED NOT NULL)")
+			ch, err := orm.Diff[ubDrift](ctx, db)
+			if err != nil || len(ch.Changed) != 1 || ch.Changed[0].Column != "n" {
+				t.Fatalf("changed: %+v, %v; want the column n", ch.Changed, err)
+			}
+			up, _, err := orm.GenerateMigration[ubDrift](ctx, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var alter string
+			for line := range strings.Lines(up) {
+				if _, sql, ok := strings.Cut(line, "ALTER TABLE"); ok {
+					alter = "ALTER TABLE" + strings.TrimRight(sql, ";\n")
+				}
+			}
+			execAll(t, db, alter)
+			v := ubDrift{ID: 1, N: math.MaxUint64}
+			if err := orm.NewRepo[ubDrift](db).Create(ctx, &v); err != nil {
+				t.Errorf("after %q: %v", alter, err)
+			}
+			if ch, err := orm.Diff[ubDrift](ctx, db); err != nil || !ch.Empty() {
+				t.Errorf("after %q: %+v, %v", alter, ch, err)
+			}
+		})
+	}
+}

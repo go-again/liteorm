@@ -9,6 +9,7 @@ import (
 	"liteorm.org/dialect"
 	"liteorm.org/internal/goclass"
 	"liteorm.org/internal/scan"
+	"liteorm.org/internal/typedarg"
 )
 
 // fieldTypeChanged reports whether the live type of f's column differs from f's, as
@@ -16,6 +17,9 @@ import (
 // one, though it decides the type's name: the type a binary field has without its size, or
 // with one when it has none, is no change.
 func fieldTypeChanged(d dialect.Dialect, f *Field, live string) bool {
+	if lacksUnsigned(d, f, live) {
+		return true
+	}
 	if !typeChanged(d, live, columnType(f, d)) || holdsUint32(d, f, live) || numericInteger(d, f, live) {
 		return false
 	}
@@ -27,6 +31,19 @@ func fieldTypeChanged(d dialect.Dialect, f *Field, live string) bool {
 		other.Size = 1
 	}
 	return typeChanged(d, live, d.ColumnType(&other))
+}
+
+// lacksUnsigned reports whether f declares a BIGINT UNSIGNED and its live column is a BIGINT
+// with a sign, which holds the lower half of its numbers.
+func lacksUnsigned(d dialect.Dialect, f *Field, live string) bool {
+	n, ok := d.(typedarg.NumberTyper)
+	c, comparable := d.(dialect.ColumnTypeCanonicalizer)
+	if !ok || !comparable || unsigned(live) || n.NumberKind(declaredType(f, d)) != typedarg.Unsigned {
+		return false
+	}
+	want, known := c.CanonicalColumnType(declaredType(f, d)) // not for SERIAL, which is more than a type
+	have, _ := c.CanonicalColumnType(live)
+	return known && want == have
 }
 
 // holdsUint32 reports whether f is a uint32 whose live column has 32 bits without a sign,
