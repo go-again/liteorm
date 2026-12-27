@@ -236,6 +236,30 @@ func TestCompoundOrder(t *testing.T) {
 	}
 }
 
+// TestOrderedCompoundOfJoin: an ORDER BY of a compound names the columns of its result, which
+// SQLite takes from the names that AS gives when the first arm has a join.
+func TestOrderedCompoundOfJoin(t *testing.T) {
+	joined := func(d dialect.Dialect) *SelectBuilder[tuser] {
+		return Select[tuser](mockSession{d: d}).InnerJoin("pets", "pets.user_id = users.id")
+	}
+	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MySQL, sqlgen.MSSQL} {
+		id := string(d.QuoteIdent(nil, "id"))
+		aliased := " AS " + id + ", "
+		q, _, err := joined(d).Union(joined(d)).OrderBy(Asc(Col[int64]("id"))).buildSQL()
+		if err != nil || !strings.Contains(q, aliased) || !strings.HasSuffix(strings.TrimSuffix(q, " NULLS FIRST"), " ORDER BY "+id+" ASC") {
+			t.Errorf("%s: %s, %v; want%s in it, and the order by the name alone", d.Name(), q, err, aliased)
+		}
+		for what, b := range map[string]*SelectBuilder[tuser]{
+			"no order": joined(d).Union(joined(d)),
+			"no join":  Select[tuser](mockSession{d: d}).Union(joined(d)).OrderBy(Asc(Col[int64]("id"))),
+		} {
+			if q, _, err := b.buildSQL(); err != nil || strings.Contains(q, aliased) {
+				t.Errorf("%s, %s: %s, %v; want no alias", d.Name(), what, q, err)
+			}
+		}
+	}
+}
+
 // TestDistinctCompound: a Distinct on a set operation is that of all its rows, before or after
 // the arms, and so is DistinctOn; one of a further arm stays there.
 func TestDistinctCompound(t *testing.T) {

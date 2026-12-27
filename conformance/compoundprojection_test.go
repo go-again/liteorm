@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"liteorm.org/dialect"
+	"liteorm.org/orm"
 	"liteorm.org/query"
 )
 
@@ -238,6 +239,38 @@ func TestNestedCTE(t *testing.T) {
 				if want := []cpItem{{2, 20}}; err != nil || !slices.Equal(rows, want) {
 					t.Errorf("%s: %v, %v; want %v", what, rows, err, want)
 				}
+			}
+		})
+	}
+}
+
+// TestCompoundOfJoins: a set operation of queries that join the table with itself is sorted by
+// its own columns.
+func TestCompoundOfJoins(t *testing.T) {
+	ctx := t.Context()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			dropTables(t, b.db, "sc_runners")
+			t.Cleanup(func() { dropTables(t, b.db, "sc_runners") })
+			if err := orm.AutoMigrate[scRunner](ctx, b.db); err != nil {
+				t.Fatal(err)
+			}
+			runners := []scRunner{{1, 10, 2, 1}, {2, 40, 3, 1}, {3, 20, 4, 2}, {4, 30, 1, 2}}
+			if err := query.NewRepo[scRunner](b.db).InsertMany(ctx, runners); err != nil {
+				t.Fatal(err)
+			}
+			id, rank := query.Col[int64]("id"), query.Col[int64]("rank")
+			arm := func(least int64) *query.SelectBuilder[scRunner] {
+				return query.Select[scRunner](b.db).JoinAs(query.InnerJoin, "n", "sc_runners", "n.id = sc_runners.next_id").Filter(rank.Of("n").Ge(least))
+			}
+			rows, err := arm(40).UnionAll(arm(20)).OrderBy(query.Desc(rank), query.Asc(id)).All(ctx)
+			var ids []int64
+			for _, r := range rows {
+				ids = append(ids, r.ID)
+			}
+			// The next of 1 has 40, of 2 20, of 3 30, and of 4 10.
+			if want := []int64{2, 3, 1, 1}; err != nil || !slices.Equal(ids, want) {
+				t.Errorf("%v, %v; want %v", ids, err, want)
 			}
 		})
 	}

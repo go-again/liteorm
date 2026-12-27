@@ -414,6 +414,13 @@ func (b *selectCore) renderClauses(sel *sqlgen.Select, fields scan.Fields, d dia
 	}
 	if len(b.sel.Union) > 0 {
 		own = d
+		if len(sel.Joins) > 0 && len(b.orderTerms) > 0 && len(sel.Projection)+len(sel.ProjectionExprs) == 0 {
+			// SQLite finds a name of the ORDER BY of a compound among the names that AS gives,
+			// and else among the columns of an arm's tables, where a join can have it twice.
+			for _, c := range sel.Columns {
+				sel.Projection = append(sel.Projection, quoteCol(d, c.Table)+"."+quoteCol(d, c.Name)+" AS "+quoteCol(d, c.Name))
+			}
+		}
 	}
 	for _, t := range b.orderTerms {
 		if err := t.check(); err != nil {
