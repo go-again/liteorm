@@ -34,8 +34,9 @@ var Err = errors.New("liteorm: invalid argument")
 //
 // Resolve returns an error wrapping Err for the first argument that is an
 // unsigned integer above math.MaxInt64 or a floating-point NaN or infinity,
-// whether given as such, behind a pointer, as a named type or by a Valuer. It
-// does not look inside a slice. The message gives the argument's 1-based
+// whether given as such, behind a pointer, as a named type or by a Valuer. The
+// integer is no error with the mark typedarg.Unsigned, which goes. Resolve does
+// not look inside a slice. The message gives the argument's 1-based
 // position and never its value.
 func Resolve(args []any, native func(driver.Valuer) bool) ([]any, error) {
 	out, i, refusal := resolveAll(args, native)
@@ -93,6 +94,9 @@ func resolve(a any, native func(driver.Valuer) bool) (v any, changed bool, refus
 		t.Value = v
 		return t, true, ""
 	case typedarg.Arg:
+		if t.Kind == typedarg.Unsigned {
+			return t.V, true, "" // its column holds the number, and the mark has done its work
+		}
 		v, changed, refusal := resolve(t.V, native)
 		if !changed {
 			return a, false, refusal

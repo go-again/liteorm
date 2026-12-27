@@ -43,6 +43,39 @@ func (d mysqlDialect) CanonicalColumnType(raw string) (string, bool) {
 	return c + "(" + precision + ")", true
 }
 
+// UnsignedBigInt reports whether sqlType is a BIGINT without a sign: one that is UNSIGNED or
+// ZEROFILL, which implies it, or a SERIAL.
+func (mysqlDialect) UnsignedBigInt(sqlType string) bool {
+	name, rest := cutWord(sqlType)
+	switch {
+	case strings.EqualFold(name, "serial"):
+		return true
+	case !strings.EqualFold(name, "bigint") && !strings.EqualFold(name, "int8"):
+		return false
+	}
+	if strings.HasPrefix(rest, "(") {
+		_, rest, _ = strings.Cut(rest, ")")
+	}
+	for { // SIGNED may be written too, and means nothing beside one of the others
+		switch name, rest = cutWord(rest); {
+		case strings.EqualFold(name, "unsigned"), strings.EqualFold(name, "zerofill"):
+			return true
+		case !strings.EqualFold(name, "signed"):
+			return false
+		}
+	}
+}
+
+// cutWord returns the word s starts with, up to a space or a parenthesis, and what follows.
+func cutWord(s string) (word, rest string) {
+	s = strings.TrimSpace(s)
+	i := strings.IndexAny(s, " \t\n(")
+	if i < 0 {
+		return s, ""
+	}
+	return s[:i], strings.TrimSpace(s[i:])
+}
+
 // mysqlTemporal is the set of canonical MySQL types with a fractional-seconds
 // precision.
 var mysqlTemporal = map[string]bool{"datetime": true, "timestamp": true, "time": true}

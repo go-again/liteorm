@@ -33,12 +33,21 @@ func (p *plan) markArg(d dialect.Dialect, col string, v any) any {
 
 // mark marks each of vals, the values of the columns cols, in place.
 func (p *plan) mark(d dialect.Dialect, cols []string, vals []any) {
-	if _, ok := d.(typedarg.Typer); !p.zoned && (!ok || !p.marks) {
+	if !p.zoned && (!p.marks || !marksArgs(d)) {
 		return
 	}
 	for i, c := range cols {
 		vals[i] = p.markArg(d, c, vals[i])
 	}
+}
+
+// marksArgs reports whether any argument may be marked for d by the type of its column.
+func marksArgs(d dialect.Dialect) bool {
+	switch d.(type) {
+	case typedarg.Typer, typedarg.UnsignedTyper:
+		return true
+	}
+	return false
 }
 
 // ArgKindOf returns the kind d gives the values of the column col of the model t, by the

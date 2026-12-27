@@ -38,6 +38,9 @@ const (
 	// NVarChar is a text column of two-byte characters (NCHAR, NVARCHAR, NTEXT), in
 	// which a server takes bytes for characters as they are, whatever they encode.
 	NVarChar
+	// Unsigned is a column of 64-bit integers without a sign (BIGINT UNSIGNED), which
+	// holds the numbers above math.MaxInt64 that no other integer column does.
+	Unsigned
 )
 
 // String returns the kind's token, such as "none", "datetime" or "varchar".
@@ -59,6 +62,8 @@ func (k Kind) String() string {
 		return "binary"
 	case NVarChar:
 		return "nvarchar"
+	case Unsigned:
+		return "unsigned"
 	}
 	return "Kind(" + strconv.Itoa(int(k)) + ")"
 }
@@ -102,14 +107,23 @@ type Typer interface {
 	ArgKind(sqlType string) Kind
 }
 
+// UnsignedTyper is implemented by a dialect that has a type of 64-bit integers without a
+// sign. Of the arguments of such a dialect, which need not be a Typer, only those are
+// marked that such a column alone can hold.
+type UnsignedTyper interface {
+	// UnsignedBigInt reports whether a column declared with sqlType, a column type as
+	// written in a model's tag or reported by the catalog, is of that type.
+	UnsignedBigInt(sqlType string) bool
+}
+
 // Arg is an argument with its marks. As a driver.Valuer it yields the value
 // itself, so a backend that does not look for marks binds the argument as if it
 // had none.
 type Arg struct {
 	Kind Kind
 	Role Role
-	// V is the argument. With a Kind it is a time.Time, or a string for VarChar;
-	// without one it is whatever the caller passed.
+	// V is the argument. With a Kind it is a time.Time, a string for VarChar or a
+	// uint64 for Unsigned; without one it is whatever the caller passed.
 	V any
 	// WallClock says that the column stores V, a time.Time, as the date and time
 	// of day V shows (see MarkWallClock), whatever zone the backend keeps other
@@ -124,7 +138,7 @@ func (a Arg) Value() (driver.Value, error) {
 
 // Mark returns v marked with k. A value the kind says nothing about is returned
 // as it is: one whose Value method fails, and one that does not bind as a string
-// (VarChar) or a time (the other kinds). So is a NULL, but that of a Binary column
+// (VarChar), a number above math.MaxInt64 (Unsigned) or a time (the other kinds). So is a NULL, but that of a Binary column
 // becomes a nil []byte, which needs no mark: a NULL of the column's own type. Nor do the
 // bytes for an NVarChar column, which become the string they are the text of.
 func Mark(k Kind, v any) any {
@@ -133,6 +147,9 @@ func Mark(k Kind, v any) any {
 	}
 	if b, ok := v.([]byte); ok && k == Binary {
 		return b
+	}
+	if k == Unsigned {
+		return markUnsigned(v)
 	}
 	dv, err := driver.DefaultParameterConverter.ConvertValue(v)
 	if err != nil {

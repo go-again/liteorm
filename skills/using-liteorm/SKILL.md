@@ -164,7 +164,7 @@ liteorm.IsRetryable(err) // any of the three above: roll back and retry
 errors.Is(err, liteorm.ErrReadOnly)       // write in a read-only tx or database; not retryable
 errors.Is(err, liteorm.ErrPermission)     // the user may not do what the statement asks
 errors.Is(err, liteorm.ErrAuthentication)           // the server refused the login (from Open)
-errors.Is(err, liteorm.ErrInvalidArgument) // a uint64 above math.MaxInt64, NaN or ±Inf as an argument; refused before any SQL runs
+errors.Is(err, liteorm.ErrInvalidArgument) // a uint64 above math.MaxInt64 (but for a type:bigint unsigned field), NaN or ±Inf as an argument; refused before any SQL runs
 errors.Is(err, liteorm.ErrUnsupported)    // the backend/dialect can't do this (RETURNING on MySQL, DISTINCT ON off Postgres, …); refused before any SQL runs
 errors.Is(err, liteorm.ErrManagedTransaction) // Commit/Rollback on the tx a Transaction function was given
 ```

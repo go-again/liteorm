@@ -162,6 +162,17 @@ func TestResolve_Marked(t *testing.T) {
 	}
 }
 
+// TestResolve_Unsigned: a number marked for an unsigned column goes to the driver, without
+// the mark.
+func TestResolve_Unsigned(t *testing.T) {
+	big := uint64(math.MaxUint64)
+	a := typedarg.Mark(typedarg.Unsigned, &big)
+	args, err := Resolve([]any{a, sql.Named("p", a)}, func(driver.Valuer) bool { return true })
+	if want := []any{big, sql.Named("p", big)}; err != nil || !reflect.DeepEqual(args, want) {
+		t.Errorf("resolved to %#v, %v; want %#v", args, err, want)
+	}
+}
+
 type counting struct{ calls int }
 
 func (c *counting) Value() (driver.Value, error) { c.calls++; return "v", nil }

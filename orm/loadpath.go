@@ -14,6 +14,7 @@ import (
 	liteorm "liteorm.org"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
+	"liteorm.org/internal/typedarg"
 )
 
 // LoadPath eager-loads a dotted relation path off roots, running ONE batched
@@ -412,7 +413,7 @@ func uuidKey(v reflect.Value) (any, error) {
 // (sql.NullInt64, sql.Null[T], a custom ID type) is replaced by its driver value;
 // pointers are dereferenced; nil, a nil pointer, and a NULL Valuer yield nil (no
 // key). Every signed and unsigned integer kind becomes int64 (an unsigned value
-// past math.MaxInt64 is an error), every string kind becomes string, []byte
+// past math.MaxInt64 becomes uint64, equal to no other), every string kind becomes string, []byte
 // becomes string, floats become float64, bools stay bool, and a time.Time becomes
 // its instant in UTC (so the same instant read back in another location, or
 // carrying a monotonic clock reading, is the same key). Any other value is kept
@@ -428,8 +429,14 @@ func relationKey(v reflect.Value) (any, error) {
 		}
 		if vr, ok := asValuer(v); ok {
 			dv, err := vr.Value()
-			if err != nil || dv == nil {
+			if err != nil {
+				if n, ok := typedarg.AboveInt64(vr); ok { // sql.Null converts no such number
+					return n, nil
+				}
 				return nil, err
+			}
+			if dv == nil {
+				return nil, nil
 			}
 			return plainKey(reflect.ValueOf(dv))
 		}
@@ -466,7 +473,7 @@ func plainKey(v reflect.Value) (any, error) {
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 		u := v.Uint()
 		if u > math.MaxInt64 {
-			return nil, fmt.Errorf("orm: relation key %d of type %s overflows int64", u, v.Type())
+			return u, nil
 		}
 		return int64(u), nil
 	case reflect.String:

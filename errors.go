@@ -93,9 +93,11 @@ var ErrTransactionLost = fmt.Errorf("liteorm: the database has ended the transac
 
 // ErrInvalidArgument is wrapped by the error for a bind argument the databases
 // disagree on: an unsigned integer above math.MaxInt64, or a floating-point NaN
-// or infinity. Every backend refuses one before it sends the statement, whatever
-// column the value is for, so nothing runs; without the check one database would
-// store it, another store NULL and a third fail. The value may be a pointer, a
+// or infinity. Every backend refuses one before it sends the statement, so nothing
+// runs; without the check one database would store it, another store NULL and a
+// third fail. The one exception is such an integer that a builder or a repository
+// binds for a field that declares its MySQL or MariaDB column as BIGINT UNSIGNED
+// (type:bigint unsigned), which holds it. The value may be a pointer, a
 // named type or a driver.Valuer; the elements of a slice bound as one argument
 // are not checked. A time in a year that SQL Server or SQLite can't store is refused there
 // too, where the driver would change it, and so is a string that is not valid UTF-8 on a

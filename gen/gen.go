@@ -102,8 +102,12 @@ func (m Model) tag(f Field) string {
 // (DATETIMEOFFSET, NVARCHAR), which a DATETIME or DATE column doesn't compare equal
 // to, a TIME column can't be compared with and an index on a VARCHAR column may not
 // serve; or, for a DATETIMEOFFSET column in a database with a location, without its
-// offset.
+// offset. So does a BIGINT UNSIGNED column of MySQL, since a number above math.MaxInt64 is
+// refused for any column that isn't declared as one.
 func declaredType(d dialect.Dialect, sqlType string) string {
+	if unsignedBigInt(d, sqlType) {
+		return "bigint unsigned"
+	}
 	t, ok := d.(typedarg.Typer)
 	if !ok || t.ArgKind(sqlType) == typedarg.None {
 		return ""
@@ -118,6 +122,12 @@ func declaredType(d dialect.Dialect, sqlType string) string {
 		}
 	}
 	return ""
+}
+
+// unsignedBigInt reports whether sqlType is d's type of 64-bit integers without a sign.
+func unsignedBigInt(d dialect.Dialect, sqlType string) bool {
+	u, ok := d.(typedarg.UnsignedTyper)
+	return ok && u.UnsignedBigInt(sqlType)
 }
 
 // FromType derives a Model from an existing Go struct via reflection and the
@@ -293,7 +303,8 @@ func typeExpr(t reflect.Type, m *Model) (string, bool) {
 // On SQL Server the field of a DATETIME, SMALLDATETIME, VARCHAR or CHAR column
 // declares that type (orm:"at,type:datetime", orm:"code,pk,type:varchar(20)"),
 // so its values are bound as the column's type and compare equal to what is
-// stored.
+// stored. On MySQL and MariaDB that of a BIGINT UNSIGNED column does, so that it
+// takes every number the column holds.
 func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Model, error) {
 	out := make([]Model, 0, len(tables))
 	var modelNames Idents
@@ -354,7 +365,7 @@ func FromDB(ctx context.Context, sess liteorm.Session, tables ...string) ([]Mode
 func columnGoType(d dialect.Dialect, sqlType string) string {
 	name, mod, _ := strings.Cut(strings.ToLower(sqlType), "(")
 	switch name = strings.TrimSpace(name); {
-	case name == "bigint" && strings.HasSuffix(mod, "unsigned"), name == "bigint unsigned":
+	case unsignedBigInt(d, sqlType):
 		return "uint64"
 	case name == "bit" && mod != "" && mod != "1)": // MySQL returns the bits as bytes
 		return "[]byte"

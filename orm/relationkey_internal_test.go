@@ -17,7 +17,7 @@ func (p *ptrValuer) Value() (driver.Value, error) { return int64(p.n), nil }
 type code string
 
 func TestRelationKey(t *testing.T) {
-	u := uint(7)
+	u, big := uint(7), uint64(math.MaxInt64)+1
 	var nilU *uint
 	pv := ptrValuer{n: 7}
 	at := time.Date(2026, 3, 4, 5, 6, 7, 8, time.UTC)
@@ -33,6 +33,8 @@ func TestRelationKey(t *testing.T) {
 		{"uint", reflect.ValueOf(uint(7)), int64(7)},
 		{"uint8", reflect.ValueOf(uint8(7)), int64(7)},
 		{"*uint", reflect.ValueOf(&u), int64(7)},
+		{"uint64 past MaxInt64", reflect.ValueOf(big), big},
+		{"Null[uint64] past MaxInt64", reflect.ValueOf(sql.Null[uint64]{V: big, Valid: true}), big},
 		{"nil *uint", reflect.ValueOf(nilU), nil},
 		{"nil", reflect.ValueOf(nil), nil},
 		{"NullInt16", reflect.ValueOf(sql.NullInt16{Int16: 7, Valid: true}), int64(7)},
@@ -63,9 +65,6 @@ func TestRelationKey(t *testing.T) {
 		}
 	}
 
-	if _, err := relationKey(reflect.ValueOf(uint64(math.MaxInt64) + 1)); err == nil {
-		t.Error("uint64 past MaxInt64: want an overflow error")
-	}
 	if _, err := relationKey(reflect.ValueOf([]int{1})); err == nil {
 		t.Error("[]int: want a not-comparable error")
 	}
