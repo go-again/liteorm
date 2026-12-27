@@ -85,7 +85,26 @@ func (a *associationCore) replace(ctx context.Context, targets []reflect.Value) 
 	if err != nil {
 		return err
 	}
-	return a.link(ctx, "Replace", targets, unlinked)
+	missing := targets
+	if len(autoUpdateColumns(a.cs)) > 0 {
+		// The struct of a target that stays, whose row isn't written, isn't stamped either.
+		linked, err := a.linkedKeys(ctx, rows, sqlgen.Expr{SQL: a.qi(rows.key) + " IS NOT NULL"})
+		if err != nil {
+			return err
+		}
+		if missing, err = a.without(targets, rows.field, linked); err != nil {
+			return err
+		}
+	}
+	if err := a.link(ctx, "Replace", missing, unlinked); err != nil {
+		return err
+	}
+	for _, t := range targets {
+		if err := a.setTargets("Replace", t, a.linkColumns(ownerKey)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // linkRows are the rows that link an owner to its targets: those of the join table for
@@ -127,7 +146,7 @@ func (a *associationCore) unlink(ctx context.Context, rows linkRows, where ...sq
 		q, args, err = sqlgen.Delete{Table: rows.table, Where: where}.Build(a.sess.Dialect())
 	} else {
 		var set []sqlgen.SetClause
-		if set, err = a.storedSet(a.detachSet()); err != nil {
+		if set, err = a.writtenSet(a.detachSet(), sessionNow(a.sess)); err != nil {
 			return 0, err
 		}
 		q, args, err = sqlgen.Update{Table: rows.table, Set: set, Where: where}.Build(a.sess.Dialect())
@@ -146,7 +165,7 @@ func (a *associationCore) unlink(ctx context.Context, rows linkRows, where ...sq
 // the column stores them.
 func (a *associationCore) unlinkOthers(ctx context.Context, rows linkRows, keys []any) error {
 	d := a.sess.Dialect()
-	size := inListChunk(len(rows.owned.Args) + len(a.detachSet()))
+	size := inListChunk(len(rows.owned.Args) + len(a.detachSet()) + len(autoUpdateColumns(a.cs)))
 	if len(keys) <= size {
 		_, err := a.unlink(ctx, rows, sqlgen.Expr{SQL: inList(a.qi(rows.key)+" NOT", len(keys)), Args: keys})
 		return err

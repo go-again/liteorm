@@ -403,16 +403,26 @@ func autoUpdateColumns(s *Schema) []string {
 // a soft Delete or Restore at now: the soft-delete column set to deletedAt (zero for
 // Restore, which stores NULL; see heldBy), then each autoupdatetime column with its stamped value.
 func softDeleteSet(d dialect.Dialect, s *Schema, rv reflect.Value, now, deletedAt time.Time) ([]sqlgen.SetClause, error) {
+	stamps, err := stampSet(d, s, rv, now)
+	if err != nil {
+		return nil, err
+	}
+	deleted := sqlgen.SetClause{Column: s.SoftDelete.Column, Arg: scan.MarkArgOf(d, s.Type, s.SoftDelete.Column, softDeleteArg(s.SoftDelete, deletedAt))}
+	return append([]sqlgen.SetClause{deleted}, stamps...), nil
+}
+
+// stampSet stamps rv's autoupdatetime fields with now and returns the SET clauses that store
+// them.
+func stampSet(d dialect.Dialect, s *Schema, rv reflect.Value, now time.Time) ([]sqlgen.SetClause, error) {
 	setAutoTimes(d, s, rv, now, false)
 	cols := autoUpdateColumns(s)
 	vals, err := scan.EncodeValuesOf(d, rv, cols)
 	if err != nil {
 		return nil, err
 	}
-	set := make([]sqlgen.SetClause, 0, 1+len(cols))
-	set = append(set, sqlgen.SetClause{Column: s.SoftDelete.Column, Arg: scan.MarkArgOf(d, s.Type, s.SoftDelete.Column, softDeleteArg(s.SoftDelete, deletedAt))})
+	set := make([]sqlgen.SetClause, len(cols))
 	for i, c := range cols {
-		set = append(set, sqlgen.SetClause{Column: c, Arg: vals[i]})
+		set[i] = sqlgen.SetClause{Column: c, Arg: vals[i]}
 	}
 	return set, nil
 }

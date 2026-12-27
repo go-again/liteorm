@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"time"
 
 	liteorm "liteorm.org"
 	"liteorm.org/internal/scan"
@@ -21,8 +22,9 @@ import (
 // It never cascade-saves target rows: targets are linked by their existing
 // primary keys, so create them first with a Repo. For has-many/has-one, Detach and
 // Clear set the target's foreign key to NULL (the column must be
-// nullable); they never delete target rows. These methods write the database;
-// call orm.Load to refresh the owner's field afterward.
+// nullable); they never delete target rows. For these two kinds of relation every method
+// that writes a target's row stamps its autoupdatetime columns, as an Update does. These
+// methods write the database; call orm.Load to refresh the owner's field afterward.
 type Association[P any, C any] struct {
 	_    [0]*P // keeps the Associations of two owners from converting to each other
 	core associationCore
@@ -86,6 +88,17 @@ func (a *associationCore) stored(col string, v any) (any, error) {
 		return nil, err
 	}
 	return keys[0], nil
+}
+
+// writtenSet returns the SET list of an update of targets' rows that sets the link columns to
+// set: each value as its column stores it, and the autoupdatetime columns stamped with now.
+func (a *associationCore) writtenSet(set []sqlgen.SetClause, now time.Time) ([]sqlgen.SetClause, error) {
+	link, err := a.storedSet(set)
+	if err != nil {
+		return nil, err
+	}
+	stamps, err := stampSet(a.sess.Dialect(), a.cs, reflect.New(a.cs.Type).Elem(), now)
+	return append(link, stamps...), err
 }
 
 // storedSet returns set with each value as its column stores it.
@@ -368,8 +381,8 @@ func (a *associationCore) link(ctx context.Context, op string, targets []reflect
 		return attach(ctx, a.sess, a.rel.GoName, linkEnds{a.ps.Type, a.cs.Type, a.owner, targets})
 	}
 	d := a.sess.Dialect()
-	link := a.linkColumns(ownerKey)
-	set, err := a.storedSet(link)
+	link, now := a.linkColumns(ownerKey), sessionNow(a.sess)
+	set, err := a.writtenSet(link, now)
 	if err != nil {
 		return err
 	}
@@ -405,6 +418,7 @@ func (a *associationCore) link(ctx context.Context, op string, targets []reflect
 		if err := a.setTargets(op, t, link); err != nil {
 			return err
 		}
+		setAutoTimes(d, a.cs, t, now, false)
 	}
 	return nil
 }
@@ -444,7 +458,8 @@ func (a *associationCore) detach(ctx context.Context, targets []reflect.Value) e
 	if err != nil {
 		return err
 	}
-	set, err := a.storedSet(a.detachSet())
+	now := sessionNow(a.sess)
+	set, err := a.writtenSet(a.detachSet(), now)
 	if err != nil {
 		return err
 	}
@@ -456,10 +471,27 @@ func (a *associationCore) detach(ctx context.Context, targets []reflect.Value) e
 	if err != nil {
 		return err
 	}
-	var kept map[any]reflect.Value // the rows that aren't the owner's
+	rows, err := a.linkRows(ownerKey)
+	if err != nil {
+		return err
+	}
+	stamped := len(autoUpdateColumns(a.cs)) > 0
+	written := map[any]bool{}      // the owner's rows, when they are stamped
+	var kept map[any]reflect.Value // the rows as they are, when some aren't the owner's
 	err = atomically(ctx, a.sess, len(pkVals) > size, func(sess liteorm.Session) error {
+		on := *a
+		on.sess = sess
 		var detached int64
 		for chunk := range slices.Chunk(pkVals, size) {
+			if stamped {
+				linked, err := on.linkedKeys(ctx, rows, sqlgen.Expr{SQL: inClause(d, a.cs.PK.Column, len(chunk)), Args: chunk})
+				if err != nil {
+					return err
+				}
+				for k := range linked {
+					written[k] = true
+				}
+			}
 			up := sqlgen.Update{
 				Table: a.cs.Table,
 				Set:   set,
@@ -488,6 +520,9 @@ func (a *associationCore) detach(ctx context.Context, targets []reflect.Value) e
 		row, ok := kept[ids[i]]
 		if !ok {
 			row = reflect.Zero(a.cs.Type)
+		}
+		if written[ids[i]] {
+			setAutoTimes(d, a.cs, t, now, false)
 		}
 		a.copyLink(t, row)
 	}

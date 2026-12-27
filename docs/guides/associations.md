@@ -355,6 +355,8 @@ The relation kinds behave as you'd expect:
 
 It is atomic: on a `*liteorm.DB` it runs in one transaction, so if a link is rejected the original ones stay in place. Inside your own transaction it runs on that transaction, and your commit or rollback decides. `Replace` calls for one owner take turns, and the set of the last one remains: on a backend with row locks each begins by locking links of the owner, for which a Postgres role needs `UPDATE` on that table. For an owner without links there is nothing to lock, so two calls at once may leave the targets of both. MySQL and SQL Server may fail one of several calls at once with `liteorm.ErrDeadlock`, SQL Server also an `Attach` to a many-to-many; [`TransactionRetry`](transactions.md) runs it again.
 
+For has-many and has-one, each target's row that is written gets the current time in its [`autoupdatetime`](declaring-models.md#timestamp-stamping) columns, as with an `Update`, and so does its struct. A row that `Replace` leaves alone keeps its time.
+
 A write that takes several statements runs in one transaction on a `*liteorm.DB` too, so a link the database rejects leaves none of the others: an `Attach` or `Detach` over more targets than one statement can bind. On SQL Server a many-to-many `Attach` inserts each link with its own statement, so there too several targets run in a transaction.
 
 Every write and `Count` needs an owner: a nil owner is an error, and so is a nil target, named by its position, returned before anything is written. `Attach` and `Replace` also reject an owner or target with a zero key, since linking one that was never created would point rows at nothing.
