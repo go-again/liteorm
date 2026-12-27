@@ -21,15 +21,16 @@ import (
 	"liteorm.org/query"
 )
 
-// madeUpKey is a connection to Postgres whose login names a process that isn't the
-// server's, as a pooler does.
-type madeUpKey struct {
+// poolerConn is a connection to Postgres whose login names a process that isn't the
+// server's, as a pooler does, and the pool_mode, if there is one, as PgBouncer does.
+type poolerConn struct {
 	net.Conn
+	mode string
 	rest bytes.Buffer // read from the server and not by the client
 	done bool
 }
 
-func (c *madeUpKey) Read(p []byte) (int, error) {
+func (c *poolerConn) Read(p []byte) (int, error) {
 	if c.rest.Len() == 0 {
 		if c.done {
 			return c.Conn.Read(p)
@@ -45,6 +46,12 @@ func (c *madeUpKey) Read(p []byte) (int, error) {
 		if head[0] == 'K' { // BackendKeyData: the process, then the secret
 			binary.BigEndian.PutUint32(body, 1<<30)
 			c.done = true
+			if c.mode != "" { // ParameterStatus
+				status := "pgbouncer.pool_mode\x00" + c.mode + "\x00"
+				c.rest.WriteByte('S')
+				_ = binary.Write(&c.rest, binary.BigEndian, uint32(4+len(status)))
+				c.rest.WriteString(status)
+			}
 		}
 		c.rest.Write(head)
 		c.rest.Write(body)
@@ -52,8 +59,9 @@ func (c *madeUpKey) Read(p []byte) (int, error) {
 	return c.rest.Read(p)
 }
 
-// poolerDB opens the Postgres test database as if it were behind a pooler.
-func poolerDB(t *testing.T, conns int32) *liteorm.DB {
+// poolerDB opens the Postgres test database as if it were behind a pooler that names mode as
+// its pool_mode, or none.
+func poolerDB(t *testing.T, conns int32, mode string) *liteorm.DB {
 	t.Helper()
 	dsn := os.Getenv("LITEORM_PG_DSN")
 	if dsn == "" {
@@ -73,7 +81,7 @@ func poolerDB(t *testing.T, conns int32) *liteorm.DB {
 		if err != nil {
 			return nil, err
 		}
-		return &madeUpKey{Conn: c}, nil
+		return &poolerConn{Conn: c, mode: mode}, nil
 	}
 	db, err := postgres.OpenConfig(context.Background(), cfg)
 	if err != nil {
@@ -89,7 +97,7 @@ func poolerDB(t *testing.T, conns int32) *liteorm.DB {
 func TestGoMigrationBehindPooler(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	db := poolerDB(t, 2)
+	db := poolerDB(t, 2, "transaction")
 	gmClean(t, db)
 	held := func(sess liteorm.Session, where string) int64 {
 		t.Helper()
@@ -147,7 +155,7 @@ func TestGoMigrationBehindPooler(t *testing.T) {
 		t.Error("the migration ran without a lock")
 		return nil
 	}}}
-	if _, err := migrate.NewGoMigrator(poolerDB(t, 1)).Up(ctx, never); err == nil {
+	if _, err := migrate.NewGoMigrator(poolerDB(t, 1, "")).Up(ctx, never); err == nil {
 		t.Error("a pool of one connection: no error")
 	}
 	if err := db.RunPinned(ctx, func(p *liteorm.DB) error {
@@ -155,5 +163,29 @@ func TestGoMigrationBehindPooler(t *testing.T) {
 		return err
 	}); err == nil {
 		t.Error("a pinned handle: no error")
+	}
+	always := append(migs, migrate.GoMigration{Name: "always", NoTx: true, Up: func(context.Context, liteorm.Transactor) error { return nil }})
+	if _, err := migrate.NewGoMigrator(poolerDB(t, 1, "session")).Up(ctx, always); err != nil {
+		t.Errorf("a pooler that keeps the connection for the session: %v", err)
+	}
+}
+
+// TestListenBehindPooler: a listener that would receive nothing is refused when PgBouncer
+// says that it shares the connection.
+func TestListenBehindPooler(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for mode, works := range map[string]bool{"": true, "session": true, "transaction": false, "statement": false} {
+		db := poolerDB(t, 1, mode)
+		l, err := postgres.Listen(ctx, db, "pooler_listen")
+		if (err == nil) != works {
+			t.Errorf("pool_mode %q: Listen = %v, want it to work: %t", mode, err, works)
+		}
+		if err == nil {
+			_ = l.Close(ctx)
+		}
+		if stats, _ := db.Stats(); stats.InUse != 0 {
+			t.Errorf("pool_mode %q: a connection is still in use", mode)
+		}
 	}
 }

@@ -129,7 +129,7 @@ The option is about what goes between Go and the database. What the server compu
 
 ### pgx's query modes
 
-`default_query_exec_mode` in the DSN sets how pgx sends a statement. Leave it out unless something between LiteORM and the server needs another mode. LiteORM stores, compares and reads a value alike in each of them.
+`default_query_exec_mode` in the DSN sets how pgx sends a statement. Leave it out unless a connection pooler needs another mode, which a current PgBouncer doesn't; see [behind a connection pooler](postgres.md#behind-a-connection-pooler). LiteORM stores, compares and reads a value alike in each of them.
 
 | Mode | A statement | Round trips |
 | --- | --- | --- |

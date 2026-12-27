@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/jackc/pgx/v5"
@@ -73,6 +74,10 @@ var errListenerBusy = errors.New("postgres: the Listener is in use by another go
 // Listener is one server connection above it. Listen waits until the pool has a connection
 // to give, or room to make one, until ctx ends. DB.Close neither waits for a Listener nor
 // ends it: it goes on until its own Close.
+//
+// Listen doesn't work through a pooler that shares its connections by the transaction. It
+// returns an error when the pooler says so at the login, as a recent PgBouncer does. Behind
+// another one, Receive gets no notifications.
 func Listen(ctx context.Context, sess liteorm.Session, channels ...string) (*Listener, error) {
 	pool, ok := Pool(sess)
 	if !ok {
@@ -81,6 +86,10 @@ func Listen(ctx context.Context, sess liteorm.Session, channels ...string) (*Lis
 	pc, err := pool.Acquire(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if mode := poolMode(pc.Conn()); mode != "" && mode != sessionPooling {
+		pc.Release()
+		return nil, fmt.Errorf("postgres: Listen needs a connection of its own to the server, and PgBouncer shares this one (pool_mode %s): it would receive nothing", mode)
 	}
 	l := &Listener{conn: pc.Hijack(), beforeClose: pool.Config().BeforeClose}
 	l.closing, l.close = context.WithCancel(context.Background())

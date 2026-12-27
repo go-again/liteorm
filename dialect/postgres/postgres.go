@@ -452,8 +452,9 @@ func (p *pinnedConn) RunOnConn(_ context.Context, fn func(q liteorm.Querier) err
 
 // Pooled reports whether a pooler such as PgBouncer sits between the connection and the
 // server, for pinned.Pooled. The process the server names isn't the one that the login
-// named then, since a pooler makes that up. It can't tell whether the pooler shares its
-// connections by the transaction or by the session.
+// named then, since a pooler makes that up. That doesn't tell whether the pooler shares its
+// connections by the transaction or by the session, where the connection is as good as a
+// direct one: only a recent PgBouncer says it.
 func (p *pinnedConn) Pooled(ctx context.Context) (bool, error) {
 	h, ok := p.src.(*heldConn)
 	if !ok {
@@ -472,7 +473,17 @@ func (p *pinnedConn) Pooled(ctx context.Context) (bool, error) {
 	if h.pc == nil {
 		return false, pinned.ErrReleased
 	}
-	return pid != h.pc.Conn().PgConn().PID(), nil
+	conn := h.pc.Conn()
+	return pid != conn.PgConn().PID() && poolMode(conn) != sessionPooling, nil
+}
+
+// sessionPooling is the poolMode in which a client keeps its connection of the server.
+const sessionPooling = "session"
+
+// poolMode returns the pool_mode of the PgBouncer that conn goes through, or "" when it
+// doesn't say, or there is none.
+func poolMode(conn *pgx.Conn) string {
+	return conn.PgConn().ParameterStatus("pgbouncer.pool_mode")
 }
 
 // Stats maps the pgxpool statistics onto liteorm.PoolStats (satisfying

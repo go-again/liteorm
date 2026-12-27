@@ -28,7 +28,7 @@ The question that decides how you sequence a migration: can it run while the old
 | add a `NOT NULL` column with a default | usually | fine if the backend backfills; else two steps |
 | drop a column | no | old code may still `SELECT` it |
 | rename a column | no | nothing sees both names at once |
-| retype / narrow a column | no | can fail on existing rows |
+| retype / narrow a column | no | can fail on existing rows; on Postgres a running program [goes on writing the old type](postgres.md#after-a-change-to-a-table) |
 
 The safe pattern for an offline change is *expand then contract*, spread across deploys: first add the new shape and make the app write to both old and new (an online change), deploy that, backfill, then in a later migration remove the old shape once no running code depends on it. Each individual migration stays online even though the net change is not. `GenerateMigration` leans the same way on purpose: it emits additive parts live and comments out the destructive `DROP` / `ALTER ... TYPE`, so you opt into the dangerous step deliberately, on its own schedule, after the expand phase has shipped.
 

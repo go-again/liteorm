@@ -1,6 +1,6 @@
 ---
 name: postgres-advanced
-description: Use when working with Postgres-specific liteorm features — LISTEN/NOTIFY, typed JSONB and array column operators, or fields for array, range, interval and inet columns.
+description: Use when working with Postgres-specific liteorm features — LISTEN/NOTIFY, typed JSONB and array column operators, fields for array, range, interval and inet columns, or running behind PgBouncer.
 ---
 
 # Postgres advanced
@@ -73,6 +73,8 @@ Geometric, `bit`/`varbit` and `tsvector` columns do not scan into a string: use 
 
 - **An overlap is `liteorm.ErrExclusion` (`liteorm.IsExclusionViolation(err)`), not `ErrUnique`.** So a write reports that breaks an `EXCLUDE` constraint, or a key `WITHOUT OVERLAPS`. Declare either in a migration; `liteorm.ViolationOf(err)` has its name.
 - pgx's text modes (`default_query_exec_mode=exec` or `simple_protocol` in the DSN) store and compare values like the default mode: a statement with a `[]byte`, a time, a slice or another argument that isn't a string, number or bool asks the server for its types, once per connection. Still different there: a number for a text column is stored as its digits, and a bool for a JSON column is an error (`json.RawMessage("true")`). On your own `postgres.Pool` a `[]byte` goes as `bytea`.
+- Behind PgBouncer with `pool_mode = transaction`: keep pgx's default mode when `max_prepared_statements` is above 0 (PgBouncer 1.21+, on by default from 1.24), else put `default_query_exec_mode=cache_describe` in the DSN. Session state is unsafe there, mostly without an error, also in `RunPinned` and an `AfterConnect` hook: use `SET LOCAL`, `pg_advisory_xact_lock` and `ON COMMIT DROP` in a transaction, and `ALTER ROLE … SET` for `search_path` or `statement_timeout`, not the DSN. `Listen` needs a direct connection. A `NoTx` Go migration needs a pool of two.
+- Stop the programs that write a column before `ALTER COLUMN … TYPE`, and run `RECONNECT` on PgBouncer before they start again: prepared statements keep sending the old type, without an error.
 - `Listen` needs a `*liteorm.DB` opened by `dialect/postgres` — it returns an error otherwise.
 - Always `Close` a `Listener`: only that closes its connection. The pool keeps its size, so a pool of one connection works beside a listener, and each listener is one server connection above the pool's limit (mind `max_connections`).
 - `db.Close()` waits, without a timeout, for every connection taken from the pool: close rows and end pinned callbacks and transactions first (a transaction also ends with the context it began with; rows need their `Close`). It doesn't wait for a `Listener`, which goes on receiving until its own `Close`.
