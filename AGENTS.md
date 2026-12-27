@@ -76,6 +76,7 @@ Dot-prefixed top-level dirs (`.plans/` for planning notes, plus local dependency
 - **Committed tooling is generic.** The `justfile` and any committed script must not assume a personal environment.
 - **`interface{}` is `any`.** Always.
 - **Error messages start with the creating package's Go name and a colon** (`orm:`, `query:`, `migrate:`, `dialect:`, `sqlite:`, `lob:`, `postgres:` …). The root package and every `internal/` package use `liteorm:`, since users never see internal package names; a `package main` command uses its command name (`sqlc-gen-liteorm:`). The text after the prefix is lower-case, apart from an identifier it names, with no trailing period. A wrapping layer adds its own prefix once and never repeats context the wrapped error already carries; a format that starts with a verb (`"%w: …"`) adds none. A helper whose every caller wraps its error with the prefix and the context may return an unprefixed detail, listed in `wrappedDetails`. `errprefix_test.go` enforces the rule across every workspace module (examples, `conformance/` and tests are exempt).
+- **US English, everywhere:** code, comments, identifiers, messages, tests, docs, skills, scripts and file names. `just spell-check` is part of `just lint` and CI. It can't know every word: when it misses one, fix the word and add it to `dev/spell-check.sh`.
 - **Markdown:** never hard-wrap prose (one long line per paragraph); no version numbers in prose; no "recent additions" / changelog holding sections — content goes in its feature-section home.
 - **errcheck** is excluded for `_test.go` and `examples/`; new library code is fully checked — don't smuggle logic into an excluded path.
 - **Git:** never commit or push without explicit per-action authorization; commit messages describe the diff and carry no AI/tool trailers.
@@ -91,6 +92,7 @@ Dot-prefixed top-level dirs (`.plans/` for planning notes, plus local dependency
 | Run / smoke-test examples | `just example <name>` / `just examples` |
 | Live cross-dialect suite | `just db-up` then `just test-live` (any Docker engine) |
 | Full CI locally | `just ci` |
+| Check the spelling | `just spell-check` |
 | List recipes | `just --list` |
 
 `just` is convenience over vanilla `go test ./...`; the multi-module sweeps iterate `go.work`.

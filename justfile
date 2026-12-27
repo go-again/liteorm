@@ -69,10 +69,10 @@ test-race:
 # fmt-check runs first — cheapest, and the most common local-only CI failure.
 
 # Lint = workspace check + format check + vet + golangci-lint + modernize
-# + tidy check + license check + generic size, the same checks as the CI lint job.
+# + tidy check + license check + spelling + generic size, the same checks as the CI lint job.
 
 # Every static check (CI parity).
-lint: work-check fmt-check vet golangci modernize tidy-check license-check generic-size
+lint: work-check fmt-check vet golangci modernize tidy-check license-check spell-check generic-size
 
 # A local overlay for building against a sibling checkout (e.g. `use
 # ../../sqlite`) must stay local — committed, it would break CI, whose checkout
@@ -148,6 +148,10 @@ tidy-check:
 # Fail unless every published module carries a LICENSE identical to the root's.
 license-check:
     @bash dev/license-check.sh
+
+# Check the spelling (US English) of every file: code, docs, skills, scripts, names.
+spell-check:
+    @bash dev/spell-check.sh
 
 # Fail when one more model compiles to more code, or unused methods are linked (VERBOSE=1 prints the sizes).
 generic-size:

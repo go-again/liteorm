@@ -70,8 +70,8 @@ jobs:
           done
 
   # Static analysis — the same checks as `just lint` (gofmt, go vet,
-  # golangci-lint v2, modernize, go.mod tidiness, license copies), so CI and
-  # local lint stay identical. Tool versions are pinned so the gate only
+  # golangci-lint v2, modernize, go.mod tidiness, license copies, spelling), so
+  # CI and local lint stay identical. Tool versions are pinned so the gate only
   # changes with the repository.
   lint:
     name: lint
@@ -133,6 +133,9 @@ jobs:
       - name: license copies
         shell: bash
         run: bash dev/license-check.sh
+      - name: spelling
+        shell: bash
+        run: bash dev/spell-check.sh
       - name: generic size
         shell: bash
         run: bash dev/generic-size.sh
