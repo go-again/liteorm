@@ -50,7 +50,7 @@ From there the builder splits into task areas:
 | filter, order, paginate, fetch rows | [Reading data](query-reading.md) |
 | join tables, IN / EXISTS subqueries, derived tables | [Joins & subqueries](query-joins.md) |
 | CTEs, window functions, set ops, DISTINCT ON, row locks | [Advanced SQL](query-advanced.md) |
-| insert, bulk, upsert, multi-row UPDATE/DELETE, RETURNING | [Writing data](query-writing.md) |
+| insert, bulk, upsert, multi-row UPDATE/DELETE, INSERT … SELECT, RETURNING | [Writing data](query-writing.md) |
 | stream large results, pluck, group, aggregate | [Streaming & aggregates](query-streaming.md) |
 | drop to hand-written SQL | [Raw SQL](query-raw.md) |
 
