@@ -3,7 +3,6 @@ package conformance_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -42,9 +41,6 @@ func TestDescendingIndexIsChanged(t *testing.T) {
 	var log statementLog
 	for _, b := range liveBackendsWith(t, filepath.Join(t.TempDir(), "idr.db"), log.options()...) {
 		db := b.db
-		if !db.Dialect().Features().Has(dialect.FeatDescendingIndex) {
-			continue // the server builds every index ascending
-		}
 		t.Cleanup(func() { dropTables(t, db, "idr_item") })
 		for _, c := range []struct {
 			name, pair, code string // the live indexes
@@ -168,17 +164,6 @@ func TestDeclaredDescendingIndex(t *testing.T) {
 		} {
 			t.Run(string(b.id)+"/"+c.name, func(t *testing.T) {
 				dropTables(t, db, "idd_item")
-				if !db.Dialect().Features().Has(dialect.FeatDescendingIndex) {
-					err := c.migrate(ctx, db)
-					if !errors.Is(err, liteorm.ErrUnsupported) || !strings.Contains(err.Error(), "descending column") {
-						t.Errorf("AutoMigrate = %v, want ErrUnsupported naming the descending column", err)
-					}
-					assertTables(t, db, map[string]bool{"idd_item": false})
-					if _, err := c.diff(ctx, db); !errors.Is(err, liteorm.ErrUnsupported) {
-						t.Errorf("Diff = %v, want ErrUnsupported", err)
-					}
-					return
-				}
 				if err := c.migrate(ctx, db); err != nil { // with the table
 					t.Fatal(err)
 				}

@@ -2,14 +2,12 @@ package orm
 
 import (
 	"database/sql"
-	"errors"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
-	liteorm "liteorm.org"
 	"liteorm.org/dialect"
 	"liteorm.org/internal/scan"
 	"liteorm.org/internal/sqlgen"
@@ -94,32 +92,6 @@ func TestIndexDirectionOfLiveRows(t *testing.T) {
 	got, err := indexSQL(s, sqlgen.MySQL)
 	if want := "CREATE UNIQUE INDEX `ux_code` ON `ixd_soft` ((CASE WHEN `deleted_at` IS NULL THEN `code` ELSE NULL END) DESC)"; err != nil || got[0] != want {
 		t.Errorf("got  %v, %v\nwant %s", got, err, want)
-	}
-}
-
-// A server that would build a descending column ascending gets an error, before any
-// statement; a model without one is not affected.
-func TestIndexDirectionUnsupported(t *testing.T) {
-	d := sqlgen.MySQLFor(sqlgen.MySQLServer{NoFunctionalIndexes: true, NoDescendingIndexes: true})
-	s, err := SchemaOf[ixdOrm]()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := modelIndexSpecs(s, d); !errors.Is(err, liteorm.ErrUnsupported) || !strings.Contains(err.Error(), `descending column "token"`) {
-		t.Errorf("err = %v, want ErrUnsupported naming the column", err)
-	}
-	sess := &catalogSession{d: d}
-	if err := AutoMigrate[ixdOrm](t.Context(), sess); !errors.Is(err, liteorm.ErrUnsupported) || len(sess.execs) > 0 {
-		t.Errorf("AutoMigrate = %v after %q, want ErrUnsupported before any statement", err, sess.execs)
-	}
-	if _, err := Diff[ixdOrm](t.Context(), sess); !errors.Is(err, liteorm.ErrUnsupported) {
-		t.Errorf("Diff = %v, want ErrUnsupported", err)
-	}
-	if s, err = SchemaOf[ixShared](); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := modelIndexSpecs(s, d); err != nil {
-		t.Errorf("a model without a descending column: %v", err)
 	}
 }
 

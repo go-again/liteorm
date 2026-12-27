@@ -65,9 +65,9 @@ const (
 	// have JSON but not these operators).
 	FeatJSONB
 	// FeatRowLocking: a SELECT can lock the rows it reads, for update or shared,
-	// and fail at once on a locked one (Postgres, MySQL, SQL Server; not SQLite,
-	// which has no row locks). FeatRowLockHint and FeatLockInShareMode say how the
-	// lock is spelled, and FeatSkipLocked whether locked rows can be skipped.
+	// fail at once on a locked one, and skip the locked ones (Postgres, MySQL, SQL
+	// Server; not SQLite, which has no row locks). FeatRowLockHint and
+	// FeatLockInShareMode say how the lock is spelled.
 	FeatRowLocking
 	// FeatDistinctOn: SELECT DISTINCT ON (cols) (Postgres only).
 	FeatDistinctOn
@@ -238,7 +238,7 @@ const (
 	// nothing about SUM, which widens.
 	FeatIntegerAvgIsDecimal
 	// FeatLockInShareMode: a shared row lock is spelled LOCK IN SHARE MODE, with
-	// the same wait policies after it (MariaDB, MySQL before 8.0). Without it a
+	// the same wait policies after it (MariaDB). Without it a
 	// dialect with FeatRowLocking spells one FOR SHARE.
 	FeatLockInShareMode
 	// FeatMariaDBExecutableComment: a /*M! … */ comment holds SQL the server
@@ -256,16 +256,6 @@ const (
 	// subquery, is a build error. An update lock and a shared one do not exclude
 	// each other; each still keeps other transactions from changing the row.
 	FeatRowLockHint
-	// FeatSkipLocked: a locking read can skip the rows another transaction holds
-	// locked (Postgres, SQL Server, MySQL since 8.0, MariaDB since 10.6). Without
-	// it, asking for that is a build error on a dialect with FeatRowLocking.
-	FeatSkipLocked
-	// FeatDescendingIndex: an index keeps a key column declared DESC in descending
-	// order (SQLite, Postgres, SQL Server, MySQL since 8.0, MariaDB since 10.8). An
-	// older MySQL or MariaDB server accepts the word and builds the column
-	// ascending, so without this flag a model that declares a descending index
-	// column is an error when it is migrated or compared.
-	FeatDescendingIndex
 	// FeatReturningOld: an UPDATE can return each row as it was before the
 	// statement beside the row after it: OUTPUT DELETED with FeatOutput (SQL
 	// Server), else RETURNING WITH (OLD AS …, NEW AS …) (Postgres since 18).

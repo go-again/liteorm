@@ -193,7 +193,7 @@ func TestTerminalStatements(t *testing.T) {
 func TestExistsStatements(t *testing.T) {
 	type builder = *SelectBuilder[tuser]
 	sel := func(d dialect.Dialect) builder { return Select[tuser](&fakeSession{d: d}).Project("id") }
-	oldMySQL := sqlgen.MySQLFor(sqlgen.MySQLServer{NoForShare: true})
+	mariaDB := sqlgen.MySQLFor(sqlgen.MySQLServer{NoForShare: true})
 	const paged = " ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"
 	for _, c := range []struct {
 		name string
@@ -204,7 +204,7 @@ func TestExistsStatements(t *testing.T) {
 		{"skip locked", sel(sqlgen.Postgres).ForShare().SkipLocked(), `SELECT 1 FROM "users" LIMIT 1 FOR SHARE SKIP LOCKED`},
 		{"distinct", sel(sqlgen.Postgres).Distinct().ForUpdate(), `SELECT 1 FROM "users" LIMIT 1 FOR UPDATE`},
 		{"distinct on", sel(sqlgen.Postgres).DistinctOn(Name("age")).NoWait(), `SELECT 1 FROM "users" LIMIT 1 FOR UPDATE NOWAIT`},
-		{"for share", sel(oldMySQL).ForShare(), "SELECT 1 FROM `users` LIMIT 1 LOCK IN SHARE MODE"},
+		{"for share", sel(mariaDB).ForShare(), "SELECT 1 FROM `users` LIMIT 1 LOCK IN SHARE MODE"},
 		{"hint", sel(sqlgen.MSSQL).ForUpdate(), "SELECT 1 FROM [users] WITH (UPDLOCK, ROWLOCK)" + paged},
 		{"shared hint", sel(sqlgen.MSSQL).ForShare().NoWait(), "SELECT 1 FROM [users] WITH (REPEATABLEREAD, ROWLOCK, NOWAIT)" + paged},
 		{"compound", sel(sqlgen.MSSQL).Union(sel(sqlgen.MSSQL)), "SELECT 1 FROM (SELECT id AS [_c1] FROM [users] UNION SELECT id FROM [users]) AS [_cnt]" + paged},

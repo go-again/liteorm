@@ -103,16 +103,3 @@ func TestReferencedIndexesBlocks(t *testing.T) {
 		}
 	}
 }
-
-// An index keeps a DESC column descending on every dialect but that of a MySQL-family
-// server that ignores the word.
-func TestDescendingIndexFeature(t *testing.T) {
-	for _, d := range []dialect.Dialect{sqlgen.SQLite, sqlgen.Postgres, sqlgen.MySQL, sqlgen.MySQLWithoutFunctionalIndexes, sqlgen.MSSQL} {
-		if !d.Features().Has(dialect.FeatDescendingIndex) {
-			t.Errorf("%s: no FeatDescendingIndex", d.Name())
-		}
-	}
-	if sqlgen.MySQLFor(sqlgen.MySQLServer{NoDescendingIndexes: true}).Features().Has(dialect.FeatDescendingIndex) {
-		t.Error("a server that ignores DESC has FeatDescendingIndex")
-	}
-}

@@ -126,9 +126,6 @@ func TestNullableIndexes(t *testing.T) {
 			if sortsHigh {
 				want["old_active"], want["old_nick"] = "direction and NULL order: ", "NULL order: "
 			}
-			if !db.Dialect().Features().Has(dialect.FeatDescendingIndex) {
-				clear(want) // the server builds a DESC column ascending, as the model's
-			}
 			log.logged.Reset()
 			var got []string
 			err := orm.AutoMigrate[inuItem](ctx, db, orm.WithChangedIndexReport(func(c orm.IndexChange) {

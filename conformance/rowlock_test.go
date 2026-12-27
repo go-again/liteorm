@@ -102,9 +102,6 @@ func TestRowLockContentionAllBackends(t *testing.T) {
 				}
 			})
 			t.Run("skip locked", func(t *testing.T) {
-				if !b.db.Dialect().Features().Has(dialect.FeatSkipLocked) {
-					t.Skip("no SKIP LOCKED")
-				}
 				worker := func() []int64 {
 					return ids(t, query.Select[rowLockJob](begin(t)).SkipLocked().Limit(1))
 				}
@@ -153,9 +150,6 @@ func TestRowLockContentionAllBackends(t *testing.T) {
 						"ForUpdate": job(tx, 1).ForUpdate(), "ForShare": job(tx, 1).ForShare(),
 						"SkipLocked": job(tx, 1).SkipLocked(), "NoWait": job(tx, 1).NoWait(),
 					} {
-						if lock == "SkipLocked" && !b.db.Dialect().Features().Has(dialect.FeatSkipLocked) {
-							continue
-						}
 						if err := run(q); err == nil || !strings.Contains(err.Error(), "cannot lock the rows it reads") {
 							t.Errorf("%s with %s = %v, want an error about the lock", name, lock, err)
 						}
@@ -274,10 +268,8 @@ func existsLocks(t *testing.T, db *liteorm.DB, begin func(*testing.T) *liteorm.B
 		if _, err := job(begin(t), 1).NoWait().Exists(ctx); !errors.Is(err, liteorm.ErrLockTimeout) {
 			t.Errorf("NoWait on a locked row = %v, want ErrLockTimeout", err)
 		}
-		if feats.Has(dialect.FeatSkipLocked) {
-			if got, err := job(begin(t), 1).SkipLocked().Exists(ctx); err != nil || got {
-				t.Errorf("SkipLocked on a locked row = %v, %v; want false", got, err)
-			}
+		if got, err := job(begin(t), 1).SkipLocked().Exists(ctx); err != nil || got {
+			t.Errorf("SkipLocked on a locked row = %v, %v; want false", got, err)
 		}
 		if got, err := job(begin(t), 1).Exists(ctx); err != nil || !got {
 			t.Errorf("Exists without a lock on a locked row = %v, %v; want true", got, err)

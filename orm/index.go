@@ -649,15 +649,11 @@ func liveRowsScoped(d dialect.Dialect) bool {
 // number of rows with a NULL in the key on every dialect: where the server
 // counts NULLs as equal (dialect.FeatUniqueNullsNotDistinct), the index of a key
 // with nullable columns covers only the rows where each of them IS NOT NULL. A
-// descending column is an error on a server that would build it ascending (see
-// dialect.FeatDescendingIndex). A prefix length is dropped on a dialect whose
-// indexes have none (see dialect.FeatIndexPrefixLength).
+// prefix length is dropped on a dialect whose indexes have none (see
+// dialect.FeatIndexPrefixLength).
 func modelIndexSpecs(s *Schema, d dialect.Dialect) ([]indexSpec, error) {
 	out := make([]indexSpec, 0, len(s.Indexes))
 	for _, ix := range s.Indexes {
-		if i := slices.Index(ix.Desc, true); i >= 0 && !d.Features().Has(dialect.FeatDescendingIndex) {
-			return nil, unsupported.Mark(fmt.Errorf("orm: index %q on %q has the descending column %q, but this %s server ignores DESC in an index and would build it ascending; declare the column ascending", ix.Name, s.Table, ix.Columns[i], d.Name()))
-		}
 		where := ix.Where
 		and := func(cond string) {
 			if where == "" {

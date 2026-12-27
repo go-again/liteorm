@@ -110,23 +110,6 @@ func TestRowLockHint(t *testing.T) {
 	}
 }
 
-// TestSkipLockedGate: a server with row locks but no SKIP LOCKED refuses only
-// that, at build.
-func TestSkipLockedGate(t *testing.T) {
-	old := mockSession{d: sqlgen.MySQLFor(sqlgen.MySQLServer{NoSkipLocked: true})}
-	if _, _, err := Select[tuser](old).SkipLocked().buildSQL(); !errors.Is(err, liteorm.ErrUnsupported) || !strings.Contains(err.Error(), "SKIP LOCKED is not supported by the mysql dialect") {
-		t.Errorf("SkipLocked = %v, want ErrUnsupported naming SKIP LOCKED", err)
-	}
-	for name, b := range map[string]*SelectBuilder[tuser]{
-		"ForUpdate":              Select[tuser](old).ForUpdate(),
-		"SkipLocked then NoWait": Select[tuser](old).SkipLocked().NoWait(),
-	} {
-		if _, _, err := b.buildSQL(); err != nil {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-}
-
 func TestCompoundArmLockRejected(t *testing.T) {
 	pg := mockSession{d: sqlgen.Postgres}
 	young := func() *SelectBuilder[tuser] { return Select[tuser](pg).Filter(Col[int]("age").Lt(18)) }

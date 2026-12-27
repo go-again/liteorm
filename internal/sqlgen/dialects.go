@@ -81,10 +81,6 @@ type MySQLServer struct {
 	// string in quotes, and the word NULL for a nullable column without one), not
 	// as its value.
 	SQLDefaults bool
-	// NoSkipLocked: a locking read cannot skip locked rows.
-	NoSkipLocked bool
-	// NoDescendingIndexes: DESC in an index is accepted and ignored.
-	NoDescendingIndexes bool
 	// NoBackslashEscapes: the session's sql_mode has NO_BACKSLASH_ESCAPES, so a
 	// backslash in a string literal is an ordinary character.
 	NoBackslashEscapes bool
@@ -180,7 +176,7 @@ func (sqliteDialect) Features() dialect.Feature {
 		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAddColumnKeyword |
 		dialect.FeatAutoIncrementAfterPrimaryKey | dialect.FeatCaseInsensitiveTableNames | dialect.FeatFullJoin |
 		dialect.FeatInsertDefaultValues | dialect.FeatOffsetRequiresLimit | dialect.FeatBracketQuote |
-		dialect.FeatRegexp | dialect.FeatJSONKeyIsPath | dialect.FeatNullsOrder | dialect.FeatDescendingIndex |
+		dialect.FeatRegexp | dialect.FeatJSONKeyIsPath | dialect.FeatNullsOrder |
 		dialect.FeatForeignKeyRestrict | dialect.FeatForeignKeySetDefault
 }
 func (sqliteDialect) AppendPlaceholder(b []byte, _ int) []byte { return append(b, '?') }
@@ -531,8 +527,8 @@ func (d postgresDialect) Features() dialect.Feature {
 		dialect.FeatRecursiveKeyword | dialect.FeatJSONPath | dialect.FeatAlterUniqueConstraint |
 		dialect.FeatAddColumnKeyword | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
 		dialect.FeatNestedComment | dialect.FeatNullsOrder | dialect.FeatNullsSortHigh |
-		dialect.FeatFoldsUnquotedIdentifiers | dialect.FeatEscapeString | dialect.FeatSkipLocked |
-		dialect.FeatDescendingIndex | dialect.FeatForeignKeyRestrict | dialect.FeatForeignKeySetDefault
+		dialect.FeatFoldsUnquotedIdentifiers | dialect.FeatEscapeString |
+		dialect.FeatForeignKeyRestrict | dialect.FeatForeignKeySetDefault
 	if d.ReturningOld {
 		f |= dialect.FeatReturningOld
 	}
@@ -731,12 +727,6 @@ func (d mysqlDialect) Features() dialect.Feature {
 	}
 	if d.MariaDBComments {
 		f |= dialect.FeatMariaDBExecutableComment
-	}
-	if !d.NoSkipLocked {
-		f |= dialect.FeatSkipLocked
-	}
-	if !d.NoDescendingIndexes {
-		f |= dialect.FeatDescendingIndex
 	}
 	if !d.NoBackslashEscapes {
 		f |= dialect.FeatBackslashEscapes
@@ -965,8 +955,8 @@ func (mssqlDialect) Features() dialect.Feature {
 		dialect.FeatSnapshotIsolation | dialect.FeatFullJoin | dialect.FeatInsertDefaultValues |
 		dialect.FeatNestedComment | dialect.FeatBracketQuote | dialect.FeatBatchSeparator |
 		dialect.FeatAggregateInColumnType | dialect.FeatUniqueNullsNotDistinct | dialect.FeatCountBig |
-		dialect.FeatRowLocking | dialect.FeatRowLockHint | dialect.FeatSkipLocked | dialect.FeatCompoundRowLock |
-		dialect.FeatDescendingIndex | dialect.FeatIdentityInsert | dialect.FeatForeignKeySetDefault
+		dialect.FeatRowLocking | dialect.FeatRowLockHint | dialect.FeatCompoundRowLock |
+		dialect.FeatIdentityInsert | dialect.FeatForeignKeySetDefault
 }
 func (mssqlDialect) AppendPlaceholder(b []byte, n int) []byte {
 	b = append(b, "@p"...)

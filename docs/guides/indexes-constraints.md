@@ -133,8 +133,7 @@ Anything that can't be honoured is an error when the model's schema is resolved,
 - a prefix length that is not a whole number;
 - `includedeleted` on a plain index, which holds the deleted rows anyway;
 - a value on `unique` other than `true`/`false` (name a unique index with `uniqueindex:<name>` instead);
-- on MySQL 8.0.13 and later, a `where:` predicate other than `<column> IS NULL`: MySQL has no partial indexes, and only that form can be built as a functional index; on MariaDB and MySQL before 8.0.13, any `where:` predicate. Both are reported by `AutoMigrate` before any DDL;
-- a descending column on a server that has no descending indexes, MariaDB before 10.8 and MySQL before 8.0. It would accept the word and build the column ascending, so `AutoMigrate`, `Diff` and `GenerateMigration` return an error matching `liteorm.ErrUnsupported`, before any DDL.
+- on MySQL 8.0.13 and later, a `where:` predicate other than `<column> IS NULL`: MySQL has no partial indexes, and only that form can be built as a functional index; on MariaDB and MySQL before 8.0.13, any `where:` predicate. Both are reported by `AutoMigrate` before any DDL.
 
 ## Descending columns
 

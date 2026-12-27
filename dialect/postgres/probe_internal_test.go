@@ -48,7 +48,7 @@ func TestProbeDialect(t *testing.T) {
 		if got := f.Has(dialect.FeatReturningOld); got != c.want {
 			t.Errorf("%+v: FeatReturningOld = %v, want %v", c.server, got, c.want)
 		}
-		if !f.Has(dialect.FeatReturning | dialect.FeatSkipLocked) {
+		if !f.Has(dialect.FeatReturning | dialect.FeatRowLocking) {
 			t.Errorf("%+v: lost a feature every version has: %b", c.server, f)
 		}
 	}

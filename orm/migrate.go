@@ -210,9 +210,7 @@ func (c *migrateConfig) recordOptErr(err error) {
 // includedeleted option covers every row on each of them. A soft-delete model also gets
 // a plain index on its soft-delete column. A model whose index tags can't be
 // honoured fails schema resolution, so AutoMigrate returns the error before
-// running any DDL. So does one with a descending index column on a server that
-// would build it ascending (without dialect.FeatDescendingIndex: MariaDB before
-// 10.8, MySQL before 8.0).
+// running any DDL.
 //
 // MySQL with restrict_fk_on_non_standard_key on, its default, refuses to change a
 // table that a foreign key references by columns without a unique index over exactly

@@ -140,10 +140,9 @@ func (b *selectCore) lock(strength sqlgen.LockStrength) {
 // SkipLocked makes a locking read skip rows already locked by another
 // transaction instead of blocking. It implies a lock, for update when neither
 // ForUpdate nor ForShare was called. A read has one wait policy: when both
-// SkipLocked and NoWait are called, the last call wins. It is gated by
-// FeatSkipLocked, which MySQL before 8.0 and MariaDB before 10.6 lack. SQL Server
-// refuses it with an update lock in a transaction at the serializable or snapshot
-// isolation level, and ends that transaction.
+// SkipLocked and NoWait are called, the last call wins. SQL Server refuses it with
+// an update lock in a transaction at the serializable or snapshot isolation level, and
+// ends that transaction.
 func (b *SelectBuilder[T]) SkipLocked() *SelectBuilder[T] {
 	b.core.lockWait(sqlgen.LockSkipLocked)
 	return b
@@ -210,9 +209,6 @@ func (b *selectCore) checkFeatures(d dialect.Dialect) error {
 // rows the query reads.
 func (b *selectCore) checkLock(d dialect.Dialect) error {
 	f := d.Features()
-	if b.sel.Lock.Wait == sqlgen.LockSkipLocked && !f.Has(dialect.FeatSkipLocked) {
-		return unsupported.Mark(fmt.Errorf("query: SKIP LOCKED is not supported by the %s dialect", d.Name()))
-	}
 	if len(b.sel.Union) > 0 && !f.Has(dialect.FeatCompoundRowLock) {
 		return unsupported.Mark(fmt.Errorf("query: a row lock on a compound query (UNION, INTERSECT, EXCEPT) is not supported by the %s dialect — %s", d.Name(), b.compoundLockAdvice(d)))
 	}

@@ -29,21 +29,17 @@ import (
 // MySQL dialect. It supports MySQL 8.0 and MariaDB 10.11 and later, the versions its
 // driver supports. Open doesn't check the version; it asks the server what it
 // has, and the dialect follows. On a server without functional indexes (MariaDB,
-// MySQL before 8.0.13) the dialect does not advertise dialect.FeatFunctionalIndex, so AutoMigrate builds a soft-delete
-// model's unique index as a plain unique index, and index introspection doesn't
-// read the missing information_schema.STATISTICS.EXPRESSION column. On one
-// without FOR SHARE (MariaDB, MySQL before 8.0) a shared row lock is spelled LOCK
-// IN SHARE MODE, on one without SKIP LOCKED (MariaDB before 10.6, MySQL before
-// 8.0) a locking read that asks for it is a build error, and on one where JSON is
+// MySQL before 8.0.13) the dialect does not advertise dialect.FeatFunctionalIndex, so
+// AutoMigrate builds a soft-delete model's unique index as a plain unique index, and
+// index introspection doesn't read the missing
+// information_schema.STATISTICS.EXPRESSION column. On one without FOR SHARE
+// (MariaDB) a shared row lock is spelled LOCK IN SHARE MODE, and on one where JSON is
 // an alias of LONGTEXT (MariaDB) a json column and the longtext the catalog
 // reports for it compare as one type. On one that runs /*M! … */ comments
 // (MariaDB) a migration runs them too, and a column default the catalog reports
-// as SQL (MariaDB) is introspected as MySQL reports it. On one that ignores DESC in
-// an index (MariaDB before 10.8, MySQL before 8.0) the dialect does not advertise
-// dialect.FeatDescendingIndex, and AutoMigrate refuses a model that declares a
-// descending index column. On one without the MD5 function (MySQL 9.6 and later, where
-// it is in a component that is not installed by default) the names of the locks of
-// AutoMigrate and the migrations are made with SHA2.
+// as SQL (MariaDB) is introspected as MySQL reports it. On one without the MD5
+// function (MySQL 9.6 and later, where it is in a component that is not installed by
+// default) the names of the locks of AutoMigrate and the migrations are made with SHA2.
 //
 // Open also reads the session's sql_mode. Unless it has NO_BACKSLASH_ESCAPES, a
 // backslash escapes the next character in a string literal, and the dialect
@@ -183,10 +179,6 @@ type probes struct {
 	mariaDBComments func() (bool, error)
 	// sqlDefaults: the catalog reports a column's default as SQL, not its value.
 	sqlDefaults func() (bool, error)
-	// skipLocked: a locking read can skip locked rows.
-	skipLocked func() (bool, error)
-	// descendingIndexes: a MariaDB server keeps a DESC index column descending.
-	descendingIndexes func() (bool, error)
 	// fullBinaryDefaults: a MariaDB server's catalog reports a binary string
 	// default in full, as x'…'.
 	fullBinaryDefaults func() (bool, error)
@@ -231,19 +223,6 @@ func serverProbes(ctx context.Context, db *sql.DB) probes {
 		},
 		mariaDBComments: func() (bool, error) { return probeCount(ctx, db, mariaDBCommentQuery) },
 		sqlDefaults:     func() (bool, error) { return probeCount(ctx, db, sqlDefaultsQuery) },
-		skipLocked: func() (bool, error) {
-			if err := db.QueryRowContext(ctx, "SELECT 1 FROM DUAL FOR UPDATE SKIP LOCKED").Scan(new(int)); err != nil {
-				return lacks(err, erParseError)
-			}
-			return true, nil
-		},
-		descendingIndexes: func() (bool, error) {
-			has, err := probeCount(ctx, db, descendingIndexQuery)
-			if err != nil {
-				return lacks(err, erUnknownTable)
-			}
-			return has, nil
-		},
 		fullBinaryDefaults: func() (bool, error) {
 			has, err := probeCount(ctx, db, fullBinaryDefaultsQuery)
 			if err != nil {
@@ -319,8 +298,6 @@ func probeDialect(p probes) (dialect.Dialect, error) {
 	jsonType, jsonErr := p.jsonType()
 	mariaDBComments, commentErr := p.mariaDBComments()
 	sqlDefaults, defaultErr := p.sqlDefaults()
-	skipLocked, skipErr := p.skipLocked()
-	descending, descErr := hasDescendingIndexes(p, forShare)
 	fullBinary, binaryErr := hasFullBinaryDefaults(p, sqlDefaults)
 	return sqlgen.MySQLFor(sqlgen.MySQLServer{
 		NoFunctionalIndexes: true,
@@ -328,12 +305,10 @@ func probeDialect(p probes) (dialect.Dialect, error) {
 		NoJSONType:          !jsonType,
 		MariaDBComments:     mariaDBComments,
 		SQLDefaults:         sqlDefaults,
-		NoSkipLocked:        !skipLocked,
-		NoDescendingIndexes: !descending,
 		FullBinaryDefaults:  fullBinary,
 		NoBackslashEscapes:  noBackslash,
 		NoMD5:               !md5,
-	}), errors.Join(err, modeErr, md5Err, shareErr, jsonErr, commentErr, defaultErr, skipErr, descErr, binaryErr)
+	}), errors.Join(err, modeErr, md5Err, shareErr, jsonErr, commentErr, defaultErr, binaryErr)
 }
 
 // hasFullBinaryDefaults reports whether the catalog of the server p asks reports a
@@ -346,16 +321,6 @@ func hasFullBinaryDefaults(p probes, sqlDefaults bool) (bool, error) {
 	return p.fullBinaryDefaults()
 }
 
-// hasDescendingIndexes reports whether the server p asks keeps an index column
-// declared DESC in descending order. MySQL does since the release that brought in
-// FOR SHARE, which MariaDB lacks, so only a server without that is asked.
-func hasDescendingIndexes(p probes, forShare bool) (bool, error) {
-	if forShare {
-		return true, nil
-	}
-	return p.descendingIndexes()
-}
-
 // functionalIndexQuery counts the EXPRESSION column of
 // information_schema.STATISTICS, which came with functional key parts in MySQL
 // 8.0.13 (MariaDB has neither), and reads the session's sql_mode beside it, so
@@ -366,19 +331,11 @@ const functionalIndexQuery = `SELECT COUNT(*), @@SESSION.sql_mode FROM informati
 // mariaDBCommentQuery counts one where /*M! … */ is a comment to run.
 const mariaDBCommentQuery = "SELECT 0 /*M! + 1 */"
 
-// sqlDefaultsQuery counts the IS_GENERATED column of
-// information_schema.COLUMNS, which MariaDB 10.2 brought in with defaults that may
-// be expressions; since then COLUMN_DEFAULT is SQL, so a string is in quotes.
-// MySQL has no such column and reports a constant's value.
+// sqlDefaultsQuery counts the IS_GENERATED column of information_schema.COLUMNS,
+// which MariaDB has. COLUMN_DEFAULT is SQL there, so a string is in quotes. MySQL has
+// no such column and reports a constant's value.
 const sqlDefaultsQuery = `SELECT COUNT(*) FROM information_schema.columns
 	WHERE table_schema = 'information_schema' AND table_name = 'COLUMNS' AND column_name = 'IS_GENERATED'`
-
-// descendingIndexQuery counts the JSON_HB value of MariaDB's histogram_type
-// variable, which came in the same release, 10.8, as descending index columns: an
-// older server takes the word DESC in an index and ignores it, so only the
-// catalog tells. MySQL has no information_schema.SYSTEM_VARIABLES.
-const descendingIndexQuery = `SELECT COUNT(*) FROM information_schema.system_variables
-	WHERE variable_name = 'HISTOGRAM_TYPE' AND enum_value_list LIKE '%JSON_HB%'`
 
 // fullBinaryDefaultsQuery counts MariaDB's MHNSW system variables, of the vector
 // indexes that came in the same release, 11.7, as a binary string default in

@@ -19,33 +19,28 @@ func refuse(err error) func() (bool, error) { return func() (bool, error) { retu
 
 // servers are the answers of the servers the package supports.
 var servers = map[string]probes{
-	"MySQL 8.0.13+": {functionalIndexes: answer(true), noBackslashEscapes: answer(false), md5: answer(true), forShare: refuse(errNotAsked), jsonType: refuse(errNotAsked), mariaDBComments: refuse(errNotAsked), sqlDefaults: refuse(errNotAsked), skipLocked: refuse(errNotAsked), descendingIndexes: refuse(errNotAsked), fullBinaryDefaults: refuse(errNotAsked)},
-	"MySQL 8.0.12":  {functionalIndexes: answer(false), noBackslashEscapes: answer(false), md5: answer(true), forShare: answer(true), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false), skipLocked: answer(true), descendingIndexes: refuse(errNotAsked), fullBinaryDefaults: refuse(errNotAsked)},
-	"MySQL 5.7":     {functionalIndexes: answer(false), noBackslashEscapes: answer(false), md5: answer(true), forShare: answer(false), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false), skipLocked: answer(false), descendingIndexes: answer(false), fullBinaryDefaults: refuse(errNotAsked)},
-	"MariaDB":       {functionalIndexes: answer(false), noBackslashEscapes: answer(false), md5: answer(true), forShare: answer(false), jsonType: answer(false), mariaDBComments: answer(true), sqlDefaults: answer(true), skipLocked: answer(true), descendingIndexes: answer(true), fullBinaryDefaults: answer(true)},
-	"MariaDB 10.5":  {functionalIndexes: answer(false), noBackslashEscapes: answer(false), md5: answer(true), forShare: answer(false), jsonType: answer(false), mariaDBComments: answer(true), sqlDefaults: answer(true), skipLocked: answer(false), descendingIndexes: answer(false), fullBinaryDefaults: answer(false)},
+	"MySQL 8.0.13+": {functionalIndexes: answer(true), noBackslashEscapes: answer(false), md5: answer(true), forShare: refuse(errNotAsked), jsonType: refuse(errNotAsked), mariaDBComments: refuse(errNotAsked), sqlDefaults: refuse(errNotAsked), fullBinaryDefaults: refuse(errNotAsked)},
+	"MySQL 8.0.12":  {functionalIndexes: answer(false), noBackslashEscapes: answer(false), md5: answer(true), forShare: answer(true), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false), fullBinaryDefaults: refuse(errNotAsked)},
+	"MariaDB":       {functionalIndexes: answer(false), noBackslashEscapes: answer(false), md5: answer(true), forShare: answer(false), jsonType: answer(false), mariaDBComments: answer(true), sqlDefaults: answer(true), fullBinaryDefaults: answer(true)},
 	// MD5 is in a component that is not installed by default.
-	"MySQL 9.6+": {functionalIndexes: answer(true), noBackslashEscapes: answer(false), md5: answer(false), forShare: refuse(errNotAsked), jsonType: refuse(errNotAsked), mariaDBComments: refuse(errNotAsked), sqlDefaults: refuse(errNotAsked), skipLocked: refuse(errNotAsked), descendingIndexes: refuse(errNotAsked), fullBinaryDefaults: refuse(errNotAsked)},
+	"MySQL 9.6+": {functionalIndexes: answer(true), noBackslashEscapes: answer(false), md5: answer(false), forShare: refuse(errNotAsked), jsonType: refuse(errNotAsked), mariaDBComments: refuse(errNotAsked), sqlDefaults: refuse(errNotAsked), fullBinaryDefaults: refuse(errNotAsked)},
 	// A session whose sql_mode has NO_BACKSLASH_ESCAPES.
-	"MySQL 8.0.13+ NO_BACKSLASH_ESCAPES": {functionalIndexes: answer(true), noBackslashEscapes: answer(true), md5: answer(true), forShare: refuse(errNotAsked), jsonType: refuse(errNotAsked), mariaDBComments: refuse(errNotAsked), sqlDefaults: refuse(errNotAsked), skipLocked: refuse(errNotAsked), descendingIndexes: refuse(errNotAsked), fullBinaryDefaults: refuse(errNotAsked)},
-	"MariaDB NO_BACKSLASH_ESCAPES":       {functionalIndexes: answer(false), noBackslashEscapes: answer(true), md5: answer(true), forShare: answer(false), jsonType: answer(false), mariaDBComments: answer(true), sqlDefaults: answer(true), skipLocked: answer(true), descendingIndexes: answer(true), fullBinaryDefaults: answer(true)},
+	"MySQL 8.0.13+ NO_BACKSLASH_ESCAPES": {functionalIndexes: answer(true), noBackslashEscapes: answer(true), md5: answer(true), forShare: refuse(errNotAsked), jsonType: refuse(errNotAsked), mariaDBComments: refuse(errNotAsked), sqlDefaults: refuse(errNotAsked), fullBinaryDefaults: refuse(errNotAsked)},
+	"MariaDB NO_BACKSLASH_ESCAPES":       {functionalIndexes: answer(false), noBackslashEscapes: answer(true), md5: answer(true), forShare: answer(false), jsonType: answer(false), mariaDBComments: answer(true), sqlDefaults: answer(true), fullBinaryDefaults: answer(true)},
 }
 
 var errNotAsked = errors.New("an earlier answer settles this probe")
 
 // Each server gets a dialect with the features it has: the spelling of a shared
 // lock, functional indexes, whether json and longtext are one column type, whether
-// /*M! … */ is SQL, how the catalog reports a default, SKIP LOCKED, descending
-// index columns, whether a backslash escapes in a string literal, whether a binary
+// /*M! … */ is SQL, how the catalog reports a default, whether a backslash escapes in a string literal, whether a binary
 // string default is read from the table, and whether the names of locks use MD5.
 func TestProbeDialect(t *testing.T) {
-	want := map[string]struct{ functional, shareMode, jsonIsText, mariaDB, noSkip, noDesc, noBackslash, fullBinary, noMD5 bool }{
+	want := map[string]struct{ functional, shareMode, jsonIsText, mariaDB, noBackslash, fullBinary, noMD5 bool }{
 		"MySQL 8.0.13+":                      {functional: true},
 		"MySQL 9.6+":                         {functional: true, noMD5: true},
 		"MySQL 8.0.12":                       {},
-		"MySQL 5.7":                          {shareMode: true, noSkip: true, noDesc: true},
 		"MariaDB":                            {shareMode: true, jsonIsText: true, mariaDB: true, fullBinary: true},
-		"MariaDB 10.5":                       {shareMode: true, jsonIsText: true, mariaDB: true, noSkip: true, noDesc: true},
 		"MySQL 8.0.13+ NO_BACKSLASH_ESCAPES": {functional: true, noBackslash: true},
 		"MariaDB NO_BACKSLASH_ESCAPES":       {shareMode: true, jsonIsText: true, mariaDB: true, noBackslash: true, fullBinary: true},
 	}
@@ -66,12 +61,6 @@ func TestProbeDialect(t *testing.T) {
 		}
 		if got := strings.Contains(d.(dialect.ColumnIntrospector).ColumnsFullQuery("t"), "REPLACE("); got != w.mariaDB {
 			t.Errorf("%s: decodes column defaults = %v, want %v", name, got, w.mariaDB)
-		}
-		if got := !f.Has(dialect.FeatSkipLocked); got != w.noSkip {
-			t.Errorf("%s: no SKIP LOCKED = %v, want %v", name, got, w.noSkip)
-		}
-		if got := !f.Has(dialect.FeatDescendingIndex); got != w.noDesc {
-			t.Errorf("%s: no descending index columns = %v, want %v", name, got, w.noDesc)
 		}
 		if got := !f.Has(dialect.FeatBackslashEscapes); got != w.noBackslash {
 			t.Errorf("%s: no backslash escapes = %v, want %v", name, got, w.noBackslash)
@@ -105,12 +94,12 @@ func TestProbeDialect(t *testing.T) {
 // the server's default, in which a backslash escapes.
 func TestProbeDialectFallsBack(t *testing.T) {
 	refused := errors.New("SELECT command denied")
-	d, err := probeDialect(probes{functionalIndexes: refuse(refused), noBackslashEscapes: answer(false), md5: answer(true), forShare: answer(true), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false), skipLocked: answer(true)})
+	d, err := probeDialect(probes{functionalIndexes: refuse(refused), noBackslashEscapes: answer(false), md5: answer(true), forShare: answer(true), jsonType: answer(true), mariaDBComments: answer(false), sqlDefaults: answer(false)})
 	if !errors.Is(err, refused) || d != sqlgen.MySQLWithoutFunctionalIndexes {
 		t.Errorf("after a failed functional-index probe = %+v, %v; want the variant without functional indexes and the error", d, err)
 	}
-	d, err = probeDialect(probes{functionalIndexes: answer(false), noBackslashEscapes: refuse(refused), md5: answer(true), forShare: refuse(refused), jsonType: refuse(refused), mariaDBComments: refuse(refused), sqlDefaults: refuse(refused), skipLocked: refuse(refused), descendingIndexes: refuse(refused)})
-	if !errors.Is(err, refused) || d != sqlgen.MySQLFor(sqlgen.MySQLServer{NoFunctionalIndexes: true, NoForShare: true, NoJSONType: true, NoSkipLocked: true, NoDescendingIndexes: true}) {
+	d, err = probeDialect(probes{functionalIndexes: answer(false), noBackslashEscapes: refuse(refused), md5: answer(true), forShare: refuse(refused), jsonType: refuse(refused), mariaDBComments: refuse(refused), sqlDefaults: refuse(refused)})
+	if !errors.Is(err, refused) || d != sqlgen.MySQLFor(sqlgen.MySQLServer{NoFunctionalIndexes: true, NoForShare: true, NoJSONType: true}) {
 		t.Errorf("after failed probes = %+v, %v; want a dialect without any of them and the error", d, err)
 	}
 	modern := servers["MySQL 8.0.13+"]

@@ -37,7 +37,6 @@ func TestShareLockAllBackends(t *testing.T) {
 				sharedLocksGrantUpdateLocks(t, b.db)
 				return
 			}
-			skips := feats.Has(dialect.FeatSkipLocked)
 			id := query.Col[int64]("id")
 			row := func(sess liteorm.Session, n int64) *query.SelectBuilder[shareRow] {
 				return query.Select[shareRow](sess).Filter(id.Eq(n))
@@ -60,10 +59,8 @@ func TestShareLockAllBackends(t *testing.T) {
 				if got, err := row(other, 1).ForShare().NoWait().All(ctx); err != nil || len(got) != 1 {
 					t.Errorf("a second shared lock = %v, %v; want row 1", got, err)
 				}
-				if skips {
-					if got, err := query.Select[shareRow](other).ForUpdate().SkipLocked().OrderBy(query.Asc(id)).All(ctx); err != nil || len(got) != 2 || got[0].ID != 2 {
-						t.Errorf("ForUpdate().SkipLocked() = %v, %v; want rows 2 and 3", got, err)
-					}
+				if got, err := query.Select[shareRow](other).ForUpdate().SkipLocked().OrderBy(query.Asc(id)).All(ctx); err != nil || len(got) != 2 || got[0].ID != 2 {
+					t.Errorf("ForUpdate().SkipLocked() = %v, %v; want rows 2 and 3", got, err)
 				}
 				if _, err := row(begin(t), 1).ForUpdate().NoWait().All(ctx); !errors.Is(err, liteorm.ErrLockTimeout) {
 					t.Errorf("ForUpdate of a share-locked row = %v, want ErrLockTimeout", err)
@@ -73,10 +70,8 @@ func TestShareLockAllBackends(t *testing.T) {
 				if _, err := row(begin(t), 1).ForUpdate().All(ctx); err != nil {
 					t.Fatal(err)
 				}
-				if skips {
-					if got, err := query.Select[shareRow](begin(t)).ForShare().SkipLocked().All(ctx); err != nil || len(got) != 2 {
-						t.Errorf("ForShare().SkipLocked() = %v, %v; want rows 2 and 3", got, err)
-					}
+				if got, err := query.Select[shareRow](begin(t)).ForShare().SkipLocked().All(ctx); err != nil || len(got) != 2 {
+					t.Errorf("ForShare().SkipLocked() = %v, %v; want rows 2 and 3", got, err)
 				}
 				if _, err := row(begin(t), 1).ForShare().NoWait().All(ctx); !errors.Is(err, liteorm.ErrLockTimeout) {
 					t.Errorf("ForShare().NoWait() of a locked row = %v, want ErrLockTimeout", err)
@@ -89,9 +84,6 @@ func TestShareLockAllBackends(t *testing.T) {
 				holder := begin(t)
 				if got, err := row(holder, 1).Union(row(holder, 2)).ForShare().All(ctx); err != nil || len(got) != 2 {
 					t.Fatalf("compound ForShare = %v, %v; want rows 1 and 2", got, err)
-				}
-				if !skips {
-					return
 				}
 				if got, err := query.Select[shareRow](begin(t)).ForUpdate().SkipLocked().All(ctx); err != nil || len(got) != 1 || got[0].ID != 3 {
 					t.Errorf("rows free to lock = %v, %v; want row 3", got, err)
