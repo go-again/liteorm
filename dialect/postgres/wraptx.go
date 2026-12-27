@@ -35,7 +35,7 @@ func WrapTx(db *liteorm.DB, tx pgx.Tx) (*liteorm.BoundTx, error) {
 	if !ok {
 		return nil, errWrapTx
 	}
-	return db.WrapTx(newTxAdapter(tx, nil, c.text)), nil
+	return db.WrapTx(newTxAdapter(tx, nil, c.connInfo)), nil
 }
 
 // Tx returns the pgx.Tx behind sess, for other code to work in a transaction that LiteORM

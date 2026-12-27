@@ -84,9 +84,10 @@ func OpenConfig(ctx context.Context, cfg *pgxpool.Config, opts ...liteorm.Option
 	if isTextMode(cfg.ConnConfig.DefaultQueryExecMode) && cfg.ConnConfig.DescriptionCacheCapacity <= 0 {
 		cfg.ConnConfig.DescriptionCacheCapacity = descriptionCacheSize // for textByType
 	}
-	c := &conn{cfg: cfg, loc: time.UTC}
+	c := &conn{cfg: cfg, loc: time.UTC, registered: new(userTypes)}
 	liteorm.New(c, sqlgen.Postgres, opts...) // applies WithPool and WithTimestampLocation to c
 	applyLocation(cfg, c.loc)
+	c.registered.hook(cfg)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -136,8 +137,14 @@ type runner struct {
 	// open is the open results of a pinned connection and the transaction on it, or of a
 	// transaction on one from the pool; nil for a pool.
 	open  *openrows.Set
-	owner any  // the transaction of x, for open; nil for a connection
-	text  bool // the connections are in a text mode of pgx (see textByType)
+	owner any // the transaction of x, for open; nil for a connection
+	connInfo
+}
+
+// connInfo is what the connections of a pool have in common.
+type connInfo struct {
+	text  bool       // they are in a text mode of pgx (see textByType)
+	types *userTypes // the types registered with them, or nil
 }
 
 func (r runner) QueryContext(ctx context.Context, query string, args ...any) (liteorm.Rows, error) {
@@ -167,6 +174,9 @@ func (r runner) ExecContext(ctx context.Context, query string, args ...any) (lit
 	if err != nil {
 		return nil, withContextError(ctx, normalizeError(err))
 	}
+	if r.types != nil && len(args) == 0 && mayCreateType(query) {
+		r.types.changed(ctx, r.x, r.open != nil)
+	}
 	return result{ct: ct}, nil
 }
 
@@ -187,8 +197,8 @@ type source struct {
 }
 
 // newSource makes a source over src, whose open results open counts when src is one connection.
-func newSource(src pgxSource, open *openrows.Set, text bool) source {
-	return source{runner: runner{x: src, open: open, text: text}, src: src}
+func newSource(src pgxSource, open *openrows.Set, info connInfo) source {
+	return source{runner: runner{x: src, open: open, connInfo: info}, src: src}
 }
 
 // Ping sends the server an empty statement, satisfying liteorm.Pinger.
@@ -215,11 +225,11 @@ func (s source) BeginTx(ctx context.Context, opts liteorm.TxOptions) (liteorm.Tx
 		return nil, withContextError(ctx, normalizeError(err))
 	}
 	if ctx.Done() == nil {
-		return newTxAdapter(tx, s.open, s.text), nil
+		return newTxAdapter(tx, s.open, s.connInfo), nil
 	}
 	h, _ := s.src.(*heldConn)
 	bound := bind(ctx, tx, h)
-	t := newTxAdapter(bound, s.open, s.text)
+	t := newTxAdapter(bound, s.open, s.connInfo)
 	bound.b.start(t.open, t.owner)
 	return t, nil
 }
@@ -250,11 +260,14 @@ type conn struct {
 	cfg  *pgxpool.Config // the configuration the pool is built from; nil once it is
 	loc  *time.Location  // the zone of TIMESTAMP columns; the pool is built with it
 	pool *pgxpool.Pool
+	// registered are the types that the hooks of cfg register with the connections.
+	registered *userTypes
 }
 
 // open adopts pool, built from c.cfg.
 func (c *conn) open(pool *pgxpool.Pool) {
-	c.source, c.pool, c.cfg = newSource(pool, nil, isTextMode(c.cfg.ConnConfig.DefaultQueryExecMode)), pool, nil
+	info := connInfo{text: isTextMode(c.cfg.ConnConfig.DefaultQueryExecMode), types: c.registered}
+	c.source, c.pool, c.cfg = newSource(pool, nil, info), pool, nil
 }
 
 // SizePool applies the limits of a liteorm.WithPool option to the configuration
@@ -294,7 +307,7 @@ func (c *conn) RunOnConn(ctx context.Context, fn func(q liteorm.Querier) error) 
 	}
 	h := &heldConn{pc: pc}
 	h.gate.init()
-	p := &pinnedConn{source: newSource(h, new(openrows.Set), c.text), scope: pinned.NewScope()}
+	p := &pinnedConn{source: newSource(h, new(openrows.Set), c.connInfo), scope: pinned.NewScope()}
 	defer func() {
 		left := p.scope.End(ctx)
 		h.gate.settle()
@@ -634,12 +647,12 @@ type txAdapter struct {
 
 // newTxAdapter adapts tx. open is the open results of the connection it is on, or nil when
 // nobody else has that.
-func newTxAdapter(tx pgx.Tx, open *openrows.Set, text bool) *txAdapter {
+func newTxAdapter(tx pgx.Tx, open *openrows.Set, info connInfo) *txAdapter {
 	if open == nil {
 		open = new(openrows.Set)
 	}
 	saves := &savepoint.Stack{}
-	t := &txAdapter{runner: runner{x: tx, open: open, owner: saves, text: text}, tx: tx, saves: saves}
+	t := &txAdapter{runner: runner{x: tx, open: open, owner: saves, connInfo: info}, tx: tx, saves: saves}
 	if b, ok := tx.(*boundTx); ok {
 		t.bound = b.b
 	}
@@ -697,7 +710,7 @@ func (t *txAdapter) Begin(ctx context.Context) (liteorm.Tx, error) {
 	}
 	n := t.saves.Next()
 	t.saves.Push(n)
-	return &txAdapter{runner: runner{x: inner, open: t.open, owner: t.owner, text: t.text}, tx: inner, bound: t.bound, saves: t.saves, n: n}, nil
+	return &txAdapter{runner: runner{x: inner, open: t.open, owner: t.owner, connInfo: t.connInfo}, tx: inner, bound: t.bound, saves: t.saves, n: n}, nil
 }
 
 // Commit commits the transaction. When ctx has ended, or the context the transaction began

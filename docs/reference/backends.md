@@ -50,7 +50,7 @@ The DSN is the go-sql-driver/mysql format. `Open` always turns on `clientFoundRo
 
 `mysql.OpenConfig` takes the driver's `*mysql.Config` instead of a DSN. The same package opens MariaDB; see [MariaDB](#mariadb).
 
-**Server versions.** The oldest servers LiteORM supports are MySQL 8.0 and MariaDB 10.11, as those are the oldest its driver supports. The live tests run on a current release of each, on these two, and on MySQL 8.4. MySQL 5.7 and older MariaDB versions aren't supported. `Open` doesn't check the version, so such a server may connect, but LiteORM sends it what the supported ones understand: a statement with a CTE or `SKIP LOCKED` fails on MySQL 5.7, and an index declared descending is built ascending there without an error.
+**Server versions.** The oldest servers LiteORM supports are MySQL 8.0 and MariaDB 10.11, as those are the oldest its driver supports. The live tests run on a current release of each, on these two, and on MySQL 8.4.
 
 ### SQL Server
 
