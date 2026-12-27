@@ -282,6 +282,8 @@ _, err := query.Update[Person](db).
 	Exec(ctx)
 ```
 
+The source may have columns of the same names. `Inc` and `Dec`, a column that you pass to `ToRaw` or `Where` as an argument, and what `Returning` reads are those of the table that is written; in `Filter` say so with `.Of("people")`, and in SQL text write the table's name. To read other rows of the table that is written, put it in a subquery, `From("(SELECT * FROM people) AS other")`: SQL Server takes the table itself under an alias, `From("people AS other")`, for the rows to write, where the other databases join them.
+
 ## RETURNING
 
 `Returning(ctx)` runs the write and scans the changed rows back as `[]T` — via `RETURNING` (Postgres/SQLite) or `OUTPUT` (SQL Server); it errors on MySQL, which has neither:

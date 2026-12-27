@@ -152,18 +152,26 @@ func (c Column[V]) assign(kind assignKind, v any) Assignment {
 	return Assignment{col: c.ref, kind: kind, typ: reflect.TypeFor[V](), val: v}
 }
 
-// followed returns a with its columns qualified as they are where they render for d.
+// followed returns a with its columns qualified as they are where they render for d: next to
+// another source, one that names no table is the written table's.
 func (a *Assignment) followed(d dialect.Dialect) *Assignment {
-	if _, ok := d.(scopeDialect); !ok {
+	s, ok := d.(scopeDialect)
+	if !ok {
 		return a
 	}
+	named := func(r colRef) colRef {
+		if r.tbl == "" && !r.unvalidated {
+			r.tbl = s.source
+		}
+		return r.followed(d)
+	}
 	to := *a
-	to.col = a.col.followed(d)
+	to.col = named(a.col)
 	to.args = slices.Clone(a.args)
 	for i, arg := range to.args {
 		if c, ok := arg.(columnArg); ok {
 			if ref, col := c.asRef(); !ref.Proposed {
-				to.args[i] = col.followed(d)
+				to.args[i] = named(col)
 			}
 		}
 	}

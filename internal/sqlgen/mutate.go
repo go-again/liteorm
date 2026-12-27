@@ -1011,6 +1011,10 @@ func (u Update) Build(d dialect.Dialect) (string, []any, error) {
 	if u.Changes {
 		return finish(appendChangesTail(b, d, u.Returning, output), args)
 	}
+	if u.From != nil && !output && len(u.Returning) > 0 {
+		// Next to the source, the names alone can be columns of either.
+		return finish(appendPrefixedCols(append(b, " RETURNING "...), d, u.Returning, string(d.QuoteIdent(nil, u.Table))+"."), args)
+	}
 	return finish(appendReturningTail(b, d, u.Returning, output, insertedTable), args)
 }
 

@@ -51,6 +51,34 @@ func TestUpdateToRawAndFrom(t *testing.T) {
 			t.Errorf("%s: UPDATE…FROM render: %q", d.Name(), q)
 		}
 	}
+	// Next to the source, a column that an assignment reads is the written table's. An
+	// unvalidated one is as written.
+	age, delta := Col[int]("age"), Col[int]("delta").Unvalidated()
+	up, err := Update[tuser](mockSession{d: sqlgen.Postgres}).
+		Set(age.Inc(1), Col[string]("name").ToRaw("? || ? || ?", Col[string]("name"), age.Of("s"), delta)).
+		From("src AS s").Where("users.id = s.id").resolved()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, _, _ = up.Build(sqlgen.Postgres)
+	if want := `SET "age" = "users"."age" + $1, "name" = "users"."name" || "s"."age" || "delta" FROM`; !strings.Contains(q, want) {
+		t.Errorf("UPDATE…FROM: %s, want %s in it", q, want)
+	}
+
+	for d, want := range map[dialect.Dialect]string{
+		sqlgen.SQLite:   ` RETURNING "users"."id", "users"."name", `,
+		sqlgen.Postgres: ` RETURNING "users"."id", "users"."name", `,
+		sqlgen.MSSQL:    ` OUTPUT INSERTED.[id], INSERTED.[name], `,
+	} {
+		stmt, err := Update[tuser](mockSession{d: d}).Set(age.Inc(1)).From("src AS s").Where("users.id = s.id").core.statement(d, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q, _, err := stmt.Build(d); err != nil || !strings.Contains(q, want) {
+			t.Errorf("%s: %s, %v; want %s in it", d.Name(), q, err, want)
+		}
+	}
+
 	// MySQL doesn't support UPDATE … FROM — a clear build error.
 	if _, err := Update[tuser](mockSession{d: sqlgen.MySQL}).
 		Set(Col[string]("name").ToRaw("s.name")).From("src s").Where("x = y").resolved(); err == nil {

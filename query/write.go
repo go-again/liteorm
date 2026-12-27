@@ -99,6 +99,10 @@ func (u *UpdateBuilder[T]) Filter(preds ...Predicate) *UpdateBuilder[T] {
 // derived table, or a VALUES list) and may carry "?" markers. Gated by
 // FeatUpdateFrom (Postgres / SQLite / SQL Server; MySQL uses UPDATE … JOIN and
 // raises a clear build error).
+//
+// To read other rows of the table that is written, name it in a subquery,
+// "(SELECT * FROM people) AS other": SQL Server takes "people AS other" for the
+// rows to write.
 func (u *UpdateBuilder[T]) From(source string, args ...any) *UpdateBuilder[T] {
 	u.core.from(source, args)
 	return u
@@ -120,6 +124,9 @@ func (u *updateCore) resolved() (sqlgen.Update, error) {
 	}
 	fields := scan.FieldsOfType(u.model)
 	on := writing(d, scan.TableNameOf(u.model), up.Table, up.From, u.preds)
+	if up.From != nil {
+		on = beside(on, up.Table)
+	}
 	up.Set = make([]sqlgen.SetClause, len(u.set))
 	for i := range u.set {
 		var err error
@@ -129,9 +136,6 @@ func (u *updateCore) resolved() (sqlgen.Update, error) {
 		if err := checkUpdatable(u.set[i].col, up.Table, fields); err != nil {
 			return up, err
 		}
-	}
-	if u.up.From != nil {
-		on = beside(on, up.Table)
 	}
 	where, err := renderPreds(u.model, u.up.Where, u.preds, up.Table, fields, on)
 	if err != nil {
