@@ -48,6 +48,21 @@ func TestLockNoKeyUpdate(t *testing.T) {
 	}
 }
 
+// A dialect without FeatNoKeyUpdate takes the shared lock in place of the one of the key.
+func TestLockKeyShare(t *testing.T) {
+	sel := Select{Projection: []string{"id"}, Table: "t", Lock: &Lock{Strength: LockKeyShare, Wait: LockSkipLocked}}
+	for d, want := range map[dialect.Dialect]string{
+		Postgres:                                `SELECT id FROM "t" FOR KEY SHARE SKIP LOCKED`,
+		MySQL:                                   "SELECT id FROM `t` FOR SHARE SKIP LOCKED",
+		MySQLFor(MySQLServer{NoForShare: true}): "SELECT id FROM `t` LOCK IN SHARE MODE SKIP LOCKED",
+		MSSQL:                                   "SELECT id FROM [t] WITH (REPEATABLEREAD, ROWLOCK, READPAST)",
+	} {
+		if got, _, err := sel.Build(d); err != nil || got != want {
+			t.Errorf("got  %s, %v\nwant %s", got, err, want)
+		}
+	}
+}
+
 // A dialect with FeatRowLockHint writes the lock after the table instead, on a
 // select and on each arm of a compound, which then needs no parentheses.
 func TestLockHint(t *testing.T) {

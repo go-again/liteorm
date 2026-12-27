@@ -117,7 +117,7 @@ If the difference between "unknown" and zero matters to the program, leave the o
 
 ### WithOptionalRowLocks
 
-By default `ForUpdate`, `ForNoKeyUpdate`, `ForShare`, `SkipLocked` and `NoWait` are an error on SQLite, which has no row locks. `WithOptionalRowLocks(true)` runs such a query there without the lock, for a program that runs on SQLite and on a server and locks a row between reading and writing it. It has no effect on the other backends.
+By default `ForUpdate`, `ForNoKeyUpdate`, `ForShare`, `ForKeyShare`, `SkipLocked` and `NoWait` are an error on SQLite, which has no row locks. `WithOptionalRowLocks(true)` runs such a query there without the lock, for a program that runs on SQLite and on a server and locks a row between reading and writing it. It has no effect on the other backends.
 
 ```go
 db, err := sqlite.Open(ctx, "app.db", liteorm.WithOptionalRowLocks(true))

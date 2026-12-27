@@ -101,3 +101,83 @@ func TestNoKeyUpdateLockAllBackends(t *testing.T) {
 		})
 	}
 }
+
+// TestKeyShareLockAllBackends: a row read with ForKeyShare can't be deleted by another
+// transaction, and is locked against ForUpdate. Where the dialect has the weaker lock it can
+// be updated meanwhile, and read with ForNoKeyUpdate, which ForShare prevents.
+func TestKeyShareLockAllBackends(t *testing.T) {
+	ctx := context.Background()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			feats := b.db.Dialect().Features()
+			if !feats.Has(dialect.FeatRowLocking) {
+				if _, err := query.Select[nkuParent](b.db).ForKeyShare().All(ctx); !errors.Is(err, liteorm.ErrUnsupported) {
+					t.Errorf("ForKeyShare without row locks = %v, want ErrUnsupported", err)
+				}
+				return
+			}
+			execAll(t, b.db, "DROP TABLE IF EXISTS nku_children", "DROP TABLE IF EXISTS nku_parents",
+				"CREATE TABLE nku_parents (id INTEGER NOT NULL PRIMARY KEY, n INTEGER NOT NULL)",
+				"INSERT INTO nku_parents (id, n) VALUES (1, 0), (2, 0)")
+			t.Cleanup(func() { execAll(t, b.db, "DROP TABLE IF EXISTS nku_parents") })
+			begin := func(t *testing.T) *liteorm.BoundTx {
+				t.Helper()
+				tx, err := b.db.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = tx.Rollback(ctx) })
+				return tx
+			}
+			first := func(sess liteorm.Session) *query.SelectBuilder[nkuParent] {
+				return query.Select[nkuParent](sess).Filter(query.Col[int64]("id").Eq(1))
+			}
+			// free reports whether stmt runs without waiting for a lock, and rolls it back.
+			free := func(t *testing.T, stmt string) bool {
+				t.Helper()
+				tx := begin(t)
+				wait, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+				defer cancel()
+				_, err := tx.Exec(wait, stmt)
+				if err != nil && wait.Err() == nil {
+					t.Fatalf("%s: %v", stmt, err)
+				}
+				_ = tx.Rollback(ctx)
+				return err == nil
+			}
+			weak := feats.Has(dialect.FeatNoKeyUpdate)
+			for _, c := range []struct {
+				name    string
+				lock    func(*query.SelectBuilder[nkuParent]) *query.SelectBuilder[nkuParent]
+				updates bool // another transaction can update the row
+			}{
+				{"ForKeyShare", (*query.SelectBuilder[nkuParent]).ForKeyShare, weak},
+				{"ForShare", (*query.SelectBuilder[nkuParent]).ForShare, false},
+			} {
+				t.Run(c.name, func(t *testing.T) {
+					if got, err := c.lock(first(begin(t))).All(ctx); err != nil || len(got) != 1 {
+						t.Fatalf("%v, %v; want row 1", got, err)
+					}
+					if got, err := c.lock(first(begin(t))).NoWait().All(ctx); err != nil || len(got) != 1 {
+						t.Errorf("a second one = %v, %v; want row 1", got, err)
+					}
+					if got := free(t, "UPDATE nku_parents SET n = 9 WHERE id = 1"); got != c.updates {
+						t.Errorf("another transaction can update the row = %v, want %v", got, c.updates)
+					}
+					if free(t, "DELETE FROM nku_parents WHERE id = 1") {
+						t.Error("another transaction deleted the row")
+					}
+					if feats.Has(dialect.FeatRowLockHint) {
+						return // SQL Server grants an update lock beside a shared one
+					}
+					if _, err := first(begin(t)).ForUpdate().NoWait().All(ctx); !errors.Is(err, liteorm.ErrLockTimeout) {
+						t.Errorf("ForUpdate = %v, want ErrLockTimeout", err)
+					}
+					if _, err := first(begin(t)).ForNoKeyUpdate().NoWait().All(ctx); (err == nil) != c.updates {
+						t.Errorf("ForNoKeyUpdate = %v, want it granted: %v", err, c.updates)
+					}
+				})
+			}
+		})
+	}
+}

@@ -30,6 +30,7 @@ func TestOptionalRowLocks(t *testing.T) {
 	locks := map[string]func(*SelectBuilder[tuser]) *SelectBuilder[tuser]{
 		"ForUpdate":      (*SelectBuilder[tuser]).ForUpdate,
 		"ForNoKeyUpdate": (*SelectBuilder[tuser]).ForNoKeyUpdate,
+		"ForKeyShare":    (*SelectBuilder[tuser]).ForKeyShare,
 		"ForShare":       (*SelectBuilder[tuser]).ForShare,
 		"SkipLocked":     (*SelectBuilder[tuser]).SkipLocked,
 		"NoWait":         (*SelectBuilder[tuser]).NoWait,

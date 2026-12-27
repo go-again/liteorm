@@ -239,7 +239,9 @@ const (
 	// have. The query builder then gives the item an alias.
 	FeatSelectItemShadowsColumn
 	// FeatNoKeyUpdate: a row lock for update can let other transactions refer to the row by a
-	// foreign key, FOR NO KEY UPDATE (Postgres). Without it such a lock is a FOR UPDATE.
+	// foreign key, FOR NO KEY UPDATE, and a shared one can keep out only those that delete the
+	// row or change its key, FOR KEY SHARE (Postgres). Without it they are the locks for update
+	// and share.
 	FeatNoKeyUpdate
 	// FeatIntersectBindsTighter: INTERSECT applies before a UNION or EXCEPT that stands before
 	// it, as standard SQL has it (Postgres, SQL Server). A dialect with it takes a compound in

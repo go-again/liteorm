@@ -139,7 +139,7 @@ func (b *selectCore) compoundLockAdvice(d dialect.Dialect) string {
 // the table hint WITH (UPDLOCK, ROWLOCK) on a dialect with FeatRowLockHint (SQL
 // Server). It is gated by FeatRowLocking: on SQLite it is a build error, or left out on
 // a session with liteorm.WithOptionalRowLocks, which says what that means for each of
-// ForUpdate, ForNoKeyUpdate, ForShare, SkipLocked and NoWait.
+// ForUpdate, ForNoKeyUpdate, ForShare, ForKeyShare, SkipLocked and NoWait.
 //
 // On a compound query (Union and its siblings) it locks the rows of every arm,
 // and is gated by FeatCompoundRowLock: Postgres allows no row lock there, so lock
@@ -182,6 +182,17 @@ func (b *SelectBuilder[T]) ForShare() *SelectBuilder[T] {
 	return b
 }
 
+// ForKeyShare takes the weakest shared lock on the selected rows until the transaction ends:
+// other transactions can update them, but not delete them or change the columns that a foreign
+// key can refer to. It is the lock that an insert of a row takes on those it refers to by a
+// foreign key, and does the same for a reference that the database doesn't know of. It
+// renders FOR KEY SHARE on a dialect with FeatNoKeyUpdate (Postgres). Elsewhere it is
+// ForShare, which keeps out every update as well. It is gated like ForUpdate.
+func (b *SelectBuilder[T]) ForKeyShare() *SelectBuilder[T] {
+	b.core.lock(sqlgen.LockKeyShare)
+	return b
+}
+
 //go:noinline
 func (b *selectCore) lock(strength sqlgen.LockStrength) {
 	var l sqlgen.Lock // a new one, since a copy of the builder may share the old
@@ -195,8 +206,8 @@ func (b *selectCore) lock(strength sqlgen.LockStrength) {
 
 // SkipLocked makes a locking read skip rows already locked by another
 // transaction instead of blocking. It implies a lock, for update when none
-// of ForUpdate, ForNoKeyUpdate and ForShare was called. A read has one wait policy: when both
-// SkipLocked and NoWait are called, the last call wins. SQL Server refuses it with
+// of ForUpdate, ForNoKeyUpdate, ForShare and ForKeyShare was called. A read has
+// one wait policy: when both SkipLocked and NoWait are called, the last call wins. SQL Server refuses it with
 // an update lock in a transaction at the serializable or snapshot isolation level, and
 // ends that transaction.
 func (b *SelectBuilder[T]) SkipLocked() *SelectBuilder[T] {

@@ -60,7 +60,7 @@ The gotchas that trip people up, with the fix.
 
 ## Row locks on SQL Server
 
-- **A lock covers one table.** `ForUpdate`/`ForNoKeyUpdate`/`ForShare` on a select with a join or from a `FromSubquery` is a build error; lock each table's rows in its own select, on the same `tx`.
+- **A lock covers one table.** `ForUpdate`/`ForNoKeyUpdate`/`ForShare`/`ForKeyShare` on a select with a join or from a `FromSubquery` is a build error; lock each table's rows in its own select, on the same `tx`.
 - **`ForShare` and `ForUpdate` don't exclude each other there.** Transactions that must take turns all use `ForUpdate`.
 - **`SkipLocked` in a serializable or snapshot transaction fails and ends the transaction.** Use the default level.
 - **A queue's `Limit` needs an indexed `OrderBy`,** such as the primary key. Otherwise the server locks every row it sorts, and the other workers find none.

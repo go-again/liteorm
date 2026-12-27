@@ -778,7 +778,7 @@ func (b *selectCore) first(ctx context.Context, dst any) error {
 
 // Count returns the number of matching rows (ignoring order/limit/offset), of a grouped
 // query that of its groups. A query with a row lock (ForUpdate, ForNoKeyUpdate, ForShare,
-// SkipLocked, NoWait) is an error, since not every database locks the rows it counts:
+// ForKeyShare, SkipLocked, NoWait) is an error, since not every database locks the rows it counts:
 // lock them with All or Pluck, or one of them with Exists.
 func (b *SelectBuilder[T]) Count(ctx context.Context) (int64, error) {
 	return b.core.count(ctx)
@@ -812,7 +812,7 @@ func (b *selectCore) count(ctx context.Context) (int64, error) {
 // Exists reports whether any row matches (ignoring order/limit/offset). It reads one
 // row, SELECT 1 … LIMIT 1, rather than counting them.
 //
-// With ForUpdate, ForNoKeyUpdate or ForShare it locks the row it finds, one of the matching rows
+// With a row lock such as ForUpdate it locks the row it finds, one of the matching rows
 // where there are several, and none when it returns false. On a compound query it
 // locks what the lock does there (see ForUpdate). With SkipLocked it reports whether
 // a row is free, and locks it.
