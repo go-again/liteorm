@@ -81,7 +81,7 @@ db, err := sqlite.Open(ctx, "app.db", liteorm.WithClock(func() time.Time {
 }))
 ```
 
-`db.Now()` reads the clock, and so does `Now()` of a transaction, so the rest of your code can share it. The model's field holds the time as the function returns it, in whatever zone; the instant is what the [column stores](dialects.md#times). The function may be called from several goroutines at once. Defaults the database computes (`default:CURRENT_TIMESTAMP`) use the server's clock, and statement timing in logs and observers the real one.
+`db.Now()` reads the clock, and so does `Now()` of a transaction, so the rest of your code can share it. The model's field holds the time as the function returns it, in whatever zone, cut to the digits its column keeps when it [declares them](../guides/declaring-models.md#timestamp-stamping); the instant is what the [column stores](dialects.md#times). The function may be called from several goroutines at once. Defaults the database computes (`default:CURRENT_TIMESTAMP`) use the server's clock, and statement timing in logs and observers the real one.
 
 ### Options of one backend
 

@@ -27,8 +27,8 @@ type insertValues struct {
 // field, and a column whose default only the server knows, such as a key it generates,
 // is left out of the ones to write. It returns the encoded values of the rest of cols.
 func newInsertValues(sess liteorm.Session, s *Schema, rv reflect.Value, cols []string, now time.Time) (insertValues, error) {
-	setAutoTimes(s, rv, now, true)
 	d := sess.Dialect()
+	setAutoTimes(d, s, rv, now, true)
 	unset, err := scan.SettleZeros(d, rv, cols, nil)
 	if err != nil {
 		return insertValues{}, fmt.Errorf("orm: %w", err)
@@ -100,7 +100,7 @@ func (u upsert) stamped(d dialect.Dialect, s *Schema, now time.Time) (upsert, er
 		return u, nil
 	}
 	rv := reflect.New(s.Type).Elem()
-	setAutoTimes(s, rv, now, false)
+	setAutoTimes(d, s, rv, now, false)
 	vals, err := scan.EncodeValuesOf(d, rv, cols)
 	if err != nil {
 		return u, err

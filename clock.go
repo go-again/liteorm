@@ -6,7 +6,8 @@ import "time"
 // own: the autocreatetime and autoupdatetime fields, and the time of a soft
 // delete. Without it, or with a nil now, that is the current time in UTC.
 //
-// A field holds the time as now returns it, so a clock for ordinary use returns
+// A field holds the time as now returns it, cut to the precision of its column where the
+// field declares a type that has less (type:datetime(3)), so a clock for ordinary use returns
 // UTC, as the default does, unless the program works in another zone. now may be
 // called from several goroutines at once.
 //

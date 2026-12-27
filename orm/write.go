@@ -78,7 +78,7 @@ func (r *repoCore) save(ctx context.Context, v any) error {
 		}
 		if !exists {
 			// Stamped before the insert, which would keep a time that v holds.
-			setAutoTimes(s, rv, sessionNow(r.sess), false)
+			setAutoTimes(r.sess.Dialect(), s, rv, sessionNow(r.sess), false)
 			return r.create(ctx, v)
 		}
 	}

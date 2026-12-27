@@ -304,8 +304,9 @@ func sessionNow(sess liteorm.Session) time.Time {
 // kept; on an update every autoupdatetime field is, whatever it holds. A time field
 // holds now itself, an integer field the Unix time in its unit (on create, the
 // autocreatetime unit of a field that has both). A field inside a nil embedded struct
-// pointer is zero: the embed is allocated so the field can be stamped.
-func setAutoTimes(s *Schema, rv reflect.Value, now time.Time, onCreate bool) {
+// pointer is zero: the embed is allocated so the field can be stamped. A time is one that
+// the column holds (see heldBy), so that the field says what the row does.
+func setAutoTimes(d dialect.Dialect, s *Schema, rv reflect.Value, now time.Time, onCreate bool) {
 	for _, f := range s.Fields {
 		create := onCreate && f.AutoCreate
 		if !f.AutoUpdate && !create {
@@ -319,8 +320,21 @@ func setAutoTimes(s *Schema, rv reflect.Value, now time.Time, onCreate bool) {
 		if create {
 			unit = f.createUnit
 		}
-		setStamp(fv, now, unit)
+		setStamp(fv, heldBy(d, f, now), unit)
 	}
+}
+
+// heldBy returns the last time up to t that the column of f, a field for times, holds on d,
+// by the type f declares for it. It is t where f declares none, or has a codec or an
+// integer, which decide themselves what is stored.
+func heldBy(d dialect.Dialect, f *Field, t time.Time) time.Time {
+	h, ok := d.(interface {
+		HeldTime(sqlType string, t time.Time) time.Time
+	})
+	if !ok || f.Codec != "" || stampKindOf(f.goType) != stampTime {
+		return t
+	}
+	return h.HeldTime(declaredType(f, d), t)
 }
 
 // allocFieldByIndex is reflect.Value.FieldByIndex that allocates each nil
@@ -387,9 +401,9 @@ func autoUpdateColumns(s *Schema) []string {
 
 // softDeleteSet stamps rv's autoupdatetime fields and returns the SET clauses of
 // a soft Delete or Restore at now: the soft-delete column set to deletedAt (zero for
-// Restore, which stores NULL), then each autoupdatetime column with its stamped value.
+// Restore, which stores NULL; see heldBy), then each autoupdatetime column with its stamped value.
 func softDeleteSet(d dialect.Dialect, s *Schema, rv reflect.Value, now, deletedAt time.Time) ([]sqlgen.SetClause, error) {
-	setAutoTimes(s, rv, now, false)
+	setAutoTimes(d, s, rv, now, false)
 	cols := autoUpdateColumns(s)
 	vals, err := scan.EncodeValuesOf(d, rv, cols)
 	if err != nil {
@@ -739,7 +753,7 @@ func (r *repoCore) updateRow(ctx context.Context, s *Schema, rv reflect.Value, c
 			op.writes(cols)
 		}
 	}
-	setAutoTimes(s, rv, sessionNow(r.sess), false)
+	setAutoTimes(r.sess.Dialect(), s, rv, sessionNow(r.sess), false)
 	vals, err := scan.EncodeValuesOf(r.sess.Dialect(), rv, cols)
 	if err != nil {
 		return err
@@ -857,7 +871,7 @@ func (r *repoCore) deleteMatching(ctx context.Context) (int64, error) {
 	}
 	if s.SoftDelete != nil {
 		now := sessionNow(r.sess)
-		set, err := softDeleteSet(d, s, reflect.New(r.model).Elem(), now, now)
+		set, err := softDeleteSet(d, s, reflect.New(r.model).Elem(), now, heldBy(d, s.SoftDelete, now))
 		if err != nil {
 			return 0, err
 		}
@@ -962,12 +976,14 @@ func (r *repoCore) deleteRow(ctx context.Context, s *Schema, rv reflect.Value, c
 	}
 	where = append(where, conds...)
 
-	deletedAt := sessionNow(r.sess)
+	var deletedAt time.Time
 	var stmt string
 	var args []any
 	if soft {
+		now := sessionNow(r.sess)
+		deletedAt = heldBy(d, s.SoftDelete, now)
 		// A soft delete is an UPDATE, so it also bumps any autoUpdateTime column.
-		set, setErr := softDeleteSet(d, s, rv, deletedAt, deletedAt)
+		set, setErr := softDeleteSet(d, s, rv, now, deletedAt)
 		if setErr != nil {
 			return setErr
 		}
