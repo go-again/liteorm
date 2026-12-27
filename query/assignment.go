@@ -189,7 +189,7 @@ func clause(a *Assignment, table string, fields scan.Fields, sess liteorm.Sessio
 	var err error
 	switch a.kind {
 	case assignNull:
-		err = checkNull(a, f, table, sess)
+		set.Arg, err = nullArg(a, f, ok, table, sess)
 	case assignExpr:
 		if a.sql == "" {
 			return set, fmt.Errorf("query: ToExpr on column %q of table %q has no expression", a.col.name, table)
@@ -221,6 +221,15 @@ func storedArg(a *Assignment, f scan.ColumnField, table string, sess liteorm.Ses
 		err = checkNull(a, f, table, sess)
 	}
 	return arg, err
+}
+
+// nullArg returns the NULL that a ToNull assignment a binds, of the kind that the column's
+// field f asks for, when the model has it.
+func nullArg(a *Assignment, f scan.ColumnField, ok bool, table string, sess liteorm.Session) (any, error) {
+	if !ok {
+		return nil, nil
+	}
+	return f.Mark(sess.Dialect(), nil), checkNull(a, f, table, sess)
 }
 
 // checkNull rejects NULL for a column that may not hold one, or whose rows the model then

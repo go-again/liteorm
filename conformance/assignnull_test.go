@@ -116,3 +116,86 @@ func TestAssignNullToPlainField(t *testing.T) {
 		})
 	}
 }
+
+// anFile has columns of bytes that hold NULL, one of them the key of its folder.
+type anFile struct {
+	ID     int64             `orm:"id,pk"`
+	Name   string            `orm:"name,size:40,unique"`
+	Data   []byte            `orm:"data"`
+	Attrs  map[string]string `orm:"attrs,codec:gob"`
+	Folder []byte            `orm:"folder,size:16"`
+}
+
+type anFolder struct {
+	ID    []byte   `orm:"id,pk,size:16"`
+	Files []anFile `orm:"fk:folder"`
+}
+
+func (anFile) TableName() string   { return "an_files" }
+func (anFolder) TableName() string { return "an_folders" }
+
+// TestAssignNullToBytes: ToNull, and To with nil bytes, set a column of bytes to NULL in an
+// update, on the conflict of an upsert and in an insert from a query, and Clear of a relation
+// does so with a foreign key of bytes.
+func TestAssignNullToBytes(t *testing.T) {
+	ctx := t.Context()
+	name, data, attrs := query.Col[string]("name"), query.Col[[]byte]("data"), query.Col[map[string]string]("attrs")
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			drop := func() { dropTables(t, b.db, "an_files", "an_folders") }
+			drop()
+			t.Cleanup(drop)
+			if err := orm.AutoMigrateAll(ctx, b.db, []any{anFolder{}, anFile{}}); err != nil {
+				t.Fatal(err)
+			}
+			files := query.NewRepo[anFile](b.db)
+			folder := anFolder{ID: []byte{0, 1, 0xff}}
+			if err := orm.NewRepo[anFolder](b.db).Create(ctx, &folder); err != nil {
+				t.Fatal(err)
+			}
+			full := func(name string) *anFile {
+				return &anFile{Name: name, Data: []byte{0, 0xfe}, Attrs: map[string]string{"a": "b"}, Folder: folder.ID}
+			}
+			set := map[string][]query.Assignment{
+				"ToNull": {data.ToNull(), attrs.ToNull()},
+				"To":     {data.To(nil), attrs.ToNull()},
+			}
+			for how, set := range set {
+				for _, what := range []string{"update", "upsert", "insert from a query"} {
+					key := how + " " + what
+					var err error
+					if what != "insert from a query" {
+						if err := files.Insert(ctx, full(key)); err != nil {
+							t.Fatal(err)
+						}
+					}
+					switch what {
+					case "update":
+						_, err = query.Update[anFile](b.db).Set(set...).Filter(name.Eq(key)).Exec(ctx)
+					case "upsert":
+						err = files.Upsert(ctx, full(key), query.OnConflict("name").Set(set...))
+					default:
+						_, err = query.InsertFrom[anFile](b.db, query.Select[anFolder](b.db)).Set(name.To(key)).Set(set...).Exec(ctx)
+					}
+					if err != nil {
+						t.Errorf("%s: %v", key, err)
+						continue
+					}
+					if n, err := query.Select[anFile](b.db).Filter(name.Eq(key), data.IsNull(), attrs.IsNull()).Count(ctx); err != nil || n != 1 {
+						t.Errorf("%s: %d rows with NULLs, %v; want 1", key, n, err)
+					}
+				}
+			}
+			held, err := orm.Assoc[anFolder, anFile](b.db, "Files", &folder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := held.Clear(ctx); err != nil {
+				t.Errorf("Clear: %v", err)
+			}
+			if n, err := held.Count(ctx); err != nil || n != 0 {
+				t.Errorf("%d files after Clear, %v", n, err)
+			}
+		})
+	}
+}

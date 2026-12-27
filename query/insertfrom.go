@@ -235,7 +235,7 @@ func (b *insertFromCore) value(a *Assignment, table string, creatable []string, 
 	var err error
 	switch a.kind {
 	case assignNull:
-		return v, checkNull(a, f, table, b.sess)
+		v.Arg, err = nullArg(a, f, ok, table, b.sess)
 	case assignInc, assignDec:
 		return fail("cannot change column %q with Inc or Dec: a new row has no value to change", a.col.name)
 	case assignExpr:
