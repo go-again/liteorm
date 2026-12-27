@@ -769,6 +769,54 @@ type ifDoc struct {
 
 func (ifDoc) TableName() string { return "if_docs" }
 
+// TestInsertFromNextNumber: an auto-increment column takes a 0 as the next number on MySQL and
+// MariaDB and stores it elsewhere, and a NULL from an expression as the next number on SQLite
+// too, where the others refuse it.
+func TestInsertFromNextNumber(t *testing.T) {
+	ctx := t.Context()
+	id := query.Col[int64]("id")
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			ifSetUp(t, b)
+			dropTables(t, b.db, "if_docs")
+			t.Cleanup(func() { dropTables(t, b.db, "if_docs") })
+			if err := orm.AutoMigrate[ifDoc](ctx, b.db); err != nil {
+				t.Fatal(err)
+			}
+			mysql := b.id == conformance.BackendMySQL || b.id == conformance.BackendMariaDB
+			insert := func(slug string, a query.Assignment) (int64, error) {
+				t.Helper()
+				if n, err := query.InsertFrom[ifDoc](b.db, query.Select[ifNetwork](b.db).Filter(ifID.Eq(1))).
+					Set(a, query.Col[string]("slug").To(slug)).Exec(ctx); err != nil || n != 1 {
+					return n, err
+				}
+				d, err := query.NewRepo[ifDoc](b.db).Find(ctx, query.Col[string]("slug").Eq(slug))
+				if err != nil || len(d) != 1 {
+					return 0, fmt.Errorf("%d rows, %w", len(d), err)
+				}
+				return d[0].ID, nil
+			}
+			for slug, a := range map[string]query.Assignment{"zero": id.To(0), "zero expression": id.ToExpr("? - ?", ifID, ifID)} {
+				got, err := insert(slug, a)
+				if err != nil || (got == 0) == mysql {
+					t.Errorf("%s: id %d, %v", slug, got, err)
+				}
+				if _, err := query.Delete[ifDoc](b.db).Filter(id.Eq(0)).Exec(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := insert("null", id.ToExpr("? + NULL", ifID))
+			if mysql || b.id == conformance.BackendSQLite {
+				if err != nil || got == 0 {
+					t.Errorf("a NULL: id %d, %v; want the next number", got, err)
+				}
+			} else if !errors.Is(err, liteorm.ErrNotNull) {
+				t.Errorf("a NULL: id %d, %v; want ErrNotNull", got, err)
+			}
+		})
+	}
+}
+
 // TestInsertFromTags: a key that an insert writes can be copied, a column that isn't named
 // has the default of its table, a zero value that is named is stored, and only live rows of a
 // soft-delete model conflict.
