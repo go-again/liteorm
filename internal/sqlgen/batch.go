@@ -9,6 +9,24 @@ import "liteorm.org/dialect"
 // with room for the arguments of other clauses.
 const MaxBindArgs = 900
 
+// StatementArgs returns how many arguments a statement on d can bind at most.
+func StatementArgs(d dialect.Dialect) int {
+	if l, ok := d.(interface{ StatementArgs() int }); ok {
+		return l.StatementArgs()
+	}
+	return 32766 // SQLite
+}
+
+// StatementArgs returns the most parameters that the wire protocol can count.
+func (postgresDialect) StatementArgs() int { return 65535 }
+
+// StatementArgs returns the most placeholders that a prepared statement takes.
+func (mysqlDialect) StatementArgs() int { return 65535 }
+
+// StatementArgs returns what the server's 2100 parameters leave beside the two of the driver's
+// sp_executesql call.
+func (mssqlDialect) StatementArgs() int { return 2098 }
+
 // RowsPerInsert returns how many rows of cols columns each multi-row INSERT on d
 // carries when inserting total rows in batches of requested: requested, or total
 // when requested <= 0, capped by d's insert limits (dialect.InsertLimiter, else

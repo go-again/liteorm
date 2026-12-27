@@ -22,14 +22,6 @@ type loadOpts struct {
 	scope deletedScope // scopeLive (the zero value) or scopeAll
 }
 
-// filterArgs is how many arguments the filters of o bind.
-func (o loadOpts) filterArgs() (n int) {
-	for _, w := range o.where {
-		n += len(w.Args)
-	}
-	return n
-}
-
 // LoadOption customizes the batched children query of Load, LoadPath,
 // Preloader.With and Repo.Preload: a filter and/or an order on the related rows, or whether soft-deleted
 // related rows are included. Options keep the load N+1-safe (still one query per
@@ -425,6 +417,19 @@ func (s *Schema) notNullColumn(col string) bool {
 // keyed read or write over more values runs one statement per chunk.
 func inListChunk(extra int) int {
 	return max(1, sqlgen.MaxBindArgs-extra)
+}
+
+// chunk is how many keys one query of a load with o on d may bind next to extra other
+// arguments: what inListChunk allows, a list in a filter counted as one argument, or fewer
+// where d takes no statement with that many and the elements of the lists.
+func (o loadOpts) chunk(d dialect.Dialect, extra int) int {
+	n, lists := extra, extra
+	for _, w := range o.where {
+		n += len(w.Args)
+		_, args := sqlgen.ExpandLists(d, w.SQL, w.Args)
+		lists += len(args)
+	}
+	return max(1, min(inListChunk(n), sqlgen.StatementArgs(d)-lists))
 }
 
 func inClause(d dialect.Dialect, col string, n int) string {

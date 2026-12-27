@@ -184,7 +184,7 @@ func fetchRelated(ctx context.Context, sess liteorm.Session, parents []reflect.V
 	if rel.PolymorphicType != "" {
 		extra++
 	}
-	for chunk := range slices.Chunk(ownerVals, inListChunk(extra+opts.filterArgs())) {
+	for chunk := range slices.Chunk(ownerVals, opts.chunk(sess.Dialect(), extra)) {
 		q, args, err := relationQuery(sess.Dialect(), rel, cs, chunk, opts)
 		if err != nil {
 			return found, err
@@ -498,7 +498,7 @@ func fetchRelatedM2M(ctx context.Context, sess liteorm.Session, parents []reflec
 	}
 	var keys []reflect.Value
 	items := reflect.MakeSlice(reflect.SliceOf(rel.Target), 0, 0)
-	for chunk := range slices.Chunk(ownerVals, inListChunk(opts.filterArgs())) {
+	for chunk := range slices.Chunk(ownerVals, opts.chunk(sess.Dialect(), 0)) {
 		// The join table's column has the type of the key it references, and its form.
 		stored, err := scan.KeysOf(sess.Dialect(), ps.Type, rel.OwnerKey, chunk)
 		if err != nil {
