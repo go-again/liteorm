@@ -39,8 +39,8 @@ import (
 //   - It joins something. A view has the problem as a derived table has, and can't be told
 //     from a table here, so a join of tables gets an alias too, which it doesn't need.
 //   - An ORDER BY, GROUP BY or OVER names a column of another source that is called as the
-//     item is. When the ORDER BY or GROUP BY also has that name without a table, it can mean
-//     the item, which then keeps it.
+//     item is. A term of the ORDER BY that is that name without a table means the item, and
+//     gets its alias. Where a longer term or the GROUP BY has it, the item keeps its name.
 //
 // A compound query is left alone: its ORDER BY can only name its result columns.
 func (s Select) AliasShadowing(d dialect.Dialect) (_ Select, names map[string]string) {
@@ -58,9 +58,15 @@ func (s Select) AliasShadowing(d dialect.Dialect) (_ Select, names map[string]st
 		name := unquoted(cmp.Or(own, column))
 		others := slices.Concat(clauses, items[:i], items[i+1:]) // an item can have an OVER
 		if !slices.ContainsFunc(others, func(t string) bool { return namesOther(t, unquoted(table), name) }) ||
-			slices.ContainsFunc(clauses, func(t string) bool { return namesAlone(t, name) }) {
+			slices.ContainsFunc(s.GroupBy, func(t string) bool { return namesAlone(t, name) }) {
 			continue
 		}
+		alias := "_c" + strconv.Itoa(i+1)
+		order, ok := aliasTerms(s.OrderBy, name, string(d.QuoteIdent(nil, alias)))
+		if !ok {
+			continue
+		}
+		s.OrderBy = order
 		if names == nil {
 			names = map[string]string{}
 			s.ProjectionExprs = s.itemExprs(items)
@@ -68,11 +74,27 @@ func (s Select) AliasShadowing(d dialect.Dialect) (_ Select, names map[string]st
 		if own != "" {
 			item = table + "." + column
 		}
-		alias := "_c" + strconv.Itoa(i+1)
 		names[alias] = name
 		s.ProjectionExprs[i].SQL = item + " AS " + string(d.QuoteIdent(nil, alias))
 	}
 	return s, names
+}
+
+// aliasTerms returns terms, those of an ORDER BY, with alias in the place of the name where that
+// is a term without a table, and false when a longer one has it.
+func aliasTerms(terms []string, name, alias string) ([]string, bool) {
+	out := slices.Clone(terms)
+	for i, t := range terms {
+		if !namesAlone(t, name) {
+			continue
+		}
+		m := lastTerm.FindStringSubmatch(t)
+		if m == nil || !strings.EqualFold(unquoted(m[2]), name) || namesAlone(m[1], name) {
+			return nil, false
+		}
+		out[i] = m[1] + alias + m[3]
+	}
+	return out, true
 }
 
 const mysqlIdent = "(?:[\\pL_$][\\pL\\pN_$]*|`(?:[^`]|``)+`)"
@@ -85,7 +107,9 @@ var (
 	plainItem = regexp.MustCompile(`^[\s(]*(` + mysqlIdent + `)\s*\.\s*(` + mysqlIdent + `)[\s)]*(?:\s(?:(?i:AS)\s+)?(` + mysqlIdent + `)\s*)?$`)
 	// tableColumn matches a column with its table, and maybe the database of that.
 	tableColumn = regexp.MustCompile(`(?:` + mysqlIdent + `\s*\.\s*)?(` + mysqlIdent + `)\s*\.\s*(` + mysqlIdent + `)`)
-	anyIdent    = regexp.MustCompile(mysqlIdent)
+	// lastTerm matches a term that ends in a name, or in one after a comma.
+	lastTerm = regexp.MustCompile(`(?is)^(\s*|.*,\s*)(` + mysqlIdent + `)((?:\s+(?:ASC|DESC))?\s*)$`)
+	anyIdent = regexp.MustCompile(mysqlIdent)
 )
 
 // onlyNames returns text without what can't be a name.

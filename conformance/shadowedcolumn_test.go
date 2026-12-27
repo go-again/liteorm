@@ -119,6 +119,13 @@ func TestJoinWithItsOwnRows(t *testing.T) {
 			}
 			got, err := query.Into[scRunner, pair](ctx, first(), theirRank.Expr(), query.Col[int64]("id").Of("sc_runners").Expr())
 			check("Into", got, err, pairs)
+			named, err := query.Into[scRunner, pair](ctx, joined().OrderBy(query.Asc(mine), query.Asc(rank)).Limit(3),
+				query.Col[int64]("id").Of("sc_runners").Expr(), query.RawExpr("other.next_id AS rank"))
+			var nexts []pair
+			for _, r := range byRank[:3] {
+				nexts = append(nexts, pair{r.ID, runners[r.Next-1].Next})
+			}
+			check("Into, by the own column and by an item of its name", named, err, nexts)
 			var projected []pair
 			for r, err := range first().Project("sc_runners.id", "other.rank").Iter(ctx) {
 				if err != nil {

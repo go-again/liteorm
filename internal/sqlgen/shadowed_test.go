@@ -8,6 +8,20 @@ import (
 	"liteorm.org/dialect"
 )
 
+// TestAliasShadowingOrder: a term that is the name of the item goes by its alias.
+func TestAliasShadowingOrder(t *testing.T) {
+	s := Select{
+		Table: "t", ProjectionExprs: []Expr{{SQL: "`other`.`next` AS `rank`"}}, Joins: []Expr{{SQL: "INNER JOIN `t` AS `other` ON other.id = t.next"}},
+		OrderBy: []string{"`t`.`rank` DESC", "rank", "`rank` DESC", "CASE WHEN (other.next) IS NULL THEN 1 ELSE 0 END, `rank` ASC"},
+	}
+	before := slices.Clone(s.OrderBy)
+	got, names := s.AliasShadowing(MySQL)
+	want := []string{"`t`.`rank` DESC", "`_c1`", "`_c1` DESC", "CASE WHEN (other.next) IS NULL THEN 1 ELSE 0 END, `_c1` ASC"}
+	if !slices.Equal(got.OrderBy, want) || !maps.Equal(names, map[string]string{"_c1": "rank"}) || !slices.Equal(s.OrderBy, before) {
+		t.Errorf("ORDER BY %q, names %v; want %q", got.OrderBy, names, want)
+	}
+}
+
 // TestAliasShadowing: only an item that MySQL takes for a column of the ORDER BY, GROUP BY or
 // OVER gets an alias, and only on MySQL.
 func TestAliasShadowing(t *testing.T) {
@@ -64,7 +78,9 @@ func TestAliasShadowing(t *testing.T) {
 		{"no order", base(func(s *Select) { s.OrderBy = nil }), nil, nil},
 		{"order by the item", base(func(s *Select) { s.OrderBy = []string{"`other`.`rank`"} }), nil, nil},
 		{"order by another column", base(func(s *Select) { s.OrderBy = []string{"`t`.`next`"} }), nil, nil},
-		{"order by the name alone", base(func(s *Select) { s.OrderBy = []string{"`t`.`rank`", "`rank`"} }), nil, nil},
+		{"order by the name alone in a longer term", base(func(s *Select) { s.OrderBy = []string{"`t`.`rank`", "`rank` + 1"} }), nil, nil},
+		{"order by the name alone twice in a term", base(func(s *Select) { s.OrderBy = []string{"`t`.`rank`", "rank IS NULL, `rank`"} }), nil, nil},
+		{"group by the name alone", base(func(s *Select) { s.GroupBy = []string{"`rank`"} }), nil, nil},
 		{"an expression", base(func(s *Select) { s.ProjectionExprs = items("MAX(`other`.`rank`) AS `rank`") }), nil, nil},
 		{"another name", base(func(s *Select) { s.ProjectionExprs = items("`other`.`rank` AS `theirs`") }), nil, nil},
 		{"a compound", base(func(s *Select) { s.Union = []CompoundTerm{{Select: Select{Table: "t"}}} }), nil, nil},
