@@ -107,13 +107,9 @@ func (t OrderTerm) renderInto(d dialect.Dialect, mayBeNull bool, item string) st
 	}
 	col := t.col.sql(d)
 	s := col + " " + t.dir.keyword()
-	first := t.nulls == nullsFirst || t.nulls == nullsLowest && t.dir == ascending
-	byDefault := t.dir == ascending
-	if d.Features().Has(dialect.FeatNullsSortHigh) {
-		byDefault = !byDefault
-	}
+	first := t.nullsFirst()
 	switch {
-	case !mayBeNull || first == byDefault:
+	case !mayBeNull || !t.placesNulls(d):
 		return s
 	case !d.Features().Has(dialect.FeatNullsOrder):
 		null, other := "1", "0"
@@ -128,6 +124,20 @@ func (t OrderTerm) renderInto(d dialect.Dialect, mayBeNull bool, item string) st
 		return s + " NULLS FIRST"
 	}
 	return s + " NULLS LAST"
+}
+
+// nullsFirst reports whether the NULLs come first in the order of t.
+func (t OrderTerm) nullsFirst() bool {
+	return t.nulls == nullsFirst || t.nulls == nullsLowest && t.dir == ascending
+}
+
+// placesNulls reports whether the NULLs of t go elsewhere than d puts them by itself.
+func (t OrderTerm) placesNulls(d dialect.Dialect) bool {
+	first := t.dir == ascending
+	if d.Features().Has(dialect.FeatNullsSortHigh) {
+		first = !first
+	}
+	return t.nullsFirst() != first
 }
 
 // OrderBy adds ORDER BY terms in call order: a typed column with Asc or Desc
@@ -431,7 +441,12 @@ func (b *selectCore) renderClauses(sel *sqlgen.Select, fields scan.Fields, d dia
 				return err
 			}
 		}
-		sel.OrderBy = append(sel.OrderBy, t.renderInto(in(t.col.name), b.mayBeNull(t), b.item(t.col, d.Features())))
+		item, withArgs := b.item(t.col, d.Features())
+		if withArgs && t.placesNulls(d) && !d.Features().Has(dialect.FeatNullsOrder) && (len(b.sel.Joins) > 0 || unknownCol(b.model, fields, t.col.name) == nil) {
+			// The name in an expression would mean the column, whose NULLs are others.
+			return fmt.Errorf("query: the NULLs of %q can't be placed here, since the item of that name in the select list has arguments: give the item a name that no column has, or write the order as a RawOrderTerm", t.col.name)
+		}
+		sel.OrderBy = append(sel.OrderBy, t.renderInto(in(t.col.name), b.mayBeNull(t), item))
 	}
 	return nil
 }
@@ -487,11 +502,11 @@ func (b *selectCore) renamed(name string, orListed bool) bool {
 var aliasedItem = regexp.MustCompile(`(?is)^\s*(.*\S)\s+AS\s+(` + identRef + `)\s*$`)
 
 // item returns the expression that b's select list gives the name of c with AS. It is empty
-// without one, for one with arguments, which can't be repeated in place, and for the rows of
-// several queries, whose ORDER BY sees nothing but the names.
-func (b *selectCore) item(c colRef, feats dialect.Feature) string {
+// without one, for one with arguments, which withArgs reports and which can't be repeated in
+// place, and for the rows of several queries, whose ORDER BY sees nothing but the names.
+func (b *selectCore) item(c colRef, feats dialect.Feature) (expr string, withArgs bool) {
 	if c.tbl != "" || c.name == "" || len(b.sel.Union) > 0 {
-		return ""
+		return "", false
 	}
 	list := slices.Clone(b.sel.ProjectionExprs)
 	for _, p := range b.sel.Projection {
@@ -502,8 +517,11 @@ func (b *selectCore) item(c colRef, feats dialect.Feature) string {
 		for i := 0; i <= len(e.SQL); {
 			if i == len(e.SQL) || e.SQL[i] == ',' && depth == 0 {
 				m := aliasedItem.FindStringSubmatch(e.SQL[start:i])
-				if m != nil && strings.EqualFold(strings.Trim(m[2], "\"`[]"), c.name) && len(e.Args) == 0 {
-					return m[1]
+				if m != nil && strings.EqualFold(strings.Trim(m[2], "\"`[]"), c.name) {
+					if len(e.Args) > 0 {
+						return "", true
+					}
+					return m[1], false
 				}
 				start = i + 1
 			}
@@ -519,7 +537,7 @@ func (b *selectCore) item(c colRef, feats dialect.Feature) string {
 			i += max(1, sqlgen.OpaqueLen(e.SQL, i, feats))
 		}
 	}
-	return ""
+	return "", false
 }
 
 // Into runs b projected onto the given expressions and scans each row into R (a

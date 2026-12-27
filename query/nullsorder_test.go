@@ -195,3 +195,30 @@ func TestPlacedNullsOfItem(t *testing.T) {
 		}
 	}
 }
+
+// TestPlacedNullsOfItemWithArguments: an item with arguments can't be repeated in the order,
+// so its NULLs can't be placed where its name would mean a column.
+func TestPlacedNullsOfItemWithArguments(t *testing.T) {
+	age, other := Col[int64]("age"), Col[int64]("other").Unvalidated()
+	const on = "boss.id = people.boss_id"
+	for _, d := range []dialect.Dialect{sqlgen.MSSQL, sqlgen.MySQL, sqlgen.Postgres, sqlgen.SQLite} {
+		people := func(alias string) *SelectBuilder[notNullable] {
+			return Select[notNullable](mockSession{d: d}).ProjectExprs(RawExpr("COALESCE(x, ?) AS "+alias, 1))
+		}
+		for name, c := range map[string]struct {
+			q       *SelectBuilder[notNullable]
+			refused bool
+		}{
+			"a column's name":        {people("age").OrderBy(Asc(age).NullsLast()), true},
+			"the default placement":  {people("age").OrderBy(Asc(age)), false},
+			"the table's own column": {people("age").OrderBy(Asc(age.Of("people")).NullsLast()), false},
+			"another name":           {people("other").OrderBy(Asc(other).NullsLast()), false},
+			"next to a join":         {people("other").LeftJoin("boss", on).OrderBy(Asc(other).NullsLast()), true},
+		} {
+			_, _, err := c.q.buildSQL()
+			if want := c.refused && !d.Features().Has(dialect.FeatNullsOrder); (err != nil) != want {
+				t.Errorf("%s, %s: %v, want an error: %v", d.Name(), name, err, want)
+			}
+		}
+	}
+}

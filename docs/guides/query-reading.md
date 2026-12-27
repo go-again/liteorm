@@ -100,7 +100,7 @@ SQLite, MySQL and SQL Server already sort NULL as the smallest value, so the def
 
 LiteORM takes `notnull` at its word, while `AutoMigrate` doesn't add the constraint to a column that exists and adds a new column to an existing table without it. If the live column has NULLs all the same, Postgres sorts them last under `Asc` and first under `Desc`; chain `NullsFirst()` or `NullsLast()` to place them.
 
-MySQL and SQL Server have no `NULLS` clause, so an explicit placement other than the default sorts there by a `CASE WHEN … IS NULL` key ahead of the column. For a name that the select list gives with AS, that key repeats the expression of the item (an item with arguments has none: write its order in a `RawOrderTerm`). SQL Server lets a `DISTINCT` or compound query order only by its select list, so there such a placement fails in one. `NullsFirst` and `NullsLast` on an `RawOrderTerm` term are a build error: write the placement in the expression.
+MySQL and SQL Server have no `NULLS` clause, so an explicit placement other than the default sorts there by a `CASE WHEN … IS NULL` key ahead of the column. For a name that the select list gives with AS, that key repeats the expression of the item (one with arguments can't be repeated: with the name of a column it is a build error, so give it another name or write the order in a `RawOrderTerm`). SQL Server lets a `DISTINCT` or compound query order only by its select list, so there such a placement fails in one. `NullsFirst` and `NullsLast` on a `RawOrderTerm` are a build error: write the placement in the expression.
 
 ## One builder, several queries
 
