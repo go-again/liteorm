@@ -120,13 +120,21 @@ err := repo.Upsert(ctx, &seen, query.OnConflict("url").DoNothing()) // first wri
 inserted, err := repo.InsertIfAbsent(ctx, &seen, "url")
 ```
 
+`InsertManyIfAbsent` takes a slice and returns how many of its rows it stored, also on a table with triggers:
+
+```go
+stored, err := repo.InsertManyIfAbsent(ctx, events, "source", "external_id")
+```
+
+It is all or nothing, as `InsertMany` is, and doesn't say which rows it stored. Of several rows with the same values in the conflict columns the first is stored; SQL Server refuses them.
+
 Of several callers that insert the same row at the same time, one gets `true`, also when the table has triggers. MySQL and MariaDB don't count a skipped row differently from a stored one, so there the statement carries a mark, which LiteORM reads back; on a table with triggers that takes a second, small query on the same connection. The rules for the columns, and for a conflict on a column you didn't name, are those of the `orm` repository's [`CreateIfAbsent`](crud.md#save-upsert-and-find-or-create), and so is what happens after a deadlock.
 
 On a [soft-delete](soft-delete.md) model, a unique column constrains only the rows that are not deleted: AutoMigrate gives it a partial unique index (a functional one on MySQL). An `Upsert` whose conflict columns are exactly the columns of such an index targets the live rows only: it renders `ON CONFLICT (cols) WHERE deleted_at IS NULL`, which SQLite and Postgres need to match a partial index, and on SQL Server it adds the same condition to the `MERGE` match. So it updates the live row with that value, and when only a soft-deleted row has it, a new live row goes in and the deleted one is left alone. MySQL's functional index already ignores deleted rows. An index declared with [`includedeleted`](soft-delete.md#keeping-the-value-of-a-deleted-row-taken) covers every row, so there a deleted row conflicts like any other and is updated. The soft-delete scope comes from the model's `orm` declaration, for `query.Repo` and the `orm` Repo alike.
 
 A conflict column must be among the columns the upsert writes. One it leaves out, such as the key the database assigns, can never conflict, so naming it is an error on every backend: upsert on a natural unique key instead, or tag the key `noauto` when you assign it yourself. For a portable upsert, always name the conflict columns: SQL Server's `MERGE` needs at least one to match rows on. `Upsert` returns an error for a shape the backend can't express rather than sending invalid SQL.
 
-`UpsertMany(ctx, vs, oc)` upserts a slice with multi-row statements, chunked as [`InsertMany`](#bulk-insert) chunks them and all or nothing in the same way. With `.DoNothing()` it is a bulk insert that skips the rows that exist. It reads no primary keys back. No two rows of the slice may have the same values in the conflict columns: Postgres refuses to update a row twice in one statement and SQL Server to insert or update it twice, while SQLite and MySQL take such rows in turn. Add them up first:
+`UpsertMany(ctx, vs, oc)` upserts a slice with multi-row statements, chunked as [`InsertMany`](#bulk-insert) chunks them and all or nothing in the same way. With `.DoNothing()` it is a bulk insert that skips the rows that exist; `InsertManyIfAbsent` also counts those it stores. It reads no primary keys back. No two rows of the slice may have the same values in the conflict columns: Postgres refuses to update a row twice in one statement and SQL Server to insert or update it twice, while SQLite and MySQL take such rows in turn. Add them up first:
 
 ```go
 err := repo.UpsertMany(ctx, hours, query.OnConflict("day", "page").Set(hits.ToExpr("? + ?", hits, hits.Proposed())))

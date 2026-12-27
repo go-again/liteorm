@@ -157,6 +157,9 @@ type modelHooks [hookKinds]modelHook
 // has reports whether the model has the hook k.
 func (h *modelHooks) has(k hookKind) bool { return h[k].event != nil }
 
+// hasAfterCreate reports whether a hook runs after a create.
+func (h *modelHooks) hasAfterCreate() bool { return h.has(hookAfterCreate) || h.has(hookAfterSave) }
+
 var hookCache sync.Map // reflect.Type -> *modelHooks
 
 // hooksOf returns the hooks of the model type t, found once. The first call logs the

@@ -14,12 +14,12 @@ import (
 	"liteorm.org/internal/sqlgen"
 )
 
-// InsertQuery runs ins, an INSERT of rows of the model t from ins.Query, and returns how many
-// rows it stored. An insert that can conflict is tried again after a deadlock (see
-// repeatOnDeadlock).
-func InsertQuery(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t reflect.Type) (n int64, err error) {
+// InsertCounted runs ins, an INSERT of rows of the model t from ins.Query, or of given rows
+// of which it leaves out those that conflict, and returns how many rows it stored. An insert
+// that can conflict is tried again after a deadlock (see repeatOnDeadlock).
+func InsertCounted(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t reflect.Type) (n int64, err error) {
 	err = RetryUpsert(ctx, sess, ins, func() error {
-		n, err = insertQuery(ctx, sess, ins, t)
+		n, err = insertCounted(ctx, sess, ins, t)
 		return err
 	})
 	if err != nil {
@@ -37,7 +37,7 @@ func RetryUpsert(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, s
 	return repeatOnDeadlock(ctx, sess, statement)
 }
 
-func insertQuery(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t reflect.Type) (int64, error) {
+func insertCounted(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t reflect.Type) (int64, error) {
 	d := sess.Dialect()
 	switch feat := d.Features(); {
 	case feat.Has(dialect.FeatOutput):
@@ -62,7 +62,7 @@ func insertQuery(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t
 	return res.RowsAffected(), nil
 }
 
-// countInserted is insertQuery on a dialect with ON DUPLICATE KEY UPDATE, whose affected
+// countInserted is insertCounted on a dialect with ON DUPLICATE KEY UPDATE, whose affected
 // rows don't tell a row that is stored from one that is left as it was. The statement counts
 // on its connection (see sqlgen.RowCount).
 func countInserted(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t reflect.Type) (n int64, err error) {
@@ -84,7 +84,7 @@ func countInserted(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert,
 		if err != nil {
 			return fmt.Errorf("liteorm: the INSERT into %q ran, but counting the rows it stored failed: %w", ins.Table, err)
 		}
-		if n = at.V - count.Start; !at.Valid || n < 0 || n > 1<<50 {
+		if n = at.V - count.Start + int64(len(ins.Rows)); !at.Valid || n < 0 || n > 1<<50 {
 			return fmt.Errorf("liteorm: the INSERT into %q ran, but the connection doesn't tell how many rows it stored", ins.Table)
 		}
 		return nil

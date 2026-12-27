@@ -95,7 +95,7 @@ When the conflict is on another unique column than the key, the row keeps its ow
 
 `CreateIfAbsent` answers the question that an `Upsert` with `DoNothing` leaves open: was the row new? It is one statement, so when two requests store the same row at once, exactly one is told `true`. The other waits for the first one's transaction to end, and stores its own row if that was rolled back. `FirstOrCreate` can't promise that: both callers may find nothing, and then the second insert fails with `ErrUnique`.
 
-Inserts at the same time can end in a deadlock, on SQL Server also when they store different rows in a small table, which it reads whole to look for a conflict. On a `*liteorm.DB` `CreateIfAbsent` and `Upsert`, and the query repository's `InsertIfAbsent` and `Upsert`, run the insert that the database gave up for it again, a few times, and no hook runs twice. It takes as long as the server needs to notice a deadlock, a few seconds on SQL Server. The batch forms don't do that. Inside a transaction the database has undone more than this insert, so there the error is `liteorm.ErrDeadlock`, for [`liteorm.TransactionRetry`](transactions.md#retrying-on-contention) around the whole transaction.
+Inserts at the same time can end in a deadlock, on SQL Server also when they store different rows in a small table, which it reads whole to look for a conflict. On a `*liteorm.DB` `CreateIfAbsent` and `Upsert`, and the query repository's `InsertIfAbsent` and `Upsert`, run the insert that the database gave up for it again, a few times, and no hook runs twice. It takes as long as the server needs to notice a deadlock, a few seconds on SQL Server. So do `CreateInBatchesIfAbsent` and `InsertManyIfAbsent` when the rows fit in one statement; the other batch forms don't. Inside a transaction the database has undone more than this insert, so there the error is `liteorm.ErrDeadlock`, for [`liteorm.TransactionRetry`](transactions.md#retrying-on-contention) around the whole transaction.
 
 ```go
 err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
@@ -117,9 +117,9 @@ err := liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
 - **A conflict on another unique column** is `ErrUnique` on SQLite, Postgres and SQL Server. MySQL and MariaDB can't name a constraint, so there it is `false` too. Without columns every unique constraint counts; SQL Server needs them and returns an error.
 - **A soft-deleted row** counts as there, unless the columns are those of a [unique index over live rows](soft-delete.md#unique-columns-are-freed-on-soft-delete).
 
-`query.Repo` has the same without hooks and stamps as [`InsertIfAbsent`](query-writing.md#upsert).
+`query.Repo` has the same without hooks and stamps as [`InsertIfAbsent`](query-writing.md#upsert). For many rows there is [`CreateInBatchesIfAbsent`](#batches-createinbatches-and-findinbatches).
 
-An insert writes the model's own row only. When a relation field holds values it would leave out (a non-empty has-many, has-one or many-to-many, or a belongs-to struct whose foreign key is zero), `Create`, `CreateIfAbsent`, `Upsert`, `CreateInBatches`, `UpsertInBatches`, and `Save` and `FirstOrCreate` when they insert, return an error that names the field, before any SQL. `CreateWithRelations` inserts a new row together with the rows in its has-many, has-one and many-to-many fields, in one transaction; see [creating a row with its related rows](associations.md#creating-a-row-with-its-related-rows). Or create the related rows yourself and pass the field to `Omit`.
+An insert writes the model's own row only. When a relation field holds values it would leave out (a non-empty has-many, has-one or many-to-many, or a belongs-to struct whose foreign key is zero), `Create`, `CreateIfAbsent`, `Upsert`, `CreateInBatches`, `CreateInBatchesIfAbsent`, `UpsertInBatches`, and `Save` and `FirstOrCreate` when they insert, return an error that names the field, before any SQL. `CreateWithRelations` inserts a new row together with the rows in its has-many, has-one and many-to-many fields, in one transaction; see [creating a row with its related rows](associations.md#creating-a-row-with-its-related-rows). Or create the related rows yourself and pass the field to `Omit`.
 
 A field with a `default:` in a gorm tag, or with `default:` and `omitzero` in an `orm` tag, stores its default when an insert finds it zero, and holds the stored value afterward; see [zero values and defaults](declaring-models.md#zero-values-and-defaults).
 
@@ -155,6 +155,14 @@ err := posts.CreateInBatches(ctx, []*Post{&p1, &p2, &p3}, 100)
 ```go
 err := posts.UpsertInBatches(ctx, ps, query.OnConflict("slug").DoUpdate("title", "body"), 100)
 ```
+
+`CreateInBatchesIfAbsent` skips the rows that exist and returns how many it stored:
+
+```go
+stored, err := posts.CreateInBatchesIfAbsent(ctx, ps, 100, "slug")
+```
+
+The columns are as for [`CreateIfAbsent`](#save-upsert-and-find-or-create), and so are the hooks: `Before*` for every element, `After*` for the stored ones alone. A statement for many rows doesn't say which it stored, so a model with an `After*` hook of the create set, or with a hook-synced vector index, is inserted row by row, and only then do the stored elements get their generated keys. Of several elements with the same values in the columns the first is stored; SQL Server refuses them in one statement.
 
 For a large result set you don't want to hold in memory, `FindInBatches` walks the table in keyset-ordered chunks, calling your function once per batch. It honors the current scopes and the soft-delete filter and requires a single-column primary key. It imposes its own primary-key order, so a view's `OrderBy` does not apply, and it pages the scan as a whole: a view's `Offset(n)` skips the first `n` matching rows once, and its `Limit(n)` caps the total number of rows handed to your function across all batches (`Limit(0)` hands none). It stops when the rows or the limit run out, or your function returns an error. Your function may change the batch, by sorting it for one; that doesn't affect which rows come next:
 

@@ -67,7 +67,7 @@ err = mine.Delete(ctx, &p)  // the same
 - **The database's row counts, not the struct.** The condition is checked against the row as it is stored. What `p.AuthorID` says makes no difference, and an update that writes the column can move the row out of the view.
 - **Conditions only.** A write by key on a view with an order, a limit, an offset, a join, a lock or another clause is an error that names the clause, and nothing runs. Branch such views off for the reads, as above.
 - **`Save`** updates the row when it is in the view, returns `ErrNoRows` when it exists outside, and inserts it when no row has the key.
-- **Inserts aren't confined.** `Create`, `CreateInBatches`, `CreateIfAbsent` and `CreateWithRelations` store `v` as given, whatever the view's conditions, and so do `Upsert` and `UpsertInBatches` with `DoNothing()`.
+- **Inserts aren't confined.** `Create`, `CreateInBatches`, `CreateIfAbsent`, `CreateInBatchesIfAbsent` and `CreateWithRelations` store `v` as given, whatever the view's conditions, and so do `Upsert` and `UpsertInBatches` with `DoNothing()`.
 - **An upsert that updates is refused.** It finds the row by the conflict columns alone, so it could change the row of another owner. `mine.Upsert(ctx, &p, query.OnConflict("slug"))` is an error on every backend, before a hook runs or a statement is sent. Use `Save`, or `Create` and `Update`, on the view, or `posts.Upsert` where every row may be updated. A join, a grouping or another clause that can leave rows out counts as a condition; an order, a limit and an offset are ignored.
 - **MySQL** refuses a condition with a subquery on the table that is written (error 1093). A condition with a subquery on another table works on every backend.
 

@@ -94,7 +94,7 @@ func (b *InsertFromBuilder[T]) Set(assignments ...Assignment) *InsertFromBuilder
 //
 // With DoNothing the row is left out, and so is a row of the source that conflicts with an
 // earlier one of the same statement. Without columns a conflict on any unique key counts, on
-// Postgres and SQLite; the other databases need one. On MySQL and MariaDB a conflict on
+// every database but SQL Server, which needs one. On MySQL and MariaDB a conflict on
 // another unique key than the one named counts too, as in Repo.InsertIfAbsent.
 //
 // Otherwise the existing row is updated: the columns of DoUpdate get the values that the
@@ -125,7 +125,7 @@ func (b *insertFromCore) exec(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return capture.InsertQuery(ctx, b.sess, ins, b.model)
+	return capture.InsertCounted(ctx, b.sess, ins, b.model)
 }
 
 // Returning runs the statement and returns the rows that Exec would count as []T, in no

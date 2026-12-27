@@ -138,7 +138,8 @@ const LastInsertIDQuery = "SELECT LAST_INSERT_ID()"
 // runs in a scope of its own, at whose end the server restores the setting, so an error
 // that stops the batch before OFF doesn't leave the connection with the setting on.
 //
-// With Query the rows are those of a query, and Rows is empty; only then does Count apply.
+// With Query the rows are those of a query, and Rows is empty. Count applies to it, and to
+// Rows with ConflictDoNothing.
 type Insert struct {
 	Table          string
 	Columns        []string
@@ -513,6 +514,9 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 		b = appendOutputInto(b, d, ins.Returning, "INSERTED.", insertedTable)
 	}
 	b = append(b, ';')
+	if ins.Count != nil {
+		b = append(b, " SELECT ROWCOUNT_BIG()"...)
+	}
 	if returning {
 		b = append(b, ' ')
 		b = appendOutputSelect(b, d, ins.Returning, insertedTable)

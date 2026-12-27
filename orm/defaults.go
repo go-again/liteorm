@@ -118,7 +118,8 @@ func (u upsert) stamped(d dialect.Dialect, s *Schema, now time.Time) (upsert, er
 // rowWrite is what a write did with a row, for the search sidecars that hooks keep.
 type rowWrite struct {
 	// skipped says that an insert wrote nothing, since the row conflicts with another.
-	// Without upsert.ifAbsent it is known only for a model with a hook-synced sidecar.
+	// Without upsert.ifAbsent it is known only for a model with a hook-synced sidecar, and
+	// for a batch with it also for one with an After hook.
 	skipped bool
 	columns []string // the columns written with the values of the model
 	// stored is a model that holds what the row does in its key and in each embedding that
@@ -186,19 +187,22 @@ func upsertIndexed(ctx context.Context, sess liteorm.Session, s *Schema, rv refl
 
 // insertRows inserts the rows of vs in order, consecutive ones that write the same
 // columns in one statement. With u it updates the rows they conflict with, or skips
-// them, one statement for each row when a search sidecar needs to know which. Only then
-// it returns what became of each row; nil says that all are in the table as vs has them,
-// as far as a sidecar is concerned.
-func (r *repoCore) insertRows(ctx context.Context, s *Schema, vs []reflect.Value, rows []insertValues, u upsert) ([]rowWrite, error) {
-	if u.Conflict != nil && hookSynced(s, r.sess.Dialect()) {
-		writes := make([]rowWrite, len(vs))
+// them, one statement for each row when a search sidecar, or with u.ifAbsent an After hook,
+// needs to know which. Only then it returns what became of each row; nil says that all are in
+// the table as vs has them, as far as a sidecar is concerned. stored is how many rows went in,
+// with u.ifAbsent only.
+func (r *repoCore) insertRows(ctx context.Context, s *Schema, vs []reflect.Value, rows []insertValues, u upsert) (writes []rowWrite, stored int64, err error) {
+	if u.Conflict != nil && (hookSynced(s, r.sess.Dialect()) || u.ifAbsent && hooksOf(s.Type, r.sess).hasAfterCreate()) {
+		writes = make([]rowWrite, len(vs))
 		for i, v := range vs {
-			var err error
 			if writes[i], err = insertRow(ctx, r.sess, s, v, rows[i], u); err != nil {
-				return nil, err
+				return nil, 0, err
+			}
+			if !writes[i].skipped {
+				stored++
 			}
 		}
-		return writes, nil
+		return writes, stored, nil
 	}
 	for start := 0; start < len(rows); {
 		w := rows[start]
@@ -210,10 +214,17 @@ func (r *repoCore) insertRows(ctx context.Context, s *Schema, vs []reflect.Value
 		for _, row := range rows[start:end] {
 			ins.Rows = append(ins.Rows, row.vals)
 		}
-		if err := capture.InsertMany(ctx, r.sess, ins, s.Type, vs[start:end]); err != nil {
-			return nil, err
+		if u.ifAbsent {
+			ins.WritesAutoIncrement = scan.WritesAutoIncrement(s.Type, ins.Columns, ins.Unset)
+			n, err := capture.InsertCounted(ctx, r.sess, ins, s.Type)
+			if err != nil {
+				return nil, 0, err
+			}
+			stored += n
+		} else if err := capture.InsertMany(ctx, r.sess, ins, s.Type, vs[start:end]); err != nil {
+			return nil, 0, err
 		}
 		start = end
 	}
-	return nil, nil
+	return nil, stored, nil
 }

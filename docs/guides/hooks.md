@@ -25,6 +25,7 @@ For exhaustive API detail, see the reference at [pkg.go.dev/liteorm.org/orm](htt
 | `Upsert` | the create set, whether the row was inserted or updated (it is one statement) |
 | `CreateIfAbsent` | the `Before*` hooks of the create set, then its `After*` hooks when the row was stored and none when it was there |
 | `UpsertInBatches` | the create set, for every row, as `CreateInBatches`; a generated key isn't read back, so an `After*` hook sees the key the element had |
+| `CreateInBatchesIfAbsent` | the `Before*` hooks of the create set for every row, as `CreateInBatches`, then its `After*` hooks for the rows that were stored; a model with an `After*` hook is inserted row by row |
 | `Save` | the set of the write it runs: the create set when it inserts, the update set when it updates |
 | `FirstOrCreate` | `AfterFind` when a row is found; the create set when it inserts |
 | `FirstOrInit` | `AfterFind` when a row is found; nothing otherwise |

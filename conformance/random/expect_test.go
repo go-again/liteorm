@@ -39,7 +39,7 @@ func (st *state) expect(o *op) expectation {
 		e := st.insert(o, o.rows, true)
 		e.structs = nil
 		return e
-	case ormCreateIfAbsent, queryInsertIfAbsent, ormUpsert, queryUpsert, ormUpsertBatch, queryUpsertMany:
+	case ormCreateIfAbsent, queryInsertIfAbsent, ormUpsert, queryUpsert, ormUpsertBatch, queryUpsertMany, ormBatchIfAbsent, queryManyIfAbsent:
 		return st.upsert(o)
 	case ormSave:
 		return st.save(o, paging)
@@ -250,7 +250,9 @@ func (st *state) upsert(o *op) expectation {
 	s := o.schema
 	t := st.tables[s.table]
 	absent := o.verb == ormCreateIfAbsent || o.verb == queryInsertIfAbsent
-	nothing := o.nothing || absent
+	batchIfAbsent := o.verb == ormBatchIfAbsent || o.verb == queryManyIfAbsent
+	nothing := o.nothing || absent || batchIfAbsent
+	var stores int64
 	if !nothing && o.isOrm() && len(o.clauses) > 0 {
 		return fail(errRefused)
 	}
@@ -293,6 +295,7 @@ func (st *state) upsert(o *op) expectation {
 		case !found:
 			t.rows = append(t.rows, stored)
 			e.ok = true
+			stores++
 		case nothing:
 			e.ok = false
 			if a := s.auto(); a >= 0 {
@@ -335,7 +338,10 @@ func (st *state) upsert(o *op) expectation {
 	if !absent {
 		e.ok = nil
 	}
-	if o.verb == ormUpsertBatch || o.verb == queryUpsertMany {
+	if batchIfAbsent {
+		e.n = stores
+	}
+	if o.verb == ormUpsertBatch || o.verb == queryUpsertMany || batchIfAbsent {
 		e.structs = nil
 	}
 	return e

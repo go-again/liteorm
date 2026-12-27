@@ -31,6 +31,7 @@ const (
 	ormFirstOrInit    verb = "FirstOrInit"
 	ormUpsert         verb = "Upsert"
 	ormUpsertBatch    verb = "UpsertInBatches"
+	ormBatchIfAbsent  verb = "CreateInBatchesIfAbsent"
 	ormGet            verb = "Get"
 	ormGetByKeys      verb = "GetByKeys"
 	ormFind           verb = "Find"
@@ -48,6 +49,7 @@ const (
 	queryFind            verb = "query.Find"
 	queryUpsert          verb = "query.Upsert"
 	queryUpsertMany      verb = "query.UpsertMany"
+	queryManyIfAbsent    verb = "query.InsertManyIfAbsent"
 	queryUpdate          verb = "query.Update"
 	queryUpdateReturning verb = "query.Update.Returning"
 	queryDelete          verb = "query.Delete"
@@ -561,6 +563,10 @@ func (m modelOf[T]) run(ctx context.Context, sess liteorm.Session, o *op) (out o
 		oc, t := m.conflict(o)
 		call("UpsertInBatches(ctx, %s, %s, %d)", pointers(), t, o.batch)
 		out.err = repo.UpsertInBatches(ctx, vs, oc, o.batch)
+	case ormBatchIfAbsent:
+		cols := names(m.s, o.target)
+		call("CreateInBatchesIfAbsent(ctx, %s, %d, %s)", pointers(), o.batch, quoted(cols))
+		out.n, out.err = repo.CreateInBatchesIfAbsent(ctx, vs, o.batch, cols...)
 	case ormGet:
 		keys, t := m.goKeys(o.keys[0])
 		call("Get(ctx, %s)", t)
@@ -668,6 +674,11 @@ func (m modelOf[T]) runQuery(ctx context.Context, sess liteorm.Session, o *op, v
 		all, lit := plain()
 		call("UpsertMany(ctx, %s, %s)", lit, t)
 		out.err = repo.UpsertMany(ctx, all, oc)
+	case queryManyIfAbsent:
+		cols := names(m.s, o.target)
+		all, lit := plain()
+		call("InsertManyIfAbsent(ctx, %s, %s)", lit, quoted(cols))
+		out.n, out.err = repo.InsertManyIfAbsent(ctx, all, cols...)
 	case queryUpdate, queryUpdateReturning:
 		b := query.Update[T](sess)
 		out.code = fmt.Sprintf("query.Update[%s](db)", m.name())

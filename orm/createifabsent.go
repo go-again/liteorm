@@ -63,3 +63,26 @@ func (r *repoCore) createIfAbsent(ctx context.Context, v any, conflictColumns []
 	})
 	return created && err == nil, err
 }
+
+// CreateInBatchesIfAbsent inserts those of vs that the table has no row for with the same
+// values in conflictColumns, as UpsertInBatches with DoNothing does, and returns how many it
+// stored:
+//
+//	stored, err := repo.CreateInBatchesIfAbsent(ctx, heartbeats, 100, "hash")
+//
+// conflictColumns are as for CreateIfAbsent. A row that a trigger writes doesn't count.
+//
+// The hooks, the auto timestamps, the size of a batch and what a failure undoes are as with
+// CreateInBatches, except that the After hooks run for the stored elements alone. A
+// statement for many rows doesn't say which those are, so a model with an After hook, or with
+// a hook-synced search sidecar (see SyncHooks), is inserted row by row, and gets the keys
+// that the database assigns. Without either an element keeps the key it has.
+//
+// Of several elements with the same values in the conflict columns the first is stored, but on
+// SQL Server they are an error unless the model is inserted row by row. After a deadlock a
+// call that takes one statement runs again as CreateIfAbsent does; with several, or in a
+// transaction, the error is liteorm.ErrDeadlock: see [liteorm.TransactionRetry].
+func (r *Repo[T]) CreateInBatchesIfAbsent(ctx context.Context, vs []*T, batchSize int, conflictColumns ...string) (stored int64, err error) {
+	oc := query.OnConflict(conflictColumns...).DoNothing()
+	return r.core.insertInBatches(ctx, "CreateInBatchesIfAbsent", vs, &oc, true, batchSize)
+}

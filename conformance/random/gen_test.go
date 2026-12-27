@@ -466,7 +466,7 @@ func (g *generator) op(depth int) *op {
 		{3, ormForceDelete}, {4, ormRestore}, {4, ormDeleteMatching}, {4, ormFirstOrCreate}, {2, ormFirstOrInit}, {7, ormUpsert}, {5, ormUpsertBatch},
 		{4, ormGet}, {3, ormGetByKeys}, {8, ormFind}, {4, ormFirst}, {4, ormCount}, {3, ormExists}, {4, ormFindInBatches},
 		{4, queryInsert}, {5, queryInsertMany}, {2, queryInsertIfAbsent}, {4, queryRepoUpdate}, {2, queryRepoDelete}, {2, queryGet}, {3, queryFind},
-		{4, queryUpsert}, {3, queryUpsertMany}, {7, queryUpdate}, {4, queryUpdateReturning}, {3, queryDelete}, {2, queryDeleteReturning},
+		{4, queryUpsert}, {3, queryUpsertMany}, {4, ormBatchIfAbsent}, {4, queryManyIfAbsent}, {7, queryUpdate}, {4, queryUpdateReturning}, {3, queryDelete}, {2, queryDeleteReturning},
 		{8, queryAll}, {3, queryFirst}, {3, queryCount}, {3, queryExists}, {4, queryIter}, {3, queryPluck}, {2, querySum}, {2, queryAvg}, {2, queryMin},
 		{2, queryMax}, {2, queryCountCol}, {4, queryGroup}, {5, querySet}, {2, queryCTE}, {2, queryDerived}, {4, queryRaw},
 		{12, queryInsertFrom}, {6, queryInsertFromReturning},
@@ -513,6 +513,10 @@ func (g *generator) op(depth int) *op {
 		if o.verb == ormUpsertBatch && g.chance(25) {
 			view(1)
 		}
+	case ormBatchIfAbsent, queryManyIfAbsent:
+		o.rows = g.newRows(s, 1+g.IntN(5))
+		o.batch = g.IntN(4)
+		conflict()
 	case ormSave:
 		o.rows = []row{g.changedRow(s)}
 		if g.chance(25) {

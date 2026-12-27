@@ -82,13 +82,15 @@ func (r repoCore) insertMany(ctx context.Context, vs reflect.Value) error {
 	cols := scan.CreateColumnsOf(r.model)
 	table := scan.TableNameOf(r.model)
 	if scan.HasZeroDefaults(r.model) {
-		return r.insertSettled(ctx, sqlgen.Insert{Table: table, Columns: cols}, vs, false)
+		_, err := r.insertSettled(ctx, sqlgen.Insert{Table: table, Columns: cols}, vs, false)
+		return err
 	}
 	if bi, ok := bulkInserter(r.sess); ok && len(cols) > 0 {
 		_, err := bi.CopyFrom(ctx, table, cols, &sliceRowSource{d: r.sess.Dialect(), vs: vs, cols: cols})
 		return err
 	}
-	return r.insertRows(ctx, sqlgen.Insert{Table: table, Columns: cols}, vs)
+	_, err := r.insertRows(ctx, sqlgen.Insert{Table: table, Columns: cols}, vs)
+	return err
 }
 
 // row returns ins with the values of the struct rv for its row, without the columns that the
@@ -143,17 +145,18 @@ func (r repoCore) settle(vs reflect.Value, cols []string) ([]insertRun, error) {
 // insertSettled runs ins for the rows vs of a model with columns that an insert treats by
 // what they hold (see scan.HasZeroDefaults): consecutive rows that leave the same ones to the
 // server share their statements. On a *liteorm.DB several statements run in one transaction.
-// named is as for row.
-func (r repoCore) insertSettled(ctx context.Context, ins sqlgen.Insert, vs reflect.Value, named bool) error {
+// named is as for row. When ins.Count is set it returns how many rows were stored, and so do
+// the functions it calls.
+func (r repoCore) insertSettled(ctx context.Context, ins sqlgen.Insert, vs reflect.Value, named bool) (stored int64, err error) {
 	d := r.sess.Dialect()
 	runs, err := r.settle(vs, ins.Columns)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if bi, ok := bulkInserter(r.sess); ok && ins.OnConflict == nil && len(runs) == 1 {
 		if cols := subtract(ins.Columns, runs[0].unset); len(cols) > 0 {
 			_, err := bi.CopyFrom(ctx, ins.Table, cols, &sliceRowSource{d: d, vs: vs, cols: cols})
-			return err
+			return 0, err
 		}
 	}
 	// The database reports a generated part of the key of a single row only.
@@ -163,84 +166,114 @@ func (r repoCore) insertSettled(ctx context.Context, ins sqlgen.Insert, vs refle
 	}
 	insert := func(r repoCore) error {
 		start := 0
-		for _, run := range runs {
-			rows, ins := vs.Slice(start, run.end), r.leaving(ins, run.unset, named)
+		for i := range runs {
+			rows, ins := vs.Slice(start, runs[i].end), r.leaving(ins, runs[i].unset, named)
 			ins.WritesAutoIncrement = scan.WritesAutoIncrement(r.model, ins.Columns, ins.Unset)
-			var err error
-			if each(run) {
-				err = r.insertEach(ctx, ins, rows)
-			} else {
-				err = r.insertRows(ctx, ins, rows)
+			write := r.insertRows
+			if each(runs[i]) {
+				write = r.insertEach
 			}
+			n, err := write(ctx, ins, rows)
 			if err != nil {
 				return err
 			}
-			start = run.end
+			start, stored = runs[i].end, stored+n
 		}
 		return nil
 	}
 	if db, ok := r.sess.(*liteorm.DB); ok && (len(runs) > 1 || vs.Len() > 1 && each(runs[0])) {
-		return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { return insert(repoCore{r.model, tx}) })
+		err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error { return insert(repoCore{r.model, tx}) })
+	} else {
+		err = insert(r)
 	}
-	return insert(r)
+	if err != nil {
+		return 0, err
+	}
+	return stored, nil
 }
 
 // insertEach runs ins for each of the rows vs, whose structs stay as they are.
-func (r repoCore) insertEach(ctx context.Context, ins sqlgen.Insert, vs reflect.Value) error {
+func (r repoCore) insertEach(ctx context.Context, ins sqlgen.Insert, vs reflect.Value) (stored int64, err error) {
+	count := ins.Count != nil
+	ins.Count = nil // a statement for one row says itself whether it stored it
 	for i := range vs.Len() {
 		rv := reflect.New(r.model).Elem()
 		rv.Set(vs.Index(i))
 		row, err := scan.EncodeInsertOf(r.sess.Dialect(), rv, ins.Columns)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		ins.Rows = [][]any{row}
-		if err := capture.InsertValue(ctx, r.sess, ins, rv); err != nil {
-			return err
+		if !count {
+			if err := capture.InsertValue(ctx, r.sess, ins, rv); err != nil {
+				return 0, err
+			}
+			continue
+		}
+		ok, err := capture.InsertValueIfAbsent(ctx, r.sess, ins, rv)
+		if err != nil {
+			return 0, err
+		}
+		if ok {
+			stored++
 		}
 	}
-	return nil
+	return stored, nil
 }
 
 // insertRows runs ins for the rows vs in multi-row statements, each bounded to stay
 // under the dialect's insert limits. On a *liteorm.DB several statements run in one
 // transaction.
-func (r repoCore) insertRows(ctx context.Context, ins sqlgen.Insert, vs reflect.Value) error {
+func (r repoCore) insertRows(ctx context.Context, ins sqlgen.Insert, vs reflect.Value) (stored int64, err error) {
 	maxRows := sqlgen.RowsPerInsert(r.sess.Dialect(), 0, vs.Len(), len(ins.Columns))
 	if len(ins.Columns) == 0 {
 		maxRows = 1 // an INSERT of defaults writes one row
 	}
 	if db, ok := r.sess.(*liteorm.DB); ok && vs.Len() > maxRows {
-		return liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
-			return insertChunks(ctx, tx, ins, vs, maxRows)
+		err = liteorm.Transaction(ctx, db, func(tx *liteorm.BoundTx) error {
+			stored, err = insertChunks(ctx, tx, ins, r.model, vs, maxRows)
+			return err
 		})
+	} else {
+		stored, err = insertChunks(ctx, r.sess, ins, r.model, vs, maxRows)
 	}
-	return insertChunks(ctx, r.sess, ins, vs, maxRows)
+	if err != nil {
+		return 0, err
+	}
+	return stored, nil
 }
 
-// insertChunks runs ins for the rows vs, one multi-row statement per maxRows of
+// insertChunks runs ins for the rows vs of the model t, one multi-row statement per maxRows of
 // them, in order, stopping at the first error.
-func insertChunks(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, vs reflect.Value, maxRows int) error {
+func insertChunks(ctx context.Context, sess liteorm.Session, ins sqlgen.Insert, t reflect.Type, vs reflect.Value, maxRows int) (stored int64, err error) {
 	for start := 0; start < vs.Len(); start += maxRows {
 		end := min(start+maxRows, vs.Len())
 		rows := make([][]any, 0, end-start)
 		for i := start; i < end; i++ {
 			row, err := scan.EncodeInsertOf(sess.Dialect(), vs.Index(i), ins.Columns)
 			if err != nil {
-				return err
+				return 0, err
 			}
 			rows = append(rows, row)
 		}
 		ins.Rows = rows
+		if ins.Count != nil {
+			n, err := capture.InsertCounted(ctx, sess, ins, t)
+			if err != nil {
+				return 0, err
+			}
+			stored += n
+			continue
+		}
 		q, args, err := ins.Build(sess.Dialect())
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if _, err := sess.Exec(ctx, q, args...); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	return nil
+	return stored, nil
 }
 
 // bulkInserter extracts the backend's BulkInserter capability from a session
@@ -352,30 +385,55 @@ func (r repoCore) insertIfAbsent(ctx context.Context, v any, conflictColumns []s
 }
 
 // UpsertMany upserts vs in bulk, each row as Upsert does, with multi-row
-// statements, and with DoNothing it inserts the rows that conflict with none. It takes no
-// OnConflictSpec.Filter, since it couldn't say which rows that left out. It
-// does not read primary keys back (use Upsert per row when you need the
-// generated id). It is all or nothing on a *liteorm.DB, as InsertMany is.
+// statements. With DoNothing it inserts the rows that conflict with none, and
+// InsertManyIfAbsent says how many those are. It takes no OnConflictSpec.Filter,
+// since it couldn't say which rows that left out. It does not read primary keys
+// back (use Upsert per row when you need the generated id). It is all or nothing
+// on a *liteorm.DB, as InsertMany is.
 //
 // No two elements of vs may have the same values in the conflict columns. SQLite,
 // MySQL and MariaDB treat such elements in turn, but Postgres refuses to update one
 // row twice in a statement, and SQL Server to insert or update it twice, so that
 // even with DoNothing a new row given twice is an error there.
 func (r *Repo[T]) UpsertMany(ctx context.Context, vs []T, oc OnConflictSpec) error {
-	return r.core.upsertMany(ctx, reflect.ValueOf(vs), oc)
+	_, err := r.core.upsertMany(ctx, reflect.ValueOf(vs), oc, false)
+	return err
 }
 
-func (r repoCore) upsertMany(ctx context.Context, vs reflect.Value, oc OnConflictSpec) error {
+// InsertManyIfAbsent inserts those of vs that the table has no row for with the same values in
+// conflictColumns, as UpsertMany with DoNothing does, and returns how many it stored:
+//
+//	stored, err := repo.InsertManyIfAbsent(ctx, events, "source", "external_id")
+//
+// conflictColumns are as for InsertIfAbsent. A row that a trigger writes doesn't count.
+//
+// The call is all or nothing as InsertMany is. A slice that takes one statement runs again
+// after a deadlock as InsertIfAbsent does; with several, or in a transaction, the error is
+// liteorm.ErrDeadlock: see [liteorm.TransactionRetry].
+//
+// Of several elements with the same values in the conflict columns the first is stored, but on
+// SQL Server they are an error. It doesn't tell which elements were stored, and reads no keys
+// back.
+func (r *Repo[T]) InsertManyIfAbsent(ctx context.Context, vs []T, conflictColumns ...string) (stored int64, err error) {
+	return r.core.upsertMany(ctx, reflect.ValueOf(vs), OnConflict(conflictColumns...).DoNothing(), true)
+}
+
+// upsertMany is UpsertMany, which with count returns how many rows it stored; oc then is a
+// DoNothing.
+func (r repoCore) upsertMany(ctx context.Context, vs reflect.Value, oc OnConflictSpec, count bool) (int64, error) {
 	if vs.Len() == 0 {
-		return nil
+		return 0, nil
 	}
 	scan.MustBeModel(r.model, vs.Type().Elem())
 	ins, err := r.upsert(oc)
 	if err != nil {
-		return err
+		return 0, err
+	}
+	if count {
+		ins.Count = &sqlgen.RowCount{}
 	}
 	if len(ins.OnConflict.Where) > 0 {
-		return fmt.Errorf("query: UpsertMany into %q takes no Filter, since it couldn't say which rows it left out: use Upsert for each row, in one transaction", ins.Table)
+		return 0, fmt.Errorf("query: UpsertMany into %q takes no Filter, since it couldn't say which rows it left out: use Upsert for each row, in one transaction", ins.Table)
 	}
 	if scan.HasZeroDefaults(r.model) {
 		return r.insertSettled(ctx, ins, vs, oc.named())

@@ -93,7 +93,7 @@ func (st *state) resolveOp(o *op) *op {
 // ambiguous tells whether the rows of a batch upsert meet each other, which the
 // documentation leaves to the backend.
 func (st *state) ambiguous(o *op) bool {
-	if o.verb != ormUpsertBatch && o.verb != queryUpsertMany {
+	if !slices.Contains([]verb{ormUpsertBatch, queryUpsertMany, ormBatchIfAbsent, queryManyIfAbsent}, o.verb) {
 		return false
 	}
 	t := &table{s: o.schema}

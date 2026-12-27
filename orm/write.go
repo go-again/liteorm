@@ -237,7 +237,8 @@ func (r *repoCore) upsertOne(ctx context.Context, v any, oc query.OnConflictSpec
 // row twice in a statement, and SQL Server to insert or update it twice, so that
 // even with DoNothing a new row given twice is an error there.
 func (r *Repo[T]) UpsertInBatches(ctx context.Context, vs []*T, oc query.OnConflictSpec, batchSize int) error {
-	return r.core.insertInBatches(ctx, "UpsertInBatches", vs, &oc, batchSize)
+	_, err := r.core.insertInBatches(ctx, "UpsertInBatches", vs, &oc, false, batchSize)
+	return err
 }
 
 // upsert returns how an insert of the columns cols treats a conflicting row under
@@ -522,53 +523,63 @@ func (r *repoCore) updates(ctx context.Context, v any, cols []string) error {
 // row is written. On a transaction session the batches run in the caller's
 // transaction, which decides what a failure undoes.
 func (r *Repo[T]) CreateInBatches(ctx context.Context, vs []*T, batchSize int) error {
-	return r.core.insertInBatches(ctx, "CreateInBatches", vs, nil, batchSize)
+	_, err := r.core.insertInBatches(ctx, "CreateInBatches", vs, nil, false, batchSize)
+	return err
 }
 
-// insertInBatches is CreateInBatches of models, a []*T, and with oc UpsertInBatches. verb
-// names the caller in an error.
-func (r *repoCore) insertInBatches(ctx context.Context, verb string, models any, oc *query.OnConflictSpec, batchSize int) error {
+// insertInBatches is CreateInBatches of models, a []*T, and with oc UpsertInBatches. With
+// ifAbsent, for which oc is a DoNothing, it is CreateInBatchesIfAbsent and returns how many
+// rows it stored. verb names the caller in an error.
+func (r *repoCore) insertInBatches(ctx context.Context, verb string, models any, oc *query.OnConflictSpec, ifAbsent bool, batchSize int) (stored int64, err error) {
 	vs, model := structsOf(models), reflect.TypeOf(models).Elem().Elem()
 	if len(vs) == 0 {
-		return nil
+		return 0, nil
 	}
 	if i := indexNil(vs); i >= 0 {
-		return fmt.Errorf("orm: %s: element %d is a nil *%s", verb, i, model)
+		return 0, fmt.Errorf("orm: %s: element %d is a nil *%s", verb, i, model)
 	}
 	scan.MustBeModel(r.model, model)
 	s, err := r.schema()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	cols, err := r.createColumns(s)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var u upsert
 	if oc != nil {
 		if u, err = r.upsert(verb, s, cols, *oc); err != nil {
-			return err
+			return 0, err
 		}
 		if len(u.Where) > 0 {
-			return fmt.Errorf("orm: %s on %s takes no Filter, since it couldn't say which rows it left out: use Upsert for each row, in one transaction", verb, s.Type)
+			return 0, fmt.Errorf("orm: %s on %s takes no Filter, since it couldn't say which rows it left out: use Upsert for each row, in one transaction", verb, s.Type)
 		}
+		u.ifAbsent = ifAbsent
 	}
 	for i, v := range vs {
 		if err := r.checkElement(verb, i, s, v); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	batchSize = sqlgen.RowsPerInsert(r.sess.Dialect(), batchSize, len(vs), len(cols))
-	multi := len(vs) > batchSize || severalStatements(r.sess.Dialect(), s, hooksOf(s.Type, r.sess), vs, cols)
-	return r.withSidecars(ctx, s, vs, multi, func(r *repoCore) error {
-		return r.insertBatches(ctx, verb, s, cols, vs, u, batchSize)
+	hooks := hooksOf(s.Type, r.sess)
+	multi := len(vs) > batchSize || severalStatements(r.sess.Dialect(), s, hooks, vs, cols) ||
+		len(vs) > 1 && ifAbsent && hooks.hasAfterCreate()
+	err = r.withSidecars(ctx, s, vs, multi, func(r *repoCore) error {
+		stored, err = r.insertBatches(ctx, verb, s, cols, vs, u, batchSize)
+		return err
 	})
+	if err != nil {
+		return 0, err
+	}
+	return stored, nil
 }
 
 // insertBatches inserts vs in batches of batchSize rows on r's session, updating the
-// rows they conflict with when u is set.
-func (r *repoCore) insertBatches(ctx context.Context, verb string, s *Schema, cols []string, vs []reflect.Value, u upsert, batchSize int) error {
-	n := 0 // elements of the batches before this one
+// rows they conflict with when u is set, and returns how many it stored with u.ifAbsent.
+func (r *repoCore) insertBatches(ctx context.Context, verb string, s *Schema, cols []string, vs []reflect.Value, u upsert, batchSize int) (stored int64, err error) {
+	done := 0 // elements of the batches before this one
 	for batch := range slices.Chunk(vs, batchSize) {
 		rows := make([]insertValues, len(batch))
 		now := sessionNow(r.sess)
@@ -576,38 +587,42 @@ func (r *repoCore) insertBatches(ctx context.Context, verb string, s *Schema, co
 		for i, v := range batch {
 			ops[i] = r.operation(v, cols)
 			if err := ops[i].before(ctx, hookBeforeCreate); err != nil {
-				return err
+				return 0, err
 			}
-			if err := r.checkElement(verb, n+i, s, v); err != nil {
-				return err
+			if err := r.checkElement(verb, done+i, s, v); err != nil {
+				return 0, err
 			}
 			var err error
 			if rows[i], err = newInsertValues(r.sess, s, v, cols, now); err != nil {
-				return err
+				return 0, err
 			}
 		}
 		u, err := u.stamped(r.sess.Dialect(), s, now)
 		if err != nil {
-			return err
+			return 0, err
 		}
-		writes, err := r.insertRows(ctx, s, batch, rows, u)
+		writes, n, err := r.insertRows(ctx, s, batch, rows, u)
 		if err != nil {
-			return err
+			return 0, err
 		}
+		stored += n
 
 		for i := range batch {
 			var row rowWrite
 			if writes != nil {
 				row = writes[i]
 			}
+			if u.ifAbsent && row.skipped {
+				continue
+			}
 			row.columns = cols
 			if err := ops[i].afterCreate(ctx, row); err != nil {
-				return err
+				return 0, err
 			}
 		}
-		n += len(batch)
+		done += len(batch)
 	}
-	return nil
+	return stored, nil
 }
 
 // checkElement is checkRelations for element i of a call of the batch write verb. It names

@@ -27,11 +27,13 @@ type SelectValue struct {
 	Args []any
 }
 
-// RowCount makes an INSERT from a query tell how many rows it stored, those that it updated
-// on a conflict included, where the count of affected rows doesn't. On a dialect with
+// RowCount makes an INSERT that can conflict, or one from a query, tell how many rows it
+// stored, those that it updated on a conflict included, where the count of affected rows
+// doesn't. An INSERT of given rows takes it with ConflictDoNothing only. On a dialect with
 // FeatOutput, whose count includes the rows that triggers write, the statement returns the
 // number as its only row. On one with FeatOnDuplicateKey it is the user variable of the
-// connection that CountQuery reads, less Start, which CountReset sets before; Column is the
+// connection that CountQuery reads, less Start, which CountReset sets before, and with given
+// rows plus their number, since only those left out are counted, down; Column is the
 // inserted column that carries the counting, and keeps its value. Other dialects ignore it.
 type RowCount struct {
 	Column string
