@@ -515,6 +515,9 @@ var sqliteTypes = typeTable{classes: [goclass.Count]string{
 
 type postgresDialect PostgresServer
 
+// readsConflictAfterFrom says that an ON CONFLICT may follow the FROM of a SELECT.
+func (postgresDialect) readsConflictAfterFrom() {}
+
 func (postgresDialect) Name() string { return "postgres" }
 func (d postgresDialect) Features() dialect.Feature {
 	f := dialect.FeatReturning | dialect.FeatInsertOnConflict | dialect.FeatCTE |

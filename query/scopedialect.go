@@ -188,6 +188,11 @@ func hasColumnArg(exprs []sqlgen.Expr) bool {
 // nameArgs writes the columns among the arguments of e, a raw condition, into its text.
 // One of a proposed row is left to the upsert around it, and is an error without one.
 func nameArgs(d dialect.Dialect, e sqlgen.Expr) (sqlgen.Expr, error) {
+	return nameArgsOf(d, e, "condition")
+}
+
+// nameArgsOf is nameArgs for an expression that an error calls what.
+func nameArgsOf(d dialect.Dialect, e sqlgen.Expr, what string) (sqlgen.Expr, error) {
 	named, err := sqlgen.NameArgs(plainDialect(d), e, func(arg any) (string, error) {
 		c, ok := arg.(columnArg)
 		if !ok {
@@ -203,7 +208,7 @@ func nameArgs(d dialect.Dialect, e sqlgen.Expr) (sqlgen.Expr, error) {
 		return "", nil
 	})
 	if errors.Is(err, sqlgen.ErrFewMarkers) {
-		err = fmt.Errorf("query: the condition %q has %w", e.SQL, err)
+		err = fmt.Errorf("query: the %s %q has %w", what, e.SQL, err)
 	}
 	return named, err
 }

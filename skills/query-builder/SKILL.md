@@ -254,6 +254,26 @@ del, _ := query.Delete[Product](sess).Filter(query.Col[string]("category").Eq("l
 
 `From(source)` adds a correlated `UPDATE … FROM` (set columns from another table / a `VALUES` list — the "set many rows to different values" pattern). Gated by `FeatUpdateFrom` (Postgres/SQLite/SQL Server; MySQL errors). Correlated DELETE: scope with a subquery predicate (`InQuery`/`Exists`).
 
+## INSERT … SELECT
+
+`query.InsertFrom[T](sess, source)` inserts a row of `T` for each row of `source`, any `Select[S]` (filters, joins, `GroupBy`, order, limit, CTE, set operations, `FromSubquery`, `T`'s own table), in one statement. Use it instead of reading rows and inserting them in a loop.
+
+```go
+n, err := query.InsertFrom[Work](tx, query.Select[Network](tx).Filter(active.Eq(true))).
+	Set(
+		kind.To("network"),         // a value, stored as an insert of T stores the field
+		resourceID.ToExpr("?", id), // a column of the SOURCE (Network.id), passed as an argument
+		dueAt.ToExpr("now()"),      // SQL of the database
+	).
+	OnConflict(query.OnConflict("kind", "resource_id").DoNothing()). // optional
+	Exec(ctx) // rows inserted; or Returning(ctx) ([]T), not on MySQL/MariaDB
+```
+
+- The left side of an assignment is a column of `T`, the columns among `ToExpr`'s arguments are the source's. Errors before running: no `Set`, an unknown column on either side, a column twice, `Inc`/`Dec`, a column an insert doesn't write (`readonly`, a database-assigned key without `omitzero`; `.Unvalidated()` overrides).
+- A column not named gets the TABLE's default or NULL, never Go's zero value, and `omitzero`/`default:` tags and `autocreatetime`/`autoupdatetime` stamps play no part: name `created_at` yourself. A named zero value is stored as it is.
+- The assignments replace the source's select list: `Project` has no effect, `Distinct` applies to the assigned values. Soft-deleted rows of the source are included; filter them.
+- `DoNothing` leaves out rows that meet an existing row or an earlier one of the statement. Conflict columns must be in `Set`; none at all (`OnConflict()`) only on Postgres/SQLite.
+
 ## Pitfalls
 
 - An unknown column in a `Filter` predicate is a build-time error, but a `Where("...")` raw fragment is not checked — typos in raw SQL fail at the DB.
