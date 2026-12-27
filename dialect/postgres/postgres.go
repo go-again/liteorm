@@ -813,7 +813,21 @@ const (
 	stateInsufficientPrivs   = "42501"
 	stateInvalidPassword     = "28P01"
 	stateInvalidAuth         = "28000" // no such role, a role that may not log in, or no pg_hba.conf entry
+	stateProtocolViolation   = "08P01" // also what PgBouncer reports for nearly everything it refuses itself
 )
+
+// poolerLogins are the messages of PgBouncer for a login that it refuses, which it reports
+// with stateProtocolViolation.
+var poolerLogins = map[string]bool{
+	"SASL authentication failed":        true,
+	"password authentication failed":    true,
+	"certificate authentication failed": true,
+	`"trust" authentication failed`:     true,
+	"no such user":                      true,
+	"empty password returned by client": true,
+	"login rejected":                    true,
+	"unix socket login rejected":        true,
+}
 
 // sentinelByState maps a SQLSTATE to its liteorm sentinel.
 var sentinelByState = map[string]error{
@@ -844,6 +858,9 @@ func normalizeError(err error) error {
 		return sqlerr.Wrap(sql.ErrTxDone, err)
 	}
 	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
+		if pg.Code == stateProtocolViolation && poolerLogins[pg.Message] {
+			return sqlerr.Wrap(liteorm.ErrAuth, err)
+		}
 		return sqlerr.WithViolation(sqlerr.Classify(sentinelByState, pg.Code, err), violationOf(pg))
 	}
 	return err
