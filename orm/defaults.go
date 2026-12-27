@@ -129,7 +129,7 @@ type rowWrite struct {
 // insertRow inserts the row w of the model value rv and reads back what the server gave
 // it: the generated key and the columns the insert left to their defaults.
 func insertRow(ctx context.Context, sess liteorm.Session, s *Schema, rv reflect.Value, w insertValues, u upsert) (rowWrite, error) {
-	ins := sqlgen.Insert{Table: s.Table, Columns: w.cols, Rows: [][]any{w.vals}, Unset: w.unset, OnConflict: u.Without(w.unset, u.named)}
+	ins := sqlgen.Insert{Table: s.Table, Columns: w.cols, Rows: [][]any{w.vals}, Unset: w.unset, LiveIndexed: liveRowsIndexed(s, w.unset), OnConflict: u.Without(w.unset, u.named)}
 	synced := ins.OnConflict != nil && hookSynced(s, sess.Dialect())
 	switch {
 	case u.ifAbsent || synced && ins.OnConflict.Action == sqlgen.ConflictDoNothing:
@@ -206,7 +206,7 @@ func (r *repoCore) insertRows(ctx context.Context, s *Schema, vs []reflect.Value
 		for end < len(rows) && slices.Equal(rows[end].unset, w.unset) {
 			end++
 		}
-		ins := sqlgen.Insert{Table: s.Table, Columns: w.cols, Unset: w.unset, OnConflict: u.Without(w.unset, u.named)}
+		ins := sqlgen.Insert{Table: s.Table, Columns: w.cols, Unset: w.unset, LiveIndexed: liveRowsIndexed(s, w.unset), OnConflict: u.Without(w.unset, u.named)}
 		for _, row := range rows[start:end] {
 			ins.Rows = append(ins.Rows, row.vals)
 		}

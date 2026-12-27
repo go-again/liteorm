@@ -128,7 +128,8 @@ const LastInsertIDQuery = "SELECT LAST_INSERT_ID()"
 // then hold one SQL type per Returning column (from Dialect.ColumnType).
 //
 // Unset names columns of the table the rows give no value for, so that they get
-// their defaults. An upsert may update one of them, to its default.
+// their defaults. An upsert may update one of them, to its default. LiveIndexed are those
+// of them in a unique index of a soft-delete model.
 //
 // WritesAutoIncrement says that one of Columns is an auto-increment column. On
 // a dialect with FeatIdentityInsert the statement is then rendered between SET
@@ -143,6 +144,7 @@ type Insert struct {
 	Columns        []string
 	Rows           [][]any
 	Unset          []string
+	LiveIndexed    []string
 	OnConflict     *Conflict
 	Returning      []string
 	ReturningTypes []string
@@ -192,7 +194,7 @@ func (ins Insert) build(d dialect.Dialect) (string, []any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	if len(ins.Columns) == 0 {
+	if len(ins.Columns)+len(ins.defaulted(d)) == 0 {
 		// validate allows this for one row of defaults and no conflict clause.
 		if d.Features().Has(dialect.FeatInsertDefaultValues) {
 			b = append(b, " DEFAULT VALUES"...)
@@ -210,7 +212,7 @@ func (ins Insert) build(d dialect.Dialect) (string, []any, error) {
 		}
 		return finish(b, args)
 	}
-	b, args := appendValues(b, d, ins.Rows, &n, nil)
+	b, args := appendValues(b, d, ins.Rows, len(ins.defaulted(d)), &n, nil)
 	place(d, args, typedarg.Written)
 	if ins.OnConflict != nil {
 		if b, args, err = ins.appendUpsert(b, d, &n, args); err != nil {
@@ -340,9 +342,9 @@ func (ins Insert) appendHead(b []byte, d dialect.Dialect, output bool) ([]byte, 
 	}
 	b = append(b, "INSERT INTO "...)
 	b = d.QuoteIdent(b, ins.Table)
-	if len(ins.Columns) > 0 {
+	if cols := slices.Concat(ins.Columns, ins.defaulted(d)); len(cols) > 0 {
 		b = append(b, " ("...)
-		b = appendCols(b, d, ins.Columns)
+		b = appendCols(b, d, cols)
 		b = append(b, ')')
 	}
 	if output {
@@ -351,10 +353,32 @@ func (ins Insert) appendHead(b []byte, d dialect.Dialect, output bool) ([]byte, 
 	return b, nil
 }
 
+// defaulted returns LiveIndexed where ins writes those columns as DEFAULT instead of leaving
+// them out. A server with functional indexes in place of partial ones (MySQL) fills such an
+// index before it computes the default of a column that the statement doesn't name, and
+// refuses the empty value it finds there.
+func (ins Insert) defaulted(d dialect.Dialect) []string {
+	if ins.Query != nil || !d.Features().Has(dialect.FeatFunctionalIndex) || d.Features().Has(dialect.FeatPartialIndex) {
+		return nil
+	}
+	return ins.LiveIndexed
+}
+
+// appendDefaults writes DEFAULT for each of count columns, after others values.
+func appendDefaults(b []byte, others, count int) []byte {
+	for i := range count {
+		if others+i > 0 {
+			b = append(b, ", "...)
+		}
+		b = append(b, "DEFAULT"...)
+	}
+	return b
+}
+
 // appendValues renders the row tuples of a VALUES list, `(?, ?), (?, ?)`, one
-// placeholder per value numbered from *n, and appends the values to args row by
-// row.
-func appendValues(b []byte, d dialect.Dialect, rows [][]any, n *int, args []any) ([]byte, []any) {
+// placeholder per value numbered from *n and a DEFAULT for each of defaults more
+// columns, and appends the values to args row by row.
+func appendValues(b []byte, d dialect.Dialect, rows [][]any, defaults int, n *int, args []any) ([]byte, []any) {
 	for ri, row := range rows {
 		if ri > 0 {
 			b = append(b, ", "...)
@@ -367,7 +391,7 @@ func appendValues(b []byte, d dialect.Dialect, rows [][]any, n *int, args []any)
 			b = d.AppendPlaceholder(b, *n)
 			*n++
 		}
-		b = append(b, ')')
+		b = append(appendDefaults(b, len(row), defaults), ')')
 		args = append(args, row...)
 	}
 	return b, args
@@ -409,6 +433,7 @@ func (ins Insert) appendMarked(b []byte, d dialect.Dialect, m *SkipMarks) ([]byt
 		bind(v)
 		b = append(b, ", NULL)"...)
 	}
+	b = appendDefaults(b, len(ins.Columns), len(ins.defaulted(d)))
 	b = append(b, ") ON DUPLICATE KEY UPDATE "...)
 	b = append(d.QuoteIdent(b, m.Column), " = IF(LAST_INSERT_ID("...)
 	bind(m.Skipped)
@@ -516,7 +541,7 @@ func (ins Insert) appendMergeMatch(b []byte, d dialect.Dialect) []byte {
 func (ins Insert) appendMergeSource(b []byte, d dialect.Dialect) ([]byte, []any) {
 	n := 1
 	b = append(b, " USING (VALUES "...)
-	b, args := appendValues(b, d, ins.Rows, &n, nil)
+	b, args := appendValues(b, d, ins.Rows, 0, &n, nil)
 	place(d, args, typedarg.Written)
 	for ci, col := range ins.Columns {
 		if !containsColumn(ins.OnConflict.Columns, col) {

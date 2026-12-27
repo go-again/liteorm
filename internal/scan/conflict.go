@@ -16,6 +16,25 @@ type LiveRowsConflictFunc func(t reflect.Type, cols []string) string
 // need the answer to target such an index.
 var liveRowsConflict atomic.Pointer[LiveRowsConflictFunc]
 
+// LiveRowsIndexedFunc returns those of cols that are in one of the live-rows-only unique
+// indexes of model t.
+type LiveRowsIndexedFunc func(t reflect.Type, cols []string) []string
+
+var liveRowsIndexed atomic.Pointer[LiveRowsIndexedFunc]
+
+// SetLiveRowsIndexed installs the resolver LiveRowsIndexed consults.
+func SetLiveRowsIndexed(f LiveRowsIndexedFunc) { liveRowsIndexed.Store(&f) }
+
+// LiveRowsIndexed returns what LiveRowsIndexedFunc does, or nil when no resolver is
+// installed.
+func LiveRowsIndexed(t reflect.Type, cols []string) []string {
+	f := liveRowsIndexed.Load()
+	if f == nil || len(cols) == 0 {
+		return nil
+	}
+	return (*f)(t, cols)
+}
+
 // SetLiveRowsConflict installs the resolver LiveRowsConflictColumn consults.
 func SetLiveRowsConflict(f LiveRowsConflictFunc) { liveRowsConflict.Store(&f) }
 

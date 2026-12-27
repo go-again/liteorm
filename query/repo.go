@@ -98,16 +98,16 @@ func (r repoCore) row(ins sqlgen.Insert, rv reflect.Value, named bool) (sqlgen.I
 	if err != nil {
 		return ins, fmt.Errorf("query: %w", err)
 	}
-	ins = leaving(ins, unset, named)
+	ins = r.leaving(ins, unset, named)
 	row, err := scan.EncodeInsertOf(r.sess.Dialect(), rv, ins.Columns)
 	ins.Rows = [][]any{row}
 	return ins, err
 }
 
 // leaving returns ins for rows that leave the columns unset to the server.
-func leaving(ins sqlgen.Insert, unset []string, named bool) sqlgen.Insert {
+func (r repoCore) leaving(ins sqlgen.Insert, unset []string, named bool) sqlgen.Insert {
 	if len(unset) > 0 {
-		ins.Columns, ins.Unset = subtract(ins.Columns, unset), unset
+		ins.Columns, ins.Unset, ins.LiveIndexed = subtract(ins.Columns, unset), unset, scan.LiveRowsIndexed(r.model, unset)
 		ins.OnConflict = ins.OnConflict.Without(unset, named)
 	}
 	return ins
@@ -164,7 +164,7 @@ func (r repoCore) insertSettled(ctx context.Context, ins sqlgen.Insert, vs refle
 	insert := func(r repoCore) error {
 		start := 0
 		for _, run := range runs {
-			rows, ins := vs.Slice(start, run.end), leaving(ins, run.unset, named)
+			rows, ins := vs.Slice(start, run.end), r.leaving(ins, run.unset, named)
 			ins.WritesAutoIncrement = scan.WritesAutoIncrement(r.model, ins.Columns, ins.Unset)
 			var err error
 			if each(run) {

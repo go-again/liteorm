@@ -261,6 +261,13 @@ func (r *repoCore) upsert(verb string, s *Schema, cols []string, oc query.OnConf
 }
 
 func init() {
+	scan.SetLiveRowsIndexed(func(t reflect.Type, cols []string) []string {
+		s, err := SchemaOfType(t)
+		if err != nil {
+			return nil
+		}
+		return liveRowsIndexed(s, cols)
+	})
 	scan.SetLiveRowsConflict(func(t reflect.Type, cols []string) string {
 		s, err := SchemaOfType(t)
 		if err != nil {
@@ -294,6 +301,21 @@ func liveRowsConflictColumn(s *Schema, cols []string) string {
 		}
 	}
 	return col
+}
+
+// liveRowsIndexed returns those of cols that are in a live-rows-only unique index of s.
+func liveRowsIndexed(s *Schema, cols []string) (in []string) {
+	if s.SoftDelete == nil {
+		return nil
+	}
+	for _, col := range cols {
+		if slices.ContainsFunc(s.Indexes, func(ix Index) bool {
+			return ix.LiveRowsOnly && slices.ContainsFunc(ix.Columns, func(ic string) bool { return strings.EqualFold(ic, col) })
+		}) {
+			in = append(in, col)
+		}
+	}
+	return in
 }
 
 // upsertConflict resolves oc against the written columns: a DoNothing spec

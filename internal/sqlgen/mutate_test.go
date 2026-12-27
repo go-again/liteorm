@@ -269,3 +269,35 @@ func TestUpdateSetColumns(t *testing.T) {
 		t.Errorf("a proposed column in an UPDATE: %v", err)
 	}
 }
+
+// TestInsertLiveIndexed: a column of a soft-delete model's unique index that is left to its
+// default is written as DEFAULT where that index is a functional one, and left out elsewhere.
+func TestInsertLiveIndexed(t *testing.T) {
+	nothing := &sqlgen.Conflict{Columns: []string{"a"}, Action: sqlgen.ConflictDoNothing}
+	rows, unset, live := [][]any{{1}, {2}}, []string{"id", "at"}, []string{"at"}
+	for name, c := range map[string]struct {
+		ins                      sqlgen.Insert
+		mysql, mariadb, postgres string
+	}{
+		"rows": {
+			sqlgen.Insert{Table: "t", Columns: []string{"a"}, Rows: rows, Unset: unset, LiveIndexed: live},
+			"INSERT INTO `t` (`a`, `at`) VALUES (?, DEFAULT), (?, DEFAULT)", "INSERT INTO `t` (`a`) VALUES (?), (?)", `INSERT INTO "t" ("a") VALUES ($1), ($2)`,
+		},
+		"defaults alone": {
+			sqlgen.Insert{Table: "t", Rows: [][]any{{}}, Unset: unset, LiveIndexed: live},
+			"INSERT INTO `t` (`at`) VALUES (DEFAULT)", "INSERT INTO `t` () VALUES ()", `INSERT INTO "t" DEFAULT VALUES`,
+		},
+		"upsert": {
+			sqlgen.Insert{Table: "t", Columns: []string{"a"}, Rows: rows[:1], Unset: unset, LiveIndexed: live, OnConflict: nothing},
+			"INSERT INTO `t` (`a`, `at`) VALUES (?, DEFAULT) ON DUPLICATE KEY UPDATE `a` = `a`",
+			"INSERT INTO `t` (`a`) VALUES (?) ON DUPLICATE KEY UPDATE `a` = `a`",
+			`INSERT INTO "t" ("a") VALUES ($1) ON CONFLICT ("a") DO NOTHING`,
+		},
+	} {
+		for d, want := range map[dialect.Dialect]string{sqlgen.MySQL: c.mysql, sqlgen.MySQLWithoutFunctionalIndexes: c.mariadb, sqlgen.Postgres: c.postgres} {
+			if got, args, err := c.ins.Build(d); err != nil || got != want || len(args) != len(c.ins.Rows)*len(c.ins.Columns) {
+				t.Errorf("%s on %s:\n got %s, %v, %v\nwant %s", name, d.Name(), got, args, err, want)
+			}
+		}
+	}
+}
