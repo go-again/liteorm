@@ -633,7 +633,7 @@ func (st *state) refusesInsertFrom(o *op) bool {
 		return false
 	}
 	if f.on == onAnyUnique {
-		return !feat.Has(dialect.FeatInsertOnConflict)
+		return feat.Has(dialect.FeatMerge)
 	}
 	if slices.ContainsFunc(o.target, func(c int) bool { return !named[c] }) {
 		return true
