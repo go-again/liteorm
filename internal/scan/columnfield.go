@@ -204,6 +204,9 @@ func (f *field) declaredType(d dialect.Dialect) string {
 	if f.named {
 		return NamedColumnType(d, f.typ)
 	}
+	if f.precise != nil {
+		return ChosenColumnType(d, f.precise)
+	}
 	return f.sqlType
 }
 
@@ -218,7 +221,7 @@ func (f *field) columnGoType() string {
 
 // marks reports whether argKind may return anything but None for the field.
 func (f *field) marks() bool {
-	return f.sqlType != "" || f.named || f.textBytes || f.codec != nil || goclass.Of(f.goType) == goclass.Bytes
+	return f.sqlType != "" || f.named || f.precise != nil || f.textBytes || f.codec != nil || goclass.Of(f.goType) == goclass.Bytes
 }
 
 // mark returns v marked for the type of f's column (see argKind) and, for a field

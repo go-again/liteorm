@@ -1448,6 +1448,9 @@ func declaredType(f *Field, d dialect.Dialect) string {
 	if f.typeNamed {
 		return scan.NamedColumnType(d, f.goType)
 	}
+	if f.precise != nil {
+		return scan.ChosenColumnType(d, f.precise)
+	}
 	return f.sqlType
 }
 

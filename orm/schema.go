@@ -95,15 +95,16 @@ type Field struct {
 	Creatable  bool
 	Updatable  bool
 	Writable   bool
-	Size       int               // length of a text or binary column ("size:"); 0 is the dialect's default, negative ("size:max") is no limit
-	NoMigrate  bool              // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
-	Codec      string            // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
-	createUnit scan.AutoTimeUnit // the unit an integer AutoCreate field is stamped in
-	updateUnit scan.AutoTimeUnit // the unit an integer AutoUpdate field is stamped in
-	sqlType    string            // explicit type override (orm/gorm "type:"), else dialect-derived
-	typeNamed  bool              // the Go type names the column type (dialect.ColumnTyper), and no option overrides it
-	longText   bool              // the column holds text of any length, unless a key or an index needs a limit (see unboundText)
-	goType     reflect.Type      // the Go field's type
+	Size       int                  // length of a text or binary column ("size:"); 0 is the dialect's default, negative ("size:max") is no limit
+	NoMigrate  bool                 // a column AutoMigrate, Diff and GenerateMigration never create, alter or report (orm "nomigrate" / gorm "-:migration")
+	Codec      string               // field codec name (orm/gorm "codec:"/"serializer:"), empty for none
+	createUnit scan.AutoTimeUnit    // the unit an integer AutoCreate field is stamped in
+	updateUnit scan.AutoTimeUnit    // the unit an integer AutoUpdate field is stamped in
+	sqlType    string               // explicit type override (orm/gorm "type:"), else dialect-derived
+	typeNamed  bool                 // the Go type names the column type (dialect.ColumnTyper), and no option overrides it
+	precise    *dialect.ColumnTypes // the column types of a gorm precision:, or nil (see scan.GormPrecision)
+	longText   bool                 // the column holds text of any length, unless a key or an index needs a limit (see unboundText)
+	goType     reflect.Type         // the Go field's type
 	dialField  dialect.Field
 	indexDecls []indexDecl // index memberships from the tag, grouped by resolveIndexes
 	autoAsked  bool        // AutoIncrement is set by an option, and not only by the type of a key
@@ -481,6 +482,10 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 	if m.gormTag && goType == "string" {
 		m.def = scan.GormTextDefault(m.def)
 	}
+	var precise *dialect.ColumnTypes
+	if !named {
+		precise = scan.GormPrecision(sf, goType, ci.Zone != nil)
+	}
 	f := &Field{
 		GoName: sf.Name, Column: col, Index: idx,
 		PrimaryKey: ci.PK, AutoIncrement: ci.Auto, NotNull: notNull,
@@ -493,6 +498,7 @@ func addColumn(sf reflect.StructField, idx []int, colPrefix string, ci scan.Colu
 		Codec:      ci.Codec,
 		sqlType:    m.typeOverride,
 		typeNamed:  named,
+		precise:    precise,
 		longText:   longText,
 		goType:     sf.Type,
 		indexDecls: m.indexes,

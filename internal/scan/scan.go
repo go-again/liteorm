@@ -48,7 +48,8 @@ type field struct {
 	nullDefault bool
 	// sqlType is the column type the field's tag declares, "" for none.
 	sqlType string
-	named   bool // the field's type names the column type (see NamedColumnType), and the tag has neither type: nor codec:
+	precise *dialect.ColumnTypes // the column types of a gorm precision:, or nil
+	named   bool                 // the field's type names the column type (see NamedColumnType), and the tag has neither type: nor codec:
 	// goType is the canonical Go type name of what the column stores, when the field
 	// declares no SQL type; "" when that is for the codec to say.
 	goType string
@@ -180,6 +181,9 @@ func buildPlan(t reflect.Type) *plan {
 				f.goType = g
 			} else if f.codec == nil {
 				f.goType = stored
+			}
+			if !f.named {
+				f.precise = GormPrecision(sf, f.goType, ci.Zone != nil)
 			}
 			_, db := TagDB.Lookup(sf)
 			f.untagged = !db && opts.kind == ""

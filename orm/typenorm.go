@@ -74,7 +74,7 @@ func keyAsLive(ctx context.Context, sess liteorm.Session, table string, key *Fie
 		return key, nil
 	}
 	k := *key
-	k.sqlType, k.typeNamed, k.AutoIncrement, k.dialField.AutoIncrement = use, false, false, false
+	k.sqlType, k.typeNamed, k.precise, k.AutoIncrement, k.dialField.AutoIncrement = use, false, nil, false, false
 	return &k, nil
 }
 
@@ -117,7 +117,7 @@ func withKeyTypes(ctx context.Context, sess liteorm.Session, s *Schema, fks []fo
 			out = &c
 		}
 		if live != fk.key {
-			f.sqlType, f.typeNamed = live.sqlType, false
+			f.sqlType, f.typeNamed, f.precise = live.sqlType, false, nil
 		}
 		out.Fields[i] = &f
 	}

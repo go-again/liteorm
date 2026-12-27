@@ -32,6 +32,8 @@ const (
 	OptOmitZero       OptKey = "omitzero" // an insert stores the default for a zero value
 	OptType           OptKey = "type"
 	OptSize           OptKey = "size"
+	optPrecision      OptKey = "precision" // of a gorm tag alone (see GormPrecision), as is scale
+	optScale          OptKey = "scale"
 	OptCheck          OptKey = "check"
 	OptTZ             OptKey = "tz" // the zone a time column without one holds its times in
 	OptCodec          OptKey = "codec"
