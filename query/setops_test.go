@@ -238,3 +238,20 @@ func TestDistinctOn(t *testing.T) {
 		}
 	}
 }
+
+// TestProjectedCompoundSQL: the expressions of a projection are read of the whole set
+// operation, unless an arm has a select list of its own to go with them.
+func TestProjectedCompoundSQL(t *testing.T) {
+	ctx := t.Context()
+	id, age := Col[int64]("id"), Col[int64]("age")
+	s := &fakeSession{d: sqlgen.Postgres}
+	_, _ = Pluck(ctx, Select[tuser](s).From("old").Filter(id.Eq(1)).Union(Select[tuser](s).Filter(id.Eq(2))).OrderBy(Asc(id)).Limit(3), age.Of("users"))
+	_, _ = Pluck(ctx, Select[tuser](s).Filter(id.Eq(1)).Union(Select[tuser](s).Project("id")), age)
+	want := []string{
+		`SELECT "old"."age" FROM (SELECT "old"."id", "old"."name", "old"."age", "old"."email" FROM "old" WHERE "id" = $1 UNION SELECT "users"."id", "users"."name", "users"."age", "users"."email" FROM "users" WHERE "id" = $2) AS "old" ORDER BY "old"."id" ASC LIMIT 3`,
+		`SELECT "age" FROM "users" WHERE "id" = $1 UNION SELECT id FROM "users"`,
+	}
+	if !slices.Equal(s.queries, want) {
+		t.Errorf("ran %q, want %q", s.queries, want)
+	}
+}
