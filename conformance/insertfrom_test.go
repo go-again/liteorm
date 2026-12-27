@@ -172,7 +172,7 @@ func TestInsertFrom(t *testing.T) {
 }
 
 // TestInsertFromAtOnce: of several sessions that insert the same rows at the same time, each
-// row comes from one, and none fails.
+// row comes from one, and none fails. No update of a row that they all update is lost.
 func TestInsertFromAtOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
@@ -203,6 +203,24 @@ func TestInsertFromAtOnce(t *testing.T) {
 			}
 			if n, err := query.Select[ifWork](b.db).Count(ctx); err != nil || n != int64(10*len(networks)) {
 				t.Errorf("%d rows, %v; want %d", n, err, 10*len(networks))
+			}
+			var wg sync.WaitGroup
+			for range 6 {
+				wg.Go(func() {
+					for range 5 {
+						n, err := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db)).
+							Set(ifKind.To("updated"), ifResource.ToExpr("?", ifID), ifDue.To(time.Now()), ifSeq.To(1)).
+							OnConflict(query.OnConflict("kind", "resource_id").Set(ifSeq.ToExpr("? + ?", ifSeq, ifSeq.Proposed()))).Exec(ctx)
+						if err != nil || n != int64(len(networks)) {
+							t.Errorf("an update: %d, %v; want %d", n, err, len(networks))
+						}
+					}
+				})
+			}
+			wg.Wait()
+			updated, err := query.Select[ifWork](b.db).Filter(ifKind.Eq("updated"), ifSeq.Eq(30)).Count(ctx)
+			if err != nil || updated != int64(len(networks)) {
+				t.Errorf("%d rows were updated each time, %v; want %d", updated, err, len(networks))
 			}
 		})
 	}
@@ -407,6 +425,15 @@ func TestInsertFromDuplicates(t *testing.T) {
 					t.Errorf("%s: %v, want %v", c.name, got, c.want)
 				}
 			}
+			if b.db.Dialect().Features().Has(dialect.FeatDistinctOn) {
+				execAll(t, b.db, "DELETE FROM if_work")
+				best := query.Select[ifNetwork](b.db).DistinctOn(ifRegion.Expr()).OrderBy(query.Asc(ifRegion), query.Desc(ifScore))
+				n, err := query.InsertFrom[ifWork](b.db, best).
+					Set(ifKind.To("best"), ifResource.ToExpr("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).Exec(ctx)
+				if got, want := ifShort(ifWorks(t, b.db)), []string{"best:5:1:7", "best:6:1:7"}; err != nil || n != 2 || !slices.Equal(got, want) {
+					t.Errorf("DISTINCT ON: %d, %v, %v; want %v", n, err, got, want)
+				}
+			}
 			execAll(t, b.db, "DELETE FROM if_work")
 			in := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db)).
 				Set(ifKind.To("one"), ifResource.To(1), ifSeq.To(1), ifDue.To(time.Now())).OnConflict(oc)
@@ -514,6 +541,108 @@ func TestInsertFromReturning(t *testing.T) {
 			}
 			if none, err := in(3); err != nil || none == nil || len(none) != 0 {
 				t.Errorf("%+v, %v; want an empty slice", none, err)
+			}
+		})
+	}
+}
+
+// TestInsertFromUpdate: on a conflict the existing row is updated, with what the insert
+// proposes, with an expression over both rows, or on a condition, and the count is that of
+// the rows inserted and updated.
+func TestInsertFromUpdate(t *testing.T) {
+	ctx := t.Context()
+	key := query.OnConflict("kind", "resource_id")
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			ifSetUp(t, b)
+			execAll(t, b.db, ciaTriggers(b.id, "if_work")...)
+			// in writes the networks from to the last, with their scores and seq, and compares
+			// the rows of the table by their network, seq and score with want.
+			in := func(what string, oc query.OnConflictSpec, from, seq, wantN int64, want ...string) {
+				t.Helper()
+				n, err := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db).Filter(ifID.Ge(from)).OrderBy(query.Asc(ifID))).
+					Set(ifKind.To("u"), ifResource.ToExpr("?", ifID), ifSeq.To(seq), ifScore.ToExpr("? + ?", ifScore, seq), ifDue.To(time.Now())).
+					OnConflict(oc).Exec(ctx)
+				if err != nil || n != wantN {
+					t.Errorf("%s: %d, %v; want %d", what, n, err, wantN)
+				}
+				for i := range want {
+					want[i] = "u:" + want[i]
+				}
+				if got := ifShort(ifWorks(t, b.db)); !slices.Equal(got, want) {
+					t.Errorf("%s: %v, want %v", what, got, want)
+				}
+			}
+			in("into an empty table", key, 5, 1, 2, "5:1:51", "6:1:61")
+			in("every column", key, 5, 2, 2, "5:2:52", "6:2:62")
+			in("the same values again", key.DoUpdate("seq"), 5, 2, 2, "5:2:52", "6:2:62")
+			in("one column, with a new row", key.DoUpdate("score"), 4, 3, 3, "4:3:43", "5:2:53", "6:2:63")
+			in("both rows", key.Set(ifSeq.ToExpr("? * 10 + ?", ifSeq, ifSeq.Proposed())), 5, 4, 2, "4:3:43", "5:24:53", "6:24:63")
+			in("a value and a column", key.DoUpdate("seq").Set(ifScore.To(-1)), 6, 5, 1, "4:3:43", "5:24:53", "6:5:-1")
+			if !hasConflictFilter(b.db) {
+				_, err := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db)).
+					Set(ifKind.To("u"), ifResource.ToExpr("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).
+					OnConflict(key.DoUpdate("seq").Filter(ifSeq.Lt(5))).Exec(ctx)
+				if !errors.Is(err, liteorm.ErrUnsupported) {
+					t.Errorf("a condition: %v, want ErrUnsupported", err)
+				}
+				return
+			}
+			in("a condition", key.DoUpdate("seq").Filter(ifSeq.Lt(6)), 3, 7, 3, "3:7:37", "4:7:43", "5:24:53", "6:7:-1")
+			in("a condition on both rows", key.DoUpdate("seq", "score").Filter(query.RawPredicate("? < ?", ifSeq, ifSeq.Proposed())), 3, 8, 3, "3:8:38", "4:8:48", "5:24:53", "6:8:68")
+			in("a condition that no row meets", key.DoUpdate("seq").Filter(ifSeq.Gt(100)), 3, 9, 0, "3:8:38", "4:8:48", "5:24:53", "6:8:68")
+			rows, err := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db).Filter(ifID.Ge(2))).
+				Set(ifKind.To("u"), ifResource.ToExpr("?", ifID), ifSeq.To(9), ifDue.To(time.Now())).
+				OnConflict(key.DoUpdate("seq").Filter(ifSeq.Eq(8))).Returning(ctx)
+			if want := []string{"u:2:9:7", "u:3:9:38", "u:4:9:48", "u:6:9:68"}; err != nil || !slices.Equal(ifShort(rows), want) {
+				t.Errorf("Returning gives %v, %v; want %v", ifShort(rows), err, want)
+			}
+		})
+	}
+}
+
+// TestInsertFromUpdateItself: a table that is its own source can be updated on a conflict.
+func TestInsertFromUpdateItself(t *testing.T) {
+	ctx := t.Context()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			ifSetUp(t, b)
+			if _, err := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db).Filter(ifID.Le(2))).
+				Set(ifKind.To("a"), ifResource.ToExpr("?", ifID), ifSeq.To(1), ifDue.To(time.Now())).Exec(ctx); err != nil {
+				t.Fatal(err)
+			}
+			for run, want := range [][]string{{"a:1:1:7", "a:2:1:7", "a:3:5:7"}, {"a:1:1:7", "a:2:1:7", "a:3:7:7", "a:4:5:7"}} {
+				n, err := query.InsertFrom[ifWork](b.db, query.Select[ifWork](b.db).Filter(ifResource.Ge(2))).
+					Set(ifKind.ToExpr("?", ifKind), ifResource.ToExpr("? + 1", ifResource), ifSeq.To(5), ifDue.ToExpr("?", ifDue)).
+					OnConflict(query.OnConflict("kind", "resource_id").Set(ifSeq.ToExpr("? + 2", ifSeq))).Exec(ctx)
+				if got := ifShort(ifWorks(t, b.db)); err != nil || n != int64(run+1) || !slices.Equal(got, want) {
+					t.Errorf("run %d: %d, %v, %v; want %v", run+1, n, err, got, want)
+				}
+			}
+		})
+	}
+}
+
+// TestInsertFromUpdateTwice: two rows of the source with the conflict columns of one row are
+// an error on Postgres and SQL Server, which leaves the table as it was, and elsewhere the
+// second updates what the first has written.
+func TestInsertFromUpdateTwice(t *testing.T) {
+	ctx := t.Context()
+	for _, b := range liveBackends(t) {
+		t.Run(string(b.id), func(t *testing.T) {
+			ifSetUp(t, b)
+			n, err := query.InsertFrom[ifWork](b.db, query.Select[ifNetwork](b.db).Filter(ifID.Le(2)).OrderBy(query.Asc(ifID))).
+				Set(ifKind.To("t"), ifResource.To(1), ifSeq.ToExpr("?", ifScore), ifDue.To(time.Now())).
+				OnConflict(query.OnConflict("kind", "resource_id").Set(ifSeq.ToExpr("? + ?", ifSeq, ifSeq.Proposed()))).Exec(ctx)
+			got := ifShort(ifWorks(t, b.db))
+			if b.id == conformance.BackendPostgres || b.id == conformance.BackendMSSQL {
+				if err == nil || len(got) > 0 {
+					t.Errorf("%d, %v, %v; want an error and no row", n, err, got)
+				}
+				return
+			}
+			if want := []string{"t:1:30:7"}; err != nil || n != 2 || !slices.Equal(got, want) {
+				t.Errorf("%d, %v, %v; want 2 and %v", n, err, got, want)
 			}
 		})
 	}

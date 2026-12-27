@@ -477,13 +477,9 @@ func (ins Insert) buildMerge(d dialect.Dialect) (string, []any, error) {
 	b, args := ins.appendMergeSource(b, d)
 	b = ins.appendMergeMatch(append(b, " ON "...), d)
 	if c.Action == ConflictDoUpdate {
-		b = append(b, " WHEN MATCHED"...)
 		n := len(args) + 1
 		var err error
-		if b, args, err = ins.appendConflictWhere(b, d, " AND ", &n, args); err != nil {
-			return "", nil, err
-		}
-		if b, args, err = ins.appendConflictSet(append(b, " THEN UPDATE SET "...), d, &n, args); err != nil {
+		if b, args, err = ins.appendMergeUpdate(b, d, &n, args); err != nil {
 			return "", nil, err
 		}
 	}
@@ -533,6 +529,15 @@ func (ins Insert) appendMergeSource(b []byte, d dialect.Dialect) ([]byte, []any)
 	b = append(b, ") AS src ("...)
 	b = appendCols(b, d, ins.Columns)
 	return append(b, ')'), args
+}
+
+// appendMergeUpdate renders the WHEN MATCHED arm, which updates the target row.
+func (ins Insert) appendMergeUpdate(b []byte, d dialect.Dialect, n *int, args []any) ([]byte, []any, error) {
+	b, args, err := ins.appendConflictWhere(append(b, " WHEN MATCHED"...), d, " AND ", n, args)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ins.appendConflictSet(append(b, " THEN UPDATE SET "...), d, n, args)
 }
 
 // appendMergeInsert renders the action of the WHEN NOT MATCHED arm, which inserts the source

@@ -388,11 +388,17 @@ func (r repoCore) upsertMany(ctx context.Context, vs reflect.Value, oc OnConflic
 
 // upsert returns the INSERT of the upsert oc, without its rows.
 func (r repoCore) upsert(oc OnConflictSpec) (sqlgen.Insert, error) {
-	cols, table := scan.CreateColumnsOf(r.model), scan.TableNameOf(r.model)
-	ins := sqlgen.Insert{Table: table, Columns: cols}
+	ins := sqlgen.Insert{Table: scan.TableNameOf(r.model), Columns: scan.CreateColumnsOf(r.model)}
+	var err error
+	ins.OnConflict, err = r.conflict(oc, ins.Table, ins.Columns)
+	return ins, err
+}
+
+// conflict resolves oc for an insert into table that writes the columns cols.
+func (r repoCore) conflict(oc OnConflictSpec, table string, cols []string) (*sqlgen.Conflict, error) {
 	set, err := conflictSet(oc.Assignments, table, scan.FieldsOfType(r.model), scan.UpdateColumnsOf(r.model), r.sess)
 	if err != nil {
-		return ins, err
+		return nil, err
 	}
 	update := oc.Update
 	if oc.Action == UpsertDoUpdate {
@@ -404,21 +410,20 @@ func (r repoCore) upsert(oc OnConflictSpec) (sqlgen.Insert, error) {
 			}
 			update = slices.DeleteFunc(subtract(cols, kept), func(c string) bool { return !slices.Contains(updatable, c) })
 		} else if err := checkUpsertUpdate(r.model, update, cols, updatable); err != nil {
-			return ins, err
+			return nil, err
 		}
 		if len(update)+len(set) == 0 {
-			return ins, fmt.Errorf("query: upsert into %q has no columns to update: use DoNothing to keep the row as it is, or name columns in DoUpdate", table)
+			return nil, fmt.Errorf("query: upsert into %q has no columns to update: use DoNothing to keep the row as it is, or name columns in DoUpdate", table)
 		}
 	}
 	where, err := oc.where(r.model, table, r.sess.Dialect())
 	if err != nil {
-		return ins, err
+		return nil, err
 	}
-	ins.OnConflict = &sqlgen.Conflict{
+	return &sqlgen.Conflict{
 		Columns: oc.Columns, Update: update, Set: set, Action: oc.Action, Where: where,
 		SoftDeleteColumn: scan.LiveRowsConflictColumn(r.model, oc.Columns),
-	}
-	return ins, nil
+	}, nil
 }
 
 // checkUpsertUpdate rejects an explicit upsert update column whose field's

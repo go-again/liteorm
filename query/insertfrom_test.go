@@ -124,6 +124,31 @@ func TestInsertFromSQL(t *testing.T) {
 			[]any{"network", int64(3)},
 		},
 		{
+			"an update", func(s liteorm.Session) *insertFromBuilder[ifJob] {
+				return kindOf(s, from(s)).Set(Col[*string]("note").ToExpr("?", ifName)).
+					OnConflict(OnConflict("kind").DoUpdate("note").Set(ifResource.ToExpr("? + ? * ?", ifResource, ifResource.Proposed(), 2)))
+			},
+			[]string{
+				`INSERT INTO "jobs" ("kind", "resource_id", "note") SELECT $1, "networks"."id", "networks"."name" FROM "networks" ON CONFLICT ("kind") DO UPDATE SET "note" = EXCLUDED."note", "resource_id" = "jobs"."resource_id" + EXCLUDED."resource_id" * $2`,
+				`INSERT INTO "jobs" ("kind", "resource_id", "note") SELECT ?, "networks"."id", "networks"."name" FROM "networks" WHERE 1 = 1 ON CONFLICT ("kind") DO UPDATE SET "note" = EXCLUDED."note", "resource_id" = "jobs"."resource_id" + EXCLUDED."resource_id" * ?`,
+				"INSERT INTO `jobs` (`kind`, `resource_id`, `note`) SELECT ?, `_c2`, `_c3` FROM (SELECT (`networks`.`id`) AS `_c2`, (`networks`.`name`) AS `_c3` FROM `networks`) AS `_src` ON DUPLICATE KEY UPDATE `note` = VALUES(`note`), `resource_id` = `jobs`.`resource_id` + VALUES(`resource_id`) * ?",
+				`MERGE INTO [jobs] WITH (HOLDLOCK) AS tgt USING (SELECT @p1, [_c2], [_c3] FROM (SELECT ([networks].[id]) AS [_c2], ([networks].[name]) AS [_c3] FROM [networks]) AS [_src]) AS src ([kind], [resource_id], [note]) ON tgt.[kind] = src.[kind] WHEN MATCHED THEN UPDATE SET tgt.[note] = src.[note], tgt.[resource_id] = tgt.[resource_id] + src.[resource_id] * @p2 WHEN NOT MATCHED THEN INSERT ([kind], [resource_id], [note]) VALUES (src.[kind], src.[resource_id], src.[note]);`,
+			},
+			[]any{"network", 2},
+		},
+		{
+			"an update of every column on a condition", func(s liteorm.Session) *insertFromBuilder[ifJob] {
+				return kindOf(s, from(s).Filter(ifScore.Gt(3))).OnConflict(OnConflict("kind").Filter(ifResource.Lt(9)))
+			},
+			[]string{
+				`INSERT INTO "jobs" ("kind", "resource_id") SELECT $1, "networks"."id" FROM "networks" WHERE "score" > $2 ON CONFLICT ("kind") DO UPDATE SET "resource_id" = EXCLUDED."resource_id" WHERE "jobs"."resource_id" < $3`,
+				`INSERT INTO "jobs" ("kind", "resource_id") SELECT ?, "networks"."id" FROM "networks" WHERE "score" > ? ON CONFLICT ("kind") DO UPDATE SET "resource_id" = EXCLUDED."resource_id" WHERE "jobs"."resource_id" < ?`,
+				"",
+				`MERGE INTO [jobs] WITH (HOLDLOCK) AS tgt USING (SELECT @p1, [_c2] FROM (SELECT ([networks].[id]) AS [_c2] FROM [networks] WHERE [score] > @p2) AS [_src]) AS src ([kind], [resource_id]) ON tgt.[kind] = src.[kind] WHEN MATCHED AND tgt.[resource_id] < @p3 THEN UPDATE SET tgt.[resource_id] = src.[resource_id] WHEN NOT MATCHED THEN INSERT ([kind], [resource_id]) VALUES (src.[kind], src.[resource_id]);`,
+			},
+			[]any{"network", int64(3), int64(9)},
+		},
+		{
 			"a key, and a list", func(s liteorm.Session) *insertFromBuilder[ifJob] {
 				return InsertFrom[ifJob](s, from(s)).Set(ifID.Unvalidated().To(5), ifKind.ToExpr("CASE WHEN ? IN ? THEN ? END -- why", ifID, []int{1, 2}, "x"))
 			},
@@ -138,14 +163,14 @@ func TestInsertFromSQL(t *testing.T) {
 	} {
 		for i, d := range all {
 			ins, err := c.build(mockSession{d: d}).core.statement()
-			if err != nil {
-				t.Errorf("%s, %s: %v", c.what, d.Name(), err)
-				continue
+			var q string
+			var args []any
+			if err == nil {
+				q, args, err = ins.Build(d)
 			}
-			q, args, err := ins.Build(d)
 			if c.want[i] == "" {
-				if err == nil || !strings.Contains(err.Error(), "conflict column") {
-					t.Errorf("%s, %s: %q, %v; want an error that asks for a conflict column", c.what, d.Name(), q, err)
+				if err == nil || !strings.Contains(err.Error(), "conflict column") && !errors.Is(err, liteorm.ErrUnsupported) {
+					t.Errorf("%s, %s: %q, %v; want an error that says what the database can't", c.what, d.Name(), q, err)
 				}
 				continue
 			}
@@ -188,6 +213,11 @@ func TestInsertFromCount(t *testing.T) {
 	if _, err := exec(s, true); err == nil || !strings.Contains(err.Error(), "doesn't tell how many rows") {
 		t.Errorf("mysql, a count of another statement: %v", err)
 	}
+	update := &fakeSession{d: sqlgen.MySQL}
+	_, _ = InsertFrom[ifJob](update, Select[ifSource](update)).Set(ifKind.To("network"), ifResource.ToExpr("?", ifID)).OnConflict(OnConflict("kind")).Exec(ctx)
+	if len(update.queries) != 3 || !strings.Contains(update.queries[1], "@liteorm_rows + 1") || strings.Contains(update.queries[1], "@liteorm_rows - 1") {
+		t.Errorf("mysql, an update: ran %q; want each row counted once", update.queries)
+	}
 	want := "INSERT INTO `jobs` (`kind`, `resource_id`) SELECT IF(@liteorm_rows := @liteorm_rows + 1, ?, NULL), `_c2` FROM (SELECT (`networks`.`id`) AS `_c2` FROM `networks`) AS `_src` ON DUPLICATE KEY UPDATE `kind` = IF(@liteorm_rows := @liteorm_rows - 1, `kind`, `kind`)"
 	if len(s.queries) != 3 || !strings.HasPrefix(s.queries[0], "SET @liteorm_rows = ") || s.queries[1] != want || s.queries[2] != "SELECT @liteorm_rows" {
 		t.Errorf("mysql ran %q", s.queries)
@@ -226,6 +256,12 @@ func TestInsertFromErrors(t *testing.T) {
 			return Select[ifSource](s).Union(Select[ifSource](s)).OrderBy(Asc(ifKind))
 		}, want: `unknown column "kind" on table "networks"`},
 		{what: "a conflict column that isn't written", set: set, oc: new(OnConflict("id").DoNothing()), want: `does not write conflict column "id"`},
+		{what: "an update of a column with no value", set: set, oc: new(OnConflict("kind").DoUpdate("note")), want: `cannot update column "note" on a conflict`},
+		{what: "a proposed value of a column with none", set: set, oc: new(OnConflict("kind").Set(ifResource.ToExpr("?", Col[*string]("note").Proposed()))), want: `no proposed value for column "note"`},
+		{what: "an update of a key the database assigns", set: append(slices.Clone(set), ifID.Unvalidated().To(1)), oc: new(OnConflict("kind").DoUpdate("id")), want: `update column "id" is written on create only`},
+		{what: "nothing to update", set: set, oc: new(OnConflict("kind", "resource_id")), want: "has no columns to update"},
+		{what: "a column updated twice", set: set, oc: new(OnConflict("kind").DoUpdate("resource_id").Set(ifResource.To(1))), want: `assigns column "resource_id" twice`},
+		{what: "a column of the source in the update", set: set, oc: new(OnConflict("kind").Set(ifResource.ToExpr("?", ifScore))), want: `unknown column "score" on table "jobs"`},
 		{what: "a filter with DoNothing", set: set, oc: new(oc.Filter(ifKind.Eq("x"))), want: "Filter chooses the rows to update"},
 		{what: "an update with DoNothing", set: set, oc: &OnConflictSpec{Columns: []string{"kind"}, Update: []string{"kind"}, Action: UpsertDoNothing}, want: "DO NOTHING takes no update columns"},
 	} {

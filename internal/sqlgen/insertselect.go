@@ -27,12 +27,12 @@ type SelectValue struct {
 	Args []any
 }
 
-// RowCount makes an INSERT from a query tell how many rows it stored where the count of
-// affected rows doesn't. On a dialect with FeatOutput, whose count includes the rows that
-// triggers write, the statement returns the number as its only row. On one with
-// FeatOnDuplicateKey it is the user variable of the connection that CountQuery reads,
-// less Start, which CountReset sets before; Column is the inserted column
-// that carries the counting, and keeps its value. Other dialects ignore it.
+// RowCount makes an INSERT from a query tell how many rows it stored, those that it updated
+// on a conflict included, where the count of affected rows doesn't. On a dialect with
+// FeatOutput, whose count includes the rows that triggers write, the statement returns the
+// number as its only row. On one with FeatOnDuplicateKey it is the user variable of the
+// connection that CountQuery reads, less Start, which CountReset sets before; Column is the
+// inserted column that carries the counting, and keeps its value. Other dialects ignore it.
 type RowCount struct {
 	Column string
 	Start  int64
@@ -157,6 +157,12 @@ func (ins Insert) appendSelectMerge(b []byte, d dialect.Dialect, sel selection, 
 		b = d.QuoteIdent(append(b, ", "...), nthCol)
 	}
 	b = ins.appendMergeMatch(append(b, ") ON "...), d)
+	if c.Action == ConflictDoUpdate {
+		var err error
+		if b, args, err = ins.appendMergeUpdate(b, d, n, args); err != nil {
+			return nil, nil, err
+		}
+	}
 	b = append(b, " WHEN NOT MATCHED"...)
 	if number {
 		b = append(d.QuoteIdent(append(b, " AND (src."...), nthCol), " = 1"...)

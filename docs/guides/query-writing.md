@@ -225,7 +225,23 @@ An unknown column, one named twice, and one that an insert doesn't write are err
 
 **`OnConflict` with `DoNothing`** leaves out the rows whose conflict columns meet an existing row, or an earlier row of the same statement: of several rows of the source with one key the first goes in, by the order of the source when it has one. The conflict columns must be among those in `Set`. Without columns, `query.OnConflict().DoNothing()` leaves out a row that conflicts on any unique key, on Postgres and SQLite; the other databases need a column. On MySQL and MariaDB a conflict on another unique key than the one you name leaves the row out as well. Several sessions can run the statement at the same time: each row is inserted by one of them, and only that one counts it. What happens after a deadlock is as for [`InsertIfAbsent`](#deadlocks-and-rows-to-skip).
 
-`Returning(ctx)` in the place of `Exec` gives the inserted rows as `[]T`, with their keys and defaults, on every backend but MySQL and MariaDB.
+**`OnConflict` that updates** works on the existing row as in an [`Upsert`](#upsert): `DoUpdate` names the columns that get the value the insert proposes, `Set` assigns others, and without either every column updates that an upsert would update by default. The columns of `DoUpdate` must be among those in the `Set` of the insert. In the assignments of the conflict a column is one of the existing row, and `Proposed()` the value from the insert; the source itself isn't in scope there.
+
+```go
+total, day := query.Col[int64]("total"), query.Col[string]("day")
+
+n, err := query.InsertFrom[DailyTotal](db, query.Select[Sale](db).Filter(day.Eq(today)).GroupBy(day.Expr())).
+	Set(day.ToExpr("?", day), total.ToExpr("sum(?)", query.Col[int64]("amount"))).
+	OnConflict(query.OnConflict("day").DoUpdate("total")).
+	Exec(ctx) // rows inserted or updated
+```
+
+- `Exec` counts each row that was inserted or updated once, also one that already held the values.
+- With `Filter`, an existing row that doesn't meet the conditions is left as it is and not counted. Unlike in an `Upsert` that is no error, since the statement is about many rows. MySQL and MariaDB have no such condition, and return an error that matches `liteorm.ErrUnsupported`.
+- No two rows of the source may have the same conflict columns. Postgres and SQL Server return an error and write nothing, while SQLite, MySQL and MariaDB apply them in turn. Group the source by those columns, as above.
+- No `autoupdatetime` column is stamped: `Set(updatedAt.To(time.Now()))` on the insert and `DoUpdate("updated_at")` on the conflict do it.
+
+`Returning(ctx)` in the place of `Exec` gives the rows it would count as `[]T`, with their keys and defaults, on every backend but MySQL and MariaDB.
 
 ## Writing another table
 

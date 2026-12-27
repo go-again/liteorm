@@ -273,6 +273,7 @@ n, err := query.InsertFrom[Work](tx, query.Select[Network](tx).Filter(active.Eq(
 - A column not named gets the TABLE's default or NULL, never Go's zero value, and `omitzero`/`default:` tags and `autocreatetime`/`autoupdatetime` stamps play no part: name `created_at` yourself. A named zero value is stored as it is.
 - The assignments replace the source's select list: `Project` has no effect, `Distinct` applies to the assigned values. Soft-deleted rows of the source are included; filter them.
 - `DoNothing` leaves out rows that meet an existing row or an earlier one of the statement. Conflict columns must be in `Set`; none at all (`OnConflict()`) only on Postgres/SQLite.
+- `OnConflict("k").DoUpdate("total")`, `.Set(n.ToExpr("? + ?", n, n.Proposed()))` and `.Filter(...)` update the existing row as in `Upsert`; `DoUpdate` columns must be in the insert's `Set`. `Exec` counts inserted plus updated rows; a row that fails `Filter` is skipped without an error (`ErrUnsupported` on MySQL/MariaDB). Two source rows with one conflict key: error on Postgres/SQL Server, so `GroupBy` the key.
 
 ## Pitfalls
 

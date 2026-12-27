@@ -41,8 +41,9 @@ type insertFromCore struct {
 //		OnConflict(query.OnConflict("kind", "resource_id").DoNothing()).
 //		Exec(ctx)
 //
-// Its methods are Set, OnConflict, Exec, which returns the number of rows inserted, and
-// Returning, which returns the rows. Several calls of Set add up.
+// Its methods are Set, whose calls add up; OnConflict, which leaves a row out that conflicts
+// with an existing one, or updates that; Exec, which returns the number of rows written; and
+// Returning, which returns those rows.
 //
 // Each assignment names the column of T it writes. To stores a value as an insert of a T
 // stores the field, with its codec, and To and ToNull refuse a NULL that UpdateBuilder.Set
@@ -86,12 +87,23 @@ func (b *insertFromBuilder[T]) Set(assignments ...Assignment) *insertFromBuilder
 	return b
 }
 
-// OnConflict says what to do with a row that conflicts with an existing one. With DoNothing
-// it is left out, and so is a row of the source that conflicts with an earlier one of the
-// same statement. The conflict columns must be among those that Set names. Without columns a
-// conflict on any unique key counts, on Postgres and SQLite; the other databases need one.
-// On MySQL and MariaDB a conflict on another unique key than the one named counts too, as in
-// Repo.InsertIfAbsent.
+// OnConflict says what to do with a row that conflicts with an existing one, as it does for
+// Repo.Upsert. The conflict columns must be among those that Set names.
+//
+// With DoNothing the row is left out, and so is a row of the source that conflicts with an
+// earlier one of the same statement. Without columns a conflict on any unique key counts, on
+// Postgres and SQLite; the other databases need one. On MySQL and MariaDB a conflict on
+// another unique key than the one named counts too, as in Repo.InsertIfAbsent.
+//
+// Otherwise the existing row is updated: the columns of DoUpdate get the values that the
+// insert proposes, and OnConflictSpec.Set assigns others, from a column, which is one of the
+// existing row, and its Proposed value. A column of DoUpdate must be among those that Set
+// names. Without either, every column that Set names is updated which an upsert of a T
+// would update by default. With OnConflictSpec.Filter an existing row that doesn't meet the
+// conditions is left as it is, which is no error here; MySQL and MariaDB have no such
+// conditions, and the error matches liteorm.ErrUnsupported. No two rows of the source may
+// have the same conflict columns then: SQLite, MySQL and MariaDB take them in turn, and
+// Postgres and SQL Server return an error. GroupBy or Distinct on the source can see to it.
 //
 // After a deadlock a statement with OnConflict runs again as that of Repo.InsertIfAbsent
 // does: on a *liteorm.DB, a few times, and not in a transaction.
@@ -100,8 +112,8 @@ func (b *insertFromBuilder[T]) OnConflict(oc OnConflictSpec) *insertFromBuilder[
 	return b
 }
 
-// Exec runs the statement and returns the number of rows it inserted, without those left out
-// for a conflict.
+// Exec runs the statement and returns the number of rows it inserted, or updated on a
+// conflict, without those it left out or left as they were.
 func (b *insertFromBuilder[T]) Exec(ctx context.Context) (int64, error) {
 	return b.core.exec(ctx)
 }
@@ -114,8 +126,8 @@ func (b *insertFromCore) exec(ctx context.Context) (int64, error) {
 	return capture.InsertQuery(ctx, b.sess, ins, b.model)
 }
 
-// Returning runs the statement and returns the rows it inserted as []T, in no particular
-// order, an empty, non-nil slice when there is none. As UpdateBuilder.Returning, it is an
+// Returning runs the statement and returns the rows that Exec would count as []T, in no
+// particular order, an empty, non-nil slice when there is none. As UpdateBuilder.Returning, it is an
 // error on MySQL and MariaDB.
 func (b *insertFromBuilder[T]) Returning(ctx context.Context) ([]T, error) {
 	out := []T{}
@@ -181,29 +193,16 @@ func (b *insertFromCore) statement() (sqlgen.Insert, error) {
 	ins.Query = &sqlgen.InsertQuery{Select: src.sel, Values: values}
 	ins.WritesAutoIncrement = scan.WritesAutoIncrement(b.model, ins.Columns, subtract(creatable, ins.Columns))
 	if b.conflict != nil {
-		if ins.OnConflict, err = b.onConflict(table); err != nil {
+		for _, u := range b.conflict.Update {
+			if b.conflict.Action == UpsertDoUpdate && !slices.Contains(ins.Columns, u) {
+				return ins, fmt.Errorf("query: an insert into %q from a query cannot update column %q on a conflict: the assignments of Set give it no value", table, u)
+			}
+		}
+		if ins.OnConflict, err = (repoCore{b.model, b.sess}).conflict(*b.conflict, table, ins.Columns); err != nil {
 			return ins, err
 		}
 	}
 	return ins, nil
-}
-
-// onConflict resolves the conflict clause of an insert into table.
-func (b *insertFromCore) onConflict(table string) (*sqlgen.Conflict, error) {
-	oc := b.conflict
-	if oc.Action != UpsertDoNothing {
-		return nil, fmt.Errorf("query: an insert into %q from a query takes OnConflict with DoNothing only", table)
-	}
-	if _, err := oc.where(b.model, table, b.sess.Dialect()); err != nil {
-		return nil, err
-	}
-	if len(oc.Assignments) > 0 {
-		return nil, fmt.Errorf("query: an insert into %q takes no assignments for a conflict with DoNothing", table)
-	}
-	return &sqlgen.Conflict{
-		Columns: oc.Columns, Update: oc.Update, Action: oc.Action,
-		SoftDeleteColumn: scan.LiveRowsConflictColumn(b.model, oc.Columns),
-	}, nil
 }
 
 // value resolves the assignment a for an insert into table that reads its rows from src and
