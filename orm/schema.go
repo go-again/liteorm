@@ -1,5 +1,5 @@
 // Package orm is liteorm's declarative front-end: convention + struct-tag driven
-// models over the SAME core (Conn, Tx, dialect, scanner) as the explicit `query`
+// models over the SAME core (Session, Tx, dialect, scanner) as the explicit `query`
 // front-end, so a value fetched via one feeds the other on the same transaction.
 // Its design is generics-first (typed handles, no any-typed destinations; the
 // reflection a model needs is computed once per type and cached, so the hot path
@@ -167,7 +167,7 @@ type Schema struct {
 	SoftDelete *Field               // the soft-delete column; nil for a model without one
 	Relations  map[string]*Relation // the associations, by Go field name
 	// SearchIndexes are the model's full-text / vector sidecars, collected from
-	// `vector`/`fts` struct tags and the optional SearchIndexes method. Empty for
+	// `vec`/`fts` struct tags and the optional SearchIndexes method. Empty for
 	// a model with no search indexes.
 	SearchIndexes []SearchIndex
 	// LOBFields are the model's large-object columns (fields of type orm.LOB),

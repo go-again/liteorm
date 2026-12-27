@@ -15,7 +15,7 @@ import (
 
 // LOB is a large-object column: an INTEGER column that holds a content object's
 // id, not the bytes. The row carries only the id (8 bytes); the content itself is
-// streamed out-of-band through liteorm.org/dialect/sqlite/lob (Open/Read), never
+// streamed out-of-band through liteorm.org/dialect/sqlite/lob (OpenWriter/Read), never
 // materialized with the row — so a multi-GB value never loads into memory. A zero
 // LOB is unallocated; the backing object is created on the first write.
 //

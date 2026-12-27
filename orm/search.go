@@ -380,7 +380,7 @@ func structFieldNames(t reflect.Type) map[string]bool {
 }
 
 // searchIndexesFromTags walks a struct's fields and builds one SearchIndex per
-// field tagged with a `vector` or `fts` marker. Tags express the common
+// field tagged with a `vec` or `fts` marker. Tags express the common
 // single-field case; combined multi-field indexes use the SearchIndexes method.
 // table is the model's table, named by an error for an unknown option value.
 func searchIndexesFromTags(t reflect.Type, table string) ([]SearchIndex, error) {

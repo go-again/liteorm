@@ -6,7 +6,7 @@ import "liteorm.org/query"
 // row key every ordinary table has (also reachable as "oid"/"_rowid_"). It is an
 // Unvalidated column, so it passes the model-schema validation that would
 // otherwise reject "rowid" as an undeclared field. Use it anywhere a Column[int64]
-// is accepted — Filter, Order, Pluck:
+// is accepted — Filter, OrderBy, Pluck:
 //
 //	query.Select[Item](db).OrderBy(query.Asc(sqlite.RowidCol()))
 //	query.Pluck[Item, int64](ctx, b, sqlite.RowidCol())

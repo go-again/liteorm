@@ -14,8 +14,8 @@ import (
 // operators and the And/Or/Not combinators. The columns it references are
 // validated against the model's schema when the predicate is added to a query
 // (an unknown column is an error, not silent). This gives compile-time *value*
-// safety and runtime *column* validation today; codegen (liteorm gen) will later
-// emit the same Column[V] tokens for compile-time column safety too.
+// safety and runtime *column* validation; the tokens that gen.WriteColumns generates
+// add compile-time column safety.
 type Predicate struct {
 	render func(d dialect.Dialect) (sql string, args []any)
 	cols   []string
