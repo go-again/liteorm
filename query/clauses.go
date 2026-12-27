@@ -381,8 +381,9 @@ func (b *selectCore) renamed(name string) bool {
 // (liteorm.WithStrictScan) the projection has to fill every readable field of R.
 //
 // On a set operation (Union and its siblings) the expressions are over the rows of the whole
-// of it. Only where an arm has a select list of its own, from Project, do they replace the
-// receiver's list alone, and must match the arm's. Pluck and PluckExpr do the same.
+// of it, and Distinct and DistinctOn choose among their values. Only where an arm has a
+// select list of its own, from Project, do they replace the receiver's list alone, and must
+// match the arm's; Distinct is then the receiver's too. Pluck and PluckExpr do the same.
 func Into[T any, R any](ctx context.Context, b *SelectBuilder[T], proj ...Expr) ([]R, error) {
 	rows, err := b.core.projected(ctx, proj)
 	if err != nil {

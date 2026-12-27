@@ -137,7 +137,9 @@ func (b *SelectBuilder[T]) Filter(preds ...Predicate) *SelectBuilder[T] {
 	return b
 }
 
-// Distinct adds SELECT DISTINCT.
+// Distinct adds SELECT DISTINCT. On a set operation (Union and its siblings) that is a part of
+// the receiver's own arm, but for Into, Pluck and PluckExpr, which apply it to the values they
+// read of the whole of it.
 func (b *SelectBuilder[T]) Distinct() *SelectBuilder[T] {
 	b.core.sel.Distinct = true
 	return b
@@ -582,13 +584,13 @@ func (b *selectCore) query(ctx context.Context) (liteorm.Rows, error) {
 // queryProjected resolves the query and runs it with its select list replaced
 // by exprs, keeping its filters, order and paging. A set operation whose arms read the
 // model's columns becomes a derived table, since replacing the list of its first arm alone
-// would put that beside other columns of the rest. Arms with a list of their own are made to
-// go with exprs.
+// would put that beside other columns of the rest, and Distinct and DistinctOn then choose
+// among the values of exprs. Arms with a list of their own are made to go with exprs.
 func (b *selectCore) queryProjected(ctx context.Context, exprs []sqlgen.Expr) (liteorm.Rows, error) {
 	if len(b.sel.Union) > 0 && !slices.ContainsFunc(b.sel.Union, func(a sqlgen.CompoundTerm) bool { return len(a.Select.Projection) > 0 }) {
 		whole := *b
 		whole.sel.Projection, whole.sel.Columns = nil, columnsOf(b.model, b.source())
-		src, err := whole.rowSource(b.sess, false)
+		src, err := whole.rowSource(b.sess)
 		if err != nil {
 			return nil, err
 		}

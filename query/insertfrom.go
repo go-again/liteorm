@@ -176,7 +176,7 @@ func (b *insertFromCore) statement() (sqlgen.Insert, error) {
 	if len(b.set) == 0 {
 		return ins, fmt.Errorf("query: an insert into %q from a query needs a Set that says what goes into which column", table)
 	}
-	src, err := b.source.rowSource(b.sess, true)
+	src, err := b.source.rowSource(b.sess)
 	if err != nil {
 		return ins, err
 	}
@@ -271,12 +271,12 @@ func (s *rowSource) expr(text string, args []any) (string, []any, error) {
 
 // rowSource resolves b for a statement of sess that gives it a select list of its own. A set
 // operation needs the select lists of its arms, so it becomes a derived table with the name
-// of b's source, and what applies to it as a whole goes on that: with distinct also Distinct
-// and DistinctOn, which are otherwise those of b's own arm.
+// of b's source, and what applies to it as a whole goes on that. Distinct and DistinctOn are
+// among it, since what they choose from is the new select list.
 //
 // The typed terms of ORDER BY name their table, since a name alone can also be that of an
 // item in the select list.
-func (b *selectCore) rowSource(sess liteorm.Session, distinct bool) (*rowSource, error) {
+func (b *selectCore) rowSource(sess liteorm.Session) (*rowSource, error) {
 	q := *b
 	q.sess = sess
 	name, own := b.source(), scan.TableNameOf(b.model)
@@ -294,22 +294,17 @@ func (b *selectCore) rowSource(sess liteorm.Session, distinct bool) (*rowSource,
 		arms := *b
 		arms.sess, arms.orderTerms, arms.sel.OrderBy = sess, nil, nil
 		arms.sel.HasLimit, arms.sel.HasOffset = false, false
-		if distinct {
-			arms.sel.Distinct, arms.distinctOn = false, nil
-		}
+		arms.sel.Distinct, arms.distinctOn = false, nil
 		sel, err := arms.resolvedOn(d)
 		if err != nil {
 			return nil, err
 		}
 		with := sel.With
 		sel.With = nil
-		q = selectCore{model: b.model, sess: sess, orderTerms: q.orderTerms, sel: sqlgen.Select{
-			With: with, FromSubquery: &sel, FromAlias: name, OrderBy: b.sel.OrderBy,
+		q = selectCore{model: b.model, sess: sess, orderTerms: q.orderTerms, distinctOn: b.distinctOn, sel: sqlgen.Select{
+			With: with, Distinct: b.sel.Distinct, FromSubquery: &sel, FromAlias: name, OrderBy: b.sel.OrderBy,
 			Limit: b.sel.Limit, HasLimit: b.sel.HasLimit, Offset: b.sel.Offset, HasOffset: b.sel.HasOffset,
 		}}
-		if distinct {
-			q.sel.Distinct, q.distinctOn = b.sel.Distinct, b.distinctOn
-		}
 	}
 	sel, err := q.resolvedOn(d)
 	if err != nil {

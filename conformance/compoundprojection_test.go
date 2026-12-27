@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"liteorm.org/dialect"
 	"liteorm.org/query"
 )
 
@@ -41,6 +42,20 @@ func TestProjectedCompound(t *testing.T) {
 			check("Pluck", scores, err, []int64{10})
 			highest, err := query.PluckExprFirst[cpItem, int64](ctx, both(), "MAX(score)")
 			check("PluckExprFirst", highest, err, 30)
+			// DISTINCT is that of the values, whichever arm they come from.
+			twice := func() *query.SelectBuilder[cpItem] {
+				return one(1).UnionAll(one(3)).UnionAll(one(1)).UnionAll(one(3)).Distinct()
+			}
+			scores, err = query.Pluck(ctx, twice().OrderBy(query.Desc(score)), score)
+			check("Pluck, distinct", scores, err, []int64{30, 10})
+			halves, err := query.PluckExpr[cpItem, int64](ctx, twice(), "score - score")
+			check("PluckExpr, distinct", halves, err, []int64{0})
+			scored, err := query.Into[cpItem, struct{ Score int64 }](ctx, twice().OrderBy(query.Asc(score)).Limit(1), query.Name("score"))
+			check("Into, distinct", scored, err, []struct{ Score int64 }{{10}})
+			if b.db.Dialect().Features().Has(dialect.FeatDistinctOn) {
+				scores, err = query.Pluck(ctx, one(1).UnionAll(one(1)).UnionAll(one(2)).DistinctOn(id.Expr()).OrderBy(query.Asc(id)), score)
+				check("Pluck, distinct on", scores, err, []int64{10, 20})
+			}
 			// An arm with a select list of its own goes with the one of the call.
 			ids, err := query.Pluck(ctx, one(1).UnionAll(one(2).Project("score")), id)
 			slices.Sort(ids)
